@@ -25,7 +25,7 @@ from PIL import Image, ImageDraw, ImageFont
 from .contract import RushesError
 from .ffpipe import Pipe
 from .fonts import BOLD
-from .generated_facts import Facts, look, mark, safely
+from .made_facts import Facts, look, mark, safely
 from .templates.lint import MIN_CONTRAST, surface_contrast
 from .util import put_in_place
 

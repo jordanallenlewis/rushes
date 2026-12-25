@@ -33,7 +33,7 @@ from typing import Any
 import numpy as np
 import soundfile as sf
 
-from .generated_facts import KINDS, look, mark, safely, sha256_of
+from .made_facts import KINDS, look, mark, safely, sha256_of
 from .util import run
 
 SR = 48000

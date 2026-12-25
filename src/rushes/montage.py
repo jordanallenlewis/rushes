@@ -50,7 +50,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from . import generated_facts
+from . import made_facts
 from .contract import RushesError
 from .ffpipe import Pipe
 from .util import put_in_place, restore_replaced
@@ -694,8 +694,8 @@ def render(plan: Plan, out: Path) -> dict:
         for k, im in enumerate(frames(plan)):
             yield _yuv420(im) if k <= h else rebuilt
 
-    made = generated_facts.of_files(sorted({Path(t.source) for s in plan.steps for t in s.tiles}))
-    _encode(plan, pictures(), n, tmp, generated_facts.mark(made))  # known again without its manifest
+    made = made_facts.of_files(sorted({Path(t.source) for s in plan.steps for t in s.tiles}))
+    _encode(plan, pictures(), n, tmp, made_facts.mark(made))  # known again without its manifest
     put_in_place(tmp, out)
     result = gates(plan, hold_hashes(out, plan.hold_start))
     manifest = out.with_suffix(".json")

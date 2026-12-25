@@ -11,8 +11,8 @@ from types import SimpleNamespace
 import pytest
 from PIL import Image
 
-from rushes import generated_facts as F
 from rushes import generated_media as M
+from rushes import made_facts as F
 from rushes.artifacts import read_artifact, write_artifact
 from rushes.cli import main
 from rushes.pipeline import Ctx, load_stages
@@ -759,7 +759,8 @@ def test_a_choice_of_one_run_that_the_profile_replaces_does_not_end_in_silence(t
 def test_a_short_without_the_clip_is_not_marked_for_it(tmp_path, sent):
     run = Run(tmp_path)
     run.broll(made="clip", file="a.mp4")
-    run.short_shows = set()
+    run.broll(made="none", file="b.mp4")
+    run.short_shows = {"broll-0001"}
     run.make()
     assert sent(run, "publish") == YES and sent(run, "short") == NO
 

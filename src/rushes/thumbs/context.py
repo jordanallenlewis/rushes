@@ -38,7 +38,7 @@ def appeal(stats: dict[str, float]) -> float:
 
 
 def _generated(span: dict) -> bool | None:
-    """Whether a B-roll span shows generated media; None when nobody noted it (`rushes.generated_facts`)."""
+    """Whether a B-roll span shows generated media; None when nobody noted it (`rushes.made_facts`)."""
     if span.get("generated"):
         return True
     return {"picture": True, "clip": True, "none": False}.get(str(span.get("made")))

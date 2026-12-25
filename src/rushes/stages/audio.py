@@ -25,8 +25,8 @@ from pathlib import Path
 
 import numpy as np
 
-from .. import generated_facts, privacy
 from .. import join_style as J
+from .. import made_facts, privacy
 from ..artifacts import read_artifact, write_artifact
 from ..audio import chain as voice_chain
 from ..audio import soundrun
@@ -478,6 +478,18 @@ def _gate_failure(ctx: Ctx, failed: list[str], facts: dict, details: str) -> Sta
     )
 
 
+def _note_music(ctx: Ctx, sound: dict) -> None:
+    """Whether the person's own music was generated, beside each track (`rushes.generated_media` reads it)."""
+    own = [a for a in sound.get("assets") or [] if a.get("kind") == "music" and a.get("origin") != "pack"]
+    if not own:
+        return
+    files = {a.id: a.path for a in soundrun.catalogue(ctx)} if any(a["origin"] != "path" for a in own) else {}
+    explicit = str(soundrun.settings(ctx)[0].get("music") or "")
+    for a in own:
+        file = Path(explicit).expanduser() if a["origin"] == "path" else files.get(a["id"])
+        a["made"] = made_facts.track(file) if file else made_facts.UNKNOWN
+
+
 def _voice(ctx: Ctx, A: dict, edit: Path, words: list[tuple[float, float]], edl: dict, *, no_speech: bool) -> None:
     """The measured voice finish chain and its gates (crest on the voice bus; the rest on the finished mix), with the
     soundscape's music and ambience beds (``[sound]``) on the master bus."""
@@ -500,6 +512,7 @@ def _voice(ctx: Ctx, A: dict, edit: Path, words: list[tuple[float, float]], edl:
     if start := soundrun.music_start(ctx):
         A = {**A, "music_start_s": start}
     beds_fn, sound = soundrun.plan_beds(ctx, A, words, edl)
+    _note_music(ctx, sound)
     lim = dict(
         min_crest=float(ctx.p("qa.min_crest", 9.0)),
         max_limiter=float(ctx.p("qa.max_limiter_share", 0.05)),
@@ -922,7 +935,7 @@ def lay_music(ctx: Ctx, A: dict, voice: Path, mp: Path | None, words: list, edl:
         ]
     )
     if "generated_music" not in rep:
-        rep["bed_made"] = generated_facts.track(mp)  # whether that music was generated (`rushes.generated_media`)
+        rep["bed_made"] = made_facts.track(mp)  # whether that music was generated (`rushes.generated_media`)
     rep["steps"] = [s for s in rep["steps"] if not s.startswith("music bed ")]
     rep["steps"].append(
         f"music bed {mp.name}{' (generated)' if 'generated_music' in rep else ''}, ducked, "

@@ -29,8 +29,8 @@ from pathlib import Path
 
 from .. import broll as B
 from .. import broll_focus as F
-from .. import generated_facts as G
 from .. import join_style as J
+from .. import made_facts as G
 from .. import overlays
 from ..artifacts import read_artifact, schema_id, write_artifact
 from ..cache import read_text_shared
@@ -130,7 +130,7 @@ def board_files(ctx: Ctx) -> dict[str, Path | None]:
 
 
 def _made(path: Path | str, ctx: Ctx) -> str:
-    """Whether an insert's file was generated, for work/broll.json (`rushes.generated_facts`)."""
+    """Whether an insert's file was generated, for work/broll.json (`rushes.made_facts`)."""
     return G.word(G.safely(lambda: G.look(path, ctx.take)))
 
 

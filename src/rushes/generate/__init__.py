@@ -319,7 +319,7 @@ def was_made(path: Path) -> bool:
 
 
 def _identity(path: Path) -> dict[str, Any]:
-    """What knows the file again under another name (``rushes.generated_facts``)."""
+    """What knows the file again under another name (``rushes.made_facts``)."""
     return {"bytes": path.stat().st_size, "sha256": _hash_file(path)}
 
 

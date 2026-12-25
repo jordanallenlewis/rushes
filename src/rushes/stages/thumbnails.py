@@ -32,7 +32,7 @@ from typing import Any
 import numpy as np
 from PIL import Image, ImageDraw
 
-from .. import decisions, gatehelp, generated_facts, privacy, redact
+from .. import decisions, gatehelp, made_facts, privacy, redact
 from ..artifacts import read_artifact, write_artifact
 from ..cache import read_text_shared
 from ..contract import RushesError
@@ -2614,13 +2614,13 @@ def _noted(ctx: Ctx, ingest: dict, cards: list[dict]) -> list[dict]:
         at = card.get("source_t")
         screen = not card.get("staged") and ("screen-" in used or "panel-" in used)
         if at is not None or screen:
-            frames = lambda at=None if screen else float(at): generated_facts.pictures_of(ingest, ctx.take, at)  # noqa: E731
-            parts.append(generated_facts.safely(frames).generated)
+            frames = lambda at=None if screen else float(at): made_facts.pictures_of(ingest, ctx.take, at)  # noqa: E731
+            parts.append(made_facts.safely(frames).generated)
         if source.get("kind") == "still":
             path = stills.get(source["path"]) or source["path"]
-            parts.append(generated_facts.safely(lambda path=path: generated_facts.look(path)).generated)
+            parts.append(made_facts.safely(lambda path=path: made_facts.look(path)).generated)
         card["generated"] = True if True in parts else None if None in parts else False
-        card["sha256"] = generated_facts.sha256_of(Path(card["file"]))
+        card["sha256"] = made_facts.sha256_of(Path(card["file"]))
     return cards
 
 

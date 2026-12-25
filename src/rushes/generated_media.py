@@ -1,7 +1,7 @@
 """The upload detail that says whether a video holds generated pictures, clips or a voice (#1063).
 
 Three answers: *yes* (and what), *no* (everything the finished files show and play was looked at, and nothing in it was
-generated) and *not known* (and why). What a file holds is noted once, when the file is made (`rushes.generated_facts`):
+generated) and *not known* (and why). What a file holds is noted once, when the file is made (`rushes.made_facts`):
 in ``out/master.json``, ``out/shorts.json`` and ``out/thumbnails.json``. This module reads those notes and the person's
 own choice (``publish.synthetic_media``), and nothing else.
 
@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .artifacts import read_artifact, write_artifact
-from .generated_facts import KINDS, Facts, beside, card, file_name, from_record, safely, sha256_of
+from .made_facts import KINDS, Facts, beside, card, file_name, from_record, safely, sha256_of
 from .util import jload, log
 
 if TYPE_CHECKING:

@@ -21,7 +21,7 @@ import shutil
 from dataclasses import replace
 from pathlib import Path
 
-from .. import exposure_match, generated_facts, mezzanine, nle
+from .. import exposure_match, made_facts, mezzanine, nle
 from .. import join_style as J
 from .. import overlays as overlays_mod
 from .. import redact as redact_mod
@@ -294,15 +294,15 @@ def _bumpers(ctx: Ctx) -> list[tuple[str, Path]]:
     return out
 
 
-def _generated(ctx: Ctx, edl: dict) -> generated_facts.Facts:
+def _generated(ctx: Ctx, edl: dict) -> made_facts.Facts:
     """What the new master shows and plays that was generated, noted now, while everything that went in is there."""
 
-    def find() -> generated_facts.Facts:
+    def find() -> made_facts.Facts:
         mark = watermark.from_ctx(ctx)
         files = [p for _, p in _bumpers(ctx)] + ([mark.image] if mark else [])
-        return generated_facts.in_video(ctx, load_overlays(ctx), *files, pieces=edl["pieces"])
+        return made_facts.in_video(ctx, load_overlays(ctx), *files, pieces=edl["pieces"])
 
-    return generated_facts.safely(find)
+    return made_facts.safely(find)
 
 
 def window_path(
