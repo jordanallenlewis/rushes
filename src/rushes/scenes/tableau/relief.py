@@ -63,6 +63,23 @@ def rings_in(box: Box, middle: float, only: str | None = None) -> list[np.ndarra
     return out
 
 
+@functools.lru_cache(maxsize=1)
+def _dry() -> np.ndarray:
+    """Which quarter degrees of the flat map are land, from ``NORTH`` to ``SOUTH`` and from 180 west."""
+    m = np.zeros((round((SOUTH - NORTH) * 4), 1440), np.uint8)
+    for _, rings in lands():
+        for q in rings:
+            cv2.fillPoly(m, [np.int32(np.round((q + (180.0, -NORTH)) * 4))], 1)
+    return m > 0
+
+
+def dry(p: np.ndarray, middle: float) -> np.ndarray:
+    """Whether points (..., 2) of the flat map round ``middle`` are on land."""
+    m = _dry()
+    x = np.floor((p[..., 0] + middle + 180) * 4).astype(int) % 1440
+    return m[np.clip(np.floor((p[..., 1] - NORTH) * 4).astype(int), 0, len(m) - 1), x]
+
+
 def _height(box: Box, middle: float, w: int, h: int) -> np.ndarray:
     x = (box[0] + (np.arange(w) + 0.5) / w * (box[2] - box[0]) + middle + 180) % 360 * 4 - 0.5
     y = box[1] + (np.arange(h) + 0.5) / h * (box[3] - box[1])

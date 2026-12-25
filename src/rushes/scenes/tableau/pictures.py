@@ -40,7 +40,7 @@ from .. import say as Y
 from . import cut, vehicles
 from .check import reach
 from .cut import BadPicture, Cutout
-from .direct import DOES, EACH, HOLDS, Art
+from .direct import DOES, EACH, HOLDS, Art, compared
 from .look import Look, rgb
 
 RECIPE = 1  # a change to the prompts or the rules makes new pictures
@@ -75,6 +75,7 @@ class Need:
     many: bool = False  # a sheet of ``VERSIONS`` of it
     takes: bool = False  # others go into it
     goes: bool = False  # it travels, to the right in its picture
+    rolls: bool = False  # it drives over the stage: drawn, so that its wheels turn
 
 
 @dataclass(frozen=True)
@@ -116,7 +117,7 @@ def needs(doc: dict, resolved: dict, words: Sequence[Y.Word], size: tuple[int, i
         raise NoPictures(f"a share of more than {EACH} cannot be shown one by one")
     if len(resolved["objects"]) > MOST:
         raise NoPictures(f"it needs more than {MOST} pictures")
-    out = []
+    out, side_by_side = [], compared(resolved["steps"])
     for id_, o in resolved["objects"].items():
         icon = o.get("icon", "")
         if o["kind"] in ("map", "chart"):
@@ -132,7 +133,8 @@ def needs(doc: dict, resolved: dict, words: Sequence[Y.Word], size: tuple[int, i
         crowds = {s["of"] for s in resolved["steps"] if s["do"] == "count" and s["n"] > 1}
         takes = any(s["do"] == "flow" and not _held(s, words) and s.get("from") in crowds for s in steps)
         goes = "map" in doing and steps[-1] is resolved["steps"][doing.index("map") - 1]
-        out.append(Need(id_, icon, _called(icon, steps[0]["word"], words), many, takes, goes))
+        rolls = id_ in side_by_side and vehicles.rolls(icon)
+        out.append(Need(id_, icon, _called(icon, steps[0]["word"], words), many, takes, goes, rolls))
     return out
 
 
@@ -249,6 +251,9 @@ def key_of(wanted: Sequence[Need], look: Look) -> str:
 
 def kept(root: Path, wanted: Sequence[Need], look: Look) -> list[Picture] | None:
     """The pictures that were made for this before; none are needed for a map or a chart alone."""
+    if any(n.rolls for n in wanted):
+        others = kept(root, [n for n in wanted if not n.rolls], look)
+        return None if others is None else [_drawn(n) if n.rolls else others.pop(0) for n in wanted]
     if not wanted:
         return []
     try:
@@ -307,6 +312,13 @@ def points(ctx: Any, img: np.ndarray, n: Need) -> str | None:
 
 
 def make(ctx: Any, root: Path, wanted: Sequence[Need], look: Look, said: str) -> list[Picture]:
+    """The pictures of a scene. What drives over the stage is drawn, whoever makes the others."""
+    others = [n for n in wanted if not n.rolls]
+    got = iter(_made(ctx, root, others, look, said) if others else [])
+    return [_drawn(n) if n.rolls else next(got) for n in wanted]
+
+
+def _made(ctx: Any, root: Path, wanted: Sequence[Need], look: Look, said: str) -> list[Picture]:
     """The pictures of a scene: the kept ones, else new ones from the image service of ``[generate]``."""
     from ... import generate  # noqa: PLC0415
 
@@ -362,7 +374,7 @@ def make(ctx: Any, root: Path, wanted: Sequence[Need], look: Look, said: str) ->
 def load(root: Path, wanted: Sequence[Need], pictures: Sequence[Picture], look: Look) -> tuple[dict[str, Cutout], Art]:
     """The cut-outs, and what the director has to know of them."""
     cuts: dict[str, Cutout] = {}
-    crown, mouth = {}, {}
+    crown, mouth, wheels = {}, {}, {}
     inside = tuple(float(v) for v in rgb(look.inside))
     for n, p in zip(wanted, pictures, strict=True):
         try:
@@ -372,6 +384,8 @@ def load(root: Path, wanted: Sequence[Need], pictures: Sequence[Picture], look: 
         except (BadPicture, OSError) as e:
             raise NoPictures(f"the picture of {n.words!r} cannot be used: {e}") from e
         cuts[n.id] = got[0]
+        if n.rolls:
+            cuts[f"{n.id}:body"], cuts[f"{n.id}:wheel"], wheels[n.id] = vehicles.apart(n.icon, look)
         if n.many:
             cuts |= {f"{n.id}#{i}": c for i, c in enumerate(got)}
         cuts[f"{n.id}:left"], cuts[f"{n.id}:right"] = cut.halves(got[0], inside)  # type: ignore[arg-type]
@@ -387,4 +401,5 @@ def load(root: Path, wanted: Sequence[Need], pictures: Sequence[Picture], look: 
         versions={n.id: VERSIONS for n in wanted if n.many},
         crown=crown, mouth=mouth, reach={k: reach(c) for k, c in cuts.items()},
         warm=frozenset(n.id for n in wanted if n.icon in WARM),
+        wheels=wheels, long={n.id: vehicles.long(n.icon) for n in wanted if n.rolls},
     )  # fmt: skip

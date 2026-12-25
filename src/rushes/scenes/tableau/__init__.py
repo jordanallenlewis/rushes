@@ -43,7 +43,7 @@ def make(
 ) -> Made:  # fmt: skip
     """The checked scene for ``part`` that would end at ``t1`` (seconds); it may go on to ``last`` to come to its end."""
     steps = doc["steps"]
-    first = steps[0]["word"]
+    first = D.opens(doc, part)
     f0 = round(part[first].t0 * fps)
     f1 = round(min(last, max(t1, part[steps[-1]["word"]].t0 + direct.TAIL_S)) * fps)
     if f1 - f0 < FEWEST_S * fps:
@@ -62,7 +62,7 @@ def make(
         stage = direct.Director(
             resolved, on, texts, f1 - f0, fps, art, lambda t, z, role: letters.measure(t, z, look, role), early, apart, win
         ).run()
-        cuts |= {n: vehicles.column(look, *c, size[0] / win.w) for n, c in stage.columns.items()}
+        cuts |= {n: vehicles.column(look, *c[:3], size[0] / win.w * c[3], c[4]) for n, c in stage.columns.items()}
         if not (wrong := check.problems(stage, cuts, on, text_px, low)):
             break
         first_wrong = first_wrong or wrong
@@ -94,9 +94,9 @@ def _trip(
         rider = (n.id, n.icon, art.aspect[n.id])
         leaves = max(0.0, on[doc["steps"][k]["word"]] - route.LEAD_S * fps)
         th = next(t for t in stage.things if t.art == n.id)
-        p, (cx, z) = th.pose(leaves + 0.6 * fps), stage.camera(leaves)
+        p, cam = th.pose(leaves + 0.6 * fps), stage.camera(leaves)
         assert p is not None
-        x, y, near = direct.seen(p.x, p.y, cx, z)
+        x, y, near = direct.seen(p.x, p.y, cam)
         start = (float(x) - win.x, direct.FOOT - win.y, float(p.h * near))
     why = ""
     for wider in route.TRIES:

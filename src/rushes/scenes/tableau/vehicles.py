@@ -48,7 +48,15 @@ def _disc(x: float, y: float, r: float) -> list[tuple[float, float]]:
 
 
 def _wheels(xs: list[float], y: float, r: float) -> list[Shape]:
-    return [s for x in xs for s in ((_disc(x, y, r), DARK), (_disc(x, y, 0.5 * r), LIGHT))]
+    return [s for x in xs for s in _wheel(x, y, r)]
+
+
+def _wheel(x: float, y: float, r: float) -> list[Shape]:
+    """With a few holes in it, so that one sees it turn."""
+    holes: list[Shape] = [
+        (_disc(x + 0.33 * r * math.cos(a), y + 0.33 * r * math.sin(a), 0.115 * r), DARK) for a in np.arange(5) * 0.4 * math.pi
+    ]
+    return [(_disc(x, y, r), DARK), (_disc(x, y, 0.58 * r), LIGHT), *holes]
 
 
 def _ship() -> list[Shape]:
@@ -152,8 +160,9 @@ def can_draw(icon: str) -> bool:
     return _shapes(icon) is not None
 
 
-def column(look: Look, w: float, h: float, sheet: int, k: float) -> Cutout:
-    """A column of a chart, ``w`` by ``h`` units at ``k`` pixels each: a stack of paper with its side in the shade."""
+def column(look: Look, w: float, h: float, sheet: int, k: float, money: bool = False) -> Cutout:
+    """A column of a chart, ``w`` by ``h`` units at ``k`` pixels each: a stack of paper with its side in the shade; bundles
+    of notes, each with its band, when it stands for ``money``."""
     wide, high = max(8, round(w * k)), max(4, round(h * k))
     side, one = min(0.12 * w, 24.0) * k, 27.0 * k
     rng = np.random.default_rng(80 + sheet)
@@ -165,7 +174,14 @@ def column(look: Look, w: float, h: float, sheet: int, k: float) -> Cutout:
     seam = np.clip(1 - np.abs(up - np.round(up)) * one / max(1.0, 0.9 * k), 0, 1) * (np.round(up) > 0)
     light = light * (1 - 0.26 * seam) * (1 - 0.30 * turned)
     light = light + 0.22 * np.clip(1 - yy / (2.6 * k), 0, 1) + 0.12 * np.clip(1 - xx / (2.0 * k), 0, 1)
-    colour = rgb(look.sheets[sheet])[None, None] * light[..., None]
+    base = np.broadcast_to(rgb(look.sheets[sheet]), (high, wide, 3)).copy()
+    if money:
+        front = wide - side
+        band = np.clip(0.11 * front - np.abs(xx - 0.5 * front) + 0.5, 0, 1)[..., None]
+        base = base * (1 - band) + 0.94 * rgb(look.sheets[3]) * band
+        for v in (0.25, 0.5, 0.75):  # the single notes of a bundle
+            light = light * (1 - 0.10 * np.clip(1 - np.abs(up - np.floor(up) - v) * one / max(1.0, 0.7 * k), 0, 1))
+    colour = base * light[..., None]
     if look.pen:
         line = np.sin(2 * math.pi * (xx + 0.6 * yy) / (7.5 * k) + 0.5 * grain)
         dark = 0.25 + 0.45 * xx / wide + 0.5 * turned
@@ -176,11 +192,53 @@ def column(look: Look, w: float, h: float, sheet: int, k: float) -> Cutout:
     return Cutout(np.concatenate([np.clip(colour, 0, 1), np.ones((high, wide, 1))], -1).astype(np.float32))
 
 
+def rolls(icon: str) -> bool:
+    """Whether it can be drawn with wheels that turn."""
+    return can_draw(icon) and icon in sea.ROAD
+
+
+def long(icon: str) -> float:
+    """How long it is against the others, less apart than in life."""
+    metres = 11.0 if re.match(r"^(bus|train|tram)", icon) else 8.0 if icon == "truck" else 5.0 if icon == "van" else 4.4
+    return math.sqrt(metres / 11.0)
+
+
+def apart(icon: str, look: Look) -> tuple[Cutout, Cutout, list[tuple[float, float, float]]]:
+    """Its body, one wheel, and where the wheels are: from its left, from its foot, and how large, in its heights."""
+    shapes = _shapes(icon) or []
+    n = len(_wheel(0, 0, 1))
+    first = next(
+        i
+        for i, (p, sheet) in enumerate(shapes)
+        if sheet == DARK and len(p) == 48 and i + n <= len(shapes) and len(shapes[i + 1][0]) == 48
+    )
+    body, wheels = shapes[:first], shapes[first:]
+    whole, at = _paint(shapes, look)
+    without, _ = _paint(body, look, at)
+    one, _ = _paint(_wheel(500.0, 500.0, 200.0), look)
+    h, places = whole.shape[1], []
+    for p, _ in wheels[::n]:
+        (x0, y0), (x1, y1) = np.min(p, 0), np.max(p, 0)
+        places.append((((x0 + x1) / 2 + PAD - at[0]) / h, 1 - ((y0 + y1) / 2 + PAD - at[1]) / h, (y1 - y0 + 6) / h))
+    return without, one, places
+
+
 def draw(icon: str, look: Look) -> Cutout:
     """The vehicle as a cut-out; only for what `can_draw`."""
-    shapes = _shapes(icon) or []
+    return _paint(_shapes(icon) or [], look)[0]
+
+
+PAD = 24
+
+
+def _paint(
+    shapes: list[Shape], look: Look, frame: tuple[int, int, int, int] | None = None
+) -> tuple[Cutout, tuple[int, int, int, int]]:
+    """The sheets one over the other, cut to what they cover or to ``frame``; and that frame: left, top, right, bottom."""
     pts = np.vstack([np.array(p) for p, _ in shapes])
-    pad, w, h = 24, SIZE + 48, math.ceil(pts[:, 1].max()) + 48
+    pad, w, h = PAD, SIZE + 48, math.ceil(pts[:, 1].max()) + 48
+    if frame is not None:
+        h = max(h, frame[3])
     colour, alpha = np.zeros((h, w, 3), np.float32), np.zeros((h, w), np.float32)
     for i, (p, sheet) in enumerate(shapes):
         m = np.zeros((h, w), np.uint8)
@@ -205,9 +263,9 @@ def draw(icon: str, look: Look) -> Cutout:
         colour = colour * (1 - a[..., None]) + own * a[..., None]
         alpha = np.maximum(alpha, a)
     ys, xs = np.nonzero(alpha > 0.01)
-    part = np.s_[ys.min() : ys.max() + 1, xs.min() : xs.max() + 1]
-    rgba = np.concatenate([np.clip(colour, 0, 1) * alpha[..., None], alpha[..., None]], -1)[part].astype(np.float32)
-    return Cutout(cv2.copyMakeBorder(rgba, 3, 3, 3, 3, cv2.BORDER_CONSTANT))
+    x0, y0, x1, y1 = frame or (int(xs.min()) - 3, int(ys.min()) - 3, int(xs.max()) + 4, int(ys.max()) + 4)
+    rgba = np.concatenate([np.clip(colour, 0, 1) * alpha[..., None], alpha[..., None]], -1)[y0:y1, x0:x1]
+    return Cutout(rgba.astype(np.float32)), (x0, y0, x1, y1)
 
 
 def _pen(look: Look, under: np.ndarray, own: np.ndarray, a: np.ndarray, grain: np.ndarray) -> tuple[np.ndarray, np.ndarray]:

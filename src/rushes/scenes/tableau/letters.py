@@ -43,8 +43,9 @@ def _pieces(text: str, look: Look, size: float) -> list[tuple[str, ImageFont.Fre
     """A number's signs, each with its face and from where it stands. The "about" sign is always the plain face's: in a
     display face it can look like a minus."""
     out, x, plain = [], 0.0, face_for(text, look.face)
-    for c in text:
-        f = _font(EVERY if c in "~≈−-+" else plain, size)
+    a, b = (text.index(" of "), text.index(" of ") + 4) if " of " in text else (0, 0)  # the word between two numbers is small
+    for i, c in enumerate(text):
+        f = _font(EVERY if c in "~≈−-+" else plain, 0.55 * size if a <= i < b else size)
         out.append((c, f, x))
         x += f.getlength(c) + 0.012 * size
     return out

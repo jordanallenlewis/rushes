@@ -6,8 +6,9 @@ stage; what comes out of something else travels there with the camera, so the pi
 
 - A crowd of up to ``EACH`` is that many separate pictures. A larger one is a heap, and nothing says how many it shows.
 - A number's words start ``UNIT`` frames after it, never later.
-- A share of a crowd steps forward and the others turn pale. Things beside each other are drawn equally large: only
-  their numbers compare them. The columns of a chart begin at zero and are as high as their values.
+- A share of a crowd steps forward; the others go to the back and turn pale. Things that are compared by one kind of number
+  stand on stacks as high as these numbers, on one scale; other things beside each other are drawn equally large. The
+  columns of a chart begin at zero and are as high as their values.
 - What *holds* something breaks open and lets it out; what is *made* from many things takes every one of them in.
 - Nothing flies past a word: each flight is chosen once the camera and the words are known (`Director.settle`).
 
@@ -15,6 +16,7 @@ Invariants:
 - Words stay clear of everything on every frame. Test: tests/test_scenes_tableau.py::test_words_stay_clear_on_every_frame
 - A crowd that is counted is there to the last one, and all of it goes into what it makes.
   Test: tests/test_scenes_tableau.py::test_the_whole_crowd_goes_in
+- Stacks are true to scale, never rounded. Test: tests/test_scenes_tableau.py::test_side_by_side_each_stands_as_high_as_its_number
 """
 
 from __future__ import annotations
@@ -22,13 +24,13 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
 
 HORIZON, FOOT = 594.0, 852.0
 EACH = 100
-PALE = 0.34  # what is left of the others when some of them are meant
+PALE = 0.5  # what is left of the others when some of them are meant
 SHELF = 150.0  # where the upper one of two stands in an upright picture
 FEW = 14  # places each one of a crowd chooses from
 HEAP = 230  # pictures in a heap
@@ -135,7 +137,7 @@ class Item:
         p = self.moves(t)
         if p is not None and self.pale is not None:
             u = glide((t - self.pale[0]) / self.pale[1])
-            p.alpha, p.dark, p.h = 1 - (1 - PALE) * u, p.dark * (1 - 0.7 * u), p.h * (1 - 0.12 * u)
+            p.alpha, p.dark, p.h = 1 - (1 - PALE) * u, p.dark * (1 - 0.7 * u), p.h
         return p
 
     def moves(self, t: float) -> Pose | None:
@@ -171,7 +173,7 @@ class Thing:
     art: str
     row: float  # the painter's order: further down the ground is nearer
     pose: Callable[[float], Pose | None]
-    kind: str = "stand"  # stand | item | float
+    kind: str = "stand"  # stand | item | float | wheel
     sway: float = 0.0
     key: int = 0
     f: float = -1e9  # when it comes in
@@ -207,6 +209,14 @@ class Steam:
     high: float
 
 
+class Cam(NamedTuple):
+    """The camera: the middle it looks at, how close it is, and how far it looks up."""
+
+    x: float
+    zoom: float
+    up: float
+
+
 @dataclass
 class Set:
     frames: int
@@ -217,24 +227,27 @@ class Set:
     steam: list[Steam] = field(default_factory=list)
     start: float = 0.0
     ground: str = "land"  # land | water
+    pivot: float = HORIZON  # the line that stays where it is while the camera comes closer
     window: Window = field(default_factory=Window)
     quiet: bool = False  # the hills are pale: figures stand before them
-    columns: dict[str, tuple[float, float, int]] = field(default_factory=dict)  # width, height, sheet of the look
+    # width, height, sheet of the look, how close the camera comes, whether it is money
+    columns: dict[str, tuple[float, float, int, float, bool]] = field(default_factory=dict)
     facts: list[dict] = field(default_factory=list)
 
-    def camera(self, f: float) -> tuple[float, float]:
-        """The middle it looks at and how close it is: the moves, and a slow way in that never stops."""
+    def camera(self, f: float) -> Cam:
+        """The moves, and a slow way in that never stops."""
         x, z = self.start, 1.0
         for m in self.moves:
             u = glide((f - m.f0) / max(1.0, m.f1 - m.f0))
             x, z = x + (m.x - x) * u, z + (m.zoom - z) * u
-        return x + 64.0 * f / self.frames, z * (1.0 + 0.045 * f / self.frames)
+        z *= 1.0 + 0.045 * f / self.frames
+        return Cam(x + 64.0 * f / self.frames, z, (self.pivot - HORIZON) * (z - 1))
 
 
-def seen(x: Any, y: Any, cx: Any, z: Any, par: float = 1.0) -> tuple[Any, Any, Any]:
+def seen(x: Any, y: Any, cam: Any, par: float = 1.0) -> tuple[Any, Any, Any]:
     """Where something of the stage is in the picture, and how much larger."""
-    zoom = 1 + (z - 1) * par
-    return 960.0 + (x - cx * par) * zoom, HORIZON + (y - HORIZON) * zoom, zoom
+    zoom = 1 + (cam[1] - 1) * par
+    return 960.0 + (x - cam[0] * par) * zoom, HORIZON + (y - HORIZON) * zoom - cam[2] * par, zoom
 
 
 def glide(u: float) -> float:
@@ -263,6 +276,22 @@ class Art:
     mouth: dict[str, tuple[float, float]]  # the opening of a vessel, 0 to 1
     reach: dict[str, float]  # from its middle to its furthest point, for a height of 1
     warm: frozenset[str] = frozenset()  # what steams
+    wheels: dict[str, list[tuple[float, float, float]]] = field(default_factory=dict)  # of what drives: x, y, across
+    long: dict[str, float] = field(default_factory=dict)  # how large it is against the others
+
+
+@dataclass
+class Bars:
+    """The plan of a chart: its columns, and where the camera stands for each."""
+
+    rows: list[dict]
+    xs: list[float]
+    high: list[float]
+    each: float
+    size: float  # of the numbers
+    ground: float
+    views: list[tuple[float, float]]  # middle, zoom
+    pic: float  # where the picture beside them stands
 
 
 Measure = Callable[[str, float, str], tuple[float, float, float, float]]
@@ -280,7 +309,9 @@ class Director:
         self.next = 0.0  # the first free place along the stage
         self.there: dict[str, dict] = {}
         self.k = 0
-        self.rows = beside(doc["steps"])  # what stands in one row: id -> place in it, how many
+        self.bars: Bars | None = None
+        self.pair = compared(doc["steps"])  # what is said of each thing of a row, where that can be compared
+        self.rows = {} if self.pair else beside(doc["steps"])  # what stands in one row: id -> place in it, how many
 
     def s(self, seconds: float) -> float:
         return seconds * self.fps
@@ -304,6 +335,10 @@ class Director:
 
     def run(self) -> Set:
         steps = self.doc["steps"]
+        if any(s["do"] == "bar" for s in steps):
+            self.chart()
+        if self.pair:
+            self.scales()
         for k, step in enumerate(steps):
             f = float(self.on[step["word"]])
             self.later = steps[k + 1 :]
@@ -313,9 +348,10 @@ class Director:
         return self.set
 
     # ------------------------------------------------------------------------------------------- words
-    def write(self, step: dict, f: float, x: float, y: float, size: float, wide: float = 1e9) -> list[Words]:
+    def write(self, step: dict, f: float, x: float, y: float, size: float, wide: float = 1e9, mid: bool = False) -> list[Words]:
         """A number and its words under each other from ``x`` in the picture (0 is its middle) where the camera comes to
-        rest; ``y`` is the number's baseline. Words that alone are wider than ``wide`` get lines of their own."""
+        rest; ``y`` is the number's baseline. Words that alone are wider than ``wide`` get lines of their own;
+        ``mid``: they stand under the middle of the number."""
         if self.tall:
             return self.over(step, f)
         x += self.at * SKY
@@ -334,6 +370,8 @@ class Director:
                 new.append(Words(part, small, x, line + k * high, f + (UNIT if text else 0) + 2 * k, "label", unit=bool(text)))
         for w in new:
             w.box = self.measure(w.text, w.size, w.role)
+            if mid and w is not new[0]:
+                w.x += (new[0].box[0] + new[0].box[2] - w.box[0] - w.box[2]) / 2
         self.set.words += new
         return new
 
@@ -389,8 +427,12 @@ class Director:
         self.there[id_] = {"x": x, "h": h, "row": row, "n": 1, "top": row - h}
 
     def do_show(self, step: dict, f: float) -> None:
-        if step["of"] in self.rows or any(s["do"] == "bar" for s in self.later):
+        if step["of"] in self.pair:
+            return self.arrive(step, f)
+        if step["of"] in self.rows:
             return self.side(step, f)
+        if self.bars:
+            return self.stand(step["of"], self.bars.pic, self.height(step["of"], 470.0, 470.0), f - 3)
         id_, h = step["of"], self.height(step["of"], *((900.0, 900.0) if self.tall else (790.0, 980.0)))
         nxt = self.later[0] if self.later else {}
         if nxt.get("do") == "count" and nxt["of"] == id_ and nxt["n"] > 1:
@@ -458,7 +500,7 @@ class Director:
                 foot = FOOT + 26 - 372.0 * level + float(rng.uniform(-34, 30)) * (1 - 0.6 * level)
                 spots.append((x + half * (2 * ((i * 0.618034) % 1) - 1) + float(rng.uniform(-24, 24)), foot, size))
         else:
-            size = min(230.0, (640.0 if self.tall else 850.0) / math.sqrt(max(4, n)))
+            size = min(195.0, (640.0 if self.tall else 850.0) / math.sqrt(max(4, n)))
             wide = (-430.0, 430.0) if self.tall else (-780.0, 830.0)
             spots = spread(
                 n, (x + wide[0], x + wide[1]), (max(646.0, 500.0 + 0.95 * size), 900.0), size, rng, keep
@@ -572,7 +614,10 @@ class Director:
             x, go = self.next + self.apart + (500.0 if old else 700.0), None
             self.go(f, x)
         self.crowd(id_, n, x, f - self.s(0.12), None, old=old, go=go)
-        self.write(step, f, -800.0, 330.0, 250.0)
+        new = self.write(step, f, -800.0, 330.0, 250.0)
+        if self.later and self.later[-1]["do"] == "share":
+            self.fixed(new)
+            self.closer(f, 1.05)
         self.next = x + 900.0
 
     def do_flow(self, step: dict, f: float) -> None:
@@ -725,7 +770,7 @@ class Director:
                 self.go(f, self.first)
             else:
                 self.set.start = self.at = self.first
-            self.set.columns["column:board"] = (1500.0, 40.0, 0)
+            self.set.columns["column:board"] = (1500.0, 40.0, 0, 1.0, False)
             x, since = self.first, f - self.s(1.0)
             board = Pose(x, SHELF + 40.0, 40.0, ground=SHELF + 40.0, dark=0.0)
             self.set.things.append(Thing("column:board", SHELF - 1, lambda t: board if t >= since else None, key=self.key()))
@@ -737,7 +782,9 @@ class Director:
         self.next = self.first + 700.0
 
     def do_beside(self, step: dict, f: float) -> None:
-        if step["of"] in self.rows:
+        if step["of"] in self.pair:
+            self.arrive(step, f)
+        elif step["of"] in self.rows:
             self.side(step, f)
         else:
             self.do_fresh(step, f)
@@ -770,51 +817,245 @@ class Director:
             w.x = it["x"] - (w.box[0] + w.box[2]) / 2
         self.set.words += new
 
-    def do_bar(self, step: dict, f: float) -> None:
-        """One more value: a column rises to its height, from zero, all of them on one scale."""
-        rows = [s for s in self.doc["steps"] if s["do"] == "bar" and s["of"] == step["of"]]
-        k, ground = rows.index(step), 792.0
-        wide = 940.0 if self.tall else 1180.0 if self.there else 1560.0
-        each = min(wide / len(rows), 430.0)
-        size = 120.0
-        while max(self.measure(number(s), size, "number")[2] for s in rows) > 0.94 * each and size > 34:
+    def chart(self) -> None:
+        """Where everything of a chart stands, before it begins. What its values are of is written over it and stays there;
+        the columns stand on one line, from zero, on one scale; the camera is close to the first one and goes back from
+        each to the next, so that the picture is always full."""
+        steps = self.doc["steps"]
+        rows = [s for s in steps if s["do"] == "bar"]
+        win, n = self.set.window, len(rows)
+        pic = next((s["of"] for s in steps if s["do"] == "show"), None)
+        beside = pic is not None and not self.tall
+        wide = 960.0 if self.tall else 1230.0 if beside else 1700.0
+        each = min(wide / n, 440.0 if self.tall else 560.0)
+        size = 150.0
+        while max(self.measure(number(s), size, "number")[2] for s in rows) > 0.9 * each and size > 34:
             size *= 0.95
-        if k == 0:
-            beside = bool(self.there) and not self.tall
-            self.base = self.next + (0.5 * wide - 60.0 if beside else 0.5 * wide + 500.0 if self.there else 0.0)
-            if self.there:
-                self.go(f, self.base - (0.5 * (1920.0 - wide) - 130.0 if beside else 0.0), lead=0.35)
-            else:
-                self.set.start = self.at = self.base - (0.0 if self.tall else 0.30 * (len(rows) - 1) * each)
-            self.set.quiet = True
-        elif not self.tall and not self.there and k:  # each value moves the camera on, to the middle of them all
-            self.go(f, self.base - 0.30 * (len(rows) - 1 - k) * each, lead=0.2, keep=True)
-        x = self.base + (k - (len(rows) - 1) / 2) * each
-        top = self.set.window.y + (0.16 * self.set.window.h if self.tall else 90.0) + size
-        room = min(ground - top - 30.0, 860.0)
-        h = max(8.0, room * step["size"] / max(s["size"] for s in rows))
-        name, d = f"column:{k}", self.s(0.55)
-        self.set.columns[name] = (0.60 * each, h, 1 if k == len(rows) - 1 else 0)
+        # what it is about
+        about = next(o for id_, o in self.doc["objects"].items() if id_ == rows[0]["of"])
+        head = " ".join(about["subject"]["words"])
+        lines = [(head[:1].upper() + head[1:], 118.0 if self.tall else 104.0, about["subject"]["word"])]
+        if "of" in about:
+            lines.append((" ".join(["%", *about["of"]["words"]]), 66.0 if self.tall else 56.0, about["of"]["word"]))
+        most, y, words = 900.0 if self.tall else 820.0, win.y + (0.06 * win.h if self.tall else 62.0), []
+        for text, high, word in lines:
+            while (box := self.measure(text, high, "label"))[2] - box[0] > most and high > 40:
+                high *= 0.95
+            y += high
+            words.append(Words(text, high, 0.0, y, float(self.on[word]), "label", box=box, par=0.0))
+            y += 0.5 * high
+        foot, long = y - 6.0, max(w.box[2] - w.box[0] for w in words)
+        # the columns, as high as the room over the lowest of them allows
+        ground, low = 792.0, 896.0  # the years stand under it
+        left = -(n * each + (520.0 if beside else 0.0)) / 2
+        xs = [left + (520.0 if beside else 0.0) + (k + 0.5) * each for k in range(n)]
+        best = (0.0, 0)
+        for side in (0,) if self.tall else (-1, 1):  # the words stand over the lower columns
+            under = [side == 0 or side * x + 0.5 * each > 890.0 - long - 60.0 for x in xs]
+            room = [(ground - (foot if u else win.y + 50.0) - size - 60.0) / 1.07 for u in under]
+            best = max(best, (min(r / max(s["size"], 1e-9) for r, s in zip(room, rows)), side))
+        scale, side = best
+        for w in words:
+            wide_ = w.box[2] - w.box[0]
+            w.x = (-wide_ / 2 if side == 0 else -870.0 if side < 0 else 870.0 - wide_) - w.box[0]
+        self.set.words += words
+        high = [max(8.0, scale * s["size"]) for s in rows]
+        views = []
+        for k in range(n):
+            a, b = (left if beside else xs[0] - each / 2), xs[k] + each / 2
+            z = min(
+                2.2 if self.tall else 1.7,
+                (win.w - 130.0) / (b - a + 80.0),
+                (low - foot - 30.0) / (max(high[: k + 1]) + size + 30.0 + low - ground),
+            )
+            last = k == n - 1
+            views.append((-45.0 if last else (a + b) / 2, 1.0 if last else max(1.0, 0.95 * z)))
+        self.bars = Bars(rows, xs, high, each, size, ground, views, left + 235.0)
+        self.set.pivot, self.set.quiet, self.set.start = low, True, views[0][0]
+        begin = min(f for f in (self.on[steps[0]["word"]], self.on[about["subject"]["word"]]))
+        self.set.moves.append(Move(begin - 2.0, begin - 1.0, *views[0]))
+        self.creep(float(begin), 0)
+        # the line they stand on is there from the first
+        line, span, d = "column:line", n * each + 40.0, self.s(0.7)
+        self.set.columns[line] = (span, 9.0, 5, views[0][1], False)
+        mid = (xs[0] + xs[-1]) / 2
+        base = Pose(mid, ground + 9.0, 9.0, ground=ground + 9.0, dark=0.0)
 
         def pose(t: float) -> Pose | None:
-            u = out((t - f + 3) / d)
-            if t < f - 3:
-                return None
-            return Pose(
-                x, ground + (1 - u) * h, h, ground=ground, lift=200.0 * (1 - u), under=ground if u < 1 else None, flat=True
+            u = out((t - begin) / d)
+            return changed_pose(base, x=mid - span / 2 * (1 - u), sx=max(0.01, u)) if t >= begin else None
+
+        self.set.things.append(Thing(line, ground + 1.0, pose, key=self.key(), f=float(begin)))
+
+    def creep(self, f: float, k: int) -> None:
+        """From one value to the next the camera goes slowly on, towards where the next will stand."""
+        assert self.bars is not None
+        rows, (x, z) = self.bars.rows, self.bars.views[k]
+        if self.set.moves[-1].f0 < f and k < len(rows) - 1 or k == 0:
+            until = (
+                float(self.on[rows[k + (f >= self.on[rows[k]["word"]])]["word"]]) - self.s(0.2 + self.early)
+                if k < len(rows) - 1
+                else f
             )
+            if until - f > self.s(0.3):
+                self.set.moves.append(Move(f, until, x + 0.2 * self.bars.each, 1.05 * z))
+
+    def scales(self) -> None:
+        """Where the things of a comparison stand, and how high the number said of each lifts it: all on one scale, from
+        the ground, so that thirteen times the price is thirteen times as high."""
+        win, n = self.set.window, len(self.pair)
+        ground, low = 792.0, 896.0
+        each = min((980.0 if self.tall else 1500.0) / n, 640.0)
+        size = 150.0
+        while max(self.measure(number(s), size, "number")[2] for s in self.pair.values()) > 0.92 * each and size > 34:
+            size *= 0.95
+        tall, wide = (330.0, 0.90 * each) if self.tall else (250.0, 0.86 * each)
+        hs = {id_: self.height(id_, tall, wide * self.art.long.get(id_, 1.0)) for id_ in self.pair}
+        top = win.y + (0.05 * win.h if self.tall else 40.0)
+        scale = min((ground - top - size - 40.0 - hs[id_]) / 1.06 / s["size"] for id_, s in self.pair.items())
+        self.on_scale = {
+            id_: {"x": (k - (n - 1) / 2) * each, "h": hs[id_], "up": max(2.0, scale * s["size"]), "wide": 0.74 * wide, "k": k}
+            for k, (id_, s) in enumerate(self.pair.items())
+        }
+        self.scale_of = each, size, ground, low
+        self.set.pivot, self.set.quiet = low, True
+
+    def frame(self, f: float, lead: float, takes: float) -> None:
+        """The camera takes in all that is there, and goes slowly closer until the next thing happens."""
+        each, size, ground, low = self.scale_of
+        win, on = self.set.window, [p for p in self.on_scale.values() if p.get("there")]
+        a, b = min(p["x"] for p in on) - each / 2, max(p["x"] for p in on) + each / 2
+        high = max(p["h"] + (p["up"] if p.get("lifted") else 0.0) for p in on) + size + 40.0 + low - ground
+        z = 0.92 * min(2.0, (win.w - 60.0) / (b - a), (low - win.y - 40.0) / high)
+        x = (a + b) / 2 - 64.0 * max(0.0, f) / self.set.frames - 16.0  # what the slow way adds
+        if self.set.moves:
+            self.set.moves.append(Move(f - self.s(lead + self.early), f + self.s(takes - self.early), x, z))
+        else:
+            self.set.start = x
+            self.set.moves.append(Move(f - 30.0, f - 29.0, x, z))
+        after = [float(self.on[s["word"]]) for s in self.later]
+        until = min([t for t in after if t > f], default=float(self.set.frames)) - self.s(0.35 + self.early)
+        if until > f + self.s(takes) + 6:
+            self.set.moves.append(Move(f + self.s(takes - self.early), until, x + 14.0, 1.055 * z))
+
+    def arrive(self, step: dict, f: float) -> None:
+        """What has wheels drives in, the first from the left and the others from the right; anything else stands up."""
+        id_ = step["of"]
+        p, ground = self.on_scale[id_], self.scale_of[2]
+        first = not self.set.things
+        p["there"] = True
+        if not first:
+            self.frame(f, 0.35, 0.5)
+        x, h, p["lift"] = p["x"], p["h"], None
+        up = lambda t: p["lift"](t) if p["lift"] else 0.0  # noqa: E731
+        since = f - 3
+        if wheels := self.art.wheels.get(id_):
+            side, d = (-1 if p["k"] == 0 else 1), self.s(0.95)
+            wide = h * self.art.aspect[id_]
+            far = 0.5 * self.set.window.w + 0.6 * wide - (0.0 if first else abs(x))  # from beside the frame
+
+            def at(t: float) -> float:
+                return x + side * far * (1 - out((t - since) / d))
+
+            def body(t: float) -> Pose | None:
+                if t < since:
+                    return None
+                y = ground - up(t)
+                return Pose(at(t), y, h, sx=float(-side), ground=y, dark=max(0.0, 1 - up(t) / 40.0))
+
+            def wheel(wx: float, wy: float, across: float) -> Callable[[float], Pose | None]:
+                def pose(t: float) -> Pose | None:
+                    if t < since:
+                        return None
+                    dx, size = -side * (wx * h - wide / 2), across * h
+                    turn = math.degrees((at(t) - x) / (size / 2))
+                    return Pose(at(t) + dx, ground - up(t) - wy * h + size / 2, size, turn, dark=0.0)
+
+                return pose
+
+            self.set.things.append(Thing(f"{id_}:body", ground + 1, body, key=self.key(), f=since))
+            for w in wheels:
+                self.set.things.append(Thing(f"{id_}:wheel", ground + 1, wheel(*w), "wheel", key=self.key(), f=since))
+        else:
+            self.stand(id_, x, h, since, row=ground)
+            stands = self.set.things[-1].pose
+
+            def lifted(t: float) -> Pose | None:
+                if (q := stands(t)) is None:
+                    return None
+                return changed_pose(q, y=ground - up(t), ground=ground - up(t), dark=max(0.0, 1 - up(t) / 40.0))
+
+            self.set.things[-1].pose, self.set.things[-1].row = lifted, ground + 1
+        self.there[id_] = {"x": x}
+        words = " ".join((step.get("label") or {}).get("words", []))
+        if words:
+            self.under(words, x, f, 0.94 * self.scale_of[0])
+        if first:
+            self.frame(f, 0.0, 0.3)
+
+    def under(self, words: str, x: float, f: float, wide: float, unit: bool = False) -> None:
+        """The name of what stands there, under the line it stands on."""
+        small = min(62.0, 62.0 * wide / max(1.0, self.measure(words, 62.0, "label")[2]))
+        box = self.measure(words, small, "label")
+        y = self.set.pivot - 28.0  # one line for all of them, with room for the tail of a "y"
+        w = Words(words, small, 0.0, y, f, "label", par=1.0, unit=unit, box=box)
+        w.x = x - (w.box[0] + w.box[2]) / 2
+        self.set.words.append(w)
+
+    def weigh(self, step: dict, f: float) -> None:
+        """The number of one of them: a stack as high as it says lifts the thing up."""
+        p, (_, size, ground, _) = self.on_scale[step["of"]], self.scale_of
+        p["lifted"], high = True, p["up"]
+        self.frame(f, 0.55, 0.2)
+        d = self.s(0.5)
+        rise = lambda t: high * out((t - f + 3) / d)  # noqa: E731
+        p["lift"] = rise
+        name = f"column:{p['k']}"
+        self.set.columns[name] = (p["wide"], high, 0, 1.4, bool(step["format"]["before"].strip("~<")))
+
+        def pose(t: float) -> Pose | None:
+            return Pose(p["x"], ground, high, sy=max(0.01, rise(t) / high), ground=ground) if t > f - 3 else None
 
         self.set.things.append(Thing(name, ground, pose, key=self.key(), f=f - 3))
-        new = [Words(number(step), size, 0.0, ground - h - 26.0, f)]
-        year = " ".join((step.get("label") or {}).get("words", []))
-        if year:
-            small = min(58.0, 58.0 * 0.94 * each / max(1.0, self.measure(year, 58.0, "label")[2]))
-            new.append(Words(year, small, 0.0, ground + 34.0 + small, f + UNIT, "label", unit=True))
-        for w in new:
-            w.par, w.box = 1.0, self.measure(w.text, w.size, w.role)
-            w.x = x - (w.box[0] + w.box[2]) / 2
-        self.set.words += new
-        self.next = self.base + 0.5 * wide + 300.0
+        text = number(step)
+        w = Words(text, size, 0.0, ground - high - p["h"] - 30.0, f, par=1.0, box=self.measure(text, size, "number"))
+        w.x = p["x"] - (w.box[0] + w.box[2]) / 2
+        self.set.words.append(w)
+        words = " ".join((step.get("label") or {}).get("words", []))
+        if words:
+            self.set.words[-1].y -= 78.0
+            small = min(58.0, 58.0 * 0.9 * self.scale_of[0] / max(1.0, self.measure(words, 58.0, "label")[2]))
+            v = Words(words, small, 0.0, ground - high - p["h"] - 30.0, f + UNIT, "label", par=1.0, unit=True)
+            v.box = self.measure(words, small, "label")
+            v.x = p["x"] - (v.box[0] + v.box[2]) / 2
+            self.set.words.append(v)
+
+    def do_bar(self, step: dict, f: float) -> None:
+        """One more value: a column rises to its height, and the camera goes back with it."""
+        assert self.bars is not None
+        c = self.bars
+        k = c.rows.index(step)
+        x, h, ground = c.xs[k], c.high[k], c.ground
+        if k:
+            f0, f1 = f - self.s(0.55 + self.early), f + self.s(0.2 - self.early)
+            self.set.moves.append(Move(f0, f1, *c.views[k]))
+            self.creep(f1, k)
+        name, d = f"column:{k}", self.s(0.5)
+        self.set.columns[name] = (0.68 * c.each, h, 1 if k == len(c.rows) - 1 else 0, c.views[k][1], False)
+
+        def pose(t: float) -> Pose | None:
+            if t < f - 3:
+                return None
+            u = out((t - f + 3) / d)
+            return Pose(x, ground, h, sy=max(0.01, u), ground=ground)
+
+        self.set.things.append(Thing(name, ground, pose, key=self.key(), f=f - 3))
+        text = number(step)
+        w = Words(text, c.size, 0.0, ground - h - 26.0, f, par=1.0, box=self.measure(text, c.size, "number"))
+        w.x = x - (w.box[0] + w.box[2]) / 2
+        self.set.words.append(w)
+        if year := " ".join((step.get("label") or {}).get("words", [])):
+            self.under(year, x, f + UNIT, 0.94 * c.each, unit=True)
 
     def do_share(self, step: dict, f: float) -> None:
         """So many of a crowd are meant: they come forward, upright and larger; the others turn pale and step back."""
@@ -823,37 +1064,70 @@ class Director:
         front = sorted(range(len(items)), key=lambda i: abs(spots[i][0] - got["x"]) - 1.2 * spots[i][1])[:n]
         front.sort(key=lambda i: spots[i][0])
         large = 1.25 * max(s[2] for s in spots)
-        each = 1.22 * large * max(0.5, self.art.aspect[step["of"]])
-        fit = min(1.0, (980.0 if self.tall else 1250.0) / (n * each))
-        in_row = fit * 1.25 > 0.95  # few enough for a row of their own, before the others, and none smaller than it was
-        if in_row:
-            large, each = large * fit, each * fit
+        broad = {id(t.pose): self.art.aspect[t.art] for t in self.set.things if isinstance(t.pose, Item)}
+
+        def row(which: list[int], air: float) -> tuple[list[float], float]:
+            """Where each of them stands from the middle of their row, and how wide the row is, both for things 1 high."""
+            wide = np.array([broad[id(items[i])] for i in which]) + air
+            return list(np.cumsum(wide) - wide / 2 - wide.sum() / 2), float(wide.sum())
+
+        mid = (self.at if self.tall else got["x"]) + 32.0 * (1 + f / self.set.frames)  # the slow way in goes on to the right
+        steps, long = row(front, 0.16)
+        fit = min(1.0, (860.0 if self.tall else 1250.0) / (long * large))
+        # few enough for a row of their own before the others, and none much smaller than it was
+        in_row = fit * 1.25 > (0.7 if self.tall else 0.95)
+        large *= fit if in_row else 1.0
+        # the others go off to the back, into a row as wide as the picture; a great many only turn pale
+        rest = sorted((i for i in range(len(items)) if i not in front), key=lambda i: spots[i][0])
+        behind, long = row(rest, 0.3)
+        apart = (830.0 if self.tall else 1600.0) / max(1e-6, long)
+        small = min(0.5 * max(s[2] for s in spots), apart)
+        away = in_row and small >= 30.0
         for i, it in enumerate(items):
             (x, y, size), last = spots[i], it.ways[-1]
             done = last.f + last.d + last.bounce
             if i in front:
                 k = front.index(i)
                 go = max(f - 2 + self.s(0.25) * k / n, done)
-                x2, y2, s2 = (got["x"] + (k - (n - 1) / 2) * each, FOOT + 34.0, large) if in_row else (x, y, 1.22 * size)
+                x2, y2, s2 = (mid + steps[k] * large, FOOT + 50.0, large) if in_row else (x, y, 1.22 * size)
                 turn = 0.0 if in_row else last.turn
                 way = Way(go, self.s(0.45), (x, y), (x2, y2), min(y, y2) - 130.0, (size, s2), turn, last.turn - turn, y2, 1.0,
                           bounce=self.s(0.2))  # fmt: skip
             else:
                 it.pale = (f - 2, self.s(0.4))
-                x2, y2, s2 = (x, 640.0 + 0.45 * (y - 640.0), 0.80 * size) if in_row else (x, y, size)
-                way = Way(max(f - 2, done), self.s(0.45), (x, y), (x2, y2), min(y, y2) - 1.0, (size, s2), last.turn, 0.0, y2, 1.0)
+                k = rest.index(i)
+                x2, y2, s2 = (mid + behind[k] * apart, 646.0 + 8 * (k % 2), small) if away else (x, y, size)
+                roll = -120.0 if away else 0.0
+                way = Way(max(f - 4, done), self.s(0.6), (x, y), (x2, y2), min(y, y2) - (30.0 if away else 1.0), (size, s2),
+                          last.turn - roll, roll, y2, 1.0)  # fmt: skip
             it.ways.append(way)
             it.other.append(self.lower(way))
             spots[i] = (x2, y2, s2)
             next(t for t in self.set.things if t.pose is it).row = y2
+        self.closer(f, 1.10)
         if step.get("value") is not None or step.get("label"):
             self.wipe(f - self.s(GONE_S) - 1)
-            self.write(step, f, -800.0, 330.0, 250.0)
+            self.fixed(self.write(step, f, -800.0, 300.0, 230.0, mid=True))
+
+    def fixed(self, words: list[Words]) -> None:
+        """They stay where they are in the picture while the camera goes closer."""
+        for w in words:
+            w.x, w.par = w.x - self.at * SKY, 0.0
+
+    def closer(self, f: float, zoom: float) -> None:
+        """Slowly nearer until the next thing happens: a counted crowd lies still, the picture does not."""
+        after = [float(self.on[s["word"]]) for s in self.later if s["do"] != "count"]
+        until = min([t for t in after if t > f], default=1.25 * self.set.frames) - self.s(0.15)
+        f0 = max([f + self.s(0.2), *(m.f1 for m in self.set.moves[-1:])])
+        if until - f0 > self.s(0.6):
+            self.set.moves.append(Move(f0, until, self.at, zoom))
 
     def do_label(self, step: dict, f: float) -> None:
         self.do_number(step, f)
 
     def do_number(self, step: dict, f: float) -> None:
+        if step["of"] in self.pair:
+            return self.weigh(step, f)
         if self.there.get(step["of"], {}).get("over"):
             return self.above(step, f)
         self.wipe(f - self.s(GONE_S) - 1)
@@ -910,17 +1184,36 @@ def beside(steps: Sequence[dict]) -> dict[str, tuple[int, int]]:
     return {id_: (k, len(row)) for row in rows for k, id_ in enumerate(row)}
 
 
+def compared(steps: Sequence[dict]) -> dict[str, dict]:
+    """The things that stand in one row, each with the one number that is said of it, when all these numbers say the same
+    of them ("a bus costs ..., a car costs ..."). Empty when they do not, or when anything else happens in the scene."""
+
+    def of(s: dict) -> tuple[str, bool, tuple[str, ...]]:
+        fmt = s["format"]
+        money, words = fmt["before"].strip("~<"), (s.get("label") or {}).get("words", [])
+        return money, "%" in fmt["after"], () if money else tuple(w.lower().rstrip("s") for w in words)
+
+    row = beside(steps)
+    said = {id_: [s for s in steps if s["of"] == id_ and s["do"] == "number"] for id_ in row}
+    if not row or any(s["of"] not in row or s["do"] not in ("show", "beside", "number") for s in steps):
+        return {}
+    if any(len(v) != 1 or not v[0].get("size") for v in said.values()):
+        return {}
+    one = {id_: v[0] for id_, v in said.items()}
+    return one if len({of(s) for s in one.values()}) == 1 and any(of(next(iter(one.values())))) else {}
+
+
 def box_of(w: Words, cam: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Left, top, right and bottom of the words in the picture at each moment of ``cam``."""
-    l, u, _ = seen(w.x + w.box[0], w.y + w.box[1], cam[0], cam[1], w.par)
-    r, d, _ = seen(w.x + w.box[2], w.y + w.box[3], cam[0], cam[1], w.par)
+    l, u, _ = seen(w.x + w.box[0], w.y + w.box[1], cam, w.par)
+    r, d, _ = seen(w.x + w.box[2], w.y + w.box[3], cam, w.par)
     return l, u, r, d
 
 
 def clear(way: Way, t: np.ndarray, cam: np.ndarray, walls: list, wide: float) -> bool:
     x, y, h = way.at(t)
     y = np.where(t > way.f + way.d, y - 16.0, y)  # the small hop
-    x, y, z = seen(x, y - 0.40 * h, cam[0], cam[1])
+    x, y, z = seen(x, y - 0.40 * h, cam)
     r = h * z * wide + ROOM
     for l, u, rt, d, there in walls:
         if (there & (np.hypot(x - np.clip(x, l, rt), y - np.clip(y, u, d)) < r)).any():
@@ -951,7 +1244,7 @@ def spread(
     cand = rng.permutation(np.stack([x, rng.uniform(*ys, 9000)], 1))
     if keep is not None:
         cand = cand[((cand[:, 0] - keep[0]) / keep[1]) ** 2 + ((cand[:, 1] - 815.0) / 78.0) ** 2 > 1]
-    flat = cand * np.array([1.0, 1.6])  # the ground is seen at a slant
+    flat = cand * np.array([1.0, 1.6 if n >= 40 else 1.2])  # the ground is seen at a slant
     chosen = [0]
     far = np.hypot(*(flat - flat[0]).T)
     for _ in range(n - 1):

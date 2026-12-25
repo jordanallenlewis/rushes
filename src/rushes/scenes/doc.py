@@ -20,11 +20,14 @@ What a step can ``do``:
 - ``beside``: another one beside the last, and nothing is claimed; ``fresh``: the stage is cleared for it;
 - ``count``: as many of them as the number says; ``share``: "nine out of ten" of them stay, the rest step back;
 - ``number``: a number that is not a count of the picture; ``label``: words for it;
-- ``map`` / ``place``: a map with the first place, and every next one; ``bar``: one more value of a chart.
+- ``map`` / ``place``: a map with the first place, and every next one; ``bar``: one more value of a chart. What the values
+  are of is read from the sentence of the first one (`headed`) and written over the chart.
 
 `problems` says in plain words what is wrong with a document; `resolve` reads the numbers and words into it for `build`.
 
 Invariants:
+- A chart says what its values are of, in the words that were said, or there is none.
+  Test: tests/test_scenes_doc.py::test_a_chart_says_what_it_is_of
 - A number or a name that was not said is refused, and so is one shown before it is said. Test: tests/test_scenes_doc.py::test_nothing_that_was_not_said
 - An arrow stands only where the words say one thing leads to the next. Test: tests/test_scenes_doc.py::test_an_arrow_needs_the_words
 - Every picture but the first comes out of one that is on the stage. Test: tests/test_scenes_doc.py::test_nothing_comes_from_nowhere
@@ -139,6 +142,24 @@ def text_of(words: Sequence[Y.Word], i: int, j: int) -> list[str]:
     return [re.sub(r"^[^\w$£€]+|[^\w%]+$", "", w.text) for w in words[i : j + 1]]
 
 
+def headed(doc: dict, words: Sequence[Y.Word]) -> dict[str, tuple[int, int]] | None:
+    """What the chart of ``doc`` is about, as words: its ``subject``, and what a percentage is ``of`` where that is said.
+    Empty when nobody says it, None without a chart."""
+    first = next((s for s in doc["steps"] if s["do"] == "bar"), None)
+    if first is None:
+        return None
+    if not isinstance(first["number"], list) or not isinstance(a := _number(first["number"], words, False), Y.Amount):
+        return {}
+    if (got := Y.subject(words, a)) is None:
+        return {}
+    return {"subject": got, **({"of": a.label} if a.label and "%" in a.format["after"] else {})}
+
+
+def opens(doc: dict, words: Sequence[Y.Word]) -> int:
+    """The word a scene begins on: that of its first picture, or the one that says what its chart is about."""
+    return min([doc["steps"][0]["word"], *(headed(doc, words) or {}).get("subject", ())[:1]])
+
+
 def problems(doc: Any, words: Sequence[Y.Word]) -> list[str]:
     """What is wrong with ``doc``, each with its place; empty when it can be drawn."""
     import jsonschema  # noqa: PLC0415
@@ -235,6 +256,8 @@ def problems(doc: Any, words: Sequence[Y.Word]) -> list[str]:
             there = [of]  # a crowd takes the whole stage
         elif do in ("show", "next", "beside") and of not in there:
             there = [*there, of][-ROW:]
+    if not found and headed(doc, words) == {}:
+        found.append("the words do not say what the values of the chart are of")
     return found[:8]
 
 
@@ -285,8 +308,12 @@ def resolve(doc: dict, words: Sequence[Y.Word]) -> dict:
             out["place"] = {"lon": p.lon, "lat": p.lat, "land": p.land}  # a country lights up when it is named itself
             out.setdefault("label", {"words": text_of(words, p.i, p.j), "on": list(range(p.i, p.j + 1))})
         steps.append(out)
+    objects = {k: {"kind": "icon", **v} for k, v in doc["objects"].items()}
+    for name, (i, j) in (headed(doc, words) or {}).items():
+        of = next(s["of"] for s in doc["steps"] if s["do"] == "bar")
+        objects[of][name] = {"words": text_of(words, i, j), "word": i}
     return {
-        "objects": {k: {"kind": "icon", **v} for k, v in doc["objects"].items()},
+        "objects": objects,
         "steps": steps,
         "sources": list(dict.fromkeys(sources)),
     }

@@ -62,6 +62,30 @@ def test_a_ship_stays_on_the_water(tmp_path):
     assert made.film.stage is not None and made.film.stage.set.ground == "water"
 
 
+def test_the_ship_is_drawn_beside_the_coast(tmp_path):
+    made, _ = trip(SHIP, tmp_path)
+    t = made.film.trip
+
+    def dry(f):
+        p = t.pose(f)
+        x, y = np.meshgrid(np.linspace(-0.45, 0.45, 9) * t.aspect * p.h + p.x, np.linspace(-0.5, 0.0, 4) * p.h + p.y)
+        return relief.dry(t.view(f).back(x.ravel(), y.ravel()), t.middle).mean()
+
+    fs = range(30, t.frames, 3)
+    assert np.mean([dry(f) for f in fs]) < 0.2  # its line alone goes along the coast nearly all the time
+    beside, t.beside = t.beside, np.array([[0.0, 0.0, 0.0, 1.0]])
+    assert np.mean([dry(f) for f in fs]) > 0.25
+    t.beside = beside
+
+
+def test_an_upright_map_is_turned_so_that_the_way_fills_it(tmp_path):
+    made, _ = trip(SHIP, tmp_path, size=(360, 640))
+    t = made.film.trip
+    assert abs(t.head) > 0.2
+    way = t.view(t.frames - 1)(t.way)[:, :2]
+    assert np.ptp(way[:, 1]) > 0.3 * t.high and np.ptp(way[:, 0]) > 0.4 * t.wide
+
+
 def test_the_land_is_where_it_is():
     paper, per = LOOKS["paper"], 6.0
     box = (-60.0, -70.0, 60.0, 40.0)

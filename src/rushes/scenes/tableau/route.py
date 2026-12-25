@@ -30,7 +30,7 @@ from .. import shapes as S
 from ..build import evenly, travel
 from . import film, letters, relief, vehicles
 from .cut import Cutout
-from .direct import ALOFT, FOOT, GONE_S, HORIZON, UNIT, Pose, Window, glide, number, out, rock, settle
+from .direct import ALOFT, FOOT, GONE_S, HORIZON, UNIT, Cam, Pose, Window, glide, number, out, rock, settle
 from .look import Look, rgb
 
 LONG = 2100.0  # from the eye to what it looks at
@@ -40,6 +40,7 @@ LEAST = 11.0  # degrees across the picture at the end: the land is not known fin
 CLOSE = 0.40  # of the width at the end is seen at the start
 CRANE_S, LEAD_S = 1.15, 0.50  # the camera rises so long, and so long before the first name
 NAME, NUMBER = 50.0, 190.0  # heights of a capital
+FLAT = Cam(960.0, 1.0, 0.0)  # no camera: what is placed is already where it is seen
 GAP = 16.0  # between a name and what is near it
 POINTS = 700
 MOST = 32e6  # pixels of one sheet of the map
@@ -62,10 +63,16 @@ class View:
     pitch: float
     cx: float
     cy: float
+    head: float = 0.0  # how far the map is turned, clockwise
+
+    @property
+    def _turn(self) -> np.ndarray:
+        c, s = math.cos(self.head), math.sin(self.head)
+        return np.array([[c, -s], [s, c]])
 
     def __call__(self, p: np.ndarray) -> np.ndarray:
         """Where points of the map are in the picture, and how much smaller things are there (x, y, scale)."""
-        q = (np.asarray(p, float).reshape(-1, 2) - (self.x, self.y)) * self.per
+        q = (np.asarray(p, float).reshape(-1, 2) - (self.x, self.y)) @ self._turn.T * self.per
         z = np.maximum(LONG - q[:, 1] * math.cos(self.pitch), 1.0)
         return np.stack([self.cx + LONG * q[:, 0] / z, self.cy + LONG * q[:, 1] * math.sin(self.pitch) / z, LONG / z], 1)
 
@@ -74,7 +81,8 @@ class View:
         dy = np.asarray(y, float) - self.cy
         v = dy * LONG / np.maximum(LONG * math.sin(self.pitch) + dy * math.cos(self.pitch), 1.0)
         z = LONG - v * math.cos(self.pitch)
-        return np.stack([self.x + (np.asarray(x, float) - self.cx) * z / LONG / self.per, self.y + v / self.per], -1)
+        q = np.stack(np.broadcast_arrays((np.asarray(x, float) - self.cx) * z / LONG / self.per, v / self.per), -1)
+        return q @ self._turn + (self.x, self.y)
 
     @property
     def horizon(self) -> float:
@@ -84,10 +92,12 @@ class View:
         """From the pixels of a sheet of ``box`` (``per`` a degree) to those of the picture (``k`` a unit)."""
         s, c, u = math.sin(self.pitch), math.cos(self.pitch), self.per
         to = np.array([[1 / per, 0, box[0] - self.x], [0, 1 / per, box[1] - self.y], [0, 0, 1]])
+        round_ = np.eye(3)
+        round_[:2, :2] = self._turn
         eye = np.array(
             [[LONG * u, -self.cx * c * u, self.cx * LONG], [0, LONG * s * u - self.cy * c * u, self.cy * LONG], [0, -c * u, LONG]]
         )
-        return np.diag([k, k, 1.0]) @ eye @ to
+        return np.diag([k, k, 1.0]) @ eye @ round_ @ to
 
 
 @dataclass
@@ -146,6 +156,9 @@ class Trip:
     tall: tuple[float, float] = (0.0, 0.0)  # its height at the start and at the end of the way
     facts: list[dict] = field(default_factory=list)
     last: tuple[float, float, float] = (0.0, 0.0, 1.0)  # x, y and units a degree of the last view
+    head: float = 0.0  # how far the map is turned in it
+    # how far what travels is beside its way, in its heights, and how much smaller, where the land is near: when, x, y, size
+    beside: np.ndarray = field(default_factory=lambda: np.array([[0.0, 0.0, 0.0, 1.0]]))
     leaves: float = 0.0  # when it leaves the first place and comes to the last
     comes: float = 0.0
     _goes: Any = None
@@ -175,14 +188,15 @@ class Trip:
         per0 = per1 / CLOSE if self._goes is not None else per1
         cx, cy, pitch = self.wide / 2, self.high / 2, PITCH
         per = math.exp(math.log(per0) * (1 - u) + math.log(per1) * u)
+        head = self.head * u
         here = np.array(self.last[:2])
         if self._goes is not None:  # what travels is in the middle first, and in the end where the last view has it
-            end = View(*here, per1, PITCH, cx, cy)(self.way[-1:])[0, :2]
+            end = View(*here, per1, PITCH, cx, cy, self.head)(self.way[-1:])[0, :2]
             if f > self.comes:
                 more = 0.7 * PUSH * _on((f - self.comes) / max(1.0, self.frames - self.comes))
                 end = end + (np.array([cx, 0.56 * self.high]) - end) * more
             spot = np.array([cx, 0.62 * self.high]) * (1 - u) + end * u
-            here = self.at(self.far(f)) - View(0.0, 0.0, per * slow, PITCH, cx, cy).back(*spot)
+            here = self.at(self.far(f)) - View(0.0, 0.0, per * slow, PITCH, cx, cy, head).back(*spot)
         a, b = self.rises
         if b > a and f < b:  # up from the ground
             v = glide((f - a) / (b - a))
@@ -191,8 +205,8 @@ class Trip:
             per *= 2.4 ** (1 - v)
             spot = np.array(self.start[:2]) * (1 - v) + np.array([cx, 0.62 * self.high]) * v
             cy = self.start[1] * (1 - v) + cy * v
-            here = self.at(self.far(f)) - View(0.0, 0.0, per * slow, pitch, cx, cy).back(*spot)
-        return View(float(here[0]), float(here[1]), per * slow, pitch, cx, cy)
+            here = self.at(self.far(f)) - View(0.0, 0.0, per * slow, pitch, cx, cy, head).back(*spot)
+        return View(float(here[0]), float(here[1]), per * slow, pitch, cx, cy, head)
 
     def facing(self, f: float) -> float:
         """1: to the right, -1: to the left, between them while it turns round."""
@@ -230,6 +244,11 @@ class Trip:
             up = up * h / 330.0 if f >= b else up
         if not self.turns:
             turn = 0.0
+        dx, dy, less = (float(np.interp(f, self.beside[:, 0], self.beside[:, k])) for k in (1, 2, 3))
+        if f < b:
+            v = glide((f - a) / (b - a))
+            dx, dy, less = dx * v, dy * v, 1 + (less - 1) * v
+        x, y, h = float(x) + dx * h, float(y) + dy * h, h * less
         flip = math.copysign(max(0.07, abs(side)), side)
         low = 6.0 * (1 if b <= a else glide((f - a) / (b - a)))  # it covers the end of its thread
         lift = 0.0
@@ -284,7 +303,7 @@ class Planner:
             t.rider, t.ship, t.aspect = rider[0], icon in sea.SHIPS, rider[2]
             t.aloft, t.turns = vehicles.flies(icon), vehicles.has_front(icon)
             t.tall = tuple(
-                min(0.27 * self.h, 0.21 * self.w / rider[2]) * v for v in ((0.85, 0.52) if self.h > self.w else (0.70, 0.40))
+                min(0.27 * self.h, 0.21 * self.w / rider[2]) * v for v in ((1.10, 1.0) if self.h > self.w else (0.70, 0.40))
             )  # type: ignore[assignment]
         if start is not None:
             t.start = start
@@ -297,6 +316,10 @@ class Planner:
         if legs:
             self._go(words)
         self._last()
+        if legs:
+            self._sides()
+        if t.ship:
+            self._off_shore()
         self._names()
         t.flash = min((float(on[s["word"]]) for s in steps if s["do"] == "number"), default=1e9)
         for s in steps:
@@ -317,11 +340,16 @@ class Planner:
             ys.append(float(s))
         t.comes = xs[-1]
         t._goes = PchipInterpolator([*xs, xs[-1] + 20 * fps], [*ys, 1.0])
-        # which way it points: the way it goes for the next third of a second; short bends do not turn it round
+
+    def _sides(self) -> None:
+        """Which way it points at any time, as it is seen."""
+        t = self.trip
+        # the way it goes for the next third of a second; short bends do not turn it round
         fs = np.arange(math.floor(t.leaves), math.ceil(t.comes) + 1)
-        x = t.at(t.far(fs))[:, 0]
+        steps = [t.view(f)(t.at(np.clip(t.far(np.array([f - 0.5, f + 0.5])), 0, 1)))[:, 0] / t.view(f).per for f in fs]
+        x = np.cumsum([b - a for a, b in steps])
         x = np.convolve(np.pad(x, 6, mode="edge"), np.ones(13) / 13, mode="valid")
-        least = 0.05 * float(np.ptp(t.way[:, 0])) + 1e-6
+        least = 0.05 * float(np.ptp(x)) + 1e-6
         side, low, high, since = 0, x[0], x[0], fs[0]
         for f, v in zip(fs, x):
             if side >= 0 and v > high:
@@ -337,26 +365,66 @@ class Planner:
             if (side == 1 and v >= high) or (side == -1 and v <= low):
                 since = f
         if not t._turns:
-            t._turns = [(-1e9, 1 if t.way[-1, 0] >= t.way[0, 0] else -1)]
+            t._turns = [(-1e9, 1 if x[-1] >= x[0] else -1)]
+
+    def _off_shore(self) -> None:
+        """A ship is drawn far larger than it is, so on its line it would lie over every coast it passes: it keeps to the
+        side where there is water, and is smaller where there is little."""
+        t = self.trip
+        a = np.radians(np.arange(0, 360, 30))
+        spots = [(0.0, 0.0), *((r * math.cos(v), 0.8 * r * math.sin(v)) for r in (0.3, 0.6, 0.9, 1.25, 1.6) for v in a)]
+        ways = np.array([(x, y, s) for s in (1.0, 0.8, 0.62) for x, y in spots])
+        u, v = np.meshgrid(np.linspace(-0.47, 0.47, 9), np.linspace(-0.62, 0.0, 5))
+        hull = np.stack([u.ravel() * t.aspect, v.ravel()], 1)  # what of it is in the water, and the lower part of its load
+        fs = np.arange(math.floor(t.rises[0]), t.frames + 2.0, 2.0)
+        dear = 0.30 * np.hypot(ways[:, 0], ways[:, 1]) + 1.1 * (1 - ways[:, 2])
+        step = np.hypot(*(ways[:, None, :2] - ways[None, :, :2]).transpose(2, 0, 1)) + 1.5 * np.abs(
+            ways[:, None, 2] - ways[None, :, 2]
+        )
+        move, cost, came = np.where(step > 0.75, np.inf, 0.55 * step), dear.copy(), []
+        for f in fs:
+            p = t.pose(f)
+            assert p is not None
+            at = np.array([p.x, p.y]) + (hull[None] * ways[:, None, 2:] + ways[:, None, :2]) * p.h
+            view = t.view(f)
+            land = relief.dry(view.back(at[..., 0], np.maximum(at[..., 1], view.horizon + 5)), t.middle).mean(1)
+            total = cost[:, None] + move
+            came.append(total.argmin(0))
+            there = t.far(f) > 0.999  # where it stays it is looked at: large, and rather farther from the line
+            cost = total.min(0) + 0.2 * (dear + (2.5 * (1 - ways[:, 2]) if there else 0.0) + 4.2 * land)
+        row = [int(np.argmin(cost))]
+        for c in reversed(came[1:]):
+            row.append(int(c[row[-1]]))
+        path = np.pad(ways[row[::-1]], ((7, 7), (0, 0)), mode="edge")
+        soft = np.stack([np.convolve(path[:, k], np.hanning(17)[1:-1] / 8, "valid") for k in range(3)], 1)
+        t.beside = np.concatenate([fs[:, None], soft], 1)
 
     def _last(self) -> None:
-        """The last view: all of the way, with room for names."""
+        """The last view. The map is turned when the way then fills the picture much better, and never upside down."""
+        best = 0.0
+        for turn in (0, 15, -15, 30, -30, 45, -45, 60, -60):
+            got = self._all(math.radians(turn))
+            if (worth := got[2] * (1 - 0.0045 * abs(turn)) * (1 if turn == 0 else 0.87)) > best:
+                best, self.trip.last, self.trip.head = worth, got, math.radians(turn)
+
+    def _all(self, head: float) -> tuple[float, float, float]:
+        """The view of all of the way, with room for names."""
         t = self.trip
         pts = t.way[:: max(1, len(t.way) // 160)]
-        side, top = (0.12 if self.h > self.w else 0.17) * self.w, 0.24 * self.h
+        side, top = (0.12 if self.h > self.w else 0.17) * self.w, (0.20 if self.h > self.w else 0.24) * self.h
         room = (side, top, self.w - side, min(self.floor - 0.09 * self.h, 0.80 * self.h))
         (x, y), per = (pts.min(0) + pts.max(0)) / 2, 8.0
         cx, cy = self.w / 2, self.h / 2
         for _ in range(60):
-            q = View(float(x), float(y), per, PITCH, cx, cy)(pts)
+            q = View(float(x), float(y), per, PITCH, cx, cy, head)(pts)
             lo, hi = q[:, :2].min(0), q[:, :2].max(0)
             much = min((room[2] - room[0]) / max(hi[0] - lo[0], 1e-3), (room[3] - room[1]) / max(hi[1] - lo[1], 1e-3))
             per = min(per * min(1.25, much), self.w / LEAST)
-            mid = View(float(x), float(y), per, PITCH, cx, cy).back(
+            mid = View(float(x), float(y), per, PITCH, cx, cy, head).back(
                 (lo[0] + hi[0]) / 2 + cx - (room[0] + room[2]) / 2, (lo[1] + hi[1]) / 2 + cy - (room[1] + room[3]) / 2
             )
             x, y = np.array([x, y]) * 0.4 + mid * 0.6
-        t.last = (float(x), float(y), float(per / self.wider))
+        return float(x), float(y), float(per / self.wider)
 
     # ------------------------------------------------------------------------------------------- where words can stand
     def _walls(self, f: np.ndarray) -> tuple[list[View], np.ndarray, list[np.ndarray]]:
@@ -463,6 +531,7 @@ class Planner:
         fs = np.unique(np.concatenate([np.arange(max(0.0, f), t.frames, 3.0), [t.frames - 1.0]]))
         views, box, ways = self._walls(fs)
         tags = [_strip(n, v, g) for n in t.names for v, g in zip(views, fs) if g >= n.f]
+        inner = np.stack(np.meshgrid(np.linspace(0.05, 0.95, 7), np.linspace(0.05, 0.95, 7)), -1).reshape(-1, 2)
         whole = np.vstack([v(t.way[::4])[:, :2] for v in views[:: max(1, len(views) // 6)]])
         for size in (NUMBER, 160.0, 130.0, 104.0):
             small = 58.0 if big else 70.0
@@ -487,6 +556,9 @@ class Planner:
                     cost = (
                         0.35 * abs((r[0] + r[2]) / 2 - self.w / 2) + 0.25 * abs((r[1] + r[3]) / 2 - self.h / 2) - min(gap, 90.0)
                     )
+                    q = views[-1].back(*(r[:2] + inner * (r[2:] - r[:2])).T)
+                    cost += 260 * relief.dry(q, t.middle).mean()  # in the open sea if there is any, and not off the map
+                    cost += 600 * (q[:, 1] > relief.SOUTH - 16).mean()
                     if best is None or cost < best[0]:
                         best = (cost, x, y)
             if best is None:
@@ -603,7 +675,8 @@ class Film(film.Film):
         return out
 
     # -------------------------------------------------------------------------------------------- the land
-    def _land(self, v: View) -> np.ndarray:
+    def _land(self, v: View, behind: np.ndarray | None = None) -> np.ndarray:
+        """The map as it is seen; far away it fades into what is ``behind`` it."""
         rows = self.sheets
         want = v.per * self.k
         sea_ = tuple(float(c) * 255 for c in rgb(self.look.sea[0]))
@@ -624,17 +697,23 @@ class Film(film.Film):
                 img = got if part >= 1 else cv2.addWeighted(img, 1 - part, got, part, 0)
             last = per
         assert img is not None
-        y = v.back(np.full(self.h, v.cx), np.maximum(np.arange(self.h) / self.k, v.horizon + 1))[:, 1]
+        across = [0.0, self.trip.wide] if v.head else [v.cx]  # along a row it changes evenly
+        y = np.stack([v.back(np.full(self.h, x), np.maximum(np.arange(self.h) / self.k, v.horizon + 1))[:, 1] for x in across], 1)
+        if v.head:
+            y = y[:, :1] + (y[:, 1:] - y[:, :1]) * np.linspace(0, 1, self.w)[None]
         fade = np.clip(np.maximum((relief.NORTH - y) / 28.0, (y - relief.SOUTH) / 22.0), 0, 1)
+        # round the pole there is water, and in the south ice
+        far = rgb(self.look.sea[0]) if y.mean() < 0 else rgb(self.look.sky[1])
         if fade.any():
-            rows = np.flatnonzero(fade)
-            part = (fade[rows] ** 2 * (3 - 2 * fade[rows]))[:, None, None].astype(np.float32)
-            img[rows] = (img[rows] * (1 - part) + rgb(self.look.sky[1]) * 255 * part + 0.5).astype(np.uint8)
+            rows = np.flatnonzero(fade.any(1))
+            part = (fade[rows] ** 2 * (3 - 2 * fade[rows]))[..., None].astype(np.float32)
+            img[rows] = (img[rows] * (1 - part) + far * 255 * part + 0.5).astype(np.uint8)
         if v.pitch < PITCH - 1e-6:  # far away it fades into the sky
             y = np.arange(self.h) / self.k - v.cy
             z = 1 - y * math.cos(v.pitch) / np.maximum(LONG * math.sin(v.pitch) + y * math.cos(v.pitch), 1.0)
             fade = np.clip((z - 1.9) / 5.0, 0, 1)[:, None, None] ** 0.7
-            img = (img * (1 - fade) + rgb(self.look.sky[1]) * 255 * fade + 0.5).astype(np.uint8)
+            under = rgb(self.look.sky[1]) * 255 if behind is None else behind
+            img = (img * (1 - fade) + under * fade + 0.5).astype(np.uint8)
         return img
 
     def _light(self, img: np.ndarray, v: View, t: float) -> None:
@@ -728,7 +807,7 @@ class Film(film.Film):
         if (p := trip.pose(t)) is not None and trip.rider is not None:
             self._lies(img, p, t)
             thing = film.Thing(trip.rider, 0.0, lambda _: None)
-            level, m, _ = self._place(thing, p, 960.0, 1.0, t / fps)
+            level, m, _ = self._place(thing, p, FLAT, t / fps)
             self._put(img, self.levels[trip.rider][level], m)
             if self.stage is not None and self.stage.waves and (left := 1 - self._new(t)) > 0:
                 self._before(img, v, t, left)
@@ -751,7 +830,7 @@ class Film(film.Film):
         a, b = self.trip.rises
         up = 1.0 if t >= b else glide((t - a) / (0.5 * (b - a)))
         if up < 1 and not self.trip.ship and not self.trip.aloft:
-            self._shadow([img], self.trip.rider, "stand", p, 960.0, 1.0, 1 - up)
+            self._shadow([img], self.trip.rider, "stand", p, FLAT, 1 - up)
         src = self.soft[self.trip.rider]
         h, w = src.shape
         s = p.h * self.k / film.SOFT
@@ -790,9 +869,9 @@ class Film(film.Film):
     def _before(self, img: np.ndarray, v: View, t: float, much: float) -> None:
         """The water before the ship sinks into the sea of the map."""
         assert self.stage is not None
-        cx, z = self.stage.set.camera(t)
+        cam = self.stage.set.camera(t)
         s = self.stage.waves[-1]
-        x, y, zoom = film.seen(s.x + s.drift * t, s.y, cx, z, s.par)
+        x, y, zoom = film.seen(s.x + s.drift * t, s.y, cam, s.par)
         r, win = zoom / film.land.WIDE, self.stage.win
         y += 90.0 * (1 - much)
         self._put(img, s.rgba, np.array([[r, 0, (x - win.x) * self.k], [0, r, (y - win.y) * self.k]], np.float64), much)
@@ -801,22 +880,23 @@ class Film(film.Film):
         """The camera leaves the stage: the hills sink behind the edge of the land, and the ground becomes the map."""
         stage, k, trip = self.stage, self.k, self.trip
         assert stage is not None
-        cx, z = stage.set.camera(t)
-        shift, win = v.horizon - HORIZON, stage.win
+        cam = stage.set.camera(t)
+        new, win = self._new(t), stage.win
+        # the hills stand where the land fades out, which is nearer than the horizon
+        shift = v.horizon - HORIZON + 0.36 * new * LONG * math.tan(v.pitch)
         img = stage.sky.copy()
-        if v.horizon > -60:
+        if v.horizon > -60 - 0.36 * LONG * math.tan(v.pitch):
             for s in stage.strips:
-                x, y, zoom = film.seen(s.x + s.drift * t, s.y, cx, z, s.par)
+                x, y, zoom = film.seen(s.x + s.drift * t, s.y, cam, s.par)
                 r = zoom / film.land.WIDE
                 self._put(img, s.rgba, np.array([[r, 0, (x - win.x) * k], [0, r, (y + shift) * k]], np.float64))
         top = math.floor(max(0.0, v.horizon) * k)
-        ground = self._land(v)
-        new = self._new(t)
+        ground = self._land(v, img)
         if new < 1:
             old = img.copy()
-            stage._ground(old, cx, z, 0.0)
+            stage._ground(old, cam, 0.0)
             for s in stage.waves[:-1]:
-                stage._wave(old, s, t, cx, z)
+                stage._wave(old, s, t, cam)
             at = math.floor((HORIZON - win.y) * k)
             old = cv2.resize(old[at:], (self.w, self.h - top), interpolation=cv2.INTER_LINEAR)
             ground[top:] = cv2.addWeighted(old, 1 - new, ground[top:], new, 0)
@@ -828,7 +908,7 @@ class Film(film.Film):
                     continue
                 p.h, p.sx = p.h * (gone if th.kind == "item" else 1.0), p.sx
                 p.sy *= gone if th.kind != "item" else 1.0
-                level, m, under = stage._place(th, p, cx, z, t / trip.fps)
+                level, m, under = stage._place(th, p, cam, t / trip.fps)
                 stage._put(img, stage.levels[th.art][level], m, under=under)
         return img
 

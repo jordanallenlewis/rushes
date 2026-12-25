@@ -3,6 +3,8 @@ import copy
 import pytest
 
 from rushes.scenes import doc, plan
+from rushes.scenes import doc as D
+from rushes.scenes import say as Y
 from tests.scene_words import TEXTS, timed
 
 
@@ -70,3 +72,30 @@ def test_an_arrow_needs_the_words():
 def test_things_that_only_follow_each_other_get_no_arrow(text):
     got = plan.scene_for(timed(text))
     assert got is None or not {"next", "become"} & {s["do"] for s in got[0]["steps"]}
+
+
+def test_a_chart_says_what_it_is_of():
+    def about(text):
+        words = timed(text)
+        amounts = [x for x in Y.found(words) if isinstance(x, Y.Amount)]
+        years = [x for x in Y.found(words) if isinstance(x, Y.Year)]
+        doc = {
+            "objects": {"c": {"kind": "chart"}},
+            "steps": [
+                {"word": a.i0, "do": "bar", "of": "c", "number": [a.i0, a.i1], "label": [y.i0, y.i1]}
+                for a, y in zip(amounts, years)
+            ],
+        }
+        wrong = D.problems(doc, words)
+        got = {} if wrong else D.resolve(doc, words)["objects"]["c"]
+        return [" ".join(got[k]["words"]) for k in ("subject", "of") if k in got], wrong, D.opens(doc, words)
+
+    made = "In 2010, solar made four percent of the town's power. In 2018 it was seventeen percent."
+    assert about(made) == (["solar", "of the town's power"], [], 2)
+    assert about("The average rent was $900 in 2010. In 2020 it was $1,400.")[0] == ["average rent"]
+    assert about("In 1990 there were four hundred whales. In 2020 there were nine hundred whales.")[0] == ["whales"]
+    got, wrong, _ = about("In 2010 it was four percent. In 2018 it was seventeen percent.")
+    assert not got and "what the values of the chart are of" in wrong[0]
+    assert not [
+        s for s in plan.choose(timed("In 2010 it was 4 percent. In 2018 it was 17 percent."), enough=0.0) if "years" in s.why
+    ]

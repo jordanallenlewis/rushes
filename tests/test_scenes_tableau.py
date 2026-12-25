@@ -37,7 +37,9 @@ def scene(root, name, look="paper", size=SMALL, **kw):
 def build(root, s, part, look="paper", size=SMALL, **kw):
     needs = wanted(s.doc, part, size)
     kinds = ["many" if n.many else "takes" if n.takes else "one" for n in needs]
-    got = [P.Picture(n.id, f"{k}.png", "test", None, "", "") for n, k in zip(needs, kinds, strict=True)]
+    got = [
+        P._drawn(n) if n.rolls else P.Picture(n.id, f"{k}.png", "test", None, "", "") for n, k in zip(needs, kinds, strict=True)
+    ]
     return make(s.doc, part, s.t1, 99.0, 30.0, LOOKS[look], size, root, needs, got, 0.85, **kw), part, s
 
 
@@ -52,7 +54,7 @@ def test_words_stay_clear_on_every_frame(root, name, look):
     # the same check does see something in the way
     w = max(made.film.set.words, key=lambda w: w.size)
     cam = made.film.set.camera(w.f + 20)
-    x, y, _ = direct.seen(w.x + w.box[2] / 2, w.y - w.size / 2, *cam, direct.SKY)
+    x, y, _ = direct.seen(w.x + w.box[2] / 2, w.y - w.size / 2, cam, direct.SKY)
     at = direct.Pose((x - 960) / cam[1] + cam[0], (y - direct.HORIZON) / cam[1] + direct.HORIZON + 40, 80.0)
     art = next(iter(made.film.art))
     made.film.set.things.append(direct.Thing(art, 1.0, lambda t: at if abs(t - w.f - 20) < 1 else None))
@@ -76,7 +78,7 @@ def test_columns_are_as_high_as_what_was_said(root, size):
     made, *_ = build(root, s, words[s.i0 : s.i1 + 1], size=size)
     said = [x["value"] for x in D.resolve(s.doc, words[s.i0 : s.i1 + 1])["steps"]]
     end = made.f1 - made.f0 - 1
-    bars = [th.pose(end) for th in made.film.set.things if th.art.startswith("column:")]
+    bars = [th.pose(end) for th in made.film.set.things if th.art.startswith("column:") and th.art != "column:line"]
     assert len(bars) == len(said) >= 3
     for p, v in zip(bars, said, strict=True):
         assert p.h / bars[0].h == pytest.approx(v / said[0], rel=0.01) and p.y == p.ground
@@ -110,17 +112,36 @@ def test_a_number_said_twice_is_not_twice_as_many(root):
     assert len([th for th in made.film.set.things if isinstance(th.pose, direct.Item)]) == 12
 
 
-def test_side_by_side_nothing_is_larger_than_the_words_say(root):
+@pytest.mark.parametrize("size", [SMALL, UPRIGHT])
+def test_side_by_side_each_stands_as_high_as_its_number(root, tmp_path, size):
+    words = timed("A new bus costs four hundred thousand dollars but a car costs thirty thousand dollars.")
+    s = plan.choose(words, most=1, enough=0)[0]
+    part = words[s.i0 : s.i1 + 1]
+    needs = wanted(s.doc, part, size)
+    assert needs and all(n.rolls for n in needs)  # drawn, so that the wheels can turn
+    got = P.make({"generate": {"enabled": False}}, tmp_path, needs, LOOKS["paper"], "")
+    made = make(s.doc, part, s.t1, 99.0, 30.0, LOOKS["paper"], size, tmp_path, needs, got, 0.85)
+    stage, end = made.film.set, made.f1 - made.f0 - 1
+    stacks = [th.pose(end).h for th in stage.things if th.art.startswith("column:") and th.art != "column:line"]
+    assert len(stacks) == 2 and stacks[0] / stacks[1] == pytest.approx(400 / 30)  # thirteen and a third, not thirteen
+    bodies = [th.pose for th in stage.things if th.art.endswith(":body")]
+    assert [b(end).ground - b(end).y for b in bodies] == [0, 0] and bodies[0](end).x < bodies[1](end).x
+    assert [792 - b(end).y for b in bodies] == pytest.approx(stacks)  # and each stands on its own
+    # a wheel turns by as much as it goes: no sliding
+    wheel, f = next(th for th in stage.things if th.art.endswith(":wheel")), 1.0
+    a, b = wheel.pose(f), wheel.pose(f + 2)
+    assert abs(b.x - a.x) > 1 and abs(np.radians(b.turn - a.turn)) * a.h / 2 == pytest.approx(abs(b.x - a.x), rel=0.01)
+    assert {"$400,000", "$30,000"} <= {w.text for w in stage.words}
+    assert len({w.size for w in stage.words if w.role == "number"}) == 1
+
+
+def test_a_hundred_times_the_price_and_a_word_with_a_tail(root):
     words = timed("A bicycle costs three hundred dollars but a car costs thirty thousand dollars.")
     s = plan.choose(words, most=1, enough=0)[0]
     for size in (SMALL, UPRIGHT):
         made, *_ = build(root, s, words[s.i0 : s.i1 + 1], size=size)
-        end = made.f1 - made.f0 - 1
-        a, b = (th.pose(end) for th in made.film.set.things if not th.art.startswith("column:"))
-        assert a.h == pytest.approx(b.h) and (a.x < b.x if size == SMALL else a.y < b.y)
-        costs = [w for w in made.film.set.words if w.role == "number"]
-        assert len({w.size for w in costs}) == 1
-        assert {"$300", "$30,000"} <= {w.text for w in made.film.set.words}
+        names = [w for w in made.film.set.words if w.text in ("bicycle", "car")]
+        assert len(names) == 2 and len({w.y for w in names}) == 1
 
 
 def test_the_whole_crowd_goes_in(root):

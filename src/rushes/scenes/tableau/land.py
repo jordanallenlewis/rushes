@@ -237,7 +237,7 @@ def _words(scene: Set) -> Callable[..., int]:
     still = np.abs(np.gradient(cam[0])) < 6  # while the camera goes by, words may slide over the sun
 
     def behind(x: float, y: float, wide: float, high: float, par: float, drift: float = 0.0, rest: bool = False) -> int:
-        l, u, _ = seen(x + drift * t, y, cam[0], cam[1], par)
+        l, u, _ = seen(x + drift * t, y, cam, par)
         near = [
             (t >= w.f - 8) & (t <= w.until + 8) & (l < r + 30) & (l + wide > a - 30) & (u < d + 24) & (u + high > b - 24)
             for w, a, b, r, d in walls
