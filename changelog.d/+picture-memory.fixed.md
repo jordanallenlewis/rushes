@@ -1,0 +1,1 @@
+Making a picture with the local scene model no longer fills the computer's memory: it needs about 1.5 GB of it instead of more than 12 GB, and the picture for a seed stays the same. A machine with too little memory is told before the download and before the run.
