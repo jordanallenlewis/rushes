@@ -7,11 +7,13 @@ changes: a version goes in as an ordinary edit, when somebody chooses it.
 
 Invariants:
 - A free service on this computer or a paired one comes first; one that may cost money or is elsewhere is only used when
-  it is named, and never for a program or an agent. Test: tests/test_make_picture.py::test_local_first_and_nothing_paid_unasked,
-  tests/test_made_safety.py::test_no_program_spends_money
+  it is named. Test: tests/test_make_picture.py::test_local_first_and_nothing_paid_unasked
+- No program and no agent starts one that may cost money. Test: tests/test_made_safety.py::test_no_program_spends_money
 - What is offered was looked at, and a doubt is said in one sentence. Test: tests/test_make_picture.py::test_a_doubt_is_said
-- Stopping ends the work at the service too, whenever it comes, and keeps what is finished. Test:
-  tests/test_make_picture.py::test_stop_ends_the_work_and_keeps_what_is_there, ::test_stop_while_it_is_asked, ::test_stop_during_the_check
+- Stopping ends the work at the service too, and keeps what is finished.
+  Test: tests/test_make_picture.py::test_stop_ends_the_work_and_keeps_what_is_there
+- That holds while the service still takes the request. Test: tests/test_make_picture.py::test_stop_while_it_is_asked
+- And while a version is looked at. Test: tests/test_make_picture.py::test_stop_during_the_check
 """
 
 from __future__ import annotations

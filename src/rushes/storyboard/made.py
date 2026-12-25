@@ -10,8 +10,9 @@ page, a terminal, an agent) reads the same file, so all of them see work that so
 Invariants:
 - A picture the history of the edits names keeps its file when it is deleted, so an undo still finds it.
   Test: tests/test_storyboard_made.py::test_a_deleted_picture_an_undo_needs_is_kept
-- One that an undo brought back into the video is no deleted one any more, and ``restore`` brings back any other whose
-  file is still there. Test: tests/test_storyboard_made.py::test_an_undo_brings_a_deleted_picture_back_whole, ::test_a_deleted_picture_can_be_restored
+- One that an undo brought back into the video is no deleted one any more.
+  Test: tests/test_storyboard_made.py::test_an_undo_brings_a_deleted_picture_back_whole
+- ``restore`` brings back any other whose file is still there. Test: tests/test_storyboard_made.py::test_a_deleted_picture_can_be_restored
 - One the video shows now is not deleted. Test: tests/test_storyboard_made.py::test_a_picture_in_the_video_is_not_deleted
 - Work whose process is gone is not under way for ever. Test: tests/test_storyboard_made.py::test_work_that_lost_its_process_is_over
 """

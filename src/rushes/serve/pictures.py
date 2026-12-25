@@ -6,8 +6,8 @@ Choosing a version is no request of this kind: it is an ordinary edit of the sto
 
 Invariants:
 - The page sees work a terminal or an agent started, and can stop it. Test: tests/test_serve_pictures.py::test_work_of_another_process_shows
-- What cannot work is refused before a process starts, with the reason, and what a process says reaches the page.
-  Test: tests/test_serve_pictures.py::test_what_cannot_work_is_said_at_once, ::test_what_a_process_says_reaches_the_page
+- What cannot work is refused before a process starts, with the reason. Test: tests/test_serve_pictures.py::test_what_cannot_work_is_said_at_once
+- What a process says reaches the page. Test: tests/test_serve_pictures.py::test_what_a_process_says_reaches_the_page
 - Pressed twice, a part is not made twice at the same time. Test: tests/test_serve_pictures.py::test_pressed_twice_is_one_job
 """
 
