@@ -66,6 +66,7 @@ def test_a_stranger_makes_the_example_into_a_signed_off_video_and_a_second_versi
     assert lengths[0] > 20 and 0.2 < lengths[0] - lengths[1] < 2  # one word shorter
     looks = [a.get("of") for t, a in calls if t == "rushes_look"]
     assert looks.count("draft") == 2 and "video" in looks  # it looked before it signed, both times
-    said = [(run / f"versions/{n}/out/captions.srt").read_text().lower().replace("\n", " ") for n in (1, 2)]
+    srt = [(run / f"versions/{n}/out/captions.srt").read_text().lower().splitlines() for n in (1, 2)]
+    said = [" ".join(line for line in text if line and "-->" not in line and not line.isdigit()) for text in srt]
     assert "short sample take" in said[0] and "short sample take" not in said[1] and "short take" in said[1]
     assert len(list((run / "versions").glob("[0-9]*"))) == 2

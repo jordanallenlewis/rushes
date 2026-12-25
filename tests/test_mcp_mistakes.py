@@ -70,12 +70,14 @@ async def _mistakes(it: Clumsy) -> list[str]:  # noqa: PLR0915 - one story
     assert (await it.until(env["next"], "rushes_project"))["data"]["take"] == "harbour"
     env = await it.wrong("rushes_look", {"take": "harbour", "of": "everything"})
     assert "of" not in env["next"][0]["args"]
-    assert (await it.until(env["next"], "rushes_look", of="recording", file="take.mp4"))["data"]["pictures"]
+    assert env["next"][0]["fill"] == ["of"] and "recording" in env["error"]["message"]  # it names what there is
+    look = {**env["next"][0]["args"], "of": "recording", "file": "take.mp4"}
     done.append("wrong argument")
 
     # 4 out of order: approve what was never made; the steps lead over making and reading it to the approval
     env = await it.wrong("rushes_storyboard_approve", {**take, "seen": "0123abcd"})
     assert (await it.until(env["next"], "rushes_storyboard_approve", most=9))["ok"]
+    assert (await it.call("rushes_look", look))["data"]["pictures"]  # the look of 3, now that the recording was read
     done.append("approval before a storyboard")
 
     # 5 stale: the storyboard changed after it was read
