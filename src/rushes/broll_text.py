@@ -8,8 +8,8 @@ still covers the clip's text.
 So the captions stage reads the text in the lower part of each B-roll clip (OCR of a few frames, ``span_text``) and,
 for every B-roll span whose text meets the captions' columns, raises the baseline of every cue over that span just
 enough to clear it (``lift_for_text``). One baseline per span, so the captions do not jump while the clip plays; never
-higher than ``MAX_LIFT`` above the default and never into an overlay or large spoken words. When something else of the clip is under the cues
-there (a headline, a drawing, a face), they go to the first place, higher up or at the top of the frame
+higher than ``MAX_LIFT`` above the default and never into an overlay or large spoken words. When something else of the
+clip is under the cues there (a headline, a drawing, a face), they go to the first place, higher up or at the top of the frame
 (``TOP_BASELINE``, #433), where the clip surely shows nothing (``rushes.broll_room``); with no such place they stay on
 that baseline, or at the bottom, and carry a warning. Without an OCR engine nothing moves and
 ``captions.json`` says so (``placement.text_probe``).
