@@ -510,16 +510,16 @@ def _publish_no_replace_by_dir_fd(temporary: str, filename: str, slug: str, dire
         raise ProfileExistsError(f"Profile '{slug}' already exists") from e
 
 
-def _carried(old: str, new: str, own: set[str]) -> str:
+def _carried(old: Path, new: str, own: set[str]) -> str:
     """``new`` with what the file before it (``old``) holds that a draft of the studio cannot show: rules learned from
     corrections, transitions, locks, targets, style notes, rules that are switched off, and where each came from.
     ``own``: the keys the draft decides."""
     from .profile_edit import _set_in_table, toml_key, toml_value  # noqa: PLC0415
 
     try:
-        was = tomllib.loads(old)
-    except tomllib.TOMLDecodeError:
-        return new
+        was = tomllib.loads(read_text_shared(old))
+    except ValueError as e:  # not TOML, or not text: saving over it would lose what it holds
+        raise ProfileBuilderError(f"{old.name} cannot be read, so nothing was saved: repair it in a text editor") from e
     whence, off = was.pop("provenance", {}), (was.get("style") or {}).pop("off", {})
     had, has = profiles.flatten(was), profiles.flatten(tomllib.loads(new))
     lines = new.splitlines()
@@ -584,7 +584,7 @@ def save_profile(
         return _publish(text, root, slug, overwrite)
     with alone(candidate):  # a rule changed at the same moment is carried over, or finds the new file
         own = {*_overrides(_normalise(given)), *(keys or {}), *cleared, "name", "description", "extends"}
-        text = _carried(candidate.read_text(encoding="utf-8"), text, own)
+        text = _carried(candidate, text, own)
         snapshot(candidate, "the profile builder replaced it")
         return _publish(text, root, slug, overwrite)
 

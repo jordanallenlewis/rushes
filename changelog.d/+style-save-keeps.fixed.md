@@ -1,1 +1,1 @@
-Saving a profile again from the sliders in the studio keeps what they cannot show: learned rules, transitions, locks, targets and style notes.
+Saving a profile again from the sliders in the studio keeps what they cannot show: learned rules, transitions, locks, targets and style notes. This also holds for a file that an editor saved with a byte order mark. A file that cannot be read is no longer saved over: you get an error, and the file stays as it is.

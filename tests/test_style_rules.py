@@ -511,6 +511,36 @@ def test_only_what_was_taken_back_leaves_the_file(tmp_path, monkeypatch) -> None
     assert not {"render.width", "brand_values.font"} & now.keys() and now["render.height"] == 720
 
 
+def test_a_byte_order_mark_costs_no_rule_when_the_studio_saves(tmp_path, monkeypatch) -> None:
+    """Some editors put three bytes in front of a file. The profile loads with them, so a save has to read it too."""
+    from rushes.profile_builder import defaults, save_profile
+
+    monkeypatch.setenv("RUSHES_DATA", str(tmp_path / "data"))
+    given = {**defaults(), "name": "Mine", "base_profile": "talking-head"}
+    path = save_profile(given, directory=tmp_path, keys={})
+    text = 'locks = ["cut.max_pause"]\n' + path.read_text(encoding="utf-8")
+    text += '\n[transitions]\ncut = { style = "none" }\n\n[style.off]\n"graphics.hold" = 3.0\n'
+    path.write_text(text, encoding="utf-8-sig", newline="\r\n")
+    save_profile(given, directory=tmp_path, overwrite=True, keys={"captions.size": 0.07}, cleared=[])
+    now = P.load("mine", [str(tmp_path)])
+    assert now.get("locks") == ["cut.max_pause"] and now.get("transitions.cut") == {"style": "none"}
+    assert now.get("style.off") == {"graphics.hold": 3.0} and now.get("captions.size") == 0.07
+
+
+@pytest.mark.parametrize("broken", [b'locks = ["cut.max_pause"\n', b'# caf\xe9\nlocks = ["cut.max_pause"]\n'])
+def test_a_file_that_cannot_be_read_is_not_saved_over(tmp_path, monkeypatch, broken) -> None:
+    from rushes.profile_builder import ProfileBuilderError, defaults, save_profile
+
+    monkeypatch.setenv("RUSHES_DATA", str(tmp_path / "data"))
+    monkeypatch.setattr("rushes.cache._on_windows", lambda: False)
+    given = {**defaults(), "name": "Mine", "base_profile": "talking-head"}
+    path = save_profile(given, directory=tmp_path, keys={})
+    path.write_bytes(broken)
+    with pytest.raises(ProfileBuilderError, match="cannot be read"):
+        save_profile(given, directory=tmp_path, overwrite=True, keys={}, cleared=[])
+    assert path.read_bytes() == broken
+
+
 @pytest.mark.parametrize("header", ["[[cards.sources]]", "[[ cards.sources ]]  # mine"])
 def test_a_rule_before_a_list_of_tables_goes_off_on_and_back(mine, header) -> None:
     source = f'{header}\nphrase = "the paper"\nurl = "https://example.com"\n\n'
