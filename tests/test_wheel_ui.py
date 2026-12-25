@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -162,7 +163,7 @@ def test_without_node_the_wheel_is_built_without_the_studio_and_says_so(tmp_path
     monkeypatch.delenv("RUSHES_UI_BUILD", raising=False)
     assert hb.ui_dist(_ui(tmp_path), prebuilt=False, npm=None) is None
     said = capsys.readouterr().err
-    assert "WARNING" in said and "without the studio" in said and "Node.js 22 or newer" in said
+    assert "WARNING" in said and "without the studio" in said and "Node.js 22.12 or newer" in said
     assert "everything else works" in said
 
 
@@ -182,7 +183,7 @@ def test_a_release_never_goes_out_without_the_studio(tmp_path, monkeypatch):
     (root / "ui" / "dist").mkdir()
     (root / "ui" / "dist" / "index.html").write_text("<!doctype html>")  # an old build does not count
     monkeypatch.setenv("RUSHES_UI_BUILD", "require")
-    with pytest.raises(RuntimeError, match="Node.js 22 or newer"):
+    with pytest.raises(RuntimeError, match="Node.js 22.12 or newer"):
         hb.ui_dist(root, prebuilt=False, npm=None)
 
 
@@ -196,13 +197,44 @@ def test_the_studio_can_be_left_out_and_a_wrong_word_is_refused(tmp_path, monkey
 
 
 @pytest.mark.parametrize(
-    ("said", "good"), [("v22.0.0", True), ("v24.1.0\n", True), ("v18.19.1", False), ("", False), ("what", False)]
+    ("said", "good"),
+    [
+        *(("v22.12.0", True), ("v22.24.0\n", True), ("v24.1.0\n", True), ("v25.0.0-nightly2026", True)),
+        *(("v22.0.0", False), ("v22.4.0", False), ("v22.11.0", False), ("v18.19.1", False), ("", False), ("what", False)),
+    ],
 )
 def test_an_old_node_counts_as_none(said, good, monkeypatch):
     hb = _hook(monkeypatch)
     monkeypatch.setattr(hb.shutil, "which", lambda name: f"/bin/{name}")
     monkeypatch.setattr(hb.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 0, said, ""))
     assert hb.find_npm() == ("/bin/npm" if good else None)
+
+
+def test_the_node_that_is_asked_for_is_the_one_the_locked_tools_need(monkeypatch):
+    """One number: the build hook, the words of Rushes, ui/package.json, and what the build tools in the lock file say."""
+    from rushes import firstaid
+
+    hb = _hook(monkeypatch)
+    lock = json.loads((ROOT / "ui" / "package-lock.json").read_text(encoding="utf-8"))["packages"]
+    least = f">={hb.NODE_MIN[0]}.{hb.NODE_MIN[1]}"
+    assert hb.NEED == firstaid.NODE
+    assert json.loads((ROOT / "ui" / "package.json").read_text(encoding="utf-8"))["engines"]["node"] == least
+    assert lock[""]["engines"]["node"] == least
+    for tool in ("vite", "rolldown"):  # what `npm run build` starts
+        wants = lock[f"node_modules/{tool}"]["engines"]["node"]
+        assert f"{least}.0" in wants, f"{tool} wants {wants}"
+
+
+@pytest.mark.parametrize(
+    ("said", "cache"), [("npm error code EACCES\n", True), ("SyntaxError: no export named styleText\n", False)]
+)
+def test_a_failed_npm_step_speaks_of_the_cache_only_when_that_is_the_cause(said, cache, monkeypatch):
+    hb = _hook(monkeypatch)
+    monkeypatch.setattr(hb.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 1, "", said))
+    with pytest.raises(RuntimeError) as e:
+        hb._npm("npm", ["run", "build"], Path(), Path("/c"))
+    text = str(e.value)
+    assert ("npm_config_cache" in text) == ("chown" in text) == cache and "RUSHES_UI_BUILD=skip" in text and said.strip() in text
 
 
 def test_every_workflow_that_builds_a_wheel_demands_the_studio():

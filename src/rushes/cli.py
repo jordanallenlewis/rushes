@@ -3725,10 +3725,11 @@ def main(argv: list[str] | None = None) -> int:
     try:
         args = build_parser().parse_args(raw)
         code = int(args.fn(args) or 0)
-        sys.stdout.flush()
+        if sys.stdout is not None:  # rushes stages >&-
+            sys.stdout.flush()
         return code
-    except BrokenPipeError as e:
-        if _reader_gone():
+    except OSError as e:
+        if _reader_gone(e):
             return 141
         err = _as_error(e)
     except (Exception, KeyboardInterrupt) as e:  # noqa: BLE001
@@ -3740,15 +3741,28 @@ def main(argv: list[str] | None = None) -> int:
     return EXIT[err.envelope_kind]
 
 
-def _reader_gone() -> bool:
+def _reader_gone(e: OSError) -> bool:
     """``rushes doctor | head``: whoever read our output has seen enough. Not so when another program's pipe broke."""
+    import errno  # noqa: PLC0415
     import select  # noqa: PLC0415
 
-    with contextlib.suppress(OSError, ValueError, AttributeError):  # no poll on Windows, no descriptor in a test
-        poll = select.poll()
-        poll.register(sys.stdout.fileno(), select.POLLOUT)
-        if any(events & select.POLLERR for _, events in poll.poll(0)):
-            os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())  # what is left goes nowhere
+    if not isinstance(e, BrokenPipeError) and not (sys.platform == "win32" and e.errno == errno.EINVAL):  # its broken pipe
+        return False
+    with contextlib.suppress(OSError, ValueError, AttributeError):  # stdout closed, or without a descriptor in a test
+        out = sys.stdout.fileno()
+        if sys.platform == "win32":  # no poll there: only another write tells
+            gone = False
+            if stat.S_ISFIFO(os.fstat(out).st_mode):
+                try:
+                    os.write(out, b"\n")
+                except OSError:
+                    gone = True
+        else:
+            poll = select.poll()
+            poll.register(out, select.POLLOUT)
+            gone = any(events & select.POLLERR for _, events in poll.poll(0))
+        if gone:
+            os.dup2(os.open(os.devnull, os.O_WRONLY), out)  # what is left goes nowhere
             return True
     return False
 

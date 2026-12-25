@@ -96,3 +96,38 @@ def test_the_values_of_the_build_switch_are_all_there():
     assert modes
     for mode in re.findall(r'"(\w+)"', modes[1]):
         assert re.search(rf"^\| `{mode}`", PAGE, re.M), mode
+
+
+def _commands(text: str) -> list[str]:
+    """Every command of Rushes on a page: whole lines of its code blocks, and between backticks."""
+    blocks = re.findall(r"^[ \t]*```(?:bash|powershell)\n(.*?)^[ \t]*```", text, re.S | re.M)
+    lines = [x for b in blocks for x in re.sub(r"\\\n\s*", " ", b).splitlines()]
+    prose = re.sub(r"^[ \t]*```.*?^[ \t]*```", "", text, flags=re.S | re.M)
+    lines += [" ".join(x.split()) for x in re.findall(r"`([^`]+)`", prose)]
+    start = r"\s*(?:uv run |uvx |docker run .*?ghcr\.io/\S*/)?rushes(?::\S+)? ([^<:\s].*)"
+    return [m[1].partition(" #")[0].strip() for x in lines if (m := re.match(start, x))]
+
+
+@pytest.mark.parametrize("page", ["how-to/install.md", "how-to/nightly.md", "tutorials/first-video.md"])
+def test_every_command_on_the_page_exists(page, capsys):
+    import shlex
+
+    from rushes.cli import build_parser
+
+    found = _commands((ROOT / "docs" / page).read_text(encoding="utf-8"))
+    assert found, page
+    for command in found:
+        if command == "review":  # the name of the command, in a sentence
+            continue
+        try:
+            build_parser().parse_args(shlex.split(command))
+        except SystemExit as e:
+            assert e.code in (0, None), f"rushes {command}\n{capsys.readouterr().err}"
+
+
+def test_the_page_says_what_the_container_has():
+    """The image has the studio's pages but not the part that serves them, so it is no way to get the studio."""
+    extras = re.search(r'^ARG EXTRAS="(.+)"$', (ROOT / "Dockerfile").read_text(encoding="utf-8"), re.M)
+    assert extras and "serve" not in extras[1].split(",")
+    assert "The studio and the parts for a graphics card are not in it" in _section("the-container")
+    assert "container" not in _section("from-git-without-node")

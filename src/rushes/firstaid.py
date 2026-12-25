@@ -19,6 +19,7 @@ import subprocess
 import sys
 import urllib.error
 import urllib.parse
+from collections.abc import Callable
 from http.client import HTTPException, IncompleteRead
 from pathlib import Path
 from typing import Any
@@ -97,6 +98,9 @@ def ffmpeg_warnings(ffmpeg: dict[str, Any]) -> list[str]:
         out.append(f"ffmpeg {version} is too old: install ffmpeg {FFMPEG_MIN} or newer ({INSTALL_PAGE}#ffmpeg-is-too-old)")
     if (ffmpeg.get("filters") or {}).get("ass") is False:
         out.append(f"this ffmpeg cannot draw captions (it has no libass): {no_captions().fix}")
+    encoders, working = ffmpeg.get("encoders") or [], ffmpeg.get("working_encoders") or {}
+    if encoders and "libx264" not in encoders and not any(ok for name, ok in working.items() if name.startswith("h264")):
+        out.append(f"this ffmpeg cannot write H.264 (it has no libx264): {INSTALL_PAGE}#fedora-unknown-encoder-libx264")
     return out
 
 
@@ -255,13 +259,17 @@ def explain(e: BaseException, url: str = "") -> RushesError | None:
 
 
 # ---------------------------------------------------------------------------------- commands for this very installation
-# Not matched: a command that names its own python or environment already (``fit`` ran before), and one for another computer.
+# Only a command of Rushes: with a part of it in brackets, or one of the few other packages that Rushes itself tells people
+# to install. Any other "pip install" is somebody's text (what is said in a recording, a file of theirs) and stays.
 _PIP = re.compile(
-    r"(?<![\w/\\.\"-])(?<!-m )(?:uv |python3? -m )?pip install (?!--python )(?![^)\n]* on the worker)(?P<up>-U |--upgrade )?"
-    r"(?P<what>[\"']?rushes(?:\[(?P<extras>[\w, -]+)\])?[\"']?)?"
+    r"(?<![\w/\\.\"-])(?<!-m )(?:uv |python3? -m )?pip install (?![^)\n]* on the worker)(?P<up>-U |--upgrade )?"
+    r"(?:(?P<what>[\"']?rushes\[(?P<extras>[\w, -]+)\][\"']?)|(?=\"nvidia-|--force-reinstall --no-deps |\"earshot @ ))"
 )
 _IN_IMAGE = re.compile(rf"(?:Run )?{_PIP.pattern}(?: in the Rushes environment and restart Rushes\.)?")
-_PLAYWRIGHT = re.compile(r"(?<!-m )\bplaywright install\b")
+_PLAYWRIGHT = re.compile(r"(?<=&& )playwright install\b")
+_ELSEWHERE = re.compile(
+    r"(?:\bOn [^\n]{1,80}, run|\bOn the other computer|\bremote worker): [^\n]*$"
+)  # what follows is for another computer
 
 
 def _python() -> str:
@@ -272,16 +280,28 @@ def _python() -> str:
     return f'& "{exe}"' if sys.platform == "win32" else f'"{exe}"'
 
 
-def _uv_receipt() -> dict[str, Any]:
-    """What ``uv tool install`` was asked for: ``{"name": "rushes", "extras": [...]}``, with a url for an own build."""
+def _uv_receipt() -> list[dict[str, Any]]:
+    """What ``uv tool install`` was asked for, Rushes first and then every ``--with``: ``{"name": "rushes", "extras":
+    [...]}``, with a url for an own build."""
     import tomllib  # noqa: PLC0415
 
     try:
         with open(Path(sys.prefix) / "uv-receipt.toml", "rb") as f:
             wanted = tomllib.load(f)["tool"]["requirements"]
-        return next(r for r in wanted if r.get("name") == "rushes")
-    except (OSError, ValueError, KeyError, TypeError, AttributeError, StopIteration):
-        return {}
+        return sorted((dict(r) for r in wanted), key=lambda r: r["name"] != "rushes")
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+
+
+def _uv_again(names: list[str]) -> str | None:
+    """The ``uv tool install`` that adds the parts ``names`` and keeps what is there (it replaces the whole choice), or
+    None where that takes more than names and versions: a build of one's own, a folder, a marker."""
+    rows = _uv_receipt()
+    if not rows or rows[0]["name"] != "rushes" or any(set(r) - {"name", "extras", "specifier"} for r in rows):
+        return None
+    rows[0]["extras"] = sorted({*(rows[0].get("extras") or []), *names})
+    asked = [r["name"] + (f"[{','.join(e)}]" if (e := r.get("extras")) else "") + r.get("specifier", "") for r in rows]
+    return " --with ".join(f'"{x}"' for x in asked)
 
 
 def method() -> str:
@@ -315,11 +335,8 @@ def _install(m: re.Match[str], how: str) -> str:
     head = {"pipx": "pipx runpip rushes install "}.get(how)
     if how == "uvx" and names:
         return f'uvx --from "rushes[{",".join(names)}]" rushes'
-    if how == "uv" and names:
-        have = _uv_receipt()
-        if have and not set(have) - {"name", "extras", "specifier"}:
-            both = sorted({*(have.get("extras") or []), *names})
-            return f'uv tool install "rushes[{",".join(both)}]{have.get("specifier", "")}"'
+    if how == "uv" and names and (again := _uv_again(names)):
+        return f"uv tool install {again}"
     if head is None:
         if importlib.util.find_spec("pip"):
             head = f"{_python()} -m pip install "
@@ -329,15 +346,19 @@ def _install(m: re.Match[str], how: str) -> str:
 
 
 def fit(text: str) -> str:
-    """``text`` with its ``pip install`` commands as they work for this installation."""
+    """``text`` with the ``pip install`` commands of Rushes in it as they work for this installation."""
     if "pip install" not in text and "playwright install" not in text:
         return text
     how = method()
     if how not in ("pipx", "uv", "uvx", "docker", "pip") or (how == "pip" and _active()):
         return text  # a source checkout, the desktop app, or pip in its active environment: right as it is
-    text = (_IN_IMAGE if how == "docker" else _PIP).sub(lambda m: _install(m, how), text)
+
+    def here(m: re.Match[str], command: Callable[[], str]) -> str:
+        return m[0] if _ELSEWHERE.search(m.string, 0, m.start()) else command()
+
+    text = (_IN_IMAGE if how == "docker" else _PIP).sub(lambda m: here(m, lambda: _install(m, how)), text)
     if how != "docker":
-        text = _PLAYWRIGHT.sub(lambda m: f"{_python()} -m playwright install", text)
+        text = _PLAYWRIGHT.sub(lambda m: here(m, lambda: f"{_python()} -m playwright install"), text)
     if sys.platform == "win32":  # the PowerShell that Windows brings knows no &&
         text = text.replace(" && ", "; ")
     return text

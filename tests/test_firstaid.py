@@ -226,8 +226,9 @@ def test_the_container_says_that_the_part_is_not_in_it(installed):
     assert "pip install" not in firstaid.fit(ASR) and "not in the container" in firstaid.fit(ASR)
 
 
-def test_a_tool_of_the_environment_is_started_from_it(installed):
+def test_a_tool_of_the_environment_is_started_from_it(installed, monkeypatch):
     installed("pipx")
+    monkeypatch.setattr(firstaid.sys, "platform", "linux")  # PowerShell's && has a test of its own
     assert firstaid.fit(BOTH) == "pipx runpip rushes install 'rushes[cards]' && /env/bin/python -m playwright install chromium"
 
 
@@ -282,6 +283,9 @@ def _caps(**ffmpeg):
     [
         ({"version": "ffmpeg version 5.1.8-0+deb12u1 Copyright"}, "ffmpeg 5.1.8-0+deb12u1 is too old: install ffmpeg 6 or newer"),
         ({"filters": {"ass": False}}, "cannot draw captions"),
+        ({"encoders": ["h264_vaapi"], "working_encoders": {"h264_vaapi": False}}, "cannot write H.264"),
+        ({"encoders": ["h264_nvenc"], "working_encoders": {"h264_nvenc": True}}, ""),
+        ({"encoders": ["libx264"], "working_encoders": {"libx264": True}}, ""),
         ({"version": "ffmpeg version 6.0 Copyright"}, ""),
         ({"version": "ffmpeg version N-113456-gabcdef Copyright"}, ""),
     ],
@@ -367,6 +371,54 @@ def test_a_command_for_another_computer_stays(how, installed):
     installed(how)
     for text in ("(pip install -U rushes on the worker machine)", "run pip install 'rushes[asr]' on the worker machine"):
         assert firstaid.fit(text) == text
+
+
+@pytest.mark.parametrize("how", ["pipx", "uv", "uvx", "pip", "docker"])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "On mac-mini, run: python -m pip install 'rushes[gpu]'",
+        "The step runs here. On Jane's PC (2), run: python -m pip install 'rushes[gpu]'",
+        'asr: remote worker: faster-whisper is not installed: pip install "rushes[asr]"',
+        "On the other computer: install the matte extra (pip install 'rushes[matte]')",
+        "So you type pip install numpy, and then playwright install, and it works.",
+        'He says "pip install rushes" and then pip install -U rushes, and python -m pip install torch.',
+    ],
+)
+def test_words_of_people_and_steps_for_another_computer_stay(how, text, installed):
+    installed(how)
+    assert firstaid.fit(text) == text
+
+
+def test_only_the_step_after_the_other_computers_line_is_changed(installed):
+    installed("pipx")
+    text = f"On mac-mini, run: {BOTH}\n{ASR}"
+    assert (
+        firstaid.fit(text)
+        == f'On mac-mini, run: {BOTH}\nfaster-whisper is not installed: pipx runpip rushes install "rushes[asr]"'
+    )
+
+
+@pytest.mark.parametrize("how", ["pipx", "pip"])
+def test_the_few_other_packages_that_rushes_names_go_to_its_own_environment(how, installed, monkeypatch):
+    from rushes.engines.asr import CT2_CUDA_FIX
+    from rushes.generate.earshot_sfx import INSTALL
+    from rushes.hardware import opencv_conflict
+
+    installed(how)
+    monkeypatch.setattr(firstaid.importlib.util, "find_spec", lambda name: object())
+    head = {"pipx": "pipx runpip rushes install ", "pip": "/env/bin/python -m pip install "}[how]
+    for text in (CT2_CUDA_FIX, INSTALL, opencv_conflict(["opencv-python", "opencv-contrib-python"])):
+        assert "pip install " in text and firstaid.fit(text) == text.replace("pip install ", head, 1), text
+
+
+def test_uv_keeps_the_packages_beside_rushes(installed, tmp_path):
+    installed("uv")
+    row = "[tool]\nrequirements = [{ name = 'cowsay', specifier = '==6.1' }, { name = 'rushes', extras = ['serve'] }, %s]\n"
+    (tmp_path / "uv-receipt.toml").write_text(row % "{ name = 'httpx', extras = ['http2'] }")
+    assert firstaid.fit(ASR).endswith('uv tool install "rushes[asr,serve]" --with "cowsay==6.1" --with "httpx[http2]"')
+    (tmp_path / "uv-receipt.toml").write_text(row % "{ name = 'mine', directory = '/x' }")  # more than a name can say
+    assert "uv tool install" not in firstaid.fit(ASR) and "/env/bin/python" in firstaid.fit(ASR)
 
 
 def test_the_studio_step_of_pipx_takes_no_kept_build(installed, monkeypatch):
@@ -495,6 +547,30 @@ def test_a_reader_that_goes_away_is_no_fault():
     err = p.stderr.read()
     p.wait(60)
     assert b"Traceback" not in err and b"wrong inside" not in err
+
+
+def test_a_reader_that_goes_away_is_known_on_windows_too(monkeypatch):
+    """There a broken pipe is "Invalid argument", and nothing but another write tells whose pipe it was."""
+    from rushes import cli
+
+    error = OSError(errno.EINVAL, "Invalid argument")
+    assert not cli._reader_gone(error)
+    monkeypatch.setattr(sys, "platform", "win32")
+    for gone in (True, False):
+        r, w = os.pipe()
+        with open(w, "w", encoding="utf-8") as out:
+            monkeypatch.setattr(sys, "stdout", out)
+            if gone:
+                os.close(r)
+            assert cli._reader_gone(error) == gone
+            assert not cli._reader_gone(OSError(errno.ENOENT, "No such file"))
+        if not gone:
+            os.close(r)
+
+
+def test_a_command_without_any_output_open_still_does_its_work(monkeypatch):
+    monkeypatch.setattr(sys, "stdout", None)
+    assert main(["stages"]) == 0
 
 
 def test_doctor_without_ffprobe_fails_as_it_says(monkeypatch, capsys):

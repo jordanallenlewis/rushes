@@ -83,6 +83,7 @@ from .engines.remote import (
 from .engines.room import Gate
 from .engines.room import need_mib as need_mib_of
 from .events import relay
+from .firstaid import fit
 
 STREAM_HEARTBEAT_S = 5.0  # detects a disconnected streaming client promptly even when an engine is quiet
 CANCEL_GRACE_S = 10.0  # cooperative child cancellation before a stuck runtime is terminated
@@ -1777,7 +1778,7 @@ def _stream_run(worker: Worker, msg: dict, write: Callable[[dict], None]) -> Non
         try:
             result.append(worker.run(msg, lines.put, controls.append))
         except EngineError as e:
-            err = {"kind": e.kind, "message": e.message, "fix": e.fix}
+            err = {"kind": e.kind, "message": fit(e.message), "fix": fit(e.fix)}  # for how Rushes is installed here
             if isinstance(e, ProviderCreationError):
                 err["provider_creation_failed"] = True  # optional field: the client may ask again after a pause
             if getattr(e, "own_work", False):
@@ -1862,7 +1863,7 @@ def make_server(worker: Worker, host: str, port: int, tls: ssl.SSLContext | None
                 self.wfile.write(body)
 
         def _err(self, code: int, e: EngineError) -> None:
-            self._json(code, {"ok": False, "error": {"kind": e.kind, "message": e.message, "fix": e.fix}})
+            self._json(code, {"ok": False, "error": {"kind": e.kind, "message": fit(e.message), "fix": fit(e.fix)}})
 
         def _gate(self) -> bool:
             worker.last_request = time.monotonic()
