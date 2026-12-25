@@ -48,15 +48,17 @@ if TYPE_CHECKING:
 SCRATCH, RANGES, USED = "scratch", "ranges", "used.json"
 DEFAULT_RANGES_GB = 5.0
 NAMELESS_S = 3600.0  # a scratch file that names no process (older versions) is a leftover when untouched for this long
-# Only names Rushes itself makes: foreground-<pid>-0003.mkv, skin-<pid>-..., an engine's folder
-# matte-birefnet-pid<pid>-ab12cd34 (older versions: matte-birefnet-ab12cd34), .<range>.mkv.<pid>.tmp
-_KINDS = "asr|audiotag|bokeh|cards|depth|encode|face|frames|graphics|matte|matte_finish|qa_alpha|skin"  # the engine families
+# Only names Rushes itself makes: foreground-<pid>-0003.mkv, skin-<pid>-..., an engine's folder of any family, a plugin's
+# too, matte-birefnet-pid<pid>-ab12cd34, .<range>.mkv.<pid>.tmp
 _OWNER = re.compile(
-    rf"^(?:ff-progress|(?:{_KINDS})-[\w.-]+)-pid(\d{{1,9}})-\w{{8}}$"
-    r"|^(?:foreground|matte-refine|skin|bokeh|mezz)-(\d{1,9})(?:-[\w.-]+)?\.mkv$"
+    r"^\w+-.+-pid(\d{1,9})-\w{8}$"
+    r"|^(?:foreground|matte-refine|skin|bokeh|mezz|spokentype-look)-(\d{1,9})(?:-[\w.-]+)?\.mkv$"
     r"|^\.[0-9a-f]{32}(?:\.\w+)?\.(\d{1,9})\.tmp$"
 )
+# and those of older versions, without a number: the folder matte-birefnet-ab12cd34 of a family they had, one fixed file
+_KINDS = "asr|audiotag|bokeh|cards|depth|encode|face|frames|graphics|matte|matte_finish|qa_alpha|skin"
 _NAMELESS = re.compile(rf"^(?:ff-progress|(?:{_KINDS})-[\w.-]+)-\w{{8}}$")
+_NAMELESS_FILE = "spokentype-look.mkv"
 _RANGE = re.compile(r"^[0-9a-f]{32}(?:\.\w+)?$")
 RANGE_STEPS = ("matte", "bokeh", "spokentype")  # the steps that ask a range engine
 NOTHING = {"now": [], "before": []}
@@ -144,7 +146,8 @@ def _started(pid: int) -> float | None:
 def _left_over(item: Item, now: float) -> bool:
     m = _OWNER.search(item.path.name)
     if m is None:  # a folder an older version made, or nothing of ours
-        return _NAMELESS.match(item.path.name) is not None and item.path.is_dir() and now - item.used > NAMELESS_S
+        known = item.path.is_dir() if _NAMELESS.match(item.path.name) else item.path.name == _NAMELESS_FILE
+        return known and now - item.used > NAMELESS_S
     pid = int(next(g for g in m.groups() if g))
     if not _pid_alive(pid):
         return True

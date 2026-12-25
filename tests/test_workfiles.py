@@ -85,13 +85,14 @@ def test_leftovers_of_a_dead_process_go_and_those_of_a_living_one_stay(ctx_facto
     s = ctx.w("scratch")
     gone = [f"foreground-{dead}-0003.mkv", f"foreground-{dead}.mkv", f"skin-{dead}-ab12.mkv", f"matte-refine-{dead}-0001.mkv"]
     gone += [f"bokeh-{dead}-ab.mkv", f"mezz-{dead}-0000.mkv", f"ff-progress-pid{dead}-x1y2z3_4/progress"]
-    gone += [f"matte-birefnet-2-1-pid{dead}-x1y2z3_4/alpha.mkv"]
+    gone += [f"matte-birefnet-2-1-pid{dead}-x1y2z3_4/alpha.mkv", f"spokentype-look-{dead}.mkv"]
+    gone += [f"lipsync-other+model-pid{dead}-x1y2z3_4/out.mkv"]  # a plugin's engine of a family Rushes does not ship
     stay = [n.replace(str(dead), str(living)) for n in gone] + [f"foreground-{os.getpid()}-0001.mkv"]
     for n in gone + stay:
         put(s / n)
     put(ctx.w("ranges/e/." + AA + ".mkv.%d.tmp" % dead))
     put(ctx.w("ranges/e/." + BB + ".mkv.%d.tmp" % living))
-    assert WF.usage(ctx.outdir)["scratch"] == {"entries": 17, "bytes": 17000, "unused": 9, "frees": 9000}
+    assert WF.usage(ctx.outdir)["scratch"] == {"entries": 21, "bytes": 21000, "unused": 11, "frees": 11000}
     WF.before_run(ctx)
     assert below(s) == sorted(stay)
     assert not any(p.is_dir() and not any(p.iterdir()) for p in s.iterdir())  # no empty folder is left either
@@ -102,8 +103,9 @@ def test_files_that_name_no_process_go_once_they_are_old(ctx_factory, monkeypatc
     """Older versions named their folders after the engine alone."""
     ctx = ctx_factory()
     put(ctx.w("scratch/matte-birefnet-x1y2z3_4/alpha.mkv"))
+    put(ctx.w("scratch/spokentype-look.mkv"))
     WF.before_run(ctx)
-    assert below(ctx.w("scratch")) == ["matte-birefnet-x1y2z3_4/alpha.mkv"]
+    assert below(ctx.w("scratch")) == ["matte-birefnet-x1y2z3_4/alpha.mkv", "spokentype-look.mkv"]
     now = time.time()
     monkeypatch.setattr(WF.time, "time", lambda: now + WF.NAMELESS_S + 60)
     WF.before_run(ctx)
@@ -294,8 +296,9 @@ def test_the_steps_name_their_files_after_their_process():
         text = f.read_text(encoding="utf-8")
         found += re.findall(r'w\("scratch"\) / f"([^"]+)"', text)
         found += re.findall(r'(?:prefix=|name = )f"([^"]*pid\{os\.getpid\(\)\}-)"', text)
+        assert not (plain := re.findall(r'w\("scratch"\) / "([^"]+)"', text)), f"{f.name}: {plain} names no process"
     names = [re.sub(r"\{[^{}]*\}", "x", n.replace("{os.getpid()}", "4711")) for n in found]
-    assert len(names) >= 8, names
+    assert len(names) >= 9, names
     for n in names:
         m = WF._OWNER.search(n if n.endswith(".mkv") else n.replace("x-pid", "matte-x-pid") + "ab12cd3_")
         assert m and "4711" in m.groups(), n
