@@ -12,6 +12,7 @@ pytest.importorskip("starlette")
 pytest.importorskip("httpx")
 
 from rushes.cache import EditsLock, RunLock, rush_hash
+from rushes.serve.storyboard import SAY_MOST
 from rushes.storyboard import read
 
 from .conftest import has_ffmpeg
@@ -123,7 +124,7 @@ def test_an_edit_and_its_undo(client, take):
         [{"op": "n", "undo": "nobody"}],
         [{"op": "n", "set": []}],
         [{**change("n", "title", "x"), "by": "agent"}],
-        [{**change("n", "title", "x"), "say": "x" * 201}],
+        [{**change("n", "title", "x"), "say": "x" * (SAY_MOST + 1)}],
         [change("../n", "title", "x")],
         [change(f"n{i}", f"beats/{k}/keep", {"keep": False}) for i, k in enumerate((A, B, C, D))],
         [],

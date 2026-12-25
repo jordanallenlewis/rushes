@@ -3,7 +3,7 @@
 import { app } from './app.svelte';
 import type { EditStep, EditStepDone, EditsView } from './types';
 
-export interface Asking { op: string; say: string; ask: EditStepDone['ask'] }
+export interface Asking { op: string; whole?: boolean; say: string; ask: EditStepDone['ask'] }
 
 export class EditHistory {
   view = $state.raw<EditsView | null>(null);
@@ -36,8 +36,9 @@ export class EditHistory {
   }
 
   /** Undo a change, or the last one. It names the change it means, so two pages never undo two. */
-  undo(op: string | null | undefined = this.view?.undo): Promise<boolean> {
-    return op ? this.step({ action: 'undo', op }) : Promise.resolve(false);
+  undo(op?: string | null, whole = !op): Promise<boolean> {
+    const one = op ?? this.view?.undo; // the last change goes with everything of its request
+    return one ? this.step({ action: 'undo', op: one, ...(whole ? { whole } : {}) }) : Promise.resolve(false);
   }
   redo(op: string | null | undefined = this.view?.redo): Promise<boolean> {
     return op ? this.step({ action: 'redo', op }) : Promise.resolve(false);
@@ -46,7 +47,7 @@ export class EditHistory {
   agree(): Promise<boolean> {
     const q = this.asking;
     this.asking = null;
-    return q ? this.step({ action: 'undo', op: q.op, agreed: q.ask.map((a) => a.op) }) : Promise.resolve(false);
+    return q ? this.step({ action: 'undo', op: q.op, ...(q.whole ? { whole: true } : {}), agreed: q.ask.map((a) => a.op) }) : Promise.resolve(false);
   }
 
   /** True when the edit changed. A step asked for while another is on its way is left out: its answer moves the list. */
@@ -58,7 +59,7 @@ export class EditHistory {
       const done = await app.client.editStep(this.take, this.profile, step);
       this.view = done.edits;
       if (!done.ask.length) this.said = done.say;
-      else if (step.op) this.asking = { op: step.op, say: done.say, ask: done.ask };
+      else if (step.op) this.asking = { op: step.op, ...(step.whole ? { whole: true } : {}), say: done.say, ask: done.ask };
       if (done.changed) this.onstep?.();
       return done.changed;
     } catch (e) {

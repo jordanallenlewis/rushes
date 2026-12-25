@@ -29,10 +29,45 @@ def _receipt(take: Path, reply: dict) -> Path:
 
 def history(take: Path) -> dict:
     doc = thread.load(take)
+    gone = edit_history.undone(take) if any(m.get("board") for m in doc["messages"]) else set()
     for m in doc["messages"]:
-        if m.get("status") == "applied" and _receipt(take, m).is_file():
+        on_board = m.get("board") and not gone.issuperset(m["board"])
+        if on_board or (m.get("status") == "applied" and _receipt(take, m).is_file()):
             m["undoable"] = True
     return doc
+
+
+def about_board(ctx: Any, selected: str | None) -> bool:
+    """Whether a request is about the storyboard: asked for on its page, or there is nothing else to change yet."""
+    if selected and selected.startswith("board:"):
+        return True
+    return not (ctx.outdir / "work/edl.json").is_file() and (ctx.outdir / "work/storyboard/proposal.json").is_file()
+
+
+def _on_board(ctx: Any, text: str, selected: str | None) -> dict:
+    """Carry a request out on the storyboard: what the answer holds."""
+    from .storyboard import wish  # noqa: PLC0415
+
+    part = (selected or "").removeprefix("board:") if (selected or "").startswith("board:") else ""
+    try:
+        got = wish.carry_out(ctx.take, ctx.outdir, ctx.profile, text, by=origin.at_page(), selected=part)
+    except RushesError as e:
+        return {"status": "unchanged", "text": f"{e.message} The storyboard has not changed."}
+    status = "applied" if got["moved"] else "noted" if got["ops"] else "unchanged"
+    return {"status": status, "text": got["text"], "changes": got["changed"], **({"board": got["ops"]} if got["ops"] else {})}
+
+
+def _undo_on_board(ctx: Any, ops: list[str]) -> None:
+    """Take a whole request back. Later changes that stand on it are for History, which names them."""
+    from .serve.storyboard import Boards, playable  # noqa: PLC0415
+
+    left = [op for op in ops if op not in edit_history.undone(ctx.take)]
+    if not left:
+        raise RushesError("usage", "This change is undone already.", fix="Reload the conversation.")
+    check = playable(Boards(), ctx.take, ctx.outdir, ctx.profile.name)
+    done = edit_history.act(ctx.take, "undo", by=origin.at_page(), op=left[-1], whole=True, check=check)
+    if done["ask"]:
+        raise RushesError("usage", "Later changes stand on this one.", fix="Undo it in History, which names them.")
 
 
 def _choices(run: Path) -> list[dict]:
@@ -236,15 +271,19 @@ def turn(
             except NoRoom as error:
                 reply.update(status="noted", text=error.notice)
         elif mode == "undo":
-            target = next((m for m in msgs if m["id"] == undo and m.get("status") == "applied"), None)
+            target = next((m for m in msgs if m["id"] == undo and (m.get("status") == "applied" or m.get("board"))), None)
             if not target:
                 raise RushesError("usage", "Unknown change.", fix="Reload the conversation.")
-            _undo(ctx, target)
-            reply["text"] = "Undone. Run again to update the video."
-        elif selected and selected.startswith("board:"):
-            reply.update(status="unchanged", text="I can't change that yet. The storyboard has not changed.")
+            if target.get("board"):
+                _undo_on_board(ctx, target["board"])
+                reply["text"] = "Undone. The storyboard is as it was before."
+            else:
+                _undo(ctx, target)
+                reply["text"] = "Undone. Run again to update the video."
+        elif about_board(ctx, selected):
+            reply.update(_on_board(ctx, text, selected))
         elif not (ctx.outdir / "work/edl.json").is_file():
-            reply.update(status="unchanged", text="I can't change that yet. There is no cut to edit.")
+            reply.update(status="unchanged", text="There is nothing to change yet. Make the storyboard first, then ask again.")
         else:
             parsed = directions.parse_to_run(ctx, profile, text, at=at, selected=selected)
             note = {"text": text, "scope": "video", "t": float(at or 0)}
@@ -296,6 +335,6 @@ def turn(
                     receipt.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
                     jsave(receipt, {"profile": profile.name, "delta": diff, "history": result["history"]})
         write_artifact(thread.path(take), "thread", {"messages": [*msgs, mine, reply][-thread.MAX_MESSAGES :]})
-        if next_run:
+        if next_run or reply.get("board"):
             reply["undoable"] = True
         return {"message": mine, "reply": reply, "rerun_from": reply.get("rerun_from"), "next": next_run, "run": None}

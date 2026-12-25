@@ -44,6 +44,8 @@
   let thread = $state<ReturnType<typeof ThreadPanel>>();
   /** questions whose answers wait in line (also after a reload) */
   let waiting = $state<string[]>([]);
+  /** edits of the storyboard that the answer to a message already tells about */
+  let told = $state<string[]>([]);
 
   const a = $derived({
     ...s.agent,
@@ -127,7 +129,7 @@
     | { key: string; time: number; kind: 'note'; notice: RunView['notices'][number] }
     | { key: string; time: number; kind: 'op'; op: Operation & { set: unknown[]; say: string } };
   const ops = $derived((s.board?.operations ?? []).filter((op): op is Operation & { set: { entry: string }[]; say: string } =>
-    'set' in op && !!op.say && op.set.some(c => /^(beats\/|order\/|strategy\/|title$|brief$)/.test(c.entry))));
+    'set' in op && !!op.say && !told.includes(op.op) && op.set.some(c => /^(beats\/|order\/|strategy\/|title$|brief$)/.test(c.entry))));
   const savedNote = 'Saved as a note. The video has not changed.';
   const rows = $derived<Row[]>([
     ...(finished.length ? [{ key: 'steps', time: r.started ?? 0, kind: 'steps' as const }] : []),
@@ -143,7 +145,7 @@
   const filled = $derived(!!a.considering || !!a.resolved.length || !!a.uncertain.length || !!decisions.length || !!s.board?.now);
   const examples = $derived.by(() => {
     if (summary.needsYou || a.considering || answered) return [];
-    if (s.board) return ['Why this order?', 'Which part is weakest?'];
+    if (s.board) return ['Make it a bit shorter', 'Why this order?'];
     if (lead && /blur|background/i.test(activity(lead.name))) return ['Why blur the background?', 'Use less blur'];
     if (a.decisions.some(d => d.stage === 'moves')) return ['Why did you zoom in?', 'Fewer zooms'];
     if (r.stages.captions) return ['How did you place the captions?', 'Bigger captions'];
@@ -229,7 +231,7 @@
       const rest = d.clear.filter(c => c.entry !== entry && c.entry !== own);
       return [...rest, { entry, to }, { entry: own, to: { choice: 'own', by: 'person', words: text, entries: [entry] } }];
     };
-    const say = titled(d, text).slice(0, 180);
+    const say = titled(d, text);
     if (d.free === 'title') void settle(say, answer('title', text.slice(0, TITLE_MOST)));
     else if (d.free === 'brief') {
       const brief = d.id === 'point' ? text : [d.brief, d.ask + ' ' + text].filter(Boolean).join('\n');
@@ -603,7 +605,7 @@
   {/if}
   {#if app.route.view !== 'run'}{@render current()}{/if}
   <ThreadPanel bind:this={thread} {s} {readOnly} take={s.take} profile={s.profile} active={live || !!s.active} onrun={() => s.refresh()}
-    items={rows} item={row} {timed} {tail} {filled} {matchTake} {examples} answering={target} {question} bind:text={s.draft} bind:blocking bind:waiting onsent={id => { closed[id] ??= { time: Date.now() / 1000, line: '' }; }} />
+    items={rows} item={row} {timed} {tail} {filled} {matchTake} {examples} answering={target} {question} bind:text={s.draft} bind:blocking bind:waiting bind:told onsent={id => { closed[id] ??= { time: Date.now() / 1000, line: '' }; }} />
 </aside>
 {#if confirmReject}
   <ConfirmDialog title="Reject {confirmReject.count} {confirmReject.name.toLowerCase()} decisions?" message="This asks the agent to redo all {confirmReject.count} in the next run. You can undo it in Review before saving." confirmLabel="Reject all" cancelLabel="Keep them" destructive onconfirm={() => { const g = confirmReject!; confirmReject = null; rejectGroup(g.id, g.name); }} oncancel={() => (confirmReject = null)} />

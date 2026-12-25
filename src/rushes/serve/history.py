@@ -57,8 +57,9 @@ def show(take: Path, run: Path, prof: str, dirs: list[str]) -> dict:
 
 def step(take: Path, run: Path, prof: str, dirs: list[str], body: dict, boards: storyboard.Boards | None = None) -> dict:
     """The answer of ``POST /edits``: what was done or has to be agreed to first, what it makes again, and the list."""
-    agreed, dry = body.get("agreed", []), body.get("dry", False)
-    if body.keys() - {"action", "op", "name", "agreed", "dry", "profile"} or not isinstance(dry, bool):
+    agreed, dry, whole = body.get("agreed", []), body.get("dry", False), body.get("whole", False)
+    known = {"action", "op", "name", "agreed", "dry", "whole", "profile"}
+    if body.keys() - known or not isinstance(dry, bool) or not isinstance(whole, bool):
         raise RushesError("usage", "This step is not one the history knows.", fix='{"action": "undo", "op": "id"}')
     if not isinstance(agreed, list) or len(agreed) > AGREED_MOST or not all(isinstance(x, str) for x in agreed):
         raise RushesError("usage", "agreed is a list of changes", fix='"agreed": ["id"]')
@@ -75,6 +76,7 @@ def step(take: Path, run: Path, prof: str, dirs: list[str], body: dict, boards: 
         agreed=agreed,
         check=check,
         dry=dry,
+        whole=whole,
     )
     before, after = done.pop("before"), done.pop("after")
     effect = edit_effects.step(_ctx(take, run, prof, dirs), before, after) if (run / "state.json").is_file() else None

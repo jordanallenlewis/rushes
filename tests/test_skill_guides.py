@@ -40,6 +40,7 @@ SITES = {
     "critic": "critic",
     "copilot": "copilot",
     "storyboard": "storyboard",
+    "wish": "storyboard",
     "feedback": "notes",
     "directions": "notes",
     "thread": "notes",
@@ -59,8 +60,10 @@ def _ready(site, tmp_path, monkeypatch):
     from rushes.stages.package import package
     from rushes.stages.plan import plan
     from rushes.stages.retakes import retakes
+    from rushes.storyboard import wish
     from rushes.storyboard.propose import Story
     from rushes.thumbs import concept, creative, judge
+    from tests import storyboard_interview
     from tests.test_feedback import _synthetic_run
     from tests.test_plan_package_text import _sentences
 
@@ -81,6 +84,9 @@ def _ready(site, tmp_path, monkeypatch):
     schema = {"type": "object"}
     if site in ("plan", "retakes"):
         _sentences(ctx, [MARKER] * 3)
+    if site == "wish":  # a request about a storyboard is kept beside that storyboard
+        ctx.take = storyboard_interview.take(tmp_path)
+        ctx.outdir = ctx.take / "_rushes" / ctx.profile.name / "work/storyboard"
     if site == "critic":
         cfg["job"] = "critic"
     calls = {
@@ -91,6 +97,7 @@ def _ready(site, tmp_path, monkeypatch):
         "ideas": lambda: roles.ideas(cfg, [{"id": 0, "text": MARKER}]),
         "scenes": lambda: write.scene({**cfg, "job": "ideas"}, [Word(0.0, 1.0, MARKER)], {"objects": {}, "steps": []}),
         "storyboard": lambda: Story(ctx, {"files": []}, [], lambda *a, **k: None).ask("story", MARKER, schema),
+        "wish": lambda: wish.carry_out(ctx.take, ctx.outdir.parents[1], ctx.profile, MARKER),
         "review": lambda: draft_review.review(cfg, take, 5, [], [], {"note": MARKER}),
         "critic": lambda: draft_review.assess(cfg, 5, {"note": MARKER}, ["image"]),
         "copilot": lambda: copilot._ask(cfg, "Direct.", {"note": MARKER}, schema),
@@ -233,6 +240,7 @@ roles:tiers Provider run | forward
 copilot:ask ask_tiers copilot | copilot
 draft_review:ask ask_tiers {**cfg, 'images': request[1]} | review critic
 storyboard/propose:ask ask_tiers cfg | storyboard
+storyboard/wish:ask ask_tiers cfg | wish
 scenes/write:scene ask_tiers cfg | scenes
 thumbs/concept:write_concepts ask_tiers _llm_settings(cfg, remaining) | concept
 thumbs/creative:write_creative ask_tiers _llm_settings(cfg, timeout_s) | creative

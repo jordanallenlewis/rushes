@@ -84,16 +84,17 @@ def write_own(ctx) -> None:
 NOTES_MOST = 500  # attempts of a conversation that are kept, the newest
 
 
-def keep_notes(ctx) -> None:
-    """Add what a note or a message asked a model, outside any run. A conversation has many calls: each keeps its row."""
+def keep_notes(ctx, job: str = "notes") -> None:
+    """Add what a note or a message asked a model, outside any run. A conversation has many calls: each keeps its row.
+    ``job``: a request about the storyboard is kept with the calls that made it."""
     rows = ctx._shared.get("ai_jobs", [])
-    mine = [a for a in rows if a["job"] == "notes"]
+    mine = [a for a in rows if a["job"] == job]
     if mine:
-        rows[:] = [a for a in rows if a["job"] != "notes"]
+        rows[:] = [a for a in rows if a["job"] != job]
         path = ctx.w("ai_jobs.json")
         old = _kept(path)
-        notes = [*(a for a in old if a["job"] == "notes"), *mine][-NOTES_MOST:]
-        _save(path, [*(a for a in old if a["job"] != "notes"), *notes])
+        notes = [*(a for a in old if a["job"] == job), *mine][-NOTES_MOST:]
+        _save(path, [*(a for a in old if a["job"] != job), *notes])
 
 
 USED = ("accepted", "sent", "replayed")  # outcomes whose reply went into the edit

@@ -166,7 +166,7 @@ Stage switches still apply. Saving job choices enables retake proposals unless y
 | `judge` | Headlines, scores and two frames | Pairwise thumbnail choice |
 | `copilot` | Transcript excerpts, scene times, scanned screen text, draft cues, cuts, sound measurements, optional frames and review decisions | Edit brief and suggested changes |
 | `critic` | Draft cues, cuts, sound measurements and optional frames | Independent draft findings |
-| `storyboard` | Words of the light read, clip names and lengths, and optional stills | Point, opening, cuts and pictures per beat, and the check of its own result |
+| `storyboard` | Words of the light read, clip names and lengths, and optional stills | Point, opening, cuts and pictures per beat, the check of its own result, and what a request in your own words means |
 | `review` | Caption text, cuts, sound measurements and up to 12 frames | Timed draft suggestions |
 
 Frame jobs need **Allow frames**. No raw audio is sent. The existing disclosure checks apply to every external

@@ -2,7 +2,7 @@
 // An edit is shown first and sent after; when the server refuses it, it is taken back and the page says why.
 import type { Client, EditSent } from './api';
 import { ApiError } from './api';
-import { addUp, undoes, type Change, type EditState, type Names, type Operation } from './editLog';
+import { addUp, requestOf, undoes, type Change, type EditState, type Names, type Operation } from './editLog';
 import * as sb from './storyboard';
 
 const FAST = 700;
@@ -183,23 +183,26 @@ export class BoardSession {
     await this.sent;
     if (again && !this.refused) await this.make();
   }
-  undo(op: string | null = this.steps.undo): void {
+  /** Undo one change, or several as one step; without a name the last one, with everything of its request. */
+  undo(op: string | string[] | null = null): void {
     this.settle();
-    if (op) this.push({ undo: op });
+    const last = this.steps.undo;
+    const ops = op ?? (last && requestOf(this.operations, this.state.undone, last));
+    if (ops?.length) this.push({ undo: typeof ops !== 'string' && ops.length === 1 ? ops[0] : ops });
   }
   redo(): void {
     this.settle();
     if (this.steps.redo) this.push({ undo: this.steps.redo });
   }
   /** Bring an undone edit back: undo the undo that is in force. */
-  putBack(op: string): void {
+  putBack(...ops: string[]): void {
     this.settle();
     const off = new Set(this.state.undone);
-    const by = this.operations.filter((r) => undoes(r).includes(op) && !off.has(r.op)).at(-1);
-    if (by) this.push({ undo: by.op });
+    const by = this.operations.filter((r) => !off.has(r.op) && undoes(r).some((op) => ops.includes(op))).map((r) => r.op);
+    if (by.length) this.push({ undo: by.length === 1 ? by[0] : by });
   }
 
-  private push(what: { say?: string; set: Change[]; needs?: string[] } | { undo: string }): void {
+  private push(what: { say?: string; set: Change[]; needs?: string[] } | { undo: string | string[] }): void {
     if (!this.answer || this.answer.state !== 'ready') return;
     this.refused = null;
     const row = (x: typeof what): Operation => ({ schema: 'rushes.edit_log/1', op: newId(), by: 'person', at: new Date().toISOString(), ...x });

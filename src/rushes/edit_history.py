@@ -16,6 +16,7 @@ Invariants:
 from __future__ import annotations
 
 import bisect
+import re
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -38,6 +39,21 @@ def _usage(message: str, fix: str) -> RushesError:
 
 def row(by: str, **what: Any) -> dict:
     return {"schema": edit_log.SCHEMA, "op": uuid4().hex, "by": by, "at": now(), **what}
+
+
+_GROUP = re.compile(r"[0-9a-f]{8}-w([0-9a-f]{16,54})")
+
+
+def in_group(group: str) -> str:
+    """The id of one more change that belongs to ``group``: a request in words makes several, and one Undo takes them all.
+    The part of its own comes first, so that the first letters still tell two changes apart."""
+    return f"{uuid4().hex[:8]}-w{group}"
+
+
+def together(op: str) -> str:
+    """What a change belongs to: its request, or only itself."""
+    m = _GROUP.fullmatch(op)
+    return m[1] if m else op
 
 
 # ------------------------------------------------------------------------------------------------- what a step means
@@ -122,12 +138,12 @@ def _again(keys: set[str], touched: set[str]) -> list[str]:
     return sorted(keys & touched | meets)
 
 
-def with_it(start: dict, operations: list[dict], op: str) -> dict[str, list[str]]:
-    """The later changes that undoing ``op`` would leave without effect or without meaning, and why: each needs
-    something only an undone change set, or changed the same thing again. In log order, ``op`` itself left out."""
+def with_it(start: dict, operations: list[dict], *ops: str) -> dict[str, list[str]]:
+    """The later changes that undoing ``ops`` would leave without effect or without meaning, and why: each needs
+    something only an undone change set, or changed the same thing again. In log order, ``ops`` themselves left out."""
     before = edit_log.add_up(start, operations)
     off = set(before["undone"])
-    chosen, why = {op}, {}
+    chosen, why = set(ops), {}
     while True:
         trial = {"schema": edit_log.SCHEMA, "op": "trial", "by": "person", "at": "2026-01-01T00:00:00Z", "undo": sorted(chosen)}
         after = edit_log.add_up(start, [*operations, trial])
@@ -163,6 +179,7 @@ def act(
     agreed: list[str] | tuple[str, ...] = (),
     check: Callable[[dict, dict], None] | None = None,
     dry: bool = False,
+    whole: bool = False,
 ) -> dict:
     """Take one step: ``undo`` (``op``, or the last change), ``redo`` (the step back ``op``, or the last one), ``back``
     (to just after ``op``, a change or a named version; ``start``: before everything), ``name`` (the state now), or
@@ -170,14 +187,15 @@ def act(
 
     ``{"changed", "say", "ops", "ask", "written", "before", "after"}``: ``ask`` lists later changes that have to go with
     it (``op``, ``say``, ``why``) and nothing was changed; ``written`` is False while a run still reads edits.json (it
-    follows by itself); ``before`` and ``after`` are the entries. ``dry``: only what would happen. ``check(state, history)`` may refuse by raising."""
+    follows by itself); ``before`` and ``after`` are the entries. ``dry``: only what would happen. ``whole``: undo everything of the
+    request ``op`` belongs to, as the last change always is. ``check(state, history)`` may refuse by raising."""
     if action not in ACTIONS:
         raise _usage(f"There is no step {action!r}.", f"Use one of {', '.join(ACTIONS)}.")
     take = Path(take)
     for _ in range(20):
         _, history = edit_log._update(take, read_only=dry)  # a hand edit is recorded first: it is a change like any other
         start, operations = history["start"], history["operations"]
-        new, answer = _work_out(start, operations, action, by, op, name, set(agreed))
+        new, answer = _work_out(start, operations, action, by, op, name, set(agreed), whole)
         answer |= {"ops": [new["op"]] if new else [], "changed": bool(new) and not dry, "written": True}
         answer["before"] = edit_log.add_up(start, operations)["entries"]
         rows = [new] if new else []
@@ -201,7 +219,7 @@ def act(
 
 
 def _work_out(
-    start: dict, operations: list[dict], action: str, by: str, op: str | None, name: str | None, agreed: set[str]
+    start: dict, operations: list[dict], action: str, by: str, op: str | None, name: str | None, agreed: set[str], whole: bool
 ) -> tuple[dict | None, dict]:
     off = _undone(operations)
     by_op = {r["op"]: r for r in operations}
@@ -221,6 +239,7 @@ def _work_out(
         return row(by, undo=op), {"say": f"Took the name “{target['name']}” away. The changes stay.", "ask": []}
     last_undo, last_redo = latest(operations)
     if action == "undo":
+        whole = whole or op is None
         op = op or last_undo
         if op is None:
             return None, {"say": "There is nothing to undo.", "ask": []}
@@ -229,14 +248,17 @@ def _work_out(
             raise _usage("Only a change can be undone.", "Use redo to take a step back again.")
         if op in off:
             return None, {"say": f"Undone already: {said(target)}.", "ask": []}
-        also = with_it(start, operations, op)
+        mine = [r["op"] for r in operations if "set" in r and r["op"] not in off and together(r["op"]) == together(op)]
+        mine = mine if whole else [op]
+        also = with_it(start, operations, *mine)
         if set(also) - agreed:
             count = "one later change" if len(also) == 1 else f"{len(also)} later changes"
             ask = [{"op": k, "say": said(by_op[k]), "why": " ".join(v)} for k, v in also.items()]
             return None, {"say": f"{said(target)}: {count} {'goes' if len(also) == 1 else 'go'} with it.", "ask": ask}
-        both = [r["op"] for r in operations if r["op"] == op or r["op"] in also]
-        more = f" and {len(also)} later" if also else ""
-        return row(by, undo=both if also else op), {"say": f"Undone: {said(target)}{more}.", "ask": []}
+        both = [r["op"] for r in operations if r["op"] in mine or r["op"] in also]
+        more = f" and {len(mine) - 1} more of the same request" if len(mine) > 1 else ""
+        more += f" and {len(also)} later" if also else ""
+        return row(by, undo=both if len(both) > 1 else op), {"say": f"Undone: {said(target)}{more}.", "ask": []}
     if action == "redo":
         op = op or last_redo
         if op is None:

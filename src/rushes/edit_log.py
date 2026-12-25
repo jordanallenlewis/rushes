@@ -101,6 +101,8 @@ def _check_value(entry: str, value: object) -> None:
         valid = isinstance(row.get("rev"), str) and bool(row["rev"])
     elif section == "offers":
         valid = row == {"left": True}
+    elif section == "asks":
+        valid = all(isinstance(row.get(k), str) and bool(row[k].strip()) for k in ("text", "do"))
     elif section == "strategy":
         valid = isinstance(row.get("choice"), str) and bool(row["choice"]) and row.get("by") in ("person", "agent", "rushes")
         valid &= all(isinstance(e, str) for e in row.get("entries") or [])
@@ -258,7 +260,7 @@ _PLAIN = {
     "cards": "a card", "moves": "a camera move", "layout": "the layout", "broll": "a clip over the voice", "profile": "a style setting",
     "redact": "a hidden area", "shorts": "a short", "takes": "the choice of a take", "cold_open": "the opening",
     "scenes": "a drawn scene", "type": "words shown large", "strategy": "a decision about the whole video", "sound": "the music and the sound of the place",
-    "offers": "a picture you were offered",
+    "offers": "a picture you were offered", "asks": "something you asked for in words",
 }  # fmt: skip
 
 

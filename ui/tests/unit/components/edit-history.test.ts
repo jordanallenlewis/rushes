@@ -109,7 +109,7 @@ describe('Undo and Redo over unsaved decisions and applied changes', () => {
     expect(s.fb.notes).toHaveLength(0);
     expect(step).not.toHaveBeenCalled();
     await s.undoAny();
-    expect(step).toHaveBeenLastCalledWith('t', 'p', { action: 'undo', op: 'b' });
+    expect(step).toHaveBeenLastCalledWith('t', 'p', { action: 'undo', op: 'b', whole: true });
     await s.redoAny();
     expect(step).toHaveBeenLastCalledWith('t', 'p', { action: 'redo', op: 'x' });
     expect(s.fb.notes).toHaveLength(0);

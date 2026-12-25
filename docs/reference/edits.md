@@ -90,6 +90,7 @@ frames, neighbours or settings changed. Every other step makes its whole file ag
 | Change the title | the storyboard | `qa`, `package` | `thumbnails` | nothing |
 | Decide the music or the sound of the place | the storyboard | `cut`, `scan`, `audio`, `qa` | `broll`, `cards`, `layout`, `moves`, `matte`, `skin`, `bokeh`, `camoverlay`, `graphics`, `chapterstrip`, `scenes`, `captions`, `sfx`, `render`, `package`, `thumbnails`, `shorts` | `layout`, `matte`, `skin`, `bokeh`, `camoverlay` |
 | Answer a question about the whole video: what its own changes make | the storyboard | nothing | nothing | nothing |
+| Ask for a change of the storyboard in words: what its own changes make | the storyboard | nothing | nothing | nothing |
 | Say what the video is for: a new storyboard is made from it | the storyboard | nothing | nothing | nothing |
 | Go to another version of the storyboard | the storyboard | `cut`, `scan`, `broll`, `audio`, `moves`, `matte`, `graphics`, `spokentype`, `captions`, `qa`, `package`, `thumbnails` | `cards`, `layout`, `skin`, `bokeh`, `camoverlay`, `chapterstrip`, `scenes`, `sfx`, `render`, `shorts` | `layout`, `matte`, `skin`, `bokeh`, `camoverlay` |
 | Approve the storyboard for the first time, or take the approval back | the storyboard | `cut`, `scan`, `broll`, `audio`, `moves`, `matte`, `graphics`, `spokentype`, `captions`, `qa`, `package`, `thumbnails` | `cards`, `layout`, `skin`, `bokeh`, `camoverlay`, `chapterstrip`, `scenes`, `sfx`, `render`, `shorts` | `layout`, `matte`, `skin`, `bokeh`, `camoverlay` |

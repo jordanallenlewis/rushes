@@ -886,10 +886,17 @@ def build_app(cfg: Config) -> Starlette:
         from ..cli import call  # noqa: PLC0415
 
         _, folder = run_dir(take, prof)
-        if body.get("during") is True and body.get("mode") in ("change", "undo") and (live := runs.live_for(folder)) is not None:
+        # a request about the storyboard goes into the edit log, which a run never holds
+        on_board = body.get("mode") == "change" and str(body.get("id") or "").startswith("board:")
+        if (
+            not on_board
+            and body.get("during") is True
+            and body.get("mode") in ("change", "undo")
+            and (live := runs.live_for(folder)) is not None
+        ):
             return await _say_during(t, folder, prof, live, body)
         # Questions read edit snapshots and record the conversation and model attempts.
-        with contextlib.nullcontext() if body.get("mode") == "ask" else runs.hold(take):
+        with contextlib.nullcontext() if body.get("mode") == "ask" or on_board else runs.hold(take):
             if "mode" in body:
                 from ..conversation import turn  # noqa: PLC0415
                 from ..pipeline import Ctx  # noqa: PLC0415
@@ -901,8 +908,10 @@ def build_app(cfg: Config) -> Starlette:
                 in_run(run, "feedback_log.json")
                 in_run(run, "work/events.ndjson")
                 in_run(run, "work/storyboard/proposal.json")
+                in_run(run, "work/storyboard/work/sentences.json")
+                in_run(run, "work/storyboard/work/ai_jobs.json")
                 in_run(run, "work/flags.json")
-                for name in ("thread.json", "edits.json", "feedback.json"):
+                for name in ("thread.json", "edits.json", "feedback.json", "edit-log.ndjson"):
                     in_run(t, name)
 
                 def converse() -> dict:

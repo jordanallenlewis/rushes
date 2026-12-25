@@ -813,6 +813,8 @@ export interface ThreadMessage {
   changes?: string[];
   decisions?: string[];
   rerun_from?: string | null;
+  /** The edits of the storyboard this request made, by their ids in the edit log. */
+  board?: string[];
 }
 export interface Thread { messages: ThreadMessage[]; waiting?: { id: string; state: string }[] }
 /** POST /api/takes/{take}/thread: the message, the answer and the run it started (null: nothing to re-run). */
@@ -843,7 +845,7 @@ export interface EditsView {
   /** What the next run makes (null: the video shows every change, or there is none yet). */
   waiting: EditEffect | null;
 }
-export interface EditStep { action: 'undo' | 'redo' | 'back' | 'name' | 'forget'; op?: string; name?: string; agreed?: string[]; dry?: boolean }
+export interface EditStep { action: 'undo' | 'redo' | 'back' | 'name' | 'forget'; op?: string; name?: string; agreed?: string[]; dry?: boolean; whole?: boolean }
 export interface EditStepDone {
   changed: boolean; say: string; ops: string[]; written: boolean; effect: EditEffect | null; edits: EditsView;
   /** Later changes that have to go with it: nothing was changed. */

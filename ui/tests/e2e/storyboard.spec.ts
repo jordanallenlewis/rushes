@@ -655,3 +655,66 @@ test('pictures of the style and new files are offered, to take or to leave', asy
   await page.getByText('2 pictures of your style are not in this storyboard').click();
   await expect(page.getByRole('region', { name: 'From your style' })).toBeVisible();
 });
+
+/** The conversation as the server carries a request out: one edit for each wish, their ids ending alike (tests/test_storyboard_wish.py). */
+async function talks(page: Page, s: Board, answer: { text: string; ops: Op[] }) {
+  const sent: { text: string; id?: string; mode: string }[] = [];
+  await page.route('**/api/takes/sample-take/thread**', async (r) => {
+    if (r.request().method() === 'GET') return r.fulfill({ json: { rushes_json: 1, command: 'thread show', ok: true, warnings: [], error: null, data: { messages: [], waiting: [] } } });
+    const body = r.request().postDataJSON();
+    sent.push(body);
+    s.ops = [...s.ops, ...answer.ops.map((x) => ({ schema: 'rushes.edit_log/1', by: 'person', at: '2026-01-01T10:00:00Z', ...x }))];
+    const n = sent.length * 2;
+    const at = '2026-01-01T10:00:00Z';
+    return r.fulfill({ json: { rushes_json: 1, command: 'thread say', ok: true, warnings: [], error: null, data: {
+      message: { id: `m${n - 1}`, from: 'you', text: body.text, at }, rerun_from: null, next: null, run: null,
+      reply: { id: `m${n}`, from: 'rushes', at, text: answer.text, status: answer.ops.length ? 'applied' : 'unchanged', ...(answer.ops.length ? { board: answer.ops.map((o) => o.op), changes: answer.ops.map((o) => o.say) } : {}) },
+    } } });
+  });
+  return sent;
+}
+const GROUP = 'w0123456789abcdef';
+const wished = (n: number, say: string, set: Op['set']): Op => ({ op: `0000000${n}-${GROUP}`, say, set: [...set!, { entry: `asks/0000000${n}-${GROUP}`, to: { text: say, do: 'leave_out' } }] });
+
+test('a request in words changes the board, is taken back in one step, and each change on its own', async ({ page }) => {
+  const s: Board = await open(page);
+  const [, B, , D4] = data.board.beats.map((b: { id: string }) => b.id) as string[];
+  const text = 'Left out “Tied to the wall”. The video now opens with “We pulled it out”. I could not do “paint it blue”: the storyboard has no such change.';
+  const sent = await talks(page, s, { text, ops: [
+    wished(1, 'Left out “Tied to the wall”', [{ entry: `beats/${B}/keep`, to: { keep: false } }]),
+    wished(2, 'The video now opens with “We pulled it out”', [{ entry: `order/${D4}`, to: { rank: 1 } }]),
+  ] });
+  await page.reload();
+  const box = page.getByLabel('Message to Rushes');
+  await box.fill('Leave out the wall, start with the tractors and paint it blue');
+  await box.press('Enter');
+  const reply = page.getByTestId('thread-message').last();
+  await expect(reply).toContainText('I could not do “paint it blue”');
+  expect(sent).toHaveLength(1);
+  expect(sent[0]).toMatchObject({ mode: 'change', id: 'board:' });
+  await expect.poll(() => names(page)).toEqual([TITLES[3], TITLES[0], TITLES[2]]);
+  await expect(page.locator('aside.agent').getByText('Left out “Tied to the wall”.')).toHaveCount(1); // said once, by the answer
+
+  await reply.getByText('Each change').click();
+  await reply.getByRole('button', { name: 'Undo: Left out “Tied to the wall”' }).click();
+  await expect.poll(() => names(page)).toEqual([TITLES[3], ...TITLES.slice(0, 3)]);
+  await reply.getByRole('button', { name: 'Put back: Left out “Tied to the wall”' }).click();
+  await expect.poll(() => names(page)).toEqual([TITLES[3], TITLES[0], TITLES[2]]);
+  await reply.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect.poll(() => names(page)).toEqual(TITLES);
+  await reply.getByRole('button', { name: 'Put back', exact: true }).click();
+  await expect.poll(() => names(page)).toEqual([TITLES[3], TITLES[0], TITLES[2]]);
+  await page.locator('[data-command="board.undo"]').first().click(); // the toolbar takes the whole request too
+  await expect.poll(() => names(page)).toEqual(TITLES);
+});
+
+test('a request about a selected part goes to the server when the page cannot do it itself', async ({ page }) => {
+  const s: Board = await open(page);
+  const sent = await talks(page, s, { text: 'I could not do this yet: “make this funnier”. The storyboard has not changed.', ops: [] });
+  await page.reload();
+  await page.getByLabel('Message to Rushes').fill('make this funnier');
+  await page.getByLabel('Message to Rushes').press('Enter');
+  await expect(page.getByTestId('thread-message').last()).toContainText('make this funnier');
+  expect(sent[0].id).toMatch(/^board:/);
+  expect(s.ops).toEqual([]);
+});

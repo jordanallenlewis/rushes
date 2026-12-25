@@ -18,7 +18,7 @@
   import { whileVisible } from '../lib/whileVisible';
   import Icon from './Icon.svelte';
 
-  let { take, profile, s, active = false, readOnly = false, onrun, items = [], item, tail, filled = false, examples = [], answering = null, question, text = $bindable(''), blocking = $bindable(false), waiting = $bindable([]), matchTake, timed, onsent }: {
+  let { take, profile, s, active = false, readOnly = false, onrun, items = [], item, tail, filled = false, examples = [], answering = null, question, text = $bindable(''), blocking = $bindable(false), waiting = $bindable([]), told = $bindable([]), matchTake, timed, onsent }: {
     take: string; profile: string; s?: Session; active?: boolean; readOnly?: boolean;
     onrun?: () => void | Promise<void>;
     /** the panel's own rows, placed among the messages by time */
@@ -29,6 +29,8 @@
     answering?: Answering | null; question?: Snippet; text?: string; blocking?: boolean;
     /** the questions whose answers wait in line; `onsent` says that one was delivered */
     waiting?: string[]; onsent?: (about: string) => void;
+    /** the edits of the storyboard that an answer in the log already tells about */
+    told?: string[];
     timed?: Snippet<[string]>;
     matchTake?: (text: string) => boolean;
   } = $props();
@@ -68,6 +70,7 @@
   const willAsk = $derived(!target && !choice && intent(text) === 'ask');
   $effect(() => { blocking = confirm; });
   $effect(() => { waiting = queue.flatMap(q => q.about ?? []); });
+  $effect(() => { told = messages.flatMap(m => m.board ?? []); });
   $effect(() => keepWaiting(take, profile, { queue, undecided }));
   $effect(() => { if (point || answering?.id !== replyId) replyId = ''; });
   const tries = $derived(enabled && !readOnly && !text && !point && !answering && !said && phase === 'ready' ? examples.slice(0, 2) : []);
@@ -140,6 +143,7 @@
     observer.observe(view);
     return () => observer.disconnect();
   });
+  const partOfBoard = (ops: string[]) => (board?.operations ?? []).filter(r => ops.includes(r.op));
   export function reveal(focus = false) {
     if (!scroll) return;
     fresh = false;
@@ -169,7 +173,7 @@
   function changeBoard(clean: string, turn: Pending): boolean {
     if (!board?.now || readOnly || board.busy) return false;
     const point = turn.point;
-    const title = clean.match(/^(?:change (?:the )?title to|title:|call it)\s+(.+)$/i)?.[1];
+    const title = clean.match(/^(?:change (?:the )?title to|title:|call it)\s+([^.,;!?“”\"]+)$/i)?.[1]; // more than a title is for the server
     const part = board.now.parts.find(p => p.id === point?.part);
     const kept = board.now.parts.filter(p => p.keep);
     const name = point?.label || 'this part';
@@ -198,7 +202,7 @@
   }
 
   function reference(mode: 'ask' | 'change', at: Point | null | undefined): Point | null {
-    return board && mode === 'ask' ? { at: at?.at ?? 0, id: 'board:' + (at?.part ?? '') } : at ?? null;
+    return board ? { ...at, at: at?.at ?? 0, id: 'board:' + (at?.part ?? '') } : at ?? null;
   }
   function submit() {
     const clean = text.trim();
@@ -240,6 +244,7 @@
   }
   async function deliver(turn: Pending, confirmed = false) {
     sending = turn;
+    const onBoard = !!turn.point?.id?.startsWith('board:');
     const run = runRequestFor(profile, autonomy.level, app.caps.signoff);
     const body = sayBody(turn.text, turn.point?.at ?? null, turn.point?.id ?? null, run);
     try {
@@ -248,13 +253,7 @@
           queue.splice(queue.indexOf(turn), 1);
           return;
         }
-        if (turn.point?.part) {
-          app.toast('info', 'Select a part and try “move this earlier”, “remove this” or “restore this”.');
-          queue.splice(queue.indexOf(turn), 1);
-          if (!text) text = turn.text;
-          return;
-        }
-        if (!confirmed && seconds >= 60 && s && !active) {
+        if (!onBoard && !confirmed && seconds >= 60 && s && !active) {
           // Only count the steps downstream of a known change. Unknown directions
           // use the last whole run as an upper estimate, before any write.
           const parsed = await app.client.parseDirection(take, profile, { text: body.text, at: body.at, id: body.id }).catch(() => null);
@@ -280,7 +279,8 @@
       if (turn.undo) messages = messages.map(m => m.id === turn.undo ? { ...m, undoable: false } : m);
       done(turn);
       if (said.run) await onrun?.();
-      if (turn.mode !== 'ask') await s?.loadFeedback(turn.point?.id);
+      if (onBoard || said.reply.board) await board?.refresh();
+      else if (turn.mode !== 'ask') await s?.loadFeedback(turn.point?.id);
     } catch {
       if (!queue.includes(turn)) {
         app.toast('info', 'Message delivered. Reload to see the latest edit.');
@@ -318,8 +318,27 @@
           {@const m = row.message}
           <div class="msg enter" class:you={m.from === 'you'} data-testid="thread-message">
             <p>{#if m.from === 'you'}{m.text}{:else if timed}{@render timed(plain(m.text))}{:else}{plain(m.text)}{/if}</p>
-            {#if m.status === 'noted'}<small>Not applied · kept as a note</small>{/if}
-            {#if (m.undoable && !readOnly) || m.status || (m.from !== 'you' && plain(m.text) !== m.text)}
+            {#if m.status === 'noted' && !m.board}<small>Not applied · kept as a note</small>{/if}
+            {#if m.board && board}
+              {@const mine = partOfBoard(m.board)}
+              {@const off = mine.filter(r => board!.state.undone.includes(r.op))}
+              {#if mine.length}
+                <div class="acts">
+                  <button class="btn sm" disabled={readOnly} onclick={() => { if (off.length === mine.length) board?.putBack(...mine.map(r => r.op)); else s?.undoOnBoard(mine.find(r => !off.includes(r))!.op, true); }}>{#if off.length < mine.length}<Icon name="undo" size={14} />{/if}{off.length === mine.length ? 'Put back' : 'Undo'}</button>
+                  {#if mine.length > 1}
+                    <details class="more"><summary>Each change <Icon name="chevron-down" size={12} /></summary>
+                      <ul class="each">
+                        {#each mine as r (r.op)}
+                          {@const gone = off.includes(r)}
+                          {@const what = 'say' in r ? r.say : ''}
+                          <li><span class:gone>{what}</span><button class="btn sm ghost" disabled={readOnly} aria-label="{gone ? 'Put back' : 'Undo'}: {what}" onclick={() => gone ? board?.putBack(r.op) : s?.undoOnBoard(r.op)}>{gone ? 'Put back' : 'Undo'}</button></li>
+                        {/each}
+                      </ul>
+                    </details>
+                  {/if}
+                </div>
+              {/if}
+            {:else if (m.undoable && !readOnly) || m.status || (m.from !== 'you' && plain(m.text) !== m.text)}
               <div class="acts">
                 {#if m.undoable && !readOnly}
                   <button class="btn sm" disabled={queue.some(q => q.undo === m.id)} onclick={() => queue.push({ mode: 'undo', undo: m.id, text: 'Undo', point: null })}><Icon name="undo" size={14} />Undo</button>
@@ -412,6 +431,10 @@
   .log :global(details.more > summary:hover) { background: var(--c-hover); color: var(--c-text); }
   .log :global(details.more[open]) { flex-basis: 100%; }
   .log :global(details.more > :not(summary)) { margin-top: var(--s-2); padding-left: var(--s-3); }
+  .each { display: flex; flex-direction: column; gap: var(--s-2); margin: 0; padding: 0; list-style: none; }
+  .each li { display: flex; align-items: center; justify-content: space-between; gap: var(--s-4); }
+  .each .btn { flex: none; }
+  .gone { color: var(--c-faint); text-decoration: line-through; }
   .new { position: absolute; bottom: var(--s-4); left: 50%; transform: translateX(-50%); box-shadow: var(--e-pop); }
   .new:active { transform: translateX(-50%) scale(0.98); }
   .tries { display: flex; flex-wrap: wrap; gap: var(--s-3); padding: var(--s-3) var(--s-5) 0; }

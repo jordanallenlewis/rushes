@@ -21,7 +21,7 @@ export interface EditState {
   order: string[];
 }
 
-const entry = /^(brief|sound|title|cold_open|thumbnail|(storyboard|strategy|offers|beats|order|joins|needs|files|cut|keep|keep_trims|cut_words|cut_spans|keep_spans|chapters|redact|overlays|shorts|captions|moves|graphics|profile|broll|cards|layout|takes)\/\S.*)$/;
+const entry = /^(brief|sound|title|cold_open|thumbnail|(storyboard|strategy|offers|asks|beats|order|joins|needs|files|cut|keep|keep_trims|cut_words|cut_spans|keep_spans|chapters|redact|overlays|shorts|captions|moves|graphics|profile|broll|cards|layout|takes)\/\S.*)$/;
 const name = (v: unknown): v is string => typeof v === 'string' && /\S/.test(v);
 const key = (v: unknown): v is string => name(v) && entry.test(v);
 const number = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
@@ -58,6 +58,7 @@ function checkValue(k: string, value: unknown) {
       case 'title': return name(value);
       case 'storyboard': return typeof row.rev === 'string' && row.rev.length > 0;
       case 'offers': return Object.keys(row).length === 1 && row.left === true;
+      case 'asks': return name(row.text) && name(row.do);
       case 'strategy': return name(row.choice) && (row.by === 'person' || row.by === 'agent' || row.by === 'rushes');
       case 'files': return ['talk', 'camera', 'screen', 'footage', 'music', 'ignore'].includes(row.role as string);
       case 'joins': return typeof row.style === 'string' && number(row.s) && row.s >= 0;
@@ -164,7 +165,7 @@ const PLAIN: Record<string, string> = {
   cards: 'a card', moves: 'a camera move', layout: 'the layout', broll: 'a clip over the voice', profile: 'a style setting',
   redact: 'a hidden area', shorts: 'a short', takes: 'the choice of a take', cold_open: 'the opening',
   strategy: 'a decision about the whole video', sound: 'the music and the sound of the place',
-  offers: 'a picture you were offered',
+  offers: 'a picture you were offered', asks: 'something you asked for in words',
 };
 export type Names = Record<string, string>;
 
@@ -189,12 +190,20 @@ export function reasons(state: EditState, op: string, names: Names = {}, say: Na
   return result;
 }
 
+/** What a change belongs to: a request in words makes several (`edit_history.in_group`), any other change is on its own. */
+const together = (op: string): string => /^[0-9a-f]{8}-w([0-9a-f]{16,54})$/.exec(op)?.[1] ?? op;
+/** The changes in force of the request `op` belongs to, `op` among them. */
+export function requestOf(rows: readonly Operation[], undone: readonly string[], op: string): string[] {
+  const mine = rows.filter((r) => 'set' in r && !undone.includes(r.op) && together(r.op) === together(op)).map((r) => r.op);
+  return mine.length ? mine : [op];
+}
+
 /** Whether a later change in force needs what `op` set, or changed the same again: then the undo is a question. */
-export function leanedOn(rows: readonly Operation[], undone: readonly string[], op: string): boolean {
+export function leanedOn(rows: readonly Operation[], undone: readonly string[], op: string, with_: readonly string[] = [op]): boolean {
   const at = rows.findIndex((r) => r.op === op);
   const row = rows[at];
   if (!row || !('set' in row)) return false;
   const mine = new Set(row.set.map((c) => c.entry));
-  return rows.slice(at + 1).some((r) => 'set' in r && !undone.includes(r.op)
+  return rows.slice(at + 1).some((r) => 'set' in r && !undone.includes(r.op) && !with_.includes(r.op)
     && (r.set.some((c) => mine.has(c.entry)) || !!r.needs?.some((k) => mine.has(k))));
 }

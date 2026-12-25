@@ -75,6 +75,27 @@ chose last. The command line does not read the level; it asks nothing unless you
 The **Co-pilot** setting is below those choices when available. Expand its report in Review for suggestions,
 earlier decisions and notes. Check for conflicts before applying a suggestion.
 
+## Ask for changes of the storyboard in your own words
+
+On the Storyboard tab, say what the video should be:
+
+> Make this about three minutes. Leave out the satellites and the models. End on "we do not go back to what it was".
+
+The parts change at once. The answer says what changed, how long the video is now, and what could not be done and why.
+Nothing is rendered: you still approve the storyboard.
+
+- **Undo** takes the whole request back. Under **Each change** you can undo one of them.
+- A length never takes out a part you set yourself. When you name such a part, it changes and the answer says so.
+- Without an AI service these work: a length ("two minutes", "a bit shorter"), "leave out part 5", "leave out the
+  satellites", "bring back ...", "keep ...", "start with ..." and "end on ..." a line that is said, moving and swapping parts,
+  the order it was filmed in, the title and the music.
+- With an AI service (a local model, an API or a signed-in program, see [models](../models.md)) you can say it more freely.
+  It gets the words and titles of the parts and your request. Rushes checks its answer before anything changes.
+- **Make again** makes the new storyboard with your requests, and they are carried out on it when you choose **Show it**. A
+  request you undid is not followed.
+
+When you answer the first question with a line that is said in the recording, the video opens there.
+
 ## Decide together what the video should be
 
 On the Storyboard tab the agent can settle the big choices with you before you look at single parts: what the video is
@@ -119,7 +140,7 @@ one. Answers use the existing review and style notes service. Recent messages, e
 may go to that service under the project's disclosure checks. An answer has no tools. Automatic edit proposals use
 decision references and times, without the words of the footage. Rushes checks proposed changes before applying them.
 
-Use **Undo** on a change card even after reopening the page. Storyboard changes use the board history.
+A request about the whole storyboard also works while a run is going. Use **Undo** on a change card even after reopening the page. Storyboard changes use the board history.
 For a full edit, use the original profile on the same installation. Undo restores the edit and its feedback.
 If another edit replaced that choice, undo the newer change first, or open [History](gui.md#undo-anything-in-any-order)
 and undo both there. Run again to update an already rendered video.

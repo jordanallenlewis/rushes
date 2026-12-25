@@ -176,7 +176,7 @@
     if (find(id)?.keep) { selected = id; show(find(id)); }
     else if (selected === id) { selected = kept[0]?.id ?? null; show(kept[0]); }
   }
-  const undo = (op = b.steps.undo) => { b.settle(); const target = op ?? b.steps.undo; changed(target, () => (s ? s.undoOnBoard(target) : b.undo(target))); };
+  const undo = (op: string | null = null) => { b.settle(); const target = op ?? b.steps.undo; changed(target, () => (s ? s.undoOnBoard(target, !op) : b.undo(op))); };
   const redo = () => { b.settle(); changed(b.steps.redo, () => b.redo()); };
 
   // ---- the approval ----

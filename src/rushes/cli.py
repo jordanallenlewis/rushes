@@ -2866,7 +2866,7 @@ def cmd_edits(args: argparse.Namespace) -> int:
     prof = _load(args)
     said = {"name": what} if args.action == "name" else {"op": full(what) if what else None}
     out = _outdir(take, prof.name, args.out)
-    step = {"by": origin.who(), **said, "dry": args.dry_run, "check": playable(Boards(), take, out, prof.name)}
+    step: dict[str, Any] = {"by": origin.who(), **said, "dry": args.dry_run, "check": playable(Boards(), take, out, prof.name)}
     got = edit_history.act(take, args.action, **step)
     if got["ask"] and args.together:
         got = edit_history.act(take, args.action, **step, agreed=[a["op"] for a in got["ask"]])

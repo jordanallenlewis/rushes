@@ -48,6 +48,7 @@ STORYBOARD = {
     "title": ("Change the title", ("package", "qa")),
     "sound": ("Decide the music or the sound of the place", ("audio", "cut", "qa")),
     "strategy": ("Answer a question about the whole video: what its own changes make", ()),
+    "asks": ("Ask for a change of the storyboard in words: what its own changes make", ()),
     "brief": ("Say what the video is for: a new storyboard is made from it", ()),
     "storyboard": ("Go to another version of the storyboard", (*STEPS, "qa")),
     "approval": ("Approve the storyboard for the first time, or take the approval back", (*STEPS, "qa")),

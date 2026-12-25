@@ -1,0 +1,1 @@
+On the storyboard you can ask for changes in your own words, such as "make this about three minutes, leave out the satellites, end on ...": the parts change, the answer says what could not be done, and one Undo takes the request back. Simple requests work without an AI service, and a storyboard made again keeps following them.

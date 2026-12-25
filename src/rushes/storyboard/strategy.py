@@ -671,7 +671,10 @@ def view(doc: dict, words: dict[str, dict], history: dict, prof: Any = None) -> 
     unfit = [
         r["say"]
         for r in history["operations"]
-        if r.get("say") and r["op"] not in off and lost & {c["entry"] for c in r.get("set", [])}
+        if r.get("say")
+        and r["op"] not in off
+        and not any(c["entry"].startswith("asks/") for c in r.get("set", []))
+        and lost & {c["entry"] for c in r.get("set", [])}
     ]
     for r in rows:
         r["handed"] = handed(r) if r["options"] else []

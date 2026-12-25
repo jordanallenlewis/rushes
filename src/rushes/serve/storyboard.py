@@ -39,7 +39,7 @@ STILL_WIDTH = 480
 KEEP_BOARDS = 40
 LIBRARY_MOST = 60  # clips of the style's folder
 OPS_MOST = 20
-SAY_MOST = 200
+SAY_MOST = 2600  # an answer in somebody's own words stands whole in the history
 NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 
@@ -355,7 +355,14 @@ def edit(boards: Boards, take: Path, run: Path, prof: str, body: dict) -> dict:
     given, seen = body.get("operations"), body.get("seen", 0)
     if not isinstance(given, list) or not 1 <= len(given) <= OPS_MOST or not isinstance(seen, int) or seen < 0:
         raise RushesError("usage", "send one or more edits", fix='{"operations": [{"op": "id", "set": [...]}], "seen": 0}')
-    rows = [_operation(x) for x in given]
+    from ..storyboard import wish  # noqa: PLC0415 - it hands its edits to this function
+
+    rows = []
+    for x in given:
+        row = wish.own_words(boards, take, run, prof, _operation(x))
+        rows += [
+            {**r, "schema": row["schema"], "by": row["by"], "at": row["at"]} for r in wish.follow(boards, take, run, prof, row)
+        ]
 
     def check(state: dict, history: dict) -> None:
         entries = state["entries"]

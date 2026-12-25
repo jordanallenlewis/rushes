@@ -5,8 +5,8 @@ words: "end part 3 at 'the wall'", "show low-water.mp4 on part 2". ``change`` tu
 same kind and hands it to the function the page uses (``serve.storyboard.edit``), so both have one set of checks. All of
 a call is one entry in the history: one undo takes it back.
 
-A change in free words ("tell it more calmly") is not one of ``CHANGES``: it needs a model (#1034). It belongs here, as
-one more ``do`` that ends in the same edit.
+A request in free words (``ask``: "make it three minutes and end on ...") is carried out by ``rushes.storyboard.wish``. It
+does what it can and says what it could not do, so it stands alone in a call.
 
 Invariants:
 - A call that holds one wrong change changes nothing. Test: tests/test_storyboard_steer.py::test_one_wrong_change_changes_nothing
@@ -39,11 +39,13 @@ CHANGES = (
     "answer",
     "decide_rest",
     "use_newest",
+    "ask",
 )
 MUSIC = ("none", "calm", "warm", "upbeat", "focus")
 CHANGES_MOST = 40
 PICTURE_MIN_S = 0.5
 WORDS_MOST = 2000
+SAY_MOST = 200  # of a list of changes in the history
 
 # What a storyboard is made from in a style. Another value makes the storyboard on disk an old one.
 STYLE_KEYS = (
@@ -76,7 +78,8 @@ SCHEMA: dict[str, Any] = {
                 "take_offer, leave_offer: `offer`, an id from `offers`; `part` for one without a part. title, "
                 "brief (what the video is for): `text`. music: `to` none|calm|warm|upbeat|focus|auto. place (its own sound): "
                 "`to` up|down|auto. answer: `question` and `option`, or `text` where own words are taken; option you_decide "
-                "leaves it to Rushes. decide_rest: every open question to Rushes. use_newest: the newest storyboard.",
+                "leaves it to Rushes. decide_rest: every open question to Rushes. use_newest: the newest storyboard. ask: `text`, a "
+                "request in plain words; it does what it can, `left` says what it could not do, and it stands alone in a call.",
             },
             "part": {
                 "type": ["string", "integer"],
@@ -133,11 +136,11 @@ def style_changes(doc: dict, ctx: Any) -> list[str]:
 class Table:
     """One storyboard with its edits: what ``view`` prints and what the words of a change mean on it."""
 
-    def __init__(self, take: Path, run: Path, prof: Any):
+    def __init__(self, take: Path, run: Path, prof: Any, boards: Any = None):
         from ..serve.storyboard import Boards  # noqa: PLC0415 - the page and this read one board the same way
 
-        self.take, self.run, self.prof, self.boards = Path(take), Path(run), prof, Boards()
-        self.history = {"start": {}, "operations": []}
+        self.take, self.run, self.prof, self.boards = Path(take), Path(run), prof, boards or Boards()
+        self.history: dict[str, Any] = {"start": {}, "operations": []}
         if (self.take / edit_log.LOG).exists() or (self.take / "edits.json").exists():
             self.history = edit_log.load(self.take)
         self.start = len(self.history["operations"])
@@ -160,6 +163,11 @@ class Table:
         self.said = self.boards.said(self.take, self.doc, self.rev, self.files)
         self.beats = {b["id"]: b for b in [*self.doc["beats"], *self.doc["left_out"]]}
         self.rows = edits.resolve(self.doc, self.said, self.entries)["parts"]
+
+    def add(self, row: dict) -> None:
+        """Go on with one more edit, as if it were written."""
+        self.history = {**self.history, "operations": [*self.history["operations"], row]}
+        self.read()
 
     def pictures(self) -> list[dict]:
         """Every file that can be laid over a part: the take's own and the clips of the style's folder."""
@@ -518,7 +526,7 @@ def change(take: Path, run: Path, prof: Any, given: Any) -> dict:
     """Carry out a list of changes (``SCHEMA``) as one edit: ``{changed, say, questions, seen, make_again}``."""
     import jsonschema  # noqa: PLC0415
 
-    from ..serve.storyboard import SAY_MOST, edit  # noqa: PLC0415
+    from ..serve.storyboard import edit  # noqa: PLC0415
 
     try:
         jsonschema.validate(given, SCHEMA)
@@ -527,6 +535,13 @@ def change(take: Path, run: Path, prof: Any, given: Any) -> dict:
         raise _no(
             f"{where}: {strategy.clip(e.message, 200)}", 'a list of changes such as [{"do": "leave_out", "part": 3}]'
         ) from None
+    if any(c["do"] == "ask" for c in given):
+        from .wish import carry_out  # noqa: PLC0415
+
+        if len(given) > 1:
+            raise _no("ask stands alone in a call.", "send the other changes on their own")
+        _need(given[0], "text")
+        return _report(take, run, prof, carry_out(take, run, prof, given[0]["text"], by=origin.who()))
     t = Table(take, run, prof)
     by, rev, wanted, said = origin.who(), t.rev, {}, []
     for c in given:
@@ -539,8 +554,7 @@ def change(take: Path, run: Path, prof: Any, given: Any) -> dict:
             wanted[x["entry"]] = x
         said.append(say)
         step = {"schema": edit_log.SCHEMA, "op": f"step-{len(said)}", "by": by, "at": "2026-01-01T00:00:00Z", "set": rows}
-        t.history = {**t.history, "operations": [*t.history["operations"], step]}
-        t.read()
+        t.add(step)
     before = edit_log.add_up(t.history["start"], t.history["operations"][: t.start])["entries"]
     final = [x for x in wanted.values() if "to" in x or x["entry"] in before]
     if not final:
@@ -552,14 +566,23 @@ def change(take: Path, run: Path, prof: Any, given: Any) -> dict:
         rows.append({"op": uuid4().hex, "set": [{"entry": pin, "to": {"rev": rev}}]})
     rows.append({"op": uuid4().hex, "say": strategy.clip("; ".join(said), SAY_MOST - 1), "set": final})
     with origin.acting(by):
-        edit(t.boards, t.take, t.run, prof.name, {"operations": rows, "seen": t.start})
+        got = edit(t.boards, t.take, t.run, prof.name, {"operations": rows, "seen": t.start})
+    for r in got["operations"][[x["op"] for x in got["operations"]].index(rows[-1]["op"]) :]:
+        # what the edit did beyond what was asked: an answer that moved the opening, requests a new version follows
+        if more := r.get("say", "").removeprefix(rows[-1]["say"]).strip(" ."):
+            said.append(more)
+    again = "brief" in wanted  # the new purpose only counts in a storyboard made with it
+    return _report(take, run, prof, {"changed": said}, again=again)
+
+
+def _report(take: Path, run: Path, prof: Any, got: dict, *, again: bool = False) -> dict:
+    """What a call did, and the storyboard after it."""
     now = Table(take, run, prof)
     plan = strategy.view(now.doc, now.said, now.history, prof)
-    return {
-        "changed": said,
+    return got | {
         "seconds": edits.r3(sum(r["s"] for r in now.rows if r["keep"])),
         "parts": len([r for r in now.rows if r["keep"]]),
         "questions": [_question(r) for r in plan["decisions"] if r["state"] == "open"],
         "seen": approve.state(now.run, now.doc, now.entries, now.said)["seen"],
-        "make_again": "brief" in wanted and plan["again"],  # the new purpose only counts in a storyboard made with it
+        "make_again": again and plan["again"],
     }

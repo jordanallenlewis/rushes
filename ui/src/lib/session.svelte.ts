@@ -10,7 +10,7 @@ import { takeSources } from './sources';
 import { emptyFeedback, fromFeedback, toFeedback, type FeedbackState } from './reviewModel';
 import { ApiError } from './api';
 import { EditHistory } from './editHistory.svelte';
-import { leanedOn } from './editLog';
+import { leanedOn, requestOf } from './editLog';
 import { LiveEdit } from './live.svelte';
 import type { Waiting } from './livePlan';
 import { whileVisible } from './whileVisible';
@@ -335,11 +335,13 @@ export class Session {
       this.wentBack.push('here');
     } else if (await this.edits.undo()) this.wentBack.push('applied');
   }
-  /** Undo one change of the storyboard. When later ones stand on it the history names them and asks. */
-  undoOnBoard(op: string | null): void {
+  /** Undo one change of the storyboard, or (`whole`) everything of the request it belongs to. When later ones stand on it the history names them and asks. */
+  undoOnBoard(op: string | null, whole = false): void {
     const b = this.board;
-    if (b && op && app.caps.edits && leanedOn(b.operations, b.state.undone, op)) void b.sent.then(() => this.edits.undo(op));
-    else b?.undo(op);
+    if (!b || !op) return;
+    const ops = whole ? requestOf(b.operations, b.state.undone, op) : [op];
+    if (app.caps.edits && ops.some((x) => leanedOn(b.operations, b.state.undone, x, ops))) void b.sent.then(() => this.edits.undo(op, whole));
+    else b.undo(ops);
   }
   /** Yes to undoing the later changes with it. */
   async undoTogether(): Promise<void> {

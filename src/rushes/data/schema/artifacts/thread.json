@@ -89,6 +89,13 @@
               "null"
             ],
             "description": "the earliest stage the change touches; the re-run's cache keeps every stage before it"
+          },
+          "board": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "the edits of the storyboard this request made, by their ids in the edit log; each can be undone"
           }
         },
         "additionalProperties": false

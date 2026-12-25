@@ -90,6 +90,22 @@ def maker_words(prof: Any, take: Path | None = None) -> str:
     return " ".join(" ".join(said).split())
 
 
+def requests(take: Path | None) -> list[dict]:
+    """What somebody asked of the storyboard in words (``rushes.storyboard.wish``): a new one is made with it."""
+    from .wish import asked  # noqa: PLC0415
+
+    return asked(take) if take is not None else []
+
+
+def _said_by(asked: list[dict]) -> str:
+    return ". ".join(w["text"] for w in asked)
+
+
+def length_asked(asked: list[dict]) -> float:
+    """The length somebody asked for last, in seconds; 0 when nobody did."""
+    return next((float(w["seconds"]) for w in reversed(asked) if w["do"] == "length" and w.get("seconds")), 0.0)
+
+
 _CARD = r"(?:cards?|screens?|plates?)"
 _ASKED = {
     "title-card": rf"\b(?:title|opening|intro|start) {_CARD}\b",
@@ -110,12 +126,12 @@ def cards_asked(prof: Any, about: str = "") -> set[str]:
     }
 
 
-def rules_plan(look: dict, units: list[dict], prof: Any, about: str = "") -> Plan:
+def rules_plan(look: dict, units: list[dict], prof: Any, about: str = "", wanted: float = 0.0) -> Plan:
     """What rules alone can decide: order, cuts, the profile's inserts and cards. It claims no more than that."""
     plan = Plan(order=[u["n"] for u in units])
     plan.drop = {u["n"]: board.FLAG_WHY.get(u["flag"], "not usable") for u in units if u["flag"]}
     if units and not board.speaks(units):
-        _pick_looks(units, plan, prof)
+        _pick_looks(units, plan, wanted or float(prof.get("cut.target_s", 60.0) or 60.0))
     if len(plan.drop) == len(units) and units:  # everything was flagged: better a poor sketch than none
         plan.drop = {}
     if units and not board.speaks(units):
@@ -132,9 +148,8 @@ def _label_looks(look: dict, units: list[dict], plan: Plan) -> None:
             plan.notes.setdefault(u["n"], {}).setdefault("title", name)
 
 
-def _pick_looks(units: list[dict], plan: Plan, prof: Any) -> None:
-    """Without speech: the liveliest shots until the length the profile asks for, at most two moments of one shot."""
-    target = float(prof.get("cut.target_s", 60.0) or 60.0)
+def _pick_looks(units: list[dict], plan: Plan, target: float) -> None:
+    """Without speech: the liveliest shots until the length that is wanted, at most two moments of one shot."""
     free = [u for u in units if u["n"] not in plan.drop]
     total, taken, per_shot = 0.0, set(), {}
     steady = lambda u: -abs(min(u["motion"], 0.06) - 0.03)  # noqa: E731 - some life, but not a blur
@@ -349,7 +364,8 @@ class Story:
         self.ctx, self.look, self.units, self.tell = ctx, look, units, tell
         self.prof = ctx.profile
         self.maker_words = maker_words(self.prof, ctx.take)
-        self.cards = cards_asked(self.prof, self.maker_words)
+        self.asked = requests(ctx.take)
+        self.cards = cards_asked(self.prof, f"{self.maker_words} {_said_by(self.asked)}")
         self.by_n = {u["n"]: u for u in units}
         self.refused: list[str] = []
         self.spelling: dict[str, str] = {}  # what the quick recogniser got wrong: as heard -> as written
@@ -400,6 +416,7 @@ class Story:
                 *self.spelling.values(),
                 *shots,
                 self.maker_words,
+                *(w["text"] for w in self.asked),
                 *(board._file_text(r["name"]) for r in self.look["files"]),
             ]
         )
@@ -413,6 +430,9 @@ class Story:
             style = " ".join(str(self.prof.get("description") or "").split())
         rows = [f"House style (how it should look and sound; it says nothing about what was recorded): {style}" if style else ""]
         rows.append(f"The maker says about these recordings: {self.maker_words}" if self.maker_words else "")
+        if self.asked:
+            rows.append("The maker asked for this, a later wish wins over an earlier one:")
+            rows += [f"- {w['text']}" for w in self.asked]
         target = self.target()
         rows.append(f"Wanted length: about {target:.0f} s" if target else "")
         return "\n".join(r for r in rows if r)
@@ -454,6 +474,8 @@ class Story:
         return [u for u in self.units if not u.get("again")]
 
     def target(self) -> float:
+        if wanted := length_asked(self.asked):
+            return wanted
         if self.units and not self.speech:
             return float(self.prof.get("cut.target_s", 0) or 0)
         return float(self.prof.get("cut.selector_target_s", 0) or 0) if self.prof.get("cut.selector", "off") != "off" else 0.0
@@ -624,6 +646,7 @@ class Story:
             spare = total - self.least(total, self.target())
             start.promise = found["what"]
             promise.choose(self, start, found, spare)
+            self._open_as_asked(start)
         props = {
             "about": _text(200),
             "point": _text(260),
@@ -727,6 +750,16 @@ class Story:
         for row in got.get("names", []):
             self._name(new.spelling, row["heard"].strip(), row["write"].strip())
         return self.settle(new)
+
+    def _open_as_asked(self, plan: Plan) -> None:
+        """The line somebody asked to open with comes first, whatever the comparison of openings says."""
+        line = next((w["line"] for w in reversed(self.asked) if w["do"] == "open" and w.get("line")), None)
+        inside = lambda u: line and u["file"] == line["file"] and u["t0"] - 0.05 <= line["t0"] < u["t1"]  # noqa: E731
+        first = next((u["n"] for u in self.recorded if inside(u)), None)
+        kept = [n for n in plan.order if n not in plan.drop]
+        if first is None or kept[:1] == [first]:
+            return
+        promise.open_with(self, plan, {"first": first, "units": promise._line(self.by_n, first) or [first], "how": "move"})
 
     def hear_again(self) -> None:
         """First of all the words themselves: a line with a wrong word in it is neither a promise nor an opening."""
@@ -1320,14 +1353,14 @@ class Maker:
             raise RushesError("bad_input", "nothing to build from: no speech, and no picture that can be used",
                               fix="add footage, or a recording somebody speaks in")  # fmt: skip
         story = Story(self.ctx, look, units, self.tell)
-        plan = story.apply_house(story.settle(rules_plan(look, units, self.prof, story.maker_words)))
+        plan = story.apply_house(story.settle(rules_plan(look, units, self.prof, story.maker_words, length_asked(story.asked))))
         return units, plan, story, self.document(look, units, plan)
 
     def document(self, look: dict, units: list[dict], plan: Plan, **extra: Any) -> dict:
         return house_style(
             board.lay_out(look, units, plan, self.prof, **extra),
             self.prof,
-            cards_asked(self.prof, maker_words(self.prof, self.ctx.take)),
+            cards_asked(self.prof, f"{maker_words(self.prof, self.ctx.take)} {_said_by(requests(self.ctx.take))}"),
         )
 
     def make(self, *, model: bool = True, improve: bool = True) -> dict:
