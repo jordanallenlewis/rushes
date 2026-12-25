@@ -1,7 +1,7 @@
 # Roadmap: the road to 1.0
 
 Rushes is a free, open-source video editor that runs AI on your own machine: you steer every edit, or let it run hands-off.
-Today it is in beta (0.x). Before 1.0 a minor release can change the CLI, profiles or output layout; patch releases
+Today it is in beta (0.x). Before 1.0 a minor release can change the CLI, styles or output layout; patch releases
 fix bugs. This page says what 1.0 means and where you can help. The live issue list for every milestone is in
 [ROADMAP.md](../ROADMAP.md); GitHub milestones are the source of truth.
 
@@ -11,7 +11,7 @@ fix bugs. This page says what 1.0 means and where you can help. The live issue l
    default format passes the quality gates on a public benchmark, with published speed and memory numbers.
 2. **A command line and a local web app** that do the same job: start a run, read every decision, change it, re-run only
    what depends on it, sign off.
-3. **A stable contract.** The CLI, profile schema, output layout and JSON/MCP interface do not break without a
+3. **A stable contract.** The CLI, style schema, output layout and JSON/MCP interface do not break without a
    deprecation period and a migration command.
 4. **Install and run on Linux, macOS and Windows**, documented, with `rushes doctor` output to compare against and the
    test suite green on all three in CI.

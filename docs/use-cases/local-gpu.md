@@ -33,8 +33,8 @@ GPU when it passes a quick test, and on the CPU when it does not. No cloud servi
    `src/rushes/data/profiles/hardware/`). A preset sets `hardware.accel` and a transcription model size:
 
    ```bash
-   rushes run ./my-take --profile talking-head --hardware nvidia
-   rushes run ./my-take --profile talking-head --set hardware.accel=cpu   # force the CPU path
+   rushes run ./my-take --style talking-head --hardware nvidia
+   rushes run ./my-take --style talking-head --set hardware.accel=cpu     # force the CPU path
    ```
 
 ## What runs locally
@@ -75,7 +75,7 @@ busy or unreachable worker means a local fallback. Setup, token handling and fir
 ## What leaves the machine
 
 Nothing, unless you configure it ([SECURITY.md](../../SECURITY.md)). `rushes run` contacts only an LLM endpoint your
-profile names and, if `RUSHES_REMOTE_URL` is set, your worker. A remote worker receives whole input files over plain
+style names and, if `RUSHES_REMOTE_URL` is set, your worker. A remote worker receives whole input files over plain
 HTTP, so keep it on a trusted network. Uploads are private by default and only happen with `rushes publish`.
 
 ## Limits today

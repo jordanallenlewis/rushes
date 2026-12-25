@@ -78,7 +78,9 @@ but the card continues to use skin's piece, so a cut-out never grows a synthetic
 
 Every open retouch model found is generative (GFPGAN, CodeFormer), so none is used.
 
-## Profile keys it reads
+<a id="profile-keys-it-reads"></a>
+
+## Style keys it reads
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -146,7 +148,7 @@ head motion, face about 200 px wide), compensated shimmer is 0.138/255 at 0.5, 0
 (no margin) and 0.276/255 at 1.0. The fixed-position numbers are 0.198, 0.317, 0.357 and 0.396.
 
 The `talking-head` and `screen-tutorial` built-ins use the subtler `0.21` strength and turn
-`skin.protect_beard = true` on. `base` remains disabled and retains the neutral `0.3` value for derived profiles.
+`skin.protect_beard = true` on. `base` remains disabled and retains the neutral `0.3` value for derived styles.
 
 ## Speed
 

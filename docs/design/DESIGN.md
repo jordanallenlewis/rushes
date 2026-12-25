@@ -51,7 +51,7 @@ agent skill, the skill is named in brackets, for example *(codebase-design)*, so
 6. [Stress test: the design tree](#6-stress-test-the-design-tree)
 7. [Glossary](#7-glossary)
 8. [Architecture](#8-architecture)
-9. [Profile system](#9-profile-system)
+9. [Style system](#9-profile-system)
 10. [Stages](#10-stages)
 11. [Licence tiers](#11-licence-tiers)
 12. [Security and privacy](#12-security-and-privacy)
@@ -70,7 +70,7 @@ agent skill, the skill is named in brackets, for example *(codebase-design)*, so
 **Raw footage in, finished video out.** A creator (or their agent) drops the recordings of one video into a folder,
 names the kind of video it is, and gets a gated, captioned master with sound finished to broadcast norms, a cleaner
 picture, branded graphics, thumbnails that read at feed size, vertical shorts and upload metadata. Each kind of video a
-creator makes is one **Profile** file they polish over time. Every stage uses the best mature open-source tool for the
+creator makes is one **Style** file they polish over time. Every stage uses the best mature open-source tool for the
 job, swapped and updated without touching the rest. Every decision is a file a person or agent can read and override.
 
 The bet: the agent editors of 2026 (video-use, OpenMontage, HyperFrames, Scarlet) all converge on transcript -> cut list
@@ -87,11 +87,11 @@ run on a laptop, safe to publish from, and good enough to replace manual editing
 
 | # | Goal | Measured by |
 |---|---|---|
-| G1 | Any repeatable format, not one channel's style | 8 built-in profiles; podcast multicam, gameplay, vertical-first and screen tutorials with zoom by v0.3 |
-| G2 | One file per format, layered | `profile explain` shows the source of every value; agents change formats by editing profiles only |
+| G1 | Any repeatable format, not one channel's style | 8 built-in styles; podcast multicam, gameplay, vertical-first and screen tutorials with zoom by v0.3 |
+| G2 | One file per format, layered | `style explain` shows the source of every value; agents change formats by editing styles only |
 | G3 | Best mature tool per stage, build only true gaps | every stage has a registry entry with a licence tier; home-built components are listed as gaps with a reason |
 | G4 | Visibly professional picture | matte stability and halo gates; a published benchmark clip comparing engines; skin pass never generative |
-| G5 | Quality gated | nothing derived from a failed **Master**; every gate measured, with thresholds in profiles |
+| G5 | Quality gated | nothing derived from a failed **Master**; every gate measured, with thresholds in styles |
 | G6 | Agent-drivable | non-interactive, versioned JSON contract, validated model output, local model first, an agent skill |
 | G7 | Runs anywhere, faster on any GPU | CPU baseline in CI; CUDA, ROCm, Vulkan, Metal, VAAPI, NVENC, QSV, VideoToolbox picked per stage with fallback |
 | G8 | Safe publishing | private by default, explicit privacy, read-back, idempotent uploads |
@@ -123,14 +123,14 @@ run on a laptop, safe to publish from, and good enough to replace manual editing
 
 | User | Wants | Drives Rushes through |
 |---|---|---|
-| Solo creator, technical | Repeatable formats without manual editing, local, free | CLI, profile files |
-| AI coding agent working for a creator | Edit footage end to end, then stop for human approval to publish | `--json` CLI, `skills/rushes/SKILL.md`, profiles, edits file |
-| Small team / agency | Consistent output across editors and machines | shared profile packs and brand files in git |
-| Contributor | Add a tool, a profile or a gate | engine ports, registry, profile schema |
+| Solo creator, technical | Repeatable formats without manual editing, local, free | CLI, style files |
+| AI coding agent working for a creator | Edit footage end to end, then stop for human approval to publish | `--json` CLI, `skills/rushes/SKILL.md`, styles, edits file |
+| Small team / agency | Consistent output across editors and machines | shared style packs and brand files in git |
+| Contributor | Add a tool, a style or a gate | engine ports, registry, style schema |
 
-**Formats** (built-in profiles; each is one file)
+**Formats** (built-in styles; each is one file)
 
-| Profile | Primary rush | Distinctive stages | Milestone |
+| Style | Primary rush | Distinctive stages | Milestone |
 |---|---|---|---|
 | `talking-head` | camera | retakes, bokeh, skin, graphics | v0.1 basic, v0.2 visual quality |
 | `screen-tutorial` | screen recording | cam overlay, zoom to cursor/OCR target, secrets redaction | v0.2 cam overlay, v0.3 zoom |
@@ -138,8 +138,8 @@ run on a laptop, safe to publish from, and good enough to replace manual editing
 | `short-vertical` | any, 9:16 | word-highlight captions, subject reframe | v0.1 basic, v0.3 vertical-first |
 | `podcast-2cam` | 2+ cameras + recorders | diarisation, speaker-driven switching | v0.3 |
 | `gameplay` | game capture + facecam | game/voice separation, highlight scorer, facecam cut-out | v0.3 |
-| `news-explainer` | narration + designed visuals | B-roll, graphics, presenter beats | v0.3 profile |
-| `voiceover-essay` | narration + illustrative footage | B-roll, chapter strip, sparse emphasis | v0.3 profile |
+| `news-explainer` | narration + designed visuals | B-roll, graphics, presenter beats | v0.3 style |
+| `voiceover-essay` | narration + illustrative footage | B-roll, chapter strip, sparse emphasis | v0.3 style |
 | `interview`, `music-video` | community or later | | after v1.0 |
 
 ## 4. Principles
@@ -150,7 +150,7 @@ Each principle names the skill it comes from. Where two skills disagree, the res
    runtime: evidence before claims). Every stage works without a model. A model only picks among offered ids; code
    supplies times and numbers; a **Validator** decides. ADR 0002.
 2. **Measure, don't judge** (*ffmpeg-skill*: "It executes an edit; it does not decide one... same input + same explicit
-   parameters -> same verifiable output"). Stages report measured values; taste lives in profiles, not code paths.
+   parameters -> same verifiable output"). Stages report measured values; taste lives in styles, not code paths.
 3. **Probe first, verify last** (*ffmpeg-skill* workflow). Every stage probes its inputs and checks what it wrote
    (frame counts, durations, loudness) before marking itself done.
 4. **Production-correctness rules are non-negotiable** (*video-use-rules*): captions last; per-segment extract then
@@ -164,10 +164,10 @@ Each principle names the skill it comes from. Where two skills disagree, the res
    variation stay plain functions.
 7. **Design it twice** (*codebase-design*). The engine interface was designed three ways in parallel (minimal,
    flexible, ports-and-adapters) and a hybrid chosen (ADR 0004, section 8.6).
-8. **Contract first, additive change, Hyrum's law** (*api-and-interface-design*). The CLI JSON envelope, profile
+8. **Contract first, additive change, Hyrum's law** (*api-and-interface-design*). The CLI JSON envelope, style
    schema and engine protocol are versioned contracts; keys are added, never repurposed; deprecations last one minor
    release. ADR 0012.
-9. **Validate at boundaries; third-party output is untrusted** (*api-and-interface-design*). Profiles, edits files,
+9. **Validate at boundaries; third-party output is untrusted** (*api-and-interface-design*). Styles, edits files,
    sidecars, engine results, model replies and platform responses are validated on entry; internal code trusts types.
 10. **Idempotency keys come from the intent** (*api-and-interface-design*). Publishing keys derive from the master hash
     and destination, recorded before the call. ADR 0013.
@@ -178,7 +178,7 @@ Each principle names the skill it comes from. Where two skills disagree, the res
     the maintainer asked for it, over both skills' default folders.
 13. **Red, green, refactor** (*test-driven-development*). Every plan task starts with a failing test.
 14. **Assert the strongest property the code supports** (*property-based-testing*). Timeline maths, caption offsets,
-    profile merging, cache keys and the alpha filter get Hypothesis properties, not only examples (section 14).
+    style merging, cache keys and the alpha filter get Hypothesis properties, not only examples (section 14).
 15. **No completion claim without fresh evidence** (*verification-before-completion*). Every task's definition of done
     pastes the command and its output.
 16. **Bite-sized tasks for an engineer with no context** (*writing-plans*). PLAN.md tasks carry files, interfaces,
@@ -193,7 +193,7 @@ Each principle names the skill it comes from. Where two skills disagree, the res
     binary opacity; group slides follow the 10/65/25 three-phase curve. Graphics templates follow these; a template lint
     checks durations and eases it can parse.
 21. **Pace with margins, speed up instead of cutting when unsure** (*auto-editor*): asymmetric margins (more after
-    speech than before), minimum clip and cut lengths, optional speed-up of inactive stretches. These are profile keys
+    speech than before), minimum clip and cut lengths, optional speed-up of inactive stretches. These are style keys
     of the cut stage.
 22. **Reuse mature, proven tools; build only the true gap** (project rule). Section 10 lists each stage's tool and the
     home-built gaps with the reason no mature tool fits.
@@ -205,7 +205,7 @@ Each principle names the skill it comes from. Where two skills disagree, the res
 | | Approach | Trade-off | Verdict |
 |---|---|---|---|
 | A | **Port the private predecessor pipeline's modules nearly verbatim** as new stages | Fastest path to visible quality; but carries person-tuned constants, a GPL matte (RVM), hard-coded paths, and shallow stage modules with if/else engine choice | Rejected as a whole; its algorithms are ported, generalised |
-| B | **Adopt an existing agent framework** (HyperFrames, OpenMontage, Scarlet, video-use) and contribute profiles to it | Less code; but none is both full and mature (adversarial review): OpenMontage is AGPL with typosquat malware and 150 advisories, video-use is a 23-commit skill tied to a paid ASR, HyperFrames is a renderer not an editor, Scarlet is weeks old | Rejected; HyperFrames adopted as a renderer only, video-use rules adopted |
+| B | **Adopt an existing agent framework** (HyperFrames, OpenMontage, Scarlet, video-use) and contribute styles to it | Less code; but none is both full and mature (adversarial review): OpenMontage is AGPL with typosquat malware and 150 advisories, video-use is a 23-commit skill tied to a paid ASR, HyperFrames is a renderer not an editor, Scarlet is weeks old | Rejected; HyperFrames adopted as a renderer only, video-use rules adopted |
 | C | **Foundation first, then ports**: add engine ports, engine-aware cache keys, a mezzanine render path and a versioned JSON contract; then port the proven algorithms behind the ports, generalised and tested | Slower first week; afterwards every new engine, plugin and format is cheap and licence-safe | **Chosen** |
 
 The v0.2 milestone therefore starts with four foundation tasks before any visual feature (PLAN.md, v0.2 track F).
@@ -226,15 +226,15 @@ can answer are in section 18.
    the predecessor bgblur ran only on kept ranges and saved about two thirds of the compute.
 3. *Can a model ever decide a cut time?* No. It picks sentence ids; code computes times from word timestamps. v0.1
    already does this; keep it.
-4. *One profile file, or profile plus per-take overrides?* Both, with a strict split: the **Profile** is the format; the
-   **Edits file** is one video. Anything an agent edits twice across takes belongs in the profile.
+4. *One style file, or style plus per-take overrides?* Both, with a strict split: the **Style** is the format; the
+   **Edits file** is one video. Anything an agent edits twice across takes belongs in the style.
 
 **Round 2: picture**
 
 5. *Which matte is the default?* BiRefNet plus a Rushes temporal filter. No permissively licensed video matting model
    was found that beats it; MatAnyone 2 is better but non-commercial (ADR 0009).
 6. *Does hardware pick the matte engine?* No; hardware picks the backend only, so output does not depend on the machine
-   (ADR 0011). A CPU-only user who finds BiRefNet slow switches the profile to `mediapipe` or accepts an overnight run;
+   (ADR 0011). A CPU-only user who finds BiRefNet slow switches the style to `mediapipe` or accepts an overnight run;
    `doctor` warns. One exception: the default `matte.params.model = "auto"` picks which BiRefNet model by GPU memory
    (ADR 0009 addendum 2026-12-09); naming a model makes the output machine-independent again.
 7. *Where does skin retouching sit relative to the matte, and who writes the mezzanine?* The matte is computed on the
@@ -262,7 +262,7 @@ can answer are in section 18.
     Decision: ADR 0015 installs every bumped kind in the CI image.
 14. *Frame drift when pieces render separately* (predecessor: up to 0.5 s). Decision: cumulative frame rounding and
     explicit concat durations (ADR 0006), property-tested.
-15. *A profile list merge*: arrays replace, tables merge per key (v0.1 behaviour, now documented in ADR 0001).
+15. *A style list merge*: arrays replace, tables merge per key (v0.1 behaviour, now documented in ADR 0001).
 
 **Round 4: operations**
 
@@ -286,9 +286,9 @@ The full glossary is [GLOSSARY.md](GLOSSARY.md) *(domain-modeling)*. The terms t
 | **Take** | the folder of everything recorded for one video |
 | **Rush** | one raw media file in a take |
 | **Voice track** | the audio the edit is decided on; its clock is **Take time** |
-| **Profile** | one file per **Format**; effective values come from the **Profile stack** |
+| **Style** | one file per **Format**; effective values come from the **Style stack** |
 | **Brand** | shared identity values (fonts, colours, logo, links) |
-| **Preset** | a partial profile applied on top; hardware only |
+| **Preset** | a partial style applied on top; hardware only |
 | **Platform spec** | a destination's limits, read by gates |
 | **Stage** / **Layer** | a cached step / an ordered group of steps |
 | **Engine** / **Backend** | the tool behind a stage / the hardware it runs on |
@@ -308,7 +308,7 @@ The full glossary is [GLOSSARY.md](GLOSSARY.md) *(domain-modeling)*. The terms t
 ```text
               +--------------------------- one machine ----------------------------+
  person or -> | rushes CLI  --reads-->  Take folder (rushes, sidecars, edits.json)   |
- agent        |    |                     Profile stack (profiles, brand, presets)   |
+ agent        |    |                     Style stack (styles, brand, presets)       |
               |    v                                                                |
               | stage runner --calls--> engines (in process | subprocess plugins)   |
               |    |                         |-> ffmpeg, whisper.cpp, HyperFrames,   |
@@ -320,11 +320,11 @@ The full glossary is [GLOSSARY.md](GLOSSARY.md) *(domain-modeling)*. The terms t
               platform API (private by default, read back)
 ```
 
-No network is used by `rushes run` except an LLM endpoint the profile names (usually `127.0.0.1`) and, when the user
+No network is used by `rushes run` except an LLM endpoint the style names (usually `127.0.0.1`) and, when the user
 configures one, a **remote worker** (8.7). Model downloads, update checks and publishing are separate commands.
 
 The remote worker is the second, opt-in exception: with `RUSHES_REMOTE_URL` set in the environment (never in a
-profile; `hardware.remote = "off"` overrides it), engines with a GPU backend send their inputs (whole rush files,
+style; `hardware.remote = "off"` overrides it), engines with a GPU backend send their inputs (whole rush files,
 except matting, which sends a lossless proxy of each range at the model's input size: protocol 3), to `python -m rushes.worker serve` on another machine and fetch the results. The token travels in an
 `Authorization` header over plain HTTP unless a TLS proxy sits in front of the worker, so the worker belongs on a
 trusted local network (ADR 0011 addendum, docs/remote-workers.md).
@@ -343,7 +343,7 @@ dependencies are linear within the layer and the order is fixed). A failed stage
 | gate | qa | nothing derives from a failing master |
 | derived | package, thumbnails, shorts | only from a passed master |
 
-`publish` and `learn` (v0.4 analytics) are separate commands. Stages that a profile does not use are skipped by
+`publish` and `learn` (v0.4 analytics) are separate commands. Stages that a style does not use are skipped by
 configuration (`stages.skip`, or the stage's own `enabled = false`), and a skipped stage passes its input through.
 
 ### 8.3 Data model and artifacts
@@ -382,7 +382,7 @@ The **Edits file** (`<take>/edits.json`, `rushes.edits/2`) keeps v0.1's `cut`, `
 ### 8.4 Run folder and caching
 
 ```text
-<take>/_rushes/<profile>/
+<take>/_rushes/<style>/
   state.json  .lock
   work/  (decisions and intermediates)      out/ (deliverables)
 ~/.cache/rushes/
@@ -390,7 +390,7 @@ The **Edits file** (`<take>/edits.json`, `rushes.edits/2`) keeps v0.1's `cut`, `
 ```
 
 Cache rules (ADR 0005): a stage key covers its code and imported `rushes.*` modules, the resolved engine fingerprint,
-the external tool version, the declared profile keys and input fingerprints; full BLAKE2b hashes for rushes (memoised
+the external tool version, the declared style keys and input fingerprints; full BLAKE2b hashes for rushes (memoised
 by path, size, mtime, inode); writes are atomic; range engines cache per piece. `rushes cache gc --max-gb` prunes.
 
 ### 8.5 The stage contract
@@ -401,7 +401,7 @@ Unchanged in spirit from v0.1, extended:
 @stage("matte", layer="picture", reads=["matte", "plugins.allow"], inputs=edl_and_rushes, outputs=["work/matte/"],
        version=1)
 def matte(ctx: Ctx) -> None:
-    eng = ctx.engines.select("matte")          # profile picks engine; hardware picks backend; licence gate applied
+    eng = ctx.engines.select("matte")          # style picks engine; hardware picks backend; licence gate applied
     for piece in ctx.edl.pieces_for(role="camera"):
         res = eng.run_cached(MatteReq(rush=piece.rush, f0=piece.f0, f1=piece.f1, seed_mask=ctx.take_file("mask.png")))
         ctx.check(res.frames == piece.f1 - piece.f0, "matte frame count")      # probe first, verify last
@@ -433,7 +433,7 @@ class Manifest:
     licence: str               # SPDX id; non-permissive forces isolation="subprocess" and an opt-in
     isolation: Literal["inproc", "subprocess"]
     backends: tuple[str, ...]  # preference order, "cpu" last
-    params_schema: dict        # JSON Schema; merged into the profile schema as <family>.params.*
+    params_schema: dict        # JSON Schema; merged into the style schema as <family>.params.*
     weights: tuple[str, ...] = ()
     unit: Literal["whole", "range"] = "whole"
     overlap_s: float = 0.0     # temporal context a range engine needs on each side
@@ -465,7 +465,7 @@ object per line on stdio:
 ```
 
 Bulk data travels as files in a scratch folder Rushes creates per job; the plugin gets a scrubbed environment (only
-`PATH`, `HOME`, locale, GPU variables and variables the profile lists). Error kinds: `unavailable`, `oom`, `bad_input`,
+`PATH`, `HOME`, locale, GPU variables and variables the style lists). Error kinds: `unavailable`, `oom`, `bad_input`,
 `failed`, `protocol`. Discovery: entry points `rushes.engines`, `rushes-engine-*` on PATH, `~/.config/rushes/engines/*.json`.
 Every family ships a fake engine and `rushes.testing.engine_contract(engine, sample_req)`.
 
@@ -523,7 +523,7 @@ v0.1's `rushes.llm` stays the only path to a model. Additions:
   `fix` sentence (ADR 0012). `rushes contract --json` describes every command.
 - `rushes review <take>` writes a review pack an agent can read cheaply: transcript with flags, EDL summary, contact
   sheet, a filmstrip and waveform at each cut (vendored video-use `timeline_view`), gate table.
-- `skills/rushes/SKILL.md` is the procedure; it tells agents to edit profiles and edits files, never code, and to stop
+- `skills/rushes/SKILL.md` is the procedure; it tells agents to edit styles and edits files, never code, and to stop
   before publishing.
 - A thin MCP server may be generated from the contract after v1.0 (not a goal before).
 
@@ -586,11 +586,12 @@ and colours are the scale's and that a screen has one primary action.
 Hierarchy comes from contrast, weight, size and spacing, never from hue. Panes are separated by hairlines and one
 tonal step, not by cards. Focus is a 2 px gold ring; a text field reached with the pointer shows it in the
 strong line grey instead, until Tab is pressed. The video area keeps its colours in both themes, and so do the
-videos people make: caption styles, graphics palettes and brands belong to the profile, not to the program.
+videos people make: the look of captions, graphics palettes and brands belong to the editing style, not to the
+program.
 App chrome is not selectable text (no stray caret or selection when clicking around); paths, commands and transcripts
 stay selectable.
 
-The window is an inverted L: a sidebar (232 px, or a 52 px rail) with Projects, Profiles, Hardware and Settings, and
+The window is an inverted L: a sidebar (232 px, or a 52 px rail) with Projects, Styles, Hardware and Settings, and
 beside it a 44 px toolbar (where you are, the views of the place, its one primary action), the view, a 320 px
 inspector where the view has one, and a 28 px status bar. Every action is a command in one registry
 (`ui/src/lib/commands.svelte.ts`): the command palette, the shortcut sheet, the rebinding in Settings, the status
@@ -605,12 +606,14 @@ svelte-sonner toasts (MIT). The shadcn colour variables are written from the sam
 
 The home page lists projects (take folders) with a state and one next action each (not started, running with a
 percentage, needs review, done, stopped), and leads with **New project**: name a folder, add footage (upload, or copy
-files into the folder shown; files are picked up as they arrive), pick or make a profile, start. The run view's preview
+files into the folder shown; files are picked up as they arrive), pick or make a style, start. The run view's preview
 box is a state machine with something useful in every state: where to add footage, the take itself before a run (with
 its facts and Start run), the stage checklist while a run starts, the live frame, the cause and fix of a failure with
 Retry, and the finished video.
 
-## 9. Profile system
+<a id="9-profile-system"></a>
+
+## 9. Style system
 
 ADR 0001. v0.1 already implements most of this; additions are marked **new**.
 
@@ -619,11 +622,11 @@ ADR 0001. v0.1 already implements most of this; additions are marked **new**.
 (`[cut]`, `[audio]`, `[matte]` ...), each with an `enabled` key where the stage is optional, an `engine` key where
 the stage has a port, and `[<stage>.params]` for engine parameters (validated against the engine's schema).
 
-**Profile stack and merge.** Base profile -> extends chain (cycle detection; a profile may extend a same-named built-in)
--> the profile -> brand (`brand_values.*` only) -> hardware preset -> `--set` overrides. Tables merge per key; arrays
-and scalars replace. Every effective value remembers its source (`profile explain`).
+**Style stack and merge.** Base style -> extends chain (cycle detection; a style may extend a same-named built-in)
+-> the style -> brand (`brand_values.*` only) -> hardware preset -> `--set` overrides. Tables merge per key; arrays
+and scalars replace. Every effective value remembers its source (`style explain`).
 
-**Search path.** `--profile-path`, `$RUSHES_PROFILE_PATH`, `./profiles`, `~/.config/rushes/profiles`, built-ins.
+**Search path.** `--style-path`, `$RUSHES_PROFILE_PATH`, `./profiles`, `~/.config/rushes/profiles`, built-ins.
 
 **Brand file.** `[brand]` name, font, font_dir, text/outline/accent colours, logo, links, credits; **new**:
 `templates_dir` (the creator's own graphics and thumbnail templates, which shadow built-ins by name), `palette`
@@ -639,14 +642,14 @@ suggestions (v0.1). **New:** schema entries carry `since` (version added) and op
 which drive warnings and the reference docs.
 
 **Versioning and migration (planned; not implemented in v0.2).** v0.2 renames no key, so there is nothing to migrate
-yet and the loader does not accept a `profile_version` key (an unknown top-level key is a profile error). The first
+yet and the loader does not accept a `profile_version` key (an unknown top-level key is a style error). The first
 release that renames a key or changes its meaning adds `profile_version` (absent = 1) together with its first
 migration. Then: `profile_version` increments when a key is renamed or changes meaning. Migrations
-are pure functions `migrate_vN_to_vN1(dict) -> dict`, run in order in memory with a warning; `rushes profile migrate`
+are pure functions `migrate_vN_to_vN1(dict) -> dict`, run in order in memory with a warning; `rushes style migrate`
 rewrites the file and appends a changelog line. Property tests: migrations are idempotent and their output validates.
 
-**Commands.** `profile list | show | explain | diff | validate | new | schema` (v0.1) plus **`migrate`**, and
-**`profile pack`** (v1.0: export a folder of profiles, a brand and templates as a shareable pack; `--profile-path`
+**Commands.** `style list | show | explain | diff | validate | new | schema` (v0.1) plus **`migrate`**, and
+**`style pack`** (v1.0: export a folder of styles, a brand and templates as a shareable pack; `--style-path`
 consumes it).
 
 **Example (v0.2 talking head with bokeh and graphics)**
@@ -684,11 +687,11 @@ link_cards = true
 
 Each stage: what it does, tool (default engine / alternatives / plugins), interface, quality bar (gates), tests, and
 whether it is reused or a home-built true gap. "Port" means an algorithm from the predecessor pipeline, generalised
-(person-tuned constants become profile keys or are computed relative to the take; ADR 0016).
+(person-tuned constants become style keys or are computed relative to the take; ADR 0016).
 
 ### 10.1 ingest (source)
 
-- **Does:** finds rushes by role (globs in the profile), probes them, hashes them, syncs every rush to the voice track
+- **Does:** finds rushes by role (globs in the style), probes them, hashes them, syncs every rush to the voice track
   by audio cross-correlation (v0.1); **new in v0.2** conforms variable-frame-rate sources to constant frame rate with a
   warning; **new in v0.3** measures drift by correlating at start and end (ppm) and corrects drift over
   `ingest.max_drift_ppm` (default 20) with `atempo` on the secondary audio.
@@ -719,7 +722,7 @@ Kept from v0.1 with these changes:
 - **retakes:** v0.1 rules (last take wins on 3+ shared opening words; editor talk regexes; pure filler; fragments)
   plus optional LLM proposals (false start, tangent). True gap (no mature tool detects retakes); home-built.
 - **plan:** chapters (rule-based, optional LLM titles by sentence id); **new** layout hints for two-view formats (face
-  share target, minimum view length) ported from the predecessor `validate.py`, as profile keys, off by default.
+  share target, minimum view length) ported from the predecessor `validate.py`, as style keys, off by default.
 - **cut:** word-boundary pieces with pre/post roll (v0.1); **new** auto-editor's asymmetric margin semantics and
   minimum clip/cut (`cut.margin_before`, `cut.margin_after`, `cut.min_clip`, `cut.min_cut`), and in v0.3 optional
   speed-up of long inactive stretches instead of cutting (`cut.inactive = "cut" | "speed"`, `cut.inactive_speed`),
@@ -734,7 +737,7 @@ Kept from v0.1 with these changes:
 
 ### 10.4 scan (safety)
 
-- **Does:** v0.1 transcript scan (secret patterns, Luhn-checked cards, gitleaks, profile word lists) and optional OCR of
+- **Does:** v0.1 transcript scan (secret patterns, Luhn-checked cards, gitleaks, style word lists) and optional OCR of
   kept screen seconds; **new**: OCR hits become blur boxes in `work/redact.json` (padded, held from 1.0 s before to 1.6 s
   after the hit, ported) applied by render, so the scan fixes instead of only failing; hits in the transcript still cut
   the sentence or fail per `scan.on_hit`; **new** optional Presidio (MIT) PII analyzer on transcript and OCR text
@@ -749,7 +752,7 @@ Kept from v0.1 with these changes:
   from the predecessor (measured, absolute thresholds): pre-gain to -23 LUFS; high-pass (default 70 Hz, 3rd order,
   optional auto from a measured F0); de-plosive (sub-150 Hz band dip above its own 95th percentile + 6 dB); conditional
   denoise (DeepFilterNet only if the pause floor exceeds -62 dBFS, capped 4-12 dB; else ffmpeg `afftdn` or none);
-  downward expander (2:1, max -8 dB, threshold from the measured floor); static EQ (profile list, flat by default);
+  downward expander (2:1, max -8 dB, threshold from the measured floor); static EQ (style list, flat by default);
   band-limited de-esser (5-9 kHz, relative to speech RMS); optional AIR shelf above 10 kHz (never presence at 2-5
   kHz); slow VAD-gated gain riding over 3 s speech windows toward about 4 LU LRA (pauses ignored, +-6 dB, no room-tone
   lift); compressor (`acompressor` 2:1); peak catcher (`alimiter` 4x oversampled); linear gain to the target; optional
@@ -891,7 +894,7 @@ grain measured on flat background and re-added; optional face sharpen (unsharp, 
 ### 10.12 picture (picture)
 
 v0.1 filter plan: layout, fit, denoise, LUT, eq. **New:** white balance and grade from a measured grey or skin patch
-written as a `.cube` with colour-science (BSD-3) and applied with `lut3d`; profile `picture.grade` replaces the
+written as a `.cube` with colour-science (BSD-3) and applied with `lut3d`; style `picture.grade` replaces the
 predecessor's hard-coded grade string; corner vignette option; reframe for vertical (v0.3) through the face track
 (One-Euro smoothing, dead zone).
 
@@ -917,7 +920,7 @@ uses the plan's specific title for `strip_duration` seconds as either a transluc
 (`strip_style`). Consecutive duplicate titles merge; screen layouts use `strip_screen_corner` in the lower third above
 captions and away from camera overlays, avoiding top chrome. It eases in/out and is suppressed under designed cards
 and full-frame base overlays. Each visible span is a transparent still registered in
-`work/overlays/chapterstrip.json`, so captions avoid it and the normal render composites it. Profiles targeting Shorts
+`work/overlays/chapterstrip.json`, so captions avoid it and the normal render composites it. Styles targeting Shorts
 and derived Shorts omit it. The implementation uses the core image renderer and bundled font, with no graphics engine.
 
 ### 10.14 captions (picture)
@@ -945,7 +948,7 @@ Encoder picked per ADR 0011 with CPU fallback.
 `out/master.mp4` stays on disk for inspection but `qa.json` says `"pass": false` and `publish` refuses it. No stage
 retries itself to pass a gate, and a gate failure never switches engine: the only automatic retries are engine
 fallbacks on `unavailable` or `oom` (ADR 0004) and solver iterations inside a stage (the loudness re-solve). Built-in
-profiles ship with `qa.warn_only = []`. Warn-only
+styles ship with `qa.warn_only = []`. Warn-only
 results are listed by `publish` before it uploads.
 
 ### 10.16 qa (gate)
@@ -982,8 +985,8 @@ needs a public URL, so Rushes refuses and explains).
 Retention-to-edit feedback: pull audience retention (`audienceWatchRatio`, `relativeRetentionPerformance` by
 `elapsedVideoTimeRatio`) and impressions CTR via the YouTube Analytics and Reporting APIs into SQLite; map each drop to
 output-time words and the edit decisions at that point (cut type, view, overlay, pause, zoom) through the EDL; report
-per profile which decisions coincide with drops; propose profile changes as a diff the creator accepts with
-`rushes profile apply-suggestion`. Never changes a profile by itself. True gap.
+per style which decisions coincide with drops; propose style changes as a diff the creator accepts with
+`rushes style apply-suggestion`. Never changes a style by itself. True gap.
 
 ## 11. Licence tiers
 
@@ -1010,7 +1013,7 @@ cited, never copied.
 | Prompt injection through transcripts, OCR or file names | text fenced as data; validators accept only offered ids; models never choose paths, commands or times (ADR 0002) |
 | A plugin is malicious or buggy | user-installed only; scrubbed environment; scratch folder per job; outputs validated; licence and source shown by `rushes plugins list` |
 | Secrets or personal data on screen or in speech | scan stage: cut or blur before render; gates fail on unresolved hits; publishing refuses a failed run |
-| Credential leakage | tokens in files with 0600 permissions or environment variables named in the profile; never printed, logged or written to run folders; gitleaks in CI |
+| Credential leakage | tokens in files with 0600 permissions or environment variables named in the style; never printed, logged or written to run folders; gitleaks in CI |
 | Accidental public upload | private default, explicit privacy, read-back, `--confirm-public`, idempotent ledger (ADR 0013) |
 | Supply chain (hijacked release, unpinned npx) | pins everywhere; 7-day cooldown; licence re-check; sha256 for model weights; no `@latest`; CI actions pinned to SHAs with least privilege; zizmor and actionlint |
 | Data leaving the machine | `run` makes no network calls except a configured LLM endpoint and, when `RUSHES_REMOTE_URL` is set, a remote worker; `doctor` warns for hosted providers; `--offline` makes any network attempt an error; no telemetry; HyperFrames telemetry disabled on every call |
@@ -1084,11 +1087,11 @@ minimal code, then refactor. No completion claim without the command output past
    word under the at-least-half rule (share >= 0.5).
 4. *Roundtrip*: chunking then joining the chunk words gives the input words in order.
 5. *Roundtrip*: EDL -> OTIO -> EDL preserves pieces at frame precision.
-6. *Identity and override*: merging an empty child profile gives the parent; for every key, `explain` reports the last
+6. *Identity and override*: merging an empty child style gives the parent; for every key, `explain` reports the last
    layer that set it.
-7. *Determinism and sensitivity*: the cache key is stable under dict reordering; changes when any declared profile key
+7. *Determinism and sensitivity*: the cache key is stable under dict reordering; changes when any declared style key
    or input changes; does not change when an undeclared key changes.
-8. *Idempotence*: profile migrations applied twice equal once, and their output validates.
+8. *Idempotence*: style migrations applied twice equal once, and their output validates.
 9. *Idempotence / bounds*: the temporal alpha filter on a constant matte returns it; output always in [0, 1]; on static
    input the per-frame change is bounded.
 10. *Oracle*: the loudness solve reaches the target within 0.3 LU measured by pyloudnorm.
@@ -1114,9 +1117,9 @@ Target layout of `docs/` (built with MkDocs Material, MIT; the README stays the 
 
 | Kind | Purpose | Pages (initial) |
 |---|---|---|
-| Tutorials (learning by doing) | first success, guaranteed to work | "Your first video" (sample take), "Make a profile for your format", "Let an agent edit a take" |
+| Tutorials (learning by doing) | first success, guaranteed to work | "Your first video" (sample take), "Make a style for your format", "Let an agent edit a take" |
 | How-to guides (a goal, for the competent) | one task each | install on NVIDIA / AMD / Intel / Apple; cut or keep a sentence; use a local LLM; add background blur; add a camera overlay; add a lower third; make shorts; publish privately to YouTube; write an engine plugin; update components; tune the voice finish |
-| Reference (consulted, austere, generated where possible) | machinery | CLI (from the contract), profile keys (from the schema), stages (inputs, outputs, keys, gates), components (from the registry), artifact schemas, gates, engine protocol |
+| Reference (consulted, austere, generated where possible) | machinery | CLI (from the contract), style keys (from the schema), stages (inputs, outputs, keys, gates), components (from the registry), artifact schemas, gates, engine protocol |
 | Explanation (understanding) | why | architecture and layers, deterministic first, licence tiers, caching, how mattes and clean-plate bokeh work, why thumbnails are never generated, glossary, ADRs |
 
 Migration of v0.1 docs: `docs/stages/*.md` mix reference with "why this tool"; split each into a reference page and a
@@ -1132,7 +1135,7 @@ documentation-and-adrs drift check (last commit touching a stage module vs its d
 *(open-sourcing; modern-python; api-and-interface-design one-version rule)*
 
 - **Versioning:** SemVer, tags `vX.Y.Z`, `-rc.N` for candidates. Before 1.0 a minor release may break, but only with a
-  migration (profiles) or one release of deprecation warnings (CLI, JSON). From 1.0 the stability tiers of ADR 0012
+  migration (styles) or one release of deprecation warnings (CLI, JSON). From 1.0 the stability tiers of ADR 0012
   bind.
 - **Changelog:** Keep a Changelog, appended per change, never rewritten.
 - **Release workflow:** pushing a tag builds sdist and wheel, runs the full test suite and the golden take on CPU,
@@ -1158,7 +1161,7 @@ documentation-and-adrs drift check (last commit touching a stage module vs its d
 | Name collision: an MIT npm package `rushes` (an agent video review desk) and two small GitHub projects share the name | certain | medium (search, confusion) | open decision (18.1); PyPI name is free |
 | ROCm on new consumer GPUs flaky | medium | low | ONNX Runtime and Vulkan paths; CPU fallback recorded per stage |
 | Platform API changes (privacy default, quotas) | high over time | high for publishing | explicit fields, read-back, quota-aware, platform specs with verified dates and a staleness check |
-| Scope creep across formats | high | medium | milestones ship format by format; built-in profiles beyond six are community-contributed |
+| Scope creep across formats | high | medium | milestones ship format by format; built-in styles beyond six are community-contributed |
 | Single maintainer bus factor | high | high | ADRs, generated references, plan with bite-sized tasks, agent-drivable maintenance |
 | Agent-written code quality drift | medium | medium | TDD, properties, contract tests, golden takes, review checklist |
 | Copyleft contamination by a contributor | low | high | registry licence test, CONTRIBUTING rules, PR template checkbox, no vendored plugin code |
@@ -1220,7 +1223,7 @@ questions were settled here as the designer's call)*:
   the maintainer; other backends ship as "implemented, untested" and say so in `doctor` and the hardware docs until a
   user report or a runner confirms them.
 - *Old run folders.* A run folder is a cache: a `state` schema bump re-runs every stage with a note. User-authored
-  files are migrated forever: `edits.json` v1 and profiles without `profile_version` keep loading.
+  files are migrated forever: `edits.json` v1 and styles without `profile_version` keep loading.
 - *Joining windows.* Windows are composited into lossless FFV1 parts, stream-copied together, then encoded once for
   delivery with the chosen encoder (ADR 0006). This costs disk, not quality, and works with every hardware encoder.
 - *Benchmark footage.* v0.2 picture work is verified on a synthetic scene and on the public-domain interview trim from
@@ -1228,5 +1231,5 @@ questions were settled here as the designer's call)*:
 
 **Left to the builder:** Exact internal helper names; the order of tasks inside a milestone
 where PLAN.md marks them independent; numeric defaults not given here (set from the benchmark clip and recorded in the
-profile reference with the measurement); the docs site theme; how many built-in templates ship at first (at least one
+style reference with the measurement); the docs site theme; how many built-in templates ship at first (at least one
 per graphic kind and three thumbnail templates).

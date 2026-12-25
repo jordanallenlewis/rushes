@@ -1,6 +1,6 @@
 # graphics
 
-**Layer:** picture (after skin, before captions). Off by default (`[graphics] enabled = false`) in every profile. Chapters appear in the description. The last shot remains on screen while the audio resolves.
+**Layer:** picture (after skin, before captions). Off by default (`[graphics] enabled = false`) in every style. Chapters appear in the description. The last shot remains on screen while the audio resolves.
 
 ## What it does
 
@@ -105,7 +105,9 @@ re-renders from graphics onward and checks once more.
 
 Alternatives: Remotion 4.x (plugin only, source-available), Playwright stills (thumbnails fallback).
 
-## Profile keys it reads
+<a id="profile-keys-it-reads"></a>
+
+## Style keys it reads
 
 `[graphics]`, `brand_values`, `render.width`, `render.height`.
 

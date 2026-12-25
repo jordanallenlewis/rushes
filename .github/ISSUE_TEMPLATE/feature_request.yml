@@ -1,5 +1,5 @@
 name: Feature request
-description: Something Rushes should do that it does not do yet (not a new tool or profile; those have their own forms)
+description: Something Rushes should do that it does not do yet (not a new tool or style; those have their own forms)
 labels: [enhancement, needs-triage]
 body:
   - type: markdown
@@ -18,7 +18,7 @@ body:
     id: proposal
     attributes:
       label: What would you like to happen?
-      description: What you would run or click, and what you would get. Profile keys or commands you imagine are welcome.
+      description: What you would run or click, and what you would get. Style keys or commands you imagine are welcome.
     validations: {required: true}
   - type: textarea
     id: alternatives

@@ -114,7 +114,9 @@ soon as that is painted, and with icons until then. Looking at a storyboard neve
 A scene written here is drawn even with `enabled = false`. The same check applies to it. A connected agent changes a
 scene the same way.
 
-## Profile keys
+<a id="profile-keys"></a>
+
+## Style keys
 
 ```toml
 [scenes]

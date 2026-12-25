@@ -13,7 +13,7 @@ file does not name comes from there. [How to use a starter style](README.md#use-
 ## What it is not for
 
 - Teaching or selling: the pace is too slow.
-- Complete silence between lines. Even here a pause is shortened to 1.9 seconds, the most Rushes allows. For guided breathing with long gaps set `cut.engine` to `none` in your own profile.
+- Complete silence between lines. Even here a pause is shortened to 1.9 seconds, the most Rushes allows. For guided breathing with long gaps set `cut.engine` to `none` in your own style.
 
 ## What you need
 

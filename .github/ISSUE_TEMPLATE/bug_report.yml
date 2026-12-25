@@ -13,7 +13,7 @@ body:
     attributes:
       label: What happened
       description: "The exact command you ran, what you expected, and what you got instead."
-      placeholder: "rushes run ./my-take --profile talking-head"
+      placeholder: "rushes run ./my-take --style talking-head"
     validations: {required: true}
   - type: textarea
     id: repro
@@ -48,8 +48,8 @@ body:
   - type: input
     id: profile
     attributes:
-      label: Profile
-      description: "The profile and any `--set` overrides you used."
+      label: Style
+      description: "The style and any `--set` overrides you used."
       placeholder: "talking-head"
   - type: textarea
     id: log
@@ -57,6 +57,6 @@ body:
       label: Log and error output
       description: |
         The terminal output of the failing command. A run also leaves logs in the take's run folder
-        (`<take>/_rushes/<profile>/`): `work/events.ndjson` is the progress event log of the latest run, and
+        (`<take>/_rushes/<style>/`): `work/events.ndjson` is the progress event log of the latest run, and
         `out/qa.json` holds every gate result. Attach or paste the relevant lines.
       render: text

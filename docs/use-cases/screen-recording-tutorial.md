@@ -21,16 +21,16 @@ corner of the screen, filler words trimmed and chapters in the description.
    ```
 
    The files need not start together; ingest aligns them by their audio.
-2. Run the profile:
+2. Run the style:
 
    ```bash
-   rushes run ./my-tutorial --profile screen-tutorial
+   rushes run ./my-tutorial --style screen-tutorial
    ```
 
 3. Look at the result and the decisions behind it:
 
    ```bash
-   rushes review ./my-tutorial --profile screen-tutorial
+   rushes review ./my-tutorial --style screen-tutorial
    ```
 
 ## What you get
@@ -44,7 +44,7 @@ my-tutorial/_rushes/screen-tutorial/
   work/                   transcript, edit list, what each stage decided
 ```
 
-The profile pauses are capped at 0.9 s so viewers can read the screen, fillers and false starts are trimmed at word
+The style pauses are capped at 0.9 s so viewers can read the screen, fillers and false starts are trimmed at word
 level, and the screen is padded rather than cropped so UI is never cut off. Your camera sits in a bottom corner
 (`camoverlay`, see [camera-overlay.md](../how-to/camera-overlay.md)) and appears full frame at a few moments (`[layout]`).
 
@@ -54,14 +54,14 @@ The scan stage checks the kept transcript for keys, tokens, passwords and person
 frames and blurs a hit on screen instead of failing the run:
 
 ```bash
-rushes run ./my-tutorial --profile screen-tutorial --set scan.ocr=true
+rushes run ./my-tutorial --style screen-tutorial --set scan.ocr=true
 ```
 
 You can add your own blur boxes under `redact` in `edits.json` ([scan.md](../stages/scan.md)).
 
 ## Steer it
 
-- Change any profile key without editing files: `--set cut.max_pause=0.7`, `--set camoverlay.style=circle`,
+- Change any style key without editing files: `--set cut.max_pause=0.7`, `--set camoverlay.style=circle`,
   `--set captions.position=0.9`. Only the stages that read that key re-run.
 - Pin the camera corner with `camoverlay.corner` (`bottom-left`, `bottom-right`, `top-left`, `top-right`).
 - Override single decisions in `my-tutorial/edits.json`: `{"cut": [12], "keep": [7]}` (sentence ids are in

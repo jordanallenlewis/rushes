@@ -4,9 +4,9 @@ Skills are Markdown procedures an AI agent (Claude Code, Codex, Cursor, Gemini C
 
 | Folder | What | Licence | Upstream pin |
 |---|---|---|---|
-| [rushes/](rushes/SKILL.md) | Drive Rushes end to end: profiles, runs, edits.json, QA, private publishing | Apache-2.0 (this repo) | - |
+| [rushes/](rushes/SKILL.md) | Drive Rushes end to end: styles, runs, edits.json, QA, private publishing | Apache-2.0 (this repo) | - |
 | [talking-head/](talking-head/SKILL.md) | Edit one talking-head take end to end: doctor, run, QA, fix with data, approval, private upload | Apache-2.0 (this repo) | - |
-| [review-and-apply-notes/](review-and-apply-notes/SKILL.md) | Turn a person's notes on a finished video into edits.json or profile changes, re-run, compare, report | Apache-2.0 (this repo) | - |
+| [review-and-apply-notes/](review-and-apply-notes/SKILL.md) | Turn a person's notes on a finished video into edits.json or style changes, re-run, compare, report | Apache-2.0 (this repo) | - |
 | [auto-editor/](auto-editor/) | auto-editor's own skills (silence/motion cutting, export, effects) | Unlicense | `9974393` (see UPSTREAM.md) |
 | [hyperframes/](hyperframes/) | HyperFrames motion-graphics skills (HTML/CSS/GSAP to video), core set | Apache-2.0, modified | `ac281ee` |
 | [video-use/](video-use/) | Editing rules and a filmstrip + waveform timeline view for reviewing cuts | MIT | `43cfc56` |

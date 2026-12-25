@@ -14,7 +14,7 @@ rushes examples fetch <slug>
 optional mirror, streams to `<name>.part`, verifies both pins, and atomically renames the file into the Rushes user
 cache. It never writes media under the repository and never reads credentials. The command prints the cached path.
 
-Run the example with its documented profile. Compare the resulting run folder with the small recorded artifacts:
+Run the example with its documented style. Compare the resulting run folder with the small recorded artifacts:
 
 ```bash
 rushes examples check <slug> <run>
@@ -30,7 +30,7 @@ belongs to a known example, `rushes doctor <run>` prints the check command as a 
 
 The before/after picture in the [README](../../README.md#example) is a reproducible example: one
 complete, unscripted answer from a public-domain NASA science interview, 52 seconds with fillers, false starts, pauses and quiet audio, plus a 30-second temperature-map animation
-as B-roll. Rushes edited it in one run with one profile,
+as B-roll. Rushes edited it in one run with one style,
 [`examples/profiles/nasa-interview.toml`](../../examples/profiles/nasa-interview.toml). The clip wipes between the raw take
 and the same moment of the edit, and its strip marks the cuts across the raw take.
 
@@ -47,7 +47,7 @@ Visualization Studio, public domain (US government work); map data: NASA GISS GI
 added, and NASA does not endorse Rushes. Full provenance, hashes and credits: [docs/assets/demo/MANIFEST.md](../assets/demo/MANIFEST.md).
 
 Re-make it from a checkout of this repository. `ffmpeg` range-seeks into NASA's file, so you download about the 52
-seconds you need rather than the whole 5.9 GB interview. The profile uses word-level cuts, the filler aligner, the subject
+seconds you need rather than the whole 5.9 GB interview. The style uses word-level cuts, the filler aligner, the subject
 matte and a link card, so install those extras, their models and the card renderer (Node 22.19+) first:
 
 ```bash
@@ -59,7 +59,7 @@ mkdir -p take
 ffmpeg -y -ss 129.45 -to 181.75 -i "$SVS/a010000/a014500/a014553/Gavin_SVS_Final_Questions_2.mp4" \
   -vf scale=1920:1080 -c:v libx264 -crf 16 -c:a aac -b:a 256k take/cam.mp4
 curl --fail --location -o take/screen-gistemp.mp4 "$SVS/a000000/a005200/a005207/2023GISTEMP_Map_HD.mp4"
-rushes run ./take --profile nasa-interview --profile-path examples/profiles
+rushes run ./take --style nasa-interview --style-path examples/profiles
 rushes showcase ./take/_rushes/nasa-interview      # 60-90 s layer-by-layer reel of what each stage did
 ```
 
@@ -76,7 +76,7 @@ rushes showcase <run> --length 75 --layers raw,cuts,audio,captions,final --out r
 
 Rushes selects high-change 3-8 second windows from the EDL, captions, moves, overlays, B-roll and sound decisions. It
 uses the canonical order—raw, cuts, mastered audio, captions, moves, the combined matte/bokeh/camera-overlay layer,
-the combined graphics/B-roll layer, soundscape, final—and omits a layer that the run profile switched off. Combined
+the combined graphics/B-roll layer, soundscape, final—and omits a layer that the run style switched off. Combined
 labels are intentional: those stages cannot always be demonstrated independently from their shared output.
 
 Each clip is content-addressed in the same user range-cache area used by heavy stages. Repeating the command is a

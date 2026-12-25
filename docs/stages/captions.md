@@ -4,7 +4,7 @@
 
 ## What it does
 
-Every built-in profile burns one line of bold text. Spoken highlights normally start at the aligned word time.
+Every built-in style burns one line of bold text. Spoken highlights normally start at the aligned word time.
 After a gap of at least 60 ms, Rushes listens for the voice rising out of quiet before the first letter.
 The highlight can start up to 250 ms earlier, within the same edit piece. If the word opens a cue, the cue
 can start earlier too. Cut points and the word times in `words.json` and `words_out.json` stay unchanged.
@@ -12,7 +12,7 @@ The light stays on a word until the next one starts, or until the caption goes, 
 Rushes uses the brand accent when it is bright on the outline (4.5:1) and plainly another colour than the text, otherwise it
 adjusts lightness. It never darkens a yellow to raise its contrast with white text: that turns it into mustard.
 At 1920×1080 the line centres near 84% of frame height, with a 4.2 px stroke. At 1080×1920 the centre is near 68%,
-with a 5.4 px stroke. The portrait profile uses 18 characters, size 0.056, position 0.708 and outline 0.05.
+with a 5.4 px stroke. The portrait style uses 18 characters, size 0.056, position 0.708 and outline 0.05.
 The renderer measures the whole line once and fits wide text within 68% of landscape width or 80% of portrait width.
 The same scale applies to every colour change. Set `captions.lines = 2` for balanced rows.
 When a cut leaves several zero-duration tokens at one instant, they share one highlighted frame.
@@ -202,7 +202,9 @@ Alternatives:
 | pycaps | MIT | Early-stage; watch list. Install from git, not PyPI (the PyPI name is a different project). |
 | Remotion captions | Source-available | Plugin only. |
 
-## Profile keys it reads
+<a id="profile-keys-it-reads"></a>
+
+## Style keys it reads
 
 `[captions]`, `brand_values`, `render.width`, `render.height`, `platforms`, `transcribe.language`, and for the names `transcribe.vocabulary`, `lint.proper`, `package.title`, `graphics.title_card`, `graphics.lower_third`, `graphics.end_card`, `graphics.end_screen`, `graphics.callouts` and `broll.inserts`. Also reads `work/analysis.json`, `work/ingest.json`, the main rush and every stage's overlay file.
 
@@ -248,7 +250,7 @@ Alternatives:
 | `captions.emphasis_min_gap` | `20.0` | Minimum seconds between emphasis-card starts. |
 | `brand_values.*` | from the brand file | `font`, `font_dir`, `text_color`, `outline_color`, `accent_color` style the captions. |
 
-For vertical frames, a platform profile's `safe_bottom_px` moves the caption position up so it stays clear of the app's interface.
+For vertical frames, a platform file's `safe_bottom_px` moves the caption position up so it stays clear of the app's interface.
 
 ## Inputs and outputs
 
@@ -266,14 +268,14 @@ CPU only.
 ## How to drive it
 
 ```
-rushes run <take> --profile talking-head --only captions
-rushes run <take> --profile talking-head --set captions.max_chars=28 --set captions.lines=2 --only captions render
-rushes run <take> --profile short-vertical --set captions.style=highlight --only captions
-rushes run <take> --profile talking-head --set captions.mode=emphasis --set captions.emphasis_build=true --only captions render
-rushes run <take> --profile talking-head --set captions.burn=false --only render
+rushes run <take> --style talking-head --only captions
+rushes run <take> --style talking-head --set captions.max_chars=28 --set captions.lines=2 --only captions render
+rushes run <take> --style short-vertical --set captions.style=highlight --only captions
+rushes run <take> --style talking-head --set captions.mode=emphasis --set captions.emphasis_build=true --only captions render
+rushes run <take> --style talking-head --set captions.burn=false --only render
 ```
 
-Fix a misheard word in every caption by adding it to `lint.proper` in the profile and re-running from `transcribe`.
+Fix a misheard word in every caption by adding it to `lint.proper` in the style and re-running from `transcribe`.
 
 ## How to update the tool
 

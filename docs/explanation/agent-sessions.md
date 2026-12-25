@@ -27,11 +27,11 @@ JSON envelope, unless the privacy check below withholds it. There is no tool log
 | `rushes_contract` | `rushes contract --json` |
 | `rushes_doctor` | `rushes doctor --json` |
 | `rushes_stages` | `rushes stages --json` |
-| `rushes_run` | `rushes run <take> [--from S] [--to S] [--only S ...] [--force] [--profile/--hardware/--set/--out] --json` |
+| `rushes_run` | `rushes run <take> [--from S] [--to S] [--only S ...] [--force] [--style/--hardware/--set/--out] --json` |
 | `rushes_run_stage` | `rushes run <take> --only <stage> ... --json` |
 | `rushes_status` | `rushes status <take> ... --json` |
-| `rushes_profile_show` | `rushes profile show <name> ... --json` (without the `description` of a profile that is not built in: it is free text, possibly a stranger's) |
-| `rushes_profile_validate` | `rushes profile validate <name> ... --json` |
+| `rushes_profile_show` | `rushes style show <name> ... --json` (without the `description` of a style that is not built in: it is free text, possibly a stranger's) |
+| `rushes_profile_validate` | `rushes style validate <name> ... --json` |
 | `rushes_qa_result` | `rushes qa <take> ... --json` (reads `out/qa.json`; `current` is false when qa did not run after the latest render) |
 | `rushes_review` | `rushes review <take> [--frames N] ... --json` |
 | `rushes_review_pack` | `rushes review-pack <take> [--dest DIR] ... --json` (every decision with a stable id) |
@@ -43,7 +43,7 @@ JSON envelope, unless the privacy check below withholds it. There is no tool log
 | `rushes_edits`, `rushes_versions` | `rushes edits ... --json`, `rushes version list\|compare\|revert ... --json` |
 | `rushes_say`, `rushes_feedback` | `rushes thread say\|show ... --json`, `rushes feedback save\|show ... --json` |
 | `rushes_look`, `rushes_style_match` | `rushes look <take> ... --json`, `rushes style-match <take> ... --json` |
-| `rushes_styles`, `rushes_style_new`, `rushes_style_change` | `rushes profile list\|explain\|history\|search\|look\|new\|notes --write\|restore ... --json` |
+| `rushes_styles`, `rushes_style_new`, `rushes_style_change` | `rushes style list\|explain\|history\|search\|look\|new\|notes --write\|restore ... --json` |
 | `rushes_devices` | `rushes worker list --json` (without the addresses) |
 
 `rushes mcp --list --json` prints the table with each tool's input schema, without starting a server.
@@ -97,7 +97,7 @@ result names the files and the reason, and holds no picture.
   `rushes mcp` to an interactive session, that session has its usual file and shell tools.
 - An agent that runs `rushes ... --json` in a shell gets no check at all.
 - The detectors find patterns, not meaning: a clean transcript goes to the model as it is. So do your prompt, file and
-  folder names, and your profile settings (except `scan.words`).
+  folder names, and your style settings (except `scan.words`).
 
 ## What an agent may pass
 
@@ -112,24 +112,24 @@ untrusted and are narrower than the CLI. Every refusal is a `usage` envelope, an
   (an endpoint plus `api_key_env` would send a credential anywhere), `hardware.*`, `publish.*`, `plugins.*`,
   `cache.*`, `ingest.*`, the safety gates (`scan.*`, `qa.*`, `lint.*`, `stages.skip`), or any key whose value is a
   path, URL, glob, template name, raw ffmpeg argument or environment variable name. A test checks every allowed key
-  against the schema. Anything else belongs in a profile the user writes.
+  against the schema. Anything else belongs in a style the user writes.
 - **Paths are confined** to the session folder (`rushes mcp --root`, which the adapters set to the take or session
   folder). `take` and `out` are resolved, symlinks included, and refused when they land outside it (`..`, absolute
   paths elsewhere, a symlink out).
-- **Profiles are names, never files.** A profile or hardware preset is a bare name (letters, digits, `-`, `_`); there
+- **Styles are names, never files.** A style or hardware preset is a bare name (letters, digits, `-`, `_`); there
   is no `profile_path` argument. Each tool child runs through `rushes.agent.child`, which sets
-  `RUSHES_PROFILE_SEARCH=builtin,user`, so names resolve only in the built-in profiles and your own
+  `RUSHES_PROFILE_SEARCH=builtin,user`, so names resolve only in the built-in styles and your own
   `~/.config/rushes/profiles`, never in `./profiles`, a take folder or `RUSHES_PROFILE_PATH`. It also sets
-  `RUSHES_AGENT_GUARD=1`: any profile layer that is not built in (your config profiles, their `extends` chain, a
+  `RUSHES_AGENT_GUARD=1`: any style layer that is not built in (your config styles, their `extends` chain, a
   hardware preset) may not set `llm.*`, `hardware.remote*` (except `hardware.remote = "off"`, which keeps work on
-  this machine) or any `*_env` key during an agent session; such a profile fails with `profile_invalid`. The
+  this machine) or any `*_env` key during an agent session; such a style fails with `profile_invalid`. The
   same keys in `settings.toml` (your choices from `rushes setup`) are left out of the session instead; `llm.provider =
   "none"` is kept, because it only sends less. A relative
-  `extends` in such a profile resolves against that profile's own folder, never the working folder, and must stay
-  inside the built-in or user profile folders. Other keys in your own profiles (brand, ingest globs, intro, music,
+  `extends` in such a style resolves against that style's own folder, never the working folder, and must stay
+  inside the built-in or user style folders. Other keys in your own styles (brand, ingest globs, intro, music,
   `publish.*`, which only the `rushes publish` command reads and no agent tool runs) stay usable, because they only
   read local files into the video.
-- **`plugins.allow` in your own profile runs programs.** An engine id you list there makes Rushes start the matching
+- **`plugins.allow` in your own style runs programs.** An engine id you list there makes Rushes start the matching
   `rushes-engine-<name>` executable from your `PATH`, during an agent session too. Those are programs you installed
   and opted in to; the agent cannot add to the list (`plugins.*` is not in the `set` allowlist), but a tool call that
   reaches the stage starts them. Plugins run in their own session; a cancelled or timed-out call SIGKILLs each live
@@ -179,7 +179,7 @@ plain `rushes run` never imports it or any adapter.
 
 ```sh
 pip install "rushes[agent]"
-rushes agent --prompt "Run the talking-head profile on ./take and tell me whether QA passed" --max-turns 8
+rushes agent --prompt "Run the talking-head style on ./take and tell me whether QA passed" --max-turns 8
 ```
 
 The adapter runs (flags from `claude --help`, Claude Code 2.1.340; `--max-turns` is accepted there but not listed in
@@ -215,7 +215,7 @@ To use the tools from an interactive Claude Code session instead, add the server
 
 ```sh
 pip install "rushes[agent]"
-rushes agent --adapter codex --prompt "Run the talking-head profile on ./take and tell me whether QA passed"
+rushes agent --adapter codex --prompt "Run the talking-head style on ./take and tell me whether QA passed"
 ```
 
 The adapter runs (flags from `codex exec --help`, Codex CLI 0.177.3):
@@ -234,7 +234,7 @@ codex exec --json --color never --ephemeral --ignore-user-config --ignore-rules 
 with the prompt on stdin (`-`), under the same rules as Claude Code: a fresh, empty temporary folder, its own process
 group, stopped after `rushes agent --timeout` seconds, the environment passed on untouched.
 
-- `--ignore-user-config` skips your `$CODEX_HOME/config.toml`, so none of your own MCP servers, profiles or approval
+- `--ignore-user-config` skips your `$CODEX_HOME/config.toml`, so none of your own MCP servers, styles or approval
   settings apply. Codex still uses its own login.
 - `--ignore-rules` skips user and project execpolicy rules; `project_doc_max_bytes=0` loads no project instruction
   file (and the empty folder has none).

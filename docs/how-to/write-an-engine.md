@@ -2,9 +2,9 @@
 
 An **engine** is one way of doing a stage's heavy step: a matte model, a face detector, a depth model, a card
 renderer. Stages never call a model directly; they ask their **port** (`ctx.engines.select("matte")`) and get the
-engine the profile chose, on the best backend that passes its probe, with CPU last. This page shows the two ways to
+engine the style chose, on the best backend that passes its probe, with CPU last. This page shows the two ways to
 add one: in process (permissive licences, contributed to Rushes) and out of process (any licence and any language,
-opted in per profile). Background: ADR 0003 (licences), ADR 0004 (ports), DESIGN 8.6 (the subprocess protocol).
+opted in per style). Background: ADR 0003 (licences), ADR 0004 (ports), DESIGN 8.6 (the subprocess protocol).
 
 ## The contract every engine meets
 
@@ -55,15 +55,15 @@ def _probe(backend: str) -> bool:
   -> (params, why)`. Rushes calls it once per backend per run; the cache key holds the concrete value and the stage
   record says what was chosen and why.
 - Add the module to `CORE_MODULES` in `rushes/engines/__init__.py`, the model to `components/registry.yaml` (licence,
-  size, sha256, source) so `rushes models fetch` can get it, regenerate the profile schema and reference
-  (`rushes profile schema > src/rushes/data/schema/profile.schema.json`,
-  `rushes profile schema --markdown > docs/profile-reference.md`), and add a test that calls `engine_contract`.
+  size, sha256, source) so `rushes models fetch` can get it, regenerate the style schema and reference
+  (`rushes style schema > src/rushes/data/schema/profile.schema.json`,
+  `rushes style schema --markdown > docs/profile-reference.md`), and add a test that calls `engine_contract`.
 
 ## Out of process: an executable that speaks JSON lines
 
 For anything else: a non-commercial or GPL model, another language, another Python environment. Rushes starts the
 executable once per request, writes one JSON line to its stdin, closes stdin and reads lines from stdout until the
-result. Install it on `PATH` as `rushes-engine-<name>`; it runs only when a profile names it in `plugins.allow`.
+result. Install it on `PATH` as `rushes-engine-<name>`; it runs only when a style names it in `plugins.allow`.
 
 ```python
 #!/usr/bin/env python3
@@ -89,7 +89,7 @@ elif msg["op"] == "run":
 ```
 
 ```toml
-# the profile that opts in
+# the style that opts in
 [plugins]
 allow = ["matte/mymatte"]
 
@@ -112,7 +112,7 @@ range's first frame with the best built-in engine at its own defaults, `mask` ta
 take folder). The range cache keys what the seed is made from (the mask file's content, or the seed engine's id and
 fingerprint) through the port's `key` hook, so editing the mask or installing a better seed engine re-runs the range. The
 plugin gets a scrubbed environment (PATH, HOME, locale and GPU variables, its own `RUSHES_ENGINE_<NAME>_*` settings,
-and on Windows what a program needs to start), and bulk data travels as files in `out_dir`. A profile that names an
+and on Windows what a program needs to start), and bulk data travels as files in `out_dir`. A style that names an
 installed plugin without `plugins.allow` gets `licence_blocked` (the plugin is not started). Examples:
 `tests/fixtures/rushes-engine-echo` (every protocol case) and the MatAnyone 2 plugin in `plugins/rushes-matanyone2/`
 (a real matte engine, non-commercial model).
@@ -121,7 +121,7 @@ installed plugin without `plugins.allow` gets `licence_blocked` (the plugin is n
 
 ```bash
 rushes doctor                                    # the per-stage plan shows your engine and its backends
-rushes profile validate my-show                  # your params against the engine's schema
+rushes style validate my-show                    # your params against the engine's schema
 rushes bench matte --clip clip.mp4 --engines matte/mymatte matte/birefnet   # speed, memory, stability, halo
 ```
 

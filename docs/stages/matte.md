@@ -165,7 +165,9 @@ the Rushes models cache, and follows the selected precision. It is off by defaul
 take minutes. To verify a run, inspect the worker log for `onnxruntime providers`, `effective precision`, and the fp16
 numerics check, then inspect `state.json` for `engines[].cache_material.precision` (and `tensorrt`).
 
-## Profile keys it reads
+<a id="profile-keys-it-reads"></a>
+
+## Style keys it reads
 
 | Key | Default | Meaning |
 |---|---|---|

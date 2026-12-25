@@ -35,7 +35,7 @@ The container keeps your footage under `/work` and downloaded models in `/cache`
 
 ```bash
 docker run --rm -v "$PWD/my-take:/work/my-take" -v rushes-cache:/cache \
-  ghcr.io/jordanallenlewis/rushes run my-take --profile talking-head
+  ghcr.io/jordanallenlewis/rushes run my-take --style talking-head
 ```
 
 It runs as uid 1000; add `--user "$(id -u):$(id -g)"` if your files belong to another user.
@@ -147,7 +147,7 @@ ffmpeg: ffmpeg version 9.1 Copyright (c) 2000-2026 the FFmpeg developers
   hwaccels: videotoolbox, vulkan
   encoders: h264_videotoolbox, hevc_videotoolbox, libsvtav1, libx264, libx265
   filters: ass, loudnorm, ebur128, libvmaf, lut3d
-suggested hardware profile: apple  (rushes run ... --hardware apple)
+suggested hardware preset: apple  (rushes run ... --hardware apple)
 ```
 
 The setup is healthy when `ffmpeg` is found, and `ass`, `ffmpeg` and `ffprobe` are not marked `(missing)`.
@@ -182,7 +182,7 @@ reinstall with the full list: `pipx install --force "rushes[...]"`. `--force` ke
 | `matte` | Cut-out of the person (ONNX Runtime, MediaPipe) | camera overlay, [background blur](background-blur.md) |
 | `ocr` | Reading on-screen text (RapidOCR, Tesseract) | screen recordings, thumbnail checks |
 | `serve` | The local web studio (`rushes serve`) | [the studio](gui.md) |
-| `hub` | The signature check of the list of [shared styles](../reference/shared-styles.md) (cryptography). Part of `serve` and `all` | `rushes profile get` |
+| `hub` | The signature check of the list of [shared styles](../reference/shared-styles.md) (cryptography). Part of `serve` and `all` | `rushes style get` |
 | `cut`, `audio`, `thumbs`, `graphics`, `cards`, `publish`, `agent` | Alternative cut engine, loudness tools, better thumbnails, on-screen text reading (RapidOCR, Tesseract) for graphics, cards, YouTube upload, MCP server | named in the stage and how-to pages |
 | `cinetic`, `llm-anthropic`, `generate-local` | Cinetic Studio renderer, Anthropic model provider, local image generation | named in the stage and how-to pages |
 | `cuda`, `rocm`, `directml`, `apple` | GPU backends for your vendor | [Hardware](../hardware.md) |

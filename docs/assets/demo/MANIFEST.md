@@ -43,7 +43,7 @@ interview as the hero, with these mitigations:
 
 - a visible credit line under the hero: "Footage: NASA / Goddard Scientific Visualization Studio (public domain). NASA
   does not endorse this project.";
-- no NASA logo or insignia in any frame or caption (none is visible in the trim, and the profile adds no lower third
+- no NASA logo or insignia in any frame or caption (none is visible in the trim, and the style adds no lower third
   or title card);
 - neutral wording that shows what the tool did, never that NASA or the speaker uses or endorses it;
 - not used as the social card or `og:image`, except one speaker-free B-roll frame (the globe) inside the studio
@@ -83,7 +83,7 @@ GISTEMP data.
 
 Conditions kept, from NASA's media guidelines (https://www.nasa.gov/nasa-brand-center/images-and-media/): no NASA logo
 or insignia is shown or added; the speaker's name and title appear in no Rushes graphic or caption, and in no text
-beyond NASA's own source file name (the profile's lower third is off); nothing says or implies that NASA or the
+beyond NASA's own source file name (the style's lower third is off); nothing says or implies that NASA or the
 speaker uses or endorses Rushes.
 
 ## How the files were made
@@ -96,7 +96,7 @@ blotches on flat dark areas.
 
 1. The take folder: the interview trim as `take/cam.mp4` and the map as `take/screen-gistemp.mp4`, with the commands
    in the README's Example section.
-2. `rushes run ./take --profile nasa-interview --profile-path examples/profiles`.
+2. `rushes run ./take --style nasa-interview --style-path examples/profiles`.
 3. `python scripts/make_readme_demo.py take/_rushes/nasa-interview take/cam.mp4 docs/assets/demo --font <Inter variable
    font>` (the poster it also writes is not committed). The script reads the run's `work/edl.json` and `out/master.json`, maps every output frame
    to its source frame, and draws the labels with Inter (OFL-1.1; rendered into the pixels, the font file is not

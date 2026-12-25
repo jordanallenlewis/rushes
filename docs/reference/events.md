@@ -87,7 +87,7 @@ Every event has `schema`, `type`, `seq`, `t` (Unix seconds), `run` and `stage` (
 | `device` | where the stage's engine runs: `backend` (`cpu`, `gpu:<backend>` such as `gpu:vulkan`, or `remote:<machine>`, the worker's own label, never a host name) and `engine` (`<family>/<name>`); once per engine and backend in a stage, so a fallback shows as a second `device` |
 | `considering` | agent mind: `message` (what is being decided), `candidates`, `criteria`, `scores` (one per candidate) |
 | `decided` | agent mind: `message`, `reason`, `chosen` (null: nothing placed), `rejected`, `confidence` (0-1), `decision_id` (the R2 id, e.g. `move:0123456789`), optional `candidates` |
-| `done` | optional `nothing_to_do`, `secs`, `cache`: `hit` (cached result reused), `miss` (the stage ran), `skip` (the profile leaves the stage off); `note`: why, when known: `stages.skip`, `profile: <stage>.enabled = false` (a stage switched off in its section, such as `profile: matte.enabled = false`; it still writes its empty record, so its `secs` is not zero), `take store` (a hit copied from another profile's run of the take) |
+| `done` | optional `nothing_to_do`, `secs`, `cache`: `hit` (cached result reused), `miss` (the stage ran), `skip` (the style leaves the stage off); `note`: why, when known: `stages.skip`, `style: <stage>.enabled = false` (a stage switched off in its section, such as `style: matte.enabled = false`; it still writes its empty record, so its `secs` is not zero), `take store` (a hit copied from another style's run of the take) |
 | `error` | `kind` (an [error kind](cli.md#error-kinds-and-exit-codes)), `message`, `fix`, `secs`, optional [`failed_checks`](cli.md#commands) with the full list of failed checks |
 | `model` | the local model the run will ask, `stage` null: `state` (`loading`: its server loads it again after a sleep; then `ready`, or `down` when it did not come), `secs` since it was asked. Nothing is sent for a model that is awake |
 | `run_end` | `ok`, `failed` (the stage, or `null`), `secs`; when the run could not start: `kind` (`locked`), `message`, `fix` |
@@ -136,7 +136,7 @@ Nothing a stage computes changes: the counts are reporting only, and a stage tha
 Long stages keep `work/live/<stage>.jpg` up to date: a JPEG about 480 px wide (quality 70), replaced atomically (a
 temporary file, then a rename), at most once every 1.5 s per stage, each announced by a `frame` event. The file name
 stays the same, so a viewer adds the event's `seq` as a cache-buster. `rushes serve` serves it at
-`/media/<take>/<profile>/live/<stage>.jpg`. Making a frame never fails a run: a frame that cannot be read is logged
+`/media/<take>/<style>/live/<stage>.jpg`. Making a frame never fails a run: a frame that cannot be read is logged
 and skipped. Engines report where they run with `device` when they run (`BoundEngine.note_engine`); stages without an
 engine send none.
 

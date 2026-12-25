@@ -27,7 +27,9 @@ WanGP's own OAuth, see its `docs/AUTHENTICATION.md`). Do not expose it to the in
 
 The first generation of each model downloads its weights (tens of GB for the video models) into WanGP's folders.
 
-## 2. Point a profile at it
+<a id="2-point-a-profile-at-it"></a>
+
+## 2. Point a style at it
 
 ```toml
 [generate]

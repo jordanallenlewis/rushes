@@ -12,7 +12,7 @@ Presenter source frames receive the same measured, take-wide camera exposure cur
 ## Flow
 
 0. Optional: `thumbnails.subject_still` names one or more approved stills of the presenter (a deliberate thumbnail photo).
-   Each is looked up (a relative path is read beside the profile that set it, then in the take folder), must be an image
+   Each is looked up (a relative path is read beside the style that set it, then in the take folder), must be an image
    at least 540 px on its short edge, and is then scored with the picker's own gates: one face found, eyes to camera and
    open, mouth closed or smiling, lips not pursed, a sharp face, no hand over the face, and room for the whole head.
    Eye openness and face focus are taken against the take's own levels; without a usable take face, absolute levels
@@ -273,7 +273,7 @@ three looks (`thumbnails.poster.look`), so channels of different kinds get diffe
 - **Words:** at most `max_words` (default 3), upper case. `thumbnails.poster.text = "OUTSIDE THE *STATION*"` fixes
   the headline (asterisks mark accent words); otherwise the creative headline, else the edit's own cards or title. A
   longer headline gives a complete phrase around its accent words, or no words.
-- **Font:** `thumbnails.poster.font` takes `anton` or `inter` (bundled), a font file relative to the profile, or an
+- **Font:** `thumbnails.poster.font` takes `anton` or `inter` (bundled), a font file relative to the style, or an
   installed family (looked up with fontconfig's `fc-match`). Empty: the brand font (`brand.toml` `font`) when one is
   set, so the thumbnail and the captions share a face; else the look's own. A font that cannot be found falls back
   to the look's own with a notice on the card.
@@ -372,7 +372,9 @@ benchmark takes, and hero objects.
 The compositor's hard gates are clipped skin, clipped text, horizontal or vertical source-frame edges, and bottom contact. Any hard-gate failure, creative fallback, missing
 face/matte, or unavailable requested panel/plate makes `needs_a_look` true with readable reasons.
 
-## Profile keys
+<a id="profile-keys"></a>
+
+## Style keys
 
 | Key | Default | Meaning |
 | --- | ---: | --- |
@@ -408,7 +410,7 @@ face/matte, or unavailable requested panel/plate makes `needs_a_look` true with 
 Image generation is configured under `[generate]`. The local procedural plate is always available as the final fallback.
 
 Legacy thumbnail layout keys removed with the direct compositor path are accepted for migration, ignored, and reported
-once per key as warnings. Other unknown profile keys remain errors.
+once per key as warnings. Other unknown style keys remain errors.
 
 ## Outputs
 

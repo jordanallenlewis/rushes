@@ -105,7 +105,7 @@ memory; a Windows desktop GPU often does not). It never closes them.
 ### Choosing devices
 
 `rushes setup` (or the studio's first run, and Settings later) asks which devices Rushes may use and writes the answer
-as ordinary profile keys to `~/.config/rushes/settings.toml`, which every profile builds on. A profile that names its
+as ordinary style keys to `~/.config/rushes/settings.toml`, which every style builds on. A style that names its
 own value, `--hardware` and `--set` still win.
 
 | Choice | Keys written |
@@ -121,7 +121,7 @@ Rushes runs models on one GPU at a time. On a machine with several, it uses the 
 A device chosen this way is waited for, not replaced (`hardware.missing = "stop"`): if it is gone when a run starts, and
 only the CPU is left for the model stages, the run ends before any work and names the device. Bring it back, choose
 again, or go on once without it: `rushes run <take> --set hardware.missing=fallback`. Model stages that are already
-finished do not need the device, so a run that only has other work left goes on without it. A profile that names a GPU
+finished do not need the device, so a run that only has other work left goes on without it. A style that names a GPU
 itself keeps the default, `"fallback"`: the run goes on with a warning.
 
 ## Per-stage backends
@@ -178,7 +178,7 @@ owner approval and the terminal commands.
 
 A box without a good GPU can send heavy engines (matting, depth, speech recognition) to a desktop's GPU on the same network: run
 `python -m rushes.worker serve` there and set `RUSHES_REMOTE_URL` here. Engines try `remote:<backend>` first and fall
-back to local backends. `hardware.remote = "off"` in a profile keeps that profile local even with the variable set, and
+back to local backends. `hardware.remote = "off"` in a style keeps that style local even with the variable set, and
 `hardware.remote_families` limits which families go out. See [remote-workers.md](remote-workers.md).
 
 `rushes doctor` asks a configured worker's health once, with a 5 s timeout on each network step (connect, each

@@ -66,7 +66,7 @@
       b.querySelector("h3 span").textContent = g;
       dc.append(b);
     });
-    $("compute").textContent = `Recorded on a ${R.machine}. ${R.clip}, profile ${R.profile}.`;
+    $("compute").textContent = `Recorded on a ${R.machine}. ${R.clip}, style ${R.profile}.`;
   }
 
   function addDecision(g, title, why) {

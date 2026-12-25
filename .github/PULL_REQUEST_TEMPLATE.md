@@ -17,7 +17,7 @@ commit message on main (squash merge). The PR bot comments with anything to fix;
 - [ ] `uv run pytest -q -n auto` (including e2e; needs ffmpeg). PR CI runs units only; e2e runs on `main` after the merge, or on the PR with the label `full-ci`
 - [ ] `scripts/scrub_check.sh`
 - [ ] A changelog fragment `changelog.d/<PR number>.<type>.md` for a change under `src/` (not an edit to `CHANGELOG.md`)
-- [ ] Docs updated (stage page, CLI reference, profile reference regenerated if the schema changed, registry entry for a new tool)
+- [ ] Docs updated (stage page, CLI reference, style reference regenerated if the schema changed, registry entry for a new tool)
 - [ ] New dependencies are permissively licensed, or an opt-in plugin flagged in `components/registry.yaml`
 - [ ] No secrets, personal paths or hostnames, no binaries or media (only reviewed CC0 / public-domain assets)
 - [ ] I wrote or reviewed every line; no tool-generated trailers or session links in commits or this description

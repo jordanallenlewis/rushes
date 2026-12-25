@@ -27,9 +27,9 @@ Instructions for AI coding agents working on this repository. (Agents that *use*
 ## Layout
 
 - `src/rushes/cli.py` CLI; `pipeline.py` stage registry, layers, cache; `profiles.py` loading/validation;
-  `schema.py` the single source of truth for profile keys; `hardware.py` GPU detection and encoder choice;
+  `schema.py` the single source of truth for style keys; `hardware.py` GPU detection and encoder choice;
   `llm.py` optional model provider; `lint.py` text rules; `stages/*.py` one module per stage; `publish/` uploaders.
-- `src/rushes/data/profiles/` built-in profiles (base, video types, `platforms/`, `hardware/`).
+- `src/rushes/data/profiles/` built-in styles (base, video types, `platforms/`, `hardware/`).
 - `components/registry.yaml` every third-party component; `rushes deps docs` renders `docs/components/`.
 - `skills/` agent skills (ours in `skills/rushes/`, vendored ones keep their LICENSE and UPSTREAM.md).
 - `examples/sample-take/` CC0 test media used by the end-to-end test.
@@ -54,10 +54,10 @@ scripts/check-fast.sh            # run before every push: lint, format, lock, sc
 1. Deterministic first. A model may propose; code validates and decides. Every stage works with no LLM.
 2. Licences: core deps permissive only. GPL programs only as subprocesses. GPL/AGPL/source-available/non-commercial
    code or weights are opt-in plugins, never vendored, never defaults, flagged in the registry.
-3. A new profile key goes in `schema.py` and `data/profiles/base.toml`, then regenerate
-   `data/schema/profile.schema.json` and `docs/profile-reference.md` (`rushes profile schema [--markdown]`); tests
+3. A new style key goes in `schema.py` and `data/profiles/base.toml`, then regenerate
+   `data/schema/profile.schema.json` and `docs/profile-reference.md` (`rushes style schema [--markdown]`); tests
    check they are in sync.
-4. A stage declares every profile section or key it reads in `@stage(reads=...)`; the cache depends on it.
+4. A stage declares every style section or key it reads in `@stage(reads=...)`; the cache depends on it.
 5. Uploaders always send privacy explicitly, default private, read it back; public needs an explicit flag; tests cover it.
 6. No personal data, hostnames, absolute home paths, secrets or tracking links anywhere in the repository.
 7. Only CC0 / public-domain media (US government works such as NASA footage count), with a MANIFEST.md.
@@ -73,3 +73,6 @@ scripts/check-fast.sh            # run before every push: lint, format, lock, sc
     studio pictures, the feature list. When your change makes a better one, or adds a feature or screen users will see,
     update the hub and every place it lists (README, docs, website) without being asked. `scripts/showcase_check.py`
     fails while a place in this repository is behind; `--site` also checks the website and lists what to look at again.
+11. People read and type one word for an editing style: **style**, never "profile". Names in code, setting keys, JSON
+    fields and API addresses keep the old word. `python3 scripts/style_word.py` checks it, `--fix` changes it; run it
+    again after a merge.

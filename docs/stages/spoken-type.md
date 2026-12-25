@@ -35,7 +35,9 @@ footage, readable on a phone.
 It is left out of Shorts, and stays away from cards, drawn scenes, full camera beats and screen
 recordings: a drawn scene fills the frame, so the captions say what is said meanwhile.
 
-## Profile keys
+<a id="profile-keys"></a>
+
+## Style keys
 
 ```toml
 [graphics.type]

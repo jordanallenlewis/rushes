@@ -20,7 +20,7 @@ the master is made. QA checks the measurements at each delivered strength and li
 
 **Failure semantics** (DESIGN 10.15): a failed gate ends the run with exit 1 and `error.kind = "gate_failed"`; a gate named in `qa.warn_only` is listed under `warned` instead. No stage retries itself to pass a gate. A check that cannot be measured on this machine is recorded in `info` as not available and is not a gate at all.
 
-**First-choice tools** (`first_choice`). Rushes checks availability before the edit and lists missing tools with setup instructions. QA uses that same snapshot to check motion graphics, effects, voice clean-up, simple-chain loudness, background blur and generated B-roll. A fallback when the tool was available fails QA by default, including for existing profiles. The failure names the job and a fix. An unavailable tool produces a notice. Disabled jobs, deliberate alternatives and jobs with nothing to do stay quiet.
+**First-choice tools** (`first_choice`). Rushes checks availability before the edit and lists missing tools with setup instructions. QA uses that same snapshot to check motion graphics, effects, voice clean-up, simple-chain loudness, background blur and generated B-roll. A fallback when the tool was available fails QA by default, including for existing styles. The failure names the job and a fix. An unavailable tool produces a notice. Disabled jobs, deliberate alternatives and jobs with nothing to do stay quiet.
 
 See `out/qa.json` under `info.tools` for the evidence, including on a failed check. For new renders Rushes matches graphics and generated inserts against the overlay IDs in the master and effects against the delivered mix. The completed run also lists the tools in `out/features.json`. Thumbnails run alongside QA and check their scene result when their own stage finishes. Their row appears in the final summary.
 
@@ -211,7 +211,9 @@ Alternatives:
 | pyloudnorm | MIT | Loudness measurement alternative. |
 | MediaPipe face landmarker | Apache-2.0 | `rushes models fetch face-landmarker`; supplies the deterministic `jawOpen` signal. Missing weights skip the gate. |
 
-## Profile keys it reads
+<a id="profile-keys-it-reads"></a>
+
+## Style keys it reads
 
 `[qa]`, `audio.target_lufs`, `render.width`, `render.height`, `captions.max_chars`, `captions.min_duration`, `captions.max_duration`, `captions.max_cps`, `captions.min_gap_frames`, `captions.max_late`, `lint`, `platforms`, `cut.fillers`, `cut.repeats`, `cut.false_starts`, `cut.filler_words`, `cut.max_false_start_words`, `cut.max_restart_words`, `transcribe.language`.
 
@@ -255,7 +257,7 @@ Alternatives:
 
 ## Features used (`out/features.json`)
 
-Every completed run that goes through qa writes `out/features.json` (`rushes.features/1`, module `rushes/features.py`) at its end, a cached re-run included: which tools fired and how often, read from the run's own artifacts, so it says what the video really got rather than what the profile asked for. The same artifacts always give the same file.
+Every completed run that goes through qa writes `out/features.json` (`rushes.features/1`, module `rushes/features.py`) at its end, a cached re-run included: which tools fired and how often, read from the run's own artifacts, so it says what the video really got rather than what the style asked for. The same artifacts always give the same file.
 
 ```json
 {"schema": "rushes.features/1",
@@ -282,7 +284,7 @@ reports loudness. Tool versions come from the records saved during processing. T
 mix directly or through the effects mix. Blurred shots must match the master’s processed pieces or a visible
 full-frame camera overlay.
 
-Each row names the first-choice tool (`best`), what ran (`used`), `status` (`best`, `fallback`, `off` in the profile, or `idle` when the job had nothing to do), `why`, and the `fix` that gives the job to the first choice. The run prints the rows at its end. When the first choice could run on this machine and something else did the job, the run also sends a `notice` event, so an installed tool is never left unused without a word. `rushes doctor` lists the same tools under `first-choice tools`.
+Each row names the first-choice tool (`best`), what ran (`used`), `status` (`best`, `fallback`, `off` in the style, or `idle` when the job had nothing to do), `why`, and the `fix` that gives the job to the first choice. The run prints the rows at its end. When the first choice could run on this machine and something else did the job, the run also sends a `notice` event, so an installed tool is never left unused without a word. `rushes doctor` lists the same tools under `first-choice tools`.
 
 ## GPU and hardware
 
@@ -291,10 +293,10 @@ CPU only. The checks use ffmpeg analysis filters and NumPy.
 ## How to drive it
 
 ```
-rushes run <take> --profile talking-head --only qa
-rushes run <take> --profile talking-head --set qa.max_freeze=2 --only qa
-rushes run <take> --profile talking-head --set 'qa.warn_only=["crest"]' --only qa
-rushes run <take> --profile talking-head --set 'lint.banned=["\\bsecret project\\b"]' --only qa
+rushes run <take> --style talking-head --only qa
+rushes run <take> --style talking-head --set qa.max_freeze=2 --only qa
+rushes run <take> --style talking-head --set 'qa.warn_only=["crest"]' --only qa
+rushes run <take> --style talking-head --set 'lint.banned=["\\bsecret project\\b"]' --only qa
 ```
 
 Use `warn_only` sparingly, and only for gates you have looked at and accepted.

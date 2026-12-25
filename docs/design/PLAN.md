@@ -24,12 +24,12 @@ MediaPipe, numpy/scipy/OpenCV, Node 22.19+ with a pinned HyperFrames (optional),
 - Never generate, restore, relight or upscale a face (ADR 0010).
 - Uploads: privacy always sent, default `private`, read back; `public` needs `--confirm-public` (ADR 0013).
 - No personal data, names, hostnames, absolute home paths, secrets or tracking links in the repository;
-  `scripts/scrub_check.sh` passes before every commit (ADR 0016). Ported constants tuned to one person become profile
+  `scripts/scrub_check.sh` passes before every commit (ADR 0016). Ported constants tuned to one person become style
   keys with neutral defaults or are computed relative to the take.
 - Media in the repository: CC0 or public domain with a MANIFEST.md; large media as release assets, not in git.
-- A new profile key goes in `src/rushes/schema.py` and `src/rushes/data/profiles/base.toml`, then regenerate
+- A new style key goes in `src/rushes/schema.py` and `src/rushes/data/profiles/base.toml`, then regenerate
   `src/rushes/data/schema/profile.schema.json` and `docs/profile-reference.md` (sync tests enforce it).
-- A stage declares every profile key it reads in `@stage(reads=...)`.
+- A stage declares every style key it reads in `@stage(reads=...)`.
 - Video correctness (video-use rules): captions burned last; per-segment extract then lossless concat; 30 ms fades at
   every cut; overlays PTS-shifted; captions in output time; never cut inside a word.
 - Memory: each stage peak RSS <= `hardware.max_memory_gb` (default 60 % of RAM).
@@ -86,7 +86,7 @@ Until task F0 lands, use `.venv/bin/pytest` and `.venv/bin/ruff` instead of `uv 
 - The screen-tutorial sample (synthetic screen + camera) produces a rounded camera overlay that never covers captions or
   graphics, and distinct thumbnails whose compositor and privacy gates pass.
 - `rushes --json` outputs use the v1 envelope; `rushes contract --json` exists and docs reference it.
-- README, ROADMAP, CHANGELOG, stage pages and the profile reference updated; scrub check passes; no new dependency
+- README, ROADMAP, CHANGELOG, stage pages and the style reference updated; scrub check passes; no new dependency
   outside the licence rules.
 
 ### Track F: foundations (do first, in order F0 -> F4; F5-F12 may run in parallel after F4)
@@ -111,7 +111,7 @@ Until task F0 lands, use `.venv/bin/pytest` and `.venv/bin/ruff` instead of `uv 
       actions to SHAs (`gh api repos/<owner>/<repo>/git/ref/tags/<tag>` or the release page), `permissions: {}` at the top
       and per-job grants; add `ty check src` as `continue-on-error: true`; add Dependabot for `pip` and
       `github-actions` with `cooldown: {default-days: 7}`; `.editorconfig` (utf-8, lf, 4 spaces py, 2 yaml/toml);
-      prek hooks: ruff, ruff-format, `scripts/scrub_check.sh`, `rushes profile schema` sync check.
+      prek hooks: ruff, ruff-format, `scripts/scrub_check.sh`, `rushes style schema` sync check.
 - [ ] Run the tests and the suite: PASS. Run the open-sourcing readiness check (trailofbits/skills `open-sourcing/scripts/check_readiness.sh`):
       `.editorconfig` and automated dependency updates now checked.
 - [ ] Commit: `build: dependency groups, hypothesis, ruff format, ty, prek, pinned CI actions`.
@@ -192,7 +192,7 @@ class BoundEngine:
     manifest: Manifest; backend: str
     def fingerprint(self) -> str                       # sha of manifest id+version+weights hashes+backend class
     def run(self, req: Req, ctx: "Ctx") -> Res        # applies fallback on unavailable/oom, records in state
-def select(family: str, ctx: "Ctx") -> BoundEngine    # profile <family>.engine, licence gate, backend probe
+def select(family: str, ctx: "Ctx") -> BoundEngine    # style <family>.engine, licence gate, backend probe
 PERMISSIVE: frozenset[str]                             # SPDX ids allowed in process
 def engine_contract(engine, sample_req) -> None       # rushes.engines.testing
 ```
@@ -641,14 +641,16 @@ user mask, MatAnyone 2 at `max_size` 1080, alpha out); `tests/plugins/test_matan
 model mocked).
 
 **Acceptance:** `engine_contract` passes with the model mocked; with the model installed on a CUDA machine, the
-benchmark report gains a matanyone2 row; core never imports the package; a profile without `plugins.allow` gets
+benchmark report gains a matanyone2 row; core never imports the package; a style without `plugins.allow` gets
 `licence_blocked`.
 
 - [ ] Steps as standard. Commit: `feat(plugins): MatAnyone 2 subprocess engine (non-commercial, opt-in)`.
 
-#### Task V14: profiles, docs and release v0.2
+<a id="task-v14-profiles-docs-and-release-v02"></a>
 
-**Files:** modify built-in profiles (`talking-head`: matte/skin/bokeh available but off; `screen-tutorial`: camoverlay
+#### Task V14: styles, docs and release v0.2
+
+**Files:** modify built-in styles (`talking-head`: matte/skin/bokeh available but off; `screen-tutorial`: camoverlay
 on, graphics lower third on), `README.md` (tools table, status), `ROADMAP.md` (point to PLAN.md), `docs/` (start the
 Diataxis layout: `tutorials/first-video.md`, `how-to/background-blur.md`, `how-to/camera-overlay.md`,
 `how-to/graphics.md`, `how-to/write-an-engine.md`, `reference/` generated pages, `explanation/` pages for matting and
@@ -685,10 +687,10 @@ independent subsystem). Tasks and acceptance tests:
 | T1 align port | WhisperX-style CTC alignment engine; `transcribe.align = true` | word-boundary error on the sample take's hand-labelled words improves (mean |Δ| reported); no word ends after the next starts |
 | T2 diarize port | pyannote community-1 engine (user-fetched gated weights), NeMo Sortformer engine, fake | `test_diarize_fake_two_speakers` produces alternating turns; slow test on a public-domain two-speaker clip: DER reported |
 | T3 multicam stage | speaker-driven switcher: `switch_delay`, `min_shot`, wide on overlap/short turns, reaction shots | property: every shot >= `min_shot`; one speaker -> no switches; no switch inside a word |
-| T4 podcast-2cam profile | built-in profile with multicam, per-speaker loudness match, chapter per topic | e2e on a synthetic two-camera take: master passes gates; per-speaker loudness within 1 LU |
+| T4 podcast-2cam style | built-in style with multicam, per-speaker loudness match, chapter per topic | e2e on a synthetic two-camera take: master passes gates; per-speaker loudness within 1 LU |
 | T5 gameplay separation | `separate` port: python-audio-separator / Demucs engines (weights per model; plugin where NC) | voice/game stems sum back to the mix within -40 dB residual |
 | T6 highlight scorer | loudness spikes, onsets, voice excitement, scene cuts, optional chat log and kill-feed OCR -> windows | deterministic ranking on a synthetic take with planted spikes; top window contains the planted spike |
-| T7 gameplay profile | facecam cut-out (matte port), highlight shorts | e2e on a synthetic capture + facecam passes gates |
+| T7 gameplay style | facecam cut-out (matte port), highlight shorts | e2e on a synthetic capture + facecam passes gates |
 | T7b speed-up of inactive stretches | per-piece `speed` field, `atempo` audio, caption times scaled, piece properties generalised (`cut.inactive = "speed"`) | properties 1-3 hold with random speeds; audio duration equals picture duration per piece within 1 frame |
 | T8 vertical-first | `short-vertical` source-is-vertical path; subject reframe with One-Euro smoothing and dead zone; word-highlight captions within safe zones | reframe jitter (frame-to-frame crop centre change on a static subject) < 1 px; captions inside platform safe zones |
 | T9 zoom stage | spring-mass-damper camera, dead zone, click anticipation; targets from `cursor.jsonl` or speech + OCR; crop + one scale | spring properties (converges, no overshoot at default damping); OCR target zoom keeps the whole visual line; never zooms into the top 14 % browser chrome |
@@ -697,7 +699,7 @@ independent subsystem). Tasks and acceptance tests:
 | T12 vlog stabilisation | `stabilize` port: ffmpeg vid.stab two-pass (system ffmpeg is a program), Gyroflow plugin | residual shake metric on a synthetic shaky clip drops >= 50 % |
 | T13 Presidio PII | optional Presidio analyzer on transcript and OCR text | synthetic PII strings detected; nothing sent off machine |
 | T14 grade | measured white balance -> `.cube` via colour-science -> `lut3d`; `picture.grade` | grey patch neutral within ΔE 2 after correction |
-| T15 release v0.3 | docs (how-to per format), profiles, changelog | e2e for every built-in profile on synthetic takes in CI |
+| T15 release v0.3 | docs (how-to per format), styles, changelog | e2e for every built-in style on synthetic takes in CI |
 
 ### v0.3 track: reproducible examples (after the v0.3 feature merges)
 
@@ -711,7 +713,7 @@ user (`rushes examples fetch <slug>` + `rushes run` + `rushes examples check`), 
 | EX1 fetch | `media.toml` + `rushes examples list|fetch`, sha256-verified, mirror fallback, user cache only | fake server: good hash, bad hash, mirror fallback; nothing written in the repository |
 | EX2 compare | `rushes examples check` with per-stage tolerances | recorded runs: match / close / differs as specified |
 | EX3 showcase | `rushes showcase <run>`: raw, then one layer at a time with labels and transitions, then the final | synthetic take: length, layer order, labels, cache reuse |
-| EX4 example | one `examples/<slug>/` folder with profile, SOURCE, media manifest, expected outputs, readable README | fresh run on the reference machine checks as match |
+| EX4 example | one `examples/<slug>/` folder with style, SOURCE, media manifest, expected outputs, readable README | fresh run on the reference machine checks as match |
 | EX5 renders | full edits and reels rendered in the web app, published private/unlisted after review, embedded in the README | attribution lines match SOURCE.md; nothing published before review |
 
 ### v0.3 track: review loop (fast drafts and sign-off)
@@ -741,7 +743,7 @@ user's own agent session (single pane of glass) through a provider-neutral `agen
 |---|---|---|
 | D1 progress events | structured per-stage/per-piece event stream (start, progress, preview written, gate, done, error) in the contract, on stdout with `--json` | events validate against the contract schema; a full sample-take run emits start and done for every stage |
 | D1b agent-session adapter | `agent` port with a Claude Code adapter first: the app launches the user's own logged-in CLI (`claude -p`, stream-json, or the Agent SDK as the user's client) with Rushes exposed as tools (MCP server or JSON-over-stdio); never stores or proxies credentials, never shares a subscription; terms check for third-party apps before any public release | a fake agent adapter drives the sample take through the same CLI/JSON surface as a headless run and produces identical files; no credential is read or written by Rushes; the vendor-terms check is recorded as an open gate that must close before any public release |
-| D2 spike prototype | clickable prototype (recommended shape: local web UI from `rushes serve`, 127.0.0.1 only, wrapped in Tauri) on a real public-domain take, with the agent session inside it: live progress, draft + decision list, approve/reject, a note, partial re-run | latency from click to updated draft measured on CPU for a moved graphic, a rejected cut and a profile key change; a full in-app session (agent first pass, two rounds of visual feedback with partial re-runs, sign-off) with time per round; shell install size and memory per OS tried |
+| D2 spike prototype | clickable prototype (recommended shape: local web UI from `rushes serve`, 127.0.0.1 only, wrapped in Tauri) on a real public-domain take, with the agent session inside it: live progress, draft + decision list, approve/reject, a note, partial re-run | latency from click to updated draft measured on CPU for a moved graphic, a rejected cut and a style key change; a full in-app session (agent first pass, two rounds of visual feedback with partial re-runs, sign-off) with time per round; shell install size and memory per OS tried |
 | D3 go / no-go | written decision: shape (thin CLI client, local web UI + Tauri, or native toolkit), packaging per OS, licence check, engine work needed | decision recorded as an ADR; nothing in the UI that the CLI cannot do |
 
 ### v0.3 track: the creator steers (North Star)
@@ -752,7 +754,7 @@ partial re-runs and R5 sign-off.
 
 | Task | Deliverable | Acceptance test |
 |---|---|---|
-| A1 autonomy dial | profile key `review.autonomy` (`hands-off` / `guided` / `hands-on`), overridable per run (`rushes run --autonomy ...`) and per gate (cut, look, package); hands-off auto-approves every gate and runs to final, guided stops at cut/look/package, hands-on surfaces every decision; GUI control; the agent adapter (D1b) reads and honours it | each level stops at exactly the documented gates on the sample take; the agent tools refuse to skip a gate the dial holds |
+| A1 autonomy dial | style key `review.autonomy` (`hands-off` / `guided` / `hands-on`), overridable per run (`rushes run --autonomy ...`) and per gate (cut, look, package); hands-off auto-approves every gate and runs to final, guided stops at cut/look/package, hands-on surfaces every decision; GUI control; the agent adapter (D1b) reads and honours it | each level stops at exactly the documented gates on the sample take; the agent tools refuse to skip a gate the dial holds |
 | A2 visible, reversible decisions | every agent or user decision is an R2-id'd entry in a decision log with author, before/after and reason; `rushes decision undo|redo|log` and matching API/GUI actions | undo then redo returns identical files; undoing one decision re-runs only its stages (R4) |
 | A3 natural-language direction | free-text direction at any point ("tighter cut in the intro", "less blur", "make the title bigger") goes through the D1b agent port and comes back as concrete decision edits (A2 entries) shown as a diff before they are applied | a fake agent turns three sample directions into valid edits; nothing is applied without confirmation unless the dial is hands-off; invalid edits are rejected with the reason |
 | A4 direct manipulation | GUI: drag cut points on the waveform, nudge caption timing, move/resize the camera card and lower third, blur/skin sliders; each change is an A2 decision with a live draft preview (R1) | each manipulation writes the same edit the CLI would; draft preview updates after a moved graphic within the D2 latency budget |
@@ -773,13 +775,13 @@ viewers notice mostly missing. Fixes, in the audit's ranked order:
 | PF2 room tone at cuts | about 10 ms equal-power crossfades over piece handles, or a room-tone fill sampled from the take's own pauses; never digital silence at a join | no sample at a join falls below the take's room-tone floor minus a tolerance; picture timing unchanged (frame counts equal) |
 | PF3 colour-only word highlight | karaoke highlight by colour (or a box) with unchanged weight; no `\b1` | rendered line width is identical across every highlight state |
 | PF4 caption timing | cues 0.83-7 s, at least a 2-frame gap, about 17 CPS enforced as merge/split rules and checked in qa, pause split about 0.5 s, fades only on the first and last cue of a block | property tests over random word timings: every cue within bounds, gaps >= 2 frames, CPS <= limit or flagged; qa fails a planted 0.05 s cue |
-| PF5 filler and false-start trims on | merge W1; `cut.fillers` / `cut.false_starts` = `remove` in guided talking-head and vertical profiles, each trim a vetoable `trim:` decision | sample take: trims listed in the review pack; vetoing one restores it on re-run |
+| PF5 filler and false-start trims on | merge W1; `cut.fillers` / `cut.false_starts` = `remove` in guided talking-head and vertical styles, each trim a vetoable `trim:` decision | sample take: trims listed in the review pack; vetoing one restores it on re-run |
 | PF6 Shorts from the master | 9:16 face-centred crop of the master's windows (overlays, blur, retouch kept), eased moves between sentence groups, renormalised to -14 LUFS / -1 dBTP, platform safe zones | Short loudness within 0.5 LU of target; face box inside the crop on every frame; camoverlay/graphics present |
 | PF7 long-form loudness | YouTube long-form target -14 LUFS / -1 dBTP | sample master measures -14 +/- 0.5 LUFS, TP <= -1 dBTP |
 | PF8 music bed | duck held through speech gaps under 1.2 s; stereo bed and stereo delivery (voice centred, AAC 384 kbps) | no duck release inside a planted 0.6 s gap; delivered file has 2 channels with a stereo bed |
 | PF9 auto WB / exposure (backlog) | measured per-take white balance and face-referenced exposure (face median 60-70 IRE) as a gated pre-grade | planted colour cast is neutralised within tolerance; no change on a neutral take |
 | PF10 4:4:4 overlay compositing (backlog) | composite overlays in yuva444p/gbrap, one conversion to 4:2:0 at the end | chroma fringe metric on a red-on-white lower third below threshold |
-| PF11 delivery encoder settings (backlog) | x264 High, closed GOP of fps/2, 2 B-frames, CRF 18; VAAPI QVBR with the same GOP; stereo AAC 384 kbps | ffprobe of the master shows the profile, GOP and B-frames |
+| PF11 delivery encoder settings (backlog) | x264 High, closed GOP of fps/2, 2 B-frames, CRF 18; VAAPI QVBR with the same GOP; stereo AAC 384 kbps | ffprobe of the master shows the H.264 profile, GOP and B-frames |
 | PF12 HDR sources (backlog) | detect HLG/PQ at ingest and tone-map to BT.709, or fail with a clear message | an HLG test clip delivers SDR-tagged, not HDR-tagged 8-bit |
 | PF13 blur depth default (backlog) | `depth/vda-small` by default when fetched (flat fallback with a log line); band composite in linear light | default run with the model present records vda-small |
 | PF14 safe-area nits (backlog) | long-form caption baseline about 0.88; graphics margin 5 %; camoverlay margin 3.5-4 %; opt-in "presence" EQ preset | layout tests at the new values |
@@ -795,20 +797,22 @@ in the backlog in this order. Audible and visible fixes get before/after preview
 | SC2 ambience bed | a continuous room-tone/ambience bed under the whole voice track at about -45 to -50 dBFS, from the take's own pauses (PF2) or a CC0 ambience, so no join ever reaches digital silence | the master's minimum short-term level never falls below the bed level minus a tolerance; bed level within range |
 | SC3 sound design | subtle whooshes and clicks on punch-ins (MV1), graphic entrances and screen transitions, from a bundled CC0 SFX pack; `sound.sfx` subtle (default) / energetic / off with a cap per minute | SFX count per minute within the cap; every SFX sits on a move, graphic or transition event; off renders bit-identical audio to no SFX |
 | SC4 licence safety | every music and SFX file's licence recorded in qa.json and the provenance; a qa gate refuses music without a licence file; AI music generation only as an opt-in plugin with its terms shown (most open music models are non-commercial) | a track without a licence file fails qa with a fix text; the bundled pack passes; the plugin is refused unless allowed |
-| SC5 reviewable sound choices | every music/SFX choice is an R2 decision with a reason, emitted as `considering` (for example three tracks: calm / upbeat / none) and `decided`; swappable and vetoable in the GUI with preview playback; autonomy dial applies; profiles: talking-head light bed, screen-tutorial very light or none, `none` always allowed | swapping a track re-runs audio and render only; `none` produces a bed-free mix; preview `previews/2x-soundscape-before-after.mp4` on the public-domain demo |
+| SC5 reviewable sound choices | every music/SFX choice is an R2 decision with a reason, emitted as `considering` (for example three tracks: calm / upbeat / none) and `decided`; swappable and vetoable in the GUI with preview playback; autonomy dial applies; styles: talking-head light bed, screen-tutorial very light or none, `none` always allowed | swapping a track re-runs audio and render only; `none` produces a bed-free mix; preview `previews/2x-soundscape-before-after.mp4` on the public-domain demo |
 
 ### v0.3 acceptance: a real multi-file take through the web app
 
 | Task | Deliverable | Acceptance test |
 |---|---|---|
-| AC1 multi-file take end to end | a take folder with separate camera, screen and program recordings (OBS-style `cam.mkv`, `screen.mkv`, `program.mkv`, 4K camera) runs through `rushes serve` with the screen-tutorial profile: camera overlay, moves, review loop, Agent panel and autonomy dial; served on the LAN (`--host` + token) with smooth draft playback (proxies, HTTP Range) | a synthetic take of the same structure built from public-domain material (never private footage) completes in the browser end to end, and seeking in the draft player is served with HTTP 206 responses |
+| AC1 multi-file take end to end | a take folder with separate camera, screen and program recordings (OBS-style `cam.mkv`, `screen.mkv`, `program.mkv`, 4K camera) runs through `rushes serve` with the screen-tutorial style: camera overlay, moves, review loop, Agent panel and autonomy dial; served on the LAN (`--host` + token) with smooth draft playback (proxies, HTTP Range) | a synthetic take of the same structure built from public-domain material (never private footage) completes in the browser end to end, and seeking in the draft player is served with HTTP 206 responses |
 | AC2 promo demo | after blur, filler cuts, moves and the pro-finish fixes land: re-render the public-domain demo, README hero clip/webp/poster, `examples/demo/` committed | the README shows the hero; the public-flip checklist's demo item is ticked |
 
 **Definition of done v0.3:** four new formats run end to end on CPU (synthetic takes in CI, public-domain takes in the
 nightly), each with a tutorial or how-to page; zoom and multicam have property tests; no new non-permissive dependency
 in core.
 
-## Track: onboarding, home computers and profile sharing
+<a id="track-onboarding-home-computers-and-profile-sharing"></a>
+
+## Track: onboarding, home computers and style sharing
 
 Design, not built. From install to a finished first video without a terminal:
 [plans/onboarding.md](plans/onboarding.md). Other computers on your network, paired and reserved:
@@ -827,7 +831,7 @@ Design, not built. From install to a finished first video without a terminal:
 | P5 integration test channel | manual workflow using the maintainer's test channel (open decision 6): private upload, read-back, delete | passes on demand; never runs on fork PRs |
 | P6 analytics pull | `rushes learn pull` via YouTube Analytics + Reporting APIs into SQLite (`analytix` or google-api-python-client) | fake API responses load; schema migrations tested |
 | P7 retention-to-edit mapper | map retention drops to output-time words and edit decisions via the EDL | synthetic retention curve with a planted drop at a cut maps to that cut |
-| P8 suggestions | per-profile report and `rushes profile apply-suggestion` (a diff the creator accepts) | never writes a profile without the explicit command; suggestion diff validates |
+| P8 suggestions | per-style report and `rushes style apply-suggestion` (a diff the creator accepts) | never writes a style without the explicit command; suggestion diff validates |
 | P9 repurpose | transcript -> markdown drafts (newsletter, post) via the LLM port, validated, never posted | drafts written to out/, lint passes, no network posting code path |
 | P10 release v0.4 | docs, changelog | DoD below |
 
@@ -839,17 +843,17 @@ read back; an analytics report on fixture data; every publisher refuses public w
 | Task | Deliverable | Acceptance test |
 |---|---|---|
 | L1 stability contract | ADR 0012 tiers applied; `rushes_json` frozen at 1; deprecations cleared | contract test diff against v0.4 shows only additions for stable commands |
-| L2 profile packs | `rushes profile pack` export/import; community pack convention | a pack round-trips; `--profile-path` consumes it |
+| L2 style packs | `rushes style pack` export/import; community pack convention | a pack round-trips; `--style-path` consumes it |
 | L3 docs site | MkDocs Material; Diataxis layout complete; generated reference; drift check in CI | link check passes; every stage has reference + how-to; tutorials run verbatim in CI (doc tests) |
-| L4 demo assets | 12-20 s before/after MP4 under 10 MB (1280x720, burned captions, silent-friendly), animated WebP fallback, CLI SVG cast, PNG poster, `demo/SOURCES.md`; gallery of three profiles | footage per `docs/design/demo-plan.md` (open decision 3 resolved: public-domain/CC footage, never the author), credit line in the caption; metadata stripped (`-map_metadata -1`); scrub check on media tags passes |
-| L5 README final | 180-240 lines: logo, one-line definition, 5 badges, nav row, demo, two-line install + agent setup prompt, why, quickstart, how it works, profiles, tools table, comparison (verified cells), status, contributing, licence | a newcomer follows it verbatim in a clean container on Linux and macOS |
+| L4 demo assets | 12-20 s before/after MP4 under 10 MB (1280x720, burned captions, silent-friendly), animated WebP fallback, CLI SVG cast, PNG poster, `demo/SOURCES.md`; gallery of three styles | footage per `docs/design/demo-plan.md` (open decision 3 resolved: public-domain/CC footage, never the author), credit line in the caption; metadata stripped (`-map_metadata -1`); scrub check on media tags passes |
+| L5 README final | 180-240 lines: logo, one-line definition, 5 badges, nav row, demo, two-line install + agent setup prompt, why, quickstart, how it works, styles, tools table, comparison (verified cells), status, contributing, licence | a newcomer follows it verbatim in a clean container on Linux and macOS |
 | L6 packaging | PyPI trusted publishing (open decision 5), provenance attestations, `pipx`/`uv tool install rushes` on Linux/macOS/Windows | install + `rushes doctor` + sample run on each OS in CI |
 | L7 release readiness | open-sourcing workflow: full-history secrets audit (gitleaks over all commits, Actions logs, releases), readiness script clean, branch protection/rulesets, required checks, secret scanning + push protection, Discussions, issue labels, 15-30 labelled issues with >= 5 good first issues | readiness script reports no unexplained gaps; audit report attached to the release PR |
 | L8 repository settings | description (< 120 chars), topics (12-15), social preview 1280x640 (no faces), homepage = docs site | checked by a script against the GitHub API |
 | L9 launch | flip public (open decision 2), Show HN on a weekday 12:00-17:00 UTC with a first comment (why, what's different, limits, how agents use it), one secondary channel, 12 h in-thread, FAQ edits; then awesome-list PRs and two follow-up posts over a month | launch checklist completed; issues answered within hours for the first week |
 | L10 release 1.0.0 | changelog, tag, PyPI | DoD below |
 
-**Definition of done v1.0:** every built-in profile documented and green in CI; stable contract; PyPI package
+**Definition of done v1.0:** every built-in style documented and green in CI; stable contract; PyPI package
 installable on three OSes; docs site live; demo and gallery published; readiness audit clean; launch checklist done.
 
 ---

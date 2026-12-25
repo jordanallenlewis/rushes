@@ -5,7 +5,7 @@ covers the captions or a lower third, and never shows an empty frame.
 
 ## 1. Lay out the take
 
-Two files in one folder: the screen recording and the camera. In the `screen-tutorial` profile the camera file is any
+Two files in one folder: the screen recording and the camera. In the `screen-tutorial` style the camera file is any
 file whose name matches `*cam*` (`ingest.cam`); the other video is the screen (`ingest.main`). A separate audio
 recorder is optional (`ingest.audio`).
 
@@ -17,11 +17,13 @@ my-tutorial/
 
 The files do not need to start together: ingest finds the offset by cross-correlating their audio (`ingest.sync`).
 
-## 2. Run with the screen-tutorial profile
+<a id="2-run-with-the-screen-tutorial-profile"></a>
+
+## 2. Run with the screen-tutorial style
 
 ```bash
 pip install "rushes[face]" && rushes models fetch yunet     # face track for the framing and the skip rule
-rushes run ./my-tutorial --profile screen-tutorial
+rushes run ./my-tutorial --style screen-tutorial
 ```
 
 `screen-tutorial` has `camoverlay.enabled = true`. With the default `camoverlay.corner = "auto"`, each sentence
@@ -43,7 +45,7 @@ UI's drag-to-place control will write `camoverlay.corner`; for now, set the key 
 | `cutout` | you without your room, standing on the bottom edge | `matte.enabled = true` (and its extra and model, see [background blur](background-blur.md)) |
 
 ```bash
-rushes run ./my-tutorial --profile screen-tutorial --set camoverlay.style=circle --only camoverlay render
+rushes run ./my-tutorial --style screen-tutorial --set camoverlay.style=circle --only camoverlay render
 ```
 
 `camoverlay.size` (share of the frame width, default 0.22), `margin`, `face_share` (how much of the frame height the

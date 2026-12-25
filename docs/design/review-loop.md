@@ -27,7 +27,7 @@ the cut, the look and the packaging are approved.
    unchanged, so feedback can reference them.
 3. **Structured feedback.** A feedback file (`<take>/feedback.json`, versioned schema) holds per-decision
    `approve` / `reject` / `change` entries, notes at output timestamps, and free text. Rushes maps the structured parts
-   to edits-file and profile changes deterministically; free text goes to the agent driving Rushes (or the LLM port,
+   to edits-file and style changes deterministically; free text goes to the agent driving Rushes (or the LLM port,
    which only proposes ids and changes; validators decide, ADR 0002). Every applied change is listed back with the id it
    came from.
 4. **Deterministic, partial re-runs.** Applying feedback re-runs only the affected stages through the existing cache
@@ -45,6 +45,6 @@ the cut, the look and the packaging are approved.
 
 ## Open questions (settle when the v0.3 task plan is written)
 
-- Draft resolution and engine set per profile, or one global draft tier.
+- Draft resolution and engine set per style, or one global draft tier.
 - Whether the "look" sign-off uses a fixed sample (first N seconds of each camera) or pieces the creator picks.
 - How the web review page records timestamped notes without a heavy frontend dependency (licence rules apply).

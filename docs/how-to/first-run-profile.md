@@ -1,4 +1,6 @@
-# Set up Rushes and make your first profile
+# Set up Rushes and make your first style
+
+<a id="set-up-rushes-and-make-your-first-profile"></a>
 
 ## Choose your hardware and AI
 
@@ -10,7 +12,7 @@ Four short steps, the same ones the studio shows on its first run: the hardware 
 none), a short test that says what ran where, and how to add your footage. Enter takes the answer in brackets and `s`
 skips a step. Skipping everything is fine: Rushes then uses what it finds and edits without further questions.
 
-The choices go to `~/.config/rushes/settings.toml` as profile keys. Run `rushes setup` again, or open Settings in the
+The choices go to `~/.config/rushes/settings.toml` as style keys. Run `rushes setup` again, or open Settings in the
 studio, to change them.
 
 To use another computer, [switch on sharing there](two-computers.md). In Hardware, choose **Add device** and
@@ -38,25 +40,27 @@ ffmpeg-normalize and the BiRefNet weights for this computer. The FLUX.2 Klein sc
 GPU with at least 10 GB of memory. The desktop app uses its bundled uv to install Python packages in its private environment.
 For earshot and a first install of Cinetic, install Git and restart Rushes to see them in the list. [WanGP](wangp.md) needs a running server and is listed separately with its guide.
 
-## Make a profile
+<a id="make-a-profile"></a>
 
-A profile records the choices that should stay the same from video to video: font and accent colour, captions, camera
+## Make a style
+
+A style records the choices that should stay the same from video to video: font and accent colour, captions, camera
 overlay, voice track, room ambience, pacing, and optional intro or outro clips. The guided builder writes only the
-settings that differ from a built-in profile, so later Rushes defaults still flow through.
+settings that differ from a built-in style, so later Rushes defaults still flow through.
 
 ## Answer the questions
 
 Run:
 
 ```bash
-rushes profile new --ask
+rushes style new --ask
 ```
 
-Each prompt shows its default. The finished profile is saved under `~/.config/rushes/profiles/` with mode `0644`, then
+Each prompt shows its default. The finished style is saved under `~/.config/rushes/profiles/` with mode `0644`, then
 can be used by name:
 
 ```bash
-rushes run ~/Videos/takes/my-take --profile my-channel
+rushes run ~/Videos/takes/my-take --style my-channel
 ```
 
 The camera corner can be `auto`, `left`, or `right`. `auto` is normally best for a screen tutorial: Rushes scores both
@@ -88,32 +92,34 @@ For a repeatable or non-interactive setup, put the answers in a JSON object:
 Then run:
 
 ```bash
-rushes profile new --answers answers.json
+rushes style new --answers answers.json
 ```
 
-Pass `--dir <folder>` to choose another destination. The original command remains available for a small profile you
-want to edit by hand: `rushes profile new my-channel --extends talking-head`.
+Pass `--dir <folder>` to choose another destination. The original command remains available for a small style you
+want to edit by hand: `rushes style new my-channel --extends talking-head`.
 
 ## Start from a reference video
 
 Rushes can inspect a local video with ffprobe:
 
 ```bash
-rushes profile suggest reference.mp4
+rushes style suggest reference.mp4
 ```
 
 The JSON proposes the titled voice track, output frame rate and resolution. If it finds an existing
-`analysis.json` beside the video or under a sibling `_rushes/<profile>/work/` folder, it also proposes the camera side
+`analysis.json` beside the video or under a sibling `_rushes/<style>/work/` folder, it also proposes the camera side
 from the median detected face position. Every proposal includes a confidence and a reason.
 
-This command never creates or changes a profile. Copy the proposals you want into `answers.json`, review them, and run
-`profile new --answers` to confirm them. It makes no network request and uses no new model.
+This command never creates or changes a style. Copy the proposals you want into `answers.json`, review them, and run
+`style new --answers` to confirm them. It makes no network request and uses no new model.
 
-## Share a profile
+<a id="share-a-profile"></a>
 
-Run `rushes profile export my-channel` and send the two files it writes: `my-channel.rushes-profile.toml` and
+## Share a style
+
+Run `rushes style export my-channel` and send the two files it writes: `my-channel.rushes-style.toml` and
 `my-channel@1.lock.json`. The recipient puts them in one folder and runs
-`rushes profile import my-channel.rushes-profile.toml`.
+`rushes style import my-channel.rushes-style.toml`.
 
 The style holds only settings that shape the look. Export lists what stays on your computer, such as your logo, your
 texts, AI services and programs. If import names a setting that does not belong in a shared style, ask the sender for a
@@ -128,7 +134,7 @@ The local `rushes serve` API exposes the same flow for the studio:
 - `POST /api/profile/save` saves a valid draft. It refuses an existing name unless the body also has
   `"overwrite": true`.
 
-These routes use the same session token, Host and Origin checks as every other serve route. Profile answers never hold
+These routes use the same session token, Host and Origin checks as every other serve route. Style answers never hold
 or read credentials.
 
 ## Adjust captions

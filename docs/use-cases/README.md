@@ -11,5 +11,5 @@ Each page lists what works today and what is still on the roadmap.
 | [podcast-clip.md](podcast-clip.md) | A podcast or two-person conversation cleaned up, levelled and captioned, with shorts |
 | [shorts-from-long-video.md](shorts-from-long-video.md) | Vertical 9:16 clips cut from a longer video, with the window finder explained |
 
-Not sure which profile fits? `rushes profile list` shows the built-in ones, and
-[../profiles.md](../profiles.md) explains how a profile is built.
+Not sure which style fits? `rushes style list` shows the built-in ones, and
+[../profiles.md](../profiles.md) explains how a style is built.

@@ -10,7 +10,7 @@ from it.
 
 ## Steps
 
-1. Name the files so the profile finds them: the video matches `*wide*` (`ingest.main`) and the recorder file
+1. Name the files so the style finds them: the video matches `*wide*` (`ingest.main`) and the recorder file
    matches `*recorder*` (`ingest.audio`).
 
    ```text
@@ -19,10 +19,10 @@ from it.
      recorder.wav
    ```
 
-2. Run the profile:
+2. Run the style:
 
    ```bash
-   rushes run ./my-podcast --profile podcast-2cam
+   rushes run ./my-podcast --style podcast-2cam
    ```
 
 3. Check the numbers: `out/qa.json` lists loudness, true peak, pauses and caption reading speed.
@@ -39,7 +39,7 @@ my-podcast/_rushes/podcast-2cam/
   out/qa.json             every gate
 ```
 
-The profile keeps restarted sentences (`retakes.enabled = false`), caps pauses at 1.0 s, de-esses, and uses a
+The style keeps restarted sentences (`retakes.enabled = false`), caps pauses at 1.0 s, de-esses, and uses a
 steady level target of -14 LUFS (the YouTube reference). It adds no music, ambience or sound effects.
 
 ## Steer it
@@ -48,7 +48,7 @@ steady level target of -14 LUFS (the YouTube reference). It adds no music, ambie
 - Captions: `--set captions.max_chars=28`, `--set captions.position=0.9`.
 - Clips: `--set shorts.count=5 --set shorts.max_s=45` ([shorts-from-long-video.md](shorts-from-long-video.md)).
 - Fix one decision: put `{"cut": [41], "keep": [7]}` in `my-podcast/edits.json` (ids from `work/transcript.txt`).
-- Inspect a profile before running it: `rushes profile explain podcast-2cam`.
+- Inspect a style before running it: `rushes style explain podcast-2cam`.
 
 ## Limits today
 

@@ -78,7 +78,7 @@ through, hollow or lower. Gold is rare: one or two places in a frame, or it says
 measured contrast, is in `docs/design/DESIGN.md` 8.10. The mark itself stays one solid black or white as described
 above: never gold.
 
-A profile's own `[brand]` and `[graphics.params] palette` replace these for a user's videos; that is their brand, not
+A style's own `[brand]` and `[graphics.params] palette` replace these for a user's videos; that is their brand, not
 Rushes'.
 
 ## Licence

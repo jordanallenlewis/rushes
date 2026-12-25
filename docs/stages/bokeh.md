@@ -6,7 +6,7 @@
 
 Blurs the background behind the person on camera the way a fast lens would, after the recording: the subject stays
 exactly as it was, the room behind goes soft. It needs the subject matte. When `bokeh.enabled = true` but
-`matte.enabled = false`, the profile remains valid: bokeh records `needs matte`, passes every piece through and does
+`matte.enabled = false`, the style remains valid: bokeh records `needs matte`, passes every piece through and does
 not fail the run. On a single-camera take it writes the **mezzanine** (the last pixel stage), on top of skin's retouch.
 
 Blurring a frame that still holds the person smears their colours into the background around them (the glow around
@@ -88,7 +88,9 @@ only); the registry pins it by sha256 and records the upstream checkpoint it was
 a short side of `depth.params.vda_short_side` (280 px by default, 504x280 for 16:9); windows overlap by 10 frames and
 each one's scale and shift is fitted to the previous one, so a piece has one relative depth scale.
 
-## Profile keys it reads
+<a id="profile-keys-it-reads"></a>
+
+## Style keys it reads
 
 | Key | Default | Meaning |
 |---|---|---|

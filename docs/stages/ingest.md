@@ -24,7 +24,9 @@ Alternatives:
 | syncstart | MIT | Command-line sync of two files. Runner-up. |
 | GStreamer | LGPL | Alternative media engine. Not used. |
 
-## Profile keys it reads
+<a id="profile-keys-it-reads"></a>
+
+## Style keys it reads
 
 The whole `[ingest]` and `[rushes]` sections.
 
@@ -33,7 +35,7 @@ The whole `[ingest]` and `[rushes]` sections.
 | `ingest.main` | `""` | Glob (relative to the take folder) for the main video. Empty means the largest video file. |
 | `ingest.clips` | `""` | Glob for several recordings to join into the main one, in name order (`line2` before `line10`). When size, frame rate, codecs and audio format all match, their streams are copied, not encoded again. When any clip differs (another device, a clip with no sound), every clip is conformed to the first one: its shown size (others scaled to fit, padded black), constant frame rate, pixel format and colour, sound at 48 kHz, silence for a clip without sound. Each clip keeps its length rounded to whole frames, and the result is lossless FFV1 in `work/clips/joined.mkv`, which is large. Clips with different numbers of audio tracks are refused, and so is a mix of HDR and standard clips. `ingest.json` `clips` says where each lies. Not with `ingest.cam` or `ingest.audio`. |
 | `ingest.cam` | `""` | Glob for a separate camera file (picture-in-picture layouts). Empty means none. |
-| `ingest.cam_as_main_when_alone` | `false` | When true, a sole file matched by `ingest.cam` becomes the main video. `news-explainer` enables this for presenter-only takes; other built-in profiles keep the missing-main failure. |
+| `ingest.cam_as_main_when_alone` | `false` | When true, a sole file matched by `ingest.cam` becomes the main video. `news-explainer` enables this for presenter-only takes; other built-in styles keep the missing-main failure. |
 | `ingest.audio` | `""` | Glob for a separate audio recorder file to use as the master audio. Empty means the main file's own audio. |
 | `ingest.audio_track` | `"auto"` | Which audio stream is the voice: `auto`, a stream index (`0` = first), or part of a stream title. See below. |
 | `ingest.sync` | `"xcorr"` | `xcorr` measures offsets by audio cross-correlation. `none` assumes all files start together (offset 0). |
@@ -81,9 +83,9 @@ CPU only. Decoding and the correlation are cheap.
 ## How to drive it
 
 ```
-rushes run <take> --profile screen-tutorial --only ingest
-rushes run <take> --profile talking-head --set ingest.main='*main*' --set ingest.audio='*.wav' --only ingest
-rushes run <take> --profile talking-head --set ingest.sync=none --only ingest
+rushes run <take> --style screen-tutorial --only ingest
+rushes run <take> --style talking-head --set ingest.main='*main*' --set ingest.audio='*.wav' --only ingest
+rushes run <take> --style talking-head --set ingest.sync=none --only ingest
 ```
 
 A main video with no sound track, and no `ingest.audio` file, is edited as a silent video (the stage says so). Sound that never gets over -60 dBFS counts as silent: it is not transcribed, not used to line up a camera, and not raised to the loudness target.

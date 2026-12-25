@@ -33,7 +33,7 @@ sources = [
 ]
 ```
 
-Profile paths are relative to the profile file; paths in `edits.json` are relative to the take folder. The same source
+Style paths are relative to the style file; paths in `edits.json` are relative to the take folder. The same source
 objects may be placed under `cards` in `edits.json`. Local material paths are not GUI safe-set keys.
 
 Each match is sentence-bounded and clamped to `min_s`--`max_s`. The take's own screen recording is never turned into a

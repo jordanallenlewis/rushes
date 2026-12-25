@@ -4,7 +4,7 @@
 
 ## What it does
 
-Looks for secrets and personal data in what the edit keeps, before any picture work is done. It checks the kept transcript for API keys, tokens, private keys, spoken passwords, e-mail addresses, phone numbers and card numbers, plus any words you add. It can also OCR kept frames to catch a key or address shown on screen. What happens on a transcript hit is a profile choice: fail, warn, or cut the sentence. A hit found on screen is blurred in the render instead of failing the run (`scan.redact`), and you can add your own blur boxes in `edits.json`.
+Looks for secrets and personal data in what the edit keeps, before any picture work is done. It checks the kept transcript for API keys, tokens, private keys, spoken passwords, e-mail addresses, phone numbers and card numbers, plus any words you add. It can also OCR kept frames to catch a key or address shown on screen. What happens on a transcript hit is a style choice: fail, warn, or cut the sentence. A hit found on screen is blurred in the render instead of failing the run (`scan.redact`), and you can add your own blur boxes in `edits.json`.
 
 ## Status
 
@@ -24,7 +24,9 @@ Alternatives:
 | Tesseract | Apache-2.0 | OCR fallback. |
 | TruffleHog | AGPL-3.0 | Not used: AGPL, and it verifies secrets over the network. |
 
-## Profile keys it reads
+<a id="profile-keys-it-reads"></a>
+
+## Style keys it reads
 
 The whole `[scan]` section.
 
@@ -83,10 +85,10 @@ OCR runs on the default ONNX Runtime provider. The hardware table lists ONNX bac
 ## How to drive it
 
 ```
-rushes run <take> --profile talking-head --only scan
-rushes run <take> --profile talking-head --set scan.on_hit=cut --only cut scan
-rushes run <take> --profile screen-tutorial --set scan.ocr=true --only scan
-rushes run <take> --profile talking-head --set 'scan.words=["project falcon"]' --only scan
+rushes run <take> --style talking-head --only scan
+rushes run <take> --style talking-head --set scan.on_hit=cut --only cut scan
+rushes run <take> --style screen-tutorial --set scan.ocr=true --only scan
+rushes run <take> --style talking-head --set 'scan.words=["project falcon"]' --only scan
 ```
 
 When the stage fails, it names the hit and the sentence id. Add the id to `edits.json` in the take folder, then re-run:

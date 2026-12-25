@@ -70,7 +70,7 @@ paths:
         - {name: q, in: query, description: "Words that must all be in the name, handle, description or good_for. At most 40 characters count.", schema: {type: string}}
         - {name: kind, in: query, schema: {$ref: "#/components/schemas/Kind"}}
         - {name: pace, in: query, schema: {$ref: "#/components/schemas/Pace"}}
-        - {name: extends, in: query, description: Name of the built-in profile it starts from, schema: {type: string}}
+        - {name: extends, in: query, description: Name of the built-in style it starts from, schema: {type: string}}
         - {name: sort, in: query, schema: {enum: [best, new, name], default: best}}
         - {$ref: "#/components/parameters/page"}
       description: A value that is not known is ignored, never an error.
@@ -137,7 +137,7 @@ paths:
       operationId: publish
       summary: Publish the next version
       description: |
-        Send what `rushes profile export` wrote. The hub checks it, writes the file and the lock again itself, with
+        Send what `rushes style export` wrote. The hub checks it, writes the file and the lock again itself, with
         `handle/name` and the version number in it, and answers with the result. Nothing is public before the check
         said yes.
 

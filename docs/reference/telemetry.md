@@ -64,7 +64,7 @@ empty, because the plan was not about those.
 
 ## What is never sent
 
-Footage, pictures, sound, transcripts, prompts, the names of files, projects and profiles, folders, computer names,
+Footage, pictures, sound, transcripts, prompts, the names of files, projects and styles, folders, computer names,
 network addresses, account names, keys, and free text of any kind.
 
 Any server on the internet sees the network address a request comes from. It is not part of a report, and the server

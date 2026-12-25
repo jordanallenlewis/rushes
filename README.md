@@ -62,7 +62,7 @@ rushes models fetch --core      # one download, about 400 MB
 rushes serve --open             # the studio, in your browser
 ```
 
-Rather use the command line? `rushes run ./my-footage --profile talking-head` does the whole edit.
+Rather use the command line? `rushes run ./my-footage --style talking-head` does the whole edit.
 
 No footage at hand? The [first video tutorial](docs/tutorials/first-video.md) uses a short sample take.
 
@@ -86,7 +86,7 @@ If Rushes saved you an edit, a star helps others find it.
 | **Picture** | Background blur, gentle skin evening, camera moves that follow what is said |
 | **B-roll and graphics** | Pictures and cards that arrive on the words they belong to |
 | **Shorts and packaging** | Upright clips, thumbnails, a title, a description and chapters |
-| **Your style** | [Profiles](docs/profiles.md) for talking head, tutorial, vlog, podcast, gameplay and more, or [make your own](docs/how-to/house-style.md) |
+| **Your style** | [Styles](docs/profiles.md) for talking head, tutorial, vlog, podcast, gameplay and more, or [make your own](docs/how-to/house-style.md) |
 | **Your editor** | Finish by hand in [Resolve, Premiere, Final Cut Pro or Kdenlive](docs/how-to/nle-export.md) |
 | **Your devices** | [Pair your computers](docs/how-to/two-computers.md) and they share the heavy work |
 | **Your AI agent** | [Let an agent drive it](docs/agents.md), or connect one [over MCP](docs/how-to/mcp.md) |
@@ -99,7 +99,7 @@ Want the details? [How it works](docs/architecture.md) · [every stage and its t
 <p align="center">
   <img src="docs/assets/demo/before-after.webp" width="800"
     alt="Before and after: a wipe moves between a raw interview take and the same moment edited by Rushes, with the pauses and fillers cut, captions, a blurred background and a temperature-map B-roll with the speaker in a corner card. A strip below marks the 10 cuts across the 52-second raw take."><br>
-  <sub>Raw take on the left, the same moment after <code>rushes run</code> on the right: 52 s in, 46 s out, one profile.</sub>
+  <sub>Raw take on the left, the same moment after <code>rushes run</code> on the right: 52 s in, 46 s out, one style.</sub>
 </p>
 
 Real footage from a public NASA interview, edited in one run. [Make it yourself](docs/how-to/reproduce-examples.md#the-example-in-the-readme),
@@ -126,7 +126,7 @@ result. A chat can also [drive Rushes](docs/how-to/mcp.md).
 
 ## Contributing
 
-A profile for the kind of video you make, a graphics template, a fix, a docs page: small and concrete is welcome. Start
+A style for the kind of video you make, a graphics template, a fix, a docs page: small and concrete is welcome. Start
 with a [good first issue](https://github.com/jordanallenlewis/rushes/issues?q=is%3Aopen+is%3Aissue+label%3A%22good+first+issue%22)
 and the [contributing guide](CONTRIBUTING.md). Questions and ideas go to
 [Discussions](https://github.com/jordanallenlewis/rushes/discussions/322).

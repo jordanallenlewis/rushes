@@ -14,7 +14,7 @@ Key facts:
 - `rushes run` works without a network connection. It only uses one for something the user sets up: a hosted AI service,
   a remote GPU worker, or source cards that open cited web pages. No telemetry. A language model is optional (any local OpenAI-compatible server such as llama.cpp, Ollama, vLLM or
   LM Studio, or a hosted API); cuts, captions, loudness and quality gates are deterministic code.
-- One TOML profile per video type (talking-head, screen-tutorial, vlog, short-vertical, podcast-2cam, gameplay,
+- One TOML style per video type (talking-head, screen-tutorial, vlog, short-vertical, podcast-2cam, gameplay,
   news-explainer, voiceover-essay), plus platform presets (YouTube, Shorts, TikTok, Reels, Vimeo, LinkedIn).
 - Exports an editable timeline (OTIO or EDL) for DaVinci Resolve, Premiere Pro or Kdenlive.
 - Status: beta (0.x); breaking changes between minor releases are possible.
@@ -35,7 +35,7 @@ Key facts:
 ## Docs
 
 - [Documentation index](https://github.com/jordanallenlewis/rushes/blob/main/docs/README.md)
-- [Profiles](https://github.com/jordanallenlewis/rushes/blob/main/docs/profiles.md) and [every profile key](https://github.com/jordanallenlewis/rushes/blob/main/docs/profile-reference.md)
+- [Styles](https://github.com/jordanallenlewis/rushes/blob/main/docs/profiles.md) and [every style key](https://github.com/jordanallenlewis/rushes/blob/main/docs/profile-reference.md)
 - [Hardware and GPUs](https://github.com/jordanallenlewis/rushes/blob/main/docs/hardware.md)
 - [Architecture](https://github.com/jordanallenlewis/rushes/blob/main/docs/architecture.md)
 - [Driving Rushes from an AI agent](https://github.com/jordanallenlewis/rushes/blob/main/docs/agents.md) and [the agent skill](https://github.com/jordanallenlewis/rushes/blob/main/skills/rushes/SKILL.md)

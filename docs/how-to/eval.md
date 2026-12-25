@@ -13,14 +13,14 @@ rushes eval my-corpus.toml --replay --json         # model decisions from each c
 ```toml
 schema = "rushes.corpus/1"
 name = "public"
-profile_path = ["profiles"]            # optional extra profile folders, relative to this file
+profile_path = ["profiles"]            # optional extra style folders, relative to this file
 
 [[clip]]
 id = "sample"                          # lowercase letters, digits, ".", "_", "-"; unique
 take = "../sample-take"                # the take folder, relative to this file
 profile = "talking-head"
 hardware = "cpu"                       # optional hardware preset
-set = ['cut.max_pause=0.6']            # optional profile overrides, as with `rushes run --set`
+set = ['cut.max_pause=0.6']            # optional style overrides, as with `rushes run --set`
 sha256 = { "take.mp4" = "b919..." }    # optional: pinned hashes of the take's files, checked before the run
 ```
 

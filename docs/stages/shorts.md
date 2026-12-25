@@ -12,8 +12,8 @@ With `shorts.fit = "reframe"` (the default), each Short is built from the master
 - **Crop.** A 9:16 crop the full height of the frame, centred on the face from the [analyze](analyze.md) face track. It holds still for each sentence group (`shorts.group_s`). Between groups it eases (smoothstep, at least `shorts.move_s`, never faster than `shorts.max_speed`), or reframes instantly when the group starts on an edit cut, where the jump cut hides it. A hold is split when the subject would leave it, so the face is inside the crop on every frame. Without a face the crop stays centred, or holds its last position. The face is aimed at the middle of the platform's safe width.
 - **Scale.** The crop is applied per frame with `sendcmd` on a `crop`, followed by one lanczos scale. It never uses `zoompan`.
 - **Overlays.** The wide version's overlays are laid out again for vertical, not cropped or shrunk. A text card (lower third, number card) keeps its size in pixels at the Short's width, never below `qa.min_text_px` at 1080 px of width, and sits in the free zone nearest its band; one that cannot stay readable is left out with the reason. A full-screen insert (B-roll) fills the width of its own zone below the face (or above it) and never covers the face; a card shown with it that has no room beside it sits in its corner. The small presenter cut-out is left out, since the Short's own picture is the presenter. Everything stays inside the safe box and clear of the captions, and qa's text-size and overlap checks run on the result.
-- **Captions.** One fixed position for the whole Short, like the master: re-burned last in a band just above the platforms' bottom UI zone and centred in the safe width, clear of the right-hand buttons. `captions.mode = "running"` uses the vertical word-highlight style, or what `captions.highlight` asks for when the profile sets it (`keywords`, `none`); `off` burns no captions; `emphasis` reuses only the cards selected for the master that fall in this window, with their exact words, accent and timing shifted into Short-local time. The master's 16:9 captions are never in the Short.
-- **Safe zones.** Taken from the vertical platform files: `safe_bottom_px`, `safe_right_px` and `safe_top_px`, stated at 1080x1920. If the profile lists no vertical platform, the built-in `shorts` platform is used.
+- **Captions.** One fixed position for the whole Short, like the master: re-burned last in a band just above the platforms' bottom UI zone and centred in the safe width, clear of the right-hand buttons. `captions.mode = "running"` highlights each word as it is said, in the look made for vertical video, or does what `captions.highlight` asks for when the style sets it (`keywords`, `none`); `off` burns no captions; `emphasis` reuses only the cards selected for the master that fall in this window, with their exact words, accent and timing shifted into Short-local time. The master's 16:9 captions are never in the Short.
+- **Safe zones.** Taken from the vertical platform files: `safe_bottom_px`, `safe_right_px` and `safe_top_px`, stated at 1080x1920. If the style lists no vertical platform, the built-in `shorts` platform is used.
 
 - **Camera moves are ignored.** The push-ins and punch-ins of the moves stage (`work/moves.json`) are applied to the master only. A Short is cut from the base picture before any move, where the face track is true, so a move is never applied twice and the Short does its own reframing.
 - **Picture-in-picture.** `picture.layout = "pip"` is not carried into a reframed Short (`pip` in `shorts.json` says so); the [camoverlay](camoverlay.md) camera card is left out of a Short with a face (the Short already shows the presenter).
@@ -48,7 +48,9 @@ Alternatives:
 | PySceneDetect | BSD-3-Clause | Possible shot boundaries for window edges. |
 | Ultralytics YOLO | AGPL-3.0 | Plugin only. |
 
-## Profile keys it reads
+<a id="profile-keys-it-reads"></a>
+
+## Style keys it reads
 
 `[shorts]`, `captions`, `brand_values`, `picture`, `platforms`, `hardware.accel`, `hardware.codec`, `hardware.quality`, `render.audio_bitrate`, `cache.range_max_gb`, `camoverlay.enabled`, `graphics.enabled` and the mezzanine stages' switches.
 
@@ -65,7 +67,7 @@ Alternatives:
 | `shorts.max_speed` | `0.6` | reframe: the fastest crop move, in source frame widths per second. |
 | `shorts.target_lufs` | `-14.0` | Integrated loudness of each Short. |
 | `shorts.true_peak` | `-1.0` | True-peak ceiling of each Short (dBTP). |
-| `captions.max_chars` | `32` | The portrait default is 18. A longer setting of your profile is used as far as the safe width allows. |
+| `captions.max_chars` | `32` | The portrait default is 18. A longer setting of your style is used as far as the safe width allows. |
 | `hardware.accel`, `hardware.codec`, `hardware.quality`, `render.audio_bitrate` | see [render](render.md) | Encoder choice and AAC bitrate. |
 | `picture.*` | see [picture](picture.md) | Denoise, LUT and eq filters carry over. |
 | `platforms` | `["youtube"]` | Vertical platform files give the safe zones (the built-in `shorts` one when none is listed). |
@@ -90,14 +92,14 @@ Same selection and CPU fallback as `render`.
 ## How to drive it
 
 ```
-rushes run <take> --profile talking-head --only shorts
-rushes run <take> --profile talking-head --set shorts.count=3 --set shorts.max_s=45 --only shorts
-rushes run <take> --profile talking-head --set shorts.fit=crop --only shorts
-rushes run <take> --profile short-vertical
-rushes publish <take> --profile talking-head --short 1 --dry-run
+rushes run <take> --style talking-head --only shorts
+rushes run <take> --style talking-head --set shorts.count=3 --set shorts.max_s=45 --only shorts
+rushes run <take> --style talking-head --set shorts.fit=crop --only shorts
+rushes run <take> --style short-vertical
+rushes publish <take> --style talking-head --short 1 --dry-run
 ```
 
-To skip shorts for a video type, set `stages.skip = ["shorts"]` in the profile.
+To skip shorts for a video type, set `stages.skip = ["shorts"]` in the style.
 
 ## How to update the tool
 

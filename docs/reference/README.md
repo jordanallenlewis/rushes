@@ -8,17 +8,17 @@ for a task the [how-to guides](../README.md#how-to-guides), for the reasons behi
 |---|---|---|
 | [cli.md](cli.md) | `rushes contract --markdown` | Every command and flag, its stability tier, error kinds and exit codes |
 | [events.md](events.md) | by hand; schema `src/rushes/data/schema/event.schema.json` | The progress event stream of `rushes run` (`--events`, `work/events.ndjson`) |
-| [../profile-reference.md](../profile-reference.md) | `rushes profile schema --markdown` | Every profile key with its type, default and meaning |
-| `src/rushes/data/schema/profile.schema.json` | `rushes profile schema` | The same keys as JSON Schema (for editors and agents) |
+| [../profile-reference.md](../profile-reference.md) | `rushes style schema --markdown` | Every style key with its type, default and meaning |
+| `src/rushes/data/schema/profile.schema.json` | `rushes style schema` | The same keys as JSON Schema (for editors and agents) |
 | [../components/](../components/README.md) | `rushes deps docs` | Every third-party component: licence tier, hardware backends, update source |
 | [storyboard-changes.md](storyboard-changes.md) | written by hand | Every change `rushes storyboard edit` and an agent can make to a storyboard |
 | [edits.md](edits.md) | `rushes edits table --markdown` | Every kind of edit and the steps it makes again |
 | [serve.md](serve.md), [serve-api.yaml](serve-api.yaml) | by hand (OpenAPI 3.1; a test checks every route is in it) | `rushes serve`: the local API and web UI, its endpoints and threat model |
 | [telemetry.md](telemetry.md) | by hand; schema `src/rushes/data/schema/telemetry.schema.json` (a test compares them) | The anonymous usage reports, not switched on yet: every field and why it is there |
 | [review-pack.md](review-pack.md) | by hand | `work/draft/review.json`: every decision of an edit with a stable id, and how the ids are made |
-| [shared-styles.md](shared-styles.md) | by hand; the list of settings is `RULES` in `src/rushes/share.py` | The file and the lock of a shared style, what may be in it, `profile export` and `import`, `hub:` names |
+| [shared-styles.md](shared-styles.md) | by hand; the list of settings is `RULES` in `src/rushes/share.py` | The file and the lock of a shared style, what may be in it, `rushes style export` and `import`, `hub:` names |
 | [hub-api.yaml](hub-api.yaml) | by hand (OpenAPI 3.1; `tests/test_hub_contract.py` holds any hub against it) | What a site for shared styles answers. Anyone may run one |
 | [../stages/](../stages/README.md) | by hand, one page per stage | What each stage does, the tool and why, its keys, inputs, outputs and gates |
 
 Tests fail when a generated page drifts from the code, so these pages always match the installed version. Agents read
-the same data as JSON: `rushes contract --json`, `rushes profile schema`, `rushes stages --json`.
+the same data as JSON: `rushes contract --json`, `rushes style schema`, `rushes stages --json`.

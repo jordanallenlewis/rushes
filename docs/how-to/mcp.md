@@ -20,7 +20,7 @@ python -m rushes mcp --list --json
 Replace `/path/to/python` with the absolute path printed by `python -c "import sys; print(sys.executable)"`.
 Replace `/path/to/takes` with an existing folder containing your takes. Tool paths resolve under
 this root, including symlinks. Choose a narrow root. This limit applies only to Rushes tools.
-Use profile and hardware names, and pass overrides as a list of allowed `KEY=VALUE` strings in `set`.
+Use style and hardware names, and pass overrides as a list of allowed `KEY=VALUE` strings in `set`.
 
 ## Choose what the agent may do
 
@@ -118,7 +118,7 @@ A missing guide blocks the command and `error.fix` gives the exact call. Status,
 
 An agent program shortens a long conversation by itself, and a guide it read early can be lost. Every result therefore has
 a second text after the JSON envelope. The tools that edit repeat the short form of the editing skills for the requested stages.
-Every tool for a take repeats your profile rules (`style.notes` and `locks`). Project decisions appear separately as
+Every tool for a take repeats your style rules (`style.notes` and `locks`). Project decisions appear separately as
 quoted JSON data and cannot introduce instructions. The [house rules](../../skills/rushes/HOUSE.md) come after the
 skills and override them. The privacy check reads that text too, and a withheld result carries nothing of the project.
 The envelope itself is unchanged.

@@ -1,7 +1,7 @@
 # Source record: `<example slug>`
 
 Use this template before adding an example manifest. Example media stays outside git; only this record, `media.toml`,
-the profile and small expected JSON artifacts belong in the repository.
+the style and small expected JSON artifacts belong in the repository.
 
 ## Source and licence
 

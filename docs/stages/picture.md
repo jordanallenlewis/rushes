@@ -48,7 +48,9 @@ Alternatives:
 | Gyroflow | GPL-3.0 | Plugin only (stabilization with gyro data). |
 | VidStab (libvidstab) | GPL-2+ | Used only inside a GPL ffmpeg build, as a separate process. |
 
-## Profile keys it reads
+<a id="profile-keys-it-reads"></a>
+
+## Style keys it reads
 
 `[picture]`, `ingest.cam`, `render.width`, `render.height`, `camoverlay.enabled`.
 
@@ -80,10 +82,10 @@ CPU: everything here is an ffmpeg software filter. The models that use a GPU run
 ## How to drive it
 
 ```
-rushes run <take> --profile screen-tutorial --only picture
-rushes run <take> --profile talking-head --set picture.denoise=light --set picture.eq=contrast=1.03 --only picture render
-rushes run <take> --profile vlog --set picture.lut=./looks/warm.cube --only picture render
-rushes run <take> --profile screen-tutorial --set picture.pip_corner=top-left --set picture.pip_size=0.18
+rushes run <take> --style screen-tutorial --only picture
+rushes run <take> --style talking-head --set picture.denoise=light --set picture.eq=contrast=1.03 --only picture render
+rushes run <take> --style vlog --set picture.lut=./looks/warm.cube --only picture render
+rushes run <take> --style screen-tutorial --set picture.pip_corner=top-left --set picture.pip_size=0.18
 ```
 
 ## How to update the tool

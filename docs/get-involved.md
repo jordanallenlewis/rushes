@@ -28,7 +28,7 @@ More places to start:
   [#580](https://github.com/jordanallenlewis/rushes/issues/580)): a `SKILL.md` to edit a take end to end, one to make
   Shorts from a long video, one to review a finished video and apply notes, and `rushes skills install`. Good if you
   work with an AI agent every day.
-- **Plug-ins**: a profile, a graphics template, a provider, a sound pack or a language, with no change to the pipeline
+- **Plug-ins**: a style, a graphics template, a provider, a sound pack or a language, with no change to the pipeline
   ([CONTRIBUTING.md](../CONTRIBUTING.md#plug-in-surfaces)).
 - **A quality gate** that turns a review comment into code.
 - **The queue by priority.** Work is ordered `P0` (broken, fix now) to `P3` (later), then by milestone. Filter issues
@@ -42,7 +42,7 @@ More places to start:
   output of `rushes doctor` (plain text: look it over first, and replace any path that has your user name in it). macOS and Windows reports are the most wanted
   ([#101](https://github.com/jordanallenlewis/rushes/issues/101)).
 - **Share an edit.** Post what you made in
-  [Show and tell](https://github.com/jordanallenlewis/rushes/discussions/categories/show-and-tell), with the profile
+  [Show and tell](https://github.com/jordanallenlewis/rushes/discussions/categories/show-and-tell), with the style
   and the keys you changed.
 - **Improve the docs.** Fix a step that did not work, or write the page you wished existed. Pages follow
   [Diátaxis](https://diataxis.fr/): [how the docs are laid out](README.md).
@@ -50,7 +50,7 @@ More places to start:
   missing detail.
 - **Ask or answer.** The [Start here](https://github.com/jordanallenlewis/rushes/discussions/322) discussion is the map;
   answering someone else's question counts.
-- **Request a profile or a tool** with the [issue templates](https://github.com/jordanallenlewis/rushes/issues/new/choose)
+- **Request a style or a tool** with the [issue templates](https://github.com/jordanallenlewis/rushes/issues/new/choose)
   if there is a kind of video or a model Rushes should handle.
 - **Sponsor** the work through the Sponsor button on the repository.
 

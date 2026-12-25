@@ -6,11 +6,11 @@ questions, and with a rule that a cache key holds exactly what can change the re
 
 ## Stage keys: "has anything this stage depends on changed?"
 
-Every stage declares what it reads: the profile keys (`@stage(reads=...)`), the files (`inputs`), the external tool
+Every stage declares what it reads: the style keys (`@stage(reads=...)`), the files (`inputs`), the external tool
 (`tool`, keyed by its `-version` line) and, for stages with a port, the engine. Its key is a hash of:
 
 - the stage's own code and version;
-- the values of exactly the profile keys it reads (so `captions.max_chars` never re-runs the audio);
+- the values of exactly the style keys it reads (so `captions.max_chars` never re-runs the audio);
 - its input files: a rush (your media) by its full content hash; a file another stage wrote by **that stage's key**,
   as recorded in `state.json` when it was written (falling back to a content sample if you edited it by hand);
 - the engine fingerprint (id, version, weights, backend class) and the parameters its resolver chose, such as the
@@ -53,17 +53,19 @@ The same holds in the other direction: a result made on the CPU stays when a wor
 `--force` to redo it. The exception is a fallback from a busy worker or GPU, which is redone once the device is free
 (see [remote workers](../remote-workers.md)).
 
-## The take store: "has another profile of this take made it already?"
+<a id="the-take-store-has-another-profile-of-this-take-made-it-already"></a>
 
-Run folders are per profile (`<take>/_rushes/<profile>/`), but some results depend only on the take and the stage's
+## The take store: "has another style of this take made it already?"
+
+Run folders are per style (`<take>/_rushes/<style>/`), but some results depend only on the take and the stage's
 own key: ingest, analyze and transcribe (`@stage(share=True)`). They keep a copy of what they produced in
-`<take>/_rushes/.stages/<stage>/<key>/`. When another profile of the same take misses in its own folder, it looks there
+`<take>/_rushes/.stages/<stage>/<key>/`. When another style of the same take misses in its own folder, it looks there
 first: a stored result with the same key is copied in, recorded as that stage's under that key (so everything after it
-keys exactly as in the first profile) and reported as a cache hit with the note `take store`. Switching from one
-profile to another never re-runs a 13-minute analyze unless a key it reads changed. Files are copied, never linked
+keys exactly as in the first style) and reported as a cache hit with the note `take store`. Switching from one
+style to another never re-runs a 13-minute analyze unless a key it reads changed. Files are copied, never linked
 (some writers truncate in place); the three newest keys per stage are kept. The store sits in the take whatever
-`--out` says, under a dot name no profile can take (the GUI never lists it). A save copies into a private temporary
-folder under a per-stage lock and renames it into place, so two profiles saving one key at once both succeed; the
+`--out` says, under a dot name no style can take (the GUI never lists it). A save copies into a private temporary
+folder under a per-stage lock and renames it into place, so two styles saving one key at once both succeed; the
 manifest records each file's size and SHA-256, and a stored file that no longer matches is a miss. Delete `_rushes/`
 to clear it.
 
@@ -118,4 +120,4 @@ take made with 0.1 re-runs every stage once.
 ## When to bypass it
 
 `--force` ignores both stage keys for the selected stages; `--only`, `--from` and `--to` pick stages. Deleting
-`_rushes/<profile>/` starts the take from scratch; the range cache survives that and still serves the heavy pieces.
+`_rushes/<style>/` starts the take from scratch; the range cache survives that and still serves the heavy pieces.

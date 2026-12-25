@@ -27,7 +27,7 @@ file does not name comes from there. [How to use a starter style](README.md#use-
 - No speech recognition: nothing is missing unless somebody talks. The shots are picked by picture and sound.
 - No sound in the recording: shots are picked by movement alone.
 - Recording of about a minute or less: it is kept whole, without a choice of shots.
-- No title: nobody speaks, so Rushes has no words for the cover, and the picture stands alone. Set `package.title` in your own profile to get big words on it.
+- No title: nobody speaks, so Rushes has no words for the cover, and the picture stands alone. Set `package.title` in your own style to get big words on it.
 - No track with a clear beat (your own library, a slow or soft track): the cuts ignore the music, and Rushes says so.
 
 ## Why it looks and sounds like this
@@ -68,7 +68,7 @@ file does not name comes from there. [How to use a starter style](README.md#use-
 
 - Slow a shot down.
 - Put a hit in the recording exactly on a beat. The hit is in the shot; the cut is on the beat.
-- Know how long your video should be. It is about one minute; set `cut.target_s` in your own profile for another length.
+- Know how long your video should be. It is about one minute; set `cut.target_s` in your own style for another length.
 
 ## Best clip for a preview
 

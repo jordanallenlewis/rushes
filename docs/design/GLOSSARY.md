@@ -1,7 +1,7 @@
 # Rushes
 
 Rushes turns the raw recordings of one video into a finished, checked video and the things made from it (shorts,
-thumbnails, upload metadata). This glossary fixes the words used for that domain in code, docs, profiles, issues and
+thumbnails, upload metadata). This glossary fixes the words used for that domain in code, docs, styles, issues and
 agent prompts. It defines what things *are*; how they are built lives in [DESIGN.md](DESIGN.md) and the
 [ADRs](adr/).
 
@@ -39,7 +39,7 @@ log.
 
 **Edits file**:
 A small per-**Take** file of human or agent decisions that override the rules for that one video (sentences to cut or
-keep, chapter titles). Never used to change a whole **Format**; that is what a **Profile** is for.
+keep, chapter titles). Never used to change a whole **Format**; that is what a **Style** is for.
 _Avoid_: overrides, patch
 
 **Sample take**:
@@ -55,27 +55,37 @@ A kind of video a creator makes repeatedly (talking head, screen tutorial, two-c
 short). A creator usually has several.
 _Avoid_: video type, genre, template
 
-**Profile**:
-The one file that describes everything that makes a **Format** look and feel right. One **Profile** per **Format**.
-_Avoid_: config, preset, recipe, template
+**Style**:
+The one file that describes everything that makes a **Format** look and feel right. One **Style** per **Format**. Code, setting
+names, file and folder names, the studio's API and JSON fields still say `profile`: those names stay, so nothing that
+uses them breaks. `rushes profile` and `--profile` are the old names of `rushes style` and `--style`, and keep working.
+_Avoid_: profile, config, preset, recipe, template
 
-**Built-in profile**:
-A **Profile** shipped with Rushes, meant to be extended rather than edited.
+**Built-in style**:
+A **Style** shipped with Rushes, meant to be extended rather than edited.
 
-**Base profile**:
-The **Built-in profile** every other **Profile** ultimately extends; it holds every default.
+**Base style**:
+The **Built-in style** every other **Style** ultimately extends; it holds every default.
+
+**Shared style**:
+A **Style** in a form that is safe to give to anyone: one small file that ends in `.rushes-style.toml`, without paths,
+media or account keys.
+_Avoid_: profile pack, preset
+
+**House style**:
+How one creator's videos should look and sound. A **Style** writes it down; `style.targets` says how close a **Run** came.
 
 **Extends**:
-The relation from a **Profile** to the one **Profile** it builds on; a **Profile** states only what differs.
+The relation from a **Style** to the one **Style** it builds on; a **Style** states only what differs.
 _Avoid_: inherits from, parent
 
 **Brand**:
-A creator's shared identity values (fonts, colours, logo, links, credits) used by all of their **Profiles**. A **Brand**
+A creator's shared identity values (fonts, colours, logo, links, credits) used by all of their **Styles**. A **Brand**
 never changes pacing, sound or any other **Format** choice.
 _Avoid_: theme, style, look
 
 **Preset**:
-A small partial **Profile** applied on top for one concern that is independent of the **Format**, chosen at run time.
+A small partial **Style** applied on top for one concern that is independent of the **Format**, chosen at run time.
 Rushes has hardware **Presets** only.
 _Avoid_: hardware profile
 
@@ -85,28 +95,28 @@ safe areas). Read by **Gates** and derived steps; never changes a **Format** cho
 _Avoid_: platform profile, platform preset
 
 **Override**:
-One profile value set for a single run from the command line, never saved.
+One style value set for a single run from the command line, never saved.
 
-**Profile stack**:
-The ordered sources that produce a profile's effective values: **Base profile**, the **Extends** chain, the **Profile**
+**Style stack**:
+The ordered sources that produce a style's effective values: **Base style**, the **Extends** chain, the **Style**
 itself, **Brand**, **Preset**, **Overrides**. Every effective value knows which layer of the stack it came from.
 _Avoid_: inheritance chain, cascade
 
-**Profile key**:
-One named setting in a **Profile**, written `section.key`.
+**Style key**:
+One named setting in a **Style**, written `section.key`.
 _Avoid_: option, parameter, field
 
 ## Pipeline
 
 **Run**:
-One execution of the pipeline on one **Take** with one **Profile**.
+One execution of the pipeline on one **Take** with one **Style**.
 
 **Run folder**:
-The folder a **Run** writes, one per **Take** and **Profile**, holding **Decisions**, **Deliverables** and the run state.
+The folder a **Run** writes, one per **Take** and **Style**, holding **Decisions**, **Deliverables** and the run state.
 _Avoid_: output dir, workspace
 
 **Stage**:
-One named, cached step of the pipeline that reads declared **Profile keys** and **Artifacts** and writes **Artifacts**.
+One named, cached step of the pipeline that reads declared **Style keys** and **Artifacts** and writes **Artifacts**.
 _Avoid_: step, task, phase, node
 
 **Layer**:
@@ -115,7 +125,7 @@ more fundamental; a later **Layer** never changes what an earlier one decided.
 _Avoid_: tier, phase (a compositing element is an **Overlay** or a **Plate**, never a layer)
 
 **Engine**:
-One concrete tool or model that does a **Stage**'s work, chosen in the **Profile** (for example two speech recognisers
+One concrete tool or model that does a **Stage**'s work, chosen in the **Style** (for example two speech recognisers
 behind the transcribe **Stage**).
 _Avoid_: backend (that is **Backend**), provider, driver, implementation
 
@@ -177,7 +187,7 @@ Code that accepts or rejects a **Proposal** and says why.
 
 ### Step names on screen
 
-What the studio calls each **Stage** on every page. Commands, profiles and logs keep the **Stage** name. The studio reads
+What the studio calls each **Stage** on every page. Commands, styles and logs keep the **Stage** name. The studio reads
 the names from one table, `ui/src/lib/step-names.json`; a test fails when a **Stage** is missing there or here.
 
 | On screen | Stage | What it does |
@@ -292,7 +302,7 @@ The finished long-form video of a **Run**, with picture, sound and burned **Capt
 _Avoid_: final, export, render
 
 **Gate**:
-One measured, pass-or-fail check on the **Master** or a **Derivative** with a threshold from the **Profile** or a
+One measured, pass-or-fail check on the **Master** or a **Derivative** with a threshold from the **Style** or a
 **Platform spec**.
 _Avoid_: test, check (too generic), lint
 
@@ -331,9 +341,9 @@ Fetching what the platform actually stored after a **Publish** (privacy above al
 ## Relationships
 
 - A **Take** holds one or more **Rushes**; exactly one is the **Primary rush** and one signal is the **Voice track**.
-- A **Run** is one **Take** with one **Profile**; it writes one **Run folder**.
-- A **Profile** **Extends** at most one other **Profile**, names at most one **Brand** and any number of
-  **Platform specs**; its effective values come from the **Profile stack**.
+- A **Run** is one **Take** with one **Style**; it writes one **Run folder**.
+- A **Style** **Extends** at most one other **Style**, names at most one **Brand** and any number of
+  **Platform specs**; its effective values come from the **Style stack**.
 - A **Stage** belongs to exactly one **Layer** and is done by one **Engine** per **Run**; an **Engine** runs on one
   **Backend** per **Run** and is built on **Components**.
 - The **Edit decision list** is made of **Pieces**; **Captions** and **Chapters** are placed in **Output time** derived
@@ -342,21 +352,24 @@ Fetching what the platform actually stored after a **Publish** (privacy above al
 
 ## Example dialogue
 
-> **Dev:** "The matte flickers on take 12. Should I add smoothing to the profile?"
+> **Dev:** "The matte flickers on take 12. Should I add smoothing to the style?"
 > **Maintainer:** "Is it every **Take** of that **Format**, or this one? If it is the **Format**, raise
-> `matte.temporal` in its **Profile**. If it is one bad **Rush**, that is not an **Edits file** matter either:
+> `matte.temporal` in its **Style**. If it is one bad **Rush**, that is not an **Edits file** matter either:
 > file a bug with the **Engine** name and **Backend** from the gate report."
 > **Dev:** "And the **Short** that was already made?"
 > **Maintainer:** "It is a **Derivative**, so it is rebuilt automatically once the new **Master** passes."
 
 ## Flagged ambiguities
 
-- "Layer" was used for three things in early notes: groups of **Stages**, the files that build a profile, and
-  compositing elements. Resolved: **Layer** is only a group of **Stages**; files that build a profile form the
-  **Profile stack**; compositing elements are **Overlays** and **Plates**.
+- "Layer" was used for three things in early notes: groups of **Stages**, the files that build a style, and
+  compositing elements. Resolved: **Layer** is only a group of **Stages**; files that build a style form the
+  **Style stack**; compositing elements are **Overlays** and **Plates**.
 - "Preset" and "platform profile" were both used for the platform files. Resolved: those are **Platform specs**
-  (limits, read by gates); a **Preset** is a partial **Profile** applied on top (hardware only).
+  (limits, read by gates); a **Preset** is a partial **Style** applied on top (hardware only).
 - "Profile" was used for hardware files ("hardware profile"). Resolved: those are **Presets**.
+- "Profile" and "style" were both used for an editing style. Resolved: people read and type **Style**.
+  `scripts/style_word.py` checks every text for it. The look of one part (captions, a card, the camera's moves) is
+  named with its part: "the look of the captions", `moves.style`.
 - "Segment" meant a kept range, a transcript sentence and a matting chunk. Resolved: **Piece** (kept range),
   **Sentence** (words); chunks of work inside an **Engine** are an implementation detail and have no domain name.
 - "Master audio" collided with **Master**. Resolved: **Voice track**.

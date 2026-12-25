@@ -4,7 +4,7 @@
 
 ## What it does
 
-Uploads the passed master (or one of the shorts) to YouTube, then sets the thumbnail, uploads the SRT caption track, and adds the video to a playlist if the profile names one. Privacy is private by default. It is always sent explicitly and always read back from YouTube after the upload.
+Uploads the passed master (or one of the shorts) to YouTube, then sets the thumbnail, uploads the SRT caption track, and adds the video to a playlist if the style names one. Privacy is private by default. It is always sent explicitly and always read back from YouTube after the upload.
 
 ## Status
 
@@ -14,7 +14,7 @@ Uploads the passed master (or one of the shorts) to YouTube, then sets the thumb
 
 - **google-api-python-client** (Apache-2.0) with google-auth-oauthlib is the official client. Uploads are resumable and chunked.
 - YouTube's default for an upload with no `privacyStatus` is now public. Rushes therefore never omits it: the body always carries `private`, `unlisted` or `public`. After the insert it re-reads the video's status and raises an error if it differs from what was requested.
-- `public` needs `--confirm-public` on the command line, even if the profile says `public`.
+- `public` needs `--confirm-public` on the command line, even if the style says `public`.
 - Scheduled publishing (`publish.publish_at`) only works with `private`.
 - Titles and descriptions containing `<` or `>` are refused, as is an empty title.
 - It refuses to run unless `out/qa.json` passed and `out/meta.json` exists; a failed gate is refused with `kind: gate_failed`.
@@ -28,7 +28,9 @@ Alternatives:
 | youtubeuploader (Go) | Apache-2.0 | Runner-up uploader. |
 | Postiz | AGPL-3.0 | Plugin only: reached over HTTP, self-hosted, never imported. |
 
-## Profile keys it reads
+<a id="profile-keys-it-reads"></a>
+
+## Style keys it reads
 
 `[publish]` (read by `package` and by the command).
 
@@ -57,7 +59,7 @@ Rushes does not ship OAuth credentials. Use your own Google Cloud project.
 3. Set `RUSHES_YOUTUBE_CLIENT_SECRETS` to that file's path.
 4. Run a publish once. It prints a URL, you approve access in a browser, and the token is cached at `RUSHES_YOUTUBE_TOKEN` (default `~/.config/rushes/youtube-token.json`, mode 0600).
 
-Credentials are never stored in profiles. Use `--dry-run` first. If the OAuth app is unverified, uploads from the API may be locked private by YouTube until the project passes its audit, which is a Google policy rather than a Rushes setting.
+Credentials are never stored in styles. Use `--dry-run` first. If the OAuth app is unverified, uploads from the API may be locked private by YouTube until the project passes its audit, which is a Google policy rather than a Rushes setting.
 
 Quota: the thumbnail call costs 50 units, the caption upload 400 and a playlist insert 50, on top of the video insert. Check your project's daily quota before batch uploads.
 
@@ -68,14 +70,14 @@ None. The upload is network-bound.
 ## How to drive it
 
 ```
-rushes publish <take> --profile talking-head --dry-run
-rushes publish <take> --profile talking-head
-rushes publish <take> --profile talking-head --privacy unlisted
-rushes publish <take> --profile talking-head --privacy public --confirm-public
-rushes publish <take> --profile talking-head --short 1
+rushes publish <take> --style talking-head --dry-run
+rushes publish <take> --style talking-head
+rushes publish <take> --style talking-head --privacy unlisted
+rushes publish <take> --style talking-head --privacy public --confirm-public
+rushes publish <take> --style talking-head --short 1
 ```
 
-The profile you pass must match the one used for `rushes run`, because it decides which output folder is read.
+The style you pass must match the one used for `rushes run`, because it decides which output folder is read.
 
 ## How to update the tool
 

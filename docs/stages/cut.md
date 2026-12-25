@@ -116,7 +116,7 @@ weights used are in `work/highlights.json`. Captions, moves, music and the rest 
 on any other edit: a sentence inside a shot is kept whole and captioned.
 
 ```bash
-rushes run <take> --profile vlog --set cut.engine=highlights --set cut.target_s=45 --set cut.shot_max_s=3
+rushes run <take> --style vlog --set cut.engine=highlights --set cut.target_s=45 --set cut.shot_max_s=3
 ```
 
 Alternatives:
@@ -128,7 +128,9 @@ Alternatives:
 | Silero VAD | MIT | Possible future detector. Not used today. |
 | pyannote.audio | MIT code; weights CC-BY-4.0, gated | Roadmap: speaker turns for multicam switching. |
 
-## Profile keys it reads
+<a id="profile-keys-it-reads"></a>
+
+## Style keys it reads
 
 `[cut]`, `plan.chapter_min_gap`, `plan.min_chapters`, `intro.place`, `render.intro`, `render.export_timeline`.
 
@@ -180,7 +182,7 @@ Pacing rules (findings 52 and 53): the video never starts the instant the speake
 
 - **One master timeline.** The held lead-in picture is joined in front of the edit like an intro, so the master is `master_offset_s` (`rushes.timeline`) longer in front. Every external track adds that single frame-exact offset: SRT/VTT cues, published chapters and `meta.json` runtime (`package`), the CMX and OTIO exports; a rendered `master.json` (`intro_frames`) wins over the plan. A stage that inserts time before the edit (an intro sting) adds to `edl.json` `master_offset_s` and everything follows. Burned captions and graphics stay in edit time inside the windows.
 
-Every number is a profile key; `short-vertical` keeps its tighter values.
+Every number is a style key; `short-vertical` keeps its tighter values.
 
 ### Loud moments without words
 
@@ -309,7 +311,7 @@ leaves them be), and no removed word may stay half or more outside it, beyond a 
 more than a quarter of the word: else `why: tight`. A kept stretch between removals shorter than `min_piece` keeps the later removal
 (`why: min_piece`), so the edit never stutters. The audio stage fades every join (`fade_ms`, 30 ms) and the render
 extracts each piece and concatenates them losslessly, as for any cut. Captions leave the removed words out
-(`trimmed_words` in the EDL). A filler the profile removes but the cut had to keep (`why: tight`, `unaligned`,
+(`trimmed_words` in the EDL). A filler the style removes but the cut had to keep (`why: tight`, `unaligned`,
 `min_trim` or `min_piece`) is still heard but never written: the EDL lists it in `caption_dropped_words` and the
 captions leave it out. A repeat or false start the cut had to keep is heard, so the captions show it (unless
 `captions.clean_repeats = true`), and qa reports it from the words that are heard, whatever the captions show. The validator rejects an EDL in which a removed word lies half or more inside the
@@ -376,8 +378,8 @@ words leaves the edit. After a new transcription an entry finds its word again a
 finds none is warned about and listed in `unmatched_words`. In Review and by feedback a word is either taken out or held
 in, whichever was chosen last. If a file written by hand names it in both `cut_words` and `keep_trims`, it goes out.
 
-When `cut.fillers`, `cut.false_starts` or `cut.repeats` is `remove` only because a built-in profile says so (no profile of yours,
-and no `--set`, set it), the cut logs one line naming the profile and the keys that opt out.
+When `cut.fillers`, `cut.false_starts` or `cut.repeats` is `remove` only because a built-in style says so (no style of yours,
+and no `--set`, set it), the cut logs one line naming the style and the keys that opt out.
 
 On the README demo take (NASA GSFC interview, 52.3 s; hand-labelled fixture in
 `tests/fixtures/disfluency/`): 13 candidates, every labelled filler and false start, all 13 cut, precision 1.0,
@@ -406,7 +408,7 @@ pay for their screen time. The selector solves this exactly, per chapter, with o
 The drops go in before user keeps, the edge passes run again, and the result is intersected with the baseline, so
 the selector can only ever remove sentences. Privacy drops still apply after every keep. If the result fails
 validation, the cut falls back to the baseline and says so in the warnings. `work/selection.json` lists the drops
-and the digests of what they were computed from. The screen-tutorial profile ignores the flag.
+and the digests of what they were computed from. The screen-tutorial style ignores the flag.
 
 `rushes select compare <take>` renders both cuts as cut-only proxies, A and B in random order, in
 `work/compare/` (`key.json` says which is which), so you can pick without knowing which one the selector made. Each
@@ -420,17 +422,17 @@ CPU only.
 ## How to drive it
 
 ```
-rushes run <take> --profile talking-head --only cut
-rushes run <take> --profile talking-head --set cut.max_pause=0.5 --only cut
-rushes run <take> --profile talking-head --set cut.engine=silence --set cut.silence_db=-38 --only cut
-rushes run <take> --profile talking-head --set cut.engine=auto-editor --only cut
+rushes run <take> --style talking-head --only cut
+rushes run <take> --style talking-head --set cut.max_pause=0.5 --only cut
+rushes run <take> --style talking-head --set cut.engine=silence --set cut.silence_db=-38 --only cut
+rushes run <take> --style talking-head --set cut.engine=auto-editor --only cut
 ```
 
 `talking-head`, `short-vertical` and `screen-tutorial` remove fillers, repeats and false starts inside sentences. To keep them:
 
 ```
-rushes run <take> --profile talking-head --set cut.repeats=keep
-rushes run <take> --profile talking-head --set cut.fillers=keep --set cut.false_starts=keep --set cut.repeats=keep
+rushes run <take> --style talking-head --set cut.repeats=keep
+rushes run <take> --style talking-head --set cut.fillers=keep --set cut.false_starts=keep --set cut.repeats=keep
 ```
 
 Override single decisions in `edits.json` in the take folder, using sentence ids from `work/transcript.txt`:

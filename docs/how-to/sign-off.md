@@ -6,7 +6,7 @@ a later change re-opens only the approvals it touched.
 
 ## Turn it on
 
-Sign-off is off in every built-in profile: `rushes run` goes straight through, as before. Turn it on in your profile:
+Sign-off is off in every built-in style: `rushes run` goes straight through, as before. Turn it on in your style:
 
 ```toml
 [review]
@@ -18,13 +18,13 @@ or for one run with `--set review.signoff=true`. Switching it does not re-render
 ## The loop
 
 ```sh
-rushes run my-take --profile talking-head --to scan        # pieces and chapters exist
-rushes signoff cut my-take --profile talking-head --note "pieces and chapters ok"
-rushes run my-take --profile talking-head --to camoverlay  # the picture layer
-rushes signoff look my-take --profile talking-head --sample "pieces 2, 7 and 11 at full quality"
-rushes run my-take --profile talking-head --to captions    # graphics and captions
-rushes signoff package my-take --profile talking-head
-rushes run my-take --profile talking-head                  # the render starts
+rushes run my-take --style talking-head --to scan          # pieces and chapters exist
+rushes signoff cut my-take --style talking-head --note "pieces and chapters ok"
+rushes run my-take --style talking-head --to camoverlay    # the picture layer
+rushes signoff look my-take --style talking-head --sample "pieces 2, 7 and 11 at full quality"
+rushes run my-take --style talking-head --to captions      # graphics and captions
+rushes signoff package my-take --style talking-head
+rushes run my-take --style talking-head                    # the render starts
 ```
 
 Run `rushes run` straight away instead and it stops at the render with `gate_failed` (exit 1); the message names
@@ -34,7 +34,7 @@ forgotten, but `rushes publish` refuses while the render is held, because the cu
 `rushes run --no-signoff` renders anyway and writes a note in `state.json` saying whether the gate would have held the
 render, and why.
 
-`rushes signoff status my-take --profile talking-head` shows where you are:
+`rushes signoff status my-take --style talking-head` shows where you are:
 
 ```text
 sign-offs in my-take/_rushes/talking-head/signoff.json
@@ -69,7 +69,7 @@ The audio stage checks the mix against the QA loudness thresholds, so its key ho
 those re-opens `look`.
 
 Planned: title and description drafts made before the final render (so the package sign-off can hold them) are a
-later follow-up, and whether any built-in profile turns sign-off on is decided at the v0.3 release.
+later follow-up, and whether any built-in style turns sign-off on is decided at the v0.3 release.
 
 ## Rules
 
@@ -81,7 +81,7 @@ later follow-up, and whether any built-in profile turns sign-off on is decided a
   all three re-open: the pieces themselves changed.
 - **The gate checks a render that would run.** A cached master is not re-checked; a render whose inputs changed is.
 - **You approve the last run, not pending edits.** Signing records the keys in `state.json`: the stages as they last
-  ran. A profile change (`--set`, an edited profile file) or an edited `edits.json` that has not been run yet is not
+  ran. A style change (`--set`, an edited style file) or an edited `edits.json` that has not been run yet is not
   part of what you sign; the next run re-keys the stages it touches and those sign-offs go stale then.
 
 ## After the last sign-off

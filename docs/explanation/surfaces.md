@@ -27,7 +27,7 @@ every local surface gets it. Only a hosted service cannot see your machine.
 
 ## Command line
 
-- **For:** repeatable (a run is a command plus a profile), easy to automate, nothing extra to run.
+- **For:** repeatable (a run is a command plus a style), easy to automate, nothing extra to run.
 - **Against:** no player. Pair it with `rushes review` for contact sheets, or open the same folder in the studio.
 
 ## Studio in the browser

@@ -1,9 +1,11 @@
-# House style: a profile that edits like you
+# House style: Rushes edits like you
+
+<a id="house-style-a-profile-that-edits-like-you"></a>
 
 Some creators have a house style you can spot in two seconds: the same tight pacing, the same caption look, punch-ins
 on the same kind of emphasis, the same lower thirds, music that ducks the same way under the voice. The goal for Rushes
-is that you can refine one profile, over weeks if you like, until a new take comes out of `rushes run` in your house
-style, close to one-for-one.
+is that you can refine one style file, over weeks if you like, until a new take comes out of `rushes run` the way you
+would have made it, close to one-for-one.
 
 This page explains how that works and why it is built the way it is. The umbrella issue is
 [#388](https://github.com/jordanallenlewis/rushes/issues/388). Each part below names its own issue.
@@ -11,31 +13,31 @@ This page explains how that works and why it is built the way it is. The umbrell
 ## What can be pinned down, and what cannot
 
 A Rushes edit is mostly deterministic. The cut, the caption cues, the moves, the audio chain and the render follow
-from the profile and the take. A few steps can use a model (the plan, B-roll matching, titles, notes), and a model can
+from the style and the take. A few steps can use a model (the plan, B-roll matching, titles, notes), and a model can
 answer differently on two runs.
 
 So a house style has three kinds of parts:
 
-| Kind | Example | How the profile holds it |
+| Kind | Example | How the style file holds it |
 |---|---|---|
-| A setting | captions in two lines of at most 32 characters, music 18 dB under the voice | a profile key, exact |
+| A setting | captions in two lines of at most 32 characters, music 18 dB under the voice | a style key, exact |
 | A measurable target | about 9 cuts a minute, a punch-in every 20 seconds, B-roll on a fifth of the runtime | `style.targets`, scored after each run |
-| A judgement | "punch in when I make a joke" | style notes, mapped to settings where possible, the rest left to a model within the settings' bounds |
+| A judgement | "punch in when I make a joke" | notes in plain words, mapped to settings where possible, the rest left to a model within the settings' bounds |
 
 The design pins down everything in the first column. It measures the second, so you can see how close a run came. It
 leaves the third to a model only inside limits you set, and it records what the model chose.
 
 ## Layers: as shallow or as deep as you want
 
-A house style is a profile like any other (`extends = "talking-head"`), so every layer is optional:
+A house style is a file like any other style (`extends = "talking-head"`), so every layer is optional:
 
-1. **Nothing.** A built-in profile.
-2. **A few sentences of style notes.** "Tight cuts, no long pauses, big bold captions, no music." Rushes maps each
+1. **Nothing.** A built-in style.
+2. **A few sentences of notes.** "Tight cuts, no long pauses, big bold captions, no music." Rushes maps each
    phrase to settings and shows the mapping: *you said "no long pauses", so `cut.max_pause` goes from 0.9 to 0.4*.
    ([#391](https://github.com/jordanallenlewis/rushes/issues/391))
 3. **Targets.** `style.targets` holds the numbers your style has, with a tolerance each.
    ([#389](https://github.com/jordanallenlewis/rushes/issues/389))
-4. **Settings.** Any key of the profile reference, set by hand, by accepting a proposal, or in the studio.
+4. **Settings.** Any key of the style reference, set by hand, by accepting a proposal, or in the studio.
 5. **Locks.** Keys you own, which no proposal may change, and keys the AI may choose per take.
    ([#395](https://github.com/jordanallenlewis/rushes/issues/395))
 
@@ -58,24 +60,26 @@ keys move it.
 
 The score is deterministic: the same run and targets always give the same number. That is why it reads the review pack
 and not the video. It is cheap, it needs no model, and it measures the decisions Rushes made, which are the ones a
-profile can change.
+style can change.
 
 Targets never change an edit. No stage reads them, so setting one re-runs nothing. They are the yardstick the other
 parts aim at.
 
-## Four ways the profile learns
+<a id="four-ways-the-profile-learns"></a>
 
-Every proposal, whatever its source, takes the same form: a diff of profile keys (current value, proposed value,
+## Four ways the style learns
+
+Every proposal, whatever its source, takes the same form: a diff of style keys (current value, proposed value,
 evidence), checked against the schema, which you accept or reject row by row. Nothing is written without your
 accept. This follows the rule that runs through Rushes: a model may propose; code validates and decides.
 
 **From your words** ([#391](https://github.com/jordanallenlewis/rushes/issues/391)). A phrasebook maps common phrases
 deterministically, and the LLM port (any provider, local first) handles the rest. Today `rushes feedback apply
---propose` already does this for one take; this part brings it to the profile.
+--propose` already does this for one take; this part brings it to the style.
 
 **From your corrections** ([#392](https://github.com/jordanallenlewis/rushes/issues/392)). When you make the same fix
 take after take (reject every punch-in, drag the captions up, shorten every lower third), the feedback logs show it. A
-deterministic rule per kind of correction proposes the profile change once the pattern holds across enough takes.
+deterministic rule per kind of correction proposes the style change once the pattern holds across enough takes.
 
 **From one video you just finished** ([#906](https://github.com/jordanallenlewis/rushes/issues/906)). When you sign a
 finished video off, Rushes asks once what you want to keep of the choices you made in it. The same rules read that one
@@ -96,7 +100,7 @@ made, so the score and your feedback can tell them apart from the settings you p
 
 ## Versions and sharing
 
-A profile you refine for weeks needs history ([#396](https://github.com/jordanallenlewis/rushes/issues/396)). Every
+A style you refine for weeks needs history ([#396](https://github.com/jordanallenlewis/rushes/issues/396)). Every
 write by a Rushes command keeps the previous file. You can list, compare and restore versions, and export one
 self-contained file to share. An export refuses paths, hostnames and secrets.
 
@@ -112,7 +116,7 @@ The studio shows this most-important-first ([#397](https://github.com/jordanalle
 
 ## What this is not
 
-- Not a copy of someone else's look. The profile learns from your own videos and your own corrections.
+- Not a copy of someone else's look. The style learns from your own videos and your own corrections.
 - Not a promise of identical output. Model-backed steps can vary, so the score tells you how close a run came and the
   locks keep the variation inside your limits.
 - Not tied to one AI vendor. Every model step goes through a capability-based provider with a local option, and every

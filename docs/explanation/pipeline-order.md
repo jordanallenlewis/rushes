@@ -136,7 +136,7 @@ without a corrected copy of the take on disk.
 
 ## How the rule is kept
 
-- `tests/test_stage_graph.py` derives the graph for several profiles and asserts that no stage except `qa` declares the
+- `tests/test_stage_graph.py` derives the graph for several styles and asserts that no stage except `qa` declares the
   composite as an input, and that no stage but `qa` waits for the render (`package`, `thumbnails` and `shorts` run
   beside it).
 - `test_recorded_access_matches_declarations` runs the sample take under an audit hook that records every file each

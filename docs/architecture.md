@@ -3,7 +3,7 @@
 ## The stage contract
 
 A stage is a Python function registered with `@stage(name, reads=[...], inputs=[...], outputs=[...], needs=[...],
-writes=[...])` (`src/rushes/pipeline.py`). It reads files from the run folder and the profile keys it declared, and
+writes=[...])` (`src/rushes/pipeline.py`). It reads files from the run folder and the style keys it declared, and
 writes files. It never reads global state, never prompts, and raises `StageFailed` with an actionable message when it
 cannot go on. `needs` are the run-folder artefacts it reads and `writes` the files it may write besides its outputs:
 the stage graph is derived from them (below), and two tests check them against what each stage really reads and
@@ -11,7 +11,7 @@ writes (ADR 0020).
 
 ```text
 <take>/                      your media (+ optional edits.json, transcript.json)
-<take>/_rushes/<profile>/
+<take>/_rushes/<style>/
   state.json                 per-stage status, cache key, timing, history
   work/                      intermediate artifacts (what each stage decided)
   out/                       deliverables
@@ -53,7 +53,7 @@ is made again when a device of the mesh comes or goes or a stage is far off its 
 
 ## Caching
 
-A stage's cache key is a hash of: its source code, the files listed in `inputs`, the profile values of the keys in
+A stage's cache key is a hash of: its source code, the files listed in `inputs`, the style values of the keys in
 `reads`, and the sections of the take's `edits.json` it declares (`@stage(edits=("captions",))`;
 [edits.md](reference/edits.md) lists what each edit makes again), so a changed caption re-runs no cut. A rush is hashed
 in full; a file a stage wrote is keyed by its producer's stage key, recorded in
@@ -62,13 +62,13 @@ in full; a file a stage wrote is keyed by its producer's stage key, recorded in
 again and decided the same re-runs nothing after it. A stage re-runs when its key
 changes or an output is missing. Changing `captions.max_chars` therefore re-runs captions, render, qa and the derived
 stages, but not transcription, cut or audio. `--force` ignores the cache; `--only`, `--from` and `--to` select stages.
-Ingest, analyze and transcribe also keep their results in the take (`<take>/_rushes/.stages/`), so another profile of
+Ingest, analyze and transcribe also keep their results in the take (`<take>/_rushes/.stages/`), so another style of
 the same take reuses them when their key is the same (see [caching](explanation/caching.md)). Every other stage keeps its
 earlier results in the run folder (`<run>/.stages/`), so an undone edit gets them back and runs nothing.
 
 ## Determinism and models
 
-Every decision that code can make is code. An LLM (optional, `[llm]` in the profile) may propose retake flags,
+Every decision that code can make is code. An LLM (optional, `[llm]` in the style) may propose retake flags,
 chapter titles and packaging copy; `rushes.llm.ask_json` validates each reply against a JSON Schema and a code check,
 asks once more with the reasons, and otherwise the stage uses its deterministic fallback. Models pick sentence ids;
 code supplies timestamps.
@@ -81,9 +81,9 @@ CMX 3600 EDL (`out/timeline.edl`) so any edit can be finished by hand in an NLE.
 
 ## Extending
 
-- A new tool behind an existing stage: add an engine to that stage, a profile enum value, a registry entry, a test.
+- A new tool behind an existing stage: add an engine to that stage, a style enum value, a registry entry, a test.
 - A new stage: a module in `src/rushes/stages/`, its name in `STAGE_NAMES`/`LAYERS`/`MODULES`, schema keys, docs page.
-- A plugin (GPL, AGPL, non-commercial): never imported; call it as a separate program, behind an opt-in profile key,
+- A plugin (GPL, AGPL, non-commercial): never imported; call it as a separate program, behind an opt-in style key,
   with a loud licence note in the registry and the docs.
 
 Measured picture decisions are artifacts too. `work/picture.json` contains the per-camera exposure measurement and curve. Render, layout camera clips, camera overlays and thumbnails list it as an input, so a setting or measurement change invalidates exactly the images carrying the camera look; screen analysis, words and audio remain cached.

@@ -1,5 +1,5 @@
-name: Profile request
-description: A video type Rushes should have a built-in profile for
+name: Style request
+description: A video type Rushes should have a built-in style for
 labels: [area:profiles, enhancement]
 body:
   - type: input

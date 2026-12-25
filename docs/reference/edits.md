@@ -1,7 +1,7 @@
 # What each edit makes again
 
 Generated from the stage declarations by `rushes edits table --markdown > docs/reference/edits.md`; do not edit it by
-hand. The steps are those of the `talking-head` profile. A step that is switched off does nothing.
+hand. The steps are those of the `talking-head` style. A step that is switched off does nothing.
 
 **Reads it** are the steps whose own input is the edit. **Comes after** are the steps that use what those make. All
 other steps keep their result. A step that comes after may keep its own as well, when this video has nothing of the

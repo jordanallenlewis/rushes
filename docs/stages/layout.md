@@ -19,7 +19,7 @@ Layer: picture. Runs after `broll` (beats never cover a B-roll span), before `au
 |---|---|
 | `work/ingest.json` (`cam`), `work/edl.json` (pieces, chapters), `work/words.json`, `work/sentences.json`, `work/analysis.json` (camera face track, screen activity), `work/salience.json` when present, `work/broll.json` (only when a span is placed), `work/edits_layout.json` (vetoes and pins), the camera rush | `work/layout.json` (`rushes.layout/1`), `work/layout/face-NNNN.mkv`, `work/overlays/layout.json` |
 
-Profile keys: `layout.*` (see the profile reference), plus `render.width`, `render.height`, `camoverlay.enabled` and
+Style keys: `layout.*` (see the style reference), plus `render.width`, `render.height`, `camoverlay.enabled` and
 `stages.skip` (who renders the transition).
 
 Without a camera rush the stage writes an empty timeline with the reason (`needs a camera rush`): a talking-head take
@@ -49,7 +49,7 @@ All of it is `rushes.layout.solve`: pure, deterministic, no model.
    | demo | -0.6; -1.6 while the screen is busy | a phrase of `layout.demo` ("here", "click", "you can see" ...) |
    | busy | -0.3 | the screen's activity (analyze) above `layout.busy` |
 
-   The phrase lists are whole words, case-insensitive, and are profile keys: a profile for another language brings
+   The phrase lists are whole words, case-insensitive, and are style keys: a style for another language brings
    its own.
 3. **Not allowed** the face: a unit under a B-roll span, in a piece the camera rush does not cover, or where the
    camera's face track sees no face (sample by sample, so a presenter who leaves partway through a piece is caught), one that starts before `first_beat_s`, and one longer than `max_s`.

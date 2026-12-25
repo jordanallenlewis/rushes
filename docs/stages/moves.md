@@ -34,7 +34,7 @@ refusals' reasons (each is in the agent-mind decisions), or `no camera moves: no
 ### Flow: the camera is rarely still (`moves.flow`, on by default)
 
 The moments alone leave most of an interview static, and a hard punch-in at a cut reads as a jolt. With
-`moves.flow = true` (the default in every built-in profile) the face pieces no moment took get one continuous, slowly
+`moves.flow = true` (the default in every built-in style) the face pieces no moment took get one continuous, slowly
 eased camera path, the way an editor keeps a talking head alive:
 
 | Flow move | What it does | Reason (example) |
@@ -68,7 +68,7 @@ eased camera path, the way an editor keeps a talking head alive:
 
 Where the approved storyboard moves the camera in, that move is made whatever the budget and the gaps say. Where somebody
 decided to hold the picture still, no push-in, punch-in or flow is planned; only a cut cover may change the framing there.
-A part that says nothing about the camera is left to the profile.
+A part that says nothing about the camera is left to the style.
 
 ### Hard punches and soft cuts
 
@@ -138,7 +138,7 @@ design tool, slides, a terminal. The picture goes closer only for a reason, and 
 (`work/screen.json` `framing`, the decision record and the move itself):
 
 - the text being worked on is too small to read at normal size, or
-- the person asks: `screen.reframe = "follow"` in the profile, or a framing on the moment in `edits.json`.
+- the person asks: `screen.reframe = "follow"` in the style, or a framing on the moment in `edits.json`.
 
 A salient sentence, a cut or a long still stretch is no reason. `screen.reframe = "auto"` does not depend on
 `moves.style`. `screen.reframe = "off"` disables the screen framing and the QA path even for an explicit screen.
@@ -415,7 +415,7 @@ why.
 ## How to drive it
 
 ```
-rushes run <take> --profile talking-head
+rushes run <take> --style talking-head
 rushes run <take> --set moves.style=energetic --only moves render
 rushes run <take> --set moves.flow=false
 rushes run <take> --set moves.idle_s=10

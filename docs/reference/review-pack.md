@@ -1,6 +1,6 @@
 # The review pack with decision ids (`rushes review-pack`)
 
-`rushes review-pack <take> --profile <name> [--out RUN] [--dest DIR] [--json]` lists every reviewable decision of an
+`rushes review-pack <take> --style <name> [--out RUN] [--dest DIR] [--json]` lists every reviewable decision of an
 edit, each with an id that stays the same while the decision does. Feedback (a person's notes, an agent, the v0.3
 feedback file) refers to decisions by these ids. The command reads only files the run already wrote and never runs a
 stage. It needs `work/edl.json`: run at least `rushes run <take> --to cut` (or a draft) first.
@@ -40,7 +40,7 @@ run-folder file it read (`stages.<stage>.inputs`), the same fingerprint its cach
 recorded `work/edl.json` fingerprint with the current one. So a forced re-run of the cut that writes the same EDL
 under the same key leaves its consumers fresh, as it leaves them cached. For a run from before stages recorded their
 inputs, the file's modification time against `work/edl.json` decides. Each stale file is named in `warnings`, with
-the stage that wrote it and the command that re-runs that stage (`rushes run <take> --profile <profile> --force
+the stage that wrote it and the command that re-runs that stage (`rushes run <take> --style <style> --force
 --only <stage>`).
 
 Times are seconds. `src*` is take (source) time, `out*` and `t*` are output time, and `f0`/`f1` are output frames at
@@ -68,7 +68,7 @@ Where the entries come from:
 
 - **Captions** come from the cue list the captions stage writes into `captions.json` (`cues`: output times, text and
   `w0`/`w1`, the first and last source word). A `captions.json` from an older run has no cue list. Then the cues are
-  rebuilt from `work/words_out.json` with the profile's `captions.max_chars` and `captions.lines`, with a warning, and
+  rebuilt from `work/words_out.json` with the style's `captions.max_chars` and `captions.lines`, with a warning, and
   their anchors are found by snapping (below).
 - **A caption's `src`** is the take-time start of the source word the cue starts on. When that word starts before its
   piece (the cut clips its head), `src` is the word's real start, before the piece.
@@ -81,7 +81,7 @@ Where the entries come from:
   stretch `edits.json` `cut_spans` leaves out is listed under `removed` with `rush` and without a `sid`. In an edit by
   words the loud moments and the waits put back in Review are such pieces, and what the cut left out of a loud moment
   (`edl.json` `left_out`) is listed the same way.
-- **Overlays** of a stage that the profile switches off are left out, as the render leaves them out. An overlay
+- **Overlays** of a stage that the style switches off are left out, as the render leaves them out. An overlay
   without a box has no `box`.
 - **Removed** lists every sentence that is not in the EDL's kept list, with `reasons`: its retake flags (`retake`,
   `filler` ...), `edits.json` when the take's edits file cuts it, or else the code of the record that knows it:

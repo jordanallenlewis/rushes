@@ -69,7 +69,9 @@ Alternatives:
 | MLT / melt | LGPL-2.1, some modules GPL | Plugin only; an export target, not the renderer. |
 | MoviePy, Blender VSE | MIT, GPL | Not used (too slow for this job). |
 
-## Profile keys it reads
+<a id="profile-keys-it-reads"></a>
+
+## Style keys it reads
 
 `[render]`, `hardware.accel`, `hardware.codec`, `hardware.quality`, `captions.burn`, `brand_values.font_dir`, `cache.range_max_gb` (mezzanine pieces restored from the range cache), `stages.skip`, `skin.enabled`, `bokeh.enabled` (which stage writes the mezzanine).
 
@@ -99,11 +101,11 @@ Alternatives:
 | `brand_values.font_dir` | from the brand file | Font folder passed to libass. |
 
 **No upscaling.** A 640x360 rush under the default 1920x1080 frame renders at 640x360: upscaling costs encode time
-and file size and adds no detail. The frame keeps the profile's aspect ratio, and its sides are the smallest even
+and file size and adds no detail. The frame keeps the style's aspect ratio, and its sides are the smallest even
 sizes not below the rush's (a 640x480 rush under 1920x1080 gives 854x480). The cap applies only when the main rush
-(after rotation) is smaller in both directions, so a landscape rush under a vertical profile keeps the profile's size.
+(after rotation) is smaller in both directions, so a landscape rush under a vertical style keeps the style's size.
 It is applied when the run starts, so every stage, the QA `resolution` gate and the cache keys use the same size, and
-`rushes explain` shows `render.width` from `source size (render.upscale = false)`. A profile or platform that needs a
+`rushes explain` shows `render.width` from `source size (render.upscale = false)`. A style or platform that needs a
 fixed size sets `render.upscale = true`.
 
 Intro and outro clips are conformed to the master size, frame rate and colour as lossless parts and go through the same single delivery encode.
@@ -116,7 +118,7 @@ manifest beside the clip (`<clip>.json`). The grid multiplies 1, 4, 16, 64, ... 
 step per beat on the given beat grid (else every 0.5 s); each tile is cut from the middle of a real frame at its own
 aspect, touching tiles come from different files, and `montage.seed` fixes the layout. `montage.tilt` tips the last wall back like a floor over 24 frames.
 `montage.resolve_to` (an SVG or PNG logo) resolves the wall into the mark: the cells it covers keep their tiles, the
-others fade, and the mark holds 1.25 s with no picture change. No tile covers the profile's one-line caption read or a
+others fade, and the mark holds 1.25 s with no picture change. No tile covers the style's one-line caption read or a
 `--protect` box (a face). The manifest's gates: `montage_read_clear`, `montage_sources_supplied`,
 `montage_mark_coverage` (lit cells within 2 % of the mask's area), `montage_mark_shape` (they hold at least 92 % of
 the mask's ink, so the wall reads as the mark; raise `montage.max_tiles`, often to 1024, when either fails) and
@@ -155,12 +157,12 @@ Only the encoder is chosen here. Render decodes in software. Run `rushes doctor`
 ## How to drive it
 
 ```
-rushes run <take> --profile talking-head --only render
-rushes run <take> --profile talking-head --set hardware.accel=cpu --only render
-rushes run <take> --profile talking-head --set hardware.codec=hevc --set hardware.quality=22 --only render
-rushes run <take> --profile talking-head --set render.intro=./intro.mp4 --set render.outro=./outro.mp4 --only render
-rushes run <take> --profile talking-head --set render.intro=./intro.mp4 --set intro.place=after_hook --from cut
-rushes run <take> --profile vlog --set render.width=3840 --set render.height=2160 --only picture captions render
+rushes run <take> --style talking-head --only render
+rushes run <take> --style talking-head --set hardware.accel=cpu --only render
+rushes run <take> --style talking-head --set hardware.codec=hevc --set hardware.quality=22 --only render
+rushes run <take> --style talking-head --set render.intro=./intro.mp4 --set render.outro=./outro.mp4 --only render
+rushes run <take> --style talking-head --set render.intro=./intro.mp4 --set intro.place=after_hook --from cut
+rushes run <take> --style vlog --set render.width=3840 --set render.height=2160 --only picture captions render
 ```
 
 ## How to update the tool

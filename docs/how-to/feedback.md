@@ -34,7 +34,7 @@ Copy ids (and, to be safe, `rev` and `key`) from `work/draft/review.json`:
 | `cold_open:` (the line the video opens on) | no cold open (`edits.json` `cold_open: "off"`); the line stays in its place in the body | `sid`: the id of the sentence to open on instead (`edits.json` `cold_open`), from `work/transcript.txt`. The copied pieces are in `cuts` too, marked `cold_open`: steer them here, a `cut:` decision on one is listed as unmapped |
 | `caption:` | hides the cue (`captions` `{t, hide}`) | `text` |
 | `graphic:<kind>:` | hides the card (`graphics` `{kind, anchor, hide}`) | `params` (merged into the card's text), `hold` (seconds), `place` (`top-left`, `top-right`, `bottom-left`, `bottom-right`, `top-center`, `bottom-center`, `center`), `time` (output seconds) |
-| `overlay:<kind>:` | turns the owner stage off (`profile` `"<owner>.enabled": false`): every overlay of that stage | `params`: keys of the owner's profile section, e.g. `{"style": "circle"}` (again for every overlay of that stage) |
+| `overlay:<kind>:` | turns the owner stage off (`profile` `"<owner>.enabled": false`): every overlay of that stage | `params`: keys of the owner's section, e.g. `{"style": "circle"}` (again for every overlay of that stage) |
 | `move:` | vetoes the camera move: edits.json `moves` `{kind, t, hide}`; the moves stage leaves it out (a vetoed punch-in leaves its jump cut uncovered) | `params`: `{"centre": [x, y], "scale": s}` (either or both; x, y 0-1 of the picture, s 1-3): edits.json `moves` `{kind, t, centre, scale}`. The moves stage keeps the move and its id and frames it there, within the source's headroom and inside the picture; a push-in changes only its end framing. On a screen recording that stays whole, `{"kind": "screen-reframe", "t": ..., "centre": [x, y], "scale": s}` in `edits.json` asks for a close-up at that moment |
 | `broll:` | leaves the insert out (`broll` `{insert, t, hide}`) | `hold` (seconds on screen) and `time` (start, output seconds; `edits.json` keeps it in take seconds, so the span stays on its words when a later change recuts the take): `broll` `{insert, t, hold, time}`. The broll stage keeps the span and sets its length and start, stopping at the spans next to it and the end of the video, and never under the span's on-screen floor (`broll.min_on_screen_s`, or the insert's `min_s` when larger); the stage log warns when it had to move or lengthen it, or left the change out for want of room |
 | `sfx:` | mutes that sound: `profile` `"sound.sfx_mute"` gets the id | not supported |
@@ -43,25 +43,25 @@ Copy ids (and, to be safe, `rev` and `key`) from `work/draft/review.json`:
 
 `approve` changes nothing; it is recorded. The schema is `src/rushes/data/schema/artifacts/feedback.json`.
 
-A top-level `profile` sets per-take profile values, for example `{"captions.position": 0.82}` (where the captions'
+A top-level `profile` sets per-take style values, for example `{"captions.position": 0.82}` (where the captions'
 last line sits, as a share of the height). Only the keys the studio may set (`rushes.setkeys.SAFE_SET_KEYS`) are
 taken; they go to edits.json `profile`.
 
-`edits.json` belongs to the take, so every profile shares it: `rushes feedback apply` waits for no one. It answers
-`locked` while a run of the take (any profile) or another apply is using it; run it again when that is done. The
+`edits.json` belongs to the take, so every style shares it: `rushes feedback apply` waits for no one. It answers
+`locked` while a run of the take (any style) or another apply is using it; run it again when that is done. The
 lock is `<take>/.edits.lock` with a reader file per run in `<take>/.edits.lock.d/` (a file left by a run that died
 is removed by the next apply).
 
 `rushes feedback save my-take --file feedback.json` (or `--file -` for stdin, at most 1 MiB) checks a document before writing it:
-the schema, each id once, every decision against the current review pack and the profile keys and values. `rushes
+the schema, each id once, every decision against the current review pack and the style keys and values. `rushes
 feedback show my-take` prints the current one. The studio writes feedback this way.
 
 ## 2. Apply it
 
 ```sh
-rushes feedback apply my-take --profile talking-head --dry-run   # what would change
-rushes feedback apply my-take --profile talking-head
-rushes run my-take --profile talking-head                         # re-runs only what the edits touch
+rushes feedback apply my-take --style talking-head --dry-run     # what would change
+rushes feedback apply my-take --style talking-head
+rushes run my-take --style talking-head                           # re-runs only what the edits touch
 ```
 
 `--json` answers with the v1 envelope. `data` holds:
@@ -69,17 +69,17 @@ rushes run my-take --profile talking-head                         # re-runs only
 | Field | What |
 |---|---|
 | `applied` | one entry per applied decision: `id`, `action`, `rev` (the decision's rev when applied), `changes` |
-| `changes` | every change, flat: `source` (the decision id), `path`, `op` (`add`, `remove`, `set`), `value`; profile changes also carry `scope` |
+| `changes` | every change, flat: `source` (the decision id), `path`, `op` (`add`, `remove`, `set`), `value`; style changes also carry `scope` |
 | `approved`, `already` | approvals, and entries the applied-log already holds |
 | `conflicts` | decisions whose `rev` is no longer the one you pinned: "changed since you reviewed it", not applied |
 | `notes` | one entry per note: `status` (`applied`, `needs_pick` with `options`, `no_target`, `blocked` with the `lock`, `not_understood`, `already`), its `intent`, `scope` and `changes` or `key`/`value` |
-| `always` | the keys "always" notes wrote into the profile file: `key`, `value`, `file`, `provenance` |
-| `repeats` | `video` (its number for this profile), `rate` (the share of its notes that repeat a note from an earlier video), `repeated`, and `proposals`: a style note seen in two earlier videos, not yet locked, with the note to write as `always` |
+| `always` | the keys "always" notes wrote into the style file: `key`, `value`, `file`, `provenance` |
+| `repeats` | `video` (its number for this style), `rate` (the share of its notes that repeat a note from an earlier video), `repeated`, and `proposals`: a note about the whole video that two earlier videos had too, not yet locked, with the note to write as `always` |
 | `for_agent` | the notes not applied (each with `near`: the decisions on screen at that time; a note drawn on the frame also has its `mark` and `still`, a PNG in the run's `work/notes/` of that frame with the shape drawn on it), `text`, and `unmapped` (decisions with nothing in take time to hold an edit, with the reason) |
 | `proposals` | only with `--propose` (below) |
-| `profile_proposal` | only with `--propose`: per-take profile values proposed from whole-video style notes (`{}` when none) |
-| `profile_changes`, `edits_changed`, `edits`, `log`, `next` | the per-take profile values set, whether `edits.json` changed, the two file paths, the `rushes run` command to run next |
-| `rerun_from` | the earliest stage the applied changes touch (`null` when nothing changed): the stage that reads the `edits.json` section, or for a profile value the first stage that reads the key. A reject or a restore names one too: `graphics` for a card, `broll` for an insert, `cut` for a piece or a removed sentence. `next` is a plain `rushes run` with no `--from`: the cache re-runs every stage that is out of date, so a stage an earlier Apply left behind (its run failed) is not skipped. The studio runs the take the same way after **Apply**, and only when `edits.json` changed |
+| `profile_proposal` | only with `--propose`: settings for this take, proposed from notes about the whole video (`{}` when none) |
+| `profile_changes`, `edits_changed`, `edits`, `log`, `next` | the per-take style values set, whether `edits.json` changed, the two file paths, the `rushes run` command to run next |
+| `rerun_from` | the earliest stage the applied changes touch (`null` when nothing changed): the stage that reads the `edits.json` section, or for a style value the first stage that reads the key. A reject or a restore names one too: `graphics` for a card, `broll` for an insert, `cut` for a piece or a removed sentence. `next` is a plain `rushes run` with no `--from`: the cache re-runs every stage that is out of date, so a stage an earlier Apply left behind (its run failed) is not skipped. The studio runs the take the same way after **Apply**, and only when `edits.json` changed |
 
 ## Typed directions
 
@@ -89,8 +89,8 @@ characters or an `--at` that is not a finite number of seconds; the
 studio's Shape panel uses it, and you add the entries you want to `feedback.json`:
 
 ```sh
-rushes feedback parse my-take --profile talking-head --text "hold the map two seconds longer" --id broll:26fb1483e2
-rushes feedback parse my-take --profile talking-head --text "remove this" --at 20.5
+rushes feedback parse my-take --style talking-head --text "hold the map two seconds longer" --id broll:26fb1483e2
+rushes feedback parse my-take --style talking-head --text "remove this" --at 20.5
 ```
 
 "This" is the decision named by `--id`, or what is on screen at `--at` (output seconds) when there is none. A
@@ -133,14 +133,14 @@ understood.
 `profile` value), `say` (what it does, in plain words), `stage` (where the re-run starts) and `t`.
 
 A direction it does not read goes, with `--propose`, to the language model through the same path as `apply
---propose` (the profile's `[llm]`); its proposals are checked like any feedback entry and returned the same way. When
+--propose` (the style's `[llm]`); its proposals are checked like any feedback entry and returned the same way. When
 there is no language model, or it proposes nothing, `understood` is false and `message` starts with "NOT applied". The
 studio then keeps the words as a note for whoever drives Rushes.
 
 ## Batch notes to a v2 proxy in one pass
 
 ```sh
-rushes feedback apply my-take --profile talking-head --draft    # apply every note, then render v2 (work/draft/draft.mp4)
+rushes feedback apply my-take --style talking-head --draft      # apply every note, then render v2 (work/draft/draft.mp4)
 ```
 
 Write all your notes on one watch of the draft, then apply them in one go. Every note and decision is patched into
@@ -181,14 +181,14 @@ phrasebook (`rushes.notes`) applies the common ones without a model:
 | "pauses too long" / "feels rushed" | `cut.max_pause` x0.8 / x1.25 |
 | "too many zooms", "too many sound effects", "no sound effects" | `moves.max_per_min`, `sound.sfx_max_per_min` halved, `sound.sfx = "off"` |
 
-A style note changes the value the profile gives the key, so applying it twice sets the same value. With scope
-`video` it sets a per-take value in `edits.json`. With scope `always` it writes the key into your profile file and
-locks it (`locks`, `[provenance]`: which note, which take, when; `rushes profile explain` shows `[locked]` and the
-note). A built-in profile is never edited: make your own with `rushes profile new`. A note for this video on a locked
+A note about the whole video changes the value the style gives the key, so applying it twice sets the same value. With scope
+`video` it sets a per-take value in `edits.json`. With scope `always` it writes the key into your style file and
+locks it (`locks`, `[provenance]`: which note, which take, when; `rushes style explain` shows `[locked]` and the
+note). A built-in style is never edited: make your own with `rushes style new`. A note for this video on a locked
 key is `blocked` and names the lock. The file keeps its comments: only the key's line, its provenance and `locks`
 change.
 
-Every apply records the take's notes in the profile's notes log (`<user data>/notes/<profile>.json`, user data being
+Every apply records the take's notes in the style's notes log (`<user data>/notes/<style>.json`, user data being
 `RUSHES_DATA` or `~/.local/share/rushes`). Two notes are the same when the phrasebook gives them the same meaning
 ("captions too big" and "the captions are too big here"), or, for notes it does not understand, the same words. The
 log keeps each video's repeat-note rate. The second time a style note repeats (a third video), the report proposes
@@ -218,11 +218,11 @@ the mark. The marked notes show again on the frame they were drawn on.
   since you looked at it (a re-run, another reviewer). It is reported and skipped; `--force` applies it anyway. The
   command still exits 0 when there are conflicts: check `data.conflicts` (each is also in `warnings`).
 - **Notes and free text are never applied.** They are listed for whoever drives Rushes. With `--propose` and an LLM
-  provider configured in the profile (`[llm]`; never from edits.json, which cannot set `llm.*`), the LLM port reads them and proposes decision entries in the same format; each
+  provider configured in the style (`[llm]`; never from edits.json, which cannot set `llm.*`), the LLM port reads them and proposes decision entries in the same format; each
   proposal is checked like a feedback entry and returned under `proposals`, never applied (ADR 0002). Copy the ones
   you want into `feedback.json`. A note about the whole video's style ("fewer zooms", "tighter pauses", "bigger
   captions") becomes `profile_proposal`: values for the keys a take may set (`rushes.setkeys.SAFE_SET_KEYS`), checked
-  against the profile schema on top of the take's current values. Put the ones you want into `feedback.json`'s
+  against the style schema on top of the take's current values. Put the ones you want into `feedback.json`'s
   `profile` and run `rushes feedback apply` again.
 - **Applying twice changes nothing.** Every mapping is a set operation, and `<run>/feedback_log.json`
   (`rushes.feedback_log/1`) records each applied entry (a hash of the entry, its id, action, the rev it was applied
@@ -256,7 +256,7 @@ You can write them by hand too:
   matched by insert name and the take time of the phrase it is anchored on (the pack's `src`). `hide` leaves the span
   out; `hold` and `time` set its length and its start (`time` in take seconds: `rushes feedback apply` converts the
   output time it is given).
-- `profile: {"camoverlay.style": "circle"}`: per-take profile values, layered after `--set` for every command on the
+- `profile: {"camoverlay.style": "circle"}`: per-take style values, layered after `--set` for every command on the
   take (overriding a `--set` key logs a warning). edits.json may come from an agent or someone else, so only the
   reviewed creative and quality keys in `rushes.setkeys.SAFE_SET_KEYS` are accepted (the same list agents and serve
   clients use): never `llm.*`, `hardware.*`, `publish.*`, `plugins.*`, the safety gates (`scan.*`, `qa.*`, `lint.*`, `stages.skip`) or a key whose

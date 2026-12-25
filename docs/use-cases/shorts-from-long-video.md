@@ -10,20 +10,20 @@ video, crops them on the speaker's face, re-places captions and graphics for a p
 
 ## Steps
 
-1. Run a long-form profile and ask for clips. The base setting is one clip, so raise the count:
+1. Run a long-form style and ask for clips. The base setting is one clip, so raise the count:
 
    ```bash
-   rushes run ./my-talk --profile talking-head --set shorts.count=4
+   rushes run ./my-talk --style talking-head --set shorts.count=4
    ```
 
-2. Pick the target platform's safe zones with `platforms`, for example a profile with
+2. Pick the target platform's safe zones with `platforms`, for example a style with
    `platforms = ["youtube", "shorts"]` (built-in platform files: `shorts`, `tiktok`, `reels`, `youtube`, `linkedin`,
    `vimeo`). Caption bands and cards then keep clear of each platform's bottom and side interface.
-3. Make a vertical-first video instead? The `short-vertical` profile renders the whole master at 1080x1920 with
+3. Make a vertical-first video instead? The `short-vertical` style renders the whole master at 1080x1920 with
    word-highlight captions and sets `shorts.count = 0`:
 
    ```bash
-   rushes run ./my-clip --profile short-vertical
+   rushes run ./my-clip --style short-vertical
    ```
 
 ## How a clip is found
@@ -63,7 +63,7 @@ Real keys, all under `[shorts]`:
 | `enabled` | true | `false` skips Shorts entirely |
 
 ```bash
-rushes run ./my-talk --profile talking-head --set shorts.count=3 --set shorts.min_s=25 --set shorts.max_s=45
+rushes run ./my-talk --style talking-head --set shorts.count=3 --set shorts.min_s=25 --set shorts.max_s=45
 ```
 
 The windows follow the master, so cutting a sentence with `{"cut": [id]}` in `edits.json` changes what is available.
@@ -80,5 +80,5 @@ Check `shorts.json` and run `rushes review` before posting.
 ## Related
 
 - [shorts stage](../stages/shorts.md) for every key and output
-- [short-vertical and other profiles](../profiles.md)
+- [short-vertical and other styles](../profiles.md)
 - [podcast-clip.md](podcast-clip.md), [screen-recording-tutorial.md](screen-recording-tutorial.md)

@@ -5,7 +5,7 @@
 ## What it does
 
 Places the camera over the primary rush (the screen recording) in a bottom corner, for screen formats. On in the
-`screen-tutorial` profile, off elsewhere. When it is on, `picture.layout = "pip"` becomes `single`: this stage places
+`screen-tutorial` style, off elsewhere. When it is on, `picture.layout = "pip"` becomes `single`: this stage places
 the camera instead.
 
 - **Camera**: the take's camera rush (`ingest.cam`). A take without one is skipped with the reason `needs a camera
@@ -71,7 +71,9 @@ frame for a 4K cut-out, drawn on up to six threads; on top of the matte stage it
 [matte](matte.md)).
 Clips are not range-cached; they are rendered again whenever the stage re-runs.
 
-## Profile keys it reads
+<a id="profile-keys-it-reads"></a>
+
+## Style keys it reads
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -114,11 +116,11 @@ its matte; measured on every drawn frame and recorded per overlay as `edge_steps
 ## How to drive it
 
 ```
-rushes run <take> --profile screen-tutorial
-rushes run <take> --profile screen-tutorial --set camoverlay.style=circle --only camoverlay render
-rushes run <take> --profile screen-tutorial --set camoverlay.corner=bottom-left --only camoverlay render
-rushes run <take> --profile screen-tutorial --set matte.enabled=true --set camoverlay.style=cutout
-rushes run <take> --profile screen-tutorial --set camoverlay.consistent=false --set camoverlay.min_dwell=8 --set camoverlay.hide_busy=0.4
+rushes run <take> --style screen-tutorial
+rushes run <take> --style screen-tutorial --set camoverlay.style=circle --only camoverlay render
+rushes run <take> --style screen-tutorial --set camoverlay.corner=bottom-left --only camoverlay render
+rushes run <take> --style screen-tutorial --set matte.enabled=true --set camoverlay.style=cutout
+rushes run <take> --style screen-tutorial --set camoverlay.consistent=false --set camoverlay.min_dwell=8 --set camoverlay.hide_busy=0.4
 ```
 
 ## Why this way

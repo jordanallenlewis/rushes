@@ -31,7 +31,7 @@ Press **Enter** to send or **Shift+Enter** for a new line. Suggestions fill the 
 your first message. An open question leaves the box free for ordinary conversation. A request like
 “Could you cut the intro?” prompts you to choose whether to make the change or explain it.
 
-Each model request includes the editing skills, your profile rules and your earlier choices. Only older
+Each model request includes the editing skills, your style rules and your earlier choices. Only older
 messages drop out as the conversation grows. Answers can quote footage and earlier replies. For a change,
 the model gets only your side of the conversation and decision references, actions and values you chose.
 If the essentials cannot fit, the question stays in the thread or the change request is saved as a note.
@@ -58,18 +58,18 @@ Open **How often to ask** to choose a level. The conversation changes immediatel
 sign-off setting. The current run keeps the rules it started with.
 
 - **Hands-off** decides everything, writes down why, and skips sign-off.
-- **Guided** decides too, and asks only what it cannot know: on a storyboard at most two questions. The profile determines whether sign-off is required.
+- **Guided** decides too, and asks only what it cannot know: on a storyboard at most two questions. The style determines whether sign-off is required.
 - **Hands-on** decides with you, one thing at a time, and requires sign-off before the final video.
 
 You can change the level at any moment. Nothing you decided is lost.
 
-The studio remembers the last level you chose. A profile of your own can name the level its videos start with: **Profiles →
-Style → How much it asks at first** (`review.level`). What you choose in the studio wins over it, and is remembered for that
-profile. When a profile asks less than you usually want, the panel and the start of a new project say so and offer your own
+The studio remembers the last level you chose. A style of your own can name the level its videos start with: **Styles →
+Details → How much it asks at first** (`review.level`). What you choose in the studio wins over it, and is remembered for that
+style. When a style asks less than you usually want, the panel and the start of a new project say so and offer your own
 level.
 
-A starting level never travels in a shared profile, just as sign-off does not. How much you are asked is your say, not a
-matter of taste: somebody else's style must not make your videos without you. A shared profile starts with the level you
+A starting level never travels in a shared style, just as sign-off does not. How much you are asked is your say, not a
+matter of taste: what somebody else shares must not make your videos without you. A shared style starts with the level you
 chose last. The command line does not read the level; it asks nothing unless you tell it to.
 
 The **Co-pilot** setting is below those choices when available. Expand its report in Review for suggestions,
@@ -79,7 +79,7 @@ earlier decisions and notes. Check for conflicts before applying a suggestion.
 
 On the Storyboard tab the agent can settle the big choices with you before you look at single parts: what the video is
 for, its title, how it opens, what to leave out, the order, the length, the camera and the sound. Only choices your footage really
-offers are asked, and nothing that you or your profile already said.
+offers are asked, and nothing that you or your style already said.
 
 - Each question says what it changes and shows two or three options from your recordings. **My pick** marks the one
   Rushes suggests. Select a picture to play those seconds.
@@ -97,12 +97,12 @@ offers are asked, and nothing that you or your profile already said.
 ### Stop being asked the same thing
 
 When you answer the camera or the sound question the same way in three videos in a row, the agent offers once to put the
-answer into your profile and stop asking. **No, keep asking** is remembered. **Undo** takes a yes back. If the profile you
+answer into your style and stop asking. **No, keep asking** is remembered. **Undo** takes a yes back. If the style you
 use is not your own, a new one is made from it; choose that one for your next video. This video does not change.
 
 Answers that belong to one video, such as its title, order or what to leave out, are never offered. To be asked again
-later, open the profile and use **Ask me again** under **Style → What it asks you**, or run
-`rushes profile learn my-style --ask-again sound`.
+later, open the style and use **Ask me again** under **Details → What it asks you**, or run
+`rushes style learn my-style --ask-again sound`.
 
 `rushes storyboard show` prints the same decisions with their reasons. The approved storyboard keeps them.
 
@@ -120,6 +120,6 @@ may go to that service under the project's disclosure checks. An answer has no t
 decision references and times, without the words of the footage. Rushes checks proposed changes before applying them.
 
 Use **Undo** on a change card even after reopening the page. Storyboard changes use the board history.
-For a full edit, use the original profile on the same installation. Undo restores the edit and its feedback.
+For a full edit, use the original style on the same installation. Undo restores the edit and its feedback.
 If another edit replaced that choice, undo the newer change first, or open [History](gui.md#undo-anything-in-any-order)
 and undo both there. Run again to update an already rendered video.

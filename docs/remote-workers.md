@@ -125,7 +125,7 @@ doctor` reports the planned lane/model without starting a run and explains a wor
 | Variable | Meaning |
 |---|---|
 | `RUSHES_REMOTE_URL` | `http(s)://host:port[/prefix]` of the worker, or of a proxy in front of it. Unset = no remote worker. |
-| `RUSHES_REMOTE_TOKEN` / `RUSHES_REMOTE_TOKEN_FILE` | The shared token, or a file holding it. Never put it in a profile. |
+| `RUSHES_REMOTE_TOKEN` / `RUSHES_REMOTE_TOKEN_FILE` | The shared token, or a file holding it. Never put it in a style. |
 | `RUSHES_REMOTE_FAMILIES` | Comma list of families to send, e.g. `matte,depth`. Default: every family whose engine has a GPU backend. |
 | `RUSHES_REMOTE_PROBE_TIMEOUT` | Seconds to wait for the worker's health check (default 10). Raise it when a proxy wakes the GPU machine first. |
 | `RUSHES_REMOTE_WAKE` | A command that wakes the worker's machine and starts the worker (Wake-on-LAN, a supervisor call). Run once when the worker does not answer; health is then retried. |
@@ -168,7 +168,7 @@ machine without any GPU:
 `hardware.accel = "cpu"` keeps everything local, unless `hardware.remote = "on"`. `hardware.accel = "cuda"` (or another model backend) uses the worker
 only when it offers that backend.
 
-Five profile keys control the worker per profile; the URL and the token stay in the environment, never in a profile:
+Five style keys control the worker per style; the URL and the token stay in the environment, never in a style:
 
 | Key | Default | Meaning |
 |---|---|---|

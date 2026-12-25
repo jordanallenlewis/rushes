@@ -77,14 +77,14 @@ The self-hosted runners share their machine with heavier work at a lower priorit
 stages the draft skips instead of timing it, with one loose CPU bound that holds on every runner.
 
 To see the tool work end to end, run the sample take (renders a video, about a minute on a laptop CPU):
-`uv run rushes run examples/sample-take --profile talking-head`; the result lands in
+`uv run rushes run examples/sample-take --style talking-head`; the result lands in
 `examples/sample-take/_rushes/talking-head/` ([the tutorial](docs/tutorials/first-video.md)).
 
 After changing `src/rushes/schema.py`, regenerate the schema and reference:
 
 ```bash
-uv run rushes profile schema > src/rushes/data/schema/profile.schema.json
-uv run rushes profile schema --markdown > docs/profile-reference.md
+uv run rushes style schema > src/rushes/data/schema/profile.schema.json
+uv run rushes style schema --markdown > docs/profile-reference.md
 ```
 
 After changing `components/registry.yaml`: `uv run rushes deps docs`.
@@ -109,9 +109,9 @@ entries automatically. Run `uv run pytest -q tests/test_real_footage.py` and che
 | A command or flag | `src/rushes/cli.py`; the JSON contract in `src/rushes/contract.py`; docs in `docs/reference/cli.md` |
 | The order stages run in, caching | `src/rushes/pipeline.py` (stage registry, layers, cache keys), `src/rushes/sched.py` (scheduler, lanes) |
 | One step of the edit | `src/rushes/stages/<stage>.py`, documented in `docs/stages/<stage>.md` (ingest, transcribe, retakes, plan, cut, scan, picture, audio, matte, skin, bokeh, camoverlay, graphics, captions, sfx, render, qa, package, thumbnails, shorts, ...) |
-| A profile key (name, default, description) | `src/rushes/schema.py` (the single source of truth), defaults in `src/rushes/data/profiles/base.toml` |
+| A style key (name, default, description) | `src/rushes/schema.py` (the single source of truth), defaults in `src/rushes/data/profiles/base.toml` |
 | A built-in editing style | `src/rushes/data/profiles/<name>.toml`; platform presets in `platforms/`, hardware presets in `hardware/` |
-| How profiles load and merge | `src/rushes/profiles.py` |
+| How styles load and merge | `src/rushes/profiles.py` |
 | A model or tool behind a stage (an engine) | `src/rushes/engines/` (ports, `select.py`, one module per engine); guide: [docs/how-to/write-an-engine.md](docs/how-to/write-an-engine.md) |
 | Generated images, clips, music, voice, sound effects | `src/rushes/generate/` (providers), CLI provider manifests in `src/rushes/data/generate/`; guide: [docs/generate.md](docs/generate.md) |
 | Card templates (lower third, chapter, end card, ...) | `src/rushes/data/templates/<kind>/<style>/`, lint in `src/rushes/templates/lint.py`; the stage in `src/rushes/stages/graphics.py` |
@@ -130,25 +130,29 @@ entries automatically. Run `uv run pytest -q tests/test_real_footage.py` and che
 
 These are the places Rushes is built to be extended. Each is a small, self-contained change with its own tests.
 
-### Add a profile (an editing style)
+<a id="add-a-profile-an-editing-style"></a>
 
-1. Copy the closest built-in from `src/rushes/data/profiles/` (or run `uv run rushes profile new my-style --extends
+### Add an editing style
+
+1. Copy the closest built-in from `src/rushes/data/profiles/` (or run `uv run rushes style new my-style --extends
    talking-head`) and write only what differs: `description`, `extends`, a `changelog` line, then the sections you
    change (`[cut]`, `[captions]`, `[audio]`, ...). Every key is in [docs/profile-reference.md](docs/profile-reference.md).
-2. Check it: `uv run rushes profile validate my-style` and `uv run rushes profile explain my-style` (every effective
+2. Check it: `uv run rushes style validate my-style` and `uv run rushes style explain my-style` (every effective
    value and where it came from).
-3. Run it on the sample take: `uv run rushes run examples/sample-take --profile my-style`, and look at `out/qa.json`.
-4. Add it to the built-in profile table in `README.md` and [docs/profiles.md](docs/profiles.md);
+3. Run it on the sample take: `uv run rushes run examples/sample-take --style my-style`, and look at `out/qa.json`.
+4. Add it to the built-in style table in `README.md` and [docs/profiles.md](docs/profiles.md);
    `uv run pytest -q tests/test_profiles.py` checks every built-in loads and validates.
 
-### Add a graphics template (a card style)
+<a id="add-a-graphics-template-a-card-style"></a>
+
+### Add a graphics template (the look of a card)
 
 1. A template is a folder `src/rushes/data/templates/<kind>/<style>/` with `index.html` (the card, animated with the
    shared runtime in `_runtime/rushes-motion.js`) and `params.json` (name, kind, licence, the text params with limits,
    box size, anchors, hold). Start from the `clean` style of the same kind.
 2. No remote URLs, fonts or scripts, eased motion only, text contrast of at least 4.5:1: the linter in
    `src/rushes/templates/lint.py` enforces it and fails the stage otherwise.
-3. Test: `uv run pytest -q tests/test_graphics.py` (lints every built-in template). To see it, set it in a profile
+3. Test: `uv run pytest -q tests/test_graphics.py` (lints every built-in template). To see it, set it in a style
    (`graphics.lower_third = { template = "lower-third/my-style", at = "first_sentence", title = "", subtitle = "" }`) and run the sample take; rendering needs
    `rushes tools install hyperframes` (Node 22.19+) or falls back to the built-in renderer.
 4. Rules for motion, placement and sizes: [docs/stages/graphics.md](docs/stages/graphics.md),
@@ -264,7 +268,7 @@ run again on `main` (full tier). The job names are the same in both tiers:
 
 | Check | What it runs | Locally |
 |---|---|---|
-| `lint` | `ruff check` and `ruff format --check` on `src` and `tests` | `uv run ruff check src tests && uv run ruff format --check src tests` |
+| `lint` | `ruff check` and `ruff format --check` on `src` and `tests`; texts say "style" for an editing style (`scripts/style_word.py`) | `uv run ruff check src tests && uv run ruff format --check src tests && python3 scripts/style_word.py` |
 | `test (3.11)`, `test (3.13)` | on Python 3.11 and 3.13 (with the model extras and coverage). Fast tier: the unit tests. Full tier: the whole suite incl. the end-to-end sample take (CPU), then the time/CPU budgets | fast: `uv run pytest -q -n auto -m "not budget and not e2e and not smoke"`; full: `uv run pytest -q -n auto -m "not budget" && uv run pytest -q -m budget` |
 | `coverage` | changed lines under `src/` at least 80% covered (diff-cover). Enforced only with `full-ci` (with the end-to-end tests counted); on a plain PR it only reports, since lines only the end-to-end edit reaches look uncovered by units alone | `uv run --with pytest-cov pytest -q -n auto --cov=rushes --cov-report=xml && uvx diff-cover coverage.xml --compare-branch origin/main --include 'src/*'` |
 | `ui` | the web UI: licence check, `svelte-check`, Vitest, build, Playwright smoke tests | see `ui/README.md` |

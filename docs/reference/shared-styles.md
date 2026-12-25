@@ -1,6 +1,6 @@
 # Shared styles
 
-A shared style is a profile in a form that is safe to give to anyone: one small text file of settings. It holds no
+A shared style is an editing style in a form that is safe to give to anyone: one small text file of settings. It holds no
 paths, no media, no web or e-mail addresses, no programs, no account keys and no names of a computer or its user. This
 page describes the file, what may be in it, its lock, and the commands. Why it is built this way is in the
 [design](../design/plans/profile-sharing.md).
@@ -12,35 +12,38 @@ the studio do not mention them, and Rushes asks no site.
 ## Files
 
 ```bash
-rushes profile export my-show                     # writes my-show.rushes-profile.toml and my-show@1.lock.json
-rushes profile import my-show.rushes-profile.toml # checks both files, then writes my-show.toml into your profiles
+rushes style export my-show                       # writes my-show.rushes-style.toml and my-show@1.lock.json
+rushes style import my-show.rushes-style.toml     # checks both files, then writes my-show.toml into your styles
 ```
 
 | Flag | Command | What it does |
 |---|---|---|
 | `-o FILE` | export | The file to write. The lock goes beside it |
-| `--yes` | export, import | Replace files that exist. Import keeps the old profile in its [history](../profiles.md#history-export-and-import) |
+| `--yes` | export, import | Replace files that exist. Import keeps the old style in its [history](../profiles.md#history-export-and-import) |
 | `--lock FILE` | import | The lock, when it is not beside the file under its usual name |
 | `--keep made` | import | Write out every setting as it was made, the ones the author left alone in a table of their own (`[share.made]`). Later versions of Rushes do not change the look (default). What you write above that table wins |
 | `--keep today` | import | Settings the file does not name follow the installed Rushes, now and after each update |
-| `--dir DIR` | import | The folder to write into (default: your profiles folder) |
+| `--dir DIR` | import | The folder to write into (default: your styles folder) |
 
 Export lists every setting it left out, with the reason. If a setting may be shared but its value is wrong or private (a
 web address in the description, a number outside the limits), the export stops and names the setting.
 
-The profile's name is the name of the file. Rename the file (and its lock) to install it under another name. Import
-refuses a name that is, or looks like, a built-in profile's; that looks like another profile of yours; that is a device on
+The style's name is the name of the file. Rename the file (and its lock) to install it under another name. Import
+refuses a name that is, or looks like, a built-in style's; that looks like another style of yours; that is a device on
 Windows (`con`, `aux`, `lpt1`); or that is not made of plain letters, digits, dashes, dots and underscores.
 
-Import never replaces a profile without asking. It names the settings of yours that would go, such as your own privacy
+Import never replaces a style without asking. It names the settings of yours that would go, such as your own privacy
 words, because no style can bring them back. `--yes` is your answer in advance.
 
-The rules hold without an import too: a file whose name ends in `.rushes-profile.toml` is checked the same way when you
+The betas 0.4.0b2 and older know only the old ending. For one of them, rename the file to end in the old `.rushes-profile.toml`
+and import it with the old name of `rushes style`, `rushes profile import`.
+
+The rules hold without an import too: a file whose name ends in `.rushes-style.toml` (or in the old `.rushes-profile.toml`) is checked the same way when you
 use it directly, and Rushes does not edit it.
 
 ## The file
 
-`<name>.rushes-profile.toml`, a normal profile with a `[share]` table:
+`<name>.rushes-style.toml`, a normal style with a `[share]` table:
 
 ```toml
 description = "Fast talking head, big captions, no music"
@@ -67,7 +70,7 @@ max_pause = 0.4
 | `format` | Version of this table: 1 |
 | `id` | `handle/name` on a hub; empty in a file you export yourself |
 | `version` | A whole number. A version never changes; a fix is a new version |
-| `schema` | Version of the profile settings: 1. A file for a newer one is refused: "Update Rushes to use this style" |
+| `schema` | Version of the style settings: 1. A file for a newer one is refused: "Update Rushes to use this style" |
 | `made_with` | The Rushes version that wrote the file |
 | `licence` | Always `CC0-1.0`: anyone may use and change the settings |
 | `values_sha256` | SHA-256 of the lock file |
@@ -78,7 +81,7 @@ max_pause = 0.4
 No stage reads `[share]`, so it never makes a stage run again. Rushes versions before 0.4.0 refuse the table, and so does
 the beta 0.4.0b1.
 
-A style always builds on a built-in profile, never on another person's style, so nobody else's update can change it.
+A shared style always builds on a built-in one, never on another person's, so nobody else's update can change it.
 
 ## What may be in it
 
@@ -105,7 +108,7 @@ Some settings are left out for this reason alone:
 | Templates, music and platform files of your own | Only the built-in ones travel |
 
 A style can switch on work that Rushes does on the computer itself, such as the person cut-out, more thumbnails or
-shorts. If you have set up an AI service, a generator or a second computer for that work, it is used as for any profile
+shorts. If you have set up an AI service, a generator or a second computer for that work, it is used as for any style
 of yours: your settings decide, and their limits hold.
 
 The description is free text by the author. Rushes shows it as plain text and puts it into no prompt. An agent session
@@ -126,7 +129,7 @@ links, credits and logo do not.
 | One list | 100 items; for a setting 5 to 12 |
 | Dots in one line | 400 |
 
-Each shared number also has its own minimum and maximum, often narrower than the ones for your own profile. Frame sizes
+Each shared number also has its own minimum and maximum, often narrower than the ones for your own style. Frame sizes
 are even, `render.fps` is 0 or at least 10, and a minimum is not larger than its maximum. Infinity, "not a number" and
 numbers closer to 0 than 0.000001 are refused.
 
@@ -135,11 +138,11 @@ cannot see never pass through.
 
 ## The lock
 
-A style is short because it builds on a built-in profile. Built-in profiles change between releases, and the look would
+A shared style is short because it builds on a built-in one. The built-in ones change between releases, and the look would
 change with them. So `<name>@<version>.lock.json` keeps the value of every shared setting on the day the style was made. Send it together
 with the style.
 
-By default import writes all these values into your profile, also the ones that are the same today. A later Rushes then
+By default import writes all these values into your style, also the ones that are the same today. A later Rushes then
 changes nothing. `--keep today` writes only what the file names; the rest follows the installed Rushes. Import lists:
 
 - settings Rushes has **changed** since the style was made, with both values;
@@ -167,13 +170,13 @@ extends = "hub:example/quick-cuts@4"
 size = 0.06
 ```
 
-It works wherever a profile name does, also in `extends` and in agent sessions. The files are in
+It works wherever a style name does, also in `extends` and in agent sessions. The files are in
 `<user data>/hub/example/quick-cuts/`: read-only and checked by hash and by all rules each time they are loaded. Every shared setting has the lock's value, so
 one version looks the same with every Rushes; your own file wins over it. Rushes only reads them
 there. A run never downloads a style. The run folder of a style used directly is `_rushes/example--quick-cuts`, and
 `state.json` records the version in `shared_styles`.
 
-`rushes profile get` and `try` put styles into this folder.
+`rushes style get` and `try` put styles into this folder.
 
 ## On the internet
 
@@ -181,25 +184,25 @@ Looking around and getting a style need no account. Every command takes `--json`
 style, and Rushes never contacts the hub by itself.
 
 ```bash
-rushes profile search quick cuts --kind camera      # find styles
-rushes profile look example/quick-cuts              # one style: versions, ratings
-rushes profile try example/quick-cuts my-take       # a quick draft with it; installs nothing
-rushes profile get example/quick-cuts               # shows what it changes, asks, then writes a profile of yours
-rushes profile update                               # what is new
-rushes profile update quick-cuts                    # shows the difference, asks, then takes the new version
+rushes style search quick cuts --kind camera        # find styles
+rushes style look example/quick-cuts                # one style: versions, ratings
+rushes style try example/quick-cuts my-take         # a quick draft with it; installs nothing
+rushes style get example/quick-cuts                 # shows what it changes, asks, then writes a style of yours
+rushes style update                                 # what is new
+rushes style update quick-cuts                      # shows the difference, asks, then takes the new version
 ```
 
 | Command | What it does |
 |---|---|
 | `search [words]` | `--kind`, `--pace`, `--sort best\|new\|name`, `--page` |
 | `look handle/name` | Description, versions, ratings |
-| `get handle/name[@version] [my-name]` | A thin profile of yours: `extends = "hub:handle/name@4"`. Your changes go into that file and win over the style. It never replaces a profile you have |
+| `get handle/name[@version] [my-name]` | A small style of your own: `extends = "hub:handle/name@4"`. Your changes go into that file and win over the shared one. It never replaces a style you have |
 | `try handle/name <take>` | A [quick draft](../how-to/draft.md) of one take |
-| `update [my-profile]` | A new version is only taken when you say so. Your own settings stay; the old file is in its [history](../profiles.md#history-export-and-import) |
-| `fork handle/name my-name` | Copies every setting into a profile of yours that follows nobody |
-| `remove my-profile` | Deletes a profile you got; a copy stays in the history. `remove handle/name@4` deletes a stored version nothing here uses |
+| `update [my-style]` | A new version is only taken when you say so. Your own settings stay; the old file is in its [history](../profiles.md#history-export-and-import) |
+| `fork handle/name my-name` | Copies every setting into a style of your own that follows nobody |
+| `remove my-style` | Deletes a style you got; a copy stays in the history. `remove handle/name@4` deletes a stored version nothing here uses |
 | `sign-in`, `sign-out` | A code that you confirm in the browser. Rushes never sees a password. The sign-in is kept in `hub.json` beside your settings, readable only by you. Before anything is saved it asks whether the account is yours; no gives the sign-in back. `sign-out` ends it here and on the hub; when the hub cannot be asked, it says so and tells the hub the next time |
-| `publish my-profile` | Shows the whole file and everything that was left out, then asks you to type the style's name. `--as`, `--changes`, `--good-for`, `--not-for` |
+| `publish my-style` | Shows the whole file and everything that was left out, then asks you to type the style's name. `--as`, `--changes`, `--good-for`, `--not-for` |
 | `withdraw name[@version]` | Takes a style of yours out of the hub. Copies people have stay. Publishing it again makes it public again, with the next number |
 | `rate handle/name --stars 4` | `--aspect pacing=well` (`well`, `so-so`, `badly`), `--good`, `--better`. Public, with your handle |
 | `report handle/name --reason spam` | `--note`. Read by the people who run the hub |
@@ -237,8 +240,8 @@ What a hub answers is described in [hub-api.yaml](hub-api.yaml). Checking the li
 
 ## In the studio
 
-**Find more styles**, under the list in Profiles and under the profiles of a new project, opens the list of shared
-styles. Looking needs no account. The studio's own server talks to the site; your browser loads nothing from elsewhere.
+**Find more styles**, under the list on the Styles page and in the choices of a new project, opens the list of shared
+ones. Looking needs no account. The studio's own server talks to the site; your browser loads nothing from elsewhere.
 
 ### Your account
 
@@ -271,13 +274,13 @@ The first start offers the sign-in once, as one folded line under your footage. 
 | You want to | Do this |
 |---|---|
 | Find one | Choose a kind of video and a pace, or search. Point at a style, focus it or tap its play button to see the sample move |
-| See what is different | A style's page lists what it changes compared with the profile of your newest project. Choose another profile there |
+| See what is different | A style's page lists what it changes compared with the one your newest project uses. Choose another one there |
 | Try it on a video | **Try it on my video** makes a draft of a project you choose, on your own computers. Nothing is uploaded. **Not for me** moves that draft to the trash |
-| Have it | **Get this style** adds it to Profiles. It never changes by itself |
-| Update it | **Check for updates** in Profiles marks a style that has a newer version. Rushes never checks by itself. Its page shows what the update changes and which changes of yours stay. **Back to version …** undoes it |
+| Have it | **Get this style** adds it to your styles. It never changes by itself |
+| Update it | **Check for updates** on the Styles page marks each one that has a newer version. Rushes never checks by itself. Its page shows what the update changes and which changes of yours stay. **Back to version …** undoes it |
 | Rate, comment, report | Sign in with the code the studio shows. Nobody rates their own style |
-| Share yours | **Share this style** on a profile of yours shows what becomes public and what stays with you. Type the style's full name to publish it |
-| Share a new version, or withdraw it | On the style's page; Profiles marks it **Public** and leads there. People who have it keep it |
+| Share yours | **Share this style** on a style of your own shows what becomes public and what stays with you. Type the style's full name to publish it |
+| Share a new version, or withdraw it | On its page; your list marks it **Public** and leads there. People who have it keep it |
 
 While nobody has shared a style, the list says how to share the first one. When the site cannot be reached, the studio shows its last copy with the date. Styles you have keep working. The menu
 of the list switches shared styles off: Rushes then never contacts the site for them.

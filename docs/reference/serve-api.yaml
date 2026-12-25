@@ -6,7 +6,7 @@
 #     and WebSocket URLs work without repeating the token. A page load (Sec-Fetch-Mode: navigate, or Accept text/html)
 #     with a valid ?t= answers 303 to the same URL without t. Every route, the static UI included, needs one of the
 #     three (web-first ruling). Every POST needs Content-Type: application/json (415 otherwise; `{}` for no body).
-#  2. Take ids are ONE path segment: a folder directly under --root. Profile, stage and media names are single safe
+#  2. Take ids are ONE path segment: a folder directly under --root. Style, stage and media names are single safe
 #     segments too (^[A-Za-z0-9][A-Za-z0-9._-]*$). Anything else is 404 (confinement; nothing is revealed).
 #  3. Run control grew: GET /api/runs, POST /api/runs/{id}/cancel|pause|resume, POST /api/takes/{take}/rerun.
 #     Run state is running | paused | done | failed | cancelled (sketch: running | done | failed).
@@ -35,12 +35,12 @@
 #     no xdg-open. capabilities.open_folder is set per request.
 # 16. run / rerun `set` takes only rushes.setkeys.SAFE_SET_KEYS (400 naming any other key). No CORS for any other
 #     origin (no --allow-origin): the desktop shell loads the UI from the server's URL. Event sockets: 8 per take and
-#     profile and 32 in all (close 1013 past that); 4404 when the take has no run folder for the profile yet. Ended runs past 50 are dropped from /api/runs.
+#     style and 32 in all (close 1013 past that); 4404 when the take has no run folder for the style yet. Ended runs past 50 are dropped from /api/runs.
 # 14. Events (rushes.event/1, additive): `frame` {stage, path: work/live/<stage>.jpg, kind: frame|matte|overlay,
 #     t_out?, piece?} and `device` {stage, backend: cpu|gpu:<name>|remote:<machine>, engine?}, both in-stage.
 # 15. GET /api/takes items carry `sources` (file, role, numbers); /status stays the CLI's `rushes status` envelope.
 #     Media are streamed from disk (Range with 206, multi-range, If-Range / ETag, HEAD); a take's own source files only through the routes of note 19.
-# 18. New project (home page): GET /api/profiles lists the profiles a run can use (name, description; no paths; not
+# 18. New project (home page): GET /api/profiles lists the styles a run can use (name, description; no paths; not
 #     "base"). POST /api/takes {name, exist_ok?} makes one take folder under --root (one mkdir, never through a link;
 #     201, 200 with created false for an existing folder when exist_ok, else 409 locked; "profiles" and "example" are
 #     reserved). GET /api/takes/{take}/files lists its video and audio files (regular files only; hidden names, such
@@ -124,7 +124,7 @@ paths:
   /api/profile/questions:
     get:
       tags: [serve]
-      summary: First-run profile question schema (id, label, kind, choices, default and help)
+      summary: First-run style question schema (id, label, kind, choices, default and help)
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "401": {$ref: "#/components/responses/Unauthorized"}
@@ -149,7 +149,7 @@ paths:
   /api/profile/preview:
     post:
       tags: [serve]
-      summary: Render a draft comparison frame without saving a profile
+      summary: Render a draft comparison frame without saving a style
       requestBody:
         required: true
         content:
@@ -188,7 +188,7 @@ paths:
   /api/profile/save:
     post:
       tags: [serve]
-      summary: Save a validated draft in the user profiles folder with mode 0644
+      summary: Save a validated draft in the user styles folder with mode 0644
       requestBody:
         required: true
         content:
@@ -209,7 +209,7 @@ paths:
   /api/ai:
     get:
       tags: [serve]
-      summary: "AI services for a profile's [llm], report only: {profile, provider, none, local: {url, model, why, sends, in_use}, providers: [{id, label, sends, key_env, key_set, installed, install, model, in_use}], agents: [rushes doctor agents rows + sends and optional signin, device and terminal flags], agent_terms_issue}. key_set says whether the variable is set, never its value"
+      summary: "AI services for a style's [llm], report only: {profile, provider, none, local: {url, model, why, sends, in_use}, providers: [{id, label, sends, key_env, key_set, installed, install, model, in_use}], agents: [rushes doctor agents rows + sends and optional signin, device and terminal flags], agent_terms_issue}. key_set says whether the variable is set, never its value"
       parameters:
         - {name: job, in: query, schema: {enum: [copilot]}, description: "Return only {copilot: boolean} for the permitted services and local model. No program is started."}
         - {name: profile, in: query, required: false, schema: {type: string, default: talking-head}}
@@ -301,7 +301,7 @@ paths:
   /api/studio/choices:
     post:
       tags: [serve]
-      summary: Read or update project devices for this root or saved profiles for this user
+      summary: Read or update project devices for this root or saved styles for this user
       requestBody:
         required: true
         content:
@@ -311,7 +311,7 @@ paths:
               required: [store]
               properties:
                 store: {enum: [devices, profiles]}
-                values: {type: object, description: Stage devices and optional copilot level by project or saved drafts by profile}
+                values: {type: object, description: Stage devices and optional copilot level by project or saved drafts by style}
                 migrate: {type: boolean, description: Only fill missing names}
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
@@ -864,14 +864,14 @@ paths:
   /api/profiles:
     get:
       tags: [cli]
-      summary: "rushes profile list: [{name, description, level}] (level: how much the studio asks at first, review.level, or \"\"; the profiles a run of this server can use, without base; no paths)"
+      summary: "rushes style list: [{name, description, level}] (level: how much the studio asks at first, review.level, or \"\"; the styles a run of this server can use, without base; no paths)"
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "401": {$ref: "#/components/responses/Unauthorized"}
   /api/profiles/{profile}/explain:
     get:
       tags: [cli]
-      summary: "rushes profile explain <profile> --json: [{key, value, from}] (from ends in [locked] for a key in locks); the style panel's settings"
+      summary: "rushes style explain <style> --json: [{key, value, from}] (from ends in [locked] for a key in locks); the style panel's settings"
       parameters: [{$ref: "#/components/parameters/profile_path"}]
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
@@ -879,7 +879,7 @@ paths:
   /api/profiles/{profile}/history:
     get:
       tags: [cli]
-      summary: "rushes profile history <profile> --json: {profile, file, versions: [{n, file, at, reason, path}]}, oldest first"
+      summary: "rushes style history <style> --json: {profile, file, versions: [{n, file, at, reason, path}]}, oldest first"
       parameters: [{$ref: "#/components/parameters/profile_path"}]
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
@@ -887,7 +887,7 @@ paths:
   /api/profiles/{profile}/restore:
     post:
       tags: [cli]
-      summary: "rushes profile restore <profile>@<n> --json: put a kept version of your own profile back (the current file is kept as a version first); a built-in is refused"
+      summary: "rushes style restore <style>@<n> --json: put a kept version of your own style back (the current file is kept as a version first); a built-in is refused"
       parameters: [{$ref: "#/components/parameters/profile_path"}]
       requestBody:
         required: true
@@ -905,14 +905,14 @@ paths:
   /api/profiles/{profile}/learn:
     get:
       tags: [cli]
-      summary: "rushes profile learn <profile> --takes <the takes under this server's root with a run of it> --json: {rows: [{key, current, proposed, why, rule, evidence, confidence}], blocked_by_lock, rejected, invalid, takes, settled: [{what, about, values}] (questions your answers settled), own (the rows can be written: your own profile, not a built-in)}; writes nothing"
+      summary: "rushes style learn <style> --takes <the takes under this server's root with a run of it> --json: {rows: [{key, current, proposed, why, rule, evidence, confidence}], blocked_by_lock, rejected, invalid, takes, settled: [{what, about, values}] (questions your answers settled), own (the rows can be written: your own style, not a built-in)}; writes nothing"
       parameters: [{$ref: "#/components/parameters/profile_path"}]
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "400": {$ref: "#/components/responses/Error"}
     post:
       tags: [cli]
-      summary: "rushes profile learn <profile> [--reject K,...] [--write --accept K,... [--as NAME]] [--ask-again WHAT,...]: reject rows (not offered again for the same evidence), write the accepted ones into your own profile (a built-in is refused, name writes a new one built on it), or ask a settled question again; undo: the profile version to restore"
+      summary: "rushes style learn <style> [--reject K,...] [--write --accept K,... [--as NAME]] [--ask-again WHAT,...]: reject rows (not offered again for the same evidence), write the accepted ones into your own style (a built-in is refused, name writes a new one built on it), or ask a settled question again; undo: the style version to restore"
       parameters: [{$ref: "#/components/parameters/profile_path"}]
       requestBody:
         content:
@@ -931,7 +931,7 @@ paths:
   /api/profiles/{profile}/notes:
     post:
       tags: [cli]
-      summary: "rushes profile notes <profile> [--text T] [--write [--accept K,... | --rows JSON]] --json: style notes mapped onto profile values {phrases, rows: [{phrase, key, label, current, proposed, why, source, sure}], unmapped, unchanged, conflicts, blocked_by_lock, warnings, ai: {state, message}}; sure is false for what a model suggested. With write and rows, exactly those values are written (no phrase is mapped and no model asked again) and saved holds them as read back; without text the profile's style.notes. Writes only with write: true, into your own profile (a built-in is refused). Body at most 64 KB (413), text at most 8000 characters"
+      summary: "rushes style notes <style> [--text T] [--write [--accept K,... | --rows JSON]] --json: notes in plain words mapped onto settings {phrases, rows: [{phrase, key, label, current, proposed, why, source, sure}], unmapped, unchanged, conflicts, blocked_by_lock, warnings, ai: {state, message}}; sure is false for what a model suggested. With write and rows, exactly those values are written (no phrase is mapped and no model asked again) and saved holds them as read back; without text the style's style.notes. Writes only with write: true, into your own style (a built-in is refused). Body at most 64 KB (413), text at most 8000 characters"
       parameters: [{$ref: "#/components/parameters/profile_path"}]
       requestBody:
         content:
@@ -953,7 +953,7 @@ paths:
   /api/profiles/{profile}/update:
     post:
       tags: [cli]
-      summary: "rushes profile update <profile>: what the newest version of the shared style changes and which of your own settings win, {from, to, changes: [{key, label, from, to, yours, yours_wins}], blocked, lines, question, done}; with yes it takes it. {current: true} when there is nothing newer"
+      summary: "rushes style update <style>: what the newest version of the shared style changes and which of your own settings win, {from, to, changes: [{key, label, from, to, yours, yours_wins}], blocked, lines, question, done}; with yes it takes it. {current: true} when there is nothing newer"
       parameters: [{$ref: "#/components/parameters/profile_path"}]
       requestBody:
         required: true
@@ -990,7 +990,7 @@ paths:
   /api/profiles/{profile}/remove:
     post:
       tags: [cli]
-      summary: "rushes profile remove <profile>: delete a profile that builds on a shared style (a copy stays in its history). Without yes it only says so"
+      summary: "rushes style remove <style>: delete a style of yours that builds on a shared one (a copy stays in its history). Without yes it only says so"
       parameters: [{$ref: "#/components/parameters/profile_path"}]
       requestBody:
         required: true
@@ -1005,7 +1005,7 @@ paths:
   /api/profiles/{profile}/publish:
     post:
       tags: [cli]
-      summary: "rushes profile publish <profile>. Without seen: exactly what would become public {style, version, file, lock, lock_says_you_set, description, settings, status, left_out: [{key, class, why}], changed_settings, licence, changes, good_for, not_for, seen}. With seen (that hash) and confirm (the style's handle/name, typed by the person), from the studio's own page (an Origin header): publishes exactly that, {page, created, note}. 409 changed when it is no longer the same, 409 version_conflict with data.latest: ask again with base"
+      summary: "rushes style publish <style>. Without seen: exactly what would become public {style, version, file, lock, lock_says_you_set, description, settings, status, left_out: [{key, class, why}], changed_settings, licence, changes, good_for, not_for, seen}. With seen (that hash) and confirm (the style's handle/name, typed by the person), from the studio's own page (an Origin header): publishes exactly that, {page, created, note}. 409 changed when it is no longer the same, 409 version_conflict with data.latest: ask again with base"
       parameters: [{$ref: "#/components/parameters/profile_path"}]
       requestBody:
         required: true
@@ -1023,7 +1023,7 @@ paths:
   /api/hub:
     get:
       tags: [cli]
-      summary: "rushes profile hub: whether shared styles are on here and who is signed in {enabled, address, has_key, handle, profiles, back: {profile: the version an update can be undone to}, shared: {profile: {style, version} published from this computer}, signin: {state: waiting|done|failed, code, link, message} or null}. Asks nobody. Never the sign-in itself"
+      summary: "rushes style hub: whether shared styles are on here and who is signed in {enabled, address, has_key, handle, profiles, back: {profile: the version an update can be undone to}, shared: {profile: {style, version} published from this computer}, signin: {state: waiting|done|failed, code, link, message} or null}. Asks nobody. Never the sign-in itself"
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "401": {$ref: "#/components/responses/Unauthorized"}
@@ -1043,7 +1043,7 @@ paths:
   /api/hub/styles:
     get:
       tags: [cli]
-      summary: "rushes profile search: {styles: [card], page, more, copy_of}. A card has facts (a few settings with their values, for a line in words), poster and clip (whether to ask for one). copy_of is the date of the copy on this computer when the hub could not be asked, else null; list_old is the date of the signed list when no newer one came for three days, else null"
+      summary: "rushes style search: {styles: [card], page, more, copy_of}. A card has facts (a few settings with their values, for a line in words), poster and clip (whether to ask for one). copy_of is the date of the copy on this computer when the hub could not be asked, else null; list_old is the date of the signed list when no newer one came for three days, else null"
       parameters: [{name: q, in: query, schema: {type: string, maxLength: 200}}, {name: kind, in: query, schema: {enum: [camera, screen, narrated, vertical]}}, {name: pace, in: query, schema: {enum: [tight, natural, loose]}}, {name: sort, in: query, schema: {enum: [best, new, name], default: best}}, {name: page, in: query, schema: {type: integer, minimum: 1, maximum: 50}}]
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
@@ -1055,7 +1055,7 @@ paths:
   /api/hub/styles/{handle}/{name}:
     get:
       tags: [cli]
-      summary: "rushes profile look: the card with good_for, not_for, licence, versions, ratings, aspects, poster and clip (whether there is one), videos (links the author gave: [{title, url, site}]), yours (your profiles that build on it) and your_versions"
+      summary: "rushes style look: the card with good_for, not_for, licence, versions, ratings, aspects, poster and clip (whether there is one), videos (links the author gave: [{title, url, site}]), yours (your styles that build on it) and your_versions"
       parameters: [{$ref: "#/components/parameters/hub_handle"}, {$ref: "#/components/parameters/hub_name"}]
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
@@ -1094,7 +1094,7 @@ paths:
   /api/hub/styles/{handle}/{name}/compare:
     post:
       tags: [cli]
-      summary: "What the style does differently from a profile of this computer {with, version, changes: [{key, label, about, from, to}], works_best_with, not_carried}. It fetches and checks the style, and writes no profile"
+      summary: "What the shared style does differently from one on this computer {with, version, changes: [{key, label, about, from, to}], works_best_with, not_carried}. It fetches and checks the shared style, and adds nothing to yours"
       parameters: [{$ref: "#/components/parameters/hub_handle"}, {$ref: "#/components/parameters/hub_name"}]
       requestBody: {required: true, content: {application/json: {schema: {type: object, additionalProperties: false, required: [with], properties: {with: {type: string}}}}}}
       responses:
@@ -1172,7 +1172,7 @@ paths:
   /api/hub/styles/{handle}/{name}/get:
     post:
       tags: [cli]
-      summary: "rushes profile get: author, version, licence and what it changes in words {changes: [{key, label, about, value, usual}], notes, lines, question, done}. With yes it writes a profile of yours that builds on it; it never replaces one"
+      summary: "rushes style get: author, version, licence and what it changes in words {changes: [{key, label, about, value, usual}], notes, lines, question, done}. With yes it writes a style of yours that builds on it; it never replaces one"
       parameters: [{$ref: "#/components/parameters/hub_handle"}, {$ref: "#/components/parameters/hub_name"}]
       requestBody:
         required: true
@@ -1191,7 +1191,7 @@ paths:
   /api/hub/styles/{handle}/{name}/fork:
     post:
       tags: [cli]
-      summary: "rushes profile fork: as get, but all values are copied and later versions do not reach it"
+      summary: "rushes style fork: as get, but all values are copied and later versions do not reach it"
       parameters: [{$ref: "#/components/parameters/hub_handle"}, {$ref: "#/components/parameters/hub_name"}]
       requestBody:
         required: true
@@ -1210,7 +1210,7 @@ paths:
   /api/hub/styles/{handle}/{name}/try:
     post:
       tags: [cli]
-      summary: "rushes profile try: start a draft of one take with the style {run_id, state, profile, style, notes}; installs no profile. The draft is /media/{take}/{profile}/draft"
+      summary: "rushes style try: start a draft of one take with the style {run_id, state, profile, style, notes}; installs no style. The draft is /media/{take}/{profile}/draft"
       parameters: [{$ref: "#/components/parameters/hub_handle"}, {$ref: "#/components/parameters/hub_name"}]
       requestBody:
         required: true
@@ -1229,7 +1229,7 @@ paths:
   /api/hub/styles/{handle}/{name}/rating:
     post:
       tags: [cli]
-      summary: "rushes profile rate, in your name and public"
+      summary: "rushes style rate, in your name and public"
       parameters: [{$ref: "#/components/parameters/hub_handle"}, {$ref: "#/components/parameters/hub_name"}]
       requestBody:
         required: true
@@ -1267,7 +1267,7 @@ paths:
   /api/hub/styles/{handle}/{name}/report:
     post:
       tags: [cli]
-      summary: "rushes profile report: for the people who run the hub"
+      summary: "rushes style report: for the people who run the hub"
       parameters: [{$ref: "#/components/parameters/hub_handle"}, {$ref: "#/components/parameters/hub_name"}]
       requestBody:
         required: true
@@ -1286,7 +1286,7 @@ paths:
   /api/hub/styles/{handle}/{name}/withdraw:
     post:
       tags: [cli]
-      summary: "rushes profile withdraw: take a style of yours, or one version, out of the hub. Without yes it only says so"
+      summary: "rushes style withdraw: take a style of yours, or one version, out of the hub. Without yes it only says so"
       parameters: [{$ref: "#/components/parameters/hub_handle"}, {$ref: "#/components/parameters/hub_name"}]
       requestBody:
         required: true
@@ -1305,7 +1305,7 @@ paths:
   /api/hub/updates:
     get:
       tags: [cli]
-      summary: "rushes profile update without a name: {profiles: [{profile, style, version, newest (null: no longer on the hub, 0: cannot be told now), blocked}]}"
+      summary: "rushes style update without a name: {profiles: [{profile, style, version, newest (null: no longer on the hub, 0: cannot be told now), blocked}]}"
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "401": {$ref: "#/components/responses/Unauthorized"}
@@ -1327,7 +1327,7 @@ paths:
   /api/hub/signin:
     post:
       tags: [cli]
-      summary: "rushes profile sign-in: {state, code, link}. Show both; the person opens link in a browser. This server waits for the answer: poll GET /api/hub"
+      summary: "rushes style sign-in: {state, code, link}. Show both; the person opens link in a browser. This server waits for the answer: poll GET /api/hub"
       requestBody:
         required: true
         content:
@@ -1359,7 +1359,7 @@ paths:
   /api/hub/signout:
     post:
       tags: [cli]
-      summary: "rushes profile sign-out: end the sign-in, here and on the hub {signed_out, told}: `told` is false when the hub could not be asked"
+      summary: "rushes style sign-out: end the sign-in, here and on the hub {signed_out, told}: `told` is false when the hub could not be asked"
       requestBody:
         required: true
         content:
@@ -1423,7 +1423,7 @@ paths:
       tags: [serve]
       summary: "Delete projects of a take: rushes project delete. {take, dry_run, permanent, bytes, projects: [{profile, name, bytes, trash_id, expires}]}"
       description: |
-        Moves each run folder (_rushes/<profile>) into the take's trash (_rushes/.trash/<trash_id>), restorable for 7
+        Moves each run folder (_rushes/<style>) into the take's trash (_rushes/.trash/<trash_id>), restorable for 7
         days (POST /restore); then it is deleted (rushes serve empties expired entries at start and hourly; also
         rushes project trash --empty). The take's footage, edits.json and feedback.json are never touched; links are
         removed, never followed. bytes is the disk space the projects take (freed for good once the trash empties, or
@@ -1440,7 +1440,7 @@ paths:
               additionalProperties: false
               properties:
                 profiles: {type: array, items: {type: string}, minItems: 1, maxItems: 64}
-                profile: {type: string, description: "one project (instead of profiles)"}
+                profile: {type: string, description: "one project (instead of the field `profiles`)"}
                 dry_run: {type: boolean, default: false}
                 permanent: {type: boolean, default: false, description: "delete now: no trash, no undo"}
                 hide: {type: boolean, default: false, description: "also remove the take's card from the project list (POST /hide undoes it); the response has hidden: true"}
@@ -1477,8 +1477,8 @@ paths:
     post:
       tags: [serve]
       summary: "Undo a delete: rushes project restore. {take, profile, trash_id, name, source, title, untitled}"
-      description: 409 locked when a run folder of that profile exists again, or a run of it is live; no run of the
-        profile starts while the restore is under way.
+      description: 409 locked when a run folder of that style exists again, or a run of it is live; no run of the
+        style starts while the restore is under way.
       parameters: [{$ref: "#/components/parameters/take"}]
       requestBody:
         required: true
@@ -1550,8 +1550,8 @@ paths:
   /api/takes/{take}/status:
     get:
       tags: [cli]
-      summary: rushes status <take> --profile P --json (data = state.json)
-      description: Without `profile`, P is the profile of this server's newest running run for the take, else its most recently modified run folder, else `talking-head`.
+      summary: rushes status <take> --style P --json (data = state.json)
+      description: Without `profile`, P is the style of this server's newest running run for the take, else its most recently modified run folder, else `talking-head`.
       parameters: [{$ref: "#/components/parameters/take"}, {$ref: "#/components/parameters/profile"}]
       responses:
         "200":
@@ -1581,7 +1581,7 @@ paths:
   /api/takes/{take}/rerun:
     post:
       tags: [cli]
-      summary: rushes run <take> --profile P --force --only <stage> (a run, like POST /run)
+      summary: rushes run <take> --style P --force --only <stage> (a run, like POST /run)
       parameters: [{$ref: "#/components/parameters/take"}]
       requestBody:
         required: true
@@ -1596,7 +1596,7 @@ paths:
                 set: {type: array, items: {type: string, description: "KEY=VALUE; KEY from rushes.setkeys.SAFE_SET_KEYS only"}}
                 no_signoff: {type: boolean}
                 signoff: {const: true, description: "hands-on: the render waits for sign-off (review.signoff=true). Only true (else 400), not with no_signoff; no_signoff renders without"}
-                storyboard: {enum: [ask, auto], description: "who approves the storyboard before anything heavy starts (review.storyboard): a person, or the profile"}
+                storyboard: {enum: [ask, auto], description: "who approves the storyboard before anything heavy starts (review.storyboard): a person, or the style"}
       responses:
         "202": {$ref: "#/components/responses/RunStarted"}
         "400": {$ref: "#/components/responses/Error"}
@@ -1674,7 +1674,7 @@ paths:
   /api/takes/{take}/review-pack:
     get:
       tags: [cli]
-      summary: rushes review-pack <take> --profile P --json (R2; writes work/draft/review.json + review.md)
+      summary: rushes review-pack <take> --style P --json (R2; writes work/draft/review.json + review.md)
       parameters: [{$ref: "#/components/parameters/take"}, {$ref: "#/components/parameters/profile"}]
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
@@ -1682,7 +1682,7 @@ paths:
   /api/takes/{take}/style-match:
     get:
       tags: [cli]
-      summary: "rushes style-match <take> --profile P --json: {score, targets: [{metric, value, tolerance, measured, direction, keys}], measured, unmeasured, pack} (rebuilds the review pack it measures)"
+      summary: "rushes style-match <take> --style P --json: {score, targets: [{metric, value, tolerance, measured, direction, keys}], measured, unmeasured, pack} (rebuilds the review pack it measures)"
       parameters: [{$ref: "#/components/parameters/take"}, {$ref: "#/components/parameters/profile"}]
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
@@ -1699,10 +1699,10 @@ paths:
       summary: rushes feedback save <take> --file - (checks, then writes <take>/feedback.json; command "feedback save")
       description: |
         Checked before anything is written (400 with a fix otherwise): the rushes.feedback/1 schema, at most 1 MiB
-        (refused from Content-Length, or once the body passes it, before it is all read); an unknown profile is profile_invalid,
+        (refused from Content-Length, or once the body passes it, before it is all read); an unknown style is profile_invalid,
         each id once, each decision against the run's current review pack (work/draft/review.json, when there is one:
         the id exists, the action and fields suit its section, overlay params are reviewed keys of their owner),
-        move framing params, and the top-level `profile`: SAFE_SET_KEYS only, values valid for the profile schema.
+        move framing params, and the top-level `profile`: SAFE_SET_KEYS only, values valid for the style schema.
         With `rev` (from GET) nothing is written when another version was saved since: 409, `data.code` is `changed`.
         The answer has the new `rev`.
       parameters: [{$ref: "#/components/parameters/take"}, {$ref: "#/components/parameters/profile"}, {name: rev, in: query, schema: {type: string}}]
@@ -1717,7 +1717,7 @@ paths:
   /api/takes/{take}/feedback/apply:
     post:
       tags: [cli]
-      summary: rushes feedback apply <take> (maps feedback.json onto edits.json; starts no run). 409 while a run of the take (any profile) is live (edits.json is shared)
+      summary: rushes feedback apply <take> (maps feedback.json onto edits.json; starts no run). 409 while a run of the take (any style) is live (edits.json is shared)
       parameters: [{$ref: "#/components/parameters/take"}, {$ref: "#/components/parameters/profile"}]
       requestBody:
         content:
@@ -1729,7 +1729,7 @@ paths:
                     force: {type: boolean}
                     dry_run: {type: boolean, description: "write nothing; `effect` says what applying makes again and about how long"}
                     feedback: {type: object, description: "with dry_run: these decisions instead of the saved file"}
-                    during: {type: boolean, description: "while a run of the profile works: the run picks the saved decisions up (202, `waiting`: {id, kind, say, state}; GET .../live says when they are applied, or why not)"}
+                    during: {type: boolean, description: "while a run of the style works: the run picks the saved decisions up (202, `waiting`: {id, kind, say, state}; GET .../live says when they are applied, or why not)"}
                     profile: {type: string}
                   additionalProperties: false
                 - type: object
@@ -1753,7 +1753,7 @@ paths:
         the camera or the captions to a place, about the selected decision (id) or the playhead (at, output seconds).
         A named place for the captions becomes the nearest line there that stays clear of faces; one that would cover
         a face comes back with understood false and refused true, and message names the places that work.
-        With propose, what it does not understand goes to the profile's language model ([llm]); without one, message
+        With propose, what it does not understand goes to the style's language model ([llm]); without one, message
         says it was NOT applied.
       parameters: [{$ref: "#/components/parameters/take"}, {$ref: "#/components/parameters/profile"}]
       requestBody:
@@ -1769,9 +1769,9 @@ paths:
   /api/takes/{take}/storyboard:
     get:
       tags: [serve]
-      summary: "The storyboard of a take and profile: {state: none|ready, problem?, stamp, making, rev, newest, board, words, captions, files, log, approval, strategy, pictures, offers}"
+      summary: "The storyboard of a take and style: {state: none|ready, problem?, stamp, making, rev, newest, board, words, captions, files, log, approval, strategy, pictures, offers}"
       description: |
-        board is the proposal (rushes.storyboard/1) the person works on: the one an entry storyboard/<profile> of the log
+        board is the proposal (rushes.storyboard/1) the person works on: the one an entry storyboard/<style> of the log
         names, else the newest. newest is the newest proposal's rev; when it differs from rev a better version waits and
         ?rev= fetches it. Every version answered is kept in work/storyboard/boards/<rev>.json. words: part id ->
         {words: [[text, t0, t1]], before, after}; captions: part id -> [[t0, t1, text]], both in seconds of the recording.
@@ -1787,7 +1787,7 @@ paths:
         open|decided|handed|known, by, chosen, why, options: [{id, label, why, recommended, set, touches, seconds, keeps,
         loses, show, hear}], handed, clear, ...}. set, handed ("You decide") and rest ("Decide the rest for me") are changes to
         send to .../edits as they are; offer: {what, times, keys, own, name}|null: ask once whether this answer goes into
-        the profile (POST /api/profiles/{profile}/learn); again: a new brief is worth making the storyboard again for.
+        the style (POST /api/profiles/{profile}/learn); again: a new brief is worth making the storyboard again for.
         pictures: every file that can be laid over a part, [{file, kind: clip|still, seconds, of: this take|the style}].
         offers: pictures the storyboard could show and does not (src/rushes/storyboard/offers.py), [{id, of:
         style|folder, file, kind, part, n, word, from, hold, seconds, instead, set}]. set is what taking it sends to
@@ -1810,7 +1810,7 @@ paths:
         beats/<id>/end {t1} (inside the part's own times), order/<id> {rank}, title (text, at most 120 characters),
         beats/<id>/camera {camera: push-in|still}, beats/<id>/seen {seen: {kind, file, from, hold, start, more: [the
         pictures after it]} or {kind: filmed}}, offers/<id> {left: true}, brief (text), strategy/<decision> {choice, by: person|rushes} and
-        storyboard/<profile> {rev}. A change is {entry, to} or {entry, drop: true}. An operation has set, or undo naming an earlier operation; redo is an undo of the
+        storyboard/<style> {rev}. A change is {entry, to} or {entry, drop: true}. An operation has set, or undo naming an earlier operation; redo is an undo of the
         undo. Who and when are written by the server. A refused edit (400, message in plain words) leaves the log
         unchanged. Body at most 64 KiB (413).
       parameters: [{$ref: "#/components/parameters/take"}, {$ref: "#/components/parameters/profile"}]
@@ -1851,7 +1851,7 @@ paths:
     post:
       tags: [serve]
       summary: "rushes storyboard make in the background: {making} (202); stop: true ends it"
-      description: One per take and profile at a time; asked again while one is going, the answer is that one. Nothing is rendered.
+      description: One per take and style at a time; asked again while one is going, the answer is that one. Nothing is rendered.
       parameters: [{$ref: "#/components/parameters/take"}]
       requestBody:
         content:
@@ -1957,11 +1957,11 @@ paths:
         A message is a direction (feedback parse) or, when nothing reads it, a note at the playhead; either way a
         normal feedback.json entry, applied like feedback apply. The run takes no --from: the cache re-runs from
         rerun_from and keeps every stage before it. Sign-off is never chosen here: without signoff or no_signoff the
-        profile's review.signoff holds.
+        style's review.signoff holds.
         Studio may send mode with text (1 to 2000 characters). With ask, only a message and answer are recorded.
         The selected id may be board: followed by a part id for a storyboard question. With change, only the new
         direction is applied, with checked model proposals available when the rules do not understand it. With undo,
-        supply the saved reply id in undo and the original profile. Undo restores the affected values without starting
+        supply the saved reply id in undo and the original style. Undo restores the affected values without starting
         a run and refuses a conflicting later edit. The three modes return message, reply, rerun_from, next and run.
         The optional undoable flag on a reply is computed from a local undo record beside the Studio settings.
         With during: true a change or an undo said while a run works answers 202 with `waiting`; the run picks it up,
@@ -1995,7 +1995,7 @@ paths:
   /api/takes/{take}/versions:
     get:
       tags: [cli]
-      summary: "rushes version list <take> --profile P --json: every kept version {versions: [{n, version, at, run, summary, decisions, reverted_to, outputs, size_bytes, pinned}]}, oldest first"
+      summary: "rushes version list <take> --style P --json: every kept version {versions: [{n, version, at, run, summary, decisions, reverted_to, outputs, size_bytes, pinned}]}, oldest first"
       parameters: [{$ref: "#/components/parameters/take"}, {$ref: "#/components/parameters/profile"}]
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
@@ -2069,14 +2069,14 @@ paths:
   /api/takes/{take}/keep:
     get:
       tags: [cli]
-      summary: "rushes keep <take> --profile P --json (capability keep): what the person could keep from the finished video {rows: [{key, label, was, now, why, current, proposed, answer}], ask (accepted, something to keep, not answered or closed), accepted, own (false: a built-in, only a copy can be saved), copy_name, rev, blocked_by_lock, picture}; writes nothing"
+      summary: "rushes keep <take> --style P --json (capability keep): what the person could keep from the finished video {rows: [{key, label, was, now, why, current, proposed, answer}], ask (accepted, something to keep, not answered or closed), accepted, own (false: a built-in, only a copy can be saved), copy_name, rev, blocked_by_lock, picture}; writes nothing"
       parameters: [{$ref: "#/components/parameters/take"}, {$ref: "#/components/parameters/profile"}]
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "400": {$ref: "#/components/responses/Error"}
     post:
       tags: [cli]
-      summary: "rushes keep <take> --always K --video K --again K [--as NAME] --rev R, or --close: {profile, file, written, undo (the version to restore to go back), answers}. Only the always rows are written, into the profile in use or a new one called name; close saves nothing and the question is not asked again for this video"
+      summary: "rushes keep <take> --always K --video K --again K [--as NAME] --rev R, or --close: {profile, file, written, undo (the version to restore to go back), answers}. Only the always rows are written, into the style in use or a new one called name; close saves nothing and the question is not asked again for this video"
       parameters: [{$ref: "#/components/parameters/take"}, {$ref: "#/components/parameters/profile"}]
       requestBody:
         required: true
@@ -2089,7 +2089,7 @@ paths:
                 profile: {type: string}
                 answers: {type: object, additionalProperties: {enum: [always, video, again]}}
                 rev: {type: string, description: "the rev of the list the answers are for; needed with answers"}
-                name: {type: string, description: "write into a new profile of this name, built on the one in use"}
+                name: {type: string, description: "write into a new style of this name, built on the one in use"}
                 close: {type: boolean}
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
@@ -2098,14 +2098,14 @@ paths:
   /api/takes/{take}/signoff:
     get:
       tags: [cli]
-      summary: rushes signoff status <take> --profile P --json
+      summary: rushes signoff status <take> --style P --json
       parameters: [{$ref: "#/components/parameters/take"}, {$ref: "#/components/parameters/profile"}]
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
   /api/takes/{take}/signoff/{group}:
     post:
       tags: [cli]
-      summary: rushes signoff <cut|look|package> <take> --profile P [--note] [--sample] --json
+      summary: rushes signoff <cut|look|package> <take> --style P [--note] [--sample] --json
       parameters:
         - {$ref: "#/components/parameters/take"}
         - {name: group, in: path, required: true, schema: {enum: [cut, look, package]}}
@@ -2142,7 +2142,7 @@ paths:
         work/peaks.json), else the take's own audio before any mix exists: the run's work/voice.wav, else
         work/ingest.json's audio_file or main with its audio_track, else the take's files chosen as ingest does
         ([ingest] audio / main globs, the largest video that is not cam*, screen*, program*, then the other videos and
-        audio files; the profile's ingest.audio_track picks the stream). Source peaks are cached as
+        audio files; the style's ingest.audio_track picks the stream). Source peaks are cached as
         work/peaks/source-<key>.json (key: file, size, mtime, stream), the run folder made if needed without following
         a link. source names the file read (out/master.mp4, work/draft/draft.mp4, work/voice.wav or a take file name).
         404 with the message "no audio track" when the take has no file with an audio stream.
@@ -2222,7 +2222,7 @@ paths:
     get:
       tags: [media]
       summary: The track the full edit would play for a mood, to hear before the music is decided; HEAD too, with Range
-      description: "profile: what the profile asks for. The file is found by the audio step's own rule from the profile's
+      description: "`profile`: what the style asks for. The file is found by the audio step's own rule from the style's
         library and the starter pack; the address never names a path."
       parameters:
         - {$ref: "#/components/parameters/take"}
@@ -2475,7 +2475,7 @@ components:
               offset: {type: number, description: "sync offset in seconds from ingest (file time = master time + offset)"}
               video_delay_ms: {type: number, description: "picture-only delay in milliseconds; positive selects a later frame while audio stays on the offset clock"}
               video_delay_source: {enum: [measured, override, none], description: "how ingest chose video_delay_ms"}
-        profiles: {type: array, items: {type: string}, description: profiles that have a run folder (_rushes/<profile>)}
+        profiles: {type: array, items: {type: string}, description: styles that have a run folder (_rushes/<style>)}
         runs:
           type: array
           items:
@@ -2506,7 +2506,7 @@ components:
         retry_model: {type: boolean, description: "make again only the parts the built-in rules made because the local model did not answer (a stage's without_model in the status), and what is made from them"}
         no_signoff: {type: boolean}
         signoff: {const: true, description: "hands-on: the render waits for sign-off (review.signoff=true). Only true (else 400), not with no_signoff; no_signoff renders without"}
-        storyboard: {enum: [ask, auto], description: "who approves the storyboard before anything heavy starts (review.storyboard): a person, or the profile"}
+        storyboard: {enum: [ask, auto], description: "who approves the storyboard before anything heavy starts (review.storyboard): a person, or the style"}
     Status:
       type: object
       required: [schema, take, profile, stages]
@@ -2583,4 +2583,4 @@ components:
           items: {type: object, properties: {t: {type: number}, text: {type: string}}}
         profile:
           type: object
-          description: "per-take profile values (SAFE_SET_KEYS only), e.g. captions.position from the captions band"
+          description: "per-take style values (SAFE_SET_KEYS only), e.g. captions.position from the captions band"

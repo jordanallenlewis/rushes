@@ -31,7 +31,7 @@ pass and manual caption edits still apply last. Without RapidOCR the transcript 
 
 ## Why this tool
 
-- **whisper.cpp** (MIT, Whisper weights MIT) runs on every hardware profile and is the default when a model is configured. `large-v3-turbo` is the recommended model. When the words will not be CTC-aligned (`transcribe.align` resolves to `none`), Rushes asks whisper-cli for DTW token times (`-dtw <preset>` from the model file name, with `-nfa`, since whisper.cpp v1.9.6 turns DTW off when flash attention is on): on 120 s of the public-domain NASA interview (small.en) word starts moved from a median 320 ms (p90 965 ms) to 160 ms (p90 370 ms) off the CTC onsets. A model file whose name does not say which Whisper it is (no `ggml-small.en.bin`-style name) keeps the heuristic times, with a log line.
+- **whisper.cpp** (MIT, Whisper weights MIT) runs with every hardware preset and is the default when a model is configured. `large-v3-turbo` is the recommended model. When the words will not be CTC-aligned (`transcribe.align` resolves to `none`), Rushes asks whisper-cli for DTW token times (`-dtw <preset>` from the model file name, with `-nfa`, since whisper.cpp v1.9.6 turns DTW off when flash attention is on): on 120 s of the public-domain NASA interview (small.en) word starts moved from a median 320 ms (p90 965 ms) to 160 ms (p90 370 ms) off the CTC onsets. A model file whose name does not say which Whisper it is (no `ggml-small.en.bin`-style name) keeps the heuristic times, with a log line.
 - **faster-whisper** (MIT) is the Python fallback: CPU int8, or CUDA float16. A remainder window under 2 mel frames at the end of the audio (left when a segment ends just before the end) is too short to align and gets no words.
 - **Sidecar** lets you reuse a transcript you already trust.
 
@@ -45,7 +45,9 @@ Alternatives:
 
 Whisper models tend to drop fillers and repeats, so filler handling does not rely on the text alone. See [retakes](retakes.md).
 
-## Profile keys it reads
+<a id="profile-keys-it-reads"></a>
+
+## Style keys it reads
 
 `[transcribe]`, `hardware.accel`, and `lint.proper`.
 
@@ -53,7 +55,7 @@ Whisper models tend to drop fillers and repeats, so filler handling does not rel
 |---|---|---|
 | `transcribe.engine` | `"auto"` | `auto` uses a sidecar file if present, else whisper.cpp (when `whisper-cli` and a model are configured), else faster-whisper, else none. Also `whisper.cpp`, `faster-whisper`, `sidecar`, `none`. |
 | `transcribe.model` | `"small"` | faster-whisper model name (tiny, base, small, medium, large-v3, large-v3-turbo, distil-*). |
-| `transcribe.english_only` | `true` | With `transcribe.language = en`, faster-whisper loads the English-only model of `tiny`, `base`, `small` or `medium` (`small` -> `small.en`; on a generated names-heavy clip with the same vocabulary its word error rate was 0.214 against 0.286). `false`: the multilingual model as named. `transcribe.json` `model` says which ran. Every model name the built-in profiles load is pinned to a Hugging Face commit, so a run gets the weights Rushes was tested with. |
+| `transcribe.english_only` | `true` | With `transcribe.language = en`, faster-whisper loads the English-only model of `tiny`, `base`, `small` or `medium` (`small` -> `small.en`; on a generated names-heavy clip with the same vocabulary its word error rate was 0.214 against 0.286). `false`: the multilingual model as named. `transcribe.json` `model` says which ran. Every model name the built-in styles load is pinned to a Hugging Face commit, so a run gets the weights Rushes was tested with. |
 | `transcribe.whisper_cpp_model` | `""` | Path to a ggml model for whisper.cpp. The environment variable `RUSHES_WHISPER_MODEL` overrides it. |
 | `transcribe.language` | `"en"` | Spoken language code, or `auto`. |
 | `transcribe.sign_names` | `true` | Use camera signs for English names with `rushes[ocr]`. Set to `false` to skip the picture pass. |
@@ -200,12 +202,12 @@ whisper.cpp uses whatever backend the `whisper-cli` binary was built with; Rushe
 ## How to drive it
 
 ```
-rushes run <take> --profile talking-head --only transcribe
-rushes run <take> --profile talking-head --set transcribe.engine=faster-whisper --set transcribe.model=large-v3-turbo --only transcribe
-rushes run <take> --profile talking-head --set transcribe.sentence_gap=1.2 --only transcribe
+rushes run <take> --style talking-head --only transcribe
+rushes run <take> --style talking-head --set transcribe.engine=faster-whisper --set transcribe.model=large-v3-turbo --only transcribe
+rushes run <take> --style talking-head --set transcribe.sentence_gap=1.2 --only transcribe
 ```
 
-To use your own transcript, put `transcript.json` (or `.srt`, `.vtt`) in the take folder. To fix a misheard name everywhere, add it to `lint.proper` in the profile.
+To use your own transcript, put `transcript.json` (or `.srt`, `.vtt`) in the take folder. To fix a misheard name everywhere, add it to `lint.proper` in the style.
 
 ## How to update the tool
 

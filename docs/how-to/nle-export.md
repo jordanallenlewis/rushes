@@ -11,7 +11,7 @@ After a run (the master does not need to be rendered again):
 rushes export my-take --format premiere   # or resolve, fcp, kdenlive
 ```
 
-This writes `my-take/_rushes/<profile>/out/timeline-<format>.zip` (`--zip PATH` puts it elsewhere). Unzip it anywhere
+This writes `my-take/_rushes/<style>/out/timeline-<format>.zip` (`--zip PATH` puts it elsewhere). Unzip it anywhere
 and open the timeline in the editor; every path in it is relative to the zip's folder:
 
 | In the zip | What it is |

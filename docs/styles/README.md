@@ -18,11 +18,12 @@ somebody. They differ in what you see and hear, not only in colour.
 
 ## Use one
 
-The files are in [examples/styles](../../examples/styles/). Download one, then:
+The files are in [examples/styles](../../examples/styles/). Their names end in `.rushes-profile.toml`, the old ending of a
+style file; it works like the new one, `.rushes-style.toml`. Download one, then:
 
 ```bash
-rushes run ./my-take --profile talk-to-camera.rushes-profile.toml     # use it as it is
-rushes profile import talk-to-camera.rushes-profile.toml              # or add it to your own styles, to change it
+rushes run ./my-take --style talk-to-camera.rushes-profile.toml       # use it as it is
+rushes style import talk-to-camera.rushes-profile.toml                # or add it to your own styles, to change it
 ```
 
 The files come without a [lock](../reference/shared-styles.md#the-lock), so a style follows the version of Rushes you
@@ -32,11 +33,11 @@ with and without one.
 ## Your own pictures
 
 Three styles get much of their look from pictures laid over the voice: product demo, voice over pictures and travel
-day. Put the clips into the take folder and name them in a profile of your own that builds on the style:
+day. Put the clips into the take folder and name them in a style of your own that builds on it:
 
 ```toml
 # my-kettle.toml
-extends = "product-demo"   # after `rushes profile import product-demo.rushes-profile.toml`
+extends = "product-demo"   # after `rushes style import product-demo.rushes-profile.toml`
 
 [broll.inserts]
 dial = { file = "insert-dial*", kind = "footage", phrases = ["turn the dial"] }
@@ -63,7 +64,7 @@ dial = { file = "insert-dial*", kind = "footage", phrases = ["turn the dial"] }
 
 - **The length of the video does not travel.** `cut.target_s` belongs to one video. How long a shot lasts
   (`cut.shot_min_s`, `cut.shot_max_s`) is part of a style and does.
-- **Your own pictures do not travel.** Name them in your own profile, as [above](#your-own-pictures).
+- **Your own pictures do not travel.** Name them in your own style, as [above](#your-own-pictures).
 - **Music.** A style asks for a mood, not for one track. Without a music library of your own that is always a track that
   comes with Rushes; with one, the best fit of all of them plays.
 - **A cover needs a title.** Rushes takes it from what is said. Where nobody speaks, set `package.title`; otherwise the
@@ -77,10 +78,10 @@ dial = { file = "insert-dial*", kind = "footage", phrases = ["turn the dial"] }
 compares all 45 pairs. It fails when two styles differ in fewer than four of these five: shape of the captions, colour
 of the picture, rhythm of the cut, framing, thumbnail. Other caption colours alone never count.
 
-The files are in `examples/styles` and not among the built-in profiles for three reasons. A shared style may not carry
-the name of a built-in profile, and every shared style builds on one. A built-in profile is a promise that other
+The files are in `examples/styles` and not among the built-in ones for three reasons. A shared style may not carry
+the name of a built-in one, and every shared style builds on one. What is built in is a promise that other
 styles depend on, while a starter style may improve at any time. And the same files can be the first styles of a hub
 (see [the design](../design/plans/profile-sharing.md#13-risks)).
 
-Files are written by `rushes profile export` and hold no comments, so the reasons live on these pages. There are no lock
+Files are written by `rushes style export` and hold no comments, so the reasons live on these pages. There are no lock
 files: a lock keeps an old look alive after an update, and these files are tested with the version they come with.

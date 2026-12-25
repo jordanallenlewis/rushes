@@ -88,7 +88,7 @@
      attribute on this section and restore the nav link above. -->
 <section id="see" hidden><div class="wrap">
   <div class="kicker">See it</div>
-  <h2>One take, one profile.</h2>
+  <h2>One take, one style.</h2>
   <p class="lead">The raw take on the left, the same take after <code>rushes run</code> on the right. Retakes, a filler and the
   talk aimed at the editor are gone, captions are burned in, and the loudness lands on the platform target.</p>
   <!-- Swap the clips by replacing assets/see/before.mp4, after.mp4 and their .jpg posters; keep the names. -->
@@ -103,7 +103,7 @@
     </figure>
   </div>
   <div class="ba-actions"><button type="button" class="btn" id="both">Play both</button>
-    <span class="credit">Placeholder clip: a synthetic, CC0 sample take, run on a CPU with the stock talking-head profile.</span></div>
+    <span class="credit">Placeholder clip: a synthetic, CC0 sample take, run on a CPU with the stock talking-head style.</span></div>
 </div></section>
 
 <section id="replay"><div class="wrap">
@@ -127,7 +127,7 @@
     <div class="sr" role="status" id="live"></div>
   </div>
   <div class="decisions" id="decisions"></div>
-  <p class="note"><b>Stages left off by this profile</b> (hatched above) need a GPU for speed: subject matte, background blur, skin evening, B-roll and cards. Turn them on in your own profile.</p>
+  <p class="note"><b>Stages left off by this style</b> (hatched above) need a GPU for speed: subject matte, background blur, skin evening, B-roll and cards. Turn them on in your own style.</p>
 </div></section>
 
 <section id="features"><div class="wrap">
@@ -151,12 +151,12 @@
       <li>Footage stays on your machines.</li></ul></div>
     <div class="card"><h3>Hands-on or hands-off</h3>
       <p><span class="tag">guided</span><span class="tag">hands-on</span><span class="tag">hands-off</span></p>
-      <ul><li>Hands-off: the agent does the whole run from your profile.</li>
-      <li>Guided: it stops only where your profile asks for a sign-off.</li>
+      <ul><li>Hands-off: the agent does the whole run from your style.</li>
+      <li>Guided: it stops only where your style asks for a sign-off.</li>
       <li>Hands-on: you review each decision. Every cut, caption and graphic carries an id you can keep, change or reject.</li></ul></div>
   </div>
   <div class="two">
-    <div class="card"><h3>One profile per video type</h3><p>Talking head, screen tutorial, podcast, vlog, gameplay, vertical short. One TOML file holds the pacing, captions, sound, look and outputs. Change a key; only what depends on it re-runs.</p></div>
+    <div class="card"><h3>One style per video type</h3><p>Talking head, screen tutorial, podcast, vlog, gameplay, vertical short. One TOML file holds the pacing, captions, sound, look and outputs. Change a key; only what depends on it re-runs.</p></div>
     <div class="card"><h3>Agent-drivable</h3><p>Every command is non-interactive, every result is a file, every model output is checked by code. Ships a skill so your agent can run it end to end, and a web studio to follow along.</p></div>
   </div>
 </div></section>
@@ -175,11 +175,11 @@ sudo apt install ffmpeg pipx &amp;&amp; pipx ensurepath
 pipx install "rushes[asr,align]"
 rushes models fetch --core
 rushes doctor
-rushes run ./my-take --profile talking-head</div>
+rushes run ./my-take --style talking-head</div>
     <p>The sample take in the repository turns into a captioned master, a vertical short and thumbnails in about a minute on a laptop CPU.</p></div>
   <div class="pane" id="p-gpu" role="tabpanel" aria-labelledby="t-gpu" hidden><div class="code"><button type="button" class="copy">Copy</button>pipx install "rushes[asr,align,matte,face,cuda]"
 rushes doctor                 <span class="c"># shows the GPU and the encoders that work</span>
-rushes run ./my-take --profile talking-head --hardware nvidia</div>
+rushes run ./my-take --style talking-head --hardware nvidia</div>
     <p>AMD (ROCm, Vulkan), Intel (QSV, OpenVINO) and Apple (Metal, CoreML) presets work the same way. See the hardware guide.</p></div>
   <div class="pane" id="p-rem" role="tabpanel" aria-labelledby="t-rem" hidden><div class="code"><button type="button" class="copy">Copy</button><span class="c"># on the GPU machine (same Rushes version)</span>
 python -m rushes.worker serve --host GPU_HOST_IP --port 8792 --token-file worker-token \
@@ -193,7 +193,7 @@ rushes run ./my-take</div>
     <a href="https://github.com/jordanallenlewis/rushes#install">Install docs</a>
     <a href="https://github.com/jordanallenlewis/rushes/blob/main/docs/hardware.md">Hardware guide</a>
     <a href="https://github.com/jordanallenlewis/rushes/blob/main/docs/remote-workers.md">Remote workers</a>
-    <a href="https://github.com/jordanallenlewis/rushes/blob/main/docs/profiles.md">Profiles</a>
+    <a href="https://github.com/jordanallenlewis/rushes/blob/main/docs/profiles.md">Styles</a>
     <a href="https://github.com/jordanallenlewis/rushes/blob/main/ROADMAP.md">Roadmap</a>
     <a href="https://github.com/jordanallenlewis/rushes/blob/main/CONTRIBUTING.md">Contributing</a>
     <a href="https://github.com/jordanallenlewis/rushes">GitHub</a>

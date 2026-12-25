@@ -18,7 +18,7 @@ Store: `$RUSHES_MODELS`, else `<user cache>/models/<id>/` (`$XDG_CACHE_HOME/rush
 
 A fresh install has no models. The **core set** (`core_set: true` in the registry) is the permissively licensed
 models a default run uses: face finding (`yunet`, `mediapipe-face-detector`), face landmarks
-(`mediapipe-face-landmarker`), the MediaPipe segmenters (21 MB together) and the word aligner the built-in profiles'
+(`mediapipe-face-landmarker`), the MediaPipe segmenters (21 MB together) and the word aligner the built-in styles'
 filler and false-start cuts need (`wav2vec2-base-960h-onnx`, 378 MB; it also needs the `align` extra). About 400 MB in
 all. `rushes models fetch --core` fetches all of them, and `rushes doctor` prints that command while any is missing
 (and whether filler cuts can run).
@@ -27,7 +27,7 @@ all. `rushes models fetch --core` fetches all of them, and `rushes doctor` print
 missing (analyze finds no face engine; transcribe cannot align the words for filler cuts; the thumbnail cut-out has no
 BiRefNet model and no remote worker offers it),
 the run logs one `WARNING` per run naming the command, and emits a `notice` event (`kind`, `message`, `fix`,
-`models`) the GUI can show with a fix button. To fetch instead, set `models.auto_fetch_core = true` in the profile:
+`models`) the GUI can show with a fix button. To fetch instead, set `models.auto_fetch_core = true` in the style:
 the model is fetched on first need (verified as usual, with progress events), permissive models only. That covers the
 core set and the thumbnail cut-out's BiRefNet model (`birefnet-general-lite`, 224 MB, not in the core set).
 
@@ -72,7 +72,7 @@ propose, tier by tier, and code validates every proposal:
    another machine. Only a well-formed OpenAI-compatible model list (`{"data": [{"id": ...}]}`, at least one model)
    counts, so another service on one of those ports is ignored. The first detection in a run logs the server's URL
    and model id, so you can see where transcripts go. In agent sessions (`RUSHES_AGENT_GUARD=1`) there is no
-   detection: a local model is used only when the profile names it (`llm.provider = "openai-compatible"`). The local tier
+   detection: a local model is used only when the style names it (`llm.provider = "openai-compatible"`). The local tier
    uses `llm.local_model`, else the first model the server lists. It never reads `llm.api_key_env` and sends no
    authorization header.
 3. **Hosted.** `openai` or `anthropic`, only when `llm.provider` names one (the key comes from the environment
@@ -125,7 +125,7 @@ A small instruct model is enough for chapter titles and title variants; for exam
 
 ```
 llama-server -m <model>.gguf --host 127.0.0.1 --port 8080
-rushes run <take> --profile talking-head          # detected; plan.json text_tier says "local"
+rushes run <take> --style talking-head            # detected; plan.json text_tier says "local"
 ```
 
 ### Replaying model decisions
@@ -178,7 +178,7 @@ In Review, open **Draft suggestions**. Jump to a time, dismiss a finding, add a 
 correction. Apply uses the existing feedback path. One review runs per draft, with at most two service attempts
 and no automatic re-render. Sampling can miss brief faults. The regular QA gates still check the finished edit.
 
-The equivalent local profile is
+The equivalent local style is
 
 ```toml
 [llm]
@@ -197,7 +197,7 @@ is added to `work/ai_jobs.json` at once.
 ### Editing skills
 
 Rushes puts the bundled instructions for each job in the system message. The transcript and images stay
-in the user message. The job instructions, output format and profile take priority over a skill. No example
+in the user message. The job instructions, output format and style take priority over a skill. No example
 authorizes an unsupported claim. The `notes` job uses the video editing and caption guides for reviewer
 feedback, typed directions and style requests that the built-in rules could not interpret.
 
@@ -235,7 +235,7 @@ directory or reinstall Rushes.
 
 ### Measuring the order
 
-Run `uv run python scripts/bench_jobs.py --profile talking-head` from the source tree. Substitute a profile
+Run `uv run python scripts/bench_jobs.py --style talking-head` from the source tree. Substitute a style
 with routing enabled to test its permitted services. External calls can use account credit. With routing
 unset the benchmark uses only a detected local server and synthetic inputs, including test pictures.
 Each job table compares correct answers in both choice orders, mean seconds and mean text bytes per
@@ -245,16 +245,16 @@ services, the report excludes that version for that form and job. If that would 
 Rushes keeps its full assignment. The normal disclosure gate still applies.
 The command writes the date, versions, scores and
 recommended order to `src/rushes/data/job-order.json`. Pass one or more QA report paths instead of
-`--profile` to rank by the fraction of submitted proposals that passed validation. Use `--output FILE` to
+`--style` to rank by the fraction of submitted proposals that passed validation. Use `--output FILE` to
 inspect a result without changing the order used by this checkout.
 
-Rushes ships without measured scores, so until you run the profile benchmark your own order applies. Without
+Rushes ships without measured scores, so until you run this benchmark your own order applies. Without
 arguments the command scores two offline controls (shortest answer and first answer) to check the scoring itself.
 Write that result to another file with `--output`. A small benchmark can check basic choices, but it cannot predict how a viewer will like an edit.
 
 ### Measuring what a skill does to a storyboard
 
-`uv run python scripts/bench_skills.py TAKE:PROFILE ... --out DIR` makes two storyboards of each recording with the local
+`uv run python scripts/bench_skills.py TAKE:STYLE ... --out DIR` makes two storyboards of each recording with the local
 model, one with and one without the skills under test (default: those of agent-video-editor). The same model then compares
 them without skills and without being told which is which, once in each order. Only a storyboard preferred in both orders
 wins. No service outside this computer is asked. Run it again with the same `--out` to continue or to add recordings, and
@@ -286,7 +286,7 @@ The co-pilot is off by default. Off starts no co-pilot program and sends no data
 Other stage settings still apply. Try a full run with a local model first.
 
 In Studio, choose **Off**, **Advise** or **Run it** on the last step of a new project or on the **Run**
-tab. Studio remembers the choice for that project. If the control is unavailable, check the profile’s
+tab. Studio remembers the choice for that project. If the control is unavailable, check the style’s
 allowed services and local model under **Settings → AI services**.
 
 After the run, open **Review → [Agent](how-to/agent-panel.md) → Co-pilot**. Expand **Edit brief** for the full plan. Select a critic’s
@@ -294,8 +294,8 @@ time to jump to that moment in the player. **Apply** and **Undo** change one edi
 your pending feedback alone. Run again with the co-pilot off to update the video.
 
 ```sh
-rushes run examples/sample-take --profile talking-head --copilot advise
-rushes run examples/sample-take --profile talking-head --copilot run-it
+rushes run examples/sample-take --style talking-head --copilot advise
+rushes run examples/sample-take --style talking-head --copilot run-it
 ```
 
 **Advise** leaves your decisions alone. Read `copilot` in `out/qa.json` or the run's `--json` output for the

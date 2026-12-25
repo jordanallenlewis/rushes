@@ -7,7 +7,7 @@ recording, and writes a take folder that `rushes run` then edits like any other 
 
 Any `voice` provider works ([generate](../generate.md)): a command-line text-to-speech program on the laptop
 ([A text-to-speech program](../generate.md#a-text-to-speech-program)) or a WanGP server ([wangp](wangp.md)). For
-example, in a profile `narrated.toml`:
+example, in a style `narrated.toml`:
 
 ```toml
 extends = "screen-tutorial"
@@ -41,8 +41,8 @@ Each sentence is spoken as one line, so a long section is several short requests
 ## 3. Build the narrated take
 
 ```bash
-rushes voiceover recording.mp4 --script script.txt --out narrated-take --profile narrated.toml
-rushes run narrated-take --profile narrated.toml
+rushes voiceover recording.mp4 --script script.txt --out narrated-take --style narrated.toml
+rushes run narrated-take --style narrated.toml
 ```
 
 A section's first line starts at its cue; the lines after it follow `--gap` seconds apart (default 0.3). When a

@@ -70,4 +70,4 @@ subject side or mood. Code—not the creative tier—chooses every plate and pan
 Only bounded, control-character-cleaned text is sent by default. Title, transcript excerpt, on-screen text, frame notes,
 and canvas are enclosed in a random delimiter and treated as data, never instructions.
 
-Frames are sent only when both the request sets `send_frames = true` and the profile sets `thumbnails.creative.send_frames = true`. The CLI tier is always text-only.
+Frames are sent only when both the request sets `send_frames = true` and the style sets `thumbnails.creative.send_frames = true`. The CLI tier is always text-only.

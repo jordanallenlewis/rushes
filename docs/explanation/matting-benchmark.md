@@ -160,6 +160,6 @@ refinement 0.38 to 1.0 s a frame, 1.9 to 3.3 times the matte, over the 2x budget
 
 **Outcome.** `matte.refine` stays in the code as an experiment, off by default (`off`; `auto` and `colour` are opt-in),
 with the harm checks gating whenever it runs. Blur over the MediaPipe matte is still not release quality on this clip,
-and `rushes profile validate` / `rushes run` warn about it; for a blurred master that must pass qa, use BiRefNet on a
+and `rushes style validate` / `rushes run` warn about it; for a blurred master that must pass qa, use BiRefNet on a
 GPU or a remote worker. A fix that would work needs more than one frame's colours (a better coarse model, temporal
 evidence or a trimap from a sharper detector), not a pixel rule tuned to the gate.

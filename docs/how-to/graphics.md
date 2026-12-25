@@ -28,7 +28,7 @@ warns (a `notice` event with the fix) and skips the cards with the reason; `rush
 
 ## 2. Turn graphics on
 
-All built-in profiles leave cards and lower thirds off. Enable graphics and choose the items you want.
+All built-in styles leave cards and lower thirds off. Enable graphics and choose the items you want.
 
 ```toml
 [graphics]
@@ -81,7 +81,7 @@ end_card = { template = "end-card/clean", title = "Thanks for watching", subtitl
   API cannot place end-screen elements, so `out/meta.json` `end_screen` lists each element's position and size (as a
   percentage of the frame) and the start and end time, and `rushes publish` prints them as a checklist for YouTube
   Studio (Editor > End screen). qa's `end_screen_clear` gate checks the length, that the title and subtitle show in full (they wrap to at most two lines each and step down a size to fit the band; nothing is shortened), the text and the face (over a plain surface it measures the rendered
-  clip's opacity under the elements). The example channel profile `examples/profiles/example-tutorials.toml` turns it on.
+  clip's opacity under the elements). The example channel style `examples/profiles/example-tutorials.toml` turns it on.
 - **Title card**: `title_card = { template = "title-card/clean", title = "...", subtitle = "...", hold = 3.5 }` opens
   the video. With `lower_third.at = "after_title"` the lower third waits for the first sentence after it.
 - **Stat callouts**: a big figure and a label when a number is spoken, at its first mention that can be shown:
@@ -116,7 +116,7 @@ end_card = { template = "end-card/clean", title = "Thanks for watching", subtitl
   that would meet another card waits for the section's next sentence. qa's `phrase_cards` gate checks the words, the
   accent and that the card stays clear of the face, the caption band and the title-safe margins.
 
-Add a card at a specific sentence without touching the profile with `edits.json`:
+Add a card at a specific sentence without touching the style with `edits.json`:
 
 ```json
 {"overlays": [{"sid": 7, "kind": "link-card", "params": {"label": "Source code", "url": "https://example.org/code"}}]}
@@ -125,7 +125,7 @@ Add a card at a specific sentence without touching the profile with `edits.json`
 ## 3. Brand it
 
 ```toml
-# brand.toml (the profile says brand = "brand.toml")
+# brand.toml (the style says brand = "brand.toml")
 [brand]
 name = "My Show"
 font = "Inter"
@@ -169,7 +169,7 @@ palette = ["#f2c14e", "#ededef", "#8b8b95"]   # the stroke's colours; empty: the
   are drawn by the built-in renderer. With `graphics.engine = "graphics/cinetic"` the run says so once per card
   kind (a `notice`); it never fails because of it.
 - **Without Cinetic** the built-in renderer draws the cards, and `out/features.json` `tools` says so with the install
-  command. A profile that names `graphics/cinetic` gets a `notice` too. To keep the built-in look, set
+  command. A style that names `graphics/cinetic` gets a `notice` too. To keep the built-in look, set
   `graphics.engine = "graphics/hyperframes"`.
 
 Credit: Cinetic is MIT licensed, copyright Leonxlnx; see its LICENSE in your install.

@@ -31,7 +31,7 @@ transcribes the audio itself once you install `rushes[asr]`).
 ## 3. Run it
 
 ```bash
-rushes run examples/sample-take --profile talking-head
+rushes run examples/sample-take --style talking-head
 ```
 
 Each stage prints one line as it starts and finishes. On a laptop CPU the whole run takes well under a minute. The results
@@ -56,7 +56,7 @@ that fails a gate.
 
 ```bash
 cat examples/sample-take/_rushes/talking-head/work/transcript.txt
-rushes review examples/sample-take --profile talking-head
+rushes review examples/sample-take --style talking-head
 ```
 
 `transcript.txt` lists every sentence with its id and source times; `work/edl.json` says which were cut
@@ -71,14 +71,14 @@ Keep a sentence the retake detector cut, or cut one it kept, with an `edits.json
 
 ```bash
 echo '{"keep": [5], "cut": [7]}' > examples/sample-take/edits.json
-rushes run examples/sample-take --profile talking-head
+rushes run examples/sample-take --style talking-head
 ```
 
 Only the stages that read the edits and the ones downstream re-run; ingest, analysis, transcription and the retake
-analysis come from the cache. The same goes for a profile change:
+analysis come from the cache. The same goes for a style change:
 
 ```bash
-rushes run examples/sample-take --profile talking-head --set cut.max_pause=0.5
+rushes run examples/sample-take --style talking-head --set cut.max_pause=0.5
 ```
 
 re-runs the cut and everything after it, nothing before. Delete `edits.json` to go back.
@@ -86,12 +86,12 @@ re-runs the cut and everything after it, nothing before. Delete `edits.json` to 
 ## 6. Make it yours
 
 ```bash
-rushes profile new my-show --extends talking-head
-rushes profile explain my-show --keys cut
+rushes style new my-show --extends talking-head
+rushes style explain my-show --keys cut
 ```
 
 `profiles/my-show.toml` starts empty except for `extends`: add only what differs (`[cut] max_pause`, `[captions]`,
-`[audio] target_lufs` ...). Every key is in the [profile reference](../profile-reference.md).
+`[audio] target_lufs` ...). Every key is in the [style reference](../profile-reference.md).
 
 ## Where next
 

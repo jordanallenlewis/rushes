@@ -1,42 +1,51 @@
-# Profiles
+# Styles
 
-A profile is one human-editable TOML file per video type. It holds everything that makes that kind of video look and
-feel right: which stages run, how aggressive the cut is, caption style, sound targets, the look, thumbnails, shorts,
+<a id="profiles"></a>
+
+A style is one human-editable TOML file per video type. It holds everything that makes that kind of video look and
+feel right: which stages run, how aggressive the cut is, how captions look, sound targets, the look, thumbnails, shorts,
 packaging and publishing defaults. Creators iterate on one file per format; agents tune a format by editing that file,
 never code.
+
+Styles used to be called profiles, and what you have keeps working. `rushes style ...`, `--style` and `--style-path`
+are the commands of today. The old names of them, `rushes profile ...`, `--profile` and `--profile-path`, still work.
+Files that end in the old `.rushes-profile.toml` open as before, and the files and
+folders you have stay where they are (`~/.config/rushes/profiles`). Setting names and JSON fields have not changed.
 
 ## Layering
 
 ```text
 built-in base.toml
   <- extends chain (e.g. vlog extends talking-head)
-    <- your profile
+    <- your style
       <- --hardware preset (cpu, nvidia, amd, intel, apple)
         <- --set key=value overrides (one run only)
-brand.toml fills [brand_values]: fonts, colours, logo, links, credits (shared by all of a creator's profiles)
+brand.toml fills [brand_values]: fonts, colours, logo, links, credits (shared by all of a creator's styles)
 platforms = ["youtube", "shorts"] loads platform specs used by QA, captions safe zones and packaging
 ```
 
-Only write what differs. `rushes profile explain <name>` prints every effective value and the file it came from.
+Only write what differs. `rushes style explain <name>` prints every effective value and the file it came from.
 
 Tables keyed by entry name merge across layers: `broll.inserts`, `graphics.callouts`, `graphics.links`,
 `lint.proper` and `style.targets`. A child that adds `[broll.inserts.extra]` keeps every insert its parent defines;
 an entry of the same name replaces the parent's entry whole (it is not merged key by key), and an empty entry
-(`[broll.inserts.old]` with nothing under it, or `old = {}`) removes the parent's one. `profile explain` names the
+(`[broll.inserts.old]` with nothing under it, or `old = {}`) removes the parent's one. `style explain` names the
 file of each entry. The single-setting tables (`graphics.lower_third`, `graphics.title_card`, `graphics.end_card`,
 `graphics.end_screen`) are one value each: a layer that sets one replaces it whole. `--set` always replaces a table
 whole, so `--set 'broll.inserts={}'` turns every insert off for one run.
 
-Prefix an inheritance target with `builtin:` when it must resolve to the profile shipped with Rushes, regardless of
+Prefix an inheritance target with `builtin:` when it must resolve to the style shipped with Rushes, regardless of
 same-named files earlier on the search path. For example, `extends = "builtin:talking-head"` always inherits the
-built-in talking-head profile. First-run profile drafts use this qualified form so their minimized settings remain
+built-in talking-head style. First-run style drafts use this qualified form so their minimized settings remain
 stable when a project has its own `profiles/talking-head.toml`.
 
-## Built-in profiles
+<a id="built-in-profiles"></a>
+
+## Built-in styles
 
 All formats default to one line of captions with the spoken word in colour. Cards, lower thirds and on-screen chapter labels are opt-in.
 
-| Profile | Best starting point for |
+| Style | Best starting point for |
 |---|---|
 | `talking-head` | one speaker on camera with tight pacing |
 | `screen-tutorial` | a screen recording with narration and an optional camera overlay |
@@ -47,40 +56,42 @@ All formats default to one line of captions with the spoken word in colour. Card
 | `news-explainer` | a narrated news or analysis explainer led by designed visuals |
 | `voiceover-essay` | a narrated essay led by illustrative footage and chapters |
 
-## Where profiles live
+<a id="where-profiles-live"></a>
 
-First match wins: `--profile-path DIR`, `$RUSHES_PROFILE_PATH` (path-separated list), `./profiles`,
-`~/.config/rushes/profiles`, then the built-ins. A private profile may extend a built-in of the same name
+## Where styles live
+
+First match wins: `--style-path DIR`, `$RUSHES_PROFILE_PATH` (path-separated list), `./profiles`,
+`~/.config/rushes/profiles`, then the built-ins. A private style may extend a built-in of the same name
 (`talking-head.toml` with `extends = "talking-head"`): Rushes skips the file's own folder when resolving it.
 
 ## The iteration loop
 
 ```bash
-rushes run ./take --profile my-show            # first run
+rushes run ./take --style my-show              # first run
 # review out/master.mp4, out/qa.json, work/transcript.txt
 $EDITOR profiles/my-show.toml                  # e.g. [cut] max_pause = 0.6
-rushes run ./take --profile my-show            # only affected stages re-run
+rushes run ./take --style my-show              # only affected stages re-run
 ```
 
-Add a line to `changelog = [...]` in the profile for each change so the format's evolution stays readable.
+Add a line to `changelog = [...]` in the style for each change so the format's evolution stays readable.
 
 ## History, export and import
 
-Every write by a Rushes command (`profile notes --write`, `profile learn --write`, `keep`, an "always" note, the
-studio's profile builder, `profile restore`, `profile import`) first keeps the old file in
-`<profiles folder>/.history/<name>/<UTC time>.toml`, with a one-line reason beside it. Your own edits in an editor are
+Every write by a Rushes command (`style notes --write`, `style learn --write`, `keep`, an "always" note, the
+studio's style builder, `style restore`, `style import`) first keeps the old file in
+`<styles folder>/.history/<name>/<UTC time>.toml`, with a one-line reason beside it. Your own edits in an editor are
 not tracked; keep the folder in git for that.
 
 ```bash
-rushes profile history my-show                 # @1, @2 ... oldest first, with the reason
-rushes profile diff my-show@2 my-show          # what changed since version 2
-rushes profile restore my-show@2               # put it back (the current file is kept first)
+rushes style history my-show                   # @1, @2 ... oldest first, with the reason
+rushes style diff my-show@2 my-show            # what changed since version 2
+rushes style restore my-show@2                 # put it back (the current file is kept first)
 ```
 
-`rushes profile export my-show [-o my-show.rushes-profile.toml]` writes a style to share: your own layers merged over
-the built-in profile they extend (`extends = "builtin:talking-head"`), and beside it a lock file that keeps the look the
-same when a later Rushes changes its built-in profiles. Send both.
-`rushes profile import my-show.rushes-profile.toml [--dir DIR]` checks them, shows the diff against a profile of the
+`rushes style export my-show [-o my-show.rushes-style.toml]` writes a style to share: your own layers merged over
+the built-in style they extend (`extends = "builtin:talking-head"`), and beside it a lock file that keeps the look the
+same when a later Rushes changes its built-in styles. Send both.
+`rushes style import my-show.rushes-style.toml [--dir DIR]` checks them, shows the diff against a style of the
 same name and asks before replacing it (`--yes` replaces without asking; the replaced file goes into the history).
 
 Only settings that shape the look travel. What belongs to one video or computer stays with you, and so does everything
@@ -90,12 +101,12 @@ holds any of it, even with `--yes`. Otherwise a sender could run a program on yo
 transcript sent to their server. The format, the classes and the limits are in
 [reference/shared-styles.md](reference/shared-styles.md).
 
-An export is not a full copy. To move your own profile to another computer of yours, copy its `.toml` file, the brand
+An export is not a full copy. To move your own style to another computer of yours, copy its `.toml` file, the brand
 file and the files they name.
 
 ## Validation
 
-`rushes profile validate <name>` checks types, ranges, enums and unknown keys against the schema
+`rushes style validate <name>` checks types, ranges, enums and unknown keys against the schema
 (`src/rushes/data/schema/profile.schema.json`) and suggests the closest key for typos:
 
 ```text
@@ -124,12 +135,12 @@ Website = "https://example.org"
 ### A branded sting and a watermark
 
 `rushes style sting` draws a short intro or outro from the brand file: the logo, the name in the brand font and an
-accent rule arrive on the card colour, then hold. It is sized from the profile's `render.width` x `render.height`, and
+accent rule arrive on the card colour, then hold. It is sized from the style's `render.width` x `render.height`, and
 the output goes straight into `render.intro` or `render.outro`:
 
 ```bash
-rushes style sting --profile my-show --out intro.mp4                          # --kind outro, --seconds 2.5
-rushes run <take> --profile my-show --set render.intro=intro.mp4 --set render.watermark=true
+rushes style sting --style my-show --out intro.mp4                            # --kind outro, --seconds 2.5
+rushes run <take> --style my-show --set render.intro=intro.mp4 --set render.watermark=true
 ```
 
 `render.watermark = true` puts the brand logo (or `render.watermark_image`) in a corner of the video, never over the
@@ -137,19 +148,19 @@ stings (docs/stages/render.md).
 
 ### Locked keys
 
-`locks = ["captions.size"]` at the top of a profile marks keys you settled for every video: a note or a feedback
+`locks = ["captions.size"]` at the top of a style marks keys you settled for every video: a note or a feedback
 `profile` value for one video does not change them, and `rushes feedback apply` reports which lock blocked it.
-`rushes profile explain` shows `[locked]`
+`rushes style explain` shows `[locked]`
 and, under `[provenance]`, where the value came from. An "always" note (docs/how-to/feedback.md) writes the key, its
 lock and its provenance for you, changing only those lines of the file.
 
 ### Import a brand kit folder
 
-`rushes style import <folder>` writes the brand file and a profile for you from a folder of assets:
+`rushes style import <folder>` makes a style and its brand file from a folder of assets:
 
 ```bash
 rushes style import ~/brand-kit --name my-show --extends talking-head   # writes into ~/.config/rushes/profiles
-rushes profile explain my-show                                           # each imported key names its source file
+rushes style explain my-show                                             # each imported key names its source file
 ```
 
 - **Fonts** (`.ttf`, `.otf`): the family name and licence are read from the font itself. A licence text beside the font

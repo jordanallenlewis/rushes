@@ -68,7 +68,9 @@ Alternatives:
 | A hosted model (OpenAI or Anthropic API) | service terms | Optional through `llm.provider`. |
 | Hard-coded model planning (no validation) | n/a | Not used; code-side validation is a design rule. |
 
-## Profile keys it reads
+<a id="profile-keys-it-reads"></a>
+
+## Style keys it reads
 
 `[plan]`, `[llm]`, `[graphics]`, `cards.enabled` and `retakes.enabled`.
 
@@ -101,10 +103,10 @@ CPU only. The optional LLM runs wherever you host it.
 ## How to drive it
 
 ```
-rushes run <take> --profile talking-head --only plan
-rushes run <take> --profile talking-head --set plan.chapter_every=90 --only plan cut
-rushes run <take> --profile talking-head --set llm.provider=openai-compatible --set llm.base_url=http://127.0.0.1:8080/v1 --only plan
-rushes run <take> --profile talking-head --set llm.provider=none --only plan     # rules only
+rushes run <take> --style talking-head --only plan
+rushes run <take> --style talking-head --set plan.chapter_every=90 --only plan cut
+rushes run <take> --style talking-head --set llm.provider=openai-compatible --set llm.base_url=http://127.0.0.1:8080/v1 --only plan
+rushes run <take> --style talking-head --set llm.provider=none --only plan       # rules only
 ```
 
 To set chapters by hand, write them in `edits.json` in the take folder. Ids are sentence ids from `work/transcript.txt`:

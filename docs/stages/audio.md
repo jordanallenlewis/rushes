@@ -52,7 +52,7 @@ For edits with speech, `audio.chain` selects one of two chains.
    The high-pass (`audio.highpass`, 70 Hz) still removes rumble under the bell. qa's `lowmid` and `boom` gates (below) keep warmth from turning boxy or boomy, and tone match and `harshness` catch any brightness the saturation adds.
 7. De-esser (`audio.deesser`, on by default): a split band, **adaptive, not a fixed 5-9 kHz**. The band is centred on the spectral centroid (3-12 kHz, clamped to 4.5-8 kHz) of the take's own most sibilant frames, ±0.43 octave, so it spans from 4.5 kHz up to about 10.8 kHz (at most 0.45 x the sample rate). Its lower edge never goes under 4.5 kHz, so a voice with few sibilants keeps its presence band. Only that band is turned down; the rest of the spectrum passes untouched. It acts where the band exceeds loud speech minus 6 dB, or comes within 3 dB of the broadband level at that moment (the band dominating the voice: an "s", however quiet the take). Ratio 3:1, at most -8 dB.
 8. AIR (`audio.air_db`, off by default): after de-essing, an optional 10 kHz high shelf adds 1-2 dB in the top octave. It does not boost the 2-5 kHz presence band. Tone match treats this explicit top-octave lift as intentional while continuing to correct accidental brightness elsewhere.
-9. Speech leveller (`audio.level_lra`): slow gain riding before the compressor. It measures K-weighted three-second windows of timed speech and reduces excess variation toward the target LRA. Words separated by at most 0.5 s form one phrase, so the gain builds to the intended correction instead of returning to unity at every ordinary word gap. Gain is capped at ±6 dB and moves no faster than 3 dB/s (0.6 s attack, 1.5 s release); it returns to unity inside each phrase edge, and samples outside timed phrases are unchanged. Without word timings the leveller is skipped with a warning rather than treating arbitrary loud audio as speech. `0` is off; spoken-format profiles use `4.0` LU because it makes phrase levels even while the existing crest, limiter-share, pause-floor and tone gates still pass.
+9. Speech leveller (`audio.level_lra`): slow gain riding before the compressor. It measures K-weighted three-second windows of timed speech and reduces excess variation toward the target LRA. Words separated by at most 0.5 s form one phrase, so the gain builds to the intended correction instead of returning to unity at every ordinary word gap. Gain is capped at ±6 dB and moves no faster than 3 dB/s (0.6 s attack, 1.5 s release); it returns to unity inside each phrase edge, and samples outside timed phrases are unchanged. Without word timings the leveller is skipped with a warning rather than treating arbitrary loud audio as speech. `0` is off; spoken-format styles use `4.0` LU because it makes phrase levels even while the existing crest, limiter-share, pause-floor and tone gates still pass.
 10. Compressor (`audio.compress`): RMS 2:1 at the working level (20 ms attack, 300 ms release, soft knee). This catches syllable-scale variation after the slower phrase riding.
 11. Tone match (`audio.tone_match`, on by default): compression and peak catching lift consonants against vowels, which can make the voice brighter than its source. When the processed voice's energy above 5 kHz, relative to the whole band, is more than 0.5 dB over the source (plus any explicit AIR shelf), a high shelf at 4 kHz takes the excess back (at most 4 dB). It never boosts.
 12. Peak catcher: a look-ahead limiter set so that peaks end 16 dB over the loudness that is left, or less where the true-peak ceiling needs it (at -14 LUFS and -1.5 dBTP, about 14.9 dB). Its gain reduction is reported (`gr_max_db`, `gr_p99_db`).
@@ -138,7 +138,7 @@ Denoise `auto` measures the room tone. In the voice chain it is measured in the 
 
 - **numpy/scipy** (BSD-3-Clause) carry the voice chain: zero-phase band splits, envelopes and ballistics at 1 ms, and a look-ahead limiter on 4x-oversampled peaks. Each stage is a small function you can read and test.
 
-Loudness target: `audio.target_lufs = "platform"` (the base default) takes the first listed platform's `loudness_reference_lufs`, and `qa.max_true_peak = "platform"` takes its `true_peak_dbtp`. For `youtube` that is -14 LUFS / -1.0 dBTP. YouTube turns loud audio down to about -14 but never turns quiet audio up, so a -16 master plays 2 dB quieter than its neighbours. `rushes profile explain` names the platform file as the source. A number in the profile wins; set `audio.target_lufs = -16` to keep more dynamics. `audio.true_peak` (-1.5) is the mix's limiter ceiling. It sits 0.5 dB under the delivered ceiling, as headroom for the AAC encode's inter-sample overshoot; qa gates the delivered master at `qa.max_true_peak`.
+Loudness target: `audio.target_lufs = "platform"` (the base default) takes the first listed platform's `loudness_reference_lufs`, and `qa.max_true_peak = "platform"` takes its `true_peak_dbtp`. For `youtube` that is -14 LUFS / -1.0 dBTP. YouTube turns loud audio down to about -14 but never turns quiet audio up, so a -16 master plays 2 dB quieter than its neighbours. `rushes style explain` names the platform file as the source. A number in the style wins; set `audio.target_lufs = -16` to keep more dynamics. `audio.true_peak` (-1.5) is the mix's limiter ceiling. It sits 0.5 dB under the delivered ceiling, as headroom for the AAC encode's inter-sample overshoot; qa gates the delivered master at `qa.max_true_peak`.
 
 Alternatives:
 
@@ -165,7 +165,9 @@ With `audio.denoise = "deepfilternet"`, a missing program stops the audio stage.
 the edit and uses `afftdn` when the room needs cleaning. A quiet room needs no filter. If the program was ready
 but the edit unexpectedly used `afftdn`, the `first_choice` check fails. Choosing `afftdn` or `off` stays quiet.
 
-## Profile keys it reads
+<a id="profile-keys-it-reads"></a>
+
+## Style keys it reads
 
 `[audio]`, `cut.fade_ms`, `qa.loudness_tolerance`, `qa.max_true_peak`, `qa.min_crest`, `qa.max_limiter_share`, `qa.max_pause_floor`, `qa.warn_only`.
 
@@ -182,10 +184,10 @@ but the edit unexpectedly used `afftdn`, the `first_choice` check fails. Choosin
 | `audio.deess` | `false` | simple chain: ffmpeg de-esser on the voice. |
 | `audio.deplosive` | `true` | voice chain: dynamic dip under 150 Hz on pops. |
 | `audio.expander` | `true` | voice chain: downward expander for quieter pauses. |
-| `audio.breaths_db` | `0.0` | voice chain: lower breaths, mouth clicks and mic bumps in word gaps by at most this (dB); 0 off, 6-12 on. Spoken-format profiles set 9. |
+| `audio.breaths_db` | `0.0` | voice chain: lower breaths, mouth clicks and mic bumps in word gaps by at most this (dB); 0 off, 6-12 on. Spoken-format styles set 9. |
 | `audio.eq` | `[]` | voice chain: static EQ bells `[Hz, Q, gain dB]`; flat by default. |
 | `audio.deesser` | `true` | voice chain: split-band de-esser on the take's own sibilance band. |
-| `audio.level_lra` | `0.0` | voice chain: speech-only LRA target for slow gain riding before compression; 0 off, 3-5 on. Spoken-format profiles set 4.0. |
+| `audio.level_lra` | `0.0` | voice chain: speech-only LRA target for slow gain riding before compression; 0 off, 3-5 on. Spoken-format styles set 4.0. |
 | `audio.air_db` | `0.0` | voice chain: 10 kHz AIR shelf after de-essing; 0 off, 1-2 dB on. |
 | `audio.warmth` | `true` | voice chain: chest bell from the voice's pitch + mud cut on measured excess. |
 | `audio.warmth_guard` | `true` | voice chain, with warmth: ease the bell only below 110 Hz f0 or above -3 dB in the 150-400 Hz share. |
@@ -226,12 +228,12 @@ CPU only. The hardware table lists `cpu` as the single backend for this stage.
 ## How to drive it
 
 ```
-rushes run <take> --profile talking-head --only audio
-rushes run <take> --profile talking-head --set audio.target_lufs=-16 --only audio
-rushes run <take> --profile talking-head --set audio.denoise=deepfilternet --only audio
-rushes run <take> --profile talking-head --set audio.level_lra=4 --set audio.air_db=1.5 --only audio
-rushes run <take> --profile talking-head --set audio.chain='"simple"' --only audio
-rushes run <take> --profile talking-head --set audio.music=./bed.wav --set audio.music_duck_db=16 --only audio
+rushes run <take> --style talking-head --only audio
+rushes run <take> --style talking-head --set audio.target_lufs=-16 --only audio
+rushes run <take> --style talking-head --set audio.denoise=deepfilternet --only audio
+rushes run <take> --style talking-head --set audio.level_lra=4 --set audio.air_db=1.5 --only audio
+rushes run <take> --style talking-head --set audio.chain='"simple"' --only audio
+rushes run <take> --style talking-head --set audio.music=./bed.wav --set audio.music_duck_db=16 --only audio
 ```
 
 Changing an audio key re-runs `audio`, then `render` and everything after it.

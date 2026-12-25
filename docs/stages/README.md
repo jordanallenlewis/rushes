@@ -1,8 +1,8 @@
 # Stage reference
 
-Rushes turns raw footage into a finished video in ordered stages plus an explicit `publish` command. Each stage has one job, reads a fixed set of profile keys, writes named files, and is cached on exactly those inputs. Edit one key and re-run: only the stages that read it (and the stages downstream of their outputs) run again.
+Rushes turns raw footage into a finished video in ordered stages plus an explicit `publish` command. Each stage has one job, reads a fixed set of style keys, writes named files, and is cached on exactly those inputs. Edit one key and re-run: only the stages that read it (and the stages downstream of their outputs) run again.
 
-Every run writes to `<take>/_rushes/<profile>/`:
+Every run writes to `<take>/_rushes/<style>/`:
 
 - `work/` holds intermediate files (transcript, edit list, audio, caption files).
 - `out/` holds deliverables (master, captions, metadata, thumbnails, shorts, QA report).
@@ -87,11 +87,11 @@ Stages run in this order, most fundamental first.
 
 ```
 rushes stages                                   # list stages
-rushes run <take> --profile talking-head        # run everything
-rushes run <take> --profile talking-head --only <stage>
+rushes run <take> --style talking-head          # run everything
+rushes run <take> --style talking-head --only <stage>
 rushes run <take> --from cut --to render        # a range
 rushes run <take> --force                       # ignore the cache
-rushes run <take> --set cut.max_pause=0.6       # override one profile key
+rushes run <take> --set cut.max_pause=0.6       # override one style key
 rushes status <take>                            # stage table for a take
 ```
 
@@ -99,7 +99,7 @@ rushes status <take>                            # stage table for a take
 
 ### edits.json
 
-A file named `edits.json` in the take folder lets a human or an agent override decisions without touching the profile:
+A file named `edits.json` in the take folder lets a human or an agent override decisions without touching the style:
 
 ```json
 {"cut": [12, 13], "keep": [4], "chapters": [{"id": 0, "title": "Intro"}, {"id": 21, "title": "Setup"}], "cards": [{"phrase": "the field note", "url": "https://example.com/note", "screenshot": "sources/note.png"}]}
@@ -124,4 +124,4 @@ rushes deps check --tier plugin   # only one licence tier
 
 Licence tiers: `core` (permissive, or a GPL/LGPL program called as a separate process), `plugin` (GPL, AGPL, source-available, non-commercial or custom licence: opt-in, installed by the user, run out of process, never a default), `reference` (ideas only, no code is used).
 
-See also the [profile reference](../profile-reference.md) for every profile key.
+See also the [style reference](../profile-reference.md) for every style key.

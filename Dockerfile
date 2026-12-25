@@ -2,7 +2,7 @@
 # Rushes, CPU only: the CLI with ffmpeg and the asr, align, cut and audio extras, as a non-root user.
 #
 #   docker build -t rushes .
-#   docker run --rm -v "$PWD/my-take:/work/my-take" -v rushes-cache:/cache rushes run my-take --profile talking-head
+#   docker run --rm -v "$PWD/my-take:/work/my-take" -v rushes-cache:/cache rushes run my-take --style talking-head
 #
 # /work is the working directory (mount your takes under it); /cache holds downloaded models (`rushes models fetch`)
 # and the range cache, so mount a named volume there to keep them between runs. The image runs as uid 1000; if your

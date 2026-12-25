@@ -24,7 +24,9 @@ Alternatives:
 | CrisperWhisper | Weights CC-BY-NC-4.0 | Plugin only. Roadmap. |
 | Other open retake removers | various | Used as reference only. |
 
-## Profile keys it reads
+<a id="profile-keys-it-reads"></a>
+
+## Style keys it reads
 
 `[retakes]` and `[llm]`.
 
@@ -39,7 +41,7 @@ Alternatives:
 | `retakes.script_pick` | `"last"` | Which one: `last` (the last complete take) or `best` (the best score). |
 | `retakes.llm` | `false` | Ask the configured LLM to flag false starts, tangents, asides and filler too. |
 | `llm.provider` | `"none"` | `none`, `openai-compatible`, `openai` or `anthropic`. |
-| `llm.base_url`, `llm.model`, `llm.api_key_env`, `llm.timeout`, `llm.max_tokens` | see [profile reference](../profile-reference.md) | Provider settings. Keys are read from the named environment variable, never from the profile. |
+| `llm.base_url`, `llm.model`, `llm.api_key_env`, `llm.timeout`, `llm.max_tokens` | see [style reference](../profile-reference.md) | Provider settings. Keys are read from the named environment variable, never from the style. |
 
 ## Inputs and outputs
 
@@ -74,10 +76,10 @@ CPU only. The optional LLM runs wherever you host it.
 ## How to drive it
 
 ```
-rushes run <take> --profile talking-head --only retakes
-rushes run <take> --profile talking-head --set retakes.enabled=false
-rushes run <take> --profile talking-head --set retakes.min_shared_words=4 --only retakes
-rushes run <take> --profile talking-head --set llm.provider=openai-compatible --set retakes.llm=true --only retakes
+rushes run <take> --style talking-head --only retakes
+rushes run <take> --style talking-head --set retakes.enabled=false
+rushes run <take> --style talking-head --set retakes.min_shared_words=4 --only retakes
+rushes run <take> --style talking-head --set llm.provider=openai-compatible --set retakes.llm=true --only retakes
 ```
 
 To rescue a sentence that was flagged wrongly, put its id in `edits.json` under `keep`. To remove one the detector missed, put it under `cut`.

@@ -62,7 +62,7 @@ made by a small compose script (ffmpeg) that is also committed. All numbers on s
 
 | Time | Picture | Shows |
 |---|---|---|
-| 0.0-2.5 s | Dark terminal, the command types itself: `rushes make demo/take --profile demo/talking-head.toml`. To the right, the profile file scrolls through `[cut]`, `[audio]`, `[bokeh]`, `[graphics]` | one command, one profile file |
+| 0.0-2.5 s | Dark terminal, the command types itself: `rushes make demo/take --style demo/talking-head.toml`. To the right, the style file scrolls through `[cut]`, `[audio]`, `[bokeh]`, `[graphics]` | one command, one style file |
 | 2.5-7.0 s | **BEFORE**, full frame, untouched trim (starts at "...if you are, if you have a weather station, uh,"). Small badge top-left `RAW · 52 s · -27.6 LUFS`. A thin timeline strip along the bottom marks every filler and pause in red as the playhead passes | the problems: fillers, false start, quiet audio, distracting bright window |
 | 7.0-7.6 s | Wipe from left to right, a soft vertical edge following the matte of the speaker (cut-the-curve timing) | transition |
 | 7.6-11.0 s | **AFTER**, same sentence: tight jump cuts, word-highlight captions low in frame, background blurred behind a clean matte (hands and hair edge stay sharp), badge `-16 LUFS`. Lower third slides in on the first sentence: `Footage: NASA GSFC · public domain` | jump cuts, captions, loudness, background blur, lower third |
@@ -70,7 +70,7 @@ made by a small compose script (ffmpeg) that is also committed. All numbers on s
 | 14.5-16.0 s | Back to full frame for the closing line ("...fill out the gaps much more effectively"), captions continue | cam returns |
 | 16.0-18.0 s | Split freeze: left `before 52 s`, right `after 31 s` (actual value from the run); below, `11 fillers · 2 false starts cut · -27.6 -> -16 LUFS`, then `pipx install rushes` | outcome in numbers |
 
-The demo profile (committed as `examples/demo/talking-head.toml`, shown on screen):
+The demo style (committed as `examples/demo/talking-head.toml`, shown on screen):
 
 ```toml
 name = "demo-talking-head"

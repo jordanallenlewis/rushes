@@ -1,6 +1,6 @@
 # Media generation
 
-Rushes has a vendor-neutral generation layer. Stages ask for a capability; profiles choose which installed provider may
+Rushes has a vendor-neutral generation layer. Stages ask for a capability; styles choose which installed provider may
 answer. Implemented: `image` (every provider, with a deterministic fallback) and `sfx` (sound effects), and
 `video-clip`, `music` and `voice` through providers that have them (`local:wangp`, see
 [how-to/wangp.md](how-to/wangp.md); for `voice` also any command-line text-to-speech program, see
@@ -10,7 +10,7 @@ implemented yet.
 
 ## Generate an image plate
 
-Generation is opt-in. Add a provider to a profile, keeping credentials and service addresses in environment variables:
+Generation is opt-in. Add a provider to a style, keeping credentials and service addresses in environment variables:
 
 ```toml
 [generate]
@@ -31,8 +31,8 @@ timeout_s = 120.0
 ```
 
 Only provider ids explicitly pinned by `provider` or listed in `preference` may use a cloud API or a signed-in CLI.
-`send_frames` is false unless a profile explicitly enables it. The key itself is read only from the named environment
-variable; it is never stored in the profile, cache metadata, decision record, or command output. Settings under each
+`send_frames` is false unless a style explicitly enables it. The key itself is read only from the named environment
+variable; it is never stored in the style, cache metadata, decision record, or command output. Settings under each
 `[generate.providers."<id>"]` table apply only to that provider. A provider without a table uses its adapter defaults;
 the top-level `generate.timeout_s` remains the fallback timeout for all providers.
 
@@ -78,11 +78,11 @@ provider, or with `generate.enabled = false`, the insert is left out with a warn
 
 ## Selection and fallback
 
-`provider = "auto"` tries the profile preference list, then available local providers by quality rank, then the
+`provider = "auto"` tries the style preference list, then available local providers by quality rank, then the
 deterministic `none` provider. A pin such as `local:diffusers`, a manifest-defined `cli:<name>`, or
 `api:openai-compatible` tries that provider and then the deterministic fallback. Provider failures become notices and
 never fail a run. The fallback is a
-seedable gradient/noise plate using profile accent colours, so image capability always returns a usable local asset.
+seedable gradient/noise plate using style accent colours, so image capability always returns a usable local asset.
 
 Every provider prompt receives a fixed no-real-person, no-face, no-text, no-logo clause. Callers pass speaker names and
 name-card text as `known_names`; Rushes replaces case-insensitive whole-name matches in the topic with `a person` before
@@ -262,7 +262,9 @@ whose extras point at a git repository. `rushes doctor` lists `local:earshot` as
 base install brings NumPy, SciPy, soundfile, soxr and Numba; the first sound takes a few seconds longer while Numba
 compiles.
 
-### Profile keys
+<a id="profile-keys"></a>
+
+### Style keys
 
 ```toml
 [sound]

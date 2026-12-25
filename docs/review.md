@@ -1,6 +1,6 @@
 # The review pack (`rushes review`)
 
-`rushes review <take> --profile <name> [--out RUN] [--frames N] [--json]` writes `out/review/` from a finished run.
+`rushes review <take> --style <name> [--out RUN] [--frames N] [--json]` writes `out/review/` from a finished run.
 It reads only what the run wrote and never re-runs a stage, so it is cheap to call after every `rushes run`. It is
 meant for agents (and people) who want to check a cut without watching the whole master.
 
@@ -26,8 +26,8 @@ close look at any range: `python skills/video-use/helpers/timeline_view.py out/m
 
 ## Reading it as an agent
 
-1. `rushes review <take> --profile <name> --json`: `data.pass` and `data.cuts` say whether and where to look.
-2. On a failing run, open `gates.md`: the failing gate's detail column names the measurement; the fix is a profile
+1. `rushes review <take> --style <name> --json`: `data.pass` and `data.cuts` say whether and where to look.
+2. On a failing run, open `gates.md`: the failing gate's detail column names the measurement; the fix is a style
    key or `edits.json`, never code.
 3. Look at the strips of cuts near anything suspicious: a word cut in half shows as a label at the strip centre with
    no gap in the waveform; a jump in picture shows as two very different frames either side of the centre.

@@ -28,8 +28,8 @@ Press **New project** (or `N`):
 1. **Name** it: Rushes makes a folder with that name under the root.
 2. **Add footage**: drop video or audio files on the page, or copy them into the folder it shows (**Copy path**). Files
    appear as they arrive; a file still being copied shows as *copying*.
-3. **Pick a profile**, or **Make your own** by answering a few questions (it is saved for every video after this one).
-4. Check the short list of your choices: project, footage, profile and how often to ask. **Change** beside a choice
+3. **Pick a style**, or **Make your own** by answering a few questions (it is saved for every video after this one).
+4. Check the short list of your choices: project, footage, style and how often to ask. **Change** beside a choice
    goes to it and back. Then **Start run**, watch the preview and review the choices that affect your video.
 
 In a source checkout, **Try the example** adds the bundled CC0 sample take. The studio is light or dark like your
@@ -51,21 +51,21 @@ A partial re-run counts only the work in that run.
 The conversation shows choices that affect the edit. Use a linked time to see the moment and **Change** to
 request a different edit. When the run finishes, play the finished video in place or go to **Review**.
 
-A new project starts **guided**, at the level you chose last, or at the one [your profile names](agent-panel.md#how-often-to-ask).
-**Hands-off** runs straight through. **Guided** stops wherever the profile's `review.signoff` says;
+A new project starts **guided**, at the level you chose last, or at the one [your style names](agent-panel.md#how-often-to-ask).
+**Hands-off** runs straight through. **Guided** stops wherever the style's `review.signoff` says;
 **Hands-on** stops for the cut, look and package. The sentence under the control resolves that choice for the current
-profile; **What's this?** opens the full sign-off guide.
+style; **What's this?** opens the full sign-off guide.
 
 ## Name and delete projects
 
 A project is named after the title Rushes chose for the finished video. Until a run has a title, the take's folder
 name stands in, marked *Untitled*. To name it yourself, open the project's menu (**...** on its card, or **More** in
 the studio) and choose **Rename**; your name stays even when a later run picks a new title, and **Use the video's
-title** in the same dialog goes back. The take folder and profile stay visible under the name, for debugging.
+title** in the same dialog goes back. The take folder and style stay visible under the name, for debugging.
 
 To delete a project, choose **Delete** in the same menu, or press **Select** on the project list, tick several and
 press **Delete**. The dialog names every project and the disk space its renders and working files take. Only the run
-folders (`<take>/_rushes/<profile>`) go; the footage stays, so the take can be run again. A take with a running run is
+folders (`<take>/_rushes/<style>`) go; the footage stays, so the take can be run again. A take with a running run is
 left out whole until the run is stopped, and a delete of several projects is all or nothing. Deleted projects wait in `<take>/_rushes/.trash/` for 7 days: press **Undo** on the
 notice, or **Restore** under **Recently deleted** at the bottom of the list. `rushes serve` empties older entries when
 it starts and every hour.

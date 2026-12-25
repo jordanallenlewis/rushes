@@ -30,7 +30,7 @@ to look things up, explanations for the reasons.
 | [how-to/gui.md](how-to/gui.md) | Open the studio in your browser (`rushes serve`), also from another computer on your LAN |
 | [desktop.md](desktop.md) | The desktop app: install, update, uninstall, check the signatures; for the maintainer, the signing setup |
 | [styles/](styles/README.md) | Ten starter styles for the first day: what each is for, what it needs, why it looks that way |
-| [how-to/first-run-profile.md](how-to/first-run-profile.md) | Build a first profile by answering questions or inspecting a local reference video |
+| [how-to/first-run-profile.md](how-to/first-run-profile.md) | Build a first style by answering questions or inspecting a local reference video |
 | [how-to/background-blur.md](how-to/background-blur.md) | Blur the room behind a speaker and even out skin (matte, skin, bokeh) |
 | [how-to/camera-overlay.md](how-to/camera-overlay.md) | Put your camera over a screen recording, clear of the action, captions and cards |
 | [how-to/broll-interview.md](how-to/broll-interview.md) | Keep the interview audio while B-roll fills the frame and the speaker moves to a corner |
@@ -64,7 +64,7 @@ to look things up, explanations for the reasons.
 | [reference/cli.md](reference/cli.md) | Every command and flag, error kinds and exit codes (generated) |
 | [reference/telemetry.md](reference/telemetry.md) | The anonymous usage reports, not switched on yet: every field, its reason, and how to switch them off |
 | [reference/events.md](reference/events.md) | The progress event stream of `rushes run`: types, fields, framing |
-| [profile-reference.md](profile-reference.md) | Every profile key (generated from the schema) |
+| [profile-reference.md](profile-reference.md) | Every style key (generated from the schema) |
 | [stages/](stages/README.md) | One page per stage: why this tool, alternatives, keys, inputs/outputs, gates, GPU backends |
 | [components/](components/README.md) | Every third-party component (generated from `components/registry.yaml`) |
 | [hardware.md](hardware.md) | CPU baseline, GPU acceleration per stage, extras to install |
@@ -82,8 +82,8 @@ to look things up, explanations for the reasons.
 | [explanation/matting-benchmark.md](explanation/matting-benchmark.md) | A real `rushes bench matte` run: speed, memory, stability and halo per engine |
 | [explanation/agent-sessions.md](explanation/agent-sessions.md) | Your own agent program driving Rushes through `rushes mcp` and the `agent` port |
 | [explanation/comparison.md](explanation/comparison.md) | Rushes next to cloud editors, desktop NLEs, AI shorts tools and cut-only CLI tools: what each kind does, and what each does better |
-| [profiles.md](profiles.md) | The profile concept: one file per video type, `extends`, brand, platform and hardware layers |
-| [explanation/house-style.md](explanation/house-style.md) | House style: a profile you refine until Rushes edits like you (settings, measurable targets, learning, locks) |
+| [profiles.md](profiles.md) | The style concept: one file per video type, `extends`, brand, platform and hardware layers |
+| [explanation/house-style.md](explanation/house-style.md) | House style: a style you refine until Rushes edits like you (settings, measurable targets, learning, locks) |
 
 ## Project
 

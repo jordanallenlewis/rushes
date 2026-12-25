@@ -42,7 +42,7 @@ The line is near-white text on a translucent dark plate, so it reads over bright
 ## 3. Run and check
 
 ```bash
-rushes run ./my-take --profile my-show
+rushes run ./my-take --style my-show
 ```
 
 The graphics stage records the line in `work/graphics.json` under `credit`: `shown` lists each interval with the

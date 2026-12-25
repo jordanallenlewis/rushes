@@ -42,7 +42,9 @@ track is empty and `face_reason` in `analysis.json` says why and how to fix it. 
 `face.engine` (default `auto`) picks the engine: `auto` takes the first one whose runtime and model are installed. `[face] params` sets `min_score` (default 0.6) and
 `nms` (0.3) for either engine.
 
-## Profile keys it reads
+<a id="profile-keys-it-reads"></a>
+
+## Style keys it reads
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -80,6 +82,6 @@ as `progress` events; the fraction covers decode and face steps of every rush.
 ## How to drive it
 
 ```
-rushes run <take> --profile talking-head --only analyze
-rushes run <take> --profile talking-head --set face.engine='"face/mediapipe"' --only analyze
+rushes run <take> --style talking-head --only analyze
+rushes run <take> --style talking-head --set face.engine='"face/mediapipe"' --only analyze
 ```

@@ -28,8 +28,8 @@ rushes log ./rushes --json                          # the same entries as data (
 ## Transcripts
 
 A subtitle or words file next to a clip is its transcript: `<clip name>.srt`, `.vtt` or `.json` (the
-`transcript.json` format). Without one, the transcribe stage's recogniser runs on the clip's sound with the profile's
-`[transcribe]` and `[asr]` settings (`--profile`, `--set` and `--hardware` work as for `rushes run`). With no recogniser
+`transcript.json` format). Without one, the transcribe stage's recogniser runs on the clip's sound with the style's
+`[transcribe]` and `[asr]` settings (`--style`, `--set` and `--hardware` work as for `rushes run`). With no recogniser
 installed the clip is logged without speech, and the page says why.
 
 ## Run it again

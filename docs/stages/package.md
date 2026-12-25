@@ -42,7 +42,9 @@ Alternatives:
 | YouTube search-suggest endpoint | unofficial | Possible keyword hint on the roadmap; use only as a hint. |
 | Paid keyword tools | commercial | Not used. |
 
-## Profile keys it reads
+<a id="profile-keys-it-reads"></a>
+
+## Style keys it reads
 
 `[package]`, `[llm]`, `brand_values`, `publish`, `lint`, `platforms`.
 
@@ -82,10 +84,10 @@ CPU only. The optional LLM runs wherever you host it.
 ## How to drive it
 
 ```
-rushes run <take> --profile talking-head --only package
-rushes run <take> --profile talking-head --set package.title='How I set up {topic}' --only package
-rushes run <take> --profile talking-head --set llm.provider=openai-compatible --set llm.base_url=http://127.0.0.1:8080/v1 --only package
-rushes run <take> --profile talking-head --set 'package.tags=["home server","self hosted"]' --only package
+rushes run <take> --style talking-head --only package
+rushes run <take> --style talking-head --set package.title='How I set up {topic}' --only package
+rushes run <take> --style talking-head --set llm.provider=openai-compatible --set llm.base_url=http://127.0.0.1:8080/v1 --only package
+rushes run <take> --style talking-head --set 'package.tags=["home server","self hosted"]' --only package
 ```
 
 Review `out/description.txt` before you publish. `package` never uploads anything.

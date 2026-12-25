@@ -1,7 +1,7 @@
 # Write a graphics card template
 
 Goal: a card style of your own. In this page you copy the built-in `lower-third/clean`, change its colours, its title
-size and one parameter, make the template lint pass, and point a profile at it.
+size and one parameter, make the template lint pass, and point a style at it.
 
 Cards (lower thirds, link cards, stat cards and the rest) are small HTML folders. The graphics stage renders them
 frame by frame ([stages/graphics.md](../stages/graphics.md)). A brand's own template folder is not wired up yet: the
@@ -116,7 +116,9 @@ both black and white, because a translucent surface shows the picture through it
 
 Run the lint again until it prints `[]`.
 
-## 6. Point a profile at it
+<a id="6-point-a-profile-at-it"></a>
+
+## 6. Point a style at it
 
 For one card, name the template where the card is configured:
 

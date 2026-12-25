@@ -1,19 +1,19 @@
 ---
 name: review-and-apply-notes
-description: Apply a person's notes on a finished Rushes video ("tighten the intro", "that caption is wrong", "drop the line about pricing") by turning each note into one edits.json or profile change, re-running and reporting what changed. Use after a Rushes run has finished and someone has notes. Do not use it for the first run of a take (use the `rushes` or `talking-head` skill) or to change Rushes itself.
+description: Apply a person's notes on a finished Rushes video ("tighten the intro", "that caption is wrong", "drop the line about pricing") by turning each note into one edits.json or style change, re-running and reporting what changed. Use after a Rushes run has finished and someone has notes. Do not use it for the first run of a take (use the `rushes` or `talking-head` skill) or to change Rushes itself.
 ---
 
 # Review a finished video and apply notes
 
-A note becomes data: one key in the take's `edits.json` (this video only) or one profile key (every video of the
+A note becomes data: one key in the take's `edits.json` (this video only) or one style key (every video of the
 format). Never edit Rushes source code for a note. Below, `./take` is the take folder and `talking-head` stands for the
-profile the run used.
+style the run used.
 
 ## 1. Read what was made
 
 ```bash
-rushes qa ./take --profile talking-head --json
-rushes review-pack ./take --profile talking-head --dest ./take/_rushes/notes-before --json
+rushes qa ./take --style talking-head --json
+rushes review-pack ./take --style talking-head --dest ./take/_rushes/notes-before --json
 ```
 
 - The QA verdict: `data.pass`, `data.failed`, `data.warned`; measured values are under `info` in `out/qa.json`.
@@ -37,9 +37,9 @@ Find what the note points at (a sentence id, a take time, a caption), then pick 
 | "keep that trimmed word" | `"keep_trims": ["trim:..."]` (the id from the review pack) |
 | "rename the chapter" | `"chapters": [{"id": <sentence id>, "title": "New title"}]` |
 | "tighter pauses in this video" | `"profile": {"cut.max_pause": 0.6}` (this take only) |
-| "tighter pauses in every video" | profile `[cut] max_pause = 0.6` |
-| "captions too long" for the format | profile `captions.max_chars` |
-| "voice too quiet" | profile `audio.target_lufs` |
+| "tighter pauses in every video" | style `[cut] max_pause = 0.6` |
+| "captions too long" for the format | style `captions.max_chars` |
+| "voice too quiet" | style `audio.target_lufs` |
 
 One note, one change. If a note needs a key you cannot find in `docs/profile-reference.md` or the `edits.json` table
 in `docs/agents.md`, do not guess: tell the person it is not something Rushes can change yet.
@@ -50,13 +50,13 @@ without writing anything. Check its proposal against the table before you use it
 ## 3. Write and check
 
 Write `./take/edits.json` with `"schema": "rushes.edits/2"`, so a misspelt field is an error. Keep the entries that are
-already there. After a profile edit, run `rushes profile validate my-show`. The run in step 4 checks `edits.json`
+already there. After a style edit, run `rushes style validate my-show`. The run in step 4 checks `edits.json`
 before any stage runs: exit code 2 with `error.kind` `usage` names the field and a "did you mean" fix.
 
 ## 4. Re-run
 
 ```bash
-rushes run ./take --profile talking-head --json
+rushes run ./take --style talking-head --json
 ```
 
 Only the stages the change touches run again. On failure, do the `error.fix` first.
@@ -64,7 +64,7 @@ Only the stages the change touches run again. On failure, do the `error.fix` fir
 ## 5. Compare before and after
 
 ```bash
-rushes review-pack ./take --profile talking-head --dest ./take/_rushes/notes-after --json
+rushes review-pack ./take --style talking-head --dest ./take/_rushes/notes-after --json
 ```
 
 Compare the two `review.json` files: `runtime`, `counts` and the decisions near each note's take time. Check that

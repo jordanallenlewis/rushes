@@ -20,7 +20,7 @@ rushes serve --root ~/videos --open         # 127.0.0.1, a free port; opens the 
 | `--new-token` | off | replace this root's saved server token (existing browser sessions must reopen the printed URL) |
 | `--open` | off | open the default browser on the URL with the token |
 | `--ui DIR` | packaged UI | the built web UI (`index.html` and its assets). Without one, `/` is a placeholder page |
-| `--profile-path DIR` | - | extra profile folders. `<root>/profiles/` is always searched |
+| `--style-path DIR` | - | extra style folders. `<root>/profiles/` is always searched |
 | `--runner COMMAND` | - | what an edit starts instead of `rushes`, with the same arguments (`run <take> --profile ... --json --events fd:N`), for example to queue it on another computer. It writes the events to that descriptor and the answer to standard output, as `rushes run` does. An argument list, never a shell; only this command line sets it, no request can |
 | `--no-account` | off | nobody signs in to shared styles, rates or publishes in this studio (see [Behind a proxy](#behind-a-proxy)) |
 | `--supervised API` | off | for a program that runs the server, such as the [desktop app](#under-the-desktop-app) |
@@ -87,7 +87,7 @@ and `contract`. The HTTP status follows the error kind:
 | Endpoint | Mirrors |
 |---|---|
 | `GET /api/contract` | `rushes contract` (with `serve.capabilities`: `feedback`, `draft`, `pause`, `open_folder`, `outputs`, `frame_history`, `cam_corner`, `signoff`: run bodies take `"signoff": true`, `new_take`, `upload`, `example`, `source_media`, `ai_services`, `setup`, `thread`, `versions`, `edits`, `upload_resume`, `doctor`, `keep`, `telemetry`; a server that fetches footage itself also says `imports`, which `rushes serve` never does) |
-| `GET /api/ai?profile=` | the AI services the profile's `[llm]` could use: the local model server, the API providers (whether the key's variable is set, never its value) and the agent programs `rushes doctor` lists |
+| `GET /api/ai?profile=` | the AI services the style's `[llm]` could use: the local model server, the API providers (whether the key's variable is set, never its value) and the agent programs `rushes doctor` lists |
 | `POST /api/ai/signin {service, device?}` | start `cli:claude-code` or `cli:codex` sign-in on the computer running Rushes when the row reports `signin`. Device mode requires both `device` and `terminal` so the program can display instructions directly. Waits up to ten minutes for exit. Check `GET /api/ai` again for status. |
 | `POST /api/ai/test {service, profile?}` | one short text request to `local` (up to three minutes), an API provider, `cli:claude-code` or `cli:codex`; nothing is sent when it is not set up; one at a time (429) |
 | `POST /api/ai/choose {service, model?}` | use `none`, `local`, an API provider, `cli:claude-code` or `cli:codex` on this computer from now on (`llm.*` in `settings.toml`); never a key |
@@ -103,18 +103,18 @@ and `contract`. The HTTP status follows the error kind:
 | `POST /api/hardware {gpu?, worker?, reserve?}` | choose the devices and `"reserve": "run"` or `"studio"` (`hardware.*` in `settings.toml`) |
 | `POST /api/hardware/release {}` | give up every GPU reservation on this computer (`rushes setup --release`); stops no run |
 | `GET /api/takes` | the takes under the root, their run folders and states |
-| `GET /api/profiles` | `rushes profile list` (name and description; the profiles a run of this server can use) |
-| `GET /api/hub`, `POST /api/hub {enabled}` | `rushes profile hub`: whether [shared styles](shared-styles.md#on-the-internet) are on here and who is signed in (never the sign-in itself). `GET` asks nobody. From another device or through a proxy `here` is `false`, and nothing about the account is in the answer; `account` is `false` with `--no-account`. `ending`: signed out, and the site has not heard of it yet |
+| `GET /api/profiles` | `rushes style list` (name and description; the styles a run of this server can use) |
+| `GET /api/hub`, `POST /api/hub {enabled}` | `rushes style hub`: whether [shared styles](shared-styles.md#on-the-internet) are on here and who is signed in (never the sign-in itself). `GET` asks nobody. From another device or through a proxy `here` is `false`, and nothing about the account is in the answer; `account` is `false` with `--no-account`. `ending`: signed out, and the site has not heard of it yet |
 | `GET /api/hub/account` | asks the site whether it still knows the sign-in: `{handle, may_write, why_not, since}`; `why_not` is null or `{code, message}`: `read_only` (paused for everyone), `muted` (this person, the reason is on their account page) or `no_handle`. 409 `signed_out` when it does not; the sign-in is then gone here too |
 | Every route below that signs in or out, publishes, withdraws, rates, comments or reports, `GET /api/hub/account` and `POST /api/hub` | only from the computer `rushes serve` runs on: 403 `not_here` for any other device, also one with the token, and for whatever a [proxy](#behind-a-proxy) passed on |
 | Every `POST` below for shared styles | only from the studio's own page (`Origin`), and no `GET` from a page elsewhere (`Sec-Fetch-Site`): 403 `confirm`. While the site is not open: 503 `closed`, without a request |
-| `GET /api/hub/styles`, `GET /api/hub/styles/{handle}/{name}`, `.../poster.jpg`, `.../clip.mp4`, `GET /api/hub/updates` | `rushes profile search`, `look`, the preview picture made again here, the preview clip passed on, `update`. The page never talks to the hub itself |
-| `POST /api/hub/styles/{handle}/{name}/compare {with}` | what the style does differently from one of your profiles, in words. It fetches the style and writes no profile |
+| `GET /api/hub/styles`, `GET /api/hub/styles/{handle}/{name}`, `.../poster.jpg`, `.../clip.mp4`, `GET /api/hub/updates` | `rushes style search`, `look`, the preview picture made again here, the preview clip passed on, `update`. The page never talks to the hub itself |
+| `POST /api/hub/styles/{handle}/{name}/compare {with}` | what the shared style does differently from one of yours, in words. It fetches it and adds nothing to yours |
 | `GET`, `POST /api/hub/styles/{handle}/{name}/comments`, `POST /api/hub/comments/{id}/remove`, `POST .../rating/remove`, `GET /api/hub/people/{handle}` | read and write comments, take back a comment or rating of yours, the styles of one person |
 | `POST /api/profiles/{profile}/back {}` | undo an update of a shared style, keeping your own changes. Asks no hub |
 | `POST /api/hub/styles/{handle}/{name}/get`, `/fork`, `/withdraw`, `POST /api/profiles/{profile}/update`, `/remove` | the commands of the same names: first the answer says what would happen, `"yes": true` does it |
-| `POST /api/hub/styles/{handle}/{name}/try`, `/rating`, `/report`, `POST /api/hub/signin`, `/signin/answer {yes, handle}`, `/signout` | `rushes profile try` (202 with `run_id`), `rate`, `report`, `sign-in` (this server waits for the browser; poll `GET /api/hub`: `signin.state` is `waiting`, `confirm`, `done` or `failed`. At `confirm`, `signin.handle` is the account the site named and nothing is saved: send `yes` with that handle, or `"yes": false`, which also ends a sign-in that still waits; `signin.why` the reason in a word, `signin.offline` that the site does not answer now), `sign-out` |
-| `POST /api/profiles/{profile}/publish` | `rushes profile publish`: the first answer is exactly what becomes public and its hash. It is sent only with that hash (`seen`), the style's name typed by the person (`confirm`) and from the studio's own page |
+| `POST /api/hub/styles/{handle}/{name}/try`, `/rating`, `/report`, `POST /api/hub/signin`, `/signin/answer {yes, handle}`, `/signout` | `rushes style try` (202 with `run_id`), `rate`, `report`, `sign-in` (this server waits for the browser; poll `GET /api/hub`: `signin.state` is `waiting`, `confirm`, `done` or `failed`. At `confirm`, `signin.handle` is the account the site named and nothing is saved: send `yes` with that handle, or `"yes": false`, which also ends a sign-in that still waits; `signin.why` the reason in a word, `signin.offline` that the site does not answer now), `sign-out` |
+| `POST /api/profiles/{profile}/publish` | `rushes style publish`: the first answer is exactly what becomes public and its hash. It is sent only with that hash (`seen`), the style's name typed by the person (`confirm`) and from the studio's own page |
 | `POST /api/takes {name, exist_ok?}` | make a new take folder under the root (201; 409 when it exists, unless `exist_ok`) |
 | `GET /api/takes/{take}/files` | the take's video and audio files (also for an empty folder) and a count of the rest |
 | `PUT /api/takes/{take}/upload/{name}` | upload one video or audio file (raw body with `Content-Length`); never overwrites |
@@ -129,7 +129,7 @@ and `contract`. The HTTP status follows the error kind:
 | `WS /api/events/{take}?profile=` | `work/events.ndjson`: replayed from the top, then followed |
 | `GET /api/takes/{take}/review-pack` | `rushes review-pack` |
 | `GET, POST /api/takes/{take}/keep {answers, rev, name?}` or `{close: true}` | `rushes keep`: what the person could keep from the finished video; `answers` gives each key `always`, `video` or `again` |
-| `POST /api/profiles/{profile}/restore {n}` | `rushes profile restore <profile>@<n>` |
+| `POST /api/profiles/{profile}/restore {n}` | `rushes style restore <style>@<n>` |
 | `GET /api/takes/{take}/signoff`, `POST .../signoff/{cut,look,package}` | `rushes signoff status`, `rushes signoff <group>` |
 | `GET, POST /api/takes/{take}/feedback`, `POST .../feedback/apply {force?, dry_run?, during?}` | `rushes feedback show`, `rushes feedback save` (checked, then written to `<take>/feedback.json`), `rushes feedback apply` (starts no run; `rerun_from` names the stage to re-run from; `during: true` while a run works: 202, that run picks the decisions up) |
 | `POST /api/takes/{take}/feedback/parse {text, at?, id?, propose?}` | `rushes feedback parse` (a typed direction as proposed changes in plain words; writes no feedback or edits, only the review pack it reads, as `GET review-pack` does; a body over 64 KB is 413, a `text` over 2000 characters or an `at` that is not a finite number of seconds is a usage error) |
@@ -199,8 +199,8 @@ machine, or inside your LAN when you ask for it.
   anywhere else is refused (403) before the token check. Every POST must be `Content-Type: application/json` (else
   415, the media type compared exactly, parameters such as charset allowed), which a cross-site form cannot send
   without a preflight. The SameSite=Lax cookie is not sent on cross-site subrequests or POSTs either.
-- **Paths.** A take is one path segment naming a folder directly under the root. Profiles, stages and media names
-  are single safe segments, and profiles are names, never paths. Every file path is resolved with symlinks followed
+- **Paths.** A take is one path segment naming a folder directly under the root. Styles, stages and media names
+  are single safe segments, and styles are names, never paths. Every file path is resolved with symlinks followed
   and must stay inside the root (or the run folder, for media). A symlink that leaves it answers 404, the same as a
   missing file, so nothing about the outside leaks. The source video that before / after reads must also lie under
   the root. A property test (Hypothesis) checks the confinement function against arbitrary segments.
@@ -222,7 +222,7 @@ machine, or inside your LAN when you ask for it.
   reviewed list that agents and `edits.json` use too: creative and quality choices, never network, credential, path,
   plugin or gate keys. Anything else is a 400 naming the key. Without this a client could, for example, set
   `llm.base_url` to its own server and `llm.api_key_env` to any environment variable of the serve host and receive
-  it. The command line is yours and stays unrestricted: put other keys in the profile or use `rushes run --set`.
+  it. The command line is yours and stays unrestricted: put other keys in the style or use `rushes run --set`.
   `review.signoff` is a gate key, so it is not on the list either: a run body turns sign-off on with `"signoff": true`
   (only `true`; it sets `review.signoff=true`), and `"no_signoff": true` renders without it.
 - **Processes.** Runs are `rushes run` with an argument list built from validated fields: stage names from the
@@ -248,8 +248,8 @@ machine, or inside your LAN when you ask for it.
   without following links, through an `O_EXCL` temp file. They are bounded: a new source-peaks file replaces the
   older ones of the same file and stream, a poster's `at` is cut down to whole seconds, and a take keeps at most 24
   posters (the oldest are deleted). In memory, probe results are kept in a least-recently-used map of fixed size. A
-  take and profile accept up to 8 event WebSockets and the server 32 in all (the next one closes with 1013, try
-  again later). A take that has never run with the profile has no run folder: its socket closes with 4404 (connect
+  take and style accept up to 8 event WebSockets and the server 32 in all (the next one closes with 1013, try
+  again later). A take that has never run with the style has no run folder: its socket closes with 4404 (connect
   again once a run has started). An events line longer than 1 MiB is dropped rather than buffered.
 - **No network, no telemetry.** The server only listens. ffmpeg reads local files. Nothing is fetched or reported.
 
