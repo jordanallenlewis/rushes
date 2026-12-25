@@ -72,6 +72,7 @@ from ..intro import after_cold_open, place_intro
 from ..lint import chapters as lint_chapters
 from ..media import black_runs, conformed_frame_count, probe, video_stream
 from ..pipeline import Ctx, StageFailed, stage
+from ..same_sound import Sound
 from ..storyboard import pins
 from ..storyboard.follow_cut import HAND, NEAR_S, Board
 from ..templates import load_spec
@@ -1788,6 +1789,7 @@ def lift_cold_open(
     scenes: list[float],
     board: Board | None = None,
     keep_out: list[tuple[float, float]] | None = None,
+    sound: Sound | None = None,
 ) -> tuple[list[dict], dict | None, dict, str | None]:
     """``(pieces, EDL cold_open, edge facts of the new head, warning)``: the chosen line (``rushes.cold_open``) copied in
     front of the edit. The copies are the body's own pieces, clipped to the line, with fresh outer edges
@@ -1797,6 +1799,7 @@ def lift_cold_open(
         return _open_with_board(
             ctx, pieces, words, removed, spans, E, by_id, board,
             env=env, floor=floor, duration=duration, fps=fps, out_fps=out_fps, scenes=scenes, keep_out=keep_out,
+            sound=sound,
         )  # fmt: skip
     heard = {
         int(s["id"]): ws
@@ -1819,6 +1822,7 @@ def lift_cold_open(
     return _copy_in_front(
         ctx, pieces, words, sents, ids, own, removed, spans, E, why, source,
         env=env, floor=floor, duration=duration, fps=fps, out_fps=out_fps, scenes=scenes, keep_out=keep_out,
+        sound=sound,
     )  # fmt: skip
 
 
@@ -1860,7 +1864,7 @@ def _copy_in_front(
     ctx: Ctx, pieces: list[dict], words: list[dict], sents: list[dict], ids: list[int], own: set[int], removed: set[int],
     spans: list[tuple[float, float]], E: dict, why: str, source: str, *, env: np.ndarray, floor: float, duration: float,
     fps: float, out_fps: float, scenes: list[float], board: Board | None = None,
-    keep_out: list[tuple[float, float]] | None = None,
+    keep_out: list[tuple[float, float]] | None = None, sound: Sound | None = None,
 ) -> tuple[list[dict], dict | None, dict, str | None]:  # fmt: skip
     """``lift_cold_open`` for the chosen words ``own``, the sentences (or rows) ``ids``."""
     first, last = words[min(own)], words[max(own)]
@@ -1883,8 +1887,9 @@ def _copy_in_front(
         c.pop("over", None)
         c.pop("word_ends", None)
     word_over_scene.mend(
-        copies, words, lambda w: w["i"] in own, env, floor, scenes, fps, out_fps, duration, keep_out or [], final=False
-    )
+        copies, words, lambda w: w["i"] in own, env, floor, scenes, fps, out_fps, duration, keep_out or [], final=False,
+        sound=sound,
+    )  # fmt: skip
     for c in copies:
         c["cold_open"] = True
         if board is not None:
@@ -2434,6 +2439,7 @@ def build_edl(
     ends = {
         "env": env, "floor": floor, "scenes": scenes, "fps": float(ing["fps"]), "out_fps": out_fps,
         "duration": float(ing["duration"]), "keep_out": [*frame_drops, *hand_spans, *spanlib.seconds(ed, "cut_spans")],
+        "sound": (lambda a, b: (voice[0][max(0, int(a * voice[1])) : int(b * voice[1])], voice[1])) if voice else None,
     }  # fmt: skip
     heard_now = {i for i, sid in sent_of.items() if sid in kept and i not in removed}  # ``kept`` changes its meaning below
     plays = lambda w: w["i"] in heard_now  # noqa: E731
@@ -2511,7 +2517,7 @@ def build_edl(
         pieces, cold, head, note = lift_cold_open(
             ctx, pieces, wordlib.heard(words, taken), sents, kept, removed, cut_spans, E, ed.get("cold_open"),
             env=env, floor=floor, duration=ing["duration"], fps=ing["fps"], out_fps=out_fps, scenes=scenes, board=board,
-            keep_out=ends["keep_out"],
+            keep_out=ends["keep_out"], sound=ends["sound"],
         )  # fmt: skip
         edge_info.update(head if edge_info else {})
         total = pieces[-1]["out1"]

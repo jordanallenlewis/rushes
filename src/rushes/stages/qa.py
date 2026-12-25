@@ -491,6 +491,20 @@ def source_levels(ctx: Ctx, pieces: list[dict]) -> Callable[[float, int], np.nda
     return levels
 
 
+def _stretch_of(path: Path) -> Callable[[float, float], tuple[np.ndarray, int]]:
+    """A look into a sound file: its samples from one second to another, and their rate."""
+    import soundfile as sf  # noqa: PLC0415
+
+    rate = int(sf.info(str(path)).samplerate)
+
+    def read(a: float, b: float) -> tuple[np.ndarray, int]:
+        first = max(0, int(a * rate))
+        x = sf.read(str(path), start=first, frames=max(0, int(b * rate) - first), dtype="float32", always_2d=True)[0]
+        return x.mean(axis=1), rate
+
+    return read
+
+
 def words_cut_off(r: QARun) -> list[dict]:
     """The words whose end the edit loses where the recording itself cuts to another picture (#995): the voice of the
     recording still sounds where the edit leaves it. Found in the recording, so also when the next piece is loud."""
@@ -508,7 +522,7 @@ def words_cut_off(r: QARun) -> list[dict]:
     return word_over_scene.lost(
         r.edl["pieces"], words, lambda w: of.get(int(w["i"])) in kept and int(w["i"]) not in gone, env,
         edgelib.speech_relative_floor(env), scenes, float(r.edl.get("fps") or r.fps), float(r.edl.get("source_duration") or 1e9),
-        [*privacy.prohibited_spans(r.ctx), *taken], out_fps=r.fps,
+        [*privacy.prohibited_spans(r.ctx), *taken], out_fps=r.fps, sound=_stretch_of(voice),
     )  # fmt: skip
 
 

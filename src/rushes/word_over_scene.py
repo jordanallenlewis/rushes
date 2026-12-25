@@ -5,9 +5,11 @@ shows the next shot, so it ends on that cut, and the end of the word was lost. H
 under the next picture, where the quiet before the next word leaves room for it (``split`` on the piece after the join,
 ``rushes.timeline``). Where it does not (the last piece, a sting or a copied opening after it, words right at the start of the
 next piece) the piece itself runs on to the end of the word, and the render holds the last picture of the shot over it.
+A noise that starts on the cut is not the word (``rushes.same_sound``): where that is not sure, the piece ends on the cut.
 
 Invariants:
 - A kept part never ends inside a word that still sounds, also on a scene cut. Test: tests/test_word_over_scene.py::test_no_kept_part_ends_inside_a_word_that_still_sounds
+- A noise that starts on a cut in the recording stays out. Test: tests/test_word_over_scene.py::test_a_noise_on_the_cut_is_no_end_of_the_word
 - No sound of a word the cut removes, and none the privacy scan dropped, comes in. Test: tests/test_word_over_scene.py::test_removed_and_private_speech_stays_out
 """
 
@@ -21,18 +23,35 @@ from itertools import accumulate
 import numpy as np
 
 from . import edges
+from .same_sound import Sound, goes_on
 from .timeline import heard_pieces, sound_shift
 
 LEAST_S = 0.02  # less than this over the cut is not heard as missing
 MOST_S = 0.6  # the end of one word; a sound that goes on for longer belongs to something else
 DIP_DB = 6.0  # where a longer sound falls this far under the word, the word is over
 AIR_S = 0.03  # kept after the word's sound, for the fade
+TOLD_S = 0.06  # a shorter rest after a cut cannot be told from another sound, nor heard as one: it stays the word's
+WRITTEN_S = 0.06  # a word written to end this long after a cut goes on there, whatever its sound does
 CLEAR_S = 0.05  # the word's sound ends at least this long before the next word starts
 
 
-def sounds_until(env: np.ndarray, word: dict, end: float, floor: float, hi: float) -> float:
-    """Where the sound of ``word``, still heard at ``end``, stops: at most ``hi``. ``end`` when it is over there.
-    ``env``: the voice's level per ``edges.HOP``; ``floor``: its quiet level."""
+def sounds_until(
+    env: np.ndarray, word: dict, end: float, floor: float, hi: float, sound: Sound | None = None, cuts: Iterable[float] = ()
+) -> tuple[float, float]:  # fmt: skip
+    """Where the sound of ``word``, still heard at ``end``, stops (``end`` when it is over there), and how far it may be
+    followed: ``hi``, or less where another sound starts.
+    ``env``: the voice's level per ``edges.HOP``; ``floor``: its quiet level. ``sound``: the recording itself (None: go by
+    the level alone): where what is heard after one of the ``cuts`` in it may well be another sound that starts there, the
+    word is over on that cut, or where it is written to end if that is clearly later."""
+    stop, written = _loud_until(env, word, end, floor, hi), float(word["t1"])
+    for c in sorted(cuts) if sound is not None else ():
+        if stop - max(end, c) > TOLD_S and not goes_on(sound, env, written, c, stop):
+            stop = max(end, min(stop, written if written - c >= WRITTEN_S else c))
+            return stop, min(hi, stop)
+    return stop, hi
+
+
+def _loud_until(env: np.ndarray, word: dict, end: float, floor: float, hi: float) -> float:
     hop = edges.HOP
     floor = edges.local_floor(env, min(float(word["t1"]), end), floor)
     # it has to sound without a break from the word's last letters to ``end``: what starts later is no part of it
@@ -62,6 +81,7 @@ def mend(
     *,
     final: bool,
     apart: Iterable[int] = (),
+    sound: Sound | None = None,
 ) -> list[dict]:
     """Give every word its end that sounds on over a scene cut its piece ends on. ``pieces`` are changed in place;
     returns ``{piece, word, t, over_s, frames, how, why}`` per word, ``how``: ``under`` (its sound runs on under the next
@@ -70,7 +90,7 @@ def mend(
     ``final`` False: the pieces are not in their last places yet, so only what needs a longer piece is done. True: the rest,
     on placed pieces, without changing any length. ``playing``: whether the edit plays a word; ``keep_out``: stretches (take
     seconds) nobody may hear; ``apart``: the pieces something is put behind later (an intro clip), so that no sound of theirs
-    can run on under the next one."""
+    can run on under the next one; ``sound``: the recording's own, to tell the word from a noise that starts on the cut."""
     cuts, done = sorted(float(s) for s in scenes), []
     keep_out, apart, starts = list(keep_out), set(apart), _starts(words)
     for k, p in enumerate(pieces):
@@ -81,7 +101,7 @@ def mend(
         if word is None:
             continue
         hi = _limit(words, starts, word, end, duration, keep_out)
-        stop = sounds_until(env, word, end, floor, hi)
+        stop, hi = sounds_until(env, word, end, floor, hi, sound, [c for c in cuts if c >= end - 1 / fps - 1e-6])
         if stop - end <= LEAST_S or not _over_a_cut(end, stop, cuts, fps):
             continue
         n = _frames(stop, end, hi, out_fps)
@@ -131,6 +151,7 @@ def lost(
     duration: float,
     keep_out: Iterable[tuple[float, float]] = (),
     out_fps: float | None = None,
+    sound: Sound | None = None,
 ) -> list[dict]:
     """The words of a finished edit that a cut in the recording takes the end of, ``{word, t, out, missing_s}``: what the
     last check goes by (qa ``word_endings``). ``pieces``: the EDL's rows. What a new cut could not give back is no fault of the
@@ -146,7 +167,7 @@ def lost(
         if word is None:
             continue
         hi = _limit(words, starts, word, end, duration, keep_out)
-        stop = sounds_until(env, word, end, floor, hi)
+        stop, hi = sounds_until(env, word, end, floor, hi, sound, [c for c in cuts if c >= float(p["src1"]) - 1 / fps - 1e-6])
         if stop - end <= LEAST_S or not _over_a_cut(float(p["src1"]), stop, cuts, fps):
             continue
         if _frames(stop, end, min(hi, _room(pieces, k, duration)), min(fps, out_fps or fps)):

@@ -191,6 +191,73 @@ def test_no_kept_part_ends_inside_a_word_that_still_sounds(tmp_path, seed):
     assert all(b["src0"] >= a["src1"] - 1e-3 for a, b in zip(edl["pieces"], edl["pieces"][1:]))
 
 
+# ------------------------------------------------------------------------------------- another sound that starts on the cut
+def noisy(tmp_path, a, b, gain=0.3, spec=SAID, voiced=((1.0, 2.4), (6.0, 7.2)), scenes=(SCENE,), duration=10.0):
+    """The recording of ``mended`` whose next shot starts with a noise from ``a`` to ``b``; no noise: ``gain`` 0."""
+    ctx = _cut_ctx(tmp_path, list(spec), list(voiced), duration, scenes=list(scenes))
+    y, sr = sf.read(ctx.w("voice.wav"), dtype="float32")
+    n = round((b - a) * sr)
+    noise = np.random.default_rng(3).standard_normal(n) * np.minimum(1, np.arange(n) / (0.01 * sr))
+    y[round(a * sr) : round(a * sr) + n] += (gain * 0.5 * noise).astype(np.float32)
+    sf.write(ctx.w("voice.wav"), y, sr)
+    return ctx, build_edl(ctx)
+
+
+@pytest.mark.parametrize("gain", [0.03, 0.3, 1.0], ids=["under the voice", "as loud", "louder"])
+@pytest.mark.parametrize(("a", "b"), [(2.42, 2.9), (2.42, 2.6), (2.40, 2.9), (2.46, 2.9)])
+def test_a_noise_on_the_cut_is_no_end_of_the_word(tmp_path, a, b, gain):
+    """A whoosh or applause that starts with the next shot: the edit is the one of the recording without it."""
+    for name in ("plain", "noise"):
+        (tmp_path / name).mkdir()
+    _, plain = noisy(tmp_path / "plain", a, b, 0.0)
+    ctx, edl = noisy(tmp_path / "noise", a, b, gain)
+    assert edl["runtime"] == plain["runtime"] and edl["pieces"] == plain["pieces"]
+    assert timeline.heard_pieces(edl["pieces"])[0]["src1"] <= SCENE + 1 / FPS
+    assert words_cut_off(final_check(ctx)) == [], "and the last check does not ask for the noise"
+
+
+def test_a_noise_on_the_cut_after_the_last_word_holds_no_picture(tmp_path):
+    only = dict(spec=SAID[:3], voiced=[(1.0, 2.4)], duration=6.0)
+    for name in ("plain", "noise"):
+        (tmp_path / name).mkdir()
+    _, plain = noisy(tmp_path / "plain", 2.42, 2.9, 0.0, **only)
+    ctx, edl = noisy(tmp_path / "noise", 2.42, 2.9, **only)
+    assert edl["pieces"] == plain["pieces"] and edl["runtime"] == plain["runtime"]
+    assert words_cut_off(final_check(ctx)) == []
+
+
+def test_a_noise_on_the_cut_stays_out_of_a_copied_opening(tmp_path):
+    spec = [(w, a, b) for w, a, b in SAID]
+    ctx, _ = noisy(tmp_path, 7.22, 7.7, spec=spec, voiced=[(1.0, 2.4), (6.0, 7.2)], scenes=(7.22,))
+    (tmp_path / "edits.json").write_text(json.dumps({"cold_open": 1}))
+    edl = build_edl(ctx)
+    copies = [p for p in edl["pieces"] if p.get("cold_open")]
+    assert copies and all(p["src1"] <= 7.22 + 1 / FPS for p in (copies[-1], edl["pieces"][-1]))
+
+
+def test_a_noise_on_a_cut_after_the_piece_ends_is_not_followed(tmp_path):
+    """The word itself ends on the cut, a little after its piece: it may have that rest, but not the noise."""
+    ctx, _ = noisy(tmp_path, 2.5, 2.9, voiced=[(1.0, 2.5), (6.0, 7.2)], scenes=(2.5,))
+    y, sr = sf.read(ctx.w("voice.wav"), dtype="float32")
+    env = envelope(y, sr, 0.01)
+    word = {"w": "there.", "t0": 1.9, "t1": 2.4}
+    sound = lambda a, b: (y[int(a * sr) : int(b * sr)], sr)  # noqa: E731
+    look = lambda **k: word_over_scene.sounds_until(env, word, 2.47, edges.speech_relative_floor(env), 6.0, **k)[0]  # noqa: E731
+    assert look() >= 2.89 and look(sound=sound, cuts=[2.5]) == pytest.approx(2.5)
+
+
+def test_a_word_written_past_the_cut_goes_on_as_far_as_it_is_written(tmp_path):
+    """Its last letters may sound like nothing before them ("boats"): the words say that they are there."""
+    ctx, _ = noisy(tmp_path, 2.42, 2.9)
+    y, sr = sf.read(ctx.w("voice.wav"), dtype="float32")
+    env = envelope(y, sr, 0.01)
+    sound = lambda a, b: (y[int(a * sr) : int(b * sr)], sr)  # noqa: E731
+    for t1, stop in ((2.40, 2.42), (2.44, 2.42), (2.55, 2.55)):
+        word = {"w": "boats.", "t0": 1.9, "t1": t1}
+        got, limit = word_over_scene.sounds_until(env, word, 2.416, edges.speech_relative_floor(env), 6.0, sound, [2.42])
+        assert got == limit == pytest.approx(stop), t1
+
+
 # ----------------------------------------------------------------------------------------------------- the last check
 def test_qa_word_endings_fails_a_word_the_cut_in_the_recording_takes(tmp_path):
     """An edit made before this rule: also where the next piece starts loud, so that the level does not fall."""

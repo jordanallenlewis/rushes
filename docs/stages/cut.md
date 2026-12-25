@@ -234,6 +234,12 @@ that next shot, so its picture stops at the cut. The sound of the word goes on (
 followed in the voice's level from the word's last letters until it is over, at most 0.6 s, and never into the next word, a
 sentence the privacy scan dropped, or a word you took out.
 
+A whoosh, applause or the noise of the next shot often starts on that cut, and is as loud as the word. So the pitch and the colour of the
+sound after the cut are compared with the word's last letters (`src/rushes/same_sound.py`). Where that is not surely the
+word, the piece ends on the cut in the recording; what the word is written to last beyond it still counts. This errs to
+the safe side: a word whose last letters sound unlike the rest of it can lose them there, as before, and the last check, which
+listens the same way, does not name it.
+
 - **Under the next picture**, where the quiet before the next word leaves room. No length changes. The piece after the
   join carries `split` (`kind: "L"`, `cause: "word"`, how many frames, and why).
 - **Over a held picture**, where there is no room: after the last word of the video, before a sting, or when the next piece starts
