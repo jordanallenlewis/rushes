@@ -264,9 +264,13 @@ def _stretches(path: str) -> int:
             x, y = edits[b"elst"]
             f.seek(x)
             raw = f.read(y - x)
+            if len(raw) < 8:
+                break
             step, form = (20, ">Qq") if raw[0] == 1 else (12, ">Ii")
-            rows = [struct.unpack_from(form, raw, at) for at in range(8, len(raw) - step + 1, step)]
-            most = max(most, sum(1 for _length, begins in rows if begins >= 0))  # (-1: nothing is shown yet)
+            count = min(struct.unpack_from(">I", raw, 4)[0], (len(raw) - 8) // step)
+            rows = [struct.unpack_from(form, raw, 8 + k * step) for k in range(count)]
+            most = max(1, sum(1 for length, begins in rows if length > 0 and begins >= 0))  # (-1: nothing is shown yet)
+            break  # the first video track is the one that is read
     return most
 
 
@@ -393,15 +397,23 @@ def _landing(path: str, size: int, mtime_ns: int, at: float) -> float:
     return 0.0
 
 
+def read_from_the_start(path: str | Path) -> bool:
+    """Whether every read of this file starts at its beginning, because no other place is proven right (`_stretches`)."""
+    try:
+        st = Path(path).stat()
+        return not _clock(str(path), st.st_size, st.st_mtime_ns).one
+    except (OSError, ValueError, KeyError, IndexError, struct.error, subprocess.CalledProcessError):
+        return False
+
+
 def keyframe_gap_s(path: str | Path, look_s: float = 30.0) -> float:
     """Seconds from one keyframe to the next at the start of the file; infinite when ``look_s`` holds only one, and for a
     file that is always read from its start."""
     try:
-        st = Path(path).stat()
-        if not _clock(str(path), st.st_size, st.st_mtime_ns).one:
+        if read_from_the_start(path):
             return math.inf
         keys = sorted(t for t, _ in _keyframes(path, f"%+{look_s:g}"))
-    except (OSError, ValueError, KeyError, struct.error, subprocess.CalledProcessError):
+    except (OSError, subprocess.CalledProcessError):
         return math.inf
     return max((b - a for a, b in zip(keys, keys[1:])), default=math.inf)
 

@@ -13,6 +13,7 @@ from __future__ import annotations
 import functools
 import re
 import subprocess
+import sys
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
@@ -34,6 +35,7 @@ from ..media import (
     grid_start_s,
     last_picture,
     output_colour,
+    picture_end,
     probe,
     seek_args,
     video_stream,
@@ -410,7 +412,7 @@ def _held_to_the_end(w: Window, sources: WindowSources) -> tuple[WindowSources, 
             first, last = (s.start, s.start + 1) if s.hold else (s.start + a - at, s.start + b - at)
             if b > a:
                 st = Path(s.path).stat()
-                pictures, whole, length = _frames_in(s.path, st.st_size, st.st_mtime_ns, fps)
+                sure, pictures, whole, length = _frames_in(s.path, st.st_size, st.st_mtime_ns, fps)
                 if which == "base" and last > whole + s.tail_clone:
                     name = Path(s.path).name
                     raise StageFailed(
@@ -419,31 +421,36 @@ def _held_to_the_end(w: Window, sources: WindowSources) -> tuple[WindowSources, 
                         fix="if the recording was replaced by another one, run the edit again from the ingest step",
                     )
                 if last > pictures + s.tail_clone:
-                    k = a if s.hold else max(a, a + pictures - first)
-                    held.append(_Held(s.path, pictures / fps, k, b))
-                    s = replace(s, tail_clone=last - pictures + s.tail_clone)  # more than enough: the run is cut to length
+                    k = a if s.hold else max(a, a + sure - first)
+                    held.append(_Held(s.path, sure / fps, k, b))
+                if last > sure + s.tail_clone:
+                    s = replace(s, tail_clone=last - sure + s.tail_clone)  # more than enough: the run is cut to length
             new.append((at, s))
         longer[which] = new if runs is not None else None
     return replace(sources, base=longer["base"] or [], cam=longer["cam"], hwdec={}), held
 
 
 @functools.lru_cache(maxsize=256)
-def _frames_in(path: str, size: int, mtime_ns: int, fps: float) -> tuple[int, int, float]:  # noqa: ARG001 - the same file still
-    """``(frames before the last picture, frames a plan may ask for, the file's length in seconds)`` at ``fps``."""
+def _frames_in(path: str, size: int, mtime_ns: int, fps: float) -> tuple[int, int, int, float]:  # noqa: ARG001 - the same file still
+    """``(frames before the last picture, frames to its end, frames a plan may ask for, the file's length in seconds)`` at
+    ``fps``. FFmpeg gives the last picture its time on screen only where the file says how long it is. A file that does not
+    say when its pictures are shown (H.264 in AVI) is taken to show them to its end."""
     pr = probe(path)
     fmt = pr.get("format") or {}
     length = float(fmt.get("duration") or 0.0)
     last = last_picture(path, pr)
     if last is None:
-        raise StageFailed(f"{Path(path).name} has no picture that can be read", kind="gate_failed")
-    pictures = round(max(0.0, last - float(fmt.get("start_time") or 0.0)) * fps)
-    return pictures, max(pictures, ceil((length + PAST_END_S) * fps)), max(length, pictures / fps)
+        sure = pictures = round(length * fps) if length else sys.maxsize
+        return sure, pictures, max(pictures, ceil((length + PAST_END_S) * fps)), length
+    sure = round(max(0.0, last - float(fmt.get("start_time") or 0.0)) * fps)
+    pictures = max(sure, ceil((picture_end(pr, path) or 0.0) * fps - 0.01))
+    return sure, pictures, max(pictures, ceil((length + PAST_END_S) * fps)), max(length, pictures / fps)
 
 
 def runs_past(path: str, last: int, tail_clone: int, fps: float) -> bool:
     """Whether a plan that reads ``path`` up to frame ``last`` asks for more than its picture and the planned hold give."""
     st = Path(path).stat()
-    return last > _frames_in(path, st.st_size, st.st_mtime_ns, fps)[0] + tail_clone
+    return last > _frames_in(path, st.st_size, st.st_mtime_ns, fps)[1] + tail_clone
 
 
 def _say_held(held: list[_Held], sources: WindowSources) -> None:

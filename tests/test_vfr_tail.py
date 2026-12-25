@@ -175,6 +175,31 @@ def test_the_camera_in_the_corner_is_held_too_and_the_same_in_every_window(tmp_p
     assert len(told) == 2 and all("cam.mp4" in t for t in told)
 
 
+@pytest.mark.parametrize(
+    "name, rate, codec",
+    [
+        ("a.avi", 30, ("libx264", "-bf", 3)),
+        ("b.avi", 30, ("libx264", "-bf", 0)),
+        ("a.mp4", 10, ("libx264",)),
+        ("a.mkv", 24, ("libx264",)),
+    ],
+)
+def test_a_complete_recording_is_not_taken_to_end_early(tmp_path, name, rate, codec):
+    """H.264 in AVI says of no picture when it is shown, and a picture of a slow recording lasts several output frames."""
+    from rushes.render.compose import runs_past
+
+    rec, told = tmp_path / name, []
+    _ff("-f", "lavfi", "-i", f"testsrc2=s={W}x{H}:r={rate}:d=6", "-c:v", *codec, "-pix_fmt", "yuv420p", rec)
+    assert not runs_past(str(rec), 180, 2, FPS) and runs_past(str(rec), 300, 2, FPS)
+    enc = mezzanine_encoder("ffv1", "yuv420p")
+    base = [(0, Source(str(rec), 60, 30)), (30, Source(str(rec), 150, 30))]
+    S = WindowSources(FPS, "30/1", W, H, "yuv420p", base, dissolves={30: 3}, warn=told.append)
+    S.cam, S.pip = [(0, Source(str(rec), 120, 60))], {"size": 0.5, "margin": 0.0, "corner": "top-left"}
+    for f0, f1 in ((0, 30), (30, 60)):
+        compose_window(Window(f0 / FPS, f1 / FPS, f0, f1, ()), S, None, enc, tmp_path / "w.mkv")
+    assert not told
+
+
 def test_a_window_beside_a_dissolve_holds_the_picture_the_dissolve_needs(tmp_path):
     """The window ends at the cut, but it reads on to the end of the mix, where the next recording has no picture."""
     early = screen(tmp_path / "early.mkv", 14)

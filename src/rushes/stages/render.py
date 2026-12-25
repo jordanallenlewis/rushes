@@ -29,7 +29,17 @@ from ..contract import RushesError
 from ..failed_checks import failed_checks
 from ..fonts import BOLD, INTER_DIR, REGULAR
 from ..hardware import EncoderChoice, mezzanine_encoder, mezzanine_pix_fmt
-from ..media import Colour, audio_streams, count_frames, fps_rational, keyframe_gap_s, output_colour, probe, video_stream
+from ..media import (
+    Colour,
+    audio_streams,
+    count_frames,
+    fps_rational,
+    keyframe_gap_s,
+    output_colour,
+    probe,
+    read_from_the_start,
+    video_stream,
+)
 from ..pipeline import MEZZANINE_KEYS, Ctx, StageFailed, mezzanine_writer, stage
 from ..render import fastpath, hwdec, several, watermark
 from ..render.aside import Framing
@@ -429,6 +439,10 @@ def window_path(
     if cam:
         read_mb[ing["cam"]] = _picture_mb(video_stream(probe(ing["cam"])) or {})
     gap_s = max(keyframe_gap_s(p) for p in read_mb if p) if any(s.path == ing["main"] for _, s in base) or cam else 0.0
+    for name in sorted({Path(p).name for p in read_mb if p and read_from_the_start(p)}):
+        text = f"{name} was cut without encoding it again, so it is read from its start for every piece, which takes longer"
+        log(f"render: {text}")
+        ctx.events.notice("notice", f"{text}. Converted once with a video program it is faster.")
     todo = several.plan(ctx, windows, sources, read_mb, gap_s)
     windows = todo.windows  # the long ones in parts
     # windows are most of the work; the delivery encode is the last fifth
@@ -786,6 +800,10 @@ def render(ctx: Ctx) -> None:
         info = fast_path(ctx, ing, edl, plan, ass, colour) if fast else window_path(ctx, ing, edl, plan, ass, writer, colour)
         dst = ctx.o("master.mp4")
         got = count_frames(dst)
+        if fast and got < info["frames"]:  # its recording ends a picture earlier than it says
+            log("render: the recording ends before the edit does; its last picture is held")
+            info = window_path(ctx, ing, edl, plan, ass, writer, colour)
+            got = count_frames(dst)
         if got != info["frames"]:
             _gate_fail(
                 ctx,

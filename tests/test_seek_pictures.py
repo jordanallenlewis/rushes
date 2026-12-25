@@ -122,7 +122,15 @@ def test_an_edit_list_of_several_stretches(tmp_path, monkeypatch, name):
     assert media._stretches(str(src)) == 1
     rec = with_edits(src, tmp_path / name, [(5.2, 1.3), (9.0, 14.1), (6.0, 30.4)])
     assert media._stretches(str(rec)) == 3 and media.keyframe_gap_s(rec) == float("inf")
+    assert media.read_from_the_start(rec) and not media.read_from_the_start(src)
     check(rec, tmp_path, monkeypatch, 23)
+    none = with_edits(src, tmp_path / "none.mov", [(0, 0.5), (9.0, 1.3)])  # one is empty: a single stretch
+    assert not media.read_from_the_start(none)
+    data = bytearray(src.read_bytes())
+    at = data.rindex(b"elst") - 4
+    struct.pack_into(">I", data, at, 8)  # a box without content: FFmpeg reads the file all the same
+    (tmp_path / "empty.mov").write_bytes(data)
+    assert not media.read_from_the_start(tmp_path / "empty.mov") and media.keyframe_gap_s(tmp_path / "empty.mov") > 0
 
 
 @pytest.mark.parametrize("name", ["a.mp4", "a.mkv", "a.ts"])
