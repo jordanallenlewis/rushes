@@ -435,6 +435,8 @@ def test_the_publish_guide_names_what_a_shorter_run_leaves_old():
     for said in (guide, page):
         told = next((s for s in re.split(r"(?<=\.) ", said) if "`--to qa`" in s), "")
         assert all(w in told for words in made.values() for w in words), told or "not told"
+        assert re.search(r"\bleaves the title\b", told)
+    assert "`rushes publish` does not notice" in guide and "It does not check that the texts are as new as the video" in page
 
 
 def test_the_pages_name_what_a_hosted_ai_gets():
@@ -470,6 +472,8 @@ def test_every_page_tells_the_same_about_usage_reports():
     """The code for them exists and has no address: "no telemetry" is not what SECURITY.md says."""
     for name in ("llms.txt", "site/llms.txt", "site/index.html", "README.md", "docs/explanation/comparison.md"):
         assert not re.search(r"\bno (telemetry|tracking)\b", (ROOT / name).read_text("utf-8"), re.I), name
+    for name in ("SECURITY.md", "llms.txt", "site/llms.txt"):
+        assert "Rushes sends no usage data" in (ROOT / name).read_text("utf-8"), name
 
 
 def test_the_cuts_guide_says_what_comes_back_without_retakes():
@@ -480,4 +484,8 @@ def test_the_cuts_guide_says_what_comes_back_without_retakes():
     assert p.get("cut.fillers") == "remove" and "um" in phrases.FILLERS and "okay" not in phrases.FILLERS
     text = " ".join((ROOT / "docs/how-to/cuts-and-pauses.md").read_text("utf-8").split())
     told = text.partition("Do not use `retakes.enabled=false`")[2].partition("You can also say it")[0]
-    assert "let me say that again" in told and 'only "um"' not in told and "`cut.fillers`" in told
+    assert (
+        "let me say that again" in told
+        and 'only "um"' not in told
+        and 'An "um" still goes while `cut.fillers` is `remove`' in told
+    )

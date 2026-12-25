@@ -1435,7 +1435,7 @@ def _whole(root: Path) -> list[Finding]:
 
 
 def check(root: Path = ROOT, names: list[str] | None = None) -> list[Finding]:
-    """Every finding, sorted. All pages are read in a few processes at once (about 6 s on four cores instead of 18)."""
+    """Every finding, sorted. All pages are read in a few processes at once."""
     if names is not None:
         out = _pages(root, names)
     else:
