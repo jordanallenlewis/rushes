@@ -24,8 +24,11 @@ FLOOR = 0.80  # the player's captions stand below this share of the height (upri
 TALL_FLOOR = 0.65
 
 
-def scenes_of(doc: dict, said: dict[str, dict], entries: dict[str, Any], profile: Any, first: dict, captions: bool) -> list[dict]:
-    """``[{part, at, dur, score}]``: each scene, ``at`` seconds into the part it starts in."""
+def scenes_of(
+    doc: dict, said: dict[str, dict], entries: dict[str, Any], profile: Any, first: dict, captions: bool, films: Any = None
+) -> list[dict]:
+    """``[{part, at, dur, score, film?}]``: each scene, ``at`` seconds into the part it starts in. ``films`` (`films`) is
+    shown every scene and gives the film of the ones with made pictures: ``{key, at, dur}``."""
     rows = [v for k, v in sorted(entries.items()) if k.startswith("scenes/")]
     on = bool(profile.get("scenes.enabled", False)) if profile is not None else False
     if profile is None or "scenes" in (profile.get("stages.skip") or []) or not (on or any("scene" in r for r in rows)):
@@ -40,9 +43,10 @@ def scenes_of(doc: dict, said: dict[str, dict], entries: dict[str, Any], profile
     look = json.dumps([profile.section("scenes"), profile.get("brand_values.accent_color") or ""], sort_keys=True)
     floor = (TALL_FLOOR if tall else FLOOR) if captions else None
     out: list[dict] = []
+    busy = _busy(beats, parts)
     try:
         found, _ = M.plans(
-            words, took, rows, _busy(beats, parts), on, int(profile.get("scenes.most", 3)), float(profile.get("scenes.apart_s", 20.0))
+            words, took, rows, busy, on, int(profile.get("scenes.most", 3)), float(profile.get("scenes.apart_s", 20.0))
         )  # fmt: skip
     except Exception as e:  # noqa: BLE001 - the storyboard is worth more than its scenes
         log(f"storyboard: no drawn scenes ({type(e).__name__}: {e})")
@@ -54,10 +58,16 @@ def scenes_of(doc: dict, said: dict[str, dict], entries: dict[str, Any], profile
             continue
         now = tuple((round(w.t0 - s.t0, 3), round(w.t1 - s.t0, 3), w.text) for w in words[s.i0 : s.i1 + 1])
         score = _score(json.dumps(s.doc, sort_keys=True), now, round(min(s.t1, end) - s.t0, 3), look, size, fps, floor)
-        if score is not None:
-            out.append(
-                {"part": part["id"], "at": round(s.t0 - part["from"], 3), "dur": round(score["frames"] / fps, 3), "score": score}
-            )
+        if score is None:
+            continue
+        at = round(s.t0 - part["from"], 3)
+        row = {"part": part["id"], "at": at, "dur": round(score["frames"] / fps, 3), "score": score}
+        if films is not None:
+            last = min([end, *(t for t in [*(b for b, _ in busy), *(o.t0 for o in found)] if t > s.t0 + 0.1)])
+            mine = [Y.Word(a, b, t) for a, b, t in now]
+            if film := films.of(s.doc, mine, size, t1=round(s.t1 - s.t0, 3), last=round(last - s.t0, 3), fps=fps, floor=floor):
+                row["film"] = {"key": film["key"], "at": round(at + film["at"], 3), "dur": round(film["dur"], 3)}
+        out.append(row)
     return out
 
 

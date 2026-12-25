@@ -112,6 +112,60 @@
                 }
               }
             }
+          },
+          "style": {
+            "enum": [
+              "paper",
+              "ink",
+              "icons"
+            ],
+            "description": "what it is made of (scenes.style)"
+          },
+          "style_why": {
+            "type": "string",
+            "description": "why it is drawn with icons though pictures were wanted"
+          },
+          "pictures": {
+            "type": "array",
+            "description": "every picture an image service made for it",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "file",
+                "generated",
+                "provider",
+                "prompt",
+                "sha256"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "file": {
+                  "type": "string",
+                  "description": "beside the recording"
+                },
+                "generated": {
+                  "const": true
+                },
+                "provider": {
+                  "type": "string"
+                },
+                "model": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "prompt": {
+                  "type": "string"
+                },
+                "sha256": {
+                  "type": "string"
+                }
+              }
+            }
           }
         }
       }

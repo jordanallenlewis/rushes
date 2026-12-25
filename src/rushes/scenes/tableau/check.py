@@ -77,7 +77,9 @@ def problems(scene: Set, art: dict[str, Cutout], on: list[int], text_px: float =
                     break
     for x in scene.facts:
         f = on[x["word"]]
-        starts = [m.f0 for m in scene.moves] + [w.f for w in scene.words] + [_first(th.pose) for th in scene.things]
+        starts = (
+            [m.f0 for m in scene.moves] + [w.f for w in scene.words] + [v for th in scene.things for v in (th.f, _first(th.pose))]
+        )
         if x["do"] != "count" and not any(f - 16 <= v <= f + LATE for v in starts):
             found.append(f"nothing changes within {LATE} frames of word {x['word'] + 1} ({x['do']})")
     pairs = [(w, v) for w, v in zip(scene.words, scene.words[1:]) if w.role == "number" and v.role == "label"]

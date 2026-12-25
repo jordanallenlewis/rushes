@@ -1335,10 +1335,23 @@ class Maker:
         self._for_disclosure(look)
         if model:
             doc = self._story(look, units, plan, story, doc, improve)
+        self._scenes(doc, look)
         job_report.write_own(self.ctx)  # every question of the storyboard, with its model and skills
         self.mark("done")
         self.tell("done", board=self.write(doc))
         return doc
+
+    def _scenes(self, doc: dict, look: dict) -> None:
+        """The pictures of its made scenes, so that the player can show them (``scenes.style``)."""
+        if not self.prof.get("scenes.enabled", False) or self.prof.get("scenes.style") == "icons" or not doc["beats"]:
+            return
+        from . import drawn, edits, films  # noqa: PLC0415
+
+        rows = {r["name"]: r for r in look["files"]}
+        said = edits.words_of(doc, {name: r["words"] or [] for name, r in rows.items()})
+        first = rows.get(doc["beats"][0]["at"]["file"]) or {}
+        drawn.scenes_of(doc, said, {}, self.prof, first, True, films.Pictures(self.ctx))
+        self.mark("scene_pictures")
 
     def _story(self, look: dict, units: list[dict], plan: Plan, story: Story, sketch: dict, improve: bool) -> dict:
         from . import review  # noqa: PLC0415

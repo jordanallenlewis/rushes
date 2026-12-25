@@ -129,6 +129,7 @@ class Thing:
     kind: str = "stand"  # stand | item
     sway: float = 0.0
     key: int = 0
+    f: float = -1e9  # when it comes in
 
 
 @dataclass
@@ -217,9 +218,11 @@ Measure = Callable[[str, float, str], tuple[float, float, float, float]]
 
 
 class Director:
-    def __init__(self, doc: dict, on: Sequence[int], texts: Sequence[str], frames: int, fps: float, art: Art, measure: Measure):
+    def __init__(self, doc: dict, on: Sequence[int], texts: Sequence[str], frames: int, fps: float, art: Art, measure: Measure,
+                 early: float = 0.0, apart: float = 0.0):  # fmt: skip
         self.doc, self.on, self.texts, self.fps, self.art, self.measure = doc, on, texts, fps, art, measure
         self.set = Set(frames, fps)
+        self.early, self.apart = early, apart  # seconds the camera leaves sooner, and how much further it goes
         self.rng = np.random.default_rng(11)
         self.at = 0.0  # where the camera stands
         self.next = 0.0  # the first free place along the stage
@@ -235,7 +238,7 @@ class Director:
 
     def go(self, f: float, x: float, lead: float = 0.45, takes: float = 0.95) -> float:
         """The camera to ``x``, ``lead`` seconds before ``f``; the frame it starts."""
-        f0 = max([0.0, f - self.s(lead), *(m.f1 - self.s(0.25) for m in self.set.moves[-1:])])
+        f0 = max([0.0, f - self.s(lead + self.early), *(m.f1 - self.s(0.25) for m in self.set.moves[-1:])])
         self.set.moves.append(Move(f0, f0 + self.s(takes), x))
         self.at = x
         self.wipe(f0 - self.s(GONE_S))  # the words of the place it leaves are gone before their picture passes them
@@ -303,19 +306,35 @@ class Director:
             up = settle(u, 1.3)
             return Pose(x, row, h, sx=0.82 + 0.18 * out(u * 1.4) if sway else 0.35 + 0.65 * up, sy=max(0.02, up), ground=row)
 
-        self.set.things.append(Thing(id_, row, pose, sway=sway, key=self.key()))
+        self.set.things.append(Thing(id_, row, pose, sway=sway, key=self.key(), f=f))
         self.there[id_] = {"x": x, "h": h, "row": row, "n": 1, "top": row - h}
 
     def do_show(self, step: dict, f: float) -> None:
         id_, h = step["of"], self.height(step["of"], 790.0, 980.0)
+        nxt = self.later[0] if self.later else {}
+        if nxt.get("do") == "count" and nxt["of"] == id_ and nxt["n"] > 1:
+            return self.first_of_many(step, f)
         self.stand(id_, 0.0, h, f - 3, sway=1.0)
         self.set.start = self.at = 330.0
         self.write(step, f, 0.5 * h * self.art.aspect[id_] - 250.0, 400.0, 200.0)
         self.next = 1430.0
+        return None
+
+    def first_of_many(self, step: dict, f: float) -> None:
+        """One, large, in the middle: the others come to it, and it becomes one of them."""
+        id_, h = step["of"], self.height(step["of"], 480.0, 760.0)
+        spot = (0.0, FOOT - 0.1 * h, h)
+        it, d = Item(), self.s(0.3)
+        it.ways.append(Way(f - d, d, spot[:2], spot[:2], spot[1] - 2.0, (0.5 * h, h), 0.0, 0.0, FOOT))
+        it.other.append(None)
+        self.set.things.append(Thing(f"{id_}#0", FOOT, it, "item", key=self.key(), f=f))
+        self.there[id_] = {"x": 0.0, "h": 0.0, "row": FOOT, "n": 1, "top": FOOT - h, "items": [it], "spots": [spot], "stay": True}
+        self.write(step, f, 0.5 * h * self.art.aspect[id_] + 60.0, 400.0, 200.0)
+        self.next = 700.0
 
     def do_fresh(self, step: dict, f: float) -> None:
         id_, h = step["of"], self.height(step["of"], 700.0, 900.0)
-        x = self.next + 1100.0
+        x = self.next + self.apart + 1100.0
         self.go(f, x + 330.0)
         self.stand(id_, x, h, f - 3, sway=1.0)
         self.write(step, f, 0.5 * h * self.art.aspect[id_] - 250.0, 400.0, 200.0)
@@ -323,10 +342,10 @@ class Director:
 
     def crowd(
         self, id_: str, n: int, x: float, f: float, source: dict | None, keep: tuple[float, float] | None = None,
-        old: Sequence[tuple[Item, tuple[float, float, float]]] = (),
+        old: Sequence[tuple[Item, tuple[float, float, float]]] = (), go: tuple[float, float] | None = None,
     ) -> None:  # fmt: skip
         """``n`` of them come down: a heap, or each one with its own place on the ground. ``old``: some are there already
-        and go along."""
+        and go along with the camera, or in the time ``go``."""
         rng, heap = self.rng, n > EACH
         spots: list[tuple[float, float, float]] = []  # x, foot, size
         if heap:
@@ -338,7 +357,9 @@ class Director:
                 spots.append((x + half * (2 * ((i * 0.618034) % 1) - 1) + float(rng.uniform(-24, 24)), foot, size))
         else:
             size = min(230.0, 850.0 / math.sqrt(max(4, n)))
-            spots = spread(n, (x - 780.0, x + 830.0), (646.0, 900.0), size, rng, keep)
+            spots = spread(
+                n, (x - 780.0, x + 830.0), (max(646.0, 500.0 + 0.95 * size), 900.0), size, rng, keep
+            )  # under the words
             if old:  # the ones that are there take the nearest places at the front
                 spots.sort(key=lambda s: abs(s[0] - x) - 0.6 * s[1])
                 spots[len(old) :] = [spots[len(old) + int(i)] for i in rng.permutation(n - len(old))]
@@ -353,8 +374,8 @@ class Director:
             floor = FOOT + float(rng.uniform(-90, 34)) if heap else sy
             if i < len(old):  # it goes along with the camera, and is as small as the others when it lands
                 a = old[i][1]
-                m = self.set.moves[-1]
-                way = Way(m.f0 + 2 * i, m.f1 - m.f0 - 2 * i, a[:2], (sx, sy), min(a[1], sy) - 240.0 - 70 * i, (a[2], sz),
+                g0, g1 = go or (self.set.moves[-1].f0, self.set.moves[-1].f1)
+                way = Way(g0 + 2 * i, g1 - g0 - 2 * i, a[:2], (sx, sy), min(a[1], sy) - 240.0 - 70 * i, (a[2], sz),
                           turn, spin, sy, 1.0, bounce=self.s(0.2), glide=True)  # fmt: skip
                 items[i].ways.append(way)
                 items[i].other.append(self.lower(way))
@@ -429,11 +450,16 @@ class Director:
             got["out"] = False
             return
         n = int(step["n"])
-        old = list(zip(got.get("items", []), got.get("spots", []))) if got.get("n", 0) < min(n, EACH + 1) and n <= EACH else []
+        stay = got.get("stay", False)
+        old = list(zip(got.get("items", []), got.get("spots", []))) if got.get("n", 0) < n and (stay or n <= EACH) else []
         into = next((s for s in self.later if s["do"] in ("flow", "become") and s.get("from") == id_), None)
-        x = self.next + (500.0 if old else 700.0)
-        self.go(f, x)
-        self.crowd(id_, n, x, f - self.s(0.12), None, keep=(x, 300.0) if into else None, old=old)
+        if stay:  # no way to go: they come to the one that is there
+            x, go = self.at, (f - 3, f + self.s(0.55))
+            self.wipe(f - self.s(GONE_S))
+        else:
+            x, go = self.next + self.apart + (500.0 if old else 700.0), None
+            self.go(f, x)
+        self.crowd(id_, n, x, f - self.s(0.12), None, keep=(x, 300.0) if into else None, old=old, go=go)
         self.write(step, f, -800.0, 330.0, 250.0)
         self.next = x + 900.0
 
@@ -454,7 +480,10 @@ class Director:
         n = min(6, int(count["n"])) if count else 1
         x = self.next + 420.0
         f0, d = self.go(f - self.s(0.35), x - 200.0, lead=0.85, takes=1.05) + self.s(0.05), self.s(0.95)
-        h = self.height(a, 620.0, 700.0)
+        words = " ".join((count or {}).get("label", {}).get("words", []))
+        beside = max(self.measure(number(count), 300.0, "number")[2], self.measure(words, 66.0, "label")[2]) if count else 0.0
+        most = 1.05 * self.art.aspect[a] + 0.24  # both parts lie apart and lean: so much of its height to either side
+        h = min(self.height(a, 620.0, 700.0), (930.0 - beside) / most, 680.0 / most)
         wide = h * self.art.aspect[a]
         x0, y0 = src["x"], src["top"] + 40.0
         apart, tip = 0.55 * wide, 13.0
@@ -477,7 +506,7 @@ class Director:
 
         for sign, part in ((0, ""), (-1, ":left"), (1, ":right")):
             self.set.things.append(Thing(f"{a}{part}", FOOT - 6, shell(sign), key=self.key()))
-        size = min(0.62 * h, 640.0 / n)
+        size = min(0.62 * h, 640.0 / n, 640.0 / n / self.art.aspect[id_])
         spots, items = [], []
         for i in range(n):
             b = (x + (i - (n - 1) / 2) * size * 0.98, FOOT + 14 + 6 * i)
@@ -499,7 +528,8 @@ class Director:
         """The new picture stands up among the many of ``from``, and every one of them goes into it."""
         id_ = step["of"]
         x, row = src["x"], 838.0
-        h = self.height(id_, 520.0, 800.0)
+        left = [w.x - self.at * SKY + w.box[2] for w in self.set.words if w.until > f]  # the words that stand beside it
+        h = self.height(id_, 520.0, min(800.0, 1.86 * -(max(left, default=-460.0) + 30.0)))
         self.stand(id_, x, h, f - 3, row=row)
         wide = h * self.art.aspect[id_]
         mx, my = self.art.mouth[id_]

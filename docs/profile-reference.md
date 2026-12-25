@@ -173,8 +173,9 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `enabled` | boolean |  | Draw what is explained: where the words name things, numbers or places, a picture of them is drawn over the whole frame, each change on its word (docs/stages/scenes.md). Works with no AI service. |
 | `most` | integer | 0..20 | The most scenes of one video. |
 | `apart_s` | number | 0..600 | The least time between two scenes, in seconds. |
+| `style` | string | `paper`, `ink`, `icons` | What the scenes are made of: paper (layered cut paper) or ink (shaded ink and gouache), with a picture of each thing from the image service of [generate], kept beside the recording; icons = line icons. Without an image service, or when a picture is no good twice, the whole scene is drawn with icons and work/scenes.json says why. |
 | `llm` | boolean |  | Let the AI service of [llm] improve each scene. It can only point at words that were said, and its answer is checked; without one, or with a wrong one, the scene made by rule stays. |
-| `paper` | string |  | The ground the scene is drawn on. |
+| `paper` | string |  | The ground a scene with icons is drawn on. |
 | `ink` | string |  | Lines and words. |
 | `accent` | string |  | The colour of what matters; empty: brand_values.accent_color, else a gold. |
 | `fonts` | string | `clean`, `poster` | The fonts of the words and the figures: clean (sans) or poster (sans words, narrow heavy figures). |

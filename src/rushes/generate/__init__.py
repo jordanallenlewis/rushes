@@ -384,6 +384,16 @@ def _record_decision(ctx: Any, metadata: dict[str, Any]) -> None:
     record_decision(Path(work), decision)
 
 
+def record_use(path: Path, ctx: Any) -> None:
+    """A picture made earlier is used again: this run's decisions name it as they name a new one."""
+    try:
+        metadata = json.loads(_metadata_path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    if metadata.get("generated") is True:
+        _record_decision(ctx, metadata)
+
+
 def _cached(path: Path, prompt: str, seed: int | None, notices: list[str], ctx: Any) -> GenResult | None:
     meta_path = _metadata_path(path)
     if not path.is_file() or not meta_path.is_file():
