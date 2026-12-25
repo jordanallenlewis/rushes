@@ -199,7 +199,7 @@ def test_a_retry_makes_up_no_words_where_nobody_speaks(ctx_factory, monkeypatch)
     wav = ctx.w("voice16.wav")
     sf.write(wav, np.zeros(16000 * 14), 16000)
     monkeypatch.setattr(fit, "speech_spans", lambda _: [(1, 1.3), (9, 10.5)])
-    lines = [word(0.0, 0.2, "Thanks"), word(0.4, 1.5, "hello")]
+    lines = [word(0.0, 0.2, "Thanks."), word(0.4, 1.5, "hello")]
     monkeypatch.setattr(transcribe, "faster_whisper", lambda _ctx, clip, context: [dict(w) for w in lines])
     found, _ = transcribe._check_transcript(
         ctx, wav, [word(1, 1.3)], "faster-whisper", False, [], ((0.0, 0.0),), voice=[(1, 1.3), (9.7, 10.5)]

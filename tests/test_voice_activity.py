@@ -5,9 +5,10 @@ from __future__ import annotations
 import sys
 
 import numpy as np
+import pytest
 
 from rushes import edges, voice_activity
-from rushes.voice_activity import speech_spans, without_background
+from rushes.voice_activity import speech_spans, spoken, without_background
 
 HOP = edges.HOP
 
@@ -87,3 +88,27 @@ def test_a_few_words_beside_a_long_roar_leave_a_quiet_start():
     sents = [{"id": k, "w0": k, "w1": k} for k in range(len(words))]
     said = [{"w": "ten.", "t0": a, "t1": b} for a, b in words]
     assert edges.edge_fragments(said, sents, clean, 60.0, floor) == {"start": None, "end": None}
+
+
+@pytest.mark.parametrize(
+    ("text", "voice", "stays"),
+    [
+        ("Look at that. | We measured it.", (5.0, 9.0), "We measured it."),  # a line over an engine
+        ("We measured it. | Thank you.", (0.0, 3.0), "We measured it."),
+        ("The | key thing is this.", (4.0, 9.0), "The key thing is this."),  # after a pause the first word comes too early
+        ("It is moving | all | the time.", None, "It is moving all the time."),
+        ("one two three | four five", (5.0, 9.0), "four five"),  # no full stops: a long run is made up
+        ("We measured it. | you", (0.0, 3.0), "We measured it."),
+        ("Look at that.", (20.0, 22.0), ""),
+    ],
+)
+def test_only_lines_nobody_said_are_left_out(text, voice, stays):
+    words, at = [], 0.5
+    for part in text.split(" | "):
+        for w in part.split():
+            words.append({"w": w, "t0": at, "t1": at + 0.3})
+            at += 0.4
+        at += 3.0
+    spans = [voice] if voice else [(0.0, 1.8), (9.0, 14.0)]
+    assert " ".join(w["w"] for w in spoken(words, spans)) == stays
+    assert spoken(words, None) == words

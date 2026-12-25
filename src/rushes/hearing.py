@@ -109,8 +109,7 @@ def _lies_at(take: soundfile.SoundFile, own: soundfile.SoundFile, first: int) ->
 def shift_of(take: Path, own: Path, at: float, end: float | None = None) -> float | None:
     """How much later than ``at`` the sound of the file ``own`` starts in the file ``take`` (s), or None when it is another
     sound. A joined file starts a clip between two samples, and stereo is mixed louder there than here: neither makes it
-    another sound. ``end``: where the next sound starts, at the same shift; without it
-    ``own`` goes on to the end of ``take``."""
+    another sound. ``end``: where the next sound starts, at the same shift; without it ``own`` goes on to the end of ``take``."""
     import soundfile as sf  # noqa: PLC0415
 
     try:
@@ -171,7 +170,7 @@ def transcript(path: Path) -> dict | None:
         doc = json.loads(read_text_shared(path))
     except (OSError, ValueError, RecursionError):
         return None
-    if not isinstance(doc, dict) or not isinstance(doc.get("words"), list):
+    if not isinstance(doc, dict) or not isinstance(doc.get("words"), list) or not isinstance(doc.get("timing", ""), str):
         return None
     rows: list[tuple[list, tuple[str, ...]]] = [(doc["words"], ("w",))]
     if "heard" in doc:
@@ -180,7 +179,7 @@ def transcript(path: Path) -> dict | None:
             return None
         if not isinstance(heard.get("gaps"), list) or not isinstance(heard.get("words", []), list):
             return None
-        if not all(isinstance(g, dict) and "speech_s" in g for g in heard["gaps"]):
+        if not all(isinstance(g, dict) and g.get("speech_s") is not None for g in heard["gaps"]):
             return None
         rows += [(heard["gaps"], ()), (heard.get("words", []), ("w",))]
     pairs = doc.get("unclear") or []

@@ -10,11 +10,13 @@ Invariants:
 - Steady background between the sentences never reads as voice. Test: tests/test_voice_activity.py::test_steady_background_is_not_voice
 - What was taken out is quiet for every later reading of the envelope too, also when it is most of the take.
   Test: tests/test_voice_activity.py::test_a_few_words_beside_a_long_roar_leave_a_quiet_start
+- A line made up where nobody speaks goes; a word of a spoken sentence stays, also at a wrong time. Test: tests/test_voice_activity.py::test_only_lines_nobody_said_are_left_out
 - Without the detector, or when it hears no speech, the level alone decides, as before. Test: tests/test_voice_activity.py::test_without_a_detector_the_level_decides
 """
 
 from __future__ import annotations
 
+import re
 from bisect import bisect_right
 from pathlib import Path
 
@@ -62,6 +64,27 @@ def near(words: list[dict], spans: list[tuple[float, float]] | None, pad: float 
     ends = [b + pad for _, b in spans]  # both go up: the detector's stretches never overlap
     at = [bisect_right(ends, w["t0"]) for w in words]
     return [w for w, k in zip(words, at) if k < len(spans) and w["t1"] > spans[k][0] - pad]
+
+
+def spoken(words: list[dict], spans: list[tuple[float, float]] | None) -> list[dict]:
+    """``words`` without what a recogniser made up where nobody speaks. That is a line of its own ("Look at that."). One or
+    two words in a sentence that goes on in the voice were said: their times are off, as they often are after a pause."""
+    if spans is None:
+        return words
+    there = {id(w) for w in near(words, spans)}
+    ends = lambda w: bool(re.search(r"[.?!…][\"')\]]*$", w["w"]))  # noqa: E731
+    out: list[dict] = []
+    k = 0
+    while k < len(words):
+        n = k
+        while n < len(words) and (id(words[n]) in there) == (id(words[k]) in there):
+            n += 1
+        run = words[k:n]
+        goes_on = (k > 0 and not ends(words[k - 1])) or (n < len(words) and not ends(run[-1]))
+        if id(run[0]) in there or (len(run) <= 2 and goes_on):
+            out += run
+        k = n
+    return out
 
 
 def voiced(words: list[dict], spans: list[tuple[float, float]] | None, pad: float = 0.4) -> list[dict]:

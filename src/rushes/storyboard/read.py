@@ -207,7 +207,7 @@ def hear_words(row: dict, ctx: Ctx, threads: int) -> dict:
     engine = "whisper.cpp" if T.asr_engine(ctx, sidecar=False) == "whisper.cpp" else "faster-whisper"
     amode, _ = T.align_mode(ctx, engine)
     kept = Path(row["dir"]) / f"words-{T.hear_key(ctx, engine, amode)}.json"
-    if (old := transcript(kept)) is not None:
+    if (old := transcript(kept)) is not None and "timing" in old:
         os.utime(kept)
         return old
     _, wav = voice_files(row)

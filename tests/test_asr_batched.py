@@ -128,15 +128,18 @@ def test_a_short_rest_of_a_recording_gets_no_more_text_than_fits_in_it():
     @dataclasses.dataclass
     class Options:
         max_new_tokens: int | None = None
+        best_of: int = 5
+        temperatures: tuple = (0.0, 0.2, 0.4, 0.6, 0.8, 1.0)
 
-    asked = []
+    asked, guesses = [], []
 
     class Base:
         def encode(self, features):
             return features.shape
 
         def generate_with_fallback(self, encoder_output, prompt, tokenizer, options):
-            asked.append(options.max_new_tokens)
+            asked.append((options.max_new_tokens, options.best_of))
+            guesses.append(options.temperatures)
 
     model = asr._aligned_model_class(Base)()
     for frames in (0, 90, 999, 1000, 3000):
@@ -144,10 +147,11 @@ def test_a_short_rest_of_a_recording_gets_no_more_text_than_fits_in_it():
         features[3:, :frames] = 0.5
         assert model.encode(features) == (80, 3000)
         model.generate_with_fallback(None, [], None, Options())
-    assert asked == [24, 35, 144, None, None]
+    assert guesses[0] == (0.0, 0.4, 0.8) and len(guesses[-1]) == 6
+    assert asked == [(24, 1), (35, 1), (144, 1), (None, 5), (None, 5)]
     model.encode(np.zeros((80, 3000), "float32"))
     model.generate_with_fallback(None, [], None, Options(max_new_tokens=5))
-    assert asked[-1] == 5
+    assert asked[-1] == (5, 5)
 
 
 def test_empty_vad_retries_sequentially(monkeypatch, tmp_path):

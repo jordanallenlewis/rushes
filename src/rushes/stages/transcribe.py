@@ -804,7 +804,7 @@ def _check_transcript(
             for key in ("t0", "t1", "asr_t0", "asr_t1", "gap_t0", "gap_t1"):
                 if key in word:
                     word[key] += first
-        new = voice_activity.near(new, voice)
+        new = voice_activity.spoken(new, voice)
         middle = [(w["t0"] + w["t1"]) / 2 for w in new]  # only what lies in the stretch itself; a word at its edge ends there
         lead = [w for w, m in zip(new, middle) if m < start]
         trail = [w for w, m in zip(new, middle) if m > end]
@@ -896,7 +896,7 @@ def _with_a_voice(words: list[dict], spans: list[tuple[float, float]] | None) ->
     """``words`` without those the recogniser made up; the log names them: where nobody speaks, and one word again and again
     in no time at all, which it writes at a cut-off end ("the, the, the")."""
     again = {id(b) for a, b in zip(words, words[1:]) if b["t1"] <= b["t0"] and norm(a["w"]) == norm(b["w"])}
-    kept = [w for w in voice_activity.near(words, spans) if id(w) not in again]
+    kept = [w for w in voice_activity.spoken(words, spans) if id(w) not in again]
     if len(kept) < len(words):
         there = {id(w) for w in kept}
         gone = [w for w in words if id(w) not in there]

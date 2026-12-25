@@ -329,7 +329,8 @@ def release_model(model: object) -> None:
 MIN_ALIGN_FRAMES = 2
 # What is left of a recording after its last whole segment is one more window, often under a second of a cut-off word.
 # The recogniser can go round in circles there ("The, the, the, ..."), up to 448 tokens in 25 more guesses: 48 s on four
-# cores for 0.9 s of sound. A window under SHORT_WINDOW_S may hold as much text as anybody can say in it.
+# cores for 0.9 s of sound. A window under SHORT_WINDOW_S may hold as much text as anybody can say in it, and is guessed at
+# three times in all, not 26 times.
 SHORT_WINDOW_S = 10.0
 TOKENS_AT_LEAST, TOKENS_PER_S = 24, 12
 MEL_FRAMES_PER_S = 100
@@ -343,7 +344,7 @@ def _aligned_model_class(base: type) -> type:
     window (``num_frames`` 1). The model can still emit a token there, CTranslate2's ``align`` returns no alignment
     pairs for it, and faster-whisper 1.2 indexes that empty array (``IndexError: boolean index did not match``),
     failing the whole transcript. Such a window holds no word that could be timed, so it gets no words. A short window
-    also gets no more text than fits in it (``SHORT_WINDOW_S``)."""
+    also gets no more text than fits in it, and fewer guesses (``SHORT_WINDOW_S``)."""
 
     class AlignedWhisperModel(base):
         window_s = float("inf")  # how much of the window being heard is sound
@@ -356,7 +357,7 @@ def _aligned_model_class(base: type) -> type:
         def generate_with_fallback(self, encoder_output, prompt, tokenizer, options):
             if self.window_s < SHORT_WINDOW_S and options.max_new_tokens is None:
                 fits = TOKENS_AT_LEAST + math.ceil(TOKENS_PER_S * self.window_s)
-                options = dataclasses.replace(options, max_new_tokens=fits)
+                options = dataclasses.replace(options, max_new_tokens=fits, best_of=1, temperatures=options.temperatures[::2])
             return super().generate_with_fallback(encoder_output, prompt, tokenizer, options)
 
         def find_alignment(self, tokenizer, text_tokens, encoder_output, num_frames, *args, **kwargs):

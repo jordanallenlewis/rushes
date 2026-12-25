@@ -277,15 +277,32 @@ def test_a_word_the_recogniser_repeats_in_no_time_is_not_heard_twice():
 
 WORD = {"w": "a", "t0": 0.1, "t1": 0.2}
 HEARD = {"gaps": [], "record": {}, "ran": {}}
+WHOLE = {"words": [WORD], "timing": "asr", "heard": HEARD}
 DAMAGED = {
-    "empty": "", "cut off": '{"words": [{"w": "a", "t0"', "a list": "[]", "null": "null", "no words": '{"heard": {}}',
-    "words a number": {"words": 3, "heard": HEARD}, "a word a text": {"words": ["a"], "heard": HEARD},
-    "a word without times": {"words": [{"w": "a"}], "heard": HEARD}, "a time a text": {"words": [{**WORD, "t1": "0.2"}], "heard": HEARD},
-    "a time not a number": '{"words": [{"w": "a", "t0": NaN, "t1": 1}], "heard": {"gaps": [], "record": {}, "ran": {}}}',
-    "backwards": {"words": [{**WORD, "t1": 0.0}], "heard": HEARD}, "heard empty": {"words": [WORD], "heard": {}},
-    "heard nothing": {"words": [WORD], "heard": None}, "a bad gap": {"words": [WORD], "heard": {**HEARD, "gaps": [{"t0": 1, "t1": 2}]}},
-    "a bad stretch": {"words": [WORD], "heard": HEARD, "unclear": [[1]]}, "not text": b"\xff\xfe\x00words",
-}  # fmt: skip
+    "empty": "",
+    "cut off": json.dumps(WHOLE)[:60],
+    "a list": [],
+    "null": None,
+    "no words": {**WHOLE, "words": None},
+    "words a number": {**WHOLE, "words": 3},
+    "a word a text": {**WHOLE, "words": ["a"]},
+    "a word without times": {**WHOLE, "words": [{"w": "a"}]},
+    "a time a text": {**WHOLE, "words": [{**WORD, "t1": "0.2"}]},
+    "a time not a number": {**WHOLE, "words": [{**WORD, "t1": float("nan")}]},
+    "backwards": {**WHOLE, "words": [{**WORD, "t1": 0.0}]},
+    "no timing": {**WHOLE, "timing": None},
+    "heard empty": {**WHOLE, "heard": {}},
+    "heard nothing": {**WHOLE, "heard": None},
+    "a gap without speech": {**WHOLE, "heard": {**HEARD, "gaps": [{"t0": 1, "t1": 2}]}},
+    "a gap with no number": {**WHOLE, "heard": {**HEARD, "gaps": [{"t0": 1, "t1": 2, "speech_s": None}]}},
+    "a bad stretch": {**WHOLE, "unclear": [[1]]},
+    "not text": b"\xff\xfe\x00words",
+}
+
+
+def test_a_whole_kept_file_is_read(tmp_path):
+    (tmp_path / "words-a.json").write_text(json.dumps(WHOLE))
+    assert hearing.transcript(tmp_path / "words-a.json") == WHOLE == hearing.newest(tmp_path)
 
 
 @pytest.mark.parametrize("how", [*DAMAGED, "the sound", "the sound cut off"])
