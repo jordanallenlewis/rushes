@@ -76,7 +76,7 @@ You can add your own blur boxes under `redact` in `edits.json` ([scan.md](../sta
   secret spoken aloud is cut or fails the run (`scan.on_hit`), it is not blurred.
 - The camera overlay and the face-based framing need a face track; without a camera file the tutorial is screen only.
 - Zoom and pan on the screen is conservative by default (`moves.style = "subtle"`).
-- Rushes is pre-alpha: check the master and `out/qa.json` before you publish.
+- Rushes is in beta: check the master and `out/qa.json` before you publish.
 
 ## Related
 
