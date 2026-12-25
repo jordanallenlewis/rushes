@@ -12,6 +12,7 @@ def parts(name="coffee"):
     m = made(name)
     part = words[s.i0 : s.i1 + 1]
     on = [max(0, round(w.t0 * 30) - m.f0) for w in part]
+    on[s.doc["steps"][0]["word"]] = m.score["facts"][0]["f"]  # under way before the scene opens on its word
     return m.score, doc.resolve(s.doc, part), on
 
 

@@ -1,7 +1,9 @@
+import numpy as np
 import pytest
 
-from rushes.scenes import make, plan
-from tests.scene_words import TEXTS, timed
+from rushes.scenes import check, draw, make, plan, play
+from rushes.stages.qa import flat_frame_indices
+from tests.scene_words import TEXTS, made, timed
 
 
 def _one(name="coffee"):
@@ -37,3 +39,28 @@ def test_by_hand_and_hidden():
     bad = {"objects": {"a": {"icon": "nothing-like-it"}}, "steps": [{"word": 0, "do": "show", "of": "a"}]}
     got, left = make.plans(words, took, [{**mine, "scene": bad}], [], False, 3, 20)
     assert not got and left[0]["why"]
+
+
+@pytest.mark.parametrize("size", [(1920, 1080), (1080, 1920)])
+@pytest.mark.parametrize(
+    "text", [*TEXTS.values(), "Paris is far from Berlin, and Berlin is far from Warsaw, which took us nine days."]
+)
+def test_a_scene_never_opens_or_ends_on_an_empty_stage(text, size):
+    words = timed(text)
+    scene = plan.choose(words, enough=0.0)[0]
+    m = make.make(scene, words, 30.0, words[-1].t1 + 2, make.style_of({}), size)
+    first = scene.doc["steps"][0]
+    assert m.f0 == round(words[scene.i0 + first["word"]].t0 * 30)  # it opens on the word of its first picture
+    painter = draw.Painter(m.score, size[0] // 6, size[1] // 6)
+    n = m.score["frames"]
+    frames = np.stack([painter.frame(f) for f in (*range(5), *range(n - 5, n))])
+    assert flat_frame_indices(frames) == []
+    paper = frames[:, 1:2, 1:2].astype(int)
+    assert ((np.abs(frames - paper).max(3) > 24).mean((1, 2)) > 0.01).all()
+
+
+def test_an_empty_stage_is_refused():
+    score = made("coffee").score
+    for n in score["nodes"]:
+        n["on"] = [max(5, n["on"][0]), n["on"][1]]
+    assert check.empty(play.ready(score)) == [0]

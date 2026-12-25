@@ -5,6 +5,7 @@
 - a change that does not start within ``LATE`` frames of its word, or a label's word that is seen before it is said;
 - text under the size limit, outside the frame's margin, over other text, or with too little contrast;
 - a thing that is suddenly there, or suddenly gone, instead of growing, being uncovered or taking over from another;
+- an empty stage when the scene opens or ends;
 - a movement too fast for the shutter's moments to blend into one another.
 
 Invariants:
@@ -26,6 +27,7 @@ LATE = 3  # frames a change may start after its word
 MARGIN = 0.02  # of the frame: text stays this far from the edge
 CONTRAST = 4.5
 SUDDEN = 0.05  # a thing may cover this much of the frame's width on its first or last frame
+DRAWN = 0.01  # of the frame: less than this drawn is an empty stage
 STEP = 14.0  # output pixels (3840 on the long side) between two moments of the fastest thing
 Rect = tuple[float, float, float, float]
 
@@ -137,8 +139,17 @@ def problems(score: dict, doc: dict, on: list[int], text_px: float = 30.0) -> li
     if (c := contrast(pal["ink"], pal["paper"])) < CONTRAST:
         found.append(f"the text's contrast is {c:.1f}, less than {CONTRAST}")
     found += [f"a ship is over land on frame {f}" for f in aground(score)[:1]]
+    found += [f"the stage is empty on frame {f}" for f in empty(score)]
     found += _frames(score, text_px)
     return list(dict.fromkeys(found))[:8]
+
+
+def empty(score: dict) -> list[int]:
+    """Which of the first and the last frame show next to nothing: a cut there would look like a fault of the edit."""
+    last = score["frames"] - 1
+    painter = draw.Painter(score, 320, round(320 * score["h"] / score["w"]))
+    paper = draw.rgb(score["palette"]["paper"])
+    return [f for f in (0, last) if (np.abs(painter.frame(f) - paper).max(2) > 24).mean() < DRAWN]
 
 
 def aground(score: dict) -> list[int]:

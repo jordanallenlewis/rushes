@@ -146,7 +146,7 @@ def scenes(ctx: Ctx) -> None:
             | {
                 "id": id_, "f0": made.f0, "f1": made.f1, "words": len(part), "scene": made.doc, "why": s.why, "worth": s.worth,
                 "writer": made.writer, "clip": f"work/{DIR}/{clip.name}",
-                "changes": [{"f": made.f0 + x["f"], "word": part[x["word"]].text, "do": x["do"], "of": x["of"]} for x in made.score["facts"]],
+                "changes": [{"f": made.f0 + max(0, x["f"]), "word": part[x["word"]].text, "do": x["do"], "of": x["of"]} for x in made.score["facts"]],
             }
         )  # fmt: skip
         ctx.events.decided(f"scene at {s.t0:.1f} s", s.why, chosen=id_)
