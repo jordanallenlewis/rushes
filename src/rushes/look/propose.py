@@ -164,9 +164,9 @@ def propose(reading: dict) -> dict:
     return doc | {"summary": summary(doc)}
 
 
-def _not(cannot: list[dict], what: str, instead: str, sure: float = 1.0) -> None:
+def _not(cannot: list[dict], what: str, instead: str, sure: float = 1.0, part: str | None = None) -> None:
     what = what if sure >= SURE else f"Perhaps: {what[0].lower()}{what[1:]}"
-    cannot.append({"part": None, "what": what, "instead": instead})
+    cannot.append({"part": part, "what": what, "instead": instead})
 
 
 def _words(r: _Rows, kind: str) -> None:
@@ -303,12 +303,11 @@ def _colours(r: _Rows, kind: str, cannot: list[dict]) -> None:
         _c("same", ink, brand_values__text_color=ink, graphics__type__colour=ink), _c("white", "White", brand_values__text_color="#ffffff", graphics__type__colour="#ffffff"),
     ], custom="colour", sets=both)  # fmt: skip
     accent, job = str(r.get("colour.accent") or ""), r.get("colour.job", "none")
-    if job == "pill":
-        pick, says = "spoken", f"A box in {named(accent)} lies behind the word being said."
+    if job in ("pill", "marker"):
+        what = "the word being said" if job == "pill" else "single words"
+        pick, says = "spoken" if job == "pill" else "keywords", f"A box in {named(accent)} lies behind {what}."
         if kind != "large":
-            cannot.append(
-                {"part": None, "what": "A box behind the word being said", "instead": "The word itself takes that colour."}
-            )
+            _not(cannot, f"A box behind {what}", "The word itself takes that colour.", r.sure("colour.accent", "colour.job"))
     elif accent:
         pick, says = (
             ("spoken", f"The word being said turns {named(accent)}.")
@@ -368,12 +367,12 @@ def _coming_in(r: _Rows, kind: str, cannot: list[dict]) -> None:
             cannot.append({"part": "entrance", "what": what, "instead": "Large words sharpen where they stand."})
         return
     if how == "words":
-        cannot.append(
-            {
-                "part": "entrance",
-                "what": "Captions that build up word by word",
-                "instead": "A caption shows its whole line at once.",
-            }
+        _not(
+            cannot,
+            "Captions that build up word by word",
+            "A caption shows its whole line at once.",
+            r.sure("text.entrance"),
+            "entrance",
         )
     r.add("entrance", "Words", "How they come in", says, ["text.entrance"], "none" if how == "words" else how, [
         _c("none", "At once", captions__animate="none"), _c("fade", "Fade in", captions__animate="fade"),

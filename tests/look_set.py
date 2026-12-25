@@ -537,27 +537,26 @@ FOURTH = _half(
 ) + _large("fourth", 4, FONTS_FOURTH[:5], [FONTS_FOURTH[1], FONTS_FOURTH[4], FONTS_FOURTH[5]], 1)  # fmt: skip
 
 
-OTF = Path("/usr/share/fonts/opentype/tlwg")
 FONTS_FRESH = [
-    Font(OTF / "Loma.otf", "Loma"),
-    Font(OTF / "Loma-Bold.otf", "Loma", heavy=True, bold=True),
-    Font(SYSTEM / "crosextra/Caladea-Regular.ttf", "Caladea", serif=True),
+    Font(SYSTEM / "jetbrains-mono/JetBrainsMono-Regular.ttf", "JetBrains Mono"),
+    Font(SYSTEM / "dejavu/DejaVuSansMono-Bold.ttf", "DejaVu Sans Mono", heavy=True, bold=True),
+    Font(SYSTEM / "crosextra/Carlito-Bold.ttf", "Carlito", heavy=True, bold=True),
+    Font(SYSTEM / "crosextra/Caladea-Bold.ttf", "Caladea", heavy=True, serif=True, bold=True),
     Font(OURS / "Anton-Regular.ttf", "Anton", bold=True, narrow=True),
-    Font(SYSTEM / "liberation/LiberationSans-Regular.ttf", "Liberation Sans"),
-    Font(OURS / "inter/Inter-700.ttf", "Inter", heavy=True, bold=True),
-    Font(SYSTEM / "liberation/LiberationSerif-Bold.ttf", "Liberation Serif", heavy=True, serif=True, bold=True),
+    Font(SYSTEM / "dejavu/DejaVuSans.ttf", "DejaVu Sans"),
+    Font(OURS / "instrument-serif/InstrumentSerif-Regular.ttf", "Instrument Serif", serif=True),
 ]
 SAYS_FRESH = (
-    "Nobody told the baker about it|so forty loaves went cold|We counted them twice, slowly|and gave most of them away|"
-    "Now the shop opens at six|with a list on the door|Ask before you order 12 cakes|because the oven is small"
+    "My bike has a flat tyre|and the pump is at work|You can patch it by hand|if the glue is not too old|"
+    "First find the tiny hole|under water it shows itself|Dry it, rub it, wait a minute|then ride home before 8"
 ).split("|")
 # Read once, after the last change to the reader: its table is the one in docs/design/look-copy.md. Its texts, two of its fonts,
-# its colours, flat grounds and drawings are new; its footage is the same few files, for there is no other here.
+# its highlight colours, flat grounds and drawings are new; its footage is the same few files, for there is no other here.
 FRESH = _half(
-    "fresh", 6, FONTS_FRESH, ["#ffffff", "#ffffff", "#fff0c2", "#e0e8ff", "#30121a"], ["#ffcf33", "#ff5533", "#2ee6a6", "#c79bff"],
-    ["#10161c", "#2a2438", "#45525a", "#6a6458", "#7c7c84", "#949088", "#b0b8a4", "#dcd4e4"], ["engine.mp4", "spacewalk-120.webm", "rocket-stand.webm", "weld-90.webm"], 2,
-) + _large("fresh", 6, FONTS_FRESH[:5], [FONTS_FRESH[3], FONTS_FRESH[2], FONTS_FRESH[5]], 2) + _styles(
-    "fresh", 6, FONTS_FRESH, ["#ffffff", "#fff0c2"], ["#ffcf33", "#ff5533"], ["#6a6458", "soft", "#949088", "engine.mp4", "#2a2438"], 2,
+    "fresh", 7, FONTS_FRESH, ["#ffffff", "#ffffff", "#ffeedd", "#d6fff6", "#1c2b12"], ["#ffbe0b", "#fb5607", "#06d6a0", "#8ecae6"],
+    ["#12100e", "#1d3a3a", "#5a4a5a", "#66707c", "#808878", "#988ca0", "#bcaea0", "#e4dccc"], ["spacewalk-600.webm", "weld-90.webm", "engine.mp4", "rocket-frost.webm"], 2,
+) + _large("fresh", 7, FONTS_FRESH[:5], [FONTS_FRESH[4], FONTS_FRESH[3], FONTS_FRESH[5]], 2) + _styles(
+    "fresh", 7, FONTS_FRESH, ["#ffffff", "#ffeedd"], ["#ffbe0b", "#fb5607"], ["#66707c", "soft", "#988ca0", "weld-90.webm", "#1d3a3a"], 2,
 )  # fmt: skip
 
 

@@ -193,3 +193,29 @@ def test_the_colours_of_an_hdr_video_are_asked(tmp_path):
     subprocess.run(["ffmpeg", "-v", "error", "-i", str(f), "-c", "copy", "-bsf:v", tag, str(hdr)], check=True)
     v = R.read(hdr)["values"]
     assert v["text.kind"]["sure"] >= R.SURE and v["colour.ink"]["sure"] < R.SURE and v["colour.accent"]["sure"] < R.SURE
+
+
+def test_a_colour_that_goes_on_is_told_from_one_that_stays():
+    """A word with a box of its own was "the word being said", and a spoken word that also grows was "single words"."""
+    times = [[1.0, 2.0]] * 5
+    goes = [(k, t, 4.0 + 6 * (t - 1)) for k in range(5) for t in (1.0, 2.0)]
+    stays = [(k, t, 4.0 + 3 * k) for k in range(5) for t in (1.0, 2.0)]
+    assert R._goes(goes, times) == (True, 1.0) and R._goes(stays, times) == (False, 1.0)
+    assert R._goes(goes[:2], times)[1] < R.SURE  # one phrase proves nothing
+
+
+def test_small_letters_of_one_height_are_no_capitals(tmp_path, monkeypatch):
+    """Most small letters of some scripts are as high as each other: such captions were "everything in capitals"."""
+    monkeypatch.setattr(
+        C,
+        "SAID",
+        [
+            "нам нужно купить три новых стула",
+            "а потом вернуться сюда вместе",
+            "погода сегодня очень хорошая",
+            "куда ушли все наши друзья",
+            "просто спросите у соседа",
+        ],
+    )
+    v = R.read(C.make(tmp_path / "a.mp4", C.Look(outline=0.1, seconds=12)))["values"]
+    assert v["text.kind"]["value"] == "captions" and (v["text.upper"]["value"] is False or v["text.upper"]["sure"] < R.SURE)

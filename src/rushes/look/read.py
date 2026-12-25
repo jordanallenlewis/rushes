@@ -70,6 +70,7 @@ class Phrase:
     shapes: list[tuple[L.Row, L.Shape]] = field(default_factory=list)
     colours: list[tuple[Rgb, bool]] = field(default_factory=list)  # each letter's colour, and whether its row is a large one
     bare: list[bool] = field(default_factory=list)  # for each of them: it has the colour of the picture right over or under it
+    when: list[float] = field(default_factory=list)  # and when it was looked at
     spots: list[float] = field(default_factory=list)  # where it stands, in heights of a capital
     wide: list[bool] = field(default_factory=list)  # for each of them: wider than a letter can be
     around: list[dict] = field(default_factory=list)
@@ -841,12 +842,13 @@ def _text(out: dict, v: Video, found: list[Phrase], size: tuple[int, int], looks
                 big = r.cap / up >= 0.8 * top and len(p.rows) > 1 and top >= 1.45 * min(o.cap for o in p.rows)
                 p.caps.append(L.height(pic, r) / close[1])
                 p.colours += [(c.rgb, big) for c in r.letters]
+                p.when += [t] * len(r.letters)
                 p.spots += [(c.x + c.w / 2) / r.cap for c in r.letters]
                 p.wide += [c.w > 1.5 * r.cap for c in r.letters]
                 p.bare += [
                     any(apart(c.rgb, _rgb(g)) <= NEAR for g in near) for c, near in zip(r.letters, L.grounds(pic, r.letters))
                 ]
-                p.around.append(_around(pic, r))
+                p.around.append({**_around(pic, r), "t": t})
                 pen, tall = L.solid(pic, r)
                 p.solid.append(pen)
                 p.edge.append(r.cap / max(0.1, tall))
@@ -861,6 +863,12 @@ def _text(out: dict, v: Video, found: list[Phrase], size: tuple[int, int], looks
     _colours(out, picked, use, large, size)
     fine = float(np.median([f for p in picked for f in p.fine] or [0.0]))
     _place(out, use, size, large, y, fine)
+    if (
+        not out.get("text.upper", {"value": True})["value"]
+        and out["text.upper"]["sure"] <= 0.6
+        and max(small_share(picked), default=0.0) < 0.12
+    ):
+        out["text.size"]["sure"] = min(0.6, out["text.size"]["sure"])
     some = picked[:: max(1, len(picked) // 8)][:8]
     came = [(p.full, e) for p, e in zip(some, pool.map(lambda p: entrance_of(v, p, size), some)) if e]
     if came:
@@ -912,6 +920,10 @@ def _face(out: dict, picked: list[Phrase], large: bool) -> None:
     if small:
         upper = [s < 0.12 for s in small]
         is_upper, agree = _most(upper)
+        # capitals stand on their line. In some scripts nearly all small letters have one height too, but some reach below it
+        below = [c.y + c.h - r.base > 0.14 * r.cap for _, r, _, _ in rows for c in r.letters]
+        if is_upper and sum(below) >= 0.05 * len(below):
+            is_upper, agree = False, 0.6  # and how high its capitals are is a guess as well
         _put(
             out,
             "text.upper",
@@ -920,6 +932,13 @@ def _face(out: dict, picked: list[Phrase], large: bool) -> None:
             [x[0] for x in rows],
             f"{round(agree * len(small))} of {len(small)} lines",
         )
+
+
+def small_share(picked: list[Phrase]) -> list[float]:
+    """For each line the share of letters lower than its capitals."""
+    return [
+        sum(0.5 < v / r.cap < 0.9 for v in r.rises) / len(r.rises) for p in picked for r, _ in p.shapes if len(r.letters) >= 5
+    ]
 
 
 def _split(caps: list[float]) -> float | None:
@@ -938,6 +957,7 @@ def _colours(out: dict, picked: list[Phrase], use: list[Phrase], large: bool, si
     bare = [b for p in picked for b in p.bare]
     spots = [x for p in picked for x in p.spots]
     wide = [w for p in picked for w in p.wide]
+    when = [t for p in picked for t in p.when]
     groups = clusters([c for c, _, _ in all_])
     if large and any(not big for _, big, _ in all_):  # the running words say what the ink is, however long the large word
         groups.sort(key=lambda g: -sum(not all_[i][1] for i in g))
@@ -983,10 +1003,15 @@ def _colours(out: dict, picked: list[Phrase], use: list[Phrase], large: bool, si
         accent = mean_colour([all_[i][0] for i in g])
         on_big = sum(all_[i][1] for i in g) / len(g)
         moves = sum(_runs_along(p, accent, ink) for p in use) / len(use)
-        job = "word" if large and on_big > 0.6 else "spoken" if moves >= 0.4 else "word"
+        went, clear = _goes([(all_[i][2], when[i], spots[i]) for i in g], [sorted(set(p.when)) for p in picked])
+        went = went or moves >= 0.4
+        clear = 1.0 if (large and on_big > 0.6) or moves >= 0.4 else clear
+        job = "word" if large and on_big > 0.6 else "spoken" if went else "word"
         if not large and sum(wide[i] for i in g) >= 0.25 * len(g):
-            job = "pill"
+            job = "pill" if went else "marker"
         sure = min(1.0, 0.45 + len(where) / len(picked)) * _enough(len(where), 3)
+        if max(accent) < 50 and _luma(ink) > 150 and job in ("spoken", "word"):
+            sure = min(sure, 0.5)  # black pieces beside light letters: rather a hard shadow than a word
         _put(
             out,
             "colour.accent",
@@ -999,7 +1024,7 @@ def _colours(out: dict, picked: list[Phrase], use: list[Phrase], large: bool, si
             out,
             "colour.job",
             job,
-            sure * (1.0 if job == "spoken" or moves < 0.15 else 0.6),
+            sure * clear,
             [picked[k].full for k in sorted(where)],
             "",
         )
@@ -1011,8 +1036,16 @@ def _colours(out: dict, picked: list[Phrase], use: list[Phrase], large: bool, si
     pill = pill_of(around)
     if pill:
         sure = min(1.0, 0.4 + pill[1] / len(around)) * _enough(len(picked), 3)
-        _put(out, "colour.accent", hexed(pill[0]), sure, at, "behind one word at a time")
-        _put(out, "colour.job", "pill", sure, at, "")
+        rows = [
+            (k, a["t"], x)
+            for k, p in enumerate(picked)
+            for a in p.around
+            for c, x, rough in a["under"]
+            if rough <= 14 and apart(c, pill[0]) <= 10
+        ]
+        went, clear = _goes(rows, [sorted({a["t"] for a in p.around}) for p in picked])
+        _put(out, "colour.accent", hexed(pill[0]), sure, at, "behind single words")
+        _put(out, "colour.job", "pill" if went else "marker", sure * clear, at, "")
     width, sure, told, hue = outline_of(around)
     box, sure_box, told_box = box_of(around)
     dim = [a["dim"] < a["away"] - max(10.0, 0.12 * a["away"]) for a in around if a["away"] is not None and a["light"]]
@@ -1040,6 +1073,26 @@ def _colours(out: dict, picked: list[Phrase], use: list[Phrase], large: bool, si
             at,
             f"behind {len(g)} of {len(behind)} lines",
         )
+
+
+def _goes(spots: list[tuple[int, float, float]], times: list[list[float]]) -> tuple[bool, float]:
+    """(whether a colour goes on to another word while its phrase stands, how clearly it does or does not). ``spots``: phrase,
+    time and place of what has the colour; ``times``: when each phrase was looked at."""
+    went = stayed = 0
+    for k, looked in enumerate(times):
+        mine = [[x for q, t, x in spots if q == k and t == at] for at in looked]
+        if len(looked) < 2 or not any(mine):
+            continue
+        a, b = mine[0], mine[-1]
+        if a and b and abs(statistics.median(a) - statistics.median(b)) < 1.0:
+            stayed += 1
+        else:
+            went += 1
+    n = went + stayed
+    if n < 2:
+        return went > 0, 0.6
+    share = max(went, stayed) / n
+    return went >= stayed, 1.0 if share >= 0.75 else 0.6
 
 
 def _runs_along(p: Phrase, accent: Rgb, ink: Rgb) -> bool:
