@@ -88,6 +88,28 @@ def compose(take: Path, file: str, words: Sequence[Sequence[Any]], data: dict) -
     return f"scenes/{key_of('scenes', row)}", row
 
 
+def asked(take: Path, text: str, file: str | None, words: Sequence[Sequence[Any]], cfg: dict | None) -> list[tuple[dict, dict]]:
+    """A request in words as documents to try, the best first, each with who wrote it."""
+    from ..scenes.numbers import write  # noqa: PLC0415
+
+    have = T.names(take)
+    if file is None and len(have) != 1:
+        names = ", ".join(have) or "none yet: add one with `rushes project add <take> --file numbers.csv`"
+        raise _no("Say which table to show.", f"the tables here: {names}")
+    try:
+        table = T.read(take, file or have[0])
+        raw = T.path_of(take, table.name).read_bytes()[:4000].decode("utf-8", "replace")
+        got, who = write.write(cfg, text, table, _words(words), raw)
+        rules = write.by_rule(text, table, _words(words), raw)
+    except (T.BadTable, ValueError) as e:
+        raise _no(f"{str(e).rstrip('.')}.", "say it in other words, or fill in the fields") from None
+    return (
+        [(got, who), (rules, {"by": "rules", "why": "the model's picture could not be drawn"})]
+        if who["by"] == "model"
+        else [(got, who)]
+    )
+
+
 def _words(words: Sequence[Sequence[Any]]) -> list:
     from ..scenes.say import Word  # noqa: PLC0415
 

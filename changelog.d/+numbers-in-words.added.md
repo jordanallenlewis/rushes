@@ -1,0 +1,1 @@
+Say in words what a picture of numbers should show ("the yearly change as bars, mark 2024, source NASA"): rules write it, an AI service improves it when there is one, and it never names a source or a value of its own

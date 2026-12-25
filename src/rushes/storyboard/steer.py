@@ -434,30 +434,53 @@ def _picture(t: Table, c: dict, row: dict) -> list[dict]:
 
 
 def _numbers(t: Table, c: dict, row: dict) -> list[dict]:
-    """The numbers a part shows, instead of the ones it showed: drawn once, so that what is refused is refused here."""
+    """The numbers a part shows, instead of the ones it showed."""
+    got = plan_numbers(t, c, row)
+    return [*({"entry": e, "drop": True} for e in got["drop"]), {"entry": got["entry"], "to": got["row"]}]
+
+
+def plan_numbers(t: Table, c: dict, row: dict) -> dict:
+    """``{entry, row, drop, scene, by, why}``: what showing numbers on a part would write (``drop``: the entries it takes the
+    place of), and the scene as it would play. ``c`` has a finished ``data``, or a request in words (``text``) for a ``file``.
+    Drawn once, so that what cannot be shown is refused here and never written. The page's preview is the same call."""
     from . import numbers  # noqa: PLC0415 - it loads the drawing
 
-    _need(c, "data")
+    if ("data" in c) == ("text" in c):
+        raise _no("numbers needs data or text.", "send the document, or say in words what to show")
     beat = t.beats[row["id"]]
     words = [w for w in t.said[row["id"]]["words"] if not edits.taken_out(w[1], w[2], beat["heard"]["trims"])]
     words = [w for w in words if row["t0"] - edits.EPS <= w[1] and w[2] <= row["t1"] + edits.EPS]
     first = t.phrase(row, c["word"])[0][1] if "word" in c else -math.inf
     last = t.phrase(row, c["until"])[1][1] if "until" in c else math.inf
-    data = {**c["data"]}
-    for k in ("marks", "groups"):  # a moment is named by its word; its time is looked up here
-        if isinstance(data.get(k), list):
-            data[k] = [_moment(t, row, m) for m in data[k]]
-    if "start" in data:
-        data["start"] = _moment(t, row, data["start"])
-    entry, value = numbers.compose(t.take, beat["at"]["file"], [w for w in words if first <= w[1] <= last], data)
-    old = [x for e, _ in numbers.of_part(t.entries, beat) if e != entry for x in _set(t, e, None)]
-    if row["keep"]:
-        from ..serve.storyboard import _captions_on, _first  # noqa: PLC0415
+    words = [w for w in words if first <= w[1] <= last]
+    file, tries = beat["at"]["file"], []
+    if "data" in c:
+        data = {**c["data"]}
+        for k in ("marks", "groups"):  # a moment is named by its word; its time is looked up here
+            if isinstance(data.get(k), list):
+                data[k] = [_moment(t, row, m) for m in data[k]]
+        if "start" in data:
+            data["start"] = _moment(t, row, data["start"])
+        tries.append((data, {"by": origin.who(), "why": ""}))
+    else:
+        cfg = None if origin.who() == origin.AGENT else {**t.prof.section("llm"), "job": "ideas"}  # an agent is the model
+        tries = numbers.asked(t.take, c["text"], c.get("file"), words, cfg)
+    for n, (data, who) in enumerate(tries):
+        try:
+            entry, value = numbers.compose(t.take, file, words, data)
+            drop = [e for e, _ in numbers.of_part(t.entries, beat) if e != entry]
+            scene = None
+            if row["keep"]:
+                from ..serve.storyboard import _captions_on, _first  # noqa: PLC0415
 
-        entries = {k: v for k, v in t.entries.items() if k not in {x["entry"] for x in old}} | {entry: value}
-        captions = _captions_on(t.prof.name, [], t.prof)
-        numbers.drawn(t.take, t.doc, t.said, entries, entry, t.prof, _first(t.doc, t.files), captions)
-    return [*old, {"entry": entry, "to": value}]
+                entries = {k: v for k, v in t.entries.items() if k not in drop} | {entry: value}
+                captions = _captions_on(t.prof.name, [], t.prof)
+                scene = numbers.drawn(t.take, t.doc, t.said, entries, entry, t.prof, _first(t.doc, t.files), captions)
+            return {"entry": entry, "row": value, "drop": drop, "scene": scene, **who}
+        except RushesError:
+            if n == len(tries) - 1:  # a model's document that cannot be drawn gives way to the rules' one
+                raise
+    raise AssertionError("there is always one to try")
 
 
 def _moment(t: Table, row: dict, m: Any) -> Any:
@@ -525,7 +548,7 @@ def _changes(t: Table, c: dict) -> tuple[list[dict], str]:
         if do == "picture":
             return _picture(t, c, row), f"“{name}” shows {strategy.clip(c['file'], 40)}"
         if do == "numbers":
-            return _numbers(t, c, row), f"“{name}” shows numbers from {strategy.clip(str(c['data'].get('file')), 40)}"
+            return _numbers(t, c, row), f"“{name}” shows numbers"
         if do == "no_numbers":
             from . import numbers  # noqa: PLC0415
 

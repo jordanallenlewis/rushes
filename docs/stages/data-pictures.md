@@ -45,6 +45,22 @@ An agent sends the same change with `rushes_storyboard_edit`, and gets the file 
 
 The storyboard plays it at once, before anything is rendered.
 
+## Say it in words
+
+`text` instead of `data` writes the document for you:
+
+```bash
+rushes storyboard edit talks/climate --do '[{"do": "numbers", "part": 2, "file": "temperature.csv",
+  "text": "show the yearly change as bars and mark 2024, source NASA GISTEMP v4"}]'
+```
+
+Rules read the request: the kind of picture, the columns it names, the rows to point out (also "the highest" and "the last"), a stretch
+such as "1950 to 2025", a title in quotes and the source. With an AI service in `[llm]` (a local model, an API or a signed-in
+program) it writes a better document, which passes the same check; it can never name a source or a value. Without one, or
+with an answer that does not hold, the rules' document is used. The source has to be in your request, or in the file as a line `# source: ...`.
+
+A row that is pointed out comes on the word that says it. When nobody says it, it comes late in the part: look, and choose another word.
+
 ## The document
 
 | Field | What it says |
@@ -69,7 +85,7 @@ undone and the picture can be made again.
 
 A picture that breaks a rule is refused where you ask for it, with the reason:
 
-- every bar and every figure is measured in the finished drawing and has to be the value of the file;
+- every bar, point, dot and figure is measured in the finished drawing and has to be the value of the file;
 - a number in a title, a note or a label is in the file, or it was said. The `unit` and the `source` are yours;
 - the file is the one you looked at. When it was changed, look at the picture again;
 - text is readable (4.5 : 1, at least `qa.min_text_px`), stays in the frame, keeps clear of other text and of the captions;

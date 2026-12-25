@@ -460,6 +460,7 @@ COVERS: dict[str, str] = {
     "GET /api/takes/{take}/storyboard": "rushes_storyboard",
     "POST /api/takes/{take}/storyboard/make": "rushes_storyboard_make",
     "POST /api/takes/{take}/storyboard/edits": "rushes_storyboard_edit",
+    "POST /api/takes/{take}/storyboard/numbers": "rushes_storyboard_edit",
     "POST /api/takes/{take}/storyboard/approve": "rushes_storyboard_approve",
     "GET /api/takes/{take}/edits": "rushes_edits",
     "POST /api/takes/{take}/edits": "rushes_edits",

@@ -333,6 +333,37 @@ def edit(boards: Boards, take: Path, run: Path, prof: str, body: dict) -> dict:
     return {"operations": history["operations"][seen:], "total": len(history["operations"])}
 
 
+def try_numbers(take: Path, run: Path, prof: str, body: dict, dirs: list[str]) -> dict:
+    """What showing numbers on a part would look like: the row to save as an edit and the scene to play. Nothing is
+    written but a new table (``table``: {name, text}), which goes into the take's ``data`` folder."""
+    from ..scenes.numbers import T  # noqa: PLC0415
+    from ..storyboard import steer  # noqa: PLC0415
+
+    known = {"profile", "part", "file", "text", "data", "word", "until", "table"}
+    if set(body) - known or not all(isinstance(body.get(k, ""), str) for k in ("part", "file", "text", "word", "until")):
+        raise RushesError("usage", "This is not a request for numbers.", fix="Reload the page and try again.")
+    out: dict[str, Any] = {}
+    if (new := body.get("table")) is not None:
+        if not isinstance(new, dict) or set(new) - {"name", "text"} or not isinstance(new.get("text"), str):
+            raise RushesError("usage", "This is not a table.", fix='{"table": {"name": "a.csv", "text": "..."}}')
+        try:
+            kept = T.keep(take, new["name"], new["text"].encode("utf-8")) if new.get("name") else T.pasted(take, new["text"])
+        except T.BadTable as e:
+            raise RushesError("usage", f"{e}.", fix="Choose another file, or correct this one.") from None
+        out["file"] = kept.name
+    if "part" in body and ("text" in body or "data" in body):
+        p = _profile(prof, dirs)
+        if p is None:
+            raise RushesError("profile_invalid", "The style of this project cannot be read.", fix="Choose another style.")
+        if not isinstance(body.get("data", {}), dict) or len(body.get("text", "")) > steer.WORDS_MOST:
+            raise RushesError("usage", "This is not a request for numbers.", fix="Reload the page and try again.")
+        t = steer.Table(take, run, p)
+        c = {k: v for k, v in body.items() if k in ("file", "text", "data", "word", "until")}
+        with origin.acting(origin.at_page()):
+            out |= steer.plan_numbers(t, c, t.part(body["part"]))
+    return out | {"tables": numbers.tables(take)}
+
+
 def _operation(x: Any) -> dict:
     """What the page sent, with who and when from here."""
     if not isinstance(x, dict) or set(x) - {"op", "say", "set", "needs", "undo"} or not NAME.fullmatch(str(x.get("op", ""))):

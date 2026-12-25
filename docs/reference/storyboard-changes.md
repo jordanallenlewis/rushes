@@ -26,7 +26,7 @@ has only an id.
 | `camera` | `part`, `to`: `push-in`, `still`, `auto` | Moves in, holds still, or leaves it to the storyboard. |
 | `picture` | `part`, `file`; optional `word`, `from`, `seconds` | Shows a file over the voice, in place of what was there. `file` is a name from `pictures` in the view, `word` is where it starts, `from` the second of the clip. |
 | `no_picture` | `part` | Shows what was filmed. |
-| `numbers` | `part`, `data`, optional `word`, `until` | Draws a chart or a map from a table over the part, or from `word` to `until`: [data pictures](../stages/data-pictures.md). |
+| `numbers` | `part`, and `data`, or `file` and `text`; optional `word`, `until` | Draws a chart or a map from a table over the part, or from `word` to `until`. `data` is the document, `text` a request in words that writes it: [data pictures](../stages/data-pictures.md). |
 | `no_numbers` | `part` | Takes it away. |
 | `proposed_picture` | `part` | Goes back to the picture Rushes proposed. |
 | `title` | `text` | Sets the title. |

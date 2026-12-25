@@ -134,3 +134,76 @@ def test_two_recordings_with_a_word_at_the_same_second():
     assert edit_log.key_of("scenes", row) == 'scenes/{"file":"a.mp4","t":12.0}'.removeprefix("scenes/")
     assert edit_log.key_of("scenes", {"t": 12.0}) == "12" != edit_log.key_of("scenes", row)
     assert numbers.is_one({"data": {}}) and not numbers.is_one({"steps": []}) and C
+
+
+URL = "/api/takes/harbour/storyboard/numbers"
+
+
+def test_a_request_in_words(board, monkeypatch):
+    from rushes import origin
+    from rushes.scenes.numbers import write
+
+    asked = []
+    monkeypatch.setattr(write, "write", lambda cfg, *a: (asked.append(cfg), (write.by_rule(*a), {"by": "rules", "why": ""}))[1])
+    ask = {"do": "numbers", "part": 1, "file": "temperature.csv", "text": "show the change as bars, source NASA"}
+    with origin.acting(origin.PERSON):
+        board.do(ask)
+    ((_, row),) = rows(board.take).items()
+    assert row["scene"]["data"]["kind"] == "bars" and row["scene"]["data"]["source"] == "NASA"
+    with origin.acting(origin.AGENT):
+        board.do({**ask, "text": "show the change as lines, source NASA"})
+    assert asked[0] is not None and asked[1] is None  # an agent is a model itself
+    for bad, says in (
+        ({"text": "bars"}, "where the numbers come from"),
+        ({"file": None}, "which table"),
+        ({"data": DATA}, "data or text"),
+    ):
+        with pytest.raises(RushesError) as e:
+            board.do({k: v for k, v in {**ask, **bad}.items() if v is not None})
+        assert says in e.value.message
+
+
+def test_a_models_picture_that_cannot_be_drawn_gives_way(board, monkeypatch):
+    from rushes import origin
+    from rushes.scenes.numbers import write
+
+    def bad(cfg, *a):  # noqa: ANN001, ANN002
+        return {**write.by_rule(*a), "title": "Extraordinarilyunbreakablelongheadlineword"}, {"by": "model", "why": ""}
+
+    monkeypatch.setattr(write, "write", bad)
+    with origin.acting(origin.PERSON):
+        board.do({"do": "numbers", "part": 1, "file": "temperature.csv", "text": "bars, source NASA"})
+    ((_, row),) = rows(board.take).items()
+    assert row["scene"]["data"]["title"] == "Change"
+
+
+def test_the_page_tries_before_it_saves(board, client):  # noqa: F811
+    r = client.post(URL, json={"table": {"name": "tide.csv", "text": "hour,metres\n1,0.5\n2,1.5\n3,-0.5\n"}})
+    assert r.status_code == 200 and r.json()["data"]["file"] == "tide.csv"
+    assert "tide.csv" in [t["file"] for t in r.json()["data"]["tables"]]
+    r = client.post(URL, json={"part": A, "file": "tide.csv", "text": "bars, source the harbour office"})
+    got = r.json()["data"]
+    assert got["scene"]["score"]["nodes"] and got["by"] == "rules" and rows(board.take) == {}  # nothing was written
+    data = {**got["row"]["scene"]["data"], "title": "High and low water"}
+    got = client.post(URL, json={"part": A, "data": data}).json()["data"]
+    sent = {"op": "n1", "say": "Numbers", "set": [{"entry": got["entry"], "to": got["row"]}]}
+    assert send(client, sent).status_code == 200
+    assert show(client)["numbers"]["parts"][A][0]["data"]["title"] == "High and low water"
+
+
+@pytest.mark.parametrize(
+    "body, status",
+    [
+        ({"table": {"name": "../x.csv", "text": "a,b\n1,2\n"}}, 400),
+        ({"table": {"name": "x.csv", "text": "nothing"}}, 400),
+        ({"part": A, "file": "none.csv", "text": "bars, source me"}, 400),
+        ({"part": "nobody", "file": "temperature.csv", "text": "bars, source me"}, 400),
+        ({"part": A, "data": "bars"}, 400),
+        ({"wish": 1}, 400),
+        ({"table": {"text": "a,b\n" + "1,2\n" * 1_500_000}}, 413),
+    ],
+)
+def test_the_page_is_told_what_is_wrong(board, client, body, status):  # noqa: F811
+    r = client.post(URL, json=body)
+    assert r.status_code == status and r.json()["error"]["message"]
+    assert rows(board.take) == {}
