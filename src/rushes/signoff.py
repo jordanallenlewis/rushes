@@ -228,10 +228,9 @@ def remember(take: Path, prof: str, asks: bool) -> None:
 def _waits(run: Path, take: Path, prof: str) -> bool:
     """Whether the last run of a person's project asked for the sign-offs, by its style or before requests were kept, and
     nobody took that back for the style it was made in."""
-    from .agent_rights import started_by_agent  # noqa: PLC0415
-    from .projects import _read_json  # noqa: PLC0415
+    from .agent_rights import recorded, started_by_agent  # noqa: PLC0415
 
-    state = _read_json(Path(run) / "state.json")
+    state = recorded(run, "state.json")
     stages, values = state.get("stages"), state.get("profile_values")
     held = stages.get(GATED_STAGE) if isinstance(stages, dict) else None
     waits = isinstance(held, dict) and held.get("status") == "held" and str(held.get("error") or "").startswith(SAYS)
@@ -258,11 +257,11 @@ def asked(take: Path, prof: str, run: Path) -> bool:
 def settle_request(take: Path, run: Path, prof: Any, *, no_signoff: bool = False) -> None:
     """At the start of a run: keep what a person says about the sign-offs, and give the run of an agent session what a
     person asked for, as if it said so itself (the cut reads the setting, so without it the agent would make another one)."""
-    from . import agent_rights, origin  # noqa: PLC0415
+    from . import agent_rights  # noqa: PLC0415
     from .util import log  # noqa: PLC0415
 
     key = "review.signoff"
-    if origin.guarded():
+    if agent_rights.origin.guarded():
         if not prof.get(key) and asked(take, prof.name, run):
             prof.values[key], prof.source[key] = True, MODES_FILE
         if prof.name not in (_modes(take) or {}) and _waits(Path(take) / "_rushes" / prof.name, take, prof.name):
@@ -283,31 +282,31 @@ def settle_request(take: Path, run: Path, prof: Any, *, no_signoff: bool = False
 
 def keep_request(take: Path, prof: str) -> None:
     """Before a project goes to the trash: a request only its held render tells of holds for a new one too."""
-    from . import origin  # noqa: PLC0415
+    from . import agent_rights  # noqa: PLC0415
 
-    if origin.guarded() and asked(take, prof, Path(take) / "_rushes" / prof):
+    if agent_rights.origin.guarded() and asked(take, prof, Path(take) / "_rushes" / prof):
         remember(take, prof, True)
 
 
 def enforced(ctx: Ctx) -> bool:
-    from . import agent_rights, origin  # noqa: PLC0415
+    from . import agent_rights  # noqa: PLC0415
 
     if ctx.p("review.signoff", False) or agent_rights.reserved():
         return True
-    return origin.guarded() and asked(ctx.take, ctx.profile.name, ctx.outdir)
+    return agent_rights.origin.guarded() and asked(ctx.take, ctx.profile.name, ctx.outdir)
 
 
 def counted(ctx: Ctx, doc: dict) -> dict:
     """The record without the signatures that do not count here: where a person asked to sign off, an agent's counts only
     when the person let it sign for them (``rushes mcp --sign-off all``), whenever and through whatever folder it came."""
-    from . import agent_rights, origin  # noqa: PLC0415
+    from . import agent_rights  # noqa: PLC0415
 
     key = "review.signoff"
-    own = origin.guarded() and ctx.profile.source.get(key) == "--set"  # an agent that asks itself for a hands-on run
+    own = agent_rights.origin.guarded() and ctx.profile.source.get(key) == "--set"  # an agent that asks itself for a hands-on run
     theirs = bool(ctx.p(key, False)) and not own or agent_rights.reserved()
     if not theirs and not asked(ctx.take, ctx.profile.name, ctx.outdir):
         return doc
-    good = {g: r for g, r in (doc.get("signoffs") or {}).items() if r.get("by") != origin.AGENT or r.get("leave")}
+    good = {g: r for g, r in (doc.get("signoffs") or {}).items() if r.get("by") != agent_rights.origin.AGENT or r.get("leave")}
     return {**doc, "signoffs": good}
 
 

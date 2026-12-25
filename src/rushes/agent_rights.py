@@ -39,10 +39,17 @@ def reserved() -> bool:
     return origin.guarded() and mode() == "none"
 
 
-def _doc(run: Path) -> dict[str, Any]:
-    from .projects import PROJECT_FILE, _read_json  # noqa: PLC0415
+def recorded(run: Path, name: str) -> dict[str, Any]:
+    """A record of the run folder; empty when it is not there or cannot be read."""
+    from .projects import _read_json  # noqa: PLC0415
 
-    return _read_json(Path(run) / PROJECT_FILE)
+    return _read_json(Path(run) / name)
+
+
+def _doc(run: Path) -> dict[str, Any]:
+    from .projects import PROJECT_FILE  # noqa: PLC0415
+
+    return recorded(run, PROJECT_FILE)
 
 
 def _save(run: Path, doc: dict[str, Any]) -> None:
