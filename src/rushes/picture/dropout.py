@@ -25,10 +25,11 @@ Invariants:
 
 from __future__ import annotations
 
+import itertools
 import warnings
 from collections import deque
 from collections.abc import Callable, Iterable, Iterator, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 
 import numpy as np
 
@@ -233,16 +234,19 @@ def recovered(
     """The pipeline's ``(alpha uint16 low-res, frame RGB, ...)`` items with every dropout put back and every half
     see-through patch made subject or room (`rushes.picture.pockets`), in order.
 
-    A frame is passed on at once unless its subject just shrank or it has such a patch. Then up to `REACH` later frames
-    are read first, so at most ``REACH + 1`` full-size frames wait here; of earlier ones only the small grid is kept.
-    ``note(frame, dropout)`` is told about each frame a part was put back in, ``settled(frame)`` about each one with a
-    patch."""
+    A frame is passed on at once unless its subject just shrank or it has such a patch. Then up to `REACH` later frames,
+    or `pockets.AHEAD` for a patch, are read first, so at most that many full-size frames and one more wait here; of
+    earlier ones only the small grid is kept. ``note(frame, dropout)`` is told about each frame a part was put back in,
+    ``settled(frame)`` about each one in which a patch got an answer. A patch without one is left as it is."""
     from . import pockets  # noqa: PLC0415 - it reads this module's measurements
     from .plate import resize  # noqa: PLC0415
 
     source = iter(items)
+    # The search for lost parts never sees what was settled: a frame, or a part of one, that `pockets` leaves alone is then
+    # the same to the last bit as without it.
     past: deque[tuple[np.ndarray, np.ndarray]] = deque(maxlen=HISTORY)
-    settled_at: deque[np.ndarray | None] = deque(maxlen=HISTORY)  # the pixels of each one that `pockets` decided
+    finished: deque[np.ndarray] = deque(maxlen=HISTORY)  # ... with the settled patches
+    marks: deque[np.ndarray | None] = deque(maxlen=HISTORY)  # what was done to each one (`pockets.Settled.marks`)
     recent: deque[float] = deque(maxlen=REACH)
     waiting: deque[tuple[tuple, np.ndarray, np.ndarray]] = deque()
     shape: tuple[int, int] | None = None
@@ -261,51 +265,54 @@ def recovered(
 
     while waiting or pull():
         item, alpha, rgb = waiting[0]
-        where = None
+        got = None
         if pockets.half_open(alpha) is not None:
-            while len(waiting) <= REACH and pull():
+            while len(waiting) <= pockets.AHEAD and pull():
                 pass
-            decided = pockets.settle(
-                [a for a, _ in past] + [alpha] + [a for _, a, _ in list(waiting)[1:]],
+            got = pockets.settle(
+                [*finished, *(a for _, a, _ in waiting)],
                 [r for _, r in past] + [r for _, _, r in waiting],
                 len(past),
-                settled_at,
+                marks,
+                (index <= len(past), ended),
             )
-            assert decided is not None
-            alpha, where = decided
-            low = item[0]
-            size = (low.shape[1], low.shape[0])
-            share = np.clip(2.0 * resize(where.astype(np.float32), size), 0.0, 1.0)
-            whole = low + share * (resize(alpha, size) * 65535.0 - low)
-            item = (np.rint(np.clip(whole, 0.0, 65535.0)).astype(low.dtype), *item[1:])
-            if settled is not None:
-                settled(index)
+        mark = None if got is None else got.marks
         area = _area(alpha)
         # Only reject losses below the absolute floor before lookahead. As in suspects(), find_dropout
         # applies the subject-relative limit to the smaller of the two peaks via _loss.
         if recent and max(recent) - area >= MIN_LOSS:
             while len(waiting) <= REACH and pull():
                 pass
+            later = list(itertools.islice(waiting, 1, REACH + 1))  # a patch may have read more: the same evidence always
             found = find_dropout(
-                [a for a, _ in past] + [alpha] + [a for _, a, _ in list(waiting)[1:]],
-                [r for _, r in past] + [r for _, _, r in waiting],
+                [a for a, _ in past] + [alpha] + [a for _, a, _ in later],
+                [r for _, r in past] + [rgb] + [r for _, _, r in later],
                 len(past),
             )
-            if found is not None and found.alpha is not None and where is not None:
-                # a frame beside this one may still be half sure of the patch: what was decided here stays
-                part = np.where(where, 0.0, found.alpha).astype(np.float32)
-                found = replace(found, alpha=part) if np.any(part >= 0.5) else None
             if found is not None and found.alpha is not None:
                 low = item[0]
                 part = np.rint(resize(found.alpha, (low.shape[1], low.shape[0])) * 65535.0).astype(low.dtype)
                 item = (np.maximum(low, part), *item[1:])
+                back = np.where(found.alpha > alpha, pockets.PUT_BACK, 0).astype(np.uint8)
+                mark = back if mark is None else mark | back
                 alpha = np.maximum(alpha, found.alpha)
                 area = _area(alpha)
                 if note is not None:
                     note(index, found)
+        whole = alpha
+        if got is not None and got.where.any():  # a decided patch keeps its answer, also where a part was put back
+            whole = np.where(got.where, got.alpha, alpha)
+            low = item[0]
+            size = (low.shape[1], low.shape[0])
+            share = np.clip(2.0 * resize(got.where.astype(np.float32), size), 0.0, 1.0)
+            mixed = low + share * (resize(whole, size) * 65535.0 - low)
+            item = (np.rint(np.clip(mixed, 0.0, 65535.0)).astype(low.dtype), *item[1:])
+            if settled is not None:
+                settled(index)
         waiting.popleft()
         past.append((alpha, rgb))
-        settled_at.append(where)
+        finished.append(whole)
+        marks.append(mark)
         recent.append(area)
         index += 1
         yield item

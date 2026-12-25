@@ -1462,7 +1462,7 @@ def test_stride_is_part_of_request_engine_fingerprint(ctx_factory, tmp_path):
     clip.write_bytes(b"fingerprint only")
     one = MatteReq(clip, 0, 3, FPS, stride=1)
     three = MatteReq(clip, 0, 3, FPS, stride=3)
-    assert one.engine_cache_material() == {"stride": 1, "tail_clone": 2, "temporal": 5, "dropout": 2, "strands": 1, "pockets": 2}
+    assert one.engine_cache_material() == {"stride": 1, "tail_clone": 2, "temporal": 5, "dropout": 2, "strands": 1, "pockets": 3}
     assert bound.fingerprint(ctx=ctx, req=one) != bound.fingerprint(ctx=ctx, req=three)
 
 

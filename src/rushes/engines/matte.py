@@ -15,7 +15,7 @@ Every core engine shares `run_matte`: decode the range at full size and ``infer`
 on the 16-bit grid). With stride 2 or 3, intervening frames are DIS-flow reconstructed and high-disagreement frames
 are inferred adaptively. A part of the subject the model loses for a few frames while the camera still shows it (a
 motion-blurred hand) is put back (`rushes.picture.dropout`), and a patch inside the subject that it leaves half
-see-through becomes subject or room (`rushes.picture.pockets`). The low alpha is lifted onto full-resolution luma (`rushes.picture.alpha.guided_upsample`), smooth it over
+see-through becomes subject or room where the frames around it say which (`rushes.picture.pockets`). The low alpha is lifted onto full-resolution luma (`rushes.picture.alpha.guided_upsample`), smooth it over
 time (``temporal_filter``, strength ``params.temporal``), feather 0.8 px at 1920 px wide (scaled to the width) and
 encode. The stages overlap on a thread pool and the post-processing runs in tiles that skip provably constant regions
 (`rushes.picture.alpha.MattePost`, the same result as the three whole-frame functions within one 16-bit level); per
@@ -669,8 +669,8 @@ class Plan:
     def frames(self) -> int:
         """Full-resolution frames alive at most: the queues, the one the decoder holds, the one being post-processed
         and the previous one the temporal filter keeps. Not counted: up to `rushes.picture.dropout.REACH` more (100 MB
-        at 4K) that `recovered` holds only while it judges a frame whose subject just shrank or that has a half
-        see-through patch."""
+        at 4K) that `recovered` holds only while it judges a frame whose subject just shrank, or
+        `rushes.picture.pockets.AHEAD` (300 MB) while one has a half see-through patch."""
         return self.decode + 1 + self.ahead + self.parallel + 1 + self.lift + self.post + 2
 
 
