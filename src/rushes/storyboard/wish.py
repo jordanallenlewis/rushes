@@ -910,7 +910,7 @@ class Carrier:
         near = w.get("within", 0.0 if side else near)
         room = max(near, NEAR_S)
         if way:
-            near = min(near, abs(want - total) / 3)
+            near = min(near, abs(want - self.long) / 3)
         far = (
             0.5
             if side or "within" in w

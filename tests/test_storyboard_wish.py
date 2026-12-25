@@ -983,6 +983,11 @@ def test_a_part_that_comes_close_is_named(it):
     assert "“The institute” comes close to what you left out and is still in" in got["text"]
 
 
+def test_too_long_is_met_by_what_goes_with_it(it):
+    got = it.ask("It's too long. Cut the satellites and the models.")
+    assert not got["left"] and it.view()["seconds"] < 225
+
+
 def test_an_excepted_part_is_held_against_a_length(it):
     part = it.titles()[8]
     it.ask("leave out parts 8 to 10 except part 9 and make it 40 seconds")

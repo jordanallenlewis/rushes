@@ -120,6 +120,7 @@ PAIRS = [
     ("Leave out the satellites or the models", "?", "Keep the satellites or the models", "?"),
     ("Leave out the satellites as well as the models", "out the satellites + the models", "Keep the satellites as well as the models", "keep the satellites + the models"),
     ("Leave out either part 5 or part 6", "?", "Keep either part 5 or part 6", "?"),
+    ("Remove the parts about the models and about the city", "out the parts about the models + the city", "Keep the parts about the models and about the city", "keep the parts about the models + the city"),
     # exceptions
     ("Leave out the satellites, not the models", "out the satellites but the models", "Leave out the models, not the satellites", "out the models but the satellites"),
     ("Leave out the satellites but not the old ones", "out the satellites but the old ones", "Bring back the satellites but not the old ones", "back the satellites but the old ones"),

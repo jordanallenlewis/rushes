@@ -208,7 +208,7 @@ _WHERE = re.compile(r"\b(?:before|after|between|until|till|since|following|prece
 _CLAUSE = re.compile(r"\b(?:where|who|whom|which|what|when|about|how)\b|(?<=\w )that\b", re.I)
 # little words that say more than which topic it is: "right to the city", "the city too much", "this without the city"
 _MORE_SAID = re.compile(
-    r"\b(?:to|from|up|down|around|too|much|so|yet|just|even|almost|nearly|right|straight|now|still|also|than|as|onwards?|again|rather|well|everything|all of|sorry|wait|actually|mean|if|because|please|definitely|always|keep|leave|bring|remove|cut|skip|delete|touch)\b|"
+    r"\b(?:to|from|up|down|around|too|much|so|yet|just|even|almost|nearly|right|straight|now|still|also|than|as|onwards?|again|rather|well|everything|all of|sorry|wait|actually|mean|if|because|please|definitely|always|keep|leave|bring|remove|cut|skip|delete|touch|whatever|whenever|however)\b|"
     r"\b(?:in|on|off|over|at|for|with|of|there|here|later|sooner)$",
     re.I,
 )
@@ -283,6 +283,8 @@ def _items(what: str, *, choice: bool) -> list[str] | None:
         piece = piece.strip()  # noqa: PLW2901
         if not piece:
             continue
+        if out:
+            piece = re.sub(r"^about\s+", "", piece, flags=re.I)  # noqa: PLW2901 - "about the models and about the city"
         if out and part_numbers(out[-1]) and re.fullmatch(rf"#?{_COUNT}(?:\s*(?:-|–|to)\s*{_COUNT})?", piece, re.I):
             piece = f"part {piece}"  # noqa: PLW2901 - "part 5, 6 and the boat"
         if not (_thing(piece) or re.fullmatch(_ANY, piece, re.I)):
