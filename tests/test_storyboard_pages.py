@@ -121,7 +121,7 @@ def test_a_suggestion_is_taken_or_left(it, monkeypatch):  # noqa: F811
     [
         ("https://www.about.com/", ["am", "about", "to", "go"]),
         ("https://www.real.org/", ["was", "really", "cold"]),
-        ("https://medium.com/@ann/story", ["a", "medium", "sized", "boat"]),
+        ("https://small.org/ann/story", ["a", "small", "wooden", "boat"]),
     ],
 )
 def test_an_ordinary_word_is_no_site(it, address, words):  # noqa: F811

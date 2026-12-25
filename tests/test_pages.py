@@ -569,6 +569,8 @@ def test_the_usual_buttons_of_a_notice_are_known(tmp_path):
         "Continue",
         "Essential cookies only",
         "OK",
+        "Close",
+        "Dismiss",
     ]
     # one page with all of them, each in a box of its own
     boxes = "".join(
@@ -625,3 +627,50 @@ def test_a_shot_in_a_video_of_another_shape_still_shows_its_line():
     shot = {"width": 1920, "height": 1080, "area": [0, 0, 1920, 1080], "line": {"text": "x", "box": [60, 500, 400, 30]}}
     how = P.plan(shot, 120, 30, (1080, 1920), BAND)
     assert how["page"]["line"][2] == pytest.approx(400 / how["page"]["end"][2], abs=2e-3)
+
+
+# ------------------------------------------------------------------------------------------------- the third round
+@browser
+def test_a_notice_goes_whole_and_what_only_links_to_cookies_stays(tmp_path):
+    policy = "We use cookies and similar means to improve this site, to see how it is used and to show what may interest you."
+    group = "<div id='cookie-buttons'><button>Cookies Settings</button><button>Reject All</button><button>Accept All Cookies</button></div>"
+    parted = f"<p>The page.</p><div id='low-bar' style='position:fixed;bottom:0'><p>{policy}</p>{group}</div>"
+    doc = _look(tmp_path, parted)
+    assert _said(doc) == ["The page."] and doc["notices"] == 1
+    drawn = "<svg width=600 height=300><rect width=600 height=300 fill='#046'/></svg>"
+    shell = f"<div style='position:fixed;inset:0'><h2>Tides of the bay</h2>{drawn}<div class='cookie-banner'>We use cookies <button>Accept</button></div></div>"
+    assert _said(_look(tmp_path, shell, fresh=True)) == ["Tides of the bay"]
+    shop = "<div style='position:sticky;top:0'><a>Cookies</a> <a>Cakes</a> <a>Essential oils</a></div>"
+    contents = "<div style='position:sticky;top:0'>On this page <a>How we use cookies</a> <a>Strictly necessary cookies</a></div><p>Text.</p>"
+    assert _look(tmp_path, shop + contents, fresh=True)["notices"] == 0
+
+
+@browser
+@pytest.mark.parametrize(
+    ("headers", "body"),
+    [
+        ({"refresh": "0;url=/other?access_token=abc"}, b"<h1>Harbour lamps</h1>"),
+        ({}, b"<meta http-equiv='&#114;efresh' content='0;url=/other?access_token=abc'><h1>Harbour lamps</h1>"),
+        ({}, b"<meta content='4;url=/other?access_token=abc' http-equiv=refresh><h1>Harbour lamps</h1>"),
+    ],
+)
+def test_no_page_leads_the_browser_on_by_itself(tmp_path, headers, body):
+    site = _site(body=body, **headers)
+    try:
+        assert _said(P.look(tmp_path, ARTICLE, fetcher=site, resolver=resolver)) == ["Harbour lamps"]
+    except P.PageError as e:
+        assert "sign-in or a key" in e.message
+    assert site.asked == [ARTICLE]
+
+
+@browser
+@pytest.mark.parametrize(
+    "body",
+    [
+        "<h1>Contact forms without JavaScript</h1><p>Two kilobytes.</p>",
+        "<p>The water is out for six hours.</p><noscript>Please enable JavaScript to see the comments.</noscript>",
+        "<h1>Just a moment</h1><p>The tide stands still between breaths.</p>",
+    ],
+)
+def test_a_very_short_page_is_still_a_page(tmp_path, body):
+    assert _said(_look(tmp_path, body))

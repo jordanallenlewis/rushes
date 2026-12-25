@@ -19,7 +19,6 @@ Invariants:
 from __future__ import annotations
 
 import hashlib
-import html
 import json
 import math
 import re
@@ -29,6 +28,7 @@ import time
 import unicodedata
 from collections.abc import Iterator
 from datetime import date
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
@@ -253,23 +253,33 @@ def _first(url: str, *, resolver: Any, fetcher: Any, deadline: float, hops: int 
     if not got.body.strip():
         raise PageError("This page is empty.")
     landed = C._normalize_request_url(at[0])[0]
-    if hops and (on := _forwards(got.body)):
+    if hops and (on := _forwards(got.body, got.headers)):
         return _first(urljoin(landed, on), resolver=resolver, fetcher=fetcher, deadline=deadline, hops=hops - 1)
     return landed, got
 
 
-_REFRESH = re.compile(rb"<meta\b[^>]*http-equiv\s*=\s*[\"']?refresh\b[^>]*>", re.IGNORECASE)
+class _Refresh(HTMLParser):
+    """What a page says about where it leads its reader, read as a browser reads it."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.said = ""
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        has = {k: v or "" for k, v in attrs}
+        if tag == "meta" and has.get("http-equiv", "").strip().casefold() == "refresh" and not self.said:
+            self.said = has.get("content", "")
 
 
-def _forwards(body: bytes) -> str:
+def _forwards(body: bytes, headers: dict[str, str]) -> str:
     """Where a page sends its reader on by itself within three seconds, or ""."""
-    for tag in _REFRESH.findall(
-        re.sub(rb"<!--.*?-->|<script\b.*?</script>", b"", body[:200_000], flags=re.DOTALL | re.IGNORECASE)
-    ):
-        said = html.unescape(tag.decode("utf-8", "replace"))
-        if got := re.search(r"content\s*=\s*[\"']?\s*(\d+)[\d.]*\s*[;,]\s*url\s*=\s*['\"]?([^'\">\s]+)", said, re.IGNORECASE):
-            return got[2] if int(got[1]) <= 3 else ""
-    return ""
+    said = next((v for k, v in headers.items() if k.casefold() == "refresh"), "")
+    if not said:
+        parser = _Refresh()
+        parser.feed(body[:200_000].decode("utf-8", "replace"))
+        said = parser.said
+    got = re.match(r"\s*(\d+)[\d.]*\s*[;,]\s*(?:url\s*=\s*)?['\"]?([^'\">\s]+)", said, re.IGNORECASE)
+    return got[2] if got and int(got[1]) <= 3 else ""
 
 
 def look(
@@ -293,8 +303,9 @@ def look(
         until = time.monotonic() + C.MAX_CARD_SECONDS
         landed, got = _first(url, resolver=resolver, fetcher=fetcher, deadline=until)
         archive = _Archive(tmp, until=time.monotonic() + PIECES_S)
-        body = _REFRESH.sub(b"", C._strip_resource_hints(got.body, got.headers))
-        archive.keep(landed, got.status, C._sanitize_response_headers(got.headers), body)
+        body = C._strip_resource_hints(got.body, got.headers)
+        sent = {k: v for k, v in C._sanitize_response_headers(got.headers).items() if k.casefold() != "refresh"}
+        archive.keep(landed, got.status, sent, body)
         left = max(1, int((until - time.monotonic()) * 1000))
         ask = {"operation": "page", "url": landed, "look": look, "width": window[0], "height": window[1], "timeout_ms": left}
         page = C._run_browser(
@@ -326,7 +337,8 @@ def look(
 
 _EMPTY = "This page stays empty without running its own programs, which Rushes does not do."
 _PROGRAMS = re.compile(
-    r"(enable|turn on|activate|requires?|needs?|without)\W+(\w+\W+){0,2}javascript|javascript\W+(\w+\W+){0,3}(required|disabled|enabled)",
+    r"(enable|turn on|activate|requires?|needs?|(not|n.t)\W+(\w+\W+){0,3}without)\W+(\w+\W+){0,2}javascript"
+    r"|javascript\W+(\w+\W+){0,3}(required|disabled|enabled)",
     re.IGNORECASE,
 )
 _GUARD = re.compile(
@@ -342,7 +354,7 @@ def _readable(page: dict, picture: Image.Image) -> None:
         raise PageError("This page asks for a sign-in. Rushes never signs in anywhere.")
     for pattern, why in ((_GUARD, "The site does not let Rushes open this page."), (_PROGRAMS, _EMPTY)):
         rest = [x["text"] for x in page["lines"] if not pattern.search(x["text"])]
-        if len(rest) < len(page["lines"]) and sum(map(len, rest)) < 60:  # it says little else
+        if len(rest) < len(page["lines"]) and sum(map(len, rest)) < 12:  # it says little else
             raise PageError(why)
     small = picture.convert("L").resize((64, 64))
     tones = small.tobytes()

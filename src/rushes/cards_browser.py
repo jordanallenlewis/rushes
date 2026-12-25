@@ -125,6 +125,7 @@ def _guarded_goto(page, target: str, timeout_ms: int, *, page_only: bool = False
     """``page_only``: a picture or a style sheet that is refused is left out, and only the page itself has to arrive."""
     from .cards import _normalize_request_url, _sanitize_response_headers  # noqa: PLC0415
 
+    arrived: list[bool] = []
     failure: dict[str, tuple[str, str]] = {}
 
     def block_websocket(websocket) -> None:  # noqa: ANN001
@@ -137,6 +138,11 @@ def _guarded_goto(page, target: str, timeout_ms: int, *, page_only: bool = False
     def guard(route, request) -> None:  # noqa: ANN001
         try:
             _normalize_request_url(str(request.url))
+            if page_only and request.is_navigation_request() and request.frame == page.main_frame:
+                if arrived:  # the page sends its reader on: rushes.pages follows that itself, by its own rules
+                    route.abort("aborted")
+                    return
+                arrived.append(True)
             response = _send_fetch(request)
             if not response.get("ok"):
                 error = str(response.get("error", "source card operation failed"))
@@ -255,27 +261,32 @@ def _capture(request: dict) -> dict:
 _NOTICE_JS = r"""
 () => {
   const says = /cookie|consent|gdpr|dsgvo|einwillig|rgpd|privacy (choices|settings|preferences)/i;
-  const named = /cookie|consent|gdpr|onetrust|cmp-|privacy-(banner|notice)/i;
-  // a box that only has the name has to say more: a list of recipes may be called cookies too
-  const plain = /(we|site|website|page|us(e|es|ing)|our|store|set|policy|settings|preferences|third.party)\W+(\w+\W+){0,3}cookies?\b|cookies?\W+(\w+\W+){0,3}(policy|settings|preferences|to improve|to analy|to personal|from)|consent|gdpr|dsgvo|einwillig|rgpd/i;
-  const presses = /\b(accept|agree|allow|reject|decline|refuse|deny|consent|understand|got it|necessary|essential|continue)\b|akzeptier|annehm|zustimm|ablehn|accepter|refuser|aceptar|rechazar|accetta|rifiuta|^\W*(ok|okay|close|dismiss)\W*$/i;
+  const names = /cookie|consent|gdpr|cmp-|privacy-(banner|notice)/i;
+  // "has-cookie-banner" on a page says that there is one, not that this is it
+  const named = e => names.test((e.id + ' ' + (e.getAttribute('class') || '')).replace(/(^|\s)(has|with|show|no|is)-\S+/gi, ' '));
+  // it has to speak of using them: a shop and a list of recipes name cookies too
+  const plain = /(we|site|website|page|us(e|es|ing)|our|store|set|policy|settings|preferences|third.party|verwende\w*|nutze\w*|utilis\w*|utiliz\w*|usa\w*|usiamo)\W+(\w+\W+){0,3}cookies?\b|cookies?\W+(\w+\W+){0,3}(policy|settings|preferences|to improve|to analy|to personal|from)|consent|gdpr|dsgvo|einwillig|rgpd/i;
+  const strong = /\b(accept|agree|allow|reject|decline|refuse|deny|consent)\b|akzeptier|annehm|zustimm|ablehn|accepter|refuser|aceptar|rechazar|accetta|rifiuta/i;
+  const weak = /\b(understand|got it|necessary|essential)\b|^\W*(ok|okay|close|dismiss|continue)\W*$/i;  // on a button, not on a link
   const all = [...document.body.querySelectorAll('*')].slice(0, 20000);
   const over = e => getComputedStyle(e).position === 'fixed' || getComputedStyle(e).position === 'sticky'
     || e.matches('dialog[open], [role=dialog], [role=alertdialog], [aria-modal=true]');
   const notice = e => {
     if (!e.checkVisibility() || e.matches('main, article, nav, h1') || e.querySelector('main, article, nav')) return false;
     const text = e.innerText || '';
-    if (!text.trim() || text.length > 4000 || !says.test(text) || ((!over(e) || e.querySelector('h1')) && !plain.test(text))) return false;
+    if (!text.trim() || text.length > 4000 || !says.test(text) || !plain.test(text)) return false;
     return [...e.querySelectorAll('button, a, [role=button], input[type=submit], input[type=button]')]
-      .some(b => { const t = (b.innerText || b.value || b.getAttribute('aria-label') || '').trim(); return t.length < 60 && presses.test(t); });
+      .some(b => { const t = (b.innerText || b.value || b.getAttribute('aria-label') || '').trim(); return t.length < 60 && (strong.test(t) || (weak.test(t) && (b.tagName !== 'A' || b.getAttribute('role') === 'button'))); });
   };
-  const found = all.filter(e => notice(e) && (over(e) || named.test(e.id + ' ' + (e.getAttribute('class') || ''))));
-  // of boxes in boxes the innermost one, and the ones around it that say hardly more: a shell may hold the page as well
+  const found = all.filter(e => notice(e) && (over(e) || named(e)));
+  // of boxes in boxes the innermost one, with those around it that are named like a notice as well, or that lie over the
+  // page and hold hardly more or speak of cookies, too: a shell may hold the page, too
   const size = e => (e.innerText || '').trim().length;
+  const drawn = e => [...e.querySelectorAll('img, video, svg, canvas')].some(p => { const r = p.getBoundingClientRect(); return r.width > 120 && r.height > 80; });
   const go = [...new Set(found.filter(e => !found.some(o => o !== e && e.contains(o))).map(e => {
     let whole = e;
-    for (let p = e.parentElement; p && p !== document.body && !p.matches('main, article, nav'); p = p.parentElement)
-      if (size(p) > size(e) + 40) break; else if (over(p)) whole = p;
+    for (let p = e.parentElement; p && p !== document.body && !p.matches('main, article, nav') && !p.querySelector('main, article, nav') && size(p) <= 4000; p = p.parentElement)
+      if (named(p) || (over(p) && !drawn(p) && (size(p) <= size(e) + 40 || plain.test((p.innerText || '').replace(e.innerText || '', ''))))) whole = p;
     return whole;
   }))];
   for (const e of go) e.style.setProperty('display', 'none', 'important');
