@@ -773,6 +773,7 @@ def _wrong_toml(text: str) -> Iterator[str]:
         return
     keys = [k for k in profiles.flatten({k: v for k, v in data.items() if k != "extends"}) if k not in _known()[0]]
     yield from (f"{k} is no profile key" for k in keys if not _inside_table(k))
+    yield from filter(None, (_unknown_name(k, v) for k, v in profiles.flatten(data).items()))
     if any("<" in str(v) for v in profiles.flatten(data).values()):
         return
     with tempfile.TemporaryDirectory() as tmp:

@@ -39,6 +39,7 @@ def found(text: str, name: str = "docs/how-to/made-up.md") -> list[str]:
         ("```bash\nrushes run take --from cutt\n```", "2 command"),
         ("```bash\nrushes models fetch no-such-model\n```", "2 command"),
         ("```bash\nnpm run no-such-script\n```", "2 command"),
+        ('```toml\n[qa]\nwarn_only = ["pauzes"]\n```', "2 block"),
         ("```toml\n[cuut]\nmax_pause = 1\n```", "2 block"),
         ('```json\n{"schema": "rushes.edits/2", "kut": [1]}\n```', "2 block"),
         ("| Setting | Default | Meaning |\n|---|---|---|\n| `render.audio_bitrate` | `1k` | x |", "3 default"),

@@ -333,7 +333,7 @@ def broken(written: dict[str, str], files: set[str]) -> list[str]:
             to = posixpath.normpath(posixpath.join(posixpath.dirname(where), urllib.parse.unquote(path))) if path else where
             if to not in own and to.partition("/")[0] not in ("fonts", "brand"):
                 bad.append(f"{where}: {target} is not on the site")
-            elif anchor and to in ids and urllib.parse.unquote(anchor) not in ids[to]:
+            elif anchor and anchor != "top" and to in ids and urllib.parse.unquote(anchor) not in ids[to]:
                 bad.append(f"{where}: {target}: no such heading")
     return bad
 
