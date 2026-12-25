@@ -354,7 +354,7 @@ def main() -> int:
     for way in ways:
         print(f"\n== {way}", flush=True)
         if way == "git":
-            by_git(w, f"rushes @ {a.git}" if a.git else ap.error("--only git needs --git"))
+            by_git(w, a.git if a.git else ap.error("--only git needs --git"))
         elif way in ("trouble", "edit"):
             {"trouble": trouble, "edit": edit}[way](w, what)
         else:
