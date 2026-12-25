@@ -211,10 +211,11 @@ def voice_end(
     thr = floor + margin
     k = _i(t - 0.03, n, hop)
     end_k = min(n, int(round((t + max_fwd) / hop)))
-    while k < end_k:
-        if np.all(env[k : k + DIP_FRAMES] <= thr):
-            return min(round(k * hop, 4), top)
-        k += 1
+    if k < end_k:
+        quiet = np.append(env[k : end_k + DIP_FRAMES - 1] <= thr, [True] * DIP_FRAMES)  # past the recording all is quiet
+        still = np.all([quiet[i : i + end_k - k] for i in range(DIP_FRAMES)], axis=0)
+        if still.any():
+            return min(round((k + int(still.argmax())) * hop, 4), top)
     return min(round(end_k * hop, 4), top)
 
 
@@ -655,7 +656,10 @@ def fit_edges(
     # mid-sentence). Cut words are accounted for from where their voice really starts to a little after their end.
     covered = [(onset_back(env, a, floor, lo=ve, hop=hop) - 0.05, b + 0.3) for a, b in forbidden if a >= wl["t1"] - 1e-6]
     after = np.arange(_i(ve + 0.05, len(env), hop), len(env))
-    live = [k for k in after if env[k] > floor + VOICED_DB and not any(c0 <= k * hop <= c1 for c0, c1 in covered)]
+    after = after[env[after] > floor + VOICED_DB]
+    for c0, c1 in covered:
+        after = after[(after * hop < c0) | (after * hop > c1)]
+    live = after.tolist()
     # unless it is the next sentence: a last word that ends its thought (a full stop, no dangling word) and a sentence
     # pause before that voice (a clip of a longer talk stops inside a sentence the recogniser has no words for). How much
     # of it the source holds says nothing about the edit; the edit ends before it (``next_voice``) and the gate checks that
@@ -673,7 +677,8 @@ def fit_edges(
     scene_end = over or next_scene(scene_starts, wl["t1"])  # the tail beat stays in the last word's shot (a hard picture
     # cut after it is another shot, often another exposure or grade; the render holds the last frame for the rest)
     word_end = wl["t1"] if over is None else over
-    hi = min([duration] + [max(ve, a - 0.03) for a in nxt_cut] + ([max(word_end, scene_end)] if scene_end is not None else []))
+    clear = 0.03 if fps <= 0 or fps > 29 else 1 / fps  # the end rounds up to a frame: never into the next voice
+    hi = min([duration] + [max(ve, a - clear) for a in nxt_cut] + ([max(word_end, scene_end)] if scene_end is not None else []))
     end = min(hi, max(pn["src1"], ve + max(post_roll, tail)))
     lv, voice_follows = set(live), False
     if next_voice is not None and end > next_voice - FOLLOW_GAP:  # stop before the next sentence; a silent hold pads
@@ -727,13 +732,15 @@ def silent_words(piece: dict, info: dict, words: list[dict], env: np.ndarray, fl
 
 def edge_report(pieces: list[dict], info: dict, duration: float) -> dict:
     """The final lead-in and tail (after the frame snap): ``lead_s`` (first piece start to the onset), ``tail_s`` (last word
-    to the end of the last piece), ``source_end_s`` (last word to the source end)."""
+    to the end of the last piece), ``source_end_s`` (last word to the source end). Full milliseconds: 0.2996 s is not 0.3,
+    so the picture is held for the rest and the gate, which does not round, finds the whole beat."""
     if not info or not pieces:
         return info
+    whole = lambda s: math.floor(s * 1000 + 1e-3) / 1000  # noqa: E731
     return {
         **info,
-        "lead_s": round(max(0.0, info["onset"] - pieces[0]["src0"]), 3),
-        "tail_s": round(pieces[-1]["src1"] - info["last_word_t1"], 3),
+        "lead_s": whole(max(0.0, info["onset"] - pieces[0]["src0"])),
+        "tail_s": whole(pieces[-1]["src1"] - info["last_word_t1"]),
         "source_end_s": round(duration - info["last_word_t1"], 3),
     }
 
@@ -897,8 +904,9 @@ def _judged(
     """The facts of ``edges_gate`` for a video that starts (``side`` "start") or ends on word ``k``: the piece is planned
     by ``fit_edges``, everything on the other side of the word is cut. The recording stands in for the finished voice."""
     w = words[k]
-    a = max(0, int((w["t0"] - NEAR_S) / HOP))
-    b = min(len(env), int((w["t1"] + NEAR_S) / HOP) + 1)
+    a = max(0, int((w["t0"] - NEAR_S) / HOP) // 2 * 2)  # even, so that half frames round here as in the whole recording
+    # what comes long after the first word says nothing about the start
+    b = min(len(env), int((w["t1"] + (NEAR_S if side == "end" else MAX_BACK)) / HOP) + 1)
     at, part = a * HOP, env[a:b]
     end = min(duration - at, len(part) * HOP) if b < len(env) else duration - at
     first, last = k, k
@@ -922,25 +930,30 @@ def _judged(
     gone = near[:n] if side == "start" else near[n + 1 :]
     info = fit_edges(
         [piece], near, kept, sents, part, floor, duration=end, scene_starts=[], lead_in=room["lead_in"], tail=room["tail"],
-        post_roll=room["post_roll"], forbidden=[(x["t0"], x["t1"]) for x in gone], min_lead_s=room["min_lead"],
+        post_roll=room["post_roll"], forbidden=[(x["t0"], x["t1"]) for x in gone], min_lead_s=room["min_lead"], fps=fps,
     )  # fmt: skip
     if fps > 0:  # the frame snap of the cut: a start rounds down, an end rounds up
-        piece["src0"] = max(0.0, math.floor((piece["src0"] + at) * fps + 1e-6) / fps - at)
-        piece["src1"] = min(end, math.ceil((piece["src1"] + at) * fps - 1e-6) / fps - at)
+        piece["src0"] = round(max(0.0, math.floor((piece["src0"] + at) * fps + 1e-6) / fps - at), 4)
+        piece["src1"] = round(min(end, math.ceil((piece["src1"] + at) * fps - 1e-6) / fps - at), 4)
     info = edge_report([piece], info, end)
     info["start_open"] = a == 0 and bool(np.all(env[:3] > floor + FRAGMENT_DB))
-    lead = max(0.0, room["lead_in"] - info["lead_s"]) if room["hold"] else 0.0
+    rate = fps if fps > 0 else 1000.0
+    held = lambda s: math.ceil(s * rate - 1e-6) / rate if room["hold"] and s > 1e-6 else 0.0  # noqa: E731  whole frames, as in the cut
+    lead_in = room["lead_in"]
+    if a == 0 and piece["src0"] == 0 and not info["start_open"]:
+        lead_in = max(lead_in, BUS_HEAD_S)  # no earlier sound to take: the cut holds the picture a little longer
+    lead = held(lead_in - info["lead_s"])
     short = info["tail_s"] < room["min_tail"] or (
         (info["voice_follows"] or info["scene_follows"]) and info["tail_s"] < room["tail"]
     )
-    tail = max(0.0, room["tail"] - info["tail_s"]) if room["hold"] and short else 0.0
+    tail = held(room["tail"] - info["tail_s"]) if short else 0.0
     _, facts = edges_gate(
         {"pieces": [piece], "edges": info, "source_duration": end},
         part,
         min_tail_s=room["min_tail"],
         master_s=piece["src1"] + tail,
         last_word_out_s=me["t1"],
-        bus_env=part[_i(piece["src0"], len(part)) : _i(piece["src1"], len(part)) + 1],
+        bus_env=part[_i(piece["src0"], len(part)) : int(piece["src1"] / HOP + 1e-6)],
         lead_pad_s=lead,
         tail_pad_s=tail,
         min_lead_s=room["min_lead"],

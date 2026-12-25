@@ -1,1 +1,1 @@
-The storyboard no longer opens in the middle of running speech, or ends there while a better place is in reach, and says at once when you move the start or the end to such a place, with the nearest line that works.
+The storyboard now looks for a start and an end with a pause around them, and says at once when the video starts or ends in running speech, with the nearest line that works.

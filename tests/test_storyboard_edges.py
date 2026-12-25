@@ -68,6 +68,31 @@ def test_a_recording_that_stops_on_the_word_has_no_end_there(tmp_path):
     assert got["ends"][14] == edges.SOURCE_ENDS
 
 
+@pytest.mark.parametrize("fps", [30.0, 25.0, 24.0, 0.0])
+@pytest.mark.parametrize("tail", [0.3, 0.7], ids=["short-vertical", "talking-head"])
+def test_a_sentence_with_a_pause_after_it_is_an_end_wherever_its_word_time_falls(tmp_path, tail, fps):
+    """The word ends anywhere between two frames; the next voice comes after 0.35 to 0.8 s, or not at all."""
+    refused = []
+    for n, pause in enumerate((0.35, 0.41, 0.47, 0.53, 0.62, 0.71, 0.8, 1.5)):
+        for k in range(6):
+            t = round(2.4 + 0.0067 * (k + n), 4)
+            spec = [("It", 1.0, 1.4), ("floats.", 1.5, t), ("Now", t + pause, t + pause + 0.5), ("we", t + pause + 0.6, 4.6)]
+            (folder := tmp_path / f"{n}-{k}").mkdir()
+            ctx = _cut_ctx(folder, spec, [(a, b) for _, a, b in spec], 6.0)
+            words = read_artifact(ctx.w("words.json"), "words")
+            room = edges.room_of(ctx.profile.get) | {"tail": tail}
+            got = edges.unclean_words(words, voice_envelope(ctx.w("voice.wav")), 6.0, room, fps)
+            refused += [(pause, t, got["ends"][1])] if 1 in got["ends"] else []
+    assert refused == []
+
+
+def test_a_beat_short_by_less_than_a_millisecond_is_held(tmp_path):
+    """0.2996 s is not the 0.3 s the final check asks for: rounded up, the cut held no picture and the check failed."""
+    info = {"onset": 1.0, "last_word_t1": 31.9921875}
+    got = edges.edge_report([{"src0": 0.8, "src1": 32.2917}], info, 40.0)
+    assert (got["lead_s"], got["tail_s"]) == (0.2, 0.299)
+
+
 @pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
 @pytest.mark.parametrize("side", ["start", "end"])
 def test_the_final_check_says_the_same(tmp_path, side):
@@ -147,6 +172,46 @@ def test_the_small_first_word_stays_where_the_next_one_has_no_pause():
     assert _sketch(texts=texts)[1]["beats"][0]["heard"]["text"].startswith("The boat lay")
     doc = _sketch(starts=[1], texts=texts)[1]
     assert doc["beats"][0]["heard"]["text"].startswith("So the boat lay") and doc["beats"][0]["at"]["t0"] == 0.0
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+@pytest.mark.parametrize("run_in", [True, False], ids=["no-pause", "pause"])
+@pytest.mark.parametrize("front", ["So.", "Now then.", "Well.", "And now."])
+def test_a_small_first_word_with_a_full_stop_is_judged_by_the_sound_too(tmp_path, front, run_in):
+    """ "So. Today we look ..." without a pause: the final check fails a video that opens on "Today"."""
+    spec, t = [], 1.0
+    for line in (front, "Today we look at the old boat.", "It was under water for eleven years.", "Now it floats again."):
+        for w in line.split():
+            spec.append((w, round(t, 2), round(t + 0.3, 2)))
+            t += 0.3 if line == front and run_in else 0.4
+        t += 0.0 if line == front and run_in else 0.9
+    end = spec[-1][2] + 1.5
+    ctx = _cut_ctx(tmp_path, spec, [(a, b) for _, a, b in spec], end)
+    words = read_artifact(ctx.w("words.json"), "words")
+    found = edges.unclean_words(words, voice_envelope(ctx.w("voice.wav")), end, edges.room_of(ctx.profile.get), 30.0)
+    look, prof = spoken(["x ."]), profile()
+    look["files"][0] |= {"words": words, "duration": end, "edges": found}
+    board.number_shots(look)
+    units = board.units_of(look, prof)
+    doc = board.lay_out(look, units, rules_plan(look, units, prof), prof)
+    first = doc["beats"][0]
+    assert first["heard"]["text"].startswith(front if run_in else "Today we look")
+    doc = approved([part(1, first["at"]["t0"], doc["beats"][-1]["at"]["t1"])], spec)
+    pins.write(ctx.work, bind.pins_of(doc, bind.fit(doc, words, read_artifact(ctx.w("ingest.json"), "ingest"))))
+    ok, facts = _qa_edges_hands_off(ctx, build_edl(ctx))
+    assert ok, facts
+
+
+def test_a_part_that_opens_on_the_word_after_a_small_sentence_is_in_reach():
+    """ "So." itself runs on from what was said before, the sentence after it does not."""
+    texts = [
+        "The boat was very old .",
+        "So .",
+        "Today we look at the harbour and at all of the boats in it .",
+        "It floats again .",
+    ]
+    units, doc, row = _sketch(starts=[0, 5], texts=texts)
+    assert doc["beats"][0]["heard"]["text"].startswith("Today we look")
 
 
 def test_half_of_the_video_never_goes_for_a_pause():

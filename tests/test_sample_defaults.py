@@ -27,8 +27,10 @@ def test_the_words_of_the_sample_lie_on_its_sound(tmp_path):
     env = envelope_file(wav)
     voiced = env > edges.speech_relative_floor(env) + edges.VOICED_DB
     assert [w["w"] for w in words if not voiced[round(w["t0"] * 100) : round(w["t1"] * 100) + 1].any()] == []
-    found = edges.unclean_words(words, env, len(env) * edges.HOP, edges.room_of(load("talking-head", hardware="cpu").get), 30.0)
-    assert 0 not in found["starts"] and len(words) - 1 not in found["ends"]
+    for style in ("talking-head", "short-vertical"):
+        found = edges.unclean_words(words, env, len(env) * edges.HOP, edges.room_of(load(style, hardware="cpu").get), 30.0)
+        assert 0 not in found["starts"] and len(words) - 1 not in found["ends"]
+        assert next(k for k, w in enumerate(words) if w["w"] == "take.") not in found["ends"]  # 1.64 s of quiet follow
 
 
 @pytest.mark.e2e

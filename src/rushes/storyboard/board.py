@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import re
 import textwrap
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -367,14 +367,36 @@ def _opening(text: str, no_start: list[int] | tuple[int, ...] = ()) -> tuple[str
     return (rest[:1].upper() + rest[1:], k) if k else (text, 0)
 
 
-def opens(u: dict) -> bool:
-    """Whether the video can start on this part: on its first word, or on the one after its small words."""
-    bad = u.get("no_start") or []
-    return _opening(u["text"], bad)[1] not in bad
+def no_starts(us: list[dict]) -> list[int]:
+    """The words the voice runs straight into (``no_start``), counted from the first word of these parts in a row: a small
+    word can be a sentence of its own ("So. Today we ...")."""
+    bad, at = [], 0
+    for u in us:
+        bad += [at + k for k in u.get("no_start") or []]
+        at += len(u["idx"])
+    return bad
+
+
+def opens(us: list[dict]) -> bool:
+    """Whether the video can start on these parts: on the first word, or on the one after the small words. Where the first
+    ones of a beat can open it, all of the beat can."""
+    bad = no_starts(us)
+    return _opening(" ".join(u["text"] for u in us), bad)[1] not in bad
 
 
 NO_START = "there is no pause before it, so the video cannot start there"
 NO_END = "there is no pause after it, so the end would sound cut off"
+
+
+def _runs_in(by_n: dict[int, dict], first: int) -> int | None:
+    """The small words said without a pause right before the part ``first`` ("So."), where the video can start on them."""
+    u, n = by_n[first], first - 1
+    small = by_n.get(n)
+    if u.get("again") or small is None or small["file"] != u["file"] or small["flag"] != "filler" or not opens([small, u]):
+        return None
+    said = small["text"].split()
+    lead = all(broll.norm(w) in _LEAD and not trims.is_filler(w) for w in said)
+    return n if said and lead and u["t0"] - small["t1"] < trims.BREAK_PAUSE else None
 
 
 def clean_edges(plan: Plan, by_n: dict[int, dict]) -> None:
@@ -390,8 +412,20 @@ def clean_edges(plan: Plan, by_n: dict[int, dict]) -> None:
         plan.drop.update(dict.fromkeys(gone, why))
         return True
 
-    if row and by_n[row[0]]["text"] and not opens(by_n[row[0]]):
-        k = next((k for k, n in enumerate(row) if k and by_n[n]["text"] and by_n[n]["first"] and opens(by_n[n])), 0)
+    def fits_first(k: int) -> bool:
+        n = row[k]
+        if opens([by_n[n]]):
+            return True
+        rest = replace(plan, drop=plan.drop | dict.fromkeys(row[:k], ""))  # the first beat, as it would then be laid out
+        return first_word(by_n[n]["text"]) in _LEAD and opens([by_n[x] for x in group(by_n, rest)[0]])
+
+    if row and by_n[row[0]]["text"] and not fits_first(0) and (n := _runs_in(by_n, row[0])) in plan.drop:
+        del plan.drop[n]  # "So." in front of it was left out as empty talk: the video can start there
+        if n not in plan.order:
+            plan.order.insert(plan.order.index(row[0]), n)
+        row.insert(0, n)
+    if row and by_n[row[0]]["text"] and not fits_first(0):
+        k = next((k for k, n in enumerate(row) if k and by_n[n]["text"] and by_n[n]["first"] and fits_first(k)), 0)
         if leave(row[:k], NO_START):
             row = row[k:]
     if row and by_n[row[-1]]["text"] and by_n[row[-1]].get("no_end"):
@@ -459,7 +493,7 @@ def lay_out(look: dict, units: list[dict], plan: Plan, prof: Any, **extra: Any) 
         text = spell(" ".join(u["text"] for u in us), plan.spelling)
         lead = 0
         if k == 0 and text:
-            text, lead = _opening(text, us[0].get("no_start") or ())
+            text, lead = _opening(text, no_starts(us))
             text = text[:1].upper() + text[1:]
         if any(n in plan.chapters for n in part):
             chapter = {"id": decision_key("chapter", [us[0]["file"], ms(us[0]["t0"])]), "title": plan.chapters[
