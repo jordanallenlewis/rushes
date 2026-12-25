@@ -578,7 +578,7 @@ NEVER_WORSE = {
     "a lone red 1": (SKY, [*FULL, ("1", 110, 0.13, RED)], None),
     "faint small print at the top": (
         ramp((18, 18, 18), (18, 18, 18)),
-        [*FULL, ("Source: World Ocean Database, annual mean", 20, 0.13, (42, 42, 42))],
+        [*FULL, ("Source: World Ocean Database, annual mean", 20, 0.13, (34, 34, 34))],
         None,
     ),
     "small print at the top": (GREEN, [*FULL, ("ap photo", 22, 0.13, (225, 235, 225))], None),
