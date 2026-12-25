@@ -12,17 +12,30 @@ from rushes import align
 from rushes.stages.captions import _same_word_again, caption_stream
 from rushes.stages.transcribe import sentences_from_words
 
+from .conftest import has_ffmpeg
+
 FS = align.HOP / align.RATE
 SAID = "we now know that this is about a fifth of an ice age and it goes on".split()
 
 
-def recording(start: str = "", *, letters: bool = True, broken_s: float = 0.0, pause_s: float = 0.0):
+def recording(
+    start: str = "",
+    *,
+    letters: bool = True,
+    broken_s: float = 0.0,
+    pause_s: float = 0.0,
+    held_s: float = 0.0,
+    sure: bool = True,
+    joined: bool = False,
+    noise: float = 0.001,
+):
     """(samples, letter probabilities, seconds of each word): ``SAID`` read out, a tone under every word and its letters
     40 ms apart. ``start`` is a real false start before "fifth", ``broken_s`` long (``letters``: the model hears it);
-    ``pause_s`` a silence there."""
+    ``pause_s`` a silence there. ``held_s``: the "a" before it goes on for that long (``sure``: its letter is heard).
+    ``joined``: the false start follows it without a gap, in a sound of its own."""
     t, spikes, at, tones = 0.6, {}, [], []
 
-    def say(word: str, seconds: float | None = None, heard: bool = True) -> None:
+    def say(word: str, seconds: float | None = None, heard: bool = True, pitch: float = 140) -> None:
         nonlocal t
         toks = align.tokens_of(word)
         f = round(t / FS)
@@ -30,24 +43,28 @@ def recording(start: str = "", *, letters: bool = True, broken_s: float = 0.0, p
             spikes.update({f + 2 * k: tok for k, tok in enumerate(toks)})
         end = t + (seconds if seconds is not None else 2 * FS * len(toks))
         at.append((round(t, 3), round(end, 3)))
-        tones.append((t, end))
+        tones.append((t, end, pitch))
         t = end + 0.04
 
     for word in SAID:
         if word == "fifth":
             t += pause_s
             if start:
-                say(start, broken_s, letters)
-        say(word)
+                t -= 0.04 if joined else 0
+                say(start, broken_s, letters, 900 if joined else 140)
+        if word == "a" and SAID[len(at) + 1] == "fifth":
+            say(word, 0.04 + held_s, sure)
+        else:
+            say(word)
     n = round((t + 1.0) / FS)
     lp = np.full((n, len(align.VOCAB)), -8.0)
     lp[:, align.BLANK] = 0.0
     for f, tok in spikes.items():
         lp[f, align.BLANK], lp[f, tok] = -8.0, 0.0
-    x = 0.001 * np.random.default_rng(0).standard_normal(n * align.HOP)
+    x = noise * np.random.default_rng(0).standard_normal(n * align.HOP)
     s = np.arange(len(x)) / align.RATE
-    for a, b in tones:
-        x += np.where((s >= a) & (s < b), 0.3 * np.sin(2 * np.pi * 140 * s), 0)
+    for a, b, pitch in tones:
+        x += np.where((s >= a) & (s < b), 0.3 * np.sin(2 * np.pi * pitch * s), 0)
     return x.astype(np.float32), align.log_softmax(lp), at
 
 
@@ -102,6 +119,73 @@ def test_a_false_start_nobody_made_is_not_written(tmp_path, asked, pause):
     text, items, edl = captions(tmp_path, x, words, **{"cut.false_starts": asked})
     assert text == CLEAN
     assert not items and not edl.get("trimmed_words")  # nothing to cut, and no note about a word nobody said
+
+
+@pytest.mark.parametrize("held", [0.06, 0.1, 0.14, 0.3, 0.8])
+@pytest.mark.parametrize("sure", [True, False], ids=["heard", "guessed"])
+def test_a_word_that_is_held_makes_no_room_for_a_false_start(tmp_path, held, sure):
+    """ "aaa fifth": the long vowel is the "a" itself. It counted as room, and "a fi- Fifth" came back from 0.10 s on."""
+    x, lp, at = recording(held_s=held, sure=sure)
+    words, _n = align.align_words(x, heard_by_recogniser(at, real=False), lambda _x: lp)
+    assert [w["w"] for w in words if w.get("unheard")] == ["fi-"]
+    assert captions(tmp_path, x, words, **{"cut.false_starts": "keep"})[0] == CLEAN
+
+
+@pytest.mark.parametrize("held", [0.0, 0.1, 0.3])
+@pytest.mark.parametrize("joined", [False, True], ids=["apart", "joined"])
+def test_a_mumbled_start_after_a_held_word_stays(held, joined):
+    x, lp, at = recording("fi", letters=False, broken_s=0.18, held_s=held, joined=joined)
+    words, _n = align.align_words(x, heard_by_recogniser(at, real=True), lambda _x: lp)
+    assert not any(w.get("unheard") for w in words)
+
+
+@pytest.mark.parametrize(
+    ("broken_s", "sure", "stays"),
+    [(0.06, True, False), (0.14, True, True), (0.12, False, False), (0.24, False, True)],
+    ids=["under", "over", "under-guessed", "over-guessed"],
+)
+def test_how_much_sound_a_broken_off_word_needs(broken_s, sure, stays):
+    """Both sides of ``FRAGMENT_ROOM_S`` (0.12 s of voice, with the word before not heard surely 0.24 s)."""
+    x, lp, at = recording("fi", letters=False, broken_s=broken_s, sure=sure)
+    words, _n = align.align_words(x, heard_by_recogniser(at, real=True), lambda _x: lp)
+    assert any(w.get("unheard") for w in words) is not stays
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+@pytest.mark.parametrize("after", ["raw", "word"])
+def test_a_real_voice_that_holds_a_word_is_heard_as_one_sound(tmp_path, after):
+    """The "a" of the sample take, three times as long: its sound ends where the next word begins."""
+    import subprocess
+    from pathlib import Path
+
+    import soundfile as sf
+
+    take = Path(__file__).parent.parent / "examples" / "sample-take"
+
+    def sound(start: float, seconds: float, tempo: str = "anull") -> np.ndarray:
+        out, part = tmp_path / "part.wav", f"atrim={start}:{start + seconds},asetpts=PTS-STARTPTS,{tempo}"
+        cmd = ["ffmpeg", "-v", "error", "-y", "-i", str(take / "take.mp4"), "-vn", "-af", part, "-ac", "1", "-ar", "16000"]
+        subprocess.run([*cmd, str(out)], check=True)
+        return sf.read(out)[0]
+
+    doc = json.loads((take / "transcript.json").read_text(encoding="utf-8"))
+    words = doc.get("words", doc)
+    k = next(i for i, w in enumerate(words) if w["w"] == "a" and words[i + 1]["w"].startswith(after))
+    t0, t1 = words[k]["t0"], words[k]["t1"]
+    held = sound(t0, t1 - t0, "atempo=0.5,atempo=0.6667")
+    x = np.concatenate([held, sound(t1, 0.4)])
+    start, end = round(0.45 * len(held) / align.HOP), len(held) / align.HOP
+    timbre = align._timbre(x[start * align.HOP :])
+    assert align._held(timbre, np.ones(len(timbre), bool), 0) + start == pytest.approx(end, abs=2)
+
+
+def test_a_fragment_in_the_very_sound_of_the_word_before_stays():
+    """ "a a- apple": the long "a" may be both, so all of it counts."""
+    x, lp, at = recording(held_s=0.3)
+    said = heard_by_recogniser(at, real=False)
+    k = SAID.index("fifth")
+    out, _n = align.align_words(x, [*said[:k], said[k] | {"w": "a-"}, *said[k + 1 :]], lambda _x: lp)
+    assert not any(w.get("unheard") for w in out)
 
 
 @pytest.mark.parametrize("first", ["w-", "th-"])

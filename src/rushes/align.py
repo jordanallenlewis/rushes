@@ -36,6 +36,7 @@ holds, and words a filler's path sat on.
 
 from __future__ import annotations
 
+import functools
 import importlib.util
 import math
 import re
@@ -71,6 +72,8 @@ ENERGY_EPS = 1e-7  # float-audio tolerance above that floor
 BROKEN = re.compile(r"\W*[^\W\d_]+[-‐‑–—]+[,.…]*")  # "fi-": the recogniser's mark for a word the speaker broke off
 FRAGMENT_ROOM_S = 0.12  # voiced time between the letters of the words around it that a broken-off word needs at least
 SLACK_WORD_S = 0.12  # more, when the short word before it ("a") was itself not heard surely and its place is a guess
+HELD_DB = 5.0  # a frame's bands lie this near (rms) to those of a sound that is held; the next sound is 7 dB away or more
+HELD_FRAMES = 3  # a sound that stays the same this long is held
 VOICED_SHARE = 0.03  # a frame under this share of the take's loud frames (30 dB below) holds no word
 MIN_ROOM_S = 0.02  # an unaligned word needs at least this much room between the aligned words around it
 MIN_ANCHOR_S = 0.001  # a contained unheard anchor still has a positive interval
@@ -403,14 +406,75 @@ def _letter_runs(logp: np.ndarray) -> list[tuple[int, int, int, int]]:
     return out
 
 
-def _not_said(logp: np.ndarray, words: list[dict], idx: list[int], gone: list[int], voiced: np.ndarray) -> bool:
+@functools.lru_cache(maxsize=1)
+def _bands() -> np.ndarray:
+    """24 triangular filters from 80 Hz to 7.6 kHz, evenly spaced as the ear hears, over a 1024-point spectrum."""
+    mel = lambda f: 2595 * np.log10(1 + np.asarray(f) / 700)  # noqa: E731
+    at, edge = mel(np.fft.rfftfreq(1024, 1 / RATE)), np.linspace(mel(80), mel(7600), 26)
+    up, down = ((at - a) / (edge[1] - edge[0]) for a in (edge[:-2, None], edge[1:-1, None]))
+    return np.clip(np.minimum(up, 1 - down), 0, None)
+
+
+def _timbre(samples: np.ndarray) -> np.ndarray:
+    """The sound of every frame: its level per band in dB against the frame's own mean, so loudness is left out."""
+    n = len(samples) // HOP
+    x = np.pad(np.asarray(samples, dtype=np.float64), (HOP // 2, HOP))
+    rows = np.stack([x[k * HOP : (k + 2) * HOP] for k in range(n)])
+    db = 10 * np.log10(np.abs(np.fft.rfft(rows * np.hanning(2 * HOP), 1024)) ** 2 @ _bands().T + ENERGY_EPS)
+    db = np.maximum(db, db.max(axis=1, keepdims=True) - 40)
+    return db - db.mean(axis=1, keepdims=True)
+
+
+def _held(timbre: np.ndarray, voiced: np.ndarray, start: int) -> int:
+    """The frame after the last one that still sounds like ``start`` (or like one of the two after it: a letter is found
+    where its sound sets in), without a silence between."""
+    best = start + 1
+    for a in range(start, min(start + 3, len(timbre))):
+        away = (np.sqrt(((timbre[a:] - timbre[a]) ** 2).mean(axis=1)) > HELD_DB) | ~voiced[a : len(timbre)]
+        if not voiced[start : a + 1].all():
+            break
+        best = max(best, a + (int(np.argmax(away)) if away.any() else len(away)))
+    return best
+
+
+def _room(words: list[dict], prev: int, gone: list[int], voiced: np.ndarray, samples: np.ndarray | None, guess: bool) -> float:
+    """The voiced seconds that could hold the broken-off words ``gone``: ``voiced`` and ``samples`` from the last letter of
+    the word ``prev`` up to the first letter after them. The sound of that last letter does not count for as long as it
+    is held ("aaa fifth"), nor, with ``guess`` (a short word stands between them that was not heard surely), what that
+    word is held for beyond ``SLACK_WORD_S``. A fragment that starts with the letter the word before ends in ("a a-")
+    could be that very sound, so there all of it counts."""
+    count = float(voiced[1:].sum())
+    first = tokens_of(words[gone[0]]["w"])[:1]
+    if samples is not None and len(samples) >= 2 * HOP:
+        timbre = _timbre(samples)
+        alike = lambda k: tokens_of(words[k]["w"])[-1:] == first  # noqa: E731
+        own = 1 if alike(prev) else _held(timbre, voiced, 0)
+        count -= float(voiced[1:own].sum())
+        if guess and not alike(gone[0] - 1):
+            run = next(
+                ((f, e) for f in range(own, len(voiced)) if voiced[f] and (e := _held(timbre, voiced, f)) - f >= HELD_FRAMES),
+                None,
+            )
+            count -= max(0.0, float(voiced[slice(*run)].sum()) - SLACK_WORD_S * RATE / HOP) if run else 0.0
+    return count * HOP / RATE
+
+
+def _not_said(
+    logp: np.ndarray,
+    words: list[dict],
+    idx: list[int],
+    gone: list[int],
+    voiced: np.ndarray,
+    samples: np.ndarray | None = None,
+) -> bool:
     """Whether the words ``gone`` (one or more broken-off words side by side, "fi-") are in the text but not in the sound
     (#1064). A recogniser that was asked for every "uh" also writes stumbles nobody made. Two witnesses must agree:
 
     - the letter model: without them every word around still finds its letters and no letter it hears is left over, in
       those words or as a word of its own between them;
     - the sound: the voiced time between the letters of the words before and after is too short for one more start of a
-      word (``FRAGMENT_ROOM_S``). A mumbled start that gave no letters still took its time, so it stays."""
+      word (``FRAGMENT_ROOM_S``), what the word before is held for left out (`_room`). A mumbled start that gave no
+      letters still took its time, so it stays."""
     rest = [k for k in idx if k not in gone]
     without, full = _force(logp, words, rest), _force(logp, words, idx)
     if without is None or full is None or (ok := _path_ok(logp, words, without)) is None:
@@ -426,13 +490,19 @@ def _not_said(logp: np.ndarray, words: list[dict], idx: list[int], gone: list[in
         return False
     placed = lambda k: ok[k] and np.mean(sure[k]) >= 0.5  # noqa: E731
     room = FRAGMENT_ROOM_S
-    if before and not placed(before[-1]):  # an "a" said as "uh": measure from the word before it
+    if guess := bool(before and not placed(before[-1])):  # an "a" said as "uh": measure from the word before it
         before, room = before[:-1], room + SLACK_WORD_S
         if not before or not placed(before[-1]):
             return False
     lo = at[before[-1]][-1] if before else -1
     hi = at[after[0]][0] if after else len(logp)
-    if float(voiced[lo + 1 : hi].sum()) * HOP / RATE >= room:
+    if before:
+        between = _room(
+            words, before[-1], gone, voiced[lo:hi], samples[lo * HOP : hi * HOP] if samples is not None else None, guess
+        )
+    else:
+        between = float(voiced[:hi].sum()) * HOP / RATE
+    if between >= room:
         return False
     runs = _letter_runs(logp)
 
@@ -454,7 +524,9 @@ def _not_said(logp: np.ndarray, words: list[dict], idx: list[int], gone: list[in
     return not any(first < run[0] and run[1] < last and run[3] not in own for run in now)
 
 
-def _never_said(logp: np.ndarray, words: list[dict], idx: list[int], voiced: np.ndarray) -> list[int]:
+def _never_said(
+    logp: np.ndarray, words: list[dict], idx: list[int], voiced: np.ndarray, samples: np.ndarray | None = None
+) -> list[int]:
     """The broken-off words of ``idx`` that nobody said (`_not_said`): neighbours are judged together first, then alone."""
     runs: list[list[int]] = []
     for k in idx:
@@ -466,7 +538,7 @@ def _never_said(logp: np.ndarray, words: list[dict], idx: list[int], voiced: np.
     out: list[int] = []
     for run in runs:
         for gone in [run, *([k] for k in run if len(run) > 1)]:
-            if _not_said(logp, words, [k for k in idx if k not in out], gone, voiced):
+            if _not_said(logp, words, [k for k in idx if k not in out], gone, voiced, samples):
                 out += gone
                 break
     return out
@@ -806,7 +878,7 @@ def align_words(samples: np.ndarray, words: list[dict], emit: Emitter, rate: int
             floor_f = max(floor_f, min(T, math.floor((words[b - 1]["t1"] - FLOOR_BACK_S) / fs)))
             start = b
             continue
-        if gone := [k for k in _never_said(logp[f0:f1], words, idx, voiced[f0:f1]) if k < commit]:
+        if gone := [k for k in _never_said(logp[f0:f1], words, idx, voiced[f0:f1], samples[f0 * HOP : f1 * HOP]) if k < commit]:
             rest = [k for k in idx if k not in gone]
             fewer = _force(logp[f0:f1], words, rest)
             if fewer and (still := _path_ok(logp[f0:f1], words, fewer)) is not None:

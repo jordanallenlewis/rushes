@@ -130,7 +130,8 @@ The picture probe samples the picture under the captions at 320 px wide: the mai
   `caption_dropped_words`; `captions.clean_repeats = false` shows every word.
 - **A broken-off word nobody said** is left out whatever the style: the recogniser sometimes writes a stumble ("a fi-
   Fifth") that is not in the sound. It goes only when the letter model of the [word aligner](transcribe.md) hears
-  nothing of it and the sound has no time for it (less than 0.12 s of voice between the words around it). Without the
+  nothing of it and the sound has no time for it (less than 0.12 s of voice between the words around it; a word before it that is held, "aaa fifth", makes no
+  time for it). Without the
   aligner nothing is known about it and it stays. A real false start stays, or is cut with `cut.false_starts`.
 - **Words of a cut sentence** that the lead or tail of a kept one still holds (`stray_words` in the EDL) are never shown.
 
