@@ -340,8 +340,9 @@ def test_no_caption_is_printed_across_a_headline_at_the_top(tmp_path, size):
 def test_a_headline_low_in_the_clip_is_text_like_any_other(tmp_path, at, slot):
     """The same fault lower down: under the usual place, and where a caption lands that makes room for small text."""
     small = (0.9,) if slot == "top" else ()
-    c = put_over(drawn_clip(tmp_path / "clip.mp4", small, title=("OCEAN HEAT RISES", 140, at)))
-    assert c["slot"] == slot and c["text_overlap"] == 0 and "warning" not in c
+    span = drawn_clip(tmp_path / "clip.mp4", small, title=("OCEAN HEAT RISES", 140, at), on=wall())
+    c = put_over(span, _Finder(tmp_path, []))  # on a wall: over one flat colour the headline would count as drawn
+    assert c["slot"] == slot and c["lifted"] == "broll_text" and c["text_overlap"] == 0 and "warning" not in c
 
 
 @needs_ocr

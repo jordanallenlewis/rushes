@@ -751,7 +751,7 @@ _BARE_END = re.compile(_TERMINAL + "$")
 _SENTENCE_END = re.compile(
     _TERMINAL + r"""["'\N{RIGHT SINGLE QUOTATION MARK}\N{RIGHT DOUBLE QUOTATION MARK}»›)\]}>」』】〕〉》]*$"""
 )
-# A take's word times sit on whole milliseconds, and a piece shifted by a frame can round each of them again: the time between
+# Output times are stored to the microsecond, but a list of words can be rounded to whole milliseconds again: the time between
 # two words then changes by up to 1 ms (#961). Every grouping limit allows for that, always in the same direction, so a
 # time that meets a limit exactly (a 0.5 s pause, a 1.2 s gap, half a frame) is decided the same way before and after.
 EPS_T = 0.0015

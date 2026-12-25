@@ -418,6 +418,26 @@ def test_on_a_cream_wall_the_highlight_stays_and_the_check_agrees(tmp_path):
 
 
 @needs_ocr
+@pytest.mark.parametrize(("faces", "slot"), [([(0.42, 0.08, 0.16, 0.3)], "bottom"), ([], "top")])
+def test_the_stage_looks_for_faces_before_it_sends_a_caption_to_the_top(tmp_path, monkeypatch, faces, slot):
+    """From the profile's face finder to ``captions.json``: rows of text on a wall, with and without a face at the top."""
+    from rushes.engines.select import Engines
+
+    from .test_broll_text import ROWS, _Finder, wall
+
+    finder = _Finder(tmp_path, faces)
+    monkeypatch.setattr(Engines, "select", lambda self, family, **kw: finder.select(family))
+    img = wall()
+    font = ImageFont.truetype(str(BOLD), 44)
+    for y in ROWS:
+        ImageDraw.Draw(img).text((W / 2, y * H), "Heat waves by region", font=font, fill=(240, 240, 240), anchor="mm")
+    cj, _shot, r = run_stage(tmp_path, img, kind="footage")
+    over = cj["placement"]["cues"][1]
+    assert over["slot"] == slot and ("a face is at the top" in over["slot_why"]) == bool(faces), over
+    assert {g: r.gates[g] for g in GATES} == dict.fromkeys(GATES, True), r.info
+
+
+@needs_ocr
 def test_over_a_chart_the_caption_moves_to_a_free_place_and_keeps_its_highlight(tmp_path):
     cj, shot, r = run_stage(tmp_path, bars([0.42, 0.5, 0.4, 0.45, 0.55, 0.4]))
     over = cj["placement"]["cues"][1]

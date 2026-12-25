@@ -1276,6 +1276,7 @@ def test_a_limit_met_exactly_holds_when_a_time_is_rounded_the_other_way():
     # the same two limits where a caption never starts late: a tiny cue up to 1.2 s before the next, a lone word at 0.5 s
     strict = lambda ws, fps: [len(c) for c in chunk_words(ws, 18, 1, rules=Reading(fps=fps, max_late_s=0))]  # noqa: E731
     assert strict([[0.252, 0.752, "this", 0], [1.952, 2.452, "absolutely", 1]], 30.0) == [2]
+    assert strict([[0.252, 0.752, "this", 0], [1.953, 2.453, "absolutely", 1]], 30.0) == [2]  # rounded 1 ms further
     lone = [[0.016, 0.316, "this", 0], [0.816, 1.266, "okay", 1], [1.766, 2.016, "absolutely", 2]]
     assert strict(lone, 60.0) == [3]
     # of two pauses of one length the first is taken, also when the other became 1 ms longer

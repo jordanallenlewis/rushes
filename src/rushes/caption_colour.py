@@ -6,8 +6,8 @@ read), so the measure is the distance between the two colours in Oklab, where eq
 
 ``close_share`` measures one caption box: the word-sized window with the most pixels in (nearly) the word's own colour.
 The highlight visits every word, so the worst window counts. Only ground from which the plain text colour stands out
-clearly better counts (``CLEARLY``): on cream or sand a gold word reads about as well as a white one, and a caption
-without its highlight would gain nothing. The captions stage writes a caption with such a window in
+clearly better counts (``CLEARLY``): on cream, wheat or sand white is not even twice as far away as gold, and a
+caption without its highlight would gain little. The captions stage writes a caption with such a window in
 the plain text colour, and the qa gate ``caption_legibility`` measures the same thing on what was burned.
 
 ``drawn_part`` finds what a data clip draws (bars, areas, coloured curves) on its flat ground, so that captions can keep

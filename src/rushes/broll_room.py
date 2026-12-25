@@ -88,7 +88,7 @@ class Clips:
         except Exception as e:  # noqa: BLE001 - an optional engine: without it the captions stay low
             log(f"captions: {clip.name} was not searched for faces ({e})")
             return None
-        return [tuple(float(v) for v in b[:4]) for r in rows for b in r.get("boxes") or []]  # type: ignore[misc]
+        return [(float(x), float(y), float(w), float(h)) for r in rows for x, y, w, h, *_ in r.get("boxes") or []]
 
     def closed(self, k: int, t0: float, t1: float, box: Box) -> str:
         """Why a caption shown from ``t0`` to ``t1`` cannot go to ``box`` at the top of clip ``k``; "" when it can."""

@@ -3970,8 +3970,8 @@ def caption_band_gate(placement: dict, overlays: list[dict], H: int) -> tuple[bo
     pictures and caption-layer entries aside) enters the band while a caption is on screen. A cut-out is checked
     against each actual cue box instead of the whole band. ``(None, {})`` when no band was reserved (no gate).
 
-    One move is the captions stage's own and is not drift: a cue it raised clear of text inside the B-roll under it
-    (``lifted = "broll_text"``, `rushes.broll_text.lift_for_text`: a year counter, an axis, a legend the band would
+    One move is the captions stage's own and is not drift: a cue it raised clear of what the B-roll under it shows
+    (``lifted = "broll_text"`` or ``"broll_data"``, `rushes.broll_text.lift_for_text`: a year counter, an axis, a legend the band would
     hide), at most ``MAX_LIFT`` above the band's baseline or at the top of the frame (``slot = "top"``: the upper third),
     never lower. Those cues are listed in ``lifted`` and
     their actual boxes are checked for overlays as well as the band (the room above the band is not reserved, so an
