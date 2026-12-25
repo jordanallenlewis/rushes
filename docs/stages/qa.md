@@ -217,7 +217,10 @@ under the rest of the video counts as silent, and words one after the other with
 out; there it goes to the quietest moment between the two. Words said twice or left in are taken out. The cut's own rules
 must accept the change, nothing that must not play comes back, and the video is made and checked once more
 (`work/edl.json` `moved_cuts`). A stretch you put back in Review stays in: no repair touches it, and words said twice or left
-in there are no fault (`info.master_speech.put_back`). With `review.signoff` nothing is changed; the check names the place.
+in there are no fault (`info.master_speech.put_back`). When a sentence or a word plays again (you kept it, or took its cut
+back), what was taken out of the room between it and the words beside it comes back too, since a word can sound longer than
+its written time; the check then listens there again. A word that was left in is taken out only up to where the voice of
+the words beside it ends or begins. With `review.signoff` nothing is changed; the check names the place.
 With `qa.listen` and `qa.retranscribe` both off, earlier repairs no longer count. A lost word, sound
 out of place and captions are only reported.
 

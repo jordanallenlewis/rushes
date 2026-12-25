@@ -463,6 +463,50 @@ def test_a_repair_in_the_body_is_not_timed_in_the_cold_open():
     assert [m["t"] for m in moved_cuts.timed(made, ps)] == [pytest.approx(5.7), 0.0, pytest.approx(4.5)]
 
 
+def test_a_repair_that_reaches_back_over_a_cut_trims_the_piece_it_was_heard_in():
+    # "um" sounds from 4.5 on and the cut begins its piece in it, at 4.6; the piece before it ends at 4.55
+    rows = [*TAKE[:5], ("um", 4.6, 4.8), *TAKE[6:]]
+    src = level([(a, b) for w, a, b in TAKE if w != "um"] + [(4.45, 4.8)])
+    c = Case(pieces((0.8, 4.55), (4.6, 7.0)), rows, src=src, left_out=(5,))
+    row = {"kind": "removed", "t": c.ps[1]["out0"], "words": "um", "src": (4.6, 4.8)}
+    (fix,) = L.repairs([row], c.sound, c.planned, c.removed)
+    after, made = moved_cuts.apply(c.ps, [fix], 30.0, [], lambda _: True)
+    assert made == [fix] and after[0] == c.ps[0]
+    assert after[1]["src0"] >= 4.8 and after[1]["src1"] == 7.0
+    # and forward, over the cut after it
+    c = Case(pieces((0.8, 4.6), (4.65, 7.0)), [*TAKE[:5], ("um", 4.4, 4.6), *TAKE[6:]], src=src, left_out=(5,))
+    row = {"kind": "removed", "t": 3.6, "words": "um", "src": (4.45, 4.6)}
+    (fix,) = L.repairs([row], c.sound, c.planned, c.removed)
+    after, made = moved_cuts.apply(c.ps, [fix], 30.0, [], lambda _: True)
+    assert made == [fix] and after[0]["src1"] <= 4.45 and after[1] == c.ps[1]
+
+
+@pytest.mark.parametrize("pause", [0.0, 0.1])
+def test_a_repair_leaves_the_words_beside_it_their_whole_voice(pause):
+    # "sentence" is written until 2.5 and sounds until 2.9, "after" is written from 5.15 and sounds from 5.0
+    rows = [(w, 5.15 if w == "after" else a, 2.5 if w == "sentence" else b) for w, a, b in TAKE]
+    rows = [(w, *((2.9 + pause, 3.3) if w == "um" else (a, b))) for w, a, b in rows]
+    src = level([(a, b) for w, a, b in TAKE if w != "um"] + [(2.9 + pause, 3.3)])
+    c = Case(pieces((0.8, 3.4), (4.8, 7.0)), rows, src=src, left_out=(5,))
+    row = {"kind": "removed", "t": 2.0, "words": "um", "src": (2.62, 3.3)}
+    (fix,) = L.repairs([row], c.sound, c.planned, c.removed)
+    assert 2.89 <= fix["out"][0] <= 2.9 + pause and fix["out"][1] >= 3.3
+    # the same before a word: "um" ends where the voice of "after" begins
+    rows = [(w, *((4.6, 5.0 - pause) if w == "um" else (a, b))) for w, a, b in rows]
+    src = level([(a, b) for w, a, b in TAKE if w != "um"] + [(4.6, 5.0 - pause)])
+    c = Case(pieces((0.8, 3.1), (4.5, 7.0)), rows, src=src, left_out=(5,))
+    row = {"kind": "removed", "t": 2.4, "words": "um", "src": (4.6, 5.03)}
+    (fix,) = L.repairs([row], c.sound, c.planned, c.removed)
+    assert fix["out"][0] <= 4.6 and 5.0 - pause <= fix["out"][1] <= 5.01
+
+
+def test_a_repair_of_a_word_on_both_sides_of_a_cut_trims_both_pieces():
+    ps = pieces((0.8, 3.7), (3.8, 7.0))
+    fix = {"kind": "removed", "t": 2.8, "words": "um", "out": [3.6, 3.9]}
+    after, made = moved_cuts.apply(ps, [fix], 30.0, [], lambda _: True)
+    assert made == [fix] and [(p["src0"], p["src1"]) for p in after] == [(0.8, 3.6), (3.9, 7.0)]
+
+
 def test_a_repair_stays_out_of_forbidden_sound():
     ps = pieces((0.8, 2.5), (4.8, 7.0))
     fix = {"kind": "cut_off", "t": 1.7, "words": "sentence", "side": "end", "move": [2.5, 2.94]}

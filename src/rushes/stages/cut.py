@@ -2330,11 +2330,12 @@ def build_edl(
             by_person.append((w["t0"] + edge, w["t1"] - edge))
         by_person += [(a + 0.001, b - 0.001) for a, b in spanlib.seconds(ed, "cut_spans")]  # and what they left out in Review
         by_person = [(a, b) for a, b in by_person if a < b]
+        playing = {i for i, sid in sent_of.items() if sid in kept and i not in removed}
         refused = lambda ps: set(validate(ps, words, kept, sents, E, removed, spans, by_hand=by_sound)[0])  # noqa: E731
         before = refused(pieces)
         pieces, moved = moved_cuts.apply(
             pieces,
-            heal["speech"],
+            moved_cuts.standing(heal["speech"], words, playing, env, floor),  # not what was heard before a word came back
             float(ing["fps"]),
             [*frame_drops, *avoid, *by_person],
             lambda ps: refused(ps) <= before,

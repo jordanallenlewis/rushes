@@ -639,7 +639,8 @@ def _mostly(text: list[str], among: list[str]) -> bool:
 
 def repairs(rows: list[dict], sound: Sound, planned: list[dict], removed: list[dict]) -> list[dict]:
     """Where the cut goes instead, in recording time: ``{move: [from, to], side}`` for a word cut off, ``{out: [a, b]}``
-    for a voice that must not play; each with the ``kind``, ``t`` and ``words`` it repairs."""
+    for a voice that must not play, with the end and the start of the words that play on either side of it (``between``, None
+    where there is none); each with the ``kind``, ``t`` and ``words`` it repairs."""
     out = []
     for r in rows:
         base = {"kind": r["kind"], "t": round(r["t"], 3), "words": r["words"]}
@@ -668,12 +669,37 @@ def repairs(rows: list[dict], sound: Sound, planned: list[dict], removed: list[d
             thr = sound.limit(a) - VOICED_DB
             a = max(0.0, onset_back(sound.src, a, thr, max_back=0.3) - RELEASE_S)
             b = voice_end(sound.src, b, thr, max_fwd=0.3) + RELEASE_S
+            # the voice goes on in the recording where a cut has already ended it: never into the piece beside it
+            a = max(a, min((p["src0"] for p in _playing(sound, r["src"][0])), default=a))
+            b = min(b, max((p["src1"] for p in _playing(sound, r["src"][1])), default=b))
             mid = sum(r["src"]) / 2
-            a = max([a, *(w["src1"] for w in planned if w["src0"] + w["src1"] <= 2 * mid)])  # never into a kept word
-            b = min([b, *(w["src0"] for w in planned if w["src0"] + w["src1"] > 2 * mid)])
+            before = max((w["src1"] for w in planned if w["src0"] + w["src1"] <= 2 * mid), default=None)
+            after = min((w["src0"] for w in planned if w["src0"] + w["src1"] > 2 * mid), default=None)
+            lo, hi = _beside(sound, before, after, removed)
+            a, b = max(a, lo), min(b, hi)  # never into a kept word
             if b - a >= 0.06:
-                out.append(base | {"out": [round(a, 3), round(b, 3)]})
+                out.append(base | {"out": [round(a, 3), round(b, 3)], "between": [before, after]})
     return out
+
+
+def _beside(sound: Sound, before: float | None, after: float | None, removed: list[dict]) -> Span:
+    """The room between two words that play, written until ``before`` and from ``after``: where the voice of the one has
+    ended and that of the other has not begun. It may sound on past its written time, up to the words that were taken out in
+    between at the most. Without such a word nothing says whose voice runs on, and the written times count."""
+    lo, hi = 0.0 if before is None else before, np.inf if after is None else after
+    gone = [(t0, t1) for t0, t1 in map(sound_span, removed) if lo <= (t0 + t1) / 2 <= hi]
+    if gone and before is not None:
+        end, first = sound.voice_ends(before, "end", MAX_MOVE_S), max(before, min(t0 for t0, _ in gone))
+        lo = first if end is None else min(end, first)
+    if gone and after is not None:
+        start, last = sound.voice_ends(after, "start", MAX_MOVE_S), min(after, max(t1 for _, t1 in gone))
+        hi = last if start is None else max(start, last)
+    return lo, hi
+
+
+def _playing(sound: Sound, t_src: float) -> list[dict]:
+    """The pieces that play ``t_src`` of the recording."""
+    return [p for p in sound.pieces if p["src0"] - HOP <= t_src <= p["src1"] + HOP]
 
 
 # ------------------------------------------------------------------------------------------------ words

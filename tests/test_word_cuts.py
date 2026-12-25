@@ -229,6 +229,76 @@ def test_a_repair_never_takes_out_what_a_person_put_back(tmp_path, start, stop):
     assert len(again(ctx, [], keep_spans=[beside])[0]["moved_cuts"]) == 1
 
 
+# "today." is written until 1.5 and sounds until 2.0; "Then" is written from 2.3 and sounds from 2.1
+LONG = [("We", 0.3, 0.5), ("begin", 0.55, 0.9), ("today.", 1.0, 1.5), ("Then", 2.3, 2.5), ("we", 2.55, 2.7), ("go", 2.75, 2.95),
+        ("home.", 3.0, 3.5), ("And", 4.4, 4.6), ("that", 4.65, 4.85), ("is", 4.9, 5.0), ("all.", 5.05, 5.5)]  # fmt: skip
+LONG_SOUND = [(0.3, 0.5), (0.55, 0.9), (1.0, 2.0), (2.1, 2.25), (2.32, 2.5), (2.55, 2.7), (2.75, 2.95), (3.0, 3.5), (4.4, 5.5)]
+
+
+def _old_repair(tmp_path, gone, voice, told):
+    """The edit without sentence ``gone``, and the repair the last check asked for: it took out ``voice``, the sound of that
+    sentence past its written time. ``told``: made by ``listen.repairs``, else as an older file has it."""
+    from rushes import listen as L
+    from rushes import speech_check as SC
+    from rushes.trims import envelope_file
+
+    from .test_edges import _cut_ctx
+
+    ctx = _cut_ctx(tmp_path, LONG, LONG_SOUND, 6.2)
+    without, _ = again(ctx, [], cut=[gone])
+    pieces = [p | {"src0": min(p["src0"], voice[0])} if p["src0"] < voice[1] < p["src1"] else p for p in without["pieces"]]
+    words = read_artifact(ctx.w("words.json"), "words")
+    planned = [p | {"src0": words[p["i"]]["t0"], "src1": words[p["i"]]["t1"]} for p in SC.planned_words(words, pieces, set())]
+    env = envelope_file(ctx.w("voice.wav"))
+    row = {"kind": "removed", "t": 0.1, "words": "day", "src": voice}
+    (fix,) = L.repairs([row], L.Sound(env, env, pieces), planned, SC.removed_words(words, planned))
+    assert fix["out"][0] < voice[0] + 0.1 and voice[1] - 0.1 < fix["out"][1]
+    if not told:
+        fix = {k: fix[k] for k in ("kind", "t", "words", "out")}
+    ctx.w("qa-heal.json").write_text(json.dumps({"speech": [fix]}))
+    return ctx, fix
+
+
+def _spans(edl):
+    return [(p["src0"], p["src1"]) for p in edl["pieces"]]
+
+
+BACK = {"undo": {}, "keep": {"keep": [0]}, "both": {"cut": [0], "keep": [0]}}
+
+
+@pytest.mark.parametrize("told", [True, False])
+@pytest.mark.parametrize("back", BACK)
+@pytest.mark.parametrize(("gone", "voice"), [(0, (1.55, 2.0)), (1, (2.1, 2.25))])
+def test_an_old_repair_never_cuts_into_a_sentence_that_is_put_back(tmp_path, gone, voice, back, told):
+    ctx, fix = _old_repair(tmp_path, gone, voice, told)
+    edits = {k: [gone] for k in BACK[back]}
+    after, said = again(ctx, [], **edits)
+    ctx.w("qa-heal.json").unlink()
+    plain, said_plain = again(ctx, [], **edits)
+    assert _spans(after) == _spans(plain) and said == said_plain and "moved_cuts" not in after
+    assert any(a <= fix["out"][0] and fix["out"][1] <= b for a, b in _spans(after)), "all of the voice plays"
+
+
+def test_an_old_repair_never_cuts_into_a_word_that_is_put_back(tmp_path):
+    """The same for one word taken out by hand, and put back with ``keep_trims`` or by taking the choice back."""
+    ctx, fix = _old_repair(tmp_path, 0, (1.55, 2.0), True)
+    last = ref_of(ctx, 2)
+    for edits in ({"cut_words": []}, {"cut_words": [], "keep_trims": [last.replace("word:", "trim:")]}):
+        words = edits.pop("cut_words")
+        after, _ = again(ctx, words, **edits)
+        assert "moved_cuts" not in after and any(a <= 1.5 and 2.0 <= b for a, b in _spans(after))
+
+
+def test_a_repair_beside_a_sentence_that_played_all_along_stays(tmp_path):
+    ctx, fix = _old_repair(tmp_path, 0, (1.55, 2.0), True)
+    fix |= {"kind": "twice", "between": [1.5, 2.3]}  # heard while both sentences played: words the transcript has once
+    ctx.w("qa-heal.json").write_text(json.dumps({"speech": [fix]}))
+    after, _ = again(ctx, [])
+    assert len(after["moved_cuts"]) == 1 and not any(a <= 1.6 and 1.95 <= b for a, b in _spans(after))
+    after, _ = again(ctx, [], cut=[2])  # a change elsewhere
+    assert len(after["moved_cuts"]) == 1
+
+
 def test_repairs_made_before_listening_was_switched_off_no_longer_count(tmp_path):
     ctx, before, _ = _said_twice(tmp_path)
     for listen, retranscribe, made in ((True, False, 1), (False, True, 1), (False, False, 0)):

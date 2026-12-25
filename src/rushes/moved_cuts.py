@@ -4,6 +4,8 @@ listening itself, so a change there does not cut every edit again.
 Invariants:
 - A repair never plays sound that must not play. Test: tests/test_listen.py::test_a_repair_stays_out_of_forbidden_sound
 - It never takes out what a person put back. Test: tests/test_word_cuts.py::test_a_repair_never_takes_out_what_a_person_put_back
+- Nor any sound of a word that plays again, whichever way it came back.
+  Test: tests/test_word_cuts.py::test_an_old_repair_never_cuts_into_a_sentence_that_is_put_back
 - Nor a word a person took out. Test: tests/test_word_cuts.py::test_a_repaired_cut_never_brings_back_a_word_taken_out_by_hand
 """
 
@@ -13,7 +15,61 @@ from collections.abc import Callable, Sequence
 
 import numpy as np
 
+from .edges import VOICED_DB
+
 Span = tuple[float, float]
+
+REACH_S = 0.6  # a word may sound this much past its written times ...
+PAUSE_S = 0.08  # ... with a silence this long in it (the closed mouth of a "t")
+
+
+def standing(fixes: list[dict], words: list[dict], playing: set[int], env: np.ndarray | None, floor: float) -> list[dict]:
+    """``fixes`` without the ones whose stretch belongs to a word that plays again. What was heard there was judged without
+    that word, so it says nothing any more: the check listens to the finished video again and asks anew if it has to.
+
+    A word is written shorter than it sounds, so all of the room up to the words beside it counts as its own. ``playing``:
+    the words of the edit as it is now. ``between``: the end and the start of the words that played on either side of the
+    stretch when it was heard; what plays inside that room came back since. A fix without it (an older file) stands
+    unless it takes some of the voice running on from a playing word (``env``: levels per 10 ms, ``floor``)."""
+    out = []
+    for fix in fixes:
+        if "out" in fix:
+            a, b = fix["out"]
+            lo, hi = fix.get("between") or (None, None)
+            lo, hi = 0.0 if lo is None else lo, np.inf if hi is None else hi
+            if "between" in fix:
+                back = [k for k in playing if lo < (words[k]["t0"] + words[k]["t1"]) / 2 < hi]
+                own = [_room(words, k) for k in back]
+            else:
+                near = [k for k in playing if words[k]["t0"] - REACH_S < b and a < words[k]["t1"] + REACH_S]
+                own = [_voice(words, k, env, floor) for k in near] if env is not None else []
+            if any(x < b - 1e-3 and a + 1e-3 < y for x, y in own):
+                continue
+        out.append(fix)
+    return out
+
+
+def _room(words: list[dict], k: int) -> Span:
+    """From the end of the word before word ``k`` to the start of the word after it."""
+    w = words[k]
+    before = min(words[k - 1]["t1"], w["t0"]) if k else 0.0
+    return before, max(words[k + 1]["t0"], w["t1"]) if k + 1 < len(words) else np.inf
+
+
+def _voice(words: list[dict], k: int, env: np.ndarray, floor: float) -> Span:
+    """Where the voice of word ``k`` begins and ends: on from its written times while it sounds, inside its ``_room``."""
+
+    def on(t: float, step: int) -> float:
+        i = last = int(round(t * 100))
+        while 0 <= i < len(env) and abs(i - last) <= PAUSE_S * 100 and abs(i / 100 - t) < REACH_S:
+            if env[i] > floor + VOICED_DB:
+                last = i + (step > 0)
+            i += step
+        return last / 100
+
+    a, b = _room(words, k)
+    w = words[k]
+    return max(a, min(w["t0"], on(w["t0"], -1))), min(b, max(w["t1"], on(w["t1"], 1)))
 
 
 def timed(made: list[dict], pieces: list[dict]) -> list[dict]:
@@ -59,12 +115,19 @@ def apply(
             new[i][key] = round(float(to), 4)
         else:
             a, b = np.ceil(fix["out"][0] * fps - 1e-6) / fps, np.floor(fix["out"][1] * fps + 1e-6) / fps
-            i = next((i for i, p in enumerate(new) if p["src0"] < b and a < p["src1"]), None)
-            if i is None or b <= a or any(s0 < b - 0.5 / fps and a + 0.5 / fps < s1 for s0, s1 in hold):
+            least = 0.5 / fps
+            if b <= a or any(s0 < b - least and a + least < s1 for s0, s1 in hold):
                 continue
-            p = new[i]
-            parts = [p | {"src1": round(float(a), 4)}, p | {"src0": round(float(b), 4)}]
-            new[i : i + 1] = [q for q in parts if q["src1"] - q["src0"] >= 0.12]
+            # the word may sound on both sides of a cut: every piece that plays some of the stretch is trimmed
+            cut = [p["src0"] < b - least and a + least < p["src1"] for p in new]
+            if not any(cut):
+                continue
+            new = [
+                q
+                for p, hit in zip(new, cut, strict=True)
+                for q in ([p | {"src1": round(float(a), 4)}, p | {"src0": round(float(b), 4)}] if hit else [p])
+                if not hit or q["src1"] - q["src0"] >= 0.12
+            ]
         if new != pieces and new and ok(new):
             pieces = new
             made.append(fix)
