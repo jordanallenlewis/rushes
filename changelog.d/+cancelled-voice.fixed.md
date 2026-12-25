@@ -1,0 +1,1 @@
+A recording whose left and right sound cancel each other out (a cable or an adapter that turns one side upside down) keeps its voice: Rushes listens to one side and says so. It used to mix the two into near silence, and edited the take as if nobody spoke.

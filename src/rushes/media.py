@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
+from typing import Any
 
 from .contract import RushesError
 from .util import out, stderr_of
@@ -69,6 +71,50 @@ def picture_end(pr: dict) -> float | None:
 
 def audio_streams(pr: dict) -> list[dict]:
     return [s for s in pr["streams"] if s.get("codec_type") == "audio"]
+
+
+CANCELS = 0.3  # a mono mix this much quieter than one of its two channels (about 10 dB) lost what both of them hold
+
+
+def lone_channel(blocks: Iterable[Any]) -> int | None:
+    """The channel to listen to alone when the two channels of a recording cancel each other out in a mono mix, else
+    None. A cable or an adapter that turns one side upside down does that: each side alone sounds right, their sum is
+    silence. ``blocks``: arrays of samples, two columns."""
+    import numpy as np  # noqa: PLC0415
+
+    power = np.zeros(3)
+    for x in blocks:
+        x = np.asarray(x, np.float64)
+        power += [np.square(x[:, 0]).sum(), np.square(x[:, 1]).sum(), np.square(x.mean(axis=1)).sum()]
+    left, right, mixed = np.sqrt(np.nan_to_num(power))
+    if mixed >= CANCELS * max(left, right):
+        return None
+    return int(right > left)
+
+
+def mono_args(p: str | Path, track: int = 0) -> list[str]:
+    """ffmpeg output options that turn audio stream ``track`` of ``p`` into one channel: the plain mix, or one side alone
+    where the mix would be silent (`lone_channel`). Only a stereo stream is listened to, at a low rate."""
+    import subprocess  # noqa: PLC0415
+
+    import numpy as np  # noqa: PLC0415
+
+    plain = ["-ac", "1"]
+    look = ["ffprobe", "-v", "error", "-select_streams", f"a:{track}", "-show_entries", "stream=channels", "-of", "csv=p=0"]
+    r = subprocess.run([*look, str(p)], capture_output=True, check=False)
+    if r.stdout.split()[:1] != [b"2"]:
+        return plain
+    cmd = ["ffmpeg", "-v", "error", "-nostdin", "-i", str(p), "-map", f"0:a:{track}", "-ar", "8000", "-f", "f32le", "-"]
+    with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
+        out = proc.stdout
+        assert out is not None
+
+        def blocks() -> Iterator[Any]:
+            while data := out.read(1 << 20):
+                yield np.frombuffer(data[: len(data) // 8 * 8], "<f4").reshape(-1, 2)
+
+        k = lone_channel(blocks())
+    return plain if k is None else ["-af", f"pan=mono|c0=c{k}"]
 
 
 def fps_of(stream: dict) -> float:

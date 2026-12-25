@@ -29,7 +29,7 @@ import numpy as np
 
 from .artifacts import read_artifact
 from .ffpipe import Pipe
-from .media import VIDEO_EXT, audio_streams, format_duration, probe, video_stream
+from .media import VIDEO_EXT, audio_streams, format_duration, mono_args, probe, video_stream
 from .util import log, norm_words, run
 
 LOG_DIR = Path("_rushes") / "log"
@@ -83,7 +83,7 @@ def transcript(
 
     ctx = Ctx(take=work, outdir=work, profile=prof)  # the clip's own folder: no take sidecar, no edits.json
     ctx.stage = "transcribe"
-    run(["ffmpeg", "-v", "error", "-y", "-i", clip, "-map", "0:a:0", "-ac", "1", "-ar", "48000", "-c:a", "pcm_f32le"]
+    run(["ffmpeg", "-v", "error", "-y", "-i", clip, "-map", "0:a:0", *mono_args(clip), "-ar", "48000", "-c:a", "pcm_f32le"]
         + [ctx.w("voice.wav")])  # fmt: skip
     transcribe(ctx)
     rec = read_artifact(ctx.w("transcribe.json"), "transcribe")

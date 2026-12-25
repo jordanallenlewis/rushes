@@ -33,6 +33,7 @@ from pathlib import Path
 import numpy as np
 
 from .ffpipe import Pipe
+from .media import mono_args
 from .mediapipe_runtime import mediapipe_available, model_option
 
 FPS = 30.0
@@ -88,10 +89,10 @@ def _frames(path: Path, start: float, dur: float) -> Iterator[np.ndarray]:
         raise subprocess.CalledProcessError(code, cmd, stderr=said)
 
 
-def _audio(path: Path, start: float, dur: float) -> np.ndarray:
+def _audio(path: Path, start: float, dur: float, mono: list[str]) -> np.ndarray:
     raw = subprocess.run(
         ["ffmpeg", "-v", "error", "-ss", f"{start:.3f}", "-t", f"{dur:.3f}", "-i", str(path), "-map", "0:a:0",
-         "-ac", "1", "-ar", str(SR), "-f", "f32le", "-"],
+         *mono, "-ar", str(SR), "-f", "f32le", "-"],
         capture_output=True,
         check=True,
     ).stdout  # fmt: skip
@@ -314,10 +315,11 @@ def measure(
                 "meaning": "positive = picture late (behind the voice)",
             }
     rows = []
+    mono = mono_args(audio or video)
     for t, duration in ranges if ranges is not None else _ranges(total, start, windows, window):
         if t < 0 or duration <= 0 or t + duration > total + 0.01:
             continue
-        au = _audio(audio or video, t, duration)
+        au = _audio(audio or video, t, duration, mono)
         motion = extractor(_frames(video, t, duration))
         env = _envelope(au, len(motion))
         lag, corr, ratio = lag_frames(motion, env)

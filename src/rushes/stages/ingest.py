@@ -4,6 +4,7 @@ Invariants:
 - Automatic track selection prefers the raw edit microphone over the mix. Test: tests/test_ingest_tracks.py::test_auto_prefers_the_raw_edit_mic_track_over_the_mix
 - Record an explicit picture delay without looking up a probe model. Test: tests/test_ingest_tracks.py::test_picture_delay_override_wins_and_is_recorded_without_a_probe
 - Clips of different formats are joined on the first clip's size, rate and sound, each on whole frames. Test: tests/test_script_takes.py::test_clips_of_different_formats_are_conformed_to_the_first
+- Two sound channels that cancel each other out are never mixed: one of them is the voice. Test: tests/test_hard_sound.py::test_a_microphone_with_one_channel_upside_down_is_heard
 - Record where each picture ends and warn when the sound runs past it (the render holds the last frame). Test: tests/test_render_timing.py::test_last_picture_held_while_the_sound_runs_past_the_video
 """
 
@@ -24,7 +25,18 @@ from scipy.signal import fftconvolve
 from ..artifacts import write_artifact
 from ..cache import atomic_write
 from ..contract import RushesError
-from ..media import AUDIO_EXT, VIDEO_EXT, audio_streams, detect_vfr, format_duration, fps_of, holds_nothing, probe, video_stream
+from ..media import (
+    AUDIO_EXT,
+    VIDEO_EXT,
+    audio_streams,
+    detect_vfr,
+    format_duration,
+    fps_of,
+    holds_nothing,
+    mono_args,
+    probe,
+    video_stream,
+)
 from ..pipeline import Ctx, StageFailed, stage
 from ..util import log, run
 
@@ -672,6 +684,14 @@ def _voice_track(ctx: Ctx, info: dict, src_audio: Path, src_streams: list[dict])
             rejected=[c for c in cands if c["index"] != track],
             confidence=1.0 if choice.mode != "auto" else (0.9 if max(scores) > 0 else 0.4),
         )
+    mono = mono_args(src_audio, track)
+    if "-af" in mono:
+        side = "left" if mono[-1].endswith("c0") else "right"
+        msg = (
+            f"the two sound channels of {src_audio.name} cancel each other out (one is upside down): only the {side} one is used"
+        )
+        info["warnings"].append(msg)
+        log("ingest: WARNING: " + msg)
     run(
         [
             "ffmpeg",
@@ -682,8 +702,7 @@ def _voice_track(ctx: Ctx, info: dict, src_audio: Path, src_streams: list[dict])
             src_audio,
             "-map",
             f"0:a:{track}",
-            "-ac",
-            "1",
+            *mono,
             "-ar",
             "48000",
             "-c:a",
@@ -826,8 +845,7 @@ def ingest(ctx: Ctx) -> None:
                     f,
                     "-map",
                     "0:a:0",
-                    "-ac",
-                    "1",
+                    *mono_args(f),
                     "-ar",
                     "8000",
                     "-t",

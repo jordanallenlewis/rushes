@@ -36,6 +36,7 @@ from ..media import (
     format_duration,
     fps_of,
     fps_rational,
+    mono_args,
     picture_end,
     probe,
     video_stream,
@@ -160,7 +161,7 @@ def voice_files(row: dict) -> tuple[Path, Path]:
     if not play.is_file() or not hear.is_file():
         folder.mkdir(parents=True, exist_ok=True)
         with atomic_write(play) as a, atomic_write(hear) as b:
-            one = ["-map", "0:a:0", "-ac", "1", "-c:a", "pcm_s16le", "-f", "wav"]
+            one = ["-map", "0:a:0", *mono_args(row["path"]), "-c:a", "pcm_s16le", "-f", "wav"]
             # a broken stream still gives its good part; -xerror would throw that away
             r = subprocess.run(
                 ["ffmpeg", "-v", "error", "-nostdin", "-y", "-i", row["path"], *one, "-ar", "24000", str(a)]
