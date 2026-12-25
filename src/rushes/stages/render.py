@@ -714,6 +714,7 @@ def in_source_order(pieces: list[dict]) -> bool:
             "captions.burn",
             "captions.mode",
             "brand_values.font_dir",
+            "brand_values.templates_dir",  # whether a card template holds a generated picture
             "brand_values.logo",  # the watermark's image when render.watermark_image is empty
         ),
         *("cache.range_max_gb", *MEZZANINE_KEYS, "transitions.bumper"),
@@ -723,6 +724,7 @@ def in_source_order(pieces: list[dict]) -> bool:
     tool="ffmpeg",
     needs=[
         *(f"work/{f}" for f in ("edl.json", "picture.json", "captions.ass", "mix.wav", "ingest.json", "redact.json")),
+        *(f"work/{f}" for f in ("audio.json", "broll.json", "scenes.json", "cards.json")),  # what was generated in it
         *("work/words_out.json", "work/mezz.json", "work/mezz/**", "work/overlays/*.json", "work/pins/*.json"),
         *(
             "work/camoverlay/**",

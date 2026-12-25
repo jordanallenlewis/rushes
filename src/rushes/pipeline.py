@@ -1163,7 +1163,7 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
     if st.name in ("render", "thumbnails"):  # what is said about the files it replaces holds no longer
         from . import generated_media  # noqa: PLC0415
 
-        with _still_made_by(ctx, "out/meta.json"):
+        with as_runner(), _still_made_by(ctx, "out/meta.json"):  # the runner's own file work, not the step's
             generated_media.reopen(ctx)
     overlays.clear(ctx, st.name)  # the stage registers its overlays afresh: one it no longer places vanishes
     before = _snapshot(ctx)

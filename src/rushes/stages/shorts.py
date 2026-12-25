@@ -305,6 +305,7 @@ def _inputs(ctx: Ctx) -> list[Path]:
         ),
         *("work/redact.json", "work/analysis.json", "work/mezz.json", "work/mezz/**", "work/overlays/*.json", "work/pins/*.json"),
         *("work/camoverlay/**", "work/graphics/**", "work/broll/**", "work/layout/**"),
+        *("work/audio.json", "work/broll.json", "work/cards.json"),  # what was generated in it
         *("work/skin.json", "work/skin/**"),  # skin's camera pieces: the base of a screen + camera take's Short
     ],
     writes=[
