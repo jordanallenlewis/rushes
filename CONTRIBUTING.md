@@ -205,6 +205,33 @@ By contributing you agree your work is licensed under Apache-2.0. You are the au
 you verified yourself, and keep tool-generated trailers and session links out of commits and the PR text (human
 `Co-authored-by:` lines are welcome).
 
+## The bar for a contribution
+
+We say yes to changes that clearly help people who edit video with Rushes, and we say it quickly. Every pull request
+from outside the core team is checked against the five points below, and the answer tells you which one is not met yet.
+A no is never about you: it is about the change, and it comes with the reason.
+
+1. **Significant.** It solves a real problem for people who use Rushes or closes an open issue, and an edit, the studio
+   or the docs is noticeably better afterwards. Pure churn is declined kindly: reformatting, renames, one-word
+   rewrites and bulk generated changes. If you are unsure whether a change is wanted, open an issue first.
+2. **Fits.** It works for any video, not for one project. An optional outside tool comes in only through the official
+   plug-in points ([Plug-in surfaces](#plug-in-surfaces)). The licence is compatible with Apache-2.0, and nothing is
+   copied from somewhere that does not allow it.
+3. **Proven.** There is a test that fails without your change. For picture or sound, show a before and after clip from a
+   real run, and tell us that quality and speed did not drop on the sample take (`examples/sample-take/`) and the
+   benchmark clip (`examples/bench/`).
+4. **Safe.** Anything that opens files, uses the network, touches devices or keys, or changes CI gets a security
+   look. Changes to workflows, dependencies, the installer or signing are always also reviewed by the lead maintainer.
+   CI for pull requests from forks never runs with secrets.
+5. **Clean.** It is small enough to review, CI is green, the docs and a changelog fragment are included, and you keep
+   the authorship: you are credited for what you contribute.
+
+**What happens next.** You get a first answer within one day. A pull request is then reviewed twice, once by a maintainer
+and once independently, and the result is one of three: it is merged, we ask for specific changes, or we say no and
+explain why. While Rushes is young, the lead maintainer makes the final merge decision on every outside pull request.
+
+Security problems are never reported in a public issue or pull request: follow [SECURITY.md](SECURITY.md).
+
 ## How a PR gets merged
 
 1. **Big changes start with an issue** (or a Discussion): a new stage, a new dependency, a schema change, anything over
@@ -225,7 +252,7 @@ you verified yourself, and keep tool-generated trailers and session links out of
    opened with it, and every later push, runs the full tier as its one CI run; on a PR whose CI ran the fast tier it
    starts a full run at once, with checks named `full-ci / <job>` beside the PR's own. A commit never gets two full runs.
    Other labels start and cancel nothing.
-7. **A maintainer reviews it** (a code owner's approval is required). Answer or resolve every conversation; a new push
+7. **A maintainer reviews it** against [the bar](#the-bar-for-a-contribution) (a code owner's approval is required). Answer or resolve every conversation; a new push
    after an approval needs a fresh approval.
 8. **A maintainer merges it** once every required check is green. Each PR lands as its own squash commit with the PR
    title as the subject (the only merge method on `main`; linear history). There is no merge queue. Every push to `main`
