@@ -2845,6 +2845,7 @@ def captions(ctx: Ctx) -> None:
     write_caption_words([word for chunk in chunks for word in chunk])
     if highlight_mode(C) in ("spoken", "both") and ctx.w("voice.wav").exists():
         _highlight_onsets(ow, pieces, ctx.w("voice.wav"))
+    was = {tuple(sp): " ".join(str(w[2]) for w in c) for c, sp in zip(chunks, spans)} if ov else {}
     chunks, spans = apply_overrides(
         chunks,
         src_idx,
@@ -2854,6 +2855,8 @@ def captions(ctx: Ctx) -> None:
         spans=spans,
         legacy_spans=legacy_spans,
     )
+    # what a person wrote themselves: the check that listens to the finished video does not question it
+    corrected = [bool(ov) and " ".join(str(w[2]) for w in c) != was.get(tuple(sp)) for c, sp in zip(chunks, spans)]
     pictures = picture_changes(bspans)  # a cue never shows a sliver over the B-roll before or after its own
     frs = cue_frames(chunks, rules, runtime, pictures)
     times = cue_times(chunks, rules, runtime, pictures)
@@ -2949,17 +2952,24 @@ def captions(ctx: Ctx) -> None:
             "lint": probs,
             "ends_on_function_word": ends,
             "max_line": max((len(ln) for _, _, t in cues for ln in t.split("\n")), default=0),
-            "cues": cue_records(
-                chunks,
-                [],
-                int(C["max_chars"]),
-                int(C["lines"]),
-                rules,
-                runtime,
-                spans=spans,
-                accent=C if highlight_mode(C) in ("keywords", "both") else None,
-                pictures=pictures,
-            ),
+            "cues": [
+                rec | ({"corrected": True} if own else {})
+                for own, rec in zip(
+                    corrected,
+                    cue_records(
+                        chunks,
+                        [],
+                        int(C["max_chars"]),
+                        int(C["lines"]),
+                        rules,
+                        runtime,
+                        spans=spans,
+                        accent=C if highlight_mode(C) in ("keywords", "both") else None,
+                        pictures=pictures,
+                    ),
+                    strict=True,
+                )
+            ],
             "reading": {k: v for k, v in asdict(rules).items() if k != "restart_frames"},
             "fast": sum("fast" in f for *_, f in times),
             "late": sum("late" in f for *_, f in times),

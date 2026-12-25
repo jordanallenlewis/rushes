@@ -518,9 +518,11 @@ def test_filler_trim_in_caption_tracks_and_shorts(caption_take, language, reason
     assert expected in ctx.o("captions.srt").read_text(encoding="utf-8")
     assert expected in ctx.o("captions.vtt").read_text(encoding="utf-8")
     assert " ".join(w[2] for w in _caption_words(ctx, 0, 2)) == expected
+    assert not any(c.get("corrected") for c in read_artifact(ctx.w("captions.json"), "captions")["cues"])
     edit = "ages, were SHORT"
     write_artifact(ctx.take / "edits.json", "edits", {"captions": [{"t": 0.0, "text": edit}]})
     captions(ctx)
+    assert [c.get("corrected") for c in read_artifact(ctx.w("captions.json"), "captions")["cues"]] == [True]
     assert edit in ctx.o("captions.srt").read_text(encoding="utf-8")
 
 

@@ -74,6 +74,10 @@
           "text": {
             "type": "string"
           },
+          "corrected": {
+            "type": "boolean",
+            "description": "The text is what a person wrote (edits.json captions), so it is not compared with the voice."
+          },
           "reason": {
             "type": "string",
             "description": "Deterministic selection reason for an emphasis card."

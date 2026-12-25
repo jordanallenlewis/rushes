@@ -337,6 +337,21 @@ def test_a_wrong_caption_is_a_warning(ctx_factory, monkeypatch):
     assert r.gates["master_speech"] and not r.gates["master_speech_timing"] and "master_speech_timing" in r.warn_only
 
 
+def test_a_caption_a_person_wrote_is_not_questioned(ctx_factory, monkeypatch):
+    """The recogniser mishears a name in the finished video as it did in the recording: the correction stands."""
+    asked = []
+    ctx_cues = [{"t0": 0.2, "t1": 2.0, "text": "a", "corrected": True}, {"t0": 2.0, "t1": 3.0, "text": "b"}]
+    real = qa.QARun.art
+    monkeypatch.setattr(qa.QARun, "art", lambda r, p, *a: {"cues": ctx_cues} if p == "work/captions.json" else real(r, p, *a))
+    listen_to = lambda *a, **k: asked.extend(a[4])  # noqa: E731
+    _qa(ctx_factory, monkeypatch)
+    monkeypatch.setattr(SC, "listen_again", listen_to)
+    r = qa.QARun(ctx=ctx_factory(), Q={"listen": True}, master=Path("unused.mp4"), probe={})
+    r._arts.update({"work/edl.json": {"fps": 30.0, "pieces": CLEAN}, "work/words.json": words(), "out/master.json": {}})
+    qa.master_speech_family(r)
+    assert [c["text"] for c in asked] == ["b"]
+
+
 def test_slipped_sound_fails_without_a_recogniser(ctx_factory, monkeypatch):
     late = {"kind": "late", "t": 2.3, "t1": 4.5, "words": "", "ms": 200}
     r = _qa(ctx_factory, monkeypatch, state="skipped", slipped=[late])

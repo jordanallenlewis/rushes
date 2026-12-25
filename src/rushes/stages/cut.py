@@ -2316,11 +2316,14 @@ def build_edl(
             warn_edges.append(note)
     moved: list[dict] = []
     if eng == "words" and heal.get("speech"):  # cuts the last check heard go through a word (rushes.moved_cuts)
-        spans = [(t["cut0"], t["cut1"]) for t in found if t["action"] == "cut"]
+        spans = [(t["cut0"], t["cut1"]) for t in found if t["action"] == "cut"] + hand_spans
+        frame = 1 / float(ing["fps"])  # a cut may end on the frame in which a word taken out by hand begins, no later
+        by_person = [(words[k]["t0"] + frame, words[k]["t1"] - frame) for d in taken if "cut0" in d for k in d["out"]]
+        by_person = [(a, b) for a, b in by_person if a < b]
         refused = lambda ps: set(validate(ps, words, kept, sents, E, removed, spans)[0])  # noqa: E731
         before = refused(pieces)
         pieces, moved = moved_cuts.apply(
-            pieces, heal["speech"], float(ing["fps"]), [*frame_drops, *avoid], lambda ps: refused(ps) <= before
+            pieces, heal["speech"], float(ing["fps"]), [*frame_drops, *avoid, *by_person], lambda ps: refused(ps) <= before
         )
     pieces = place(pieces, out_fps)  # no piece with zero output frames
     if not pieces:

@@ -2494,6 +2494,7 @@ def master_speech_family(r: QARun) -> None:
     words = r.art("work/words.json", "words", []) or []
     words = words.get("words", []) if isinstance(words, dict) else words
     cues = (r.art("work/captions.json", "captions", {}) or {}).get("cues") or []
+    cues = [c for c in cues if not c.get("corrected")]  # a person wrote it, often because the recogniser misheard
     if not r.edl:
         return _master_speech_by_words(r, words, cues) if everything else None
     edl, offset = r.edl, master_offset_s(r.edl, r.master_json)

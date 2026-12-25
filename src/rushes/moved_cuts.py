@@ -3,6 +3,7 @@ listening itself, so a change there does not cut every edit again.
 
 Invariants:
 - A repair never plays sound that must not play. Test: tests/test_listen.py::test_a_repair_stays_out_of_forbidden_sound
+- Nor a word a person took out. Test: tests/test_word_cuts.py::test_a_repaired_cut_never_brings_back_a_word_taken_out_by_hand
 """
 
 from __future__ import annotations

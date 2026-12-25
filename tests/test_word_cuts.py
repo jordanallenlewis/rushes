@@ -149,6 +149,26 @@ def test_a_filler_the_cut_kept_comes_out_and_a_cut_filler_stays_out(tmp_path):
     assert 1.2 < a["src1"] <= 1.47 and 1.9 <= b["src0"] < 2.3, "the vowel goes, both neighbours stay"
 
 
+@pytest.mark.parametrize("share", [0.4, 1.0])
+def test_a_repaired_cut_never_brings_back_a_word_taken_out_by_hand(tmp_path, share):
+    """The last check moves a cut that clips a word (``rushes.moved_cuts``). What it asked for before the person took the
+    next word out may not play that word, nor a part of it."""
+    ctx, _, _ = cut_of(tmp_path, [{"line": 1}, {"line": 2}, {"line": 0}])
+    words = read_artifact(ctx.w("words.json"), "words")
+    um = next(w for w in words if w["w"] == "um")
+    plain, said = again(ctx, [ref_of(ctx, um["i"])])
+    cut = next(p["src1"] for p in plain["pieces"] if abs(p["src1"] - um["t0"]) < 0.5)
+    move = {"kind": "cut_off", "t": 1.0, "words": "x", "side": "end", "move": [cut, um["t0"] + share * (um["t1"] - um["t0"])]}
+    ctx.w("qa-heal.json").write_text(json.dumps({"speech": [move]}))
+    after, said_then = again(ctx, [ref_of(ctx, um["i"])])
+    assert not after["reject"] and said_then == said and "moved_cuts" not in after
+    assert [(p["src0"], p["src1"]) for p in after["pieces"]] == [(p["src0"], p["src1"]) for p in plain["pieces"]]
+    move["move"][1] = um["t0"]  # up to where that word begins: the word before it gets its end back
+    if um["t0"] - cut >= 1 / 30:
+        ctx.w("qa-heal.json").write_text(json.dumps({"speech": [move]}))
+        assert len(again(ctx, [ref_of(ctx, um["i"])])[0]["moved_cuts"]) == 1
+
+
 def test_a_hand_entry_that_finds_no_word_is_said(tmp_path):
     ctx, _, _ = cut_of(tmp_path, [{"line": 0}])
     edl, said = again(ctx, ["word:main:39000-39100"])
