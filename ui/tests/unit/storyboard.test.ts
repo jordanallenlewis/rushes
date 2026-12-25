@@ -191,3 +191,49 @@ it('why the approval waits is said in a sentence', () => {
   expect(sb.whyAgain([odd])).toBe('Part 4 (“We measured it”) does not fit the recording: no words are heard there. Change it, or approve it as it is.');
   expect(sb.whyAgain([odd, { ...odd, id: 'c' }, other])).toContain('1 more part has the same problem. Also changed: “The end”.');
 });
+
+describe('the pictures of a part', () => {
+  const pic = (file: string, word: string, t: number, hold: number): sb.Seen => ({ kind: 'clip', file, from: 0, hold, start: { word, t } });
+  const files: sb.PictureFile[] = [{ file: 'a.mp4', kind: 'clip', seconds: 1.2, of: 'this take' }, { file: 'map.png', kind: 'still', seconds: 0, of: 'the style' }];
+  const id = board.beats[0].id;
+  const at = (rows: sb.Seen[]) => {
+    const doc = sb.pictured(board, sb.lay(id, rows));
+    return { b: doc.beats[0], p: sb.resolve(doc, data.words, {}).parts.find((x) => x.id === id)! };
+  };
+  const starts = data.words[id].words.map((w: [string, number, number]) => w[1]);
+  const three = [pic('a.mp4', 'one', starts[0], 0.6), pic('b.mp4', 'two', starts[3], 0.6), pic('c.mp4', 'three', starts[6], 0.6)];
+
+  it('changes the second of three and leaves the others', () => {
+    const { b, p } = at(three);
+    const got = sb.swapPicture(b, p, 1, files[1]);
+    expect(got.map((s) => s.file)).toEqual(['a.mp4', 'map.png', 'c.mp4']);
+    expect(got[1]).toMatchObject({ kind: 'still', start: three[1].start });
+    const { seen } = sb.lay(id, got)[`beats/${id}/seen`] as { seen: sb.Seen };
+    expect(seen.more!.map((s) => s.file)).toEqual(['map.png', 'c.mp4']);
+    expect(seen).not.toHaveProperty('otherwise');
+  });
+  it('moves one a word at a time, never over its neighbour', () => {
+    const { b, p } = at([three[0], three[2]]);
+    expect(sb.startPicture(b, p, data.words[id], 0, -1)).toBeNull();
+    const back = sb.startPicture(b, p, data.words[id], 1, -1)!;
+    expect(back[1].start!.t).toBe(starts[5]);
+    expect(back[0]).toEqual(b.seen && expect.objectContaining({ file: 'a.mp4' }));
+  });
+  it('shows one longer only as far as the clip and the next picture go', () => {
+    const { b, p } = at([three[0]]);
+    expect(sb.holdPicture(b, p, files, 0, 0.5)![0].hold).toBe(1.1);
+    expect(sb.holdPicture(b, p, files, 0, 5)![0].hold).toBe(1.2);
+    expect(sb.holdPicture(b, p, files, 0, -5)![0].hold).toBe(0.5);
+  });
+  it('adds one where nothing is shown yet', () => {
+    const { b, p } = at([pic('a.mp4', 'one', starts[0], 1)]);
+    const got = sb.addPicture(b, p, data.words[id], files[1])!;
+    expect(got).toHaveLength(2);
+    expect(sb.inPart(p, got[1].start!.t)).toBeGreaterThanOrEqual(1);
+    expect(sb.addPicture(at([pic('m.png', 'one', starts[0], 60)]).b, p, data.words[id], files[1])).toBeNull();
+  });
+  it('taking the last one away shows what was filmed', () => {
+    expect(sb.lay(id, [])).toEqual({ [`beats/${id}/seen`]: { seen: { kind: 'filmed' } } });
+    expect(sb.pictured(sb.pictured(board, sb.lay(id, three)), sb.lay(id, [])).beats[0].seen).toEqual(board.beats[0].seen);
+  });
+});

@@ -34,7 +34,7 @@ test.afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 const file = (key: string, duration: number) => ({ key, kind: 'video', duration, width: 640, height: 360, fps: 30, voice: true, light: [true] });
 
-interface Board { ops: Op[]; posts: number; refuse: string | null; making: Record<string, unknown> | null; board: unknown; newest: string; ready: boolean; approves?: boolean; approved?: { ops: number; by: string } | null; sent?: unknown[]; talk?: boolean; offer?: unknown }
+interface Board { ops: Op[]; posts: number; refuse: string | null; making: Record<string, unknown> | null; board: unknown; newest: string; ready: boolean; approves?: boolean; approved?: { ops: number; by: string } | null; sent?: unknown[]; talk?: boolean; offer?: unknown; offers?: { id: string; set: unknown[]; [k: string]: unknown }[]; more?: Record<string, unknown> }
 async function open(page: Page, o: Partial<Board> = {}, hash = 'storyboard'): Promise<Board> {
   const s: Board = { ops: [], posts: 0, refuse: null, making: null, board: data.board, newest: 'aaaaaaaa', ready: true, ...o };
   const json = (r: Route, body: unknown, status = 200) => r.fulfill({ status, contentType: 'application/json', body: JSON.stringify({ rushes_json: 1, command: 'x', warnings: [], error: null, ok: true, data: null, ...(body as object) }) });
@@ -51,7 +51,9 @@ async function open(page: Page, o: Partial<Board> = {}, hash = 'storyboard'): Pr
     const pinned = s.ops.some((x) => x.say?.startsWith('Switched')) ? s.newest : 'aaaaaaaa';
     return json(r, { data: {
       state: 'ready', stamp, making: s.making, rev: s.making ? s.newest : pinned, newest: s.newest, board: s.board, words: data.words, captions: data.captions,
-      files: { 'harbour.mov': file('h', 25), 'low-water.mp4': file('l', 25) }, log: { start: {}, operations: s.ops }, ...(s.talk ? { strategy: { ...(weighed(s.ops) as object), offer: s.offer ?? null } } : {}),
+      files: { 'harbour.mov': file('h', 25), 'low-water.mp4': file('l', 25), ...s.more },
+      pictures: ['harbour.mov', 'low-water.mp4', ...Object.keys(s.more ?? {})].map((f) => ({ file: f, kind: f.endsWith('.png') ? 'still' : 'clip', seconds: 25, of: f === 'harbour.mov' ? 'this take' : 'the style' })),
+      offers: (s.offers ?? []).filter((o) => !s.ops.some((x) => x.set?.some((c) => c.entry === `offers/${o.id}` || (o.set as { entry: string }[]).some((q) => q.entry === c.entry)))), log: { start: {}, operations: s.ops }, ...(s.talk ? { strategy: { ...(weighed(s.ops) as object), offer: s.offer ?? null } } : {}),
       ...(s.approves ? { approval: { state: !s.approved ? 'none' : s.approved.ops === s.ops.length ? 'approved' : 'changed', seen: `0000000${s.ops.length}`, at: null, by: s.approved?.by ?? null, changes: s.approved && s.approved.ops !== s.ops.length ? [{ id: data.board.beats[1].id, n: 2, title: 'Tied to the wall', what: 'removed' }] : [] } } : {}),
     } });
   });
@@ -608,4 +610,59 @@ test('says that a clip runs on into the next part, and why (#994)', async ({ pag
   await expect(page.getByText('runs on until harbour.mov comes').first()).toBeVisible();
   await expect(page.getByText('“low water” runs on').first()).toBeVisible();
   await expect(page.getByText('Then your clip “harbour”').first()).toBeVisible();
+});
+
+const A = data.board.beats[0].id as string, D = data.board.beats[3].id as string;
+const said = data.words[A].words as [string, number, number][];
+const over = (name: string, k: number, hold: number) => ({ kind: 'clip', file: name, from: 0, hold, start: { word: said[k][0], t: said[k][1] } });
+const three = () => { const b = structuredClone(data.board); b.beats[0].seen = { ...over('low-water.mp4', 0, 0.6), more: [over('gulls.mp4', 3, 0.6), over('wall.mp4', 6, 0.6)], otherwise: { kind: 'speaker' } }; return b; };
+const clips = { 'gulls.mp4': file('l', 25), 'wall.mp4': file('l', 25), 'map.png': { ...file('l', 6), kind: 'still' } };
+const chosen = (s: Board) => { const row = s.ops.flatMap((x) => x.set ?? []).filter((c) => c.entry === `beats/${A}/seen`).at(-1)?.to as { seen: { file: string; hold: number; start: { word: string }; more?: { file: string; hold: number; start: { word: string } }[] } }; return [row.seen, ...(row.seen.more ?? [])]; };
+
+test('every picture of a part can be changed, moved, shown longer and removed', async ({ page }) => {
+  const s = await open(page, { board: three(), more: clips });
+  await part(page, TITLES[0]).click();
+  const box = page.getByTestId('pictures');
+  await expect(box.locator('.row')).toHaveCount(3);
+  await box.getByRole('button', { name: /gulls/ }).click();
+  await box.getByRole('button', { name: 'Change picture' }).click();
+  await box.getByRole('list', { name: 'Your pictures' }).getByRole('button', { name: /map/ }).click();
+  await expect(box.locator('.row').nth(1)).toContainText('map');
+  await expect.poll(() => chosen(s).map((x) => x.file)).toEqual(['low-water.mp4', 'map.png', 'wall.mp4']);
+  await box.getByRole('group', { name: 'When it starts' }).getByRole('button', { name: 'Earlier' }).click();
+  await expect.poll(() => chosen(s)[1].start.word).toBe(said[2][0]);
+  await box.getByRole('button', { name: 'Longer' }).click();
+  await expect.poll(() => chosen(s)[1].hold).toBeGreaterThan(0.6);
+  await box.getByRole('button', { name: 'Remove' }).click();
+  await expect(box.locator('.row')).toHaveCount(2);
+  await page.locator('[data-command="board.undo"]').first().click();
+  await expect(box.locator('.row')).toHaveCount(3);
+});
+
+test('pictures of the style and new files are offered, to take or to leave', async ({ page }) => {
+  const seen = (id: string, f: string) => [{ entry: `beats/${id}/seen`, to: { seen: { kind: 'clip', file: f, from: 0, hold: 1, start: { word: data.words[id].words[1][0], t: data.words[id].words[1][1] } } } }];
+  const offer = (id: string, of: string, f: string, at: string | null, more = {}) => ({ id, of, file: f, kind: f.endsWith('.png') ? 'still' : 'clip', part: at, word: at ? data.words[at].words[1][0] : '', from: 0, hold: 1, seconds: 1, instead: '', set: at ? seen(at, f) : [], ...more });
+  const s = await open(page, { more: clips, offers: [offer('a1', 'style', 'gulls.mp4', A), offer('a2', 'style', 'wall.mp4', D), offer('a3', 'folder', 'map.png', null)] });
+  await expect(page.getByText('1 new file in your footage')).toBeVisible();
+  await page.getByRole('button', { name: '2 pictures of your style are not in this storyboard' }).click();
+  await expect(page.locator('body')).not.toContainText('undefined');
+  expect(s.ops).toHaveLength(0); // looking changes nothing
+  await part(page, TITLES[0]).click();
+  const style = page.getByRole('region', { name: 'From your style' });
+  await expect(style).toContainText(`When “${data.words[A].words[1][0]}” is said`);
+  await style.getByRole('button', { name: 'Show gulls' }).click();
+  await expect(page.getByTestId('pictures').locator('.row')).toContainText('gulls');
+  await expect(page.getByText('1 picture of your style is not in this storyboard')).toBeVisible();
+  await page.getByText('1 picture of your style is not in this storyboard').click();
+  await page.getByRole('button', { name: 'Leave out wall' }).click();
+  await expect(page.getByText('of your style')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Show map' }).click();
+  await expect(page.getByTestId('pictures').locator('.row')).toContainText('map');
+  // on a phone each of the lines at the top can be tapped
+  s.ops = [];
+  await page.setViewportSize({ width: 393, height: 852 });
+  await page.reload();
+  await page.getByText('1 new file in your footage').click();
+  await page.getByText('2 pictures of your style are not in this storyboard').click();
+  await expect(page.getByRole('region', { name: 'From your style' })).toBeVisible();
 });

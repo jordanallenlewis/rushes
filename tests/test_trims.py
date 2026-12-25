@@ -827,6 +827,7 @@ def test_cut_fingerprint_leaves_out_the_review_pack():
         *("rushes.thumbs", "rushes.thumbs.context"),
         # cut.on_beat chooses the track by the audio stage's own rule and follows its beats: both sides share the code,
         # so that the music the cut counted on is the music that plays
+        "rushes.audio.bedfit",  # where that music rests and ends: the chain plays it by this
         *(f"rushes.audio{m}" for m in ("", ".beats", ".chain", ".dsp", ".library", ".soundpack", ".soundrun", ".soundscape")),
         "rushes.audiolab",
         "rushes.damage",  # damaged source frames (#696): what counts as damage to avoid refingerprints cut

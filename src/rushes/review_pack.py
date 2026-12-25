@@ -685,7 +685,7 @@ def pack(
             key = list(d["key"])
             e = entry(
                 key,
-                [d.get("choice"), d.get("t0"), d.get("t1")],
+                [d.get("choice"), d.get("t0"), d.get("t1"), *([d["track"]["start"]] if d.get("track") else [])],
                 "take" if kind == "sfx" and "out" not in key else ("out" if kind == "sfx" else "section"),
                 kind=kind,
                 choice=str(d.get("choice") or "none"),
@@ -696,6 +696,7 @@ def pack(
                 stale=f"sound:{'sfx' if kind == 'sfx' else 'beds'}" in stale,
                 _ord=[d.get("t0") or 0.0, kind],
                 **({"candidates": [str(c) for c in d["candidates"]]} if d.get("candidates") else {}),
+                **({"track": d["track"]} if d.get("track") else {}),
             )
             snd.append(e)
         snd.sort(key=lambda e: (e["out0"] or 0.0, e["kind"]))
@@ -826,6 +827,21 @@ def _opt(work: Path, name: str, artifact: str, inputs: list[str], missing: list[
     return read_artifact(p, artifact)
 
 
+def _track(fitted: dict) -> dict:
+    """Where in its track the music of one's own starts and ends, for the studio (``audio.bedfit.fit``)."""
+    ending = fitted.get("ending") or {}
+    return {
+        "length": fitted["used_s"],
+        "start": fitted["start_s"],
+        "end": fitted.get("end_s"),
+        "own_ending": bool(ending) and "skipped" not in ending,
+        **({"ending_film": ending["film_s"]} if "film_s" in ending else {}),
+        **({"why_not": ending["skipped"]} if "skipped" in ending else {}),
+        "wave": fitted["wave"],
+        "steps": fitted["steps"],
+    }
+
+
 def _sound(work: Path, inputs: list[str], runtime: float) -> list[dict]:
     """The soundscape's decisions: music sections and the ambience (work/audio.json), each placed SFX (work/sfx.json)."""
     out: list[dict] = []
@@ -843,6 +859,7 @@ def _sound(work: Path, inputs: list[str], runtime: float) -> list[dict]:
                     "t1": runtime,
                     "choice": "generated" if generated else bed.get("file") or "explicit",
                     "reason": "audio.music_generate" if generated else "audio.music",
+                    **({"track": _track(fitted)} if (fitted := audio.get("music_bed")) and "wave" in fitted else {}),
                 }
             )
         for d in (audio.get("sound") or {}).get("decisions") or []:

@@ -28,8 +28,8 @@ import numpy as np
 from .. import join_style as J
 from .. import privacy
 from ..artifacts import read_artifact, write_artifact
+from ..audio import bedfit, soundrun
 from ..audio import chain as voice_chain
-from ..audio import soundrun
 from ..audio import soundscape as ss
 from ..audio.chain import room_tone
 from ..audio.dsp import TAIL_FADE_S
@@ -39,7 +39,7 @@ from ..failed_checks import check_summary, failed_checks
 from ..gatehelp import explain, failure, plain_detail, track_hint
 from ..pipeline import Ctx, StageFailed, stage
 from ..storyboard import follow, pins
-from ..timeline import from_dicts, heard_pieces, intro_frame_range, loud_spans, output_fps, words_in_pieces
+from ..timeline import from_dicts, heard_pieces, intro_frame_range, loud_spans, output_fps, to_output, words_in_pieces
 from ..util import filter_script_flag, find_deep_filter, log, put_in_place, run, stderr_of, which
 
 
@@ -60,6 +60,8 @@ def splice_graph(pieces: list[dict], fade_ms: int) -> str:
 
 JOINS = ("crossfade", "roomtone", "fade")
 LOUD_FADE_S = 0.4
+BED_FILE = "music_bed.wav"  # the music as it plays under this video, when its file could not be used as it is
+MORE_BEDS = 2  # generated beds made after one that falls silent
 
 
 def _bounds(pieces: list[dict], sr: int) -> list[tuple[int, int]]:
@@ -497,10 +499,13 @@ def _voice(ctx: Ctx, A: dict, edit: Path, words: list[tuple[float, float]], edl:
         bed = generated_bed(ctx, A, made)
         if bed is not None:  # the chain mixes it as the audio.music bed (looped, ducked under the voice)
             A = {**A, "music": str(bed)}
+    start = soundrun.music_start(ctx)
+    if A.get("music"):
+        track, start = fitted_bed(ctx, A, Path(str(A["music"])).expanduser(), edit, edl, made, words)
+        A = {**A, "music": str(track or "")}
     if dip := peak_dip(ctx, edl):
         A = {**A, "peak_dip": dip}
-    if start := soundrun.music_start(ctx):
-        A = {**A, "music_start_s": start}
+    A = {**A, "music_start_s": start}  # never the profile's own value: -1 there means not set
     beds_fn, sound = soundrun.plan_beds(ctx, A, words, edl)
     lim = dict(
         min_crest=float(ctx.p("qa.min_crest", 9.0)),
@@ -539,6 +544,12 @@ def _voice(ctx: Ctx, A: dict, edit: Path, words: list[tuple[float, float]], edl:
         ) from e
     check_buses(ctx)
     rep["sound"] = soundrun.finish_report(ctx, sound, rep["stages"].pop("sound", None))
+    if fitted := made.get("music_bed"):
+        rep["music_bed"] = fitted
+        rep["steps"] += [f"music {fitted['file']}: {s}" for s in [*fitted["steps"], *_unended(fitted)]]
+        if own := rep["stages"].get("music"):
+            own["file"] = fitted["file"]
+            rep["steps"] = [s.replace(BED_FILE, fitted["file"]) for s in rep["steps"]]
     if "generated_music" in made:
         rep["generated_music"] = made["generated_music"]
     elif made["steps"]:
@@ -644,7 +655,12 @@ def _key_values(values: dict) -> dict:
         values["deep-filter"] = _program_version("deep-filter")
     if values.get("audio.chain") == "simple" and which("ffmpeg-normalize"):
         values["ffmpeg-normalize"] = _program_version("ffmpeg-normalize")
-    if str(values.get("audio.music_generate") or "").strip() and not values.get("audio.music"):
+    unset = {"audio.music_start_s": -1.0, "audio.music_end": "fade"}
+    values = {k: v for k, v in values.items() if k not in unset or v != unset[k]}
+    generated = str(values.get("audio.music_generate") or "").strip()
+    if generated or values.get("audio.music"):
+        values["music bed"] = "measured"  # a bed that falls silent is made good (rushes#1080)
+    if generated and not values.get("audio.music"):
         return values
     return {k: v for k, v in values.items() if not k.startswith(("generate.", "audio.music_generate"))}
 
@@ -655,14 +671,80 @@ def generated_bed(ctx: Ctx, A: dict, rep: dict) -> Path | None:
     provider can make one, so the mix is then the one it would have been without asking."""
     from .. import generate  # noqa: PLC0415 - only runs that ask for a generated bed load the generation layer
 
-    res = generate.music(str(A["music_generate"]), float(A.get("music_generate_s") or 60.0), ctx=ctx, seed=0)
-    for note in res.notices:
-        log(f"audio: generated music bed: {note}")
-    if res.path is None:
+    best, tries = None, []
+    for seed in range(1 + MORE_BEDS):  # a bed that falls silent in the middle: another one, before anything is cut
+        res = generate.music(str(A["music_generate"]), float(A.get("music_generate_s") or 60.0), ctx=ctx, seed=seed)
+        for note in res.notices:
+            log(f"audio: generated music bed: {note}")
+        if res.path is None:
+            break
+        y = voice_chain._load_stereo(res.path, soundrun.SR)
+        q = bedfit.quiet(y, soundrun.SR, generated=True)
+        gone = len(y) / soundrun.SR if q is None else sum(b - a for a, b in q.holes)
+        tries.append({"seed": seed, "silent_s": round(gone, 1), "holes": q.holes if q else []})
+        if best is None or gone < best[0]:
+            best = (gone, res, seed)
+        if not gone:
+            break
+    if best is None:
         rep["steps"].append("no generated music bed: no generation provider could make one")
         return None
-    rep["generated_music"] = {"generated": True, "provider": res.provider, "model": res.model, "prompt": res.prompt}
+    _gone, res, seed = best
+    rep["generated_music"] = {"generated": True, "provider": res.provider, "model": res.model, "prompt": res.prompt, "seed": seed}
+    if tries[0]["silent_s"]:
+        why = "no silent stretch in it" if not best[0] else f"the least silence of {len(tries)}: {best[0]:.0f} s"
+        rep["generated_music"] |= {"tries": tries, "chosen_because": why}
+        rep["steps"].append(
+            f"the generated music fell silent for {tries[0]['silent_s']:.0f} s; made {len(tries)}, took the one with {why}"
+        )
+        log("audio: " + rep["steps"][-1])
     return res.path
+
+
+def last_sentence(ctx: Ctx, edl: dict, words: list[tuple[float, float]], length: float) -> float:
+    """When the last sentence of the edit starts (s of the video); without speech, its end."""
+    rows = read_artifact(ctx.w("sentences.json"), "sentences") if ctx.w("sentences.json").exists() else []
+    kept = {int(s) for p in edl["pieces"] for s in p.get("sids") or []}
+    at = [to_output(from_dicts(edl["pieces"]), float(s["t0"])) for s in rows if int(s["id"]) in kept]
+    got = [t for t in at if t is not None]
+    return max(got) if got else max((a for a, _b in words), default=length)
+
+
+def fitted_bed(
+    ctx: Ctx, A: dict, path: Path, edit: Path, edl: dict, rep: dict, words: list[tuple[float, float]]
+) -> tuple[Path | None, float]:
+    """``(the file that plays, where it starts)`` for a bed of one's own or a generated one, measured and fitted to the video
+    (``bedfit.fit``; rep ``music_bed``). No file when a generated bed cannot be used."""
+    import soundfile as sf  # noqa: PLC0415
+
+    start, made = soundrun.music_start(ctx), "generated_music" in rep
+    out = ctx.w(BED_FILE)
+    out.unlink(missing_ok=True)
+    if soundrun.on_beat_music(ctx) or not path.exists():  # the cut was laid on this file as it is
+        return path, start
+    length = float(sf.info(str(edit)).duration) + held_tail_s(edl)
+    y = voice_chain._load_stereo(path, soundrun.SR)
+    at = last_sentence(ctx, edl, words, length) if A.get("music_end") == "last_sentence" else None
+    laid, facts = bedfit.fit(y, soundrun.SR, length, generated=made, start=start, ending_at=at)
+    rep["music_bed"] = {"file": path.name, "generated": made} | facts
+    for s in [*facts["steps"], *_unended(facts)]:
+        log(f"audio: music {path.name}: {s}")
+    if why := facts.get("unusable"):
+        if not made:
+            log(f"audio: WARNING: music {path.name}: {why}")
+            return path, start
+        rep["generated_music"] = {"generated": False, "skipped": f"the generated music was not used: {why}"}
+        rep["steps"].append(rep["generated_music"]["skipped"])
+        return None, 0.0
+    if laid is None:
+        return path, facts["start_s"]
+    sf.write(out, laid, soundrun.SR, subtype="FLOAT")
+    return out, 0.0
+
+
+def _unended(facts: dict) -> list[str]:
+    why = (facts.get("ending") or {}).get("skipped")
+    return [f"its own ending is not used: {why}; it fades out instead"] if why else []
 
 
 @stage(
@@ -705,6 +787,7 @@ def generated_bed(ctx: Ctx, A: dict, rep: dict) -> Path | None:
         "work/voice_clean.wav",
         "work/voice_edit.wav",
         "work/voice_music.wav",
+        f"work/{BED_FILE}",
     ],
 )
 def audio(ctx: Ctx) -> None:
@@ -817,7 +900,11 @@ def _audio(ctx: Ctx) -> None:
     mp = Path(A["music"]).expanduser() if A["music"] else None
     if mp is None and str(A.get("music_generate") or "").strip():
         mp = generated_bed(ctx, A, rep)
-    mixed = lay_music(ctx, A, voice, mp, words, edl, rep)
+    start = 0.0
+    if mp is not None:
+        mp, start = fitted_bed(ctx, A, mp, edit, edl, rep, words)
+        rep["steps"] += [f"music {rep['music_bed']['file']}: {s}" for s in rep.get("music_bed", {}).get("steps", [])]
+    mixed = lay_music(ctx, A, voice, mp, words, edl, rep, start)
     pre = ctx.w("mix_fit.wav")
     fit = fit_peaks(mixed, pre, target, tp, cap=bool(A["compress"]))
     if not fit["fits"]:
@@ -826,7 +913,7 @@ def _audio(ctx: Ctx) -> None:
         )
         rep["levelling"] = level_voice(voice, over) | {"why": why}
         rep["steps"].append(f"levelling 2:1, brightness kept, lone peaks caught: {why}")
-        mixed = lay_music(ctx, A, voice, mp, words, edl, rep)
+        mixed = lay_music(ctx, A, voice, mp, words, edl, rep, start)
         fit = fit_peaks(mixed, pre, target, tp, cap=True)
     _buses(voice, ctx)
     check_buses(ctx)
@@ -882,7 +969,7 @@ def _audio(ctx: Ctx) -> None:
         raise _gate_failure(ctx, failed, {**fin, "target": target}, f"measured I={fin['I']}, TP={fin['TP']}")
 
 
-def lay_music(ctx: Ctx, A: dict, voice: Path, mp: Path | None, words: list, edl: dict, rep: dict) -> Path:
+def lay_music(ctx: Ctx, A: dict, voice: Path, mp: Path | None, words: list, edl: dict, rep: dict, start: float = 0.0) -> Path:
     """The voice with the simple chain's music bed under it; the voice itself without one."""
     if mp is None:
         return voice
@@ -897,7 +984,6 @@ def lay_music(ctx: Ctx, A: dict, voice: Path, mp: Path | None, words: list, edl:
     total = float(sf.info(str(voice)).duration) + tail
     last = max((b for _a, b in words), default=total - 1.5)
     f0 = min(max(last, total - TAIL_FADE_S), total - 0.2)
-    start = soundrun.music_start(ctx)
     skip = f"atrim=start={start:.6f},asetpts=PTS-STARTPTS," if start else ""
     run(
         [
@@ -925,7 +1011,7 @@ def lay_music(ctx: Ctx, A: dict, voice: Path, mp: Path | None, words: list, edl:
     )
     rep["steps"] = [s for s in rep["steps"] if not s.startswith("music bed ")]
     rep["steps"].append(
-        f"music bed {mp.name}{' (generated)' if 'generated_music' in rep else ''}, ducked, "
+        f"music bed {(rep.get('music_bed') or {}).get('file', mp.name)}{' (generated)' if 'generated_music' in rep else ''}, ducked, "
         f"fading out {f0:.2f}-{total:.2f} s under the held tail"
     )
     if tail > 0:
