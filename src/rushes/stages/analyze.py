@@ -637,7 +637,9 @@ def _decode_rush(
         raise StageFailed(f"{rush.name} has no video stream", detail="Check that the main recording plays and shows a picture.")
     disp = display_size(rush)
     size = proxy_size(disp, width)
-    src_fps = edit_fps(vs, float(ctx.p("render.fps", 0) or 0))
+    src_fps = edit_fps(
+        vs, float(read_artifact(ctx.w("ingest.json"), "ingest")["fps"])
+    )  # slow only where a slow film is asked for
     used: list[str] = []
     with prog.step(role, "decode"):
         proxy = _proxy(ctx, rush, role, fps, size, used, slots, ffmpeg_threads, cancel, src_fps)
@@ -894,7 +896,6 @@ def analyze_rush(
     "analyze",
     reads=[
         "analyze",
-        "render.fps",
         "face",
         "plugins.allow",
         "hardware.accel",
