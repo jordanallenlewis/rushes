@@ -130,6 +130,27 @@ or optional OCR support also degrades without aborting the stage; the item expla
   and again on the finished thumbnail (`head_whole`), and its edge must be free of a halo. If not, the next best frame
   takes its place; when none is left the picture goes without a cut-out. `notices` says so.
 
+## Change one thumbnail
+
+In Outputs each thumbnail has its words and its picture: type other words, choose one of the good frames (`frames` in
+`thumbnails.json`, best first) or any other moment of the recording. The change is saved at once, is one step in the
+history, and only the thumbnails are made again. In `edits.json`:
+
+```json
+{"thumbnail": {"candidates": [{"candidate": 2, "text": "WHY ICE MELTS"}, {"candidate": 3, "frame": 41.2}]}}
+```
+
+`candidate` counts from 1, `frame` is a moment of the recording in seconds. The older single form still works:
+`thumbnail.text` goes on every thumbnail and `thumbnail.frame` is the picture of the first; `candidates` go over it.
+
+- **The others stay as they are**, byte for byte. The set that Rushes made is kept in `work/thumbs/set`; a change is made on
+  top of it with the same background and place, no model is asked, and taking the change back brings the first picture back.
+- **Nothing is measured again.** Which frames were found, their measurements and which are clean are kept in
+  `work/thumbs/measured` for as long as the recording, the cut and the search settings are the same. Words that a person
+  gives never change which frames are good.
+- A thumbnail that was changed has `own` (`text`, `frame`). A private moment is not used, and the thumbnail says so.
+- `rushes run --only thumbnails --force` makes a new set, with new words from the model.
+
 ## Staged scenes
 
 The default for the face-led design when the machine can run it. The method: understand the video, choose ONE idea

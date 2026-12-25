@@ -895,6 +895,22 @@ def _yunet_measure() -> Measure | None:
     return measure
 
 
+def measured_with() -> str:
+    """What `default_measure` would measure with here, without loading it: part of what a kept answer depends on."""
+    from ..engines import face as F  # noqa: PLC0415
+    from ..models import model_path  # noqa: PLC0415
+
+    if mediapipe_available():
+        try:
+            return f"landmarker {model_path(LANDMARKER_MODEL).name}"
+        except Exception:  # noqa: BLE001 - not downloaded
+            pass
+    try:
+        return "yunet" if F._yunet_probe("cpu") else "nothing"  # noqa: SLF001
+    except Exception:  # noqa: BLE001 - an optional engine
+        return "nothing"
+
+
 def default_measure() -> Measure | None:
     """The MediaPipe Face Landmarker measure, else the YuNet-points fallback, else None."""
     landmarker = _landmarker_measure()

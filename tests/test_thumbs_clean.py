@@ -301,3 +301,17 @@ def test_a_card_whose_head_is_cut_takes_the_next_best_frame(ctx_factory, tmp_pat
     card = _doc(ctx)["items"][0]
     assert card["source_t"] == 5.0
     assert card["cutout"] and any("next best frame" in text for text in card["notices"])
+
+
+@ffmpeg_only
+@pytest.mark.parametrize("at, state", [(1.0, "followed"), (2.2, "not_possible")])
+def test_an_approved_idea_is_followed_unless_its_frame_is_broken(ctx_factory, tmp_path, film, at, state):
+    ctx = _stage_ctx(ctx_factory, tmp_path, face=True, runtime=9.0)
+    _parts(ctx, film, [(0.0, 9.4)], 9.4)
+    (ctx.work / "pins").mkdir()
+    ask = {"key": "thumbnail", "id": "", "at": at, "file": "take.mp4"}
+    write_artifact(ctx.work / "pins" / "thumbnails.json", "pins", {"step": "thumbnails", "asks": [ask]})
+    stage.thumbnails(ctx)
+    (row,) = json.loads((ctx.work / "followed" / "thumbnails.json").read_text())["rows"]
+    assert row["state"] == state and ("clean picture" in row["why"]) is (state != "followed")
+    assert (_doc(ctx)["items"][0]["source_t"] == at) is (state == "followed")

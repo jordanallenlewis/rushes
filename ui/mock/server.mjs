@@ -1853,12 +1853,47 @@ function readMock(take) {
 function mockOutput(take, profile, rel) {
   const m = readMock(take);
   if (m.replay?.[profile]) return null;
+  const own = thumbsOf(take, profile).get(Number(/^out\/thumbnail_(\d+)\.jpg$/.exec(rel)?.[1]));
+  if (own?.frame != null) rel = THUMB_FRAMES.find((f) => f.t === own.frame)?.picture ?? rel;
   const to = m.outputs?.[rel] ?? (rel === 'out/master.mp4' ? m.master : null);
   return to ? path.resolve(REPO, to) : null;
+}
+// POST /thumbnails: the words and the frame of one thumbnail; "made again" for a moment, like a run of that one step.
+CAPS.thumbnail_edits = !NO_OUTPUTS;
+const THUMB_FRAMES = [1, 2, 3].map((k) => ({ t: 4.5 * k, picture: `out/thumbnail_${k}.jpg` }));
+const thumbEdits = new Map(); // take/profile -> Map(number -> {text, frame, at})
+function thumbsOf(take, profile) { return thumbEdits.get(`${take}/${profile}`) ?? new Map(); }
+const thumbsBusy = (take, profile) => [...thumbsOf(take, profile).values()].some((c) => Date.now() - c.at < 900);
+route('POST', '/api/takes/{take}/thumbnails', async (req, res, { take }, url) => {
+  if (!takeOk(res, take, prof(url))) return;
+  const { candidate, ...given } = await body(req);
+  if (!Number.isInteger(candidate) || candidate < 1) return fail(res, 400, 'thumbnails change', 'usage', 'candidate is the number of a thumbnail.', '{"candidate": 2, "text": "WHY ICE MELTS"}');
+  const mine = new Map(thumbsOf(take, prof(url)));
+  mine.set(candidate, { ...mine.get(candidate), ...given, at: Date.now() });
+  thumbEdits.set(`${take}/${prof(url)}`, mine);
+  send(res, 202, env('thumbnails change', { say: `Changed thumbnail ${candidate}`, changed: true, run: null, waiting: null }));
+});
+function thumbDoc(take, profile, file) {
+  const doc = readJson(file);
+  doc.items.forEach((item, i) => {
+    const c = thumbsBusy(take, profile) ? null : thumbsOf(take, profile).get(i + 1);
+    Object.assign(item, { take_t: c?.frame ?? THUMB_FRAMES[i]?.t ?? null, text: c?.text ?? item.text });
+    const own = ['text', 'frame'].filter((k) => c?.[k] != null);
+    if (own.length) item.own = own;
+  });
+  return JSON.stringify({ ...doc, frames: THUMB_FRAMES, outside: { t: 71.2, picture: 'out/contact.jpg', why: 'not in the video' } });
 }
 // serve's _kind: by extension; `other` (HTML and SVG included) is sent as application/octet-stream
 const KINDS = [['video', /\.(mp4|mov|mkv|webm|m4v|avi|mts)$/i], ['image', /\.(jpe?g|png|webp|gif)$/i], ['audio', /\.(wav|flac|m4a|mp3|aac|ogg|opus)$/i], ['json', /\.json$/i], ['text', /\.(txt|srt|vtt|ass|ssa|md|csv|tsv|edl|log|xml|fcpxml|otio|ya?ml|toml)$/i]];
 const KIND = (n) => KINDS.find(([, re]) => re.test(n))?.[0] ?? 'other';
+// a thumbnail that was made again, and what is written about it, have a new time
+function thumbTime(take, profile, name) {
+  const mine = thumbsOf(take, profile);
+  if (thumbsBusy(take, profile) || !mine.size) return null;
+  if (name === 'thumbnails.json') return Math.max(...[...mine.values()].map((c) => c.at)) / 1000;
+  const c = mine.get(Number(/^thumbnail_(\d+)\.jpg$/.exec(name)?.[1]));
+  return c ? c.at / 1000 : null;
+}
 function outputs(take, profile) {
   const rd = runDir(take, profile);
   const names = new Set(exists(path.join(rd, 'out')) ? fs.readdirSync(path.join(rd, 'out')) : []);
@@ -1866,14 +1901,14 @@ function outputs(take, profile) {
   return [...names].sort().map((n) => {
     const f = exists(path.join(rd, 'out', n)) ? path.join(rd, 'out', n) : mockOutput(take, profile, `out/${n}`);
     const st = f && exists(f) ? fs.statSync(f) : null;
-    return { path: `out/${n}`, size: st?.size ?? null, mtime: st ? st.mtimeMs / 1000 : null, kind: KIND(n) };
+    return { path: `out/${n}`, size: st?.size ?? null, mtime: thumbTime(take, profile, n) ?? (st ? st.mtimeMs / 1000 : null), kind: KIND(n) };
   });
 }
 // GET /api/takes/{take}/outputs?profile= lists the run's out/ files (serve: files directly under out/).
 route('GET', '/api/takes/{take}/outputs', (req, res, p, url) => {
   if (NO_OUTPUTS) return fail(res, 404, 'serve', 'usage', 'not found', 'see docs/reference/serve-api.yaml');
   if (!takeOk(res, p.take, prof(url))) return;
-  const live = [...runs.values()].some((x) => x.take === p.take && x.profile === prof(url) && ['running', 'paused'].includes(x.state));
+  const live = thumbsBusy(p.take, prof(url)) || [...runs.values()].some((x) => x.take === p.take && x.profile === prof(url) && ['running', 'paused'].includes(x.state));
   send(res, 200, env('serve outputs', { take: p.take, profile: prof(url), running: live, files: outputs(p.take, prof(url)) }));
 });
 // Any file directly under out/, text included (as text/plain or JSON, never a page); ?download=1 asks the browser
@@ -1888,7 +1923,7 @@ route('GET', '/media/{take}/{profile}/file/{name}', (req, res, p, url) => {
   const extra = url.searchParams.get('download') ? { 'Content-Disposition': `attachment; filename="${p.name}"` } : {};
   if (KIND(p.name) === 'text' || KIND(p.name) === 'json') {
     res.writeHead(200, { 'Content-Type': `${KIND(p.name) === 'json' ? 'application/json' : 'text/plain'}; charset=utf-8`, 'Cache-Control': 'no-store', ...extra });
-    return res.end(fs.readFileSync(f));
+    return res.end(p.name === 'thumbnails.json' ? thumbDoc(p.take, p.profile, f) : fs.readFileSync(f));
   }
   if (KIND(p.name) === 'other') {
     res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Cache-Control': 'no-store', ...extra });

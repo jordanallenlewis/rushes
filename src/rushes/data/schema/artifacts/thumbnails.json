@@ -16,6 +16,15 @@
           "file": {"type": "string"},
           "brief": {"type": "string"},
           "source_t": {"type": ["number", "null"]},
+          "take_t": {
+            "description": "The moment of the picture in take time, as thumbnail.frame in edits.json takes it; null without one.",
+            "type": ["number", "null"]
+          },
+          "own": {
+            "description": "What a person changed on this thumbnail alone (edits.json thumbnail.candidates).",
+            "type": "array",
+            "items": {"enum": ["text", "frame"]}
+          },
           "subject_role": {"enum": ["main", "cam", null]},
           "layout": {"enum": ["subject", "plain", "band", "poster", "scene", "before_after"]},
           "text": {"type": "string"},
@@ -158,6 +167,19 @@
     "summary": {
       "description": "The result in plain words when fewer thumbnails were made than asked for, else empty.",
       "type": "string"
+    },
+    "frames": {
+      "description": "Good frames to choose from, best first.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["t", "picture"],
+        "properties": {
+          "t": {"description": "Take time in seconds.", "type": "number", "minimum": 0},
+          "picture": {"description": "A small picture of it, a path in the run folder.", "type": "string"}
+        },
+        "additionalProperties": false
+      }
     },
     "outside": {
       "description": "A frame of the recording that is much better than the ones in the video and was not used: the person decides.",

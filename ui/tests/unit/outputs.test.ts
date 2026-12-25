@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Client } from '../../src/lib/api';
-import { diskPath, exportChoices, fileUrl, gateLine, thumbnailInfo, thumbnailSummary, grouped, groupOf, itemSize, loadOutputs, outputItems, shareLink, srtCues, type OutputFile, folderName } from '../../src/lib/outputs';
+import { diskPath, exportChoices, fileUrl, gateLine, goodFrames, momentOf, momentText, thumbnailInfo, thumbnailSummary, grouped, groupOf, itemSize, loadOutputs, outputItems, shareLink, srtCues, type OutputFile, folderName } from '../../src/lib/outputs';
 
 const f = (path: string, size = 1024, kind: OutputFile['kind'] = 'other'): OutputFile => ({ path, size, mtime: null, kind });
 const RUN = [f('out/short_2.mp4', 2e6, 'video'), f('out/master.mp4', 12 * 1024 ** 2, 'video'), f('out/short_1.mp4', 2e6, 'video'), f('out/thumbnail_1.jpg', 9000, 'image'), f('out/thumbnail_2.jpg', 9000, 'image'), f('out/captions.srt', 300, 'text'), f('out/captions.vtt', 300, 'text'), f('out/meta.json', 200, 'json'), f('out/qa.json', 200, 'json'), f('out/contact.jpg', 5000, 'image'), f('out/timeline.edl', 100, 'text')];
@@ -130,4 +130,18 @@ it('names the folder of an output without the folders of the person around it', 
   expect(folderName('/srv/videos/takes/launch/_rushes/talking-head', 'out/master.mp4')).toBe('talking-head/out');
   expect(folderName('D:\\videos\\takes\\_rushes\\vlog\\', 'out/shorts/one.mp4')).toBe('vlog/out/shorts');
   expect(folderName(null, 'out/master.mp4')).toBe('out');
+});
+
+describe('the frames of a thumbnail (#1075)', () => {
+  it('reads a moment as a person writes it', () => {
+    expect(['1:23.4', '83.4', '83,4', '1:02:03', '0'].map(momentOf)).toEqual([83.4, 83.4, 83.4, 3723, 0]);
+    expect(['', 'now', '1:', '-3', '1:2:3:4', '1.5:20'].map(momentOf)).toEqual([null, null, null, null, null, null]);
+    expect([momentText(83.44), momentText(0), momentText(59.96)]).toEqual(['1:23.4', '0:00.0', '1:00.0']);
+  });
+  it('lists only frames it can show, and the one outside the video apart', () => {
+    const good = { t: 2, picture: 'work/thumbs/frames/2000.jpg' };
+    expect(goodFrames(JSON.stringify({ frames: [good, { t: 'x' }], outside: { ...good, why: 'better' } }))).toEqual({ frames: [good], outside: { ...good, why: 'better' } });
+    expect(goodFrames('not json')).toEqual({ frames: [], outside: null });
+    expect(goodFrames(undefined)).toEqual({ frames: [], outside: null });
+  });
 });

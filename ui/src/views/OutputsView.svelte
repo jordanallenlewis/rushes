@@ -10,7 +10,7 @@
   import { shell } from '../lib/shell.svelte';
   import type { Session } from '../lib/session.svelte';
   import type { TakeRuns } from '../lib/takeRuns.svelte';
-  import { jobSkills, type JobAttempt, bytes, diskPath, exportChoices, fileName, fileUrl, gateLine, thumbnailInfo, thumbnailSummary, itemSize, KNOWN_TEXT, loadOutputs, outputItems, shareLink, srtCues, type ExportChoice, type ItemGroup, type Loaded, type OutputFile, type OutputItem, folderName } from '../lib/outputs';
+  import { jobSkills, type JobAttempt, bytes, diskPath, exportChoices, fileName, fileUrl, gateLine, goodFrames, thumbnailInfo, thumbnailSummary, itemSize, KNOWN_TEXT, loadOutputs, outputItems, shareLink, srtCues, type ExportChoice, type ItemGroup, type Loaded, type OutputFile, type OutputItem, folderName } from '../lib/outputs';
   import { fmtTime } from '../lib/runModel';
   import { openRequest, outputTarget } from '../lib/openRequest.svelte';
   import { popIn, popOut, reducedMotion } from '../lib/motion';
@@ -19,6 +19,8 @@
   import ModelNotice from '../components/ModelNotice.svelte';
   import ProjectMenu from '../components/ProjectMenu.svelte';
   import FirstPicture from '../components/FirstPicture.svelte';
+  import ThumbnailEdit from '../components/ThumbnailEdit.svelte';
+  import type { ThumbnailChange } from '../lib/types';
   import Transport from '../components/Transport.svelte';
 
   let { s, runs, onrepeat }: { s: Session; runs: TakeRuns; onrepeat?: () => void } = $props();
@@ -32,11 +34,12 @@
 
   const TEXT_LIMIT = 256 * 1024; // a text file up to this size is shown; a larger one is named
   const wanted = (f: OutputFile) => /(description\.txt|meta\.json|thumbnails\.json|captions\.srt)$/.test(f.path);
+  const readAt: Record<string, number | null> = {}; // a file that was written again is read again
   async function read(f: OutputFile) {
-    if (f.path in texts || !out?.text) return;
+    if ((f.path in texts && readAt[f.path] === f.mtime) || !out?.text) return;
     try {
       const r = await fetch(fileUrl(app.client, take, profile, f.path, false));
-      if (r.ok) texts[f.path] = await r.text();
+      if (r.ok) { texts[f.path] = await r.text(); readAt[f.path] = f.mtime; }
     } catch {
       /* shown as a plain file */
     }
@@ -100,7 +103,9 @@
     const next = e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1 : Math.min(items.length - 1, Math.max(0, at + (e.key === 'ArrowDown' ? 1 : -1)));
     if (items[next]) select(items[next].id, true);
   }
-  const thumbOf = (path: string) => fileUrl(app.client, take, profile, path);
+  // a picture that was made again has the same name: its time makes the browser fetch it
+  const madeAt = $derived(Object.fromEntries((out?.files ?? []).map((f) => [f.path, f.mtime])));
+  const thumbOf = (path: string) => { const url = fileUrl(app.client, take, profile, path); return madeAt[path] ? `${url}${url.includes('?') ? '&' : '?'}v=${madeAt[path]}` : url; };
   // a text file is read when its row is opened
   $effect(() => {
     if (current?.kind === 'file' && file && (file.kind === 'text' || file.kind === 'json') && (file.size ?? 0) <= TEXT_LIMIT) void read(file);
@@ -138,6 +143,35 @@
   const body = $derived(meta?.description ?? desc.split('\n').slice(2).join('\n').trim());
   const thumbInfo = $derived(thumbnailInfo(texts['out/thumbnails.json']));
   const fewer = $derived(thumbnailSummary(texts['out/thumbnails.json']));
+  const good = $derived(goodFrames(texts['out/thumbnails.json']));
+
+  // ---- the words and the picture of one thumbnail (#1075): saved at once, and shown as soon as it is made
+  let making = $state<number | null>(null);
+  let gone = false;
+  const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
+  async function changeThumbnail(change: ThumbnailChange) {
+    if (making !== null) return;
+    making = change.candidate;
+    const path = current?.files[change.candidate - 1]?.path ?? '';
+    const before = JSON.stringify(thumbInfo[path] ?? null);
+    try {
+      const done = await app.client.changeThumbnail(take, profile, change);
+      if (!done.changed) return;
+      if (done.waiting) app.toast('info', 'A run is working. It takes your change up.');
+      void s.refreshRun();
+      // two quiet looks in a row: a run that takes a change up stops for a moment and goes on
+      for (let quiet = 0; quiet < 2 && !gone; ) {
+        await pause(700);
+        await load();
+        quiet = out?.running ? 0 : quiet + 1;
+      }
+      if (!gone && JSON.stringify(thumbInfo[path] ?? null) === before) app.toast('error', 'The new thumbnail was not made. Run says why.');
+    } catch (e) {
+      app.error(e, 'Could not change the thumbnail');
+    } finally {
+      making = null;
+    }
+  }
   const cues = $derived(srtCues(texts['out/captions.srt'] ?? ''));
 
   // ---- what can be done with the selected file
@@ -234,7 +268,7 @@
       { id: 'outputs.play', title: 'Play or pause', group: 'Outputs', keys: 'Space / K', icon: 'play', hint: 'Play', when: () => current?.kind === 'video' && !exporting, run: () => toggle() },
       { id: 'outputs.peek', title: 'Peek: the selected picture at full size', group: 'Outputs', keys: 'Space', icon: 'eye', hint: 'Peek', when: () => pictures.length > 0 && !peek && !exporting, run: () => (peek = true) },
     ]);
-    return () => { clearInterval(timer); off(); shell.slots = {}; };
+    return () => { gone = true; clearInterval(timer); off(); shell.slots = {}; };
   });
   const exportKeys = $derived(commands.shown('outputs.export', 'Mod+E'));
 </script>
@@ -379,12 +413,16 @@
                 <button class="th" aria-pressed={sub === i} aria-label="Thumbnail {i + 1}{i === 0 ? ', the best one' : ''}{look ? ', needs a look' : ''}" tabindex={sub === i ? 0 : -1} onclick={() => (sub = i)} ondblclick={() => { sub = i; peek = true; }}>
                   <img src={thumbOf(f.path)} alt="" loading="lazy" onload={(e) => sized(e, f.path)} />
                   {#if i === 0}<span class="chip best">Best</span>{/if}
+                  {#if making === i + 1}<span class="busy" role="status">Making it again</span>{/if}
                   {#if look}<span class="chip look"><Icon name="warn" size={12} />Needs a look</span>{/if}
                 </button>
                 <p class="cap"><span>Thumbnail {i + 1}</span>{#if line && !look}<span class="gate" class:bad={line.bad}>{line.text}</span>{/if}</p>
               </li>
             {/each}
           </ol>
+          {#if app.caps.thumbnail_edits && !s.profileMissing && current.files.length}
+            <ThumbnailEdit number={sub + 1} info={thumbInfo[current.files[sub]?.path ?? '']} frames={good.frames} outside={good.outside} picture={(p) => app.client.preview(take, profile, p) ?? ''} making={making !== null} onchange={changeThumbnail} />
+          {/if}
           {#if fewer}<p class="hint" data-testid="thumbnail-summary">{fewer}</p>{/if}
           <p class="hint dim"><span class="kbd">Space</span> shows the selected picture at full size</p>
         </div>
@@ -508,6 +546,7 @@
   .th { position: relative; display: block; width: 100%; padding: 0; border: 0; border-radius: var(--r-md); overflow: hidden; background: var(--c-raised); outline: 2px solid transparent; outline-offset: 2px; }
   .th[aria-pressed='true'] { outline-color: var(--c-text); }
   .th img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; }
+  .busy { position: absolute; inset: 0; display: grid; place-items: center; background: var(--c-media-scrim); color: var(--c-on-media); font-size: var(--fs-sm); }
   .best { position: absolute; top: var(--s-4); left: var(--s-4); background: var(--c-media-scrim); color: var(--c-on-media); }
   .cap { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s-4); margin-top: var(--s-4); font-size: var(--fs-sm); }
   .look { position: absolute; bottom: var(--s-4); left: var(--s-4); background: var(--c-media-scrim); color: var(--c-warning); }

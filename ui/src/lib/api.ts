@@ -75,7 +75,7 @@ import type {
   StyleList,
   StylePlan,
   StyleThread,
-  StyleUpdate,
+  StyleUpdate, ThumbnailChange, ThumbnailChanged,
 } from './types';
 import type { Operation } from './editLog';
 import type { BoardAnswer, Making } from './storyboard';
@@ -227,6 +227,7 @@ export class Client {
       storyboard: caps.storyboard === true,
       storyboard_approval: caps.storyboard_approval === true,
       live_edit: caps.live_edit === true,
+      thumbnail_edits: caps.thumbnail_edits === true,
       hub: caps.hub === true,
     };
   }
@@ -241,6 +242,10 @@ export class Client {
   }
   rerun(take: string, profile: string, stage: string): Promise<Run> {
     return this.post<Run>(`api/takes/${enc(take)}/rerun`, { profile, stage });
+  }
+  /** New words or another frame for one thumbnail: recorded, and only the thumbnails are made again. */
+  changeThumbnail(take: string, profile: string, change: ThumbnailChange): Promise<ThumbnailChanged> {
+    return this.post<ThumbnailChanged>(`api/takes/${enc(take)}/thumbnails`, change, { profile });
   }
   /** Which version runs and what was last heard about newer ones. Asks nobody. */
   going(): Promise<Going> { return this.get<Going>('api/going'); }

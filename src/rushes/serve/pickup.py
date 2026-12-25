@@ -40,8 +40,14 @@ def touched(graph: dict[str, set[str]], first: str | None) -> set[str]:
     return out
 
 
-def go_on(argv: list[str]) -> list[str]:
-    """The command of a run that goes on after a change: the same one, over all steps and from what is finished."""
+def go_on(argv: list[str], touches: set[str] | None = None) -> list[str]:
+    """The command of a run that goes on after a change: the same one, over all steps and from what is finished. A run of a
+    few steps stays one when the change ``touches`` nothing else: new words on a thumbnail never render the video."""
+    if "--only" in argv and touches:
+        at = argv.index("--only") + 1
+        steps = argv[at : next((n for n in range(at, len(argv)) if argv[n].startswith("--")), len(argv))]
+        if touches <= {name for step in steps for name in step.split(",")}:
+            return [a for a in argv if a not in ("--force", "--retry-model")]
     out, skip = [], 0
     for k, a in enumerate(argv):
         if skip:
@@ -114,7 +120,8 @@ class PickUp:
             by_hand = run.cancelled and not stopped
             try:
                 with self.runs.hold(take):
-                    changed = [self._apply(c) for c in self._waiting(take)]
+                    rows = self._waiting(take)
+                    changed = [self._apply(c) for c in rows]
             except RushesError:  # a new run was started in between: it is the one that picks them up
                 newer = self.runs.live_for_take(take)
                 if newer is None:
@@ -123,19 +130,19 @@ class PickUp:
                     run = newer
                 continue
             if stopped or (any(changed) and not by_hand):
-                run = self._go_on(run)
+                run = self._go_on(run, set().union(*(c["touches"] for c in rows)))
             with self._lock:
                 if not any(c["state"] == "waiting" for c in self._all.get(take, [])):
                     self._working.discard(take)
                     return
 
-    def _go_on(self, run: Run) -> Run:
+    def _go_on(self, run: Run, touches: set[str]) -> Run:
         """The run again, or the one somebody else started meanwhile. The page asks what a change would make again
         while it is typed, which holds the video for a moment: that is waited for."""
         end = time.monotonic() + HELD_S
         while True:
             try:
-                return self.runs.start(run.take, run.profile, run.outdir, go_on(run.argv), "--tier" not in run.argv)
+                return self.runs.start(run.take, run.profile, run.outdir, go_on(run.argv, touches), "--tier" not in run.argv)
             except RushesError as e:
                 if newer := self.runs.live_for_take(run.take):
                     return newer

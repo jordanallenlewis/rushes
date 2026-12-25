@@ -1154,6 +1154,8 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
     kept.before_writing(ctx, st)  # the results this stage is about to write over, its own among them
     mark(ctx, st.name, "running")
     ctx._shared.setdefault("ran", set()).add(st.name)
+    if force:  # asked for by hand: a stage that keeps parts of its result makes them again
+        ctx._shared.setdefault("forced", set()).add(st.name)
     overlays.clear(ctx, st.name)  # the stage registers its overlays afresh: one it no longer places vanishes
     before = _snapshot(ctx)
     t = time.time()

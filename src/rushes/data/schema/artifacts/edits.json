@@ -159,8 +159,33 @@
         "frame": {
           "type": "number",
           "minimum": 0
+        },
+        "candidates": {
+          "type": "array",
+          "description": "words and frame of single thumbnails (candidate 1 is the first); they go over text and frame",
+          "items": {
+            "type": "object",
+            "properties": {
+              "candidate": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "text": {
+                "type": "string"
+              },
+              "frame": {
+                "type": "number",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "candidate"
+            ],
+            "additionalProperties": false
+          }
         }
       },
+      "description": "text goes on every thumbnail, frame (take time) is the picture of the first",
       "additionalProperties": false
     },
     "shorts": {

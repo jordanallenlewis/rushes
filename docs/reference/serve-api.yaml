@@ -2013,6 +2013,29 @@ paths:
         "200": {$ref: "#/components/responses/Envelope"}
         "400": {$ref: "#/components/responses/Error"}
         "409": {$ref: "#/components/responses/Error"}
+  /api/takes/{take}/thumbnails:
+    post:
+      tags: [serve]
+      summary: "Other words or another frame for one thumbnail (capability thumbnail_edits): recorded as one change, and only the thumbnails are made again. {say, changed (false: it was like that already), run (the run that makes it, or null), waiting (a run that works now takes the change up, or null)}"
+      parameters: [{$ref: "#/components/parameters/take"}, {$ref: "#/components/parameters/profile"}]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [candidate]
+              properties:
+                candidate: {type: integer, minimum: 1, maximum: 20, description: "the number of the thumbnail"}
+                text: {type: [string, "null"], maxLength: 80, description: "its words; null takes the person's own words back"}
+                frame: {type: [number, "null"], minimum: 0, description: "a moment of the recording in seconds; null takes it back"}
+                profile: {type: string}
+              additionalProperties: false
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "202": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
   /api/takes/{take}/edits:
     get:
       tags: [serve]

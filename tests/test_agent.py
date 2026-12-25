@@ -1007,6 +1007,13 @@ def _normalise(p: Path, subs: dict[str, str]) -> bytes:
             th.pop("timings", None)
             th["steps"] = sorted(th.get("steps", {}))  # which steps ran; their seconds are observations too
             t = json.dumps(th, sort_keys=True)
+        if p.name == "set.json" and p.parent.parent.name == "thumbs":
+            # the same document kept for a later change to one thumbnail; its key is made of files that name the run folder
+            kept = json.loads(t)
+            kept.pop("key")
+            kept["doc"].pop("timings", None)
+            kept["doc"]["steps"] = sorted(kept["doc"].get("steps", {}))
+            t = json.dumps(kept, sort_keys=True)
         if p.name == "utilization.json":
             # Host load and elapsed time are observations of the run, not rendered results. Keep the report shape,
             # stage names and allotted cores in the parity check while normalising its sampled measurements.

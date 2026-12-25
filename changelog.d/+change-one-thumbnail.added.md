@@ -1,0 +1,1 @@
+Outputs: change the words and the picture of each thumbnail on its own. Good frames are offered to choose from, the other thumbnails stay as they are, and new words take seconds because no frame is measured again. `edits.json` takes `thumbnail.candidates` for it; the single `text` and `frame` keep working.

@@ -48,6 +48,7 @@ from . import live_plan as live_mod
 from . import media as media_mod
 from . import pickup as pickup_mod
 from . import storyboard as story_mod
+from . import thumbnails as thumbnails_mod
 from .going import RESTARTS, Gate, Going
 from .guard import Refused, check_host, check_origin, confine, cookie_name, safe_name, token_ok
 from .runs import LIVE, Runs
@@ -1427,6 +1428,32 @@ def build_app(cfg: Config) -> Starlette:
         t, q = take_dir(request.path_params["take"]), request.query_params
         return _ok("edits compare", await anyio.to_thread.run_sync(history_mod.compare, t, q.get("a"), q.get("b")))
 
+    @handle("thumbnails change")
+    async def thumbnails_change_ep(request: Request) -> Response:
+        """The words or the frame of one thumbnail: recorded, and only the thumbnails are made again. A run that works on
+        the video takes the change up itself."""
+        body = await _small_body(request)
+        prof = profile_of(request.query_params.get("profile") or body.get("profile"))
+        take = request.path_params["take"]
+        t, run = run_dir(take, prof)
+        want = thumbnails_mod.asked(body)
+
+        def write() -> dict:
+            return {"next": thumbnails_mod.write(t, want)}
+
+        say = thumbnails_mod.said(want)
+        if (live := runs.live_for_take(take)) is not None:
+            item = pickup.add(live, "thumbnail", say, {"thumbnails"}, write)
+            return _ok("thumbnails change", {"say": say, "changed": True, "run": None, "waiting": item}, 202)
+        with runs.hold(take):
+            done = await anyio.to_thread.run_sync(write)
+        answer = {"say": say, "changed": done["next"], "run": None, "waiting": None}
+        if not done["next"]:
+            return _ok("thumbnails change", answer)
+        argv = _run_argv(t, {"profile": prof, "only": ["thumbnails"], "tier": "full"})
+        started = await anyio.to_thread.run_sync(runs.start, take, prof, run, argv, True)
+        return _ok("thumbnails change", answer | {"run": started.view()}, 202)
+
     @handle("storyboard make")
     async def storyboard_make_ep(request: Request) -> Response:
         take = request.path_params["take"]
@@ -2719,6 +2746,7 @@ def build_app(cfg: Config) -> Starlette:
         Route("/api/takes/{take}/storyboard/edits", storyboard_edits_ep, methods=["POST"]),
         Route("/api/takes/{take}/edits", edits_ep, methods=["GET"]),
         Route("/api/takes/{take}/edits", edits_step_ep, methods=["POST"]),
+        Route("/api/takes/{take}/thumbnails", thumbnails_change_ep, methods=["POST"]),
         Route("/api/takes/{take}/live", live_plan_ep, methods=["GET"]),
         Route("/api/takes/{take}/edits/compare", edits_compare_ep, methods=["GET"]),
         Route("/api/takes/{take}/storyboard/make", storyboard_make_ep, methods=["POST"]),

@@ -79,9 +79,16 @@ export interface Capabilities {
   storyboard_approval?: boolean;
   /** GET .../live: the planned edit plays before it is rendered, and a run picks up what is changed meanwhile (#1050). */
   live_edit?: boolean;
+  /** POST /api/takes/{take}/thumbnails: the words and the frame of one thumbnail (#1075). */
+  thumbnail_edits?: boolean;
   /** /api/hub and below: shared styles from the internet (#826, #827). */
   hub?: boolean;
 }
+
+/** One thumbnail changed in Outputs; null takes the person's own words or frame back. `frame`: seconds of the recording. */
+export interface ThumbnailChange { candidate: number; text?: string | null; frame?: number | null }
+/** What it did. `run`: the thumbnails are being made again; `waiting`: a run that works right now takes the change up. */
+export interface ThumbnailChanged { say: string; changed: boolean; run: Run | null; waiting: { id: string; say: string } | null }
 
 /** GET /api/ai: what a profile's [llm] could use. Report only; a key is "set or not", never its value. */
 export type AiSends = 'nothing' | 'text' | 'text and frames';

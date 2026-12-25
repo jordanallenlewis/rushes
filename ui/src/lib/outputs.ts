@@ -182,8 +182,31 @@ export function thumbnailSummary(text: string | undefined): string {
   }
 }
 
+/** A frame to choose for a thumbnail: seconds of the recording and a small picture in the run folder. */
+export interface GoodFrame { t: number; picture: string }
+/** The good frames the run offers, and a much better one that is not in the video. */
+export function goodFrames(text: string | undefined): { frames: GoodFrame[]; outside: GoodFrame | null } {
+  const ok = (f: unknown): f is GoodFrame => typeof (f as GoodFrame)?.t === 'number' && typeof (f as GoodFrame)?.picture === 'string';
+  try {
+    const doc = JSON.parse(text ?? '{}') as { frames?: unknown[]; outside?: unknown } | null;
+    return { frames: (doc?.frames ?? []).filter(ok), outside: ok(doc?.outside) ? doc.outside : null };
+  } catch {
+    return { frames: [], outside: null };
+  }
+}
+/** "1:23.4", "83.4" or "1:02:03" as seconds; null when it is no moment. */
+export function momentOf(text: string): number | null {
+  const parts = text.trim().replace(',', '.').split(':');
+  if (parts.length > 3 || !parts.every((p, i) => (i === parts.length - 1 ? /^\d+(\.\d+)?$/ : /^\d+$/).test(p))) return null;
+  return parts.reduce((sum, p) => sum * 60 + Number(p), 0);
+}
+export function momentText(t: number): string {
+  const tenths = Math.round(t * 10);
+  return `${Math.floor(tenths / 600)}:${String(Math.floor((tenths % 600) / 10)).padStart(2, '0')}.${tenths % 10}`;
+}
+
 /** What the run wrote about one thumbnail (an item of thumbnails.json). */
-export interface ThumbnailInfo { file?: string; pass?: boolean; fails?: string[]; gates?: Record<string, boolean>; needs_a_look?: boolean; needs_a_look_reasons?: string[] }
+export interface ThumbnailInfo { text?: string; take_t?: number | null; own?: ('text' | 'frame')[]; file?: string; pass?: boolean; fails?: string[]; gates?: Record<string, boolean>; needs_a_look?: boolean; needs_a_look_reasons?: string[] }
 /** The items of thumbnails.json by the path the listing uses. The run writes full paths, of any system. */
 export function thumbnailInfo(text: string | undefined): Record<string, ThumbnailInfo> {
   try {

@@ -66,6 +66,37 @@ test('outputs: a list of what the run made; the selected one is shown, exported 
   await expect(page.getByRole('tab', { name: /Outputs/ })).toHaveAttribute('aria-selected', 'true');
 });
 
+// #1075: each thumbnail has its own words and its own picture.
+test('outputs: new words and another picture for the second thumbnail leave the others', async ({ page }) => {
+  await page.goto('#/take/sample-take/talking-head/outputs');
+  await page.getByRole('navigation', { name: 'Outputs' }).getByRole('button', { name: /^Thumbnails/ }).click();
+  const srcs = () => page.locator('.grid3 img').evaluateAll((all) => all.map((img) => (img as HTMLImageElement).src));
+  const before = await srcs();
+  await page.getByRole('button', { name: 'Thumbnail 2' }).click();
+  const edit = page.getByRole('region', { name: 'Change thumbnail 2' });
+  await expect(edit.getByLabel('Words')).toHaveValue('Sample take');
+  await expect(edit.getByRole('button', { name: 'Save words' })).toBeDisabled();
+  await edit.getByLabel('Words').fill('Why ice melts');
+  await edit.getByLabel('Words').press('Enter');
+  await expect(page.getByText('Making it again')).toHaveCount(1);
+  await expect(page.getByText('Making it again')).toHaveCount(0);
+  await expect(edit.getByLabel('Words')).toHaveValue('Why ice melts');
+  await expect(edit.getByRole('button', { name: 'Put back', exact: true })).toBeVisible();
+  await expect(edit.getByRole('button', { name: /, not in the video/ })).toHaveCount(1);
+  await edit.getByRole('button', { name: 'Use the picture at 0:13.5' }).click();
+  await expect(edit.getByRole('button', { name: 'Use the picture at 0:13.5' })).toHaveAttribute('aria-pressed', 'true');
+  const after = await srcs();
+  expect([after[0], after[2]]).toEqual([before[0], before[2]]);
+  expect(after[1]).not.toBe(before[1]);
+  await page.getByRole('button', { name: 'Thumbnail 3' }).click();
+  await expect(page.getByRole('region', { name: 'Change thumbnail 3' }).getByLabel('Words')).toHaveValue('Sample take');
+  await page.getByRole('button', { name: 'Thumbnail 2' }).click();
+  await edit.getByRole('button', { name: 'Put back', exact: true }).click();
+  await expect(edit.getByLabel('Words')).toHaveValue('Sample take');
+  await edit.getByRole('button', { name: 'Put the picture back' }).click();
+  await expect(edit.getByRole('button', { name: 'Put the picture back' })).toHaveCount(0);
+});
+
 test('run switcher: every run of the take with its profile, status and time, newest first (#16)', async ({ page }) => {
   // The fixture runs are dated 2026-12-08/09; past 7 days the label turns into a date. Pin the clock so it reads "ago".
   await page.clock.install({ time: new Date('2026-12-10T12:00:00Z') });
