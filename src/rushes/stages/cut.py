@@ -2189,7 +2189,7 @@ def build_edl(
                 unfinished &= open_end(spoken_out - turned_down)
             # a sentence with made-up words after it was no ending: the noise came over it
             noise = max((k for k, s in enumerate(sents) if s["id"] in unsaid - keep_ids), default=-1)
-            trimmed = [s["id"] for s in sents[noise + 1 :] if s["id"] in unfinished - turned_down - prohibit]
+            trimmed = [s["id"] for s in sents[noise + 1 :] if s["id"] in unfinished.difference(turned_down, prohibit or ())]
             if trimmed:
                 ending = quotes.sentence(trimmed[-1], last=40)
                 warn_edges.append(
