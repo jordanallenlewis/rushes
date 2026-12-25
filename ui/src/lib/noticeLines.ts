@@ -14,12 +14,13 @@ const many = (n: string | number, one: string, more = one + 's') => `${n} ${Numb
 const and = (list: string[]) => (list.length < 2 ? list.join('') : `${list.slice(0, -1).join(', ')} and ${list.at(-1)}`);
 const slower = 'This can take longer.';
 
+const SKIN_LEFT = 'I left the skin as it is, because the tool for it wasn’t ready or didn’t work.';
 /** The jobs of rushes.toolreport: what each is to the person, where to look when a simpler tool did it, and what to say when
  *  none did. */
 const JOBS: Record<string, [what: string, look: string, none: string]> = {
   transcription: ['reading the words', 'Check the transcript.', 'I couldn’t read the words, because the tool for it didn’t work.'],
   'word alignment': ['timing each word', 'Check cuts close to a word.', 'I couldn’t time each word exactly. Check cuts close to a word.'],
-  'skin retouch': ['the skin', 'Check how your face looks.', 'I left the skin as it is, because the tool for it didn’t work.'],
+  'skin retouch': ['the skin', 'Check how your face looks.', SKIN_LEFT],
   'motion graphics': ['the graphics', 'Check how they look.', 'I couldn’t draw all the graphics. Check which ones are missing.'],
   'sound effects': ['the sound effects', 'Check how they sound.', 'I couldn’t add the sound effects.'],
   'voice clean-up': ['cleaning up your voice', 'Check how it sounds.', 'I couldn’t clean up your voice.'],
@@ -75,7 +76,7 @@ const RULES: Rule[] = [
   { on: /^no camera moves/, say: 'I kept the framing still.' },
   { on: /^no headroom/, say: 'I kept the picture still to avoid cutting off the top of your head.' },
   { on: /^analyze: no face engine/, say: 'I couldn’t look for faces, because a model is missing. The camera can’t follow you.' },
-  { on: /^skin passes every piece through unretouched/, say: 'I left the skin as it is, because a model is missing.' },
+  { on: /^skin passes every piece through unretouched/, say: SKIN_LEFT },
   { on: /^The light in this recording was measured by an older Rushes/, say: 'I didn’t even out dark and bright parts, because the light was measured by an older version.' },
   { on: /^matte: piece \S+ had a dropout on frame/, say: null }, // put back already
   { on: /^matte.*: fp16 /, say: null }, // done again more exactly: the picture is right
@@ -133,6 +134,8 @@ const RULES: Rule[] = [
   } },
   { on: /^QA repaired (.+) automatically/, say: (m) => `The final check found a problem with ${and(m[1].split(', ').map((x) => REPAIRED[x] ?? x))}. I repaired it for a second check.` },
   { on: /^expected feature (['"])(.+)\1 (?:was not used in this run|is not a known feature) \(/s, say: (m) => missing(m[2]) },
+  { on: /^(skin retouch): .+ is not ready; /, check: 'first_choice', about: true, say: 'The tool for the skin isn’t ready, so your skin may stay as it is.' }, // nothing else does these two
+  { on: /^(generated B-roll): .+ is not ready; /, check: 'first_choice', about: true, say: 'The tool for supporting clips isn’t ready, so some of them may be missing.' },
   { on: new RegExp(`^(${Object.keys(JOBS).join('|')}): .+ is not ready; `), check: 'first_choice', about: true, say: (m) => tool(m[1]) },
   { on: new RegExp(`^(?:first_choice: )?[^:]+: (${Object.keys(JOBS).join('|')}): (not done)?`), check: 'first_choice', about: true, say: (m) => (m[2] ? JOBS[m[1]][2] : tool(m[1])) },
 

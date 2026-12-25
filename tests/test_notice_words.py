@@ -178,6 +178,29 @@ def test_every_message_can_be_read_or_names_who_words_it():
     assert not lost, f"the source does not show what {lost} say: name who words it under relays in tests/data/notices.json"
 
 
+def _words_it(key: str, x: ast.expr) -> list[str]:
+    """The functions of this file that make a message ``x``, also by way of a name that holds it."""
+    rel = key.split("::")[0]
+    if isinstance(x, ast.IfExp):
+        return _words_it(key, x.body) + _words_it(key, x.orelse)
+    if isinstance(x, ast.Name):
+        held = [n for n in _own(_functions()[key]) if isinstance(n, ast.Assign | ast.NamedExpr)]
+        return [
+            f for n in held if x.id in [_name(t) for t in (n.targets if isinstance(n, ast.Assign) else [n.target])]
+            if not isinstance(n.value, ast.Name) for f in _words_it(key, n.value)
+        ]  # fmt: skip
+    if isinstance(x, ast.Call) and _name(x.func) not in PASSES_ON and f"{rel}::{_name(x.func)}" in _functions():
+        return [f"{rel}::{_name(x.func)}"]
+    return []
+
+
+def test_a_function_that_words_a_message_beside_its_sender_is_on_the_list():
+    """A relay may pass on what the list names, not whatever a new helper says."""
+    for key, sent in _sent().items():
+        for f in {f for m in sent for f in _words_it(key, m)}:
+            assert f in LIST["relays"].get(key, []), f"{key} sends what {f} says: name it under relays, with its own examples"
+
+
 def _reasons(key: str) -> list[ast.expr]:
     """The messages and reasons a function hands to whoever sends them: ``{"message": ...}``, ``{"why": ...}``, and, when
     it sends none itself, the texts it returns."""
@@ -195,6 +218,13 @@ def _reasons(key: str) -> list[ast.expr]:
             todo += [x.left, x.right]
         else:
             out.append(x)
+            if isinstance(x, ast.Name):  # a list filled on the way
+                grown = [
+                    c
+                    for c in own
+                    if isinstance(c, ast.Call) and isinstance(c.func, ast.Attribute) and _name(c.func.value) == x.id
+                ]
+                todo += [a for c in grown if c.func.attr in ("append", "extend", "insert") for a in c.args]
     return out
 
 

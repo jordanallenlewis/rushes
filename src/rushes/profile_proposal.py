@@ -79,6 +79,20 @@ def keep_what_is_asked(now: Callable[[], Any], then: Callable[[], Any], fix: str
         not_an_agent(fix)
 
 
+def keep_what_a_name_asks(name: str, extends: str, extra: list[str] | None = None) -> None:
+    """`keep_what_is_asked` for a new profile: a name that is in use, a built-in style's too, is what other profiles build
+    on, so the new one stands in its place."""
+    from .profiles import ProfileNotFound, find, load  # noqa: PLC0415
+
+    try:
+        find(name, extra)
+    except ProfileNotFound:
+        return
+    keep_what_is_asked(
+        lambda: load(name, extra, validate_it=False), lambda: load(extends, extra, validate_it=False), "choose another name"
+    )
+
+
 def write(
     prof: Any, rows: list[dict], *, provenance: str, extra: list[tuple[str, Any, str]] | None = None, reason: str = ""
 ) -> Path:

@@ -73,7 +73,7 @@ level.
 A starting level never travels in a shared profile, just as sign-off does not. How much you are asked is your say, not a
 matter of taste: somebody else's style must not make your videos without you. A shared profile starts with the level you
 chose last. The command line does not read the level; it asks nothing unless you tell it to. An agent cannot change your
-level either, not even by restoring an earlier version of the profile or importing another one over it.
+level either, not even by restoring an earlier version of the profile or putting another profile in its place.
 
 The **Co-pilot** setting is below those choices when available. Expand its report in Review for suggestions,
 earlier decisions and notes. Check for conflicts before applying a suggestion.

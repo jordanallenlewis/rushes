@@ -362,6 +362,30 @@ def test_an_agent_cannot_replace_a_level_by_a_brand_kit(tmp_path, monkeypatch):
     assert (d / "mine.toml").read_text() == now and not list(d.glob("*.bak-*"))
 
 
+@pytest.mark.parametrize("answers", [False, True])
+def test_an_agent_cannot_put_a_style_that_asks_less_in_the_place_of_another(tmp_path, monkeypatch, answers):
+    """A profile named like the built-in one is what every ``extends = "talking-head"`` of the person means from then on."""
+    from rushes import style
+    from rushes.cli import main
+
+    from .programs import set_home
+
+    set_home(monkeypatch, tmp_path / "home")
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    d = tmp_path / "home" / ".config" / "rushes" / "profiles"
+    d.mkdir(parents=True)
+    (d / "quiet.toml").write_text('extends = "talking-head"\n[review]\nlevel = "hands-off"\n')
+    (d / "mine.toml").write_text(MINE)
+    monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
+    (tmp_path / "a.json").write_text(json.dumps({"name": "talking-head", "base_profile": "quiet"}))
+    argv = ["profile", "new", *(["--answers", str(tmp_path / "a.json")] if answers else ["talking-head", "--extends", "quiet"])]
+    assert main(argv) == 2
+    with pytest.raises(RushesError, match="cannot decide what you are asked"):
+        style.import_kit(tmp_path, d, name="talking-head", extends="quiet")
+    assert not (d / "talking-head.toml").exists() and not P.load("mine").get("review.level")
+    assert main(["profile", "new", "another", "--extends", "quiet"]) == 0  # a name of its own changes nothing of theirs
+
+
 def test_an_agent_is_told_who_can_repair_a_profile_that_does_not_load(tmp_path, capsys, monkeypatch):
     from rushes.cli import main
 

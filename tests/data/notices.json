@@ -219,7 +219,7 @@
   "stages/skin.py::skin.open_here": [
    {
     "message": "skin passes every piece through unretouched: core model face-landmarker is not downloaded",
-    "say": "I left the skin as it is, because a model is missing."
+    "say": "I left the skin as it is, because the tool for it wasn’t ready or didn’t work."
    }
   ],
   "stages/thumbnails.py::_cutout_engine": [
@@ -255,7 +255,7 @@
    },
    {
     "message": "skin retouch: the first choice is not ready; rushes tools install best",
-    "say": "I couldn’t use the best tool for the skin. Check how your face looks."
+    "say": "The tool for the skin isn’t ready, so your skin may stay as it is."
    },
    {
     "message": "motion graphics: the first choice is not ready; rushes tools install best",
@@ -279,7 +279,7 @@
    },
    {
     "message": "generated B-roll: the first choice is not ready; rushes tools install best",
-    "say": "I couldn’t use the best tool for making supporting clips. Check those clips."
+    "say": "The tool for supporting clips isn’t ready, so some of them may be missing."
    },
    {
     "message": "thumbnails: the first choice is not ready; rushes tools install best",
@@ -297,7 +297,7 @@
    },
    {
     "message": "MediaPipe: skin retouch: not done (skin unavailable: no model)",
-    "say": "I left the skin as it is, because the tool for it didn’t work."
+    "say": "I left the skin as it is, because the tool for it wasn’t ready or didn’t work."
    },
    {
     "message": "some tool: transcription: not done (it gave no result); re-run it",

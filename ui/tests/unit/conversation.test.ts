@@ -84,6 +84,7 @@ describe('Agent conversation', () => {
     const reply = (id: string, ms: number, text = 'Nothing changed.', undoable = false) => ({ id, text, undoable, from: 'rushes' as const, at: new Date(ms).toISOString() });
     expect(merge([], [reply('r1', 1000), reply('r2', 2000), reply('r3', 3000, 'Done.')]).map(r => r.key)).toEqual(['r1', 'r3']);
     expect(merge([], [{ ...you, id: 'y1' }, { ...you, id: 'y2' }]).map(r => r.key)).toEqual(['y1', 'y2']); // a person may say it twice
+    expect(merge([], [{ ...reply('r1', 1000), status: 'noted' as const }, reply('r2', 2000)]).map(r => r.key)).toEqual(['r1', 'r2']); // the first adds: not applied
     expect(merge([], [reply('r1', 1000), reply('r2', 2000, 'Nothing changed.', true)]).map(r => r.key)).toEqual(['r2']); // the one that can be undone
     expect(merge([], [reply('r1', 1000, 'Cut.', true), reply('r2', 2000, 'Cut.', true)]).map(r => r.key)).toEqual(['r2']); // once it is undone, the one before it is there to undo
     expect(merge([], [reply('r1', 1000, 'Cut.', true), reply('r2', 2000, 'Cut.')]).map(r => r.key)).toEqual(['r1']);

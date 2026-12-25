@@ -338,7 +338,7 @@ export function routineLine(group: Pick<DecisionGroup, 'id' | 'name'>, count: nu
 /** Rows from the panel and the thread's messages, oldest first. A row that reads the same as the one before it is left out:
  *  of two that can be undone the newer stays, and once it is undone the older shows again. What the person said always stays. */
 export function merge<T extends { key: string; time: number; text?: string; undo?: boolean }>(items: T[], messages: ThreadMessage[]): ({ key: string; time: number } & ({ item: T; message?: never } | { message: ThreadMessage; item?: never }))[] {
-  const turns = messages.map((message) => ({ key: message.id, time: Date.parse(message.at) / 1000 || 0, message, undo: !!message.undoable, text: message.from === 'you' ? undefined : plain(message.text) }));
+  const turns = messages.map((message) => ({ key: message.id, time: Date.parse(message.at) / 1000 || 0, message, undo: !!message.undoable, text: message.from === 'you' ? undefined : plain(message.text) + (message.status === 'noted' ? ' (not applied)' : '') }));
   const all = [...items.map((item) => ({ key: item.key, time: item.time, item, undo: !!item.undo, text: item.text })), ...turns].sort((a, b) => a.time - b.time);
   const out: typeof all = [];
   for (const row of all) {

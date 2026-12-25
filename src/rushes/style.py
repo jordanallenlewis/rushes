@@ -179,13 +179,9 @@ def import_kit(folder: Path, out: Path, *, name: str, extends: str, force: bool 
         )
     if not folder.is_dir():
         raise RushesError("usage", f"brand kit folder not found: {folder}", fix="pass the folder that holds the kit")
-    if (mine := out / f"{name}.toml").exists():
-        from . import profile_proposal, profiles  # noqa: PLC0415
+    from .profile_proposal import keep_what_a_name_asks  # noqa: PLC0415
 
-        keep_as = "import it yourself, or under another --name"
-        profile_proposal.keep_what_is_asked(
-            lambda: profiles.load(str(mine), [str(out)], validate_it=False), lambda: profiles.load(extends, [str(out)]), keep_as
-        )
+    keep_what_a_name_asks(name, extends, [str(out)])
     kit = scan(folder)
     warnings: list[str] = []
     brand: dict[str, str] = {}

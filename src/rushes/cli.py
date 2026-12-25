@@ -681,10 +681,15 @@ def cmd_profile(args: argparse.Namespace) -> int:
         _out(args, proposals, json.dumps(proposals, indent=2))
         return 0
     if a == "new":
+        from .profile_proposal import keep_what_a_name_asks  # noqa: PLC0415
+
         if args.ask or args.answers:
-            from .profile_builder import save_profile, user_profiles_dir  # noqa: PLC0415
+            from .profile_builder import profile_slug, save_profile, user_profiles_dir  # noqa: PLC0415
 
             answers = _profile_builder_answers(args)
+            keep_what_a_name_asks(
+                profile_slug(answers.get("name")), str(answers.get("base_profile") or "talking-head"), args.profile_path
+            )
             dest = Path(args.dir).expanduser() if args.dir else user_profiles_dir()
             p = save_profile(answers, directory=dest)
             _out(args, {"path": str(p)}, str(p))
@@ -696,6 +701,7 @@ def cmd_profile(args: argparse.Namespace) -> int:
             from .profile_builder import user_profiles_dir  # noqa: PLC0415
 
             dest = user_profiles_dir()
+        keep_what_a_name_asks(args.name, args.extends or "talking-head", args.profile_path)
         p = P.new(args.name, args.extends or "talking-head", dest, args.description or "")
         _out(args, {"path": str(p)}, str(p))
         return 0
