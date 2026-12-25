@@ -14,11 +14,11 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import importlib
 import json
 from collections.abc import Iterator
 from typing import TYPE_CHECKING
 
-from . import hosted
 from .artifacts import read_artifact
 from .privacy import _scan, restricted, transcript_digest
 
@@ -173,6 +173,8 @@ def refusal(target: str = "api_model", ctx: Ctx | None = None, text: str | None 
     to check against, so it refuses. ``text``: the payload itself, which is checked as well (what leaves is checked,
     not only the transcript it came from); a payload holding pictures (``FRAMES_KEY``) also needs complete OCR
     coverage."""
+    # by name: whose device it is changes no cut, so `rushes.hosted` stays out of the cut's fingerprint (`rushes.cache`)
+    hosted = importlib.import_module(".hosted", __package__)
     if hosted.off():
         return hosted.WHY
     ctx = ctx or current()

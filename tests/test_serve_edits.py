@@ -240,6 +240,37 @@ def test_two_pages_never_replace_each_others_review_choices(tmp_path):
     assert note("a page of an older studio", None).status_code == 200  # it sends no rev: as before
 
 
+def test_two_people_never_replace_each_others_words_and_captions(tmp_path):
+    """One takes a word out while the other corrects a caption: the second save is refused, and goes through beside the first."""
+    from rushes.review_pack import build
+
+    from .test_feedback import _fixed_edit
+    from .test_review_pack import _write_run
+    from .test_serve_api import AUTH, make_client
+
+    take = tmp_path / "root" / "take1"
+    take.mkdir(parents=True)
+    (take / "take.mp4").write_bytes(b"\x00")
+    _write_run(take / "_rushes" / "talking-head", _fixed_edit(), [(0, 1, 30, "link-card", "docs", False)], [0])
+    build(take / "_rushes" / "talking-head", take=take)
+    c = make_client(tmp_path / "root")
+    c.headers.update(AUTH)
+    url = "/api/takes/take1/feedback"
+    pack = c.get("/api/takes/take1/review-pack").json()["data"]
+    piece, caption = next(p for p in pack["cuts"] if p.get("words")), pack["captions"][0]
+    word = {"id": piece["id"], "rev": piece["rev"], "action": "change", "words": {"out": [piece["words"][0]["ref"]]}}
+    text = {"id": caption["id"], "rev": caption["rev"], "action": "change", "text": "Corrected."}
+    seen = c.get(url).json()["data"]["rev"]
+    save = lambda rev, *d: c.post(url, params={"rev": rev}, json={"schema": "rushes.feedback/1", "decisions": list(d)})  # noqa: E731
+    first = save(seen, word)
+    assert first.status_code == 200, first.text
+    assert save(seen, text).status_code == 409
+    now = c.get(url).json()["data"]
+    assert now["decisions"] == [word]
+    assert save(now["rev"], word, text).status_code == 200
+    assert c.get(url).json()["data"]["decisions"] == [word, text]
+
+
 def test_a_save_names_its_own_version(tmp_path, monkeypatch):
     """Somebody else saves right after it: the answer still names what this page wrote, so its next save is refused."""
     from rushes import feedback
