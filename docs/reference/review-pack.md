@@ -41,9 +41,7 @@ recorded `work/edl.json` fingerprint with the current one. So a forced re-run of
 under the same key leaves its consumers fresh, as it leaves them cached. For a run from before stages recorded their
 inputs, the file's modification time against `work/edl.json` decides. Each stale file is named in `warnings`, with
 the stage that wrote it and the command that re-runs that stage (`rushes run <take> --profile <profile> --force
---only <stage>`). A Short has `stale` only when it is `true`: its stage did not finish, or any file it read (the cut,
-the captions, a card) was made again as something else since. The pack knows only what was run: when an edit or a
-setting changed after that, the command's answer (not the file) has `shorts_outdated` with why and the command to run.
+--only <stage>`).
 
 Times are seconds. `src*` is take (source) time, `out*` and `t*` are output time, and `f0`/`f1` are output frames at
 `out_fps`.

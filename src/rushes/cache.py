@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any, TypeVar
 
 from .contract import RushesError
+from .util import user_cache_dir
 
 try:
     import fcntl
@@ -134,7 +135,33 @@ def fingerprint_modules(module: str) -> dict[str, str]:
 
 
 def code_fingerprint(module: str) -> str:
-    """sha of the module and every module of the same top-level package it imports, transitively."""
+    """sha of the module and every module of the same top-level package it imports, transitively. Rushes' own are kept in
+    the user's cache until one of its source files changes: reading them all takes seconds, in every new process."""
+    if not module.startswith("rushes."):
+        return _code_fingerprint(module)
+    here, memo = Path(__file__).parent, user_cache_dir() / "code-fingerprints.json"
+    stats = [(p.as_posix(), (st := p.stat()).st_size, st.st_mtime_ns) for p in sorted(here.rglob("*.py"))]
+    files = hashlib.sha256(json.dumps(stats).encode()).hexdigest()
+    with _FINGERPRINT_LOCK:
+        if _FINGERPRINTS.get("files") != files:
+            _FINGERPRINTS.clear()
+            with contextlib.suppress(OSError, ValueError, TypeError):
+                _FINGERPRINTS.update(json.loads(memo.read_text(encoding="utf-8")))
+            if _FINGERPRINTS.get("files") != files:
+                _FINGERPRINTS.clear()
+                _FINGERPRINTS["files"] = files
+        if not isinstance(_FINGERPRINTS.get(module), str):
+            _FINGERPRINTS[module] = _code_fingerprint(module)
+            with contextlib.suppress(OSError), atomic_write(memo) as tmp:
+                tmp.write_text(json.dumps(_FINGERPRINTS), encoding="utf-8")
+        return _FINGERPRINTS[module]
+
+
+_FINGERPRINTS: dict[str, str] = {}  # "files": the source files as they are; module -> its fingerprint
+_FINGERPRINT_LOCK = threading.Lock()
+
+
+def _code_fingerprint(module: str) -> str:
     return hashlib.sha256(json.dumps(sorted(fingerprint_modules(module).items())).encode()).hexdigest()[:16]
 
 
