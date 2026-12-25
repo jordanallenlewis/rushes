@@ -914,11 +914,13 @@ class Worker:
             now = time.monotonic()
             if self._probed is not None and now - self._probed[0] <= PROBE_S:
                 return
+            from . import filters, hardware  # noqa: PLC0415
+
+            filters.sync()  # added or removed in the studio since this process started
             info = {}
             for eid, eng in self.engines().items():
                 info[eid] = {"version": eng.manifest.version, "backends": [b for b in eng.manifest.backends if eng.probe(b)]}
             mem = self._device_memory(sorted({b for e in info.values() for b in e["backends"] if b != "cpu"}))
-            from . import hardware  # noqa: PLC0415
             from .engines.ports import remote_engine_cache_material  # noqa: PLC0415
 
             for eid, eng in self.engines().items():
@@ -937,7 +939,16 @@ class Worker:
                 components = devices.worker_components(list(mem))
             except Exception:  # noqa: BLE001 - missing hardware details must not prevent work
                 pass
-            self._probed = (now, {"engines": info, "device_memory_gb": mem, "components": components})
+            lacking = ""
+            if not any(b != "cpu" for eid in filters.ENGINES for b in (info.get(eid) or {}).get("backends", ())):
+                try:
+                    lacking = filters.lacking(hardware.detect(probe_encoders=False).get("gpus") or ())
+                except Exception:  # noqa: BLE001 - only a hint
+                    pass
+            self._probed = (
+                now,
+                {"engines": info, "device_memory_gb": mem, "components": components, "graphics_filters": lacking},
+            )
 
     def health(self) -> dict:
         if self._probed is None or time.monotonic() - self._probed[0] > PROBE_S:
@@ -973,6 +984,7 @@ class Worker:
             "machine": self.machine(),
             "computer": workers.local_name(self.machine()),
             "components": probed.get("components", []),
+            "graphics_filters": probed.get("graphics_filters", ""),
             "engines": probed["engines"],
             "device_memory_gb": probed["device_memory_gb"],
             "cpu_jobs": self.cpu_jobs,

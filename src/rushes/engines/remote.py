@@ -107,6 +107,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from .. import filters
 from ..contract import RushesError
 from ..events import model_ready, tick
 from ..secrets import SECRETS
@@ -2398,12 +2399,14 @@ def wrap(
         )
         rem.outside = tuple(out)
         return _front(engine, rem, rb, backends, acc)
-    if not probe and len(cfgs) > 1:  # none can: `_unused` below warns about the first one, the record names them all
-        for c in cfgs:
-            book.idle(shared_client(c), m.id, left_out(engine, shared_client(c)), say=False)
-    rem = RemoteEngine(
-        engine, shared_client(cfgs[0]), policy=pol, notify=say, local=backends, warn=warn, resume=resume, ledger=book
-    )
+    lead, nobody = shared_client(cfgs[0]), ""
+    if not probe and len(cfgs) > 1:  # none can: `_unused` below warns about one that is on, the record names them all
+        clients = [shared_client(c) for c in cfgs]
+        for c in clients:
+            book.idle(c, m.id, left_out(engine, c), say=False)
+        if left_out(engine, lead)["code"] != "busy":  # a busy one may still be waited for
+            lead, nobody = _nobody(engine, clients)
+    rem = RemoteEngine(engine, lead, policy=pol, notify=say, local=backends, warn=warn, resume=resume, ledger=book)
     if probe:
         try:
             rem.client.health()
@@ -2431,13 +2434,13 @@ def wrap(
     except EngineError as e:
         book.idle(rem.client, m.id, left_out(engine, rem.client), say=False)
         _say_local(rem.client, m.id, e, backends)  # unreachable or refused: local backends, said once
-        _unused(m.id, acc, backends, e.kind, e.message, notices, warn)
+        _unused(m.id, acc, backends, e.kind, nobody or e.message, notices, warn)
         return engine, backends
     rb = remote_backends(engine, rem.client)
     if not rb:
         kind, why = why_not_offered(engine, rem.client)
         book.idle(rem.client, m.id, left_out(engine, rem.client), say=False)
-        _unused(m.id, _worker_gpu(engine, rem.client, acc), backends, kind, why, notices, warn)
+        _unused(m.id, _worker_gpu(engine, rem.client, acc), backends, kind, nobody or why, notices, warn)
     else:
         book.joined(rem.client, m.id)
     return _front(engine, rem, rb, backends, acc)
@@ -2550,9 +2553,23 @@ def model_missing(client: Client, models: Sequence[str]) -> dict[str, Any]:
     }
 
 
+def _needs_filters(engine_id: str, client: Client, health: Mapping[str, Any]) -> dict[str, Any] | None:
+    """`left_out`'s row for a computer that has the graphics card for skin or blur but not PyTorch, else None."""
+    how = health.get("graphics_filters")
+    if engine_id not in filters.ENGINES or how not in ("app", "pip"):
+        return None
+    name = computer_name(client)
+    fix = f"On {name}, open Rushes, then Hardware, and choose Add graphics filters"
+    if how == "pip":
+        fix = f"On {name}, run: python -m pip install 'rushes[gpu]'"
+    why = f"{name} cannot {filters.ENGINES[engine_id]} yet: it needs the graphics filters"
+    return {"code": "filters_missing", "why": why, "fix": fix}
+
+
 def left_out(engine: Engine, client: Client, error: EngineError | None = None) -> dict[str, Any]:
     """Why ``client`` makes no piece of ``engine``, for people and for the studio: ``code`` (``model_missing``,
-    ``switched_off``, ``no_answer``, ``busy``, ``version_mismatch``, ``not_offered``, ``other_pictures``), ``why`` and
+    ``switched_off``, ``no_answer``, ``busy``, ``version_mismatch``, ``filters_missing``, ``not_offered``,
+    ``other_pictures``), ``why`` and
     ``fix`` as sentences, and ``models`` when some are missing."""
     name, eid = computer_name(client), engine.manifest.id
     if models := getattr(client, "missing_models", {}).get(eid):
@@ -2576,6 +2593,8 @@ def left_out(engine: Engine, client: Client, error: EngineError | None = None) -
     gpus = [b for b in info.get("backends") or () if b != "cpu"]
     if gpus and all(b in client.cfg.off for b in gpus):
         return {"code": "switched_off", "why": f"The graphics card of {name} is switched off", "fix": "Switch it on in Hardware"}
+    if lacks := _needs_filters(eid, client, health):
+        return lacks
     why = f"{name} cannot run {eid} on a graphics card"
     return {"code": "not_offered", "why": why, "fix": f"On {name}, run: rushes doctor"}
 
@@ -2598,7 +2617,19 @@ def why_not_offered(engine: Engine, client: Client) -> tuple[str, str]:
         return "not_offered", f"the worker does not offer {m.id}"
     if info.get("version") != m.version:
         return "version_mismatch", _version_mismatch(m, info)
+    if lacks := _needs_filters(m.id, client, h):
+        return "not_offered", f"{lacks['why']}. {lacks['fix']}"
     return "not_offered", f"the worker offers {m.id} on no GPU backend"
+
+
+def _nobody(engine: Engine, clients: Sequence[Client]) -> tuple[Client, str]:
+    """Of several computers that all cannot run ``engine``: the one the notice is about, and why, those that are on
+    first. One that is switched off is never the reason while another one is on."""
+    rows = [(c, left_out(engine, c)) for c in clients]
+    rows.sort(key=lambda r: ("no_answer", "switched_off").count(r[1]["code"]))
+    first = rows[0][1]
+    said = [first["why"] + (f". {first['fix']}" if first.get("fix") else ""), *(why["why"] for _, why in rows[1:])]
+    return rows[0][0], ". ".join(said)
 
 
 def _worker_gpu(engine: Engine, client: Client, acc: str) -> str:

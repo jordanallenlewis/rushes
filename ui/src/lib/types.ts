@@ -182,10 +182,14 @@ export interface MeshState { devices: MeshDevice[]; ask: MeshPair[]; opened?: bo
 export interface NewSharingPair extends SharingPair { reached?: boolean | null; }
 /** GET /api/sharing: this computer shared on the local network; `code` while a pairing code is open (opened here only,
  * POST /api/sharing/code); `pairs` the computers paired with it; `paired` the last one, announced. */
-export interface Part { id: string; name: string; licence: string; size: number | null; download: boolean; fix?: string; }
+export interface Part { id: string; name: string; licence: string; size: number | null; download: boolean; fix?: string;
+  /** Something can be done about it on the computer that misses it. */
+  finish?: boolean; }
 export interface Preparation { state: string; message?: string; done: number; total: number; }
 export interface Readiness {
   message?: string; can_update?: boolean; step?: string; job?: Preparation; parts?: Part[];
+  /** Parts added here that can be taken away again. */
+  added?: { id: string; name: string; size: number }[];
   tasks?: { id: string; name: string; state: string; missing: string[] }[];
 }
 export interface Sharing {
