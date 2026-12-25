@@ -1,1 +1,1 @@
-A sentence or a word you take out is no longer heard as a "loud moment without words" when the speech detector missed it under an engine or a crowd. An approved storyboard leaves it out too.
+A sentence or a word you take out is no longer heard as a "loud moment without words" when the speech detector missed it under an engine or a crowd. It is not heard behind the last word before it, or in a part you put back, and an approved storyboard leaves it out too.

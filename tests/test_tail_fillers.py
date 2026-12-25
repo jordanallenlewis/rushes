@@ -75,8 +75,9 @@ def test_a_filler_with_no_room_before_it_is_heard_but_not_written(tmp_path):
 def test_a_word_of_a_dropped_sentence_under_a_kept_one_is_not_written(tmp_path):
     """Not only fillers: "Doug" overlaps the start of the kept sentence, so its lead holds most of the word."""
     spec = [("We", 8.7, 8.9), ("left.", 9.0, 9.6), ("Doug.", 12.6, 13.05), ("And", 13.0, 13.2), ("done.", 13.3, 13.9)]
-    ctx, words = _take(tmp_path, spec, [(8.7, 9.6), (12.6, 13.9)], silent=(), gaps={}, **{"cut.pre_roll": 0.35})
-    edl = build_edl(ctx)
+    ctx, words = _take(tmp_path, spec, [(8.7, 9.6), (12.6, 13.9)], silent=(), gaps={}, cut=(), **{"cut.pre_roll": 0.35})
+    ctx.w("flags.json").write_text(json.dumps({"schema": "rushes.flags/1", "flags": {"1": ["tangent"]}}))
+    edl = build_edl(ctx)  # the cut dropped it; a word a person takes out is not even heard
     assert edl["stray_words"] == [2]
     ow, src, starts = caption_stream(words, edl, [])
     assert [w[2] for w in ow] == ["We", "left.", "And", "done."] and src == [0, 1, 3, 4]

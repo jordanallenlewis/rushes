@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from typing import Callable, Protocol
 
 import numpy as np
@@ -584,6 +584,7 @@ def fit_edges(
     voice: tuple[np.ndarray, int] | None = None,
     fps: float = 0.0,
     hop: float = HOP,
+    by_hand: Collection[int] = (),
 ) -> dict:
     """Give the first piece its lead-in beat and the last its tail beat (in place), measured from the envelope:
 
@@ -595,6 +596,9 @@ def fit_edges(
       and the next scene start after the last word (``scene_end``: the next shot, often another exposure or grade,
       never shows for the last frames; the cut holds the last picture for the rest of the beat). No piece ends in the
       scene after the one its last word is in.
+
+    ``by_hand``: the words a person took out. Over something loud nobody can tell where the last word's voice ends: it ends
+    where they begin, so that none of them is heard.
 
     Returns the facts the EDL records under ``edges`` (``onset``, ``lead_s``, ``tail_s``, ``scene_start``,
     ``last_word_t1``, ``sentence_end``, ...)."""
@@ -614,11 +618,19 @@ def fit_edges(
             if c is not None and p["src0"] < c < p["src1"]:
                 p["src1"] = c  # the pause after its last word crosses a picture cut: the next shot never flashes in
     p0, pn = pieces[0], pieces[-1]
+    hand = {(w["t0"], w["t1"]) for w in words if w["i"] in by_hand}
     w0 = next((w for w in kw if w["t1"] > p0["src0"]), kw[0])
     scene = max((x for x in scene_starts if x <= w0["t0"] + 0.01), default=0.0)
     # cut speech before the first word ends where its voice does (its word time can run early), but never later than
     # the first word itself (a trim's cut ends right at the next word)
-    lo = max([scene, 0.0] + [voice_end(env, b, floor, hi=w0["t0"], hop=hop) + 0.03 for _a, b in forbidden if b <= w0["t0"]])
+    lo = max(
+        [scene, 0.0]
+        + [
+            voice_end(env, b, floor, hi=w0["t0"], hop=hop) + 0.03
+            for a, b in forbidden
+            if b <= w0["t0"] or (a < w0["t0"] and (a, b) in hand)
+        ]
+    )
     lo = min(lo, w0["t0"])
     onset = onset_back(env, w0["t0"], floor, lo=lo, hop=hop)
     p0["src0"] = max(lo, onset - max(lead_in, min_lead_s))
@@ -640,11 +652,12 @@ def fit_edges(
     wl = next((w for w in reversed(kw) if w["t0"] < pn["src1"]), kw[-1])
     ve = voice_end(env, wl["t1"], floor, hi=duration, hop=hop)
     nx = next((w for w in words[wl["i"] + 1 :] if sent_of.get(w["i"]) not in kept), None)
-    if nx is not None and nx["t0"] - wl["t1"] < 0.15 and nx["t0"] < ve:
+    if nx is not None and (nx["t0"] - wl["t1"] < 0.15 or nx["i"] in by_hand) and nx["t0"] < ve:
         ve = max(wl["t1"], nx["t0"] - 0.02)  # speech the cut removes runs straight on: the last word's voice ends where it began
     # cut speech after the last word starts where the voice does (its word time can run late): walk back to it, but
-    # never into the voice that ends the last word
-    nxt_cut = [onset_back(env, a, floor, lo=ve, hop=hop) for a, _b in forbidden if a >= wl["t1"] - 1e-6]
+    # never into the voice that ends the last word (a time that overlaps the last word starts with its end)
+    later = [max(a, wl["t1"]) for a, b in forbidden if a >= wl["t1"] - 1e-6 or (b > wl["t1"] and (a, b) in hand)]
+    nxt_cut = [onset_back(env, a, floor, lo=ve, hop=hop) for a in later]
     if any(a <= ve for a in nxt_cut) and (sounds := onset_after(env, ve + hop, floor, hop=hop)) is not None:
         # a cut word timed before the last word's voice is over, with quiet after that voice: it starts at the next sound
         nxt_cut = [max(a, sounds) if a <= ve else a for a in nxt_cut]

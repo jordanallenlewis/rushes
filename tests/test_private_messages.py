@@ -312,3 +312,20 @@ def test_what_is_drawn_from_a_private_sentence_is_not_quoted(tmp_path):
     sents = json.loads(ctx.w("sentences.json").read_text(encoding="utf-8"))["sentences"]
     text = review_pack.markdown(review_pack.without_private(pack | rows, edl, sents))
     assert "secret" not in text and text.count("open") == 6
+
+
+@pytest.mark.parametrize("how", ["scan", "by hand"])
+def test_the_notes_of_the_storyboard_do_not_quote_a_private_line(tmp_path, how):
+    from rushes.artifacts import read_artifact
+    from rushes.storyboard import bind, pins
+
+    from .test_storyboard_bind import approved, part
+
+    ctx = _cut_ctx(tmp_path, WHOLE, [*VOICE[:2], (8.0, 9.4)], 12.0, edits={"cut": [1] if how == "by hand" else []})
+    ctx.profile.values.update({**ALL, "scan.words": ["second"]})
+    doc = approved([part(1, 2.0, 6.9), part(2, 8.0, 9.4)], WHOLE)
+    words, ing = read_artifact(ctx.w("words.json"), "words"), read_artifact(ctx.w("ingest.json"), "ingest")
+    pins.write(ctx.work, bind.pins_of(doc, bind.fit(doc, words, ing)))
+    build_edl(ctx, prohibit={1} if how == "scan" else None)
+    text = (ctx.work / "followed" / "cut.json").read_text(encoding="utf-8")
+    assert "is left out" in text and "second" not in text and "Here is the" not in text

@@ -14,7 +14,7 @@ Invariants:
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from typing import Any
 
 from .. import cut_spans
@@ -38,6 +38,7 @@ class Board:
         self.private, self.cut, self.keep = private, cut, keep
         self.taken: list[list[float]] = []  # what a person left out by hand of the stretches without words (seconds)
         self.added: list[tuple[float, float, int]] = []  # what they put in: start, end, the part it plays in or after
+        self.hidden: Collection[int] = ()  # sentences no note may quote
         self.gone: dict[int, str] = {}  # approved word -> why it does not play
         self.sure = {i for a in self.parts for i in a["sure"]}
         others = {i for a in self.parts if not a.get("again") for i in a["words"]}
@@ -141,8 +142,10 @@ class Board:
         got = [(first.get(c["part"]), c["title"]) for c in (self.chapters or {}).get("chapters", [])]
         return [{"id": self.of_word[i], "title": t, "at": words[i]["t0"]} for i, t in got if i is not None]
 
-    def record(self, ctx: Any, words: list[dict], edl: dict, removed: set[int], note: str | None) -> None:
-        """What became of every part, read from the finished cut."""
+    def record(self, ctx: Any, words: list[dict], edl: dict, removed: set[int], note: str | None, hidden: Collection[int] = ()
+    ) -> None:  # fmt: skip
+        """What became of every part, read from the finished cut. ``hidden``: the sentences no note may quote."""
+        self.hidden = hidden
         body = [p for p in edl["pieces"] if not p.get("cold_open")]
         mid = lambda w: (w["t0"] + w["t1"]) / 2  # noqa: E731
         plays = {w["i"] for w in words if w["i"] not in removed and any(p["src0"] <= mid(w) < p["src1"] for p in body)}
@@ -168,7 +171,7 @@ class Board:
             else:
                 lost = [t for t in asked if t not in got]
                 why = "the video is too short for chapters, or they are too close together" if not got else (
-                    f"no room for {', '.join(lost)}: chapters must be some seconds apart")  # fmt: skip
+                    f"no room for {len(lost) if self.hidden else ', '.join(lost)}: chapters must be some seconds apart")  # fmt: skip
                 done.append(pins.row(self.chapters, "adjusted" if got else "not_possible", why))
         done += [pins.row(a) for a in self.asks if a["key"] == "end"]
         pins.record(ctx, "cut", done)
@@ -206,6 +209,8 @@ class Board:
             "its words already play in another part" if self.order[i] != k else "there is no clean cut around its words"
         )
         said = " ".join(words[j]["w"] for j in lost[:6]) + (" ..." if len(lost) > 6 else "")
+        if any(self.of_word.get(j) in self.hidden for j in lost[:6]):
+            said = "something private"
         if not any(j in plays for j in mine):
             return pins.row(a, "not_possible", why)
         return pins.row(a, "adjusted", f'"{said}" is left out: {why}')

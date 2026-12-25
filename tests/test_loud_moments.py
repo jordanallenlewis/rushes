@@ -777,12 +777,14 @@ def test_a_no_does_not_make_the_countdown_an_unfinished_ending(tmp_path, monkeyp
     assert any(p.get("loud") for p in after["pieces"])
 
 
-def test_a_no_does_not_make_a_short_word_a_leftover(tmp_path, monkeypatch):
-    after_it = [("So.", 27.0, 27.4)]
-    line = [*_said("We are going up so", 20.0, 0.35, 0.3), *after_it]
-    _, before, after = _before_and_after(tmp_path, monkeypatch, line, [3], heard=[*COUNT[:3], *after_it], loud=((14.0, 26.0),))
-    if 4 in before["kept_sentences"]:
-        assert 4 in after["kept_sentences"]
+@pytest.mark.parametrize("word", ["So.", "Uh.", "up"], ids=["a filler", "a sound", "the last word again"])
+def test_a_no_does_not_make_a_short_word_a_leftover(tmp_path, monkeypatch, word):
+    """Beside a sentence that is cut such a word goes too; beside one that nobody said it stays."""
+    line, after_it = _said("We are going up.", 20.0, 0.35, 0.3), [(word, 27.0, 27.4)]
+    _, before, after = _before_and_after(
+        tmp_path, monkeypatch, [*line, *after_it], [3], heard=[*COUNT[:3], *after_it], loud=((14.0, 26.0),)
+    )
+    assert before["kept_sentences"] == [0, 1, 2, 3, 4] and after["kept_sentences"] == [0, 1, 2, 4]
 
 
 @pytest.mark.parametrize(
@@ -870,3 +872,92 @@ def test_an_approved_loud_part_does_not_play_a_line_that_is_out(tmp_path, monkey
         else:
             assert _played(edl, 16.0, 18.28) == 0 and _played(edl, 14.0, 21.7) > 5, name
             assert row["state"] == "adjusted" and "changed by you" in row["why"], name
+
+
+def _line(text, t0, step=0.5, length=0.45):
+    return _said(text, t0, step, length)
+
+
+def _heard_everywhere(monkeypatch, spans):
+    monkeypatch.setattr("rushes.voice_activity.speech_spans", lambda _path: spans)
+
+
+@pytest.mark.parametrize("gap", [0.05, 0.16, 0.25, 0.4])
+@pytest.mark.parametrize("heard", [[], None], ids=["nobody", "no detector"])
+def test_the_last_word_does_not_ring_on_into_a_line_that_is_out(tmp_path, monkeypatch, gap, heard):
+    """Over loud sound nobody can tell where the last word ends: it ends where the line begins that a person took out."""
+    _heard_everywhere(monkeypatch, heard)
+    first = _line("We are ready now.", 1.0)
+    out = _line("Call five five five.", first[-1][2] + gap)
+    _, before, after = _before_and_after(tmp_path, monkeypatch, [*first, *out], [1], count=[], heard=heard, loud=((1.5, 14.0),))
+    assert before["kept_sentences"] == [0, 1] and after["kept_sentences"] == [0]
+    assert _played(after, out[0][1], out[-1][2]) == 0
+    assert _played(after, 1.0, first[-1][2]) == pytest.approx(1.95, abs=0.01)
+
+
+def test_word_times_that_overlap_do_not_let_a_line_back_in(tmp_path, monkeypatch):
+    first, last = _line("We are ready now.", 1.0), _line("And here we go.", 5.93)
+    out = _line("Call five five five.", 3.99)
+    out[-1] = ("five.", 5.49, 5.95)  # ends 0.02 s after the next sentence starts
+    spec = [*first, *out, *last]
+    for take_out, a, b in ((1, 3.99, 5.93), (2, 5.95, 7.8), (0, 1.0, 2.95)):
+        (tmp_path / str(take_out)).mkdir()
+        edits = {"schema": "rushes.edits/2", "cut": [take_out]}
+        _, edl = _cut(tmp_path / str(take_out), [], spec=spec, duration=10.0, edits=edits, **{"cut.end_complete_within_s": 0.0})
+        assert _played(edl, a, b) <= 1 / 30 + 1e-6, take_out  # a piece starts on the frame its first word begins in
+        assert take_out in edl["cut_sentences"]
+
+
+def test_a_part_put_back_does_not_bring_a_line_that_is_out(tmp_path, monkeypatch):
+    """Its words have no length, so their own times cover nothing of it."""
+    line = _said("Call five five five now.", 16.0, 0.5, 0.02)
+    (tmp_path / "one").mkdir()
+    edits = {"schema": "rushes.edits/2", "cut": [3], "keep_spans": ["main:15000-19500"]}
+    _, edl = _with_made_up(tmp_path / "one", monkeypatch, line, edits=edits)
+    assert _played(edl, 16.0, 18.02) == 0 and _played(edl, 18.2, 19.4) == pytest.approx(1.2, abs=0.05)
+
+
+HINT = "So, uh, we use the, uh, data, and, uh, it's basically, uh, the same."
+
+
+@pytest.mark.parametrize("line", [HINT, "Thanks for watching."], ids=["the hint", "nobody is heard"])
+def test_a_no_to_the_last_line_leaves_the_line_before_it(tmp_path, monkeypatch, line):
+    """No loud moment near: the hint in a quiet room, or a take in which nobody is heard."""
+    first = [*_line("We are here.", 1.0), *_line("We want more music.", 4.2, 0.4, 0.35)]
+    asked = _line(line, 5.9, 0.3, 0.25)
+    heard = [("", 0.0, 34.0)] if "data" in line else []
+    _heard_everywhere(monkeypatch, [(a, b) for _, a, b in heard])
+    _, before, after = _before_and_after(
+        tmp_path, monkeypatch, [], [2], count=[*first, *asked], heard=heard, loud=(), **{"cut.end_complete_within_s": 15.0}
+    )
+    assert 2 in [u["sid"] for u in before["unsure"]]
+    assert before["kept_sentences"] == [0, 1, 2] and after["kept_sentences"] == [0, 1]
+    assert after["edges"]["override"]  # the last check does not call the ending they asked for a mistake
+
+
+def test_a_no_to_the_hint_in_a_quiet_room_keeps_the_short_word_beside_it(tmp_path, monkeypatch):
+    spec = [*_line("We are here.", 1.0), *_line(HINT, 9.0, 0.3, 0.25), ("So.", 13.0, 13.4), *_line("Now we go up.", 16.0)]
+    _, before, after = _before_and_after(tmp_path, monkeypatch, [], [1], count=spec, heard=[("", 0.0, 34.0)], loud=())
+    assert before["kept_sentences"] == [0, 1, 2, 3] and [u["sid"] for u in before["unsure"]] == [1]
+    assert after["kept_sentences"] == [0, 2, 3]
+
+
+def test_no_to_every_question_beside_a_line_the_scan_dropped(tmp_path, monkeypatch):
+    words = [*_line("My number is five.", 1.0, 0.45, 0.4), *_said("Thanks for watching.", 16.0, 0.35, 0.3)]
+    edits = {"schema": "rushes.edits/2", "cut": [1]}
+    for name, loud in (("far", ((14.0, 33.0),)), ("near", ((3.0, 5.0), (14.0, 33.0)))):
+        (tmp_path / name).mkdir()
+        ctx, _ = _with_made_up(tmp_path / name, monkeypatch, words, count=[], heard=[], loud=loud)
+        (tmp_path / name / "edits.json").write_text(json.dumps(edits), encoding="utf-8")
+        edl = build_edl(ctx, prohibit={0})
+        assert edl["engine"] == "silence" and edl["scan_dropped"] == [0]
+        assert _played(edl, 0.0, 6.0) == 0 and _played(edl, 16.0, 17.0) == 0 and _played(edl, 18.0, 33.0) > 14
+
+
+def test_no_to_a_line_that_is_all_the_sound_there_is(tmp_path, monkeypatch):
+    """What is left is quiet: it plays rather than nothing."""
+    line = _line("Thanks for watching this one.", 12.0, 0.9, 0.85)
+    ctx, edl = _with_made_up(
+        tmp_path, monkeypatch, line, count=[], heard=[], loud=((12.0, 16.4),), edits={"schema": "rushes.edits/2", "cut": [0]}
+    )
+    assert _played(edl, 12.0, 16.45) == 0 and edl["runtime"] > 25
