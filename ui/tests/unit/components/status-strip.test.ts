@@ -7,7 +7,7 @@ import { summarize, type RunSummary } from '../../../src/lib/runState';
 
 const callbacks = { ontoggle: vi.fn(), onremedy: vi.fn(), onsign: vi.fn(), onreview: vi.fn(), onoutputs: vi.fn(), onresume: vi.fn() };
 const stage = (name: string, index: number) => ({ name, index, status: 'waiting', layer: 'picture', fraction: null, piece: null, pieces: null, frames: null, fps: null, eta_s: null, eta_updated: null, message: null, secs: null, cache: null, backend: null, engine: null, started: null, frame: null, previews: [], error: null, lane: null, waits_on: [], waits_known: false });
-const base: RunSummary = { kind: 'running', pill: { label: 'Running', tone: 'running' }, headline: 'Rendering the video', eta: { text: 'About 2 min left', finish: 'done around 12:30' }, warnings: 0, failure: null, finishing: false, needsYou: null };
+const base: RunSummary = { kind: 'running', pill: { label: 'Running', tone: 'running' }, headline: 'Rendering the video', eta: { text: 'About 2 min left', finish: 'done around 12:30' }, warnings: 0, failure: null, finishing: false, needsYou: null, verdict: null };
 
 describe('StatusStrip', () => {
   afterEach(cleanup);
@@ -118,7 +118,7 @@ describe('StatusStrip', () => {
     run.endError = { kind: 'gate_failed', message: 'gates failed', fix: '', detail: 'The result did not pass a quality check.', failed_checks: checks };
     const lastSecs = { cut: 10, broll: 20, matte: 300, bokeh: 120, captions: 20, render: 240, qa: 60 };
     const summary = summarize({ r: run, active: false, paused: false, lastSecs, now: 0, signoff: null, stopped: null });
-    expect(summary.pill.label).toBe('Failed · 11 checks');
+    expect(summary.pill.label).toBe('11 checks failed');
     const onremedy = vi.fn(); const onreview = vi.fn();
     render(StatusStrip, { summary, run, lastSecs, ...callbacks, detailsOpen: true, onremedy, onreview, master: true });
     expect(screen.getByRole('alert')).toHaveTextContent('11 checks failed');

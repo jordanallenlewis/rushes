@@ -1,24 +1,38 @@
 // What changed between two looks at the runs and the paired devices, as notices. Pure.
 import type { NoticeInput } from './noticeModel';
+import { waitsForBoard } from './runState';
 import type { PairedWorker, Run } from './types';
+import { checkVerdict, type Verdict } from './verdict';
 
 export interface RunNews { run: Run; kind: 'done' | 'failed' | 'answer' }
 
-const BOARD_FIRST = 'The storyboard comes first';
 /** The run stopped because it waits for a sign-off or for the storyboard (the same rule as runState.ts). */
 export function needsAnswer(run: Run): 'signoff' | 'storyboard' | null {
   const e = run.envelope?.error ?? null;
   if (!e) return null;
   if (e.kind === 'signoff' || (e.kind === 'gate_failed' && /review\.signoff|sign[- ]off/i.test(e.message))) return 'signoff';
-  if (e.kind === 'gate_failed' && ((e as { title?: string }).title === BOARD_FIRST || /storyboard/i.test(e.message))) return 'storyboard';
+  if (waitsForBoard(e as { title?: string }) || (e.kind === 'gate_failed' && /storyboard/i.test(e.message))) return 'storyboard';
   return null;
+}
+
+/** What the final check said, when that is why the run failed. */
+function failedChecks(run: Run): Verdict | null {
+  const data = run.envelope?.data as { failed_checks?: unknown[]; master?: string | null } | null | undefined;
+  return data?.failed_checks?.length ? checkVerdict({ failed: data.failed_checks.length, made: !!data.master }) : null;
+}
+
+/** How a run ended, beyond its state: what it waits for from a person, or what the final check said. */
+export function endKind(run: Run): { waits: 'signoff' | 'storyboard' | null; checks: Verdict | null } {
+  if (run.state === 'done' || run.state === 'cancelled') return { waits: null, checks: null };
+  const waits = needsAnswer(run) ?? (run.state === 'waiting' ? 'signoff' : null);
+  return { waits, checks: waits ? null : failedChecks(run) };
 }
 
 /** Runs that were going at the last look and ended since. A cancelled one is no news: somebody did that. */
 export function endedSince(before: Run[], now: Run[]): RunNews[] {
   const going = new Set(before.filter((r) => r.state === 'running' || r.state === 'paused').map((r) => r.run_id));
-  return now.filter((r) => going.has(r.run_id) && (r.state === 'done' || r.state === 'failed') && !r.argv?.includes('draft'))
-    .map((run) => ({ run, kind: run.state === 'done' ? 'done' : needsAnswer(run) ? 'answer' : 'failed' }));
+  return now.filter((r) => going.has(r.run_id) && ['done', 'waiting', 'failed'].includes(r.state) && !r.argv?.includes('draft'))
+    .map((run) => ({ run, kind: run.state === 'done' ? 'done' : run.state === 'waiting' || needsAnswer(run) ? 'answer' : 'failed' }));
 }
 
 export function runNotice(n: RunNews, name: string, open: (view: 'review' | 'run' | 'outputs' | 'storyboard') => void): NoticeInput {
@@ -29,6 +43,8 @@ export function runNotice(n: RunNews, name: string, open: (view: 'review' | 'run
     const board = needsAnswer(n.run) === 'storyboard';
     return { ...base, weight: 'card', title: `${name} waits for you`, text: board ? 'Look at the storyboard and approve it, then the edit goes on.' : 'Look at the edit and sign it off, then it goes on.', main: { label: board ? 'Open the storyboard' : 'Review', run: () => open(board ? 'storyboard' : 'review') }, later };
   }
+  const checks = failedChecks(n.run);
+  if (checks) return { ...base, weight: 'card', tone: 'error', title: name, text: `${checks.text}. The project says what they found.`, main: { label: 'See the checks', run: () => open('run') }, later };
   return { ...base, weight: 'card', tone: 'error', title: `${name} stopped`, text: 'What was finished is kept. The project says what went wrong and how to go on.', main: { label: 'See why', run: () => open('run') }, later };
 }
 

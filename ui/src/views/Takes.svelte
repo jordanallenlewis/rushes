@@ -12,6 +12,7 @@
   import { DOCS_URL, FIRST_VIDEO_URL, HOME_FILTERS, fmtBytes, homeLayout, inFilter, profileName, projectState, stateTone, type HomeFilter, type HomeLayout, type ProjectState } from '../lib/home';
   import { expiresText, projectName, tabTitle, visibleTakes, type ProjectName } from '../lib/projects';
   import { deleteProjects, hideTake, restoreProjects, type DeleteItem, type DeleteTarget } from '../lib/projectActions';
+  import { openBoard } from '../lib/openBoard';
   import { projectFromFiles } from '../lib/dropped';
   import { fmtTime } from '../lib/runModel';
   import { takeSources } from '../lib/sources';
@@ -106,8 +107,8 @@
   function act(r: Row) {
     const { t, state, profile } = r;
     if (state.action.id === 'add' || state.action.id === 'start') return app.caps.new_take ? app.go({ view: 'new', take: t.take }) : undefined;
-    if (state.action.id === 'storyboard') return app.go({ view: 'storyboard', take: t.take, profile });
-    if (state.action.id === 'watch') return app.go({ view: 'run', take: t.take, profile });
+    if (state.action.id === 'storyboard') return void openBoard(t.take, profile, r.run?.storyboard === false);
+    if (state.action.id === 'watch' || state.action.id === 'checks') return app.go({ view: 'run', take: t.take, profile });
     // a finished project opens where its video plays and can be changed; the files are one tab further
     if (state.action.id === 'review' || state.action.id === 'open') return app.go({ view: 'review', take: t.take, profile });
     return void start(t.take, profile);

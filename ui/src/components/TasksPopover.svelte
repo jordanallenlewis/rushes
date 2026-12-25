@@ -42,7 +42,7 @@
     if (confirming) confirming = null;
     else close(true);
   }
-  function go(t: TaskRow, view: 'run' | 'review' | 'outputs') {
+  function go(t: TaskRow, view: 'run' | 'review' | 'outputs' | 'storyboard') {
     close();
     app.go({ view, take: t.take, profile: t.profile });
   }
@@ -90,9 +90,10 @@
         <li class="task over" data-run={t.id} data-state={t.state}>
           <button class="open" title="Open this run" onclick={() => go(t, 'run')}>
             <span class="name">{t.name}</span>
-            <span class="meta"><i class="dot {t.state === 'done' ? 'success' : t.state === 'failed' ? 'danger' : ''}" aria-hidden="true"></i>{t.phase} {ago(t.ended, tasks.now)}</span>
+            <span class="meta"><i class="dot {t.state === 'done' ? 'success' : t.state === 'failed' && !t.waits ? 'danger' : t.waits ? 'ask' : ''}" aria-hidden="true"></i>{t.phase} {ago(t.ended, tasks.now)}</span>
           </button>
-          <button class="btn sm" onclick={() => go(t, 'review')}>Review</button>
+          {#if t.waits === 'storyboard'}<button class="btn sm" onclick={() => go(t, 'storyboard')}>Storyboard</button>
+          {:else}<button class="btn sm" onclick={() => go(t, 'review')}>Review</button>{/if}
           {#if t.state === 'done'}<button class="btn sm ghost" onclick={() => go(t, 'outputs')}>Outputs</button>{/if}
         </li>
       {/each}
@@ -119,6 +120,7 @@
   .bar { position: absolute; left: var(--s-6); right: var(--s-6); bottom: 0; height: 2px; background: var(--c-line); }
   .bar i { display: block; height: 100%; background: var(--c-text); transition: width var(--m-panel) var(--ease); }
   .dot.success { background: var(--c-success); }
+  .dot.ask { background: var(--c-text); }
   .dot.danger { background: var(--c-danger); }
   .none { margin: 0; padding: var(--s-2) var(--s-6) var(--s-4); color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); }
   @media (prefers-reduced-motion: reduce) { .bar i { transition: none; } }

@@ -100,9 +100,9 @@ describe('run summaries', () => {
     ]);
     const summary = summarize({ ...baseInput(r), active: true });
     expect(summary.kind).toBe('failed');
-    expect(summary.pill.label).toBe('Failed a check');
+    expect(summary.pill.label).toBe('1 check failed');
     expect(summary.finishing).toBe(true);
-    expect(summary.failure?.title).toBe('The final check failed');
+    expect(summary.failure?.title).toBe('1 check failed and there is no video to watch');
     expect(summary.failure?.why).toContain('blur edge width');
     expect(summary.failure?.technical.message).toBe(message);
     expect(summary.failure?.remedy?.primary.label).toBe('Re-run with softer blur');
@@ -128,11 +128,72 @@ describe('run summaries', () => {
     }
   });
 
-  it('a run that waits for the storyboard is no failure', () => {
+  it('a run that waits for the storyboard is no failure, and offers to make or to open it', () => {
+    const waits = (kind: string, title: string, message: string) => {
+      seq = 0;
+      return fold([start(['ingest', 'plan', 'cut']), begin('ingest'), done('ingest'), begin('plan'), event('error', 'plan', { kind, title, message, fix: 'look at it' }), end(false, 'plan')]);
+    };
+    const approval = 'The storyboard is waiting for your approval. Nothing heavy starts before that.';
+    const none = 'There is no storyboard yet. It comes first, before anything heavy starts.';
+    // the kind of this version, and how versions before it said the same
+    for (const [kind, title] of [['needs_answer', 'Waiting for your storyboard'], ['gate_failed', 'The storyboard comes first']]) {
+      const open = summarize(baseInput(waits(kind, title, approval)));
+      expect(open).toMatchObject({ kind: 'needs-you', failure: null, verdict: null, headline: 'Waiting for your storyboard', pill: { label: 'Waiting for you', tone: 'info' }, needsYou: { group: null, board: 'open', covers: approval } });
+      expect(summarize(baseInput(waits(kind, title, none))).needsYou?.board).toBe('make');
+      expect(summarize({ ...baseInput(waits(kind, title, none)), hasBoard: true }).needsYou?.board).toBe('open'); // made since
+      expect(phases(waits(kind, title, approval)).map((p) => p.state)).not.toContain('failed');
+    }
+    // any other failed check stays a failure
+    expect(summarize(baseInput(waits('gate_failed', 'The plan failed', 'x'))).kind).toBe('failed');
+  });
+
+  it('how the last run ended is no news of the one that has just started', () => {
     seq = 0;
-    const error = { kind: 'gate_failed', title: 'The storyboard comes first', message: 'The storyboard is waiting for your approval. Nothing heavy starts before that.', fix: 'look at it' };
-    const got = summarize(baseInput(fold([start(['plan', 'cut']), begin('plan'), event('error', 'plan', error), end(false, 'plan')])));
-    expect(got).toMatchObject({ kind: 'needs-you', failure: null, headline: 'Waiting for you to approve the storyboard', needsYou: { group: null, covers: error.message } });
+    const last = fold([start(['render']), begin('render'), event('error', 'render', { kind: 'stage_failed', message: 'x', fix: '' }), end(false, 'render')]);
+    const input = { ...baseInput(last), active: true };
+    expect(summarize({ ...input, activeRun: null })).toMatchObject({ kind: 'starting', failure: null, headline: 'Starting the run' });
+    expect(summarize({ ...input, activeRun: 'r2' }).kind).toBe('starting');
+    expect(summarize({ ...input, activeRun: 'r1' }).kind).toBe('failed'); // its own end, before its process is gone
+    expect(summarize(input).kind).toBe('failed'); // a draft, which has no events here
+  });
+
+  // #988: the headline, the panel and the status bar say one sentence
+  it('says one thing about the final check: all passed, some failed with and without a video, stopped', () => {
+    const checked = (failed: number, passed: number) => {
+      seq = 0;
+      const gates = [...Array(failed).keys()].map((n) => event('gate', 'qa', { gate: `bad_${n}`, ok: false, warn_only: false }));
+      const good = [...Array(passed).keys()].map((n) => event('gate', 'qa', { gate: `good_${n}`, ok: true, warn_only: false }));
+      const last = failed ? [event('error', 'qa', { kind: 'gate_failed', message: 'x', fix: '' }), end(false, 'qa')] : [done('qa'), end(true, null, { secs: 60 })];
+      return fold([start(['qa']), begin('qa'), ...gates, ...good, ...last]);
+    };
+    const all = summarize({ ...baseInput(checked(0, 5)), master: true });
+    expect([all.kind, all.verdict?.text, all.headline, all.pill.label]).toEqual(['done', '5 of 5 checks passed', 'Finished in 1:00 · 5 of 5 checks passed', 'Done · checks passed']);
+    const some = summarize({ ...baseInput(checked(6, 2)), master: true });
+    expect([some.headline, some.verdict?.text, some.failure?.verdict?.text]).toEqual(Array(3).fill('The video is made, but 6 checks failed'));
+    expect(some.pill.label).toBe('6 checks failed');
+    expect(summarize({ ...baseInput(checked(1, 2)), master: true }).headline).toBe('The video is made, but 1 check failed');
+    const none = summarize({ ...baseInput(checked(6, 2)), master: false });
+    expect([none.headline, none.verdict?.text]).toEqual(Array(2).fill('6 checks failed and there is no video to watch'));
+    const running = fold([start(['qa']), begin('qa')]);
+    const stopped = summarize({ ...baseInput(running), stopped: { stage: 'qa', done: 3 }, master: true });
+    expect([stopped.kind, stopped.verdict, stopped.pill.label]).toEqual(['stopped', null, 'Stopped']);
+    expect(stopped.headline).toMatch(/^Stopped · /);
+    seq = 0; // a finished run without a check claims none
+    expect(summarize(baseInput(fold([start(['cut']), begin('cut'), done('cut'), end(true, null, { secs: 60 })]))).pill.label).toBe('Done');
+  });
+
+  it('an internal error says what to do, never what the program said', () => {
+    seq = 0;
+    const message = 'KeyError: \'x\'\nTraceback (most recent call last):\n  File "/opt/x/site-packages/rushes/stages/thumbnails.py", line 3, in run';
+    const r = fold([start(['thumbnails']), begin('thumbnails'), event('error', 'thumbnails', { kind: 'internal', message, fix: 'read the traceback in state.json, then report a bug', title: 'Rushes could not create the thumbnails', detail: 'An unexpected error interrupted the edit.', reportable: true }), end(false, 'thumbnails')]);
+    const got = summarize(baseInput(r));
+    expect(got.headline).toBe('Rushes could not create the thumbnails');
+    expect(got.failure?.why).toBe('Something in Rushes went wrong here. Try this step again. If it stops again, copy the report and open an issue.');
+    expect(got.failure?.remedy?.primary).toMatchObject({ label: 'Try again', from: 'thumbnails' });
+    // recorded by a version that sent no title
+    seq = 0;
+    const old = summarize(baseInput(fold([start(['thumbnails']), begin('thumbnails'), event('error', 'thumbnails', { kind: 'internal', message, fix: '' }), end(false, 'thumbnails')])));
+    expect(`${old.headline} ${old.failure?.why}`).not.toMatch(/Traceback|KeyError|site-packages/);
   });
 
   it('recognises a sign-off hold, including signed/current/next and stale steps', () => {

@@ -1,8 +1,9 @@
-import { deviceLabel, fmtSecs, headline, leadStage, runEta } from './runModel';
+import { deviceLabel, emptyRun, fmtSecs, headline, leadStage, runEta } from './runModel';
 import type { RunView, StageStatus, StageView } from './runModel';
 import type { FailedCheck, SignoffGroupName, SignoffStatus } from './types';
 import { checkRemedy, failureTitle, remedyFor } from './remedies';
 import { stepName } from './stepNames';
+import { checkVerdict, type Verdict } from './verdict';
 import type { CheckGroup, Remedy, RemedyAction } from './remedies';
 
 export type { CheckGroup, Remedy, RemedyAction } from './remedies';
@@ -46,10 +47,11 @@ export interface PhaseView {
   secs?: number | null;
 }
 
-// A stage cut short by a cancel or a restart is stopped, not failed: it shows as unfinished.
+// A stage cut short by a cancel or a restart is stopped, not failed, and one held for the storyboard waits: both show
+// as unfinished.
 function stageStatus(stage: StageView | undefined): StageStatus {
   if (!stage) return 'waiting';
-  return stage.status === 'failed' && stage.error?.kind === 'interrupted' ? 'waiting' : stage.status;
+  return stage.status === 'failed' && (stage.error?.kind === 'interrupted' || waitsForBoard(stage.error)) ? 'waiting' : stage.status;
 }
 
 export function phases(r: RunView, lastSecs: Record<string, number> = {}): PhaseView[] {
@@ -93,7 +95,8 @@ export function phaseShares(ps: PhaseView[], floor = 0.08): number[] {
 }
 
 export function currentPhase(ps: PhaseView[]): PhaseView | null {
-  return ps.find((phase) => phase.state === 'failed' || phase.state === 'running')
+  return ps.find((phase) => phase.state === 'failed')
+    ?? ps.find((phase) => phase.state === 'running')
     ?? ps.find((phase) => phase.state === 'waiting')
     ?? ps.at(-1)
     ?? null;
@@ -107,6 +110,8 @@ export interface NeedsYou {
   covers: string;
   /** null: the storyboard waits for the person, not a sign-off. */
   group: SignoffGroupName | null;
+  /** The storyboard waits: whether there is one to open, or it has to be made first. */
+  board?: 'open' | 'make';
   steps: { group: SignoffGroupName; label: string; state: 'signed' | 'current' | 'next' | 'stale' }[];
 }
 
@@ -116,6 +121,8 @@ export interface Failure {
   groups?: CheckGroup[];
   repair?: FailedCheck;
   title: string;
+  /** What the final check says, when it is what failed. */
+  verdict?: Verdict;
   why: string;
   stoppedAt: string;
   ranSecs: number | null;
@@ -130,6 +137,8 @@ export interface RunSummary {
   kind: RunKind;
   pill: { label: string; tone: Tone };
   headline: string;
+  /** What the final check says of this run, once it has spoken: the words every place uses. */
+  verdict: Verdict | null;
   eta: { text: string; finish: string | null };
   warnings: number;
   failure: Failure | null;
@@ -254,7 +263,9 @@ function runSeconds(r: RunView): number | null {
   return r.started != null && r.lastT != null ? Math.max(0, r.lastT - r.started) : null;
 }
 
-function makeFailure(r: RunView, lastSecs: Record<string, number>): Failure | null {
+const INTERNAL = 'Something in Rushes went wrong here. Try this step again. If it stops again, copy the report and open an issue.';
+
+function makeFailure(r: RunView, lastSecs: Record<string, number>, made: boolean): Failure | null {
   const bad = r.gates.filter((gate) => !gate.ok && !gate.warn_only);
   const warns = r.gates.filter((gate) => !gate.ok && gate.warn_only);
   const errored = r.order.map((name) => r.stages[name]).find((stage) => stage?.status === 'failed' && stage.error);
@@ -267,15 +278,16 @@ function makeFailure(r: RunView, lastSecs: Record<string, number>): Failure | nu
   const error = (stageName ? r.stages[stageName]?.error : null) ?? r.endError;
   const checks = error?.failed_checks ?? [];
   const finalCheck = stageName === 'qa' && (bad.length > 0 || checks.length > 0 || error?.kind === 'gate_failed');
-  const fallback = finalCheck ? 'The final check failed' : failureTitle(stageName);
   const gates = checks.length ? checks.map((check) => check.id) : bad.map((gate) => gate.gate);
-  // #684: a final check that failed several checks says how many, not that it failed "a check"
-  const title = finalCheck && gates.length > 1 ? `${gates.length} checks failed` : error?.title && error.title.length <= 70 ? error.title : fallback;
-  const why = error?.detail || checks[0]?.sentence || (bad.length
+  const verdict = finalCheck ? checkVerdict({ failed: gates.length || null, made }) : undefined;
+  const title = verdict ? verdict.text : error?.title && error.title.length <= 70 ? error.title : failureTitle(stageName);
+  // an internal error has nothing to say that a person could use: what to do now is the next line
+  const why = error?.kind === 'internal' && !finalCheck ? INTERNAL : error?.detail || checks[0]?.sentence || (bad.length
     ? `The check for ${gateName(bad[0].gate)} did not pass.`
     : 'Rushes stopped before this part of the edit was ready.');
   return {
     title,
+    ...(verdict ? { verdict } : {}),
     why,
     stoppedAt: r.lastT == null ? '' : new Date(r.lastT * 1000).toISOString(),
     ranSecs: runSeconds(r),
@@ -307,12 +319,18 @@ function signoffHold(r: RunView, signoff: SignoffStatus | null, held: boolean): 
   return gate || (held && r.failed === 'render') ? signoffNeed(signoff) : null;
 }
 
-/** The run stopped before the first heavy step because the storyboard is not approved (review.storyboard). */
-const BOARD_FIRST = 'The storyboard comes first';
-function boardHold(r: RunView): NeedsYou | null {
+/** The step was held because a person has not approved the storyboard yet (review.storyboard). Runs of Rushes up to 0.4
+ * said it as a failed check with a title of its own. */
+export function waitsForBoard(e: { kind?: string; title?: string } | null | undefined): boolean {
+  return e?.kind === 'needs_answer' || (e?.kind === 'gate_failed' && e.title === 'The storyboard comes first');
+}
+export const BOARD_WAITS = 'Waiting for your storyboard';
+function boardHold(r: RunView, hasBoard?: boolean): NeedsYou | null {
   if (!r.ended || r.ok !== false) return null;
-  const error = r.order.map((name) => r.stages[name]?.error).find((e) => e?.kind === 'gate_failed' && e.title === BOARD_FIRST);
-  return error ? { title: 'Waiting for you to approve the storyboard', covers: error.message, group: null, steps: [] } : null;
+  const error = r.order.map((name) => r.stages[name]?.error).find(waitsForBoard) ?? (waitsForBoard(r.endError) ? r.endError : null);
+  if (!error) return null;
+  const board = (hasBoard ?? !/no storyboard yet/i.test(error.message)) ? 'open' : 'make';
+  return { title: BOARD_WAITS, covers: error.message, group: null, board, steps: [] };
 }
 
 function pieceText(stage: StageView | null): string {
@@ -335,7 +353,7 @@ const PILLS: Record<RunKind, { label: string; tone: Tone }> = {
   'needs-you': { label: 'Waiting for you', tone: 'info' },
   failed: { label: 'Failed', tone: 'danger' },
   stopped: { label: 'Stopped', tone: 'neutral' },
-  done: { label: 'Done · checks passed', tone: 'success' },
+  done: { label: 'Done', tone: 'success' },
 };
 
 export function summarize(i: {
@@ -348,12 +366,19 @@ export function summarize(i: {
   renderHeld?: boolean;
   stopped: { stage: string; done: number } | null;
   videoSecs?: number | null;
+  /** The finished video is there. */
+  master?: boolean;
+  /** Whether a storyboard was made; undefined when that is not known. */
+  hasBoard?: boolean;
+  /** The id in the events of the run that is going; null while it has written none. */
+  activeRun?: string | null;
 }): RunSummary {
-  const { r } = i;
-  const detectedFailure = makeFailure(r, i.lastSecs);
+  // a run that has just started has no events yet, and those on the page are still the last one's: how that one ended
+  // is no news of this one
+  const r = i.active && i.r.ended && i.activeRun !== undefined && i.activeRun !== i.r.run ? emptyRun() : i.r;
   // A failure seen in this run's own events outranks an older interruption read from persisted status.
-  const failure = detectedFailure;
-  const hold = boardHold(r) ?? signoffHold(r, i.signoff, !!i.renderHeld);
+  const failure = makeFailure(r, i.lastSecs, !!i.master);
+  const hold = boardHold(r, i.hasBoard) ?? signoffHold(r, i.signoff, !!i.renderHeld);
   let kind: RunKind;
   let needsYou: NeedsYou | null = null;
   if (hold) {
@@ -370,6 +395,8 @@ export function summarize(i: {
 
   const current = leadStage(r, i.lastSecs) ?? (r.current ? r.stages[r.current] : null) ?? null;
   let text = '';
+  const passed = r.gates.filter((gate) => gate.ok).length;
+  const verdict = kind === 'done' ? checkVerdict({ failed: 0, passed, total: r.gates.length, made: true }) : kind === 'failed' ? (failure?.verdict ?? null) : null;
   if (kind === 'starting') text = 'Starting the run';
   else if (kind === 'running') text = current ? `${headline(current.name, r.cutMode)}${pieceText(current)}` : 'Running';
   else if (kind === 'paused') text = current ? `Paused · ${headline(current.name, r.cutMode)}${pieceText(current)}` : 'Paused';
@@ -379,18 +406,17 @@ export function summarize(i: {
   else if (kind === 'done') {
     const parts = [`Finished in ${fmtSecs(r.secs) || '0.0s'}`];
     if (i.videoSecs != null) parts.push(`${Math.round(i.videoSecs)} s video`);
-    const passed = r.gates.filter((gate) => gate.ok).length;
-    parts.push(`${passed} of ${r.gates.length} checks passed`);
+    if (verdict?.text) parts.push(verdict.text);
     text = parts.join(' · ');
   } else text = 'Not started';
 
   const pill = { ...PILLS[kind] };
-  const failedChecks = failure?.gates.filter((gate) => gate.kind === 'failed').length ?? 0;
-  if (kind === 'failed' && failedChecks) pill.label = failedChecks > 1 ? `Failed · ${failedChecks} checks` : 'Failed a check';
+  if (verdict?.short) pill.label = kind === 'done' ? `${pill.label} · ${verdict.short}` : verdict.short;
   return {
     kind,
     pill,
     headline: text,
+    verdict,
     eta: etaView(r, i.lastSecs, i.now, kind === 'running'),
     warnings: r.gates.filter((gate) => !gate.ok && gate.warn_only).length,
     failure: hold ? null : failure,
