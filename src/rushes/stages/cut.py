@@ -2599,8 +2599,8 @@ def build_edl(
     protected = {i for i, sid in sent_of.items() if sid in keep_ids}
     dropped = trimlib.caption_only(found, words, clean_repeats=clean, protected=protected, lang=lang)
     veto = {k for t in found if t.get("why") == "veto" for k in range(t["w0"], t["w1"] + 1)}  # a person keeps these
-    half = trimlib.broken_words(words, lang, list(ctx.p("cut.filler_words") or [])) - protected - veto
     if clean:
+        half = trimlib.broken_words(words, lang, list(ctx.p("cut.filler_words") or []), guess=True) - protected - veto
         dropped |= half - (board.sure if board is not None else set())  # what the storyboard shows is written
     if board is not None:  # a broken-off word the storyboard leaves out is in no caption, also where no clean cut was possible
         half = trimlib.broken_words(words, lang, list(ctx.p("cut.filler_words") or []), unsure=True) - protected - veto

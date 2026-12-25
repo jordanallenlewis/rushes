@@ -146,7 +146,8 @@ def fit(approved: dict, words: list[dict], ingest: dict) -> list[dict]:
         agreed = {j for j, (_, like) in pairs.items() if like}
         agree = {pairs[j][0] for j in agreed}
         text = [" ".join(norm(w) for w in ws) for ws in ([light[i][0] for i in sorted(own)], [full[j][0] for j in row["words"]])]
-        row["sure"] = [j for j in row["words"] if j in agreed or (j in pairs and not is_filler(full[j][0]))]
+        whole = _written_apart(row["words"], pairs, light, full)
+        row["sure"] = [j for j in row["words"] if j in agreed | whole or (j in pairs and not is_filler(full[j][0]))]
         if sum(i in agree for i in said) < SUPPORT * len(said) and SequenceMatcher(None, *text).ratio() < SUPPORT:
             theirs = " ".join(full[j][0] for j in row["words"])
             ours = " ".join(w[0] for w in p["words"]) or p["text"]
@@ -156,6 +157,16 @@ def fit(approved: dict, words: list[dict], ingest: dict) -> list[dict]:
                 else f'the full transcript hears no words there, not "{_short(ours)}"'
             )
     return out
+
+
+def _written_apart(mine: list[int], pairs: dict[int, tuple[int, bool]], light: list, full: list) -> set[int]:
+    """The first halves of words the quick read wrote as one: "t-" of "t- test", where it heard "t-test"."""
+    said = [j for j in mine if not is_filler(full[j][0])]
+    return {
+        a
+        for a, b in zip(said, said[1:])
+        if full[a][0].endswith("-") and b in pairs and norm(light[pairs[b][0]][0]) == norm(full[a][0]) + norm(full[b][0])
+    }
 
 
 def _shown(p: dict) -> list[dict]:

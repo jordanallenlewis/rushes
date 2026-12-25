@@ -340,6 +340,34 @@ def test_a_piece_the_storyboard_hides_is_in_no_caption_where_no_clean_cut_is_pos
     assert "scho-" in said and captions == shown
 
 
+STUTTER = ["Hello there everyone.", "Here the p- problem is hard.", "And then it worked."]
+
+
+@pytest.mark.parametrize("trims", ["keep", "remove"])
+@pytest.mark.parametrize(
+    "line", ["Here the p- problem is hard.", "Here the e- economy is hard.", "We saw the scho- uh, the building."]
+)
+def test_a_stutter_the_storyboard_does_not_show_is_neither_heard_nor_written(tmp_path, trims, line):
+    """Also a known form ("e- economy"), and a piece before an "uh"."""
+    k = len(STUTTER[0].split()) + line.split().index(next(w for w in line.split() if w.endswith("-")))
+    lines, uh = [STUTTER[0], line, STUTTER[2]], "uh," in line
+    shown, said, captions = _heard_again(tmp_path, {k, k + 1} if uh else {k}, trims=trims, lines=lines)
+    assert captions == shown and "-" not in said
+    assert said == shown or uh  # the "uh" follows cut.fillers of the style
+
+
+def test_a_word_the_quick_read_wrote_as_one_is_shown():
+    """The storyboard shows "t-test", the full words are "t-" and "test": both are approved."""
+    for one, first, rest in (("t-test", "t-", "test"), ("D-Day", "D-", "Day"), ("user-friendly", "user-", "friendly")):
+        said, at = script([f"We had a {first} {rest} there."])
+        whole = [*said[:3], (one, said[3][1], said[4][2]), *said[5:]]
+        rows = bind.fit(approved([part(1, *at[0])], whole), full(said), ING)
+        assert rows[0]["sure"] == rows[0]["words"] == list(range(6))
+        gone = [w for w in whole if w[0] != one] + [(rest, said[4][1], said[4][2])]  # it heard only the second half
+        rows = bind.fit(approved([part(1, *at[0])], sorted(gone, key=lambda w: w[1])), full(said), ING)
+        assert 3 not in rows[0]["sure"]
+
+
 def test_a_sentence_a_person_brings_back_keeps_a_piece_that_could_be_a_word(tmp_path):
     _, said, captions = _heard_again(tmp_path, set(), trims="remove", back=1, lines=WHOLE)
     assert said == captions == " ".join(WHOLE)

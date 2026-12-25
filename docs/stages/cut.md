@@ -231,8 +231,10 @@ Rules first and deterministic (`src/rushes/trims.py`):
 - **False starts:** a run of at most `cut.max_false_start_words` words that the speaker restarts with the same 1-3
   words, ending on a break (a comma or dash, a 0.15 s pause or a filler). With one restarted word the run is at most
   two words ("it's the, it's basically"), so "it's cold and it's wet" is never touched.
-- **Broken-off words:** a word the recogniser marks with a hyphen ("New-") followed by a filler or by the whole word
-  ("cli- climate"). "pre- and post-war" stays.
+- **Broken-off words:** a word the recogniser marks with a hyphen, followed at once by the whole word ("cli- climate",
+  "c- can't", "the re- result") or by a filler ("the scho- uh, the building"). It goes unless it is known to be a word of
+  its own: a form that is written so ("t- test", "D- Day", "re- record", "an A- at school", "U- und Straßenbahn"), or
+  before a filler a number, a common first half or a name ("well- uh, known", "New- uh, York"). "pre- and post-war" stays.
 - **Repeated on purpose, never cut:** emphasis of any length ("very, very, very", "much, much"), digits read out
   ("5 5 5"), "again and again and again", "the year before, and the year before that", and phrases that share an opening
   but introduce different content ("we saw heat, we saw rain"). The next phrase must repeat the content words,
@@ -240,7 +242,7 @@ Rules first and deterministic (`src/rushes/trims.py`):
   A phrase that trails off on a function word ("we can open the, we can build the model") is a false start; only a number
   or a name in it is kept.
 - **Broken-off start.** A broken-off word ("fi-") goes when it is said again whole soon after and the speaker really began
-  again: the whole word follows at once ("fi- fifth"), the words before it are said again ("in the st- in the street"), or
+  again: the words before it are said again ("in the st- in the street"), or
   a new sentence starts ("a fi- It's the fifth", also "This is a fi- It's the fifth"). Only what is said again goes with
   it, and small words that say nothing alone: articles, "my" and the like, and forms of "be" and
   "have" (from a sentence that only got to "This is a", all of it). A similar word later on is
@@ -248,8 +250,8 @@ Rules first and deterministic (`src/rushes/trims.py`):
   ("co- founder", "anti- war"), numbers ("twenty- five"), and "Vor- und Nachteile".
   A transcript writes the same hyphen for a dash ("I love my car- It carries five"). So where the speaker goes back or
   starts a new sentence, only a piece that is a word in none of the languages Rushes knows goes ("fi-", "th-", "sch-").
-  Another one ("scho-") goes only when the approved storyboard did not show it either, so that what it shows is what is said. In doubt the
-  words stay.
+  Another one ("scho-"), a single letter ("the radius is r- It's really simple") and a form such as "t- test" go only when
+  there is an approved storyboard that did not show them, so that what it shows is what is said. In doubt the words stay.
   A start that only the full transcript heard, and the approved storyboard never showed, is cut whatever
   `cut.false_starts` says, unless `keep_trims` in `edits.json` keeps it; without room for a clean cut no caption shows it.
 - **Restarts without a break:** a run of at most `cut.max_restart_words` words restarted with the same first two or
