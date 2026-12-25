@@ -271,6 +271,29 @@ def test_the_map_grows_out_of_the_ground_and_nothing_shows_through(tmp_path, tex
     assert much[0] < much[-1] and much[-1] > 0.97
 
 
+@pytest.mark.parametrize(
+    "text",
+    ["The ferry leaves Stockholm and reaches Helsinki after sixteen hours.",
+     "The container ship leaves Mumbai, passes Mombasa and reaches Cape Town after eighteen days."],
+    ids=["short", "over another ocean"],
+)  # fmt: skip
+def test_far_land_does_not_come_in_a_straight_line(tmp_path, text):
+    film = trip(text, tmp_path)[0].film
+    a, b = film.trip.rises
+    for u in (0.35, 0.5, 0.6):
+        f = a + u * (b - a)
+        v = film.trip.view(f)
+        plain = np.zeros((film.h, film.w, 3), np.uint8)
+        film._plain(plain, film.stage.set.camera(f), v, f)
+        img = plain.copy()
+        film._grows(img, v, f)
+        land = np.abs(img.astype(int) - plain).max(-1) > 40
+        top = land.argmax(0)[land.any(0)]
+        top = top[top > max(0.0, v.horizon) * film.k + 3]  # there it goes on out of the picture
+        steep = np.abs(top[8:] - top[:-8]) if len(top) > 60 else np.array([9])
+        assert (steep <= 0).mean() < 0.6, u  # its far edge goes up and down
+
+
 def test_a_name_that_can_stay_never_moves(routed):
     still = [len({tuple(q) for q in np.round(n.track[:, 1:], 1).tolist()}) == 1 for n in routed.trip.names]
     assert sum(still) >= len(still) - 1

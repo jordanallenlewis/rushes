@@ -53,7 +53,7 @@ AFTER_S = 0.47  # it may come to a place so long after its name
 LAST_S = 1.55  # and to the last one, but it is there before a number is said
 COMES = 130.0  # so far it still goes on its stage
 RIM = 3.0  # of light paper round it on the map, to be found at once
-GROWS = (0.12, 0.86)  # from when to when in the rise the map comes out of the ground
+GROWS = (0.12, 0.82)  # from when to when in the rise the map comes out of the ground
 SHUT = 0.30  # of the usual exposure: the map goes by fast, and its coasts have to be seen
 READ_S = 0.45  # and a place is left no sooner than so long after it
 CRANE_S, LEAD_S = 1.15, 0.50  # the camera rises so long, and so long before the first name
@@ -737,6 +737,12 @@ class Film(film.Film):
             per *= min(1.0, math.sqrt(MOST / ((x1 - x0) * (y1 - y0) * per * per)))
             box = (float(x0), float(y0), float(x1), float(y1))
             out.append((relief.sheet(self.look, box, t.middle, per, thick, bool(t.lands)), box, per))
+        if t.rises[1] > t.rises[0]:  # when the camera rises it sees as far as the land goes
+            x = float(t.at(0.0)[0])
+            per = min(12.0 * self.k, 0.5 * out[-1][2])
+            if out[-1][1][0] > x - 175 or out[-1][1][2] < x + 175 or out[-1][1][1] > -168:
+                box = (max(-400.0, x - 175), -168.0, min(400.0, x + 175), 139.0)
+                out.append((relief.sheet(self.look, box, t.middle, per, max(thick, 1.2 / per), False), box, per))
         return out
 
     # -------------------------------------------------------------------------------------------- the land
@@ -1001,7 +1007,14 @@ class Film(film.Film):
             rings = [(q - (x0, y0)) * per for q in relief.rings_in(box, t.middle)]
             dry = (relief._filled(rings, math.ceil((x1 - x0) * per), math.ceil((y1 - y0) * per)) > 0.5).astype(np.uint8)
             deep = cv2.distanceTransform(dry, cv2.DIST_L2, 5) - cv2.distanceTransform(1 - dry, cv2.DIST_L2, 5)
-            self.far_in = (deep.astype(np.float32) / per * (1.0 if self._wet else -1.0), box, per)
+            # it does not come in straight lines where a land goes on and on
+            rng, rough = np.random.default_rng(11), np.zeros(dry.shape, np.float32)
+            for part, much in ((0.34, 0.6), (0.12, 0.3), (0.045, 0.1)):  # of what is seen
+                n = [max(4, math.ceil(q / per / (part * t.wide / t.view(b).per)) + 3) for q in dry.shape]
+                rough += much * cv2.resize(
+                    rng.uniform(-1, 1, n).astype(np.float32), dry.shape[::-1], interpolation=cv2.INTER_CUBIC
+                )
+            self.far_in = (np.dstack([deep.astype(np.float32) / per * (1.0 if self._wet else -1.0), rough]), box, per)
         return self.far_in
 
     @property
@@ -1051,13 +1064,15 @@ class Film(film.Film):
         m = v.matrix(box, per, k)
         m = np.array([[1.0, 0, 0], [0, 1.0, -first], [0, 0, 1.0]]) @ m
         size = (self.w, self.h - first)
-        here = cv2.warpPerspective(deep, m, size, flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=-1e3)
+        here = cv2.warpPerspective(deep, m, size, flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=(-1e3, 0))
+        here, rough = here[..., 0], here[..., 1]
         wide = trip.wide / v.per  # of the picture, in degrees
         cap = 0.10 * wide
         w = glide((u - GROWS[0]) / (GROWS[1] - GROWS[0]))
         y = (np.arange(first, self.h) / k - v.cy).astype(np.float32)
         z = 1 - y * math.cos(v.pitch) / np.maximum(LONG * math.sin(v.pitch) + y * math.cos(v.pitch), 1.0)
         away = (0.05 * wide * np.clip(z - 1, 0, 8))[:, None] * (1 - w)  # what is near comes first
+        away = away - 0.13 * wide * rough * (1 - w) * np.clip(z - 1, 0, 1)[:, None]
         far = np.clip(here, -0.6 * cap, cap) - cap + 2.0 * cap * w - away  # over 0 where the map is there already
         px = np.maximum(z, 0.3)[:, None] / (v.per * k) / max(0.25, math.sin(v.pitch))  # a pixel, in degrees
         sharp = np.clip(far / (1.6 * px) + 0.5, 0, 1)
