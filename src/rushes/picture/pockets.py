@@ -111,7 +111,7 @@ def _shot(alphas: Sequence[np.ndarray], rgbs: Sequence[np.ndarray], i: int) -> t
         if float(np.mean(_distance(a, b) > DIFF_LOW)) > CUT_SHARE:
             return True
         one, two = (alphas[j][::4, ::4] >= 0.5 for j in (k - 1, k))
-        return np.count_nonzero(one ^ two) > CUT_SHARE * max(1, np.count_nonzero(one | two))
+        return bool(np.count_nonzero(one ^ two) > CUT_SHARE * max(1, np.count_nonzero(one | two)))
 
     first, end = i, i + 1
     while first > 0 and not cut(first):
@@ -181,7 +181,8 @@ def settle(
                 continue
             other = alphas[k][box]
             change = _distance(now, _picture(rgbs[k], box))
-            sure = np.ones(here.shape, bool) if ours[k] is None else ~ours[k][box]
+            own = ours[k]
+            sure = np.ones(here.shape, bool) if own is None else ~own[box]
             is_subject = (other >= SURE) & sure
             seen_subject = np.where(is_subject, np.minimum(seen_subject, change), seen_subject)
             take = ~done & (is_subject | ((other < CLEAR_ALPHA) & sure)) & (change < STILL_DIFF)
