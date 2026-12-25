@@ -710,6 +710,7 @@ class Stage:
     def _figures(self, p: Pic, step: dict, f: float) -> None:
         there = [w for line in p.label.lines for w in line] if p.label else None
         other = bool(step.get("label")) and there is not None and step["label"]["words"] != there
+        other = other or bool(p.extra.get("again"))  # it would have to cross what is leaving the stage
         self.make_number(p, step["value"], step["format"], f, other)
         if step.get("label"):
             self.make_label(p, step["label"], f)
