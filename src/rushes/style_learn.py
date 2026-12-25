@@ -11,6 +11,8 @@ of correction reads them across the takes that used the profile:
   at half, or half the style's preset).
 - ``answer``: the same answer in the storyboard's conversation in each of the last ``min_takes`` videos it was given in
   proposes the settings that give it everywhere (``storyboard.strategy.habit``), so it is not asked again.
+- ``transitions``: one kind of transition answered the same way on most takes (made a straight cut, or given a style)
+  proposes ``transitions.<kind>``, with the median of the lengths.
 - ``graphics.hold``: card holds changed on most takes propose ``graphics.hold`` at the median of the takes' medians.
 
 Invariants:
@@ -37,11 +39,11 @@ from typing import Any
 
 from .contract import RushesError
 from .decision_id import digest
+from .style_say import MOVES_PRESET as FEWER_MOVES_PRESET
 
 MIN_TAKES = 3
 MIN_SHARE = 0.6
 MOVE_KIND_KEY = {"flow": ("moves.flow", False), "cut-cover": ("moves.cover_screen_cuts", False)}
-FEWER_MOVES_PRESET = {"subtle": 8, "energetic": 10}  # moves.max_per_min = 0 means the style's preset (schema text)
 SKIP_PROFILE_KEYS = frozenset({"sound.sfx_mute"})  # ids of one take's sounds: never a house-style value
 
 
@@ -125,7 +127,9 @@ def rule_profile(prof: Any, recs: list[dict], min_takes: int, min_share: float) 
     n, rows = len(recs), []
     keys = sorted({k for r in recs for k in r["profile"]} - SKIP_PROFILE_KEYS)
     for key in keys:
-        seen = [(r, r["profile"][key]) for r in recs if key in r["profile"] and not isinstance(r["profile"][key], (list, dict))]
+        whole = dict if not key.startswith("transitions.") else ()  # how a transition looks is one value
+        seen = [(r, r["profile"][key]) for r in recs if key in r["profile"]]
+        seen = [(r, v) for r, v in seen if not isinstance(v, list) and not isinstance(v, whole)]
         if not seen:
             continue
         if all(_num(v) for _, v in seen):
@@ -232,13 +236,46 @@ def rule_answers(prof: Any, recs: list[dict], min_takes: int, min_share: float) 
     return rows
 
 
-RULES = (rule_answers, rule_profile, rule_moves, rule_graphics_hold)
+def rule_transitions(prof: Any, recs: list[dict], min_takes: int, min_share: float) -> list[dict]:
+    """One kind of transition changed to the same look on most takes: that look for the kind, in every video. The way into
+    and out of a clip are two kinds; both ways between the presenter and the screen are one."""
+    n = len(recs)
+    looks: dict[str, list[tuple[str, str, float | None, list[str]]]] = {}
+    for r in recs:
+        mine: dict[str, dict[str, list[tuple[float | None, str]]]] = {}
+        for e in r["log"]:
+            for c in e.get("changes") or []:
+                v = c.get("value")
+                if c.get("path") == "transitions" and isinstance(v, dict) and v.get("join") and v.get("style"):
+                    kind = "layout" if v["join"].startswith("layout") else v["join"]
+                    mine.setdefault(kind, {}).setdefault(v["style"], []).append((v.get("duration_s"), e["id"]))
+        for kind, styles in mine.items():  # the look this take gave most of them
+            style, got = max(styles.items(), key=lambda x: len(x[1]))
+            secs = [float(s) for s, _ in got if _num(s)]
+            looks.setdefault(kind, []).append(
+                (r["take"], style, statistics.median(secs) if secs else None, sorted({i for _, i in got}))
+            )
+    rows = []
+    for kind, seen in sorted(looks.items()):
+        style, _c = Counter(s for _, s, _, _ in seen).most_common(1)[0]
+        hits = [x for x in seen if x[1] == style]
+        if not _fires(hits, n, min_takes, min_share):
+            continue
+        secs = [x[2] for x in hits if x[2] is not None]
+        new = {"style": style} | ({"duration_s": round(statistics.median(secs), 2)} if secs and style != "none" else {})
+        key, what = f"transitions.{kind}", "made straight cuts" if style == "none" else f"changed to a {style}"
+        why = f"transitions {what} on {len(hits)} of {n} takes"
+        rows.append(_row(key, prof.get(key), new, why, "transitions", [(x[0], x[3]) for x in hits], n))
+    return rows
+
+
+RULES = (rule_answers, rule_profile, rule_moves, rule_transitions, rule_graphics_hold)
 
 
 def evidence_digest(row: dict) -> str:
     if row["rule"] == "answer":  # a no holds for this answer, however many more videos give it
         return digest([row["key"], row["proposed"], "answer"])[:16]
-    return digest([row["key"], row["proposed"], row["evidence"]["takes"], row["evidence"]["decisions"]])[:16]
+    return digest([row["key"], row["proposed"], sorted(row["evidence"]["takes"]), row["evidence"]["decisions"]])[:16]
 
 
 def rejected_path(profile_name: str) -> Path:
@@ -296,7 +333,7 @@ def settled(prof: Any) -> list[dict]:
 def offer(prof: Any, take: Path) -> dict | None:
     """What to ask once in the conversation of ``take``: the answer it just gave for the third time, with the settings it
     would become. ``own``: they go into the profile in use; else into a new one called ``name``. None: nothing to ask."""
-    from .keep_style import _free_name, _own  # noqa: PLC0415
+    from .keep_style import _own, free_name  # noqa: PLC0415
     from .profiles import shared_file  # noqa: PLC0415
 
     here = answers_of(take)
@@ -312,7 +349,7 @@ def offer(prof: Any, take: Path) -> dict | None:
         if mine and not locked(prof, mine)[1] and not any(evidence_digest(r) in (no.get(r["key"]) or []) for r in mine):
             own = _own(prof) and not shared_file(Path(prof.path))
             return {"what": what, "times": MIN_TAKES, "keys": [r["key"] for r in mine], "own": own,
-                    "name": prof.name if own else _free_name(prof)}  # fmt: skip
+                    "name": prof.name if own else free_name(prof)}  # fmt: skip
     return None
 
 
@@ -329,6 +366,13 @@ def ask_again(prof: Any, whats: list[str]) -> list[str]:
     return list(keys)
 
 
+def settle(prof: Any, takes: list[Path], keys: list[str]) -> None:
+    """The person has answered about these settings another way (kept one from a finished video, or said it is for that
+    video only): the corrections made up to now are not offered as another value for them."""
+    d = propose(prof, takes)
+    remember_rejected(prof.name, [r for r in d["rows"] if r["key"] in keys and r["rule"] != "answer"])
+
+
 def propose(prof: Any, takes: list[Path], *, min_takes: int = MIN_TAKES, min_share: float = MIN_SHARE) -> dict:
     """The profile diff the corrections on ``takes`` support. Returns ``{rows, blocked_by_lock, rejected, invalid,
     takes}``; writes nothing."""
@@ -339,7 +383,9 @@ def propose(prof: Any, takes: list[Path], *, min_takes: int = MIN_TAKES, min_sha
     seen = _read(rejected_path(prof.name)).get("rejected") or {}
     rejected = [r for r in rows if evidence_digest(r) in (seen.get(r["key"]) or [])]
     rows = [r for r in rows if r not in rejected]
-    open_rows, blocked = locked(prof, rows)
+    from .style_rules import explained  # noqa: PLC0415
+
+    open_rows, blocked = locked(prof, explained(prof, rows))
     return {
         "rows": open_rows,
         "blocked_by_lock": blocked,
@@ -357,8 +403,10 @@ def text_report(d: dict) -> str:
     lines = [f"read {len(d['takes'])} take(s); a rule needs {d['min_takes']} takes and {d['min_share']:.0%} of them"]
     for r in d["rows"]:
         ev = r["evidence"]
+        lines.append(f"{r['says']}.")
+        lines += [f"  {c['says']}" for c in r["conflicts"]]
         lines.append(
-            f"{r['key']}: {j(r['current'])} -> {j(r['proposed'])} ({r['why']}; confidence {r['confidence']:.0%}; "
+            f"  {r['key']}: {j(r['current'])} -> {j(r['proposed'])} ({r['why']}; confidence {r['confidence']:.0%}; "
             f"takes {', '.join(ev['takes'])}" + (f"; decisions {', '.join(ev['decisions'])}" if ev["decisions"] else "") + ")"
         )
     lines += [f"blocked_by_lock: {r['key']} -> {j(r['proposed'])} (locked)" for r in d["blocked_by_lock"]]

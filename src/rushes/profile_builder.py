@@ -510,10 +510,55 @@ def _publish_no_replace_by_dir_fd(temporary: str, filename: str, slug: str, dire
         raise ProfileExistsError(f"Profile '{slug}' already exists") from e
 
 
+def _carried(old: str, new: str, own: set[str]) -> str:
+    """``new`` with what the file before it (``old``) holds that a draft of the studio cannot show: rules learned from
+    corrections, transitions, locks, targets, style notes, rules that are switched off, and where each came from.
+    ``own``: the keys the draft decides."""
+    from .profile_edit import _set_in_table, toml_value  # noqa: PLC0415
+
+    try:
+        was = tomllib.loads(old)
+    except tomllib.TOMLDecodeError:
+        return new
+    whence, off = was.pop("provenance", {}), (was.get("style") or {}).pop("off", {})
+    had, has = profiles.flatten(was), profiles.flatten(tomllib.loads(new))
+    lines = new.splitlines()
+
+    def put(table: str | None, name: str, value: Any) -> None:
+        nonlocal lines
+        lines = _set_in_table(lines, table, name, toml_value(value))
+
+    for key, value in had.items():
+        if key in own or key in has:
+            continue
+        table, _, name = key.rpartition(".")
+        if key in profiles.MERGED_KEYS and isinstance(value, dict):
+            for entry, x in value.items():
+                put(key, json.dumps(entry), x)
+        else:
+            put(table or None, name, value)
+    for key, value in off.items():
+        if key not in has:
+            put("style.off", json.dumps(key), value)
+    for key, why in whence.items():
+        if key in off or key not in own or (key in has and has[key] == had.get(key)):
+            put("provenance", json.dumps(key), why)
+    text = "\n".join(lines) + "\n"
+    tomllib.loads(text)
+    return text
+
+
 def save_profile(
-    given: dict[str, Any], *, overwrite: bool = False, directory: Path | None = None, keys: dict[str, Any] | None = None
+    given: dict[str, Any],
+    *,
+    overwrite: bool = False,
+    directory: Path | None = None,
+    keys: dict[str, Any] | None = None,
+    cleared: list[str] | None = None,
 ) -> Path:
-    """Atomically publish a validated draft (``build_profile``) with mode 0644 in the profiles directory."""
+    """Atomically publish a validated draft (``build_profile``) with mode 0644 in the profiles directory. ``cleared``:
+    this is a profile edited further, not another one under its name; what its file holds besides the draft stays
+    (``_carried``), without the keys the person took back in the draft."""
     text = build_profile(given, keys)
     slug = profile_slug(given.get("name"))
     root = (directory or user_profiles_dir()).expanduser()
@@ -521,6 +566,9 @@ def save_profile(
     root = root.resolve()
     filename = f"{slug}.toml"
     candidate = root / filename
+    if overwrite and cleared is not None and candidate.is_file() and not candidate.is_symlink():
+        own = {*_overrides(_normalise(given)), *(keys or {}), *cleared, "name", "description", "extends"}
+        text = _carried(candidate.read_text(encoding="utf-8"), text, own)
     if overwrite and candidate.is_file() and not candidate.is_symlink():
         from .profile_history import snapshot  # noqa: PLC0415
 

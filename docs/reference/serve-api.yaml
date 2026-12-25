@@ -200,6 +200,7 @@ paths:
                 answers: {type: object, additionalProperties: true}
                 set: {type: object, description: "capability profile_keys: reviewed keys (rushes.setkeys) written after the answers, each text, a number or a boolean", additionalProperties: {oneOf: [{type: string}, {type: number}, {type: boolean}]}}
                 overwrite: {type: boolean, default: false}
+                cleared: {type: array, items: {type: string}, description: "with overwrite: the same profile edited further. What its file holds that a draft cannot show (rules, transitions, locks, targets, notes) stays, without these keys, which the person took back"}
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "400": {$ref: "#/components/responses/Error"}
@@ -905,7 +906,7 @@ paths:
   /api/profiles/{profile}/learn:
     get:
       tags: [cli]
-      summary: "rushes profile learn <profile> --takes <the takes under this server's root with a run of it> --json: {rows: [{key, current, proposed, why, rule, evidence, confidence}], blocked_by_lock, rejected, invalid, takes, settled: [{what, about, values}] (questions your answers settled), own (the rows can be written: your own profile, not a built-in)}; writes nothing"
+      summary: "rushes profile learn <profile> --takes <the takes under this server's root with a run of it> --json: {rows: [{key, label, says (one plain sentence with its number), current, proposed, why, rule, evidence, confidence, conflicts: [{kind: rule|off|notes|target|lock, says}] (the older rules it goes against)}], blocked_by_lock, rejected, invalid, takes, settled: [{what, about, values}] (questions your answers settled), own (the rows can be written: your own profile, not a built-in), copy_name (a free name for a copy of one that is not)}; writes nothing"
       parameters: [{$ref: "#/components/parameters/profile_path"}]
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
@@ -947,6 +948,45 @@ paths:
                   type: array
                   description: "with write: the approved rows, written as they are"
                   items: {type: object, additionalProperties: false, required: [key, value], properties: {key: {type: string}, value: {type: [string, number, boolean]}, phrase: {type: string}}}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+  /api/profiles/{profile}/rules:
+    get:
+      tags: [cli]
+      summary: "rushes profile rules <profile> [--keys K ...] --json (capability style_rules): what the person's own profile says, newest first {profile, own, notes, rules: [{key, label, says (one plain sentence), value, on (false: switched off), else (what holds without it), from, at (the day), state: locked|ai|fixed, edit: {kind: number|switch|choice|join|text, ...} or null, undo (what undoing brings back) or null}]}; with keys also settings: [{key, value, says, edit, state}] for these settings, own or not. Writes nothing"
+      parameters:
+        - {$ref: "#/components/parameters/profile_path"}
+        - {name: keys, in: query, schema: {type: string}, description: "settings, comma-separated"}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+    post:
+      tags: [cli]
+      summary: "rushes profile rules <profile> --set K=V --off K --on K --undo K --remove K --lock-keys K --unlock-keys K: change rules, all in one step of the profile's history. Answers the list as GET does, with changed, saved (the values that hold now), own_keys (those the file itself says) and undo (the version from before). off keeps the value; undo puts back what each rule was before its own last change. Your own profile only, only reviewed settings, never by an agent"
+      parameters: [{$ref: "#/components/parameters/profile_path"}]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                set: {type: object, additionalProperties: true, description: "setting -> value; a transition is {style, duration_s}"}
+                off: {type: array, items: {type: string}}
+                on: {type: array, items: {type: string}}
+                undo: {type: array, items: {type: string}}
+                remove: {type: array, items: {type: string}}
+                lock: {type: array, items: {type: string}}
+                unlock: {type: array, items: {type: string}}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+  /api/profiles/{profile}/export:
+    get:
+      tags: [cli]
+      summary: "What rushes profile export writes (capability style_rules), for the page to save: {file, text, lock_file, lock, left_out: [{key, label, why}]}. A built-in is refused; writes nothing"
+      parameters: [{$ref: "#/components/parameters/profile_path"}]
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "400": {$ref: "#/components/responses/Error"}
@@ -2064,7 +2104,7 @@ paths:
   /api/takes/{take}/keep:
     get:
       tags: [cli]
-      summary: "rushes keep <take> --profile P --json (capability keep): what the person could keep from the finished video {rows: [{key, label, was, now, why, current, proposed, answer}], ask (accepted, something to keep, not answered or closed), accepted, own (false: a built-in, only a copy can be saved), copy_name, rev, blocked_by_lock, picture}; writes nothing"
+      summary: "rushes keep <take> --profile P --json (capability keep): what the person could keep from the finished video {rows: [{key, label, says (one plain sentence with its number), conflicts: [{kind, says}], repeated: {times, of} (made in that many videos), was, now, why, current, proposed, answer}], locked: [{key, label, says}], ask (accepted, something to keep, not answered or closed), accepted, own (false: a built-in, only a copy can be saved), copy_name, rev, blocked_by_lock, picture}; writes nothing"
       parameters: [{$ref: "#/components/parameters/take"}, {$ref: "#/components/parameters/profile"}]
       responses:
         "200": {$ref: "#/components/responses/Envelope"}

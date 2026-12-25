@@ -718,6 +718,8 @@ def cmd_profile(args: argparse.Namespace) -> int:
             "\n".join(f"{k:<32} {json.dumps(x):<30} {json.dumps(y)}" for k, x, y in rows) or "identical",
         )
         return 0
+    if a == "rules":  # --set is the rule to write here, not a value for this once
+        return _profile_rules(args, P.load(args.name, args.profile_path, args.hardware))
     prof = P.load(args.name, args.profile_path, args.hardware, args.set, validate_it=(a != "validate"))
     if a == "notes":
         return _profile_notes(args, prof)
@@ -828,6 +830,46 @@ def _profile_notes(args: argparse.Namespace, prof) -> int:  # noqa: ANN001 - rus
         _out(args, d, "\n".join([*said, f"wrote {len(said)} key(s) into {d['file']}"]))
         return 0
     _out(args, d, style_notes.text_report(d), warnings=d["warnings"])
+    return 0
+
+
+RULE_CHANGES = ("off", "on", "undo", "remove", "lock", "unlock")  # `profile rules` flags that name rules
+
+
+def _profile_rules(args: argparse.Namespace, prof) -> int:  # noqa: ANN001 - rushes.profiles.Profile
+    """``rushes profile rules``: every rule of your own profile as a sentence; set one, switch it off or on, undo it."""
+    import tomllib  # noqa: PLC0415
+
+    from . import profile_history, style_rules  # noqa: PLC0415
+    from . import profiles as P  # noqa: PLC0415
+
+    names = {f: [k.strip() for k in (getattr(args, f"rule_{f}") or "").split(",") if k.strip()] for f in RULE_CHANGES}
+    values = {}
+    for given in args.set:
+        key, eq, text = given.partition("=")
+        if not eq:
+            raise RushesError("usage", f"--set needs key=value, got {given!r}", fix="--set captions.size=0.06")
+        try:
+            values[key.strip()] = tomllib.loads(f"v = {text}")["v"]
+        except tomllib.TOMLDecodeError:
+            values[key.strip()] = text
+    done = None
+    if values or any(names.values()):
+        done = style_rules.change(prof, set_=values, **names)
+        path = str(prof.path)
+        prof = P.load(args.name, args.profile_path, args.hardware)
+    d = style_rules.rules(prof)
+    if args.keys:
+        d["settings"] = style_rules.settings(prof, args.keys)
+    if done:
+        named = [k for k in done["changed"] if k in prof.values]
+        d |= {
+            "changed": done["changed"],
+            "saved": {k: prof.get(k) for k in named},
+            "undo": len(profile_history.versions(Path(path))),
+        }
+        d["own_keys"] = [r["key"] for r in d["rules"] if r["on"] and r["key"] in named]
+    _out(args, d, style_rules.text_report(d))
     return 0
 
 
@@ -1035,6 +1077,7 @@ def _profile_learn(args: argparse.Namespace, prof) -> int:  # noqa: ANN001 - rus
         d["own"] = bool(profile_proposal.target(prof))
     except RushesError:
         d["own"] = False
+    d["copy_name"] = keep_style.free_name(prof)
     if args.reject:
         drop = profile_proposal.select(d["rows"], args.reject)
         style_learn.remember_rejected(prof.name, drop)
@@ -3077,7 +3120,7 @@ def build_parser() -> argparse.ArgumentParser:
     there = hub.offered()
     about = "your profiles, and shared styles: list, show, explain, create, find, get, publish"
     p = sub.add_parser("profile", help=about if there else "your profiles: list, show, explain, create, export, import")
-    actions = ["list", "show", "explain", "diff", "validate", "new", "suggest", "schema", "notes", "learn"]
+    actions = ["list", "show", "explain", "diff", "validate", "new", "suggest", "schema", "notes", "learn", "rules"]
     p.add_argument("action", choices=hub_cli.Actions([*actions, "history", "restore", "export", "import"]))
     p.add_argument("name", nargs="?")
     p.add_argument(
@@ -3094,7 +3137,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--profile-path", action="append", default=[])
     p.add_argument("--hardware")
     p.add_argument("--set", action="append", default=[])
-    p.add_argument("--keys", nargs="+", help="explain: only these keys/sections")
+    p.add_argument("--keys", nargs="+", help="explain: only these keys/sections; rules: also how these settings can be set")
     p.add_argument("--extends", help="new: base profile (default talking-head)")
     p.add_argument(
         "--dir", help="new, import: destination folder (hand-written default: ./profiles; --ask and import: user profiles)"
@@ -3132,6 +3175,17 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="NAME",
         help="learn --write: into a new profile of this name, built on this one" + hub_cli.as_help(),
     )
+    for flag, what in (
+        ("off", "switch these rules off; each keeps its value"),
+        ("on", "switch them on again"),
+        ("undo", "put back what each was before its last change"),
+        ("remove", "take these rules out"),
+        ("lock-keys", "no suggestion may change these settings"),
+        ("unlock-keys", "suggestions may change them again"),
+    ):
+        p.add_argument(
+            f"--{flag}", dest=f"rule_{flag.removesuffix('-keys')}", metavar="KEYS", help=f"rules: {what} (comma-separated)"
+        )
     p.add_argument("--ask-again", metavar="WHAT", help="learn: ask about this again in the storyboard (look, sound)")
     p.add_argument("--takes", nargs="+", help="learn: take folders to read (default: ./ and its folders with a run)")
     p.add_argument("--min-takes", type=int, default=3, help="learn: a rule fires on at least this many takes")

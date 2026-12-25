@@ -68,9 +68,33 @@ Answers in the storyboard's conversation count too: the same answer about the ca
 becomes a row ([Stop being asked the same thing](agent-panel.md#stop-being-asked-the-same-thing)). `--as NAME` writes the
 rows into a new profile built on this one, and `--ask-again sound` takes such an answer out again.
 
-In the studio, the same rows come to you: after you apply feedback in Review, a quiet "Make this part of your style?"
-offer lists them with the takes behind each, with Accept and "Not this" per row (a built-in profile offers only "Not
-this": duplicate it to keep the change). The Style tab in Profiles shows them too.
+In the studio, the same rows come to you: after you apply feedback in Review, "Make this part of your style?" says each
+one as a sentence ("Captions 64 px high instead of 80"), with the videos you did it in. **Every video** writes it into your
+style, **Only this video** leaves the style alone and is not asked again for the same videos. With a built-in style, the
+first answer makes your own copy. The Style tab in Profiles shows the same rows.
+
+### See, change and undo your rules
+
+Every setting your own profile holds is a rule. The Style tab lists them, one sentence each, with where each came from and
+when. You can change a rule, switch it off (it keeps its value; what your style builds on holds meanwhile), take it out,
+lock it, or undo its last change. Undo is about that one rule: the others stay as they are.
+
+```sh
+rushes profile rules my-style
+rushes profile rules my-style --set captions.size=0.06
+rushes profile rules my-style --off moves.max_per_min
+rushes profile rules my-style --undo captions.size
+```
+
+```text
+on  Captions 65 px high  [captions.size = 0.06]
+      changed by you, 2026-12-25; undo brings back: Captions 54 px high
+OFF At most 4 camera moves a minute  [moves.max_per_min = 4]
+      learned from your corrections, 2026-12-20; undo brings back: At most 4 camera moves a minute
+```
+
+Before you accept a suggestion you see the older rule it goes against: a rule it would replace or that you switched off, a
+wish in your style notes, or a target of the style it would keep out of reach. A locked setting is named, not offered.
 
 ### Keep choices from a finished video
 
@@ -91,6 +115,8 @@ picture can show them.
 - **Nothing about the video's subject.** Only settings that are on or off, a number, or one of a fixed list of words.
   Titles, names, tags, your own word lists and a track you picked stay with the video. The length of one card or one
   camera move you took out counts only when you did the same to at least three of them.
+- **One sentence each**, with its number in the pixels of this video, and the older rule it would replace. When you made
+  the same change in several videos, it says in how many.
 - **Last one wins.** A setting you changed three times is listed once, with the value the video was finished with.
 - **Nothing without an answer.** Closing the question saves nothing. It does not come back for this video, but you can
   open it again on the Outputs page or with `rushes keep`.

@@ -14,6 +14,7 @@ import json
 import math
 import mimetypes
 import os
+import re
 import secrets
 import shutil
 import subprocess
@@ -485,20 +486,23 @@ def build_app(cfg: Config) -> Starlette:
 
         body = await _body(request)
         if "answers" in body:
-            unknown = sorted(set(body) - {"answers", "overwrite", "set"})
+            unknown = sorted(set(body) - {"answers", "overwrite", "set", "cleared"})
             if unknown:
                 raise RushesError(
-                    "usage", f"unknown profile save field {unknown[0]!r}", fix="send answers, overwrite and set only"
+                    "usage", f"unknown profile save field {unknown[0]!r}", fix="send answers, overwrite, set and cleared only"
                 )
         answers = body.get("answers", body)
         keys = body.get("set") if "answers" in body else None
         overwrite = body.get("overwrite", False)
         if not isinstance(overwrite, bool):
             raise RushesError("usage", "overwrite must be true or false", fix='send "overwrite": true or false')
+        cleared = body.get("cleared") if "answers" in body else None
+        if cleared is not None and not (isinstance(cleared, list) and all(isinstance(k, str) for k in cleared)):
+            raise RushesError("usage", "cleared is a list of settings", fix='send "cleared": []')
         if answers is body and "overwrite" in answers:
             answers = {key: value for key, value in answers.items() if key != "overwrite"}
         try:
-            path = save_profile(answers, overwrite=overwrite, keys=keys)
+            path = save_profile(answers, overwrite=overwrite, keys=keys, cleared=cleared)
         except ProfileExistsError as e:
             raise RushesError("locked", str(e), fix='send "overwrite": true to replace it') from e
         except ProfileBuilderError as e:
@@ -592,6 +596,61 @@ def build_app(cfg: Config) -> Starlette:
             argv += [f"--ask-again={','.join(keys['ask_again'])}"] if keys["ask_again"] else []
             argv += [f"--as={_text(body['name'], 'name')}"] if keys["accept"] and body.get("name") is not None else []
         return await cli(argv)
+
+    @handle("profile rules")
+    async def profile_rules_ep(request: Request) -> Response:
+        """The rules of a profile; a POST changes some. Each change is one step of the profile's history."""
+        from ..profile_edit import toml_value  # noqa: PLC0415
+
+        prof = profile_of(request.path_params["profile"])
+        argv = ["profile", "rules", prof, "--json", *profile_flags()]
+        keys = [k for k in (request.query_params.get("keys") or "").split(",") if k]
+        name = re.compile(r"[a-z][a-z0-9_]*(\.[a-z0-9_]+)+")
+        if not all(name.fullmatch(k) for k in keys):
+            raise RushesError("usage", "keys are names of settings", fix="?keys=captions.size,cut.max_pause")
+        if request.method == "GET":
+            return await cli([*argv, *(["--keys", *keys] if keys else [])])
+        body = await _small_body(request)
+        lists = ("off", "on", "undo", "remove", "lock", "unlock")
+        if unknown := sorted(set(body) - {"set", *lists}):
+            raise RushesError(
+                "usage", f"unknown field {unknown[0]!r}", fix='send {"set": {"captions.size": 0.06}} or {"off": [...]}'
+            )
+        values, named = body.get("set") or {}, {k: body.get(k) or [] for k in lists}
+        if not isinstance(values, dict) or not all(isinstance(v, list) for v in named.values()):
+            raise RushesError(
+                "usage", "set is an object, the others are lists of settings", fix='send {"off": ["captions.size"]}'
+            )
+        if not all(isinstance(k, str) and name.fullmatch(k) for k in [*values, *(k for v in named.values() for k in v)]):
+            raise RushesError("usage", "a rule is named by its setting", fix="use the keys GET lists")
+        if not values and not any(named.values()):
+            raise RushesError("usage", "nothing to change", fix='send {"set": {...}} or {"undo": [...]}')
+        for k, v in values.items():
+            argv.append(f"--set={k}={toml_value(v)}")
+        flags = {"lock": "lock-keys", "unlock": "unlock-keys"}
+        argv += [f"--{flags.get(k, k)}={','.join(v)}" for k, v in named.items() if v]
+        return await cli(argv)
+
+    @handle("profile export")
+    async def profile_export_ep(request: Request) -> Response:
+        """The two files ``rushes profile export`` writes, for the page to save; nothing is written here."""
+        from .. import share  # noqa: PLC0415
+        from ..profiles import load  # noqa: PLC0415
+        from ..style_say import name  # noqa: PLC0415
+
+        prof = profile_of(request.path_params["profile"])
+
+        def make() -> dict:
+            made = share.export(load(prof, profile_dirs()))
+            return {
+                "file": f"{made.slug}{share.SUFFIX}",
+                "text": made.shared.text(),
+                "lock_file": share.lock_name(made.slug, made.shared.share["version"]),
+                "lock": made.lock,
+                "left_out": [{"key": x.key, "label": name(x.key), "why": x.why} for x in made.left_out],
+            }
+
+        return _ok("profile export", await anyio.to_thread.run_sync(make))
 
     @handle("profile notes")
     async def profile_notes_ep(request: Request) -> Response:
@@ -2689,6 +2748,8 @@ def build_app(cfg: Config) -> Starlette:
         Route("/api/profiles/{profile}/restore", profile_restore_ep, methods=["POST"]),
         Route("/api/profiles/{profile}/learn", profile_learn_ep, methods=["GET", "POST"]),
         Route("/api/profiles/{profile}/notes", profile_notes_ep, methods=["POST"]),
+        Route("/api/profiles/{profile}/rules", profile_rules_ep, methods=["GET", "POST"]),
+        Route("/api/profiles/{profile}/export", profile_export_ep),
         Route("/api/takes/{take}/files", take_files_ep),
         Route("/api/takes/{take}/name", project_name_ep, methods=["POST"]),
         Route("/api/takes/{take}/delete", project_delete_ep, methods=["POST"]),

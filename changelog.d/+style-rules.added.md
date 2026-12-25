@@ -1,0 +1,1 @@
+The Style tab of a profile lists every rule of your style as one plain sentence, with where it came from and when. Change one, switch it off, lock it or undo it without touching the others; `rushes profile rules` does the same.

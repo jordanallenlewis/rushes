@@ -561,7 +561,10 @@ def test_cli_asks_in_a_terminal(world, capsys, monkeypatch, typed, saved):
     monkeypatch.setattr("sys.stdin.isatty", lambda: True, raising=False)
     assert main(["keep", str(ctx.take), "--profile", "mine"]) == 0
     out = capsys.readouterr().out
-    assert "Keep any of this for your next video?" in out and "Caption height on the frame" in out
+    assert (
+        "Keep any of this for your next video?" in out
+        and "Captions 324 px from the bottom edge instead of 131. You set this while editing." in out
+    )
     assert (P.load("mine").get("captions.position") == 0.7) is saved
     assert not ask(ctx)["ask"]
 
@@ -642,3 +645,77 @@ def test_a_second_project_starts_with_the_kept_choices_and_nothing_of_the_first_
             continue
         text = (p.name + p.read_text(encoding="utf-8", errors="replace")).lower()
         assert not any(w in text for w in ("seal", "orkney", "harbour", "14 may")), p
+
+
+# ------------------------------------------------------------------------------------------------ one sentence each (#392)
+def test_each_choice_is_a_sentence_in_the_pixels_of_this_video(world):
+    world.profile("[captions]\nsize = 0.0740741\n")
+    ctx = world.take()
+    (ctx.outdir / "out" / "master.json").write_text(json.dumps({"height": 2160}))
+    edit(ctx, profile={"captions.size": 0.0592593})
+    before = (world.profiles / "mine.toml").read_bytes()
+    (row,) = ask(ctx)["rows"]
+    assert row["says"] == "Captions 128 px high instead of 160"
+    assert [c["kind"] for c in row["conflicts"]] == ["rule"] and "Captions 160 px high" in row["conflicts"][0]["says"]
+    assert (world.profiles / "mine.toml").read_bytes() == before  # asking writes nothing
+
+
+def test_a_change_made_again_and_again_says_so_and_is_settled_by_one_answer(world):
+    world.profile()
+    takes = [world.take(n) for n in ("one", "two", "three", "four")]
+    for ctx, v in zip(takes, (0.7, 0.72, 0.74)):
+        edit(ctx, profile={"captions.position": v})
+    (row,) = ask(takes[2])["rows"]
+    assert row["repeated"] == {"times": 3, "of": 4} and row["why"] == "You made this change in 3 of 4 videos with this style"
+    assert row["proposed"] == 0.74  # this video's own value, not the median of the others
+    learned = lambda: sl.propose(P.load("mine"), [c.take for c in takes])["rows"]  # noqa: E731
+    assert [r["proposed"] for r in learned()] == [0.72]
+    answer(takes[2], {"captions.position": "always"})
+    assert P.load("mine").get("captions.position") == 0.74 and learned() == []  # not asked again with another number
+
+
+def test_only_this_video_settles_a_repeated_change_too(world):
+    world.profile()
+    takes = [world.take(n) for n in ("one", "two", "three")]
+    for ctx in takes:
+        edit(ctx, profile={"captions.bold": False})
+    assert ask(takes[0])["rows"][0]["repeated"] == {"times": 3, "of": 3}
+    answer(takes[0], {"captions.bold": "video"})
+    assert not sl.propose(P.load("mine"), [c.take for c in takes])["rows"]
+    edit(world.take("four"), profile={"captions.bold": False})
+    assert sl.propose(P.load("mine"), [*(c.take for c in takes), world.tmp / "projects" / "four"])["rows"]  # new evidence
+
+
+def test_a_locked_choice_is_named_not_offered(world):
+    world.profile("[captions]\nsize = 0.07\n")
+    path = world.profiles / "mine.toml"
+    path.write_text('locks = ["captions.size"]\n' + path.read_text())
+    ctx = world.take()
+    log = {
+        "schema": "rushes.feedback_log/1",
+        "applied": [],
+        "settings": [{"key": "captions.size", "value": 0.05, "source": "x", "by": "person", "at": "x"}],
+    }
+    write_artifact(ctx.outdir / "feedback_log.json", "feedback_log", log)
+    write_artifact(ctx.take / "edits.json", "edits", {"profile": {"captions.size": 0.05}})
+    q = ask(ctx)
+    assert q["rows"] == [] and [r["says"] for r in q["locked"]] == ["Captions 54 px high instead of 76"]
+
+
+def test_the_same_transition_changed_on_three_shots_can_become_the_style(world):
+    world.profile()
+    ctx = world.take()
+    cuts = [{"join": "cut", "t": float(t), "rush": "main", "style": "none"} for t in (1, 2, 3)]
+    applied = [{"entry": f"e{n}", "id": f"transition:{n}", "action": "reject", "rev": "r", "at": "x", "by": "person",
+                "changes": [{"path": "transitions", "op": "set", "value": c, "source": "x"}]} for n, c in enumerate(cuts)]  # fmt: skip
+    write_artifact(ctx.outdir / "feedback_log.json", "feedback_log", {"applied": applied})
+    write_artifact(ctx.take / "edits.json", "edits", {"transitions": cuts})
+    (row,) = ask(ctx)["rows"]
+    assert (
+        row["key"] == "transitions.cut"
+        and row["proposed"] == {"style": "none"}
+        and row["why"] == "You changed 3 of these transitions"
+    )
+    assert row["says"] == "At cuts a straight cut instead of as the picture asks"
+    answer(ctx, {"transitions.cut": "always"})
+    assert P.load("mine").get("transitions.cut") == {"style": "none"}

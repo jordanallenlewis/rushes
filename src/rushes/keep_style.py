@@ -28,7 +28,7 @@ import io
 from pathlib import Path
 from typing import Any
 
-from . import origin, profile_proposal, signoff, style_learn
+from . import origin, profile_proposal, signoff, style_learn, style_rules, style_say
 from .artifacts import read_artifact, write_artifact
 from .contract import RushesError
 from .decision_id import digest
@@ -61,6 +61,8 @@ def general(key: str, value: Any) -> bool:
         return value in MUSIC
     kind, _text, extra = SPEC[sec][name]
     kinds = kind if isinstance(kind, list) else [kind]
+    if isinstance(value, dict):  # how one kind of transition looks: a style and a length
+        return sec == "transitions"
     if isinstance(value, bool):
         return "boolean" in kinds
     if isinstance(value, (int, float)):
@@ -95,78 +97,56 @@ def _shots(edits: dict, log: dict) -> list[dict]:
     for row in reversed(log.get("applied") or []):
         for c in row.get("changes") or []:
             v, items = c.get("value"), edits.get(c["path"])
-            if c["path"] not in ("moves", "graphics") or not isinstance(v, dict) or not isinstance(items, list):
+            if c["path"] not in ("moves", "graphics", "transitions") or not isinstance(v, dict) or not isinstance(items, list):
                 continue
-            shot = canon([c["path"], {k: x for k, x in v.items() if k in ("kind", "t", "sid", "k", "end")}])
+            shot = canon([c["path"], {k: x for k, x in v.items() if k in ("kind", "t", "sid", "k", "end", "join", "insert")}])
             if shot in seen or not any(v.items() <= item.items() for item in items if isinstance(item, dict)):
                 continue
             seen.add(shot)  # the newest edit of a shot is the one that counts, whoever made it
             if row.get("by") != origin.PERSON:
                 continue
-            what = (c["path"], v.get("kind") if c["path"] == "moves" else "hold" in v, bool(v.get("hide")))
+            if c["path"] == "transitions":
+                what = (c["path"], "layout" if v["join"].startswith("layout") else v["join"], v["style"])
+            else:
+                what = (c["path"], v.get("kind") if c["path"] == "moves" else "hold" in v, bool(v.get("hide")))
             kinds[what] = kinds.get(what, 0) + 1
             found.append((what, {**row, "changes": [c]}))
     return [row for what, row in reversed(found) if kinds[what] >= REPEATS]
 
 
-def _plain(key: str, value: Any, exact: bool = False) -> str:
-    """A value for a person: on / off, a share as a percentage (whole unless ``exact``), a time with its unit."""
-    from .feedback import _bounds  # noqa: PLC0415
-    from .style_notes import label  # noqa: PLC0415
-
-    if isinstance(value, bool):
-        return "on" if value else "off"
-    if not isinstance(value, (int, float)):
-        return str(value).replace("_", " ").replace("-", " ") if value not in (None, "") else "not set"
-    name, top = key.rpartition(".")[2], _bounds(key)[1]
-    if key == "moves.max_per_min" and value == 0:
-        return "as the style sets it"
-    text = f"{round(float(value), 3):g}"
-    if name.endswith("_db") or "(dB)" in label(key):
-        return f"{text} dB"
-    if name.endswith("_ms"):
-        return f"{text} ms"
-    if name.endswith("_s") or name in SECONDS:
-        return f"{text} s"
-    if name == "target_lufs":
-        return f"{text} LUFS"
-    if name == "true_peak":
-        return f"{text} dB"
-    if name == "size" or (isinstance(value, float) and top is not None and 0 < top <= 1.5 and value >= 0):
-        share = float(value) * 100
-        return f"{round(share, 0 if share >= 10 and not exact else 1):g} %"
-    return text
+def _height(ctx: Any) -> int | None:
+    """The height of this video in pixels, so a size reads as what was seen."""
+    try:
+        made = jload(Path(ctx.outdir) / "out" / "master.json").get("height")
+    except (OSError, ValueError):
+        made = None
+    return int(made) if isinstance(made, int) and made > 0 else None
 
 
-SECONDS = (
-    "strip_duration",
-    "max_pause",
-    "key_pause",
-    "loud_max_s",
-    "min_piece",
-    "hold",
-    "lead_in",
-    "tail",
-    "pre_roll",
-    "post_roll",
-    "key_post",
-    "min_gap",
-)
+def _words(prof: Any, row: dict, which: str, height: int | None) -> str:
+    key, pair = row["key"], [row["current"], row["proposed"]]
+    if key.startswith("transitions.") and isinstance(row[which], dict):
+        return style_say.join_words(key, row[which], prof)
+    height = None if key == "captions.position" else height  # beside its name, the height is a share of the frame
+    exact = len({style_say.value(key, v, height=height) for v in pair}) == 1
+    return style_say.value(key, row[which], height=height, exact=exact)
 
 
-def _label(key: str) -> str:
-    from .style_notes import label  # noqa: PLC0415
-
-    text = label(key)
-    for unit in (" (s)", " (dB)", " (share of the frame)"):  # the value says it
-        text = text.removesuffix(unit)
-    return text
+def _repeated(ctx: Any, prof: Any) -> dict[str, dict]:
+    """key -> the row ``rushes profile learn`` has for it, where this video is one of those that showed it."""
+    take = Path(ctx.take)
+    d = style_learn.propose(prof, style_learn.find_takes(take.parent, prof.name))
+    return {
+        r["key"]: r for r in [*d["rows"], *d["blocked_by_lock"]] if r["rule"] != "answer" and take.name in r["evidence"]["takes"]
+    }
 
 
 def _why(row: dict) -> str:
     if row["rule"] == "profile":
         return "You set this while editing"
     n = len(row["evidence"]["decisions"])
+    if row["rule"] == "transitions":
+        return f"You changed {n} of these transitions"
     return f"You took out {n} of these moves" if row["rule"] == "moves" else f"You changed how long {n} cards stay"
 
 
@@ -202,14 +182,17 @@ def question(ctx: Any, prof: Any) -> dict:
     made_with = jload(run / "state.json").get("profile_values") or {}  # as written: load_state puts today's values there
     record = {"take": Path(ctx.take).name, "profile": _settings(edits, log, made_with), "log": _shots(edits, log)}
     found, _invalid = style_learn.changes_for(prof, [record], 1, 0.0)
-    rows, blocked = profile_proposal.locked(prof, found)
+    again = _repeated(ctx, prof)
+    found += [r for k, r in again.items() if k not in {x["key"] for x in found} and general(k, r["proposed"])]
+    height = _height(ctx)
+    rows, blocked = profile_proposal.locked(prof, style_rules.explained(prof, found, height=height))
     before = _read(run / FILE, "keep")
     given = before.get("answers") or {}
     for r in rows:
-        pair = [_plain(r["key"], r[k]) for k in ("current", "proposed")]
-        if pair[0] == pair[1]:
-            pair = [_plain(r["key"], r[k], exact=True) for k in ("current", "proposed")]
-        r |= {"label": _label(r["key"]), "was": pair[0], "now": pair[1], "why": _why(r)}
+        r |= {"was": _words(prof, r, "current", height), "now": _words(prof, r, "proposed", height), "why": _why(r)}
+        if (seen := again.get(r["key"])) is not None:
+            r["repeated"] = {"times": len(seen["evidence"]["takes"]), "of": seen["evidence"]["of"]}
+            r["why"] = "You made this change in {times} of {of} videos with this style".format(**r["repeated"])
         del r["evidence"]  # names the take
         old = given.get(r["key"]) or {}
         r["answer"] = old.get("answer") if old.get("value") == r["proposed"] else None
@@ -218,13 +201,14 @@ def question(ctx: Any, prof: Any) -> dict:
     return {
         "profile": prof.name,
         "own": _own(prof),
-        "copy_name": _free_name(prof),
+        "copy_name": free_name(prof),
         "accepted": accepted,
         "answered": bool(before),
         "ask": bool(rows) and accepted and not before,
         "rev": digest([prof.name, [[r["key"], r["current"], r["proposed"]] for r in rows]])[:16],
         "rows": rows,
         "blocked_by_lock": [r["key"] for r in blocked],
+        "locked": [{"key": r["key"], "label": r["label"], "says": r["says"]} for r in blocked],
         "picture": bool(shown and _before(run, edits, shown)),
     }
 
@@ -246,7 +230,7 @@ def _folder(prof: Any) -> Path:
     return Path(prof.path).resolve().parent if _own(prof) else user_profiles_dir()
 
 
-def _free_name(prof: Any) -> str:
+def free_name(prof: Any) -> str:
     base = prof.name if prof.name.startswith("my-") else f"my-{prof.name}"
     name, n = base, 1
     while _taken(name, _folder(prof)):
@@ -332,6 +316,11 @@ def answer(
             a = choices.get(r["key"], "again")
             kept[r["key"]] = {"answer": a, "value": r["proposed"], **({"profile": out["profile"]} if a == "always" else {})}
         write_artifact(run / FILE, "keep", {"at": now(), "answers": kept})
+        if said := [r["key"] for r in q["rows"] if r.get("repeated") and choices.get(r["key"]) in ("always", "video")]:
+            from .profiles import load  # noqa: PLC0415
+
+            fresh = load(str(prof.path)) if out["written"] and name is None else prof
+            style_learn.settle(fresh, style_learn.find_takes(Path(ctx.take).parent, prof.name), said)
     return {**out, "answers": {k: v["answer"] for k, v in kept.items()}}
 
 
@@ -435,7 +424,7 @@ def text_report(d: dict) -> str:
         return "nothing to keep: you changed no setting in this video that would fit another one"
     lines = ["Keep any of this for your next video?"]
     lines += [
-        f"  {n}. {r['label']}: {r['was']} before, {r['now']} in this video. {r['why']}." for n, r in enumerate(d["rows"], 1)
+        f"  {n}. {r['says']}. {r['why']}." + "".join(f" {c['says']}" for c in r["conflicts"]) for n, r in enumerate(d["rows"], 1)
     ]
     if p := d.get("scene"):
         lines.append(f"  One scene before and after: {p['before']}  {p['after']}")

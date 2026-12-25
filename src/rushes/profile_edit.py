@@ -13,6 +13,8 @@ from __future__ import annotations
 import json
 import re
 import tomllib
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +22,18 @@ from .cache import read_text_shared
 from .contract import RushesError
 
 _HEADER = re.compile(r"^\s*\[\s*([^\[\]]+?)\s*\]\s*(#.*)?$")
+
+
+@contextmanager
+def alone(path: Path) -> Iterator[None]:
+    """One change of a profile at a time: two at once (two pages, a page and a command) both end up in the file."""
+    from .cache import file_lock  # noqa: PLC0415
+    from .profile_history import history_dir  # noqa: PLC0415
+
+    folder = history_dir(path)
+    folder.mkdir(parents=True, exist_ok=True)
+    with file_lock(folder / ".lock"):
+        yield
 
 
 def toml_value(v: Any) -> str:
@@ -31,6 +45,9 @@ def toml_value(v: Any) -> str:
         return '"' + "".join(json.dumps(c)[1:-1] if ord(c) < 0x10000 else f"\\U{ord(c):08x}" for c in v) + '"'
     if isinstance(v, (list, tuple)):
         return "[" + ", ".join(toml_value(x) for x in v) + "]"
+    if isinstance(v, dict):  # an entry of [transitions]: one line, as people write it
+        bare = lambda k: k if re.fullmatch(r"[A-Za-z0-9_-]+", k) else json.dumps(k)  # noqa: E731
+        return "{ " + ", ".join(f"{bare(k)} = {toml_value(x)}" for k, x in v.items()) + " }" if v else "{}"
     raise RushesError("usage", f"cannot write {v!r} into a profile", fix="set the value by hand")
 
 
@@ -100,12 +117,13 @@ def set_keys(
         )
     if shared_file(path):
         raise RushesError("usage", f"{path.name} is a shared style", fix="import it (rushes profile import), then change yours")
-    text = read_text_shared(path)
-    for key, value, provenance in changes:
-        text = _edit(path, text, key, value, provenance, lock, effective_locks)
-    snapshot(path, reason)
-    with atomic_write(path) as tmp:
-        Path(tmp).write_text(text, encoding="utf-8")
+    with alone(path):
+        text = read_text_shared(path)
+        for key, value, provenance in changes:
+            text = _edit(path, text, key, value, provenance, lock, effective_locks)
+        snapshot(path, reason)
+        with atomic_write(path) as tmp:
+            Path(tmp).write_text(text, encoding="utf-8")
 
 
 def unset_keys(path: Path, keys: list[str], *, reason: str) -> None:
@@ -115,28 +133,32 @@ def unset_keys(path: Path, keys: list[str], *, reason: str) -> None:
     from .profile_history import snapshot  # noqa: PLC0415
 
     path = Path(path)
-    text = path.read_text(encoding="utf-8")
-    before, lines, table = tomllib.loads(text), [], ""
-    gone = {("provenance", json.dumps(k)) for k in keys} | {tuple(k.rpartition(".")[::2]) for k in keys}
-    for line in text.splitlines():
-        if m := _HEADER.match(line):
-            table = m[1]
-        name = line.partition("=")[0].strip()
-        if (table, name) not in gone:
-            lines.append(line)
-    new = "\n".join(lines) + "\n"
-    try:
-        after = tomllib.loads(new)
-    except tomllib.TOMLDecodeError:
-        after = {}
-    told = {k: v for k, v in (before.get("provenance") or {}).items() if k not in keys}
-    if _flat(after) != {k: v for k, v in _flat(before).items() if k not in keys} or (after.get("provenance") or {}) != told:
-        raise RushesError(
-            "usage", f"{path.name}: cannot take {', '.join(keys)} out by line edits", fix="take them out by hand", file=str(path)
-        )
-    snapshot(path, f"{reason}: {', '.join(keys)}")
-    with atomic_write(path) as tmp:
-        Path(tmp).write_text(new, encoding="utf-8")
+    with alone(path):
+        text = path.read_text(encoding="utf-8")
+        before, lines, table = tomllib.loads(text), [], ""
+        gone = {("provenance", json.dumps(k)) for k in keys} | {tuple(k.rpartition(".")[::2]) for k in keys}
+        for line in text.splitlines():
+            if m := _HEADER.match(line):
+                table = m[1]
+            name = line.partition("=")[0].strip()
+            if (table, name) not in gone:
+                lines.append(line)
+        new = "\n".join(lines) + "\n"
+        try:
+            after = tomllib.loads(new)
+        except tomllib.TOMLDecodeError:
+            after = {}
+        told = {k: v for k, v in (before.get("provenance") or {}).items() if k not in keys}
+        if _flat(after) != {k: v for k, v in _flat(before).items() if k not in keys} or (after.get("provenance") or {}) != told:
+            raise RushesError(
+                "usage",
+                f"{path.name}: cannot take {', '.join(keys)} out by line edits",
+                fix="take them out by hand",
+                file=str(path),
+            )
+        snapshot(path, f"{reason}: {', '.join(keys)}")
+        with atomic_write(path) as tmp:
+            Path(tmp).write_text(new, encoding="utf-8")
 
 
 def _edit(path: Path, text: str, key: str, value: Any, provenance: str, lock: bool, effective_locks: tuple[str, ...]) -> str:
@@ -154,8 +176,97 @@ def _edit(path: Path, text: str, key: str, value: Any, provenance: str, lock: bo
         after = tomllib.loads(new)
     except tomllib.TOMLDecodeError as e:
         raise RushesError("usage", f"{path.name}: cannot add {key} by line edits ({e})", fix=fix, file=str(path)) from None
-    want = _flat(before) | {key: value} | ({"locks": locks} if lock else {})
+    want = {k: v for k, v in _flat(before).items() if not k.startswith(f"{key}.")}  # a table is replaced whole
+    want |= (_flat(value, f"{key}.") if isinstance(value, dict) else {key: value}) | ({"locks": locks} if lock else {})
     got = _flat(after)
     if got != want or (after.get("provenance") or {}) != (before.get("provenance") or {}) | {key: provenance}:
         raise RushesError("usage", f"{path.name}: {key} did not read back as written", fix=fix, file=str(path))
     return new
+
+
+# ------------------------------------------------------------------------------------------------ the rules of a style
+OFF = "style.off"  # a rule that is switched off: its key with its value, so it can come back
+
+
+def _drop(lines: list[str], table: str | None, name: str) -> list[str]:
+    """``lines`` without ``name`` in ``table``."""
+    now, pat, out = None, _name_re(name), []
+    for line in lines:
+        if m := _HEADER.match(line):
+            now = m.group(1).strip()
+        elif now == table and pat.match(line):
+            continue
+        out.append(line)
+    return out
+
+
+def _put(doc: dict, key: str, value: Any) -> None:
+    """``key`` = ``value`` in a parsed profile (None: gone)."""
+    *path, name = key.split(".")
+    for part in path:
+        doc = doc.setdefault(part, {})
+    if value is None:
+        doc.pop(name, None)
+    else:
+        doc[name] = value
+
+
+def _full(d: dict) -> dict:
+    """``d`` without the tables that hold nothing."""
+    return {k: x for k, v in d.items() if (x := _full(v) if isinstance(v, dict) else v) != {}}
+
+
+def set_rules(
+    path: Path,
+    rules: dict[str, tuple[str, Any, str] | None],
+    *,
+    lists: dict[str, Callable[[list[str]], list[str]]] | None = None,
+    reason: str,
+) -> None:
+    """Write whole rules in one go: key -> ``("on", value, provenance)``, ``("off", value, provenance)`` (kept under
+    ``[style.off]``, so what the profile builds on holds meanwhile) or None (gone). ``lists``: what
+    becomes of the file's own ``locks`` and ``style.choose``. The result is parsed back and must hold exactly that and everything else as it was, or nothing is
+    written; the old file goes into the profile's history first."""
+    from .cache import atomic_write  # noqa: PLC0415
+    from .profile_history import snapshot  # noqa: PLC0415
+
+    path = Path(path)
+    with alone(path):
+        text = read_text_shared(path)
+        lines, want = text.splitlines(), tomllib.loads(text)
+        for key, rule in rules.items():
+            table, _, name = key.rpartition(".")
+            state, value, why = rule or ("", None, "")
+            lines = (
+                _set_in_table(lines, table or None, name, toml_value(value))
+                if state == "on"
+                else _drop(lines, table or None, name)
+            )
+            held = json.dumps(key)
+            off = _set_in_table(lines, OFF, held, toml_value(value)) if state == "off" else _drop(lines, OFF, held)
+            lines = _set_in_table(off, "provenance", held, toml_value(why)) if rule and why else _drop(off, "provenance", held)
+            _put(want, key, value if state == "on" else None)
+            want.setdefault("style", {}).setdefault("off", {}).pop(key, None)
+            want.setdefault("provenance", {}).pop(key, None)
+            if state == "off":
+                want["style"]["off"][key] = value
+            if rule and why:
+                want["provenance"][key] = why
+        for key, change in (lists or {}).items():
+            table, _, name = key.rpartition(".")
+            now = want.get(table, {}).get(name) if table else want.get(name)
+            _put(want, key, items := change(list(now or [])))
+            lines = _set_in_table(lines, table or None, name, toml_value(items))
+        new = "\n".join(lines) + "\n"
+        try:
+            got = tomllib.loads(new)
+        except tomllib.TOMLDecodeError:
+            got = None
+        if got is None or _full(got) != _full(want):
+            named = ", ".join([*rules, *(lists or {})])
+            raise RushesError(
+                "usage", f"{path.name}: cannot change {named} by line edits", fix="change it in the file", file=str(path)
+            )
+        snapshot(path, reason)
+        with atomic_write(path) as tmp:
+            Path(tmp).write_text(new, encoding="utf-8")

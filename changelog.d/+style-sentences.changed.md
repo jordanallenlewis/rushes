@@ -1,0 +1,1 @@
+What Rushes offers to remember reads as one sentence with its number ("Captions 64 px high instead of 80"), for this video or for every video of the style, and names the older rule it would go against.

@@ -1,0 +1,262 @@
+"""The rules of a style (rushes.style_rules): seen, changed, switched off, undone, and which older one is in the way."""
+
+from __future__ import annotations
+
+import json
+import threading
+import tomllib
+
+import pytest
+
+from rushes import profile_edit, profile_history, style_learn
+from rushes import profiles as P
+from rushes import style_rules as R
+from rushes.contract import RushesError
+
+FILE = """# my own words stay
+extends = "talking-head"
+locks = ["sound.music"]
+
+[captions]
+size = 0.074074  # as big as on my first video
+bold = true
+
+[sound]
+music = "none"
+
+[style]
+notes = "Big captions, no music. Keep my jokes."
+
+[provenance]
+"captions.size" = 'style note "big captions"'
+"""
+
+
+@pytest.fixture
+def mine(tmp_path, monkeypatch):
+    monkeypatch.setenv("RUSHES_DATA", str(tmp_path / "data"))
+    d = tmp_path / "profiles"
+    d.mkdir()
+    (d / "mine.toml").write_text(FILE)
+
+    class Mine:
+        path = d / "mine.toml"
+
+        def load(self):
+            return P.load("mine", [str(d)])
+
+        def rules(self) -> dict:
+            return {r["key"]: r for r in R.rules(self.load())["rules"]}
+
+        def change(self, **kw) -> dict:
+            R.change(self.load(), **kw)
+            return self.rules()
+
+        def doc(self) -> dict:
+            return tomllib.loads(self.path.read_text())
+
+    return Mine()
+
+
+def test_the_list_says_every_rule_and_where_it_came_from(mine) -> None:
+    got = R.rules(mine.load())
+    rows = {r["key"]: r for r in got["rules"]}
+    assert (
+        got["own"] and got["notes"].startswith("Big captions") and set(rows) == {"captions.size", "captions.bold", "sound.music"}
+    )
+    size = rows["captions.size"]
+    assert size["says"] == "Captions 80 px high" and size["from"] == "from your style notes: “big captions”"
+    assert size["on"] and size["undo"] is None and size["edit"] == {"kind": "number", "min": 0.01, "max": 0.2, "whole": False}
+    assert size["else"] == f"Captions {round(P.load('talking-head').get('captions.size') * 1080)} px high"
+    assert rows["sound.music"]["state"] == "locked" and rows["captions.bold"]["edit"] == {"kind": "switch"}
+    assert not profile_history.versions(mine.path) and mine.path.read_text() == FILE  # looking writes nothing
+
+
+def test_a_change_touches_only_its_own_rule(mine) -> None:
+    rows = mine.change(set_={"captions.size": 0.05})
+    assert rows["captions.size"]["says"] == "Captions 54 px high" and rows["captions.size"]["from"] == "changed by you"
+    assert rows["captions.size"]["undo"] == "Captions 80 px high" and rows["captions.size"]["at"]
+    old = tomllib.loads(FILE)
+    now = mine.doc()
+    assert now.pop("provenance") == {"captions.size": R.BY_HAND} and old.pop("provenance")
+    old["captions"]["size"] = 0.05
+    assert now == old and mine.path.read_text().startswith("# my own words stay\n")
+
+
+def test_off_and_on(mine) -> None:
+    rows = mine.change(off=["captions.size"])
+    assert not rows["captions.size"]["on"] and rows["captions.size"]["says"] == "Captions 80 px high"
+    prof = mine.load()
+    assert prof.get("captions.size") == P.load("talking-head").get("captions.size")
+    assert mine.doc()["style"]["off"] == {"captions.size": 0.074074}
+    rows = mine.change(on=["captions.size"])
+    assert rows["captions.size"]["on"] and rows["captions.size"]["from"].startswith("from your style notes")
+    assert mine.load().get("captions.size") == 0.074074 and not mine.doc()["style"].get("off")
+
+
+def test_undo_is_about_one_rule(mine) -> None:
+    mine.change(set_={"captions.size": 0.05})
+    mine.change(set_={"cut.max_pause": 0.4})
+    mine.change(off=["captions.bold"])
+    rows = mine.change(undo=["captions.size"])
+    assert rows["captions.size"]["value"] == 0.074074 and rows["captions.size"]["from"].startswith("from your style notes")
+    assert rows["cut.max_pause"]["value"] == 0.4 and not rows["captions.bold"]["on"]  # what came after stays
+    assert rows["cut.max_pause"]["undo"] == "This rule goes away"
+    rows = mine.change(undo=["cut.max_pause", "captions.bold"])
+    assert "cut.max_pause" not in rows and rows["captions.bold"]["on"]
+    assert mine.change(undo=["captions.size"])["captions.size"]["value"] == 0.05  # and an undo can be undone
+
+
+def test_a_rule_can_be_taken_out_and_come_back(mine) -> None:
+    assert "captions.bold" not in mine.change(remove=["captions.bold"])
+    with pytest.raises(RushesError, match="no rule"):
+        mine.change(off=["captions.bold"])
+    assert mine.change(undo=["captions.bold"])["captions.bold"]["value"] is True
+
+
+def test_a_transition_is_a_rule_like_any_other(mine) -> None:
+    rows = mine.change(set_={"transitions.cut": {"style": "dissolve", "duration_s": 0.3}})
+    assert rows["transitions.cut"]["says"] == "At cuts a 0.3 s dissolve"
+    assert rows["transitions.cut"]["edit"] == {"kind": "join", "choices": ["none", "dissolve"], "max": 1}
+    rows = mine.change(set_={"transitions.cut": {"style": "none"}})
+    assert mine.doc()["transitions"]["cut"] == {"style": "none"}
+    assert not mine.change(off=["transitions.cut"])["transitions.cut"]["on"]
+    assert mine.change(on=["transitions.cut"])["transitions.cut"]["value"] == {"style": "none"}
+
+
+def test_lock_and_let_the_ai_choose(mine) -> None:
+    assert mine.change(lock=["captions.size"])["captions.size"]["state"] == "locked"
+    assert mine.doc()["locks"] == ["captions.size", "sound.music"]
+    rows = mine.change(unlock=["captions.size", "sound.music"])
+    assert {rows[k]["state"] for k in ("captions.size", "sound.music")} == {"ai"}
+    mine.path.write_text(mine.path.read_text().replace("[style]\n", '[style]\nchoose = ["captions.bold"]\n'))
+    assert mine.rules()["captions.size"]["state"] == "fixed"
+    mine.change(lock=["captions.size"])
+    assert mine.change(unlock=["captions.size"])["captions.size"]["state"] == "ai"  # unlocking lets it choose
+    assert mine.doc()["style"]["choose"] == ["captions.bold", "captions.size"]
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"set_": {"captions.size": "huge"}}, {"set_": {"captions.sise": 0.05}}, {"set_": {"llm.provider": "none"}}, {"on": ["cut.tail"]},
+        {"set_": {"captions.size": 0.05}, "off": ["captions.size"]}, {"undo": ["captions.size"]}, {},
+    ],
+)  # fmt: skip
+def test_a_wrong_change_writes_nothing(mine, bad) -> None:
+    with pytest.raises(RushesError):
+        R.change(mine.load(), **bad)
+    assert mine.path.read_text() == FILE
+
+
+def test_who_may_change_a_rule(mine, monkeypatch) -> None:
+    with pytest.raises(RushesError, match="built-in"):
+        R.change(P.load("talking-head"), set_={"captions.size": 0.05})
+    assert R.rules(P.load("talking-head")) == {"profile": "talking-head", "own": False, "notes": "", "rules": []}
+    prof = mine.load()
+    monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
+    with pytest.raises(RushesError, match="agent"):
+        R.change(prof, off=["captions.size"])
+    assert mine.path.read_text() == FILE
+
+
+def test_two_changes_at_once_both_count(mine) -> None:
+    prof, keys = mine.load(), {"cut.max_pause": 0.4, "cut.min_piece": 0.8, "graphics.hold": 3.0, "moves.max_per_min": 4.0}
+    ts = [threading.Thread(target=R.change, args=(prof,), kwargs={"set_": {k: v}}) for k, v in keys.items()]
+    [t.start() for t in ts], [t.join() for t in ts]
+    assert {k: mine.load().get(k) for k in keys} == keys
+
+
+def test_a_layout_the_editor_cannot_follow_is_refused_whole(mine) -> None:
+    text = FILE.replace(
+        "[captions]\nsize = 0.074074  # as big as on my first video\nbold = true\n", "captions = { size = 0.07, bold = true }\n"
+    )
+    mine.path.write_text(text)
+    with pytest.raises(RushesError, match="line edits"):
+        mine.change(off=["captions.size"])
+    assert mine.path.read_text() == text and not profile_history.versions(mine.path)
+
+
+# ------------------------------------------------------------------------------------------------ an older rule in the way
+def test_conflicts_name_the_older_rule(mine) -> None:
+    prof = mine.load()
+    kinds = {c["kind"]: c["says"] for c in R.conflicts(prof, "captions.size", 64 / 1080)}
+    assert kinds["rule"] == "Replaces your rule “Captions 80 px high” (from your style notes: “big captions”)."
+    assert kinds["notes"] == "Your style notes ask for “big captions”."
+    assert not R.conflicts(prof, "captions.size", prof.get("captions.size"))  # the same value is no conflict
+    assert not R.conflicts(prof, "cut.max_pause", 0.4)
+    locked = {c["kind"] for c in R.conflicts(prof, "sound.music", "auto")}
+    assert locked == {"rule", "notes", "lock"}
+    mine.change(off=["captions.bold"])
+    (c,) = R.conflicts(mine.load(), "captions.bold", False)
+    assert c["kind"] == "off" and c["says"].startswith("You switched this rule off: “Bold captions”")
+
+
+def test_a_target_the_rule_keeps_out_of_reach_is_a_conflict(mine) -> None:
+    mine.path.write_text(
+        FILE + "\n[style.targets]\nzooms_per_min = { value = 6, tolerance = 1 }\nmusic_share = { value = 0.5 }\n"
+    )
+    prof = mine.load()
+    assert [c["says"] for c in R.conflicts(prof, "moves.max_per_min", 3)] == ["Your style aims at 6 camera moves a minute."]
+    assert not R.conflicts(prof, "moves.max_per_min", 5)
+    assert [c["says"] for c in R.conflicts(prof, "moves.style", "off")] == ["Your style aims at 6 camera moves a minute."]
+
+
+def test_a_proposal_from_corrections_is_one_sentence_with_its_conflicts(mine, tmp_path) -> None:
+    takes = []
+    for n in "abc":
+        t = tmp_path / "takes" / n
+        (t / "_rushes" / "mine").mkdir(parents=True)
+        (t / "edits.json").write_text(json.dumps({"profile": {"captions.size": 0.05926}}))
+        takes.append(t)
+    (row,) = style_learn.propose(mine.load(), takes)["rows"]
+    assert row["says"] == "Captions 64 px high instead of 80" and [c["kind"] for c in row["conflicts"]] == ["rule", "notes"]
+    style_learn.settle(mine.load(), takes, ["captions.size"])
+    assert style_learn.propose(mine.load(), takes)["rows"] == []  # answered another way: settled for this evidence
+
+
+def test_the_command_lists_and_changes(mine, capsys, monkeypatch) -> None:
+    from rushes.cli import main
+
+    args = ["profile", "rules", "mine", "--profile-path", str(mine.path.parent)]
+    assert main(args) == 0 and "Captions 80 px high" in capsys.readouterr().out
+    assert main([*args, "--json", "--set", "captions.size=0.05", "--lock-keys", "captions.size", "--keys", "cut.max_pause"]) == 0
+    d = json.loads(capsys.readouterr().out)["data"]
+    assert d["saved"] == {"captions.size": 0.05} and d["undo"] == 1 and d["own_keys"] == ["captions.size"]
+    assert d["settings"][0]["key"] == "cut.max_pause" and d["settings"][0]["edit"]["kind"] == "number"
+    assert main([*args, "--json", "--undo", "captions.size"]) == 0
+    assert mine.load().get("captions.size") == 0.074074
+
+
+def test_an_old_file_without_any_of_this_loads_as_before(tmp_path) -> None:
+    (tmp_path / "old.toml").write_text('extends = "talking-head"\n[cut]\nmax_pause = 0.5\n')
+    prof = P.load("old", [str(tmp_path)])
+    assert prof.get("style.off") == {} and [r["says"] for r in R.rules(prof)["rules"]] == ["Pauses of at most 0.5 s"]
+    profile_edit.set_key(tmp_path / "old.toml", "transitions.cut", {"style": "none"}, provenance="x", lock=False)
+    assert P.load("old", [str(tmp_path)]).get("transitions.cut") == {"style": "none"}
+
+
+def test_saving_the_profile_again_from_the_studio_keeps_its_rules(tmp_path) -> None:
+    """The sliders write a whole file. What they cannot show must not get lost on the way."""
+    from rushes.profile_builder import defaults, save_profile
+
+    given = {**defaults(), "name": "Mine", "base_profile": "talking-head"}
+    path = save_profile(given, directory=tmp_path, keys={"moves.style": "off", "captions.size": 0.06})
+    prof = lambda: P.load("mine", [str(tmp_path)])  # noqa: E731
+    R.change(
+        prof(),
+        set_={"transitions.cut": {"style": "none"}, "broll.max_per_min": 3.0, "graphics.hold": 3.0},
+        lock=["cut.max_pause"],
+    )
+    R.change(prof(), off=["graphics.hold"], set_={"style.notes": "calm"})
+    path.write_text(path.read_text() + "\n[style.targets]\ncuts_per_min = { value = 9.0 }\n")
+    save_profile(given, directory=tmp_path, overwrite=True, keys={"captions.size": 0.07}, cleared=["moves.style"])
+    now = prof()
+    assert now.get("transitions.cut") == {"style": "none"} and now.get("broll.max_per_min") == 3.0
+    assert now.get("locks") == ["cut.max_pause"] and now.get("style.targets") == {"cuts_per_min": {"value": 9.0}}
+    assert now.get("style.off") == {"graphics.hold": 3.0} and now.get("style.notes") == "calm"
+    assert now.get("captions.size") == 0.07 and now.get("moves.style") == P.load("talking-head").get("moves.style")  # taken back
+    assert now.provenance["broll.max_per_min"] == R.BY_HAND
+    assert R.rules(now)["rules"] and R.change(now, on=["graphics.hold"])  # and the file can still be edited
+    save_profile(given, directory=tmp_path, overwrite=True, keys={})  # another profile under this name: nothing stays
+    assert prof().get("transitions.cut") == {} and not prof().get("locks")

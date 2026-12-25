@@ -75,6 +75,7 @@ not tracked; keep the folder in git for that.
 rushes profile history my-show                 # @1, @2 ... oldest first, with the reason
 rushes profile diff my-show@2 my-show          # what changed since version 2
 rushes profile restore my-show@2               # put it back (the current file is kept first)
+rushes profile rules my-show                   # what this profile says, one sentence a rule; --off, --on, --undo, --set
 ```
 
 `rushes profile export my-show [-o my-show.rushes-profile.toml]` writes a style to share: your own layers merged over
