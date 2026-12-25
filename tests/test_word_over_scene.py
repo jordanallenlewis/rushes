@@ -255,7 +255,7 @@ def test_a_word_written_past_the_cut_goes_on_as_far_as_it_is_written(tmp_path):
     for t1, stop in ((2.40, 2.42), (2.44, 2.42), (2.55, 2.55)):
         word = {"w": "boats.", "t0": 1.9, "t1": t1}
         got, limit = word_over_scene.sounds_until(env, word, 2.416, edges.speech_relative_floor(env), 6.0, sound, [2.42])
-        assert got == limit == pytest.approx(stop), t1
+        assert got == pytest.approx(stop) and limit == pytest.approx(stop + (word_over_scene.AIR_S if t1 == 2.55 else 0)), t1
 
 
 # ----------------------------------------------------------------------------------------------------- the last check
@@ -427,6 +427,47 @@ def test_sound_a_person_took_out_does_not_come_back(tmp_path, monkeypatch, by):
     )
     words_cut_off(final_check(ctx))
     assert any(a <= inside[0] and b >= inside[1] for a, b in seen[0]) and rate == [FPS]
+
+
+@pytest.mark.parametrize("last", [True, False], ids=["last word", "another piece follows"])
+@pytest.mark.parametrize("quiet", [2.47, 2.49, 2.52])
+@pytest.mark.parametrize("written", [2.45, 2.55, 2.6, 2.64])
+def test_a_short_quiet_before_the_last_letter_is_not_the_end(tmp_path, written, quiet, last):
+    """ "It got." is quiet for 40 ms before its t. The cut stopped with an error there, or the last check failed its own repair."""
+    said = [*SAID[:2], ("got.", 1.9, written), *SAID[3 if not last else 6 :]]
+    ctx = _cut_ctx(
+        tmp_path, said, [(1.0, quiet), (quiet + 0.04, 2.62), *([] if last else VOICE[1:])], 6.0 if last else 10.0, scenes=[SCENE]
+    )
+    edl = build_edl(ctx)
+    assert not edl["reject"] and words_cut_off(final_check(ctx)) == []
+    if written > quiet:  # it is written past the quiet, so its last letter is heard too
+        assert timeline.heard_pieces(edl["pieces"])[0]["src1"] >= written - 0.035
+
+
+@pytest.mark.parametrize("seed", range(6))
+def test_the_last_check_agrees_with_what_the_cut_did(seed):
+    """Random words, sounds, cuts and frame rates: what the cut gave back or could not give back is no fault later."""
+    from rushes.stages.cut import place
+
+    rnd = random.Random(seed)
+    for _ in range(60):
+        fps, out = rnd.choice([(24.0, 24.0), (24.0, 30.0), (30.0, 24.0), (30.0, 60.0), (29.97, 25.0), (60.0, 30.0)])
+        end = rnd.uniform(2.45, 2.9)
+        quiet = rnd.uniform(2.3, 2.9)
+        env = env_of(10.0, [(1.0, min(quiet, end)), (min(quiet + 0.04, end), end), (6.0, 7.2)])
+        spec = [("a", 1.0, 1.8), ("b.", 1.9, round(end + rnd.uniform(-0.2, 0.05), 2)), ("c", 6.0, 6.5), ("d.", 6.6, 7.2)]
+        words = [{"i": i, "w": w, "t0": a, "t1": b} for i, (w, a, b) in enumerate(spec)]
+        cut = round(rnd.uniform(2.3, end), 3)
+        rows = [{"src0": 0.7, "src1": cut - 0.004, "sids": [0]}, {"src0": rnd.choice([5.6, 5.95]), "src1": 7.6, "sids": [1]}]
+        pieces = place(rows, out)
+        args = (words, lambda w: True, env, edges.floor_db(env), [cut])
+        word_over_scene.mend(pieces, *args, fps, out, 10.0, final=False)
+        pieces = place(pieces, out)
+        for p in pieces:  # as the cut marks it: the picture is held from the cut on
+            if p.pop("over", None):
+                p["hold"] = [[round((cut - p["src0"]) * out), p["f1"] - p["f0"]]]
+        word_over_scene.mend(pieces, *args, fps, out, 10.0, final=True)
+        assert word_over_scene.lost(pieces, *args, fps, 10.0, out_fps=out) == [], (fps, out, spec, cut, quiet, end, pieces)
 
 
 def test_only_the_warning_about_this_word_goes(tmp_path, monkeypatch):

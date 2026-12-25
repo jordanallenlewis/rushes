@@ -2456,7 +2456,7 @@ def build_edl(
             warn_edges.append(note)
     pieces = place(pieces, out_fps)  # no piece with zero output frames
     ends = {
-        "env": env, "floor": floor, "scenes": scenes, "fps": float(ing["fps"]), "out_fps": out_fps,
+        "env": env, "floor": floor, "scenes": scene_starts(ctx), "fps": float(ing["fps"]), "out_fps": out_fps,
         "duration": float(ing["duration"]), "keep_out": [*frame_drops, *hand_spans, *spanlib.seconds(ed, "cut_spans")],
         "sound": (lambda a, b: (voice[0][max(0, int(a * voice[1])) : int(b * voice[1])], voice[1])) if voice else None,
     }  # fmt: skip
@@ -2613,7 +2613,9 @@ def build_edl(
     split_mode = str(ctx.p("cut.split_edits", "off"))
     if split_mode != "off" and eng == "words" and env is not None:
         private = [*frame_drops, *avoid, *((float(b["t0"]), float(b["t1"])) for b in redact_boxes(ctx))]
-        private += taken_out_by_hand(ed, every, words, asked_out, hand_spans, float(ing["fps"]))
+        # what the approved storyboard leaves out, a person left out too
+        away = asked_out if board is None else {w["i"] for w in words} - heard_now
+        private += taken_out_by_hand(ed, every, words, away, hand_spans, float(ing["fps"]))
         starts = {int(c["id"]) for c in chs if c.get("id") is not None}
         split_rows = split_edits.plan(
             pieces, words, plays, every, env, floor, out_fps, split_mode, sight_of(ctx, ing), duration=float(ing["duration"]),

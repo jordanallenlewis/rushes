@@ -32,6 +32,7 @@ DIP_DB = 6.0  # where a longer sound falls this far under the word, the word is 
 AIR_S = 0.03  # kept after the word's sound, for the fade
 TOLD_S = 0.06  # a shorter rest after a cut cannot be told from another sound, nor heard as one: it stays the word's
 WRITTEN_S = 0.06  # a word written to end this long after a cut goes on there, whatever its sound does
+INSIDE_S = 0.03  # a piece that ends further than this before the written end of its word ends inside it (``cut.validate``)
 CLEAR_S = 0.05  # the word's sound ends at least this long before the next word starts
 
 
@@ -44,10 +45,14 @@ def sounds_until(
     the level alone): where what is heard after one of the ``cuts`` in it may well be another sound that starts there, the
     word is over on that cut, or where it is written to end if that is clearly later."""
     stop, written = _loud_until(env, word, end, floor, hi), float(word["t1"])
+    if stop - end > LEAST_S and stop < written <= min(hi, end + MOST_S):
+        # quiet for a moment before its last letter ("get"): the word is over where it is written to end, or later
+        stop = max(written, _loud_until(env, word, written, floor, hi))
     for c in sorted(cuts) if sound is not None else ():
         if stop - max(end, c) > TOLD_S and not goes_on(sound, env, written, c, stop):
-            stop = max(end, min(stop, written if written - c >= WRITTEN_S else c))
-            return stop, min(hi, stop)
+            if written - c < WRITTEN_S:
+                return max(end, min(stop, c)), min(hi, max(end, c))
+            return max(end, min(stop, written)), min(hi, max(end, written + AIR_S))
     return stop, hi
 
 
@@ -132,7 +137,7 @@ def mend(
             continue
         frames = _frames(stop, end, hi, fps)
         new = round(min(end + frames / fps, max(end, _room(pieces, k, duration))), 4)
-        if new <= end:
+        if new <= end or new < float(word["t1"]) - INSIDE_S:  # no room for all of it: better on the cut than inside the word
             continue
         p["src1"], p["over"] = new, [min((c for c in cuts if c >= end - 1 / fps - 1e-6), default=end), new]
         _ends(p, word, stop)
@@ -156,25 +161,41 @@ def lost(
 ) -> list[dict]:
     """The words of a finished edit that a cut in the recording takes the end of, ``{word, t, out, missing_s}``: what the
     last check goes by (qa ``word_endings``). ``pieces``: the EDL's rows. What a new cut could not give back is no fault of the
-    edit: less than one frame of room before what must stay out, or before a piece that plays that moment itself."""
+    edit: less than one frame of room before what must stay out, or before a piece that plays that moment itself. A word
+    that ``mend`` gave its end is measured from where ``mend`` did, so that both come to the same end."""
     cuts, out, keep_out, starts = sorted(float(s) for s in scenes), [], list(keep_out), word_starts(words)
     for k, (p, h) in enumerate(zip(pieces, heard_pieces(pieces))):
         if p.get("loud"):
             continue
-        end = float(h["src1"])
-        if k + 1 < len(pieces) and 0 <= float(pieces[k + 1]["src0"]) - float(p["src1"]) <= 0.5 / fps:
+        end, q = float(h["src1"]), pieces[k + 1] if k + 1 < len(pieces) else {}
+        if q and 0 <= float(q["src0"]) - float(p["src1"]) <= 0.5 / fps:
             continue
-        word = said(words, starts, p, playing, last=True) if _near_a_cut(float(p["src1"]), cuts, fps) else None
+        if _held_past_a_cut(p, cuts):
+            continue  # ``mend`` gave the word its end, or the last picture of the shot stands still there anyway
+        at = float(p["src1"]) if (q.get("split") or {}).get("cause") == "word" else end
+        word = said(words, starts, p, playing, last=True) if _near_a_cut(at, cuts, fps) else None
         if word is None:
             continue
-        hi = _limit(words, starts, word, end, duration, keep_out)
-        stop, hi = sounds_until(env, word, end, floor, hi, sound, [c for c in cuts if c >= float(p["src1"]) - 1 / fps - 1e-6])
-        if stop - end <= LEAST_S or not _over_a_cut(float(p["src1"]), stop, cuts, fps):
+        hi = _limit(words, starts, word, at, duration, keep_out)
+        stop, hi = sounds_until(env, word, at, floor, hi, sound, [c for c in cuts if c >= at - 1 / fps - 1e-6])
+        if stop - end <= LEAST_S or not _over_a_cut(at, stop, cuts, fps):
             continue
-        if _frames(stop, end, min(hi, _room(pieces, k, duration)), min(fps, out_fps or fps)):
+        rates, room = (
+            {fps, out_fps or fps},
+            min(hi, _room(pieces, k, duration)),
+        )  # a held picture counts in the one, sound in the other
+        whole = min(at + _frames(stop, at, room, rate) / rate for rate in rates)
+        if whole - end > 0.9 / min(rates) and whole >= float(word["t1"]) - INSIDE_S + 0.002:  # the stored times are rounded
             row = {"word": str(word["w"]), "t": round(end, 3), "missing_s": round(stop - end, 3)}
             out.append(row | ({"out": round(float(h["out1"]), 3)} if "out1" in h else {}))
     return out
+
+
+def _held_past_a_cut(p: dict, cuts: list[float]) -> bool:
+    """Whether piece ``p`` ends on a held picture that covers what the recording shows after a cut."""
+    rows = p.get("hold") or []
+    held = bool(rows) and "f1" in p and int(rows[-1][1]) == int(p["f1"]) - int(p["f0"])
+    return held and any(float(p["src1"]) - MOST_S - 2 * AIR_S <= c < float(p["src1"]) for c in cuts)
 
 
 def _over_a_cut(end: float, stop: float, cuts: list[float], fps: float) -> bool:

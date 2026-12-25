@@ -476,7 +476,12 @@ def test_the_cut_runs_again_when_somebody_installs_what_sees_the_mouth(tmp_path,
     [
         (False, None, None, "extra `face`"),
         (True, None, None, "rushes models fetch face-landmarker"),
-        (True, "m", OSError("libGLESv2.so.2: cannot open shared object file: No such file or directory"), "apt install libgles2"),
+        (
+            True,
+            "m",
+            OSError("libGLESv2.so.2: cannot open shared object file: No such file or directory"),
+            "apt install libgles2 libegl1",
+        ),
         (True, "m", OSError("libodd.so.7: cannot open shared object file"), "system library libodd.so.7"),
         (True, "m", RuntimeError("bad model"), "does not start: bad model"),
         (True, "m", None, None),
@@ -553,6 +558,22 @@ def test_no_picture_shows_what_was_taken_out_by_hand(tmp_path, edits, gone):
     for old, new in zip(made["off"]["pieces"], made["strong"]["pieces"], strict=True):
         shown = [(new["src0"], old["src0"]), (old["src1"], new["src1"])]  # what the picture shows more than without it
         assert not any(b > a and a < gone[1] - 1e-3 and gone[0] + 1e-3 < b for a, b in shown), (old, new)
+
+
+@pytest.mark.parametrize("pause", [0.3, 0.5, 0.6])
+def test_no_picture_shows_what_the_approved_storyboard_leaves_out(tmp_path, monkeypatch, pause):
+    """Leaving a part out of the storyboard is a decision of a person too."""
+    from rushes.stages import cut
+
+    from . import test_storyboard_bind as B
+
+    spec, at = B.script(B.SAID, pause=pause)
+    monkeypatch.setattr(B, "script", lambda *a, **k: (spec, at))
+    monkeypatch.setattr(cut, "sight_of", lambda ctx, ing: Sight([[]]))  # nobody in the picture: nothing else is in the way
+    _, edl, _ = B.cut_of(tmp_path, [{"line": 0}, {"line": 2}, {"line": 4}], **{"cut.split_edits": "strong", "render.fps": 30})
+    for a, b in (at[1], at[3]):
+        for p in edl["pieces"]:
+            assert min(b, p["src1"]) - max(a, p["src0"]) <= 0.001, (pause, edl["joins"])
 
 
 def test_what_a_person_took_out_covers_whole_frames_and_not_what_was_kept_again():
