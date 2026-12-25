@@ -1,6 +1,7 @@
 """What publish may ship (ADR 0007, DESIGN 10.15): only a master whose gates ran after it was rendered, and passed.
 
 Invariants:
+- What was made again after the video, or failed since, is not in it. Test: tests/test_cut_first.py::test_a_video_older_than_its_steps_is_not_published
 - While a step waits for its person the video on disk is not of this edit, so it is not published. Test: tests/test_cut_first.py::test_a_video_from_before_the_question_is_not_published
 """
 
@@ -14,7 +15,8 @@ from ..util import jload
 
 def check_publishable(outdir: Path) -> None:
     """Raise ``gate_failed`` unless out/qa.json passed AND state.json shows render then qa both done, qa after render, and
-    no step waits for its person (a sign-off or the storyboard).
+    no step waits for its person (a sign-off or the storyboard), and every step the video was made from still has the
+    result it had then (``made_with`` of the render; a video of a version that did not note it has none).
 
     A missing qa.json is ``usage`` (the run never got that far). Render deletes qa.json when it starts and writes a
     failing one when a render gate fails, so an older passing verdict can never stand for a newer master."""
@@ -25,6 +27,8 @@ def check_publishable(outdir: Path) -> None:
             "publish needs a passed run (out/qa.json pass); run `rushes run` first",
             fix="rushes run <take> with the same profile",
         )
+    from ..pipeline import result_key  # noqa: PLC0415
+
     qa = jload(qa_p)
     st_p = Path(outdir) / "state.json"
     stages = jload(st_p).get("stages", {}) if st_p.exists() else {}
@@ -40,6 +44,8 @@ def check_publishable(outdir: Path) -> None:
         why = f"the master failed its QA gates {qa.get('failed') or []}"
     elif r.get("status") != "done" or q.get("status") != "done":
         why = f"render is {r.get('status', 'not run')} and qa is {q.get('status', 'not run')} (both must be done)"
+    elif changed := [n for n, key in (r.get("made_with") or {}).items() if result_key(stages.get(n)) != key]:
+        why = f"{', '.join(changed)} changed or failed after the master was rendered"
     elif str(q.get("at", "")) < str(r.get("at", "")):
         why = "qa ran before the latest render: the master on disk was never gated"
     if why:

@@ -35,7 +35,19 @@ from .draft_held import DIR, HELD, draft_dir
 from .fonts import BOLD, REGULAR, covering_font
 from .hardware import EncoderChoice
 from .media import audio_streams, count_frames, output_colour, probe, video_stream
-from .pipeline import Ctx, StageFailed, _edits_lock, _file_id, _run, load_stages, load_state, run_lock, stage_graph, state_path
+from .pipeline import (
+    Ctx,
+    StageFailed,
+    _edits_lock,
+    _file_id,
+    _note_made_with,
+    _run,
+    load_stages,
+    load_state,
+    run_lock,
+    stage_graph,
+    state_path,
+)
 from .profiles import Profile
 from .util import jsave, log, now, put_in_place
 
@@ -377,6 +389,7 @@ def run_draft(ctx: Ctx, height: int = DEFAULT_HEIGHT, force: bool = False, *, re
         t, c = time.perf_counter(), cpu_seconds()
         # what a draft makes for the edit itself is kept through an update as well, also after the video was finished
         open_edit.begin(sctx, load_stages())
+        _note_made_with(sctx, ran=False)  # the video that is there is the one from before this draft
         sctx._shared["ran"], ok = set(), False
         try:
             ok = _run(sctx, None, None, force, list(SHARED_STAGES))

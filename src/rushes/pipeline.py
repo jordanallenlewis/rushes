@@ -1075,6 +1075,8 @@ def load_state(ctx: Ctx) -> dict:
             with contextlib.suppress(OSError):  # the first write goes over it
                 shutil.copyfile(p, p.with_name("state.damaged.json"))
             return {**fresh, "notes": ["state.json was damaged (now state.damaged.json): every stage re-runs"]}
+        if table(st.get("files")):
+            st["files"] = {k: r for k, r in st["files"].items() if {"stage", "key", "id"} <= r.keys()}
         for k, fits in (("files", table), ("history", _is_list), ("notes", _is_list)):
             if k in st and not fits(st[k]):
                 st[k] = fresh[k]
@@ -1113,6 +1115,7 @@ def mark(ctx: Ctx, name: str, status: str, **info: Any) -> None:
             "without_model",
             "made_of",
             "waits_for",
+            "made_with",
         ):
             s.pop(attr, None)
         if status == "done":
@@ -1284,6 +1287,8 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
             info = {**info, "chosen": chosen}
         if asked is not None and asked != key:
             info = {**info, "asked_key": asked}
+        if st.name == "render":
+            info["made_with"] = _before_render(ctx)
         info["made_of"] = _open_edit().made_of(st, tool_fingerprint(st.tool), _key_settings(ctx, st, st.reads))
         mark(ctx, st.name, "done", key=key, secs=secs, inputs=_run_inputs(ctx, st), **info)
         _record_produced(ctx, st.name, key, before, st)
@@ -1440,6 +1445,64 @@ def _hold(ctx: Ctx, name: str, err: RushesError, waits_for: str | None, **info: 
     ctx.events.held(waits_for, err.message, err.fix)
 
 
+def _before_render(ctx: Ctx) -> dict[str, str | None]:
+    """Every step the video is made from, with its key now ("skipped" for one that is left out, None for one that has no
+    result): what ``render`` keeps as ``made_with``, for publishing to see that nothing changed since."""
+    graph, todo, found = stage_graph(ctx.profile), ["render"], set()
+    while todo:
+        new = graph.get(todo.pop(), set()) - found
+        found |= new
+        todo += new
+    records = load_state(ctx)["stages"]
+    return {n: result_key(records.get(n)) for n in sorted(found)}
+
+
+def result_key(record: dict | None) -> str | None:
+    """The key of a finished step, "skipped" for one that is left out, None for any other."""
+    record = record or {}
+    return record.get("key") if record.get("status") == "done" else "skipped" if record.get("status") == "skipped" else None
+
+
+def _note_made_with(ctx: Ctx, *, ran: bool) -> None:
+    """The video on disk is that of these steps. Before a run (``ran`` False) it is noted for a video of a version that did
+    not: nothing it is made from is newer. After one that ended well: a step was made again without changing the video, so
+    it stands with the new result; that is looked at, not assumed."""
+    records = load_state(ctx)["stages"]
+    render = records.get("render") or {}
+    if render.get("status") != "done" or (not ran and "made_with" in render):
+        return
+    now_ = _before_render(ctx)
+    if None in now_.values() or now_ == render.get("made_with"):
+        return
+    if ran:
+        kept, stages = importlib.import_module(".kept", __package__), load_stages()
+        if not all(kept.finished(ctx, stages[n]) for n in ["render", *(n for n, k in now_.items() if k != "skipped")]):
+            return
+    elif any(str(records[n].get("at", "")) > str(render.get("at", "")) for n in now_):
+        return
+    with STATE_LOCK:
+        st = load_state(ctx)
+        st["stages"]["render"]["made_with"] = now_
+        write_artifact(state_path(ctx), "state", st)
+
+
+def _answered(ctx: Ctx) -> None:
+    """The video is made, so every question before it was answered. A step after it that was not part of the run waits for
+    nobody: it is what it was before the question."""
+    with STATE_LOCK:
+        st = load_state(ctx)
+        stages, before = st["stages"], _before_render(ctx)
+        old = [n for n, r in stages.items() if r.get("status") == "held"]
+        if (stages.get("render") or {}).get("status") != "done" or not old or before.keys() & set(old):
+            return
+        for n in old:
+            if was := stages[n].get("before"):
+                stages[n] = was
+            else:
+                del stages[n]
+        write_artifact(state_path(ctx), "state", st)
+
+
 def _rest_waits(ctx: Ctx, asks: str) -> None:
     """The run stopped for its person, so what it did not come to waits as well. A video that is there is the one from
     before the question: it may not be published, whatever happens until it is made again or the change is taken back. And
@@ -1456,7 +1519,7 @@ def _rest_waits(ctx: Ctx, asks: str) -> None:
             if n in before:
                 continue
             if old.get("status") == "failed":
-                mark(ctx, n, "held", waits_for=asks, **said)
+                mark(ctx, n, "held", waits_for=asks, before=old, **said)
             elif n == "render" and old.get("status") == "done":
                 mark(ctx, n, "held", waits_for=asks, before=old, **said)
 
@@ -1492,12 +1555,16 @@ def run(ctx: Ctx, start: str | None = None, stop: str | None = None, force: bool
             ctx._shared.pop("said_older", None)
             ctx._shared["ran"] = set()
             _open_edit().begin(ctx, load_stages())
+            _note_made_with(ctx, ran=False)
             ok = False
             try:
                 ok = _run_and_repair(ctx, start, stop, force, only, names)
             finally:  # also after Ctrl-C: what it made until then is made
                 if _edit_is_over(ctx, names, ok):
                     _open_edit().end(ctx)
+            if ok:
+                _answered(ctx)
+                _note_made_with(ctx, ran=True)
             return ok
     finally:
         _release_when_done(lock, [ctx])

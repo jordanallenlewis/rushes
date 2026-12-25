@@ -187,6 +187,75 @@ def test_a_change_taken_back_makes_the_video_publishable_again(desk, monkeypatch
     check_publishable(desk.take / "_rushes/t")
 
 
+@pytest.mark.parametrize("schedule", ["dag", "serial"])
+def test_a_video_older_than_its_steps_is_not_published(desk, schedule):
+    """No step has to wait for that: a part was run, signed, and the rest failed or was never started."""
+    desk.values["hardware.schedule"] = schedule
+    finished(desk)
+    desk.values["cut.fade_ms"] = 9
+    assert run(desk.ctx(), stop="cut")
+    assert "cut changed" in refused(desk)
+    desk.sign("cut")
+    desk.values["review.signoff"] = True
+    run(desk.ctx(), start="render")  # it uses the old cut-out: its own inputs look the same
+    refused(desk)
+    desk.fail = {"matte"}
+    run(desk.ctx())
+    refused(desk)
+    desk.fail = set()
+    desk.values["review.signoff"] = False
+    assert run(desk.ctx())
+    check_publishable(desk.take / "_rushes/t")
+    desk.fail = {"matte"}  # and only the look changed
+    desk.values["matte.enabled"] = "other"
+    desk.own.add("matte.enabled")
+    assert not run(desk.ctx())
+    refused(desk)
+
+
+def test_a_step_made_again_without_changing_the_video_keeps_it_publishable(desk):
+    """The cut was made again and came out the same, so the steps after it stand."""
+    finished(desk)
+    state = desk.take / "_rushes/t/state.json"
+    doc = json.loads(state.read_text())
+    doc["stages"]["render"]["made_with"]["cut"] = "the key before"
+    state.write_text(json.dumps(doc))
+    refused(desk)
+    desk.ran.clear()
+    assert run(desk.ctx()) and desk.ran == []
+    check_publishable(state.parent)
+
+
+def test_a_video_of_a_version_that_noted_nothing(desk):
+    finished(desk)
+    state = desk.take / "_rushes/t/state.json"
+    doc = json.loads(state.read_text())
+    del doc["stages"]["render"]["made_with"]
+    state.write_text(json.dumps(doc))
+    check_publishable(state.parent)
+    desk.values["cut.fade_ms"] = 9
+    assert run(desk.ctx(), stop="cut")
+    refused(desk)
+
+
+def test_a_step_after_the_video_waits_for_nobody_once_it_is_made(desk):
+    """The covers failed once, the cut was asked for and signed, and the new video is made without them."""
+    finished(desk)
+    desk.stages["thumbnails"] = desk.step("thumbnails", ["thumbnails"], ["work/qa.json"])
+    desk.mp.setattr(pipeline, "STAGE_NAMES", [*NAMES, "qa", "thumbnails"])
+    desk.fail = {"thumbnails"}
+    assert not run(desk.ctx())
+    desk.values |= {"review.signoff": True, "cut.fade_ms": 9}
+    run(desk.ctx())
+    assert load_state(desk.ctx())["stages"]["thumbnails"]["status"] == "held"
+    desk.sign("cut")
+    run(desk.ctx(), stop="qa")
+    desk.sign("look", "package")
+    assert run(desk.ctx(), stop="qa")
+    assert load_state(desk.ctx())["stages"]["thumbnails"]["status"] == "failed"
+    check_publishable(desk.take / "_rushes/t")
+
+
 def test_any_step_that_waits_holds_publishing_back(desk):
     finished(desk)
     ctx = desk.ctx()
