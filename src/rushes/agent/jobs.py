@@ -68,7 +68,7 @@ def _steps(path: Path) -> dict:
         elif kind == "progress" and name in now:
             got = {"part_done": e.get("fraction"), "seconds_left": e.get("eta_s")}
             now[name] |= {k: round(float(v), 2) for k, v in got.items() if isinstance(v, (int, float))}
-        elif kind in ("done", "error"):
+        elif kind in ("done", "error", "held"):
             now.pop(name, None)
             over.add(name)
     return {"steps_done": len(over), "steps": of, "now": list(now.values())}
@@ -110,8 +110,9 @@ class Jobs:
         with job.lock:
             job.result, job.ended = (env, text), time.monotonic()
             if job.state != "stopped":
-                held = "held" in ((env.get("data") or {}).get("stages") or {}).values()
-                job.state = "done" if env.get("ok") else "waits for sign-off" if held else "failed"
+                asks = (env.get("data") or {}).get("waits_for")
+                waits = f"waits for {'the storyboard' if asks == 'storyboard' else 'sign-off'}"
+                job.state = "done" if env.get("ok") else waits if asks else "failed"
 
     def view(self, job: Job) -> dict:
         return {

@@ -97,8 +97,9 @@ the storyboard first." These are the steps the agent takes:
 3. `rushes_storyboard_edit` until it is right, then `rushes_storyboard_approve`. Nothing slow has run yet.
    All changes are in [storyboard changes](../reference/storyboard-changes.md).
 4. `rushes_run` with `hands_on` and `background`. `rushes_progress` says how far it is.
-   The final video waits for the sign-offs.
-5. `rushes_run` with `tier: draft`, `rushes_look` to see it, and `rushes_signoff` for `cut`, `look` and `package`.
+   It stops after the cut, before anything slow: look at the cut, `rushes_signoff` it and run again. Then the final video
+   waits for the other two.
+5. `rushes_run` with `tier: draft`, `rushes_look` to see it, and `rushes_signoff` for `look` and `package`.
 6. `rushes_run` again for the final video, then `rushes_qa_result`.
 7. For a second version, `rushes_say` with a wish in plain words, or `rushes_feedback` and `rushes_feedback_apply`. Then steps 4 to 6 again. `rushes_versions` compares the two, and goes back to the first if it was better.
 

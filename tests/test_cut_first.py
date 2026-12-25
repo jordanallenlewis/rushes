@@ -1,0 +1,167 @@
+"""Hands-on: the cut is asked for right after it is made, and a run that waits is no failure (rushes.signoff, #1062)."""
+
+import json
+
+import pytest
+
+from rushes import events, pipeline, signoff
+from rushes.cli import main
+from rushes.pipeline import load_state
+
+from .conftest import SAMPLE_ARGS
+from .test_open_edit import Desk
+
+HANDS_ON = ["--set", "review.signoff=true"]
+
+
+@pytest.fixture
+def desk(tmp_path, monkeypatch) -> Desk:
+    return Desk(tmp_path, monkeypatch)
+
+
+def stream(desk) -> list[dict]:
+    lines = (desk.take / "_rushes/t/work/events.ndjson").read_text().splitlines()
+    return [json.loads(x) for x in lines]
+
+
+@pytest.mark.parametrize("schedule", ["dag", "serial"])
+def test_the_cut_is_asked_for_before_the_slow_steps(desk, schedule):
+    desk.values["hardware.schedule"] = schedule
+    assert desk.go() == ["cut"] and not desk.ok
+    assert events.check_sequence(stream(desk)) == []
+    desk.sign("cut")
+    assert desk.go() == ["captions", "matte"] and not desk.ok
+    assert events.check_sequence(stream(desk)) == []
+    desk.sign("look", "package")
+    assert desk.go() == ["render"] and desk.ok
+
+
+def test_a_change_after_the_question_makes_only_the_cut_again(desk):
+    """As often as the person changes it: nothing slow is made for a cut nobody agreed to."""
+    desk.own.add("cut.fade_ms")
+    desk.go()
+    for ms in (6, 7):
+        desk.values["cut.fade_ms"] = ms
+        assert desk.go() == ["cut"]
+    desk.sign("cut")
+    assert desk.go() == ["captions", "matte"]
+    desk.values["cut.fade_ms"] = 8  # and a cut changed later is asked for again
+    assert desk.go() == ["cut"]
+    assert {r["group"]: r["state"] for r in signoff.holding(desk.ctx())}["cut"] == "stale"
+
+
+def test_an_undone_change_finds_the_cut_signed(desk, monkeypatch):
+    """What the later steps need is prepared then, though the run began without a signed cut."""
+    monkeypatch.setattr("rushes.kept.FREE_GB", 0)
+    desk.own.add("cut.fade_ms")
+    prepared = []
+    real = pipeline.preflight_plan
+    monkeypatch.setattr(
+        pipeline, "preflight_plan", lambda ctx, stages, names: (prepared.append(list(names)), real(ctx, stages, names))[1]
+    )
+    desk.go()
+    assert prepared == [["cut"]], "nothing is fetched or chosen for steps that may not start"
+    desk.sign("cut")
+    desk.go()
+    desk.values["cut.fade_ms"] = 9
+    assert desk.go() == ["cut"]
+    prepared.clear()
+    (desk.take / "_rushes/t/work/captions.json").unlink()
+    desk.values["cut.fade_ms"] = 5
+    assert desk.go() == ["captions"] and len(prepared) == 2
+    assert not signoff.holding(desk.ctx(), ("cut",))
+
+
+def test_what_cannot_be_prepared_after_the_cut_is_a_failure(desk, monkeypatch):
+    """The cut is signed while the run is still making it, and then a model is missing: no question is left to answer."""
+    from rushes.contract import RushesError
+
+    real = pipeline.preflight_plan
+
+    def plan(ctx, stages, names):
+        if "matte" in names:
+            raise RushesError("missing_tool", "no model", fix="fetch it")
+        return real(ctx, stages, names)
+
+    monkeypatch.setattr(pipeline, "preflight_plan", plan)
+    monkeypatch.setattr(signoff, "gate", lambda ctx, stage="render": None)
+    assert "render" not in desk.go() and not desk.ok
+    end = stream(desk)[-1]
+    assert end["failed"] and "waits_for" not in end and events.check_sequence(stream(desk)) == []
+
+
+def test_a_run_that_waits_is_recorded_as_waiting(desk):
+    desk.go()
+    said = stream(desk)
+    assert not [e for e in said if e["type"] == "error"]
+    held = [e for e in said if e["type"] == "held"]
+    assert held and {e["waits_for"] for e in held} == {"cut"} and "sign-off" in held[0]["message"]
+    assert (said[-1]["ok"], said[-1]["failed"], said[-1]["waits_for"]) == (False, None, "cut")
+    ctx = desk.ctx()
+    state = load_state(ctx)["stages"]
+    assert not [n for n, r in state.items() if r["status"] == "failed"]
+    schedule = json.loads(ctx.w("schedule.json").read_text())["stages"]
+    assert ("waiting", ["person:cut"]) in [(s["state"], s["waits_on"]) for s in schedule.values()]
+    assert not [n for n, s in schedule.items() if s["state"] == "failed"]
+    desk.sign("cut")
+    desk.go()
+    assert stream(desk)[-1]["waits_for"] == "look" and load_state(ctx)["stages"]["render"]["waits_for"] == "look"
+
+
+def test_a_step_that_fails_beside_the_question_is_a_failure(desk):
+    desk.go()
+    desk.sign("cut")
+    desk.fail = {"captions"}
+    desk.go()
+    assert stream(desk)[-1]["failed"] == "captions" and "waits_for" not in stream(desk)[-1]
+
+
+def test_only_a_person_who_wants_to_see_the_cut_first_is_asked(desk, monkeypatch):
+    desk.values["review.signoff"] = False
+    assert "render" in desk.go()
+    desk.update()
+    desk.values["review.signoff"] = True
+    ctx = desk.ctx()
+    ctx.no_signoff = True
+    assert pipeline.run(ctx, stop="render")
+    # an agent whose person signs at the end works up to the render
+    desk.values["review.signoff"] = False
+    monkeypatch.setattr("rushes.agent_rights.reserved", lambda: True)
+    assert signoff.before(desk.ctx(), "matte") == () and signoff.before(desk.ctx(), "render") == signoff.ORDER
+
+
+# --------------------------------------------------------------------------------------------------- the real pipeline
+@pytest.mark.e2e
+def test_the_studio_plays_the_cut_when_it_asks_for_it(sample_run, tmp_path, capsys, monkeypatch):
+    """The sample, hands-on: it stops after the scan, and the player's plan has picture, sound and captions of this cut
+    before any later step worked."""
+    import time
+
+    from rushes.serve.live_plan import Plans
+
+    from .test_storyboard_approve import ctx_of
+
+    monkeypatch.setattr("rushes.kept.FREE_GB", 0)
+    run = tmp_path / "new"
+    args = ["run", str(sample_run.take), *SAMPLE_ARGS, "--out", str(run), "--json", *HANDS_ON]
+    assert main(args) == 1
+    env = json.loads(capsys.readouterr().out)
+    assert env["data"]["waits_for"] == "cut" and env["error"]["kind"] == "gate_failed"
+    done = {n for n, s in env["data"]["stages"].items() if s == "done"}
+    assert done == set(signoff.GROUPS["cut"])
+    assert "failed" not in env["data"]["stages"].values()
+
+    sample_run.out = run
+    ctx, plans = ctx_of(sample_run), Plans()
+    until = time.monotonic() + 60
+    while (plan := plans.build(ctx))["making"] and time.monotonic() < until:
+        time.sleep(0.2)
+    edl = json.loads((run / "work/edl.json").read_text())
+    assert plan["state"] == "ready" and plan["frames"] == round(edl["runtime"] * plan["fps"][0] / plan["fps"][1])
+    assert plan["sources"]["main"]["files"][0], "a light copy of the picture"
+    assert plan["sound"]["voice"], "and the voice"
+    assert plan["captions"]["events"], "and the words"
+    assert not plan["ready"]["film"]
+    assert {n: r["status"] for n, r in load_state(ctx)["stages"].items() if n not in done}.keys() <= {
+        n for n in pipeline.STAGE_NAMES if n not in signoff.GROUPS["cut"]
+    }

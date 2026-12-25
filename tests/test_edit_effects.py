@@ -181,3 +181,50 @@ def test_time_is_measured_or_not_known(project):
 )
 def test_spoken_time(secs, said):
     assert fx.spoken(secs) == said
+
+
+@pytest.fixture
+def measured(ctx_factory):
+    """Three pieces of 10 s in the edit, a sentence that was left out, and every step measured here."""
+    from rushes.artifacts import write_artifact
+
+    ctx = ctx_factory(**{"bokeh.enabled": True, "matte.enabled": True, "stages.skip": []})
+    ctx.w("x").parent.mkdir(exist_ok=True)
+    pieces = [{"rush": "main", "src0": a, "src1": a + 10.0} for a in (0.0, 20.0, 40.0)]
+    ctx.w("edl.json").write_text(json.dumps({"pieces": pieces}))
+    said = [{"id": n, "t0": a, "t1": a + 10.0, "text": "x"} for n, a in enumerate((0.0, 20.0, 40.0, 60.0))]
+    ctx.w("sentences.json").write_text(json.dumps({"schema": "rushes.sentences/1", "sentences": said}))
+    stages = {n: {"status": "done", "key": n, "secs": 1.0} for n in STAGE_NAMES}
+    stages["bokeh"] |= {"secs": 600.0, "pieces_kept": [0, 3]}
+    write_artifact(ctx.outdir / "state.json", "state", {"stages": stages, "history": []})
+    return ctx
+
+
+def test_the_time_counts_only_the_touched_pieces(measured):
+    whole = fx.seconds(measured, ["bokeh"])
+    assert whole == 600.0
+    third = fx.touched(measured, {}, {"cut": [1]})
+    assert third == pytest.approx(1 / 3) and fx.seconds(measured, ["bokeh"], third) == pytest.approx(200, abs=1)
+    assert fx.touched(measured, {}, {"cut_words": ["word:main:41000-41500"]}) == pytest.approx(1 / 3)
+    assert fx.touched(measured, {}, {"keep": [3]}) == pytest.approx(1 / 3)  # it comes back into the edit
+    assert fx.touched(measured, {}, {"keep_trims": ["trim:0123456789"]}) == 1.0  # a place nobody can tell
+    # last time two of three pieces were there already, so those seconds are of one piece
+    state = load_state(measured)
+    state["stages"]["bokeh"] |= {"secs": 200.0, "pieces_kept": [2, 1]}
+    (measured.outdir / "state.json").write_text(json.dumps(state))
+    assert fx.seconds(measured, ["bokeh"], third) == pytest.approx(200, abs=1)
+    state["stages"]["bokeh"] |= {"secs": 2.0, "pieces_kept": [3, 0]}
+    (measured.outdir / "state.json").write_text(json.dumps(state))
+    assert fx.seconds(measured, ["bokeh"], third) is None
+
+
+def test_the_time_ends_at_the_next_question(measured):
+    every = ["cut", "scan", "matte", "bokeh", "render"]
+    assert fx.until_the_question(measured, every) == every
+    state = load_state(measured)
+    for n in ("matte", "bokeh", "render"):
+        state["stages"][n] = {"status": "held", "waits_for": "cut"}
+    (measured.outdir / "state.json").write_text(json.dumps(state))
+    assert fx.until_the_question(measured, every) == ["cut", "scan"]
+    assert fx.seconds(measured, ["cut", "scan"]) == 2.0
+    assert fx.until_the_question(measured, ["bokeh", "captions"]) == ["captions"]  # nothing to make *again*

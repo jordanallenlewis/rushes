@@ -78,7 +78,7 @@ from ..picture.skin import (
     skin_mask,
 )
 from ..pipeline import MEZZANINE_KEYS, Ctx, StageFailed, stage, writes_mezzanine
-from ..range_cache import DEFAULT_MAX_GB, RangeCache, default_root, piece_range
+from ..range_cache import DEFAULT_MAX_GB, RangeCache, count_kept, default_root, piece_range
 from ..timeline import load_pieces, output_fps, video_tail_clone_frames
 from ..util import fhash, link_into_place, log, put_in_place
 from .matte import _coverage, _has_face, rush_frames
@@ -1964,6 +1964,7 @@ def skin(ctx: Ctx) -> None:
                 look_up(job, lanes[0])
         plan.append(job)
     starts = {j["k"]: sum(q.frames for q, _, _ in placed[: j["k"]]) for j in plan}
+    count_kept(ctx, [bool(j.get("cached")) for j in plan if j["reason"] is None])
     todo = [j for j in plan if j["reason"] is None and not j.get("cached")]
     there_jobs, here_jobs = (todo, []) if lane is not None else ([], todo)
     if both is not None and todo and here_name is not None:

@@ -45,16 +45,21 @@ class Client:
 
 
 async def _look_and_sign(call: Client, run: dict) -> None:
-    """The run up to the final video, which waits; a draft, a look at it, and the three sign-offs."""
+    """The run up to the cut, which is signed first; then up to the final video, which waits; a draft, a look at it, and
+    the other sign-offs."""
     take = {"take": run["take"]}
     held = await call.job("rushes_run", **run)
-    assert not held["ok"] and held["data"]["stages"]["render"] == "held", held["error"]
+    assert not held["ok"] and held["data"]["waits_for"] == "cut", held["error"]
+    assert "look at the cut and sign it off" in (await call("rushes_project", action="show", **take))["next"]
+    await call("rushes_signoff", action="cut", note="looked at the cut", **take)
+    held = await call.job("rushes_run", **run)
+    assert held["data"]["waits_for"] == "look" and held["data"]["stages"]["render"] == "held", held["error"]
     assert "sign it off" in (await call("rushes_project", action="show", **take))["next"]
     draft = await call.job("rushes_run", tier="draft", **run)
     assert draft["ok"], draft["error"]
     seen = await call("rushes_look", of="draft", **take)
     assert len(seen["pictures"][0]["times"]) == 12
-    for group in ("cut", "look", "package"):
+    for group in ("look", "package"):
         await call("rushes_signoff", action=group, note="looked at the draft", **take)
 
 

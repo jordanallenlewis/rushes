@@ -314,7 +314,9 @@ export interface Source {
   offset?: number | null;
 }
 
-export type RunState = 'running' | 'paused' | 'done' | 'failed' | 'cancelled';
+/** `waiting`: it stopped for its person, for a sign-off or the storyboard; nothing failed. */
+export type RunState = 'running' | 'paused' | 'done' | 'failed' | 'waiting' | 'cancelled';
+export type WaitsFor = SignoffGroupName | 'storyboard';
 
 export interface Run {
   run_id: string;
@@ -527,8 +529,18 @@ export interface ErrorEvent extends EventBase, FailureText {
   fix: string;
   secs?: number;
 }
+/** The step does not start before its person answered: its last event, and no error. */
+export interface HeldEvent extends EventBase {
+  type: 'held';
+  stage: string;
+  waits_for: WaitsFor | null;
+  message: string;
+  fix?: string;
+  secs?: number;
+}
 export interface RunEndEvent extends EventBase, FailureText {
   type: 'run_end';
+  waits_for?: WaitsFor;
   ok: boolean;
   failed: string | null;
   secs?: number;
@@ -580,6 +592,7 @@ export type RushesEvent =
   | GateEvent
   | DoneEvent
   | ErrorEvent
+  | HeldEvent
   | RunEndEvent
   | FrameEvent
   | DeviceEvent;
@@ -800,6 +813,8 @@ export interface DirectionAnswer {
   refused?: boolean;
   /** In plain words: what it will do, or why it was NOT applied. */
   message: string;
+  /** What it would make again, and the seconds measured in this project (null: not known). */
+  effect?: { stages: string[]; pieces: string[]; seconds: number | null; say: string } | null;
 }
 /** One message of a take's steering thread (`<take>/thread.json`, #40). */
 export interface ThreadMessage {

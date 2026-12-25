@@ -2,9 +2,15 @@
 
 Each sign-off records the stage keys (``state.json``) of the stages it approves. A later change re-keys the stages it
 touches (keys cascade through the files a stage reads), so a sign-off goes stale exactly when one of its own stages'
-keys changed; the others stay signed. With ``review.signoff = true`` the runner refuses to start the render (the
-final, expensive pass) until all three are signed for the current keys; ``rushes run --no-signoff`` overrides it.
+keys changed; the others stay signed. With ``review.signoff = true`` the runner asks for the cut as soon as it is made:
+no step after it starts before the cut is signed, so nobody waits for a cut-out or a blur to say no to the cut. It
+starts the render (the final, expensive pass) once all three are signed for the current keys. ``rushes run
+--no-signoff`` overrides both.
 Each sign-off says who signed: a ``person`` or an ``agent``, which may only where ``agent_rights`` lets it.
+
+Invariants:
+- The cut is asked for before any step after it works. Test: tests/test_cut_first.py::test_the_cut_is_asked_for_before_the_slow_steps
+- A run that waits for its person is recorded as waiting, not as failed. Test: tests/test_cut_first.py::test_a_run_that_waits_is_recorded_as_waiting
 
 The record is ``<run>/signoff.json`` (``rushes.signoff/1``). Title/description drafts and thumbnails are made after the
 master in the stage order (they read qa.json and meta.json), so the package sign-off records their keys as ``drafts``
@@ -187,12 +193,20 @@ def enforced(ctx: Ctx) -> bool:
     return bool(ctx.p("review.signoff", False)) or reserved()
 
 
-def holding(ctx: Ctx) -> list[dict]:
+def before(ctx: Ctx, stage: str) -> tuple[str, ...]:
+    """The sign-offs ``stage`` waits for: all of them for the render, the cut for every other step after it. An agent
+    whose person signs at the end (``agent_rights``) works up to the render."""
+    if not enforced(ctx) or stage in GROUPS["cut"]:
+        return ()
+    return ORDER if stage == GATED_STAGE else ("cut",) if ctx.p("review.signoff", False) else ()
+
+
+def holding(ctx: Ctx, groups: tuple[str, ...] = ORDER) -> list[dict]:
     """The sign-offs that are not signed for the current stage keys (enforcement and ``--no-signoff`` aside)."""
     from .pipeline import load_state  # noqa: PLC0415
 
     rows = group_status(load(ctx.outdir), fingerprints(load_state(ctx)["stages"]))
-    return [r for r in rows if r["state"] != "signed"]
+    return [r for r in rows if r["state"] != "signed" and r["group"] in groups]
 
 
 def describe(bad: list[dict]) -> str:
@@ -203,16 +217,23 @@ def describe(bad: list[dict]) -> str:
     )
 
 
-def gate(ctx: Ctx, *, override: bool = True) -> RushesError | None:
-    """Why the render may not start, or None: enforcement off (``review.signoff``), overridden (``--no-signoff``, unless
-    ``override=False``), or all three signed for the current stage keys."""
-    if not enforced(ctx) or (override and getattr(ctx, "no_signoff", False)):
+def gate(ctx: Ctx, stage: str = GATED_STAGE, *, override: bool = True) -> RushesError | None:
+    """Why ``stage`` may not start, or None: enforcement off (``review.signoff``), overridden (``--no-signoff``, unless
+    ``override=False``), or everything it waits for signed for the current stage keys."""
+    if not (groups := before(ctx, stage)) or (override and getattr(ctx, "no_signoff", False)):
         return None
-    bad = holding(ctx)
+    bad = holding(ctx, groups)
     if not bad:
         return None
     first = bad[0]["group"]
     at = where(ctx)
+    if stage != GATED_STAGE:
+        return RushesError(
+            "gate_failed",
+            f"The cut is ready, and the steps after it wait for its sign-off: {describe(bad)}.",
+            stage=stage,
+            fix=f"look at the cut in the studio, or `rushes draft {at}`, then `rushes signoff cut {at}`, or pass --no-signoff",
+        )
     return RushesError(
         "gate_failed",
         f"review.signoff is on and the final render needs cut, look and package signed for the current stage keys: "

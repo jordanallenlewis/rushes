@@ -40,6 +40,7 @@ import re
 import shutil
 import sys
 import time
+from collections.abc import Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -112,6 +113,14 @@ def _tidy(p: Path) -> bool:
     except PermissionError:
         return False
     return True
+
+
+def count_kept(ctx: Ctx, kept: Iterable[bool]) -> None:
+    """How many pieces a stage that keeps them itself found from an earlier run (True), and how many it made: the seconds
+    it took are those of the second kind (``edit_effects.seconds``)."""
+    found = list(kept)
+    if ctx.stage:
+        ctx.state.setdefault("stages", {}).setdefault(ctx.stage, {})["pieces_kept"] = [found.count(True), found.count(False)]
 
 
 def _place(tmp: Path, dst: Path) -> None:

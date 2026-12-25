@@ -53,7 +53,7 @@ request a different edit. When the run finishes, play the finished video in plac
 
 A new project starts **guided**, at the level you chose last, or at the one [your profile names](agent-panel.md#how-often-to-ask).
 **Hands-off** runs straight through. **Guided** stops wherever the profile's `review.signoff` says;
-**Hands-on** stops for the cut, look and package. The sentence under the control resolves that choice for the current
+**Hands-on** stops for the cut, look and package. The cut comes first, before any slow step: **Watch the cut** plays it with its sound. The sentence under the control resolves that choice for the current
 profile; **What's this?** opens the full sign-off guide.
 
 ## Name and delete projects

@@ -202,6 +202,8 @@ def _next(d: dict) -> str:
     if d["stopped"] or not video:
         ready = next((r["group"] for r in d["signoff"] if r["can_sign"] and r["state"] != "signed"), None)
         if d["stopped"] and ready:
+            if ready == "cut":
+                return "The steps after the cut wait: make a draft, look at the cut and sign it off. Then run it again."
             return f"The final video waits: make a draft, look at the {ready} and sign it off."
         return "Run it."
     return "The video is there. Look at it, read the check, and ask for changes."

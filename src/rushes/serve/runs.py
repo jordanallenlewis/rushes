@@ -344,7 +344,7 @@ class Runs:
                     unneeded = set(ev.get("unneeded") or {})
                 if ev.get("type") == "start":
                     run.going = {*run.going, ev.get("stage")}
-                elif ev.get("type") in ("done", "error"):
+                elif ev.get("type") in ("done", "error", "held"):
                     run.going = run.going - {ev.get("stage")}
                 if ev.get("type") == "done" and self.on_done is not None:
                     self.on_done(run, str(ev.get("stage")))
@@ -378,7 +378,9 @@ class Runs:
             run.envelope = None
         with run.lock:
             run.exit_code, run.ended = rc, time.time()
-            run.state = "cancelled" if run.cancelled else ("done" if rc == 0 else "failed")
+            data = (run.envelope or {}).get("data") if isinstance(run.envelope, dict) else None
+            waits = isinstance(data, dict) and data.get("waits_for")  # it stopped for its person, nothing failed
+            run.state = "cancelled" if run.cancelled else "done" if rc == 0 else "waiting" if waits else "failed"
             run.done.set()
 
     def _signal(self, run: Run, sig: int) -> None:

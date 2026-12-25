@@ -307,8 +307,8 @@ function startRun(take, profile, argvList, filter) {
       } else {
         evs = [...kept,
           { type: 'start', stage: 'render', layer: 'derived', index: Math.max(0, (evs[0]?.stages ?? []).indexOf('render')), of: evs[0]?.stages?.length ?? 0, t: base + .1 },
-          { type: 'error', stage: 'render', kind: 'gate_failed', message: 'sign-off missing: look is not signed (the render is held until you sign off cut, look and package)', fix: 'sign off the look', t: base + .2 },
-          { type: 'run_end', stage: null, ok: false, failed: 'render', t: base + .3 },
+          { type: 'held', stage: 'render', waits_for: 'look', message: 'sign-off missing: look is not signed (the render is held until you sign off cut, look and package)', fix: 'sign off the look', secs: 0, t: base + .2 },
+          { type: 'run_end', stage: null, ok: false, failed: null, waits_for: 'look', t: base + .3 },
         ];
       }
     }
@@ -328,11 +328,12 @@ function startRun(take, profile, argvList, filter) {
     const out = schedFields({ ...rest, run: id, seq: run._i, t: Date.now() / 1000 });
     if (out.type === 'run_start') { out.take = take; out.profile = profile; }
     if (out.type === 'run_end' && filter) out.failed = null;
+    if (out.waits_for) out.waits_for = signoffData(take, profile).groups.find((g) => g.state !== 'signed')?.group ?? out.waits_for;
     emit(s, out);
     run.last_event = out;
     run._i++;
     const next = run._evs[run._i];
-    if (!next) return finish(run, 'done', out.ok !== false);
+    if (!next) return finish(run, out.waits_for ? 'waiting' : 'done', out.ok !== false);
     // _hold (fixture agent events): seconds of wall time to stay on this event, so a choice can be seen and answered.
     const dt = typeof e._hold === 'number' ? e._hold : Math.max(0, Math.min(next.t - e.t, 3)) / SPEED;
     run._timer = setTimeout(step, dt * 1000);

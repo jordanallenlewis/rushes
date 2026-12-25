@@ -112,7 +112,7 @@ from ..picture.yuv import (
     yuv_to_rgb_resized,
 )
 from ..pipeline import MEZZANINE_KEYS, Ctx, StageFailed, stage, writes_mezzanine
-from ..range_cache import DEFAULT_MAX_GB, RangeCache, default_root, piece_range
+from ..range_cache import DEFAULT_MAX_GB, RangeCache, count_kept, default_root, piece_range
 from ..timeline import load_pieces, output_fps, video_tail_clone_frames
 from ..util import log, put_in_place
 from .broll import broll_input, load_spans
@@ -1203,6 +1203,7 @@ def bokeh(ctx: Ctx) -> None:
     starts = [sum(q.frames for q, _, _ in placed[:k]) for k in range(len(placed))]
     remote = frames_api.Remote(ctx, lane) if lane is not None else None
     jobs: list[dict] = []  # with a worker: every piece to make, then shared out and finished
+    kept: dict[int, bool] = {}  # piece -> it was there from an earlier run
 
     def look_up(job: dict, there: bool = False) -> bool:
         """The piece's range-cache key when the worker (``there``) or this machine makes it, and its cached result when
@@ -1226,6 +1227,7 @@ def bokeh(ctx: Ctx) -> None:
         meta = (cache.record(job["ckey"]) or {}).get("meta") if hit else None
         job["hit"] = hit if meta else None
         job["meta"] = meta
+        kept.setdefault(job["k"], job["hit"] is not None)
         return job["hit"] is not None
 
     def piece_events(job: dict) -> dict:
@@ -1466,6 +1468,7 @@ def bokeh(ctx: Ctx) -> None:
     }
     doc["ranges"] = [[a, z] for a, z in visible_ranges]
     doc["pieces"] = recs
+    count_kept(ctx, kept.values())
     write_artifact(ctx.w("bokeh.json"), "bokeh", doc)
     if role == "cam" and any(not p.get("skipped") for p in recs.values()):
         from .layout import refresh_face_clips  # noqa: PLC0415
