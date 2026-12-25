@@ -28,7 +28,7 @@ from .. import edit_log, origin, procs
 from ..cache import atomic_write, read_text_shared, rush_hashes
 from ..contract import RushesError
 from ..decision_id import rev_of
-from ..storyboard import approve, drawn, edits, large_type, read, strategy
+from ..storyboard import approve, drawn, edits, films, large_type, read, strategy
 from ..util import log, now
 from . import guard
 
@@ -50,6 +50,7 @@ class Boards:
         self._docs: dict[str, tuple[tuple, dict, str]] = {}  # path -> (stat, document, rev)
         self._library: dict[tuple[str, str], dict[str, str]] = {}  # (take, profile) -> clip name -> light copy folder
         self._busy: set[tuple[str, str]] = set()
+        self.films = films.Films()
         self.large = large_type.Maker()
         self._lock = threading.Lock()
 
@@ -215,7 +216,8 @@ def view(
         problem = "This storyboard was made by another version of Rushes and cannot be opened here." if there else ""
         return {"state": "none", "stamp": "", "making": making, "problem": problem}
     files = boards.files(take, prof)
-    now_ = rev_of([new[1], rev, _log_stamp(take, run), files])
+    painted = boards.films.done
+    now_ = rev_of([new[1], rev, _log_stamp(take, run), files, painted])
     if stamp == now_:
         return {"same": True, "stamp": now_, "making": making}
     history = edit_log.load(take) if (take / edit_log.LOG).exists() or (take / "edits.json").exists() else {}
@@ -229,7 +231,9 @@ def view(
     captions = _captions_on(prof, dirs)
     return {
         "state": "ready",
-        "stamp": rev_of([new[1], rev, _log_stamp(take, run), files]),  # the first look at edits.json may have made the log
+        "stamp": rev_of(
+            [new[1], rev, _log_stamp(take, run), files, painted]
+        ),  # the first look at edits.json may have made the log
         "making": making,
         "rev": shown,
         "newest": newest,
@@ -237,7 +241,7 @@ def view(
         "words": said,
         **({"type": large} if large else {}),
         "captions": edits.captions_of(doc, said, tall=_tall(doc, files)) if captions else {},
-        "scenes": drawn.scenes_of(doc, said, entries, p, _first(doc, files), captions),
+        "scenes": drawn.scenes_of(doc, said, entries, p, _first(doc, files), captions, boards.films.on(take, p)),
         "files": files,
         "log": history,
         "approval": approve.state(run, doc, entries, said),

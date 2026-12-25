@@ -45,8 +45,9 @@ export interface BoardAnswer {
   /** problem: why a storyboard that is there cannot be shown (`none`). */
   state: 'none' | 'ready'; problem?: string; stamp: string; making: Making | null;
   rev: string; newest: string; board: BoardDoc; words: Words; captions: Record<string, [number, number, string, number[]?][]>;
-  /** The drawn scenes, each `at` seconds into its first part (src/rushes/storyboard/drawn.py). */
-  scenes?: { part: string; at: number; dur: number; score: Score }[];
+  /** The drawn scenes, each `at` seconds into its first part (src/rushes/storyboard/drawn.py); `film`: the same scene
+   * with made pictures, once it is painted. */
+  scenes?: { part: string; at: number; dur: number; score: Score; film?: { key: string; at: number; dur: number } }[];
   files: Record<string, FileInfo>; log: { start: Entries; operations: Operation[] };
   approval?: Approval;
   strategy?: Strategy;
@@ -449,8 +450,14 @@ export function playBoard(doc: BoardDoc, now: Resolved, answer: Pick<BoardAnswer
     }
   });
   const end = kept.length ? kept[kept.length - 1].from + kept[kept.length - 1].s : 0;
-  const scenes = (answer.scenes ?? []).flatMap(({ part, at, dur, score }) => {
+  const scenes = (answer.scenes ?? []).flatMap(({ part, at, dur, score, film }) => {
     const p = kept.find((x) => x.id === part);
+    if (p && film && film.at < p.s) {
+      const source = `scene ${film.key}`;
+      sources[source] = { light: [media.light(film.key, 0)], chunk: 30 };
+      inserts.push({ at: p.from + film.at, dur: Math.min(film.dur, end - p.from - film.at), picture: { kind: 'video', source, from: 0 } });
+      return [];
+    }
     return p && at < p.s ? [{ at: p.from + at, dur: Math.min(dur, end - p.from - at), score }] : []; // cut since: the next answer has it right
   });
   const music = sound && sound.music !== 'none' && media.music ? { url: media.music(sound.music), gain: MUSIC_GAIN * sound.level, under: 0.3 } : undefined;

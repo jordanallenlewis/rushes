@@ -445,13 +445,20 @@ SPEC: dict[str, dict[str, tuple]] = {
         ),
         "most": (I, "The most scenes of one video.", {"minimum": 0, "maximum": 20}),
         "apart_s": (F, "The least time between two scenes, in seconds.", {"minimum": 0, "maximum": 600}),
+        "style": (
+            S,
+            "What the scenes are made of: paper (layered cut paper) or ink (shaded ink and gouache), with a picture of each thing "
+            "from the image service of [generate], kept beside the recording; icons = line icons. Without an image service, or "
+            "when a picture is no good twice, the whole scene is drawn with icons and work/scenes.json says why.",
+            {"enum": ["paper", "ink", "icons"]},
+        ),
         "llm": (
             B,
             "Let the AI service of [llm] improve each scene. It can only point at words that were said, and its answer is "
             "checked; without one, or with a wrong one, the scene made by rule stays.",
             {},
         ),
-        "paper": (S, "The ground the scene is drawn on.", {"pattern": "^#[0-9a-fA-F]{6}$"}),
+        "paper": (S, "The ground a scene with icons is drawn on.", {"pattern": "^#[0-9a-fA-F]{6}$"}),
         "ink": (S, "Lines and words.", {"pattern": "^#[0-9a-fA-F]{6}$"}),
         "accent": (
             S,

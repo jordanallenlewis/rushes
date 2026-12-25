@@ -60,6 +60,17 @@ describe('playing', () => {
     expect(cut.scenes![0].at).toBeCloseTo(cut.from + 0.5, 3);
     expect(at({ [`beats/${C}/keep`]: { keep: false } }).scenes).toEqual([]);
   });
+  it('plays the film of a scene with made pictures instead of its drawing', () => {
+    const now = sb.resolve(board, words, {});
+    const from = now.parts.find((p) => p.id === C)!.from;
+    const scene = { part: C, at: 0.5, dur: 2, score: {} as Score, film: { key: 'k', at: 0.8, dur: 1.5 } };
+    const got = sb.playBoard(board, now, { files, captions: {}, scenes: [scene] }, media);
+    expect(got.scenes).toEqual([]);
+    const film = got.inserts!.find((i) => i.picture.kind === 'video')!;
+    expect(film).toMatchObject({ at: from + 0.8, dur: 1.5, picture: { from: 0 } });
+    expect(film.box).toBeUndefined();
+    expect(got.sources[(film.picture as { source: string }).source].light).toEqual([media.light('k', 0)]);
+  });
   it('puts the board’s title on the title card, also after the title was changed', () => {
     const carded = { ...board, beats: board.beats.map((b, i) => (i ? b : { ...b, cards: [{ kind: 'title-card' as const, text: 'Words the engine wrote' }] })) };
     const card = (entries = {}) => {

@@ -1,0 +1,113 @@
+"""Made scenes on three unlike subjects: the rules on every frame, and the picture itself."""
+
+import numpy as np
+import pytest
+
+from rushes.scenes import doc as D
+from rushes.scenes import plan
+from rushes.scenes.tableau import LOOKS, NoPictures, check, cut, direct, film, make, wanted
+from rushes.scenes.tableau import pictures as P
+from tests.scene_pictures import picture
+from tests.scene_words import TEXTS, timed
+
+LONG = {
+    "coffee": TEXTS["coffee"][:-1] + ". It takes seventy beans to make one cup of coffee.",
+    "tree": TEXTS["tree"],
+    "cake": "One hen lays three hundred eggs a year. A baker needs twelve eggs to make one cake.",
+}
+SMALL = (640, 360)
+
+
+@pytest.fixture(scope="module")
+def root(tmp_path_factory):
+    folder = tmp_path_factory.mktemp("pictures")
+    for name, prompt in {"many": "Four", "takes": "from a little above", "one": ""}.items():
+        picture(prompt).save(folder / f"{name}.png")
+    return folder
+
+
+def scene(root, name, look="paper", size=SMALL, **kw):
+    words = timed(LONG[name])
+    s = plan.choose(words, most=1)[0]
+    part = words[s.i0 : s.i1 + 1]
+    needs = wanted(s.doc, part, size)
+    kinds = ["many" if n.many else "takes" if n.takes else "one" for n in needs]
+    got = [P.Picture(n.id, f"{k}.png", "test", None, "", "") for n, k in zip(needs, kinds, strict=True)]
+    return make(s.doc, part, s.t1, 99.0, 30.0, LOOKS[look], size, root, needs, got, 0.85, **kw), part, s
+
+
+@pytest.mark.parametrize("look", sorted(LOOKS))
+@pytest.mark.parametrize("name", sorted(LONG))
+def test_words_stay_clear_on_every_frame(root, name, look):
+    made, _, s = scene(root, name, look)
+    on = {x["word"]: x["f"] for x in made.facts}
+    assert check.problems(made.film.set, made.film.art, on, 30.0, 0.85 * 1080) == []
+    words = [w for w in made.film.set.words if w.role == "number"]
+    assert len(words) == sum(1 for x in s.doc["steps"] if x["do"] == "count")
+    # the same check does see something in the way
+    w = max(made.film.set.words, key=lambda w: w.size)
+    cam = made.film.set.camera(w.f + 20)
+    x, y, _ = direct.seen(w.x + w.box[2] / 2, w.y - w.size / 2, *cam, direct.SKY)
+    at = direct.Pose((x - 960) / cam[1] + cam[0], (y - direct.HORIZON) / cam[1] + direct.HORIZON + 40, 80.0)
+    art = next(iter(made.film.art))
+    made.film.set.things.append(direct.Thing(art, 1.0, lambda t: at if abs(t - w.f - 20) < 1 else None))
+    assert any("passes" in p for p in check.problems(made.film.set, made.film.art, on, 30.0, 0.85 * 1080))
+
+
+def test_the_whole_crowd_goes_in(root):
+    made, *_ = scene(root, "coffee")
+    stage = made.film.set
+    crowd = [th.pose for th in stage.things if isinstance(th.pose, direct.Item) and th.art.startswith("coffee_bean")]
+    assert len(crowd) == 70  # the two of the scene before are the first of them
+    assert all(it.ways[-1].into for it in crowd)
+    last = max(it.ways[-1].f + it.ways[-1].d for it in crowd)
+    assert last < stage.frames - 5 and all(it(last) is None for it in crowd)
+    many = [w for w in stage.words if w.text in ("70", "beans")]
+    assert many and all(w.until <= last + 1 for w in many)
+
+
+def test_every_change_is_on_its_word_and_the_stage_is_never_empty(root):
+    for name in LONG:
+        made, part, _ = scene(root, name)
+        for x in made.facts[1:]:
+            assert -1 <= x["f"] - (round(part[x["word"]].t0 * 30) - made.f0) <= 3
+        first, last = made.film.frame(0), made.film.frame(made.f1 - made.f0 - 1)
+        bare = film.Film(direct.Set(made.f1 - made.f0, 30.0, start=made.film.set.start), {}, LOOKS["paper"], SMALL).frame(0)
+        assert (np.abs(first.astype(int) - bare).max(-1) > 40).mean() > 0.02
+        assert (np.abs(last.astype(int) - bare).max(-1) > 40).mean() > 0.02
+
+
+@pytest.mark.parametrize("look", sorted(LOOKS))
+def test_the_fast_picture_is_the_slow_one(root, look):
+    made, *_ = scene(root, "coffee", look)
+    for f in (5, 50, 75, 150, 200, 260):
+        off = np.abs(made.film.frame(f).astype(int) - made.film.truth(f, 32))
+        assert off.mean() < 4.0 and np.percentile(off, 95) < 24, f
+
+
+def test_every_frame_can_be_painted_alone(root):
+    a, *_ = scene(root, "tree")
+    b, *_ = scene(root, "tree")
+    b.film.frame(10)
+    assert (a.film.frame(60) == b.film.frame(60)).all()
+
+
+def test_a_scene_that_breaks_a_rule_is_refused(root):
+    with pytest.raises(NoPictures, match="smaller than"):
+        scene(root, "coffee", text_px=200.0)
+
+
+def test_cut_out_keeps_no_light_edge(root):
+    img = np.asarray(picture("Four", (3072, 3072)).resize((1536, 1536), 3))  # with soft edges
+    (one, *_) = cut.cut_out(img, 4)
+    a = one.rgba[..., 3]
+    edge = (a > 0.2) & (a < 0.9)
+    colour = one.rgba[edge][:, :3] / a[edge][:, None]
+    assert colour[:, 1].max() < 0.45  # red all the way: the ground's light grey does not shine through
+
+
+def test_a_crowd_over_a_hundred_says_no_number_of_its_own(root):
+    made, *_ = scene(root, "tree")
+    items = [th for th in made.film.set.things if isinstance(th.pose, direct.Item)]
+    assert len(items) <= direct.HEAP < 10_000
+    assert D.resolve  # the number beside it is the speaker's

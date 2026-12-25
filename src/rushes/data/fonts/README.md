@@ -9,6 +9,11 @@ app's other pages use.
 TrueType and not WOFF2: FreeType builds can omit Brotli, so ffmpeg's libass cannot rely on reading WOFF2. A directory of
 their own lets libass load only these faces.
 
+`LondrinaSolid-Black.ttf` and `AbrilFatface-Regular.ttf` are the numbers and words of made scenes (`scenes.style` paper and
+ink, [docs/stages/scenes.md](../../../../docs/stages/scenes.md)): unchanged files from
+[google/fonts](https://github.com/google/fonts) (`ofl/londrinasolid`, `ofl/abrilfatface`), OFL-1.1. A character they lack
+is set in Inter.
+
 ## Rebuild
 
 With `Inter-4.1.zip` unpacked (SHA-256 `9883fdd4a49d4fb66bd8177ba6625ef9a64aa45899767dde3d36aa425756b11e`), from its folder:

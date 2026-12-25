@@ -1,0 +1,1 @@
+Explainer scenes can be made of pictures: layered cut paper or shaded ink, each thing drawn by your own image service from the speaker's words, on one stage that a camera travels along. Without a service, or when a picture fails twice, the whole scene is drawn with icons as before (`scenes.style`).

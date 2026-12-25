@@ -143,6 +143,16 @@ def test_refs_need_explicit_send_frames(fake, tmp_path):
     assert any("send_frames is false" in notice for notice in result.notices)
 
 
+def test_a_picture_made_here_is_sent_as_a_style_reference(fake, tmp_path):
+    ctx = {"generate.enabled": True, "generate.provider": "local:test", "generate.send_frames": False}
+    first = image("a paper tree", (64, 36), cache_dir=tmp_path / "cache", ctx=ctx)
+    image("a paper cup", (64, 36), refs=[first.path], cache_dir=tmp_path / "cache", ctx=ctx)
+    assert len(fake.requests[1].refs) == 1  # it holds nothing of the recording
+    Image.new("RGB", (64, 36)).save(first.path)  # another picture under the same name is not ours
+    image("a paper bean", (64, 36), refs=[first.path], cache_dir=tmp_path / "cache", ctx=ctx)
+    assert not fake.requests[2].refs
+
+
 def test_run_context_records_decision_and_asset_metadata(ctx_factory):
     ctx = ctx_factory(**{"generate.enabled": False, "cards.accent": "#abcdef"})
     result = image("unoccupied studio set", (72, 40), ctx=ctx, seed=5)

@@ -104,6 +104,9 @@ reference hashes.
 With a pipeline context, assets live below `work/generate`; callers can pass `cache_dir` outside a run. A cache hit does
 not invoke the provider.
 
+[Drawn scenes](stages/scenes.md#made-pictures-or-icons) with `scenes.style = "paper"` or `"ink"` make a picture of each
+thing and keep it beside the recording in `_rushes/.scene-pictures`.
+
 Every PNG contains a `rushes.generate` text chunk and has a neighboring `.png.json` sidecar. Both identify the provider,
 model, prompt, seed or generation id, cache key, native size, whether resizing occurred, and `generated: true`. Asset
 paths are relative to the run or cache directory. With a pipeline context, the same provenance is listed in

@@ -107,6 +107,7 @@ llm = true  # the model tier proposes when one exists (llm.provider = auto: a lo
 enabled = false
 most = 3
 apart_s = 20.0
+style = "paper"     # paper | ink: pictures of the things from the image service of [generate]; icons: line icons
 llm = false
 paper = "#f4efe4"
 ink = "#1b1813"
