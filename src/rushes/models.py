@@ -18,14 +18,15 @@ progress events.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import os
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from functools import partial
-from http.client import HTTPException
+from http.client import HTTPException, IncompleteRead
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -138,13 +139,43 @@ class _HttpsOnly(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def _download(f: dict, dest: Path, mid: str, progress: Progress | None = None) -> None:
-    _check_url(f["url"])
-    req = urllib.request.Request(f["url"], headers={"user-agent": "rushes-models"})
+@contextlib.contextmanager
+def _partial(part: Path) -> Iterator[Path]:
+    """Like `atomic_write`, but what arrived stays in ``part`` when the connection drops, for the next try."""
+    part.parent.mkdir(parents=True, exist_ok=True)
     try:
-        with urllib.request.build_opener(_HttpsOnly).open(req, timeout=TIMEOUT_S) as r, atomic_write(dest) as tmp:
+        yield part
+    except RushesError as e:
+        if not isinstance(e.__cause__, HTTPException):  # wrong content: nothing of it is worth keeping
+            part.unlink(missing_ok=True)
+        raise
+    os.replace(part, part.with_suffix(""))
+
+
+def _download(f: dict, dest: Path, mid: str, progress: Progress | None = None, *, resume: bool = False) -> None:
+    """``resume`` keeps an interrupted download as ``<dest>.part`` and goes on from there."""
+    _check_url(f["url"])
+    headers = {"user-agent": "rushes-models"}
+    part = dest.with_name(dest.name + ".part")
+    held = part.stat().st_size if resume and part.is_file() else 0
+    if held >= f["size"]:  # ended before it was checked
+        part.unlink()
+        held = 0
+    if held:
+        headers["range"] = f"bytes={held}-"
+    req = urllib.request.Request(f["url"], headers=headers)
+    try:
+        with (
+            urllib.request.build_opener(_HttpsOnly).open(req, timeout=TIMEOUT_S) as r,
+            _partial(part) if resume else atomic_write(dest) as tmp,
+        ):
             h, n = hashlib.sha256(), 0
-            with open(tmp, "wb") as out:
+            if held and r.status == 206:
+                with open(tmp, "rb") as there:
+                    while chunk := there.read(CHUNK):
+                        h.update(chunk)
+                n = held
+            with open(tmp, "ab" if n else "wb") as out:
                 while chunk := r.read(CHUNK):
                     h.update(chunk)
                     n += len(chunk)
@@ -153,6 +184,10 @@ def _download(f: dict, dest: Path, mid: str, progress: Progress | None = None) -
                         break
                     if progress is not None:
                         progress(mid, f["name"], n, f["size"])
+            if resume and n < f["size"]:
+                raise RushesError("stage_failed", f"{mid}: {f['name']} stopped at {n} of {f['size']} bytes", fix="retry") from (
+                    IncompleteRead(b"", f["size"] - n)
+                )
             if n != f["size"]:
                 raise RushesError(
                     "stage_failed",

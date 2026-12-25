@@ -278,6 +278,43 @@ def worker_lane(ctx: Ctx, family: str, *, probe: bool = False) -> BoundEngine | 
     return None
 
 
+SLOW_HERE = {"skin": "Smoothing the skin", "bokeh": "Blurring the background"}
+
+
+def say_before_start(ctx: Ctx, names: list[str]) -> None:
+    """Warn at the start of a run about each of ``names`` that will run on the processor although the graphics filters
+    would bring it to a graphics card, here or on a paired computer that is on. Never fails a run."""
+    from .. import filters  # noqa: PLC0415
+    from ..picture.bokeh_torch import torch_device  # noqa: PLC0415
+    from ..stages.skin import skin_device  # noqa: PLC0415
+
+    remote_api = importlib.import_module("rushes.engines.remote")
+    accel = str(ctx.p("hardware.accel", "auto") or "auto")
+    for name in names:
+        try:
+            here = torch_device(accel) if name == "bokeh" else skin_device(str(ctx.p("skin.device", "auto") or "auto"), accel)[0]
+            if here is not None or accel == "cpu" or (name == "skin" and ctx.p("skin.device", "auto") == "cpu"):
+                continue
+            engine = PORTS[name].engines()[f"{name}/torch"]
+            clients = []
+            if (ctx.p("hardware.remote", "auto") or "auto") != "off":
+                clients = [remote_api.shared_client(c) for c in remote_api.configs_from_env()]
+            if any(remote_api.all_remote_backends(engine, c) for c in clients):
+                continue
+            rows = [remote_api.left_out(engine, c) for c in clients]
+            missing = [r for r in rows if r["code"] == "filters_missing"]
+            how = filters.lacking(ctx.caps.get("gpus") or ())
+            if how:
+                fix = "Open Hardware and choose Add graphics filters" if how == "app" else "python -m pip install 'rushes[gpu]'"
+                missing.insert(0, {"why": "This device has the graphics card for it, but not the graphics filters", "fix": fix})
+            if missing:
+                why = ". ".join(r["why"] for r in missing)
+                said = f"{SLOW_HERE[name]} will run on the processor, which can take far longer. {why}."
+                ctx.events.emit("notice", name, kind="warning", message=remote_api.printable(said, 600), fix=missing[0]["fix"])
+        except Exception as e:  # noqa: BLE001 - a hint before the work, not the work
+            log(f"{name}: could not look ahead ({type(e).__name__}: {e})")
+
+
 def speeds_file() -> Path:
     return user_cache_dir() / "stage-speed.json"
 
