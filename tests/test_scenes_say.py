@@ -50,3 +50,7 @@ def test_a_label_is_the_speakers_noun_phrase():
 def test_a_counted_thing_keeps_both_its_words():
     (a,) = amounts("About a hundred lightning bolts strike every second.")
     assert a.label and a.label[1] - a.label[0] == 1
+    for text in ("One in five people reads on a screen.", "One cow drinks a lot.", "Forty percent of the team leaves early."):
+        assert all(
+            x.label is None or text.split()[x.label[1]] in ("people", "cow", "team") for x in amounts(text)
+        )  # a verb is no label

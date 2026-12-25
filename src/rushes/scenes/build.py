@@ -180,9 +180,9 @@ class Stage:
             texts += 1.80 * 0.86 * self.style.label
         for k in range(n):
             left = x0 + k * (each + gap)
-            deep = h - texts - 0.045 * h if texts else h
+            deep = h - texts - 0.07 * h if texts else h
             top = y0
-            out.append(((left, top, left + each, top + deep), (left + each / 2, top + deep + 0.045 * h, each, "middle")))
+            out.append(((left, top, left + each, top + deep), (left + each / 2, top + deep + 0.07 * h, each, "middle")))
         return out
 
     def grid(self, n: int, box: Box, icon: str) -> np.ndarray:

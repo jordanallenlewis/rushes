@@ -367,6 +367,9 @@ def _label(words: Sequence[Word], j: int) -> tuple[int, int] | None:
         ):
             k += 1
     first = k
+    many = (
+        bare(words[j].text) not in ("one", "1", "a", "an", "half") and bare(words[j + 1].text) != "of"
+    )  # else a verb: "one cow drinks"
     while k < n and k - first < 3:
         b = bare(words[k].text)
         if (is_function(b) and b not in ("a", "per")) or not _PLAIN.match(b):
@@ -377,7 +380,7 @@ def _label(words: Sequence[Word], j: int) -> tuple[int, int] | None:
             k = t.j  # "swimming pools"
         if b == "a" or b == "per":
             noun = False
-        if noun and single(b) == b and b not in UNITS and k + 1 < n and not ends(words[k].text):
+        if noun and many and single(b) == b and b not in (*UNITS, *_IRREGULAR) and k + 1 < n and not ends(words[k].text):
             nxt = bare(words[k + 1].text)
             if single(nxt) != nxt and _PLAIN.match(nxt) and not is_function(nxt):
                 k += 1  # "a hundred lightning bolts"
