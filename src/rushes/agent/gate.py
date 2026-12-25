@@ -69,6 +69,9 @@ _ID_FIELDS = frozenset({"id", "ref", "source", "decisions"})
 _ENTRY_FIELDS = frozenset({"entry", "ops", "history"})
 # What the storyboard and its history call a change of one part: "beats/beat:8437217701/keep". Only this exact form.
 _PART_ENTRY = re.compile(r"(?:(?:beats|order)/)?beat:[0-9a-f]{10}(?:/(?:keep|start|end|camera|seen))?")
+# What the light copy of a file is called: a part of its digest and how it stands (rushes.storyboard.read). In three
+# pictures one in seven holds ten digits in a row somewhere. Only in the field ``key``, and only in this exact form.
+_LIGHT_COPY = re.compile(r"[0-9a-f]{20}-r\d{1,4}")
 _ENV_LOCK = threading.Lock()
 
 
@@ -97,7 +100,7 @@ def _strings(value: Any, field: str = "") -> Iterator[str]:
             elif not _PART_ENTRY.fullmatch(str(k)):
                 yield str(k)
             if isinstance(v, str):
-                if _RUN_ID.fullmatch(v):
+                if _RUN_ID.fullmatch(v) or (k == "key" and _LIGHT_COPY.fullmatch(v)):
                     continue
                 if (
                     field == "inputs" or k in {"key", "planned_key", "asked_key", "qa_inputs", "rev", "digest", "sha256"}
