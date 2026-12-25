@@ -103,6 +103,8 @@ for (const width of [390, 1440]) {
     await page.keyboard.press('Tab');
     await expect(strip.getByRole('button', { name: 'Copy report' })).toBeFocused();
     await page.keyboard.press('Tab');
+    await expect(strip.getByRole('link', { name: 'Open an issue' })).toBeFocused();
+    await page.keyboard.press('Tab');
     await expect(strip.locator('summary')).toBeFocused();
     await page.keyboard.press('Enter');
     const report = strip.locator('.technical pre');
