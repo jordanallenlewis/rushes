@@ -1380,6 +1380,10 @@ def run(ctx: Ctx, start: str | None = None, stop: str | None = None, force: bool
             ctx._shared.pop("qa_heal", None)
             ran = ctx._shared["ran"] = set()
             ok = _run(ctx, start, stop, force, only)
+            whole = not only and start in (None, STAGE_NAMES[0]) and stop in (None, STAGE_NAMES[-1])
+            follows = _follows(ctx)
+            if ok and whole:
+                _note_follows(ctx, follows)
             if ok:
                 first, last = STAGE_NAMES.index(start or STAGE_NAMES[0]), STAGE_NAMES.index(stop or STAGE_NAMES[-1])
                 importlib.import_module(".kept", __package__).remember(ctx, only or STAGE_NAMES[first : last + 1])
@@ -1402,7 +1406,10 @@ def run(ctx: Ctx, start: str | None = None, stop: str | None = None, force: bool
                 "notice",
                 f"QA repaired {', '.join(sorted(heal))} automatically and is re-checking once",
             )
-            return _run(ctx, restart, retry_stop, False, None, force_audio=bool(heal.get("audio")))
+            ok = _run(ctx, restart, retry_stop, False, None, force_audio=bool(heal.get("audio")))
+            if ok and whole and follows == _follows(ctx):
+                _note_follows(ctx, follows)
+            return ok
     finally:
         _release_when_done(lock, [ctx])
         with contextlib.suppress(OSError, RushesError):  # an edit made meanwhile reaches edits.json now, or with the next
@@ -1990,12 +1997,17 @@ def write_features(ctx: Ctx) -> None:
             log(f"tools: {toolreport.line(row)}")
 
 
-def _note_follows(ctx: Ctx, rev: str) -> None:
+def _follows(ctx: Ctx) -> str | None:
+    """The version of the approved storyboard that the last ``_run`` was bound to, or None."""
+    return getattr(ctx._shared.get("storyboard"), "follows", None)
+
+
+def _note_follows(ctx: Ctx, rev: str | None) -> None:
     """A whole build ended well: its video follows this version of the approved storyboard. A run of some steps never says
     so, because the steps before them may be from another one."""
     with STATE_LOCK:
         st = load_state(ctx)
-        if (render := st["stages"].get("render", {})).get("status") == "done":
+        if rev and (render := st["stages"].get("render", {})).get("status") == "done":
             render["follows"] = {"rev": rev, "at": now()}
             write_artifact(state_path(ctx), "state", st)
 
@@ -2225,8 +2237,6 @@ def _run(
             job_report.attempts(ctx)
         if ok and "qa" in names:
             write_features(ctx)
-        if ok and gate is not None and gate.follows and set(names) >= set(STAGE_NAMES):
-            _note_follows(ctx, gate.follows)
         # the mezzanine goes once nothing in this run reads it any more (render, qa, a reframed Short): the runner owns
         # its lifetime, so no derived output waits for the master (docs/explanation/pipeline-order.md)
         importlib.import_module(".mezzanine", __package__).release_after_run(ctx, out.states, ok)

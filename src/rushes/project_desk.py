@@ -124,10 +124,10 @@ def failed_steps(stages: dict[str, Any]) -> list[str]:
     return [n for n in bad if n != "qa" or at("render") <= at("qa")]
 
 
-def _held(stages: dict[str, Any]) -> tuple[str, str] | None:
+def _held(stages: dict[str, Any], *, still: bool = False) -> tuple[str, str] | None:
     """``(when, step)`` of the hold the last build ended at, or None. A step that failed in the same build, before or
     after the hold, always counts for more than one that waits; so does one that failed since. A heavy step that
-    finished since says that the build went on. On a tie the failure counts."""
+    finished since says that the build went on (``still``: the hold is given all the same). On a tie the failure counts."""
     from .storyboard.approve import LIGHT  # noqa: PLC0415
 
     at = {n: str(s.get("at") or "") for n, s in stages.items()}
@@ -141,7 +141,7 @@ def _held(stages: dict[str, Any]) -> tuple[str, str] | None:
     went_on = held[1] != "render" and any(
         at[n] > held[0] for n, s in stages.items() if s.get("status") == "done" and n not in LIGHT
     )
-    return None if went_on else held
+    return None if went_on and not still else held
 
 
 def _approved(run: Path, take: Path) -> bool:
@@ -165,6 +165,7 @@ def _follows(stages: dict[str, Any], run: Path) -> bool:
     """Whether the finished video already follows the storyboard as it is approved: the last whole build that ended well
     followed this approval, every step it made is still finished (a held one: before it was held), and none was made
     again since."""
+    from .pipeline import STAGE_NAMES  # noqa: PLC0415
     from .storyboard import approve  # noqa: PLC0415
 
     done: dict[str, dict] = {}
@@ -178,7 +179,8 @@ def _follows(stages: dict[str, Any], run: Path) -> bool:
     built = done.get("render", {}).get("follows")
     if not isinstance(built, dict) or not (run / "out/master.mp4").is_file():
         return False
-    if any(not s.get("at") or str(s["at"]) > str(built.get("at") or "") for s in done.values()):
+    after = STAGE_NAMES[STAGE_NAMES.index("render") + 1 :]  # made beside the video, not in it
+    if any(not s.get("at") or str(s["at"]) > str(built.get("at") or "") for n, s in done.items() if n not in after):
         return False
     with contextlib.suppress(OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError, RushesError):
         return built.get("rev") == approve.said_rev(approve.load(run) or {})
@@ -198,6 +200,10 @@ def hold(stages: dict[str, Any], run: Path | None = None, take: Path | None = No
     """What the last build stopped for: ``storyboard``, ``signoff``, or None; and whether a person has done it since (only
     with ``run``), so that the build can go on. ``take``: where the run folder is not in ``<take>/_rushes``."""
     if (held := _held(stages)) is None:
+        # some steps were made on their own since: what was approved is made only once the held ones are done as well
+        rest = _held(stages, still=True) if run is not None else None
+        if rest and _approved(run, take or run.parent.parent) and not _follows(stages, run):
+            return "storyboard", True
         return None, False
     name = held[1]
     if name == "render" and "review.signoff" in str(stages[name].get("error") or ""):

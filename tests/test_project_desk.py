@@ -269,6 +269,12 @@ def test_a_change_that_was_taken_back_leaves_a_finished_video_done(tmp_path):
     ):
         assert hold(made | other, tmp_path) == ("storyboard", True), other
     assert hold(made | {"broll": {"status": "skipped", "at": "2026-01-01T10:30:00Z"}}, tmp_path) == (None, False)
+    assert hold(made | {"thumbnails": at(40)}, tmp_path) == (None, False), "made again beside the video, not in it"
+    # a step made again on its own after the approval ends no hold while others are still held
+    alone = {"plan": held, "render": {"status": "done", "key": "k", "at": "2026-01-01T11:30:00Z"}}
+    assert hold(alone, tmp_path) == ("storyboard", True)
+    (tmp_path / "storyboard.json").unlink()
+    assert hold(alone, tmp_path) == (None, False), "it was made without asking for a storyboard"
 
 
 def test_the_next_step_is_to_make_a_storyboard_that_is_not_there():
