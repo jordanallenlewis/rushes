@@ -301,12 +301,17 @@ def _points(c: Cell) -> str:
     return c.unit.strip("\u00b0 \u00a0").upper()
 
 
+_PLACE = re.compile(
+    r"(?<![^\W\d])(?:rec|cen|center|c|intpt)?(?:lats?|lons?|lng)(?:deg|dd)?(?![^\W\d])|(?:latitud|longitud)(?!inal)|(?<![^\W\d])(?:rec)?long\.?$|"
+    r"(?:breiten|l\u00e4ngen|bredde|lengde)grad|[\u7eac\u7def\u7ecf\u7d93]\u5ea6",
+    re.IGNORECASE,
+)
+
+
 def is_place(name: str) -> bool:
-    """Whether a column holds latitudes or longitudes, by any name: such a one is only drawn when somebody names it."""
+    """Whether a column of numbers holds latitudes or longitudes, by any name: such a one is only drawn when somebody names it."""
     words = re.sub(r"(?<=[a-z])(?=[A-Z])|_", " ", name.strip())
-    return bool(
-        re.search(r"(?<![^\W\d])(?:rec)?(?:lat|lon|lng)(?![^\W\d])|latitud|longitud|^(?:rec)?long$", words, re.IGNORECASE)
-    )
+    return bool(_PLACE.search(words)) and not re.search(r"(?i)\bms\b|\bp\d\d", words)  # the latency of a server
 
 
 def _sides(name: str, cells: list[Cell]) -> bool:
@@ -314,7 +319,9 @@ def _sides(name: str, cells: list[Cell]) -> bool:
     called, units = name.strip().lower(), {_points(c) for c in cells}
     for key, sides, most in (("latitude", {"N", "S"}, 90), ("longitude", {"E", "W"}, 180)):
         if units and units <= sides and all(abs(c.point) <= most for c in cells):
-            return is_place(name) and (len(units) == 2 or (called in WHERE[key] and all(c.unit.isupper() for c in cells)))
+            return (is_place(name) or called in ("breite", "l\u00e4nge")) and (
+                len(units) == 2 or (called in WHERE[key] and all(c.unit.isupper() for c in cells))
+            )
     return False
 
 
@@ -434,6 +441,11 @@ _AGAIN = re.compile(  # what begins again and again
     r"tage?|stunden?|uhrzeit|quartale?|jours?|heures?|d[i\u00ed]as?|horas?|giorn[oi]|or[ae]|dag)(?![^\W\d_])|[\u6708\u5468\u9031\u65e5\u6642\u65f6]",
     re.IGNORECASE,
 )
+_TIME = re.compile(r"(?<![^\W\d_])(?:time|period|when|date|zeit|datum)(?![^\W\d_])", re.IGNORECASE)
+_AMOUNT = re.compile(  # hours of sleep, sales per day
+    r"(?<![^\W\d_])(?:days|hours|hrs|minutes|weeks|months|mths|quarters|tage|stunden|wochen|monate|per|since|until)(?![^\W\d_])",
+    re.IGNORECASE,
+)
 _BESIDE = re.compile(
     r"(?<![^\W\d_])(?:iso|calendar|epi|local|utc|gmt|no|nr|num|number|of|the|in|year|a)(?![^\W\d_])", re.IGNORECASE
 )
@@ -453,15 +465,14 @@ def turns(name: str, at: Sequence[float]) -> tuple[float, float] | None:
         return None
     back = steps.index(min(steps))
     words = re.sub(r"(?<=[a-z])(?=[A-Z])|[_.,()\d-]", " ", name)
-    if _AGAIN.search(words) and not _BESIDE.sub("", _AGAIN.sub("", words)).strip():
+    alone = not re.search(r"[^\W\d_]", _BESIDE.sub("", _TIME.sub("", _AGAIN.sub("", words))))
+    if (_AGAIN.search(words) and (alone or not _AMOUNT.search(words))) or (_TIME.search(words) and alone):
         if max(steps) <= 0 and (len(steps) > 1 or steps[0] == -1):
             return None  # from new to old
         back = max(range(len(steps)), key=lambda k: abs(steps[k]))
     elif not (len(steps) > 1 and min([d for k, d in enumerate(steps) if k != back]) >= 0 and max(at[back + 1 :]) < at[0]):
         return None  # no run that is cut once and put together the other way round
-    elif not re.search(r"time|period|when|date|zeit|datum", name, re.IGNORECASE) and (
-        at[back + 1] not in (0, 1) or len({d for k, d in enumerate(steps) if k != back and d}) != 1
-    ):
+    elif at[back + 1] not in (0, 1) or len({d for k, d in enumerate(steps) if k != back and d}) != 1:
         return None
     return at[back], at[back + 1]
 

@@ -41,7 +41,7 @@ bars work between the cells, and so does what a spreadsheet saves on Windows in 
 - **Dates** like `2012-10-29`, `2012-10`, `29.10.2012`, `Mar 2021`, `01.2020` or `2021 Q2`, years, and seasons like `2008-09`. `2021-05` is a
   week in a column that is called week, and `2021-W05` everywhere. Lines need rows in their order: months by the alphabet are asked about, and so are dates like `03/04/2021`,
   unless they stand in even steps. Weeks, months, days or hours without their year that begin again (51, 52, 1, 2) are asked about in every kind,
-  and so are other columns called time, period or date, and ones that count on from 0 or 1, when their rows look cut in two that way.
+  and so are columns called time, period or date, and ones that count on from 0 or 1, when their rows look cut in two that way.
 - **Places** as `-78.6` or `78.6W`, in columns called `lat` or `latitude`, and `lon`, `lng`, `long` or `longitude`. A row that has no place, no reach or no value
   for the size of its dot is refused with its line, and so is one whose dot would be too small to be seen beside the largest; one with nothing beside its year is passed over. A reach is counted in km from the middle, and its column says so: `reach (km)`.
 - **Empty cells**, `n/a` and `#N/A` are gaps, not zeros: a year between others keeps its empty place, and empty years at either end are not shown. A name without a value (a country, a team, Q2) is refused with its line; only a line stays open above it. A cell that is no number among numbers is refused with its line.

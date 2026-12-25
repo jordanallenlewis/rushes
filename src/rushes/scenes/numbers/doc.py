@@ -136,12 +136,17 @@ def _columns(doc: dict, table: Table) -> tuple[str, list[str]]:
         doc = {**doc, "x": texts[0]}  # who is on a rank is what a bar is called
     x = doc.get("x") or next(
         (c for c in table.columns if c.strip().lower() in ("year", "date", "time", "month", "day")),
-        next((c for c, k in kinds.items() if k == "date"), next(iter(texts), first) if is_place(first) else first),
+        next((c for c, k in kinds.items() if k == "date"), next(iter(texts), first) if _unordered(table, first) else first),
     )
     if doc["kind"] in PLACES:
         return x, list(doc.get("y") or [])
     y = doc.get("y") or [c for c, k in kinds.items() if k == "number" and c != x and not is_place(c)][:1]
     return x, list(y)
+
+
+def _unordered(table: Table, x: str) -> bool:
+    """Whether a column says where, and so orders no rows by itself."""
+    return table.kind(x) == "number" and is_place(x)
 
 
 def _whereabouts(doc: dict, table: Table) -> tuple[str, str]:
@@ -437,7 +442,7 @@ def problems(doc: Any, table: Table | None, words: Sequence[Y.Word] = ()) -> lis
     x, y = _columns(doc, table)
     if missing := [c for c in (x, *y) if c not in table.columns]:
         return [f"{table.name} has no column {c!r}. It has {', '.join(table.columns[:12])}" for c in missing]
-    if "x" not in doc and is_place(x):
+    if "x" not in doc and _unordered(table, x):
         return [f"{table.name} has no year, date or name that orders the rows. Name it as x"]
     used = [
         c
@@ -451,7 +456,10 @@ def problems(doc: Any, table: Table | None, words: Sequence[Y.Word] = ()) -> lis
     if found := _wrong_places(doc, table):
         return found
     if not y and doc["kind"] not in PLACES:
-        return [f"{table.name} has no column of numbers to draw"]
+        return [
+            f"{table.name} has no column of numbers to draw"
+            + (" besides its places. Name one as y" if any(map(is_place, table.columns)) else "")
+        ]
     found = [
         f"the column {c!r} holds no numbers" + "".join(f" ({w})" for w in list(table.column(c).bad.values())[:1])
         for c in y if table.kind(c) != "number"
@@ -526,7 +534,7 @@ def resolve(doc: dict, table: Table) -> Series:
         if named and p is not None:
             rows.append((p, r))
         elif any(table.number(r, c) is not None for c in needed) or (spots and _says(table, r, x)):
-            raise ValueError(col.bad.get(r) or f"{table.line(r)} has numbers, and nothing in the column {x!r}")
+            raise ValueError(col.bad.get(r) or f"{table.line(r)} is filled in, but has nothing in the column {x!r}")
     if kind == "number" and (again := turns(x, [table.number(r, x) or 0.0 for _, r in rows])):
         raise ValueError(
             f"the rows are not in the order of the column {x!r} ({again[0]:g}, then {again[1]:g}), and which came first is not "

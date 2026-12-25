@@ -346,7 +346,7 @@ def test_the_first_cell_of_a_pasted_table_may_be_empty(tmp_path):
         ("latency", ["120 s", "150 s"], [120, 150], "s"), ("Longest use", ["5 W", "7 W"], [5, 7], "W"), ("lateral load", ["120 N", "90 N"], [120, 90], "N"),
         ("lat", ["30 s", "40 s"], [30, 40], "s"), ("long", ["5 s", "7 s"], [5, 7], "s"), ("lat", ["120 S", "150 S"], [120, 150], "S"), ("lon", ["200 W", "3 W"], [200, 3], "W"),
         ("lat", ["33.4S", "12 S"], [-33.4, -12], ""), ("Longitude", ["78.6W", "160 W"], [-78.6, -160], ""), ("lng", ["78.6\u00b0 W", "3\u00b0 W"], [-78.6, -3], ""),
-        ("Lat.", ["12N", "7S"], [12, -7], ""),
+        ("Lat.", ["12N", "7S"], [12, -7], ""), ("Breite", ["12N", "7S"], [12, -7], ""), ("L\u00e4nge", ["12W", "7E"], [-12, 7], ""),
     ],
 )  # fmt: skip
 def test_seconds_and_watts_are_no_side_of_the_globe(name, cells, values, unit):

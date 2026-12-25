@@ -471,6 +471,17 @@ def test_rows_that_begin_again_are_asked(name, cells, says):
     assert says in wrong_ and bool(wrong_) == bool(says), wrong_
 
 
+ORDERED = "Week #|Month #|Week N\u00ba|Week:|Fiscal week|Work week|Trading day|Hour (EST)|Hour ending|Month index|Week ID|Tag im Monat|Jour du mois|obs hour|time|weeks|hours|local time"
+AMOUNTS = "hours of sleep|days since sowing|minutes played|weeks on air|candidate|Candidate No|update|sentiment|Lifetime|reaction time (ms)|Time to failure|sales per day|price"
+
+
+@pytest.mark.parametrize("name", ORDERED.split("|") + AMOUNTS.split("|"))
+def test_an_hour_is_a_time_and_hours_of_sleep_are_an_amount(name):
+    for cells in ("50 52 2 4", "12 18 0 6 13 19"):
+        raw = f'"{name}",v\n' + "".join(f"{c},{k + 1}\n" for k, c in enumerate(cells.split()))
+        assert bool(numbers_of(raw, x=name)[0]) == (name in ORDERED.split("|")), cells
+
+
 def test_a_stretch_of_rows_that_begin_again_is_asked_too():
     raw = "week,v\n50,1\n51,2\n52,3\n1,4\n2,5\n"
     assert "52, then 1" in numbers_of(raw, **{"from": 2, "to": 50})[0]
@@ -516,11 +527,38 @@ def test_a_place_without_its_year_is_named(row):
 
 
 @pytest.mark.parametrize(
-    "name", ["latitude (deg)", "Lat.", "lat_deg", "start_lat", "decimalLatitude", "reclat", "LATITUDE N", "latitud"]
+    "name",
+    [
+        "latitude (deg)",
+        "Lat.",
+        "lat_deg",
+        "start_lat",
+        "decimalLatitude",
+        "reclat",
+        "LATITUDE N",
+        "latitud",
+        "lats",
+        "latdeg",
+        "LATDD",
+        "CLAT",
+        "centerlat",
+        "wgs84lat",
+        "long.",
+        "pickup_long",
+        "Breitengrad",
+        "\u7eac\u5ea6",
+    ],
 )
 def test_a_place_by_another_name_is_no_default(name):
     _, s = numbers_of(f"year,{name},mag\n2001,1,5\n2002,2,6\n")
     assert s.y == ["mag"]
+
+
+def test_a_word_that_only_looks_like_a_place_is_a_column_like_others():
+    for name in ("Longitudinal score", "p99_lat", "lat ms", "latency", "long jump", "platform"):
+        assert numbers_of(f"year,{name}\n2001,1\n2002,2\n")[1].y == [name]
+    _, s = numbers_of("Latitude zone,temp\nTropics,25\nTemperate,12\nPolar,-10\n")
+    assert (s.x, s.y) == ("Latitude zone", ["temp"])
 
 
 def test_the_rows_are_never_ordered_by_a_place_unless_it_is_named():
