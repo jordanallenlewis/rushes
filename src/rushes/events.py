@@ -570,6 +570,7 @@ class Events:
                 return
             for s in list(self._open):
                 self.error("internal", f"{s} never finished", stage=s)
+            failed = self.really_failed(failed)
             if not ok and failed in self._held and not self._errored:  # it waits for a person: nothing failed
                 fields, failed = {**self._held[failed], **fields}, None
             self.emit("run_end", None, ok=ok, failed=None if ok else failed, secs=self._secs(self._t_run), **fields)
