@@ -443,3 +443,62 @@ def test_what_somebody_else_found_is_asked_about(name, text):
 def test_and_what_is_clear_is_drawn(name, text, want, marks):
     doc, got = read(name, f"{text}, source NASA")
     assert want.items() <= doc.items() and [m["x"] for m in got] == marks
+
+
+FOUND = {
+    "goals": "season,goals for,goals against\n2001,3,1\n2002,5,2\n2003,4,3\n",
+    "split": "year,population (male),population growth\n2001,3,1\n2002,5,2\n2003,4,3\n",
+    "both": "year,births,birth rate,deaths,death rate\n2001,3,1,3,1\n2002,5,2,3,1\n2003,4,3,3,1\n",
+    "ages": "age,weight,height\n" + "".join(f"{a},{a + 2},{a + 100}\n" for a in range(1, 41)),
+    "weeks_by_number": "week,cases\n" + "".join(f"{w},{w * 3 % 53}\n" for w in range(1, 53)),
+    "ties": "year,goals\n2001,4\n2002,9\n2003,9\n2004,9\n",
+    "ranks": "year,rank\n2001,4\n2002,9\n2003,1\n",
+    "rest": "country,population\nPeru,3\nChad,2\nOther,500\n",
+}  # fmt: skip
+TABLES |= FOUND
+
+
+@pytest.mark.parametrize(
+    "name, text",
+    [
+        *(("years", t) for t in ("the rain record", "the annual rain record since 1995", "show the records", "the record of rain", "rain on record",
+                                 "mark the highest before 2000", "mark the highest since 2000", "rain since 1995 and mark the highest until 2010", "mark 2004, the highest year",
+                                 "rain, source World Bank Percent", "rain, source World Bank and Rain", "rain, source World Bank Pie")),
+        ("goals", "show goals"), ("goals", "goals per season"), ("split", "population"), ("both", "the birth and the death rate"), ("both", "birth, death rate"),
+        ("both", "birth vs death rate"), ("both", "compare the birth with the death rate"), ("ages", "mark a weight of 30, height"), ("ages", "weight up to 30"),
+        ("ages", "show the weight between 20 and 40"), ("weeks_by_number", "mark 20 cases"), ("weeks_by_number", "mark cases of 20"), ("weeks_by_number", "cases up to 30"),
+        ("ties", "mark the highest"), ("ties", "mark the second highest"), ("ranks", "mark the highest rank"), ("rest", "mark the highest country"), ("people", "births and only deaths"),
+    ],
+)  # fmt: skip
+def test_what_a_second_reader_found_is_asked_about(name, text):
+    assert read(name, text if "source" in text else f"{text}, source NASA") is None
+
+
+@pytest.mark.parametrize(
+    "file, text",
+    [
+        ("population-growth", "show population growth since 2000"), ("population-density", "population density"), ("population-pie", "as pie"), ("urban-share", "share of the population"),
+        ("population-top-ten", "top ten"), ("population-forecast", "show the forecast"), ("population-total", "total population"), ("population-sorted", "population sorted"),
+    ],
+)  # fmt: skip
+def test_the_name_of_the_file_hides_no_wish(file, text):
+    t = T.parse(f"{file}.csv", b"year,population\n1999,3\n2000,4\n2001,5\n2002,6\n")
+    with pytest.raises(ValueError):
+        wish.read(f"{text}, source UN", t)
+
+
+def test_the_name_of_the_file_says_what_is_in_it():
+    raw = b"year,change\n1999,3\n2000,4\n2001,5\n"
+    for file, text in (
+        ("temperature", "the yearly temperature"),
+        ("carbon-dioxide", "carbon dioxide as bars"),
+        ("temperature", "the temperature change"),
+    ):
+        assert wish.read(f"{text}, source NASA", T.parse(f"{file}.csv", raw)).doc["y"] == ["change"]
+
+
+def test_a_mark_and_a_stretch_side_by_side():
+    doc, marks = read("years", "rain, mark the highest, since 2000, source NASA!")
+    assert doc["from"] == "2000" and len(marks) == 1
+    assert read("weeks_by_number", "cases, mark week 20, source NASA")[1] == [{"x": "20"}]
+    assert read("people", "births only, source NASA")[0]["y"] == ["births"]

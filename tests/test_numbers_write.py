@@ -95,7 +95,7 @@ QUAKES = b"year,lat,lon,mag,place\n1950,1,1,8.0,Assam\n1960,-39,-73,8.1,Valdivia
         (SMALL, "rain until 1990, source the town", {"to": "1990", "marks": []}),
         (SMALL, "rain of the last 10 years, source the town", {"from": "2015", "marks": []}),
         (SMALL, "the yearly change as bars, source the town", {"kind": "bars", "y": ["change"]}),
-        (SMALL, "rain as bars, mark the highest since 2000, source the town", {"from": "2000", "marks": ["2004"]}),
+        (SMALL, "rain as bars since 2000, mark the last, source the town", {"from": "2000", "marks": ["2024"]}),
         (SMALL, "rain as bars, source the town, until 1990", {"to": "1990", "source": "the town"}),
         (SMALL, "rain as bars, source the town, the last 10 years", {"from": "2015", "source": "the town"}),
         (SMALL, "rain as bars, source the town from 1990 to 2000", {"from": "1990", "to": "2000", "source": "the town"}),
@@ -122,7 +122,7 @@ QUAKES = b"year,lat,lon,mag,place\n1950,1,1,8.0,Assam\n1960,-39,-73,8.1,Valdivia
         (TWO, "show the UK, source the town", {"y": ["UK"]}),
         (RANK, "people as bars, mark China, source the town", {"x": "Country", "marks": ["China"]}),
         (SMALL, "rain as bars, mark the most recent year, source the town", {"marks": ["2024"]}),
-        (SMALL, "rain as bars, mark the two highest, source the town", {"marks": ["1960", "1971"]}),
+        (MONTH, "v as bars, mark the two highest, source the town", {"marks": ["12", "11"]}),
         (TEMPS, "show the maximum temperature as bars, source the town", {"y": ["max temp"]}),
         (PEOPLE, "show the deaths, not births, source the town", {"y": ["deaths"]}),
         (PEOPLE, "show the deaths. Source: U.S. Census Bureau", {"y": ["deaths"], "source": "U.S. Census Bureau"}),
@@ -166,6 +166,9 @@ def test_what_is_asked_for_is_what_is_shown(raw, text, want):
         (TEMPS, "show the temp as bars, source the town", "several columns"),
         # these were drawn as something near to them: the values of every year, and all of them with one marked
         (SMALL, "the average change per year as bars, source the town", '"average change per year" was not understood'),
+        # of years with one value the first was marked, and a stretch behind a mark cut the whole picture
+        (SMALL, "rain as bars, mark the two highest, source the town", "1960, 1971, 1982, 1993 have the same value"),
+        (SMALL, "rain as bars, mark the highest since 2000, source the town", "Is that the stretch to show"),
         (SMALL, "rain sources as bars, source the town", '"sources as bars" was not understood'),
         (SMALL, "show rain 2020 as bars, source the town", '"2020 as bars" was not understood.*mark 2020'),
         (SMALL, "rain as bars, mark the fifth highest, source the town", "cannot be marked in words"),
@@ -292,6 +295,23 @@ def test_a_model_cannot_move_a_place_or_name_a_source_elsewhere(monkeypatch, cha
     _answers(monkeypatch, {**rules, "title": "They shake", **change})
     doc, who = write.write({}, ask, t, said)
     assert who["by"] == "rules" and doc == rules
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"kind": "record"},
+        {"kind": "averages", "groups": [{"from": 1900, "to": 1910}, {"from": 2000, "to": 2010}]},
+        {"y": ["rain"]},
+    ],
+)
+def test_a_model_chooses_no_picture_that_hides_values(monkeypatch, change):
+    t, said = table("temperature.csv"), timed(CASES["bars"]["text"])
+    rules = write.by_rule("the yearly change, source NASA", t, said)
+    _answers(monkeypatch, {**rules, **change})
+    assert write.write({}, "the yearly change, source NASA", t, said)[0] == rules
+    _answers(monkeypatch, {**rules, "kind": "lines"})  # every value is there as before
+    assert write.write({}, "the yearly change, source NASA", t, said)[0]["kind"] == "lines"
 
 
 def test_a_model_points_out_nothing_nobody_asked_for(monkeypatch):

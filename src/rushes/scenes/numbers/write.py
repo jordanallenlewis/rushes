@@ -180,8 +180,10 @@ def _changed(start: dict, doc: dict, asked: set[str], marks: Sequence[dict]) -> 
         for k in ("from", "to", "decimals", "stay")
         if not same(start.get(k), doc.get(k))
     ]
-    if "y" in asked and (doc.get("y") or []) != start.get("y", []):
-        found.append(f"y was asked for as {start.get('y')!r}")
+    if (doc.get("y") or []) != start.get("y", []):
+        found.append(f"y is {start.get('y')!r}")
+    if "kind" not in asked and {doc.get("kind"), start["kind"]} - {"bars", "lines"} and doc.get("kind") != start["kind"]:
+        found.append("nobody asked for this kind: bars or lines show every value")
     if not same(doc.get("x", start.get("x")), start.get("x")):
         found.append(f"x is {start.get('x')!r}")
     if "groups" in asked and [(str(g.get("from")), str(g.get("to"))) for g in doc.get("groups") or []] != [
@@ -196,7 +198,11 @@ def _changed(start: dict, doc: dict, asked: set[str], marks: Sequence[dict]) -> 
         (str(m["x"]), str(m.get("name", ""))) for m in marks
     ):
         found.append(f"marks are the rows the request names, with their name: {json.dumps(list(marks), ensure_ascii=False)}")
-    elif any(m["label"] not in [g.get("label") for g in got if same(g.get("x"), m["x"])] for m in marks if "label" in m):
+    elif any(
+        m["label"] not in [g.get("label") for g in got if same(g.get("x"), m["x"]) and g.get("name", "") == m.get("name", "")]
+        for m in marks
+        if "label" in m
+    ):
         found.append("a label the request gives stays as it is")
     texts = [
         str(doc.get("note", "")),

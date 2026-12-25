@@ -266,6 +266,9 @@ def _counted(text: str, bracket: bool = False) -> str:
     """One spelling of a unit, or nothing when the words are no unit: "deg C" and "Celsius" are one, "male" is none."""
     text = re.sub(r"(?i)\bparts per (million|billion)\b", lambda m: f"pp{m[1][0].lower()}", text)
     text = re.sub(r"(?i)\bdeg(?:rees?)?\.?\s*([cf])\b", "\u00b0\\1", re.sub(r"\u00b0\s+", "\u00b0", text.strip(" .")))
+    if m := re.fullmatch(r"(?i)(k|m|mn|bn|t)\s?(eur|usd|gbp|chf|\u20ac|\$|\u00a3)", text):  # kEUR
+        size = {"k": "thousand", "t": "thousand", "m": "million", "mn": "million", "bn": "billion"}[m[1].lower()]
+        return " ".join(sorted([size, _COUNTED[m[2].lower()]]))
     one = {**_COUNTED, **(_IN_BRACKETS if bracket else {})}
 
     def word(w: str) -> str:
@@ -284,6 +287,10 @@ def _counted(text: str, bracket: bool = False) -> str:
     return " ".join([*sorted(head), *("per" if w == "/" else w.lower() for w in parts[first:])])
 
 
+def is_unit(text: str) -> bool:
+    return bool(_counted(text, True))
+
+
 def _own_unit(table: Table, column: str) -> str:
     """What the file says a column is counted in: beside its values, or in its name: "rain (mm)", "price EUR", "temp_c"."""
     col = table.column(column)
@@ -298,6 +305,8 @@ def _own_unit(table: Table, column: str) -> str:
     words = re.sub(r"_|,", " ", re.sub(r"(?<=[a-z])(?=[A-Z]{2,}$)", " ", column)).split()
     if _counted(" ".join(words)):  # "parts per million"
         return " ".join(words)
+    if m := re.search(r"(?i)\bper\s+[\d,.]+$", column):
+        return m[0]
     if any(w.lower() in ("per", "/") for w in words):
         return ""  # "price per kg" is counted in no kg
     for some in (words[-2:], words[-1:], words[:1]) if len(words) > 1 else ():

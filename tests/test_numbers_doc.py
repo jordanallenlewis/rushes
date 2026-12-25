@@ -369,7 +369,7 @@ def test_a_month_that_speaks_of_weeks_is_a_month(name):
         ("sales in USD", " \u20ac", False), ("sales in USD", " dollars", True), ("rain (mm/day)", " inches", False), ("rain (mm) per day", " mm per day", True), ("rain (mm per year)", " \u00b0C", False),
         ("mm rain", " \u00b0C", False), ("rainMM", " \u00b0C", False), ("weight (tonnes)", " kg", False), ("weight (tonnes)", " t", True), ("time (min)", " h", False), ("pressure (Pa)", " bar", False),
         ("population (thousands)", " million", False), ("people (millions)", " million", True), ("GDP (billion $)", " $", False), ("GDP (billion $)", " bn dollars", True),
-        ("change (male)", " \u00b0C", True), ("rain", " mm", True), ("area", " km\u00b2", True), ("area (km2)", " km\u00b2", True), ("gas", " CO2", True),
+        ("sales (kEUR)", " \u20ac", False), ("sales (kEUR)", " thousand \u20ac", True), ("rate per 1000", "%", False), ("change (male)", " \u00b0C", True), ("rain", " mm", True), ("area", " km\u00b2", True), ("area (km2)", " km\u00b2", True), ("gas", " CO2", True),
     ],
 )  # fmt: skip
 def test_a_unit_is_the_one_of_the_name(column, unit, fits):

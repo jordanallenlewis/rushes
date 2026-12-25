@@ -82,7 +82,7 @@ Rules read the request, in English:
 
 | You want | Say, for example |
 |---|---|
-| a kind | "as bars", "as a line", "the record so far", "on a map", "on a globe", "compare the average of 1900 to 1930 with 1990 to 2020" |
+| a kind | "as bars", "as a line", "the record so far", "on a map", "on a globe", "compare the average of 1900 to 1930 with 1990 to 2020" (two stretches compared are always their averages) |
 | columns | their names: "births and deaths", "the yearly change" |
 | a stretch | "from 1950 to 2025", "since 1950", "after 2000", "in the 1990s", "the last 10 years", "the last 3 months" |
 | rows pointed out | "mark 2024", "mark Germany and Peru", "mark the highest and the last", `mark 1998 as "a dry year"` |
@@ -98,7 +98,8 @@ each row is a day.
 quotes (source "the harbour office"), so that no wish is taken for a part of it.
 
 With an AI service in `[llm]` (a local model, an API or a signed-in program) a better title, note and better words are written; it passes
-the same check. It cannot change what you asked for, and its document can never name a source, a unit or a value. Whether its words are true is for you to read before you press **Show it**. Without one, or with an answer that
+the same check. It cannot change what you asked for, and it never fills in the source, a unit that the file does not say, or a value. It chooses only between bars and lines when you named no kind. Whether the title and
+note it writes are true is for you to read before you press **Show it**. Without one, or with an answer that
 does not hold, the rules' document is used. The rules read first, so a request in another language is asked about, also with an AI service.
 
 A row that is pointed out comes on the word that says it. When nobody says it, it comes late in the part: look, and choose another word.
