@@ -111,12 +111,17 @@ def changes_what_is_asked(texts: dict[Path, Any], extra: list[str] | None = None
     where = [*dict.fromkeys(str(f.parent) for f in texts), *(extra or [])]
     own = {f.resolve() for f in texts} | {f.stem for f in texts}
     read: dict = {}
-    # what the person's commands find in this folder, what they find in one without profiles, and what this session finds
-    looks = (set(P.SEARCH_KINDS), {"user", "builtin"}, P._search_kinds())
-    for kinds in looks:
-        now, then = _all_ask({}, kinds, where, read), _all_ask(texts, kinds, where, read)
+    # what the person's commands find with this folder first and what this session finds; then as they are run here, and in
+    # a folder without profiles, where one that does not load is not used
+    everything = set(P.SEARCH_KINDS)
+    looks = ((everything, where, True), (P._search_kinds(), where, True))
+    looks += ((everything, extra or [], False), ({"user", "builtin"}, where, False))
+    for kinds, order, must_load in looks:
+        now, then = _all_ask({}, kinds, order, read), _all_ask(texts, kinds, order, read)
         for key, (asked, broken) in now.items():
-            if key in own and broken and kinds in looks[::2]:  # one that loads here may have its base only here
+            if broken and not must_load:
+                continue
+            if key in own and broken:
                 return f"an agent session cannot tell what you are asked: {broken}"
             if then[key][0] != asked:
                 return "an agent session cannot decide what you are asked"

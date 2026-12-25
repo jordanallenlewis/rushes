@@ -559,6 +559,27 @@ def test_an_agent_cannot_drop_a_level_that_only_the_folder_it_works_in_still_giv
     assert file.read_text() == now
 
 
+def test_an_agent_cannot_drop_a_level_that_the_base_of_the_project_does_not_give(tmp_path, home, agent, capsys):
+    """The person's commands look beside the project before they look in the folder the file is in."""
+    from rushes.cli import main
+
+    base = 'extends = "builtin:talking-head"\n'
+    (home / "talking-head.toml").write_text(base + LEVEL)
+    (tmp_path / "here" / "profiles").mkdir()
+    (tmp_path / "here" / "profiles" / "talking-head.toml").write_text(base)
+    (home / "mine.toml").write_text(MINE)
+    H.snapshot(home / "mine.toml", "older")
+    (home / "mine.toml").write_text(now := MINE + LEVEL)
+    agent()
+    for argv in (
+        ["profile", "restore", "mine@1"],
+        _style_import(tmp_path, "mine", "talking-head", "--out", str(home), "--force"),
+    ):
+        assert main(argv) == 2, argv
+        assert "cannot decide what you are asked" in capsys.readouterr().err
+    assert (home / "mine.toml").read_text() == now
+
+
 def test_an_agent_may_write_over_a_profile_that_loads_only_in_the_folder_it_works_in(tmp_path, home, monkeypatch, capsys):
     """Its base is beside the project: it loads here, though not elsewhere."""
     from rushes.cli import main
