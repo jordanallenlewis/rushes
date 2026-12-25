@@ -356,10 +356,19 @@ class DiffusersProvider(Provider):
         return ""  # it runs here, whatever else its table holds
 
     def available(self, settings: dict[str, Any] | None = None) -> bool:
+        return self.unavailable_reason(settings) is None
+
+    def unavailable_reason(self, settings: dict[str, Any] | None = None) -> str | None:
         try:
-            return importlib.util.find_spec("diffusers") is not None and importlib.util.find_spec("torch") is not None
+            there = importlib.util.find_spec("diffusers") is not None and importlib.util.find_spec("torch") is not None
         except (ImportError, ValueError):
-            return False
+            there = False
+        if not there:
+            return "It is not installed: pip install 'rushes[generate-local]'."
+        return None if self.model(settings or {}, Capability.IMAGE) else "It has no model yet."
+
+    def model(self, settings: dict[str, Any], capability: Capability) -> str:
+        return str(settings.get("model") or "").strip()  # it brings none of its own: the style names it
 
     @staticmethod
     def _device(settings: dict[str, Any]) -> str:
@@ -379,7 +388,7 @@ class DiffusersProvider(Provider):
         torch = importlib.import_module("torch")
         DiffusionPipeline = importlib.import_module("diffusers").DiffusionPipeline
 
-        model = str(request.settings.get("model") or "")
+        model = self.model(request.settings, Capability.IMAGE)
         if not model:
             raise RuntimeError('generate.providers."local:diffusers".model is required for local:diffusers')
         device = self._device(request.settings)

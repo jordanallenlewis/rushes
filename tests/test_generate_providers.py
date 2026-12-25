@@ -22,7 +22,7 @@ def test_declared_capabilities_are_unsupported_by_image_providers():
 def test_diffusers_availability_is_a_lazy_module_check(monkeypatch):
     seen = []
     monkeypatch.setattr("importlib.util.find_spec", lambda name: seen.append(name) or ModuleSpec(name, None))
-    assert DiffusersProvider().available()
+    assert DiffusersProvider().available({"model": "a/b"})
     assert seen == ["diffusers", "torch"]
 
 
