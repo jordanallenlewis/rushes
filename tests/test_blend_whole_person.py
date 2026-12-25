@@ -394,9 +394,15 @@ def test_an_approved_dissolve_nobody_could_look_at_says_so():
 
 
 @needs_ffmpeg
-def test_a_part_that_mostly_shows_the_speaker_but_ends_on_a_view_is_blended_as_approved(tmp_path):
-    p, plan_ok, bad = approved(tmp_path, SCENERY, person(), seen([(0, 2.5), (3.5, 8)]))
-    assert len(p.dissolves) == 1 and "beat:1/join" not in p.odd and plan_ok and bad == []
+def test_a_face_that_is_lost_beside_the_cut_is_still_the_speaker(tmp_path):
+    """The head turns away for half a second: the blend would show the person twice, whatever the face track says there."""
+    lost = seen([(0, 4.0), (4.8, 8)])
+    p, plan_ok, _ = approved(tmp_path, person(), person(hand=(0.55, 0.70)), lost)
+    assert p.dissolves == [] and p.odd["beat:1/join"][0] == "not_possible" and plan_ok
+    blend = {"piece": 1, "f": 24, "frames": 8}
+    film(tmp_path / "moving.mp4", waving)
+    faces = [s if not 1.9 <= s["t"] < 2.1 else s | {"box": None} for s in FACES]
+    assert blend_check({"main": str(tmp_path / "moving.mp4")}, CUT, 30.0, (W, H), [blend], faces)
 
 
 @needs_ffmpeg

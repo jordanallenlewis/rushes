@@ -1478,19 +1478,18 @@ def _body(info: list[dict], k: int) -> float | None:
 
 
 def person_on_both_sides(pieces: list[dict], faces: list[dict] | None, k: int, screens: Collection[int] = ()) -> bool:
-    """Whether the cut into piece ``k`` lies between two views of the speaker, in the main rush: both sides show a face
-    right at the cut, or in most of their piece where nobody looked that close to the cut. Only there can a dissolve show one person twice, so only there are the hands and the body
+    """Whether the cut into piece ``k`` lies between two views of the speaker, in the main rush: both pieces show a face, or
+    both do right at the cut. Only there can a dissolve show one person twice, so only there are the hands and the body
     judged, by the planner and by qa alike. Between a speaker and a landscape or a screen everything changes, and that is
-    what such a dissolve is for."""
+    what such a dissolve is for. A piece that mostly shows a face counts also where none is found beside the cut: the
+    detector loses a face that turns away, and one person seen twice is worse than a cut."""
     pair = pieces[k - 1 : k + 1]
     if not faces or {k - 1, k} & set(screens) or any(str(p.get("rush", "main")) != "main" for p in pair):
         return False
     spans = [(float(p["src0"]), float(p["src1"])) for p in pair]
-    for (a, b), at in zip(spans, (spans[0][1], spans[1][0])):
-        looked = any(a <= float(s["t"]) < b and abs(float(s["t"]) - at) <= SOFT_EDGE_S + 1e-9 for s in faces)
-        if not (_near_box(faces, a, b, at) if looked else _face(faces, a, b)[0]):
-            return False
-    return True
+    if all(_face(faces, a, b)[0] for a, b in spans):
+        return True
+    return all(_near_box(faces, a, b, at) for (a, b), at in zip(spans, (spans[0][1], spans[1][0])))
 
 
 def _moved(info: list[dict], k: int) -> str | None:

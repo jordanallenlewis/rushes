@@ -456,7 +456,9 @@ def test_a_word_written_to_end_too_late_brings_no_other_sound_in(tmp_path, start
     )
     assert not edl["reject"] and words_cut_off(final_check(ctx)) == []
     p = timeline.heard_pieces(edl["pieces"])[0]
-    assert p["src1"] <= max(2.49 + 0.03 + 2 / FPS, written + 0.03 + 1 / FPS if written - 2.49 <= 0.16 and (not starts or starts >= written) else 0), p
+    assert p["src1"] <= max(
+        2.49 + 0.03 + 2 / FPS, written + 0.03 + 1 / FPS if written - 2.49 <= 0.16 and (not starts or starts >= written) else 0
+    ), p
 
 
 @pytest.mark.parametrize("seed", range(6))
