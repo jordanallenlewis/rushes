@@ -872,6 +872,7 @@ def ask_tiers(
     person allowed is asked. When none is left the answer has ``no_room``; with ``splits`` the caller asks again for less
     (``in_parts``), otherwise the job stops here and the person is told."""
     from .roles import record  # noqa: PLC0415
+    from .skill_guides import look_anew  # noqa: PLC0415
 
     ts, note = tiers(cfg)
     if prefer_hosted and not cfg.get("routing"):
@@ -899,6 +900,7 @@ def ask_tiers(
             finally:
                 if budget:  # loading is not the time to think: the question keeps its own
                     budget.deadline += time.monotonic() - before
+            look_anew(t.url)
             up, model = probe(t.url, detect_timeout(cfg), strict=False, wake=wake)
             if not up:
                 gone = gone or ConnectionError()

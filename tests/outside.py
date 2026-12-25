@@ -232,34 +232,51 @@ class Watch:
         return found
 
 
+@functools.lru_cache(maxsize=4)  # a file is looked at twice in a row; all of them would fill the memory
+def _parsed(source: str) -> ast.Module:
+    return ast.parse(source)
+
+
+@functools.cache
+def _imports_itself(file: str) -> tuple[str, ...]:
+    """The modules of tests/ that the text of ``file`` imports, wherever in it."""
+    package = Path(file).parent.parts
+    found: dict[str, None] = {}
+    for node in ast.walk(_parsed((ROOT / file).read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Import):
+            names = [tuple(a.name.split(".")) for a in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            base = package[: len(package) - node.level + 1] if node.level else ()
+            base += tuple((node.module or "").split(".")) if node.module else ()
+            names = [base, *((*base, a.name) for a in node.names)]
+        elif isinstance(node, ast.Call) and _called(node).endswith("import_module") and node.args:
+            names = [tuple(_text(node.args[0]).split("."))]
+        else:
+            continue
+        for name in names:
+            if name[:1] == ("tests",):
+                path = "/".join(name)
+                found |= {f: None for f in (f"{path}.py", f"{path}/__init__.py") if (ROOT / f).is_file()}
+    return tuple(found)
+
+
 @functools.cache
 def imports(file: str) -> frozenset[str]:
-    """The modules of tests/ that ``file`` imports, and those that they import, wherever in the text it says so."""
-    seen: set[str] = set()
-    todo = [file]
+    """The modules of tests/ that ``file`` imports, and those that they import."""
+    seen, todo = {file}, [file]
     while todo:
-        at = todo.pop()
-        if not (ROOT / at).is_file():
-            continue
-        package = Path(at).parent.parts
-        for node in ast.walk(ast.parse((ROOT / at).read_text(encoding="utf-8"))):
-            if isinstance(node, ast.Import):
-                names = [tuple(a.name.split(".")) for a in node.names]
-            elif isinstance(node, ast.ImportFrom):
-                base = package[: len(package) - node.level + 1] if node.level else ()
-                base += tuple((node.module or "").split(".")) if node.module else ()
-                names = [base, *((*base, a.name) for a in node.names)]
-            elif isinstance(node, ast.Call) and ast.unparse(node.func).endswith("import_module") and node.args:
-                names = [tuple(_text(node.args[0]).split("."))]
-            else:
-                continue
-            for name in names:
-                if name[:1] == ("tests",):
-                    path = "/".join(name)
-                    found = [f for f in (f"{path}.py", f"{path}/__init__.py") if f not in seen and (ROOT / f).is_file()]
-                    seen.update(found)
-                    todo += found
+        new = [f for f in _imports_itself(todo.pop()) if f not in seen]
+        seen.update(new)
+        todo += new
     return frozenset(seen - {file})
+
+
+def _called(node: ast.Call) -> str:
+    """What is called, without the object: ``os.path.join`` -> ``path.join``, ``a.b().joinpath`` -> ``.joinpath``."""
+    if isinstance(node.func, ast.Attribute):
+        of = node.func.value
+        return f"{of.attr if isinstance(of, ast.Attribute) else of.id if isinstance(of, ast.Name) else ''}.{node.func.attr}"
+    return node.func.id if isinstance(node.func, ast.Name) else ""
 
 
 def _text(node: ast.expr) -> str:
@@ -309,7 +326,7 @@ def _is_folder(node: ast.expr, own: set[str]) -> bool:
     if isinstance(node, ast.Call):
         if isinstance(node.func, ast.Attribute) and node.func.attr in ("resolve", "absolute", "as_posix"):
             return _is_folder(node.func.value, own)
-        if node.args and ast.unparse(node.func) in ("str", "Path", "pathlib.Path", "os.fspath", "os.path.abspath"):
+        if node.args and _called(node) in ("str", "Path", "pathlib.Path", "os.fspath", "path.abspath"):
             return _is_folder(node.args[0], own)
     first = _first(node)
     return (
@@ -321,35 +338,36 @@ def _is_folder(node: ast.expr, own: set[str]) -> bool:
     )
 
 
-def named(source: str, imported: bool = False) -> set[str]:
+@functools.cache
+def named(source: str, imported: bool = False) -> frozenset[str]:
     """The places in OUTSIDE that a file's text puts after a folder: ``ROOT / "docs" / "a.png"``,
     ``HERE.parent.joinpath("docs", "a.png")``, ``os.path.join(root, "docs/a.png")``. The folder can have any name; only
     what a test makes itself (``tmp_path`` and what is set from it) does not count. ``imported``: without the tests of
     the file, which do not run where it is only imported."""
-    tree = ast.parse(source)
+    parts = _parsed(source).body
     if imported:
-        tree.body = [n for n in tree.body if not getattr(n, "name", "").startswith(("test_", "Test"))]
+        parts = [n for n in parts if not getattr(n, "name", "").startswith(("test_", "Test"))]
     found = set()
-    for node, own in ((node, own) for part in tree.body for own in [_own_folders(part)] for node in ast.walk(part)):
+    for part, node in ((p, n) for p in parts for n in ast.walk(p)):
         if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
             left, said = node.left, _text(node.right)
-        elif isinstance(node, ast.Call) and node.args and ast.unparse(node.func).endswith(".joinpath"):
+        elif isinstance(node, ast.Call) and node.args and _called(node).endswith(".joinpath"):
             left, said = node.func.value, _text(node.args[0])
-        elif (
-            isinstance(node, ast.Call) and len(node.args) > 1 and ast.unparse(node.func) in ("os.path.join", "join", "path.join")
-        ):
+        elif isinstance(node, ast.Call) and len(node.args) > 1 and _called(node) in ("join", "path.join", "Path", "pathlib.Path"):
             left, said = node.args[0], _text(node.args[1])
+        elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add) and _text(node.right).startswith("/"):
+            left, said = node.left, _text(node.right).removeprefix("/")
         elif isinstance(node, ast.JoinedStr) and len(node.values) > 1 and isinstance(node.values[0], ast.FormattedValue):
             left, said = node.values[0].value, _text(node.values[1]).removeprefix("/")
         else:
             continue
         said = re.sub(r"^(\.\.?/)+", "", said)
-        if said.split("/")[0] in TOP and _is_folder(left, own):
+        if said.split("/")[0] in TOP and _is_folder(left, _own_folders(part)):
             found.add(said)
-    return found
+    return frozenset(found)
 
 
-def named_with_helpers(file: str) -> set[str]:
+def named_with_helpers(file: str) -> frozenset[str]:
     """What the text of ``file`` names, and that of the modules of tests/ it imports."""
     found = named((ROOT / file).read_text(encoding="utf-8"))
     return found.union(*(named((ROOT / f).read_text(encoding="utf-8"), imported=True) for f in imports(file)))

@@ -202,7 +202,7 @@ _LOOKED: ContextVar[set[str] | None] = ContextVar("rushes_looked", default=None)
 @contextlib.contextmanager
 def one_look() -> Iterator[None]:
     """Within it the stage keys look once at a server that is not there: one step, or one plan of many, works out several.
-    A request to the model looks for itself (``select``)."""
+    What is sent to the model is measured by a look of its own (``select``)."""
     token = _LOOKED.set(set()) if _LOOKED.get() is None else None
     try:
         yield
@@ -211,29 +211,28 @@ def one_look() -> Iterator[None]:
             _LOOKED.reset(token)
 
 
-def _look_for_key(base: str) -> bool:
-    """Whether a key looks anew at ``base``: outside ``one_look`` always, within it the first time."""
-    looked = _LOOKED.get()
-    if looked is None:
-        return True
-    if base in looked:
-        return False
-    looked.add(base)
-    return True
+def look_anew(base: str) -> None:
+    """Forget that nobody listened at ``base``: outside ``one_look`` always, within it the first time."""
+    from . import llm  # noqa: PLC0415
+
+    looked, base = _LOOKED.get(), base.rstrip("/")
+    if looked is not None:
+        if base in looked:
+            return
+        looked.add(base)
+    llm.forget_down(base)
 
 
-def context(cfg: dict, *, anew: bool = True) -> int | None:
+def context(cfg: dict) -> int | None:
     """None for hosted providers, zero for a local server of unknown capacity.
 
-    A server that was not there may have been started since, so that answer is not taken from memory (it is kept for
-    ``llm.PROBE_TTL_S``). ``anew=False``: the same request has just looked. Windows takes 2 s to say that nobody listens."""
+    That nobody listens is taken from the last look, for Windows takes 2 s to say so. Whoever asks first for a request
+    drops that answer before (``llm.forget_down``): the server may have been started since."""
     from . import llm, reply_cache  # noqa: PLC0415
 
     base = cfg.get("base_url") or ""
     if cfg.get("provider") != "openai-compatible" or not llm.is_loopback(base):
         return None
-    if anew:
-        llm.forget_down(base)
     if not llm.probe(base, llm.detect_timeout(cfg), strict=False)[0] and not llm.is_silent(base):
         return 0  # nobody listens there
     answer = reply_cache._props(base, llm.detect_timeout(cfg))
@@ -278,10 +277,12 @@ def _request(system: str, block: str, user: str, schema: dict | None) -> str:
 
 def select(cfg: dict, system: str, user: str, schema: dict | None, *, anew: bool = True) -> tuple[str, list[dict]]:
     """The job's skills in the longest form that fits beside the request. ``llm.NoRoom`` when not even the short one
-    does: a job never runs without its skills. ``anew``: as for ``context``."""
-    from .llm import NoRoom  # noqa: PLC0415
+    does: a job never runs without its skills. ``anew``: look again at a server that was not there."""
+    from .llm import NoRoom, forget_down  # noqa: PLC0415
 
-    size = context(cfg, anew=anew)
+    if anew:
+        forget_down(cfg.get("base_url") or "")
+    size = context(cfg)
     job = cfg["job"]
     if size is None:
         return guidance(job, "full")
@@ -305,7 +306,7 @@ TALK_CHARS_UNKNOWN = 2_000  # and to a local server that does not say how much i
 def with_talk(cfg: dict, system: str, block: str, user: str, schema: dict | None) -> str:
     """``user`` after the newest lines of ``cfg["talk"]`` (oldest first) that still fit beside it. Only the talk is ever
     shortened: the skills keep the form they have without any talk, and the system message is not touched."""
-    size = context(cfg, anew=False)  # ``select`` has just looked, and both go by the same answer
+    size = context(cfg)  # ``select`` has just looked, and both go by the same answer
     talk = [str(line) for line in cfg["talk"]]
     most = TALK_CHARS if size != 0 else TALK_CHARS_UNKNOWN
 
@@ -360,8 +361,8 @@ def fingerprint(job: str, cfg: dict | None = None, *, for_key: bool = False) -> 
         if url := llm.local_endpoint(cfg):
             cfg = llm.local_cfg(cfg, url, None)
     forms = [guidance(job, form) for form in ("short", "full")]
-    anew = not for_key or _look_for_key(cfg.get("base_url") or "")
-    return sha256(json.dumps([context(cfg, anew=anew), forms], sort_keys=True).encode()).hexdigest()
+    (look_anew if for_key else llm.forget_down)(cfg.get("base_url") or "")
+    return sha256(json.dumps([context(cfg), forms], sort_keys=True).encode()).hexdigest()
 
 
 def stage_keys(stage: str, values: dict) -> dict:

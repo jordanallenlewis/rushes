@@ -6,7 +6,7 @@ import time
 
 import pytest
 
-from rushes import llm, pipeline, skill_guides, wake
+from rushes import llm, pipeline, reply_cache, skill_guides, wake
 from rushes.artifacts import write_artifact
 from rushes.events import Events, check_sequence
 from rushes.pipeline import Stage, load_stages
@@ -273,6 +273,41 @@ def test_a_model_started_after_a_look_in_vain_is_asked_for_its_size(how):
         assert before != now == skill_guides.fingerprint("package", cfg), "a step made now is not made again for nothing"
     finally:
         server.close()
+
+
+@pytest.mark.parametrize("stored", [False, True])
+def test_the_next_question_goes_to_a_model_started_since(tmp_path, stored):
+    """Also through the list of services; and what is recorded then is found again by a new process."""
+    cfg = {"provider": "openai-compatible", "base_url": closed_port_url(), "job": "plan", "detect_timeout": 5}
+
+    def ask(text, mode="record"):
+        with reply_cache.using(reply_cache.ReplyStore(tmp_path, mode) if stored else None):
+            return llm.ask_tiers(cfg, "job", text, ONE)
+
+    assert "endpoint down" in ask("one").why
+    server = _started(cfg["base_url"], "props", 200_000)
+    try:
+        assert ask("two").tier == "local"
+        if stored:
+            llm.reset_probes()
+            assert ask("two", "strict").tier == "local"
+    finally:
+        server.close()
+
+
+def test_a_reply_made_beside_a_server_that_just_started_is_found_again(tmp_path):
+    """Within one step the server counts as down for the question, or not, but its key says one thing."""
+    cfg = {"provider": "openai-compatible", "base_url": closed_port_url(), "job": "plan", "detect_timeout": 5}
+    store = reply_cache.ReplyStore(tmp_path)
+    with skill_guides.one_look():
+        skill_guides.fingerprint("plan", cfg, for_key=True)
+        server = _started(cfg["base_url"], "props", 200_000)
+        try:
+            now = reply_cache.tiers_fingerprint(cfg, store, ("job", "two", ONE))
+            llm.reset_probes()
+            assert now == reply_cache.tiers_fingerprint(cfg, store, ("job", "two", ONE))
+        finally:
+            server.close()
 
 
 def test_a_busy_server_that_answers_again_says_its_size(monkeypatch):

@@ -1,1 +1,1 @@
-When the local language model does not answer, Rushes goes on after two looks at it instead of five. On Windows each of them takes about 2 s. A model you start later is asked for its size again with the next question, so a text that is too long for it is not sent.
+When the local language model does not answer, Rushes goes on after two looks at it instead of five. On Windows each of them takes about 2 s. When your settings name a model server and you start it later, the next question finds it and asks for its size, so a text that is too long for it is not sent.

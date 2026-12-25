@@ -193,7 +193,7 @@ def _props(base_url: str, timeout: float) -> dict | None:
 
 def fingerprint(cfg: dict[str, Any], store: ReplyStore) -> str | None:
     """The model fingerprint of one provider's settings; None when no model would answer."""
-    from .llm import detect_local, detect_timeout, is_loopback, local_cfg  # noqa: PLC0415
+    from .llm import detect_local, detect_timeout, forget_down, is_loopback, local_cfg  # noqa: PLC0415
 
     p = cfg.get("provider", "none")
     if p == "none":
@@ -210,6 +210,8 @@ def fingerprint(cfg: dict[str, Any], store: ReplyStore) -> str | None:
     base = (cfg.get("base_url") or "").rstrip("/")
     name = f"endpoint:{base}|{model}"
     props = _props(base, detect_timeout(cfg))
+    if props is not None:
+        forget_down(base)  # it answers now: the question and its key both go by that
     if props is None:  # down: the model it served when it last answered
         fp = store.memo(name)
         return fp if isinstance(fp, str) else f"openai-compatible:{model}@undated"

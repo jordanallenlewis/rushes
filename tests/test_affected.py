@@ -224,7 +224,9 @@ def test_no_other_test_file_names_a_place_outside():
     """The second look, for what the watch cannot see."""
     files = sorted(f.relative_to(ROOT).as_posix() for f in (ROOT / "tests").rglob("test_*.py"))
     got = {f: outside.named_with_helpers(f) for f in files if f not in outside.READERS}
-    assert not {f: places for f, places in got.items() if places}, "add them to READERS in tests/outside.py"
+    assert not {f: places for f, places in got.items() if places}, (
+        "add them to READERS in tests/outside.py; a folder the test makes itself: begin its name with tmp"
+    )
     assert outside.named_with_helpers("tests/conftest.py") == set(), "every test file gets what it reads"
     assert outside.named('cv2.imread(str(ROOT / "docs" / "a.png"))') == {"docs"}
     assert outside.named('x = Path(__file__).resolve().parents[1] / f"ui/{name}"') == {"ui/"}
@@ -239,6 +241,8 @@ def test_no_other_test_file_names_a_place_outside():
         'repo() / "docs/a.png"',
         'self.root / "docs/a.png"',
         'HERE / "../docs/a.png"',
+        'Path(ROOT, "docs/a.png")',
+        'str(root) + "/docs/a.png"',
         'HERE / ".." / "docs/a.png"',
         'Path(root).resolve() / "docs/a.png"',
     ):
@@ -264,11 +268,14 @@ def test_what_a_helper_module_names_counts_for_every_file_that_imports_it(small_
     for name, text in texts.items():
         (small_repo / "tests" / name).write_text(text)
     monkeypatch.setattr(outside, "ROOT", small_repo)
-    outside.imports.cache_clear()
+    caches = (outside.imports, outside._imports_itself)
+    for c in caches:
+        c.cache_clear()
     try:
         got = {f: outside.named_with_helpers(f"tests/{f}") for f in texts if "test_" in f}
     finally:
-        outside.imports.cache_clear()
+        for c in caches:
+            c.cache_clear()
     docs = {"docs"}
     assert got == {
         "sub/test_far.py": docs,
