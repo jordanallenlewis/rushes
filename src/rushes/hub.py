@@ -1471,12 +1471,12 @@ TAKES_NOTHING_NEW = {"writing": True, "rating_kind": False, "videos": False}  # 
 _takes: dict[str, tuple[float, dict[str, bool]]] = {}  # address -> when, and what it said
 
 
-def takes() -> dict[str, bool]:
+def takes(again: bool = False) -> dict[str, bool]:
     """What the hub takes now, by what it says of itself: ``writing`` (ratings, comments, styles),
     ``rating_kind`` (a rating may say for which kind of video) and ``videos`` (authors can link theirs). A hub that gives no answer to this is asked all the
-    same, and says no then. Remembered for a minute."""
+    same, and says no then. Remembered for a minute; ``again`` asks all the same, before somebody is told no."""
     when, said = _takes.get(address(), (0.0, {}))
-    if said and time.monotonic() - when < TAKES_S:
+    if said and not again and time.monotonic() - when < TAKES_S:
         return said
     try:
         a = _ask("GET", "/hub/v1", total=COPY_S)

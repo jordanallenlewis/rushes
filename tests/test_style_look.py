@@ -315,7 +315,7 @@ def test_a_container_that_cannot_be_cut_is_put_into_another(tmp_path):
     odd = tmp_path / "odd.webm"
     shutil.copy(tmp_path / "odd.mkv", odd)
     (tmp_path / "out").mkdir()
-    assert looks._start_of(odd, tmp_path / "out" / "odd.webm").name == "odd.mkv"
+    assert looks._start_of(odd, tmp_path / "out" / "odd.webm").name == "odd.webm.mkv"
     assert looks._start_of(odd, tmp_path / "out" / "odd.mov").name in ("odd.mov", "odd.mov.mkv")  # never over the first
     (tmp_path / "no.mp4").write_bytes(b"\0" * 99)
     with pytest.raises(looks.RushesError, match="could not be read"):
@@ -347,7 +347,7 @@ def test_what_another_server_left_goes_after_a_day(tmp_path, cache):
     assert [p.name for p in cache.iterdir()] == ["new"]
 
 
-SRT = "1\n00:00:01,000 --> 00:00:04,000\nHello there, uh, friends\n\n2\n00:00:28,000 --> 00:00:33,000\nToo late\n"
+SRT = "1\n00:00:01,000 --> 00:00:04,000\nHello there, uh, friends\n\n2\n00:00:31,000 --> 00:00:33,000\nToo late\n"
 
 
 def test_subtitles_stay_subtitles_and_what_is_gone_is_gone(tmp_path):
@@ -428,3 +428,36 @@ def test_a_failed_step_is_said_without_settings_and_work_files(tmp_path):
     }
     look.run.envelope = {"error": {"kind": "missing_tool", "message": "no speech model is here", "fix": "rushes models fetch"}}
     assert look.view()["error"]["message"] == "no speech model is here"
+
+
+@pytest.mark.parametrize("dot", [",", "."])
+def test_the_subtitle_at_the_end_is_cut_short_not_left_out(tmp_path, dot):
+    """Everything said before the end is in the look, at the times the edit gives it."""
+    from rushes.stages.transcribe import read_sidecar
+
+    take, dst = tmp_path / "take", tmp_path / "dst"
+    take.mkdir(), dst.mkdir()
+    name = "transcript.srt" if dot == "," else "transcript.vtt"
+    said = " ".join(f"w{n}" for n in range(50))
+    text = f"1\n00:00:01,000 --> 00:00:04,000\nHello <i>there</i>\n\n2\n00:00:09,400 --> 00:00:34,400 line:90%\n{said[:60]}\n{said[60:]}\n"
+    (take / name).write_text(("WEBVTT\n\n" if dot == "." else "") + text.replace(",", dot))
+    looks._words(take, dst)
+    whole = [w for w in read_sidecar(take / name) if w["t1"] <= looks.SECONDS]
+    part = read_sidecar(dst / name)
+    assert len(part) == len(whole) > 40 and [w["w"] for w in part] == [w["w"] for w in whole]
+    assert all(abs(a["t0"] - b["t0"]) < 0.01 and abs(a["t1"] - b["t1"]) < 0.01 for a, b in zip(part, whole, strict=True))
+
+
+def test_the_length_is_the_recordings_not_the_cameras(fake_hub, tmp_path, cache, monkeypatch):
+    fake_hub.add()
+    root = tmp_path / "root"
+    d = _project(root)
+    for name, s in (("screen.mp4", 6), ("cam.mp4", 28)):
+        atomic_ffmpeg(d / name, "-f", "lavfi", "-i", f"testsrc2=s=64x64:r=10:d={s}", "-c:v", "libx264", "-preset", "ultrafast")
+    monkeypatch.setattr(looks, "_recordings", lambda *_a: [(d / "screen.mp4", 30.0), (d / "cam.mp4", 30.0)])
+    api = make_client(root, runs=_slow_runs(root, tmp_path))
+    look = _post(api, f"{ONE}/look", {"take": "holiday"}, 202)
+    _ran(cache)
+    assert _get(api, f"/api/hub/looks/{look['id']}")["seconds"] == pytest.approx(6, abs=0.3)
+    _post(api, f"/api/hub/looks/{look['id']}/stop")
+    assert _gone(cache)

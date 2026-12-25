@@ -799,7 +799,7 @@ def describe(text: str, good_for: str | None = None, not_for: str | None = None,
         if v is not None
     }
     if videos is not None:
-        if not hub.takes()["videos"]:
+        if not (hub.takes()["videos"] or hub.takes(again=True)["videos"]):
             raise RushesError("usage", "this hub keeps no links to videos", fix="leave them out")
         body["videos"] = [_my_video(x) for x in videos]
         if len(videos) > hub.VIDEOS:
@@ -847,7 +847,7 @@ def rating(
         raise RushesError("usage", "that is not a kind of video", fix=f"one of: {', '.join(hub.KINDS)}")
     if ref.partition("/")[0] == hub.account():
         raise HubError("own_style", "you cannot rate your own style", "", "usage")
-    if used_for and not hub.takes()["rating_kind"]:
+    if used_for and not (hub.takes()["rating_kind"] or hub.takes(again=True)["rating_kind"]):
         raise RushesError("usage", "this hub does not keep what kind of video a style was used for", fix="leave it out")
     if version is None:
         used = [int(v.rpartition("@")[2]) for v in mine().values() if v.rpartition("@")[0] == ref]

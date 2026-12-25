@@ -53,9 +53,7 @@ def _start_of(src: Path, dst: Path, seconds: float = SECONDS, over: threading.Ev
     own container does not. ``over``: nobody wants it any more, so the program ends at once."""
     from .media import _ffmpeg  # noqa: PLC0415
 
-    other = dst.with_suffix(".mkv")
-    if other.exists():  # of a recording with the same name in another container
-        other = dst.with_name(f"{dst.name}.mkv")
+    other = dst.with_name(f"{dst.name}.mkv")  # the whole name: another recording may be called the same but for its ending
     tries = [dst] if dst.suffix.lower() == ".mkv" or src.suffix.lower() in AUDIO_EXT else [dst, other]
     said = ""
     for out in tries:
@@ -116,15 +114,24 @@ def _recordings(take: Path, ref: str, scratch: Path) -> list[tuple[Path, float]]
 
 
 def _cues(text: str) -> str:
-    """Subtitles without the ones that end after the look does. They stay subtitles: their words have no exact times, and
-    the edit cuts nothing by a guess."""
+    """Subtitles up to the end of the look; the one that is on then is cut short after the last word before it. They stay
+    subtitles: their words have no exact times, and the edit cuts nothing by a guess."""
     from ..stages.transcribe import _ts  # noqa: PLC0415
 
     kept = []
     for block in re.split(r"\n\s*\n", text.replace("\r", "")):
-        m = re.search(r"([\d:.,]+)\s*-->\s*([\d:.,]+)", block)
-        if m is None or _ts(m[2]) <= SECONDS:
+        m = re.search(r"([\d:.,]+)(\s*-->\s*)([\d:.,]+)[^\n]*\n?", block)
+        if m is None or _ts(m[3]) <= SECONDS:
             kept.append(block)
+            continue
+        begin, end = _ts(m[1]), _ts(m[3])
+        words = re.sub(r"<[^>]+>", "", block[m.end() :]).split()
+        step = (end - begin) / max(1, len(words))  # as the edit spreads them over it
+        n = min(len(words), int((SECONDS - begin) / step + 1e-6)) if begin < SECONDS and step > 0 else 0
+        if n:
+            ms = round((begin + n * step) * 1000)
+            stop = f"{ms // 3600000:02}:{ms // 60000 % 60:02}:{ms // 1000 % 60:02}{',' if ',' in m[1] else '.'}{ms % 1000:03}"
+            kept.append(f"{block[: m.start()]}{m[1]}{m[2]}{stop}\n{' '.join(words[:n])}")
     return "\n\n".join(kept)
 
 
@@ -296,9 +303,8 @@ class Looks:
                     _start_of(f, place / f.name, n, look.over)
                 note.write_text(stamp, encoding="utf-8")
             _words(look.source, place)
-            videos = [f for f in place.iterdir() if f.suffix.lower() in VIDEO_EXT]
-            lengths = [float(probe(f)["format"].get("duration") or SECONDS) for f in videos]
-            look.seconds = min(SECONDS, sum(lengths) if len({n for _f, n in files}) > 1 else max(lengths))
+            clips = files if len({n for _f, n in files}) > 1 else files[:1]  # the recording is the first; a camera runs beside it
+            look.seconds = min(SECONDS, sum(float(probe(f)["format"].get("duration") or SECONDS) for f, _n in clips))
             with self._lock:  # after stop nothing begins
                 if not look.over.is_set():
                     self._runs.prefix = self._edits.prefix
@@ -365,7 +371,8 @@ class Looks:
         """The server ends: whatever there is of a look goes first, also one that was stopped a moment ago."""
         with self._lock:
             look, self._now = self._last, None
+            if look is not None:
+                look.over.set()
         if look is not None:
-            look.over.set()
             self._runs.shutdown()
             self._finish(look, wait_s=5.0)

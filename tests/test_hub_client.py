@@ -467,3 +467,5 @@ def test_a_hub_that_does_not_say_what_it_takes_is_waited_for_once(fake_hub):
     assert hub.takes() == hub.TAKES_NOTHING_NEW
     n = len(fake_hub.asked)
     assert hub.takes() == hub.TAKES_NOTHING_NEW and len(fake_hub.asked) == n
+    fake_hub.answers["/hub/v1"] = (200, {"hub": "test.hub", "api": 1, "videos": True}, None)  # back again
+    assert hub.takes(again=True)["videos"] and hub.takes()["videos"]
