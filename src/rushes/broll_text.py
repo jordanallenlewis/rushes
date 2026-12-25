@@ -182,7 +182,8 @@ def lift_for_text(
     columns (small type in the lower part of the clip, ``text`` when not given), at most ``MAX_LIFT`` up and clear of
     every ``overlays(t0, t1)`` box. A cue over two spans takes the higher one. When something is known to be under a cue
     there (any ``text``, headlines included; what a data clip draws, ``drawn(k)``: the mask of
-    ``caption_colour.drawn_part``, None for any other clip; a figure on a plain ground or a face, ``clips``), the span's
+    ``caption_colour.drawn_part``, None for any other clip; for raised cues a figure
+    on a plain ground or a face too, ``clips``), the span's
     cues go together to the first place that is surely clear: ``lifted`` (at most ``MAX_LIFT`` up), else ``top``
     (``whole(k)``: all the text of the clip, read only now). Surely clear means that the clip shows nothing at all there
     and that nobody's face can be there (``clips.closed``). Only cues that lie within the clips move there: over the
@@ -279,7 +280,7 @@ def lift_for_text(
         base, slot = moves.get(i, (usual[i][0], "lifted" if usual[i][0] < float(p["baseline"]) - EPS else "bottom"))
         p["slot"] = slot
         if slot == "bottom":
-            p["slot_why"] = "nothing of the clip to keep clear of"
+            p["slot_why"] = "no text of the clip was found here"
         elif slot == "lifted":
             p["slot_why"] = f"just clear of {kind}"
         else:
@@ -293,8 +294,9 @@ def lift_for_text(
             what = {"text": "has text", "drawing": "draws"}.get(trouble, "shows " + trouble)
             p["slot_why"] = f"the clip {what} here and no other place is clear{also}"
             if trouble != "drawing":
+                shows = "text inside the B-roll" if trouble == "text" else f"{trouble} in the B-roll"
                 p["warning"] = (
-                    f"text inside the B-roll under the caption at {times(p)[0]:.2f}-{times(p)[1]:.2f} s: no clear baseline "
+                    f"{shows} under the caption at {times(p)[0]:.2f}-{times(p)[1]:.2f} s: no clear baseline "
                     f"within {MAX_LIFT:.0%} of the frame above it, nor at the top{also}, the caption "
                     + ("stays" if slot == "bottom" else f"is just above small text, where the clip {what}")
                 )

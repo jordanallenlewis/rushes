@@ -610,9 +610,9 @@ def test_no_caption_is_printed_across_a_coloured_headline(tmp_path, colour):
 
 
 @needs_ocr
-@pytest.mark.parametrize("glyph", ["1", "?", "I"])
-def test_a_lone_glyph_on_a_gradient_is_no_free_place(tmp_path, glyph):
-    span, _ = scene(tmp_path / "clip.mp4", SKY, [*FULL, (glyph, 110, 0.13, WHITE)])
+@pytest.mark.parametrize(("glyph", "colour"), [("1", WHITE), ("?", WHITE), ("I", WHITE), ("1", RED), ("?", RED)])
+def test_a_lone_glyph_on_a_gradient_is_no_free_place(tmp_path, glyph, colour):
+    span, _ = scene(tmp_path / "clip.mp4", SKY, [*FULL, (glyph, 110, 0.13, colour)])
     c = put_over(span, _Finder(tmp_path, []))
     assert c["slot"] == "bottom" and "warning" in c
     assert put_over(scene(tmp_path / "free.mp4", SKY, FULL)[0], _Finder(tmp_path, []))["slot"] == "top"
@@ -656,7 +656,7 @@ def test_with_no_clear_place_the_caption_takes_the_usual_place_above_the_text_an
     c = put_with(span, truth)
     old = truth[1][1] - TEXT_MARGIN - (cue_box(c, 0.5, CFG, W, H)[1] + cue_box(c, 0.5, CFG, W, H)[3] - 0.5)
     assert c["slot"] == "lifted" and abs(c["baseline"] - old) < 1e-4 and c["text_overlap"] == 0
-    assert "10.20-12.40" in c["warning"] and "figure" in c["warning"]
+    assert "10.20-12.40" in c["warning"] and c["warning"].startswith("a figure in the B-roll")
 
 
 @needs_ocr
