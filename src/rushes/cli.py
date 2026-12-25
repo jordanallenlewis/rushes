@@ -2831,6 +2831,12 @@ def cmd_edits(args: argparse.Namespace) -> int:
     from .pipeline import Ctx  # noqa: PLC0415
     from .serve.storyboard import Boards, playable  # noqa: PLC0415
 
+    # an option that would do nothing here is said: `back --only` would undo everything all the same
+    steps = ("undo", "redo", "back", "name", "forget")
+    goes = {"together": ("undo",), "only": ("undo",), "dry_run": steps, "markdown": ("table",)}
+    if wrong := next((k for k, actions in goes.items() if getattr(args, k) and args.action not in actions), None):
+        flag = "--" + wrong.replace("_", "-")
+        raise RushesError("usage", f"{flag} does nothing with {args.action}", fix=f"it goes with {', '.join(goes[wrong])}")
     if args.action == "table":
         text = edit_effects.markdown()
         _out(args, {"rows": edit_effects.table(_load(args))}, text.rstrip("\n"))

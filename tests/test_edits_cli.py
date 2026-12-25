@@ -88,6 +88,20 @@ def test_wrong_use_is_said(edits):
     assert edits("undo", "nothing-like-it", code=2)["kind"] == "usage"
 
 
+def test_an_option_that_does_nothing_here_is_refused(take, edits):
+    """``back --only`` would undo everything all the same: it is said, and nothing is done."""
+    change(take, "Cut the second sentence", "cut/2", 2)
+    before = now(take)
+    for action, *what in (["back", "start"], ["redo"], ["name", "x"], ["list"], ["forget", "x"], ["compare", "start"]):
+        for option in ("--only", "--together"):
+            assert option in edits(action, *what, option, code=2)["message"]
+    for action, *what in (["list"], ["compare", "start"]):
+        for option in ("--dry-run", "--markdown"):
+            assert option in edits(action, *what, option, code=2)["message"]
+    assert "--only" in edits("undo", "--only", "--together", code=2)["message"]
+    assert now(take) == before and edits("list")["versions"] == []
+
+
 def test_the_table_is_printed(capsys):
     assert main(["edits", "table"]) == 0
     assert capsys.readouterr().out.startswith("# What each edit makes again")
