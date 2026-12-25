@@ -315,9 +315,9 @@ def type_doc(large, said) -> dict:
     return {"where": "key", "reason": None, "scenes": [], "groups": groups, "skipped": []}
 
 
-def run_stage(tmp_path, chart: Image.Image, title="", kind="data", large=(), **values):
-    """The captions stage over 14 s of a gray speaker picture with a B-roll clip of ``chart`` at 10-14 s, and the qa
-    families on what it wrote (``large``: blocks of large type as (first word, last word, first frame, end, box)) -> (captions.json, the picture with the captions burned in at 11 s, the qa run)."""
+def run_stage(tmp_path, chart: Image.Image, title="", kind="data", large=(), until=14.0, **values):
+    """The captions stage over 14 s of a gray speaker picture with a B-roll clip of ``chart`` from 10 s ``until`` 14 s, and
+    the qa families on what it wrote (``large``: blocks of large type as (first word, last word, first frame, end, box)) -> (captions.json, the picture with the captions burned in at 11 s, the qa run)."""
     import soundfile as sf
 
     from rushes.artifacts import read_artifact, write_artifact
@@ -365,10 +365,19 @@ def run_stage(tmp_path, chart: Image.Image, title="", kind="data", large=(), **v
     write_artifact(
         ctx.w("ingest.json"), "ingest", {"main": str(take), "duration": 14.0, "fps": 30.0, "width": 320, "height": 180}
     )
-    span = {"id": "broll:0123456789", "key": [], "insert": "chart", "phrase": "", "src": 10.0, "f0": 300, "f1": 420, "kind": kind}
+    span = {
+        "id": "broll:0123456789",
+        "key": [],
+        "insert": "chart",
+        "phrase": "",
+        "src": 10.0,
+        "f0": 300,
+        "f1": round(30 * until),
+        "kind": kind,
+    }
     span |= {
         "out0": 10.0,
-        "out1": 14.0,
+        "out1": until,
         "layout": "screen",
         "playback": "restart",
         "overrun": "hold",
@@ -480,6 +489,17 @@ def test_no_caption_is_printed_across_the_large_spoken_words(tmp_path, words, un
     if words == (2, 3):  # no line while its words are shown large
         assert [10.0, 11.5] == pytest.approx([min(a for a, _ in cj["aside"]), max(b for _, b in cj["aside"])], abs=0.5)
     assert r.gates["caption_band"] is True and r.gates["caption_broll_text"] is True, r.info
+
+
+@needs_ocr
+def test_the_end_of_a_line_that_runs_on_keeps_off_the_large_words(tmp_path):
+    """The clip ends inside the last word: with ``max_late`` the line goes on over the speaker, where its own last words
+    stand large, and that end does not step aside."""
+    large = [(5, 6, 348, 390, [0.07, 0.09, 0.86, 0.46])]
+    chart = bars([0.42, 0.5, 0.4, 0.45, 0.55, 0.4])
+    cj, _shot, _r = run_stage(tmp_path, chart, large=large, until=12.4, **{"captions.max_late": 0.25})
+    ends = [e for e in pysubs2.load(str(tmp_path / "run/work/captions.ass")) if e.layer == 1 and e.start >= 12390]
+    assert ends and cj["placement"]["cues"][1]["slot"] == "bottom"
 
 
 def test_the_large_words_that_a_line_meets_are_found():

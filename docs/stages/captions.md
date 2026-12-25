@@ -136,7 +136,7 @@ Then the stage looks at what is under the captions there (#433): more of the cli
   the short word before it was not heard surely. A word before it that is drawn out ("aaa fifth") does not count as
   time, unless the fragment starts with the letter that word ends in ("a a- apple"). A word before a long dash ("of—")
   and an everyday little word ("of", "a", "I") before a hyphen, unless the next word begins with it, are no fragments:
-  they stay. Without the aligner nothing is known about it and it stays. A real false start stays, or is cut with `cut.false_starts`.
+  they stay (`captions.clean_repeats = true` may still take a hyphened one for a word said again). Without the aligner nothing is known about it and it stays. A real false start stays, or is cut with `cut.false_starts`.
 - **Words of a cut sentence** that the lead or tail of a kept one still holds (`stray_words` in the EDL) are never shown.
 
 ## Why this tool

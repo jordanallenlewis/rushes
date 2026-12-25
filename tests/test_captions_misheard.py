@@ -213,7 +213,7 @@ def test_a_sound_is_measured_without_the_one_after_it():
 
 
 def test_a_fragment_in_the_very_sound_of_the_word_before_stays():
-    """ "a a- apple": the long "a" may be both, so all of it counts."""
+    """ "a ab- ...": the long "a" may be both, so all of it counts."""
     x, lp, at = recording(held_s=0.3)
     said = heard_by_recogniser(at, real=False)
     k = SAID.index("fifth")
@@ -221,7 +221,7 @@ def test_a_fragment_in_the_very_sound_of_the_word_before_stays():
     assert not any(w.get("unheard") for w in out)
 
 
-@pytest.mark.parametrize("word", ["of—", "a—", "I—", "of–", "of--", "he—,", "of-", "a-", "I-"])
+@pytest.mark.parametrize("word", ["of—", "six—", "a—", "I—", "of–", "of--", "he—,", "of-", "a-", "I-"])
 def test_a_short_word_before_a_break_is_no_fragment(tmp_path, word):
     """ "this is of— big fifth": the dash is the recogniser's mark for a break after a whole word, and 0.08 s of voice
     without a letter is how a short word sounds that was swallowed. It is a word somebody said."""
@@ -337,6 +337,7 @@ def test_only_a_number_loses_the_capital_of_the_new_start():
         ("A", "fi-", "Fifth of it", "A fifth of it"),
         ("a", "fi-", "Fifth I think", "A fifth I think"),
         ("a", "fi-", "Fifth. The rest", "A fifth. The rest"),
+        ("a", "fi-", "Fifth, Rome said", "A fifth, Rome said"),
     ],
 )
 def test_a_name_that_begins_or_ends_with_a_number_keeps_its_capital(before, broken, after, shown):
