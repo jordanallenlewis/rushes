@@ -59,6 +59,9 @@ The folder holds:
 | `transcript.srt` | one cue per line, on its speech: transcribe aligns the known words to the audio (`transcribe.align`), so captions break on the spoken words without speech recognition |
 | `voiceover.json` | `rushes.voiceover/1`: the sections, every line's text, times, provider and model, and the holds |
 
+Install `rushes[align]` and run `rushes models fetch --core` for word times measured in the audio. Without them each word's time is only
+estimated from its line, so captions and pictures can miss their word by a few tenths of a second; the run says so once.
+
 Each line is cached by text, voice and provider settings, so changing one section only speaks that section again. A
 line no provider can speak stops the command with every provider's notice; no narration is written with a line
 missing. The recording's own sound is not used.
