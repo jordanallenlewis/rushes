@@ -265,26 +265,34 @@ def test_a_broken_start_the_storyboard_shows_is_heard_and_written(tmp_path, trim
     assert said == captions == shown == " ".join(BROKEN)
 
 
-@pytest.mark.parametrize(("hidden", "ok"), [(set(), True), ({7, 8}, True), (None, False)])
-def test_the_final_check_lets_approved_words_pass(tmp_path, monkeypatch, hidden, ok):
-    """A broken start the storyboard shows is approved: no fault. One nobody approved still is (``None``)."""
+DOUBLED = ["Hello there everyone.", "I saw it a fi- a fifth time.", "And then it worked."]
+
+
+@pytest.mark.parametrize(
+    ("lines", "hidden", "gate", "ok"),
+    [
+        (BROKEN, set(), "edit_no_repeats", True),
+        (BROKEN, {7, 8}, "edit_no_repeats", True),
+        (DOUBLED, {7}, "edit_no_doubles", True),  # only "fi-" was not heard: the "a a" that is left was shown
+        (BROKEN, None, "edit_no_repeats", False),  # nobody approved it: still a fault
+    ],
+)
+def test_the_final_check_lets_approved_words_pass(tmp_path, monkeypatch, lines, hidden, gate, ok):
     from pathlib import Path
 
     from rushes.stages import captions, cut, qa
 
     made = []
     monkeypatch.setitem(globals(), "build_edl", lambda ctx: made.append((ctx, cut.build_edl(ctx))) or made[0][1])
-    _heard_again(tmp_path, hidden or set(), trims="remove")
+    _heard_again(tmp_path, hidden or set(), trims="remove", lines=lines)
     ctx, edl = made[0]
     if hidden is None:
-        doc = read_artifact(ctx.w("trims.json"), "trims")
-        write_artifact(ctx.w("trims.json"), "trims", doc | {"items": [t for t in doc["items"] if t["why"] != "approved"]})
+        (ctx.work / "pins" / "cut.json").unlink()
     words = read_artifact(ctx.w("words.json"), "words")
-    out = captions.output_words(words, edl["pieces"], captions.caption_skip(edl))
-    write_artifact(ctx.w("words_out.json"), "words_out", out)
+    write_artifact(ctx.w("words_out.json"), "words_out", captions.output_words(words, edl["pieces"], captions.caption_skip(edl)))
     run = qa.QARun(ctx=ctx, Q={}, master=Path("unused.mp4"), probe={})
     qa.disfluency_family(run)
-    assert run.gates["edit_no_repeats"] is ok, run.info["disfluency"]
+    assert run.gates[gate] is ok, run.info["disfluency"]
 
 
 def test_what_the_storyboard_shows_of_a_broken_start_stays(tmp_path):

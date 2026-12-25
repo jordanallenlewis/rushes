@@ -131,7 +131,7 @@ _STARTERS = {
 # one that is missing here leaves a stumble in, one missing there would lose a word.
 _JUDGED = frozenset("en de fr es it pt nl sv".split())
 _PIECES = frozenset(
-    """fi fo gu hy ku ly qu ry wi wy zy bü fü gü kü lü mü rü wü
+    """fi fo gu ku ly qu ry wi wy zy bü fü gü kü lü mü rü wü
     bl br ch cl cr fl fr gl kl kn kr pl sc sh shr sk sl sm sn sp spl spr squ st str sw th thr tr tw wh wr
     sch schl schm schn schr schw scr""".split()
 )
@@ -411,6 +411,9 @@ def _half_a_word(words: list[dict], nw: list[str], k: int, *, whole_next: bool =
     the next word begins with the same letters."""
     if not _CUT_OFF.fullmatch(words[k]["w"]):
         return False
+    before = words[k - 1]["w"] if k else ""
+    if nw[k] != norm(before) and (nw[k - 1 : k] and nw[k - 1] in _NUMBER_WORDS or re.search(r"\d\W*$|[^\W\d_]-$", before)):
+        return False  # a unit ("24 h-") or the end of a longer word ("wi- fi-")
     if len(nw[k]) > 1:
         return nw[k] not in (_DOUBLED_FRONTS if whole_next else _WHOLE_FRONTS) | _NUMBER_WORDS
     if nw[k] in _LETTER_WORDS:
