@@ -303,7 +303,7 @@ def show(take: Path, prof: Any, run: Path) -> dict:
     there = "at" in out["storyboard"]
     if not there and _approved(run, take):  # the proposal was cleaned away: what was approved still stands
         out["storyboard"] = {"state": "approved"}
-    out["storyboard"]["made"] = there or out["storyboard"]["state"] == "approved"
+    out["storyboard"] = {**out["storyboard"], "made": there or out["storyboard"]["state"] == "approved"}
     if (run / "out").is_dir():
         out["outputs"] = [
             {"path": f"out/{n}", "bytes": st.st_size} for n, st in files_beneath(run, "out") if not n.startswith(".")
