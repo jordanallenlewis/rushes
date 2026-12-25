@@ -156,7 +156,9 @@ def explain(e: BaseException) -> RushesError | None:
             return RushesError(
                 "stage_failed",
                 f"Rushes has no permission to use {e.filename}.",
-                fix="use a folder of your own, or give your user the right to write there",
+                fix='add --user "$(id -u):$(id -g)" after docker run, so that it works as you'
+                if method() == "docker"
+                else "use a folder of your own, or give your user the right to write there",
             )
         return None
     if type(e).__module__ == "urllib.error":  # URLError, HTTPError

@@ -41,6 +41,12 @@ def test_an_error_from_outside_is_one_sentence_and_a_step(error, says, step):
     assert "\n" not in plain.message and "Errno" not in plain.message and "report" not in plain.fix
 
 
+def test_a_folder_of_someone_else_in_the_container(monkeypatch):
+    monkeypatch.setattr(firstaid, "method", lambda: "docker")
+    plain = firstaid.explain(PermissionError(errno.EACCES, "Permission denied", "/work/my-take/_rushes"))
+    assert "/work/my-take/_rushes" in plain.message and plain.fix.startswith('add --user "$(id -u):$(id -g)"')
+
+
 @pytest.mark.parametrize("error", [ValueError("x"), FileNotFoundError(2, "No such file", "/x/plan.json"), KeyError("ffmpeg")])
 def test_a_fault_of_rushes_is_not_explained_away(error):
     assert firstaid.explain(error) is None
@@ -90,6 +96,21 @@ def test_a_full_disk_in_a_step_is_said_in_the_result(ctx_factory, monkeypatch):
         state = pipeline.load_state(ctx)["stages"]["cut"]
         assert "disk is full" in state["error"] and "Traceback" not in state["error"] and "free some space" in state["fix"]
         assert not state.get("reportable")
+
+
+def test_a_schedule_that_cannot_be_written_is_said_once(ctx_factory, monkeypatch, capsys):
+    from rushes import cache, util
+
+    def full(*a, **k):
+        raise FULL
+
+    monkeypatch.setattr(util, "QUIET", False)
+    monkeypatch.setattr(cache, "atomic_write", full)
+    schedule = pipeline.Schedule(ctx_factory(), ["cut"], {}, "serial")
+    for state in ("running", "done"):
+        schedule.update("cut", state, None, [])
+    err = capsys.readouterr().err
+    assert err.count("cannot write work/schedule.json") == 1 and "The disk is full" in err and "Errno" not in err
 
 
 # ------------------------------------------------------------------------------------------- the terminal shows the step

@@ -1654,6 +1654,16 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         if e.get("why"):
             L.append(f"    {', '.join(f'{k} = {v}' for k, v in e.get('params', {}).items())} ({e['why']})")
         L.extend(f"    warning: {w}" for w in e["warnings"])
+    from . import settings  # noqa: PLC0415
+    from .models import models_dir  # noqa: PLC0415
+    from .serve.main import ui_dir  # noqa: PLC0415
+    from .util import user_cache_dir, user_data_dir  # noqa: PLC0415
+
+    own = [user_cache_dir(), user_data_dir(), settings.path().parent]
+    own += [m] if own[0] not in (m := models_dir()).parents else []
+    L.append("folders of Rushes (cache and models, programs, settings): " + ", ".join(str(p) for p in own))
+    if ui_dir(None) is None:
+        L.append(f"studio: its pages are not in this copy; run: {firstaid.studio_step()}")
     L += _verdict(caps, ff_warn, core_missing)
     print(fit("\n".join(L)))
     return 0 if caps["tools"]["ffmpeg"] else EXIT["missing_tool"]

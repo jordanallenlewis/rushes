@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import codecs
 import contextlib
 import hashlib
 import importlib.util
@@ -287,7 +288,10 @@ def decode_text(raw: bytes) -> str:
     """Text a Rushes file or a user's text file holds: UTF-8 (a byte order mark is dropped), line ends as ``\\n``.
 
     On Windows, earlier versions of Rushes and some editors wrote the computer's own code page: a file that is not UTF-8 is read
-    as that there, so an older project still opens."""
+    as that there, so an older project still opens. ``echo ... > file`` in Windows PowerShell writes UTF-16, which its first
+    two bytes tell."""
+    if raw.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        return raw.decode("utf-16").replace("\r\n", "\n").replace("\r", "\n")
     try:
         text = raw.decode("utf-8-sig")
     except UnicodeDecodeError:

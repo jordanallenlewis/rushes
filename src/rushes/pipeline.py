@@ -1928,7 +1928,10 @@ class Schedule:
             with atomic_write(self.ctx.w(SCHEDULE_FILE)) as tmp:
                 tmp.write_text(json.dumps(self.doc, indent=1), encoding="utf-8")
         except OSError as e:  # the schedule is for people and the GUI: never fail a run over it
-            log(f"schedule: cannot write work/{SCHEDULE_FILE} ({e})")
+            if not self.ctx._shared.get("schedule_unwritten"):  # it is written after every step: say it once
+                self.ctx._shared["schedule_unwritten"] = True
+                plain = explain(e)
+                log(f"schedule: cannot write work/{SCHEDULE_FILE} ({plain.message if plain else e})")
 
 
 def load_schedule(outdir: Path) -> dict:

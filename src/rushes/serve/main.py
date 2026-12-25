@@ -58,9 +58,10 @@ def _need_extra() -> None:
         import starlette  # noqa: F401, PLC0415
         import uvicorn  # noqa: F401, PLC0415
     except ImportError:
-        raise RushesError(
-            "missing_tool", "rushes serve needs the serve extra", fix="pip install 'rushes[serve]' (or uv sync --extra serve)"
-        ) from None
+        from ..firstaid import method  # noqa: PLC0415
+
+        fix = "uv sync --inexact --extra serve" if method() == "source" else 'pip install "rushes[serve]"'
+        raise RushesError("missing_tool", "rushes serve needs the serve extra", fix=fix) from None
 
 
 def _qr(url: str) -> None:
