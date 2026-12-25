@@ -69,6 +69,13 @@ def _source(source: dict, base: Path) -> dict:
     return item
 
 
+def _made(card: dict) -> dict:
+    """Whether the person's own picture or local page on a card was generated (`rushes.generated_facts`)."""
+    if card.get("_screenshot"):
+        return {"made": generated_facts.page([Path(card["_screenshot"])])}
+    return {"made": generated_facts.page(C.local_page_files(Path(card["_html"])))} if card.get("_html") else {}
+
+
 def _sources(ctx: Ctx, edit_cards: list[dict] | None = None) -> list[dict]:
     profile_sources = [_source(item, ctx.profile.path.parent) for item in ctx.p("cards.sources") or []]
     edits = edit_cards if edit_cards is not None else ctx.edits().get("cards") or []
@@ -374,7 +381,7 @@ def cards(ctx: Ctx) -> None:
                     "clip": str(clip),
                     "capture": str(capture["image"]),
                     "capture_kind": str(capture.get("kind") or "network"),
-                    **({"made": generated_facts.page(own)} if (own := card.get("_screenshot") or card.get("_html")) else {}),
+                    **_made(card),
                     "capture_cached": bool(capture.get("cached")),
                     "metadata": capture.get("metadata") or {},
                     "source_caption": params["source_caption"],

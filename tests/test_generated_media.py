@@ -331,6 +331,10 @@ WAYS_IN = {
     "a made music bed": (_music, NOT_KNOWN, NOT_KNOWN, None),
     "a made track of the person's library": (_bed("music"), NOT_KNOWN, NOT_KNOWN, None),
     "a track of the person's own": (_bed("none"), NO, NO, None),
+    "a track of the person's own, by the default sound chain": (
+        lambda r: r.ctx.w("audio.json").write_text(json.dumps(
+            {"steps": ["music bed a.wav, ducked"], "sound": {"assets": [{"kind": "music", "origin": "path", "made": "none"}]}})),
+        NO, NO, None),
     "a track nobody noted": (_bed(None), NOT_KNOWN, NOT_KNOWN, None),
     "a made picture on a source card": (_source_card(made="picture", capture_kind="screenshot"), YES, YES, A_PICTURE),
     "a source card nobody noted": (_source_card(capture_kind="html"), NOT_KNOWN, NOT_KNOWN, None),
@@ -499,6 +503,7 @@ UNSURE = {
     "a file was edited after it was generated": lambda r: _changed_after(r, "a.mp4"),
     "a record is left whose file has another name now": lambda r: _record(r.take / "a.mp4", "video_clip").unlink(),
     "the record of a file is empty": lambda r: (r.take / "talk.mp4.json").write_text("[]"),
+    "the record of a file lost its answer": lambda r: (r.take / "talk.mp4.json").write_text('{"capability": "video_clip"}'),
     "the record of a file lost its words": lambda r: (r.take / "talk.mp4.json").write_text(
         '{"schema": "rushes.generated-asset/1"}'
     ),
@@ -757,11 +762,39 @@ def test_an_older_storyboard_still_is_known_by_the_picture_it_was_made_from(tmp_
 
 
 def test_a_local_page_on_a_source_card_is_what_its_pictures_are(tmp_path):
+    from rushes.stages.cards import _made
+
     _record(tmp_path / "img" / "a.png", "image")
     (tmp_path / "own.html").write_text("<p>words</p>")
     (tmp_path / "shows.html").write_text('<img src="img/a.png">')
-    assert F.page(tmp_path / "own.html") == "none" and F.page(tmp_path / "shows.html") == "picture"
-    assert F.page(tmp_path / "img" / "a.png") == "picture" and F.page(tmp_path / "gone.png") == "unknown"
+    (tmp_path / "look.css").write_text("body { background: url(img/a.png) }")
+    (tmp_path / "styled.html").write_text('<link rel="stylesheet" href="look.css"><p>words</p>')
+    pages = {n: _made({"_html": str(tmp_path / f"{n}.html")})["made"] for n in ("own", "shows", "styled")}
+    assert pages == {"own": "none", "shows": "picture", "styled": "picture"}
+    assert _made({"_screenshot": str(tmp_path / "img" / "a.png")}) == {"made": "picture"}
+    assert _made({"_screenshot": str(tmp_path / "gone.png")}) == {"made": "unknown"} and _made({}) == {}
+
+
+def test_a_link_to_a_finished_video_and_a_montage_under_a_new_name(tmp_path):
+    first = Run(tmp_path / "1")
+    first.broll(made="clip", file="a.mp4")
+    first.make()
+    (tmp_path / "film.mp4").symlink_to(first.out / "master.mp4")
+    assert set(F.look(tmp_path / "film.mp4").found.values()) == {"clip"}
+    folder = tmp_path / "m"
+    folder.mkdir()
+    (folder / "intro.mp4").write_bytes(b"wall")
+    (folder / "opener.json").write_text('{"clip": "opener.mp4", "steps": [], "gates": {}}')
+    assert F.look(folder / "intro.mp4").generated is None
+    (folder / "opener.json").rename(folder / "intro.json").write_text("")
+    assert F.look(folder / "intro.mp4").generated is None
+
+
+def test_a_damaged_older_meta_file_is_written_anew(tmp_path):
+    run = Run(tmp_path)
+    run.ctx.o("meta.json").write_text('{"status": "x"}')
+    run.package()
+    assert run.meta()["generated"]["answer"] == NOT_KNOWN
 
 
 def test_a_music_file_is_noted_by_its_record(tmp_path):

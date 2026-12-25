@@ -64,7 +64,8 @@ def chosen(meta: dict, now: Choice) -> Choice:
     if isinstance(kept, dict):
         then = Choice(kept["asked"], kept.get("by_run") is True) if isinstance(kept.get("asked"), bool) else Choice()
     else:  # before Rushes looked by itself, true could only come from the person; false was also what nobody had set
-        then = Choice(True) if (meta.get("status") or {}).get(FIELD) is True else Choice()
+        status = meta.get("status")
+        then = Choice(isinstance(status, dict) and status.get(FIELD) is True or AUTO)
     return then if then.run or now.value == AUTO else now
 
 

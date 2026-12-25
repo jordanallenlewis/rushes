@@ -111,8 +111,11 @@ def _entry(row: dict | None, kind: str, file: Path, speaks: bool = False) -> _Re
 
 
 def _emptied(doc: Any) -> bool:
-    """A record of ours that lost what it said: nothing is left in it, or only its name."""
-    return not doc or (isinstance(doc, dict) and str(doc.get("schema")).startswith("rushes.") and "generated" not in doc)
+    """A record of ours that lost what it said: nothing is left in it, or not whether the file was generated."""
+    if not doc or not isinstance(doc, dict):
+        return not doc
+    ours = str(doc.get("schema")).startswith("rushes.") or "capability" in doc
+    return ours and not isinstance(doc.get("generated"), bool)
 
 
 def _records(folder: Path) -> list[_Record]:
@@ -122,6 +125,8 @@ def _records(folder: Path) -> list[_Record]:
         named = path.name == "voiceover.json"
         file = path.with_suffix("")  # talk.wav.json -> talk.wav
         if not named and not _class(file):
+            if (left := _left_manifest(path)) is not None:
+                out.append(left)
             continue
         try:
             doc = jload(path)
@@ -141,6 +146,23 @@ def _records(folder: Path) -> list[_Record]:
     return out
 
 
+def _left_manifest(path: Path) -> _Record | None:
+    """The manifest of a montage that has another name now, or is gone."""
+    film = path.with_suffix(".mp4")
+    if film.is_file() or path.stat().st_size > 1 << 22:
+        return None
+    try:
+        doc = jload(path)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(doc, dict) or not {"clip", "steps", "gates"} <= doc.keys():
+        return None
+    noted = doc.get("generated")
+    found, unsure = (noted.get("found"), noted.get("unsure")) if isinstance(noted, dict) else (None, True)
+    kinds = [str(k) for k in found] if isinstance(found, list) else []
+    return _Record("+".join(dict.fromkeys(kinds + ([UNKNOWN] if unsure else []))), film)
+
+
 def _marked(path: Path) -> str | None:
     """The kind a mark inside the file names; None without one."""
     kind = _class(path)
@@ -156,7 +178,9 @@ def _marked(path: Path) -> str | None:
                 doc = json.loads(text)
             except ValueError:
                 return UNKNOWN  # only Rushes writes it, and it cannot be read
-            return _kind_of(doc, path) if doc.get("generated") is True else None
+            if not isinstance(doc, dict) or not isinstance(doc.get("generated"), bool):
+                return UNKNOWN
+            return _kind_of(doc, path) if doc["generated"] else None
         if kind in ("video", "sound"):
             tags = (probe(path).get("format") or {}).get("tags") or {}
             said = next((str(v) for k, v in tags.items() if k.lower() == "comment"), "")
@@ -182,8 +206,8 @@ def _finished(path: Path) -> Facts | None:
         try:
             doc = jload(made)
         except ValueError:  # its own first words tell a damaged manifest from the sidecar of another program
-            ours = made.read_bytes()[:64].lstrip(b"{ \r\n\t").startswith(b'"clip"')
-            if ours:
+            start = made.read_bytes()[:64].lstrip(b"{ \r\n\t")
+            if not start or start.startswith(b'"clip"'):
                 return Facts(unsure=[f"{made.name} cannot be read"])
             doc = None
         if isinstance(doc, dict) and {"clip", "steps", "gates"} <= doc.keys():
@@ -269,7 +293,7 @@ def look(path: Path | str, take: Path | None = None, *, shown: bool = True, hear
     file = _there(asked, take)
     if file is None:
         return Facts(unsure=[f"{name} is no longer there to check"])
-    if (made := _finished(file)) is not None:
+    if (made := _finished(file) or _finished(file.resolve())) is not None:
         kept = {k: v for k, v in made.found.items() if (heard if v == "voice" else shown)}
         return Facts(kept, [why for why in made.unsure if heard or why != MUSIC])
     return beside(file, name, shown=shown, heard=heard)
@@ -411,11 +435,13 @@ def _music(ctx: Ctx) -> Facts:
     doc, out = _doc(ctx.w("audio.json")), Facts()
     if (doc.get("generated_music") or {}).get("generated") is True:
         out += Facts(unsure=[MUSIC])
-    elif "bed_made" in doc or any(str(s).startswith("music bed ") for s in doc.get("steps") or []):
-        out += _of_track(doc.get("bed_made"))
-    for a in (doc.get("sound") or {}).get("assets") or []:
-        if a.get("kind") == "music" and a.get("origin") != "pack":
+    tracks = [a for a in (doc.get("sound") or {}).get("assets") or [] if a.get("kind") == "music"]
+    for a in tracks:
+        if a.get("origin") != "pack":
             out += _of_track(a.get("made"))
+    bed = any(str(s).startswith("music bed ") for s in doc.get("steps") or []) and not tracks and not out.unsure
+    if "bed_made" in doc or bed:  # the simple chain keeps no list of its tracks
+        out += _of_track(doc.get("bed_made"))
     return out
 
 
@@ -429,15 +455,13 @@ def _of_track(said: Any) -> Facts:
     return Facts(unsure=[MUSIC]) if said == "music" else from_word(said, "its music")
 
 
-def page(path: Path | str) -> str:
-    """One word for a picture or a local web page of the person's own that a source card shows."""
-    path = Path(path).expanduser()
+def page(files: Iterable[Path]) -> str:
+    """One word for what a source card shows of the person's own: a picture, or a local web page with its files."""
 
     def find() -> Facts:
-        out = look(path)
-        if path.suffix.lower() in (".html", ".htm"):
-            text = path.read_text(encoding="utf-8", errors="replace")
-            for f in sorted(p for p in path.parent.rglob("*") if _class(p) in ("still", "video") and p.name in text):
+        out = Facts()
+        for f in files:
+            if _class(Path(f)) in ("still", "video"):
                 out += look(f)
         return out
 
