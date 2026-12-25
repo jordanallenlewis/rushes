@@ -11,14 +11,14 @@ See why every cut was made, and change any of them.</b></p>
 <p align="center">Rushes is an open-source AI video editor that runs on your own computer.<br>
 No account, no AI plan needed.</p>
 
-<!-- HERO: a 10-second loop (docs/assets/demo/hero.webp, provenance in docs/assets/demo/MANIFEST.md), linked to the
-     30-second film with sound on rushes.cloud; the full-quality file and its credits are on the media branch. -->
+<!-- HERO: a 10-second loop (docs/assets/demo/hero.webp, provenance in docs/assets/demo/MANIFEST.md), linked to
+     rushes.cloud, where the current films play. -->
 <p align="center">
-  <a href="https://rushes.cloud/media/rushes-film.mp4"><img src="docs/assets/demo/hero.webp" width="800"
+  <a href="https://rushes.cloud"><img src="docs/assets/demo/hero.webp" width="800"
     alt="An animated loop. The name Rushes, its letters filled with a rocket on its launch pad, opens onto the long recording laid out as a strip of pictures over its sound. The dull parts dim, are cut and drop out, and the strip gets shorter. The engines light. A pointer drags a part that was cut back into the strip, and the liftoff plays. A gold frame closes on the climbing rocket and lifts it out as an upright video, and the name closes over the picture again."></a><br>
-  <sub><a href="https://rushes.cloud/media/rushes-film.mp4">Watch with sound (30 s film)</a>
+  <sub><a href="https://rushes.cloud/examples">See more edits</a>
   · <a href="#example">The example run</a><br>
-  Footage in the loop: NASA / Kennedy Space Center (public domain). NASA does not endorse this project.</sub>
+  Footage in the loop: NASA / Kennedy Space Center (public domain).</sub>
 </p>
 
 <p align="center">
