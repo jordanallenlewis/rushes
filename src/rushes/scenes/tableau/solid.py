@@ -386,8 +386,8 @@ class Model:
                 cv2.polylines(cover, [p], True, 255, line, cv2.LINE_AA, 4)
         if self.look.pen:  # its outline
             rings, _ = cv2.findContours(cover, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
-            cv2.drawContours(img, rings, -1, edge.tolist(), line, cv2.LINE_AA)
-            cv2.drawContours(cover, rings, -1, 255, line, cv2.LINE_AA)
+            cv2.drawContours(img, rings, -1, edge.tolist(), line, lineType=cv2.LINE_AA)
+            cv2.drawContours(cover, rings, -1, 255, line, lineType=cv2.LINE_AA)
         ox, oy = int(512 - mid[0]) % 1024, int(512 - mid[1]) % 1024
         if k not in self._grain:
             self._grain[k] = fibres(1024, 1024, np.random.default_rng(61), max(0.6, 0.55 * unit))

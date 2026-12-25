@@ -2928,7 +2928,7 @@ components:
       connectedComponentsWithStats: 1, contourArea: 1, convertScaleAbs: 1, convexHull: 1,
       copyMakeBorder: 6, cvtColor: 2, dilate: 2, distanceTransform: 3, distanceTransformWithLabels: 3, drawContours: 5, ellipse: 8, erode: 2,
       estimateAffinePartial2D: 2, fillConvexPoly: 3, fillPoly: 5, findContours: 3, floodFill: 4, getPerspectiveTransform: 2, getRotationMatrix2D: 3,
-      getStructuringElement: 2, imdecode: 2, imencode: 3, inpaint: 4, integral: 1, line: 6, magnitude: 2, merge: 1, morphologyEx: 3, multiply: 4, polylines: 7,
+      getStructuringElement: 2, imdecode: 2, imencode: 3, inpaint: 4, integral: 1, line: 6, magnitude: 2, merge: 1, morphologyEx: 3, multiply: 4, pointPolygonTest: 3, polylines: 7,
       rectangle: 5, remap: 4, resize: 2, setNumThreads: 1, split: 1, threshold: 4, warpAffine: 3, warpPerspective: 3}
     keywords: {resize: [interpolation], connectedComponentsWithStats: [connectivity]}
     connectivity: 8

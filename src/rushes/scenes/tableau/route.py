@@ -898,7 +898,8 @@ class Film(film.Film):
         x, y, _ = v(trip.names[-1].at)[0] * self.k
         box, far = np.zeros((self.h, self.w), np.uint8), (12 + 58 * out(u)) * self.k
         cv2.ellipse(box, (round(x * 16), round(y * 16)), (round(far * 16), round(far * math.sin(v.pitch) * 16)), 0, 0, 360,
-                    round(235 * (1 - u) ** 0.8), max(1, round((7 - 4 * u) * self.k)), cv2.LINE_AA, 4)  # fmt: skip
+                    round(235 * (1 - u) ** 0.8), thickness=max(1, round((7 - 4 * u) * self.k)), lineType=cv2.LINE_AA,
+                    shift=4)  # fmt: skip
         film._over(img, cv2.merge([*(cv2.convertScaleAbs(box, alpha=float(c)) for c in rgb(self.look.way)), box]))
 
     def _thread(self, img: np.ndarray, n: Name, v: View, t: float) -> None:

@@ -130,11 +130,11 @@ def _net(box: Box, middle: float, per: float, w: int, h: int, t: float) -> np.nd
     wide = max(1, round(0.13 * t))
     for lon in range(15 * math.ceil((box[0] + middle) / 15), math.ceil(box[2] + middle), 15):
         x = round((lon - middle - box[0]) * per * 16)
-        cv2.line(m, (x, 0), (x, h * 16), 255, wide, cv2.LINE_AA, 4)
+        cv2.line(m, (x, 0), (x, h * 16), 255, wide, cv2.LINE_AA, shift=4)
     for lat in range(-75, 76, 15):
         y = (S.flat_map(0.0, lat)[1] - box[1]) * per
         if -wide < y < h + wide:
-            cv2.line(m, (0, round(y * 16)), (w * 16, round(y * 16)), 255, wide, cv2.LINE_AA, 4)
+            cv2.line(m, (0, round(y * 16)), (w * 16, round(y * 16)), 255, wide, cv2.LINE_AA, shift=4)
     return m.astype(np.float32) / 255
 
 
