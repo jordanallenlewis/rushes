@@ -548,18 +548,18 @@ class Director:
 
     def in_rows(self, id_: str, n: int) -> list[tuple[float, float, float]]:
         """Places of a few that are to be counted: in rows, none before another. From the middle: x, foot, size."""
-        if n > (16 if self.tall else 20):
+        if n > (12 if self.tall else 14):
             return []
-        many = max(1, math.ceil(n / (4 if self.tall else 7)))
+        many = max(1, math.ceil(n / (6 if self.tall else 7)))
         each = [n // many + (k < n % many) for k in range(many)]
         broad = max(self.even(id_, i) * self.art.aspect[f"{id_}#{i}"] for i in range(self.art.versions[id_]))
         apart = (930.0 if self.tall else 1500.0) / each[0]
-        size = min(200.0, 0.90 * apart / broad, 300.0 / max(1, many - 1))
-        high = min(1.04 * size, 290.0 / max(1, many - 1))
+        size = min(200.0, 0.90 * apart / broad, 142.0 if many > 1 else 200.0)
+        high = max(1.08 * size, 146.0)
         out = []
         for k, m in enumerate(each):
             y = 906.0 - high * (many - 1 - k)
-            out += [((i - (m - 1) / 2 + 0.07 * math.sin(5.0 * i + 3 * k)) * apart, y, size) for i in range(m)]
+            out += [((i - (m - 1) / 2 + 0.03 * math.sin(5.0 * i + 3 * k)) * apart, y, size) for i in range(m)]
         return out
 
     def even(self, id_: str, i: int) -> float:
@@ -857,7 +857,7 @@ class Director:
         win, n = self.set.window, len(rows)
         pic = next((s["of"] for s in steps if s["do"] == "show"), None)
         beside = pic is not None and not self.tall
-        wide = 960.0 if self.tall else 1230.0 if beside else 1700.0
+        wide = 930.0 if self.tall else 1230.0 if beside else 1700.0
         each = min(wide / n, 440.0 if self.tall else 560.0)
         size = 150.0
         while max(self.measure(number(s), size, "number")[2] for s in rows) > 0.9 * each and size > 34:
@@ -883,7 +883,7 @@ class Director:
         best = (0.0, 0)
         for side in (0,) if self.tall else (-1, 1):  # the words stand over the lower columns
             under = [side == 0 or side * x + 0.5 * each > 890.0 - long - 60.0 for x in xs]
-            room = [(ground - (foot if u else win.y + 50.0) - size - 60.0) / 1.07 for u in under]
+            room = [(ground - (foot + (50.0 if self.tall else 0.0) if u else win.y + 50.0) - size - 60.0) / 1.07 for u in under]
             best = max(best, (min(r / max(s["size"], 1e-9) for r, s in zip(room, rows)), side))
         scale, side = best
         for w in words:
@@ -929,18 +929,18 @@ class Director:
                 else f
             )
             if until - f > self.s(0.3):
-                self.set.moves.append(Move(f, until, x + (0.18 if self.tall else 0.34) * self.bars.each, 1.12 * z))
+                self.set.moves.append(Move(f, until, x + 0.06 * self.bars.each, 1.12 * z))
 
     def scales(self) -> None:
         """Where the things of a comparison stand, and how high the number said of each lifts it: all on one scale, from
         the ground, so that thirteen times the price is thirteen times as high."""
         win, n = self.set.window, len(self.pair)
         ground, low = 774.0, 896.0
-        each = min((980.0 if self.tall else 1500.0) / n, 640.0)
+        each = min((980.0 if self.tall else 1500.0) / n, 560.0)
         size = 150.0
         while max(self.measure(number(s), size, "number")[2] for s in self.pair.values()) > 0.92 * each and size > 34:
             size *= 0.95
-        tall, wide = (330.0, 0.90 * each) if self.tall else (205.0, 0.72 * each)
+        tall, wide = (330.0, 0.90 * each) if self.tall else (205.0, 0.80 * each)
         hs = {id_: self.height(id_, tall, wide * self.art.long.get(id_, 1.0)) for id_ in self.pair}
         top = win.y + (0.05 * win.h if self.tall else 40.0)
         scale = min((ground - top - size - 40.0 - hs[id_]) / 1.06 / s["size"] for id_, s in self.pair.items())
@@ -1033,7 +1033,7 @@ class Director:
 
     def under(self, words: str, x: float, f: float, wide: float, unit: bool = False) -> None:
         """The name of what stands there, under the line it stands on."""
-        most = 62.0 if self.bars else 82.0
+        most = 62.0 if self.bars or self.tall else 82.0
         small = min(most, most * wide / max(1.0, self.measure(words, most, "label")[2]))
         box = self.measure(words, small, "label")
         y = self.set.pivot - 25.0  # one line for all of them, with room for the tail of a "y"
@@ -1172,11 +1172,48 @@ class Director:
     def centred(self, step: dict, f: float) -> list[Words]:
         """The number and its words over the middle of what it counts, in either shape of picture."""
         new = self.write(step, f, 0.0, 285.0, 230.0, mid=True)
-        if not self.tall and new:
-            left, right = min(w.x + w.box[0] for w in new), max(w.x + w.box[2] for w in new)
-            for w in new:
-                w.x += self.at * SKY - (left + right) / 2
+        if new and "what" in step and (got := self.told(step, new[-1])):
+            self.amid(new[:-1])
+            new[-1:] = got
+        elif not self.tall and new:
+            self.amid(new)
         return new
+
+    def amid(self, words: list[Words]) -> None:
+        """Moved sideways, all together, to the middle of the picture."""
+        if words:
+            by = self.at * SKY - (min(w.x + w.box[0] for w in words) + max(w.x + w.box[2] for w in words)) / 2
+            for w in words:
+                w.x += by
+
+    def told(self, step: dict, label: Words) -> list[Words]:
+        """The line under a share goes on with what is said of them, on the word that says it: "beans were broken"."""
+        start, rest = label.text, " ".join(step["what"]["words"])
+        if self.tall:  # on a line of its own there
+            size, box = label.size, self.measure(rest, label.size, "label")
+            while box[2] - box[0] > 900.0 and size > 62:
+                size *= 0.96
+                box = self.measure(rest, size, "label")
+            if box[2] - box[0] > 900.0:
+                return []
+            self.amid([label])
+            new = Words(
+                rest, size, 0.0, label.y + label.box[3] + 26.0 - box[1], float(self.on[step["what"]["word"]]), "label", box=box
+            )
+            self.amid([new])
+            self.set.words.append(new)
+            return [label, new]
+        size, most = label.size, 1500.0
+        while (box := self.measure(f"{start} {rest}", size, "label"))[2] - box[0] > most and size > 56:
+            size *= 0.96
+        if box[2] - box[0] > most:
+            return []
+        first, last = self.measure(start, size, "label"), self.measure(rest, size, "label")
+        x = self.at * SKY - (box[0] + box[2]) / 2
+        label.x, label.size, label.box = x, size, first
+        new = Words(rest, size, x + box[2] - last[2], label.y, float(self.on[step["what"]["word"]]), "label", box=last)
+        self.set.words.append(new)
+        return [label, new]
 
     def fixed(self, words: list[Words]) -> None:
         """They stay where they are in the picture while the camera goes closer."""

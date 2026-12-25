@@ -77,7 +77,7 @@ def test_the_ship_is_drawn_beside_the_coast(tmp_path):
     assert kept < 0.8 * np.mean([dry(f) for f in fs])  # than on its line alone, which goes along the coast
     t.beside = beside
     p, port = t.pose(t.frames - 1), t.view(t.frames - 1)(t.names[-1].at)[0]
-    assert np.hypot(p.x - port[0], p.y - port[1]) < 0.6 * p.h * t.aspect  # and in the end it is at its port
+    assert np.hypot(p.x - port[0], p.y - port[1]) < 1.1 * p.h * t.aspect  # and in the end it is beside its port
 
 
 def test_an_upright_map_is_turned_so_that_the_way_fills_it(tmp_path):

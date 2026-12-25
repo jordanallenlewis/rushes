@@ -34,7 +34,7 @@ from .direct import ALOFT, FOOT, GONE_S, HORIZON, UNIT, Cam, Pose, Window, glide
 from .look import Look, rgb
 
 LONG = 2100.0  # from the eye to what it looks at
-PITCH = math.radians(54)  # how steeply it looks down on the map
+PITCH, UPRIGHT = math.radians(54), math.radians(66)  # how steeply it looks down on the map, and in an upright picture
 PUSH = 0.16  # how much closer it comes after the last place
 LEAST = 11.0  # degrees across the picture at the end: the land is not known finely enough for less
 CLOSE = 0.40  # of the width at the end is seen at the start
@@ -157,6 +157,11 @@ class Trip:
     facts: list[dict] = field(default_factory=list)
     last: tuple[float, float, float] = (0.0, 0.0, 1.0)  # x, y and units a degree of the last view
     head: float = 0.0  # how far the map is turned in it
+
+    @property
+    def steep(self) -> float:
+        return UPRIGHT if self.high > self.wide else PITCH
+
     # how far what travels is beside its way, in its heights, and how much smaller, where the land is near: when, x, y, size
     beside: np.ndarray = field(default_factory=lambda: np.array([[0.0, 0.0, 0.0, 1.0]]))
     leaves: float = 0.0  # when it leaves the first place and comes to the last
@@ -186,22 +191,22 @@ class Trip:
             slow *= 1.0 + PUSH * _on((f - self.comes) / max(1.0, self.frames - self.comes))
         per1 = self.last[2]
         per0 = per1 / CLOSE if self._goes is not None else per1
-        cx, cy, pitch = self.wide / 2, self.high / 2, PITCH
+        cx, cy, pitch = self.wide / 2, self.high / 2, self.steep
         per = math.exp(math.log(per0) * (1 - u) + math.log(per1) * u)
         head = self.head * u
         here = np.array(self.last[:2])
         if self._goes is not None:  # what travels is in the middle first, and in the end where the last view has it
-            end = View(*here, per1, PITCH, cx, cy, self.head)(self.way[-1:])[0, :2]
+            end = View(*here, per1, self.steep, cx, cy, self.head)(self.way[-1:])[0, :2]
             if f > self.comes:
                 more = 0.7 * PUSH * _on((f - self.comes) / max(1.0, self.frames - self.comes))
                 end = end + (np.array([cx, 0.56 * self.high]) - end) * more
             spot = np.array([cx, 0.62 * self.high]) * (1 - u) + end * u
-            here = self.at(self.far(f)) - View(0.0, 0.0, per * slow, PITCH, cx, cy, head).back(*spot)
+            here = self.at(self.far(f)) - View(0.0, 0.0, per * slow, self.steep, cx, cy, head).back(*spot)
         a, b = self.rises
         if b > a and f < b:  # up from the ground
             v = glide((f - a) / (b - a))
             low = math.atan((FOOT - HORIZON) / LONG)  # the horizon of the stage
-            pitch = low + (PITCH - low) * v
+            pitch = low + (self.steep - low) * v
             per *= 2.4 ** (1 - v)
             spot = np.array(self.start[:2]) * (1 - v) + np.array([cx, 0.62 * self.high]) * v
             cy = self.start[1] * (1 - v) + cy * v
@@ -381,6 +386,10 @@ class Planner:
         step = np.hypot(*(ways[:, None, :2] - ways[None, :, :2]).transpose(2, 0, 1)) + 1.5 * np.abs(
             ways[:, None, 2] - ways[None, :, 2]
         )
+        # whether the place itself is behind it
+        hides = (
+            (np.abs(ways[:, 0]) < 0.5 * t.aspect * ways[:, 2] + 0.12) & (ways[:, 1] > -0.12) & (ways[:, 1] < ways[:, 2] + 0.12)
+        )
         move, cost, came = np.where(step > 0.75, np.inf, 0.55 * step), dear.copy(), []
         for f in fs:
             p = t.pose(f)
@@ -390,8 +399,10 @@ class Planner:
             land = relief.dry(view.back(at[..., 0], np.maximum(at[..., 1], view.horizon + 5)), t.middle).mean(1)
             total = cost[:, None] + move
             came.append(total.argmin(0))
-            if t.far(f) > 0.999:  # where it has arrived it lies at its port, and large
-                cost = total.min(0) + 0.2 * (3 * np.hypot(ways[:, 0], ways[:, 1]) + 3.6 * (1 - ways[:, 2]) + 0.8 * land)
+            if t.far(f) > 0.999:  # where it has arrived it lies beside its port, and large
+                cost = total.min(0) + 0.2 * (
+                    1.5 * np.hypot(ways[:, 0], ways[:, 1]) + 3 * (1 - ways[:, 2]) + 1.5 * land + 6 * hides
+                )
             else:
                 cost = total.min(0) + 0.2 * (dear + 4.2 * land)
         row = [int(np.argmin(cost))]
@@ -413,16 +424,16 @@ class Planner:
         """The view of all of the way, with room for names."""
         t = self.trip
         pts = t.way[:: max(1, len(t.way) // 160)]
-        side, top = (0.12 if self.h > self.w else 0.17) * self.w, (0.20 if self.h > self.w else 0.24) * self.h
+        side, top = (0.12 if self.h > self.w else 0.17) * self.w, (0.27 if self.h > self.w else 0.24) * self.h
         room = (side, top, self.w - side, min(self.floor - 0.09 * self.h, 0.80 * self.h))
         (x, y), per = (pts.min(0) + pts.max(0)) / 2, 8.0
         cx, cy = self.w / 2, self.h / 2
         for _ in range(60):
-            q = View(float(x), float(y), per, PITCH, cx, cy, head)(pts)
+            q = View(float(x), float(y), per, t.steep, cx, cy, head)(pts)
             lo, hi = q[:, :2].min(0), q[:, :2].max(0)
             much = min((room[2] - room[0]) / max(hi[0] - lo[0], 1e-3), (room[3] - room[1]) / max(hi[1] - lo[1], 1e-3))
             per = min(per * min(1.25, much), self.w / LEAST)
-            mid = View(float(x), float(y), per, PITCH, cx, cy, head).back(
+            mid = View(float(x), float(y), per, t.steep, cx, cy, head).back(
                 (lo[0] + hi[0]) / 2 + cx - (room[0] + room[2]) / 2, (lo[1] + hi[1]) / 2 + cy - (room[1] + room[3]) / 2
             )
             x, y = np.array([x, y]) * 0.4 + mid * 0.6
@@ -710,7 +721,7 @@ class Film(film.Film):
             rows = np.flatnonzero(fade.any(1))
             part = (fade[rows] ** 2 * (3 - 2 * fade[rows]))[..., None].astype(np.float32)
             img[rows] = (img[rows] * (1 - part) + far * 255 * part + 0.5).astype(np.uint8)
-        if v.pitch < PITCH - 1e-6:  # far away it fades into the sky
+        if v.pitch < self.trip.steep - 1e-6:  # far away it fades into the sky
             y = np.arange(self.h) / self.k - v.cy
             z = 1 - y * math.cos(v.pitch) / np.maximum(LONG * math.sin(v.pitch) + y * math.cos(v.pitch), 1.0)
             fade = np.clip((z - 1.9) / 5.0, 0, 1)[:, None, None] ** 0.7

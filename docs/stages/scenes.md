@@ -45,14 +45,15 @@ and follows its way from place to place. The coasts are real, so are the heights
 very faintly, and only when a country was named. A made vehicle always moves forward: Rushes shows its picture and the
 mirrored one to the AI service of `[llm]` and asks once which points to the right. Without a clear answer, and without an
 image service, Rushes draws the vehicle itself.
-A ship is drawn far larger than it is, so it keeps to the side of its line where there is water, and lies at its port in the end. A
+A ship is drawn far larger than it is, so it keeps to the side of its line where there is water, and lies beside its port in the end. A
 name that finds no room beside its place is joined to it by a thread. In an upright video the map
 is turned when the way then fills the picture better.
 
 **Charts, shares and pairs.** A chart says what its values are of ("solar, % of the town's power"), in the words of the
 sentence; without such words there is no chart. Its columns start at zero, share one scale and have the values that were
 said, and the camera goes back when one of them becomes too high for the picture. Of "three of the ten" three come forward
-and the others go aside and turn pale; up to 20 (16 in an upright video) stand in rows, so that they can be counted.
+and the others go aside and turn pale; up to 14 (12 in an upright video) stand in rows, so that they can be counted.
+What the sentence says of them ("were already broken") stands under the number, on its word.
 
 When the same kind of number is said of two things ("a bus costs ..., a car costs ..."), each is lifted by a stack as high as
 its number, both on one scale: thirteen times the price is thirteen times as high. The things themselves are about equally

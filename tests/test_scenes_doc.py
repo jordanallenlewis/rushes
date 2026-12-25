@@ -99,3 +99,16 @@ def test_a_chart_says_what_it_is_of():
     assert not [
         s for s in plan.choose(timed("In 2010 it was 4 percent. In 2018 it was 17 percent."), enough=0.0) if "years" in s.why
     ]
+
+
+def test_a_share_says_what_became_of_them_only_when_that_is_said():
+    def told(text):
+        words = timed(text)
+        got = plan.scene_for(words)
+        assert got is not None and not D.problems(got[0], words)
+        return [" ".join(s["what"]["words"]) for s in D.resolve(got[0], words)["steps"] if "what" in s]
+
+    first = "We picked twelve coffee beans, and "
+    assert told(first + "four of the twelve beans were already broken.") == ["were already broken"]
+    assert told(first + "four of the twelve beans, they said.") == []
+    assert told(first + "four of the twelve beans were sold for nine dollars.") == []  # a number of its own

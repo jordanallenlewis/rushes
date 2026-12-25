@@ -302,6 +302,8 @@ def resolve(doc: dict, words: Sequence[Y.Word]) -> dict:
                 out["label"] = {"words": [str(year.value)], "on": [ref[1]]}
             else:
                 out["label"] = {"words": text_of(words, *ref), "on": list(range(ref[0], ref[1] + 1))}
+                if s["do"] == "share" and (what := Y.fate(words, ref[1])):
+                    out["what"] = {"words": text_of(words, *what), "word": what[0]}
         if "place" in s:
             p = Y.place(words, s["place"][0])
             assert p is not None

@@ -442,6 +442,18 @@ def subject(words: Sequence[Word], a: Amount) -> tuple[int, int] | None:
     return a.label if a.label and "%" not in a.format["after"] and not set(bare(words[a.label[1]].text).split()) & UNITS else None
 
 
+def fate(words: Sequence[Word], j: int) -> tuple[int, int] | None:
+    """What is said of the things that word ``j`` names, when that ends the phrase: "were already broken"."""
+    if j + 1 >= len(words) or ends(words[j].text) or bare(words[j + 1].text) not in ("is", "are", "was", "were"):
+        return None
+    last = next((k for k in range(j + 2, min(len(words), j + 6)) if ends(words[k].text) or k == len(words) - 1), None)
+    if last is None or any(
+        re.search(r"\d", w.text) or bare(w.text) in _ONES.keys() | _TENS.keys() for w in words[j + 1 : last + 1]
+    ):
+        return None
+    return j + 1, last
+
+
 def _tail(words: Sequence[Word], j: int) -> tuple[int, str, str]:
     """A currency or a percent sign said after the number: (last word, before, after)."""
     if j + 1 < len(words) and not ends(words[j].text):
