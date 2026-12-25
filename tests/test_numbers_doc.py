@@ -282,3 +282,94 @@ def test_the_average_of_three_and_four_tenths():
 def test_rows_that_run_forward_are_fine(cells):
     t = T.parse("a.csv", ("when;v\n" + "".join(f"{c};{k + 1}.5\n" for k, c in enumerate(cells))).encode())
     assert D.problems({"kind": "lines", "file": "a.csv", "title": "x", "source": "nobody"}, t) == []
+
+
+UNITS = b"month,temperature,rain\n2021-01,3.5,40\n2021-02,4.5,640\n2021-03,6.5,20\n"
+IN_NAMES = "month,temperature (°C),rain (mm)\n2021-01,3.5,40\n2021-02,4.5,640\n2021-03,6.5,20\n".encode()
+IN_CELLS = "month,temperature,rain\n2021-01,3.5 °C,40 mm\n2021-02,4.5 °C,640 mm\n2021-03,6.5 °C,20 mm\n".encode()
+
+
+@pytest.mark.parametrize(
+    "raw, y, unit, says",
+    [
+        (UNITS, ["temperature", "rain"], " °C", "would stand beside every line"),
+        (IN_NAMES, ["temperature (°C)", "rain (mm)"], " °C", "'rain (mm)' is counted in mm"),
+        (IN_CELLS, ["temperature", "rain"], " °C", "'rain' is counted in mm"),
+        (IN_CELLS, ["rain"], " °C", "'rain' is counted in mm"),
+        (IN_CELLS, ["temperature", "rain"], [" °C"], "Give one for each"),
+        (IN_CELLS, ["temperature", "rain"], [" mm", " °C"], "'temperature' is counted in °C"),
+        (UNITS, ["temperature", "rain"], [" °C", " mm"], ""),
+        (IN_NAMES, ["temperature (°C)", "rain (mm)"], [" °C", " mm"], ""),
+        (IN_CELLS, ["temperature", "rain"], None, ""),
+        (UNITS, ["temperature"], " °C", ""),
+        (IN_CELLS, ["rain"], " mm", ""),
+        ("year,cost ($),share (%)\n2001,5,1\n2002,6,2\n".encode(), ["cost ($)"], " mn dollars", ""),
+        ("year,cost ($),share (%)\n2001,5,1\n2002,6,2\n".encode(), ["share (%)"], " percent", ""),
+        (b"year,change (male)\n2001,5\n2002,6\n", ["change (male)"], " °C", ""),
+    ],
+)
+def test_a_unit_belongs_to_its_column(raw, y, unit, says):
+    t = T.parse("a.csv", raw)
+    doc = {"kind": "lines", "file": "a.csv", "y": y, "title": "Weather", "source": "the town"} | ({"unit": unit} if unit else {})
+    found = "; ".join(D.problems(doc, t))
+    assert says in found and bool(found) == bool(says), found
+
+
+@pytest.mark.parametrize("name", ["week", "Week", "ISO week", "isoWeek", "week_no", "Kalenderwoche", "KW", "semaine"])
+def test_a_week_is_no_month(name):
+    rows = "".join(f"2021-{w:02d},{w}\n" for w in range(1, 11))
+    col = T.parse("a.csv", f"{name},v\n{rows}".encode()).column(name)
+    assert col.kind == "date" and col.step == "week" and not col.months
+    assert col.names[0] == "Week 1, 2021" and [b - a for a, b in zip(col.places, col.places[1:])] == [7.0] * 9
+
+
+@pytest.mark.parametrize(
+    "name, cells, step, first",
+    [
+        ("month", ["2021-01", "2021-02"], "month", "January 2021"),
+        ("when", ["2021-01", "2021-02"], "month", "January 2021"),
+        ("when", ["2021-W05", "2021-W06"], "week", "Week 5, 2021"),
+        ("x", ["KW 5 2021", "KW 6 2021"], "week", "Week 5, 2021"),
+        ("week", ["202151", "202152", "202201"], "week", "Week 51, 2021"),
+        ("week", ["2021-01-04", "2021-01-11"], "day", "4 January 2021"),
+        ("weekday", ["2021-01", "2021-02"], "month", "January 2021"),
+        ("month", ["2008-09", "2009-10", "2010-11"], "month", "September 2008"),
+        ("season", ["2008-09", "2009-10", "2010-11"], "season", "2008-09"),
+    ],
+)
+def test_what_a_column_of_dates_counts(name, cells, step, first):
+    col = T.parse("a.csv", f"{name},v\n{''.join(f'{c},1.5{chr(10)}' for c in cells)}".encode()).column(name)
+    assert (col.kind, col.step, col.names[0]) == ("date", step, first)
+
+
+def test_a_week_that_is_none_is_shown_as_it_is_written():
+    t = T.parse("a.csv", b"week,v\n2021-51,1\n2021-52,2\n2021-53,3\n")  # 2021 had 52 weeks
+    assert t.kind("week") == "text" and t.column("week").names[2] == "2021-53"
+
+
+@pytest.mark.parametrize(
+    "cells, says",
+    [
+        (["03/04/2021", "05/04/2021", "09/04/2021"], "3 April or the 4 March"),
+        (["03/04/21", "05/04/21", "09/04/21"], "3 April or the 4 March"),
+        (["April", "August", "December", "February", "January", "July"], "not in their order"),
+        (["Apr", "Aug", "Dec", "Feb", "Jan", "Jul", "Jun", "Mar", "May", "Nov", "Oct", "Sep"], "not in their order"),
+        (["January", "February", "March"], ""),
+        (["November", "December", "January", "February"], ""),
+        (["Lagos", "Lima", "Oslo"], ""),
+        (["04/04/2021", "05/05/2021"], ""),
+        (["13/04/21", "14/04/21", "20/04/21"], "place in time"),
+        (["01/02/2021", "01/03/2021", "01/04/2021"], ""),  # even steps, whichever of the two is meant
+    ],
+)
+def test_rows_without_a_sure_place_in_time_are_no_line(cells, says):
+    t = T.parse("a.csv", f"day,v\n{''.join(f'{c},{k + 1}{chr(10)}' for k, c in enumerate(cells))}".encode())
+    doc = {"file": "a.csv", "title": "Weather", "source": "the town"}
+    for kind in ("lines", "record"):
+        found = "; ".join(D.problems({**doc, "kind": kind}, t))
+        assert says in found and bool(found) == bool(says), found
+    assert D.problems({**doc, "kind": "bars"}, t) == []  # every bar has its name as it is written
+
+
+def test_a_source_may_be_two_letters():
+    assert wrong(source="UN") == [] and wrong(source="EU") == [] and wrong(source="U") != []

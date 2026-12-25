@@ -53,7 +53,13 @@ FOUR = "year,Oslo,Lagos,Lima,Pune\n" + "".join(
 def test_four_lines_with_a_gap_and_ends_that_lie_close(tmp_path, size, floor):
     (tmp_path / "data").mkdir()
     (tmp_path / "data" / "four.csv").write_text(FOUR)
-    change = {"file": "four.csv", "y": ["Oslo", "Lagos", "Lima", "Pune"], "marks": [], "title": "Four cities", "unit": " °C"}
+    change = {
+        "file": "four.csv",
+        "y": ["Oslo", "Lagos", "Lima", "Pune"],
+        "marks": [],
+        "title": "Four cities",
+        "unit": [" °C"] * 4,
+    }
     change["note"] = "Made up for this test"
     score = made(tmp_path, "lines", size, floor, **change).score
     assert {n["_text"] for n in score["nodes"] if "_text" in n} >= {"Oslo", "Lagos", "Lima", "Pune", "32.0 °C", "19.0 °C"}
@@ -66,7 +72,7 @@ def test_columns_in_two_units_have_one_scale(tmp_path):
     """There is never a second axis: both lines are measured on the same scale."""
     (tmp_path / "data").mkdir()
     (tmp_path / "data" / "two.csv").write_text("year,a,b\n1,1,100\n2,2,300\n3,3,200\n")
-    score = made(tmp_path, "lines", file="two.csv", y=["a", "b"], marks=[], title="Two", note="Made up").score
+    score = made(tmp_path, "lines", file="two.csv", y=["a", "b"], marks=[], title="Two", note="Made up", unit=[" a", " b"]).score
     assert set(score["_scale"]) == {"zero", "one", "x0", "x1", "first", "last"}
 
 

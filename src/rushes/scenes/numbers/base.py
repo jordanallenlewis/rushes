@@ -25,7 +25,7 @@ import numpy as np
 from .. import shapes as S
 from ..build import OPEN, box, disc
 from ..style import Style, _mix
-from .doc import Series
+from .doc import Series, unit_of
 
 Box = tuple[float, float, float, float]
 TITLE, NOTE, SOURCE, VALUE, NAME, AXIS = 72.0, 36.0, 30.0, 108.0, 38.0, 34.0
@@ -324,7 +324,8 @@ class Page:
         """How a value of the column is written: with a sign when there are values on both sides of zero."""
         have = [v for k in range(len(self.s.rows)) if (v := self.s.value(k, column)) is not None]
         col = self.s.table.column(column or self.s.y[0])
-        before, after = ("", self.doc["unit"]) if "unit" in self.doc else (col.before, col.unit)  # as the file writes it
+        given = unit_of(self.doc, column or self.s.y[0], self.s.y) if self.s.y else self.doc.get("unit")
+        before, after = (col.before, col.unit) if given is None else ("", given)  # else as the file writes it
         return {
             "before": before, "after": after, "decimals": self.s.decimals(column), "group": max(map(abs, have)) >= 10_000,
             "sign": min(have) < 0 < max(have),

@@ -4,6 +4,7 @@ on which word. No value is ever written in it: a row is named, and its figure is
 `problems` says in plain words what is wrong; `resolve` reads the rows it names from the table for the drawing.
 
 Invariants:
+- A unit is only written beside the column it belongs to. Test: tests/test_numbers_doc.py::test_a_unit_belongs_to_its_column
 - A number in a title, a note or a label is in the file or was said. Test: tests/test_numbers_doc.py::test_no_number_of_its_own
 - A file that is not the one the document was made for is refused. Test: tests/test_numbers_doc.py::test_a_changed_file_is_refused
 - The source is always named. Test: tests/test_numbers_doc.py::test_the_source_is_required
@@ -11,6 +12,7 @@ Invariants:
 
 from __future__ import annotations
 
+import datetime as dt
 import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
@@ -18,7 +20,7 @@ from fractions import Fraction
 from typing import Any
 
 from .. import say as Y
-from .table import MOST_DECIMALS, WHERE, Table, cell, month_of
+from .table import MONTHS, MOST_DECIMALS, WHERE, Table, cell, month_of
 
 KINDS = ("bars", "record", "averages", "lines", "map", "globe")
 PLACES = ("map", "globe")
@@ -61,8 +63,14 @@ SCHEMA: dict[str, Any] = {
         "to": {**_X, "description": "the last row, by its x"},
         "title": _text(TITLE, "the one idea, in a few words"),
         "note": _text(NOTE, "what is measured"),
-        "unit": _text(12, "written after a value, with its space, such as ' °C'"),
-        "source": _text(SOURCE, "where the numbers come from; always shown", 3),
+        "unit": {
+            "anyOf": [
+                _text(12, "written after a value, with its space, such as ' °C'"),
+                {"type": "array", "minItems": 1, "maxItems": LINES, "items": {"type": "string", "maxLength": 12}},
+            ],
+            "description": "written after a value; for several lines a list with one for each of them ('': the one in the file)",
+        },
+        "source": _text(SOURCE, "where the numbers come from; always shown", 2),
         "decimals": {"type": "integer", "minimum": 0, "maximum": MOST_DECIMALS, "description": "fewer than the file has (default: as many; an average has one more)"},
         "decimal": {"enum": [".", ","], "description": "the mark before the decimals in the file; only when it can be read in two ways, such as 1,234"},
         "letters": {"type": "string", "maxLength": 20, "description": "in which letters an old file is written; only when its names can be read in several ways"},
@@ -186,6 +194,68 @@ def _wrong_places(doc: dict, table: Table) -> list[str]:
     return found
 
 
+def unit_of(doc: dict, column: str, y: Sequence[str]) -> str | None:
+    """The unit the document gives a column, or None when it leaves that to the file."""
+    if isinstance(unit := doc.get("unit"), list):
+        unit = unit[y.index(column)] if column in y and len(unit) == len(y) else ""
+        return unit if unit.strip() else None
+    return unit
+
+
+# what stands behind the name of a column and can be nothing but a unit: "rain (mm)", "temp_°C"
+_UNIT = (
+    r"°\s?[CFK]|℃|℉|%|‰|mm|cm|km|kg|km/h|km²|km2|m/s|m²|m³|mph|knots?|kn|mbar|hPa|kPa|ppm|ppb|kWh|MWh|GWh|TWh|kW|MW|GW|percent|celsius|fahrenheit|kelvin|"
+    r"inch(?:es)?|feet|miles?|met(?:re|er)s?|hours?|minutes?|seconds?|dollars?|euros?|[$€£¥₹]"
+)
+_IN_NAME = re.compile(
+    rf"[(\[]\s*(?:in\s+)?({_UNIT}|m|g|t|l|ml|ha|h|s|C|F|K|USD|EUR|GBP|ft|in|lb|mi)\s*[)\]]\s*$|(?:\s|,|_|/)\s*(?:in\s+)?({_UNIT})\s*$",
+    re.IGNORECASE,
+)
+_ALSO = {
+    "percent": "%", "pct": "%", "celsius": "c", "fahrenheit": "f", "kelvin": "k", "℃": "c", "℉": "f", "kilometres": "km", "kilometers": "km",
+    "metres": "m", "meters": "m", "metre": "m", "meter": "m", "millimetres": "mm", "millimeters": "mm", "miles": "mi", "mile": "mi", "inches": "in", "inch": "in",
+    "feet": "ft", "hours": "h", "hour": "h", "knots": "kn", "knot": "kn", "dollars": "$", "dollar": "$", "usd": "$", "us$": "$", "euros": "€", "euro": "€", "eur": "€",
+    "gbp": "£", "seconds": "s", "second": "s", "minutes": "min", "minute": "min", "km2": "km²",
+}  # fmt: skip
+
+
+def _own_unit(table: Table, column: str) -> str:
+    """What the file says a column is counted in: beside its values, or at the end of its name."""
+    col = table.column(column)
+    if unit := (col.before + col.unit).strip():
+        return unit
+    m = _IN_NAME.search(column)
+    return (m[1] or m[2]).strip() if m else ""
+
+
+def _one_unit(a: str, b: str) -> bool:
+    a, b = (re.sub(r"[\s°.]", "", v.lower()) for v in (a, b))
+    return _ALSO.get(a, a) == _ALSO.get(b, b)
+
+
+def _with_unit(own: str, given: str) -> bool:
+    """Whether what is written after a value is the unit of its column, also as a part: " million km"."""
+    return _one_unit(own, given) or any(_one_unit(own, w) for w in given.split())
+
+
+def _wrong_unit(doc: dict, table: Table, y: Sequence[str]) -> list[str]:
+    """A unit that is not the one of the column, or one that would be written on every line without anybody having said so."""
+    if (given := doc.get("unit")) is None:
+        return []
+    if isinstance(given, list) and len(given) != len(y):
+        return [f"unit names {len(given)}, and {len(y)} column{'s are' if len(y) != 1 else ' is'} drawn. Give one for each"]
+    own = {c: _own_unit(table, c) for c in y}
+    for c in y:
+        if own[c] and (said := unit_of(doc, c, y)) is not None and not _with_unit(own[c], said):
+            return [f"the column {c!r} is counted in {own[c]}, not in {said.strip()!r}. Leave the unit out, or correct it"]
+    if isinstance(given, str) and len(y) > 1 and not all(own.values()):
+        each = ", ".join(repr(given) if n == 0 else '" ..."' for n in range(len(y))).replace("'", '"')
+        return [
+            f'the unit {given.strip()!r} would stand beside every line. Give one for each of {", ".join(y)}: "unit": [{each}]'
+        ]
+    return []
+
+
 def same(table: Table, row: int, column: str, x: Any) -> bool:
     """Whether a row's x is the one that was named: 2023, "2023" and "2023.0" are the same year."""
     cell = table.text(row, column)
@@ -281,6 +351,7 @@ def problems(doc: Any, table: Table | None, words: Sequence[Y.Word] = ()) -> lis
     ]  # fmt: skip
     if len(y) > 1 and doc["kind"] != "lines":
         found.append(f"{doc['kind']} draws one column, not {len(y)}")
+    found += _wrong_unit(doc, table, y)
     if found:
         return found
     if ("groups" in doc) != (doc["kind"] == "averages"):
@@ -370,6 +441,12 @@ def resolve(doc: dict, table: Table) -> Series:
     kept = [k for k in range(first, last + 1) if full[k]]
     if kind == "text" and doc["kind"] in ("record", "lines") and backwards([table.text(rows[k][1], x) for k in kept]):
         raise ValueError(f"the rows of {table.name} run from new to old. Sort them, or write dates as 2012-10-29")
+    if (
+        kind == "text"
+        and doc["kind"] in ("record", "lines", "averages")
+        and (why := unsorted([table.text(rows[k][1], x) for k in kept], x))
+    ):
+        raise ValueError(why)
     places = [col.places[r] or 0.0 for r in sorted(rows[k][1] for k in kept)]
     if kind == "number" and not spots and table.decimals(x) and places not in (sorted(places), sorted(places, reverse=True)):
         raise ValueError(f"the rows are not in the order of the column {x!r}. If these are days, write them as 2012-11-30")
@@ -441,6 +518,41 @@ def backwards(cells: Sequence[str]) -> bool:
     if len(cells) == 2 and not any(w[0][0] for w in ways):  # Week 52 and Week 1
         return False
     return not any(all(a <= b for a, b in p) for p in pairs) and any(all(a >= b for a, b in p) for p in pairs)
+
+
+_SLASHED = re.compile(r"(\d{1,2})[./-](\d{1,2})[./-](\d{4}|\d{2})(?:[ T].*)?")
+
+
+def _evenly(days: Sequence[dt.date]) -> bool:
+    """Whether days follow one another in even steps, of days or of months."""
+    by_day = [b.toordinal() - a.toordinal() for a, b in zip(days, days[1:])]
+    by_month = [(b.year - a.year) * 12 + b.month - a.month for a, b in zip(days, days[1:])]
+    return min(by_day) > 0 and (len(set(by_day)) == 1 or (len(set(by_month)) == 1 and len({d.day for d in days}) == 1))
+
+
+def unsorted(cells: Sequence[str], x: str) -> str:
+    """Why rows cannot be drawn one after the other in time: their dates can be read in two ways and stand in even steps in
+    neither, or their months stand in another order, as they do when a table was sorted by the alphabet."""
+    days = [m for c in cells if (m := _SLASHED.fullmatch(c))]
+    if len(days) == len(cells) > 1:
+        ways = []
+        for day, month in ((1, 2), (2, 1)):
+            try:
+                ways.append([dt.date(int(m[3]) + (2000 if len(m[3]) == 2 else 0), int(m[month]), int(m[day])) for m in days])
+            except ValueError:
+                continue
+        if not any(_evenly(w) for w in ways):
+            m = next((m for m in days if m[1] != m[2]), days[0])
+            read = " or the ".join(f"{w.day} {MONTHS[w.month - 1]}" for w in dict.fromkeys(w[days.index(m)] for w in ways))
+            meant = f", which can be the {read}" if len(ways) == 2 and read else ""
+            return f"the column {x!r} says {m[0]!r}{meant}, and rows on a line need their place in time. Write its dates as 2012-10-29"
+    months = [month_of(c.strip(" .")) if re.fullmatch(r"[^\W\d_]+\.?", c.strip()) else 0 for c in cells]
+    if len(cells) > 2 and all(months) and len(set(months)) > 2:
+        steps = [(b - a) % 12 for a, b in zip(months, months[1:])]
+        if sum(steps) > 11 or not all(steps):  # more than once round the year
+            if any(d != 1 for d in steps):
+                return f"the months in the column {x!r} are not in their order ({', '.join(cells[:3])}). Sort the rows, or write 2021-04"
+    return ""
 
 
 def average(s: Series, rows: Sequence[int]) -> float:

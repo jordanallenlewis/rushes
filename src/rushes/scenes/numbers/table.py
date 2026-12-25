@@ -92,7 +92,11 @@ class Column:
     unit: str = ""
     ask: dict[str, Any] | None = None  # {line, text, cell, point, comma}
     bad: dict[int, str] = field(default_factory=dict)  # row: why its cell cannot be read
-    months: bool = False
+    step: str = ""  # what a column of dates counts: season, quarter, month, week or day
+
+    @property
+    def months(self) -> bool:
+        return self.step == "month"
 
 
 @dataclass(frozen=True)
@@ -268,12 +272,12 @@ def _column(t: Table, name: str) -> Column:
     full = [r for r, c in enumerate(cells) if not gap(c)]
     if not full:
         return Column("text", names=tuple(cells), places=tuple(map(float, range(len(cells)))))
-    if when := _dates([cells[r] for r in full]):
-        places, names, months = when
+    if when := _dates([cells[r] for r in full], name):
+        places, names, step = when
         at, called = dict(zip(full, places)), dict(zip(full, names))
         return Column(
             "date", places=tuple(at.get(r) for r in range(len(cells))),
-            names=tuple(called.get(r, c) for r, c in enumerate(cells)), months=months,
+            names=tuple(called.get(r, c) for r, c in enumerate(cells)), step=step,
         )  # fmt: skip
     got = {} if _codes([cells[r] for r in full]) else {r: c for r in full if (c := cell(cells[r]))}
     if any(
@@ -392,21 +396,54 @@ def _proof(t: Table, k: int) -> set[str]:
         cells = [r[k] for r in t.rows if not gap(r[k])]
         got = [c for v in cells if (c := cell(v))]
         days = all((m := _DAY_CODE.fullmatch(v)) and int(m[1]) <= 31 and int(m[2]) <= 59 for v in cells)  # days or hours
-        sure = len(got) >= 0.5 * len(cells) and not days and not _codes(cells) and not _dates(cells)
+        sure = len(got) >= 0.5 * len(cells) and not days and not _codes(cells) and not _dates(cells, t.columns[k])
         t._kept[key] = {c.proves for c in got if c.proves} if sure else set()
     return t._kept[key]
 
 
 # ---------------------------------------------------------------------------------------------------------- dates
-def _dates(cells: Sequence[str]) -> tuple[list[float], list[str], bool] | None:
+_WEEK = re.compile(r"(\d{4})[ -]?(?:W|KW|CW)[ -]?(\d{1,2})|(?:W|KW|CW)[ -]?(\d{1,2})[ -/](\d{4})", re.IGNORECASE)
+_PLAIN_WEEK = re.compile(r"(\d{4})[-/]?(\d{2})()()")  # only in a column that is called week
+_WEEKS = re.compile(
+    r"(?<![^\W\d_])(?:(?:iso|calendar)?weeks?(?:no|nr|num|number)?|[kc]?wk?s?|(?:kalender)?wochen?|semaines?|semanas?|settiman[ae]|vecka|veckor|uger?|uker?|viikko|"
+    r"tydzie\u0144|t\u00fdden|hafta)(?![^\W\d_])",
+    re.IGNORECASE,
+)
+_MONTHLY = re.compile(r"(?<![^\W\d_])(?:months?|monate?|mois|mes|mese|m\u00eas|maand)(?![^\W\d_])", re.IGNORECASE)
+
+
+def _called(name: str, what: re.Pattern[str]) -> bool:
+    return bool(what.search(re.sub(r"(?<=[a-z])(?=[A-Z])|_", " ", name)))
+
+
+def _weeks(cells: Sequence[str], name: str) -> tuple[list[float], list[str], str] | None:
+    """2021-W05, and 2021-05 in a column that is called week: weeks from Monday on, as ISO 8601 counts them."""
+    of = [_WEEK.fullmatch(c) for c in cells]
+    if not all(of) and _called(name, _WEEKS):
+        of = [_WEEK.fullmatch(c) or _PLAIN_WEEK.fullmatch(c) for c in cells]
+    if not all(of):
+        return None
+    told = [(int(m[1] or m[4]), int(m[2] or m[3])) for m in of if m]
+    try:
+        at = [float(dt.date.fromisocalendar(y, w, 1).toordinal()) for y, w in told]
+    except ValueError:
+        return None
+    return at, [f"Week {w}, {y}" for y, w in told], "week"
+
+
+def _dates(cells: Sequence[str], name: str = "") -> tuple[list[float], list[str], str] | None:
     """Where the cells of a column stand in time and how they are said, when every one of them is a date or a season;
-    and whether they are whole months."""
+    and what they count (`Column.step`). ``name``: what the column is called: 2021-05 is a month, unless it says week."""
+    if weeks := _weeks(cells, name):
+        return weeks
+    if _called(name, _WEEKS) and all(re.fullmatch(r"\d{4}-\d{2}", c) for c in cells):
+        return None  # there is no such week: shown as it is written, and never as a month
     seasons = [_SEASON.fullmatch(c) for c in cells]
-    if all(m and str(int(m[1]) + 1).endswith(m[2]) for m in seasons) and len(cells) > 1:
-        return [float(m[1]) for m in seasons if m], list(cells), False  # 2008-09 is no September
+    if all(m and str(int(m[1]) + 1).endswith(m[2]) for m in seasons) and len(cells) > 1 and not _called(name, _MONTHLY):
+        return [float(m[1]) for m in seasons if m], list(cells), "season"  # 2008-09 is no September
     iso = list(cells)
     if all(quarters := [_QUARTER.fullmatch(c) for c in cells]):
-        return [int(m[1] or m[4]) * 4.0 + int(m[2] or m[3]) for m in quarters if m], list(cells), False
+        return [int(m[1] or m[4]) * 4.0 + int(m[2] or m[3]) for m in quarters if m], list(cells), "quarter"
     if all(re.fullmatch(r"\d{4}[-/]\d{1,2}(?:[-/]\d{1,2}(?:[T ].*)?)?", c) for c in cells):
         iso = [re.sub(r"^(\d{4})[-/](\d{1,2})(?:[-/](\d{1,2}))?", _padded, c) for c in cells]
     elif all(months := [_MONTH.fullmatch(c) for c in cells]) and len(cells) > 1:  # 01.2020 is January, and no number
@@ -440,7 +477,7 @@ def _dates(cells: Sequence[str]) -> tuple[list[float], list[str], bool] | None:
         return None
     foreign = any((m := _NAMED.fullmatch(c)) and not any(n.lower().startswith(m[2].lower()[:4]) for n in MONTHS) for c in cells)
     names = list(cells) if foreign else [day_of(c) for c in iso]  # mars 2021 stays as it is written
-    return [v for v in at if v is not None], names, all(len(c) == 7 for c in iso)
+    return [v for v in at if v is not None], names, "month" if all(len(c) == 7 for c in iso) else "day"
 
 
 def _padded(m: re.Match[str]) -> str:
