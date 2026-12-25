@@ -94,7 +94,7 @@ Video sites ask whether a video holds generated media. With `publish.synthetic_m
 
 **What it cannot see.** A file from another program, a generated clip that you copied in without its `.json`, or a finished Rushes video copied into another project, looks like your own. Set `publish.synthetic_media = true` for those.
 
-**Your own choice comes first.** `true` or `false` in the profile, or `rushes run --set publish.synthetic_media=true`, is kept in `out/meta.json`, and `rushes publish` sends it without being told again. A later full run without the setting starts from `auto` again. `rushes publish --set publish.synthetic_media=true`, `false` or `auto` decides for that upload.
+**Your own choice comes first.** `true` or `false` in the profile, or `rushes run --set publish.synthetic_media=true`, is kept in `out/meta.json`, and `rushes publish` sends it without being told again. It lasts until the title and description are made anew: a later full run without it starts from the profile again, and the log says so. `rushes publish --set publish.synthetic_media=true`, `false` or `auto` decides for that upload.
 
 `out/meta.json` `generated` holds the answer, your choice and one plain sentence, for example "Marked as containing generated media: it has a generated clip and a generated picture in the thumbnail." The Studio shows it under "Title, description, tags", and `rushes publish --dry-run` prints it. A video from before Rushes looked is "not known" until you run it again, unless you had set the mark yourself.
 

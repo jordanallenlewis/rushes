@@ -394,7 +394,7 @@ def _of_overlays(ctx: Ctx, overlays: Iterable[dict]) -> Facts:
             if shot.get("capture_kind") != "network":  # a page from the web is a picture of that page
                 out += from_word(shot.get("made"), f"the source card {o['id']}")
     folder = str(ctx.p("brand_values.templates_dir", "") or "")
-    if folder and of("graphics"):
+    if folder and (of("graphics") or of("cards")):
         for f in sorted(p for p in Path(folder).rglob("*") if _class(p) in ("still", "video")):
             if look(f).generated is not False:
                 out += Facts(unsure=[f"your card templates hold {f.name}, which was generated"])

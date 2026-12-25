@@ -351,6 +351,7 @@ def test_provider_receives_only_generic_topic_and_records_prompt(ctx_factory, tm
     provider = next(plate for plate in cards[0]["plates"] if plate["id"] == "provider")
     assert provider["prompt"] == "orbital control room"
     assert "provider.png" in json.loads(Path(cards[0]["brief"]).read_text())["plate"]["file"]
+    assert cards[0]["generated"] is True  # its background was made (#1063)
 
 
 def _picked(t: float, **values) -> dict:  # noqa: ANN003

@@ -15,8 +15,10 @@ from rushes import generated_facts as F
 from rushes import generated_media as M
 from rushes.artifacts import read_artifact, write_artifact
 from rushes.cli import main
-from rushes.pipeline import Ctx
+from rushes.pipeline import Ctx, load_stages
 from rushes.profiles import load
+from rushes.stages import render as R
+from rushes.stages import shorts as S
 from tests.test_voiceover import fake_voice  # noqa: F401 - a fixture
 
 ffmpeg_only = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
@@ -48,7 +50,7 @@ def _known(file: Path) -> dict:
 
 class Run:
     """A take and its run folder. Every way in puts something into them; `make` then finishes the files with the same
-    functions the stages use."""
+    functions of the stages that say what is in them (a whole run: `test_a_real_run_notes_it_in_the_finished_files`)."""
 
     def __init__(self, tmp_path: Path, asked=None, **values):
         self.take = tmp_path / "take"
@@ -90,7 +92,18 @@ class Run:
         master = self.ctx.o("master.mp4")
         master.write_bytes(b"the finished video")
         self.ctx.w("ingest.json").write_text(json.dumps(self.ing))
-        facts = F.in_video(self.ctx, self.overlays, *self.files, pieces=self.pieces)
+        for owner in {o["owner"] for o in self.overlays}:
+            self.ctx.profile.values[f"{owner}.enabled"] = True
+            box = {"x": 0, "y": 0, "w": 1, "h": 1}
+            rows = [
+                {"kind": "x", "out0": 0.0, "out1": 1.0, "box": box, "z": 1, **o} for o in self.overlays if o["owner"] == owner
+            ]
+            write_artifact(self.ctx.w("overlays") / f"{owner}.json", "overlays", {"owner": owner, "overlays": rows})
+        for f in self.files:  # an outro, or the mark in the corner
+            still = f.suffix == ".png"
+            self.ctx.profile.values["render.watermark_image" if still else "render.outro"] = str(f)
+            self.ctx.profile.values["render.watermark"] = still
+        facts = R._generated(self.ctx, {"pieces": self.pieces})
         write_artifact(
             self.ctx.o("master.json"), "master", {"file": str(master), "runtime": 5.0, "generated": facts.record(master)}
         )
@@ -99,7 +112,7 @@ class Run:
         short = self.ctx.o("short_1.mp4")
         short.write_bytes(b"a short")
         laid = [o for o in self.overlays if self.short_shows is None or o["id"] in self.short_shows]
-        facts = F.in_video(self.ctx, laid, pieces=self.pieces)
+        facts = S._generated(self.ctx, {"pieces": self.pieces}, {"overlays": laid}, 0, 210)
         row = {"file": str(short), "t0": 0.0, "t1": 5.0, "title": "Short", "text": "s", "generated": facts.record(short)}
         write_artifact(self.ctx.o("shorts.json"), "shorts", [row])
 
@@ -246,6 +259,14 @@ def _bed(made):
     )
 
 
+def _spoken_outro(r):
+    folder = r.take.parent / "outro"
+    folder.mkdir()
+    (folder / "screen.mkv").write_bytes(b"narrated")
+    (folder / "voiceover.json").write_text('{"generated": true}')
+    r.files.append(folder / "screen.mkv")
+
+
 def _source_card(**noted):
     def put(r):
         r.overlays.append({"id": "source-card-0000", "owner": "cards", "clip": "c.mov"})
@@ -316,6 +337,15 @@ WAYS_IN = {
     "a web page on a source card": (_source_card(capture_kind="network"), NO, NO, None),
     "a link to a made clip": (_linked, YES, YES, A_CLIP),
     "a made clip in the card templates": (_template_clip, NOT_KNOWN, NOT_KNOWN, None),
+    "an outro with a made voice": (_spoken_outro, YES, NO, A_VOICE),
+    "a clip laid over by another step": (
+        lambda r: r.overlays.append({"id": "p", "owner": "plugin", "clip": str(_record(r.take / "a.mp4", "video_clip"))}),
+        YES, YES, A_CLIP),
+    "a scene put in by hand": (
+        lambda r: r.overlays.append(
+            {"id": "s", "owner": "scenes", "reason": "by hand", "clip": str(_record(r.take / "a.mp4", "video_clip"))}),
+        YES, YES, A_CLIP),
+    "a scene nobody noted": (lambda r: r.overlays.append({"id": "s", "owner": "scenes", "clip": "s.mkv"}), NOT_KNOWN, NOT_KNOWN, None),
     "a drawn plate": (lambda r: r.files.append(_record(r.take / "plate.png", "image", provider="none")), NO, NO, None),
     "a made picture in the thumbnail": (lambda r: r.cards.insert(0, r.card(generated=True)), YES, NO, IN_THUMB),
     "a thumbnail nobody could check": (lambda r: r.cards.insert(0, r.card(generated=None)), NOT_KNOWN, NO, None),
@@ -458,6 +488,7 @@ def _changed_after(r, name):
 
 
 UNSURE = {
+    "a voice-over in the same folder that is not the recording": lambda r: (_narrated(r), _main_is(r, r.take / "talk.mp4")),
     "a voice-over lies beside a recording that may use it": lambda r: _narrated(r, "talk.mp4"),
     "the notes on the voice-over are damaged": lambda r: (_narrated(r), _broken("voiceover.json", '{"gen')(r)),
     "the scenes file is damaged": lambda r: (r.scene(pictures=[]), _broken("scenes.json")(r)),
@@ -817,9 +848,20 @@ def test_a_montage_says_what_its_pictures_are(tmp_path):
     assert set(F.look(tmp_path / "intro.mp4").found.values()) == {"picture"}
 
 
+def _voiced(folder: Path) -> Path:
+    """A second of picture and sound that carries the mark of ``rushes voiceover``."""
+    from tests.test_generate_wangp import _ff
+
+    folder.mkdir()
+    film = folder / "end.mkv"
+    _ff("-f", "lavfi", "-i", "color=c=blue:s=320x180:r=30:d=1", "-f", "lavfi", "-i", "sine=d=1:r=48000",
+        "-metadata", "comment=rushes.generate: voice", film)  # fmt: skip
+    return film
+
+
 @pytest.mark.e2e
 @ffmpeg_only
-def test_a_real_run_notes_it_in_the_finished_files(tmp_path, sent):
+def test_a_real_run_notes_it_in_the_finished_files(tmp_path, sent, monkeypatch):
     """The real steps, from a clip put in by hand to the upload: rendered, a Short, a thumbnail, then B-roll switched off."""
     from tests.test_broll_generated_still import _profile
     from tests.test_generate_wangp import _ff, _gen_take
@@ -836,12 +878,14 @@ def test_a_real_run_notes_it_in_the_finished_files(tmp_path, sent):
     for s in ("audio.chain=simple", "cut.lead_in=0", "cut.tail=0", "qa.min_lead_s=0", "qa.min_tail_s=0", "package.llm=false", "thumbnails.count=1",
               "shorts.count=1", "shorts.min_s=3", "shorts.max_s=20"):  # fmt: skip
         args += ["--set", s]
+    outro, mark = _voiced(tmp_path / "end"), _embedded(tmp_path / "logo.png")
+    args += ["--set", f"render.outro={outro}", "--set", "render.watermark=true", "--set", f"render.watermark_image={mark}"]
     args += ["--set"]
     assert main([*args, 'stages.skip=["qa"]']) == 0  # a test tone is no voice: the sound checks would stop it
     notes = lambda name: read_artifact(out / "out" / f"{name}.json", name)  # noqa: E731
-    assert notes("master")["generated"]["found"] == ["clip"]
+    assert sorted(notes("master")["generated"]["found"]) == ["clip", "picture", "voice"]  # B-roll, the mark, the outro
     assert [s["generated"]["found"] for s in notes("shorts")] == [["clip"]]
-    assert notes("thumbnails")[0]["sha256"]
+    assert [c["generated"] for c in notes("thumbnails")] == [True]  # a frame of the B-roll
     run = SimpleNamespace(take=take, ctx=SimpleNamespace(outdir=out), meta=lambda: read_artifact(out / "out/meta.json", "meta"))
     meta = run.meta()
     assert meta["generated"]["answer"] == YES and "a generated clip" in meta["generated"]["text"]
@@ -851,5 +895,19 @@ def test_a_real_run_notes_it_in_the_finished_files(tmp_path, sent):
     made_at = {k: stages()[k]["at"] for k in ("render", "package", "thumbnails")}
     assert main([*args, 'stages.skip=["qa"]', "--from", "render"]) == 0
     assert {k: stages()[k]["at"] for k in made_at} == made_at  # completing meta.json made no step run again
+    one = [*args, 'stages.skip=["qa"]', "--only"]
+    assert main([*one, "package", "--set", "publish.synthetic_media=false"]) == 0
+    assert run.meta()["generated"]["by_run"] is True and sent(run, "publish") == NO  # told to the run, kept for the upload
+    assert main([*one, "package"]) == 0 and sent(run, "publish") == YES
+
+    def killed(_ctx):
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as m:
+        m.setattr(load_stages()["render"], "fn", killed)
+        assert main([*one, "render", "--force"]) != 0
+    assert run.meta()["generated"]["answer"] == NOT_KNOWN  # the video is being replaced, and nobody finished it
+    assert main([*args, 'stages.skip=["qa"]', "--from", "render"]) == 0
+    assert run.meta()["generated"]["answer"] == YES
     assert main([*args, 'stages.skip=["qa", "broll"]', "--only", "broll"]) == 0
     assert run.meta()["generated"]["answer"] == YES and sent(run, "publish") == YES  # the finished video still shows it
