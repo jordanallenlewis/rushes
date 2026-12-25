@@ -125,6 +125,11 @@ export const STATES: State[] = [
   { name: 'run, finished', hash: `${RUN}/run`, shows: (p) => p.locator('.status-strip h1') },
   { name: 'run, with its details', hash: `${RUN}/run`, go: async (p) => { await p.locator('.phases button').first().click(); }, shows: (p) => p.locator('.phases [aria-expanded="true"]') },
   { name: 'run, where steps run', hash: `${RUN}/run`, go: async (p) => { await p.locator('.phases button').first().click(); await button(p, /where steps run/i).click(); }, shows: (p) => p.getByRole('dialog', { name: 'Where steps run' }) },
+  { name: 'run, two versions side by side', hash: `${RUN}/run`, go: async (p) => {
+    await p.locator('.phases button').first().click(); await p.getByText('Outputs and versions').click(); await button(p, /^Versions/).click();
+    for (const n of [1, 2]) await p.getByLabel(`Pick version ${n} to compare`).check();
+    await button(p, 'Compare the two picked').click();
+  }, shows: (p) => p.getByRole('region', { name: 'Version 1 beside version 2' }) },
   { name: 'run, the menu', hash: `${RUN}/run`, go: openMode, shows: (p) => p.getByRole('radiogroup') },
   { name: 'run, the other runs', hash: `${RUN}/run`, go: (p) => button(p, /^Run: /).click(), shows: (p) => p.getByRole('listbox'), only: 'desk' },
   { name: 'run, a question first', hash: `${RUN}/run`, go: async (p) => { await more(p); await p.getByRole('menuitem', { name: /Run again|Run from the start/ }).click(); }, shows: (p) => p.getByRole('alertdialog') },
@@ -146,6 +151,15 @@ export const STATES: State[] = [
   { name: 'review, before and after', hash: `${RUN}/review`, go: async (p) => { await p.locator('li.dec').first().waitFor(); await p.keyboard.press('b'); }, shows: (p) => p.getByRole('slider', { name: 'Before / after wipe' }), only: 'desk' },
   { name: 'review, arranging and editing cuts', hash: `${RUN}/review`, go: async (p) => { await button(p, 'Arrange').click(); await button(p, 'Edit cuts').click(); }, shows: (p) => p.locator('.band'), only: 'desk' },
   { name: 'review, a mark on the picture', hash: `${RUN}/review`, go: async (p) => { await p.locator('li.dec').first().waitFor(); await p.keyboard.press('Control+k'); await p.getByRole('combobox', { name: /command/i }).fill('Mark the frame'); await p.keyboard.press('Enter'); }, shows: (p) => p.getByRole('radiogroup', { name: 'Shape to draw' }), only: 'desk' },
+  { name: 'review, a note with its mark', hash: `${RUN}/review`, go: async (p) => {
+    await p.locator('li.dec').first().waitFor(); await p.keyboard.press('Control+k'); await p.getByRole('combobox', { name: /command/i }).fill('Mark the frame'); await p.keyboard.press('Enter');
+    await p.getByTestId('marks').focus(); await p.keyboard.press('Enter'); await p.getByLabel('Note at the playhead').fill('Hold this longer'); await p.keyboard.press('Enter');
+  }, shows: (p) => p.getByText('Hold this longer'), only: 'desk' },
+  { name: 'review, an offer for the style', hash: `${RUN}/review`, before: async (p) => {
+    await can({ style: true })(p);
+    const row = { key: 'captions.position', current: 0.915, proposed: 0.82, why: 'you moved the captions up', rule: 'profile', confidence: 0.75, evidence: { takes: ['monday', 'tuesday', 'friday'], decisions: [], of: 4 } };
+    await p.route('**/api/profiles/*/learn*', (r) => r.fulfill({ json: envelope({ rows: [row], blocked_by_lock: [], rejected: [], takes: ['monday'], own: true, written: [] }) }));
+  }, go: async (p) => { await p.locator('li.dec').first().waitFor(); await p.keyboard.press('ArrowDown'); await p.keyboard.press('r'); await button(p, /^Apply 1 change/).click(); }, shows: (p) => p.getByTestId('style-offer'), only: 'desk' },
   { name: 'review, picture tools', hash: `${RUN}/review`, go: (p) => button(p, 'Picture tools').click(), shows: (p) => p.locator('#picture-tools'), only: 'phone' },
   { name: 'review, sign-off', hash: `${RUN}/review`, go: (p) => button(p, /^Sign(ed|-off| off)/).click(), shows: (p) => p.getByRole('dialog', { name: 'Sign-off' }) },
   { name: 'review, the history', hash: `${RUN}/review`, flags: ['--speed', '6', '--signoff', '--cam-corner', '--history'], go: async (p) => { await inspect(p); await p.getByRole('tab', { name: 'History' }).click(); }, shows: (p) => p.getByRole('region', { name: 'History', exact: true }), only: 'desk' },
@@ -167,11 +181,13 @@ export const STATES: State[] = [
   { name: 'hardware', hash: '#/hardware', shows: (p) => p.locator('[data-device]') },
   { name: 'hardware, another device', hash: '#/hardware', go: async (p) => { await p.locator('[data-device="worker"] .pick').click(); }, shows: (p) => button(p, 'Test connection') },
   { name: 'hardware, others may use it', hash: '#/hardware', go: (p) => p.getByTestId('sharing').getByRole('switch', { name: 'Others may use this device' }).click(), shows: (p) => button(p, 'Show a code') },
+  { name: 'hardware, the firewall is in the way', hash: '#/hardware', before: (p) => mock(p, 'firewall', { wall: 'ufw' }), go: (p) => p.getByTestId('sharing').getByRole('switch', { name: 'Others may use this device' }).click(), shows: (p) => p.getByTestId('sharing-firewall') },
   { name: 'hardware, add a device', hash: '#/hardware', go: (p) => button(p, 'Add device').click(), shows: (p) => p.getByRole('dialog', { name: 'Add device' }) },
   { name: 'hardware, a server without setup', hash: '#/hardware', before: can({ setup: false, sharing: false, hardware_live: false }), shows: (p) => p.getByText('This Rushes server does not list its hardware') },
   { name: 'hardware, a model is missing', hash: '#/hardware', before: (p) => mock(p, 'readiness', { missing: [{ task: 'align/words', parts: [{ id: 'wav2vec2-base-960h-onnx', name: 'Word timing', licence: 'Apache-2.0', size: 378e6, download: true }] }] }), shows: (p) => p.locator('main, .notice').getByText('Word timing') },
   // profiles and shared styles
   { name: 'profiles', hash: '#/profiles', shows: (p) => p.getByTestId('profile-cli') },
+  { name: 'profiles, they cannot be loaded', hash: '#/profiles', before: (p) => p.route('**/api/profiles', (r) => r.fulfill({ status: 500, json: envelope(null, false) })), shows: (p) => p.locator('main').getByRole('button', { name: 'Try again' }) },
   { name: 'profiles, a copy being changed', hash: '#/profiles/vlog', go: async (p) => { await button(p, 'Duplicate to edit').click(); const keys = p.getByRole('switch', { name: /^Show keys/ }).first(); if (await keys.isVisible() && (await keys.getAttribute('aria-checked')) !== 'true') await keys.click(); }, shows: (p) => button(p, 'Save as…') },
   { name: 'profiles, the file', hash: '#/profiles/vlog', go: async (p) => { await button(p, 'Duplicate to edit').click(); await p.getByRole('tab', { name: 'File' }).click(); }, shows: (p) => p.getByRole('tab', { name: 'File', selected: true }) },
   { name: 'profiles, save as', hash: '#/profiles/vlog', go: async (p) => { await button(p, 'Duplicate to edit').click(); await button(p, 'Save as…').click(); }, shows: (p) => p.getByRole('dialog') },

@@ -18,7 +18,7 @@ function watchGlides() {
 }
 
 /** Where the keyboard is now: what it says of itself, whether its ring can be seen, and the part of the page it is in. */
-interface Stop { id: number; name: string; role: string; ring: boolean; cut: number; hidden: boolean; part: string; knob: boolean; pale: number; x: number; y: number; w: number; h: number; round: boolean; panes: { id: number; x: number; y: number }[] }
+interface Stop { id: number; name: string; role: string; ring: boolean; cut: number; hidden: boolean; part: string; more: string; knob: boolean; pale: number; x: number; y: number; w: number; h: number; round: boolean; panes: { id: number; x: number; y: number }[] }
 const stop = (page: Page): Promise<Stop | null> => page.evaluate(() => {
   const el = document.activeElement as HTMLElement | null;
   if (!el || el === document.body) return null;
@@ -52,8 +52,9 @@ const stop = (page: Page): Promise<Stop | null> => page.evaluate(() => {
   const rgba = (c: string) => { canvas.clearRect(0, 0, 1, 1); canvas.fillStyle = c; canvas.fillRect(0, 0, 1, 1); return [...canvas.getImageData(0, 0, 1, 1).data]; };
   const light = (c: number[]) => { const [r, g, b] = c.map((v) => (v / 255 <= 0.03928 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4)); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
   let pale = 21;
-  if (holder && outlined(holder)) {
-    const cs = getComputedStyle(holder);
+  const pseudo = holder && !outlined(holder) ? (['::before', '::after'] as const).find((p) => outlined(holder, p)) : undefined;
+  if (holder && (outlined(holder) || pseudo)) {
+    const cs = getComputedStyle(holder, pseudo);
     let under: HTMLElement | null = parseFloat(cs.outlineOffset) < 0 ? (holder as HTMLElement) : holder.parentElement;
     while (under && rgba(getComputedStyle(under).backgroundColor)[3] < 250) under = under.parentElement;
     const ring = rgba(cs.outlineColor);
@@ -79,6 +80,8 @@ const stop = (page: Page): Promise<Stop | null> => page.evaluate(() => {
     ring: !!holder || thumb || palette || el.matches('[role="dialog"]'), cut: Math.round(cut * 10) / 10,
     // another element lies over its middle (a card, a menu that stayed open): nobody sees where they are
     hidden: !!top && !el.contains(top) && !top.contains(el) && !el.parentElement?.contains(top),
+    // what tells it from another of its name: its description, or the group it is a choice of
+    more: [...(el.getAttribute('aria-describedby') ?? '').split(' ').map((id) => (id && document.getElementById(id)?.textContent) || ''), el.matches('[type="radio"], [role="radio"]') ? el.closest('fieldset, [role="radiogroup"]')?.querySelector('legend')?.textContent ?? el.closest('[role="radiogroup"]')?.getAttribute('aria-label') ?? '' : ''].join(' ').trim().slice(0, 60),
     knob: thumb, pale, x: b.x, y: b.y, w: b.width, h: b.height, round, panes,
     part: Object.entries(parts).find(([, q]) => el.closest(q))?.[0] ?? 'page',
   };
@@ -152,6 +155,7 @@ test.describe('by keyboard alone', () => {
     await expect(page).toHaveURL(/#\/take\/by-keyboard\/talking-head\/run$/);
     await expect.poll(() => lost(page)).toBe(false);
     await expect(page.getByTestId('page-said')).toContainText('Rushes');
+    await expect(page.getByTestId('page-said')).toHaveAttribute('aria-live', 'polite');
     await expect(page.locator('.status-strip .say')).toHaveAttribute('aria-live', 'polite'); // what goes on is said
     const review = page.locator('.status-strip').getByRole('button', { name: 'Review' });
     await expect(review).toBeVisible({ timeout: 60_000 });
@@ -265,6 +269,28 @@ test.describe('by keyboard alone', () => {
     await expect(layer.locator('ellipse.draft')).toHaveCount(1);
     await page.keyboard.press('Delete');
     await expect(layer.locator('.draft')).toHaveCount(0);
+  });
+
+  test('decisions at one second are told apart by name', async ({ page }) => {
+    await open(page, STATES.find((x) => x.name === 'review')!);
+    await expect(page.getByRole('button', { name: 'Keep Removed 0:12, 2 of 3' })).toHaveCount(1);
+  });
+
+  test('a name that cannot be says why at its field', async ({ page }) => {
+    await open(page, STATES.find((x) => x.name === 'new project, a name that cannot be')!);
+    const field = page.getByLabel('Project name');
+    await expect(field).toHaveAttribute('aria-invalid', 'true');
+    await expect(field).toHaveAccessibleDescription(/\S/);
+    await expect(field).toBeFocused();
+  });
+
+  test('an arrow drawn with the keys points anywhere', async ({ page }) => {
+    await open(page, STATES.find((x) => x.name === 'review, a mark on the picture')!);
+    await page.getByRole('radio', { name: 'Arrow' }).click();
+    await page.getByTestId('marks').focus();
+    await page.keyboard.press('Enter');
+    for (let i = 0; i < 15; i++) await page.keyboard.press('Shift+ArrowLeft');
+    await expect(page.getByTestId('mark-said')).toHaveText('arrow, from 40 % across and 40 % down, to 30 % across and 60 % down');
   });
 
   test('a graphic on the timeline is moved and made longer with the arrow keys', async ({ page }) => {
@@ -597,9 +623,11 @@ for (const [name, opener, what] of POPUPS) {
       await page.emulateMedia({ reducedMotion: 'reduce' });
       await open(page, state);
       const pop = page.locator(what);
+      await expect(opener(page), 'it says that it is open').toHaveAttribute('aria-expanded', 'true');
       for (let i = 0; i < 3 && (await pop.count()); i++) await page.keyboard.press('Escape'); // a part that is open inside it closes first
       await expect(pop).toHaveCount(0);
       await expect(opener(page)).toBeFocused();
+      await expect(opener(page)).toHaveAttribute('aria-expanded', 'false');
       await page.keyboard.press('Enter');
       await expect(pop).toBeVisible();
       await expect.poll(() => pop.evaluate((el) => el.contains(document.activeElement))).toBe(true);
@@ -710,9 +738,11 @@ async function walk(page: Page, state: State): Promise<string[]> {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.addInitScript(watchGlides);
   await open(page, state);
+  await page.mouse.move(0, 0); // where the way here clicked last is not where a keyboard is
   const wrong: string[] = [];
   const parts: string[] = [];
   const seen = new Set<number>();
+  const twins = new Map<string, number>();
   let last = await stop(page); // a dialog opened with one of its controls already
   if (last) { seen.add(last.id); parts.push(last.part); }
   for (let i = 0, tops = 0; i < 260 && tops < 2; i++) {
@@ -722,6 +752,8 @@ async function walk(page: Page, state: State): Promise<string[]> {
     if (last?.id === s.id) continue; // the browser's own controls in a video: one element, many stops
     if (seen.has(s.id)) break;
     seen.add(s.id);
+    const twin = `${s.role} “${s.name}”${s.more && `, ${s.more}`} in ${s.part}`;
+    if (s.name) twins.set(twin, (twins.get(twin) ?? 0) + 1);
     if (!s.name) wrong.push(`no name: ${s.role} in ${s.part}`);
     if (!s.ring) wrong.push(`no ring to see: ${s.role} “${s.name}”`);
     if (s.cut > 1.5) wrong.push(`its ring is cut by ${s.cut} px: ${s.role} “${s.name}”`);
@@ -749,6 +781,7 @@ async function walk(page: Page, state: State): Promise<string[]> {
     last = s;
     if (parts.at(-1) !== s.part) parts.push(s.part);
   }
+  for (const [twin, times] of twins) if (times > 1) wrong.push(`${times} controls with one name: ${twin}`);
   expect(seen.size).toBeGreaterThan(0);
   // the sidebar, the toolbar, the page, the pane beside it: each is gone through once, in one go
   const round = parts.join(' ').split('|').map((p) => p.trim().split(' ').filter((x) => x && x !== 'dialog').filter((x, i, all) => x !== all[i - 1])); // a note between two controls of the page is no way out of it
@@ -775,11 +808,41 @@ async function walk(page: Page, state: State): Promise<string[]> {
     if (i % 20 === 19) missed = await left();
   }
   wrong.push(...missed);
+  // a group that is one stop: an arrow key goes on to another member of it
+  const MEMBER = '[role="tab"], [role="radio"], [role="option"], [data-rove], .orow, .th, .pick';
+  const groups = await page.evaluate((MEMBER) => {
+    const met = (window as unknown as { __stops: Map<Element, number> }).__stops;
+    const scope = [...document.querySelectorAll<HTMLElement>('[aria-modal="true"], dialog[open]')].at(-1) ?? document.body;
+    const all = new Set<Element>();
+    for (const el of scope.querySelectorAll(MEMBER)) {
+      if (met.has(el) || el.matches(':disabled') || !el.checkVisibility({ visibilityProperty: true }) || el.closest('[inert], [aria-hidden="true"]')) continue;
+      const group = el.closest(el.matches('.orow') ? 'nav' : '[role="tablist"], [role="radiogroup"], [role="listbox"], [role="group"], fieldset, ol, ul');
+      if (group) all.add(group);
+    }
+    return [...all].map((g, i) => { g.setAttribute('data-walk', String(i)); return g.getAttribute('aria-label') ?? g.className; });
+  }, MEMBER);
+  for (const [i, group] of groups.entries()) {
+    const from = await page.evaluateHandle(([i, MEMBER]) => {
+      const met = (window as unknown as { __stops: Map<Element, number> }).__stops;
+      const el = [...(document.querySelector(`[data-walk="${i}"]`)?.querySelectorAll<HTMLElement>(MEMBER) ?? [])].find((x) => met.has(x));
+      el?.focus();
+      return el ?? null;
+    }, [String(i), MEMBER]);
+    if (!(await from.evaluate((el) => !!el))) continue; // the palette: its field has the focus, and the arrows move the cursor (command palette tests)
+    let moved = false;
+    for (const key of ['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp']) {
+      await page.keyboard.press(key);
+      moved = await expect.poll(() => from.evaluate((el) => el !== document.activeElement && document.activeElement !== document.body), { timeout: 250, intervals: [20, 50, 80] }).toBe(true).then(() => true, () => false);
+      if (moved) break;
+    }
+    if (!moved) wrong.push(`the arrow keys lead nowhere in: ${group}`);
+  }
   // the pane beside the page stands beside it or under it, as it comes in the order
   if (await page.evaluate(() => { const [m, a] = ['main', '.side.open, .side:not(:empty)'].map((q) => document.querySelector(q)?.getBoundingClientRect()); return !!m && !!a && a.width > 0 && a.right <= m.left + 4; })) wrong.push('the pane that comes after the page stands before it');
+  const playing = await page.evaluate(() => [...document.querySelectorAll('video')].filter((v) => !v.paused).map((v) => `it plays by itself: ${v.getAttribute('aria-label') ?? v.className}`));
   const moving = await page.evaluate(() => document.getAnimations().filter((a) => a.playState === 'running' && Number(a.effect?.getComputedTiming().activeDuration ?? 0) > 20).map((a) => `it moves: ${(a.effect as KeyframeEffect).target?.className}`));
   const smooth = await page.evaluate(() => (window as unknown as { __smooth: string[] }).__smooth.map((n) => `it glides: ${n}`));
-  return [...new Set([...wrong, ...moving, ...smooth])];
+  return [...new Set([...wrong, ...playing, ...moving, ...smooth])];
 }
 
 for (const state of STATES) {
@@ -824,13 +887,13 @@ for (const state of STATES.filter((s) => s.only !== 'desk')) {
   });
 }
 
-// The same in a small window (a desk's window zoomed in): the pages stand in one column, with a bar at the foot.
+// The same in light, in a small window (a desk's window zoomed in): the pages stand in one column, with a bar at the foot.
 const PAGES = ['projects, as cards', 'new project, choices', 'new project, start', 'storyboard, one part', 'run, finished', 'run, failed', 'review', 'review, picture tools', 'outputs, the video', 'hardware', 'profiles', 'styles, one style', 'settings, general', 'settings, shortcuts', 'setup, hardware'];
 for (const name of PAGES) {
   const state = STATES.find((s) => s.name === name)!;
   test.describe(() => {
-    test.use({ viewport: { width: 560, height: 700 }, ...(state.flags ? { serverFlags: state.flags } : {}) });
-    test(`${name}, in a small window: the focus is seen and in order`, async ({ page }) => {
+    test.use({ viewport: { width: 560, height: 700 }, colorScheme: 'light', ...(state.flags ? { serverFlags: state.flags } : {}) });
+    test(`${name}, in light, in a small window: the focus is seen and in order`, async ({ page }) => {
       expect(await walk(page, state)).toEqual([]);
     });
   });
