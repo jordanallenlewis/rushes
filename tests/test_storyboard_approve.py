@@ -142,17 +142,18 @@ def test_the_draft_waits_too(sample_run, capsys, started):
     assert not set(started) & set(HEAVY)
 
 
-def test_an_agent_cannot_approve(sample_run, capsys, monkeypatch):
-    from rushes.agent.tools import tool_table
+def test_an_agent_cannot_approve_a_persons_storyboard(sample_run, capsys, monkeypatch):
     from rushes.setkeys import is_safe_set_key
 
     board(sample_run, capsys)
     monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
-    assert approve_cli(sample_run) != 0
+    seen = ["--seen", "00000000"]
+    where = [str(sample_run.take), "--profile", PROF, "--out", str(sample_run.out), "--json"]
+    assert main(["storyboard", "approve", *where, *seen]) != 0
+    assert "this project is the person's" in json.loads(capsys.readouterr().out)["error"]["message"]
     assert approve_cli(sample_run, "withdraw") != 0
     assert not (sample_run.out / approve.FILE).exists()
     assert not is_safe_set_key("review.storyboard")
-    assert not [t["name"] for t in tool_table() if "approve" in t["name"]]
 
 
 def test_an_agents_run_waits_as_well(sample_run):

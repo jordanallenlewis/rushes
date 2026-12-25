@@ -1273,13 +1273,14 @@ class Maker:
 
     def write(self, doc: dict) -> dict:
         from ..artifacts import write_artifact  # noqa: PLC0415
+        from .steer import style_of  # noqa: PLC0415
 
-        doc["made"] |= {"seconds": {**self.reader.seconds, **self.seconds}}
+        doc["made"] |= {"seconds": {**self.reader.seconds, **self.seconds}, **style_of(self.ctx)}
         write_artifact(self.dir / "proposal.json", "storyboard", doc)
         return doc
 
     def _for_disclosure(self, look: dict) -> None:
-        """What the check before any outside service reads: this take's words, and what the run's scan found."""
+        """What the check before any outside service, or an agent program, reads: this take's words, and what the run's scan found."""
         import shutil  # noqa: PLC0415
 
         from ..artifacts import write_artifact  # noqa: PLC0415
@@ -1331,8 +1332,8 @@ class Maker:
         self.seconds.setdefault("sketch", self.reader.seconds["read"])
         self.mark("sketch_with_pictures")
         self.tell("sketch", board=self.write(doc), complete=True)
+        self._for_disclosure(look)
         if model:
-            self._for_disclosure(look)
             doc = self._story(look, units, plan, story, doc, improve)
         job_report.write_own(self.ctx)  # every question of the storyboard, with its model and skills
         self.mark("done")

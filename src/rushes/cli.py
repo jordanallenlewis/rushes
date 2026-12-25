@@ -143,6 +143,17 @@ def _ran_where(ctx: Any, prof: Any, summary: dict) -> str:
     return "".join(f"\n  {x}" for x in devices.ran_lines(ran))
 
 
+def _whose_project(take: Path, outdir: Path, prof: Any) -> None:
+    """A new project of an agent session is its own; one where a person asks to look first is the person's."""
+    from . import agent_rights  # noqa: PLC0415
+
+    agent_rights.claim(take, outdir, prof)
+    asked = (prof.get("review.storyboard") == "ask", bool(prof.get("review.signoff")))
+    said = (prof.source.get(k) == "--set" for k in ("review.storyboard", "review.signoff"))
+    if any(a and s for a, s in zip(asked, said)):
+        agent_rights.hand_over(outdir)
+
+
 def cmd_run(args: argparse.Namespace) -> int:
     from .pipeline import STAGE_NAMES, Ctx, load_state, run  # noqa: PLC0415
 
@@ -171,7 +182,9 @@ def cmd_run(args: argparse.Namespace) -> int:
     for s in (args.from_, args.to, *(args.only or [])):
         if s and s not in STAGE_NAMES:
             raise RushesError("usage", f"unknown stage {s}; stages: {' '.join(STAGE_NAMES)}", fix="use one of `rushes stages`")
-    ctx = Ctx(take=take, outdir=_outdir(take, prof.name, args.out), profile=prof, no_signoff=args.no_signoff, serial=args.serial)
+    outdir = _outdir(take, prof.name, args.out)
+    _whose_project(take, outdir, prof)
+    ctx = Ctx(take=take, outdir=outdir, profile=prof, no_signoff=args.no_signoff, serial=args.serial)
     ctx.retry_model = args.retry_model
     # Status loads the saved profile without one-run flags (including the studio's sign-off mode).
     # Compare like with like. Changes to per-take overrides are covered by edits.json itself.
@@ -2194,6 +2207,18 @@ def cmd_log(args: argparse.Namespace) -> int:
     return 0
 
 
+def _given_json(text: str | None, flag: str, what: str) -> Any:
+    """The JSON of an argument (``-``: from standard input)."""
+    if text is None:
+        raise RushesError("usage", f"{flag} is missing", fix=f"{flag} takes JSON. {what}")
+    if text == "-":
+        text = _read_bounded("-", 1 << 20).decode("utf-8", "replace")
+    try:
+        return json.loads(text)
+    except ValueError as e:
+        raise RushesError("usage", f"{flag} is not JSON ({e})", fix=f"{flag} takes JSON. {what}") from None
+
+
 def cmd_storyboard(args: argparse.Namespace) -> int:
     from .artifacts import read_artifact  # noqa: PLC0415
     from .storyboard import board, propose  # noqa: PLC0415
@@ -2210,10 +2235,20 @@ def cmd_storyboard(args: argparse.Namespace) -> int:
             there = approve.withdraw(outdir)
             _out(args, {"withdrawn": there}, "The approval was taken back." if there else "Nothing was approved.")
             return 0
-        doc = approve.approve(take, outdir, prof.name)
+        doc = approve.approve(take, outdir, prof.name, seen=args.seen)
         n = len(doc["parts"])
         text = f"Approved: {n} part{'' if n == 1 else 's'}, {sum(p['seconds'] for p in doc['parts']):.0f} s. The next run follows it."
         _out(args, doc, text)
+        return 0
+    if args.action in ("view", "edit"):
+        from .storyboard import steer  # noqa: PLC0415
+
+        if args.action == "view":
+            d = steer.view(take, outdir, prof)
+            _out(args, d, steer.text_of(d))
+            return 0
+        d = steer.change(take, outdir, prof, _given_json(args.do, "--do", steer.SCHEMA["description"]))
+        _out(args, d, "\n".join([*d["changed"], f"{d['parts']} parts, {d['seconds']:.0f} s; version {d['seen']}"]))
         return 0
     if args.action == "show":
         path = outdir / "work" / "storyboard" / "proposal.json"
@@ -2225,6 +2260,13 @@ def cmd_storyboard(args: argparse.Namespace) -> int:
             )
         doc = read_artifact(path, "storyboard")
     else:
+        _whose_project(take, outdir, prof)
+        if args.ask:
+            from . import agent_rights  # noqa: PLC0415
+            from .storyboard import approve  # noqa: PLC0415
+
+            approve.remember(take, prof.name, "ask")
+            agent_rights.hand_over(outdir)
         with propose.listener(args.events) as tell:
             maker = propose.Maker(take, prof, outdir, tell)
             doc = maker.make(model=not args.sketch, improve=not args.no_improve)
@@ -2378,7 +2420,7 @@ def cmd_agent(args: argparse.Namespace) -> int:
 
 
 def cmd_signoff(args: argparse.Namespace) -> int:
-    from . import signoff  # noqa: PLC0415
+    from . import agent_rights, origin, signoff  # noqa: PLC0415
     from .cache import RunLock  # noqa: PLC0415
     from .pipeline import Ctx, load_state, state_path  # noqa: PLC0415
     from .util import now  # noqa: PLC0415
@@ -2397,6 +2439,7 @@ def cmd_signoff(args: argparse.Namespace) -> int:
             fix=f"rushes run {at} --to {signoff.GROUPS[group][-1]}, review it, then sign",
         )
     if group:
+        agent_rights.check(ctx.outdir, f"sign off the {group}")
         with RunLock(ctx.outdir):
             fps = signoff.fingerprints(load_state(ctx)["stages"])
             doc = signoff.sign(
@@ -2408,6 +2451,7 @@ def cmd_signoff(args: argparse.Namespace) -> int:
                 sample=args.sample or "",
                 review_pack=signoff.review_pack_hash(ctx.outdir),
                 run_args=at,
+                by=origin.AGENT if origin.guarded() else origin.PERSON,
             )
             signoff.save(ctx.outdir, doc)
     else:
@@ -3422,14 +3466,27 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser(
         "storyboard",
         help="the video as a storyboard before anything is rendered: what is heard, seen and why, beat by beat "
-        "(make: read the recordings and propose one; show: print the last one; approve: the edit follows it from now on; "
-        "withdraw: take the approval back)",
+        "(make: read the recordings and propose one; show: print the last one; view: the storyboard with every change, where "
+        "each picture lands, and what waits for an answer; edit: change it, --do takes the changes; approve: the edit "
+        "follows it from now on; withdraw: take the approval back)",
     )
-    p.add_argument("action", choices=["make", "show", "approve", "withdraw"])
+    p.add_argument("action", choices=["make", "show", "view", "edit", "approve", "withdraw"])
     p.add_argument("take", help="folder with the recordings: videos, sounds and pictures")
     common(p)
     p.add_argument("--out", help="run folder (default <take>/_rushes/<profile>)")
     p.add_argument("--sketch", action="store_true", help="make: rules only, no model (order and cuts, no reasons)")
+    p.add_argument(
+        "--ask", action="store_true", help="make: hands-on from here; nothing heavy starts in this project before the approval"
+    )
+    p.add_argument(
+        "--do",
+        metavar="JSON",
+        help='edit: the changes as a JSON list, all or none, such as \'[{"do": "end_at", "part": 3, "word": "the wall"}]\' (- reads '
+        "stdin; every change: docs/reference/storyboard-changes.md)",
+    )
+    p.add_argument(
+        "--seen", metavar="VERSION", help="approve: only this version (from view); a storyboard changed since is refused"
+    )
     p.add_argument("--no-improve", action="store_true", help="make: stop after the first proposal, without the self-check")
     p.add_argument(
         "--events",

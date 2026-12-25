@@ -1020,7 +1020,8 @@ def _normalise(p: Path, subs: dict[str, str]) -> bytes:
 @pytest.mark.e2e
 @pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
 def test_fake_agent_matches_headless_run(sample_run, tmp_path):
-    """The fake agent drives the sample take through the MCP tools; every file equals the headless `rushes run`."""
+    """The fake agent drives the sample take through the MCP tools; every file equals the headless `rushes run`,
+    beside the note that an agent started the project."""
     from rushes.agent.fake import FakeAgent
 
     base = tmp_path / "agent"
@@ -1042,6 +1043,7 @@ def test_fake_agent_matches_headless_run(sample_run, tmp_path):
     agent = base
     a = _normalised_tree(sample_run.out, {str(head): "<ROOT>"})
     b = _normalised_tree(base / "out", {str(agent): "<ROOT>"})
+    assert json.loads(b.pop("project.json"))["started_by"] == "agent"
     assert a.keys() == b.keys(), sorted(set(a) ^ set(b))
     differ = [k for k in a if a[k] != b[k]]
     first = next(iter(differ), None)

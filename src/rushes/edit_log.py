@@ -52,14 +52,30 @@ def _number(value: object) -> bool:
     return (type(value) is int and abs(value) <= 2**53 - 1) or (isinstance(value, float) and math.isfinite(value))
 
 
+def _picture(seen: object) -> bool:
+    """A picture laid over a part, by the bare name of its file; ``{"kind": "filmed"}`` for none."""
+    if seen == {"kind": "filmed"}:
+        return True
+    if not isinstance(seen, dict) or seen.get("kind") not in ("clip", "still", "screen"):
+        return False
+    if seen.keys() - {"kind", "file", "from", "hold", "start", "shows", "why"} or not {"file", "from", "hold"} <= seen.keys():
+        return False
+    file, start = seen["file"], seen.get("start")
+    named = isinstance(file, str) and bool(file) and not file.startswith(".") and not set(file) & set("/\\\0")
+    timed = _number(seen["from"]) and seen["from"] >= 0 and _number(seen["hold"]) and seen["hold"] > 0
+    said = start is None or (isinstance(start, dict) and isinstance(start.get("word"), str) and _number(start.get("t")))
+    return named and timed and said and all(isinstance(seen.get(k, ""), str) for k in ("shows", "why"))
+
+
 def _check_value(entry: str, value: object) -> None:
     section = entry.partition("/")[0]
     row = value if isinstance(value, dict) else {}
     if section == "order":
         valid = _number(row.get("rank"))
     elif section == "beats":
-        valid = bool(row.keys() & {"keep", "t0", "t1", "camera"}) and isinstance(row.get("keep", True), bool)
+        valid = bool(row.keys() & {"keep", "t0", "t1", "camera", "seen"}) and isinstance(row.get("keep", True), bool)
         valid &= row.get("camera", "still") in ("still", "push-in")
+        valid &= "seen" not in row or _picture(row["seen"])
         valid &= all(_number(row[k]) and row[k] >= 0 for k in ("t0", "t1") if k in row)
     elif section == "sound":
         valid = bool(row) and row.keys() <= {"music", "place"} and row.get("place", "up") in ("up", "down")
@@ -71,7 +87,7 @@ def _check_value(entry: str, value: object) -> None:
     elif section == "storyboard":
         valid = isinstance(row.get("rev"), str) and bool(row["rev"])
     elif section == "strategy":
-        valid = isinstance(row.get("choice"), str) and bool(row["choice"]) and row.get("by") in ("person", "rushes")
+        valid = isinstance(row.get("choice"), str) and bool(row["choice"]) and row.get("by") in ("person", "agent", "rushes")
         valid &= all(isinstance(e, str) for e in row.get("entries") or [])
     elif section == "files":
         valid = row.get("role") in ("talk", "camera", "screen", "footage", "music", "ignore")
@@ -233,7 +249,9 @@ def plain(entry: str, names: dict[str, str] | None = None) -> str:
     section, _, rest = entry.partition("/")
     name = (names or {}).get(rest.partition("/")[0])
     if name and section in ("beats", "order"):
-        what = {"start": "the start of ", "end": "the end of ", "camera": "the camera in "}.get(rest.rpartition("/")[2], "")
+        what = {"start": "the start of ", "end": "the end of ", "camera": "the camera in ", "seen": "the picture on "}.get(
+            rest.rpartition("/")[2], ""
+        )
         return f"{'the place of ' if section == 'order' else what}\u201c{name}\u201d"
     return _PLAIN.get(section, "something else")
 
