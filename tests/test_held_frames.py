@@ -104,10 +104,13 @@ def test_the_first_frame_of_the_blur_is_the_still_on_every_device(ctx_factory, t
         from rushes.stages import bokeh as stage_module
 
         monkeypatch.setattr(stage_module, "_planned_device", lambda _ctx: torch.device("cpu"))
+        monkeypatch.setattr(stage_module, "_holds", lambda *_a: False)  # so the file is checked against the held frames
     ctx, _ = _take(ctx_factory, tmp_path, CARD - 2, **{"bokeh.grain": False})
     _run(ctx, "matte", "bokeh")
     planes = tb._yuv(ctx.w("bokeh") / "0000.mkv", 3)
     assert all(np.array_equal(planes[k][c], planes[2][c]) for k in (0, 1) for c in range(3))
+    rec = read_artifact(ctx.w("bokeh.json"), "bokeh")["pieces"]["0000"]
+    assert rec["frames_on"] == ("torch:cpu" if torch_device else "cpu") and rec["subject_changed"] == 0
 
 
 @pytest.mark.parametrize("inside", [1, 4])

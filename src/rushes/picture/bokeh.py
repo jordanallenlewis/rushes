@@ -205,8 +205,8 @@ def composite_yuv(
     lets the miss through as subject, a sharp sliver brighter than both sides; the subject range blurs it.
 
     ``return_clipped`` marks band samples the composite pushed out of the legal range: further out than the source
-    sample itself, by more than the half code rounding absorbs.  Whether it shows is `band_range_luma`'s question.  Camera footroom (luma stored below code 16) that is
-    clamped to black is the source's own excursion, not a clip.
+    sample itself, by more than the half code rounding absorbs.  Whether it shows is `band_range_luma`'s question.
+    Camera footroom (luma stored below code 16) that is clamped to black is the source's own excursion, not a clip.
 
     Before any of that the subject side of the band (alpha >= 0.5) is made consistent with the frame
     (`consistent_alpha_yuv`, bokeh/2's `refine_alpha` consistency step on luma): a sample outside every estimate of
