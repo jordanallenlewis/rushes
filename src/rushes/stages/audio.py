@@ -737,7 +737,7 @@ def fitted_bed(
         return None, 0.0
     if laid is None:
         return path, facts["start_s"]
-    sf.write(out, laid, soundrun.SR, subtype="FLOAT")
+    write_sound(out, laid, soundrun.SR, subtype="FLOAT")
     return out, 0.0
 
 
