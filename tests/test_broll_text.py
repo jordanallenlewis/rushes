@@ -5,6 +5,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import numpy as np
 import pytest
 from PIL import Image, ImageDraw, ImageFont
 
@@ -99,6 +100,24 @@ def test_a_thin_line_is_no_obstacle(tmp_path, line):
     ImageDraw.Draw(img).line([(0.1 * W, line[0] * H), (0.9 * W, line[0] * H)], fill=(230, 230, 230), width=line[1])
     c = put_over(drawn_clip(tmp_path / "clip.mp4", (0.9,), on=img, title=("OCEAN HEAT RISES", 110, 0.11)))
     assert c["slot"] == "lifted" and c["text_overlap"] == 0
+
+
+def test_thin_letters_are_something_drawn_and_thin_lines_are_not():
+    from rushes.broll_room import drawn_on_plain
+    from rushes.caption_scrim import busy_share
+
+    def drawn(img):
+        reg = np.asarray(img.resize((320, 180), Image.Resampling.BOX))[140:152, 80:240]
+        return drawn_on_plain(reg, busy_share(reg.astype(float).mean(axis=2)))
+
+    lines, letters = Image.new("RGB", (W, H), (18, 18, 22)), Image.new("RGB", (W, H), (18, 18, 22))
+    ImageDraw.Draw(lines).line([(0, 0.82 * H), (W, 0.82 * H)], fill=(230, 230, 230), width=8)
+    for x in range(100, W, 160):
+        ImageDraw.Draw(lines).line([(x, 0), (x, H)], fill=(230, 230, 230), width=4)
+    for k in range(9):  # the outlines of thin letters, 6 px wide
+        x = 500 + 100 * k
+        ImageDraw.Draw(letters).ellipse([x, 0.78 * H, x + 70, 0.84 * H], outline=(240, 240, 240), width=6)
+    assert drawn(letters) and not drawn(lines) and not drawn(Image.new("RGB", (W, H), (18, 18, 22)))
 
 
 def test_a_large_figure_alone_is_a_headline_and_a_pole_or_a_ring_is_not():

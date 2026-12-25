@@ -40,6 +40,8 @@ FACE_WIDTH = 640  # and this wide for faces
 ON_PLAIN = (
     0.02  # on a ground of one colour this share of strong edges is a letter or a sign: a single huge one is no "busy" picture
 )
+LINE_FILLED = 0.8  # share of a row or column of a place that a straight line across it fills
+LINE_ROWS = 2  # and how many pixels wide it is at most
 FLAT_ODD = 0.002  # at most this share of a flat place has another colour (lines thinner than three pixels aside)
 
 
@@ -59,8 +61,22 @@ def on_head(box: Box, face: Box) -> bool:
 
 def drawn_on_plain(reg: np.ndarray, busy: float) -> bool:
     """Whether ``reg`` (RGB) has a ground of one colour and something is drawn on it: ``busy`` is its share of strong edges.
-    Lines thinner than three pixels (a divider, a progress bar) do not count."""
-    return busy > ON_PLAIN and not flat(reg) and float(near_ground(reg).mean()) >= GROUND_SHARE
+    Thin straight lines right across it (a divider, a progress bar, a grid) do not count; thin letters do."""
+    near = near_ground(reg)
+    if busy <= ON_PLAIN or float(near.mean()) < GROUND_SHARE:
+        return False
+    off = ~near
+    return float((off & ~_lines(off) & ~_lines(off.T).T).mean()) > ON_PLAIN
+
+
+def _lines(off: np.ndarray) -> np.ndarray:
+    """The rows of the mask ``off`` that are a thin line: filled for the most part, at most ``LINE_ROWS`` side by side."""
+    full = off.mean(axis=1) >= LINE_FILLED
+    edges = np.flatnonzero(np.diff(np.concatenate([[0], full.astype(np.int8), [0]])))
+    for a, b in zip(edges[::2], edges[1::2]):
+        if b - a > LINE_ROWS:
+            full[a:b] = False
+    return np.broadcast_to(full[:, None], off.shape)
 
 
 def near_ground(reg: np.ndarray) -> np.ndarray:
