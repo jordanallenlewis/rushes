@@ -109,6 +109,7 @@ AUTO_LOW_ACTIVITY = 0.012  # analyze mean-luma motion per second: at or below th
 AUTO_HIGH_ACTIVITY = 0.08  # at or above this is high motion
 AUTO_LOW_FACE_SPEED = 0.015  # normalized frame diagonals per second
 AUTO_HIGH_FACE_SPEED = 0.08
+FACE_STEP_S = 0.2  # between two samples of the analyze face track
 CHECK_EVERY = 5  # the refinement's blockiness is measured on every 5th frame (its area loss on every frame)
 REFINE_ALGO = "matte-refine/2"  # bump when picture.refine changes its pixels (range cache key of refined pieces)
 FOREGROUND_ALGO = "matte-static-foreground/4"  # /4: recover thick objects merged into the body
@@ -837,6 +838,18 @@ def _has_face(rush: dict | None, t0: float, t1: float) -> bool | None:
     return any(s["box"] is not None for s in inside)
 
 
+def _still_has_face(rush: dict | None, still: _Shown, fps: float, offset: float) -> bool:
+    """Whether the face track has a face next to the few frames a held piece shows, in the same shot: they can lie between two
+    samples, and the ones in the piece are the held shot's."""
+    scenes = [float(s["t"]) for s in (rush or {}).get("scenes") or []]
+    t0, t1 = still.first / fps - offset, still.end / fps - offset
+    slack = 0.5 / fps
+    since = max((s for s in scenes if s <= t0 + slack), default=-math.inf)
+    until = min((s for s in scenes if s >= t1 - slack), default=math.inf)
+    near = [s for s in (rush or {}).get("faces") or [] if since - 1e-6 <= float(s["t"]) <= until - holds.EARLY_S]
+    return any(s["box"] is not None for s in near if t0 - FACE_STEP_S <= float(s["t"]) < t1 + FACE_STEP_S)
+
+
 def resolve_stride(value: str | int, rush: dict | None, t0: float, t1: float) -> int:
     """Resolve ``matte.stride`` for one Take-time range from analyze motion and normalized face-track speed.
 
@@ -1219,12 +1232,13 @@ def matte(ctx: Ctx) -> None:
         raw0 = round((original.src0 + offset) * out_fps) + rel0
         s0, s1 = max(0, raw0), max(0, raw0) + p.frames
         reason = _coverage(p, raw0, n_rush, role, out_fps, tail_clone)
-        if reason is None and _has_face(rush, p.src0, p.src1) is False:
-            reason = f"no face in the face track for {p.src0:.2f}-{p.src1:.2f} s"
         key = f"{k:04d}" if (a, z) == (original.f0, original.f1) else f"{k:04d}-{rel0:06d}-{rel1:06d}"
         # the render holds only the main picture
         if role == "main" and raw0 >= 0 and (still := _Shown.of(original, rel0, rel1, raw0)) is not None:
             held[key] = still
+        if reason is None and _has_face(rush, p.src0, p.src1) is False:
+            if key not in held or not _still_has_face(rush, held[key], out_fps, offset):
+                reason = f"no face in the face track for {p.src0:.2f}-{p.src1:.2f} s"
         stride = resolve_stride(ctx.p("matte.stride", "auto"), rush, p.src0, p.src1)
         work.append((ordinal, key, k, p, raw0, s0, s1, reason, before, scope["consumers"], stride))
         before += p.frames
