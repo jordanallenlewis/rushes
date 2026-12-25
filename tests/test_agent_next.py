@@ -739,3 +739,43 @@ def test_a_name_that_makes_no_project_is_asked_for_again(ways, tmp_path):
         "rushes_project", {"take": "x\ny", "action": "new"}, envelope("new", False, {}, RushesError("usage", "no name"))
     )
     assert first["args"] == {"action": "new"} and first["fill"] == ["take"]
+
+
+def test_a_refused_argument_has_advice_of_its_own(ways, tmp_path):
+    def steps(tool: str, args: dict) -> list[dict]:
+        return _refuse(ways(), tool, args, tmp_path)
+
+    (only,) = steps("rushes_review_pack", {"take": "harbour", "dest": OUTSIDE})
+    assert only["args"] == {"take": "harbour"} and "dest" in only["why"] and "fill" not in only
+    (only,) = steps("rushes_run", {"take": "harbour", "hardware": OUTSIDE})
+    assert "hardware" not in only["args"] and "Rushes chooses" in only["why"]
+    names, again = steps("rushes_style_new", {"name": "mine", "extends": OUTSIDE})
+    assert names["args"] == {"action": "list"} and again["args"] == {"name": "mine"} and again["fill"] == ["extends"]
+    names, again = steps("rushes_style_get", {"style": OUTSIDE})
+    assert names["args"] == {"action": "search"} and again["fill"] == ["style"]
+    names, again = steps("rushes_styles", {"action": "history", "name": OUTSIDE})
+    assert names["args"] == {"action": "list"} and again["args"] == {"action": "history"}
+
+
+def test_a_style_that_cannot_be_read_hides_every_name(ways, tmp_path, monkeypatch):
+    from rushes import profiles
+
+    (tmp_path / "wide.mp4").write_bytes(b"x")
+    assert ways()._sayable(["wide.mp4"], {"take": "harbour"})
+
+    def broken(*_a, **_k):
+        raise profiles.ProfileError("x")
+
+    monkeypatch.setattr(profiles, "load", broken)
+    assert not ways()._sayable(["wide.mp4"], {"take": "harbour"})
+
+
+def test_the_same_failure_in_the_background_is_counted_with_it(ways):
+    it, env = ways(), envelope("run", False, {}, RushesError("internal", "broken"))
+    seen = [it.after("rushes_run", {"take": "harbour", **more}, env)[0] for more in ({}, {"background": True}, {})]
+    assert "ask_person" in seen[2]
+
+
+def test_an_empty_session_folder_is_no_project(tmp_path):
+    it = next_step.Guide(tmp_path, next_step.Memory(), lambda task: None, list)
+    assert it._folder({"take": "."}) is None

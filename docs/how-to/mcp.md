@@ -28,7 +28,7 @@ Add these to `args` in the entries below. The agent cannot change them.
 
 | Option | Meaning |
 |---|---|
-| `--sign-off own` | The default. The agent approves the storyboard and signs off cut, look and package of projects it started itself. In your projects it asks you, and where you chose Hands-on its final video waits for you. |
+| `--sign-off own` | The default. The agent approves the storyboard and signs off cut, look and package of projects it started itself. In your projects it asks you, and where you started a run with Hands-on its final video waits for you. |
 | `--sign-off all` | It may do that in your projects too. |
 | `--sign-off none` | You approve and sign everything. The final video waits for you. |
 | `--shared-styles` | The agent may get a style that somebody shares ([what makes it safe](../reference/shared-styles.md#what-makes-it-safe)), as a style of yours. Without this option it can only search and look, and you get the style. |

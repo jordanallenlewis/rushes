@@ -194,6 +194,33 @@ def test_a_version_put_back_waits_for_nothing(tmp_path, monkeypatch):
     assert project_desk._waiting(ctx) is None
 
 
+def test_going_back_for_real_is_done(tmp_path, monkeypatch):
+    from rushes import edit_effects, history
+    from rushes.pipeline import STATE_SCHEMA
+    from rushes.profiles import load
+
+    take, run = tmp_path / "take", tmp_path / "take" / "_rushes" / "talking-head"
+    (run / "out").mkdir(parents=True)
+    (take / "a.mp4").write_bytes(b"x")
+    monkeypatch.setattr(edit_effects, "waiting", lambda *a: {"say": "Makes 14 steps again.", "approve": False})
+
+    def step(at: str = "2025-01-01T00:00:00Z") -> str:
+        held = {"status": "held", "error": "waits", "at": at}
+        (run / "state.json").write_text(
+            json.dumps({"schema": STATE_SCHEMA, "stages": {"cut": {"status": "done"}, "render": held}})
+        )
+        return project_desk.show(take, load("talking-head"), run)["step"]
+
+    for n, edits in enumerate(({"cut": [1]}, {"cut": [1], "cut_words": ["word:a:150-190"]}), 1):
+        (take / "edits.json").write_text(json.dumps({"schema": "rushes.edits/2", **edits}))
+        (run / "out" / "master.mp4").write_bytes(b"v" * n)
+        history.record(run, take)
+    assert step() == "run"
+    history.revert(run, take, 1)
+    assert step() == "done"
+    assert step("2999-01-01T00:00:00Z") != "done"  # something ran since
+
+
 def test_a_version_put_back_asks_for_no_new_sign_off(tmp_path, monkeypatch):
     """The newer version was still waiting for its sign-offs when somebody went back."""
     take, run = tmp_path / "take", tmp_path / "take" / "_rushes" / "talking-head"

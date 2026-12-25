@@ -355,6 +355,22 @@ def test_a_project_held_by_an_older_rushes_stays_held_for_an_agent(tmp_path, mon
     assert _env(capsys)["data"]["stages"]["render"] == "held"
 
 
+def test_what_only_a_held_render_says_is_written_down(tmp_path, monkeypatch):
+    from rushes import agent_rights
+    from rushes.profiles import load
+
+    run = tmp_path / "_rushes" / "talking-head"
+    _folder(run, held=True)
+    _as_agent(monkeypatch)
+    signoff.settle_request(tmp_path, run, load("talking-head"))
+    _folder(run)  # the state is made anew
+    assert signoff.asked(tmp_path, "talking-head", run)
+    mine = tmp_path / "_rushes" / "vlog"
+    agent_rights.claim(tmp_path, mine, load("vlog"))
+    _folder(mine, held=True)  # it asked itself: that is no request of a person
+    assert not signoff.asked(tmp_path, "vlog", mine)
+
+
 def test_the_request_is_per_profile_and_a_damaged_one_holds(tmp_path, monkeypatch):
     from rushes.pipeline import Ctx
     from rushes.profiles import load

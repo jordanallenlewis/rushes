@@ -69,11 +69,11 @@ give yours. So each one records who gave it (`by`: `person` or `agent`), the stu
 `rushes mcp --sign-off` what an agent may sign:
 
 - `own` (default): the storyboard and the sign-offs of projects an agent session started. A project is yours when you
-  worked on it before, when its style asks for the sign-offs, or from the moment you turn on Hands-on in it.
+  worked on it before, when its style asks for the sign-offs, or from the moment you start a run or a storyboard in it with Hands-on.
 - `all`: those of your projects too.
 - `none`: nothing, and the final video of the agent waits for you.
 
-Nothing goes round a sign-off: `rushes run --no-signoff` is not a tool, and what you asked for once (Hands-on, or
+Nothing goes round a sign-off: `rushes run --no-signoff` is not a tool, and what you asked for once (a run with Hands-on, or
 `--set review.signoff=true`) holds for each later run of an agent on that project, until you take it back
 ([how](../how-to/sign-off.md#turn-it-on)). The rules are in `rushes/agent_rights.py` and `rushes/signoff.py`.
 
