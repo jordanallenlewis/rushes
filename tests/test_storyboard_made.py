@@ -290,6 +290,9 @@ def test_a_copy_the_style_shows_by_its_words_keeps_its_mark_too(take):  # noqa: 
     ctx = Ctx(take=take, outdir=take / "_rushes/talking-head", profile=load("talking-head"))
     found = broll.insert_files(ctx, {"broll": {"forest": {"file": str(copy), "duration": 2.0}}})
     assert found["forest"]["generated"]["file"] == a
+    assert not made.delete(take, a)["kept"] and made.records(take) == []  # its own file is gone, and what it was is still known
+    found = broll.insert_files(ctx, {"broll": {"forest": {"file": str(copy), "duration": 2.0}}})
+    assert found["forest"]["generated"]["seed"] == 7
     assert "generated" not in broll.insert_files(ctx, {"broll": {"x": {"file": str(take / "harbour.mov")}}})["x"]
 
 
@@ -323,6 +326,8 @@ def test_one_brought_back_by_undo_stays_after_it_is_taken_off(take):  # noqa: F8
 
 DAMAGED = [
     '{"id": "0123456789ab"}',
+    '{"id": "0123456789ab", "started": 1.0}',
+    '{"id": "0123456789ab", "state": "running"}',
     '{"id": "0123456789ab", "state": 7, "started": "x"}',
     '{"id": 7, "state": "running"}',
     "[]",
