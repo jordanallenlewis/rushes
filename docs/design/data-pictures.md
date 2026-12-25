@@ -48,7 +48,7 @@ It stands in a row of `scenes` in `edits.json`:
 | `lat`, `lon`, `reach`, `name` | `map` and `globe`: the columns of the place, of how far it reaches (km) and of its name |
 | `from`, `to` | the first and the last row, by their `x`; without them, all |
 | `title`, `note`, `source` | the one idea, what is measured, and where it comes from (`source` is required) |
-| `unit`, `decimals` | written after a value (without it, the unit the cells of the file have); fewer decimals than the file has. An average has one more |
+| `unit`, `decimals` | written after a value (without it, the unit the cells of the file have), for several lines a list with one for each, and never another one than the column says; fewer decimals than the file has. An average has one more |
 | `decimal` | `.` or `,`: the mark before the decimals in the file, only when nothing in the file settles it |
 | `letters` | the kind of letters an old file is written in, only when one of its names can be read in several ways |
 | `marks` | what is pointed out: a row by its `x`, a label, and when |
@@ -79,7 +79,11 @@ a row with more cells than names, a second unit, `-999` among small numbers: eac
 2. `doc`: the schema and what is wrong with a document, in words.
 3. `base`, `series`, `places`: the page (title, note, source) and the six kinds, as a score.
 4. `check`: the rules on every frame.
-5. `write`: a request in plain words to a document, by rule or with a model. A model never names a source, a value or a time.
+5. `wish`: reads a request in plain words. Each rule takes away the words it used; when anything but small words is left, or when two
+   things it used stand together in a way it does not know ("births over deaths"), the request is asked about. So it needs no list of
+   what cannot be done.
+6. `write`: the document of a request, by rule or with a model. A model never names a source, a value or a time, and changes nothing the
+   request asks for.
 
 The score needs two things it did not have: a sign and steps for a running number, and one new node, `globe`: a ball
 with land, dots and reach that turns. Both are in `play.py`, `draw.py` and `scenePlayer.ts`, held together by the same
@@ -111,6 +115,9 @@ A picture that breaks a rule is not drawn, and the reason is said where it was a
 - the source is on every frame, from the first to the last;
 - every bar, point, dot, level and figure, measured *from the finished score*, is the value of the file, which is read again for it;
 - the last picture rests long enough to read.
+
+The storyboard draws at the size of the film, with the profile's smallest text (`qa.min_text_px`) and above the strip of its captions, so
+it refuses what the build would drop.
 
 ## Where it is made
 

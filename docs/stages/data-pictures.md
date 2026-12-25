@@ -23,7 +23,8 @@ Open the storyboard, choose a part and press **Show numbers here**.
 1. Choose a file, or paste a table.
 2. Say what it should show, for example "the yearly change as bars, mark 2024, source NASA", and press **Make the picture**. Or press
    **Fill in the fields**.
-3. The picture plays at once. Change any field and it is drawn again; when something does not work, it says why.
+3. The picture plays at once. Change any field and it is drawn again; when something does not work, it says why. The fields can do what the
+   document can: also which column names or orders the rows, and on a map the columns of the place and of its name.
 4. Press **Show it**. Nothing is kept before that, and undo takes it back.
 
 The rest of this page does the same on the command line. An agent has the same change.
@@ -37,7 +38,8 @@ bars work between the cells, and so does what a spreadsheet saves on Windows in 
   (`2.9E-08`), and one unit for the whole column (`14%`, `12 km`, `$1,200`), which is then shown.
 - **`1,234` can be two numbers.** Rushes reads it from the rest of the file. When nothing settles it, it asks: it shows the line and
   both readings, and draws nothing before you have answered.
-- **Dates** like `2012-10-29`, `2012-10`, `29.10.2012`, `Mar 2021`, `01.2020` or `2021 Q2`, years, and seasons like `2008-09`.
+- **Dates** like `2012-10-29`, `2012-10`, `29.10.2012`, `Mar 2021`, `01.2020` or `2021 Q2`, years, and seasons like `2008-09`. `2021-05` is a
+  week in a column that is called week, and `2021-W05` everywhere. Lines need dates that can be read in one way: `03/04/2021` is asked about.
 - **Places** as `-78.6` or `78.6W`; a row without a place is not shown. A reach is counted in km from the middle, and its column says so: `reach (km)`.
 - **Empty cells**, `n/a` and `#N/A` are gaps, not zeros. A cell that is no number among numbers is refused with its line.
 - The page and `rushes storyboard view` show the least and the most of each column as they were read: look at them once.
@@ -75,11 +77,27 @@ rushes storyboard edit talks/climate --do '[{"do": "numbers", "part": 2, "file":
   "text": "show the yearly change as bars and mark 2024, source NASA GISTEMP v4"}]'
 ```
 
-Rules read the request: the kind of picture, the columns it names, the rows to point out (also "the highest" and "the last"), a stretch
-such as "1950 to 2025", "since 1950", "in the 1990s" or "the last 10 years", a title in quotes and the source. A wish it does not understand is
-refused with these words, never left out in silence. With an AI service in `[llm]` (a local model, an API or a signed-in
-program) it writes a better document, which passes the same check; it can never name a source or a value. Without one, or
-with an answer that does not hold, the rules' document is used. The source has to be in your request, or in the file as a line `# source: ...`.
+Rules read the request, in English:
+
+| You want | Say, for example |
+|---|---|
+| a kind | "as bars", "as a line", "the record so far", "on a map", "on a globe", "compare the average of 1900 to 1930 with 1990 to 2020" |
+| columns | their names: "births and deaths", "the yearly change" |
+| a stretch | "from 1950 to 2025", "since 1950", "after 2000", "in the 1990s", "the last 10 years", "the last 3 months" |
+| rows pointed out | "mark 2024", "mark Germany and Peru", "mark the highest and the last", `mark 1998 as "a dry year"` |
+| the rest | `title "Up and up"`, "with 1 decimal", "source NASA" |
+
+**Every word counts.** Small words ("show", "the", "please") are passed over. Any other word, figure or sign that Rushes did not use is
+asked about, and nothing is drawn: "leave out 2020", "as a pie", "the total", "births over deaths". A row cannot be left out in words, and
+a year or a country named by itself is asked about too: say "mark 2020" to point it out. "The last 3 months" is counted in time, also when
+each row is a day.
+
+**The source** has to be in your request, or in the file as a line `# source: ...`. A name of several words needs capitals (source World Bank) or
+quotes (source "the harbour office"), so that no wish is taken for a part of it.
+
+With an AI service in `[llm]` (a local model, an API or a signed-in program) a better title, note and better words are written; it passes
+the same check. It cannot change what you asked for, and it can never name a source or a value. Without one, or with an answer that
+does not hold, the rules' document is used. The rules read first, so a request in another language is asked about, also with an AI service.
 
 A row that is pointed out comes on the word that says it. When nobody says it, it comes late in the part: look, and choose another word.
 
@@ -92,7 +110,7 @@ A row that is pointed out comes on the word that says it. When nobody says it, i
 | `source` | who measured it: always shown |
 | `x`, `y` | the column that orders the rows, and the one that is drawn (a list; `lines` takes up to four). Left out: the year or the first column, and the first column of numbers |
 | `from`, `to` | the first and the last row, by their `x` |
-| `note`, `unit`, `decimals` | what is measured, what is written after a value (left out: the unit in the file), fewer decimals than the file has. An average has one more than the file |
+| `note`, `unit`, `decimals` | what is measured, what is written after a value (left out: the unit in the file; several lines: a list, one for each, such as `[" °C", " mm"]`), fewer decimals than the file has. An average has one more than the file |
 | `decimal` | `","` or `"."`: which mark has the decimals in the file. Only needed when Rushes asks. In words: "with a decimal comma" |
 | `letters` | which kind of letters an old file has. Only needed when Rushes asks which of two names is right |
 | `marks` | up to three rows that are pointed out (`globe`: one): `x`, `label`, and the `word` it happens on; on a map also a part of the `name`, when an `x` has several rows |
@@ -118,6 +136,7 @@ A picture that breaks a rule is refused where you ask for it, with the reason:
 - every bar, point, dot and figure is measured in the finished drawing and has to be the value of the file;
 - a number in a title, a note or a label is in the columns that are shown, or it was said. The `unit` and the `source` are yours;
 - the file is the one you looked at. When it was changed, look at the picture again;
+- a unit is the one of its column: °C beside a column in mm is refused;
 - text is readable (4.5 : 1, at least `qa.min_text_px`), stays in the frame, keeps clear of other text and of the captions;
 - the source is on every frame, and the finished picture stands long enough to read.
 
