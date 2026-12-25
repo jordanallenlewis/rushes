@@ -33,7 +33,7 @@ from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
 
-from . import cut_spans
+from . import cut_spans, word_cuts
 from .artifacts import _check as _check_artifact
 from .artifacts import _validator, read_artifact, schema_id, write_artifact
 from .cache import EditsLock, file_lock
@@ -100,6 +100,8 @@ def _check_value(entry: str, value: object) -> None:
         valid = type(value) is int and entry == f"{section}/{value}"
     elif section in cut_spans.FIELDS:
         valid = isinstance(value, str) and bool(cut_spans.PATTERN.match(value))
+    elif section == word_cuts.FIELD:
+        valid = isinstance(value, str) and bool(word_cuts.PATTERN.match(value))
     elif section == "keep_trims":
         valid = isinstance(value, str) and value.startswith("trim:")
     elif section == "cold_open":
@@ -236,7 +238,7 @@ def add_up(start: dict, operations: list[dict]) -> dict:
 _PLAIN = {
     "beats": "a part of the video", "order": "the place of a part", "title": "the title", "brief": "what the video is for",
     "storyboard": "the storyboard you see", "thumbnail": "the thumbnail", "captions": "a caption", "cut": "a cut",
-    "keep": "a sentence that stays", "keep_trims": "a word that stays", "cut_spans": "a part left out", "keep_spans": "a part put in",
+    "keep": "a sentence that stays", "keep_trims": "a word that stays", "cut_words": "a word taken out", "cut_spans": "a part left out", "keep_spans": "a part put in",
     "chapters": "a chapter", "joins": "how two parts join",
     "needs": "a missing shot", "files": "what a file is for", "graphics": "a text on the picture", "overlays": "a text on the picture",
     "cards": "a card", "moves": "a camera move", "layout": "the layout", "broll": "a clip over the voice", "profile": "a style setting",
@@ -324,7 +326,7 @@ def _file_changes(observed: dict, current: dict) -> list[dict]:
     return changes
 
 
-_SETS = ("cut", "keep", "keep_trims", *cut_spans.FIELDS)  # their order means nothing: always written sorted
+_SETS = ("cut", "keep", "keep_trims", word_cuts.FIELD, *cut_spans.FIELDS)  # their order means nothing: always written sorted
 
 
 def file_part(entries: dict) -> dict:

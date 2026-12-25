@@ -2691,7 +2691,9 @@ def _repeat_fix(r: QARun, off: list[str]) -> str:
         todo.append(f"get the words aligned and re-run transcribe ({how}), so the cut knows where they are")
     if (r.info.get("disfluency") or {}).get("repeated"):
         todo.append("raise cut.max_restart_words for a long abandoned phrase")
-    todo.append("cut the sentence with edits.json cut, or keep it on purpose with edits.json keep_trims")
+    todo.append(
+        "take the extra word out in Review (edits.json cut_words), cut the sentence with edits.json cut, or keep it on purpose with edits.json keep_trims"
+    )
     return "; ".join(todo)
 
 

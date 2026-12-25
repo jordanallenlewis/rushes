@@ -46,6 +46,7 @@ from .. import edges as edgelib
 from .. import holds as holdslib
 from .. import on_beat as onbeat
 from .. import trims as trimlib
+from .. import word_cuts as wordlib
 from ..artifacts import read_artifact, write_artifact
 from ..audio import beats as beatlib
 from ..audio import soundrun
@@ -59,7 +60,7 @@ from ..lint import chapters as lint_chapters
 from ..media import black_runs, conformed_frame_count, probe, video_stream
 from ..pipeline import Ctx, StageFailed, stage
 from ..storyboard import pins
-from ..storyboard.follow_cut import NEAR_S, Board
+from ..storyboard.follow_cut import HAND, NEAR_S, Board
 from ..templates import load_spec
 from ..templates import resolve as resolve_template
 from ..timeline import (
@@ -76,6 +77,7 @@ from ..util import jload, jsave, log, mmss, run, stderr_of, which
 from ..voice_activity import speech_spans, voice_envelope, voiced
 
 CUT_REPAIR = "Cut repair: "
+WORD_CUT = "word taken out: "
 PAUSE_SLACK = 0.05  # s over the limit nobody hears: such a pause is not cut, and not reported when it stays
 PAUSE_NOTE = 0.15  # s over the limit that is a note in the review; a longer leftover is a silence the cut missed
 CUT_FLAGS = {"retake", "other_take", "filler", "editor", "fragment", "false_start", "tangent", "aside_to_editor", "scan"}
@@ -1094,9 +1096,11 @@ def validate(
     trim_spans: list[tuple[float, float]] | None = None,
     *,
     details: list[str] | None = None,
+    by_hand: set[int] | None = None,
 ) -> tuple[list[str], list[str]]:
     """``removed``: indices of words a word-level trim takes out of a kept sentence: none may lie half or more inside
-    the pieces, beyond ``rushes.trims.removed_slack`` (two frames, at most a quarter of the word)."""
+    the pieces, beyond ``rushes.trims.removed_slack`` (two frames, at most a quarter of the word). ``by_hand``: the ones a
+    person took out: their cut is placed by the sound (``rushes.word_cuts``), so their written times say nothing."""
     removed = removed or set()
     rej, warn = [], []
     if details is None:
@@ -1110,7 +1114,7 @@ def validate(
     if short:
         rej.append("stutter: a piece shorter than 120 ms")
         details.append(f"A clip at {mmss(short['src0'])} is too short to play smoothly.")
-    for i in sorted(removed):
+    for i in sorted(removed - (by_hand or set())):
         w = words[i]
         t0, t1 = trimlib.sound_span(w)
         d = t1 - t0
@@ -1482,6 +1486,47 @@ def word_trims(
     return found, removed, timing, unmatched
 
 
+def words_out_by_hand(ctx: Ctx, ed: dict, words: list[dict]) -> tuple[dict[str, list[int]], list[str]]:
+    """The words ``edits.json`` ``cut_words`` names (entry -> word indices), and the entries that name none."""
+    refs = ed.get(wordlib.FIELD) or []
+    previous = []
+    if refs and ctx.w("trims.json").exists():
+        try:
+            previous = read_artifact(ctx.w("trims.json"), "trims").get("hand") or []
+        except Exception:  # noqa: BLE001 - a hint only: the entry's own times still say where the word is
+            previous = []
+    return wordlib.resolve(refs, words, previous)
+
+
+def take_words_out(
+    pieces: list[dict], words: list[dict], out: set[int], playing: set[int], voice: tuple | None, env: Any, ing: dict, eng: str
+) -> tuple[list[dict], list[dict]]:
+    """``pieces`` without the words ``out`` (``rushes.word_cuts.take_out``), cut by the sound where there is one."""
+    if voice is None or env is None:
+        where = partial(wordlib.by_times, words)
+    else:
+        floor, loud = wordlib.levels(env)
+
+        def where(w0: int, w1: int) -> dict | None:
+            return wordlib.place(*voice, words, w0, w1, floor, loud, float(ing["fps"]))
+
+    if eng != "words":
+        playing = {w["i"] for w in words if any(p["src0"] <= (w["t0"] + w["t1"]) / 2 < p["src1"] for p in pieces)}
+    return wordlib.take_out(pieces, words, out, playing, where, float(ing["fps"]), float(ing["duration"]), eng == "words")
+
+
+def hand_rows(by_word: dict[str, list[int]], taken: list[dict], words: list[dict]) -> list[dict]:
+    """What became of every ``cut_words`` entry, for ``work/trims.json``."""
+    rows = []
+    for ref, ks in by_word.items():
+        row = {"ref": ref, "words": [str(words[k]["w"]) for k in ks], "t0": words[ks[0]]["t0"], "t1": words[ks[-1]]["t1"]}
+        row |= {"w0": ks[0], "w1": ks[-1]}
+        if got := next((d for d in taken if ks[0] in d["out"]), None):
+            row |= {k: round(got[k], 4) if k != "join" else got[k] for k in ("cut0", "cut1", "join") if k in got}
+        rows.append(row)
+    return rows
+
+
 def aligned_share(words: list[dict]) -> float | None:
     """Share of the words alignment placed (``aligned: true``), or None when alignment did not run."""
     flags = [w["aligned"] for w in words if "aligned" in w]
@@ -1495,6 +1540,8 @@ def write_trims(
     joins: int = 0,
     unmatched: list[str] | None = None,
     share: float | None = None,
+    hand: list[dict] | None = None,
+    no_word: list[str] | None = None,
 ) -> None:
     keys = (
         "anchor",
@@ -1526,6 +1573,10 @@ def write_trims(
         doc["unmatched_vetoes"] = list(unmatched)
     if share is not None:
         doc["aligned_share"] = share
+    if hand:
+        doc["hand"] = hand
+    if no_word:
+        doc["unmatched_words"] = no_word
     write_artifact(ctx.w("trims.json"), "trims", doc)
 
 
@@ -2005,6 +2056,26 @@ def build_edl(
     order = {} if board is None else board.order
     if board is None and script and eng == "words":
         sents, order = script_selection(script, sents, words, keep_ids | cut)
+    by_word, no_word = words_out_by_hand(ctx, ed, words)
+    asked_out = {k for ks in by_word.values() for k in ks}
+    said_out = {s["id"]: s["text"] for s in every if set(range(s["w0"], s["w1"] + 1)) <= asked_out} if asked_out else {}
+    if asked_out and eng == "words":  # the ends of the video are made around words that play
+        playing_rows = [s for s in sents if s["id"] in kept]
+        fresh = {
+            s["id"]: s for s in wordlib.off_the_rows(playing_rows, lambda s: (order.get(s["w0"], 0), s["w0"]), asked_out, words)
+        }
+        ended_by_hand = bool(fresh) and any(s["w1"] != fresh[s["id"]]["w1"] for s in playing_rows if s["id"] in fresh)
+        at_the_ends = {i for s in playing_rows if s["id"] in fresh for i in range(s["w0"], s["w1"] + 1)}
+        at_the_ends -= {i for s in fresh.values() for i in range(s["w0"], s["w1"] + 1)}
+        kept &= fresh.keys()
+        sents = [fresh.get(s["id"], s) for s in sents]
+        if board is None:
+            cut |= said_out.keys() - prohibit
+        else:
+            board.gone |= dict.fromkeys(asked_out & board.kept_words, HAND)
+            board.rows = sents
+    else:
+        ended_by_hand, at_the_ends = False, set()
     excluded = prohibit if eng == "words" else prohibit | ({int(x) for x in ed.get("cut", [])} - keep_ids)
     drops = [(float(s["t0"]), float(s["t1"])) for s in every if s["id"] in excluded]
     frame_drops = [(math.floor(a * ing["fps"]) / ing["fps"], math.ceil(b * ing["fps"]) / ing["fps"]) for a, b in drops]
@@ -2210,6 +2281,28 @@ def build_edl(
             warn_edges.append(note)
         if ends != [p["src0"] for p in pieces[:1] + pieces[-1:]]:
             edge_info = {}
+    taken: list[dict] = []
+    if asked_out and pieces:  # a word a person took out comes before everything the cut decided, so it goes last
+        were = {(p["src0"], p["src1"]) for p in pieces}
+        pieces, taken = take_words_out(
+            pieces,
+            words,
+            asked_out - at_the_ends,
+            {i for i, sid in sent_of.items() if sid in kept and i not in removed},
+            voice,
+            env,
+            ing,
+            eng,
+        )
+        removed |= asked_out
+        touched = {k for k, p in enumerate(pieces) if (p["src0"], p["src1"]) not in were}
+        if eng == "words" and env is not None:
+            playing = {i for i, sid in sent_of.items() if sid in kept and i not in removed}
+            single_words.hold_min_piece(pieces, words, playing, env, ing["fps"], E["min_piece"], scenes, only=touched)
+        warn_edges += [WORD_CUT + said for d in taken if (said := wordlib.note(d, words))]
+    if no_word:
+        warn_edges.append(f"{WORD_CUT}no word is found at {', '.join(no_word)} (edits.json cut_words): take it out again")
+    hand_spans = [(d["cut0"], d["cut1"]) for d in taken if "cut0" in d]
     if board is not None:
         for p in pieces:
             if not p.get("sids") and is_loud(p, loud_at):
@@ -2235,19 +2328,25 @@ def build_edl(
     total = pieces[-1]["out1"]
     details: list[str] = []
     if eng == "words":
-        spans = [(t["cut0"], t["cut1"]) for t in found if t["action"] == "cut"]
-        heard = voiced_words(pieces, words, scenes, env, floor, E["frame"]) if env is not None else words
+        spans = [(t["cut0"], t["cut1"]) for t in found if t["action"] == "cut"] + hand_spans
+        near_cuts = wordlib.heard(words, taken)
+        heard = voiced_words(pieces, near_cuts, scenes, env, floor, E["frame"]) if env is not None else near_cuts
+        for w, now in zip(words, near_cuts, strict=True):
+            if now["t1"] < w["t1"]:
+                for p in pieces:
+                    if p["src0"] <= w["t0"] < p["src1"]:
+                        p.setdefault("word_ends", []).append([w["t0"], w["t1"], now["t1"]])
         for k, original in original_ends.items():
             for p in pieces:
                 if p["src0"] <= words[k]["t0"] < p["src1"]:
                     p.setdefault("word_ends", []).append([words[k]["t0"], original, heard[k]["t1"]])
-        rej, warn = validate(pieces, heard, kept, sents, E, removed, spans, details=details)
+        rej, warn = validate(pieces, heard, kept, sents, E, removed, spans, details=details, by_hand=asked_out)
         conflicts = _word_conflicts(pieces, heard, kept, sent_of, removed, E["frame"])
         if not rej:
             warn.extend(CUT_REPAIR + reason for _, reason in conflicts)
             # A verified scene correction changes the visible transcript boundary too.
             for w, actual in zip(words, heard, strict=True):
-                if actual["t1"] < w["t1"] and sent_of.get(w["i"]) in kept and w["i"] not in removed:
+                if actual["t1"] < near_cuts[w["i"]]["t1"] and sent_of.get(w["i"]) in kept and w["i"] not in removed:
                     warn.append(
                         f"{CUT_REPAIR}ended '{w['w']}' at the scene cut at {actual['t1']:.3f}s "
                         f"before its aligned end at {w['t1']:.2f}s because the voice had stopped"
@@ -2273,9 +2372,9 @@ def build_edl(
     cold = None
     note = None
     if eng == "words" and env is not None and not rej:
-        cut_spans = [(t["cut0"], t["cut1"]) for t in found if t["action"] == "cut"]
+        cut_spans = [(t["cut0"], t["cut1"]) for t in found if t["action"] == "cut"] + hand_spans
         pieces, cold, head, note = lift_cold_open(
-            ctx, pieces, words, sents, kept, removed, cut_spans, E, ed.get("cold_open"),
+            ctx, pieces, wordlib.heard(words, taken), sents, kept, removed, cut_spans, E, ed.get("cold_open"),
             env=env, floor=floor, duration=ing["duration"], fps=ing["fps"], out_fps=out_fps, scenes=scenes, board=board,
         )  # fmt: skip
         edge_info.update(head if edge_info else {})
@@ -2287,6 +2386,8 @@ def build_edl(
         last_kept = max(kept) if kept else None
         if (frag["end"] is not None and frag["end"] in keep_ids) or (last_kept is not None and last_kept in keep_ids):
             edge_info["override"] = True  # the user confirmed the ending (edits.json keep, or feedback restoring a trimmed one)
+        if ended_by_hand:
+            edge_info["override"] = True  # they took out the last word themselves
         edge_info["start_open"] = frag["start"] is not None and cold is None  # a cold open starts later in the take
         edge_info["start_keep"] = edge_info["start_open"] and frag["start"] in keep_ids
         if board is not None:  # the first and the last word were approved
@@ -2467,7 +2568,7 @@ def build_edl(
     )
     if plan_rows:
         edl["pauses"] = plan_rows  # what the last check measures the finished video against
-    if said := {str(sid): why for sid, why in left_over.items() if sid in cut}:
+    if said := {str(sid): why for sid, why in ({k: wordlib.WORDS_GONE for k in said_out} | left_over).items() if sid in cut}:
         edl["cut_reasons"] = said
     if loud_out:
         edl["left_out"] = loud_out
@@ -2492,9 +2593,13 @@ def build_edl(
         board.record(ctx, words, edl, removed, note)
     else:
         pins.record(ctx, "cut", [])
-    joins = trim_joins(pieces, [(t["cut0"], t["cut1"]) for t in found if t["action"] == "cut"])
+    for t in found:  # what the cut left in and a person took out is out
+        got = next((d for d in taken if "cut0" in d and set(range(t["w0"], t["w1"] + 1)) <= set(d["out"])), None)
+        if got and t["action"] == "keep":
+            t |= {"action": "cut", "why": None, "cut0": got["cut0"], "cut1": got["cut1"]}
+    joins = trim_joins(pieces, [(t["cut0"], t["cut1"]) for t in found if t["action"] == "cut"] + hand_spans)
     share = aligned_share(words)
-    write_trims(ctx, found, timing, joins, unmatched, share)
+    write_trims(ctx, found, timing, joins, unmatched, share, hand=hand_rows(by_word, taken, words), no_word=no_word)
     for t in found:
         if t["action"] == "cut" and "explanation" in t:
             ctx.events.decided("word trim", t["explanation"], chosen=t["words"], decision_id=t["id"])
@@ -2608,7 +2713,7 @@ def end_card_hold(ctx: Ctx, approved: bool | None = None) -> float:
 
 @stage(
     "cut",
-    edits=("cut", "keep", "keep_trims", "cut_spans", "keep_spans", "cold_open", "redact?"),
+    edits=("cut", "keep", "keep_trims", "cut_words", "cut_spans", "keep_spans", "cold_open", "redact?"),
     version=11,
     reads=[
         "cut",

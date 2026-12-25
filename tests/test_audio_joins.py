@@ -178,6 +178,28 @@ def test_joins_never_dip_below_room_tone(mode):
         assert _min_rms_db(y, j) >= floor - 3.0, (mode, j / SR, _min_rms_db(y, j))
 
 
+def test_a_cut_inside_running_speech_does_not_click():
+    """A word taken out where it runs into its neighbour (#1061): the voice goes on to the cut, so there is no pause for the
+    crossfade to stay in, and a hard cut there is a click."""
+    from rushes.stages.audio import _spoken, splice_pcm
+
+    t = np.arange(SR) / SR
+    x = (0.3 * np.sin(2 * np.pi * 150 * t)).astype(np.float32)
+    pieces = _pieces([(0.0, 0.4017), (0.5, 0.9)])
+    source = [
+        {"i": 0, "w": "a", "t0": 0.1, "t1": 0.45},
+        {"i": 1, "w": "b", "t0": 0.45, "t1": 0.5},
+        {"i": 2, "w": "c", "t0": 0.5, "t1": 0.8},
+    ]
+    edl = {"pieces": [{**pieces[0], "word_ends": [[0.1, 0.45, 0.4017]]}, pieces[1]], "trimmed_words": [1]}
+    words = _spoken(source, edl)
+    assert words == [(0.1, 0.4017), (0.5, 0.8)], "without the word that went, and its neighbour ends at the cut"
+    y = splice_pcm(x, SR, pieces, words=words)
+    (j,) = _join_samples(pieces)
+    step = np.abs(np.diff(y))
+    assert step[j - 300 : j + 300].max() < 1.5 * step[2000:10000].max()
+
+
 def test_fade_mode_dips_to_silence():
     """The v0.1 splice is still there (audio.joins = "fade") and is what PF2 replaces: it drops to silence at a join."""
     from rushes.stages.audio import splice_pcm

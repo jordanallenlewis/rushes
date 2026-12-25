@@ -279,7 +279,7 @@ GATE_HELP: dict[str, GateHelp] = {
         "cut.filler_words",
         "A filler sound (uh, um, er) is still in the captions although cut.fillers removes them.",
         "Read out/qa.json info.disfluency; add the word to cut.filler_words if the speaker uses another one, check that "
-        "transcribe.align ran (work/trims.json why: unaligned), or keep it on purpose with edits.json keep_trims.",
+        "transcribe.align ran (work/trims.json why: unaligned), take that one out in Review (edits.json cut_words), or keep it on purpose with edits.json keep_trims.",
     ),
     "edit_no_repeats": GateHelp(
         "A repeated phrase or a false start is still in the video.",
@@ -1265,7 +1265,7 @@ _UNKNOWN = {
     "pause_where": "",
     "track_hint": "the raw microphone track (ingest.audio_track)",
     "closing_fix": "",
-    "repeat_fix": "cut the sentence with edits.json cut, or keep it on purpose with edits.json keep_trims",
+    "repeat_fix": "take the extra word out in Review (edits.json cut_words), cut the sentence with edits.json cut, or keep it on purpose with edits.json keep_trims",
 }
 
 
