@@ -15,6 +15,8 @@ def work_report(ctx: Ctx, names: list[str]) -> dict:
     off = {}
     skip = ctx.p("stages.skip") or []
     switches = {"chapterstrip": "chapters.strip", "sfx": "sound.sfx"}
+    if "spokentype" in names and (ctx.p("graphics.type") or {}).get("where", "off") == "off":
+        off["spokentype"] = "Turned off in this style"
     for name in names:
         if name in skip:
             off[name] = "Skipped for this edit"

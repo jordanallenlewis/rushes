@@ -1205,10 +1205,37 @@ SPEC: dict[str, dict[str, tuple]] = {
             "With phrase cards enabled, phrases, built-in lower thirds, stats and chapters share these settings. "
             'Use entrance = "words" for spoken timing on phrases and 0.1 s between groups on other cards, '
             '"line" for simultaneous arrival or "none" for settled text from the first frame. '
-            'Set accent to one zero-based word index for the brand accent colour, or "none".',
+            'Set accent to one zero-based word index for the brand accent colour, or "none". '
+            "where sets the spoken words themselves as large type beside the speaker, over a side of the picture that "
+            'falls into shade: "key" for the sentences that matter most, "all" for every one, "off" (the default) for '
+            "none; the burned captions leave out what it shows. fonts, size, colour, side, dark and max_zoom are its look.",
             {
                 "additionalProperties": False,
                 "properties": {
+                    "where": {"type": S, "enum": ["off", "key", "all"], "description": "The sentences set as large type."},
+                    "fonts": {
+                        "type": S,
+                        "enum": ["editorial", "contrast", "clean", "poster"],
+                        "description": "The pair of fonts: running words and the word that matters.",
+                    },
+                    "size": {"type": F, "minimum": 0.5, "maximum": 1.6, "description": "Times the usual size of the words."},
+                    "colour": {
+                        "type": S,
+                        "pattern": "^(#[0-9A-Fa-f]{6})?$",
+                        "description": "The words' colour; empty: warm white.",
+                    },
+                    "side": {
+                        "type": S,
+                        "enum": ["auto", "left", "right"],
+                        "description": "The words' side of the speaker; auto: the side the speaker looks towards.",
+                    },
+                    "dark": {
+                        "type": F,
+                        "minimum": 0.4,
+                        "maximum": 0.97,
+                        "description": "How deep the shade behind the words is.",
+                    },
+                    "max_zoom": {"type": F, "minimum": 1, "maximum": 2, "description": "The closest the speaker is framed."},
                     "entrance": {"type": S, "enum": ["words", "line", "none"]},
                     "accent": {"anyOf": [{"type": I, "minimum": 0, "maximum": 4}, {"type": S, "enum": ["none"]}]},
                 },

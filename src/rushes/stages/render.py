@@ -32,6 +32,7 @@ from ..hardware import EncoderChoice, mezzanine_encoder, mezzanine_pix_fmt
 from ..media import Colour, audio_streams, count_frames, fps_rational, output_colour, probe, video_stream
 from ..pipeline import MEZZANINE_KEYS, Ctx, StageFailed, mezzanine_writer, stage
 from ..render import fastpath, watermark
+from ..render.aside import Framing
 from ..render.camera import Seg
 from ..render.compose import (
     Source,
@@ -156,12 +157,29 @@ def load_moves(ctx: Ctx) -> list[Seg]:
     return load_segments(ctx)
 
 
+def load_framing(ctx: Ctx) -> list[Framing]:
+    """How the speaker is framed while large type stands beside them (work/type.json); empty without it."""
+    from .spokentype import load  # noqa: PLC0415
+
+    doc = load(ctx) or {}
+    return [
+        Framing(
+            int(s["f0"]), int(s["f1"]), int(sc["f0"]), int(sc["f1"]), int(sc["lead"]), int(sc["tail"]), *map(float, s["view"])
+        )
+        for sc in doc.get("scenes") or []
+        for s in sc["shots"]
+        if [round(float(v), 6) for v in s["view"]] != [0.0, 0.0, 1.0]
+    ]
+
+
 def _inputs(ctx: Ctx) -> list[Path]:
     fixed = ["edl.json", "picture.json", "captions.ass", "ingest.json", "redact.json"]
     master = master_audio(ctx, strict=False)  # sfx.json keys the render only when it carries SFX (mix_sfx.wav)
     audio = [master] + ([ctx.w("sfx.json")] if master != ctx.w("mix.wav") else [])
     if mezzanine_writer(ctx):  # keyed on the writer's manifest, never on what happens to sit in work/mezz
         fixed.append(mezzanine.MANIFEST)
+    if load_framing(ctx):  # the speaker moved aside for large type
+        fixed.append("type.json")
     fixed += [p.name for p in moves_input(ctx)]  # only when a move is placed: off leaves the render key as it was
     clips = []
     try:
@@ -235,6 +253,7 @@ def _tail_pad(
         post=[],
         moves=[],
         dissolves={},
+        framing=[],
     )
     parts = []
     for k, w in enumerate(on):
@@ -353,6 +372,7 @@ def window_path(
         colour=colour,
         moves=load_moves(ctx),
         dissolves=load_dissolves(ctx),
+        framing=load_framing(ctx),
     )
     rd = ctx.w(RENDER_DIR)
     for old in [
@@ -693,7 +713,7 @@ def in_source_order(pieces: list[dict]) -> bool:
         *(f"work/{f}" for f in ("edl.json", "picture.json", "captions.ass", "mix.wav", "ingest.json", "redact.json")),
         *("work/words_out.json", "work/mezz.json", "work/mezz/**", "work/overlays/*.json", "work/pins/*.json"),
         *("work/camoverlay/**", "work/graphics/**", "work/layout/**", "work/cards/**"),  # overlay clips in manifests
-        *("work/moves.json", "work/broll/**", "work/sfx.json", "work/mix_sfx.wav"),
+        *("work/moves.json", "work/broll/**", "work/sfx.json", "work/mix_sfx.wav", "work/type.json", "work/spokentype/**"),
     ],
     writes=[
         "out/master.json",

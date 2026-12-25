@@ -36,6 +36,8 @@ def live(ctx: "Ctx", owner: str) -> bool:
     stays on disk but is not composited, keyed or avoided. What the approved storyboard shows is drawn even where the
     profile itself adds nothing of the kind."""
     enabled = ctx.p("chapters.strip", False) if owner == "chapterstrip" else ctx.p(f"{owner}.enabled", True)
+    if owner == "spokentype":
+        enabled = str((ctx.p("graphics.type") or {}).get("where", "off")) != "off"
     return owner not in (ctx.p("stages.skip") or []) and (enabled is not False or asked(ctx, owner))
 
 

@@ -40,6 +40,7 @@ _STAGES = (
     "broll",
     "graphics",
     "chapterstrip",
+    "spokentype",
     "sfx",
 )
 
@@ -64,7 +65,18 @@ LAYERS: tuple[Layer, ...] = (
         "graphics",
         "Graphics + B-roll",
         _switches(
-            "cut", "audio", "captions", "moves", "matte", "skin", "bokeh", "camoverlay", "broll", "graphics", "chapterstrip"
+            "cut",
+            "audio",
+            "captions",
+            "moves",
+            "matte",
+            "skin",
+            "bokeh",
+            "camoverlay",
+            "broll",
+            "graphics",
+            "chapterstrip",
+            "spokentype",
         ),
     ),
     Layer("soundscape", "Soundscape (SFX + music + ambience)", _switches(*_STAGES)),

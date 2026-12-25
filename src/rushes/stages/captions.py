@@ -2199,6 +2199,8 @@ def _inputs(ctx: Ctx) -> list[Path]:
     ]
     if ctx.w("screen.json").exists():
         paths.append(ctx.w("screen.json"))
+    if _large_words(ctx):
+        paths.append(ctx.w("type.json"))
     paths += moves_input(ctx)  # faces move with the camera moves (only when one is placed)
     paths += broll_input(ctx)  # the A-roll face is off screen under a B-roll span (only when one is placed)
     paths += layout_input(ctx)  # inside a face beat the camera face is the face to keep clear of
@@ -2210,6 +2212,36 @@ def _inputs(ctx: Ctx) -> list[Path]:
     if ctx.p("captions.mode", "running") == "emphasis":
         paths += [p for p in (ctx.w("plan.json"), ctx.w("salience.json")) if p.exists()]
     return paths + ([Path(main)] if main and Path(main).is_file() else [])
+
+
+def _large_words(ctx: Ctx) -> list[dict]:
+    """The word groups shown as large type (work/type.json), none without it."""
+    from .spokentype import load  # noqa: PLC0415
+
+    return list((load(ctx) or {}).get("groups") or [])
+
+
+def step_aside(subs: pysubs2.SSAFile, spans: Sequence, frames: Sequence[tuple[int, int]], groups: list[dict], fps: float) -> None:
+    """Take the burned-in line off the frames that show one of its own words as large type (#1047). The caption files
+    keep every cue. ``spans``: the first and last source word of every cue, ``frames`` its output frames."""
+    if not groups:
+        return
+    kept = []
+    for e in subs.events:
+        mid = (e.start + e.end) / 2000 * fps
+        ci = next((k for k, (a, b) in enumerate(frames) if a <= mid < b), None)
+        mine = [g for g in groups if ci is not None and spans[ci][0] <= g["w1"] and g["w0"] <= spans[ci][1]]
+        parts = [(e.start, e.end)]
+        for g in mine:
+            a, b = frame_ms(g["f0"], fps), frame_ms(g["f1"], fps)
+            parts = [q for x, y in parts for q in ((x, min(y, a)), (max(x, b), y)) if q[1] > q[0]]
+        for x, y in parts:
+            if (x, y) == (e.start, e.end):
+                kept.append(e)
+            elif y - x >= 400:  # a shorter rest would only flash
+                kept.append(e.copy())
+                kept[-1].start, kept[-1].end = x, y
+    subs.events = kept
 
 
 def _caption_edits(ctx: Ctx) -> Path:
@@ -2682,7 +2714,7 @@ def _emphasis_captions(
         "work/voice.wav",
         "work/analysis.json",
         *("work/plan.json", "work/salience.json", "work/moves.json", "work/screen.json", "work/broll.json"),
-        *("work/layout.json", "work/overlays/*.json", "work/pins/*.json"),
+        *("work/layout.json", "work/overlays/*.json", "work/pins/*.json", "work/type.json"),
     ],
     writes=[
         "work/followed/captions.json",
@@ -2831,6 +2863,7 @@ def captions(ctx: Ctx) -> None:
                 lead, tail = _span_fades(bspans, w0, w1)
                 p["scrim_fade"] = [lead, tail]
     subs = build_subs(chunks, cfg, W, H, placed, rules, runtime, pictures=pictures)
+    step_aside(subs, spans, frs, _large_words(ctx), fps)
     subs.save(str(ctx.w("captions.ass")))
     plain = pysubs2.SSAFile()
     for ci, c in enumerate(chunks):

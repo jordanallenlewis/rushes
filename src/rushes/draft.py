@@ -56,6 +56,7 @@ SUBTREE_STAGES = [
     "moves",
     "camoverlay",
     "chapterstrip",
+    "spokentype",
     "captions",
 ]  # + graphics placeholders and the draft render (always run)
 
@@ -387,7 +388,7 @@ def run_draft(ctx: Ctx, height: int = DEFAULT_HEIGHT, force: bool = False, *, re
             full_size = (int(ctx.p("render.width")), int(ctx.p("render.height")))
             ctx.failed = "draft:graphics"  # a failure below is reported under this name (the envelope's stage)
             placeholders = place_placeholders(dctx, full_size)
-            if not _run(dctx, None, None, force, ["chapterstrip", "captions"]):
+            if not _run(dctx, None, None, force, ["chapterstrip", "spokentype", "captions"]):
                 _raise_failed(dctx, dctx.failed, ctx)
             timings["subtree"] = round(time.perf_counter() - t, 2)
             t = time.perf_counter()

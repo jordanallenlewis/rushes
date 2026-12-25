@@ -36,6 +36,7 @@ from ..stages.picture import fit_chain
 from ..timeline import TAIL_CLONE
 from ..util import filter_script_flag, put_in_place
 from . import ff, sound_peaks
+from .aside import Framing, framing_filter
 from .camera import Seg, move_filter
 from .windows import Window
 
@@ -83,6 +84,7 @@ class WindowSources:
     # on the assembled base, frames stamped in output time) makes it width x height before overlays and captions
     base_size: tuple[int, int] | None = None
     post: list[str] = field(default_factory=list)
+    framing: list[Framing] = field(default_factory=list)  # the speaker moved aside for large type (output frames)
     moves: list[Seg] = field(default_factory=list)  # camera moves on the base picture only (output frames)
     dissolves: Mapping[int, int] | frozenset[int] = field(default_factory=dict)  # cut frame -> mixed frames on each side
 
@@ -379,6 +381,9 @@ def compose_window(w: Window, sources: WindowSources, ass: Path | None, enc: Enc
     if S.post:
         g.append(f"[{cur}]" + ",".join(S.post) + "[post]")
         cur = "post"
+    if aside := framing_filter(S.framing, w.f0, n):
+        g.append(f"[{cur}]{aside}[aside]")
+        cur = "aside"
     if S.cam and S.pip:
         pp = S.pip
         cw = int(W * pp["size"]) // 2 * 2
