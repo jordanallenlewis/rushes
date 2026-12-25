@@ -112,6 +112,22 @@ def test_no_words_without_a_voice(tmp_path, monkeypatch, heard):
     assert row["words"] == [] and row["timing"] == "none" and not heard and row["role"] == "footage"
 
 
+def test_the_sketch_reads_a_recording_in_its_own_language(tmp_path, monkeypatch):
+    """ "Er" and "um" are German words and English sounds: read as English, the sketch lost the first word."""
+    from rushes.storyboard import board
+
+    said = "Er geht um das Haus herum . Sie wohnt in der Schu- in der Schule .".replace(" .", ".").split()
+    words = [{"w": w, "t0": round(0.1 + 0.2 * k, 2), "t1": round(0.25 + 0.2 * k, 2)} for k, w in enumerate(said)]
+    ctx = _ctx(tmp_path)
+    ctx.profile.values.update({"transcribe.language": "de", "cut.fillers": "remove", "cut.false_starts": "remove"})
+    _clip(ctx.take / "a.mp4", seconds=4)
+    (ctx.take / "transcript.json").write_text(json.dumps({"words": words}), encoding="utf-8")
+    look = _reader(ctx, monkeypatch)[0].read()
+    board.number_shots(look)
+    text = " ".join(u["text"] for u in board.units_of(look, ctx.profile))
+    assert text == "Er geht um das Haus herum. Sie wohnt in der Schule."
+
+
 def test_a_line_the_recogniser_dropped_is_heard_again(tmp_path):
     import soundfile as sf
 

@@ -655,7 +655,11 @@ class Reader:
                 n = self.share_of("words")
                 with share(n):
                     got = hear_words(r, self.ctx, n, self.threads)
-                r |= {"words": [dict(w, i=i) for i, w in enumerate(got["words"])], "timing": got["timing"]}
+                r |= {
+                    "words": [dict(w, i=i) for i, w in enumerate(got["words"])],
+                    "timing": got["timing"],
+                    "language": got.get("language"),
+                }
                 if self.ctx.p("cut.loud_moments", True):
                     r["loud"] = loud_parts(r, float(self.ctx.p("cut.loud_max_s", 8.0)))
                 if got["words"]:
