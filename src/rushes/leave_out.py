@@ -50,7 +50,8 @@ def apply(edits: dict, sentences: list[dict], a: float, b: float) -> list[int]:
             edits[field] = sorted(ids)
         else:
             edits.pop(field, None)
-    cut_spans.edit(edits, "cut_spans", "main", a, b)
+    for _ in range(2):  # what was put in by hand only leaves that list the first time; here it goes out
+        cut_spans.edit(edits, "cut_spans", "main", a, b)
     return sorted(gone)
 
 

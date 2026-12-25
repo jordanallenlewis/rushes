@@ -569,6 +569,65 @@ def test_a_blue_sky_that_is_not_all_white_is_a_window_too(sky, monkeypatch):
     assert "most recorded" in planned(rgb)[0]["reference_reason"]
 
 
+@pytest.mark.parametrize("exposure", [0.55, 0.7])
+@pytest.mark.parametrize(
+    ("one", "two"),
+    [(("mid", "blue"), ("light", "white")), (("light", "blue"), ("mid", "black")), (("dark", "white"), ("dark", "black"))],
+)
+def test_another_person_in_other_clothes_and_other_light(one, two, exposure):
+    rgb = film(someone(*one, exposure=exposure), someone(*two))
+    rec, _ = planned(rgb)
+    after = apart(delivered(rgb, rec))
+    if exposure == 0.7 and one[0] == "light":  # looks just like the second one there; the window is white in both
+        assert after["wall"] <= NEAR or "room" in rec["steps"][0]["differs"]
+    else:
+        assert max(after[k] for k in ("window", "wall", "card")) <= NEAR
+
+
+def test_a_small_step_in_the_middle_is_a_step_and_no_ramp():
+    """The line from the first to the last sample misses it by less than what counts as a change."""
+    for one, two in ((0.8, 1.0), (1.0, 1.25)):
+        rgb = film(lambda s, e=one: seen(s, e), lambda s, e=two: seen(s, e), (120, 120))
+        rec, _ = planned(rgb, scenes=({"t": 12.0},))
+        wall = delivered(rgb, rec)[:, 70, 40].astype(int)
+        assert rec["matched"] and np.ptp(wall, axis=0).max() <= NEAR
+        assert {s["start"] == s["end"] for s in rec["stretches"]} == {True}
+
+
+def test_two_parts_on_either_side_of_the_reference_come_together():
+    """Each is a little off, so they are 20 codes from each other: together they stay under the limit for the room."""
+    parts = [np.repeat(room(lambda s, e=e: seen(s, e))[None], 80, axis=0) for e in (0.87, 1.0, 0.77)]
+    rgb = np.concatenate(parts)
+    rec, _ = planned(rgb, scenes=({"t": 8.0}, {"t": 16.0}))
+    assert np.ptp(delivered(rgb, rec)[:, 70, 40].astype(int), axis=0).max() <= 13
+
+
+def test_every_part_that_differs_is_named_and_never_the_good_one():
+    dark = np.array((175, 190, 205.0))
+    window = lambda s: dark if s == "window" else seen(s)  # noqa: E731
+    lamp = lambda s: seen(s, 0.4 if s in ("skin", "shirt") else 1)  # noqa: E731
+    rgb = np.concatenate([np.repeat(room(look)[None], n, axis=0) for look, n in ((seen, 80), (window, 70), (lamp, 70))])
+    steps = planned(rgb, scenes=({"t": 8.0}, {"t": 15.0}))[0]["steps"]
+    assert [(s["src0"], s["src1"]) for s in steps] == [(8.0, 15.0), (15.0, 22.0)]
+    assert "window" in steps[0]["differs"] and "person" in steps[1]["differs"]
+    rows = samples(rgb[::2], [dict(t=i / 5, box=BOX) for i in range(len(rgb) // 2)], 5, 0)
+    assert plan_match(rows, "auto", 1, 0.9, 0, FPS, [{"t": 8.0}, {"t": 15.0}], [(0, 8.0)])["steps"]
+
+
+@pytest.mark.parametrize("second", ["black", "blue"])
+def test_a_white_shirt_down_to_the_edge_is_no_window(second, monkeypatch):
+    monkeypatch.setitem(SHIRTS, "lit", (1.3, 1.3, 1.3))
+    assert planned(film(someone("mid", "lit"), someone("mid", second)))[0]["steps"] == []
+
+
+def test_an_empty_chair_in_the_dim_part_keeps_its_light():
+    rgb = film(lambda s: seen(s, 0.7), seen, (120, 150))
+    rgb[60:120, 18:90, 55:105] = rgb[0, 70, 40]  # nobody there, only the wall
+    faces = [dict(t=i / 5, box=None if 30 <= i < 60 else BOX) for i in range(len(rgb) // 2)]
+    rec = plan_match(samples(rgb[::2], faces, 5, 0), "auto", 1, 0.9, 0, FPS, [{"t": 6.0}, {"t": 12.0}])
+    assert np.ptp(delivered(rgb, rec)[:, 70, 40].astype(int), axis=0).max() <= NEAR
+
+
 def test_a_lamp_on_the_person_alone_is_named_and_the_room_stays():
     rgb = film(lambda s: seen(s, 0.4 if s in ("skin", "shirt") else 1), seen)
     rec, _ = planned(rgb)

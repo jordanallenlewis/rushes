@@ -68,3 +68,17 @@ def test_a_stretch_after_the_end_is_refused(tmp_path):
     with pytest.raises(RushesError, match="ends at 0:15"):
         leave_out(tmp_path, SAID, "9:00-9:10", "person", length=15.0)
     assert not (tmp_path / "edits.json").exists()
+
+
+def test_a_stretch_that_was_put_in_by_hand_goes_out_whole(tmp_path):
+    (tmp_path / "edits.json").write_text(
+        json.dumps({"schema": "rushes.edits/2", "keep_spans": ["main:1000-2000", "main:8000-9000"]})
+    )
+    leave_out(tmp_path, [], "0:00-0:06", "person")
+    doc = json.loads((tmp_path / "edits.json").read_text())
+    assert doc["keep_spans"] == ["main:8000-9000"]
+    held = sorted(tuple(map(int, s.split(":")[1].split("-"))) for s in doc["cut_spans"])
+    assert held[0][0] == 0 and held[-1][1] == 6000 and all(a[1] == b[0] for a, b in zip(held, held[1:]))
+    edit_history.act(tmp_path, "undo", by="person")
+    doc = json.loads((tmp_path / "edits.json").read_text())
+    assert doc["keep_spans"] == ["main:1000-2000", "main:8000-9000"] and not doc.get("cut_spans")
