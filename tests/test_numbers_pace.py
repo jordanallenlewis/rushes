@@ -116,18 +116,21 @@ def told_with(take, words, k):
     return M.make(plans[0], words, 30.0, words[-1].t1 + 8, M.style_of({}), (1920, 1080), 0.8, take=take).score
 
 
-def test_the_date_beside_the_globe_is_the_one_that_is_pointed_out(tmp_path):
-    for name, want in (("globe", "29 October 2012"), ("map", 1960)):
-        score = made(tmp_path, name).score
+def test_no_date_contradicts_what_is_pointed_out(tmp_path):
+    """The large date is the one of the row that is pointed out when that is the last one; otherwise every row is still in
+    sight, and the time they cover stands there while the row says its own date."""
+    for name, change, big, said in (
+        ("globe", {}, "30 October 2012", "at the coast"),
+        ("globe", {"to": None}, "22 October to 31 October 2012", "30 October 2012"),
+        ("map", {}, "1905 to 2021", "Chile, 1960"),
+    ):
+        score = made(tmp_path, name, **change).score
         last = score["frames"] - 1
-        if name == "globe":
-            shown = [
-                n["_text"] for n in score["nodes"] if n["on"][0] <= last < n["on"][1] and n.get("_text", "").endswith("2012")
-            ]
-            assert {t for t in shown if " to " not in t} == {want}
-        else:
-            clock = next(n for n in score["nodes"] if n["kind"] == "number")
-            assert play.value(clock["value"], last) == want
+        there = [n for n in score["nodes"] if n["on"][0] <= last < n["on"][1]]
+        assert not [n for n in there if n["kind"] == "number"]  # no year is left standing
+        texts = [n["_text"] for n in there if "_text" in n]
+        assert big in texts and said in " ".join(texts)
+        assert not [t for t in texts if t.endswith("2012") and t[0].isdigit() and t not in (big, said) and " to " not in t]
 
 
 def test_somebody_who_speaks_fast(tmp_path):

@@ -226,6 +226,6 @@ def test_a_line_has_its_first_and_its_last_value(tmp_path, size, floor):
 
 
 def test_a_figure_on_a_map_says_what_it_is(tmp_path):
-    assert {"9.5", "magnitude, Chile", "1905 to 2021"} <= set(texts(made(tmp_path, "map").score))
+    assert {"9.5", "magnitude, Chile, 1960", "1905 to 2021"} <= set(texts(made(tmp_path, "map").score))
     said = " ".join(texts(made(tmp_path, "globe").score))
-    assert "778 km" in said and "from its middle" in said and "22 October to 29 October 2012" in said
+    assert "907 km" in said and "reach from its" in said and "22 October to 30 October 2012" in said

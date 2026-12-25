@@ -132,6 +132,13 @@ def test_a_reach_that_is_not_the_file_s_is_found(faulty):
     assert "a reach of" in faulty(further, "globe") and "another place" in faulty(elsewhere, "globe")
 
 
+def test_a_text_under_the_globe_is_found(faulty):
+    def on_top(nodes, score):
+        score["nodes"].append(score["nodes"].pop(0))
+
+    assert "lies under the globe" in faulty(on_top, "globe")
+
+
 def test_a_dot_that_comes_before_its_year_is_found(faulty):
     def early(nodes, score):  # every dot is there as soon as the first one leaves
         form = nodes[_of(score, "spot")]["forms"][2]

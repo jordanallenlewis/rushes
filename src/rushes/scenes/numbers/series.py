@@ -527,6 +527,8 @@ def lines(p: Page) -> None:
                 # its own point: the pen has gone on already
                 p.add({"id": p.id("begin"), "kind": "shape", "shape": "point-0", "x": [[0, round(plane.x[0], 2), "lin"]],
                        "y": [[0, round(y, 2), "lin"]], "s": [[0, 20.0, "lin"]]})  # fmt: skip
+                if y - low > 80:
+                    p.hair([plane.x[0], low + 8, plane.x[0], y - 18])
                 break
     if not one:
         _ends(p, plane, ends, float(at[-1]))

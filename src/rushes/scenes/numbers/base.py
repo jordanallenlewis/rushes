@@ -354,27 +354,29 @@ class Page:
         """A large value with its name under it, as near to ``tip`` as it covers nothing in ``taken``, and a thin line to
         it where it has to stand further off."""
         big = size * (0.86 if self.tall else 1.0)
-        rows = self.wrap(name, NAME, max(9 * NAME, self.wide(value, big, True), 0.26 * self.w))
-        wide = max(self.wide(value, big, True), *(self.wide(r, NAME) for r in rows))
-        high = 0.74 * big + 1.45 * NAME + 1.25 * NAME * (len(rows) - 1) + 0.24 * NAME
         x0, y0, x1, y1 = within
         blocks = (
             np.array([*taken, *((a - 16, b - 26, c + 16, d + 26) for a, b, c, d in self.texts)]) if taken or self.texts else None
         )
         best: tuple[float, float, float] | None = None
-        for left in np.linspace(x0, x1 - wide, 60) if x1 - wide > x0 else [x0]:
-            for top in np.linspace(y0, y1 - high, 40) if y1 - high > y0 else [y0]:
-                a, b, c, d = left - 18, top - 14, left + wide + 18, top + high + 14
-                if (
-                    blocks is not None
-                    and ((blocks[:, 0] < c) & (a < blocks[:, 2]) & (blocks[:, 1] < d) & (b < blocks[:, 3])).any()
-                ):
-                    continue
-                aside = max(a - tip[0], tip[0] - c, 0.0)
-                level = abs(top + 0.37 * big - tip[1])  # the middle of its figures beside the tip
-                cost = 3.0 * aside + level + 0.6 * abs(left + wide / 2 - tip[0])
-                if best is None or cost < best[0]:
-                    best = (cost, float(left), float(top))
+        rows, wide, high = [name], 0.0, 0.0
+        for share in (0.26, 0.42) if self.tall else (0.26,):  # the name on two short lines or on a long one: what lies nearer
+            lines = self.wrap(name, NAME, max(9 * NAME, self.wide(value, big, True), share * self.w))
+            w = max(self.wide(value, big, True), *(self.wide(r, NAME) for r in lines))
+            h = 0.74 * big + 1.45 * NAME + 1.25 * NAME * (len(lines) - 1) + 0.24 * NAME
+            for left in np.linspace(x0, x1 - w, 60) if x1 - w > x0 else [x0]:
+                for top in np.linspace(y0, y1 - h, 40) if y1 - h > y0 else [y0]:
+                    a, b, c, d = left - 18, top - 14, left + w + 18, top + h + 14
+                    if (
+                        blocks is not None
+                        and ((blocks[:, 0] < c) & (a < blocks[:, 2]) & (blocks[:, 1] < d) & (b < blocks[:, 3])).any()
+                    ):
+                        continue
+                    aside = max(a - tip[0], tip[0] - c, 0.0)
+                    level = abs(top + 0.37 * big - tip[1])  # the middle of its figures beside the tip
+                    cost = 3.0 * aside + level + 0.6 * abs(left + w / 2 - tip[0])
+                    if best is None or cost < best[0]:
+                        best, rows, wide, high = (cost, float(left), float(top)), lines, w, h
         if best is None:
             raise ValueError(f"there is no room for {value!r} in the picture. Show fewer rows, or point out less")
         _, left, top = best

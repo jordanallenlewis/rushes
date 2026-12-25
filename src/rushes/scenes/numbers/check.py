@@ -91,6 +91,9 @@ def _covered(score: dict) -> list[str]:
     rows = C.boxes(score, score["frames"] - 1)
     texts = [(n.get("_text") or "the number", r) for n, _, r in rows if n["kind"] == "number" or "_text" in n]
     found = []
+    for k, (n, _, r) in enumerate(rows):  # what is painted later hides what is under it
+        if n["kind"] == "globe":
+            found += [f"{m['_text']!r} lies under the globe" for m, _, q in rows[:k] if "_text" in m and C._hits(q, r) > 0]
     for n, op, _ in rows:
         if n.get("_loose") or n["kind"] == "globe":
             for x, y, size, *_ in op["at"] if "at" in op else op["spots"]:

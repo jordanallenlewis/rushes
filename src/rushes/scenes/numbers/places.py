@@ -69,8 +69,9 @@ class World:
         self.one = min(w / (view[2] - view[0]), h / (view[3] - view[1]))
         self.dx = (box[0] + box[2]) / 2 - (view[0] + view[2]) / 2 * self.one
         self.dy = (box[1] + box[3]) / 2 - (view[1] + view[3]) / 2 * self.one
-        if self.whole and frame[1] > frame[0]:  # upright there is height to spare: under the map, for what is told
-            self.dy = box[1] - float(view[1]) * self.one
+        if self.whole:  # the height to spare lies under the map, for what is told
+            spare = h - (view[3] - view[1]) * self.one
+            self.dy -= spare * (0.5 if frame[1] > frame[0] else 0.3)
         if not self.whole:  # a part of the world runs out of the frame, and stops before the words
             tall = frame[1] > frame[0]
             self.clip = (
@@ -124,7 +125,8 @@ def timeline(p: Page) -> tuple[list[float], list[float]]:
     one = (f1 - f0) / max(1e-9, at[-1] - at[0])
     come = [f0 + (a - at[0]) * one if a > at[0] else -100.0 for a in at]
     marked = {m["k"] for m in p.s.marks}
-    gone = [math.inf if not stay or k in marked or at[-1] - a < stay else f0 + (a - at[0] + stay) * one for k, a in enumerate(at)]
+    stays = marked if p.doc["kind"] == "globe" else set()  # on a map it leaves like the others and comes back on its word
+    gone = [math.inf if not stay or k in stays or at[-1] - a < stay else f0 + (a - at[0] + stay) * one for k, a in enumerate(at)]
     return come, gone
 
 
@@ -137,14 +139,18 @@ def _period(names: list[str]) -> str:
 
 
 def clock(p: Page, words: Box, come: list[float], most: float = CLOCK) -> tuple[Box, bool]:
-    """Large, on the left: the year or the day of the row that came last; when a row is pointed out, that one's. Under it, from
-    when to when the rows are. Where it stands, and whether it ticks through every year."""
+    """Large, on the left: the year or the day of the row that came last, and under it from when to when the rows are. When a
+    row is pointed out that is not the last one, all of them stay in sight and the date of one would be wrong for the others:
+    then the time they cover takes its place, and the row says its own. Where it stands, and whether every year ticks."""
     names = p.s.names
     size = min(most, (words[2] - words[0]) / max(p.wide(n, 1.0, True) for n in names))
     low = words[3] - 60
     period = _period(names)
+    over = p.when.marks[0] + 2 if p.s.marks and not _is_last(p) else None
     if names[0] != names[-1] and p.wide(period, AXIS) <= words[2] - words[0]:
-        p.text(period, AXIS, words[0] + 2, low + 1.45 * AXIS, "quiet")
+        small = p.text(period, AXIS, words[0] + 2, low + 1.45 * AXIS, "quiet")
+        if over is not None:
+            small["on"][1] = int(over)
     if low - 0.8 * size < words[1]:
         raise ValueError("the title and the note leave no room for the year. Make them shorter")
     rows = list(zip(names, come))
@@ -157,11 +163,21 @@ def clock(p: Page, words: Box, come: list[float], most: float = CLOCK) -> tuple[
             for y in range(int(first), int(last) + 1)
         ]
     frames: list[tuple[str, float]] = []
-    for n, f in [*rows, *((names[m["k"]], f) for m, f in zip(p.s.marks, (f + 2 for f in p.when.marks)))]:
+    for n, f in rows:
         if not frames or frames[-1][0] != n:
             frames.append((n, max(0.0, float(math.floor(f)))))
+    before = len(p.nodes)
     p.ticker([n for n, _ in frames], [f for _, f in frames], size, words[0], low, 0.0)
+    if over is not None:
+        for n in p.nodes[before:]:
+            n["on"][1] = min(n["on"][1], int(over))
+        big = min(size, (words[2] - words[0]) / p.wide(period, 1.0, True))
+        p.text(period, big, words[0], low, bold=True)["on"][0] = int(over)
     return p.texts[-1], ticks
+
+
+def _is_last(p: Page) -> bool:
+    return all(p.s.names[m["k"]] == p.s.names[-1] for m in p.s.marks)
 
 
 def told(p: Page, k: int, m: dict) -> tuple[str, str, dict]:
@@ -172,7 +188,7 @@ def told(p: Page, k: int, m: dict) -> tuple[str, str, dict]:
     s, more = p.s, [m["label"]] if m.get("label") else []
     if (column := p.doc.get("name")) and not more:
         more = [s.table.text(s.rows[k], column)]
-    when = [s.names[k]] if len(s.marks) > 1 else []  # one alone has its date in large beside it
+    when = [] if _is_last(p) else [s.names[k]]  # the last one has its date in large beside it
     if s.y:
         fmt = p.format()
         what = [] if fmt["before"] or fmt["after"] else [s.y[0]]  # a figure without a unit says nothing by itself
@@ -180,13 +196,17 @@ def told(p: Page, k: int, m: dict) -> tuple[str, str, dict]:
     if s.reach:
         fmt = {"before": "", "after": " km", "decimals": s.decimals(s.reach), "group": False}
         far = s.table.number(s.rows[k], s.reach) or 0.0
-        return digits({"format": fmt}, far), ", ".join(["from its middle", *more]), {"column": s.reach, "format": fmt}
+        return (
+            digits({"format": fmt}, far),
+            ", ".join(["reach from its middle", *more, *when]),
+            {"column": s.reach, "format": fmt},
+        )
     return s.names[k], more[0] if more else s.x, {}
 
 
 def flat(p: Page) -> None:
     s = p.s
-    words, box = beside(p, 0.30, 300)
+    words, box = beside(p, 0.30, 250)
     if not p.tall:
         box = (box[0], box[1], p.w - 0.03 * p.w, p.area[3])
     lon, lat = ([s.table.number(r, c) or 0.0 for r in s.rows] for c in (s.lon, s.lat))
@@ -241,6 +261,7 @@ def flat(p: Page) -> None:
     for m, f in zip(s.marks, p.when.marks):
         shown.add(m["k"])
         others = np.array([k not in shown for k in order])
+        now = np.where(others, now, size)
         forms.append(form(now, np.where(others, np.maximum(back, BACK), 0.0), f, "io"))
     p.shapes["place"] = [["paper", [[1.18 * v for v in disc(28)]]], ["mark", [disc(28)]]]
     node = p.add(
@@ -255,7 +276,7 @@ def flat(p: Page) -> None:
     )
     for n, k in enumerate(order):
         p.stands_for(
-            node, "spot", k, s.lat, copy=n, come=come[n], fades=bool(p.doc.get("trail") and s.y), frame=min(max(0.0, come[n]) + d + 1, p.when.frames - 1.0), gone=gone[n])  # fmt: skip
+            node, "spot", k, s.lat, copy=n, come=come[n], fades=bool(p.doc.get("trail") and s.y), frame=min(max(0.0, come[n]) + d + 1, p.when.frames - 1.0), gone=math.inf if k in shown else gone[n])  # fmt: skip
     p.scale = {"middle": world.middle, "one": world.one, "dx": world.dx, "dy": world.dy}
     p.happens("start", f0)
     dots = [(x - z / 2 - 6, y - z / 2 - 6, x + z / 2 + 6, y + z / 2 + 6) for (x, y), z in zip(at.tolist(), now.tolist()) if z > 0]
@@ -302,6 +323,36 @@ def turning(lon: np.ndarray, lat: np.ndarray, end: tuple[float, float]) -> tuple
     return (end[0] - 220, tilt(end[1]) / 3), (end[0], tilt(end[1]))
 
 
+def _lift(p: Page) -> float:
+    """Upright, the place is seen a little above the middle of the ball, which can be larger then."""
+    return 20.0 if p.tall else 0.0
+
+
+def closer(
+    p: Page, words: Box, box: Box, r: float, lon: np.ndarray, lat: np.ndarray, k: int
+) -> tuple[float, float, float] | None:  # fmt: skip
+    """Places that lie together are seen from nearer: the ball runs out of the frame, with the place it ends on in the middle of
+    what can be seen and every other one in sight. Its middle and radius; None when they lie too far apart for that."""
+    from ..play import seen_from  # noqa: PLC0415
+
+    at = seen_from(lon, lat, float(lon[k]), float(lat[k]) - _lift(p))
+    if (at[:, 2] < 0.5).any():
+        return None
+    low = p.foot if p.tall else p.area[3]
+    top, right = (words[3] + 50, p.w) if p.tall else (0.0, p.w)
+    best = None
+    for big in np.linspace(2.2 if p.tall else 1.9, 1.15, 20) * r:
+        if p.tall:  # its upper edge under the words, the rest runs down behind the captions
+            x, y = p.w / 2, top + big
+        else:  # its left edge beside the words
+            x, y = max(box[0] + big, (box[0] + p.w) / 2), 0.46 * low
+        spots = at[:, :2] * big + (x, y)
+        if (spots > (box[0] + 40, top + 40)).all() and (spots < (right - 60, low - 50)).all():
+            best = (x, y, float(big))
+            break
+    return best
+
+
 def _beside_the_date(p: Page, value: str, name: str, words: Box, date: Box, f: float, size: float) -> list[dict]:
     """What is told about a place, with its date and clear of the globe; nothing when there is no room."""
     big = size * (0.86 if p.tall else 1.0)
@@ -328,14 +379,17 @@ def globe(p: Page) -> None:
     top = box[1] if p.tall else 0.04 * p.h
     r = min((box[2] - box[0]) / 2, ((p.foot if p.tall else p.area[3]) - top) / 2)
     x, y = (box[0] + box[2]) / 2, top + r
+    k = s.marks[0]["k"] if s.marks else len(s.rows) - 1
     lon, lat = (np.array([s.table.number(row, c) or 0.0 for row in s.rows]) for c in (s.lon, s.lat))
     reach = [s.table.number(row, p.doc["reach"]) or 0.0 for row in s.rows] if "reach" in p.doc else [0.0] * len(s.rows)
     size = [0.8 * v for v in sizes(p)]
     come, gone = timeline(p)
     date, _ = clock(p, words, come, 62.0 if p.tall else CLOCK)
     told_ = {m["k"] for m in s.marks}
-    k = s.marks[0]["k"] if s.marks else len(s.rows) - 1
     (lon0, lat0), (lon1, lat1) = turning(lon, lat, (float(lon[k]), float(lat[k])))
+    if near := closer(p, words, box, r, lon, lat, k):
+        x, y, r = near
+        lat0, lat1 = float(lat[0]) - _lift(p), float(lat[k]) - _lift(p)
     order = sorted(range(len(s.rows)), key=lambda n: n in told_)  # what is pointed out lies on top
     lon, lat, reach, size, come, gone = ([v[n] for n in order] for v in (lon.tolist(), lat.tolist(), reach, size, come, gone))
     f0, f1 = p.spans[0]
@@ -359,6 +413,7 @@ def globe(p: Page) -> None:
             "told": [int(n in told_) for n in order], "dur": p.when.fr(GROW_S), "small": (1 if s.y else SMALL) if p.doc.get("trail") else 0,
         },
     })  # fmt: skip
+    p.nodes.insert(0, p.nodes.pop())  # everything that is written lies on it
     for n, row in enumerate(order):
         p.stands_for(node, "ball", row, s.lat, copy=n)
     p.happens("start", f0)
@@ -366,7 +421,7 @@ def globe(p: Page) -> None:
 
     last = p.when.frames - 1
     spots = globe_spots(node, {"x": x, "y": y, "s": r, "lon": lon1, "lat": lat1}, last)
-    p.ring(float(spots[-1, 0]), float(spots[-1, 1]), f1, None, 1.3 * max(PLAIN, size[-1]))
+    p.ring(float(spots[-1, 0]), float(spots[-1, 1]), f1, None, 1.1 * max(PLAIN, size[-1]))
     if not s.marks:
         return
     f = p.when.marks[0]
