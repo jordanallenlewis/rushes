@@ -42,6 +42,7 @@ BOX_PAD = 0.22  # libass BorderStyle 3 padding, as a share of the font size
 FACE_PAD = 0.01  # a face box is grown by this much of the frame on every side
 FACE_SLACK = 0.25  # a face sample counts for a cue within this many seconds of it
 EPS = 1e-9
+SEAM_S = 0.01  # caption times are whole milliseconds, clip times are not: less than this is no time together (a frame is more)
 SIDE = 0.05  # a cue shifted sideways keeps this much of the frame width clear at the edge
 GAP = 0.01  # and this much between it and the overlay it steps around
 NARROW = (0.8, 0.65, 0.5)  # a pinned cue that cannot step aside rewraps at these shares of its longest row
@@ -51,6 +52,12 @@ TEXT_SIDE = 0.55  # a measured box's clearance left and right of the ink, as a s
 EDGE_STRONG = 32  # gradient magnitude (0..255) that counts as an edge pixel in the busy-UI measure
 
 Box = tuple[float, float, float, float]
+
+
+def together(t0: float, t1: float, a: float, b: float) -> bool:
+    """Whether a caption ``[t0, t1)`` and a clip ``[a, b)`` show together: longer than the rounding of their times. The one
+    rule wherever a caption is held against a clip's time."""
+    return min(t1, b) - max(t0, a) > SEAM_S
 
 
 def _lines(cue: dict) -> list[str]:
@@ -406,7 +413,7 @@ def place_cues(
     for ci, c in enumerate(cues):
         t0, t1 = float(c["t0"]), float(c["t1"])
         ov_boxes, face_boxes = _overlay_boxes(overlays, t0, t1), _face_boxes(faces, t0, t1)
-        if auto and any(a < t1 and t0 < b for a, b in pinned or []):
+        if auto and any(together(t0, t1, a, b) for a, b in pinned or []):
             p = _pinned(c, ci, default, ov_boxes, face_boxes, cfg, W, H, rewrap)
             info = activity(t0, t1, p["box"]) if activity is not None else {}
             luma = info.get("luma")

@@ -3,13 +3,14 @@
 import shutil
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from PIL import Image
 
 import rushes
 from rushes.broll_text import MAX_LIFT, lift_for_text, sample_offsets, span_text, text_in_frame, text_overlap
-from rushes.captions_place import cue_box
+from rushes.captions_place import cue_box, place_cues
 from rushes.screen import tesseract_available
 from rushes.stages.qa import caption_broll_text_gate
 
@@ -362,6 +363,64 @@ def test_a_cue_over_two_clips_keeps_clear_of_the_text_of_both():
     cues = [placed(10.5, 11.5)]
     lift_for_text(cues, spans, text, lambda a, b: [], CFG, W, H)
     assert cues[0]["slot"] == "bottom" and "warning" in cues[0]
+
+
+HEADLINE = [(0.2, 0.1, 0.6, 0.04)]
+LOW = [(0.25, y / 100, 0.5, 0.02) for y in range(48, 74, 4)]  # low and in the middle of a vertical frame
+
+
+def vertical(t0, t1):
+    c = {"t0": t0, "t1": t1, "lines": ["in intense", "rainfall"]}
+    return c | {"baseline": 0.708, "cx": 0.5, "box": cue_box(c, 0.708, VERTICAL, 1080, 1920)}
+
+
+def judged(cues, spans, texts):
+    """The slots, each cue held against the text of every clip that shows for a whole frame or more of it, and the gate."""
+    lower = {k: [b for b in t if b[1] > 0.45] for k, t in enumerate(texts)}
+    lift_for_text(cues, spans, lower, lambda a, b: [], VERTICAL, 1080, 1920, texts.__getitem__)
+    r = SimpleNamespace(gates={}, info={})
+    warnings = [c["warning"] for c in cues if c.get("warning")]
+    caption_broll_text_gate(r, {"placement": {"text_probe": "tesseract", "cues": cues, "warnings": warnings}})
+    for c in cues:
+        under = [k for k, s in enumerate(spans) if min(c["t1"], s["out1"]) - max(c["t0"], s["out0"]) > 0.016]
+        assert "warning" in c or not any(text_overlap(c["box"], texts[k]) for k in under), c
+    return [c["slot"] for c in cues], r.gates["caption_broll_text"]
+
+
+@pytest.mark.parametrize("fps", [24000 / 1001, 25.0, 30000 / 1001, 30.0, 60.0])
+def test_a_caption_that_starts_or_ends_at_a_seam_belongs_to_one_clip(fps):
+    """Caption times are whole milliseconds, clip times are not: at 12.033 the clip that ends at 12.033333 is over."""
+    at = lambda f: round(f / fps, 6)  # noqa: E731
+    for f in range(300, 360):
+        spans = [{"out0": at(f - 90), "out1": at(f)}, {"out0": at(f), "out1": at(f + 90)}]
+        after = vertical(round(f / fps, 3), round((f + 24) / fps, 3))
+        assert judged([after], spans, [HEADLINE, LOW]) == (["top"], True), f
+        before = vertical(round((f - 24) / fps, 3), round(f / fps, 3))
+        assert judged([before], spans, [LOW, HEADLINE]) == (["top"], True), f
+
+
+@pytest.mark.parametrize("fps", [24000 / 1001, 30.0])
+@pytest.mark.parametrize("fade", [1, 2, 6, 10])
+def test_a_caption_in_a_crossfade_keeps_clear_of_both_clips(fps, fade):
+    """Both clips show there, so the top has to be clear in both; the captions after it go to the top."""
+    for f in range(300, 330):
+        spans = [{"out0": (f - 90) / fps, "out1": (f + fade) / fps}, {"out0": f / fps, "out1": (f + 90) / fps}]
+        cues = [vertical(round(a / fps, 3), round(b / fps, 3)) for a, b in ((f + fade // 2, f + 24), (f + 26, f + 50))]
+        assert judged(cues, spans, [HEADLINE, LOW]) == (["bottom", "top"], True), f
+        assert "warning" in cues[0]
+        cues = [vertical(round((f + fade // 2) / fps, 3), round((f + 24) / fps, 3))]
+        assert judged(cues, spans, [[], LOW]) == (["top"], True), f
+
+
+def test_a_caption_after_the_last_clip_is_not_pinned_to_it():
+    face = {"samples": [{"t": 12.2, "box": (0.3, 0.8, 0.4, 0.2)}]}
+    cfg = {**CFG, "place": "auto", "candidates": [0.2]}
+    cue = {"t0": 12.033, "t1": 13.0, "lines": ["over the speaker"]}
+    clip = [(10.0, round(361 / 30, 6))]
+    (p,) = place_cues([cue], face, [], None, cfg, W, H, pinned=clip)
+    assert not p.get("pinned") and p["baseline"] == 0.2
+    (p,) = place_cues([cue | {"t0": 12.0}], face, [], None, cfg, W, H, pinned=clip)
+    assert p["pinned"], "one frame over the clip is over the clip"
 
 
 @pytest.mark.skipif(not (tesseract_available() and shutil.which("ffmpeg")), reason="needs tesseract and ffmpeg")

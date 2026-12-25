@@ -25,7 +25,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .captions_place import EPS, Box, cue_box, intersection
+from .captions_place import EPS, SEAM_S, Box, cue_box, intersection, together
 
 TEXT_REGION = 0.6  # only text whose bottom lies below this share of the frame height can meet the caption band
 TEXT_MARGIN = 0.012  # clearance kept between the caption box and the clip's text (share of the frame height)
@@ -137,7 +137,7 @@ def lift_for_text(
     cue keeps its place and carries a ``warning``. ``slot`` (``bottom``, ``lifted``, ``top``) and ``slot_why`` say what was chosen. Every cue over a span gets ``text_overlap`` (share of its box
     over the clip's text, after the lift). Returns the number of cues lifted."""
     default = float(cfg["position"])
-    over = lambda p, s: float(p["t0"]) < float(s["out1"]) and float(s["out0"]) < float(p["t1"])  # noqa: E731
+    over = lambda p, s: together(float(p["t0"]), float(p["t1"]), float(s["out0"]), float(s["out1"]))  # noqa: E731
     text, all_of = dict(text), {}
 
     def everything(k: int) -> list[Box]:
@@ -181,8 +181,8 @@ def lift_for_text(
     def within(p: dict, ks: list[int]) -> bool:  # the clips ``ks``, one after the other, cover the whole cue
         at = float(p["t0"])
         for a, b in sorted((float(spans[k]["out0"]), float(spans[k]["out1"])) for k in ks):
-            at = max(at, b) if a <= at + 0.05 else at
-        return at >= float(p["t1"]) - 0.05
+            at = max(at, b) if a <= at + SEAM_S else at
+        return at >= float(p["t1"]) - SEAM_S
 
     def top_clear(p: dict, k: int) -> bool:
         box = _top_box(p, cfg, W, H, top_margin)[1]
@@ -193,9 +193,9 @@ def lift_for_text(
         cues = [(i, p) for i, p in enumerate(placed) if over(p, spans[k])]
         if whole is None or all(fits(p, base) for _, p in cues):
             continue
-        # a cue that runs on over the speaker keeps out of the top: a face may be there. One that runs on over the next
-        # clip goes along when the top is clear there too
-        cues = [(i, p) for i, p in cues if within(p, [k]) or within(p, on := on_text(p)) and all(top_clear(p, j) for j in on)]
+        # a cue that runs on over the speaker keeps out of the top: a face may be there. One that also shows over another
+        # clip (the next one, or both in a crossfade) goes along when the top is clear there too
+        cues = [(i, p) for i, p in cues if within(p, on := on_text(p)) and all(top_clear(p, j) for j in on if j != k)]
         boxes = {i: _top_box(p, cfg, W, H, top_margin) for i, p in cues}
         if boxes and all(top_clear(p, k) for _, p in cues):
             tops[k] = boxes
