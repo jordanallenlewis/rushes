@@ -1,0 +1,1 @@
+The docs have a [threat model](https://github.com/jordanallenlewis/rushes/blob/main/docs/explanation/threat-model.md): what Rushes protects, what it does not, and for every guarantee the test that holds it.

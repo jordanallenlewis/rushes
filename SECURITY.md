@@ -21,16 +21,24 @@ In scope: the Rushes package, its CLI, the publishers (upload privacy handling i
 remote worker (`python -m rushes.worker`), `rushes serve` and the CI workflows. Out of scope: vulnerabilities in
 third-party tools Rushes calls (report those upstream; we will update the pin in `components/registry.yaml`).
 
+## What Rushes guarantees
+
+The [threat model](docs/explanation/threat-model.md) says what Rushes protects, from whom, and what it does not protect
+you from. Every guarantee there names the test that holds it.
+
 ## Design notes
 
 - Credentials are never stored in profiles: API keys come from environment variables named in the profile
   (`[llm] api_key_env`), YouTube OAuth tokens live in the user's config directory with mode 0600.
+- A key or token Rushes sends to a service is taken out of that service's answers, and out of the log, the events, the
+  JSON output and the JSON files of a run.
 - Uploads are private by default; privacy is always sent explicitly and read back after the upload.
 - The scan stage looks for secrets and personal data in what an edit keeps before anything is rendered.
 
 ## What can use the network
 
-An ordinary `rushes run` works without any network connection. These are all the things that can use one, and what sets
+An ordinary `rushes run` works without any network connection (the speech model is downloaded the first time it is
+needed). These are all the things that can use one, and what sets
 each of them off:
 
 | What | When | What is sent |
@@ -54,7 +62,8 @@ sign-in half done, is still told to the site, so that the sign-in ends there too
 well). The list that says which styles are real is signed;
 Rushes checks the signature, and every rule for a [shared style](docs/reference/shared-styles.md) again, on your computer.
 
-Rushes has no telemetry. Two libraries it uses do, in their newer releases, and Rushes keeps both quiet: ONNX Runtime
+Rushes sends no usage data. Anonymous [usage reports](docs/reference/telemetry.md) are prepared in the code and have no
+address to go to, so nothing is written or sent. Two libraries it uses do, in their newer releases, and Rushes keeps both quiet: ONNX Runtime
 reports usage to Microsoft unless `ORT_DISABLE_TELEMETRY=1` is set, so Rushes sets it (a value you set yourself is
 kept); MediaPipe reports usage to Google from 0.10.34 on and has no off switch, so Rushes installs 0.10.33.
 
