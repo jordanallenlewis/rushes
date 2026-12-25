@@ -16,6 +16,20 @@
     "say": "The other computer stopped, so this one does the rest. This can take longer."
    }
   ],
+  "engines/frames.py::say_before_start": [
+   {
+    "message": "Smoothing the skin will run on the processor, which can take far longer. Studio card cannot smooth skin yet: it needs the graphics filters.",
+    "say": "Smoothing the skin can take much longer, because Studio card doesn’t have the graphics filters yet."
+   },
+   {
+    "message": "Blurring the background will run on the processor, which can take far longer. This device has the graphics card for it, but not the graphics filters.",
+    "say": "Blurring the background can take much longer, because this computer doesn’t have the graphics filters yet."
+   },
+   {
+    "message": "Blurring the background will run on the processor, which can take far longer. This device has the graphics card for it, but not the graphics filters. Studio card cannot blur the background yet: it needs the graphics filters. Den PC cannot blur the background yet: it needs the graphics filters.",
+    "say": "Blurring the background can take much longer, because this computer, Studio card and Den PC don’t have the graphics filters yet."
+   }
+  ],
   "engines/matte.py::_vram_batch": [
    {
     "message": "matte on the remote GPU: batch 1: this model needs about 5200 MiB a frame, 4100 MiB free",
@@ -101,6 +115,16 @@
    {
     "message": "Studio PC cannot run matte/birefnet on a graphics card. This step runs without it.",
     "say": "Studio PC can’t do this on its graphics card, so this step runs without it."
+   }
+  ],
+  "engines/remote.py::_needs_filters": [
+   {
+    "message": "Studio PC cannot smooth skin yet: it needs the graphics filters. This step runs without it.",
+    "say": "Studio PC doesn’t have the graphics filters yet, so this step runs without it."
+   },
+   {
+    "message": "Studio PC cannot blur the background yet: it needs the graphics filters. This step runs without it.",
+    "say": "Studio PC doesn’t have the graphics filters yet, so this step runs without it."
    }
   ],
   "engines/remote.py::_pool": [
@@ -276,16 +300,160 @@
   ],
   "features.py::message": [
    {
+    "message": "expected feature 'moves' was not used in this run (qa.expect_features); see out/features.json for what was",
+    "say": "Your profile asks for camera moves, but this video has none."
+   },
+   {
+    "message": "expected feature 'moves.push-in' was not used in this run (qa.expect_features); see out/features.json for what was",
+    "say": "Your profile asks for the camera move “push-in”, but this video doesn’t have it."
+   },
+   {
+    "message": "expected feature 'dissolves' was not used in this run (qa.expect_features); see out/features.json for what was",
+    "say": "Your profile asks for soft cuts, but this video has none."
+   },
+   {
     "message": "expected feature 'broll' was not used in this run (qa.expect_features); see out/features.json for what was",
     "say": "Your profile asks for supporting clips, but this video has none."
    },
    {
-    "message": "expected feature 'moves.push-in' was not used in this run (qa.expect_features); see out/features.json for what was",
-    "say": "Your profile asks for camera moves, but this video has none."
+    "message": "expected feature 'broll.inserts' was not used in this run (qa.expect_features); see out/features.json for what was",
+    "say": "Your profile asks for supporting clips, but this video has none."
    },
    {
-    "message": "expected feature 'confetti' is not a known feature (qa.expect_features; known: moves, music)",
-    "say": "Your profile asks for confetti, but this video has none."
+    "message": "expected feature 'broll.footage' was not used in this run (qa.expect_features); see out/features.json for what was",
+    "say": "Your profile asks for supporting clips with footage, but this video has none."
+   },
+   {
+    "message": "expected feature 'broll.data' was not used in this run (qa.expect_features); see out/features.json for what was",
+    "say": "Your profile asks for supporting clips with data, but this video has none."
+   },
+   {
+    "message": "expected feature 'cards' was not used in this run (qa.expect_features); see out/features.json for what was",
+    "say": "Your profile asks for source cards, but this video has none."
+   },
+   {
+    "message": "expected feature 'graphics' was not used in this run (qa.expect_features); see out/features.json for what was",
+    "say": "Your profile asks for graphics, but this video has none."
+   },
+   {
+    "message": "expected feature 'graphics.lower-third' was not used in this run (qa.expect_features); see out/features.json for what was",
+    "say": "Your profile asks for the graphic “lower-third”, but this video doesn’t have it."
+   },
+   {
+    "message": "expected feature 'chapter_strip' was not used in this run (qa.expect_features); see out/features.json for what was",
+    "say": "Your profile asks for the chapter strip, but this video doesn’t have it."
+   },
+   {
+    "message": "expected feature 'layout' was not used in this run (qa.expect_features); see out/features.json for what was",
+    "say": "Your profile asks for changes between you and your screen, but this video has none."
+   },
+   {
+    "message": "expected feature 'layout.screen' was not used in this run (qa.expect_features); see out/features.json for what was",
+    "say": "Your profile asks for parts that show your screen, but this video has none."
+   },
+   {
+    "message": "expected feature 'layout.appearances' was not used in this run (qa.expect_features); see out/features.json for what was",
+    "say": "Your profile asks for parts that show you full screen, but this video has none."
+   },
+   {
+    "message": "expected feature 'camoverlay' was not used in this run (qa.expect_features); see out/features.json for what was",
+    "say": "Your profile asks for the camera card, but this video doesn’t have it."
+   },
+   {
+    "message": "expected feature 'music' was not used in this run (qa.expect_features); see out/features.json for what was",
+    "say": "Your profile asks for music, but this video has none."
+   },
+   {
+    "message": "expected feature 'music.bed' was not used in this run (qa.expect_features); see out/features.json for what was",
+    "say": "Your profile asks for music, but this video has none."
+   },
+   {
+    "message": "expected feature 'music.where' was not used in this run (qa.expect_features); see out/features.json for what was",
+    "say": "Your profile asks for music, but this video has none."
+   },
+   {
+    "message": "expected feature 'ambience' was not used in this run (qa.expect_features); see out/features.json for what was",
+    "say": "Your profile asks for background sound, but this video has none."
+   },
+   {
+    "message": "expected feature 'sfx' was not used in this run (qa.expect_features); see out/features.json for what was",
+    "say": "Your profile asks for sound effects, but this video has none."
+   },
+   {
+    "message": "expected feature 'captions' was not used in this run (qa.expect_features); see out/features.json for what was",
+    "say": "Your profile asks for captions, but this video has none."
+   },
+   {
+    "message": "expected feature 'captions.mode' was not used in this run (qa.expect_features); see out/features.json for what was",
+    "say": "Your profile asks for captions, but this video has none."
+   },
+   {
+    "message": "expected feature 'captions.cues' was not used in this run (qa.expect_features); see out/features.json for what was",
+    "say": "Your profile asks for captions, but this video has none."
+   },
+   {
+    "message": "expected feature 'captions.emphasis' was not used in this run (qa.expect_features); see out/features.json for what was",
+    "say": "Your profile asks for highlighted words in the captions, but this video has none."
+   },
+   {
+    "message": "expected feature 'captions.burned' was not used in this run (qa.expect_features); see out/features.json for what was",
+    "say": "Your profile asks for captions in the picture, but this video has none."
+   },
+   {
+    "message": "expected feature 'picture' was not used in this run (qa.expect_features); see out/features.json for what was",
+    "say": "Your profile asks for changes to the picture, but this video has none."
+   },
+   {
+    "message": "expected feature 'picture.matte' was not used in this run (qa.expect_features); see out/features.json for what was",
+    "say": "Your profile asks for a cut-out of you, but this video doesn’t have it."
+   },
+   {
+    "message": "expected feature 'picture.skin' was not used in this run (qa.expect_features); see out/features.json for what was",
+    "say": "Your profile asks for skin smoothing, but this video has none."
+   },
+   {
+    "message": "expected feature 'picture.bokeh' was not used in this run (qa.expect_features); see out/features.json for what was",
+    "say": "Your profile asks for background blur, but this video has none."
+   },
+   {
+    "message": "expected feature 'picture.grade' was not used in this run (qa.expect_features); see out/features.json for what was",
+    "say": "Your profile asks for colour changes, but this video has none."
+   },
+   {
+    "message": "expected feature 'picture.denoise' was not used in this run (qa.expect_features); see out/features.json for what was",
+    "say": "Your profile asks for noise removal in the picture, but this video has none."
+   },
+   {
+    "message": "expected feature 'picture.pip' was not used in this run (qa.expect_features); see out/features.json for what was",
+    "say": "Your profile asks for your camera in a corner, but this video doesn’t have it."
+   },
+   {
+    "message": "expected feature 'intro' was not used in this run (qa.expect_features); see out/features.json for what was",
+    "say": "Your profile asks for the intro, but this video doesn’t have it."
+   },
+   {
+    "message": "expected feature 'outro' was not used in this run (qa.expect_features); see out/features.json for what was",
+    "say": "Your profile asks for the outro, but this video doesn’t have it."
+   },
+   {
+    "message": "expected feature 'chapters' was not used in this run (qa.expect_features); see out/features.json for what was",
+    "say": "Your profile asks for chapters, but this video has none."
+   },
+   {
+    "message": "expected feature 'picture.sparkle' was not used in this run (qa.expect_features); see out/features.json for what was",
+    "say": "Your profile asks for “picture.sparkle”, but I don’t know this feature. Check its name in the profile."
+   },
+   {
+    "message": "expected feature 'confetti' is not a known feature (qa.expect_features; known: moves, dissolves, broll, cards, graphics, chapter_strip, layout, camoverlay, music, ambience, sfx, captions, picture, intro, outro, chapters, thumbnails, shorts, titles)",
+    "say": "Your profile asks for “confetti”, but I don’t know this feature. Check its name in the profile."
+   },
+   {
+    "message": "expected feature 'cam overlay' is not a known feature (qa.expect_features; known: moves, dissolves, broll, cards, graphics, chapter_strip, layout, camoverlay, music, ambience, sfx, captions, picture, intro, outro, chapters, thumbnails, shorts, titles)",
+    "say": "Your profile asks for “cam overlay”, but I don’t know this feature. Check its name in the profile."
+   },
+   {
+    "message": "expected feature \"the host's card\" is not a known feature (qa.expect_features; known: moves, dissolves, broll, cards, graphics, chapter_strip, layout, camoverlay, music, ambience, sfx, captions, picture, intro, outro, chapters, thumbnails, shorts, titles)",
+    "say": "Your profile asks for “the host's card”, but I don’t know this feature. Check its name in the profile."
    }
   ],
   "pipeline.py::run": [
@@ -368,7 +536,7 @@
     "say": "I used the built-in renderer. Check how the graphics look."
    },
    {
-    "message": "graphics: graphics/cinetic does not draw this card; using the built-in renderer",
+    "message": "graphics: graphics/cinetic does not draw quote-card cards; using the built-in renderer",
     "say": "I used the built-in renderer. Check how the graphics look."
    },
    {
@@ -417,6 +585,18 @@
    {
     "message": "Storyboard: 5 of 5 parts as approved. 2 could not be told in the finished video.",
     "say": "5 of 5 storyboard parts are as you approved. I couldn’t check 2 things."
+   },
+   {
+    "message": "Storyboard: 2 of 2 parts as approved. Chapters: the video is too short for chapters.",
+    "say": "2 of 2 storyboard parts are as you approved. Not as you approved: the chapters."
+   },
+   {
+    "message": "Storyboard: 1 of 3 parts as approved. Part 1: no still. Part 3: no still. Music: no track fits. Names: one name is spelled as heard. 1 could not be told in the finished video.",
+    "say": "1 of 3 storyboard parts is as you approved. Look at parts 1 and 3. Not as you approved: the music and the spelling of names. I couldn’t check 1 thing."
+   },
+   {
+    "message": "Storyboard: 2 of 2 parts as approved. The room for the end card: there is none. What else is shown: a card was added. Music and the sound of the place: no track fits.",
+    "say": "2 of 2 storyboard parts are as you approved. Not as you approved: the room for the end card, what else is shown and the background sound."
    }
   ],
   "stages/render.py::_remote_delivery": [
@@ -569,6 +749,27 @@
    "engines/matte.py::_warn",
    "engines/matte_birefnet.py::birefnet",
    "thumbs/cutout.py::_run_matte"
-  ]
+  ],
+  "engines/processors.py::Processors.of": [
+   "engines/processors.py::Processors.run"
+  ],
+  "engines/select.py::select": [
+   "engines/select.py::_chosen_gpu_gone",
+   "hardware.py::where_problem",
+   "engines/remote.py::_unused",
+   "engines/remote.py::RemoteEngine._lose",
+   "engines/remote.py::RemoteEngine._full",
+   "engines/remote.py::RemoteEngine._transfer"
+  ],
+  "stages/cards.py::cards": [
+   "closed.py::warning"
+  ],
+  "stages/graphics.py::_backdrop": [
+   "closed.py::warning"
+  ],
+  "stages/graphics.py::_cards": [
+   "closed.py::warning"
+  ],
+  "stages/qa.py::tools_family": "a tool, a job and what happened (toolreport.line): each job is held by test_every_job_of_the_tool_report_is_on_the_list"
  }
 }

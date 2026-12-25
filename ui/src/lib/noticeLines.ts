@@ -3,11 +3,12 @@
 // tests/data/notices.json lists every notice the stages can write with its sentence, or why it is left out: a new notice
 // needs a line there (tests/test_notice_words.py) and a rule here (ui/tests/unit/notice-lines.test.ts).
 import { fmtTime, type RunView } from './runModel';
+import type { FailedCheck } from './types';
 
 export type RunNotice = RunView['notices'][number];
 type Say = string | ((m: RegExpMatchArray) => string | null);
-/** `check`: the final check that says the same when it is listed there. */
-interface Rule { on: RegExp; say: Say | null; check?: string }
+/** `check`: the final check that says the same when it is listed there; `about`: only when its sentence names the first group. */
+interface Rule { on: RegExp; say: Say | null; check?: string; about?: true }
 
 const many = (n: string | number, one: string, more = one + 's') => `${n} ${Number(n) === 1 ? one : more}`;
 const and = (list: string[]) => (list.length < 2 ? list.join('') : `${list.slice(0, -1).join(', ')} and ${list.at(-1)}`);
@@ -26,11 +27,25 @@ const JOBS: Record<string, [what: string, look: string]> = {
   'generated B-roll': ['making supporting clips', 'Check those clips.'],
   thumbnails: ['the thumbnails', 'Check how they look.'],
 };
-/** What rushes.features calls the parts of a video, where its own word would not do. */
+/** What rushes.features calls the parts of a video (`section` or `section.part`), in plain words. */
 const FEATURES: Record<string, string> = {
-  moves: 'camera moves', dissolves: 'soft cuts', broll: 'supporting clips', cards: 'source cards', chapter_strip: 'the chapter strip',
-  camoverlay: 'the camera card', ambience: 'background sound', sfx: 'sound effects', intro: 'the intro', outro: 'the outro',
+  moves: 'camera moves', dissolves: 'soft cuts', cards: 'source cards', graphics: 'graphics', chapter_strip: 'the chapter strip',
+  broll: 'supporting clips', 'broll.inserts': 'supporting clips', 'broll.footage': 'supporting clips with footage', 'broll.data': 'supporting clips with data',
+  layout: 'changes between you and your screen', 'layout.screen': 'parts that show your screen', 'layout.appearances': 'parts that show you full screen',
+  camoverlay: 'the camera card', music: 'music', 'music.bed': 'music', 'music.where': 'music', ambience: 'background sound', sfx: 'sound effects',
+  captions: 'captions', 'captions.mode': 'captions', 'captions.cues': 'captions', 'captions.emphasis': 'highlighted words in the captions', 'captions.burned': 'captions in the picture',
+  picture: 'changes to the picture', 'picture.matte': 'a cut-out of you', 'picture.skin': 'skin smoothing', 'picture.bokeh': 'background blur',
+  'picture.grade': 'colour changes', 'picture.denoise': 'noise removal in the picture', 'picture.pip': 'your camera in a corner',
+  intro: 'the intro', outro: 'the outro', chapters: 'chapters',
 };
+/** Sections whose parts are kinds with names of their own (`moves.push-in`). */
+const KINDS: Record<string, string> = { moves: 'the camera move', graphics: 'the graphic' };
+/** What rushes.storyboard.check calls a difference of the whole video (WHOLE), in a sentence. */
+const WHOLE: Record<string, string> = {
+  Chapters: 'the chapters', 'The room for the end card': 'the room for the end card', 'What else is shown': 'what else is shown',
+  Names: 'the spelling of names', 'Music and the sound of the place': 'the background sound', Music: 'the music',
+};
+const WHOLE_LINE = new RegExp(`(?:^|\\.) (${Object.keys(WHOLE).join('|')}): `, 'g');
 /** Why a paired computer did no part of a step (rushes.engines.remote.left_out). */
 const AWAY: [RegExp, (name: string) => string][] = [
   [/^(.+?) does not have the models? /, (n) => `${n} is missing a model`],
@@ -38,6 +53,7 @@ const AWAY: [RegExp, (name: string) => string][] = [
   [/^(.+?) does not answer \(/, (n) => `${n} didn’t answer`],
   [/^(.+?) runs another (?:Rushes version|version of )/, (n) => `${n} has another version of Rushes`],
   [/^The graphics card of (.+?) is switched off/, (n) => `The graphics card of ${n} is switched off`],
+  [/^(.+?) cannot (?:smooth skin|blur the background) yet: it needs the graphics filters/, (n) => `${n} doesn’t have the graphics filters yet`],
   [/^(.+?) cannot run .+ on a graphics card/, (n) => `${n} can’t do this on its graphics card`],
   [/^(.+?) would make other pictures than /, (n) => `Pictures from ${n} would look a little different`],
   [/^Sending the recording to (.+?) takes longer/, (n) => `Sending the recording to ${n} takes too long`],
@@ -51,10 +67,10 @@ const REPAIRED: Record<string, string> = { audio: 'the sound', edges: 'the start
 
 const RULES: Rule[] = [
   // the picture
-  { on: /no face track on piece \d+/i, say: 'I lost track of your face, so the camera stays still here.' },
-  { on: /no face track/i, say: 'I couldn’t follow your face, so I skipped the camera moves that depend on it.' },
-  { on: /no camera moves/i, say: 'I kept the framing still.' },
-  { on: /no headroom/, say: 'I kept the picture still to avoid cutting off the top of your head.' },
+  { on: /^no face track on piece \d+/, say: 'I lost track of your face, so the camera stays still here.' },
+  { on: /^no face track/, say: 'I couldn’t follow your face, so I skipped the camera moves that depend on it.' },
+  { on: /^no camera moves/, say: 'I kept the framing still.' },
+  { on: /^no headroom/, say: 'I kept the picture still to avoid cutting off the top of your head.' },
   { on: /^analyze: no face engine/, say: 'I couldn’t look for faces, because a model is missing. The camera can’t follow you.' },
   { on: /^skin passes every piece through unretouched/, say: 'I left the skin as it is, because a model is missing.' },
   { on: /^The light in this recording was measured by an older Rushes/, say: 'I didn’t even out dark and bright parts, because the light was measured by an older version.' },
@@ -75,7 +91,7 @@ const RULES: Rule[] = [
   { on: /^Could not read camera signs/, say: 'I couldn’t read the signs in the picture, so names are spelled as I heard them.' },
   { on: /^Camera signs supplied (\d+) spelling corrections/, say: (m) => (m[1] === '0' ? null : `I corrected ${many(m[1], 'word')} in the transcript from signs in the picture.`) },
   { on: /^The recording's sound is silent/, say: 'The recording is silent, so there are no words to read.' },
-  { on: / has no sound track: it is edited as a silent video/, say: 'The recording has no sound, so I edited it as a silent video.' },
+  { on: /^(?!Storyboard: |expected feature ).+ has no sound track: it is edited as a silent video\.$/, say: 'The recording has no sound, so I edited it as a silent video.' },
 
   // cards, graphics and scenes
   { on: /^cards: https?:\/\/([^/\s]+)\S* skipped \(/, say: (m) => `I left out the source card for ${m[1]}, because I couldn’t show the page.` },
@@ -83,7 +99,7 @@ const RULES: Rule[] = [
   { on: /^cards: .+ is not installed; (\d+) browser source card/, say: (m) => `I left out ${many(m[1], 'source card')}, because the browser that draws them is missing.` },
   { on: /^cards: graphics engine unavailable; (\d+) source card/, say: (m) => `I left out ${many(m[1], 'source card')}, because I couldn’t draw them.` },
   { on: /^graphics: off,/, say: 'I couldn’t draw the cards for this video.' },
-  { on: /using the built-in renderer/, say: 'I used the built-in renderer. Check how the graphics look.' },
+  { on: /^graphics: .+; using the built-in renderer$/, say: 'I used the built-in renderer. Check how the graphics look.' },
   { on: /^graphics: .+: brand (?:card colour|accent) /, say: 'I didn’t use your brand colour on a card, because its text would be hard to read.' },
   { on: /^graphics: no LUMEN backdrop/, say: 'I couldn’t draw the moving background, so full-screen cards have a plain one.' },
   { on: /^graphics: credit not shown/, say: 'I left out the credit line, because it is too long for the screen.' },
@@ -104,28 +120,38 @@ const RULES: Rule[] = [
   // the storyboard and the checks
   { on: /^storyboard: part (\d+) does not fit the recording/, say: (m) => `Part ${m[1]} of the storyboard doesn’t fit the recording.` },
   { on: /^Storyboard: (\d+) of (\d+) parts as approved\.(.*)$/s, check: 'storyboard_match', say: (m) => {
-    const parts = [...new Set([...m[3].matchAll(/(?:^|\. | )Part (\d+): /g)].map((x) => x[1]))];
-    const unsure = m[3].match(/ (\d+) could not be told in the finished video/)?.[1];
+    const text = m[3].replace(/"[^"]*"/g, '""'); // a card's title may read like a line of its own
+    const parts: string[] = [...new Set([...text.matchAll(/(?:^|\.) Part (\d+): /g)].map((x) => x[1]))];
+    const whole = [...new Set([...text.matchAll(WHOLE_LINE)].map((x) => WHOLE[x[1]]))];
+    if (parts.length && parts.length < Number(m[2]) - Number(m[1])) parts.push('the rest'); // a very long notice is cut
+    const unsure = text.match(/ (\d+) could not be told in the finished video/)?.[1];
     return [`${m[1]} of ${many(m[2], 'storyboard part')} ${m[1] === '1' ? 'is' : 'are'} as you approved.`,
-      parts.length ? `Look at ${parts.length === 1 ? 'part' : 'parts'} ${and(parts)}.` : m[1] !== m[2] ? 'Look at the rest.' : '', unsure ? `I couldn’t check ${many(unsure, 'thing')}.` : ''].filter(Boolean).join(' ');
+      parts.length ? `Look at ${parts.length === 1 ? 'part' : 'parts'} ${and(parts)}.` : m[1] !== m[2] ? 'Look at the rest.' : '',
+      whole.length ? `Not as you approved: ${and(whole)}.` : '', unsure ? `I couldn’t check ${many(unsure, 'thing')}.` : ''].filter(Boolean).join(' ');
   } },
   { on: /^QA repaired (.+) automatically/, say: (m) => `The final check found a problem with ${and(m[1].split(', ').map((x) => REPAIRED[x] ?? x))}. I repaired it and I’m checking again.` },
-  { on: /^expected feature '([\w-]+)(?:\.[^']*)?' (?:was not used|is not a known feature)/, check: 'expect_features', say: (m) => `Your profile asks for ${FEATURES[m[1]] ?? m[1].replaceAll('_', ' ')}, but this video has none.` },
-  { on: new RegExp(`^(${Object.keys(JOBS).join('|')}): .+ is not ready; `), say: (m) => tool(m[1]) },
-  { on: new RegExp(`^(?:first_choice: )?[^:]+: (${Object.keys(JOBS).join('|')}): `), check: 'first_choice', say: (m) => tool(m[1]) },
+  { on: /^expected feature (['"])(.+)\1 (?:was not used in this run|is not a known feature) \(/s, say: (m) => missing(m[2]) },
+  { on: new RegExp(`^(${Object.keys(JOBS).join('|')}): .+ is not ready; `), check: 'first_choice', about: true, say: (m) => tool(m[1]) },
+  { on: new RegExp(`^(?:first_choice: )?[^:]+: (${Object.keys(JOBS).join('|')}): `), check: 'first_choice', about: true, say: (m) => tool(m[1]) },
 
   // the model
   { on: /^(?:co-pilot|critic): /, say: 'The AI model isn’t ready, so nobody looked at the edit a second time.' },
   { on: /^(.+): not done by a model, because .+ What the rules decide stands\./, say: (m) => `The AI model had no room for this job: ${m[1][0].toLowerCase()}${m[1].slice(1)}. I followed fixed rules instead.` },
 
   // which computer does the work
+  { on: /^(Smoothing the skin|Blurring the background) will run on the processor, which can take far longer\. (.+)$/s, say: (m) => {
+    const own = /^This device has the graphics card for it, but not the graphics filters\. ?/;
+    const who = [...m[2].replace(own, '').matchAll(/(?:^|\. )(.+?) cannot (?:smooth skin|blur the background) yet: it needs the graphics filters/g)].map((x) => x[1]);
+    if (own.test(m[2])) who.unshift('this computer');
+    return `${m[1]} can take much longer, because ${who.length ? `${and(who)} ${who.length === 1 ? 'doesn’t' : 'don’t'} have the graphics filters yet` : 'it runs on the processor'}.`;
+  } },
   { on: /^.+: the remote worker stopped \(/, say: `The other computer stopped, so this one does the rest. ${slower}` },
   { on: /^the paired computer's processor stopped helping/, say: `The other computer stopped helping, so this one does its part. ${slower}` },
   { on: /^(.+?) stopped answering \(.*; its pieces go to the other devices$/s, say: (m) => `${m[1]} stopped answering, so your other devices do its part.` },
   { on: /^(.+?) has too little free graphics memory for /, say: (m) => `${m[1]} is short of graphics memory, so your other devices do its part.` },
   { on: /^remote worker busy \(/, say: `The other computer was busy, so this one does the work. ${slower}` },
   { on: /^remote worker not used for /, say: `I couldn’t use the other computer, so this one does the work. ${slower}` },
-  { on: /; leasing it again \(retry /, say: null }, // it goes on by itself
+  { on: /^(?!Storyboard: |expected feature ).+; leasing it again \(retry \d+ of \d+\)$/, say: null }, // it goes on by itself
   { on: /^(.+?) does not have the models? .+ A smaller one is used\.$/, say: (m) => `${m[1]} is missing a model, so it uses a smaller one.` },
   { on: /^(.+)\. This step runs without it\.$/s, say: (m) => { for (const [on, why] of AWAY) { const n = m[1].match(on); if (n) return `${why(n[1])}, so this step runs without it.`; } return null; } },
   { on: /^the chosen GPU \(/, say: `The graphics card you chose can’t do this step, so the processor does it. ${slower}` },
@@ -140,10 +166,19 @@ function tool(job: string): string {
   return `I couldn’t use the best tool for ${what}. ${look}`;
 }
 
-function read(text: string): { line: string | null; check?: string } {
-  for (const { on, say, check } of RULES) {
+/** A feature the profile expects and the video lacks, by its name in the profile. */
+function missing(name: string): string {
+  const [section, ...rest] = name.split('.');
+  const kind = rest.length && Object.hasOwn(KINDS, section) ? `${KINDS[section]} “${rest.join('.')}”` : undefined;
+  const what = kind ?? (Object.hasOwn(FEATURES, name) ? FEATURES[name] : undefined);
+  if (!what) return `Your profile asks for “${name}”, but I don’t know this feature. Check its name in the profile.`;
+  return `Your profile asks for ${what}, but this video ${/^(?:the|a|your) /.test(what) ? 'doesn’t have it' : 'has none'}.`;
+}
+
+function read(text: string): { line: string | null; check?: string; about?: string } {
+  for (const { on, say, check, about } of RULES) {
     const m = text.match(on);
-    if (m) return { line: typeof say === 'function' ? say(m) : say, check };
+    if (m) return { line: typeof say === 'function' ? say(m) : say, check, about: about && m[1] };
   }
   return { line: null };
 }
@@ -153,13 +188,16 @@ export const noticeLine = (text: string): string | null => read(text).line;
 
 export interface NoticeEntry { line: string; stages: string[]; times: number[]; notices: RunNotice[]; t: number }
 
+/** At most this many messages, the newest. */
+const MOST = 20;
+
 /** The notices as messages: one per sentence, with every step and time it is about, at the place of the first. `checks` are
- *  the entries the final check lists: a notice that says the same as one of them is not said twice. */
-export function noticeEntries(notices: RunNotice[], checks: string[] = []): NoticeEntry[] {
+ *  what the final check lists with a sentence of its own: a notice that says the same as one of them is not said twice. */
+export function noticeEntries(notices: RunNotice[], checks: Pick<FailedCheck, 'id' | 'sentence'>[] = []): NoticeEntry[] {
   const by = new Map<string, NoticeEntry>();
   for (const notice of notices) {
-    const { line, check } = read(notice.message);
-    if (!line || (check && checks.includes(check))) continue;
+    const { line, check, about } = read(notice.message);
+    if (!line || (check && checks.some((c) => c.id === check && c.sentence && (!about || c.sentence.includes(about))))) continue;
     const entry = by.get(line) ?? { line, stages: [], times: [], notices: [], t: notice.t };
     by.set(line, entry);
     entry.notices.push(notice);
@@ -167,5 +205,5 @@ export function noticeEntries(notices: RunNotice[], checks: string[] = []): Noti
     if (notice.video_t != null && !entry.times.some((t) => fmtTime(t) === fmtTime(notice.video_t!))) entry.times.push(notice.video_t);
   }
   for (const entry of by.values()) entry.times.sort((a, b) => a - b);
-  return [...by.values()];
+  return [...by.values()].slice(-MOST);
 }

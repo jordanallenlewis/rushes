@@ -312,12 +312,12 @@ export function decisionRows(decisions: Decided[]): DecisionRow[] {
     ];
   }).sort((a, b) => a.time - b.time);
 }
-/** Two sure decisions in a row that read the same are one line too: it says what they say, and how often. */
+/** Two decisions in a row that read the same are one line too: it says what they say, and how often. */
 export function foldRepeats(rows: DecisionRow[]): DecisionRow[] {
   return rows.reduce<DecisionRow[]>((out, row) => {
     const last = out.at(-1);
     const items = last?.kind === 'decision' ? [last.decision] : last?.kind === 'routine' && last.same ? last.items : [];
-    if (row.kind !== 'decision' || !items.length || unsure(row.decision) || unsure(items[0]) || reads(items[0]) !== reads(row.decision)) return [...out, row];
+    if (row.kind !== 'decision' || !items.length || reads(items[0]) !== reads(row.decision)) return [...out, row];
     const all = [...items, row.decision];
     return [...out.slice(0, -1), { key: 'same-' + items[0].id, time: last!.time, kind: 'routine', group: groupDecisions(all)[0], items: all, same: spoken(items[0]).did }];
   }, []);
@@ -335,12 +335,18 @@ export function routineLine(group: Pick<DecisionGroup, 'id' | 'name'>, count: nu
   return LINES[group.id]?.(count) ?? `${group.name}: ${count} choices`;
 }
 
-/** Rows from the panel and the thread's messages, oldest first. A row with the same `text` as the one before it is left out. */
+/** Rows from the panel and the thread's messages, oldest first. A row that reads the same as the one before it is left out:
+ *  of two answers the one that can be undone stays. What the person said always stays. */
 export function merge<T extends { key: string; time: number; text?: string }>(items: T[], messages: ThreadMessage[]): ({ key: string; time: number } & ({ item: T; message?: never } | { message: ThreadMessage; item?: never }))[] {
-  const turns = messages.map((message) => ({ key: message.id, time: Date.parse(message.at) / 1000 || 0, message, text: message.from === 'you' ? undefined : message.text }));
-  return [...items.map((item) => ({ key: item.key, time: item.time, item, text: item.text })), ...turns].sort((a, b) => a.time - b.time)
-    .filter((row, i, all) => 'message' in row || !row.text || row.text !== all[i - 1]?.text)
-    .map(({ text: _, ...row }) => row);
+  const turns = messages.map((message) => ({ key: message.id, time: Date.parse(message.at) / 1000 || 0, message, undo: !!message.undoable, text: message.from === 'you' ? undefined : plain(message.text) }));
+  const all = [...items.map((item) => ({ key: item.key, time: item.time, item, undo: false, text: item.text })), ...turns].sort((a, b) => a.time - b.time);
+  const out: typeof all = [];
+  for (const row of all) {
+    const last = out.at(-1);
+    if (!row.text || row.text !== last?.text || (row.undo && last.undo)) out.push(row);
+    else if (row.undo) out[out.length - 1] = row;
+  }
+  return out.map(({ text: _, undo: __, ...row }) => row);
 }
 
 export function plain(text: string) {

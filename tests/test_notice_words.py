@@ -2,7 +2,8 @@
 
 tests/data/notices.json: ``writers`` names each function that words a notice, with one example per wording: the message,
 what the agent panel says (``say``; null: nothing, and ``why``). ``relays`` names the ones that pass on a message worded
-elsewhere, and where. This file finds the writers in the source and holds them against that list; the sentences are held
+elsewhere, and where; one that also words notices itself is in both. This file finds them in the source and holds them
+against that list. A message it cannot read there fails too, until the list names who words it. The sentences are held
 against the same list by ui/tests/unit/notice-lines.test.ts."""
 
 from __future__ import annotations
@@ -21,10 +22,12 @@ LIST = json.loads((ROOT / "tests" / "data" / "notices.json").read_text(encoding=
 # what sends a notice -> which of its arguments is the message
 SENDS = {"notice": 1, "_unaligned_notice": 2, "degraded": 2, "warn": 0, "on_warning": 0}
 OWN_HELPERS = {("engines/matte.py", "_warn"): 1, ("stages/cards.py", "_notice"): 1, ("engines/remote.py", "_notice"): 0}
-NOT_A_RUN = {"engines/testing.py"}  # the test engines
+NOT_A_RUN = {"engines/testing.py", "events.py"}  # the test engines, and the notice() all others call
+PASSES_ON = {"printable": 0, "redact_url": 0}  # they shorten or clean a text, and word none: the argument that holds it
+UNREAD = "?"  # in front of the shape of a message whose words the source does not show here
 
 
-SENDER = re.compile(rf"\b({'|'.join({*SENDS, *(name for _, name in OWN_HELPERS)})})\(")
+SENDER = re.compile(rf"\b({'|'.join({*SENDS, 'emit', *(name for _, name in OWN_HELPERS)})})\(")
 
 
 @cache
@@ -39,10 +42,13 @@ def _name(f: ast.expr) -> str:
 def _message(rel: str, call: ast.Call) -> ast.expr | None:
     """The message a call sends as a notice, or None for any other call."""
     name = _name(call.func)
+    named = {k.arg: k.value for k in call.keywords}
+    if name == "emit" and call.args and isinstance(call.args[0], ast.Constant) and call.args[0].value == "notice":
+        return named.get("message", call)  # events.emit("notice", stage, message=...), as notice() itself does
     at = OWN_HELPERS.get((rel, name), SENDS.get(name))
-    if name == "notice" and not (isinstance(call.func, ast.Attribute) and _name(call.func.value) in ("events", "ev")):
+    if at is None or (name == "notice" and not isinstance(call.func, ast.Attribute)):
         return None
-    return call.args[at] if at is not None and len(call.args) > at else None
+    return call.args[at] if len(call.args) > at else named.get("message")
 
 
 @cache
@@ -83,6 +89,12 @@ def _own(node: ast.AST) -> list[ast.AST]:
     return out
 
 
+def _scope(node: ast.AST, name: str) -> list[ast.AST]:
+    """Where a function gives ``name`` a value: in itself, and in one inside it that says ``nonlocal``."""
+    inside = [f for f in ast.walk(node) if any(isinstance(n, ast.Nonlocal) and name in n.names for n in _own(f))]
+    return [n for f in (node, *inside) for n in _own(f)]
+
+
 @cache
 def _sent() -> dict[str, list[ast.expr]]:
     """``file::function`` -> the messages it sends as notices."""
@@ -97,32 +109,45 @@ def _sent() -> dict[str, list[ast.expr]]:
     return found
 
 
-def _wordings(key: str, x: ast.expr, depth: int = 0) -> list[str]:
-    """The patterns a message can have, as far as the source says: texts, and names that hold them."""
+def _read(key: str, x: ast.expr, depth: int = 0) -> list[str]:
+    """The patterns a message can have, as far as the source says: texts, and names that hold them. One whose words it does
+    not show (an argument, a field, the result of a call) starts with ``UNREAD``."""
     if isinstance(x, ast.Constant) and isinstance(x.value, str):
-        return [re.escape(x.value)] if x.value else []
+        return [re.escape(x.value)]
     if isinstance(x, ast.JoinedStr):
-        return ["".join(re.escape(v.value) if isinstance(v, ast.Constant) else ".*" for v in x.values)]
+        text = "".join(re.escape(v.value) if isinstance(v, ast.Constant) else _part(key, v.value, depth + 1) for v in x.values)
+        return [text if re.search(r"[^\W\d_]{3}", text) else UNREAD + text]
     if isinstance(x, ast.BinOp):  # a text and what may follow it
-        return [w + ".*" for w in _wordings(key, x.left, depth)]
+        return [w + ".*" for w in _read(key, x.left, depth)]
     if isinstance(x, ast.IfExp):
-        return _wordings(key, x.body, depth) + _wordings(key, x.orelse, depth)
+        return _read(key, x.body, depth) + _read(key, x.orelse, depth)
+    if isinstance(x, ast.Call) and _name(x.func) in PASSES_ON:
+        return _read(key, x.args[PASSES_ON[_name(x.func)]], depth)
     if isinstance(x, ast.Name) and depth < 3:
         rel, _, path = key.partition("::")
-        names = [f"{rel}::{path.rsplit('.', n)[0]}" for n in range(path.count(".") + 1)]
-        for scope in names:
+        for scope in [f"{rel}::{path.rsplit('.', n)[0]}" for n in range(path.count(".") + 1)]:
             if x.id in [a.arg for a in ast.walk(getattr(_functions()[scope], "args", ast.arguments())) if isinstance(a, ast.arg)]:
-                return []  # the caller words it
+                return [UNREAD + ".*"]  # the caller words it
             held = [
                 n.value
-                for n in _own(_functions()[scope])
+                for n in _scope(_functions()[scope], x.id)
                 if isinstance(n, ast.Assign | ast.NamedExpr)
                 and x.id in [_name(t) for t in (n.targets if isinstance(n, ast.Assign) else [n.target])]
             ]
             if held:
-                return [w for h in held for w in _wordings(key, h, depth + 1)]
-        return [w for h in _constants(rel, x.id) for w in _wordings(key, h, depth + 1)]
-    return []
+                return [w for h in held for w in _read(key, h, depth + 1)]
+        return [w for h in _constants(rel, x.id) for w in _read(key, h, depth + 1)] or [UNREAD + ".*"]
+    return [UNREAD + ".*"]
+
+
+def _part(key: str, x: ast.expr, depth: int) -> str:
+    """What stands in the braces of a text: the words, where the source shows them all."""
+    words = _read(key, x, depth)
+    return ".*" if any(w.startswith(UNREAD) for w in words) else f"(?:{'|'.join(words)})"
+
+
+def _wordings(key: str, x: ast.expr) -> list[str]:
+    return [w for w in _read(key, x) if w and not w.startswith(UNREAD)]
 
 
 def _texts(key: str) -> list[str]:
@@ -140,7 +165,32 @@ def test_every_notice_is_on_the_list():
     assert not new, f"say in tests/data/notices.json what the studio says about the notices of {new}"
     gone = sorted(k for k in known if k not in _functions())
     assert not gone, f"tests/data/notices.json names functions that are gone: {gone}"
-    assert not LIST["writers"].keys() & LIST["relays"].keys()
+
+
+def test_every_message_can_be_read_or_names_who_words_it():
+    unread = sorted(k for k, sent in _sent().items() if any(w.startswith(UNREAD) for m in sent for w in _read(k, m)))
+    lost = [k for k in unread if k not in LIST["relays"]]
+    assert not lost, f"the source does not show what {lost} say: name who words it under relays in tests/data/notices.json"
+
+
+def _reasons(key: str) -> list[ast.expr]:
+    """The messages and reasons a function hands to whoever sends them: ``{"message": ...}`` and ``{"why": ...}``."""
+    rows = [x for x in _own(_functions()[key]) if isinstance(x, ast.Dict)]
+    pairs = [(k.value, v) for x in rows for k, v in zip(x.keys, x.values) if isinstance(k, ast.Constant)]
+    return [v for k, v in pairs if k in ("message", "why")]
+
+
+def test_every_reason_a_computer_is_left_out_is_on_the_list():
+    """`rushes.engines.remote.left_out` and its like: ``code`` and ``why``, which `Ledger.idle` puts into a notice."""
+    has = lambda x: {"code", "why"} <= {k.value for k in x.keys if isinstance(k, ast.Constant)}  # noqa: E731
+    found = [
+        k
+        for k in _functions()
+        if k.startswith("engines/") and any(isinstance(x, ast.Dict) and has(x) for x in _own(_functions()[k]))
+    ]
+    assert len(found) >= 6
+    new = sorted(k for k in found if k not in LIST["writers"])
+    assert not new, f"say in tests/data/notices.json what the studio says about the reasons of {new}"
 
 
 @pytest.mark.parametrize("key", LIST["writers"])
@@ -149,7 +199,9 @@ def test_every_wording_has_an_example_that_is_still_written(key):
     for message in _sent().get(key, []):
         for wording in _wordings(key, message):
             assert any(_fits(wording, x) for x in examples), f"{key} words a notice with no example: {wording}"
-    sent = [w for m in _sent().get(key, []) for w in _wordings(key, m)]
+    for wording in [w for x in _reasons(key) for w in _wordings(key, x)]:
+        assert any(re.search(wording, x, re.DOTALL) for x in examples), f"{key} gives a reason with no example: {wording}"
+    sent = [w.removeprefix(UNREAD) for m in _sent().get(key, []) for w in _read(key, m) if w and w != UNREAD + ".*"]
     long = [w for w in _texts(key) if len(re.sub(r"\.\*|\\", "", w)) >= 8]
     for x in examples:
         still = any(_fits(w, x) for w in sent) or any(re.search(w, x, re.DOTALL) for w in long)
@@ -158,8 +210,11 @@ def test_every_wording_has_an_example_that_is_still_written(key):
 
 @pytest.mark.parametrize("key", LIST["relays"])
 def test_a_relay_names_who_words_its_message(key):
-    """A function that starts to word a notice itself is no relay any more."""
-    assert not [w for m in _sent().get(key, []) for w in _wordings(key, m)], f"{key} words a notice: give an example of it"
+    """A function that starts to word a notice itself needs examples too."""
+    own = [w for m in _sent().get(key, []) for w in _wordings(key, m)]
+    assert not own or key in LIST["writers"], f"{key} words a notice: give an example of it"
+    if isinstance(LIST["relays"][key], str):
+        return  # words from outside the source, and what holds them
     for source in LIST["relays"][key]:
         assert source in LIST["writers"] or source in LIST["relays"], f"{key}: {source} is not on the list"
 
@@ -182,3 +237,24 @@ def test_every_job_of_the_tool_report_is_on_the_list(monkeypatch):
     assert len(jobs) == 10
     examples = [x["message"] for x in LIST["writers"]["toolreport.py::preflight"]]
     assert {x.split(": ")[0] for x in examples} == jobs
+
+
+def test_every_feature_of_the_qa_check_is_on_the_list(tmp_path):
+    """The studio words each section, and each fixed part of one: a new one would read as a feature it does not know."""
+    from rushes import features
+
+    have = {k: v for k, v in features.collect(tmp_path, after_qa=False).items() if k in features.SECTIONS}
+    parts = [f"{k}.{part}" for k, v in have.items() if isinstance(v, dict) for part in v]
+    examples = {x["message"]: x["say"] for x in LIST["writers"]["features.py::message"]}
+    for name in [*have, *parts]:
+        if name.split(".")[0] not in features.AFTER_QA:
+            assert "don’t know" not in examples[features.message(name)], name
+
+
+def test_every_difference_of_the_whole_video_is_on_the_list():
+    """The studio names what no part of the storyboard holds: the count of parts alone would read as full approval."""
+    from rushes.storyboard.check import WHOLE
+
+    examples = LIST["writers"]["storyboard/check.py::match"]
+    for name in WHOLE.values():
+        assert any(f". {name}: " in x["message"] and "Not as you approved: " in x["say"] for x in examples), name

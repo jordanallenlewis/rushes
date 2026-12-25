@@ -1,1 +1,1 @@
-Each note in the agent panel says in plain words what was found and where, with a link to the time in the video when there is one. Notes that say the same are shown once, and what the final check already lists is not repeated.
+Each note in the agent panel says in plain words what was found, in which step, and where when the time in the video is known. Differences of the whole video from your storyboard, a missing effect and missing graphics filters are named. Notes that say the same are shown once, and what the final check already says is not repeated.

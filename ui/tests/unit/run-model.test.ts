@@ -282,13 +282,21 @@ describe('notice events', () => {
     seq = 0;
     const n = (message: string, kind = 'warning'): RushesEvent =>
       ({ ...base(), type: 'notice', stage: 'moves', kind, message, fix: 'rushes run t --only analyze' }) as RushesEvent;
-    const s = reduceAll([start(['moves']), st('moves', 0, 1), n('no face track'), n('no face track'), n('slow path', 'other'), { ...base(), type: 'notice', stage: 'moves', message: 7 } as unknown as RushesEvent]);
+    const s = reduceAll([start(['moves']), st('moves', 0, 1), n('no face track'), n('no face track'), n('no headroom for punch-ins', 'other'), { ...base(), type: 'notice', stage: 'moves', message: 7 } as unknown as RushesEvent]);
     expect(s.notices.map((x) => [x.kind, x.message, x.fix])).toEqual([
       ['warning', 'no face track', 'rushes run t --only analyze'],
-      ['notice', 'slow path', 'rushes run t --only analyze'],
+      ['notice', 'no headroom for punch-ins', 'rushes run t --only analyze'],
     ]);
-    expect(s.log[0].text).toBe('notice: slow path');
+    expect(s.log[0].text).toBe('notice: no headroom for punch-ins');
     expect(s.stages.moves.status).toBe('running');
+  });
+  it('is not emptied by notices that only the log needs', () => {
+    seq = 0;
+    const n = (message: string, more = {}): RushesEvent => ({ ...base(), type: 'notice', stage: 'matte', kind: 'notice', message, ...more }) as RushesEvent;
+    const dropouts = Array.from({ length: 300 }, (_, i) => n(`matte: piece ${i} had a dropout on frame(s) [1], put back after the scan`));
+    const s = reduceAll([start(['matte']), st('matte', 0, 1), n('One drawn scene was left out.'), n('nobody words this', { models: ['yunet'] }), ...dropouts]);
+    expect(s.notices.map((x) => x.message)).toEqual(['One drawn scene was left out.', 'nobody words this']);
+    expect(s.log[0].text).toContain('piece 299');
   });
 });
 

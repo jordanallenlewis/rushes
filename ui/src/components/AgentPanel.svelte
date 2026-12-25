@@ -106,7 +106,7 @@
     return null;
   });
   const finished = $derived(app.route.view === 'run' ? [] : r.order.filter(k => r.stages[k]?.status === 'done'));
-  const notices = $derived(s.board ? [] : noticeEntries(r.notices, summary.failure?.gates.map(g => g.name)));
+  const notices = $derived(s.board ? [] : noticeEntries(r.notices, summary.failure?.checks));
   function activity(name: string) { return headline(name, r.cutMode); }
 
   const sentenceOf = (t: string) => t[0].toUpperCase() + t.slice(1) + (/[.!?]$/.test(t) ? '' : '.');

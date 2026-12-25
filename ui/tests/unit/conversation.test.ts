@@ -75,10 +75,17 @@ describe('Agent conversation', () => {
   it('says two equal messages in a row once, and keeps equal ones apart when something stands between', () => {
     const d = (t: number, choice: string, confidence = 0.9) => ({ id: String(t), decision: `cut:${t}`, choice, why: '', rejected: [], confidence, stage: 'cut', t });
     const rows = foldRepeats([d(1, 'word trim: a'), d(2, 'word trim: b'), d(3, 'end screen: x'), d(4, 'word trim: c'), d(5, 'word trim: d', 0.4)].map(x => ({ key: 'd' + x.t, time: x.t, kind: 'decision' as const, decision: x })));
-    expect(rows.map(r => r.kind === 'routine' ? `${r.same} ${r.items.length}` : r.key)).toEqual(['I cut a few words. 2', 'd3', 'd4', 'd5']);
+    expect(rows.map(r => r.kind === 'routine' ? `${r.same} ${r.items.length}` : r.key)).toEqual(['I cut a few words. 2', 'd3', 'I cut a few words. 2']);
+    const doubts = foldRepeats([d(1, 'word trim: a', 0.4), d(2, 'word trim: b', 0.3), d(3, 'word trim: c')].map(x => ({ key: 'd' + x.t, time: x.t, kind: 'decision' as const, decision: x })));
+    expect(doubts.map(r => r.kind === 'routine' ? `${r.same} ${r.items.length}` : r.key)).toEqual(['I cut a few words. 3']);
     const said = (key: string, time: number, text: string) => ({ key, time, text });
     const you = { id: 'm1', text: 'why?', from: 'you' as const, at: new Date(2500).toISOString() };
     expect(merge([said('a', 1, 'Saved.'), said('b', 2, 'Saved.'), said('c', 3, 'Saved.')], [you]).map(r => r.key)).toEqual(['a', 'm1', 'c']);
+    const reply = (id: string, ms: number, text = 'Nothing changed.', undoable = false) => ({ id, text, undoable, from: 'rushes' as const, at: new Date(ms).toISOString() });
+    expect(merge([], [reply('r1', 1000), reply('r2', 2000), reply('r3', 3000, 'Done.')]).map(r => r.key)).toEqual(['r1', 'r3']);
+    expect(merge([], [{ ...you, id: 'y1' }, { ...you, id: 'y2' }]).map(r => r.key)).toEqual(['y1', 'y2']); // a person may say it twice
+    expect(merge([], [reply('r1', 1000), reply('r2', 2000, 'Nothing changed.', true)]).map(r => r.key)).toEqual(['r2']); // the one that can be undone
+    expect(merge([], [reply('r1', 1000, 'Cut.', true), reply('r2', 2000, 'Cut.', true)]).map(r => r.key)).toEqual(['r1', 'r2']); // two changes, two ways back
   });
 });
 

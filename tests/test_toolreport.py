@@ -332,6 +332,9 @@ def test_gate_repair_names_the_job_in_the_structured_check():
 
     info = {"first_choice": {"jobs": "voice clean-up (DeepFilterNet)", "fix": "check deep-filter and re-run audio"}}
     check = failed_checks(["first_choice"], info)[0]
+    # the check says which job: the studio then leaves out the notice about the same one (ui/src/lib/noticeLines.ts)
+    assert check["sentence"] == "The first choice for voice clean-up (DeepFilterNet) did not deliver its result."
+    assert failed_checks(["first_choice"], {})[0]["sentence"] == "An available first-choice tool did not deliver its result."
     assert "deep-filter" in check["fix"] and "voice clean-up" in check["fix"]
 
 

@@ -539,6 +539,6 @@ it('does not repeat what the final check lists', async () => {
   const { s, panel } = open();
   s.run = { ...s.run, notices: [{ stage: 'qa', kind: 'warning', message: 'Cinetic: motion graphics: HyperFrames (card-1: no Cinetic result)', fix: null, t: 1 }] };
   expect(await screen.findByText(/the best tool for the graphics/)).toBeVisible();
-  await panel.rerender({ s, summary: { kind: 'failed', failure: { gates: [{ name: 'first_choice', plain: 'first choice', kind: 'failed' }] } } as unknown as RunSummary });
+  await panel.rerender({ s, summary: { kind: 'failed', failure: { gates: [{ name: 'first_choice', plain: 'first choice', kind: 'failed' }], checks: [{ id: 'first_choice', sentence: 'The first choice for motion graphics (Cinetic) did not deliver its result.' }] } } as unknown as RunSummary });
   await waitFor(() => expect(screen.queryByTestId('agent-notes')).toBeNull());
 });
