@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/sv
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import NumbersPanel from '../../../src/components/NumbersPanel.svelte';
 import { BoardSession } from '../../../src/lib/boardSession.svelte';
-import { blank, bytes, ofKind, readIn, tidy, type NumbersDoc } from '../../../src/lib/numbers';
+import { blank, bytes, drawing, ofKind, orderedBy, readIn, tidy, withUnit, type NumbersDoc } from '../../../src/lib/numbers';
 import type { BoardAnswer } from '../../../src/lib/storyboard';
 
 const ENTRY = 'scenes/{"file":"a.mp4","t":2.0}';
@@ -108,6 +108,70 @@ describe('numbers on a part', () => {
     await fireEvent.change(screen.getByLabelText('Choose a table'), { target: { files: [old] } });
     await waitFor(() => expect(asked).toEqual([{ table: { name: 'ort.csv', base64: 'S/Zsbg==' } }]));
   });
+  it('lets the hand choose what orders the rows, as the document can', async () => {
+    const sales = { file: 'sales.csv', rows: 3, found: { x: 'id', y: 'year' }, columns: [{ name: 'id', kind: 'number' }, { name: 'year', kind: 'number' }, { name: 'sales', kind: 'number' }] };
+    const { asked } = open(false, () => ({ tables: [sales], entry: ENTRY, row, drop: [], scene: { score } }), '', [sales]);
+    await fireEvent.click(screen.getByText('Show numbers here'));
+    await fireEvent.click(screen.getByText('Fill in the fields'));
+    await fireEvent.input(screen.getByLabelText('Source'), { target: { value: 'The shop' } });
+    await fireEvent.change(screen.getByLabelText('One row for each'), { target: { value: 'year' } });
+    await waitFor(() => expect(asked).toHaveLength(1), { timeout: 2000 });
+    expect(asked[0].data).toMatchObject({ x: 'year', y: ['id'] });
+    await fireEvent.change(screen.getByLabelText('Column'), { target: { value: 'sales' } });
+    await waitFor(() => expect(asked).toHaveLength(2), { timeout: 2000 });
+    expect(asked[1].data).toMatchObject({ x: 'year', y: ['sales'] });
+  });
+  it('names the places of a map, and says which of two is meant', async () => {
+    const column = (name: string, kind = 'number') => ({ name, kind });
+    const quakes = { file: 'tide.csv', rows: 3, found: { x: 'year' }, columns: [column('year'), column('north'), column('east'), column('place', 'text')] };
+    const { asked } = open(false, () => ({ tables: [quakes], entry: ENTRY, row, drop: [], scene: { score } }), '', [quakes]);
+    await fireEvent.click(screen.getByText('Show numbers here'));
+    await fireEvent.click(screen.getByText('Fill in the fields'));
+    await fireEvent.input(screen.getByLabelText('Source'), { target: { value: 'The survey' } });
+    await fireEvent.change(screen.getByLabelText('Picture'), { target: { value: 'map' } });
+    await fireEvent.change(screen.getByLabelText('Latitude'), { target: { value: 'north' } });
+    await fireEvent.change(screen.getByLabelText('Longitude'), { target: { value: 'east' } });
+    await fireEvent.change(screen.getByLabelText('Names of the places'), { target: { value: 'place' } });
+    await fireEvent.click(screen.getByText('Add a row'));
+    await fireEvent.input(screen.getByLabelText('Which row'), { target: { value: '1960' } });
+    await fireEvent.input(screen.getByLabelText('Which place'), { target: { value: 'Chile' } });
+    await waitFor(() => expect(asked).toHaveLength(1), { timeout: 2000 });
+    expect(asked[0].data).toMatchObject({ kind: 'map', x: 'year', lat: 'north', lon: 'east', name: 'place', marks: [{ x: '1960', name: 'Chile' }] });
+  });
+  it('never keeps a picture of a table that is not chosen any more', async () => {
+    const other = { ...table, file: 'b.csv' };
+    let late: ((v: unknown) => void) | undefined;
+    const { asked } = open(false, () => new Promise((done) => { late = done; }), '', [table, other]);
+    await fireEvent.click(screen.getByText('Show numbers here'));
+    await fireEvent.input(screen.getByLabelText('What should it show?'), { target: { value: 'bars, source me' } });
+    await fireEvent.click(screen.getByText('Make the picture'));
+    await waitFor(() => expect(asked).toHaveLength(1));
+    await fireEvent.change(screen.getByLabelText('Table'), { target: { value: 'b.csv' } });
+    late!({ tables: [table, other], entry: ENTRY, row, drop: [], scene: { score } });
+    await new Promise((r) => setTimeout(r, 20));
+    expect((screen.getByLabelText('Table') as HTMLSelectElement).value).toBe('b.csv');
+    expect((screen.getByText('Show it') as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByLabelText('The picture as it will play')).toBeNull();
+  });
+  it('never keeps a picture from before the last change', async () => {
+    const waiting: ((v: unknown) => void)[] = [];
+    const { asked } = open(true, () => new Promise((done) => { waiting.push(done); }));
+    await fireEvent.click(screen.getByText('Change'));
+    await waitFor(() => expect(asked).toHaveLength(1));
+    await fireEvent.input(screen.getByLabelText('Title'), { target: { value: 'Another title' } });
+    waiting[0]({ tables: [table], entry: ENTRY, row, drop: [], scene: { score } });
+    await new Promise((r) => setTimeout(r, 20));
+    expect((screen.getByText('Show it') as HTMLButtonElement).disabled).toBe(true);
+  });
+  it('asks for the unit of every line', async () => {
+    const { asked } = open(true, () => ({ tables: [table], entry: ENTRY, row, drop: [], scene: { score } }));
+    await fireEvent.click(screen.getByText('Change'));
+    await fireEvent.input(screen.getByLabelText('Unit'), { target: { value: ' m' } });
+    await fireEvent.change(screen.getByLabelText('Picture'), { target: { value: 'lines' } });
+    await fireEvent.click(screen.getByLabelText('wind'));
+    await fireEvent.input(screen.getByLabelText('Unit of wind'), { target: { value: ' km/h' } });
+    await waitFor(() => expect((asked.at(-1)!.data as NumbersDoc).unit).toEqual([' m', ' km/h']), { timeout: 2000 });
+  });
   it('says why a picture is not shown, and takes it away', async () => {
     const { sent } = open(true, () => ({}), 'tide.csv was changed');
     expect(screen.getByRole('status').textContent).toContain('was changed');
@@ -124,6 +188,17 @@ describe('the document', () => {
   });
   it('begins with the first column of numbers after the one that orders the rows', () => {
     expect(blank(table as never)).toMatchObject({ kind: 'bars', y: ['metres'], source: '' });
+  });
+  it('keeps a unit beside its column', () => {
+    const two = withUnit(drawing({ ...doc, unit: ' m' }, ['metres', 'wind']), 1, ' km/h');
+    expect(two.unit).toEqual([' m', ' km/h']);
+    expect(drawing(two, ['wind']).unit).toBe(' km/h');
+    expect(ofKind(two, 'bars')).toMatchObject({ y: ['metres'], unit: ' m' });
+    expect(tidy({ ...two, unit: ['', ''] })).not.toHaveProperty('unit');
+  });
+  it('does not draw the column that orders the rows', () => {
+    expect(orderedBy(doc, 'metres', ['hour', 'metres', 'wind'])).toMatchObject({ x: 'metres', y: ['hour'] });
+    expect(orderedBy(doc, 'hour', ['hour', 'metres', 'wind'])).toMatchObject({ x: 'hour', y: ['metres'] });
   });
   it('loses what another kind has no use for', () => {
     const globe = { ...doc, kind: 'globe', reach: 'wind', lat: 'a', stay: 2, marks: [{ x: 1 }] };

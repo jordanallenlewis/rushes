@@ -1,0 +1,1 @@
+The form for a picture of numbers can choose the column that names or orders the rows, the columns of a place and of its name, and a unit for each line. An answer that comes late, for a table you have left, is dropped

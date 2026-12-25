@@ -747,6 +747,8 @@ export function createBoardPlayer(container: HTMLElement, options: { videos?: nu
         e.hidden = true; // the speaker stays in the picture
       }
     }
+    // a drawn scene has its title where the badge is, and it is what the finished video shows
+    label.style.visibility = board?.scenes?.some((s) => t >= s.at && t < s.at + s.dur) ? 'hidden' : '';
     const loud = board?.type?.blocks.some((b) => t >= b.at && t < b.at + b.dur);
     for (const caption of board?.captions ?? []) {
       if (loud || t < caption.at || t >= caption.at + caption.dur) continue;

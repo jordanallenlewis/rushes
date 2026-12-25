@@ -1866,7 +1866,7 @@ paths:
       description: |
         table keeps a new table in <take>/data and answers with its name as file: {name, base64} is a file as it is, {name, text} its text,
         {text} a pasted one. A column of tables with asks has a number that can be read in two ways: send decimal ("." or ",") with text,
-        or in data. A table with letters has a name that can: send letters, one of its keys, the same way.
+        or in data. found names the columns a picture takes when nobody does (x, y, lat, lon). A table with letters has a name that can: send letters, one of its keys, the same way.
         entry is the picture that is changed: it keeps the words it stands on. With part and
         data (a document, docs/stages/data-pictures.md) or text (a request in words, for file) the picture is drawn once: scene is
         what GET .../storyboard gives under scenes, and row is what to save as entry with POST .../storyboard/edits, dropping

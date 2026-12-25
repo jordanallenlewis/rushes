@@ -5,7 +5,7 @@
   import Select from './Select.svelte';
   import type { BoardSession } from '../lib/boardSession.svelte';
   import { focusTrap } from '../lib/focusTrap';
-  import { blank, bytes, KINDS, ofKind, onMap, readIn, tidy, type NumbersDoc, type NumbersTry } from '../lib/numbers';
+  import { blank, bytes, drawing, KINDS, ofKind, onMap, orderedBy, readIn, tidy, unitOf, withUnit, type NumbersDoc, type NumbersTry } from '../lib/numbers';
   import { paintScene } from '../lib/scenePlayer';
 
   let { b, id, now, onclose }: { b: BoardSession; id: string; now: { entry: string; data: NumbersDoc } | null; onclose: () => void } = $props();
@@ -28,7 +28,10 @@
   const words = $derived(b.answer?.words[id]?.words ?? []);
   const table = $derived(tables.find((t) => t.file === file));
   const columns = $derived(table?.columns ?? []);
-  const numbers = $derived(columns.filter((c) => c.kind === 'number' && c.name !== doc?.x));
+  const found = $derived(table?.found ?? {});
+  const x = $derived(doc?.x ?? found.x ?? '');
+  const numbers = $derived(columns.filter((c) => c.kind === 'number' && c.name !== x));
+  const numberNames = $derived(columns.filter((c) => c.kind === 'number').map((c) => c.name));
   const asks = $derived(columns.find((c) => c.asks)?.asks ?? null);
   const spelled = $derived(Object.entries(table?.letters ?? {})); // an old file: how one of its names can read
   const open = $derived((!!asks && !decimal) || (spelled.length > 0 && !letters)); // nothing is drawn before that is answered
@@ -37,6 +40,20 @@
   const same = $derived(now ? { entry: now.entry } : {});
   const score = $derived(got?.scene?.score ?? null);
 
+  /** What was asked before does not count any more: its answer would show one picture and keep another. */
+  function forget(): void {
+    clearTimeout(timer);
+    asked++;
+    busy = false;
+    got = null;
+  }
+  function pick(name: string): void {
+    forget();
+    file = name;
+    doc = null;
+    problem = '';
+    decimal = letters = '';
+  }
   async function send(body: Record<string, unknown>): Promise<NumbersTry | null> {
     const mine = ++asked;
     busy = true;
@@ -85,8 +102,7 @@
   function change(to?: Partial<NumbersDoc>): void {
     if (!doc) return;
     if (to) doc = { ...doc, ...to };
-    clearTimeout(timer);
-    got = null;
+    forget();
     timer = setTimeout(() => void attempt(), WAIT);
   }
   function answer(to: { decimal?: string; letters?: string }): void {
@@ -157,7 +173,7 @@
         <div class="field"><span class="label" id="numbers-table">Table</span>
           <div class="row">
             {#if tables.length}
-              <Select class="grow" aria-labelledby="numbers-table" value={file} onchange={(e) => { file = e.currentTarget.value; doc = null; got = null; problem = ''; decimal = letters = ''; }}>
+              <Select class="grow" aria-labelledby="numbers-table" value={file} onchange={(e) => pick(e.currentTarget.value)}>
                 {#each tables as t (t.file)}<option value={t.file} disabled={!!t.problem}>{t.file}</option>{/each}
               </Select>
             {/if}
@@ -203,18 +219,42 @@
           <label class="field"><span class="label">Title</span><input class="input" maxlength="60" bind:value={doc.title} oninput={() => change()} /></label>
           <label class="field"><span class="label">What is measured</span><input class="input" maxlength="90" bind:value={doc.note} oninput={() => change()} /></label>
           <label class="field"><span class="label">Source</span><input class="input" maxlength="80" bind:value={doc.source} oninput={() => change()} placeholder="Who measured it" /></label>
+          <div class="field"><span class="label" id="numbers-x">{onMap(doc.kind) ? 'Runs through' : 'One row for each'}</span>
+            <Select aria-labelledby="numbers-x" value={x} onchange={(e) => change(orderedBy(doc!, e.currentTarget.value, numberNames))}>
+              {#each columns as c (c.name)}<option value={c.name}>{c.name}</option>{/each}
+            </Select></div>
+          {#if onMap(doc.kind)}
+            <div class="pair">
+              {#each [['lat', 'Latitude'], ['lon', 'Longitude']] as const as [key, name] (key)}
+                <div class="field"><span class="label" id="numbers-{key}">{name}</span>
+                  <Select aria-labelledby="numbers-{key}" value={doc[key] ?? found[key] ?? ''} onchange={(e) => change({ [key]: e.currentTarget.value || undefined })}>
+                    <option value="">Choose a column</option>{#each numbers as c (c.name)}<option value={c.name}>{c.name}</option>{/each}
+                  </Select></div>
+              {/each}
+            </div>
+            <div class="field"><span class="label" id="numbers-name">Names of the places</span>
+              <Select aria-labelledby="numbers-name" value={doc.name ?? ''} onchange={(e) => change({ name: e.currentTarget.value || undefined, marks: e.currentTarget.value ? doc!.marks : doc!.marks?.map(({ name: _, ...m }) => m) })}>
+                <option value="">None</option>{#each columns.filter((c) => c.name !== x) as c (c.name)}<option value={c.name}>{c.name}</option>{/each}
+              </Select></div>
+          {/if}
           <div class="pair">
             <div class="field"><span class="label" id="numbers-column">{onMap(doc.kind) ? 'Size of a dot' : 'Column'}</span>
-              <Select aria-labelledby="numbers-column" value={doc.y?.[0] ?? ''} onchange={(e) => change({ y: e.currentTarget.value ? [e.currentTarget.value, ...(doc!.y ?? []).slice(1).filter((c) => c !== e.currentTarget.value)] : undefined })}>
+              <Select aria-labelledby="numbers-column" value={doc.y?.[0] ?? ''} onchange={(e) => change(drawing(doc!, e.currentTarget.value ? [e.currentTarget.value, ...(doc!.y ?? []).slice(1).filter((c) => c !== e.currentTarget.value)] : []))}>
                 {#if onMap(doc.kind)}<option value="">All the same</option>{/if}
                 {#each numbers as c (c.name)}<option value={c.name}>{c.name}</option>{/each}
               </Select></div>
-            <label class="field"><span class="label">Unit</span><input class="input" maxlength="12" bind:value={doc.unit} oninput={() => change()} /></label>
+            {#if (doc.y?.length ?? 0) < 2}
+              <label class="field"><span class="label">Unit</span><input class="input" maxlength="12" value={unitOf(doc, 0)} oninput={(e) => change(withUnit(doc!, 0, e.currentTarget.value))} /></label>
+            {/if}
           </div>
           {#if doc.kind === 'lines' && numbers.length > 1}
             <div class="field" role="group" aria-label="More lines"><span class="label">More lines</span>
               <div class="checks">{#each numbers.filter((c) => c.name !== doc!.y?.[0]) as c (c.name)}
-                <label><input type="checkbox" checked={doc.y?.includes(c.name)} disabled={!doc.y?.includes(c.name) && (doc.y?.length ?? 0) >= 4} onchange={(e) => change({ y: e.currentTarget.checked ? [...(doc!.y ?? []), c.name] : doc!.y?.filter((n) => n !== c.name) })} />{c.name}</label>{/each}</div></div>
+                <label><input type="checkbox" checked={doc.y?.includes(c.name)} disabled={!doc.y?.includes(c.name) && (doc.y?.length ?? 0) >= 4} onchange={(e) => change(drawing(doc!, e.currentTarget.checked ? [...(doc!.y ?? []), c.name] : (doc!.y ?? []).filter((n) => n !== c.name)))} />{c.name}</label>{/each}</div></div>
+            {#if (doc.y?.length ?? 0) > 1}
+              <div class="pair">{#each doc.y ?? [] as c, n (c)}
+                <label class="field"><span class="label">Unit of {c}</span><input class="input" maxlength="12" value={unitOf(doc, n)} oninput={(e) => change(withUnit(doc!, n, e.currentTarget.value))} /></label>{/each}</div>
+            {/if}
           {/if}
           {#if onMap(doc.kind)}
             <div class="pair">
@@ -244,7 +284,7 @@
           {:else}
             <fieldset><legend class="label">Point out</legend>
               {#each doc.marks ?? [] as m, n (n)}
-                <div class="row mark"><input class="input short" aria-label="Which row" placeholder="2024" bind:value={m.x} oninput={() => change()} /><input class="input" aria-label="Words beside it" placeholder="Label" maxlength="40" bind:value={m.label} oninput={() => change()} />{@render when(m)}
+                <div class="row mark"><input class="input short" aria-label="Which row" placeholder="2024" bind:value={m.x} oninput={() => change()} />{#if doc.name}<input class="input" aria-label="Which place" placeholder="Place" maxlength="80" bind:value={m.name} oninput={() => change()} />{/if}<input class="input" aria-label="Words beside it" placeholder="Label" maxlength="40" bind:value={m.label} oninput={() => change()} />{@render when(m)}
                   <button class="btn" onclick={() => change({ marks: doc!.marks!.filter((_, k) => k !== n) })}>Remove</button></div>
               {/each}
               {#if (doc.marks?.length ?? 0) < (doc.kind === 'globe' ? 1 : 3)}<button class="btn" onclick={() => { doc = { ...doc!, marks: [...(doc!.marks ?? []), { x: '' }] }; }}>Add a row</button>{/if}

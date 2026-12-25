@@ -6,13 +6,15 @@ export interface Group { from: string | number; to: string | number; label?: str
 export interface NumbersDoc {
   kind: string; file: string; title: string; source: string; sha256?: string;
   x?: string; y?: string[]; lat?: string; lon?: string; name?: string; reach?: string; from?: string | number; to?: string | number;
-  note?: string; unit?: string; decimals?: number; marks?: Mark[]; groups?: Group[]; stay?: number; trail?: boolean;
+  note?: string; unit?: string | string[]; decimals?: number; marks?: Mark[]; groups?: Group[]; stay?: number; trail?: boolean;
   start?: { word?: string; t?: number }; decimal?: string; letters?: string;
 }
 /** A number that can be read in two ways: where it stands, and what it is with a decimal point and with a decimal comma. */
 export interface Asks { line: number; text: string; cell: string; point: string; comma: string }
 export interface Column { name: string; kind: 'number' | 'date' | 'text'; least?: number; most?: number; unit?: string; asks?: Asks }
-export interface TableInfo { file: string; problem?: string; rows?: number; columns?: Column[]; first?: string[][]; letters?: Record<string, string> }
+export interface TableInfo { file: string; problem?: string; rows?: number; columns?: Column[]; first?: string[][]; letters?: Record<string, string>; found?: Found }
+/** The columns a picture takes when nobody names them. */
+export interface Found { x?: string; y?: string; lat?: string; lon?: string }
 export interface NumbersRow { file: string; t: number; until: number; scene: { data: NumbersDoc } }
 export interface NumbersAnswer { tables: TableInfo[]; parts: Record<string, { entry: string; t: number; until?: number; data: NumbersDoc; problem: string }[]> }
 export interface NumbersTry {
@@ -43,8 +45,27 @@ export async function bytes(file: Blob): Promise<string> {
 
 /** A first document for somebody who fills in the fields instead of asking in words. */
 export function blank(table: TableInfo): NumbersDoc {
-  const numbers = (table.columns ?? []).slice(1).filter((c) => c.kind === 'number');
-  return { kind: 'bars', file: table.file, title: numbers[0]?.name ?? 'Numbers', source: '', ...(numbers.length ? { y: [numbers[0].name] } : {}) };
+  const { x, y: first } = table.found ?? {};
+  const y = first ?? (table.columns ?? []).slice(1).find((c) => c.kind === 'number' && c.name !== x)?.name;
+  return { kind: 'bars', file: table.file, title: y ?? 'Numbers', source: '', ...(x && { x }), ...(y && { y: [y] }) };
+}
+
+/** Another column orders the rows: it is not drawn as well. */
+export function orderedBy(doc: NumbersDoc, x: string, numbers: string[]): NumbersDoc {
+  const y = (doc.y ?? []).filter((c) => c !== x);
+  const next = numbers.find((c) => c !== x && !(onMap(doc.kind) && [doc.lat, doc.lon].includes(c)));
+  return drawing({ ...doc, x }, y.length || onMap(doc.kind) || !next ? y : [next]);
+}
+
+/** Other columns are drawn, and each keeps the unit it had. */
+export function drawing(doc: NumbersDoc, y: string[]): NumbersDoc {
+  const units = y.map((c) => { const n = doc.y?.indexOf(c) ?? -1; return n < 0 ? '' : unitOf(doc, n); });
+  return { ...doc, y: y.length ? y : undefined, unit: y.length > 1 ? units : units[0] };
+}
+export const unitOf = (doc: NumbersDoc, n: number): string => (Array.isArray(doc.unit) ? doc.unit[n] : n === 0 || (doc.y?.length ?? 0) > 1 ? doc.unit : '') ?? '';
+export function withUnit(doc: NumbersDoc, n: number, unit: string): NumbersDoc {
+  const many = doc.y?.length ?? 0;
+  return { ...doc, unit: many > 1 ? doc.y!.map((_, k) => (k === n ? unit : unitOf(doc, k))) : unit };
 }
 
 /** What a kind has no use for goes when another one is chosen: the server refuses it. */
@@ -58,9 +79,9 @@ export function ofKind(doc: NumbersDoc, kind: string): NumbersDoc {
   if (!onMap(kind)) for (const k of ['lat', 'lon', 'name', 'reach', 'stay', 'trail'] as const) delete out[k];
   if (kind !== 'globe') delete out.reach;
   else if (out.marks) out.marks = out.marks.slice(0, 1);
-  if (kind !== 'lines' && out.y) out.y = out.y.slice(0, 1);
-  if (onMap(kind) && !onMap(doc.kind)) delete out.y;
-  return out;
+  if (onMap(kind) && !onMap(doc.kind)) { delete out.y; delete out.unit; }
+  if (kind === 'lines' || (out.y?.length ?? 0) < 2) return out;
+  return drawing(out, out.y!.slice(0, 1));
 }
 
 /** The document as it is sent: without empty fields and the ones of rows that are not filled in yet. */
@@ -69,6 +90,7 @@ export function tidy(doc: NumbersDoc): NumbersDoc {
   const clean = <T extends object>(o: T): T => Object.fromEntries(Object.entries(o).filter(([, v]) => full(v))) as T;
   const out = clean({ ...doc, marks: doc.marks?.filter((m) => full(m.x)).map(clean) });
   if (doc.groups) out.groups = doc.groups.map(clean);
+  if (Array.isArray(out.unit) && out.unit.every((u) => !u.trim())) delete out.unit;
   delete out.sha256; // the server writes the one of the file it drew
   return out;
 }

@@ -34,10 +34,18 @@ def tables(take: Path) -> list[dict]:
     out = []
     for name in T.names(take):
         try:
-            out.append(T.read(take, name).about())
+            out.append(_as_found(T.read(take, name)))
         except (T.BadTable, OSError) as e:
             out.append({"file": name, "problem": str(e)})
     return out
+
+
+def _as_found(table: T.Table) -> dict:
+    """What a table holds, and which of its columns a picture takes when nobody names them: the form shows these."""
+    x, y = D._columns({"kind": "bars"}, table)  # noqa: SLF001
+    lat, lon = D._whereabouts({}, table)  # noqa: SLF001
+    found = {"x": x, "y": next(iter(y), ""), "lat": lat, "lon": lon}
+    return {**table.about(), "found": {k: v for k, v in found.items() if v}}
 
 
 def of_part(entries: dict[str, Any], beat: dict) -> list[tuple[str, dict]]:

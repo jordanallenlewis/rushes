@@ -181,7 +181,7 @@ def test_the_page_tries_before_it_saves(board, client):  # noqa: F811
     r = client.post(URL, json={"table": {"name": "tide.csv", "text": "hour,metres\n1,0.5\n2,1.5\n3,-0.5\n"}})
     assert r.status_code == 200 and r.json()["data"]["file"] == "tide.csv"
     assert "tide.csv" in [t["file"] for t in r.json()["data"]["tables"]]
-    r = client.post(URL, json={"part": A, "file": "tide.csv", "text": "bars, source the harbour office"})
+    r = client.post(URL, json={"part": A, "file": "tide.csv", "text": 'bars, source "the harbour office"'})
     got = r.json()["data"]
     assert got["scene"]["score"]["nodes"] and got["by"] == "rules" and rows(board.take) == {}  # nothing was written
     data = {**got["row"]["scene"]["data"], "title": "High and low water"}
