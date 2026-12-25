@@ -164,6 +164,7 @@ def test_without_node_the_wheel_is_built_without_the_studio_and_says_so(tmp_path
     assert hb.ui_dist(_ui(tmp_path), prebuilt=False, npm=None) is None
     said = capsys.readouterr().err
     assert "WARNING" in said and "without the studio" in said and "Node.js 22.12 or newer" in said
+    assert "rushes doctor" in said and "kept" in said and "then this again" not in said  # the same again brings this build back
     assert "everything else works" in said
 
 

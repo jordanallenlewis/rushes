@@ -3,11 +3,12 @@
 
     python3 scripts/ci/install_walk.py --wheel dist/rushes-*.whl                 # the ways that take a wheel
     python3 scripts/ci/install_walk.py --package rushes --only pipx,uv           # the published package
-    python3 scripts/ci/install_walk.py --git git+https://github.com/O/rushes@REF --only git
+    python3 scripts/ci/install_walk.py --git git+https://github.com/O/rushes@REF --only git,git-uv,git-uvx
 
-Ways: ``pip`` (a clean venv), ``pipx``, ``uv`` (uv tool), ``uvx`` and ``git`` (without Node.js on PATH). Each one is
-installed twice, started, given a part it lacks with the very command that Rushes prints, and removed again; then nothing
-of it may be left. ``trouble`` meets the usual faults in an installation of its own: no ffmpeg, no network, a download that
+Ways: ``pip`` (a clean venv), ``pipx``, ``uv`` (uv tool), ``uvx``, and ``git``, ``git-uv`` and ``git-uvx`` (from git with pip,
+uv tool and uvx, first without Node.js on PATH). Each one is installed twice, started, given a part it lacks with the very
+command that Rushes prints, and removed again; then nothing of it may be left. One from git then gets Node.js, and the studio
+with the command that `rushes doctor` prints. ``trouble`` meets the usual faults in an installation of its own: no ffmpeg, no network, a download that
 breaks, a missing folder, an old Python. ``edit`` makes the first video, makes it again, and tries it on a full disk. No
 failure may show a traceback, and each must name a next step.
 
@@ -33,7 +34,8 @@ from pathlib import Path
 WINDOWS = os.name == "nt"
 ROOT = Path(__file__).resolve().parents[2]
 SAMPLE = ROOT / "examples" / "sample-take"
-WAYS = ("pip", "pipx", "uv", "uvx", "git", "trouble", "edit")
+WAYS = ("pip", "pipx", "uv", "uvx", "git", "git-uv", "git-uvx", "trouble", "edit")
+STUDIO = '<div id="'
 WITHOUT_STUDIO = "The studio is not in this copy of Rushes"
 results: list[tuple[bool, str, float]] = []
 
@@ -113,13 +115,13 @@ def program(env: Path, name: str) -> str:
 
 
 # --------------------------------------------------------------------------------------------------------- the ways
-def studio(w: Walk, name: str, rushes: str, want: str) -> None:
-    """`rushes serve` answers and shows the studio (or the page that says how to get it)."""
+def studio(w: Walk, name: str, serve: list[str], want: str) -> None:
+    """The command ``serve`` answers and shows the studio (or the page that says how to get it)."""
     root = w.work / "takes"
     root.mkdir(exist_ok=True)
     ready: dict = {}
     p = subprocess.Popen(
-        [shutil.which(rushes, path=w.env["PATH"]) or rushes, "serve", "--root", str(root), "--json"], env=w.env, cwd=w.work, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+        [shutil.which(serve[0], path=w.env["PATH"]) or serve[0], *serve[1:], "--root", str(root), "--json"], env=w.env, cwd=w.work, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL, encoding="utf-8",
     )  # fmt: skip
     try:
@@ -141,6 +143,17 @@ def words(command: str) -> list[str]:
     return [a or b for a, b in re.findall(r'"([^"]*)"|(\S+)', command.removeprefix("& "))]
 
 
+def studio_step(w: Walk, way: str, rushes: list[str]) -> str:
+    """What doctor says to the person who has installed Node.js since; nothing where this computer has none."""
+    if not shutil.which("node", path=w.env["PATH"]):
+        print(f"--   {way}: the studio with Node.js: not looked at (there is none here)")
+        return ""
+    code, said = w.run(*rushes, "doctor")
+    step = re.search(r"^studio: .*, then: (.+)$", said, re.M)
+    check(f"{way}: doctor names the command for the studio", step is not None, said)
+    return step[1] if step else ""
+
+
 def installed(w: Walk, way: str, install: list[str], remove: list[str], rushes: str, version: str, **env: str) -> None:
     """One way from the first command to nothing left."""
     for again in ("", ", a second time"):
@@ -156,14 +169,11 @@ def installed(w: Walk, way: str, install: list[str], remove: list[str], rushes: 
         command = step_of(said)
         code, said = w.run(*words(command), timeout=900, **env)
         check(f"{way}: that command works as printed: {command}", code == 0, said)
-        studio(w, way, rushes, WITHOUT_STUDIO if way == "git" else '<div id="')
-    if way == "git" and shutil.which("node", path=w.env["PATH"]):  # the person installs Node.js and does what doctor says
-        code, said = w.run(rushes, "doctor")
-        step = re.search(r"^studio: .*, then: (.+)$", said, re.M)
-        if check("git: doctor names the command for the studio", step is not None, said) and step:
-            code, said = w.run(*words(step[1]), timeout=900)
-            check(f"git: with Node.js that command works as printed: {step[1]}", code == 0, said)
-            studio(w, way, rushes, '<div id="')
+        studio(w, way, [rushes, "serve"], WITHOUT_STUDIO if way.startswith("git") else STUDIO)
+    if way.startswith("git") and (step := studio_step(w, way, [rushes])):
+        code, said = w.run(*words(step), timeout=900)
+        check(f"{way}: with Node.js that command works as printed: {step}", code == 0, said)
+        studio(w, way, [rushes, "serve"], STUDIO)  # the server is a part that was added before: it has to be there still
     code, said = w.run(*remove)
     left = shutil.which(rushes, path=w.env["PATH"])
     check(f"{way}: removed, and nothing is left on PATH", code == 0 and left is None, f"{said}\n{left}")
@@ -194,13 +204,40 @@ def by_uvx(w: Walk, what: str, version: str) -> None:
         code, said = w.run("uvx", "--from", what, "rushes", "--version", timeout=900)
         check(f"uvx: runs without an installation{again}", code == 0 and version in said, said)
     code, said = w.run("uvx", "--from", what, "rushes", "serve")
-    plain("uvx: names its own command for the studio", code, said, "uvx --from", "rushes[serve]")
+    if plain("uvx: names its own command for the studio", code, said, "uvx --from", "rushes[serve]"):
+        studio(w, "uvx", [*words(step_of(said)), "serve"], STUDIO)
+
+
+def without_node(w: Walk, way: str) -> str:
+    path = w.path_without("node", "npm", "npx", "corepack")
+    check(f"{way}: Node.js is not on this PATH", shutil.which("node", path=path) is None and shutil.which("npm", path=path) is None)
+    return path
+
+
+def by_git_uv(w: Walk, what: str) -> None:
+    path = without_node(w, "git-uv")
+    installed(w, "git-uv", ["uv", "tool", "install", what], ["uv", "tool", "uninstall", "rushes"], "rushes", "", PATH=path)
+
+
+def by_git_uvx(w: Walk, what: str) -> None:
+    """uv keeps the build that was made without Node.js, and starts it again and again."""
+    path, way = without_node(w, "git-uvx"), "git-uvx"
+    code, said = w.run("uvx", "--from", what, "rushes", "serve", timeout=900, PATH=path)
+    if not plain(f"{way}: names its own command for the studio", code, said, "uvx --from", "git+"):
+        return
+    rushes = words(step_of(said))
+    code, said = w.run(*rushes, "--version", timeout=900, PATH=path)
+    check(f"{way}: that command works as printed: {' '.join(rushes)}", code == 0 and said.splitlines()[-1].startswith("rushes "), said)
+    studio(w, way, [*rushes, "serve"], WITHOUT_STUDIO)
+    if step := studio_step(w, way, rushes):
+        serve = [x for x in words(step) if x != "--open"]  # it opens a browser
+        check(f"{way}: with Node.js: {step}", serve[-1] == "serve", step)
+        studio(w, way, serve, STUDIO)
 
 
 def by_git(w: Walk, what: str) -> None:
     """On a computer without Node.js. pip's own output hides what the build says, so the page has to say it."""
-    path = w.path_without("node", "npm", "npx", "corepack")
-    check("git: Node.js is not on this PATH", shutil.which("node", path=path) is None and shutil.which("npm", path=path) is None)
+    path = without_node(w, "git")
     env = w.work / "venv-git"
     w.run(w.python, "-m", "venv", str(env))
     py, rushes = program(env, "python"), program(env, "rushes")
@@ -347,14 +384,16 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--wheel", type=Path, help="a built wheel")
     ap.add_argument("--package", help="a requirement for the package index, such as rushes or rushes==0.4.0")
-    ap.add_argument("--git", help="a git requirement (way: git)")
+    ap.add_argument("--git", help="a git requirement (ways: git, git-uv, git-uvx)")
     ap.add_argument("--only", default="", help=f"some of: {', '.join(WAYS)} (default: all that the arguments allow)")
     ap.add_argument("--python", default=sys.executable, help="the Python to install into (default: this one)")
     ap.add_argument("--work", type=Path, required=True, help="a new folder for everything")
     a = ap.parse_args()
     for stream in (sys.stdout, sys.stderr):
         stream.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[union-attr]
-    ways = [x for x in a.only.split(",") if x] or [x for x in WAYS if (x == "git") <= bool(a.git) and (x == "git" or a.wheel or a.package)]
+    ways = [x for x in a.only.split(",") if x] or [
+        x for x in WAYS if (a.git if x.startswith("git") else a.wheel or a.package)
+    ]  # fmt: skip
     if unknown := set(ways) - set(WAYS):
         ap.error(f"unknown way: {', '.join(sorted(unknown))}")
     what = a.package or (str(a.wheel.resolve()) if a.wheel else "")
@@ -364,8 +403,8 @@ def main() -> int:
     todo = {"pip": by_pip, "pipx": by_pipx, "uv": by_uv, "uvx": by_uvx}
     for way in ways:
         print(f"\n== {way}", flush=True)
-        if way == "git":
-            by_git(w, a.git if a.git else ap.error("--only git needs --git"))
+        if way.startswith("git"):
+            {"git": by_git, "git-uv": by_git_uv, "git-uvx": by_git_uvx}[way](w, a.git or ap.error(f"--only {way} needs --git"))
         elif way in ("trouble", "edit"):
             {"trouble": trouble, "edit": edit}[way](w, what)
         else:

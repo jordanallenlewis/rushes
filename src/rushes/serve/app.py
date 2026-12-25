@@ -3381,8 +3381,7 @@ a{color:var(--link)}
 <li>Install <a href="https://nodejs.org/en/download">%NODE%</a>.</li>
 <li>In the terminal where Rushes runs, press Ctrl+C.</li>
 <li>Open a new terminal and run this:<pre>%STEP%</pre></li>
-<li>Start <code>rushes serve --open</code> again.</li>
-</ol>
+%THEN%</ol>
 <p class="quiet">%WHY% <a href="%PAGE%#from-git-without-node">More about it</a></p>
 </main></body></html>
 """
@@ -3391,6 +3390,9 @@ a{color:var(--link)}
 def _placeholder() -> str:
     """The page of an installation without the studio's pages (made from git without Node.js, or a fresh checkout)."""
     why = "" if firstaid.method() == "source" else "Releases have the studio inside, but can be older than this copy."
+    if firstaid.method() == "uvx":  # it starts the studio itself, and uv keeps the old build beside it
+        why = "Use this command every time: the one without --no-cache starts the copy that uv kept, without the studio. " + why
     page = _PLACEHOLDER.replace("%STEP%", html.escape(firstaid.studio_step())).replace("%WHY%", why)
-    page = page.replace("%NODE%", firstaid.NODE)
+    then = "" if firstaid.method() == "uvx" else "<li>Start <code>rushes serve --open</code> again.</li>\n"
+    page = page.replace("%NODE%", firstaid.NODE).replace("%THEN%", then)
     return page.replace("%PAGE%", firstaid.INSTALL_PAGE)

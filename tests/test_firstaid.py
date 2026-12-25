@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from rushes import firstaid, hardware, pipeline
+from rushes import __version__, firstaid, hardware, newest, pipeline
 from rushes.artifacts import write_artifact
 from rushes.cli import main
 from rushes.contract import RushesError, envelope
@@ -190,6 +190,7 @@ def test_a_fault_of_rushes_says_where_to_report_it(monkeypatch, capsys):
 # --------------------------------------------------------------------------------- commands for this very installation
 ASR = 'faster-whisper is not installed: pip install "rushes[asr]"'
 BOTH = "pip install 'rushes[cards]' && playwright install chromium"
+GIT = {"url": "https://example.org/r", "vcs_info": {"vcs": "git", "requested_revision": "main", "commit_id": "a" * 40}}
 
 
 @pytest.fixture
@@ -199,6 +200,8 @@ def installed(monkeypatch, tmp_path):
         monkeypatch.setattr(firstaid.sys, "prefix", str(tmp_path))
         monkeypatch.setattr(firstaid.sys, "executable", "/env/bin/python")
         monkeypatch.setattr(firstaid.shutil, "which", lambda name: None)
+        monkeypatch.setattr(firstaid.importlib.metadata, "requires", lambda name: [])
+        monkeypatch.setattr(newest, "_direct", dict)
         if extras is not None:
             (tmp_path / "uv-receipt.toml").write_text(
                 f"[tool]\nrequirements = [{{ name = 'rushes', extras = {extras}{more} }}]\n"
@@ -211,7 +214,7 @@ def installed(monkeypatch, tmp_path):
     ("how", "asr"),
     [
         ("pipx", 'pipx runpip rushes install "rushes[asr]"'),
-        ("uvx", 'uvx --from "rushes[asr]" rushes'),
+        ("uvx", f'uvx --from "rushes[asr]=={__version__}" rushes'),
         ("pip", '/env/bin/python -m pip install "rushes[asr]"'),
         ("source", 'pip install "rushes[asr]"'),
         ("menu", 'pip install "rushes[asr]"'),
@@ -261,8 +264,6 @@ def test_pip_in_its_active_environment_stays_short(monkeypatch):
 
 
 def test_uvx_is_known_by_its_folder(monkeypatch):
-    from rushes import newest
-
     monkeypatch.setattr(newest, "method", lambda: "pip")
     monkeypatch.setattr(firstaid.sys, "prefix", "/u/.cache/uv/archive-v0/abc")
     assert firstaid.method() == "uvx"
@@ -326,8 +327,14 @@ def test_the_page_without_the_studio_says_how_to_get_it(monkeypatch):
     from rushes.serve import app
 
     monkeypatch.setattr(firstaid, "method", lambda: "pipx")
+    monkeypatch.setattr(newest, "_direct", lambda: GIT)
     page = app._placeholder()
-    assert "pipx reinstall rushes" in page and "Node.js 22" in page and "can be older" in page
+    assert "pipx runpip rushes install --force-reinstall" in page and "Node.js 22" in page and "can be older" in page
+    assert "Start <code>rushes serve --open</code> again" in page
+    assert "%" not in page.split("</style>")[1]
+    monkeypatch.setattr(firstaid, "method", lambda: "uvx")  # there is no `rushes` to start, and the kept copy stays as it is
+    page = app._placeholder()
+    assert "rushes serve --open</pre>" in page and "Start <code>" not in page and "every time" in page
     assert "%" not in page.split("</style>")[1]
     monkeypatch.setattr(firstaid, "method", lambda: "source")
     assert "npm --prefix ui run build" in app._placeholder() and "can be older" not in app._placeholder()
@@ -435,7 +442,7 @@ def test_the_browser_for_the_cards_belongs_to_the_same_way(installed):
     installed("docker")
     assert "playwright" not in firstaid.fit(BOTH) and "not in the container" in firstaid.fit(BOTH)
     installed("uvx")
-    assert firstaid.fit(BOTH).endswith('uvx --from "rushes[cards]" playwright install chromium')
+    assert firstaid.fit(BOTH).endswith(f'uvx --from "rushes[cards]=={__version__}" playwright install chromium')
 
 
 def test_uv_keeps_the_packages_beside_rushes(installed, tmp_path):
@@ -445,17 +452,6 @@ def test_uv_keeps_the_packages_beside_rushes(installed, tmp_path):
     assert firstaid.fit(ASR).endswith('uv tool install "rushes[asr,serve]" --with "cowsay==6.1" --with "httpx[http2]"')
     (tmp_path / "uv-receipt.toml").write_text(row % "{ name = 'mine', directory = '/x' }")  # more than a name can say
     assert "uv tool install" not in firstaid.fit(ASR) and "/env/bin/python" in firstaid.fit(ASR)
-
-
-def test_the_studio_step_of_pipx_takes_no_kept_build(installed, monkeypatch):
-    """pipx and pip keep the wheel that was built without Node.js, and would install it again."""
-    from rushes import newest
-
-    installed("pipx")
-    git = {"url": "https://example.org/r", "vcs_info": {"vcs": "git", "requested_revision": "b", "commit_id": "a" * 40}}
-    monkeypatch.setattr(newest, "_direct", lambda: git)
-    want = 'pipx runpip rushes install --force-reinstall --no-deps --no-cache-dir "git+https://example.org/r@b"'
-    assert firstaid.studio_step() == want
 
 
 def test_a_pipe_that_breaks_inside_is_still_an_error(monkeypatch, capsys):
@@ -598,23 +594,96 @@ def test_a_project_that_is_there_is_judged_by_what_would_be_made(ctx_factory, tm
         judge(force=True)
 
 
+AGAIN = "--force-reinstall --no-deps --no-cache-dir"
+UV = "uv pip install --python /env/bin/python"
+
+
+@pytest.mark.parametrize(("url", "what"), [("git", f"git+https://example.org/r@{'a' * 40}"), ("folder", "file:///x/my%20rushes")])
 @pytest.mark.parametrize(
-    ("how", "step"), [("pipx", "pipx reinstall rushes"), ("uv", "uv tool upgrade --reinstall --no-cache rushes")]
+    ("how", "pip", "head"),
+    [
+        ("pipx", True, "pipx runpip rushes install"),
+        ("uv", False, UV),
+        ("pip", True, "/env/bin/python -m pip install"),
+        ("pip", False, UV),
+    ],
 )
-def test_the_studio_step_keeps_this_version(how, step, installed):
+def test_the_studio_step_changes_rushes_alone(how, pip, head, url, what, installed, monkeypatch):
+    """The parts that were added stay (`uv tool upgrade` and `pipx reinstall` remove them), and no kept build comes back.
+    The commit, not the branch: a newer one can need packages that ``--no-deps`` does not bring."""
     installed(how)
-    assert firstaid.studio_step() == step
+    monkeypatch.setattr(newest, "_direct", lambda: GIT if url == "git" else {"url": what, "dir_info": {}})
+    monkeypatch.setattr(firstaid.importlib.util, "find_spec", lambda name: object() if pip else None)
+    assert firstaid.studio_step() == f'{head} {AGAIN} "{what}"'
 
 
-def test_the_studio_step_of_pip_names_where_it_came_from(installed, monkeypatch):
-    from rushes import newest
+@pytest.mark.parametrize("direct", [{}, {"url": "file:///x/rushes-0-py3-none-any.whl", "archive_info": {}}])
+@pytest.mark.parametrize(("how", "head"), [("pipx", "pipx runpip rushes install"), ("uv", UV), ("pip", UV)])
+def test_the_studio_of_a_release_comes_from_the_release(how, head, direct, installed, monkeypatch):
+    """A wheel without the pages has none the next time either."""
+    installed(how)
+    monkeypatch.setattr(newest, "_direct", lambda: direct)
+    monkeypatch.setattr(firstaid.importlib.util, "find_spec", lambda name: None)
+    assert firstaid.studio_step() == f'{head} {AGAIN} "rushes=={__version__}"'
 
-    installed("pip")
-    monkeypatch.setattr(firstaid.importlib.util, "find_spec", lambda name: object())
-    git = {"url": "https://example.org/r", "vcs_info": {"vcs": "git", "requested_revision": "b", "commit_id": "a" * 40}}
-    monkeypatch.setattr(newest, "_direct", lambda: git)
-    step = '/env/bin/python -m pip install --force-reinstall --no-deps --no-cache-dir "git+https://example.org/r@b"'
-    assert firstaid.studio_step() == step
+
+def test_uvx_builds_the_studio_past_the_kept_build(installed, monkeypatch):
+    """`--refresh-package` is not enough: uv never builds one commit twice."""
+    installed("uvx")
+    monkeypatch.setattr(newest, "_direct", lambda: GIT)
+    want = f'uvx --no-cache --from "rushes[serve] @ git+https://example.org/r@{"a" * 40}" rushes serve --open'
+    assert firstaid.studio_step() == want
+
+
+@pytest.mark.parametrize(
+    ("direct", "here"),
+    [
+        ({}, f"=={__version__}"),
+        (GIT, f" @ git+https://example.org/r@{'a' * 40}"),
+        ({"url": "file:///x/rushes-0-py3-none-any.whl", "archive_info": {}}, " @ file:///x/rushes-0-py3-none-any.whl"),
+    ],
+)
+def test_uvx_keeps_the_version_and_the_parts(direct, here, installed, monkeypatch):
+    installed("uvx")
+    monkeypatch.setattr(newest, "_direct", lambda: direct)
+    monkeypatch.setattr(firstaid, "_parts", lambda: ["serve"])
+    assert firstaid.fit(ASR).endswith(f'uvx --from "rushes[asr,serve]{here}" rushes')
+    assert firstaid.fit(BOTH).endswith(f'uvx --from "rushes[cards,serve]{here}" playwright install chromium')
+
+
+@pytest.mark.parametrize(
+    ("there", "parts"),
+    [
+        ("", []),
+        ("cryptography", ["hub"]),
+        ("starlette uvicorn cryptography", ["serve"]),  # hub comes with it
+        ("Faster_Whisper requests onnxruntime", ["asr"]),  # align too
+        ("onnxruntime", ["align"]),
+        ("onnxruntime onnxconverter-common", ["matte"]),  # on ARM, where mediapipe has no package
+        ("onnxruntime onnxconverter-common mediapipe faster-whisper requests starlette uvicorn cryptography", ["asr", "matte", "serve"]),
+    ],
+)  # fmt: skip
+def test_the_parts_that_are_there_are_known_by_their_packages(there, parts, monkeypatch):
+    rows = {
+        "rushes": [
+            "numpy>=1.26", "faster-whisper>=1.2; extra == 'asr'", "requests>=2.32; extra == 'asr'", "onnxruntime>=1.18; extra == 'align'",
+            "onnxruntime>=1.18; extra == 'matte'", "onnxconverter_common>=1; extra == 'matte'",
+            "mediapipe<0.10.34,>=0.10.14; (platform_machine != 'aarch64') and extra == 'matte'",
+            "onnxruntime-rocm>=1.18; platform_system == 'Linux' and extra == 'rocm'",
+            "starlette>=0.46; extra == 'serve'", "uvicorn>=0.34; extra == 'serve'", "cryptography>=42; extra == 'serve'",
+            "cryptography>=42; extra == 'hub'",
+        ],
+        "faster-whisper": ["onnxruntime<2,>=1.14"],
+    }  # fmt: skip
+    has = {x.lower().replace("_", "-") for x in there.split()}
+
+    def requires(name):
+        if name != "rushes" and name not in has:
+            raise firstaid.importlib.metadata.PackageNotFoundError(name)
+        return rows.get(name)
+
+    monkeypatch.setattr(firstaid.importlib.metadata, "requires", requires)
+    assert firstaid._parts() == parts
 
 
 def test_a_reader_that_goes_away_is_no_fault():

@@ -6,7 +6,7 @@ name: Fresh install
 # - wheel: builds the wheel once, then on Linux, macOS (arm64) and Windows, for every supported Python, installs it
 #   the three documented ways (a clean venv with pip, pipx, uvx) and runs `rushes --version`, `rushes doctor` and the
 #   README's first run on the CC0 sample take, CPU only. One Python per system also takes the whole walk of a stranger
-#   (scripts/ci/install_walk.py): pip, pipx, uv tool, uvx and git without Node.js, each installed twice, given a missing part
+#   (scripts/ci/install_walk.py): pip, pipx, uv tool, uvx and git without Node.js (pip, uv, uvx), each installed twice, given a missing part
 #   with the command Rushes prints, and removed; then no ffmpeg, no network, a download that breaks, a full disk, an old Python.
 #   The walk is left out when a pull request or a push changes nothing of the packaging or the installation (build, scope).
 # - published: nightly and on demand, what is on PyPI and ghcr.io right now, on the same three systems.

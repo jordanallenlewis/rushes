@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import contextlib
 import errno
+import importlib.metadata
 import importlib.util
 import re
 import shutil
@@ -23,6 +24,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from . import __version__
 from .contract import RushesError
 
 FFMPEG_MIN = 6
@@ -324,6 +326,50 @@ def method() -> str:
     return how
 
 
+def _plain(name: str) -> str:
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def _requires(name: str) -> list[str] | None:
+    """What an installed package asks for; None when it is not there."""
+    try:
+        return importlib.metadata.requires(name) or []
+    except importlib.metadata.PackageNotFoundError:
+        return None
+
+
+def _from() -> str:
+    """Where this copy came from when it was no index: the very commit of a git repository, a folder, a file."""
+    from . import newest  # noqa: PLC0415
+
+    direct = newest._direct()  # noqa: SLF001
+    url, vcs = str(direct.get("url") or ""), direct.get("vcs_info") or {}
+    return f"{vcs.get('vcs')}+{url}@{vcs.get('commit_id')}" if url and vcs else url
+
+
+def _parts() -> list[str]:
+    """The parts of Rushes that are there, by the packages each one asks for. One that comes with the others anyway is left
+    out, and so is a package that is missing but only wanted on some computers."""
+    asked: dict[str, dict[str, bool]] = {}
+    for row in _requires("rushes") or []:
+        if m := re.fullmatch(r"([\w.-]+)[^;]*;(.*)extra == ['\"]([\w-]+)['\"]\s*", row):
+            asked.setdefault(m[3], {})[_plain(m[1])] = not m[2].strip()  # asked for on every computer
+    out, there = [], set[str]()
+    for part, wants in sorted(asked.items(), key=lambda x: (-len(x[1]), x[0])):
+        has = {name for name in wants if _requires(name) is not None}
+        if has and has >= {name for name, always in wants.items() if always} and not has <= there:
+            out.append(part)
+            there |= has | {_plain(re.split(r"[^\w.-]", row)[0]) for name in has for row in _requires(name) or []}
+    return sorted(out)
+
+
+def _uvx(names: list[str]) -> str:
+    """``uvx --from`` for this very copy with the parts ``names`` too: a bare name would start another version."""
+    here = _from()
+    parts = ",".join(sorted({*_parts(), *names}))
+    return f'uvx --from "rushes[{parts}]{f" @ {here}" if here else f"=={__version__}"}"'
+
+
 def _active() -> bool:
     """A plain ``pip`` typed here is the one of this environment."""
     pip = shutil.which("pip")
@@ -344,7 +390,7 @@ def _install(m: re.Match[str], how: str) -> str:
         return f"this part is not in the container; install Rushes on the computer itself for it ({INSTALL_PAGE})"
     head = {"pipx": "pipx runpip rushes install "}.get(how)
     if how == "uvx" and names:
-        return f'uvx --from "rushes[{",".join(names)}]" rushes'
+        return f"{_uvx(names)} rushes"
     if how == "uv" and names and (again := _uv_again(names)):
         return f"uv tool install {again}"
     if head is None:
@@ -369,7 +415,7 @@ def fit(text: str) -> str:
     text = (_IN_IMAGE if how == "docker" else _PIP).sub(lambda m: here(m, lambda: _install(m, how)), text)
     if how != "docker":
         then = "; " if sys.platform == "win32" else " && "  # the PowerShell that Windows brings knows no &&
-        own = 'uvx --from "rushes[cards]" playwright install' if how == "uvx" else f"{_python()} -m playwright install"
+        own = f"{_uvx(['cards'])} playwright install" if how == "uvx" else f"{_python()} -m playwright install"
         text = _PLAYWRIGHT.sub(lambda m: here(m, lambda: then + own), text)
     return text
 
@@ -386,17 +432,17 @@ def fit_all(value: Any) -> Any:
 
 
 def studio_step() -> str:
-    """The command that installs this very version again, once Node.js is there to make the studio's pages."""
-    from . import newest  # noqa: PLC0415
-
-    how = method()
+    """The command that installs this very version again, once Node.js is there to make the studio's pages. It changes
+    nothing but Rushes: `uv tool upgrade` and `pipx reinstall` would remove the parts that were added since."""
+    how, here = method(), _from()
     if how == "source":
         return "npm --prefix ui ci; npm --prefix ui run build"
-    if how == "uv":
-        return "uv tool upgrade --reinstall --no-cache rushes"
-    vcs, url = newest._direct().get("vcs_info") or {}, newest._direct().get("url")  # noqa: SLF001
-    if how in ("pip", "pipx") and url and vcs.get("vcs") == "git":
-        ref = vcs.get("requested_revision") or vcs.get("commit_id")
-        # without the caches: they keep the wheel that was built without Node.js
-        return fit(f'pip install --force-reinstall --no-deps --no-cache-dir "git+{url}@{ref}"')
-    return "pipx reinstall rushes" if how == "pipx" else "install Rushes again the way you did"
+    # without the caches: they keep the wheel that was built without Node.js. uv never builds a commit again, not even with
+    # --refresh-package or after `uv cache clean rushes`.
+    if how == "uvx":
+        return f"{_uvx(['serve']).replace('uvx', 'uvx --no-cache', 1)} rushes serve --open"
+    if how in ("pip", "pipx", "uv"):
+        if not here or here.endswith(".whl"):  # a wheel without the pages has none the next time either
+            here = f"rushes=={__version__}"
+        return fit(f'pip install --force-reinstall --no-deps --no-cache-dir "{here}"')
+    return "install Rushes again the way you did"

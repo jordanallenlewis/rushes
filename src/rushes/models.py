@@ -212,11 +212,13 @@ def _download(f: dict, dest: Path, mid: str, progress: Progress | None = None, *
                         f"{mid}: a web page came instead of the file, probably the login page of this network.",
                         fix="open a browser, sign in to the network, then run the same command again",
                     )
+                length = r.headers.get("content-length")
+                if have and r.status == 206 and length and length.isdigit() and have + int(length) != f["size"]:
+                    return _download(f, dest, mid, progress, resume=False)  # a piece of the rest; the whole file tells
                 if have and not (
                     r.status == 206 and (r.headers.get("content-range") or f"bytes {have}-").startswith(f"bytes {have}-")
                 ):
                     have = 0  # a server that cannot go on in the middle sends the whole file
-                length = r.headers.get("content-length")
                 if length and length.isdigit() and have + int(length) != f["size"]:
                     more = have + int(length) > f["size"]
                     raise _changed_upstream(f, mid, f"{'more than ' if more else ''}{f['size'] if more else have + int(length)}")
@@ -252,7 +254,7 @@ def _download(f: dict, dest: Path, mid: str, progress: Progress | None = None, *
         if e.code == 416 and have:  # the server does not know this place in the file
             part.unlink(missing_ok=True)
             return _download(f, dest, mid, progress)
-        if e.code in (400, 403) and have:  # a firewall may refuse every request for a part of a file
+        if e.code in (400, 403, 500, 501) and have:  # a firewall or a server may refuse every request for a part of a file
             return _download(f, dest, mid, progress, resume=False)
         if e.code in (404, 410):
             raise RushesError(

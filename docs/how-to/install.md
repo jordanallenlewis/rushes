@@ -71,6 +71,10 @@ This works without Node.js. The command line is complete, but the pages of the s
 Node.js 22.12 or newer. Without it, or with an older one, the studio shows one page that says how to get them. Installs
 from PyPI, the nightly and the desktop app have the studio inside.
 
+To get the studio later, install Node.js and run the command that the page and `rushes doctor` name. Installing again the
+way you did is not enough: pip and uv have kept the build without the studio and bring it back. With `uvx`, use the named
+command at every start; it has `--no-cache` in it, so uv makes a new build each time.
+
 `RUSHES_UI_BUILD` decides what the build does, for `pip`, `pipx`, `uv` and `uv build` alike:
 
 | Value | What it does |
@@ -271,8 +275,12 @@ Rushes names the command that fits your install when a part is missing. To do it
 |---|---|---|
 | pipx | `pipx runpip rushes install "rushes[serve]"` | `pipx upgrade rushes` |
 | uv | `uv tool install "rushes[asr,serve]"` (name all the parts you want) | `uv tool upgrade rushes` |
+| uv, without installing | `uvx --from "rushes[asr,serve]" rushes --help` (name all the parts you want) | `uvx rushes@latest --help` |
 | pip | `python -m pip install "rushes[serve]"` in its environment | `python -m pip install -U rushes` |
 | Container | | `docker pull ghcr.io/jordanallenlewis/rushes` |
+
+After an install from git with uv, Rushes names a `uv pip install` for a part. `uv tool upgrade` removes such a part again:
+add it once more after an update.
 
 Installing twice does no harm: what is there stays. The models are downloaded once and are shared by all your installs.
 
@@ -394,8 +402,8 @@ files: set `TMPDIR` (Windows: `TEMP`) to a folder on a bigger disk and try again
 
 ### A slow connection, or one that breaks
 
-Run the same command again. `rushes models fetch --core` goes on where it stopped and tries again by itself while a file still
-grows. When the install itself times out, give it more time: `pipx install --pip-args="--timeout 120 --retries 10" rushes`,
+Run the same command again. `rushes models fetch --core` goes on where it stopped. After a break
+it tries again by itself up to three times, and starts to count anew whenever at least 1 MB more has arrived. When the install itself times out, give it more time: `pipx install --pip-args="--timeout 120 --retries 10" rushes`,
 or `UV_HTTP_TIMEOUT=600 uv tool install rushes`.
 
 ### The certificate is not trusted

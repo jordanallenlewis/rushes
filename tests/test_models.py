@@ -269,6 +269,36 @@ def test_a_firewall_that_refuses_parts_of_a_file_costs_no_model(server, store, w
     assert ranges == [None, "bytes=5000-", None]
 
 
+@pytest.mark.parametrize("answer", [500, 501, "pieces"])
+def test_a_server_that_fails_in_the_middle_of_a_file_costs_no_model(answer, server, store, waits, monkeypatch):
+    """What an earlier command left must not stand in the way of every later one."""
+    (store / "toy").mkdir(parents=True)
+    (store / "toy" / "w.bin.part").write_bytes(BLOB[:5000])
+    real, ranges = models.urllib.request.OpenerDirector.open, []
+
+    def open_(self, req, *a, **k):
+        ranges.append(req.get_header("Range"))
+        if ranges[-1] and answer != "pieces":
+            raise urllib.error.HTTPError(req.full_url, answer, "no", None, None)
+        r = real(self, req, *a, **k)
+        if ranges[-1]:  # 100 bytes of what was asked for
+            r.headers.replace_header("Content-Length", "100")
+            r.headers.replace_header("Content-Range", f"bytes 5000-5099/{len(BLOB)}")
+        return r
+
+    monkeypatch.setattr(models.urllib.request.OpenerDirector, "open", open_)
+    assert models.fetch("toy", registry=_reg(server)).read_bytes() == BLOB
+    assert ranges == ["bytes=5000-", None] and not waits
+
+
+def test_a_file_that_was_replaced_is_still_said_after_a_broken_try(server, store):
+    (store / "toy").mkdir(parents=True)
+    (store / "toy" / "w.bin.part").write_bytes(BLOB[:5000])
+    with pytest.raises(RushesError) as e:
+        models.fetch("toy", registry=_reg(server, size=len(BLOB) + 7))
+    assert "update Rushes" in e.value.fix and asked == ["bytes=5000-", ""]
+
+
 def test_a_small_model_needs_no_large_reserve(server, store, monkeypatch):
     monkeypatch.setattr(models.shutil, "disk_usage", lambda p: type("U", (), {"free": 3 * len(BLOB)})())
     assert models.fetch("toy", registry=_reg(server)).read_bytes() == BLOB

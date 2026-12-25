@@ -78,7 +78,7 @@ def method() -> str:
     parts = Path(sys.prefix).parts
     if "pipx" in parts and "venvs" in parts:
         return "pipx"
-    if "uv" in parts and "tools" in parts:
+    if ("uv" in parts and "tools" in parts) or (Path(sys.prefix) / "uv-receipt.toml").is_file():  # with UV_TOOL_DIR
         return "uv"
     return "pip"
 

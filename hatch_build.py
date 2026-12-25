@@ -100,7 +100,8 @@ def ui_dist(root: Path, *, prebuilt: bool, npm: str | None) -> Path | None:
                 return dist
             _warn(
                 f"{NEED} was not found: installed without the studio (`rushes serve`); everything else works.\n"
-                "  To get the studio, install Node.js and then this again, or a release (pipx install rushes), which can be older."
+                "  To get the studio, install Node.js, then run the command that `rushes doctor` names: pip and uv have kept this\n"
+                "  build and would only bring it back. Or install a release (pipx install rushes), which can be older."
             )
             return None
         cache = npm_cache_dir()
