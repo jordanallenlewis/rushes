@@ -4027,7 +4027,7 @@ def large_type_family(r: QARun) -> None:
             for k, rgb in enumerate(decode_range(r.master, sc["f0"] + off, sc["f1"] + off, r.fps, size=size)):
                 f = sc["f0"] + k
                 if k % step == 0:
-                    kept.append((f, rgb))
+                    kept.append((f, check.without_words(rgb, f, doc, words)))
                 yield f, rgb.astype(np.float32) @ np.array([0.2126, 0.7152, 0.0722], np.float32)
 
     worst, n = check.lowest(frames(), words)

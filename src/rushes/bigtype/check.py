@@ -9,6 +9,7 @@ Invariants:
 - A word on a bright patch fails and names its frame. Test: tests/test_bigtype_check.py::test_a_bright_patch_behind_a_word_is_found
 - A face under a word fails. Test: tests/test_bigtype_check.py::test_a_face_under_a_word_is_found
 - A hand under a word fails, one beside it does not. Test: tests/test_bigtype_check.py::test_a_hand_under_a_word_is_found
+- What the letters hide is looked for without them. Test: tests/test_bigtype_check.py::test_the_words_are_taken_out_of_the_picture
 """
 
 from __future__ import annotations
@@ -41,6 +42,7 @@ class Glyphs:
     x: slice
     ink: np.ndarray
     ground: np.ndarray
+    near: np.ndarray
 
 
 def settled(doc: dict, fps: float) -> tuple[int, int]:
@@ -67,7 +69,7 @@ def glyphs(doc: dict, size: tuple[int, int]) -> list[Glyphs]:
             ink = m >= 250 if (m >= 250).sum() >= 6 else m >= max(1, int(m.max()) - 30)
             f0, f1 = word["f"] + into, g["f1"] - out
             if f1 > f0 and ink.any():
-                rows.append(Glyphs(word["text"], f0, f1, slice(y0, y1), slice(x0, x1), ink, around & ~near))
+                rows.append(Glyphs(word["text"], f0, f1, slice(y0, y1), slice(x0, x1), ink, around & ~near, near))
     return rows
 
 
@@ -93,6 +95,23 @@ def lowest(frames: Iterable[tuple[int, np.ndarray]], words: Sequence[Glyphs]) ->
 def _box(w: dict) -> tuple[float, float, float, float]:
     """The ink of a word's line on the frame: left, top, right, bottom."""
     return w["x"], w["y"] - 0.74 * w["size"], w["x"] + w["width"], w["y"] + 0.05 * w["size"]
+
+
+def without_words(rgb: np.ndarray, f: int, doc: dict, words: Sequence[Glyphs]) -> np.ndarray:
+    """The picture with its large words painted over from round their letters: a hand or a face under them is found as
+    if they were not there."""
+    into, out = settled(doc, float(doc["fps"]))
+    mask = np.zeros(rgb.shape[:2], np.uint8)
+    for g in words:
+        if g.f0 - into <= f < g.f1 + out:
+            mask[g.y, g.x] |= g.near.astype(np.uint8)
+    if not mask.any():
+        return rgb
+    y, x = np.nonzero(mask)
+    part = slice(max(0, y.min() - 8), y.max() + 9), slice(max(0, x.min() - 8), x.max() + 9)
+    clean = rgb.copy()
+    clean[part] = cv2.inpaint(rgb[part], cv2.dilate(mask[part], np.ones((3, 3), np.uint8)), 3, cv2.INPAINT_TELEA)
+    return clean
 
 
 def on_hands(skin: Iterable[tuple[int, np.ndarray]], groups: Sequence[dict]) -> list[dict]:
