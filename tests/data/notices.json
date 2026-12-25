@@ -250,52 +250,52 @@
   ],
   "toolreport.py::preflight": [
    {
-    "message": "transcription: the first choice is not ready; rushes tools install best",
+    "message": "transcription: faster-whisper is not ready; get faster-whisper",
     "say": null,
     "why": "it is said before the step knows whether it has work; the final check says what happened"
    },
    {
-    "message": "word alignment: the first choice is not ready; rushes tools install best",
+    "message": "word alignment: CTC is not ready; get CTC",
     "say": null,
     "why": "it is said before the step knows whether it has work; the final check says what happened"
    },
    {
-    "message": "skin retouch: the first choice is not ready; rushes tools install best",
+    "message": "skin retouch: MediaPipe is not ready; get MediaPipe",
     "say": null,
     "why": "it is said before the step knows whether it has work; the final check says what happened"
    },
    {
-    "message": "motion graphics: the first choice is not ready; rushes tools install best",
+    "message": "motion graphics: Cinetic is not ready; get Cinetic",
     "say": null,
     "why": "it is said before the step knows whether it has work; the final check says what happened"
    },
    {
-    "message": "sound effects: the first choice is not ready; rushes tools install best",
+    "message": "sound effects: earshot is not ready; get earshot",
     "say": null,
     "why": "it is said before the step knows whether it has work; the final check says what happened"
    },
    {
-    "message": "voice clean-up: the first choice is not ready; rushes tools install best",
+    "message": "voice clean-up: DeepFilterNet is not ready; get DeepFilterNet",
     "say": null,
     "why": "it is said before the step knows whether it has work; the final check says what happened"
    },
    {
-    "message": "loudness: the first choice is not ready; rushes tools install best",
+    "message": "loudness: ffmpeg-normalize is not ready; get ffmpeg-normalize",
     "say": null,
     "why": "it is said before the step knows whether it has work; the final check says what happened"
    },
    {
-    "message": "background blur: the first choice is not ready; rushes tools install best",
+    "message": "background blur: BiRefNet cut-out is not ready; get BiRefNet cut-out",
     "say": null,
     "why": "it is said before the step knows whether it has work; the final check says what happened"
    },
    {
-    "message": "generated B-roll: the first choice is not ready; rushes tools install best",
+    "message": "generated B-roll: a video generator is not ready; get a video generator",
     "say": null,
     "why": "it is said before the step knows whether it has work; the final check says what happened"
    },
    {
-    "message": "thumbnails: the first choice is not ready; rushes tools install best",
+    "message": "thumbnails: a local scene model is not ready; get a local scene model",
     "say": "The tool that makes new scenes for thumbnails isn’t ready, so I use pictures from your video."
    }
   ],
@@ -325,11 +325,11 @@
     "say": "I couldn’t use the best tool for all the graphics, and some are missing from the video."
    },
    {
-    "message": "MediaPipe: skin retouch: MediaPipe (skin unavailable: the model does not open); install rushes[face]",
+    "message": "MediaPipe: skin retouch: MediaPipe (skin unavailable: the model does not open); get MediaPipe",
     "say": "I smoothed the skin in only part of the video, because the tool for it didn’t always work. Check how your face looks."
    },
    {
-    "message": "earshot: sound effects: earshot (0.1) (local:earshot returned silent or invalid audio)",
+    "message": "earshot: sound effects: earshot (unknown) (earshot returned silent or invalid audio); get earshot",
     "say": "The best tool didn’t make all the sound effects. Some may sound simpler or be missing."
    },
    {
@@ -342,7 +342,7 @@
    },
    {
     "message": "some tool: transcription: not done (it gave no result); re-run it",
-    "say": "I couldn’t read the words, because the tool for it didn’t work."
+    "say": "I couldn’t read the words, because the tool for it wasn’t ready or didn’t work."
    },
    {
     "message": "some tool: word alignment: not done (it gave no result); re-run it",
@@ -371,6 +371,10 @@
    {
     "message": "some tool: generated B-roll: not done (it gave no result); re-run it",
     "say": "I couldn’t make all the supporting clips you asked for."
+   },
+   {
+    "message": "earshot: sound effects: earshot and local:other (unknown, unknown) (earshot did not deliver every sound); get earshot",
+    "say": "The best tool didn’t make all the sound effects. Some may sound simpler or be missing."
    }
   ],
   "stages/thumbnails.py::_check_scene": [
@@ -540,17 +544,17 @@
   "pipeline.py::run": [
    {
     "message": "QA repaired audio, overlays automatically and is re-checking once",
-    "say": "The final check found a problem with the sound and graphics. I repaired it for a second check."
+    "say": "The final check found a problem with the sound and graphics. I repair it and check again."
    },
    {
     "message": "QA repaired edges automatically and is re-checking once",
-    "say": "The final check found a problem with the start or the end of the video. I repaired it for a second check."
+    "say": "The final check found a problem with the start or the end of the video. I repair it and check again."
    }
   ],
   "skill_guides.py::stopped": [
    {
     "message": "Titles and description: not done by a model, because its editing skills do not fit. What the rules decide stands. Load the model with a context of at least 9000 tokens, or allow another service for this job.",
-    "say": "The AI model had no room for this job: titles and description. I followed fixed rules instead."
+    "say": "The AI model couldn’t take on this job: titles and description. I followed fixed rules instead."
    }
   ],
   "closed.py::warning": [
@@ -570,7 +574,7 @@
    },
    {
     "message": "cards: invalid HTTP(S) URL skipped (supplied local html file was not found)",
-    "say": "I left out a source card, because I couldn’t show the page."
+    "say": "I left out a source card, because the file you chose for it isn’t there."
    },
    {
     "message": "cards: Chromium is not installed; 1 browser source card(s) skipped",
@@ -579,6 +583,10 @@
    {
     "message": "cards: graphics engine unavailable; 2 source card(s) skipped",
     "say": "I left out 2 source cards, because I couldn’t draw them."
+   },
+   {
+    "message": "cards: https://example.org/report skipped (supply at most one local HTML file or screenshot image)",
+    "say": "I left out a source card, because two files are chosen for it. Choose one."
    }
   ],
   "stages/graphics.py::_extra_for": [

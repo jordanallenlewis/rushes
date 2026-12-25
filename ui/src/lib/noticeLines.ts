@@ -18,7 +18,7 @@ const SKIN_LEFT = 'I left the skin as it is, because the tool for it wasn’t re
 /** The jobs of rushes.toolreport: what each is to the person, where to look when a simpler tool did it, and what to say when
  *  none did. */
 const JOBS: Record<string, [what: string, look: string, none: string]> = {
-  transcription: ['reading the words', 'Check the transcript.', 'I couldn’t read the words, because the tool for it didn’t work.'],
+  transcription: ['reading the words', 'Check the transcript.', 'I couldn’t read the words, because the tool for it wasn’t ready or didn’t work.'],
   'word alignment': ['timing each word', 'Check cuts close to a word.', 'I couldn’t time each word exactly. Check cuts close to a word.'],
   'skin retouch': ['the skin', 'Check how your face looks.', SKIN_LEFT],
   'motion graphics': ['the graphics', 'Check how they look.', 'The graphics are missing from the video.'],
@@ -103,6 +103,8 @@ const RULES: Rule[] = [
   { on: /^The recording's sound is silent/, say: 'The recording is silent, so there are no words to read.' },
 
   // cards, graphics and scenes
+  { on: /^cards: .+ skipped \(supplied local \w+ file was not found\)/, say: 'I left out a source card, because the file you chose for it isn’t there.' },
+  { on: /^cards: .+ skipped \(supply at most one local/, say: 'I left out a source card, because two files are chosen for it. Choose one.' },
   { on: /^cards: https?:\/\/([^/\s]+)\S* skipped \(/, say: (m) => `I left out the source card for ${m[1]}, because I couldn’t show the page.` },
   { on: /^cards: .+ skipped \((?!s\))/, say: 'I left out a source card, because I couldn’t show the page.' },
   { on: /^cards: .+ is not installed; (\d+) browser source card/, say: (m) => `I left out ${many(m[1], 'source card')}, because the browser that draws them is missing.` },
@@ -138,13 +140,14 @@ const RULES: Rule[] = [
       parts.length ? `Look at ${parts.filter((x) => x !== 'the rest').length === 1 ? 'part' : 'parts'} ${and(parts)}.` : m[1] !== m[2] ? 'Look at the rest.' : '',
       whole.length ? `Not as you approved: ${and(whole)}.` : '', unsure ? `I couldn’t check ${many(unsure, 'thing')}.` : ''].filter(Boolean).join(' ');
   } },
-  { on: /^QA repaired (.+) automatically/, say: (m) => `The final check found a problem with ${and(m[1].split(', ').map((x) => REPAIRED[x] ?? x))}. I repaired it for a second check.` },
+  { on: /^QA repaired (.+) automatically/, say: (m) => `The final check found a problem with ${and(m[1].split(', ').map((x) => REPAIRED[x] ?? x))}. I repair it and check again.` },
   { on: /^expected feature (['"])(.+)\1 (?:was not used in this run|is not a known feature) \(/s, say: (m) => missing(m[2]) },
   // said before a step knows whether it has work: the final check says what happened, but it does not look at thumbnails
   { on: /^thumbnails: .+ is not ready; /, say: 'The tool that makes new scenes for thumbnails isn’t ready, so I use pictures from your video.' },
   { on: new RegExp(`^(?:${Object.keys(JOBS).join('|')}): .+ is not ready; `), say: null },
   // the best tool did it, but not everywhere: no check says that, so these are never left out
   { on: /^(Cinetic|MediaPipe|earshot): (motion graphics|skin retouch|sound effects): (?:local:)?\1(?= \(|; |$)/, say: (m) => PARTLY[m[2]] },
+  { on: /^earshot: sound effects: [^(;]*\bearshot\b/, say: PARTLY['sound effects'] },
   { on: /^[^:]+: motion graphics: not done/, say: JOBS['motion graphics'][2] },
   { on: /^[^:]+: motion graphics: .*?(?:\(|; )(?:left out: |[^;]+ did not reach the master)/s, say: 'I couldn’t use the best tool for all the graphics, and some are missing from the video.' },
   { on: new RegExp(`^(?:first_choice: )?[^:]+: (${Object.keys(JOBS).join('|')}): (not done)?`), check: 'first_choice', about: true, say: (m) => (m[2] ? JOBS[m[1]][2] : tool(m[1])) },
@@ -152,7 +155,7 @@ const RULES: Rule[] = [
   // the model
   { on: /^(?:co-pilot|critic): (?:Cannot read bundled skill|Stale short form|Missing source or licence|Empty guidance) /, say: 'A file with instructions for the AI model is missing or damaged, so it didn’t look at the edit.' },
   { on: /^(?:co-pilot|critic): /, say: 'The AI model didn’t look at the edit, because something it needs is missing.' },
-  { on: /^(.+): not done by a model, because .+ What the rules decide stands\./, say: (m) => `The AI model had no room for this job: ${m[1][0].toLowerCase()}${m[1].slice(1)}. I followed fixed rules instead.` },
+  { on: /^(.+): not done by a model, because .+ What the rules decide stands\./, say: (m) => `The AI model couldn’t take on this job: ${m[1][0].toLowerCase()}${m[1].slice(1)}. I followed fixed rules instead.` },
 
   // which computer does the work
   { on: /^(Smoothing the skin|Blurring the background) will run on the processor, which can take far longer\. (.+)$/s, say: (m) => {

@@ -341,6 +341,38 @@ def test_gate_repair_names_the_job_in_the_structured_check():
 EXAMPLES = json.loads((Path(__file__).parent / "data" / "notices.json").read_text(encoding="utf-8"))["writers"]
 
 
+def _said(where: str) -> dict:
+    return {x["message"]: x["say"] for x in EXAMPLES[where]}
+
+
+def test_what_is_said_before_a_step_starts_is_what_the_studio_keeps_quiet_about():
+    """The messages as they are really made: only the final check knows whether there was work for the tool."""
+    values = {
+        "skin.enabled": True, "graphics.enabled": True, "sound.sfx": "subtle", "bokeh.enabled": True, "matte.enabled": True,
+        "audio.chain": "simple", "broll.inserts": {"a": {"generate": "a hill"}}, "transcribe.engine": "faster-whisper",
+        "transcribe.align": "ctc",
+    }  # fmt: skip
+    ready = NONE | {"ffmpeg-normalize": (False, "get ffmpeg-normalize")}
+    cfg = lambda key, default=None: values.get(key, default)  # noqa: E731
+    made = toolreport.preflight(cfg, ready, [stage for stage, _, _ in toolreport.requests(cfg)])
+    said = _said("toolreport.py::preflight")
+    assert len(made) == 10 and set(made) == set(said)
+    assert [m for m in made if said[m]] == [m for m in made if m.startswith("thumbnails: ")]
+
+
+def test_a_job_the_best_tool_did_in_part_is_told_as_that(tmp_path):
+    failed = {"asset": "whoosh", "reason": "x", "generation_failure": "earshot returned silent or invalid audio"}
+    good, other = {"generated": {"provider": "earshot"}}, {"generated": {"provider": "local:other"}}
+    pieces = {"0": {"face_frames": 9}, "1": {"skipped": "skin unavailable: the model does not open"}}
+    _put(tmp_path, "work/skin.json", {"pieces": pieces})
+    said = _said("stages/qa.py::tools_family")
+    for sfx in ({"events": [good], "skipped": [failed]}, {"events": [good, other]}):
+        _put(tmp_path, "work/sfx.json", sfx)
+        rows = _rows(tmp_path, ALL, skin__enabled=True, sound__sfx="subtle")
+        assert "only part" in said["MediaPipe: " + toolreport.line(rows["skin retouch"])]
+        assert "didn’t make all" in said["earshot: " + toolreport.line(rows["sound effects"])]
+
+
 @pytest.mark.parametrize(
     "graphics, delivered, at, says",
     [
