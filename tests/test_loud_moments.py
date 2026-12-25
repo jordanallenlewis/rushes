@@ -279,7 +279,24 @@ def test_what_is_kept_has_a_picture():
     y[RATE : 9 * RATE] = 0.02
     (m,) = loud_moments.moments(y, RATE, words, 8.0, lambda a, b: [(15.0, 15.8), (15.9, 25.0)])
     assert [why for *_, why in m.rest] == [loud_moments.BLACK, loud_moments.MORE]
+    (fades,) = loud_moments.moments(y, RATE, words, 8.0, lambda a, b: [(13.0, 13.8), (14.6, 15.2)])
+    assert fades.kept[0] < 13.0 and fades.kept[1] > 16.0  # two short fades in the footage stay in it
     assert m.rest[0][:2] == (15.0, 25.0) and m.rest[1][:2] == pytest.approx((25.0, 40.0), abs=0.1)
+
+
+def test_a_black_picture_is_found_in_a_file(tmp_path):
+    import subprocess
+
+    from rushes.media import black_runs
+
+    clip = tmp_path / "clip.mp4"
+    dark = "drawbox=color=black:t=fill:enable='between(t,2,3.95)+between(t,5,5.35)'"
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=s=160x90:r=20:d=8", "-vf", dark, "-y", clip], check=True
+    )
+    want = [2.0, 4.0, 5.0, 5.4]
+    assert [t for run in black_runs(clip, 1.0, 7.0) for t in run] == pytest.approx(want, abs=0.12)
+    assert black_runs(clip, 6.0, 8.0) == [] and black_runs(tmp_path / "none.mp4", 0.0, 1.0) == []
 
 
 # ------------------------------------------------------------------------------------------------ the storyboard

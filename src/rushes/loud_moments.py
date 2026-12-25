@@ -9,6 +9,8 @@ Invariants:
 - A cough, a door or a clap (under 1 s) and speech the recogniser missed at the voice's own level are no moments.
   Test: tests/test_loud_moments.py::test_short_or_ordinary_sound_is_no_moment
 - The lead of quiet before the sound never reaches into a word. Test: tests/test_loud_moments.py::test_the_lead_stays_out_of_the_word_before
+- A picture that is black for ``BLACK_S`` or longer is never in what is kept while there is anything to see; a short fade in
+  the footage may stay. Test: tests/test_loud_moments.py::test_what_is_kept_has_a_picture
 
 Pure functions, numpy only.
 """
@@ -27,6 +29,8 @@ LEAST_S = 1.0
 LEAD_S = 0.3  # quiet kept before the sound rises
 CLEAR_S = 0.15  # the edges of a word are the voice's, not the moment's
 RISE_DB = 6.0  # the sound has risen when it is this far over the quiet before it
+BLACK_S = 1.0  # a picture black for this long is no part of an event; a shorter fade in the footage may stay
+FLASH_S = 0.3  # a picture this short between two black stretches is nothing to look at
 RISE_S = 1.5  # the longest rise (and fall) looked for
 HOP = 0.05
 
@@ -146,14 +150,16 @@ def chosen(y: np.ndarray, rate: int, span: Span, most: float, black: Sequence[Sp
 def moments(
     y: np.ndarray, rate: int, words: Sequence[dict], most: float, black: Callable[[float, float], list[Span]]
 ) -> list[Moment]:
-    """Every loud moment with what an edit keeps of it. ``black``: the stretches of a span without a picture."""
+    """Every loud moment with what an edit keeps of it. ``black``: the stretches of a span with a black picture,
+    however short."""
     out = []
     for span, gap in find(y, rate, words):
         dark: list[Span] = []
         for a, b in sorted(black(*span)):
-            if dark and a - dark[-1][1] < LEAST_S:  # a flash between two black stretches is nothing to look at
-                a, b = dark.pop()[0], b
+            if dark and a - dark[-1][1] < FLASH_S:
+                a = dark.pop()[0]
             dark.append((a, b))
+        dark = [(a, b) for a, b in dark if b - a >= BLACK_S]
         kept = chosen(y, rate, span, most, dark)
         rest = [(a, b, MORE) for a, b in minus([span], sorted([kept, *dark]))]
         rest += [(a, b, BLACK) for a, b in minus(dark, [kept])]
