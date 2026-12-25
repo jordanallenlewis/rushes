@@ -230,6 +230,9 @@ def _said(text):
         ("The bread rose. See you in the next video.", True, False),
         ("The bread rose. Don't forget to subscribe.", True, False),
         ("The bread rose. Bis zum nächsten Mal!", True, False),
+        ("The bread rose. Like and subscribe and hit the bell!", True, False),
+        ("The bread rose. I'll see you in the next one.", True, False),
+        ("The bread rose. See you there!", True, False),
     ],
 )
 def test_a_greeting_and_a_goodbye_are_reported(text, opens, ends):
@@ -249,6 +252,9 @@ def test_a_greeting_and_a_goodbye_are_reported(text, opens, ends):
         "Good morning routines fail for one reason. The hardest word to say is goodbye.",
         "What's up with the price of eggs? So that is the whole trick, and it works, thanks for watching.",
         "Hola means hello in Spanish. Next time the seal has to hold.",
+        "The door opens at nine. I will see you.",
+        "The lamp is on. We can see you there now.",
+        "The visitor came late. He hit the bell button.",
     ],
 )
 def test_only_a_real_greeting_or_goodbye_counts(text):

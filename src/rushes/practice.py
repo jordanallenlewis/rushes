@@ -123,14 +123,18 @@ _LEAVE = re.compile(
 _WITH_A_GOODBYE = frozenset(
     "and so then okay well until in the next one video episode week time soon later there you all everyone everybody guys "
     "friends folks thanks thank much very again for watching listening tuning being here please don't forget to like comment "
-    "share subscribe channel my our this have a good great nice day one i'll i will we we'll hope bye now "
+    "share subscribe hit ring press smash the bell button notification notifications icon down below channel my our this have a good great nice day one i'll i will we we'll hope bye now "
     "und dann vielen dank euch allen leute macht's gut et à tous la prochaine merci y muchas gracias a todos el vídeo video "
     "e grazie a tutti il pessoal obrigado o allemaal dank jullie wel en".split()
 )
 
 
+def _plain(sentence: str) -> str:
+    return " ".join(re.sub(r"[^\w' -]+", " ", sentence.casefold().replace("’", "'")).split())
+
+
 def _only(sentence: str, heart: re.Pattern[str], around: frozenset[str]) -> bool:
-    said = " ".join(re.sub(r"[^\w' -]+", " ", sentence.casefold().replace("’", "'")).split())
+    said = _plain(sentence)
     rest, found = heart.subn(" ", said)
     return bool(found) and all(word in around for word in rest.split())
 
@@ -155,11 +159,15 @@ def opens_on_content(words: list) -> tuple[bool | None, dict]:
     return ok, {"time": round(t, 3), "said": "" if ok else first[:120]}
 
 
+# "I will see you." says what someone will do; "see you" and "I'll see you in the next one" are goodbyes.
+_ABOUT_SEEING = re.compile(r"(?:i|we)(?:'ll| will| can| could)? see (?:you|ya)(?: (?:all|there|now|again))*")
+
+
 def ends_on_thought(words: list) -> tuple[bool | None, dict]:
     if len(said := _sentences(words)) < 2:
         return None, {}
     t, last = said[-1]
-    ok = not _only(last, _LEAVE, _WITH_A_GOODBYE)
+    ok = not _only(last, _LEAVE, _WITH_A_GOODBYE) or bool(_ABOUT_SEEING.fullmatch(_plain(last)))
     return ok, {"time": round(t, 3), "said": "" if ok else last[-120:]}
 
 

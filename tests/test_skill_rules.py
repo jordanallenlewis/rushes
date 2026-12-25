@@ -44,7 +44,19 @@ def test_the_page_lists_them():
     assert Path("docs/reference/editing-rules.md").read_text(encoding="utf-8") == skill_rules.markdown()
 
 
-@pytest.mark.parametrize("ease", ["ease: 'bounce.out'", 'ease: "elastic.out(1, 0.3)"', "ease: 'back.out(1.7)'", "ease: 'back'"])
+@pytest.mark.parametrize(
+    "ease",
+    [
+        "ease: 'bounce.out'",
+        'ease: "elastic.out(1, 0.3)"',
+        "ease: 'back.out(1.7)'",
+        "ease: 'back'",
+        "ease: Back.easeOut",
+        "ease: Elastic.easeInOut.config(1, 0.3)",
+        "ease: `back.out(1.7)`",
+        "ease: 'easeOutBounce'",
+    ],
+)
 def test_a_card_that_bounces_is_refused(tmp_path, ease):
     import shutil
 

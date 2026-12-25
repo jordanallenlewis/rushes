@@ -52,8 +52,10 @@ _LINEAR = [
 ]
 _BOUNCE = (
     re.compile(
-        r"[\"'](?:bounce|elastic|back)\.(?:in|out|inOut)(?:\([^)]*\))?[\"']"
-        r"|\b(?:ease|easing)[\"']?\s*[:=]\s*[\"'](?:bounce|elastic|back)(?:\([^)]*\))?[\"']"
+        r"[\"'`](?:bounce|elastic|back)\.(?:in|out|inOut)(?:\([^)]*\))?[\"'`]"
+        r"|\b(?:ease|easing)[\"'`]?\s*[:=]\s*[\"'`](?:bounce|elastic|back)(?:\([^)]*\))?[\"'`]"
+        r"|\b(?:bounce|elastic|back)\.ease(?:InOut|In|Out)\b|\bease(?:InOut|In|Out)(?:Bounce|Elastic|Back)\b",
+        re.I,
     ),
     re.compile(r"cubic-bezier\(\s*[\d.]+\s*,\s*(?:-[\d.]+|1\.0*[1-9]\d*|[2-9][\d.]*)\s*,[^)]*\)"),
     re.compile(r"cubic-bezier\([^)]*,\s*(?:-[\d.]+|1\.0*[1-9]\d*|[2-9][\d.]*)\s*\)"),
