@@ -219,6 +219,32 @@ def test_an_interview_whose_light_changes_matches_across_the_cut(tmp_path, ctx_f
     assert GATE_HELP["subject_step"].profile_key == "picture.exposure"
 
 
+def test_light_measured_by_an_older_version_is_said_and_never_left_out_silently(tmp_path, ctx_factory, monkeypatch):
+    """An update changed what is measured; a run that starts after the analysis still finds the old rows."""
+    from rushes.exposure_match import SPREAD, outdated
+    from rushes.stages.picture import picture
+
+    rgb = clip([85] * 30 + [125] * 60)
+    path, faces = video(tmp_path, rgb), [dict(t=i / 5, box=[0.4, 0.2, 0.2, 0.2]) for i in range(45)]
+    rows = samples(rgb[::2], faces, 5, 0)
+    old = [[*row[: -1 - len(SPREAD)], row[-1]] for row in rows]
+    assert outdated(old) and not outdated(rows) and not outdated([])
+    for light, warned in ((old, True), (rows, False)):
+        track = dict(faces=faces, light=light, scenes=[])
+        inputs = dict(ingest=dict(main=str(path), duration=9, fps=FPS), analysis=dict(rushes=dict(main=track)))
+        monkeypatch.setattr("rushes.stages.picture.read_artifact", lambda path, name, inputs=inputs: inputs[name])
+        values = {"layout": "single", "fit": "pad", "denoise": "off", "lut": "", "eq": "", "exposure": "auto"}
+        ctx = ctx_factory(**{f"picture.{k}": v for k, v in values.items()}, **{"render.width": 64, "render.height": 36})
+        ctx.work.mkdir(parents=True, exist_ok=True)
+        ctx.w("analysis.json").touch()
+        said = []
+        monkeypatch.setattr(
+            ctx.events, "notice", lambda kind, message, said=said, **k: said.append((kind, message, k.get("fix")))
+        )
+        picture(ctx)
+        assert [k for k, m, fix in said if "older Rushes" in m and "again" in fix] == (["warning"] if warned else [])
+
+
 def test_capped_step_does_not_hide_uncapped_failure(ctx_factory):
     pieces, p, rec, rows = plan(clip([25] * 30 + [175] * 60), [(0, 3), (3, 9)])
     # A short, uncapped dip just before the second join.

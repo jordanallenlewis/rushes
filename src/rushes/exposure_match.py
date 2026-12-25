@@ -331,6 +331,11 @@ def _boundary(previous: float, t: float, upper: float, scenes: list[float], fps:
     return t
 
 
+def outdated(rows: list[list[float]]) -> bool:
+    """Whether the light was measured by an older Rushes, in rows this planner cannot read."""
+    return bool(rows) and len(rows[0]) != len(FIELDS) + len(SPREAD) + 2
+
+
 def plan_match(
     rows: list[list[float]],
     mode: str,
@@ -341,7 +346,7 @@ def plan_match(
     scenes: Iterable[dict] = (),
 ) -> dict:
     """Plan each setup across all its visits on the recording's sample grid."""
-    if not rows or len(rows[0]) != len(FIELDS) + len(SPREAD) + 2:
+    if not rows or outdated(rows):
         return {}
     times = np.array([row[0] for row in rows])
     period = float(np.median(np.diff(times))) if len(rows) > 1 else 1 / fps
