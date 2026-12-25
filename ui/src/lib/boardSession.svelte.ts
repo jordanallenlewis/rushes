@@ -2,7 +2,7 @@
 // An edit is shown first and sent after; when the server refuses it, it is taken back and the page says why.
 import type { Client, EditSent } from './api';
 import { ApiError } from './api';
-import { addUp, undoes, type Change, type EditState, type Names, type Operation } from './editLog';
+import { addUp, putBack, undoes, type Change, type EditState, type Names, type Operation } from './editLog';
 import * as sb from './storyboard';
 
 const FAST = 700;
@@ -190,15 +190,13 @@ export class BoardSession {
     this.settle();
     if (this.steps.redo) this.push({ undo: this.steps.redo });
   }
-  /** Bring an undone edit back: undo the undo that is in force. */
+  /** Bring an undone edit back, and nothing that was undone with it. */
   putBack(op: string): void {
     this.settle();
-    const off = new Set(this.state.undone);
-    const by = this.operations.filter((r) => undoes(r).includes(op) && !off.has(r.op)).at(-1);
-    if (by) this.push({ undo: by.op });
+    if (this.state.undone.includes(op)) for (const undo of putBack(this.operations, op)) this.push({ undo });
   }
 
-  private push(what: { say?: string; set: Change[]; needs?: string[] } | { undo: string }): void {
+  private push(what: { say?: string; set: Change[]; needs?: string[] } | { undo: string | string[] }): void {
     if (!this.answer || this.answer.state !== 'ready') return;
     this.refused = null;
     const row = (x: typeof what): Operation => ({ schema: 'rushes.edit_log/1', op: newId(), by: 'person', at: new Date().toISOString(), ...x });

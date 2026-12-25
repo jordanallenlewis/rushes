@@ -68,6 +68,12 @@ test('a version is named, compared and gone back to', async ({ page }) => {
   await page.keyboard.press('Enter');
   await list(page).getByRole('button', { name: 'Go back to “Before the shorter opening”' }).click();
   await expect(list(page).getByRole('button', { name: /^Put back:/ })).toHaveCount(2);
+  // one of the two on its own: the other stays undone until Redo brings the rest of that step
+  await list(page).getByRole('button', { name: 'Put back: Quieter music under the voice' }).click();
+  await expect(list(page).getByRole('status')).toHaveText('Back in place: Quieter music under the voice.');
+  await expect(list(page).getByRole('button', { name: /^Put back:/ })).toHaveCount(1);
+  await list(page).getByRole('button', { name: 'Redo', exact: true }).click();
+  await expect(list(page).getByRole('button', { name: /^Put back:/ })).toHaveCount(0);
   await list(page).getByRole('button', { name: 'Go back to “With the new opening”' }).click();
   await expect(list(page).getByRole('button', { name: /^Put back:/ })).toHaveCount(0);
 });

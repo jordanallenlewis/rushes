@@ -11,6 +11,41 @@ export type Operation = {
 /** The operations a row undoes: none for a change or a name. */
 export const undoes = (row: Operation): string[] => ('undo' in row ? (typeof row.undo === 'string' ? [row.undo] : row.undo) : []);
 
+/** The operations that an undo in force took back. */
+export function outOfForce(rows: readonly { op: string; undo?: string | string[] }[]): Set<string> {
+  const off = new Set<string>();
+  for (const row of [...rows].reverse()) if (!off.has(row.op)) for (const op of [row.undo ?? []].flat()) off.add(op);
+  return off;
+}
+
+const setsBoard = (row: Operation) => 'set' in row && row.set.some((c) => c.entry.startsWith('storyboard/'));
+const OWN = /^(brief|sound|title|(storyboard|strategy|beats|order|joins|needs|files)\/.*)$/;
+
+/** What to undo, row by row, so that `op` counts again and everything else stays as it is: `put_back` of edit_history.py,
+ *  held to the same cases (tests/data/edit-log-examples.json). */
+export function putBack(rows: readonly Operation[], op: string): string[][] {
+  const changes = rows.filter((r) => !undoes(r).length).map((r) => r.op);
+  const now = outOfForce(rows);
+  const want = new Set([...changes.filter((k) => !now.has(k)), op]);
+  const at = rows.findIndex((r) => r.op === op);
+  const row = rows[at];
+  if (row && 'set' in row && row.set.some((c) => OWN.test(c.entry))) {
+    const note = rows.slice(0, at).filter(setsBoard).at(-1);
+    if (note && !note.say) want.add(note.op); // which version it was made on goes with the edit
+  }
+  const lift: string[] = [];
+  const hold: string[] = [];
+  for (;;) {
+    const made = [hold, lift].filter((k) => k.length);
+    const off = outOfForce([...rows, ...made.map((undo, n) => ({ op: `trial ${n}`, undo }))]);
+    const above = rows.filter((r) => !off.has(r.op) && undoes(r).some((k) => want.has(k) && off.has(k))).map((r) => r.op);
+    const others = changes.filter((k) => !off.has(k) && !want.has(k));
+    if (!above.length && !others.length) return made;
+    lift.push(...above);
+    hold.push(...others);
+  }
+}
+
 export interface EditState {
   entries: Entries;
   undone: string[];
@@ -106,11 +141,7 @@ export function addUp(start: Entries, rows: readonly Operation[]): EditState {
   for (const [k, v] of Object.entries(start)) checkValue(k, v);
   const seen = new Set<string>();
   for (const row of rows) check(row, seen);
-  const off = new Set<string>();
-  for (let i = rows.length - 1; i >= 0; i--) {
-    const row = rows[i];
-    if (!off.has(row.op)) for (const op of undoes(row)) off.add(op);
-  }
+  const off = outOfForce(rows);
 
   const entries = { ...start };
   const waiting: EditState['waiting'] = Object.create(null);

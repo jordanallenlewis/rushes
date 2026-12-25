@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import examples from '../../../tests/data/edit-log-examples.json';
-import { addUp, leanedOn, plain, reasons, type Operation } from '../../src/lib/editLog';
+import { addUp, leanedOn, plain, putBack, reasons, type Operation } from '../../src/lib/editLog';
 
 const operations = examples.operations as Record<string, Operation>;
 it.each(examples.cases as { name: string; start: Record<string, unknown>; ops: string[]; expected: unknown; keys?: string[] }[])('$name', ({ start, ops, expected, keys }) => {
@@ -10,6 +10,10 @@ it.each(examples.cases as { name: string; start: Record<string, unknown>; ops: s
   expect(got).toEqual(expected);
   if (keys) expect(Object.keys(got.entries)).toEqual(keys);
   expect(JSON.stringify([start, rows])).toBe(before);
+});
+
+it.each(examples.put_back)('puts back: $name', ({ rows, op, undo }) => {
+  expect(putBack(rows as unknown as Operation[], op)).toEqual(undo);
 });
 
 it('refuses unknown versions, duplicate ids, broken sets and missing undo targets', () => {
