@@ -143,6 +143,27 @@ export function withWritten(draft: ProfileDraft, saved: Record<string, unknown>)
   return next;
 }
 
+/** The keys the builder's answers give a value, as the draft answers them. */
+function answered(draft: ProfileDraft): Record<string, unknown> {
+  const plain: ProfileDraft = { answers: draft.answers, set: {} };
+  const out: Record<string, unknown> = {
+    'captions.position': ({ top: 0.16, middle: 0.7, bottom: draft.answers.base_profile === 'short-vertical' ? 0.708 : 0.879 } as Record<string, number>)[String(draft.answers.caption_position)],
+  };
+  for (const m of MACROS) {
+    const at = m.through === 'answers' ? stopOf(m, plain) : null;
+    if (at !== null) Object.assign(out, m.stops[at].keys);
+  }
+  return out;
+}
+/** The draft as the saved profile stands now, after its rules were changed beside it: `own` is what its file says,
+ *  `all` every value that holds. What was switched off, taken out or undone leaves the draft too. */
+export function synced(draft: ProfileDraft, own: Record<string, unknown>, all: Record<string, unknown>): ProfileDraft {
+  const given = answered(draft);
+  const more = Object.fromEntries(Object.entries(own).filter(([k, v]) => given[k] !== v));
+  for (const k of Object.keys(given)) if (!(k in own) && k in all && all[k] !== given[k]) more[k] = all[k];
+  return withWritten({ answers: draft.answers, set: {} }, more);
+}
+
 /** How a value stands in a profile file: text in quotes, numbers and true / false bare. */
 export const shownValue = (v: KeyValue): string => (typeof v === 'string' ? JSON.stringify(v) : String(v));
 

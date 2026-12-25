@@ -100,6 +100,22 @@
 "sound.music_where" = "Where music plays"
 "sound.sfx_character" = "Character of the sound effects"
 "sound.sfx_density" = "How often sound effects play"
+"moves.min_gap_s" = "Shortest time between camera moves (s)"
+"moves.min_salience" = "How important a sentence must be for a move"
+"cut.min_gap" = "Shortest gap that is cut (s)"
+"broll.min_gap_s" = "Shortest time between extra clips (s)"
+"sound.sfx_on" = "What gets a sound effect"
+"layout.share" = "Share of the video with you full screen"
+"plan.chapter_every" = "A chapter about every (s)"
+"broll.inserts" = "Your extra clips"
+"moves.flow" = "Slow camera movement"
+"moves.cover_screen_cuts" = "Blended cuts on your screen"
+"transitions.bumper" = "At the edges of the intro and outro"
+"transitions.broll_in" = "Into extra clips"
+"transitions.broll_out" = "Out of extra clips"
+"transitions.chapter" = "At the start of a chapter"
+"transitions.cut" = "At cuts"
+"transitions.layout" = "Between you and your screen"
 "transitions.style" = "Transitions"
 
 # ---------------------------------------------------------------- pacing
@@ -447,3 +463,75 @@ key = "shorts.count"
 op = "set"
 value = 1
 why = "how many vertical clips are made"
+
+# ---------------------------------------------------------------- transitions
+# One phrase can say several kinds: "hard cuts everywhere except a quick whip into b-roll". The exception comes first.
+[[phrase]]
+pattern = '\bwhips?( pans?)? (in|into|to|onto)( the| my)? (b-?roll|clips?|inserts?|extra clips?)\b'
+key = "transitions.broll_in"
+op = "set"
+value = { style = "whip", duration_s = 0.2 }
+why = "clips come in with a quick whip"
+
+[[phrase]]
+pattern = '\bwhips?( pans?)? (out|out of|from|back from)( the| my)? (b-?roll|clips?|inserts?|extra clips?)\b'
+key = "transitions.broll_out"
+op = "set"
+value = { style = "whip", duration_s = 0.2 }
+why = "clips go out with a quick whip"
+
+[[phrase]]
+pattern = '\bdissolves?( only)? (at|between|into|on)( the| my| new| each| every)* chapters?\b|\bchapters? (starts?|opens?|begins?) with a (soft )?dissolve\b'
+key = "transitions.chapter"
+op = "set"
+value = { style = "dissolve", duration_s = 0.4 }
+why = "a chapter starts with a dissolve"
+
+[[phrase]]
+pattern = '\b(hard|straight|clean)[ -]cuts? (only|everywhere)\b|\b(only|just) (hard|straight|clean)[ -]cuts?\b|\bno (transitions|dissolves|fades|crossfades)\b'
+key = "transitions.cut"
+op = "set"
+value = { style = "none" }
+why = "cuts are never blended"
+
+[[phrase]]
+pattern = '\b(hard|straight|clean)[ -]cuts? (only|everywhere)\b|\b(only|just) (hard|straight|clean)[ -]cuts?\b|\bno (transitions|dissolves|fades|crossfades)\b'
+key = "transitions.broll_in"
+op = "set"
+value = { style = "none" }
+why = "clips cut straight in"
+
+[[phrase]]
+pattern = '\b(hard|straight|clean)[ -]cuts? (only|everywhere)\b|\b(only|just) (hard|straight|clean)[ -]cuts?\b|\bno (transitions|dissolves|fades|crossfades)\b'
+key = "transitions.broll_out"
+op = "set"
+value = { style = "none" }
+why = "clips cut straight out"
+
+[[phrase]]
+pattern = '\b(hard|straight|clean)[ -]cuts? (only|everywhere)\b|\b(only|just) (hard|straight|clean)[ -]cuts?\b|\bno (transitions|dissolves|fades|crossfades)\b'
+key = "transitions.layout"
+op = "set"
+value = { style = "none" }
+why = "you and your screen change with a straight cut"
+
+[[phrase]]
+pattern = '\b(hard|straight|clean)[ -]cuts? (only|everywhere)\b|\b(only|just) (hard|straight|clean)[ -]cuts?\b|\bno (transitions|dissolves|fades|crossfades)\b'
+key = "transitions.bumper"
+op = "set"
+value = { style = "none" }
+why = "the intro and outro cut straight"
+
+[[phrase]]
+pattern = '\b(hard|straight)[ -]cuts?\b'
+key = "transitions.cut"
+op = "set"
+value = { style = "none" }
+why = "cuts are never blended"
+
+[[phrase]]
+pattern = '\b(soft|softer|blended|dissolved?)[ -](cuts?|edits?)\b|\bdissolves? (at|between|on)( the| my| all| every| each)* (cuts?|pieces|sentences)\b'
+key = "transitions.cut"
+op = "set"
+value = { style = "dissolve", duration_s = 0.25 }
+why = "cuts dissolve where the picture allows it"

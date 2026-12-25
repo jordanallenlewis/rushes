@@ -71,6 +71,8 @@ export interface Capabilities {
   profile_preview?: boolean;
   /** The style panel: GET /api/takes/{take}/style-match and /api/profiles/{profile}/explain|history|learn, POST .../notes. */
   style?: boolean;
+  /** GET / POST /api/profiles/{profile}/rules and GET .../export. */
+  style_rules?: boolean;
   /** GET / POST /api/takes/{take}/keep, its two pictures, and POST /api/profiles/{profile}/restore (#906). */
   keep?: boolean;
   /** /api/takes/{take}/storyboard, its edits and making it (#849). */
@@ -714,6 +716,10 @@ export interface OverlayEntry extends EntryBase {
 export interface SpanEntry extends EntryBase { out0: number; out1: number; kind?: string; phrase?: string; text?: string; reason?: string; ref?: string }
 /** music, ambience, sfx: what is heard under or on the edit; no times when nothing was chosen. */
 export interface SoundEntry extends EntryBase { out0: number | null; out1: number | null; kind: string; choice: string; reason?: string; ref?: string }
+/** Every join a viewer sees, as it was drawn. style none: a straight cut. */
+export type JoinKind = 'cut' | 'chapter' | 'broll_in' | 'broll_out' | 'layout_in' | 'layout_out' | 'bumper';
+export type JoinStyle = 'none' | 'dissolve' | 'dip' | 'whip' | 'zoom' | 'slide' | 'material';
+export interface TransitionEntry extends EntryBase { join: JoinKind; style: JoinStyle; duration_s: number; out: number; insert?: string; reason: string; ref: string }
 export interface DraftFinding {
   kind: string; time: number; reason: string; decision?: FeedbackDecision;
 }
@@ -738,6 +744,7 @@ export interface ReviewPack {
   broll?: SpanEntry[];
   cards?: SpanEntry[];
   layout?: SpanEntry[];
+  transitions?: TransitionEntry[];
   sound?: SoundEntry[];
   warnings: string[];
   links: { draft: string | null; review: string | null };
@@ -780,6 +787,9 @@ export interface ChangeFields {
   edges?: { src0?: number; src1?: number };
   /** Words of a kept piece to take out or to put back, by their `ref` (cut: ids). */
   words?: { out?: string[]; back?: string[] };
+  /** How one transition looks and how long it lasts, seconds (transition: ids). */
+  style?: Exclude<JoinStyle, 'material'>;
+  duration_s?: number;
   /** A graphic's or a B-roll span's start, output seconds. */
   time?: number;
 }
@@ -978,7 +988,7 @@ export interface StyleMatch { score: number | null; targets: StyleTarget[]; meas
 /** `rushes profile explain --json`: from names the file (ends in " [locked]" for a key in locks). */
 export interface ExplainRow { key: string; value: unknown; from: string; /** The key in plain words, and what it does (servers since 0.4). */ label?: string; about?: string }
 /** sure: the phrase says exactly this; false for what the AI suggested. */
-export interface NoteRow { phrase: string; key: string; label?: string; current: unknown; proposed: unknown; why: string; source: 'phrasebook' | 'model'; sure?: boolean }
+export interface NoteRow { phrase: string; key: string; label?: string; current: unknown; proposed: unknown; why: string; source: 'phrasebook' | 'model'; sure?: boolean; says?: string; conflicts?: Conflict[] }
 export interface NotesBody { text?: string; write?: boolean; rows?: { key: string; value: unknown; phrase: string }[] }
 export interface StyleNotes {
   phrases: string[]; rows: NoteRow[]; unmapped: string[]; unchanged: NoteRow[]; conflicts: (NoteRow & { kept: string })[];
@@ -988,26 +998,52 @@ export interface StyleNotes {
   /** After a write: the values read back from the profile. */
   saved?: Record<string, unknown>;
 }
+/** An older rule of the style a suggestion goes against, in a sentence. */
+export interface Conflict { kind: 'rule' | 'off' | 'notes' | 'target' | 'lock'; says: string }
 export interface LearnRow {
+  /** One plain sentence with its number, and the older rules it goes against (servers since 0.4). */
+  label?: string; says?: string; conflicts?: Conflict[];
   key: string; current: unknown; proposed: unknown; why: string; rule: string; confidence: number;
   evidence: { takes: string[]; decisions: string[]; of: number };
 }
 /** own: the rows can be written (your own profile, not a built-in). */
-export interface StyleLearn { rows: LearnRow[]; blocked_by_lock: LearnRow[]; rejected: LearnRow[]; takes: string[]; own?: boolean; settled?: Settled[] }
+export interface StyleLearn { rows: LearnRow[]; blocked_by_lock: LearnRow[]; rejected: LearnRow[]; takes: string[]; own?: boolean; copy_name?: string; settled?: Settled[] }
 /** What an answer to a suggestion did. undo: the version in the profile's history from before it. */
 export interface Learned extends StyleLearn { profile?: string; written?: string[]; undo?: number | null }
 /** A question about the whole video that the person's own answers settled in this profile. */
 export interface Settled { what: string; about: string; values: Record<string, unknown> }
 /** `rushes keep` (#906): what the person could keep from a finished video. ask: time to ask, once. */
 export type KeepAnswer = 'always' | 'video' | 'again';
-export interface KeepRow { key: string; label: string; was: string; now: string; why: string; current: unknown; proposed: unknown; answer: KeepAnswer | null }
+export interface KeepRow { key: string; label: string; was: string; now: string; why: string; current: unknown; proposed: unknown; answer: KeepAnswer | null;
+  /** The choice as one sentence, the older rules it goes against, and in how many videos it was made. */
+  says?: string; conflicts?: Conflict[]; repeated?: { times: number; of: number } }
 export interface KeepQuestion {
   profile: string; own: boolean; copy_name: string; accepted: boolean; answered: boolean; ask: boolean; rev: string;
   rows: KeepRow[]; blocked_by_lock: string[]; picture: boolean;
+  /** Choices a lock keeps out of the style. */
+  locked?: { key: string; label: string; says: string }[];
 }
 export type KeepBody = { rev: string; answers: Record<string, KeepAnswer>; name?: string } | { close: true };
 /** undo: the version in the profile's history from before this, null for a new profile. */
 export interface KeepResult { profile: string; file: string | null; written: string[]; undo: number | null; answers: Record<string, KeepAnswer> }
+// ---- the rules of a style (GET / POST /api/profiles/{profile}/rules, capability style_rules)
+/** How a value can be set. A number is shown as offset + scale * value, in `unit`. */
+export type RuleEdit =
+  | { kind: 'number'; min: number | null; max: number | null; whole: boolean; unit: string; scale: number; offset: number; step: number }
+  | { kind: 'switch' } | { kind: 'text'; max: number }
+  | { kind: 'choice'; choices: { value: string; label: string }[] }
+  | { kind: 'join'; choices: { value: string; label: string }[]; max: number };
+/** locked: no suggestion may change it; ai: the AI may choose it for one video; fixed: only the style says it. */
+export type RuleState = 'locked' | 'ai' | 'fixed';
+export interface StyleSetting { key: string; label: string; says: string; value: unknown; edit: RuleEdit | null; state: RuleState }
+export interface StyleRule extends StyleSetting {
+  on: boolean;
+  /** What holds without this rule, where it came from, when it last changed, and what undoing that brings back. */
+  else: string; from: string; at: string; undo: string | null;
+}
+export interface StyleRules { profile: string; own: boolean; notes: string; rules: StyleRule[]; settings?: StyleSetting[]; changed?: string[]; saved?: Record<string, unknown>; own_keys?: string[]; undo?: number }
+export interface RulesBody { set?: Record<string, unknown>; off?: string[]; on?: string[]; undo?: string[]; remove?: string[]; lock?: string[]; unlock?: string[] }
+export interface ProfileExport { file: string; text: string; lock_file: string; lock: string; left_out: { key: string; label: string; why: string }[] }
 export interface ProfileVersion { n: number; file: string; at: string; reason: string }
 export interface ProfileHistory { profile: string; versions: ProfileVersion[] }
 

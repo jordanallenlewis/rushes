@@ -114,20 +114,11 @@ def _shots(edits: dict, log: dict) -> list[dict]:
     return [row for what, row in reversed(found) if kinds[what] >= REPEATS]
 
 
-def _height(ctx: Any) -> int | None:
-    """The height of this video in pixels, so a size reads as what was seen."""
-    try:
-        made = jload(Path(ctx.outdir) / "out" / "master.json").get("height")
-    except (OSError, ValueError):
-        made = None
-    return int(made) if isinstance(made, int) and made > 0 else None
-
-
-def _words(prof: Any, row: dict, which: str, height: int | None) -> str:
+def _words(prof: Any, row: dict, which: str) -> str:
     key, pair = row["key"], [row["current"], row["proposed"]]
     if key.startswith("transitions.") and isinstance(row[which], dict):
         return style_say.join_words(key, row[which], prof)
-    height = None if key == "captions.position" else height  # beside its name, the height is a share of the frame
+    height = None if key == "captions.position" else style_say.lines(prof)  # beside its name: a share of the frame
     exact = len({style_say.value(key, v, height=height) for v in pair}) == 1
     return style_say.value(key, row[which], height=height, exact=exact)
 
@@ -184,12 +175,11 @@ def question(ctx: Any, prof: Any) -> dict:
     found, _invalid = style_learn.changes_for(prof, [record], 1, 0.0)
     again = _repeated(ctx, prof)
     found += [r for k, r in again.items() if k not in {x["key"] for x in found} and general(k, r["proposed"])]
-    height = _height(ctx)
-    rows, blocked = profile_proposal.locked(prof, style_rules.explained(prof, found, height=height))
+    rows, blocked = profile_proposal.locked(prof, style_rules.explained(prof, found))
     before = _read(run / FILE, "keep")
     given = before.get("answers") or {}
     for r in rows:
-        r |= {"was": _words(prof, r, "current", height), "now": _words(prof, r, "proposed", height), "why": _why(r)}
+        r |= {"was": _words(prof, r, "current"), "now": _words(prof, r, "proposed"), "why": _why(r)}
         if (seen := again.get(r["key"])) is not None:
             r["repeated"] = {"times": len(seen["evidence"]["takes"]), "of": seen["evidence"]["of"]}
             r["why"] = "You made this change in {times} of {of} videos with this style".format(**r["repeated"])

@@ -1,7 +1,7 @@
 // The style panel (#397): your house style most-important-first. Pure helpers here; the panel is
 // components/StylePanel.svelte. Everything it shows comes from the CLI's own answers (style-match, profile explain,
 // profile notes, profile learn, profile history), so the panel and `rushes` never disagree.
-import type { ExplainRow, NoteRow, StyleNotes, StyleTarget } from './types';
+import type { ExplainRow, NoteRow, RuleEdit, StyleNotes, StyleTarget } from './types';
 
 export type TargetStatus = 'ok' | 'high' | 'low' | 'unmeasured';
 
@@ -35,7 +35,28 @@ export const LOOK_GROUPS: LookGroup[] = [
     { key: 'broll.enabled', label: 'B-roll' }, { key: 'broll.max_per_min', label: 'Most spans a minute' } ] },
   { id: 'graphics', label: 'Graphics', keys: [
     { key: 'graphics.enabled', label: 'Graphics cards' }, { key: 'graphics.hold', label: 'Card hold (s)' } ] },
+  { id: 'transitions', label: 'Transitions', keys: [
+    { key: 'transitions.cut', label: 'At cuts' }, { key: 'transitions.chapter', label: 'At the start of a chapter' },
+    { key: 'transitions.broll_in', label: 'Into extra clips' }, { key: 'transitions.broll_out', label: 'Out of extra clips' },
+    { key: 'transitions.layout', label: 'Between you and your screen' }, { key: 'transitions.bumper', label: 'At the intro and outro' } ] },
 ];
+
+export const LOOK_KEYS = LOOK_GROUPS.flatMap((g) => g.keys.map((k) => k.key));
+
+type NumberEdit = Extract<RuleEdit, { kind: 'number' }>;
+/** A number as the page shows it: 0.0593 of the frame is 64 px. */
+export function inUnit(v: unknown, e: NumberEdit): string {
+  if (typeof v !== 'number') return '';
+  const shown = e.offset + e.scale * v;
+  return String(e.step >= 1 && Math.abs(e.scale) !== 1 ? Math.round(shown) : Math.round(shown * 100) / 100);
+}
+/** The value for what was typed, inside what the setting allows; null for no number. */
+export function fromShown(text: string, e: NumberEdit): number | null {
+  const n = Number(text.replace(',', '.'));
+  if (!text.trim() || !Number.isFinite(n)) return null;
+  const v = Math.max(e.min ?? -Infinity, Math.min(e.max ?? Infinity, (n - e.offset) / e.scale));
+  return e.whole ? Math.round(v) : Math.round(v * 1e6) / 1e6;
+}
 
 export interface SettingRow { key: string; label: string; about: string; value: unknown; from: string; locked: boolean }
 

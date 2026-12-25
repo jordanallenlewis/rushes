@@ -3,7 +3,7 @@
 // tab's own storage), so leaving the screen or loading it again never loses them and never saves them.
 import type { Client } from './api';
 import { NamedChoices, readJsonPref, writeJsonPref } from './prefs';
-import { withWritten, type ProfileDraft } from './profileStyle';
+import { synced, withWritten, type ProfileDraft } from './profileStyle';
 
 const MADE = 'rushes.profiles.made';
 const KEYS = 'rushes.profiles.keys';
@@ -84,6 +84,20 @@ class ProfileStore {
       this.choices.save(name, this.made);
     }
     if (this.edits[name]) this.edit(name, withWritten(this.edits[name], values));
+  }
+  /** The saved profile `name` was changed rule by rule: its choices follow the file (`own` its values, `all` what holds). */
+  sync(name: string, own: Record<string, unknown>, all: Record<string, unknown>): void {
+    const made = this.made[name];
+    if (!made) return;
+    const next = synced(made, own, all);
+    this.made = { ...this.made, [name]: next };
+    this.choices.save(name, this.made);
+    const edit = this.edits[name];
+    if (edit) { // what the person changed on the sliders and has not saved stays
+      const mine = Object.fromEntries(Object.entries(edit.set).filter(([k, v]) => made.set[k] !== v));
+      const kept = Object.fromEntries(Object.entries(next.set).filter(([k]) => !(k in made.set) || k in edit.set));
+      this.edit(name, { answers: { ...next.answers, ...Object.fromEntries(Object.entries(edit.answers).filter(([k, v]) => made.answers[k] !== v)) }, set: { ...kept, ...mine } });
+    }
   }
   setShowKeys(on: boolean): void {
     this.showKeys = on;

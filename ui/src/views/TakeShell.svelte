@@ -31,6 +31,7 @@
   import DeleteDialog from '../components/DeleteDialog.svelte';
   import RenameDialog from '../components/RenameDialog.svelte';
   import KeepStyle from '../components/KeepStyle.svelte';
+  import { profileStore } from '../lib/profiles.svelte';
   import OutputsView from './OutputsView.svelte';
   import ReviewView from './ReviewView.svelte';
   import RunView from './RunView.svelte';
@@ -180,6 +181,7 @@
   const answerFirst = $derived(shell.phone && offerAnswer(summary, blocking, readOnly));
   // Unsigned groups alone never mean the render is waiting.
   const awaitsReview = $derived(!!summary.needsYou?.group);
+  function showRules(name: string) { shell.profileTab = 'style'; app.go({ view: 'profiles', take: null, section: name }); }
   const accepted = $derived(summary.kind === 'done' && !!s.signoff?.groups.length && s.signoff.groups.every((group) => group.state === 'signed'));
   const modeLive = $derived(!!s.active || summary.kind === 'needs-you');
 
@@ -345,7 +347,7 @@
 </Toolbar>
 
 {#if !s.loadError}<RunNotice {s} {runs} {profile} />{/if}
-{#if app.caps.keep && !s.loadError && !readOnly}<KeepStyle {take} {profile} client={app.client} {accepted} brief={!onOutputs} onopen={() => app.go({ view: 'outputs' })} />{/if}
+{#if app.caps.keep && !s.loadError && !readOnly}<KeepStyle {take} {profile} client={app.client} {accepted} finished={summary.kind === 'done'} brief={!onOutputs} onopen={() => app.go({ view: 'outputs' })} rules={!!app.caps.style_rules} onwrote={(name, saved) => profileStore.wrote(name, saved)} onrules={app.caps.style ? showRules : undefined} />{/if}
 
 <div class="body" class:editing={onRun} class:agent={inspectorOpen}>
   <div class="view" class:run={onRun} class:flush={onReview || onOutputs || (onBoard && !shell.phone)}>

@@ -103,7 +103,19 @@ def _day(at: str) -> str:
     return f"{at[:4]}-{at[4:6]}-{at[6:8]}" if len(at) >= 8 else ""
 
 
-def _edit(key: str, v: Any) -> dict | None:
+def _shown_in(key: str, extra: dict, height: int) -> dict:
+    """How a number is shown and typed: ``offset + scale * value`` in ``unit``, a size in the pixels of the video."""
+    if key == "captions.size":
+        return {"unit": "px", "scale": height, "offset": 0, "step": 1}
+    if key == "captions.position":  # the file counts from the top, a person from the bottom edge
+        return {"unit": "px", "scale": -height, "offset": height, "step": 1}
+    unit = style_say.value(key, float(extra.get("minimum") or 0) + 1.0).partition(" ")[2]
+    if unit == "%" or (key.endswith(("strength", "share")) and 0 < (extra.get("maximum") or 0) <= 1.5):
+        return {"unit": "%", "scale": 100, "offset": 0, "step": 1}
+    return {"unit": unit, "scale": 1, "offset": 0, "step": 0.05 if unit == "s" else 1}
+
+
+def _edit(key: str, v: Any, prof: Any) -> dict | None:
     """How a person can set this value: ``{kind, ...}``, or None for one only the file can hold."""
     from .schema import SPEC  # noqa: PLC0415
 
@@ -112,19 +124,37 @@ def _edit(key: str, v: Any) -> dict | None:
     kinds = kind if isinstance(kind, list) else [kind]
     if sec == "transitions" and isinstance(v, dict):
         props = extra["properties"]
-        return {"kind": "join", "choices": props["style"]["enum"], "max": props["duration_s"]["maximum"]}
+        unset = style_say.join_words(key, {}, prof)
+        unset = "as at cuts" if name == "chapter" else unset if name == "cut" else f"default ({unset.removeprefix('a ')})"
+        words = {"": unset, "none": "a straight cut"}
+        words |= {x: f"a {style_say.JOIN_WORDS.get(x, x)}" for x in props["style"]["enum"] if x != "none"}
+        choices = [{"value": x, "label": _capital(words[x])} for x in ("", *props["style"]["enum"])]
+        return {"kind": "join", "choices": choices, "max": props["duration_s"]["maximum"]}
     if "enum" in extra and isinstance(v, str):
-        return {"kind": "choice", "choices": extra["enum"]}
+        said = style_say.CHOICES.get(key, {})
+        choices = [{"value": x, "label": said.get(x) or _capital(style_say.value(key, x))} for x in extra["enum"]]
+        return {"kind": "choice", "choices": choices}
+    if key == "sound.music" and isinstance(v, str):  # on, off, or the track the file names
+        said = style_say.CHOICES[key] | ({} if v in style_say.CHOICES[key] else {v: style_say.says(key, v)})
+        return {"kind": "choice", "choices": [{"value": x, "label": label} for x, label in said.items()]}
     if isinstance(v, bool) and "boolean" in kinds:
         return {"kind": "switch"}
     if isinstance(v, (int, float)) and {"number", "integer"} & set(kinds):
+        height = style_say.lines(prof) or 1080
         whole = "number" not in kinds
-        return {"kind": "number", "min": extra.get("minimum"), "max": extra.get("maximum"), "whole": whole}
+        return {"kind": "number", "min": extra.get("minimum"), "max": extra.get("maximum"), "whole": whole} | _shown_in(
+            key, extra, height
+        )
     return {"kind": "text", "max": extra.get("maxLength") or 200} if isinstance(v, str) and "string" in kinds else None
 
 
+def _capital(text: str) -> str:
+    text = text.removeprefix("a ")
+    return text[:1].upper() + text[1:]
+
+
 def settings(prof: Any, keys: list[str]) -> list[dict]:
-    """How each of these settings can be changed, and who may change it: ``{key, value, says, edit, state}``."""
+    """How each of these settings can be changed, and who may change it: ``{key, label, value, says, edit, state}``."""
     from .feedback import model_keys  # noqa: PLC0415
 
     free, held = set(model_keys(prof)), prof.get("locks") or []
@@ -133,7 +163,7 @@ def settings(prof: Any, keys: list[str]) -> list[dict]:
         if k not in prof.values:
             continue
         v = prof.get(k)
-        out.append({"key": k, "value": v, "says": style_say.says(k, v, prof=prof), "edit": _edit(k, v),
+        out.append({"key": k, "value": v, "label": style_say.name(k), "says": style_say.says(k, v, prof=prof), "edit": _edit(k, v, prof),
                     "state": "locked" if _held(k, held) else "ai" if k in free else "fixed"})  # fmt: skip
     return out
 
@@ -187,7 +217,7 @@ def rules(prof: Any) -> dict:
             "from": _source(why),
             "at": _day(at),
             "state": free.get(key, "fixed"),
-            "edit": _edit(key, v),
+            "edit": _edit(key, v, prof),
             "undo": None if old is None else _was(key, old, prof),
         }
         out.append((at, row))

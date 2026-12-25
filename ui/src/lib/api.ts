@@ -4,6 +4,7 @@
 // media and WebSocket URLs (serve sets a per-port session cookie and redirects the first load to drop ?t=, which covers those as well).
 import type { LiveAnswer, LiveUrls } from './livePlan';
 import type { Going, VersionState } from './updateModel';
+import type { ProfileExport, RulesBody, StyleRules } from './types';
 import type {
   Capabilities,
   Readiness,
@@ -223,6 +224,7 @@ export class Client {
       profile_keys: caps.profile_keys === true,
       profile_preview: caps.profile_preview === true,
       style: caps.style === true,
+      style_rules: caps.style_rules === true,
       keep: caps.keep === true,
       storyboard: caps.storyboard === true,
       storyboard_approval: caps.storyboard_approval === true,
@@ -522,10 +524,17 @@ export class Client {
   keepPicture(take: string, profile: string, view: 'before' | 'after', rev: string): string { return this.media(take, profile, `keep/${view}`, { rev }); }
   restoreProfile(profile: string, n: number): Promise<{ profile: string; restored: number }> { return this.post(`api/profiles/${enc(profile)}/restore`, { n }); }
   /** Style notes mapped onto the profile. write (your own profile only) with `rows` saves exactly those values. */
+  /** Every rule of your own profile; `keys`: also how these settings can be set. */
+  profileRules(profile: string, keys: string[] = []): Promise<StyleRules> { return this.get<StyleRules>(`api/profiles/${enc(profile)}/rules`, keys.length ? { keys: keys.join(',') } : {}); }
+  changeRules(profile: string, body: RulesBody, keys: string[] = []): Promise<StyleRules> { return this.post<StyleRules>(`api/profiles/${enc(profile)}/rules`, body, keys.length ? { keys: keys.join(',') } : {}); }
+  profileExport(profile: string): Promise<ProfileExport> { return this.get<ProfileExport>(`api/profiles/${enc(profile)}/export`); }
   profileNotes(profile: string, body: NotesBody, signal?: AbortSignal): Promise<StyleNotes> { return this.request<StyleNotes>('POST', `api/profiles/${enc(profile)}/notes`, {}, body, signal); }
   /** The profile text the answers would write; `set` (capability profile_keys) adds reviewed keys to it. */
   profileDraft(answers: Record<string, unknown>, set: Record<string, KeyValue> = {}): Promise<{ toml: string | null; errors: string[] }> { return this.post('api/profile/draft', Object.keys(set).length ? { answers, set } : { answers }); }
-  profileSave(answers: Record<string, unknown>, overwrite = false, set: Record<string, KeyValue> = {}): Promise<{ path: string; name: string }> { return this.post('api/profile/save', Object.keys(set).length ? { answers, overwrite, set } : { answers, overwrite }); }
+  /** `cleared`: this is the saved profile edited further, and these settings were taken back in the draft. */
+  profileSave(answers: Record<string, unknown>, overwrite = false, set: Record<string, KeyValue> = {}, cleared?: string[]): Promise<{ path: string; name: string }> {
+    return this.post('api/profile/save', { answers, overwrite, ...(Object.keys(set).length ? { set } : {}), ...(cleared ? { cleared } : {}) });
+  }
   /** Start a draft render of one sample piece (capability profile_preview): a saved profile by name, or choices not saved yet. */
   profilePreview(what: string | { answers: Record<string, unknown>; set: Record<string, KeyValue> }): Promise<{ id: string; expect_s: number }> {
     return this.post('api/profile/preview', typeof what === 'string' ? { profile: what } : Object.keys(what.set).length ? what : { answers: what.answers });

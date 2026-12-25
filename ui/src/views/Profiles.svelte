@@ -65,7 +65,7 @@
   const status = $derived.by(() => {
     if (!current) return '';
     if (current.kind === 'builtin') return builtIn.length ? 'Built in. Duplicate it to change it.' : 'This version of Rushes changes profiles in their files.';
-    if (!current.editable) return 'Made outside the studio. Change it in its file.';
+    if (!current.editable) return app.caps.style_rules ? 'Made outside the studio. Change its rules in the Style tab.' : 'Made outside the studio. Change it in its file.';
     if (current.kind === 'draft') return 'Not saved yet';
     return dirty ? 'Changed, not saved' : 'Saved';
   });
@@ -77,7 +77,7 @@
       questions = q; rows = r; failed = false;
     } catch (e) { failed = true; app.error(e, 'Could not list the profiles'); }
   }
-  onMount(() => { void load(); });
+  onMount(() => { if (shell.profileTab) { tab = shell.profileTab; shell.profileTab = null; } void load(); });
 
   // profiles that build on a shared style. Opening this page asks nobody: the site is only contacted on a click.
   const shared = $derived(current ? hub.state?.profiles[current.id] ?? null : null);
@@ -410,7 +410,7 @@
             {/each}
           </form>
         {:else if shownTab === 'style' && current.kind !== 'draft'}
-          {#key current.id}<StylePanel profile={current.id} own={current.kind === 'own'} client={app.client} onwrote={(saved) => { if (current) store.wrote(current.id, saved); void load(); }} />{/key}
+          {#key current.id}<StylePanel profile={current.id} own={current.kind === 'own'} client={app.client} rules={!!app.caps.style_rules} onwrote={(saved) => { if (current) store.wrote(current.id, saved); void load(); }} onsync={(own, all) => store.sync(current.id, own, all)} />{/key}
         {:else if shownTab === 'file'}
           <div class="filed">
             {#if file?.toml}<pre class="mono toml" data-testid="profile-file">{file.toml}</pre>
@@ -453,7 +453,7 @@
   {/if}
 </div>
 
-{#if saving && work}<SaveProfile draft={work} {builtIn} existing={(rows ?? []).map((r) => r.name)} onclose={() => (saving = false)} onsaved={saved} />{/if}
+{#if saving && work}<SaveProfile draft={work} was={current?.kind === 'own' && store.made[current.id] ? { name: current.id, draft: store.made[current.id] } : null} {builtIn} existing={(rows ?? []).map((r) => r.name)} onclose={() => (saving = false)} onsaved={saved} />{/if}
 
 <style>
   .profiles { flex: 1; min-height: 0; display: flex; }

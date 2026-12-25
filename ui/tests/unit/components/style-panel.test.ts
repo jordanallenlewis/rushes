@@ -1,8 +1,8 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../../src/lib/api';
 import StylePanel from '../../../src/components/StylePanel.svelte';
-import type { NotesBody, StyleMatch, StyleNotes, Take } from '../../../src/lib/types';
+import type { NotesBody, RulesBody, StyleMatch, StyleNotes, StyleRule, StyleRules, Take } from '../../../src/lib/types';
 
 const match: StyleMatch = {
   score: 72, profile: 'mine', measured: {}, unmeasured: [],
@@ -138,10 +138,10 @@ describe('StylePanel', () => {
     const row = { key: 'captions.position', current: 0.915, proposed: 0.82, why: 'You moved the captions.', rule: 'profile', confidence: 0.75, evidence: { takes: ['a', 'b', 'c'], decisions: [], of: 4 } };
     const c = client({ profileLearn: vi.fn(async () => ({ rows: [row], blocked_by_lock: [], rejected: [], takes: ['a', 'b', 'c', 'd'] })) });
     render(StylePanel, { profile: 'mine', own: true, client: c });
-    expect(await screen.findByText(/Seen in 3 of 4 takes: a, b, c/)).toBeInTheDocument();
-    await fireEvent.click(screen.getByRole('button', { name: 'Not this' }));
+    expect(await screen.findByText('You did this in 3 of 4 videos: a, b, c')).toBeInTheDocument();
+    await fireEvent.click(screen.getByRole('button', { name: 'Not in my style' }));
     await waitFor(() => expect(c.profileLearnAnswer).toHaveBeenCalledWith('mine', { reject: ['captions.position'] }));
-    await fireEvent.click(screen.getByRole('button', { name: 'Accept' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Every video' }));
     await waitFor(() => expect(c.profileLearnAnswer).toHaveBeenCalledWith('mine', { accept: ['captions.position'] }));
   });
 
@@ -159,5 +159,93 @@ describe('StylePanel', () => {
     expect(await screen.findByText(/What you choose in a project wins/)).toBeInTheDocument();
     await fireEvent.click(screen.getByRole('button', { name: 'Ask me again: Sound' }));
     await waitFor(() => expect(c.profileLearnAnswer).toHaveBeenCalledWith('mine', { ask_again: ['sound'] }));
+  });
+
+  // ---- the rules of the style (capability style_rules)
+  const px = { kind: 'number' as const, min: 0.01, max: 0.2, whole: false, unit: 'px', scale: 1080, offset: 0, step: 1 };
+  const size: StyleRule = { key: 'captions.size', label: 'Caption size', says: 'Captions 80 px high', value: 0.074074, on: true, else: 'Captions 84 px high', from: 'from your style notes: “big captions”', at: '2026-12-03', state: 'ai', edit: px, undo: 'Captions 54 px high' };
+  const joinEdit = { kind: 'join' as const, max: 1, choices: [{ value: '', label: 'What suits the picture' }, { value: 'none', label: 'Straight cut' }, { value: 'dissolve', label: 'Dissolve' }] };
+  const doc: StyleRules = {
+    profile: 'mine', own: true, notes: 'big captions', rules: [size],
+    settings: [{ ...size }, { key: 'cut.max_pause', label: 'Longest pause kept', says: 'Pauses of at most 0.6 s', value: 0.6, state: 'locked', edit: { ...px, unit: 's', scale: 1, step: 0.05, min: 0.1, max: null } },
+      { key: 'transitions.cut', label: 'At cuts', says: 'At cuts: what suits the picture', value: {}, state: 'ai', edit: joinEdit }],
+  };
+  const explained = [{ key: 'captions.size', value: 0.074074, from: 'mine.toml' }, { key: 'cut.max_pause', value: 0.6, from: 'x' }, { key: 'transitions.cut', value: {}, from: 'x' }];
+  function ruled(over: Record<string, unknown> = {}) {
+    return client({
+      profileExplain: vi.fn(async () => explained), profileRules: vi.fn(async () => doc), changeRules: vi.fn(async (_p: string, _b: RulesBody) => doc),
+      restoreProfile: vi.fn(async () => ({})), profileExport: vi.fn(async () => ({ file: 'mine.rushes-profile.toml', text: 'x', lock_file: 'mine.lock.json', lock: '{}', left_out: [{ key: 'style.notes', label: 'Style: notes', why: 'yours' }] })),
+      profileHistory: vi.fn(async () => ({ profile: 'mine', versions: [{ n: 1, file: 'x', at: '20261203T101500Z', reason: 'rules: set captions.size' }] })), ...over,
+    });
+  }
+  const last = (c: ReturnType<typeof ruled>) => (c as unknown as { changeRules: ReturnType<typeof vi.fn> }).changeRules.mock.lastCall?.slice(0, 2);
+
+  it('lists every rule as a sentence with where it came from, and changes nothing by itself', async () => {
+    const c = ruled();
+    render(StylePanel, { profile: 'mine', own: true, client: c, rules: true });
+    const rule = (await screen.findByText('Captions 80 px high')).closest('li')!;
+    expect(rule).toHaveTextContent('From your style notes: “big captions” · 3 December 2026');
+    expect(last(c)).toBeUndefined();
+    await fireEvent.click(within(rule).getByRole('switch'));
+    expect(last(c)).toEqual(['mine', { off: ['captions.size'] }]);
+    await waitFor(() => expect(within(rule).getByRole('button', { name: /^Undo/ })).toBeEnabled());
+    await fireEvent.click(within(rule).getByRole('button', { name: /^Undo/ }));
+    expect(last(c)).toEqual(['mine', { undo: ['captions.size'] }]);
+  });
+
+  it('changes a rule in pixels, and offers one click back', async () => {
+    const c = ruled();
+    render(StylePanel, { profile: 'mine', own: true, client: c, rules: true });
+    await fireEvent.click(await screen.findByRole('button', { name: 'Change: Captions 80 px high' }));
+    const rule = screen.getByText('Captions 80 px high').closest('li')!;
+    const field = within(rule).getByRole('spinbutton', { name: 'Caption size, px' });
+    expect(field).toHaveValue(80);
+    await fireEvent.change(field, { target: { value: '64' } });
+    expect(last(c)).toEqual(['mine', { set: { 'captions.size': 0.059259 } }]);
+    await fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
+    expect(last(c)).toEqual(['mine', { undo: ['captions.size'] }]);
+  });
+
+  it('sets a transition and a lock in the look, in one place', async () => {
+    const c = ruled();
+    render(StylePanel, { profile: 'mine', own: true, client: c, rules: true });
+    const cuts = await screen.findByRole('combobox', { name: 'At cuts' });
+    expect(screen.getByRole('heading', { name: 'Transitions' })).toBeInTheDocument();
+    await fireEvent.change(cuts, { target: { value: 'none' } });
+    expect(last(c)).toEqual(['mine', { set: { 'transitions.cut': { style: 'none' } } }]);
+    await waitFor(() => expect(cuts).toBeEnabled());
+    const lock = screen.getByRole('button', { name: 'Lock Longest pause kept (s)' });
+    expect(lock).toHaveAttribute('aria-pressed', 'true');
+    await fireEvent.click(lock);
+    expect(last(c)).toEqual(['mine', { unlock: ['cut.max_pause'] }]);
+  });
+
+  it('keeps history and export in a menu, and goes back to a version', async () => {
+    const c = ruled();
+    URL.createObjectURL = vi.fn(() => 'blob:x'); URL.revokeObjectURL = vi.fn();
+    render(StylePanel, { profile: 'mine', own: true, client: c, rules: true });
+    const menu = within(await screen.findByTestId('style-menu'));
+    expect(screen.getByTestId('style-menu')).not.toHaveAttribute('open');
+    expect(menu.getByText(/3 December 2026, 10:15/)).toHaveTextContent(/Before: set (Caption size|captions\.size)/);
+    await fireEvent.click(menu.getByRole('button', { name: 'Go back to version 1', hidden: true }));
+    expect((c as unknown as { restoreProfile: unknown }).restoreProfile).toHaveBeenCalledWith('mine', 1);
+    await fireEvent.click(menu.getByRole('button', { name: 'Export mine', hidden: true }));
+    expect(await menu.findByText(/Saved mine\.rushes-profile\.toml and mine\.lock\.json\. Not in the file: Style: notes\./)).toBeInTheDocument();
+  });
+
+  it('tells the page what the file says after a change, so the sliders follow', async () => {
+    const onsync = vi.fn();
+    render(StylePanel, { profile: 'mine', own: true, client: ruled(), rules: true, onsync });
+    const rule = (await screen.findByText('Captions 80 px high')).closest('li')!;
+    expect(onsync).not.toHaveBeenCalled();
+    await fireEvent.click(within(rule).getByRole('switch'));
+    await waitFor(() => expect(onsync).toHaveBeenCalledWith({ 'captions.size': 0.074074 }, expect.objectContaining({ 'cut.max_pause': 0.6 })));
+  });
+
+  it('shows a built-in style without any control that would write', async () => {
+    render(StylePanel, { profile: 'talking-head', own: false, client: ruled(), rules: true });
+    expect((await screen.findByText('At cuts')).closest('div')).toHaveTextContent('what suits the picture');
+    expect(screen.queryByTestId('style-rules')).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Lock/ })).toBeNull();
   });
 });

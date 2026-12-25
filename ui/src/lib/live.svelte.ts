@@ -9,7 +9,7 @@ import type { FeedbackApplied } from './types';
 
 const STEP: [RegExp, string][] = [
   [/^(cut|removed|cold_open|intro):/, 'cut'], [/^(caption:|profile:captions)/, 'captions'], [/^graphic:/, 'graphics'], [/^(move|cover):/, 'moves'],
-  [/^broll:/, 'broll'], [/^card:/, 'cards'], [/^layout:/, 'layout'], [/^overlay:/, 'camoverlay'],
+  [/^broll:/, 'broll'], [/^transition:/, 'moves'], [/^card:/, 'cards'], [/^layout:/, 'layout'], [/^overlay:/, 'camoverlay'],
 ];
 /** The step whose file shows a change, as the plan names it. */
 export const stepOf = (id: string) => STEP.find(([re]) => re.test(id))?.[1] ?? 'audio';

@@ -11,6 +11,7 @@ test('the question comes once the finished video is signed off, by keyboard alon
   await page.goto(`${RUN}/outputs`);
   await expect(page.getByRole('navigation', { name: 'Outputs' }).locator('[data-output]').first()).toBeVisible();
   await expect(heading(page)).toHaveCount(0);
+  await expect(page.getByTestId('keep-closed')).toContainText('3 choices'); // not signed off: there to open, never by itself
   for (const group of ['cut', 'look', 'package']) {
     const r = await page.request.post(`api/takes/sample-take/signoff/${group}`, { headers: { Authorization: 'Bearer e2e' }, data: { profile: 'talking-head' } });
     expect(r.ok()).toBe(true);
@@ -26,13 +27,13 @@ test('the question comes once the finished video is signed off, by keyboard alon
   await expect(page.getByAltText('The same scene with your changes')).toBeVisible();
   await shot(page, 'open');
 
-  const first = page.getByRole('group', { name: 'Caption height on the frame' });
-  await first.getByRole('radio', { name: 'Always' }).focus();
+  const first = page.getByRole('group', { name: 'Captions 324 px from the bottom edge instead of 131' });
+  await first.getByRole('radio', { name: 'Every video' }).focus();
   await page.keyboard.press('Space');
-  await expect(first.getByRole('radio', { name: 'Always' })).toBeChecked();
+  await expect(first.getByRole('radio', { name: 'Every video' })).toBeChecked();
   await page.keyboard.press('Tab');
   await page.keyboard.press('ArrowRight');
-  await expect(page.getByRole('group', { name: 'Longest pause kept' }).getByRole('radio', { checked: true })).toHaveCount(1);
+  await expect(page.getByRole('group', { name: 'Pauses of at most 0.4 s instead of 0.9' }).getByRole('radio', { checked: true })).toHaveCount(1);
   await shot(page, 'chosen');
   await page.getByRole('button', { name: 'Keep 1' }).focus();
   await page.keyboard.press('Enter');
@@ -62,8 +63,8 @@ test.describe('on a phone', () => {
     await page.goto(`${RUN}/outputs`);
     await page.getByRole('button', { name: 'Look again' }).tap();
     await expect(heading(page)).toBeVisible();
-    const music = page.getByRole('group', { name: 'Music' });
-    await music.getByRole('radio', { name: 'Always' }).tap();
+    const music = page.getByRole('group', { name: 'No music instead of music' });
+    await music.getByRole('radio', { name: 'Every video' }).tap();
     await shot(page, 'phone');
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
     for (const label of await page.getByTestId('keep-style').locator('.choice label').all()) {

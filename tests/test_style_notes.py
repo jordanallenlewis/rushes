@@ -56,6 +56,8 @@ def test_phrasebook_maps_one_sentence_with_the_mapping_shown(tmp_path):
         "source": "phrasebook",
         "label": "Longest pause kept (s)",
         "sure": True,
+        "says": "Pauses of at most 0.5 s instead of 0.9",
+        "conflicts": [],
     }
     assert rows["captions.size"]["proposed"] == pytest.approx(0.0936) and rows["captions.size"]["phrase"] == "big bold captions"
     assert rows["sound.music"]["proposed"] == "none"
@@ -288,3 +290,22 @@ def test_saving_a_profile_from_the_studio_keeps_approved_notes(tmp_path):
         build_profile({"name": "Mine", "base_profile": "vlog"}, {"cut.fillers": "remove", "style.notes": "cut the ums"})
     )
     assert doc["cut"]["fillers"] == "remove" and doc["style"]["notes"] == "cut the ums"
+
+
+def test_transitions_in_words_and_their_exception(tmp_path):
+    """The sentence of rushes#394, said once: straight cuts everywhere, and one kind that differs."""
+    (tmp_path / "mine.toml").write_text('extends = "talking-head"\n[transitions]\nbroll_in = { style = "zoom" }\n')
+    prof = P.load("mine", [str(tmp_path)])
+    d = sn.propose(prof, "hard cuts everywhere except a quick whip into b-roll")
+    got = {r["key"].removeprefix("transitions."): r["proposed"]["style"] for r in d["rows"]}
+    assert got == {"cut": "none", "broll_in": "whip", "broll_out": "none", "layout": "none", "bumper": "none"}
+    row = next(r for r in d["rows"] if r["key"] == "transitions.broll_in")
+    assert row["says"] == "Into extra clips: a 0.2 s whip instead of a 0.2 s zoom"
+    assert [c["kind"] for c in row["conflicts"]] == ["rule"]
+    rows = sn.approved(prof, [{"key": r["key"], "value": r["proposed"], "phrase": r["phrase"]} for r in d["rows"]])
+    assert len(rows) == 5
+    for text, key, style in (
+        ("dissolve between chapters", "transitions.chapter", "dissolve"), ("straight cuts", "transitions.cut", "none"),
+        ("soft cuts", "transitions.cut", "dissolve"), ("no dissolves", "transitions.layout", "none"),
+    ):  # fmt: skip
+        assert {r["key"]: r["proposed"]["style"] for r in sn.propose(prof, text)["rows"]}.get(key) == style, text

@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { PROFILE_QUESTIONS, profileDraft } from '../../mock/profile-builder.mjs';
-import { defaultAnswers, duplicateOf, keysOf, macroKeys, MACROS, moveTo, nameProblem, profileSlug, sameDraft, setKey, saysOf, shownValue, stopOf, tomlKeys, withWritten, wordOf, type ProfileDraft } from '../../src/lib/profileStyle';
+import { defaultAnswers, duplicateOf, keysOf, macroKeys, MACROS, moveTo, nameProblem, profileSlug, sameDraft, setKey, saysOf, shownValue, stopOf, synced, tomlKeys, withWritten, wordOf, type ProfileDraft } from '../../src/lib/profileStyle';
 import type { ProfileQuestion } from '../../src/lib/types';
 
 // mock/profile-builder.mjs is the profile builder of `rushes profile new --ask` (kept equal to it by the repo's tests):
@@ -177,4 +177,20 @@ it('copies typed profile answers, including custom timing, without forwarding ar
   expect(wordOf(MACROS[0], draft)).toBe('Custom');
   expect(wordOf(MACROS[2], draft)).toBe('Highlighted');
   expect(moveTo(MACROS[0], draft, 2).set['cut.max_pause']).toBeUndefined();
+});
+
+describe('a draft beside its saved rules', () => {
+  it('follows the saved profile after a rule was switched off, undone or learned', () => {
+    const draft: ProfileDraft = { answers: { base_profile: 'talking-head', pacing: 'tight', caption_position: 'bottom', ambience: true, caption_highlight: 'none' }, set: { 'moves.style': 'off', 'captions.size': 0.06 } };
+    const built = { 'cut.max_pause': 0.5, 'cut.pre_roll': 0.15, 'cut.post_roll': 0.2, 'cut.max_cuts_per_min': 20, 'captions.position': 0.879, 'captions.highlight': 'none', 'sound.ambience': 'auto' };
+    // the size was switched off, a pause learned, a transition set (no slider holds one)
+    const own = { ...built, 'moves.style': 'off', 'cut.max_pause': 0.4, 'transitions.cut': { style: 'none' } };
+    const next = synced(draft, own, { ...own, 'captions.size': 0.078 });
+    expect(next.set).toEqual({ 'moves.style': 'off', 'cut.max_pause': 0.4 });
+    expect(next.answers).toEqual(draft.answers);
+    expect(synced(draft, built, built).set).toEqual({}); // what the answers give is not written twice
+    // the pause was taken out: what holds now is the base's, not the answer's
+    const { 'cut.max_pause': _gone, ...rest } = built;
+    expect(synced(draft, rest, { ...built, 'cut.max_pause': 0.9 }).set).toEqual({ 'cut.max_pause': 0.9 });
+  });
 });

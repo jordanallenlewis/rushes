@@ -32,9 +32,9 @@ def prof():  # noqa: ANN201
         ("captions.bold", True, False, "Bold captions instead of captions that are not bold"),
         ("bokeh.strength", 0.5, 0.8, "Background blur strength: 50 % instead of 80"),
         ("captions.halo_above", 140, 150, "Captions: halo above: 140 instead of 150"),
-        ("transitions.cut", {"style": "none"}, {}, "At cuts a straight cut instead of as the picture asks"),
-        ("transitions.broll_in", {"style": "whip", "duration_s": 0.3}, {}, "Into extra clips a 0.3 s whip instead of a 0.2 s dissolve"),
-        ("transitions.bumper", {"style": "none"}, {}, "At the edges of the intro and outro a straight cut instead of a 0.3 s dissolve"),
+        ("transitions.cut", {"style": "none"}, {}, "At cuts: a straight cut instead of what suits the picture"),
+        ("transitions.broll_in", {"style": "whip", "duration_s": 0.3}, {}, "Into extra clips: a 0.3 s whip instead of a 0.2 s dissolve"),
+        ("transitions.bumper", {"style": "none"}, {}, "At the edges of the intro and outro: a straight cut instead of a 0.3 s dissolve"),
     ],
 )  # fmt: skip
 def test_one_sentence_with_its_number(prof, key, now, was, said) -> None:  # noqa: ANN001

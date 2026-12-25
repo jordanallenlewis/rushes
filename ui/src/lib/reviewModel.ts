@@ -1,9 +1,10 @@
 // The review pack (R2) as one decision list in output time, plus the feedback a person gives on it. Pure.
 import type { Feedback, FeedbackDecision, FeedbackNote, NoteMark, ReviewPack, SignoffGroup } from './types';
 import { DECISION_ID, PROPOSED } from './changes';
+import { joinText } from './joins';
 import { overlayName, plainOverlay, plainReasons, plainTrim } from './decisionText';
 
-export type DecisionKind = 'chapter' | 'cut' | 'removed' | 'trim' | 'graphic' | 'overlay' | 'move' | 'caption' | 'picture' | 'sound';
+export type DecisionKind = 'chapter' | 'cut' | 'removed' | 'trim' | 'graphic' | 'overlay' | 'move' | 'caption' | 'picture' | 'sound' | 'transition';
 
 export interface Decision {
   id: string;
@@ -17,6 +18,8 @@ export interface Decision {
   reason?: string;
   /** A piece or a removed stretch without words: its place in the recording (seconds), for its picture. */
   shot?: { t0: number; t1: number };
+  /** The id the agent decided it under, when that is not this one (a transition: its cover). */
+  ref?: string;
   stale: boolean;
   /** Whether feedback can approve / reject it (rushes.feedback/1 ids; a word trim is shown, not voted on). */
   votable: boolean;
@@ -24,10 +27,10 @@ export interface Decision {
 
 export const KIND_COLOR: Record<DecisionKind, string> = {
   cut: 'var(--c-muted)', removed: 'var(--c-faint)', chapter: 'var(--c-muted)', graphic: 'var(--c-muted)',
-  overlay: 'var(--c-muted)', caption: 'var(--c-muted)', trim: 'var(--c-line-strong)', move: 'var(--c-muted)', picture: 'var(--c-muted)', sound: 'var(--c-muted)',
+  overlay: 'var(--c-muted)', caption: 'var(--c-muted)', trim: 'var(--c-line-strong)', move: 'var(--c-muted)', picture: 'var(--c-muted)', sound: 'var(--c-muted)', transition: 'var(--c-muted)',
 };
 
-const ORDER: Record<DecisionKind, number> = { chapter: 0, cut: 1, removed: 2, trim: 3, graphic: 4, overlay: 5, move: 6, caption: 7, picture: 5, sound: 8 };
+const ORDER: Record<DecisionKind, number> = { chapter: 0, cut: 1, removed: 2, trim: 3, graphic: 4, overlay: 5, move: 6, caption: 7, picture: 5, sound: 8, transition: 6 };
 
 const SOUND: Record<string, string> = { music: 'Music', ambience: 'Room sound', sfx: 'Sound effect' };
 
@@ -59,8 +62,13 @@ export function decisions(pack: ReviewPack): Decision[] {
     const t = outAt(tr.src0);
     out.push({ id: tr.id, rev: tr.rev, kind: 'trim', t0: t, t1: t, label: 'Trim', text: trim(plainTrim(tr)), stale: !!tr.stale, votable: false });
   }
+  // A straight cut is on its piece (the inspector there can change it); the joins that are more are listed.
+  const joins = (pack.transitions ?? []).filter((x) => x.style !== 'none');
+  const covers = new Set(joins.map((x) => x.ref));
+  for (const x of joins)
+    out.push({ id: x.id, rev: x.rev, kind: 'transition', t0: x.out, t1: x.out, label: 'Transition', text: joinText(x), reason: x.reason, ...(x.ref.startsWith('cover:') ? { ref: x.ref } : {}), stale: x.stale, votable: true });
   for (const m of Array.isArray(pack.moves) ? pack.moves : []) {
-    if (typeof m?.out0 !== 'number') continue;
+    if (typeof m?.out0 !== 'number' || covers.has(m.id)) continue;
     const zoom = typeof m.scale0 === 'number' && typeof m.scale1 === 'number' ? `Zoom ${Math.round(m.scale0 * 100)}% to ${Math.round(m.scale1 * 100)}%` : '';
     out.push({ id: m.id, rev: m.rev, kind: 'move', t0: m.out0, t1: typeof m.out1 === 'number' ? m.out1 : m.out0, label: /^(punch-in|region-punch-in|reaction-punch-in|push-in|pull-out|screen-zoom|ken-burns)$/.test(m.kind) ? 'Camera zoom' : 'Camera movement', text: zoom, reason: m.reason, stale: !!m.stale, votable: true });
   }

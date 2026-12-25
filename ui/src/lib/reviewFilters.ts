@@ -13,7 +13,7 @@ export const UNSURE_BELOW = 0.7;
 const NEAR = 0.75;
 
 const KINDS: Partial<Record<FilterId, DecisionKind[]>> = {
-  cuts: ['cut', 'removed', 'trim'],
+  cuts: ['cut', 'removed', 'trim', 'transition'],
   captions: ['caption'],
   graphics: ['graphic', 'overlay', 'chapter', 'move', 'picture'],
 };
@@ -37,10 +37,12 @@ const family = (id: string) => id.split(':')[0];
 export function joinAgent(list: Decision[], decided: Decided[]): Map<string, Decided> {
   const out = new Map<string, Decided>();
   const ids = new Set(list.map((d) => d.id));
+  const known = new Map(list.flatMap((d) => (d.ref ? [[d.ref, d.id] as const] : [])));
   const loose: Decided[] = [];
   for (const a of decided) {
     if (!a.decision) continue;
-    if (ids.has(a.decision)) { if (!out.has(a.decision)) out.set(a.decision, a); }
+    const id = known.get(a.decision) ?? a.decision;
+    if (ids.has(id)) { if (!out.has(id)) out.set(id, a); }
     else if (a.video_t != null) loose.push(a);
   }
   for (const a of loose) {
@@ -94,5 +96,5 @@ export function nextOpen(shown: Decision[], fb: FeedbackState, from: string): De
 
 /** A short word for the kind, as the list's first line says it. */
 export const KIND_WORD: Record<DecisionKind, string> = {
-  cut: 'Cut', removed: 'Cut', trim: 'Trim', caption: 'Caption', chapter: 'Chapter', graphic: 'Graphic', overlay: 'Overlay', move: 'Camera', picture: 'Picture', sound: 'Sound',
+  cut: 'Cut', removed: 'Cut', trim: 'Trim', caption: 'Caption', chapter: 'Chapter', graphic: 'Graphic', overlay: 'Overlay', move: 'Camera', picture: 'Picture', sound: 'Sound', transition: 'Transition',
 };

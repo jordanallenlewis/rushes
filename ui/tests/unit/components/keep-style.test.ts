@@ -51,7 +51,7 @@ describe('KeepStyle', () => {
     const c = client();
     show(c);
     await screen.findByRole('heading');
-    await pick('Caption height on the frame', 'Always');
+    await pick('Caption height on the frame', 'Every video');
     await pick('Music', 'Only this video');
     await fireEvent.click(screen.getByRole('button', { name: 'Keep 1' }));
     await waitFor(() => expect(c.keepAnswer).toHaveBeenCalledWith('a', 'mine', { rev: 'r1', answers: { 'captions.position': 'always', 'sound.music': 'video' } }));
@@ -67,7 +67,7 @@ describe('KeepStyle', () => {
     show(c);
     await screen.findByRole('heading');
     expect(screen.queryByLabelText('Save to')).toBeNull(); // where to save is asked only once there is something to save
-    await pick('Music', 'Always');
+    await pick('Music', 'Every video');
     await fireEvent.change(screen.getByLabelText('Save to'), { target: { value: screen.getByRole<HTMLOptionElement>('option', { name: 'a new profile' }).value } });
     await fireEvent.input(await screen.findByLabelText('Name'), { target: { value: 'My clips' } });
     await fireEvent.click(screen.getByRole('button', { name: 'Keep 1' }));
@@ -78,7 +78,7 @@ describe('KeepStyle', () => {
     const c = client(question({ own: false, copy_name: 'my-talking-head' }), result({ profile: 'my-talking-head', undo: null }));
     show(c, { profile: 'talking-head' });
     await screen.findByRole('heading');
-    await pick('Music', 'Always');
+    await pick('Music', 'Every video');
     expect(screen.queryByLabelText('Save to')).toBeNull();
     expect(screen.getByLabelText('Name')).toHaveValue('my-talking-head');
     expect(screen.getByText(/built in and stays as it is/)).toBeVisible();
@@ -114,13 +114,13 @@ describe('KeepStyle', () => {
     c.keepAnswer.mockRejectedValueOnce(new Error('there is already a profile named mine'));
     show(c);
     await screen.findByRole('heading');
-    await pick('Music', 'Always');
+    await pick('Music', 'Every video');
     await fireEvent.click(screen.getByRole('button', { name: 'Keep 1' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('there is already a profile named mine');
     await waitFor(() => expect(c.keep).toHaveBeenCalledTimes(2));
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(screen.getByRole('heading')).toBeVisible();
-    expect(screen.getByRole('radio', { name: 'Always', checked: true })).toBeChecked();
+    expect(screen.getByRole('radio', { name: 'Every video', checked: true })).toBeChecked();
   });
 
   it('shows one scene before and after only when there is a picture', async () => {
@@ -143,5 +143,43 @@ describe('KeepStyle', () => {
     const { container } = show(c, { brief: true });
     await waitFor(() => expect(c.keep).toHaveBeenCalled());
     expect(container.textContent?.trim()).toBe('');
+  });
+
+  const said = { ...row('captions.size', 'Caption size', '80 px', '64 px'), says: 'Captions 64 px high instead of 80', why: 'You made this change in 3 of 4 videos with this style', conflicts: [{ kind: 'rule' as const, says: 'Replaces your rule “Captions 80 px high” (changed by you, 2026-12-01).' }] };
+
+  it('says each choice as one sentence, for this video or every video, with the older rule it replaces', async () => {
+    show(client(question({ rows: [said], locked: [{ key: 'sound.music', label: 'Music', says: 'No music instead of music' }] })));
+    const one = within(await screen.findByRole('group', { name: 'Captions 64 px high instead of 80' }));
+    expect(one.getAllByRole('radio').map((r) => r.parentElement?.textContent?.trim())).toEqual(['Every video', 'Only this video', 'Ask me again']);
+    expect(one.getByText(/Replaces your rule “Captions 80 px high”/)).toBeVisible();
+    expect(one.getByText('You made this change in 3 of 4 videos with this style')).toBeVisible();
+    expect(screen.getByText(/No music instead of music: not offered, because Music is locked in mine/)).toBeVisible();
+  });
+
+  it('can be opened from a quiet line before the video is signed off, and never opens by itself then', async () => {
+    const c = client(question({ accepted: false, ask: false }));
+    show(c, { accepted: false, finished: true });
+    await fireEvent.click(await screen.findByRole('button', { name: 'Look again' }));
+    expect(await screen.findByRole('heading', { name: 'Keep any of this for your next video?' })).toBeVisible();
+    cleanup();
+    const other = client();
+    show(other, { accepted: false, finished: true, brief: true });
+    expect(other.keep).not.toHaveBeenCalled();
+  });
+
+  it('takes back exactly what it saved, not the whole profile', async () => {
+    const c = { ...client(), changeRules: vi.fn(async () => ({ profile: 'mine', own: true, notes: '', rules: [], saved: { 'captions.position': 0.88 } })) };
+    const onwrote = vi.fn(); const onrules = vi.fn();
+    show(c, { rules: true, onwrote, onrules });
+    await screen.findByRole('heading');
+    await pick('Caption height on the frame', 'Every video');
+    await fireEvent.click(screen.getByRole('button', { name: 'Keep 1' }));
+    await fireEvent.click(await screen.findByRole('button', { name: 'See your rules' }));
+    expect(onrules).toHaveBeenCalledWith('mine');
+    expect(onwrote).toHaveBeenLastCalledWith('mine', { 'captions.position': 1 });
+    await fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    await waitFor(() => expect(c.changeRules).toHaveBeenCalledWith('mine', { undo: ['captions.position'] }));
+    expect(c.restoreProfile).not.toHaveBeenCalled();
+    expect(onwrote).toHaveBeenLastCalledWith('mine', { 'captions.position': 0.88 });
   });
 });

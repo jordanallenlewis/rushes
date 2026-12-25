@@ -1645,9 +1645,9 @@ route('POST', '/api/takes/{take}/signoff/{group}', async (req, res, p) => {
   send(res, 200, env(`signoff ${p.group}`, signoffData(p.take, profile, p.group)));
 });
 const KEEP_ROWS = [
-  { key: 'captions.position', label: 'Caption height on the frame', was: '88 %', now: '70 %', why: 'You set this while editing', current: 0.879, proposed: 0.7 },
-  { key: 'cut.max_pause', label: 'Longest pause kept', was: '0.9 s', now: '0.4 s', why: 'You set this while editing', current: 0.9, proposed: 0.4 },
-  { key: 'sound.music', label: 'Music', was: 'auto', now: 'none', why: 'You set this while editing', current: 'auto', proposed: 'none' },
+  { key: 'captions.position', label: 'Caption height on the frame', was: '88 %', now: '70 %', why: 'You set this while editing', current: 0.879, proposed: 0.7, says: 'Captions 324 px from the bottom edge instead of 131', conflicts: [{ kind: 'rule', says: 'Replaces your rule “Captions 131 px from the bottom edge” (changed by you, 2026-12-01).' }] },
+  { key: 'cut.max_pause', label: 'Longest pause kept', was: '0.9 s', now: '0.4 s', why: 'You set this while editing', current: 0.9, proposed: 0.4, says: 'Pauses of at most 0.4 s instead of 0.9', conflicts: [] },
+  { key: 'sound.music', label: 'Music', was: 'auto', now: 'none', why: 'You made this change in 3 of 4 videos with this style', repeated: { times: 3, of: 4 }, current: 'auto', proposed: 'none', says: 'No music instead of music', conflicts: [] },
 ];
 function keepData(take, profile) {
   const given = keepAnswers.get(`${take}/${profile}`);

@@ -171,3 +171,22 @@ def test_a_clip_join_is_drawn_as_answered() -> None:
     styles = {"in": "dissolve", "out": "dissolve"}
     assert _reviewed_joins({**span, "read_s": 2.6}, edits, styles, 0.2, 0.2, 3.0)[1] == 0.2  # it still has to be read
     assert _reviewed_joins({**span, "src": 15.0}, edits, styles, 0.2, 0.2, 3.0) == (0.2, 0.2)  # another place
+
+
+def test_applying_one_is_a_step_of_the_edit_history(tmp_path) -> None:  # noqa: ANN001
+    """The edit log checks every entry against its schema: a kind of edit it does not know stops the whole Apply."""
+    import re
+
+    from rushes import edit_log
+    from rushes.artifacts import _validator
+
+    pattern = _validator("edit_log").schema["$defs"]["entry"]["pattern"]
+    single = {"schema", "thumbnail", "cold_open"}  # one value, no list
+    for section in set(_validator("edits").schema["properties"]) - single:
+        assert re.match(pattern, f"{section}/x"), section
+    take = tmp_path / "take"
+    take.mkdir()
+    item = {"join": "broll_in", "t": 14.0, "insert": "map", "style": "whip"}
+    write_artifact(take / "edits.json", "edits", {"transitions": [item]})
+    state = edit_log.sync(take)
+    assert item in state["entries"].values()

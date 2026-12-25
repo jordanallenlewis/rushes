@@ -9,7 +9,8 @@
   import { nameProblem, profileSlug, type ProfileDraft } from '../lib/profileStyle';
   import Icon from './Icon.svelte';
 
-  let { draft, builtIn, existing, onclose, onsaved }: { draft: ProfileDraft; builtIn: string[]; existing: string[]; onclose: () => void; onsaved: (name: string, draft: ProfileDraft) => void } = $props();
+  // `was`: the saved profile this draft goes on from. Under its own name, the file keeps what a draft cannot show
+  let { draft, was = null, builtIn, existing, onclose, onsaved }: { was?: { name: string; draft: ProfileDraft } | null; draft: ProfileDraft; builtIn: string[]; existing: string[]; onclose: () => void; onsaved: (name: string, draft: ProfileDraft) => void } = $props();
   // svelte-ignore state_referenced_locally
   let name = $state(String(draft.answers.name ?? ''));
   let saving = $state(false); let said = $state(''); let clash = $state(false);
@@ -30,7 +31,8 @@
     saving = true; said = '';
     const next: ProfileDraft = { answers: { ...draft.answers, name: name.trim() }, set: draft.set };
     try {
-      const r = await app.client.profileSave(next.answers, replaces, next.set);
+      const cleared = replaces && was && was.name === slug ? Object.keys(was.draft.set).filter((k) => !(k in next.set)) : undefined;
+      const r = await app.client.profileSave(next.answers, replaces, next.set, app.caps.style_rules ? cleared : undefined);
       onsaved(r.name, next);
     } catch (err) {
       if (err instanceof ApiError && err.status === 409 && !replaces) clash = true;

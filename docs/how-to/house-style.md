@@ -115,7 +115,7 @@ picture can show them.
 - **Nothing about the video's subject.** Only settings that are on or off, a number, or one of a fixed list of words.
   Titles, names, tags, your own word lists and a track you picked stay with the video. The length of one card or one
   camera move you took out counts only when you did the same to at least three of them.
-- **One sentence each**, with its number in the pixels of this video, and the older rule it would replace. When you made
+- **One sentence each**, with its number (sizes in pixels of a video at the size your style makes), and the older rule it would replace. When you made
   the same change in several videos, it says in how many.
 - **Last one wins.** A setting you changed three times is listed once, with the value the video was finished with.
 - **Nothing without an answer.** Closing the question saves nothing. It does not come back for this video, but you can

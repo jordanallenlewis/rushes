@@ -1,24 +1,32 @@
 <!--
-  "Keep any of this for your next video?" (#906): once a finished video is signed off, what the person decided while
-  editing it (`rushes keep`), each answered on its own: always, only this video, ask me again. The Outputs page holds
-  the question; the other pages of the project only point to it (`brief`). Saving writes the "always" rows into the
-  profile in use or a new one; Undo puts the profile's last version back. Closing saves nothing and the question does
-  not come back by itself, but a quiet line on the Outputs page opens it again.
+  "Keep any of this for your next video?" (#906): what the person decided while editing a finished video (`rushes keep`),
+  one plain sentence each with its number and the older rule it goes against, each answered on its own: every video,
+  only this video, ask me again. It opens by itself once, when the video is signed off; before that, and after it was
+  closed, a quiet line on the Outputs page (`accepted` false: the video is finished) opens it. The other pages of the
+  project only point to it (`brief`). Saving writes the "every video" rows into the profile in use or a new one; Undo
+  takes exactly those out again.
 -->
 <script lang="ts">
   import { tick } from 'svelte';
-  import type { KeepAnswer, KeepBody, KeepQuestion, KeepResult } from '../lib/types';
+  import type { KeepAnswer, KeepBody, KeepQuestion, KeepResult, RulesBody, StyleRules } from '../lib/types';
+  import Icon from './Icon.svelte';
 
   interface KeepClient {
     keep(take: string, profile: string): Promise<KeepQuestion>;
     keepAnswer(take: string, profile: string, body: KeepBody): Promise<KeepResult>;
     keepPicture(take: string, profile: string, view: 'before' | 'after', rev: string): string;
     restoreProfile(profile: string, n: number): Promise<unknown>;
+    changeRules?(profile: string, body: RulesBody): Promise<StyleRules>;
   }
-  interface Props { take: string; profile: string; client: KeepClient; accepted: boolean; brief?: boolean; onopen?: () => void }
-  let { take, profile, client, accepted, brief = false, onopen }: Props = $props();
+  /** finished: the video is made, so its choices can be looked at; accepted: it is signed off, so it is time to ask.
+   *  onwrote: values went into (or out of) the saved profile `name`. onrules: show the rules of that profile. */
+  interface Props {
+    take: string; profile: string; client: KeepClient; accepted: boolean; finished?: boolean; brief?: boolean; rules?: boolean; onopen?: () => void;
+    onwrote?: (name: string, saved: Record<string, unknown>) => void; onrules?: (name: string) => void;
+  }
+  let { take, profile, client, accepted, finished = false, brief = false, rules: ruled = false, onopen, onwrote, onrules }: Props = $props();
 
-  const CHOICES: [KeepAnswer, string][] = [['always', 'Always'], ['video', 'Only this video'], ['again', 'Ask me again']];
+  const CHOICES: [KeepAnswer, string][] = [['always', 'Every video'], ['video', 'Only this video'], ['again', 'Ask me again']];
   let q = $state<KeepQuestion | null>(null);
   let open = $state(false);
   let answers = $state<Record<string, KeepAnswer>>({});
@@ -44,9 +52,9 @@
     const [t, p] = [take, profile];
     let dead = false;
     show(null); open = false; done = null; undone = false; problem = '';
-    if (!accepted) return;
+    if (!accepted && (!finished || brief)) return;
     // a run this page cannot ask about (its profile is gone, an older video) has no question; that is no error to show
-    client.keep(t, p).then((next) => { if (!dead) { show(next); open = next.ask; } }).catch(() => undefined);
+    client.keep(t, p).then((next) => { if (!dead) { show(next); open = accepted && next.ask; } }).catch(() => undefined);
     return () => { dead = true; };
   });
 
@@ -80,9 +88,11 @@
   async function save(e: SubmitEvent) {
     e.preventDefault();
     if (!q || busy || !answered) return;
+    const chosen = q.rows;
     const result = await send({ rev: q.rev, answers: { ...answers }, ...(kept && copy ? { name: name.trim() } : {}) });
     await refresh(!result);
     if (!result) return;
+    onwrote?.(result.profile, Object.fromEntries(chosen.filter((r) => result.written.includes(r.key)).map((r) => [r.key, r.proposed])));
     done = result; open = false;
     await tick();
     said?.focus();
@@ -98,7 +108,8 @@
     if (!done?.undo) return;
     busy = true; problem = '';
     try {
-      await client.restoreProfile(done.profile, done.undo);
+      if (ruled && client.changeRules) onwrote?.(done.profile, (await client.changeRules(done.profile, { undo: done.written })).saved ?? {});
+      else await client.restoreProfile(done.profile, done.undo);
       undone = true;
       await refresh();
       await tick();
@@ -123,13 +134,15 @@
       <div class="main">
         <header>
           <h2 id="keep-head" tabindex="-1" bind:this={heading}>Keep any of this for your next video?</h2>
-          <p class="note">You changed {rows.length === 1 ? 'this' : 'these'} while editing. Nothing is saved until you choose.</p>
+          <p class="note">You changed {rows.length === 1 ? 'this' : 'these'} while editing. For every video of this style, or only for this one? Nothing is saved until you choose.</p>
         </header>
         <div class="rows">
           {#each rows as r (r.key)}
             <fieldset data-keep={r.key} disabled={busy}>
-              <legend>{r.label}</legend>
-              <p class="change"><span><span class="note">Before</span> {r.was}</span> <span><span class="note">In this video</span> <strong>{r.now}</strong></span></p>
+              <legend>{r.says ?? r.label}</legend>
+              {#if r.says}<p class="note">{r.why}</p>
+              {:else}<p class="change"><span><span class="note">Before</span> {r.was}</span> <span><span class="note">In this video</span> <strong>{r.now}</strong></span></p>{/if}
+              {#each r.conflicts ?? [] as c (c.says)}<p class="older" data-conflict={c.kind}><Icon name="warn" size={12} />{c.says}</p>{/each}
               <div class="choice">
                 {#each CHOICES as [value, text] (value)}
                   <label class:on={answers[r.key] === value}><input type="radio" name="keep-{r.key}" {value} bind:group={answers[r.key]} />{text}</label>
@@ -138,6 +151,7 @@
             </fieldset>
           {/each}
         </div>
+        {#each q.locked ?? [] as r (r.key)}<p class="note"><Icon name="lock" size={12} /> {r.says}: not offered, because {r.label} is locked in {profile}.</p>{/each}
       </div>
       {#if picture !== 'none'}
         <div class="scene" class:loading={picture === 'loading'} role="group" aria-label="One scene of this video, before and after your changes">
@@ -182,6 +196,7 @@
         {:else}Saved as {done.profile}. Pick it when you start your next video.{/if}
       </p>
       {#if done.undo && !undone}<button class="btn sm" disabled={busy} onclick={undo}>Undo</button>{/if}
+      {#if onrules && done.written.length}<button class="btn sm ghost" onclick={() => onrules(done!.profile)}>See your rules</button>{/if}
     {:else}
       <p class="note">{rows.length === 1 ? 'One choice' : `${rows.length} choices`} from this video could be kept for the next one.</p>
     {/if}
@@ -212,6 +227,9 @@
   .choice input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
   .scene { display: flex; align-self: start; gap: var(--s-4); }
   .scene.loading { visibility: hidden; width: 0; height: 0; overflow: hidden; }
+  fieldset > p { grid-column: 1; }
+  .older { display: flex; align-items: baseline; gap: var(--s-2); color: var(--c-warning); font-size: var(--fs-sm); line-height: var(--lh-sm); }
+  .older :global(svg) { flex: none; transform: translateY(1px); }
   figure { margin: 0; }
   .scene img { display: block; max-width: 220px; max-height: 180px; border-radius: var(--r-sm); }
   figcaption { margin-top: var(--s-2); color: var(--c-muted); font-size: var(--fs-sm); }

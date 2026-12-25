@@ -648,10 +648,10 @@ def test_a_second_project_starts_with_the_kept_choices_and_nothing_of_the_first_
 
 
 # ------------------------------------------------------------------------------------------------ one sentence each (#392)
-def test_each_choice_is_a_sentence_in_the_pixels_of_this_video(world):
-    world.profile("[captions]\nsize = 0.0740741\n")
+def test_each_choice_is_a_sentence_in_the_pixels_of_the_style(world):
+    world.profile("[captions]\nsize = 0.0740741\n[render]\nheight = 2160\n")
     ctx = world.take()
-    (ctx.outdir / "out" / "master.json").write_text(json.dumps({"height": 2160}))
+    (ctx.outdir / "out" / "master.json").write_text(json.dumps({"height": 360}))  # a small recording: the same number everywhere
     edit(ctx, profile={"captions.size": 0.0592593})
     before = (world.profiles / "mine.toml").read_bytes()
     (row,) = ask(ctx)["rows"]
@@ -716,6 +716,6 @@ def test_the_same_transition_changed_on_three_shots_can_become_the_style(world):
         and row["proposed"] == {"style": "none"}
         and row["why"] == "You changed 3 of these transitions"
     )
-    assert row["says"] == "At cuts a straight cut instead of as the picture asks"
+    assert row["says"] == "At cuts: a straight cut instead of what suits the picture"
     answer(ctx, {"transitions.cut": "always"})
     assert P.load("mine").get("transitions.cut") == {"style": "none"}

@@ -66,7 +66,9 @@ def test_the_list_says_every_rule_and_where_it_came_from(mine) -> None:
     )
     size = rows["captions.size"]
     assert size["says"] == "Captions 80 px high" and size["from"] == "from your style notes: “big captions”"
-    assert size["on"] and size["undo"] is None and size["edit"] == {"kind": "number", "min": 0.01, "max": 0.2, "whole": False}
+    assert size["on"] and size["undo"] is None and size["edit"] == {
+        "kind": "number", "min": 0.01, "max": 0.2, "whole": False, "unit": "px", "scale": 1080, "offset": 0, "step": 1,
+    }  # fmt: skip
     assert size["else"] == f"Captions {round(P.load('talking-head').get('captions.size') * 1080)} px high"
     assert rows["sound.music"]["state"] == "locked" and rows["captions.bold"]["edit"] == {"kind": "switch"}
     assert not profile_history.versions(mine.path) and mine.path.read_text() == FILE  # looking writes nothing
@@ -116,8 +118,9 @@ def test_a_rule_can_be_taken_out_and_come_back(mine) -> None:
 
 def test_a_transition_is_a_rule_like_any_other(mine) -> None:
     rows = mine.change(set_={"transitions.cut": {"style": "dissolve", "duration_s": 0.3}})
-    assert rows["transitions.cut"]["says"] == "At cuts a 0.3 s dissolve"
-    assert rows["transitions.cut"]["edit"] == {"kind": "join", "choices": ["none", "dissolve"], "max": 1}
+    assert rows["transitions.cut"]["says"] == "At cuts: a 0.3 s dissolve"
+    labels = {c["value"]: c["label"] for c in rows["transitions.cut"]["edit"]["choices"]}
+    assert labels == {"": "What suits the picture", "none": "Straight cut", "dissolve": "Dissolve"}
     rows = mine.change(set_={"transitions.cut": {"style": "none"}})
     assert mine.doc()["transitions"]["cut"] == {"style": "none"}
     assert not mine.change(off=["transitions.cut"])["transitions.cut"]["on"]
@@ -260,3 +263,20 @@ def test_saving_the_profile_again_from_the_studio_keeps_its_rules(tmp_path) -> N
     assert R.rules(now)["rules"] and R.change(now, on=["graphics.hold"])  # and the file can still be edited
     save_profile(given, directory=tmp_path, overwrite=True, keys={})  # another profile under this name: nothing stays
     assert prof().get("transitions.cut") == {} and not prof().get("locks")
+
+
+def test_every_setting_can_be_typed_in_the_unit_it_is_said_in(mine) -> None:
+    from rushes.style_rules import settable
+
+    prof = mine.load()
+    rows = {r["key"]: r for r in R.settings(prof, sorted(k for k in prof.values if settable(k)))}
+    assert len(rows) > 60
+    e = rows["captions.position"]["edit"]
+    assert (
+        round(e["offset"] + e["scale"] * prof.get("captions.position")) == 131 and "131 px" in rows["captions.position"]["says"]
+    )
+    assert rows["cut.max_pause"]["edit"]["unit"] == "s" and rows["sound.music_under_db"]["edit"]["unit"] == "dB"
+    assert rows["moves.max_per_min"]["edit"]["unit"] == "" and rows["bokeh.strength"]["edit"]["unit"] == "%"
+    assert not any(k.endswith(("library", "lut", "_env", "url")) for k in rows)  # never a file or an address
+    for r in rows.values():
+        assert r["label"] and r["says"], r["key"]

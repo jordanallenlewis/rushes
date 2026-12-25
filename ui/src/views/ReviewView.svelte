@@ -10,6 +10,7 @@
   import type { Session } from '../lib/session.svelte';
   import { commands } from '../lib/commands.svelte';
   import { shell } from '../lib/shell.svelte';
+  import { profileStore } from '../lib/profiles.svelte';
   import { addNote, currentIndex, decisions, vote, type Decision, openRejects } from '../lib/reviewModel';
   import { filterDecisions, isUnsure, joinAgent, nextOpen, rowState, worthIds, type FilterId } from '../lib/reviewFilters';
   import { flags } from '../lib/timelineFlags';
@@ -942,7 +943,8 @@
     </div>
   {:else}
     <StoryboardMatch load={() => app.client.qa(s.take, s.profile)} run="{runId}:{ended}" onboard={() => app.go({ view: 'storyboard' })} />
-    {#if learnAsk && s.profile}<StyleOffer profile={s.profile} client={app.client} ask={learnAsk} />{/if}
+    {#if learnAsk && s.profile}<StyleOffer profile={s.profile} client={app.client} rules={!!app.caps.style_rules} ask={learnAsk}
+      onwrote={(name, saved) => profileStore.wrote(name, saved)} onrules={(name) => { shell.profileTab = 'style'; app.go({ view: 'profiles', take: null, section: name }); }} />{/if}
     {#if !s.hasCopilot && pack?.findings?.length && source === 'draft'}
       <details class="findings">
         <summary>Draft suggestions ({pack.findings.length - dismissed.length})</summary>

@@ -223,7 +223,13 @@ def propose(prof: Any, text: str, provider: Any = None) -> dict:
             add(row)
         mapped = {r["phrase"] for r in got}
         unmapped = [p for p in unmapped if p not in mapped]
+    from .style_rules import conflicts as older  # noqa: PLC0415
+    from .style_say import says  # noqa: PLC0415
+
     open_rows, blocked = locked(prof, list(rows.values()))
+    for r in open_rows:  # these words take the place of the notes there are, so the old notes are no conflict
+        r["says"] = says(r["key"], r["proposed"], r["current"], prof=prof)
+        r["conflicts"] = [c for c in older(prof, r["key"], r["proposed"]) if c["kind"] != "notes"]
     return {
         "phrases": ps,
         "rows": open_rows,
@@ -255,7 +261,9 @@ def approved(prof: Any, rows: Any) -> list[dict]:
             not_an_agent()
         elif key not in proposable():
             raise usage(f"{key!r} is not a setting style notes can change")
-        if not isinstance(r["value"], (str, int, float)):  # bool is an int
+        if not isinstance(r["value"], (str, int, float)) and not (
+            key.startswith("transitions.") and isinstance(r["value"], dict)
+        ):
             raise usage(f"{key}: the value must be text, a number, or true or false")
         phrase = " ".join(r.get("phrase", "").split())[:200]
         out[key] = {"phrase": phrase, "key": key, "current": prof.get(key), "proposed": r["value"]}

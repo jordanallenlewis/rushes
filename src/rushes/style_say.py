@@ -1,8 +1,8 @@
 """A setting as one plain sentence with its number: "Captions 64 px high instead of 80".
 
 What a person is asked, or reads in the list of their rules, is a sentence and never a key with two values in quotes.
-``says`` makes it from the key, the new value and the value it replaces. Shares of the frame become pixels of the video
-in hand, seconds and decibels carry their unit, on and off become what is seen or heard. A key without a sentence of its
+``says`` makes it from the key, the new value and the value it replaces. Shares of the frame become pixels of a video
+at the size the style makes, seconds and decibels carry their unit, on and off become what is seen or heard. A key without a sentence of its
 own is named by its label (``style_notes.label``).
 
 Invariants:
@@ -151,7 +151,7 @@ def join_words(key: str, v: Any, prof: Any = None) -> str:
     style, secs = given.get("style"), given.get("duration_s")
     if kind in ("cut", "chapter"):
         if (said := cut_join(look, kind)) is None:
-            return "as the picture asks"
+            return "what suits the picture"
         style, secs = said
     else:
         style = style or (str(look("transitions.style", "dissolve")) if kind.startswith("broll") else "dissolve")
@@ -164,7 +164,7 @@ def join_words(key: str, v: Any, prof: Any = None) -> str:
 def _phrase(key: str, v: Any, prof: Any, height: int | None, exact: bool) -> tuple[str, str]:
     """``(what comes before, the value)`` of a setting: together they say it whole."""
     if key.startswith("transitions.") and key != "transitions.style" and key.partition(".")[2] in JOINS:
-        return f"{JOINS[key.partition('.')[2]]} ", join_words(key, v, prof)
+        return f"{JOINS[key.partition('.')[2]]}: ", join_words(key, v, prof)
     choice = CHOICES.get(key, {}).get(v) if isinstance(v, (str, bool)) else None
     if choice:
         return "", choice
@@ -182,12 +182,17 @@ def _lower(text: str) -> str:
     return text[:1].lower() + text[1:] if text[1:2] != text[1:2].upper() or text[1:2] == " " else text
 
 
+def lines(prof: Any) -> int | None:
+    """The height of the videos of a style, in pixels: one number for a rule wherever it is read, also when one
+    recording is smaller than the style's video."""
+    given = prof.get("render.height") if prof is not None else None
+    return int(given) if isinstance(given, (int, float)) and given > 0 else None
+
+
 def says(key: str, now: Any, was: Any = None, *, prof: Any = None, height: int | None = None) -> str:
     """One sentence: what the setting does with ``now``, and instead of what when ``was`` is given. ``height``: of the
     video in pixels (else the profile's, else shares of the frame)."""
-    if height is None and prof is not None:
-        given = prof.get("render.height")
-        height = int(given) if isinstance(given, (int, float)) and given > 0 else None
+    height = height or lines(prof)
     exact = False
     lead, text = _phrase(key, now, prof, height, exact)
     old = _phrase(key, was, prof, height, exact)[1] if was is not None else None

@@ -932,7 +932,7 @@ paths:
   /api/profiles/{profile}/notes:
     post:
       tags: [cli]
-      summary: "rushes profile notes <profile> [--text T] [--write [--accept K,... | --rows JSON]] --json: style notes mapped onto profile values {phrases, rows: [{phrase, key, label, current, proposed, why, source, sure}], unmapped, unchanged, conflicts, blocked_by_lock, warnings, ai: {state, message}}; sure is false for what a model suggested. With write and rows, exactly those values are written (no phrase is mapped and no model asked again) and saved holds them as read back; without text the profile's style.notes. Writes only with write: true, into your own profile (a built-in is refused). Body at most 64 KB (413), text at most 8000 characters"
+      summary: "rushes profile notes <profile> [--text T] [--write [--accept K,... | --rows JSON]] --json: style notes mapped onto profile values {phrases, rows: [{phrase, key, label, says, conflicts: [{kind, says}], current, proposed, why, source, sure}], unmapped, unchanged, conflicts, blocked_by_lock, warnings, ai: {state, message}}; sure is false for what a model suggested. With write and rows, exactly those values are written (no phrase is mapped and no model asked again) and saved holds them as read back; without text the profile's style.notes. Writes only with write: true, into your own profile (a built-in is refused). Body at most 64 KB (413), text at most 8000 characters"
       parameters: [{$ref: "#/components/parameters/profile_path"}]
       requestBody:
         content:
@@ -947,7 +947,7 @@ paths:
                 rows:
                   type: array
                   description: "with write: the approved rows, written as they are"
-                  items: {type: object, additionalProperties: false, required: [key, value], properties: {key: {type: string}, value: {type: [string, number, boolean]}, phrase: {type: string}}}
+                  items: {type: object, additionalProperties: false, required: [key, value], properties: {key: {type: string}, value: {type: [string, number, boolean, object], description: "an object only for a transition"}, phrase: {type: string}}}
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "400": {$ref: "#/components/responses/Error"}
