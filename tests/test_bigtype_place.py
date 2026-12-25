@@ -32,6 +32,15 @@ def test_the_face_stays_whole_and_lit(x, y, w, h, side, tall):
     assert dark[r0:r1, c0:c1].mean() < 0.12
 
 
+def test_upright_the_dark_falls_off_and_shows_no_border():
+    face = (0.4, 0.12, 0.2, 0.22)
+    v = P.frame_for(face, -1, True, 9 / 16)
+    dark = P.falloff(90, 640, v.box(face), -1, True, v, True)[:, 45]
+    top = int(-v.y * v.s * 640)  # the picture's upper border
+    assert top > 0 and dark[: top + 1].min() > 0.98
+    assert np.abs(np.diff(dark)).max() < 0.02  # a slope at every row, nowhere a step
+
+
 def test_the_speaker_looks_into_the_words():
     centre = (0.43, 0.2, 0.14, 0.3)
     assert P.side_for(centre, -0.3) == -1 and P.side_for(centre, 0.3) == 1

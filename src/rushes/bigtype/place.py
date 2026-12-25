@@ -92,8 +92,10 @@ def falloff(w: int, h: int, face: Sequence[float] | None, side: int, tall: bool,
         return np.zeros((h, w), np.float32)
     fx, fy, fw, fh = face
     if tall:
-        edge = fy + (0.30 if soft else -0.35) * fh
-        ramp = fall((edge - y) / (0.24 if soft else 0.22))
+        # behind the head the slope may start as low as the mouth; without a cut-out it ends above the hair
+        edge = fy + (0.75 if soft else -0.25) * fh
+        top = -view.y * view.s  # where the picture begins: all dark by then, or its border shows
+        ramp = fall((edge - y) / float(np.clip(edge - top, 0.08, 0.3)))
         out = np.repeat(ramp[:, None], w, axis=1)
     else:
         edge = fx + fw * (0.72 if soft else -0.05) if side < 0 else fx + fw * (0.28 if soft else 1.05)
