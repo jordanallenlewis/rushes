@@ -45,14 +45,10 @@ def _doc(run: Path) -> dict[str, Any]:
 
 
 def _save(run: Path, doc: dict[str, Any]) -> None:
-    from .projects import PROJECT_FILE, PROJECT_SCHEMA  # noqa: PLC0415
-    from .util import jsave  # noqa: PLC0415
+    from .projects import save  # noqa: PLC0415
 
-    path = Path(run) / PROJECT_FILE
-    if path.is_symlink():
-        raise RushesError("usage", f"{path} is a link", fix="remove it by hand")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    jsave(path, {**doc, "schema": PROJECT_SCHEMA})
+    Path(run).mkdir(parents=True, exist_ok=True)
+    save(run, doc)
 
 
 def started_by_agent(run: Path) -> bool:

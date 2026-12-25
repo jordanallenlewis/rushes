@@ -32,6 +32,7 @@ from .contract import RushesError
 from .folders import SHORT_WAIT_S, FolderInUse, move_folder
 
 PROJECT_FILE = "project.json"
+PRIVATE_FILE = ".private"  # <take>/_rushes/.private: the take is private, whatever becomes of its projects
 PROJECT_SCHEMA = "rushes.project/1"
 TRASH_DIR = ".trash"
 TRASH_FILE = ".trashed.json"
@@ -48,7 +49,7 @@ def _read_json(p: Path) -> dict:
         if p.is_symlink() or not p.is_file():
             return {}
         d = json.loads(p.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return {}
     return d if isinstance(d, dict) else {}
 
@@ -121,31 +122,118 @@ def rename(take: Path, profile: str, name: str | None) -> dict:
         doc.pop("name", None)
     else:
         doc["name"] = check_name(name)
-    doc["schema"] = PROJECT_SCHEMA
-    from .util import jsave  # noqa: PLC0415
-
-    jsave(p, doc)
+    save(od, doc)
     return {"take": Path(take).name, "profile": profile, **display_name(Path(take).name, od)}
 
 
-def is_private(outdir: Path) -> bool:
-    """Whether the project is marked private: then Rushes asks no library on the internet for it (``rushes.footage``)."""
-    return _read_json(Path(outdir) / PROJECT_FILE).get("private") is True
+# ------------------------------------------------------------------------------------------------------ private projects
+def _closed(p: Path) -> str:
+    """Why this project file stands for a private project; "" when it does not. A file that is there and cannot be read
+    may have said so: then it does."""
+    try:
+        if not stat.S_ISREG(os.lstat(p).st_mode):
+            return "unreadable"
+        doc = json.loads(p.read_text(encoding="utf-8"))
+    except (FileNotFoundError, NotADirectoryError):
+        return ""
+    except (OSError, ValueError, RecursionError):
+        return "unreadable"
+    if not isinstance(doc, dict):
+        return "unreadable"
+    return "marked" if doc.get("private", False) is not False else ""
 
 
-def set_private(take: Path, profile: str, private: bool) -> dict:
-    """Mark a project private, or take the mark off. Only a person takes it off."""
+def _project_files(take: Path) -> Iterator[Path]:
+    """The project file of every project of a take, those in the trash too. Raises OSError where that cannot be seen."""
+    for root in (take / "_rushes", take / "_rushes" / TRASH_DIR):
+        if not os.path.lexists(root):
+            return
+        with os.scandir(root) as it:
+            yield from [Path(e.path) / PROJECT_FILE for e in it if e.is_dir() or e.is_symlink()]
+
+
+def _take_closed(take: Path) -> str:
+    try:
+        if not os.path.lexists(take / "_rushes"):
+            return ""
+        if os.path.lexists(take / "_rushes" / PRIVATE_FILE):
+            return "marked"
+        return next(filter(None, map(_closed, _project_files(take))), "")
+    except OSError:
+        return "unreadable"
+
+
+def private_why(outdir: Path, take: Path | None = None) -> str:
+    """Why Rushes asks no library on the internet here (``rushes.footage``): ``marked``, ``unreadable`` (a project file
+    that is damaged may have said so), or "" when it may ask.
+
+    The mark is about the recordings, so it holds for the whole take: for every style, for a run folder elsewhere
+    (``outdir``), for a folder inside the take, and for a folder whose recordings are links into the take."""
+    try:
+        places = {Path(p) for p in (outdir, take) if p is not None}
+        if take is not None and Path(take).is_dir():
+            with os.scandir(take) as it:
+                places |= {Path(e.path).resolve().parent for e in it if e.is_symlink()}
+        places |= {p.resolve() for p in places} | {Path(os.path.abspath(p)) for p in places}
+    except (OSError, RuntimeError):  # RuntimeError: links that go round in a circle
+        return "unreadable"
+    if why := _closed(Path(outdir) / PROJECT_FILE):
+        return why
+    return next(filter(None, map(_take_closed, {f for p in places for f in (p, *p.parents)})), "")
+
+
+def is_private(outdir: Path, take: Path | None = None) -> bool:
+    """Whether Rushes may ask nobody on the internet for this project (`private_why`)."""
+    return bool(private_why(outdir, take))
+
+
+def save(outdir: Path, doc: dict) -> None:
+    """Write a project's file. A private mark that is there, or may be in a damaged file, stays; the damaged file is kept
+    beside it."""
+    from .util import jsave  # noqa: PLC0415
+
+    p = Path(outdir) / PROJECT_FILE
+    if p.is_symlink():
+        raise RushesError("usage", f"{p} is a link", fix="remove it by hand")
+    why = _closed(p)
+    if why == "unreadable":
+        _set_aside(p)
+    jsave(p, {**doc, **({"private": True} if why else {}), "schema": PROJECT_SCHEMA})
+
+
+def _set_aside(p: Path) -> None:
+    n = next(k for k in range(1, 10_000) if not os.path.lexists(p.with_name(f"{p.name}.damaged-{k}")))
+    os.replace(p, p.with_name(f"{p.name}.damaged-{n}"))
+
+
+def set_private(take: Path, profile: str | None, private: bool) -> dict:
+    """Mark a take's projects private, or take the mark off. It is about the recordings, so it holds for every project of
+    the take, also one made later; ``profile`` is the one it was asked for. Only a person takes it off."""
     from . import origin  # noqa: PLC0415
     from .util import jsave  # noqa: PLC0415
 
     if not private and origin.guarded():
         raise RushesError("usage", "Only the person takes the private mark off a project.", fix="ask them")
-    p = run_folder(take, profile) / PROJECT_FILE
-    if p.is_symlink():
-        raise RushesError("usage", f"{p} is a link", fix="remove it by hand")
-    doc = {k: v for k, v in _read_json(p).items() if k != "private"}
-    jsave(p, {**doc, **({"private": True} if private else {}), "schema": PROJECT_SCHEMA})
-    return {"take": Path(take).name, "profile": profile, "private": private}
+    take = Path(take)
+    if profile is not None:
+        _profile_ok(profile)
+    mark = take / "_rushes" / PRIVATE_FILE
+    if private:
+        mark.parent.mkdir(exist_ok=True)
+        jsave(mark, {"private": True})
+        if profile is not None and os.path.lexists(take / "_rushes" / profile):
+            od = run_folder(take, profile)
+            save(od, {**_read_json(od / PROJECT_FILE), "private": True})
+    else:
+        for p in [p for p in _project_files(take) if _closed(p)]:
+            if p.is_symlink():
+                raise RushesError("usage", f"{p} is a link", fix="remove it by hand")
+            doc = {k: v for k, v in _read_json(p).items() if k != "private"}
+            if _closed(p) == "unreadable":
+                _set_aside(p)
+            jsave(p, {**doc, "schema": PROJECT_SCHEMA})
+        mark.unlink(missing_ok=True)
+    return {"take": take.name, "profile": profile, "private": private}
 
 
 def disk_bytes(folder: Path) -> int:
