@@ -25,8 +25,18 @@ npx vitest run                # unit and component tests (models, tokens/contras
 npx playwright test           # browser tests against mock servers (one per state; older servers without capabilities too)
 RUSHES_E2E_URL='<url serve printed>' RUSHES_E2E_TAKE=<take> RUSHES_E2E_PROFILE=<profile> npx playwright test
                               # the same browser checks against a real rushes serve
+npx playwright test --project a11y
+                              # accessibility: the scan and what it cannot see (below)
 node ../scripts/licence_check_js.mjs --lock package-lock.json   # production licences must be permissive
 ```
+
+Accessibility (`tests/e2e/a11y*.ts`): `a11y-states.ts` lists every page and state. `a11y.spec.ts` scans each one with axe,
+in dark and light, on a desk and on a phone, and fails on any fault with the rule, the element and the reason.
+`a11y-people.spec.ts` does what a scan cannot: it goes from a new project to the finished video by keyboard alone, tabs
+through every state (a ring that is seen, a name, the order), and sets the text and the page to 200 %. A new page, dialog
+or menu gets a line in `a11y-states.ts`. In components: `use:focusTrap` for a dialog, `use:closeOnLeave` for a popover,
+`use:roving` for tabs and choices; sizes of text and controls are in rem (`var(--fs-…)`, `var(--h-…)`), widths in media
+queries in em, and a name that may be cut uses `white-space: var(--one-line)`.
 
 ## Layout
 

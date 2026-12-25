@@ -1,0 +1,1 @@
+The studio follows two more wishes of your system: more contrast (as **Higher contrast** in Settings, Appearance, which now also draws an edge around text fields), and less motion everywhere, also where the page used to glide to what you picked.
