@@ -796,15 +796,12 @@ def edits_fp(p: Path, sections: tuple[str, ...] | None = None) -> str:
 
 def edits_asked(ctx: Ctx, st: Stage) -> str:
     """A digest of what the take's edits.json asks of ``st``: the sections it reads, and this video's own values of the
-    settings it reads. Recorded with a finished stage as ``edits``, so a reader can tell that a change is still waiting
-    (``rushes.signoff.waiting``) without computing a key."""
-    f = Path(ctx.take) / "edits.json"
-    try:
-        own = json.loads(read_text_shared(f)).get("profile") or {}
-        read = {k: v for k, v in own.items() if any(k == r or k.startswith(r + ".") for r in st.reads)}
-    except (OSError, ValueError, AttributeError):
-        read = {}
-    said = json.dumps([edits_fp(f, tuple(st.edits or ())), read], sort_keys=True)
+    settings it reads, as ``ctx`` has them (a value a lock refuses is not among them, and one written while a run works
+    is not in that run). Recorded with a finished stage as ``edits``, also when its result is reused, so a reader can
+    tell that a change is still waiting (``rushes.signoff.waiting``)."""
+    of, values = ctx.profile.source, ctx.profile.values
+    read = {k: values[k] for k in values if of.get(k) == "edits.json" and any(k == r or k.startswith(r + ".") for r in st.reads)}
+    said = json.dumps([edits_fp(Path(ctx.take) / "edits.json", tuple(st.edits or ())), read], sort_keys=True, default=str)
     return hashlib.sha256(said.encode()).hexdigest()[:16]
 
 
@@ -1080,6 +1077,28 @@ def mark(ctx: Ctx, name: str, status: str, **info: Any) -> None:
         write_artifact(state_path(ctx), "state", st)
 
 
+def _edits_seen(ctx: Ctx, st: Stage) -> None:
+    """A reused result is the answer to the edits as they are now: a change that changes nothing waits no longer."""
+    with STATE_LOCK:
+        state, asked = load_state(ctx), edits_asked(ctx, st)
+        record = state["stages"].get(st.name) or {}
+        if record.get("status") == "done" and record.get("edits") != asked:
+            record["edits"] = asked
+            write_artifact(state_path(ctx), "state", state)
+
+
+def asks_the_same(ctx: Ctx, st: Stage, record: dict) -> bool:
+    """Whether a finished stage would get the key it has: what changed since then changes nothing for it. An input that
+    cannot be read says nothing: then it would not. Where the record names the engine and device that ran, no worker is
+    asked anything: this answers while a page is open."""
+    try:
+        if finished_key(ctx, st, record) is not None:
+            return True
+        return not record.get("chosen") and cache_key(ctx, st) in (record.get("key"), record.get("planned_key"))
+    except (OSError, ValueError, RushesError):
+        return False
+
+
 def add_note(ctx: Ctx, note: str) -> None:
     """Append a line to state.json ``notes`` (under the state lock)."""
     with STATE_LOCK:
@@ -1155,6 +1174,7 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
     if not force and prev.get("status") == "done" and prev.get("key") == key and have_outputs:
         if st.name not in ctx.events.unneeded():
             log(f"{st.name}: cached")
+        _edits_seen(ctx, st)
         if st.idle:
             st.idle(ctx)
         _stage_done(ctx, st, "hit")
@@ -2221,6 +2241,7 @@ def _run(
                 mark(ctx, n, "failed", key=None, error="interrupted" if isinstance(e, KeyboardInterrupt) else str(e)[:2000],
                      kind="interrupted" if isinstance(e, KeyboardInterrupt) else "internal")  # fmt: skip
         ctx.events.abort(e)
+        ctx.failed = ctx.events.really_failed(ctx.failed)  # not the step that only waited for a person
         raise
     finally:
         if plan is not None:

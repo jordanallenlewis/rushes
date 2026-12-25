@@ -166,6 +166,9 @@ describe('run summaries', () => {
     const status = signoff(['signed', 'signed', 'unsigned']);
     status.groups[2].waiting = ['captions'];
     expect(summarize({ ...baseInput(held), signoff: status })).toMatchObject({ kind: 'needs-you', headline: 'Your changes come first', needsYou: { group: null, next: 'build' } });
+    const signed = signoff(['signed', 'signed', 'signed']); // a change that came after the last sign-off
+    signed.groups[1].waiting = ['audio'];
+    expect(summarize({ ...baseInput(held), signoff: signed })).toMatchObject({ kind: 'needs-you', headline: 'Your changes come first', needsYou: { group: null, next: 'build', covers: 'Rushes makes them, then you sign off the look.' } });
     status.groups[2].waiting = [];
     expect(summarize({ ...baseInput(held), signoff: status }).needsYou).toMatchObject({ group: 'package', next: 'sign' });
   });

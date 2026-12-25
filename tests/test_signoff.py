@@ -405,6 +405,110 @@ def test_a_change_runs_before_the_sign_off_that_covers_it(sample_run, capsys):
     capsys.readouterr()
 
 
+class Desk:
+    """A finished sample run as a person has it who edits, builds and signs off."""
+
+    def __init__(self, run, capsys):
+        from .conftest import SAMPLE_ARGS
+
+        self.run, self.capsys, self.edits = run, capsys, run.take / "edits.json"
+        self.loc = [str(run.take), *SAMPLE_ARGS, "--out", str(run.out), "--json"]
+
+    def ask(self, *args: str) -> dict:
+        from rushes.cli import main
+
+        self.capsys.readouterr()
+        assert main([*args]) == 0, args
+        return _env(self.capsys)["data"]
+
+    def write(self, **doc) -> None:
+        self.edits.write_text(json.dumps({"schema": "rushes.edits/2", **doc}))
+
+    def waits(self, *style: str) -> list[str]:
+        return [n for r in self.ask("signoff", "status", *self.loc, *style)["groups"] for n in r["waiting"]]
+
+    def build(self, *style: str) -> set[str]:
+        """The steps one build made. After it a person can always go on: nothing waits and all three can be signed."""
+        self.ask("run", *self.loc, *style, "--to", "captions")
+        made = {e["stage"] for e in _events(self.run.out) if e["type"] == "done" and e["cache"] == "miss"}
+        assert self.waits(*style) == [], "a build makes every change that waits"
+        for g in signoff.ORDER:
+            assert self.ask("signoff", g, *self.loc, *style)["signed"] == g
+        return made
+
+
+@pytest.fixture
+def desk(sample_run, capsys) -> Desk:
+    return Desk(sample_run, capsys)
+
+
+def _default(key: str):
+    from rushes.profiles import load
+
+    from .conftest import SAMPLE_SET
+
+    return load("talking-head", None, "cpu", SAMPLE_SET).get(key)
+
+
+# Every way a change can be asked for and turn out to change nothing. ``build`` holds the rule: a sign-off is never
+# blocked for good. Where the steps would get the keys they have, nothing waits in the first place.
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+def test_a_default_asked_for_again_never_blocks_a_sign_off(desk):
+    where, music = _default("captions.position"), _default("sound.music")
+    for own in ({"captions.position": where}, {"sound.music": music}):
+        desk.write(profile=own)
+        assert desk.waits() == [] and desk.build() == set(), own
+    desk.write(profile={"captions.position": 0.5})  # a real change, then a default beside it
+    assert "captions" in desk.waits() and "captions" in desk.build()
+    desk.write(profile={"captions.position": 0.5, "sound.music": music})
+    assert desk.waits() == [] and desk.build() == set()
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+def test_a_change_taken_back_never_blocks_a_sign_off(desk):
+    where = _default("captions.position")
+    desk.write(profile={"captions.position": 0.5})  # taken back before any build saw it
+    assert "captions" in desk.waits()
+    desk.edits.unlink()
+    assert desk.waits() == []
+    desk.write(profile={"captions.position": 0.5})
+    desk.build()
+    desk.write(profile={"captions.position": where})  # the old value, spelled out
+    assert "captions" in desk.waits()
+    desk.build()
+    desk.write(captions=[])  # the entry is gone
+    assert desk.waits() == [] and desk.build() == set()
+    desk.edits.unlink()  # the file is gone
+    assert desk.waits() == [] and desk.build() == set()
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+def test_a_style_change_never_blocks_a_sign_off(desk):
+    """The style gets the value the video had of its own; and a sign-off asked for with other settings than the build
+    had, where no key says whether the change matters: then the build that makes nothing ends the waiting."""
+    style, music = ("--set", "captions.position=0.5"), _default("sound.music")
+    desk.write(profile={"captions.position": 0.5})
+    desk.build()
+    desk.edits.unlink()
+    assert desk.waits(*style) == [] and desk.build(*style) == set()
+    desk.write(profile={"captions.size": _default("captions.size"), "sound.music": music})
+    assert "captions" in desk.waits()
+    assert desk.build(*style) == set() and desk.waits() == []
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+def test_a_run_of_an_older_rushes_learns_its_edits_from_the_next_build(desk):
+    state = desk.run.out / "state.json"
+    doc = json.loads(state.read_text())
+    for r in doc["stages"].values():
+        r.pop("edits", None)
+    state.write_text(json.dumps(doc))
+    desk.write(profile={"sound.music": _default("sound.music")})
+    assert desk.waits() == [] and desk.build() == set()
+    desk.write(profile={"captions.position": 0.5})
+    assert "captions" in desk.waits()
+
+
 # ------------------------------------------------------------------------------------------------- the file
 def test_schema_closes_history_and_caps_it():
     schema = json.loads((SCHEMA_DIR / "signoff.json").read_text())

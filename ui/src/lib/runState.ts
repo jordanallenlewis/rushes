@@ -156,11 +156,13 @@ function signoffNeed(signoff: SignoffStatus | null): NeedsYou | null {
   const order: SignoffGroupName[] = ['cut', 'look', 'package'];
   const groups = [...signoff.groups].sort((a, b) => order.indexOf(a.group) - order.indexOf(b.group));
   const target = groups.find((group) => group.state !== 'signed');
-  if (!target) return null;
-  // what a change makes again comes first: the sign-off asks about the result, not about what it replaces
-  if (groups.slice(0, groups.indexOf(target) + 1).some((group) => group.waiting?.length)) {
-    return { title: 'Your changes come first', covers: `Rushes makes them, then you sign off the ${target.group}.`, group: null, next: 'build', steps: [] };
+  // What a change makes again comes first, also when everything was signed before it: the sign-off asks about the result,
+  // not about what it replaces.
+  const changed = groups.slice(0, target ? groups.indexOf(target) + 1 : groups.length).find((group) => group.waiting?.length);
+  if (changed) {
+    return { title: 'Your changes come first', covers: `Rushes makes them, then you sign off the ${changed.group}.`, group: null, next: 'build', steps: [] };
   }
+  if (!target) return null;
   let seen = false;
   const steps = groups.map((group) => {
     let state: 'signed' | 'current' | 'next' | 'stale';
