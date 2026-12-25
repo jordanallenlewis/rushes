@@ -516,13 +516,17 @@ def test_a_change_no_file_shows_yet_comes_before_the_sign_off(desk):
 
     with EditsLock(desk.run.take, shared=True):
         assert not edit_history.choose_shorts(desk.run.take, [{"from": 0, "to": 0}], "person")
-        assert desk.waits() == [], "no sign-off covers the Shorts"
+        size = _put({"profile": {"captions.size": _default("captions.size")}, "shorts": [{"from": 0, "to": 0}]})
+        edit_history.edit_log.write(desk.run.take, [edit_history.row("person", say="same size", **size)])
+        assert desk.waits() == [], "no sign-off covers the Shorts, and the size is the one it has"
         row = edit_history.row("person", say="cut", **_put({"cut": [3], "shorts": [{"from": 0, "to": 0}]}))
         assert not edit_history.edit_log.write(desk.run.take, [row])[2]
         assert desk.waits()[:2] == ["cut", "scan"] and main(["signoff", "cut", *desk.loc]) == 2
         off = edit_history.row("person", say="louder", **_put({"profile": {"captions.position": 0.5}}))
         edit_history.edit_log.write(desk.run.take, [off])
         assert "captions" in desk.waits()
+        before = Ctx(take=desk.run.take, outdir=desk.run.out, profile=_profile())
+    assert "captions" in signoff.waiting(before), "the other project finished after this one read the file"
     assert "cut" in desk.waits() and "cut" in desk.build()
     # the size: 640x360 is the recording's
     desk.write(profile={"render.width": 720, "render.height": 720})

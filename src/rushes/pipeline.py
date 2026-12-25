@@ -474,7 +474,7 @@ class Ctx:
                 from .profiles import with_take_values  # noqa: PLC0415
 
                 self.profile = with_take_values(self.profile, values, "edits.json")
-                self.own = {k: v for k, v in values.items() if self.profile.source.get(k) == "edits.json"}
+                self.own = own_values(self, {"profile": values})
         # no upscaling past the source (render.upscale). It only changes profile values, which the stage keys hold
         # already, so its code stays out of every stage's code fingerprint (imported by name, not statement).
         self.profile = importlib.import_module(".canvas", __package__).with_source_cap(self)
@@ -802,6 +802,11 @@ def edits_fp(p: Path, sections: tuple[str, ...] | None = None, data: Any = None)
     return "edits.json:" + hashlib.sha256(json.dumps(view, sort_keys=True).encode()).hexdigest()[:16]
 
 
+def own_values(ctx: Ctx, edits: dict) -> dict:
+    """This video's own settings that ``edits`` puts in force: a lock of the style refuses one."""
+    return {k: v for k, v in (edits.get("profile") or {}).items() if k not in (ctx.p("locks") or [])}
+
+
 def edits_asked(ctx: Ctx, st: Stage, coming: dict | None = None) -> str:
     """What the take's edits.json asks of ``st``, as two digests ``<said>:<meant>``. *Said*: the sections it reads, and
     this video's own values of the settings it reads (``ctx.own``: as they are written, and as they were when the run
@@ -809,11 +814,9 @@ def edits_asked(ctx: Ctx, st: Stage, coming: dict | None = None) -> str:
     stage as ``edits``, also when its result is reused, so a reader can tell that a change still waits (``still_asks``)
     without computing a key, which reads all the code. ``coming``: the edits that the file will have, when it is behind."""
     sections = edits_fp(Path(ctx.take) / "edits.json", tuple(st.edits or ()), coming)
-    own, values = ctx.own, ctx.profile.subset(st.reads)
-    if coming is not None:
-        own = {k: v for k, v in (coming.get("profile") or {}).items() if k not in (ctx.p("locks") or [])}
-        values |= {k: own.get(k, "as the style has it") for k in {*ctx.own, *own} if ctx.own.get(k) != own.get(k)}
-    own = {k: v for k, v in own.items() if any(k == r or k.startswith(r + ".") for r in st.reads)}
+    had, own, values = ctx.own, ctx.own if coming is None else own_values(ctx, coming), ctx.profile.subset(st.reads)
+    had, own = ({k: v for k, v in x.items() if any(k == r or k.startswith(r + ".") for r in st.reads)} for x in (had, own))
+    values |= {k: own.get(k, "as the style has it") for k in {*had, *own} if had.get(k) != own.get(k)}
     # who is asked before the render changes no result, and a sign-off is not given with the flags of the build
     values = {k: v for k, v in values.items() if not k.startswith("review.")}
     said = (json.dumps([sections, v], sort_keys=True, default=str) for v in (own, values))

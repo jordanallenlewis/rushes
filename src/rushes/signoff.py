@@ -91,12 +91,14 @@ def waiting(ctx: Ctx) -> set[str]:
     one; and a run that reuses a result records the edits it answers (``pipeline._edits_seen``), so one build always ends
     the waiting. A stage finished by an older Rushes says nothing about its edits: not known, so it is not among them."""
     from . import edit_log  # noqa: PLC0415
-    from .pipeline import STAGE_NAMES, load_stages, load_state, stage_graph, still_asks  # noqa: PLC0415
+    from .pipeline import STAGE_NAMES, load_stages, load_state, own_values, stage_graph, still_asks  # noqa: PLC0415
 
     coming = None  # an edit made while another project of the take builds: edits.json has it when that is done
     try:
         if not edit_log.settle(ctx.take):
             coming = edit_log.document(edit_log.snapshot(ctx.take))
+        elif own_values(ctx, now := ctx.edits()) != ctx.own:  # it was done since ``ctx`` read the file
+            coming = now
     except (OSError, RushesError):  # a history that cannot be read: edits.json is used as it is (Ctx says so)
         pass
     stages, records, skip = load_stages(), load_state(ctx)["stages"], set(ctx.p("stages.skip") or [])
