@@ -2,6 +2,7 @@ import json
 import os
 from pathlib import Path
 
+import numpy as np
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
@@ -66,3 +67,35 @@ def test_signs():
     fmt = {"decimals": 2, "group": False, "before": "", "after": " °C", "sign": True}
     got = [play.digits({"format": fmt}, v) for v in (1.28, -0.17, 0.0, -0.001)]
     assert got == ["+1.28 °C", "\u22120.17 °C", "0.00 °C", "0.00 °C"]
+
+
+def test_the_globe_in_the_browser_agrees(tmp_path):
+    """The places and reaches of the globe, written for ui/tests/unit/scene-player.test.ts."""
+    from tests.number_scenes import made as numbers
+
+    score = numbers(tmp_path, "globe").score
+    node = next(n for n in score["nodes"] if n["kind"] == "globe")
+    row = {k: v for k, v in plain({"n": node})["n"].items() if k != "land"} | {"land": []}
+    rows = []
+    for f in (0, 60, 150.5, 300, score["frames"] - 1):
+        (op,) = play.moment({**score, "nodes": [node]}, f)
+        rows.append(
+            {"f": f, "lon": round(op["lon"], 4), "lat": round(op["lat"], 4), "spots": op["spots"].round(4).ravel().tolist()}
+        )
+    of = [-74.0, 38.0, 2500.0, -20.0, 10.0]
+    now = {"node": row, "moments": rows, "ring": {"of": of, "points": play.reach_ring(*of).round(5).ravel().tolist()}}
+    path = MOMENTS.with_name("globe-moments.json")
+    if os.environ.get("RUSHES_WRITE_MOMENTS"):
+        path.write_text(json.dumps(now, separators=(",", ":")) + "\n", encoding="utf-8")
+    kept = json.loads(path.read_text(encoding="utf-8"))
+    assert kept["ring"] == now["ring"] and len(kept["moments"]) == len(rows), "RUSHES_WRITE_MOMENTS=1 pytest writes it again"
+    for a, b in zip(kept["moments"], rows):
+        assert a["spots"] == pytest.approx(b["spots"], abs=0.01)
+
+
+def test_a_reach_is_a_true_distance_on_the_ball():
+    ring = play.reach_ring(0.0, 0.0, 6371.0088 * np.pi / 6, 0.0, 0.0)
+    assert np.hypot(*ring.T) == pytest.approx(0.5)  # thirty degrees away
+    assert play.reach_ring(180.0, 0.0, 500.0, 0.0, 0.0) is None
+    edge = play.reach_ring(90.0, 0.0, 1000.0, 0.0, 0.0)
+    assert np.hypot(*edge.T).max() <= 1 + 1e-9  # what is behind the edge does not hang out

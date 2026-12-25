@@ -14,6 +14,7 @@ style, on the word that says it. It needs no other program, no AI service and no
 | `averages` | two stretches of rows compared: every row as a quiet bar, and the average of each stretch as a level line with its value |
 | `lines` | up to four columns as lines, each named at its end, on one scale |
 | `map` | a dot for every row with a latitude and a longitude; they come and go while the year (or the day) runs |
+| `globe` | the same on a globe that turns with them, and the area each one reaches |
 
 ## Give Rushes the file
 
@@ -54,10 +55,11 @@ The storyboard plays it at once, before anything is rendered.
 | `x`, `y` | the column that orders the rows, and the one that is drawn (a list; `lines` takes up to four). Left out: the year or the first column, and the first column of numbers |
 | `from`, `to` | the first and the last row, by their `x` |
 | `note`, `unit`, `decimals` | what is measured, what is written after a value, fewer decimals than the file has |
-| `marks` | up to three rows that are pointed out: `x`, `label`, and the `word` it happens on |
+| `marks` | up to three rows that are pointed out (`globe`: one): `x`, `label`, and the `word` it happens on; on a map also a part of the `name`, when an `x` has several rows |
 | `groups` | `averages`: two stretches, each with `from`, `to`, the `word` it comes on and a `label`. Rushes works the average out |
-| `lat`, `lon`, `name` | `map`: the columns of the place and of what it is called. `lat` and `lon` are found by their names |
-| `stay`, `trail` | `map`: how long a dot stays, counted in `x` (years, days; 0: to the end), and whether a small one is left |
+| `lat`, `lon`, `name` | `map`, `globe`: the columns of the place and of what it is called. `lat` and `lon` are found by their names |
+| `reach` | `globe`: the column of how far each place reaches, in km |
+| `stay`, `trail` | `map`, `globe`: how long a dot stays, counted in `x` (years, days; 0: to the end), and whether a small one is left |
 | `start` | the `word` on which the numbers begin to come in; without it, at once |
 
 It is kept in `edits.json` under `scenes`, with the times of its words and the checksum of the file, so every change can be

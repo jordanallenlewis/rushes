@@ -124,13 +124,14 @@ GIVEN_NAMES = {"JOR", "TCD", "GEO"}
 
 
 def world(src: Path) -> dict:
-    lands = []
+    lands, south = [], []
     for f in json.loads((src / "ne_110m_admin_0_countries.geojson").read_text())["features"]:
         p, g = f["properties"], f["geometry"]
         parts = [g["coordinates"]] if g["type"] == "Polygon" else g["coordinates"]
         rings = [r for part in parts for r in (_ring(x, 0.12) for x in part) if len(r) >= 6]
         names = sorted({p[k] for k in ("NAME", "NAME_LONG", "NAME_EN", "ADMIN") if p.get(k)})
-        if p["CONTINENT"] == "Antarctica":  # a flat map draws it as wide as the world
+        if p["CONTINENT"] == "Antarctica":  # a flat map draws it as wide as the world: only a globe shows it
+            south = rings
             continue
         if p["ADM0_A3"] in GIVEN_NAMES:
             names = [p["ADM0_A3"]]
@@ -142,7 +143,7 @@ def world(src: Path) -> dict:
     for p in sorted((f["properties"] for f in places), key=lambda p: -p["pop_max"]):
         if p["pop_max"] >= 150_000 or p["adm0cap"] or p["worldcity"]:
             cities.setdefault(p["nameascii"], [round(p["longitude"], 1), round(p["latitude"], 1)])
-    return {"lands": lands, "cities": dict(sorted(cities.items()))}
+    return {"lands": lands, "south": south, "cities": dict(sorted(cities.items()))}
 
 
 if __name__ == "__main__":

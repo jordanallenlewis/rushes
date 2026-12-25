@@ -122,3 +122,21 @@ def test_two_groups(change, says):
 )
 def test_places(change, says):
     assert says in "; ".join(wrong("map", **change))
+
+
+@pytest.mark.parametrize(
+    "change, says",
+    [
+        ({"reach": "far"}, "no column of numbers called 'far'"),
+        ({"kind": "map"}, "only a globe"),
+        ({"marks": [{"x": "2012-10-29"}, {"x": "2012-10-30"}]}, "points out one place"),
+    ],
+)
+def test_reaches(change, says):
+    assert says in "; ".join(wrong("globe", **change))
+
+
+def test_a_reach_is_a_distance_on_the_earth():
+    t = T.parse("a.csv", b"year,lat,lon,km\n2001,1,1,20\n2002,2,2,20000\n")
+    doc = {"kind": "globe", "file": "a.csv", "title": "Far", "source": "nobody", "reach": "km"}
+    assert "9,000 km" in D.problems(doc, t)[0]

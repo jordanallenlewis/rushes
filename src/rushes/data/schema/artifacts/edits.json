@@ -272,9 +272,10 @@
                         "record",
                         "averages",
                         "lines",
-                        "map"
+                        "map",
+                        "globe"
                       ],
-                      "description": "bars: one bar a row, above and below zero; record: the highest value so far, with a counter; averages: two stretches of rows and their averages; lines: up to four columns as lines; map: a dot for every place, over the years"
+                      "description": "bars: one bar a row, above and below zero; record: the highest value so far, with a counter; averages: two stretches of rows and their averages; lines: up to four columns as lines; map: a dot for every place, over the years; globe: the same on a globe, with how far each one reaches"
                     },
                     "file": {
                       "type": "string",
@@ -309,28 +310,34 @@
                       "type": "string",
                       "minLength": 1,
                       "maxLength": 90,
-                      "description": "map: the column of the latitude (default: found by its name)"
+                      "description": "map, globe: the column of the latitude (default: found by its name)"
                     },
                     "lon": {
                       "type": "string",
                       "minLength": 1,
                       "maxLength": 90,
-                      "description": "map: the column of the longitude"
+                      "description": "map, globe: the column of the longitude"
                     },
                     "name": {
                       "type": "string",
                       "minLength": 1,
                       "maxLength": 90,
-                      "description": "map: the column of what a place is called"
+                      "description": "map, globe: the column of what a place is called"
+                    },
+                    "reach": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 90,
+                      "description": "globe: the column of how far a place reaches, in km"
                     },
                     "stay": {
                       "type": "number",
                       "minimum": 0,
-                      "description": "map: how long a dot stays, in x (years, days); 0: to the end"
+                      "description": "map, globe: how long a dot stays, in x (years, days); 0: to the end"
                     },
                     "trail": {
                       "type": "boolean",
-                      "description": "map: a small dot is left where one was"
+                      "description": "map, globe: a small dot is left where one was"
                     },
                     "from": {
                       "anyOf": [

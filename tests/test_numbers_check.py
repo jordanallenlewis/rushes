@@ -1,6 +1,7 @@
 """Each fault is put into a finished score: the check has to find it there."""
 
 import copy
+import functools
 
 import pytest
 
@@ -8,10 +9,16 @@ from rushes.scenes.numbers import D, T, check
 from tests.number_scenes import TABLES, case, made
 
 
+@pytest.fixture(scope="module")
+def sound(tmp_path_factory):
+    """Each kind drawn once for all its faults."""
+    return functools.cache(lambda name: made(tmp_path_factory.mktemp(name), name).score)
+
+
 @pytest.fixture
-def faulty(tmp_path):
+def faulty(sound):
     def look(change, name="bars"):
-        score = copy.deepcopy(made(tmp_path, name).score)
+        score = copy.deepcopy(sound(name))
         _, data = case(name)
         rows = D.resolve(data, T.parse(data["file"], (TABLES / data["file"]).read_bytes()))
         assert check.problems(score, rows, rows) == []
@@ -113,3 +120,13 @@ def test_a_dot_in_another_place_is_found(faulty):
         nodes[_of(score, "spot")]["forms"][1]["_p"][7, 2] *= 1.1
 
     assert "another place" in faulty(moved, "map") and "wide" in faulty(larger, "map")
+
+
+def test_a_reach_that_is_not_the_file_s_is_found(faulty):
+    def further(nodes, score):
+        nodes[_of(score, "ball")]["spots"]["reach"][5] += 10
+
+    def elsewhere(nodes, score):
+        nodes[_of(score, "ball")]["spots"]["lon"][5] += 1
+
+    assert "a reach of" in faulty(further, "globe") and "another place" in faulty(elsewhere, "globe")

@@ -27,6 +27,7 @@ BUILD: dict[str, base.Builder] = {
     "averages": series.averages,
     "lines": series.lines,
     "map": places.flat,
+    "globe": places.globe,
 }
 NEAR_S = 0.25
 AFTER_S = 0.1  # the picture stays this long after its last word

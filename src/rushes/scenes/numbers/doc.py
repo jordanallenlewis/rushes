@@ -20,10 +20,11 @@ from typing import Any
 from .. import say as Y
 from .table import Table, day_of, gap, moment
 
-KINDS = ("bars", "record", "averages", "lines", "map")
+KINDS = ("bars", "record", "averages", "lines", "map", "globe")
 PLACES = ("map", "globe")
 MARKS = 3
 LINES = 4
+REACH_MOST = 9000  # km: a little less than to where the other half of the globe begins
 TITLE, NOTE, LABEL, SOURCE = 60, 90, 40, 80
 _COLUMN = {"type": "string", "minLength": 1, "maxLength": 90}
 _X = {"anyOf": [{"type": "number"}, {"type": "string", "minLength": 1, "maxLength": 80}]}
@@ -44,16 +45,17 @@ SCHEMA: dict[str, Any] = {
     "properties": {
         "kind": {"enum": list(KINDS), "description": "bars: one bar a row, above and below zero; record: the highest value so far, with a counter; averages: "
             "two stretches of rows and their averages; lines: up to four columns as lines; map: "
-            "a dot for every place, over the years"},
+            "a dot for every place, over the years; globe: the same on a globe, with how far each one reaches"},
         "file": _text(125, "a table in the project's data folder"),
         "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "its checksum when the picture was made"},
         "x": {**_COLUMN, "description": "the column that orders the rows, such as the year (default: the first that fits)"},
         "y": {"type": "array", "items": _COLUMN, "minItems": 1, "maxItems": LINES, "uniqueItems": True, "description": "the column to draw; for lines up to four; map: what the size of a dot stands for"},
-        "lat": {**_COLUMN, "description": "map: the column of the latitude (default: found by its name)"},
-        "lon": {**_COLUMN, "description": "map: the column of the longitude"},
-        "name": {**_COLUMN, "description": "map: the column of what a place is called"},
-        "stay": {"type": "number", "minimum": 0, "description": "map: how long a dot stays, in x (years, days); 0: to the end"},
-        "trail": {"type": "boolean", "description": "map: a small dot is left where one was"},
+        "lat": {**_COLUMN, "description": "map, globe: the column of the latitude (default: found by its name)"},
+        "lon": {**_COLUMN, "description": "map, globe: the column of the longitude"},
+        "name": {**_COLUMN, "description": "map, globe: the column of what a place is called"},
+        "reach": {**_COLUMN, "description": "globe: the column of how far a place reaches, in km"},
+        "stay": {"type": "number", "minimum": 0, "description": "map, globe: how long a dot stays, in x (years, days); 0: to the end"},
+        "trail": {"type": "boolean", "description": "map, globe: a small dot is left where one was"},
         "from": {**_X, "description": "the first row, by its x"},
         "to": {**_X, "description": "the last row, by its x"},
         "title": _text(TITLE, "the one idea, in a few words"),
@@ -96,6 +98,7 @@ class Series:
     decimals: int = 0
     lat: str = ""
     lon: str = ""
+    reach: str = ""
     marks: list[dict] = field(default_factory=list)  # {k: which of the rows, label, word, t}
     groups: list[dict] = field(default_factory=list)  # {rows: which of the rows, names: first and last, mean, label}
 
@@ -128,7 +131,7 @@ def _whereabouts(doc: dict, table: Table) -> tuple[str, str]:
 
 def _wrong_places(doc: dict, table: Table) -> list[str]:
     if doc["kind"] not in PLACES:
-        extra = [k for k in ("lat", "lon", "name", "stay", "trail") if k in doc]
+        extra = [k for k in ("lat", "lon", "name", "reach", "stay", "trail") if k in doc]
         return [f"{doc['kind']} has no {extra[0]}"] if extra else []
     found = []
     for name, c, most in zip(("latitude", "longitude"), _whereabouts(doc, table), (90, 180)):
@@ -136,6 +139,15 @@ def _wrong_places(doc: dict, table: Table) -> list[str]:
             found.append(f"{table.name} has no column of the {name}" + (f" called {c!r}" if c else ". Name it"))
         elif bad := [r for r in range(len(table.rows)) if (v := table.number(r, c)) is not None and abs(v) > most]:
             found.append(f"the {name} {table.text(bad[0], c)} is not on the globe")
+    if doc["kind"] == "globe" and len(doc.get("marks", [])) > 1:
+        found.append("globe points out one place, on which it comes to rest")
+    if (c := doc.get("reach")) is not None:
+        if doc["kind"] != "globe":
+            found.append("only a globe shows how far something reaches")
+        elif c not in table.columns or table.kind(c) != "number":
+            found.append(f"{table.name} has no column of numbers called {c!r}")
+        elif any(not 0 <= (table.number(r, c) or 0.0) <= REACH_MOST for r in range(len(table.rows))):
+            found.append(f"a reach is a distance from 0 to {REACH_MOST:,} km")
     if "name" in doc and doc["name"] not in table.columns:
         found.append(f"{table.name} has no column {doc['name']!r}")
     return found
@@ -260,7 +272,7 @@ def resolve(doc: dict, table: Table) -> Series:
     last = find(doc["to"], "to", last=True) if "to" in doc else len(rows) - 1
     if last < first:
         raise ValueError(f"{doc['from']} comes after {doc['to']}")
-    needed = [*y, lat, lon] if spots else []
+    needed = [*y, lat, lon, *([doc["reach"]] if "reach" in doc else [])] if spots else []
     rows = [
         q for q in rows[first : last + 1]
         if (all(table.number(q[1], c) is not None for c in needed) if spots else any(table.number(q[1], c) is not None for c in y))
@@ -268,7 +280,7 @@ def resolve(doc: dict, table: Table) -> Series:
     s = Series(
         table, x, y, [r for _, r in rows], [p for p, _ in rows],
         [day_of(c) if kind == "date" else c for c in (table.text(r, x) for _, r in rows)],
-        min(max((table.decimals(c) for c in y), default=0), doc.get("decimals", 6)), lat, lon,
+        min(max((table.decimals(c) for c in y), default=0), doc.get("decimals", 6)), lat, lon, doc.get("reach", ""),
     )  # fmt: skip
     for m in doc.get("marks", []):
         s.marks.append({**m, "k": find(m["x"], "marks", called=m.get("name", ""))})

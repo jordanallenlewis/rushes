@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
-import { digits, moment, paintScene, type Score } from '../../src/lib/scenePlayer';
+import { digits, moment, paintScene, reachRing, type Score } from '../../src/lib/scenePlayer';
+import globe from './globe-moments.json';
 import data from './scene-moments.json';
 
 const score = data.score as unknown as Score;
@@ -40,4 +41,17 @@ test('a number reads as in the video', () => {
 test('a canvas that cannot be painted on is left alone', () => {
   const canvas = { getContext: () => null } as unknown as HTMLCanvasElement;
   expect(() => paintScene(canvas, score, 10)).not.toThrow();
+});
+
+test('the globe turns, and its places come, leave and reach, as in Python', () => {
+  const { node, moments, ring } = globe as unknown as { node: object; moments: { f: number; lon: number; lat: number; spots: number[] }[]; ring: { of: [number, number, number, number, number]; points: number[] } };
+  for (const want of moments) {
+    const [op] = moment({ ...score, nodes: [node] } as unknown as Score, want.f);
+    near(op.lon, want.lon); near(op.lat, want.lat);
+    expect(op.spots).toHaveLength(want.spots.length);
+    want.spots.forEach((v, i) => near(op.spots[i], v));
+  }
+  const got = reachRing(...ring.of)!;
+  ring.points.forEach((v, i) => expect(Math.abs(got[i] - v)).toBeLessThan(1e-3));
+  expect(reachRing(180, 0, 500, 0, 0)).toBeNull();
 });

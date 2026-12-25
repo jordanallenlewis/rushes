@@ -76,8 +76,8 @@ def _covered(score: dict) -> list[str]:
     texts = [(n.get("_text") or "the number", r) for n, _, r in rows if n["kind"] == "number" or "_text" in n]
     found = []
     for n, op, _ in rows:
-        if n.get("_loose"):
-            for x, y, size, _ in op["at"]:
+        if n.get("_loose") or n["kind"] == "globe":
+            for x, y, size, *_ in op["at"] if "at" in op else op["spots"]:
                 found += [f"a dot lies on {t!r}" for t, r in texts if size > 0 and S.gap(r, (x, y)) < size / 2]
     return found
 
@@ -197,6 +197,21 @@ def _spot(score: dict, n: dict, d: dict, want: float | None, last: int, s: Serie
     return None
 
 
+def _ball(score: dict, n: dict, d: dict, want: float | None, last: int, s: Series) -> str | None:
+    """A place on the globe is the one of its row, and reaches as far as the row says."""
+    from .places import LARGEST, PLAIN  # noqa: PLC0415
+
+    k, spots = d["copy"], n["spots"]
+    if (spots["lat"][k], spots["lon"][k]) != (want, s.table.number(d["row"], s.lon)):
+        return "a dot in another place"
+    if s.reach and spots["reach"][k] != s.table.number(d["row"], s.reach):
+        return f"a reach of {spots['reach'][k]:g} km"
+    wide = PLAIN
+    if s.y:
+        wide = LARGEST * math.sqrt((s.table.number(d["row"], s.y[0]) or 0.0) / max(s.value(j) or 0.0 for j in range(len(s.rows))))
+    return None if abs(spots["size"][k] - 0.8 * wide) <= OFF else f"a dot {spots['size'][k]:.1f} wide"
+
+
 def _highest(s: Series) -> list[float]:
     """The highest value up to each row, from the file."""
     out: list[float] = []
@@ -239,4 +254,5 @@ _MEASURE = {
     "mean": _mean,
     "line": _line,
     "spot": _spot,
+    "ball": _ball,
 }

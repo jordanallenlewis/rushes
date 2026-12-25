@@ -1,4 +1,5 @@
-"""Rows with a place as pictures (#1098): dots on a flat map that come and go over the years."""
+"""Rows with a place as pictures (#1098): dots on a flat map or on a globe that come and go over the
+years, and how far they reach."""
 
 from __future__ import annotations
 
@@ -9,7 +10,7 @@ import numpy as np
 
 from .. import shapes as S
 from ..build import disc
-from .base import NAME, Box, Page
+from .base import NAME, SETTLE_S, VALUE, Box, Page, paced
 from .series import beside
 
 GROW_S = 0.45
@@ -136,14 +137,21 @@ def clock(p: Page, words: Box, come: list[float]) -> None:
     p.ticker([n for n, _ in frames], [f for _, f in frames], size, words[0], low, f0)
 
 
-def told(p: Page, k: int, m: dict) -> tuple[str, str]:
-    """What is written beside a row that is pointed out: its value or its time, and what it is."""
+def told(p: Page, k: int, m: dict) -> tuple[str, str, dict]:
+    """What is written beside a row that is pointed out: its value, its reach or its time, and what it is; and what the
+    check has to hold it against."""
+    from ..play import digits  # noqa: PLC0415
+
     s, more = p.s, [m["label"]] if m.get("label") else []
     if (column := p.doc.get("name")) and not more:
         more = [s.table.text(s.rows[k], column)]
     if s.y:
-        return p.write(s.value(k) or 0.0), ", ".join([*more, s.names[k]])
-    return s.names[k], more[0] if more else s.x
+        return p.write(s.value(k) or 0.0), ", ".join([*more, s.names[k]]), {"column": s.y[0], "format": p.format()}
+    if s.reach:
+        fmt = {"before": "", "after": " km", "decimals": s.table.decimals(s.reach), "group": False}
+        far = s.table.number(s.rows[k], s.reach) or 0.0
+        return digits({"format": fmt}, far), ", ".join([*more, s.names[k]]), {"column": s.reach, "format": fmt}
+    return s.names[k], more[0] if more else s.x, {}
 
 
 def flat(p: Page) -> None:
@@ -217,9 +225,85 @@ def flat(p: Page) -> None:
     room = (box[0], p.area[1], p.area[2], p.foot + NAME)
     for m, f in zip(s.marks, p.when.marks):
         k = m["k"]
-        value, name = told(p, k, m)
+        value, name, cell = told(p, k, m)
         tip = at[order.index(k)].tolist()
-        made = p.callout(value, name, (tip[0], tip[1]), room, dots, f)
-        if s.y:
-            p.stands_for(made[0], "text", k, format=p.format())
+        made = p.callout(value, name, (tip[0], tip[1]), room, dots, f, VALUE if cell else 64.0)
+        if cell:
+            p.stands_for(made[0], "text", k, **cell)
         p.happens("mark", f)
+
+
+# ---------------------------------------------------------------------------------------------------------- the globe
+def _mean(lon: np.ndarray, lat: np.ndarray) -> tuple[float, float, float]:
+    """The middle of places on the ball, and how much they lie together (1: in one spot, 0: all round)."""
+    a, b = np.radians(lon), np.radians(lat)
+    x, y, z = (float(v.mean()) for v in (np.cos(b) * np.cos(a), np.cos(b) * np.sin(a), np.sin(b)))
+    return math.degrees(math.atan2(y, x)), math.degrees(math.atan2(z, math.hypot(x, y))), math.sqrt(x * x + y * y + z * z)
+
+
+def turning(lon: np.ndarray, lat: np.ndarray, end: tuple[float, float]) -> tuple[tuple[float, float], tuple[float, float]]:
+    """Where the globe is seen from at first and at last: it follows places that lie together, and goes most of the way
+    round for ones that do not, to end on ``end``."""
+
+    def tilt(v: float) -> float:
+        return max(-40.0, min(40.0, 0.75 * v))
+
+    first = _mean(lon[: max(1, len(lon) // 4)], lat[: max(1, len(lat) // 4)])
+    if _mean(lon, lat)[2] > 0.6:
+        away = (first[0] - end[0] + 540) % 360 - 180
+        return (end[0] + away - 12, tilt(first[1])), (end[0], tilt(end[1]))
+    return (end[0] - 220, tilt(end[1]) / 3), (end[0], tilt(end[1]))
+
+
+def globe(p: Page) -> None:
+    s = p.s
+    words, box = beside(p, 0.34, 300)
+    top = box[1] if p.tall else 0.04 * p.h
+    r = min((box[2] - box[0]) / 2, ((p.foot if p.tall else p.area[3]) - top) / 2)
+    x, y = (box[0] + box[2]) / 2, top + r
+    lon, lat = (np.array([s.table.number(row, c) or 0.0 for row in s.rows]) for c in (s.lon, s.lat))
+    reach = [s.table.number(row, p.doc["reach"]) or 0.0 for row in s.rows] if "reach" in p.doc else [0.0] * len(s.rows)
+    size = [0.8 * v for v in sizes(p)]
+    come, gone = timeline(p)
+    clock(p, words, come)
+    told_ = {m["k"] for m in s.marks}
+    k = s.marks[0]["k"] if s.marks else len(s.rows) - 1
+    (lon0, lat0), (lon1, lat1) = turning(lon, lat, (float(lon[k]), float(lat[k])))
+    order = sorted(range(len(s.rows)), key=lambda n: n in told_)  # what is pointed out lies on top
+    lon, lat, reach, size, come, gone = ([v[n] for n in order] for v in (lon.tolist(), lat.tolist(), reach, size, come, gone))
+    f0, f1 = min(come), max(come)
+    u = paced(24, 0.0, 1.0)
+    frames = np.linspace(f0, f1, 24).round(1)
+    p.shapes["place"] = [["paper", [[1.25 * v for v in disc(28)]]], ["mark", [disc(28)]]]
+    dim = [[0, 0.0, "lin"]]
+    if s.marks:
+        dim += [[p.when.marks[0], 0.0, "lin"], [p.when.marks[0] + p.when.fr(SETTLE_S), 1.0, "io"]]
+    world = S.world()
+    node = p.add({
+        "id": p.id("globe"), "kind": "globe", "shape": "place", "dim": dim,
+        "x": [[0, round(x, 2), "lin"]], "y": [[0, round(y, 2), "lin"]], "s": [[0, round(r, 2), "lin"]],
+        "lon": [[float(f), round(lon0 + (lon1 - lon0) * v, 3), "lin"] for f, v in zip(frames, u)],
+        "lat": [[float(f), round(lat0 + (lat1 - lat0) * v, 3), "lin"] for f, v in zip(frames, u)],
+        "land": [ring for land in world["lands"] for ring in land["rings"]] + world["south"],
+        "spots": {
+            "lon": lon, "lat": lat, "size": [round(v, 2) for v in size], "reach": reach,
+            "come": [round(f, 1) for f in come], "gone": [round(f, 1) if math.isfinite(f) else -1 for f in gone],
+            "told": [int(n in told_) for n in order], "dur": p.when.fr(GROW_S), "small": SMALL if p.doc.get("trail") else 0,
+        },
+    })  # fmt: skip
+    for n, row in enumerate(order):
+        p.stands_for(node, "ball", row, s.lat, copy=n)
+    p.happens("start", f0)
+    if not s.marks:
+        return
+    from ..play import globe_spots  # noqa: PLC0415
+
+    f, last = p.when.marks[0], p.when.frames - 1
+    spots = globe_spots(node, {"x": x, "y": y, "s": r, "lon": lon1, "lat": lat1}, last)
+    dots = [(a - z / 2 - 6, b - z / 2 - 6, a + z / 2 + 6, b + z / 2 + 6) for a, b, z, *_ in spots.tolist() if z > 0]
+    value, name, cell = told(p, k, s.marks[0])
+    room = (box[0], p.area[1], p.area[2], p.foot + NAME)
+    made = p.callout(value, name, (float(spots[-1, 0]), float(spots[-1, 1])), room, dots, f, VALUE if cell else 64.0)
+    if cell:
+        p.stands_for(made[0], "text", k, **cell)
+    p.happens("mark", f)

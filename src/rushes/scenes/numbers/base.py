@@ -281,10 +281,12 @@ class Page:
         return digits({"format": self.format(column)}, value)
 
     # -- where a text finds room
-    def callout(self, value: str, name: str, tip: tuple[float, float], within: Box, taken: list[Box], f: float) -> list[dict]:
+    def callout(
+        self, value: str, name: str, tip: tuple[float, float], within: Box, taken: list[Box], f: float, size: float = VALUE
+    ) -> list[dict]:
         """A large value with its name under it, as near to ``tip`` as it covers nothing in ``taken``, and a thin line to
         it where it has to stand further off."""
-        big = VALUE * (0.86 if self.tall else 1.0)
+        big = size * (0.86 if self.tall else 1.0)
         rows = self.wrap(name, NAME, max(9 * NAME, self.wide(value, big, True), 0.26 * self.w))
         wide = max(self.wide(value, big, True), *(self.wide(r, NAME) for r in rows))
         high = 0.74 * big + 1.45 * NAME + 1.25 * NAME * (len(rows) - 1) + 0.24 * NAME

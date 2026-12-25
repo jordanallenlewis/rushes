@@ -139,6 +139,35 @@ class Painter:
             for side in arrow_head(p, op["width"], op["head"]):
                 cv2.polylines(img, [fixed(side * k + (ox, oy))], False, colour, width, cv2.LINE_AA, _BITS)
 
+    def _globe(self, img: np.ndarray, op: dict, k: float, ox: float, oy: float) -> None:
+        node = next(n for n in self.score["nodes"] if n["id"] == op["id"])
+        if "_rings" not in node:
+            node["_rings"] = [np.asarray(r, float).reshape(-1, 2) / 10 for r in node["land"]]
+        at, s = np.array([op["x"] * k + ox, op["y"] * k + oy]), op["s"] * k
+        a = np.arange(360) * np.pi / 180
+        cv2.fillPoly(
+            img, [fixed(np.stack([np.cos(a), np.sin(a)], 1) * s + at)], self._colour("sea", op["mix"]), cv2.LINE_AA, _BITS
+        )
+        land = self._colour("land", op["mix"])
+        for r in node["_rings"]:
+            p = play.seen_from(r[:, 0], r[:, 1], op["lon"], op["lat"])
+            if (p[:, 2] > 0).any():
+                cv2.fillPoly(img, [fixed(play.to_edge(p) * s + at)], land, cv2.LINE_AA, _BITS)
+        spots, places = op["spots"], node["spots"]
+        rings = [
+            play.reach_ring(lon, lat, km, op["lon"], op["lat"])
+            for lon, lat, km in zip(places["lon"], places["lat"], spots[:, 4]) if km > 1
+        ]  # fmt: skip
+        if rings := [r for r in rings if r is not None]:  # one area, however many reaches lie over one another
+            over = img.copy()
+            for r in rings:
+                cv2.fillPoly(over, [fixed(r * s + at)], self._colour("mark", op["mix"]), cv2.LINE_AA, _BITS)
+            cv2.addWeighted(over, play.REACH, img, 1 - play.REACH, 0, dst=img)
+        for x, y, size, back, _, _ in spots:
+            if size > 0:
+                mix = [*op["mix"], ("paper", float(back))]
+                self._put(img, node["shape"], x * k + ox, y * k + oy, size * k, mix)
+
     def _number(self, img: np.ndarray, op: dict, k: float, ox: float, oy: float) -> None:
         *letters, (_, wide) = op["line"]
         s = op["s"] * k

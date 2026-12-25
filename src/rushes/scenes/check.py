@@ -63,6 +63,8 @@ def _box(score: dict, op: dict) -> Rect | None:
         half = 0.5 * op["width"]  # a level line has a height too
         return None if len(p) < 2 else (*(p.min(0) - half).tolist(), *(p.max(0) + half).tolist())  # type: ignore[return-value]
     x, y, s = op["x"], op["y"], op["s"]
+    if kind == "globe":
+        return x - s, y - s, x + s, y + s
     if kind == "turn":
         p = np.concatenate([r for r, _ in play.rings(op["pairs"], op["u"])]) * s + (x, y)
         return (*p.min(0).tolist(), *p.max(0).tolist())  # type: ignore[return-value]
