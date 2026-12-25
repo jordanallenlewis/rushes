@@ -203,6 +203,42 @@ def test_a_missed_face_never_holds_a_single_frame_at_the_edge(edge):
     assert holds.mark_holds([piece], 60.0, [3.99], seen) == [] and "hold" not in piece
 
 
+@pytest.mark.parametrize(
+    ("src0", "src1", "fps", "scenes", "missed"),
+    [
+        (4.41, 7.0, 30.0, [4.9], (4.4, 4.8)),  # a sample just before the piece has no vote
+        (3.813, 6.532, 30.0, [4.281], (3.8, 4.0)),
+        (4.4, 6.0, 30.0, [4.4167, 4.7667], (4.6,)),  # a second camera change at the very edge of the piece
+        (3.1722, 3.772, 60.0, [3.6167, 3.7667], (3.6,)),
+    ],
+)
+def test_missed_faces_around_short_shots_never_freeze_the_speaker(src0, src1, fps, scenes, missed):
+    seen = [dict(s, box=None) if any(s["t"] == pytest.approx(m) for m in missed) else s for s in FACES_ON]
+    piece = {"src0": src0, "src1": src1, "f0": 0, "f1": round((src1 - src0) * fps)}
+    assert holds.mark_holds([piece], fps, scenes, seen) == []
+
+
+def test_a_shot_with_two_samples_is_too_short_to_be_sure_of():
+    """Both are missed; the third lies so close before the camera change that it may show the next shot."""
+    seen = [{"t": round(0.135 + k / 5, 3), "box": None if k < 2 else [0.4, 0.1, 0.2, 0.3]} for k in range(12)]
+    piece = {"src0": 0.357, "src1": 1.033, "f0": 0, "f1": 20}
+    assert holds.mark_holds([piece], 30.0, [0.5558], seen) == []
+
+
+def test_a_missed_face_before_the_piece_does_not_let_go_of_a_card():
+    seen = [dict(s, box=None) if s["t"] == pytest.approx(4.4) or s["t"] > 4.75 else s for s in FACES_ON]
+    piece = {"src0": 4.41, "src1": 7.0, "f0": 0, "f1": 78}
+    holds.mark_holds([piece], 30.0, [4.85], seen)
+    assert piece["hold"] == [[13, 78]]
+
+
+@pytest.mark.parametrize(("fps", "speaker", "card"), [(30.0, 1, 5), (25.0, 1, 10), (60.0, 2, 10)])
+def test_a_few_frames_of_a_card_after_a_sliver_of_the_speaker_are_held(fps, speaker, card):
+    piece = {"src0": 4.0 - speaker / fps, "src1": 4.0 + card / fps, "f0": 0, "f1": speaker + card}
+    holds.mark_holds([piece], fps, [4.0], faces((4.0, 10.0)))
+    assert piece["hold"] == [[speaker, speaker + card]]
+
+
 def test_no_more_is_held_than_without_the_second_look_unless_the_whole_shot_has_no_face():
     """Every pair of missed samples near a camera change, for pieces that start, end or lie anywhere around it, and for a
     short shot in the middle of a piece. All shots show the speaker, so whatever is held is a mistake."""
@@ -212,7 +248,7 @@ def test_no_more_is_held_than_without_the_second_look_unless_the_whole_shot_has_
             for two in range(one, len(spots)):
                 gone = {spots[one], spots[two]}
                 seen = [dict(s, box=None) if round(s["t"], 1) in gone else s for s in FACES_ON]
-                for src0 in (3.05, 3.65, 3.85, 3.97, 4.02):
+                for src0 in (3.05, 3.41, 3.61, 3.81, 3.97, 4.02):
                     for src1 in (4.09, 4.3, 4.85, 6.0):
                         frames = round((src1 - src0) * 30)
                         piece = {"src0": src0, "src1": src1, "f0": 0, "f1": frames}
@@ -233,9 +269,9 @@ def test_a_time_rounded_to_a_millisecond_leaves_no_card_frame(off):
 
 def test_a_face_sample_from_before_the_take_counts():
     """The recording starts before the Take does; the last sample that surely shows the card lies there."""
-    seen = [{"t": round(k / 5 - 0.31, 2), "box": None if k < 2 else [0.4, 0.1, 0.2, 0.3]} for k in range(12)]
+    seen = [{"t": round(k / 5 - 0.51, 2), "box": None if k < 3 else [0.4, 0.1, 0.2, 0.3]} for k in range(13)]
     piece = {"src0": 0.095, "src1": 1.5, "f0": 0, "f1": 42}
-    holds.mark_holds([piece], 30.0, [0.157], seen, offset=0.31)
+    holds.mark_holds([piece], 30.0, [0.157], seen, offset=0.51)
     assert piece.get("hold") and piece["hold"][0][0] == 0
 
 
