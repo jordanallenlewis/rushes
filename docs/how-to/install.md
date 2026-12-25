@@ -28,9 +28,12 @@ unstable, not for real work.
 
 ## The container
 
-The container keeps your footage under `/work` and downloaded models in `/cache`:
+The container keeps your footage under `/work` and downloaded models in `/cache`. `my-take` is the folder with your
+recordings. For the sample take instead, make the folder first, then run the first command:
 
 ```bash
+docker run --rm -v "$PWD/my-take:/work/my-take" \
+  ghcr.io/jordanallenlewis/rushes project example my-take
 docker run --rm -v "$PWD/my-take:/work/my-take" -v rushes-cache:/cache \
   ghcr.io/jordanallenlewis/rushes run my-take --profile talking-head
 ```
@@ -168,7 +171,8 @@ To transcribe your own footage and cut filler words (the `asr` warning), use the
 ## Extras
 
 Extras are optional engines, named in brackets: `pipx install "rushes[asr,align,face]"`. To change the set,
-reinstall with the full list: `pipx install --force "rushes[...]"`. `--force` keeps the old Python; to change it add
+reinstall with the full list: `pipx install --force "rushes[...]"`. Some reference pages write
+`pip install "rushes[...]"`: that is for a Python environment of your own; with pipx use the line above. `--force` keeps the old Python; to change it add
 `--python /path/to/python3.13`.
 
 | Extra | What it adds | Used by |

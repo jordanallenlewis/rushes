@@ -68,25 +68,17 @@ why. Set `matte.params.model` to pin one. No GPU here but one on another machine
 
 ## 4. Check the result
 
-`out/qa.json` carries the gates of each stage that ran:
-
-- matte: `matte_stability` (at most 1 % of pixels flipping per frame on still shots, `qa.matte_stability`),
-  `matte_empty` and `matte_dropout` (no hand that disappears for a few frames while the camera shows it).
-- bokeh: `bokeh_halo` and `bokeh_halo_p90` (the composite's edge band no further from the source than the source's own
-  blend), `bokeh_band_range`, `bokeh_plate_flicker` and `bokeh_subject` (not one sample of the solid subject changed).
-- skin: `skin_change_mean`, `skin_mask_softness`, `skin_texture_kept`, `skin_texture`, `skin_shimmer` and
-  `skin_outside` (nothing outside the face changed).
+The last check measures all three: a steady outline, no hand that disappears for a few frames, no bright rim around you,
+nothing outside the face changed by the skin stage. A fault fails the run and names the time to look at
+([find out why](failed-check.md)). Each measurement is on the [QA page](../stages/qa.md).
 
 When skin or bokeh is on but processed no piece (no face found, matte off for that rush), qa lists a notice instead of
 silently passing a master without the effect.
 
 ## Why skin stops at 0.8
 
-`skin.strength` above 0.8 is refused. The limit comes from the shimmer gate (frame-to-frame flicker of the retouch,
-motion-compensated, at most 0.25 of one 8-bit level): on a 1080p interview with a face about 200 px wide the retouch
-measured 0.221/255 at 0.8, 0.249/255 at 0.9 (no margin left) and 0.276/255 at 1.0. The gate stays absolute rather than
-loosening with strength, so the cap is where a typical take still passes with room. Skin never generates, restores
-or relights a face (ADR 0010); it only evens tone and redness on the pixels that are there.
+`skin.strength` above 0.8 is refused: beyond it the retouch starts to flicker ([the measurement](../stages/skin.md)). Skin
+never makes, restores or relights a face. It only evens tone and redness.
 
 ## Things to know
 

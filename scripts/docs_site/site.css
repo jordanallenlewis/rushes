@@ -62,7 +62,7 @@ blockquote { margin: 1.2rem 0; padding: 0.1rem 1.2rem; border: 1px solid var(--l
 :not(pre) > code { font: 0.88em var(--mono); background: var(--mark); border-radius: 4px; padding: 0.1em 0.35em; overflow-wrap: anywhere; }
 .code { position: relative; margin: 1.1rem 0; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
 .code pre { margin: 0; padding: 0.9rem 1.1rem; overflow-x: auto; font: 0.86rem/1.6 var(--mono); }
-.copy + pre { padding-right: 5rem; }
+.code:has(.copy) { padding-right: 5rem; }
 .copy {
   position: absolute; top: 0.4rem; right: 0.4rem; min-height: 2rem; padding: 0 0.7rem; font: 0.8rem Inter, sans-serif; color: var(--muted);
   background: var(--panel); border: 1px solid var(--line); border-radius: 6px; cursor: pointer;
@@ -82,6 +82,8 @@ footer { margin-top: 4rem; padding-top: 1rem; border-top: 1px solid var(--line);
 @media (max-width: 1200px) { .columns { grid-template-columns: 16rem minmax(0, 1fr); } aside { display: none; } }
 @media (max-width: 800px) {
   header { gap: 0.75rem; padding: 0.6rem 1rem; }
+  .find { position: static; }
+  #found { inset: 4.2rem 0.75rem auto; }
   .columns { display: block; padding: 0 1rem; }
   #menu-button { display: block; }
   nav { display: none; position: fixed; inset: 4rem 0 0; align-self: stretch; height: calc(100dvh - 4rem); z-index: 4; max-height: none; padding: 1rem; background: var(--bg); font-size: 1rem; }
@@ -89,5 +91,5 @@ footer { margin-top: 4rem; padding-top: 1rem; border-top: 1px solid var(--line);
   nav a, nav summary { padding: 0.65rem 0.6rem; }
   h1 { font-size: 1.75rem; }
   .copy { min-height: 2.75rem; min-width: 4rem; }
-  .copy + pre { padding: 3.4rem 1.1rem 0.9rem; }
+  .code:has(.copy) { padding: 2.8rem 0 0; }
 }

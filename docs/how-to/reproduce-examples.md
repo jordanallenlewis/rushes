@@ -54,7 +54,7 @@ subject matte, so install those extras and their models first (on a GPU with 10 
 `rushes doctor` names instead of `birefnet-general-lite`):
 
 ```bash
-pipx install "rushes[asr,align,matte,face]"
+pipx install --force "rushes[asr,align,face,serve,matte]"   # name every extra you use
 rushes models fetch --core
 rushes models fetch birefnet-general-lite
 SVS=https://svs.gsfc.nasa.gov/vis

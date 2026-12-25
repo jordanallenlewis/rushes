@@ -123,6 +123,13 @@ def test_a_true_page_passes(text):
     assert found(text) == []
 
 
+def test_an_earlier_json_command_changes_nothing(monkeypatch):
+    from rushes import cli
+
+    monkeypatch.setattr(cli._Parser, "json_mode", True)
+    assert found("```bash\nrushes explode take\n```") == ["2 command"]
+
+
 def test_records_are_held_to_their_links_only():
     text = "`rushes explode` and [gone](gone.md)"
     assert found(text, "docs/design/plans/made-up.md") == ["1 link"]

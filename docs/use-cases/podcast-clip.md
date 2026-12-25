@@ -58,7 +58,7 @@ steady level target of -14 LUFS (the YouTube reference). It adds no music, ambie
 - A separate recorder file is used for audio alone, and multi-track mixing per speaker is not done.
 - Clip windows come from the transcript, not from audience data: review each clip before posting. Shorts are
   reframed on the face track, so a two-person wide shot may crop to one speaker.
-- Pre-alpha software: check `out/qa.json` and the master by eye.
+- Beta software: check `out/qa.json` and the master by eye.
 
 ## Related
 

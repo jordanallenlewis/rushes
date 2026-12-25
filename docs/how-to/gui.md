@@ -6,7 +6,7 @@ shape the cut, captions and look, then sign off. Everything stays on your machin
 ## Start it
 
 ```bash
-pip install "rushes[asr,serve]"
+pipx install --force "rushes[asr,align,face,serve]"   # name every extra you use
 rushes serve --root ~/Videos/takes --open
 ```
 

@@ -59,10 +59,9 @@ group just signed, or null) and `groups`, one entry per sign-off with `state` (`
 A stage that is skipped (`stages.skip`) is approved as skipped. A stage that has not finished cannot be signed: the
 error tells you how far to run.
 
-Title and description drafts (the `package` stage) and thumbnails are made after the master, because they read the
-QA report and each other. They cannot hold the render that makes them, so the package sign-off records their keys
-when they exist and `status` lists them under `drafts_changed` when they change, without blocking anything. Render
-settings, QA and shorts are not part of any sign-off.
+Titles, descriptions, thumbnails and Shorts are made beside the finished video, and no sign-off covers them. The package
+sign-off notes their state, and `status` lists them under `drafts_changed` when they change; that blocks nothing. The
+render settings and the last check are not part of any sign-off either.
 
 The audio stage checks the mix against the QA loudness thresholds, so its key holds `qa.loudness_tolerance`,
 `qa.max_true_peak`, `qa.min_crest`, `qa.max_limiter_share`, `qa.max_pause_floor`, `qa.max_boom` and `qa.warn_only`: changing one of

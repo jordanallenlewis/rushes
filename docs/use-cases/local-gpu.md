@@ -12,7 +12,7 @@ GPU when it passes a quick test, and on the CPU when it does not. No cloud servi
 ## Steps
 
 1. Install Rushes with `matte` and the extra for your GPU from [Extras](../how-to/install.md#extras), in one command
-   (here `cuda`; use your own): `pipx install "rushes[asr,align,face,matte,cuda]"`. Set up FFmpeg first, see
+   (here `cuda`; use your own): `pipx install --force "rushes[asr,align,face,serve,matte,cuda]"`. Set up FFmpeg first, see
    [install](../how-to/install.md). The core models are a one-time download of about 400 MB. Two more
    downloads are separate: the speech model, which the first transcription fetches by itself, and the matte model for
    background blur and the cut-out camera, which `rushes doctor` names.

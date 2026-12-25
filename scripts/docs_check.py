@@ -492,6 +492,8 @@ def _inside_table(key: str) -> bool:
 
 def check_rushes(argv: list[str], mention: bool, page: Page) -> str | None:
     """Why ``rushes <argv>`` would be refused, or None."""
+    from rushes.contract import RushesError
+
     if argv[0] == "...":  # "rushes ... --json": any command
         return None
     argv = [a for a in argv if a not in ("...", "…")]
@@ -504,7 +506,7 @@ def check_rushes(argv: list[str], mention: bool, page: Page) -> str | None:
     try:
         with _reading(mention), contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
             ns = _parser(mention).parse_args(argv)
-    except Refused as e:
+    except (Refused, RushesError) as e:  # RushesError: after a --json command in the same process
         return str(e)
     except (SystemExit, TypeError, ValueError, KeyError, AttributeError) as e:
         return f"{type(e).__name__}: {e}"

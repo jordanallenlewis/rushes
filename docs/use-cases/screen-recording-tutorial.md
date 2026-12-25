@@ -6,7 +6,7 @@ corner of the screen, filler words trimmed and chapters in the description.
 ## You need
 
 - A screen recording with your voice, and optionally a camera file (any file whose name contains `cam`).
-- Rushes installed with `matte` and `ocr`: `pipx install "rushes[asr,align,face,matte,ocr]"` (set up FFmpeg first, see
+- Rushes installed with `matte` and `ocr`: `pipx install --force "rushes[asr,align,face,serve,matte,ocr]"` (set up FFmpeg first, see
   [install](../how-to/install.md)).
 - The core models downloaded once: `rushes models fetch --core` (about 400 MB; word timing, face
   finding and skin evening need them). The speech model downloads by itself at the first transcription.
@@ -77,8 +77,9 @@ You can add your own blur boxes under `redact` in `edits.json` ([scan.md](../sta
 - On-screen redaction needs `scan.ocr = true`; moving or scrolling text can leave a blur box between samples, and a
   secret spoken aloud is cut or fails the run (`scan.on_hit`), it is not blurred.
 - The camera overlay and the face-based framing need a face track; without a camera file the tutorial is screen only.
-- Zoom and pan on the screen is conservative by default (`moves.style = "subtle"`).
-- Rushes is pre-alpha: check the master and `out/qa.json` before you publish.
+- Rushes goes closer to the screen only when its text is too small to read (`screen.reframe`, see
+  [zooms](../how-to/zooms.md#zoom-on-a-screen-recording)).
+- Rushes is in beta: check the master and `out/qa.json` before you publish.
 
 ## Related
 

@@ -17,6 +17,8 @@ my-interview/
 
 ## 2. Name the inserts in your profile
 
+Save this as `profiles/my-interview.toml` in the folder that holds `my-interview`:
+
 ```toml
 extends = "talking-head"
 
@@ -63,7 +65,15 @@ Make the review pack, then reject the span by its id:
 
 ```bash
 rushes review-pack ./my-interview --profile my-interview
-# feedback.json: {"schema": "rushes.feedback/1", "decisions": [{"id": "broll:3fb758e821", "action": "reject"}]}
+```
+
+It writes `work/draft/review.md` in the run folder, with the ids. Save the one to reject as `my-interview/feedback.json`:
+
+```json
+{"schema": "rushes.feedback/1", "decisions": [{"id": "broll:3fb758e821", "action": "reject"}]}
+```
+
+```bash
 rushes feedback apply ./my-interview --profile my-interview
 rushes run ./my-interview --profile my-interview
 ```

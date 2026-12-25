@@ -20,7 +20,8 @@ The files do not need to start together: ingest finds the offset by cross-correl
 ## 2. Run with the screen-tutorial profile
 
 ```bash
-pip install "rushes[face]" && rushes models fetch yunet     # face track for the framing and the skip rule
+pipx install --force "rushes[asr,align,face,serve]"   # name every extra you use
+rushes models fetch yunet                             # finds the face, for the framing and the skip rule
 rushes run ./my-tutorial --profile screen-tutorial
 ```
 
@@ -54,19 +55,13 @@ face fills), `shadow` and `morph_s` (the pop in and out) are in the [stage page]
 
 ## How it stays out of the way
 
-Every stage that draws over the picture registers its boxes in output time (`work/overlays/*.json`). Graphics place
-their cards clear of the camera box and of faces. Captions keep one fixed position for the whole video (the caption
-band, `captions.place = "band"`): a rounded or circle card that reaches into it is lifted above it. A `cutout` always
-stays on the bottom edge. Its actual horizontal overlap is checked first; clear centred captions remain untouched,
-while captions that would collide use one stable sideways or narrower layout for the continuous cut-out span. The
-camera stage scales an unusually wide cut-out down only when the configured caption rows cannot fit beside it,
-retaining the bottom anchor. Then qa
-checks the master: `caption_band` (one caption baseline, no unhandled collision in the band), `overlay_captions` (no burned caption over an overlay while both show),
-`overlay_overlap` (no two overlays over each other) and `overlay_safe` (the visible card inside the title-safe margin
-and the platform's UI bands; its soft shadow may run to the edge). A failure there fails the run. The `cutout` style
-stands the person on the bottom edge on purpose, so `overlay_safe` lets its bottom reach the frame edge in landscape
-and vertical masters; its other edges still keep the title-safe and platform side margins. `cutout_bottom_edge` fails
-if a rendered cut-out floats above that edge.
+Cards keep clear of the camera box and of faces. Captions keep one fixed place for the whole video. A rounded or circle
+card that would reach into the captions is lifted above them. A cut-out always stands on the bottom edge: captions that
+would run into it move to the side or get narrower while it shows, and a very wide cut-out is made smaller.
+
+The last check looks at the finished video: no captions over the camera, no two cards over each other, nothing outside
+the safe area. A fault there fails the run ([find out why](failed-check.md)). The rules and names are on the
+[stage page](../stages/camoverlay.md).
 
 ## When the camera is not shown
 
