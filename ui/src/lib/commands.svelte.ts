@@ -1,6 +1,7 @@
 // The command registry: every action the UI offers is one entry here, and the command palette, the shortcut sheet,
 // the status-bar hints and a native menu bar all read from it. A view registers its commands when it mounts and
 // takes them back when it leaves; nothing binds a key by hand.
+import { giveBack } from './focusTrap';
 import { isMac } from './platform';
 import { readJsonPref, writeJsonPref } from './prefs';
 
@@ -126,6 +127,19 @@ export function typing(e: Pick<KeyboardEvent, 'target'>): boolean {
   const t = e.target as HTMLElement | null;
   if (!t || !t.tagName) return false;
   return t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName);
+}
+
+/**
+ * True when Space or Enter belongs to the control that has the focus: somebody who came there with the keyboard presses
+ * it with Space. After a click the focus stays on a button nobody means any more, and Space is the player's again
+ * (lib/theme.svelte.ts notes which of the two it was). `data-space="view"` marks a control where Space is the view's all the same: it plays, or shows the picture large.
+ */
+export function pressing(e: Pick<KeyboardEvent, 'target' | 'key' | 'ctrlKey' | 'metaKey' | 'altKey'>): boolean {
+  if ((e.key !== ' ' && e.key !== 'Enter') || e.ctrlKey || e.metaKey || e.altKey) return false;
+  const t = e.target as Element | null;
+  if (typeof t?.closest !== 'function' || t.closest('[data-space="view"]')) return false;
+  if (document.documentElement.dataset.focus === 'pointer') return false;
+  return !!t.closest('button, a[href], summary, [role="button"], [role="switch"], [role="tab"], [role="radio"], [role="option"], [role="menuitem"]');
 }
 
 const GLYPH: Record<string, string> = { ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→', Escape: 'Esc', Enter: '↵' };
@@ -309,6 +323,7 @@ class Registry {
   dispatch(e: KeyboardEvent): boolean {
     const name = keyName(e);
     if (!name) return false;
+    if (pressing(e)) return false;
     const inField = typing(e);
     for (const c of this.all) {
       if (!c.keys || !c.keys.split(' / ').includes(name)) continue;
@@ -337,7 +352,7 @@ class Registry {
     // the palette's field stays in the page while it fades out: keys typed meanwhile must not land in it
     const active = typeof document === 'undefined' ? null : document.activeElement;
     if (active instanceof HTMLElement && active.closest('[role="dialog"]')) active.blur();
-    if (restoreFocus && el && el !== document.body && el.isConnected) el.focus();
+    if (restoreFocus && typeof document !== 'undefined') giveBack(el);
   }
 }
 
