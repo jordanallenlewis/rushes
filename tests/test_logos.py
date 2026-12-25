@@ -262,7 +262,7 @@ def test_two_names_at_once_and_an_earlier_card_stand_apart(show, monkeypatch):
     ("said", "at"),
     [
         ("we hang up a lantern", []),
-        ("we hang the lantern up and we plan it in Lantern", [9.0]),
+        ("we hang the lantern up and we plan it in Lantern", [10.0]),
         ("we plan it in Lantern.", [4.0]),
         ("we plan it in LANTERN's app", [4.0]),
         ("Lantern is where we plan", [0.0]),  # it may begin a sentence
