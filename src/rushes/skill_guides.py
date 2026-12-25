@@ -2,7 +2,7 @@
 
 Invariants:
 - Measured exclusions always leave a job with skills. Test: tests/test_skills_kept.py::test_exclusions_cannot_empty_a_job
-- A model server started a moment ago is asked for its size, whatever an earlier look found. Test: tests/test_model_wake.py::test_a_model_started_after_a_look_in_vain_is_asked_for_its_size
+- A model server named in the settings and started a moment ago is asked for its size, though nobody answered there before. Test: tests/test_model_wake.py::test_a_model_started_after_a_look_in_vain_is_asked_for_its_size
 - The house rules (skills/rushes/HOUSE.md) come after the last skill of every job and override it. Test: tests/test_skill_guides.py::test_house_rules_override_every_skill
 """
 
