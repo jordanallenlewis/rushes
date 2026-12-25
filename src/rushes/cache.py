@@ -271,6 +271,14 @@ def _replace(tmp: Path, path: Path, *, attempts: int = SHARING_ATTEMPTS) -> None
     _sharing_retry(lambda: os.replace(tmp, path), path, "cannot replace", attempts)
 
 
+def discard(path: Path) -> None:
+    """Remove a file nobody wants any more, if it is there. On Windows a program that was just killed can hold it for a
+    moment (the ffmpeg of a package manager is a small program that starts the real one). A file that cannot go stays:
+    whoever clears up after an error keeps that error."""
+    with contextlib.suppress(OSError):
+        _sharing_retry(lambda: path.unlink(missing_ok=True), path, "cannot remove")
+
+
 def replace_shared(tmp: Path, path: Path) -> None:
     """``os.replace`` of a file or folder just written. On Windows a virus scanner opens new files at once, and a file
     another thread reads cannot be replaced: both are waited for (about 2 seconds in all)."""
