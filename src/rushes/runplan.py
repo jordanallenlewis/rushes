@@ -475,7 +475,8 @@ class RunPlan:
         last = self._latest(m for m, t in self.ended.items() if t <= at and m != n and m not in seen)
         if last is None:
             return None
-        needed = self._latest(m for m in self.deps.get(n, ()) if m not in seen and self.ended.get(m, math.inf) <= at)
+        # a need that is switched off, or still runs, has no end
+        needed = self._latest(m for m in self.deps.get(n, ()) if m not in seen and m in self.ended and self.ended[m] <= at)
         return needed if needed is not None and self.ended[last] - self.ended[needed] < 1.0 else last
 
     # ---- while the run goes

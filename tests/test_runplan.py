@@ -164,6 +164,17 @@ def test_a_step_that_waited_for_a_place_has_the_step_that_held_it_before_it():
     assert plan.doc["longest_chain"] == ["first", "other", "second"]
 
 
+def test_a_step_that_waits_for_one_that_is_switched_off_is_planned():
+    """`matte` is off and never ends. Asking when it did was a KeyError, and the plan stood still for that step."""
+    clock = [0.0]
+    steps = {n: rp.Step(n, s, "budget", lane="cpu") for n, s in (("moves", 10.0), ("matte", 0.0), ("skin", 20.0))}
+    plan = rp.RunPlan(steps, {"matte": ["moves"], "skin": ["moves", "matte"]}, FILM, [], clock=lambda: clock[0])
+    plan.on_state("moves", "running")
+    clock[0] = 10
+    plan.on_state("moves", "done")
+    assert plan.doc["longest_chain"] == ["moves", "skin"] and plan.doc["steps"]["moves"]["actual_s"] == 10
+
+
 def test_a_computer_that_leaves_or_comes_back_plans_the_rest_again():
     clock, answers = [0.0], [{"id": "w1", "name": "Attic", "state": "unavailable"}]
     plan = _plan(clock, [], ask=lambda: [dict(a) for a in answers])
