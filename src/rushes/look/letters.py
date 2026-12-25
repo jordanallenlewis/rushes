@@ -179,12 +179,12 @@ def rows(rgb: np.ndarray, least: int = LEAST, side: int = 0) -> list[Row]:
     for i, a in enumerate(out):
         for b in out[i + 1 :]:
             if a.light != b.light and _over(a, b):
-                better = _is_ink(rgb, a, b)
+                better = _is_ink(rgb, a, b, out)
                 gone.add(id(b if better else a))
     return sorted((r for r in out if id(r) not in gone and not r.same), key=lambda r: r.base)
 
 
-def _is_ink(rgb: np.ndarray, a: Row, b: Row) -> bool:
+def _is_ink(rgb: np.ndarray, a: Row, b: Row, all_: list[Row]) -> bool:
     """Of a light and a dark row in one place: whether ``a`` is the writing, and ``b`` its edge or the gaps in it."""
     x, y = _shut_in(rgb, a, b), _shut_in(rgb, b, a)
     for r, edged in ((a, x), (b, y)):  # words in the colour of the wall need an edge round every one of them
@@ -198,6 +198,11 @@ def _is_ink(rgb: np.ndarray, a: Row, b: Row) -> bool:
         low, high, edged = (a, b, x) if p < 0.6 else (b, a, y)
         if not (edged >= 0.85 and share(low) > share(high)):
             return high is a
+    # thin letters of a soft copy come in pieces, and their edge in one: what is shut in all round, and stands out, is the ink
+    for r, o, inner, outer, clear in ((a, b, x, y, p), (b, a, y, x, q)):
+        mine = sum(len(k.letters) for k in all_ if k.light == r.light and _over(k, o))
+        if inner >= 0.95 and outer < 0.8 and clear >= 0.8 and mine >= 0.5 * len(o.letters):
+            return r is a
     return _fits(a) * (0.25 + x) >= _fits(b) * (0.25 + y)
 
 
@@ -447,7 +452,7 @@ def height(rgb: np.ndarray, r: Row) -> float:
     level = (rgb.max(axis=2) if r.light else 255 - rgb.min(axis=2)).astype(np.float32)
     room, got = max(3, round(0.32 * r.cap)), []
     for c in r.letters:
-        if abs(c.y + c.h - r.base) > 0.1 * r.cap + 1 or abs(r.base - c.y - r.cap) > 0.12 * r.cap + 1 or c.y < room:
+        if abs(c.y + c.h - r.base) > 0.1 * r.cap + 1 or abs(r.base - c.y - r.cap) > 0.06 * r.cap + 1 or c.y < room:
             continue
         line = level[c.y - room : c.y + c.h + room, c.x : c.x + c.w].max(axis=1)
         if len(line) < c.h + 2 * room:

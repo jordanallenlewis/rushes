@@ -1,8 +1,9 @@
 """A set of made videos with known words, for one question: when the reader says it is sure, is it right? (#1049)
 
 Two programs draw the words: Pillow, and libass through ffmpeg. The grounds are flat colours, soft and busy drawings and real
-public-domain footage (`tests/fixtures/real`); some copies are soft. ``TUNE`` is what the reader was made with, ``HELD`` found the
-mistakes it then still made. ``FRESH`` has other fonts, colours and grounds again and only judges it; so do the scenes ``held-scenes``.
+public-domain footage (`tests/fixtures/real`); some copies are soft. ``TUNE`` is what the reader was made with, ``HELD``,
+``THIRD`` and ``FOURTH`` found the mistakes it then still made. ``FRESH`` has other colours and grounds again and only judges
+it; so do ``held-scenes`` and ``fresh-sounds``.
 
     uv run python -m tests.look_set            # all of them, as tables: how often right, how often sure, how often right when sure
     uv run python -m tests.look_set held -v    # one half, with every reading that is wrong and said to be sure
@@ -427,7 +428,7 @@ def _large(name: str, seed: int, fonts: list[Font], bigs: list[Font], says: int)
     return out
 
 
-FONTS_FRESH = [
+FONTS_THIRD = [
     Font(SYSTEM / "dejavu/DejaVuSans.ttf", "DejaVu Sans"),
     Font(SYSTEM / "dejavu/DejaVuSerif-Bold.ttf", "DejaVu Serif", heavy=True, serif=True, bold=True),
     Font(SYSTEM / "liberation/LiberationSerif-Bold.ttf", "Liberation Serif", heavy=True, serif=True, bold=True),
@@ -437,11 +438,39 @@ FONTS_FRESH = [
     Font(OURS / "Anton-Regular.ttf", "Anton", bold=True, narrow=True),
 ]
 TUNE += _large("tune", 1, FONTS_TUNE[:3], [FONTS_TUNE[3], FONTS_TUNE[2], FONTS_TUNE[4]], 0)
-# FRESH is looked at once, after the last change to the reader: its table is the one in docs/design/look-copy.md
-FRESH = _half(
-    "fresh", 3, FONTS_FRESH, ["#ffffff", "#ffffff", "#fdf6e3", "#ffd9ec", "#222222"], ["#ff7a00", "#00d1ff", "#b6ff00", "#ff3b6b"],
+THIRD = _half(
+    "third", 3, FONTS_THIRD, ["#ffffff", "#ffffff", "#fdf6e3", "#ffd9ec", "#222222"], ["#ff7a00", "#00d1ff", "#b6ff00", "#ff3b6b"],
     ["#0d0d0d", "#2f3e2f", "#4d4d6b", "#7a7a7a", "#8f8f8f", "#adadad", "#d9c7a8", "#dfe9f2"], ["engine.mp4", "rocket-stand.webm", "weld-90.webm", "spacewalk-120.webm"], 1,
-) + _large("fresh", 3, FONTS_FRESH[:5], [FONTS_FRESH[6], FONTS_FRESH[1], FONTS_FRESH[5]], 1)  # fmt: skip
+) + _large("third", 3, FONTS_THIRD[:5], [FONTS_THIRD[6], FONTS_THIRD[1], FONTS_THIRD[5]], 1)  # fmt: skip
+FONTS_FOURTH = [
+    Font(SYSTEM / "freefont/FreeSans.ttf", "FreeSans"),
+    Font(OURS / "Anton-Regular.ttf", "Anton", bold=True, narrow=True),
+    Font(SYSTEM / "freefont/FreeSerifBold.ttf", "FreeSerif", heavy=True, serif=True, bold=True),
+    Font(SYSTEM / "liberation/LiberationSans-Bold.ttf", "Liberation Sans", heavy=True, bold=True),
+    Font(OURS / "instrument-serif/InstrumentSerif-Regular.ttf", "Instrument Serif", serif=True),
+    Font(SYSTEM / "dejavu/DejaVuSans-Bold.ttf", "DejaVu Sans", heavy=True, bold=True),
+    Font(SYSTEM / "liberation/LiberationSerif-Regular.ttf", "Liberation Serif", serif=True),
+]
+FOURTH = _half(
+    "fourth", 4, FONTS_FOURTH, ["#ffffff", "#ffffff", "#f7fbff", "#c9f7ff", "#2b1d14"], ["#ffc400", "#ff5fa2", "#4dff88", "#ff6a3d"],
+    ["#1b1b2b", "#403a34", "#5c6f5c", "#767676", "#8a7f9a", "#a4a4a4", "#c4d0c0", "#f0e4e4"], ["spacewalk-1800.webm", "engine.mp4", "rocket-frost.webm", "spacewalk-600.webm"], 1,
+) + _large("fourth", 4, FONTS_FOURTH[:5], [FONTS_FOURTH[1], FONTS_FOURTH[4], FONTS_FOURTH[5]], 1)  # fmt: skip
+
+
+FONTS_FRESH = [
+    Font(SYSTEM / "crosextra/Carlito-Regular.ttf", "Carlito"),
+    Font(SYSTEM / "crosextra/Caladea-Regular.ttf", "Caladea", serif=True),
+    Font(SYSTEM / "freefont/FreeSansBold.ttf", "FreeSans", heavy=True, bold=True),
+    Font(OURS / "Anton-Regular.ttf", "Anton", bold=True, narrow=True),
+    Font(SYSTEM / "dejavu/DejaVuSerif-Bold.ttf", "DejaVu Serif", heavy=True, serif=True, bold=True),
+    Font(OURS / "inter/Inter-400.ttf", "Inter"),
+    Font(SYSTEM / "liberation/LiberationSerif-Bold.ttf", "Liberation Serif", heavy=True, serif=True, bold=True),
+]
+# looked at once, after the last change to the reader: its table is the one in docs/design/look-copy.md
+FRESH = _half(
+    "fresh", 5, FONTS_FRESH, ["#ffffff", "#ffffff", "#fffbe8", "#d8ffe9", "#0f2a2a"], ["#ffb300", "#ff4747", "#37e0c8", "#d58cff"],
+    ["#141c14", "#38304a", "#52606c", "#707a70", "#8c8c8c", "#a89c90", "#c8bcd0", "#e8f0e0"], ["weld-90.webm", "spacewalk-600.webm", "engine.mp4", "spacewalk-1200.webm"], 0,
+) + _large("fresh", 5, FONTS_FRESH[:5], [FONTS_FRESH[4], FONTS_FRESH[3], FONTS_FRESH[5]], 0)  # fmt: skip
 
 
 # ------------------------------------------------------------------------------------------------ right or wrong
@@ -550,6 +579,8 @@ def main(argv: list[str]) -> None:
     halves = {
         "tune": TUNE,
         "held": HELD,
+        "third": THIRD,
+        "fourth": FOURTH,
         "fresh": FRESH,
         "scenes": Q.TUNE,
         "held-scenes": Q.JUDGE,

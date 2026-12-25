@@ -73,6 +73,7 @@ class Phrase:
     around: list[dict] = field(default_factory=list)
     solid: list[float] = field(default_factory=list)  # the pen of each row, in widths of its letters' edge
     fine: list[float] = field(default_factory=list)  # and the height of its capitals
+    edge: list[float] = field(default_factory=list)  # that edge, px
     caps: list[float] = field(default_factory=list)  # heights of its rows, share of the picture's
 
     @property
@@ -97,10 +98,20 @@ class Phrase:
         return out
 
     @property
+    def plain(self) -> list[L.Row]:
+        """Its lines in the size of the longest one: what a caption is made of, without a sign in the picture under it."""
+        main = max(self.rows, key=L.worth)
+        return [r for r in self.rows if 0.75 <= r.cap / main.cap <= 1.34 and L.worth(r) >= 0.2 * L.worth(main)]
+
+    @property
     def full(self) -> float:
         """A moment at which all of it stands."""
         a, b = max(t.t0 for t in self.tracks), min(t.t1 for t in self.tracks)
         return (a + 2 * b) / 3 if b > a else (self.t0 + 2 * self.t1) / 3
+
+
+def _near(a: L.Row, b: L.Row) -> bool:
+    return abs(a.base - b.base) <= 0.5 * b.cap and 0.7 <= a.cap / b.cap <= 1.43
 
 
 def _goes_on(a: L.Row, b: L.Row) -> bool:
@@ -183,6 +194,16 @@ def _ink(k: Track) -> Rgb:
     return mean_colour([c.rgb for c in k.row.letters])
 
 
+def _under(a: L.Row, b: L.Row) -> bool:
+    off = abs(a.base - b.base)
+    return 0.6 * min(a.cap, b.cap) <= off <= 2.6 * max(a.cap, b.cap) and min(a.x1, b.x1) > max(a.x0, b.x0)
+
+
+def _next(a: L.Row, b: L.Row) -> bool:
+    """Two pieces of one line."""
+    return _near(a, b) and a.light == b.light and max(a.x0, b.x0) - min(a.x1, b.x1) <= 2.5 * a.cap
+
+
 def _blocks(tracks: list[Track]) -> list[list[Track]]:
     """Rows close over each other that come and go at one time, two and more."""
     left, out = list(tracks), []
@@ -193,10 +214,7 @@ def _blocks(tracks: list[Track]) -> list[list[Track]]:
                 k
                 for k in left
                 for o in block
-                if abs(k.t0 - o.t0) <= 0.45
-                and abs(k.t1 - o.t1) <= 0.45
-                and 0.6 * min(k.row.cap, o.row.cap) <= abs(k.row.base - o.row.base) <= 2.6 * max(k.row.cap, o.row.cap)
-                and min(k.row.x1, o.row.x1) > max(k.row.x0, o.row.x0)
+                if abs(k.t0 - o.t0) <= 0.45 and abs(k.t1 - o.t1) <= 0.45 and (_under(k.row, o.row) or _next(k.row, o.row))
             ][:1]
             block += more
             left = [k for k in left if not any(k is o for o in more)]
@@ -387,7 +405,11 @@ def box_of(ps: list[dict]) -> tuple[float, float, int]:
         return 0.0, 0.3, 0
     has = [v for v in seen if v > 0.2]
     share = max(len(has), len(seen) - len(has)) / len(seen)
-    return round(float(np.median(has)), 2) if len(has) * 2 > len(seen) else 0.0, share * min(1.0, (len(seen) + 2) / 5), len(seen)
+    sure = share * min(1.0, (len(seen) + 2) / 5)
+    if len(has) * 2 <= len(seen):
+        return 0.0, sure, len(seen)
+    box = float(np.median(has))  # a faint one could as well be a darker part of the picture
+    return round(box, 2), sure * min(1.0, 0.4 + 0.6 * max(0.0, box - 0.2) / 0.3), len(seen)
 
 
 # ------------------------------------------------------------------------------------------------ how text comes in
@@ -596,9 +618,12 @@ def _soften(out: dict) -> None:
     if "text.solid" not in out:
         return
     solid = out["text.solid"]["value"]
+    blur = min(1.0, max(0.3, 1 - (out["text.edge"]["value"] - 2.4) / 3))  # a sharp letter's edge is 2 px wide in any size
     for name, (half, full) in NEEDS.items():
         if name in out:
-            out[name]["sure"] = round(out[name]["sure"] * min(1.0, max(0.2, 0.5 + 0.5 * (solid - half) / (full - half))), 2)
+            out[name]["sure"] = round(
+                out[name]["sure"] * blur * min(1.0, max(0.2, 0.5 + 0.5 * (solid - half) / (full - half))), 2
+            )
 
 
 def _frame(out: dict, v: Video, looks: list[tuple[float, np.ndarray]]) -> None:
@@ -668,17 +693,17 @@ def _text(out: dict, v: Video, found: list[Phrase], size: tuple[int, int], looks
     height, times = size[1], [p.full for p in found]
     cover = sum(p.t1 - p.t0 + 1 / STEP_FPS for p in found) / max(1e-6, looks / STEP_FPS)
     # captions stand on one line; large type looks for its place
-    bases = [p.rows[-1].base / height for p in found]
+    bases = [p.plain[-1].base / height for p in found]
     y = max(bases, key=lambda b: sum(abs(b - o) <= STEADY / 2 for o in bases))
     steady = [p for p, b in zip(found, bases) if abs(b - y) <= STEADY]
     ratios = [max(r.cap for r in p.rows) / min(r.cap for r in p.rows) for p in found]
     mixed = sum(k >= 1.45 for k in ratios) / n
     share = len(steady) / n
-    large = share < 0.55 or mixed >= 0.5
+    large = share < 0.55 or (mixed >= 0.5 and share < 0.8)  # words in the picture under a caption mix sizes too
     enough = _enough(n)
-    clear = max(1 - share, mixed) if large else share * (1 - mixed)
-    _put(out, "text.kind", "large" if large else "captions", (0.45 + 0.55 * clear) * enough, times, f"{n} phrases")
-    use = found if large else steady
+    clear = max(1 - share, mixed) if large else share * (1 - 0.4 * mixed)
+    _put(out, "text.kind", "large" if large else "captions", (0.2 + 0.8 * clear) * enough, times, f"{n} phrases")
+    use = found if large else [Phrase([k for k in p.tracks if any(_near(k.row, r) for r in p.plain)] or p.tracks) for p in steady]
     m = len(use)
     _put(out, "text.cover", round(min(1.0, cover), 2), enough, times, f"{round(100 * min(1.0, cover))} % of the video")
 
@@ -716,11 +741,14 @@ def _text(out: dict, v: Video, found: list[Phrase], size: tuple[int, int], looks
                 p.around.append(_around(pic, r))
                 pen, tall = L.solid(pic, r)
                 p.solid.append(pen)
+                p.edge.append(r.cap / max(0.1, tall))
                 p.fine.append(tall)
                 if t == p.full and (s := L.shape(gray, r)):
                     p.shapes.append((r, s))
     _face(out, picked, large)
     solid = float(np.percentile([s for p in picked for s in p.solid] or [0.0], 30))
+    edge = float(np.median([e for p in picked for e in p.edge] or [2.0]))
+    out["text.edge"] = {"value": round(edge, 1), "sure": 1.0, "at": [], "seen": "px"}
     out["text.solid"] = {"value": round(solid, 2), "sure": 1.0, "at": [], "seen": "strokes against the softness of their edges"}
     _colours(out, picked, use, large, size)
     fine = float(np.median([f for p in picked for f in p.fine] or [0.0]))
@@ -772,7 +800,7 @@ def _face(out: dict, picked: list[Phrase], large: bool) -> None:
             seen,
         )
     # small letters are lower than capitals; a line in capitals has one height
-    small = [sum(0.5 < v / r.cap < 0.87 for v in r.rises) / len(r.rises) for _, r, _, _ in rows if len(r.letters) >= 5]
+    small = [sum(0.5 < v / r.cap < 0.9 for v in r.rises) / len(r.rises) for _, r, _, _ in rows if len(r.letters) >= 5]
     if small:
         upper = [s < 0.12 for s in small]
         is_upper, agree = _most(upper)
