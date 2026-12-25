@@ -14,8 +14,8 @@ pictures and the frame are drawings of the idea, not screenshots of the studio. 
 compression blocks, sharpened and given light grain; no content was added, removed or generated, and the shots play at
 their natural speed.
 
-The loop links to a 30 s film with sound, `rushes-film.mp4` (1920x1080, 60 fps, H.264 + AAC, -14 LUFS), published on
-the `media` branch so the video stays out of the main history. The film is drawn the same way from one Rushes run of
+The README's first film (30 s with sound, `rushes-film.mp4`, 1920x1080, 60 fps, H.264 + AAC, -14 LUFS) is no longer
+linked; it stays on the `media` branch. That film is drawn the same way from one Rushes run of
 `examples/profiles/nasa-interview.toml` on a 63.6 s trim of the SVS 14553 interview: its raw take, waveform, cut list,
 word timings, captions, B-roll decisions, master, Short and thumbnails. Every number on screen comes from that run
 (63.6 s in, 54.1 s out, 11 cuts, 5 fillers, 2 repeats, 2 false starts, 23 caption lines, -24.7 to -14.0 LUFS). The
