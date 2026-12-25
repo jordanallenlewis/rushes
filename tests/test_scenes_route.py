@@ -12,6 +12,12 @@ from tests.scene_words import timed
 
 SHIP = "A container ship leaves Shanghai, passes Singapore and reaches Rotterdam in thirty days."
 SMALL = (640, 360)
+ROUTES = {
+    "long": SHIP,
+    "short": "The ferry leaves Marseille and reaches Algiers after twenty hours.",
+    "over the date line": "A container ship leaves Tokyo, passes Honolulu and reaches Los Angeles after fourteen days.",
+    "north to south": "A sailboat leaves Lisbon, passes Dakar and reaches Cape Town after forty days.",
+}
 
 
 def trip(text, tmp_path, look="paper", size=SMALL, floor=0.85):
@@ -42,12 +48,95 @@ def test_names_are_clear_on_every_frame(tmp_path, size):
                 assert a[0] >= 0 and a[2] <= t.wide and a[3] <= 0.85 * t.high, (f, t.names[i].text)
 
 
-def test_it_points_where_it_goes(tmp_path):
-    made, _ = trip(SHIP, tmp_path)
-    t = made.film.trip
-    xs = [t.view(f)(t.at(t.far(f)))[0][0] - t.view(f)(t.at(max(0.0, t.far(f) - 0.5)))[0][0] for f in range(50, 80, 5)]
-    assert all(x < 0 for x in xs)  # to the west
-    assert all(t.pose(f).sx < 0 for f in range(50, 80, 5))  # made with its front to the right, so turned round
+@pytest.fixture(scope="module", params=sorted(ROUTES))
+def routed(request, tmp_path_factory):
+    size = (360, 640) if request.param == "north to south" else SMALL
+    return trip(ROUTES[request.param], tmp_path_factory.mktemp("route"), size=size)[0].film
+
+
+def test_it_points_where_it_goes(routed):
+    t = routed.trip
+    heads = []
+    for f in range(int(t.rises[1]) + 1, int(t.comes) - 1):
+        p, v = t.pose(f), t.view(f)
+        a, b = v(t.at([t.mid(f - 0.5), t.mid(f + 0.5)]))[:, :2]
+        gone = np.array([b[0] - a[0], (b[1] - a[1]) / np.sin(v.pitch)])
+        heads.append(p.head)
+        if np.hypot(*gone) > 0.5:  # its front is where it goes to, also where the way bends under it
+            assert np.dot(gone, (np.cos(p.head), np.sin(p.head))) > 0.5 * np.hypot(*gone), f
+    turned = np.abs((np.diff(heads) + np.pi) % (2 * np.pi) - np.pi)
+    assert len(heads) > 30 and turned.max() < np.radians(40)  # it turns round, it does not flip
+
+
+def test_a_leg_takes_as_long_as_it_is(routed):
+    t = routed.trip
+    fs = np.linspace(t.leaves, t.comes, 2000)
+    at = np.interp(t.ports, t.far(fs), fs)
+    long, time = np.diff(t.ports), np.diff(at)
+    for a in range(len(long)):
+        for b in range(len(long)):
+            if long[a] > 1.5 * long[b]:
+                assert time[a] > time[b]
+    for n, f in zip(t.names, [t.leaves, *at[1:]]):  # it comes with the word, and no place is left before its name was read
+        assert 0 < f - n.f <= (route.AFTER_S + 0.05) * t.fps, n.text
+    for n, away in zip(t.names[1:-1], at[2:]):
+        assert away - n.f > route.READ_S * t.fps
+
+
+def test_names_are_never_blurred(routed):
+    t = routed.trip
+    k = routed.k
+    speed = {f: np.hypot(*(t.view(f + 1)(t.names[0].at) - t.view(f)(t.names[0].at))[0, :2]) for f in range(45, int(t.comes))}
+    f = max(speed, key=speed.get)
+    assert speed[f] > 4  # the map goes by
+    img = routed.frame(f)
+    once = img.copy()
+    x0, y0, x1, y1 = (np.array(route._strip(t.names[0], t.view(f + 0.25), f + 0.25)) * k).astype(int)
+    x0, y0, x1, y1 = max(0, x0 + 8), max(0, y0 + 5), x1 - 8, y1 - 5
+    assert y1 - y0 > 6 and x1 - x0 > 12
+    least = 1e9
+    for g in np.linspace(0, 1, 41):  # painted once more over itself at the right moment nothing changes: it was sharp and opaque
+        again = once.copy()
+        routed._words(again, f + g)
+        least = min(least, float(cv2.absdiff(again, once)[y0:y1, x0:x1].mean()))
+    assert least < 2.0
+
+
+def test_it_stops_beside_its_port(routed):
+    t = routed.trip
+    f = t.frames - 1
+    p, port = t.pose(f), t.view(f)(t.names[-1].at)[0, :2]
+    bow = np.array([p.x + 0.5 * p.long * np.cos(p.head), p.y + 0.5 * p.long * np.sin(p.head) * np.sin(t.steep)])
+    assert 4 < np.hypot(*(port - bow)) < 0.6 * p.long  # near, and the place can be seen
+    own = (port - (p.x, p.y)) @ np.array([np.cos(p.head), np.sin(p.head) / np.sin(t.steep)])
+    assert own > 0.5 * p.long  # it lies before its bow, not under it
+    assert 0.05 * t.wide < port[0] < 0.95 * t.wide and p.long < (0.15 if t.high > t.wide else 0.08) * t.wide
+
+
+def test_the_number_comes_in_firmly_and_can_be_read_on_a_phone(routed):
+    t = routed.trip
+    big, unit = t.said
+    assert big.role == "number" and unit.role == "label"
+    assert unit.size / min(t.wide, t.high) * 390 * (9 / 16 if t.wide > t.high else 1) > 13  # pixels of a capital on a phone
+    assert unit.f - big.f <= 0.1 * t.fps
+    x, y = int(big.x * routed.k), int((big.y - big.size / 2) * routed.k)
+    late = routed.frame(int(big.f) + 30)[y - 12 : y + 12, x : x + 24].astype(int)
+    soon = routed.frame(int(big.f) + 6)[y - 12 : y + 12, x : x + 24].astype(int)
+    assert abs(late.mean() - soon.mean()) < 14  # a fifth of a second after its word it is there, not a ghost
+
+
+def test_a_way_over_land_is_refused(routed):
+    t = routed.trip
+    assert not relief.ashore(t.way, t.middle)
+    if not {"Honolulu", "Algiers"} & {n.text for n in t.names}:  # straight from place to place there is land between
+        straight = np.vstack([np.linspace(a.at, b.at, 50) for a, b in zip(t.names, t.names[1:])])
+        assert relief.ashore(straight, t.middle)
+
+
+def test_the_scene_is_not_made_when_the_way_would_cross_land(tmp_path, monkeypatch):
+    monkeypatch.setattr(relief, "by_water", lambda way, middle: np.linspace(way[0], way[-1], 50))
+    with pytest.raises(P.NoPictures, match="cross land"):
+        trip(SHIP, tmp_path)
 
 
 def test_a_ship_stays_on_the_water(tmp_path):
@@ -60,24 +149,6 @@ def test_a_ship_stays_on_the_water(tmp_path):
     assert len(land) > 20 and len(ashore) <= 0.04 * len(way)  # only the ports and the canal
     assert vehicles.floats("boat") and vehicles.flies("airplane") and not vehicles.flies("car")
     assert made.film.stage is not None and made.film.stage.set.ground == "water"
-
-
-def test_the_ship_is_drawn_beside_the_coast(tmp_path):
-    made, _ = trip(SHIP, tmp_path)
-    t = made.film.trip
-
-    def dry(f):
-        p = t.pose(f)
-        x, y = np.meshgrid(np.linspace(-0.45, 0.45, 9) * t.aspect * p.h + p.x, np.linspace(-0.5, 0.0, 4) * p.h + p.y)
-        return relief.dry(t.view(f).back(x.ravel(), y.ravel()), t.middle).mean()
-
-    fs = [f for f in range(30, t.frames, 3) if t.far(f) < 0.85]  # then it turns to its port
-    kept = np.mean([dry(f) for f in fs])
-    beside, t.beside = t.beside, np.array([[0.0, 0.0, 0.0, 1.0]])
-    assert kept < 0.8 * np.mean([dry(f) for f in fs])  # than on its line alone, which goes along the coast
-    t.beside = beside
-    p, port = t.pose(t.frames - 1), t.view(t.frames - 1)(t.names[-1].at)[0]
-    assert np.hypot(p.x - port[0], p.y - port[1]) < 1.1 * p.h * t.aspect  # and in the end it is beside its port
 
 
 def test_an_upright_map_is_turned_so_that_the_way_fills_it(tmp_path):

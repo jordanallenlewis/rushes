@@ -11,8 +11,8 @@ Invariants:
 - A picture that breaks a rule is made again once, and then there are none.
   Test: tests/test_scenes_pictures.py::test_a_bad_picture_is_made_again_once
 - What was made is used again without asking anybody. Test: tests/test_scenes_pictures.py::test_pictures_are_kept
-- Nothing travels backwards: a made vehicle is taken only when a second look says which way it points; otherwise it is
-  drawn (`vehicles`). Test: tests/test_scenes_pictures.py::test_nothing_travels_backwards
+- Nothing travels backwards: ships, planes, trains and road vehicles are drawn (`vehicles`); the picture of anything else
+  that has a front is taken only when a second look says which way it points. Test: tests/test_scenes_pictures.py::test_nothing_travels_backwards
 - No name that was said goes into a prompt, and no person is drawn. Test: tests/test_scenes_pictures.py::test_no_names_and_no_people
 """
 
@@ -251,9 +251,9 @@ def key_of(wanted: Sequence[Need], look: Look) -> str:
 
 def kept(root: Path, wanted: Sequence[Need], look: Look) -> list[Picture] | None:
     """The pictures that were made for this before; none are needed for a map or a chart alone."""
-    if any(n.rolls for n in wanted):
-        others = kept(root, [n for n in wanted if not n.rolls], look)
-        return None if others is None else [_drawn(n) if n.rolls else others.pop(0) for n in wanted]
+    if any(_own(n) for n in wanted):
+        others = kept(root, [n for n in wanted if not _own(n)], look)
+        return None if others is None else [_drawn(n) if _own(n) else others.pop(0) for n in wanted]
     if not wanted:
         return []
     try:
@@ -312,10 +312,15 @@ def points(ctx: Any, img: np.ndarray, n: Need) -> str | None:
 
 
 def make(ctx: Any, root: Path, wanted: Sequence[Need], look: Look, said: str) -> list[Picture]:
-    """The pictures of a scene. What drives over the stage is drawn, whoever makes the others."""
-    others = [n for n in wanted if not n.rolls]
+    """The pictures of a scene. What drives over the stage or travels over a map is drawn, whoever makes the others."""
+    others = [n for n in wanted if not _own(n)]
     got = iter(_made(ctx, root, others, look, said) if others else [])
-    return [_drawn(n) if n.rolls else next(got) for n in wanted]
+    return [_drawn(n) if _own(n) else next(got) for n in wanted]
+
+
+def _own(n: Need) -> bool:
+    """What drives over the stage or travels over a map: it is seen from more than one side, so Rushes draws it."""
+    return n.rolls or (n.goes and vehicles.can_draw(n.icon))
 
 
 def _made(ctx: Any, root: Path, wanted: Sequence[Need], look: Look, said: str) -> list[Picture]:
@@ -327,8 +332,6 @@ def _made(ctx: Any, root: Path, wanted: Sequence[Need], look: Look, said: str) -
             generate.record_use(root / p.file, ctx)
         return old
     who, why = generate.image_ready(ctx, prompted=True)
-    if who is None and all(n.goes and vehicles.can_draw(n.icon) for n in wanted):
-        return _keep(root, wanted, look, [_drawn(n) for n in wanted])
     if who is None:
         raise NoPictures(f"no service that makes pictures is ready ({'; '.join(why)[:200]})")
     local = generate.get(who).kind == generate.ProviderKind.LOCAL
@@ -353,8 +356,6 @@ def _made(ctx: Any, root: Path, wanted: Sequence[Need], look: Look, said: str) -
                 continue
             faces = ""
             if n.goes and vehicles.has_front(n.icon) and not (faces := points(ctx, _read(got.path), n) or ""):
-                if vehicles.can_draw(n.icon):
-                    return got.path, _drawn(n)
                 raise NoPictures(f"nobody could tell which way the made {n.words} points")
             sha = hashlib.sha256(got.path.read_bytes()).hexdigest()
             file = got.path.resolve().relative_to(root.resolve()).as_posix()

@@ -148,18 +148,18 @@ def test_nothing_travels_backwards(tmp_path, service, monkeypatch):
     assert got <= {"left", "right"} and {P.points(ctx, img, SHIP), *got} == {"left", "right"}
     assert all(len(pair) == 2 and pair[0] != pair[1] for pair in shown)
 
-    monkeypatch.setattr(P, "points", lambda *a: None)  # not known: it is drawn, never sent off backwards
+    monkeypatch.setattr(P, "points", lambda *a: None)  # not known: it is never sent off backwards
     (one,) = P.make(ON, tmp_path, [SHIP], LOOKS["paper"], "")
-    assert one.drawn and P.kept(tmp_path, [SHIP], LOOKS["paper"]) == [one]
-    unknown = dataclasses.replace(SHIP, icon="scooter")
-    if vehicles.has_front("scooter") and not vehicles.can_draw("scooter"):
-        with pytest.raises(P.NoPictures, match="which way"):
-            P.make(ON, tmp_path / "b", [unknown], LOOKS["paper"], "")
+    assert one.drawn and P.kept(tmp_path, [SHIP], LOOKS["paper"]) == [one]  # seen from two sides, so always drawn
+    other = dataclasses.replace(SHIP, id="scooter", icon="scooter", words="scooter")
+    assert vehicles.has_front("scooter") and not vehicles.can_draw("scooter")
+    with pytest.raises(P.NoPictures, match="which way"):
+        P.make(ON, tmp_path / "b", [other], LOOKS["paper"], "")
     monkeypatch.setattr(P, "points", lambda *a: "left")
-    (left,) = P.make(ON, tmp_path / "c", [SHIP], LOOKS["paper"], "")
-    a, _ = P.load(tmp_path / "c", [SHIP], [left], LOOKS["paper"])
-    b, _ = P.load(tmp_path / "c", [SHIP], [dataclasses.replace(left, faces="right")], LOOKS["paper"])
-    assert (a["boat"].rgba == b["boat"].rgba[:, ::-1]).all()
+    (left,) = P.make(ON, tmp_path / "c", [other], LOOKS["paper"], "")
+    a, _ = P.load(tmp_path / "c", [other], [left], LOOKS["paper"])
+    b, _ = P.load(tmp_path / "c", [other], [dataclasses.replace(left, faces="right")], LOOKS["paper"])
+    assert (a["scooter"].rgba == b["scooter"].rgba[:, ::-1]).all()
 
 
 def test_a_vehicle_needs_no_service(tmp_path):

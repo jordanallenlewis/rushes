@@ -17,6 +17,7 @@ from concurrent.futures import ThreadPoolExecutor
 import cv2
 import numpy as np
 
+from .. import sea
 from .. import shapes as S
 from .land import moved
 from .letters import fibres
@@ -227,30 +228,112 @@ def _pen(
     return (np.clip(img, 0, 1) * 255 + 0.5).astype(np.uint8)
 
 
-def by_water(way: np.ndarray, middle: float) -> np.ndarray:
-    """A sea way moved off the land it cuts a corner of: `sea` knows the coast on half degrees, the map more finely. What
-    it cannot get off is a canal."""
-    lo, hi = way.min(0) - 2.0, way.max(0) + 2.0
-    per = min(24.0, 5000.0 / max(hi - lo))
-    w, h = np.ceil((hi - lo) * per).astype(int)
-    land = _filled([(q - lo) * per for q in rings_in((*lo, *hi), middle)], int(w), int(h)) > 0.4
-    far, near = cv2.distanceTransformWithLabels(land.astype(np.uint8), cv2.DIST_L2, 5, labelType=cv2.DIST_LABEL_PIXEL)
-    ys, xs = np.nonzero(~land)
-    spot = np.zeros((int(near.max()) + 1, 2))
-    spot[near[ys, xs]] = np.stack([xs, ys], 1)
-    room = cv2.distanceTransform((~land).astype(np.uint8), cv2.DIST_L2, 5)
-    gy, gx = np.gradient(cv2.GaussianBlur(np.minimum(room, 0.5 * per) - np.minimum(far, 0.5 * per), (0, 0), 1.5))
-    p = (way - lo) * per
-    for _ in range(60):
-        i = np.clip(np.round(p).astype(int), 0, (w - 1, h - 1))
-        on, deep = land[i[:, 1], i[:, 0]], far[i[:, 1], i[:, 0]]
-        close = (room[i[:, 1], i[:, 0]] < 0.22 * per) & ~on
-        q = p.copy()
-        out = on & (deep < 0.55 * per)
-        q[out] = p[out] + 0.5 * (spot[near[i[out, 1], i[out, 0]]] - p[out])
-        push = np.stack([gx[i[:, 1], i[:, 0]], gy[i[:, 1], i[:, 0]]], 1)
-        q[close] += push[close] * 0.6
-        q[1:-1] = 0.5 * q[1:-1] + 0.25 * (q[:-2] + q[2:])
-        q[0], q[-1] = p[0], p[-1]
-        p = q
-    return p / per + lo
+FINE = 12.0  # cells a degree on which a ship's way is looked for
+ASIDE = 2.5  # degrees it may leave the rough way
+QUAY = 0.6  # degrees from a port that may be land: a town is not in the water
+
+
+def _dug(middle: float) -> list[np.ndarray]:
+    """Straits and canals the map's own data is too rough for (`sea.NARROWS`), as lines on the flat map."""
+    out = []
+    for way in sea.NARROWS:
+        p = np.array([S.flat_map(*q, middle) for q in way])
+        out.append(np.stack([np.unwrap(p[:, 0], period=360), p[:, 1]], 1))
+    return out
+
+
+def by_water(way: np.ndarray, middle: float) -> np.ndarray | None:
+    """The way of a ship from port to port, near the rough one of `sea`, on the coasts that are drawn: the shortest over
+    water that keeps off the land where there is room. None when there is none."""
+    from scipy.sparse import coo_matrix  # noqa: PLC0415
+    from scipy.sparse.csgraph import dijkstra  # noqa: PLC0415
+
+    lo, hi = way.min(0) - ASIDE, way.max(0) + ASIDE
+    w, h = np.ceil((hi - lo) * FINE).astype(int)
+    wet = _filled([(q - lo) * FINE for q in rings_in((*lo, *hi), middle)], int(w), int(h)) < 0.04
+    dug = np.zeros((h, w), np.uint8)
+    for line in _dug(middle):
+        cv2.polylines(dug, [np.int32((line - lo) * FINE * 16)], False, 1, 1, cv2.LINE_8, 4)
+    near = np.zeros((h, w), np.uint8)
+    cv2.polylines(near, [np.int32((way - lo) * FINE * 16)], False, 1, round(2 * ASIDE * FINE), cv2.LINE_8, 4)
+    room = cv2.distanceTransform(wet.astype(np.uint8), cv2.DIST_L2, 5) / FINE
+    free = (wet | (dug > 0)) & (near > 0)
+    dear = 1 + 2.2 * np.exp(-room / 0.30) + 3.0 * ~wet
+    ids = np.full((h, w), -1)
+    ys, xs = np.nonzero(free)
+    if not len(ys):
+        return None
+    ids[ys, xs] = np.arange(len(ys))
+    rows, cols, cost = [], [], []
+    for dy, dx in ((0, 1), (1, 0), (1, 1), (1, -1), (1, 2), (2, 1), (1, -2), (2, -1)):
+        y, x = ys + dy, xs + dx
+        ok = (y < h) & (x < w) & (x >= 0)
+        a, y, x = np.flatnonzero(ok), y[ok], x[ok]
+        ok = free[y, x]
+        if dy and dx:  # nothing dry between them
+            ok &= (
+                free[ys[a] + dy // 2, xs[a] + int(dx / 2)]
+                & free[ys[a] + (dy + 1) // 2, xs[a] + int(math.copysign((abs(dx) + 1) // 2, dx))]
+            )
+        a, y, x = a[ok], y[ok], x[ok]
+        rows.append(a), cols.append(ids[y, x]), cost.append(math.hypot(dx, dy) * 0.5 * (dear[ys[a], xs[a]] + dear[y, x]))
+    net = coo_matrix((np.concatenate(cost), (np.concatenate(rows), np.concatenate(cols))), shape=(len(ys),) * 2).tocsr()
+    p = (way - lo) * FINE
+    _, part = cv2.connectedComponents(free.astype(np.uint8), connectivity=8)
+    part = part[ys, xs]
+    ends, both = [], np.zeros(part.max() + 1)
+    for q, r in ((p[0], p[1]), (p[-1], p[-2])):  # the water nearest to the port, on the side the way comes from
+        far = np.hypot(xs + 0.5 - q[0], ys + 0.5 - q[1]) + 0.05 * np.hypot(xs + 0.5 - r[0], ys + 0.5 - r[1])
+        far = np.where(wet[ys, xs] & (far < sea.HARBOUR * FINE), far, np.inf)
+        least = np.full(len(both), np.inf)
+        np.minimum.at(least, part, far)
+        both += least
+        ends.append(far)
+    one = int(np.argmin(both))  # a lagoon beside a port leads nowhere: both ends are in the same water
+    if not np.isfinite(both[one]):
+        return None
+    ends = [int(np.argmin(np.where(part == one, far, np.inf))) for far in ends]
+    far, last = dijkstra(net, directed=False, indices=ends[0], return_predecessors=True)
+    if not np.isfinite(far[ends[1]]):
+        return None
+    row = [ends[1]]
+    while row[-1] != ends[0]:
+        row.append(int(last[row[-1]]))
+    row = row[::-1]
+    at = np.stack([xs[row] + 0.5, ys[row] + 0.5], 1).astype(float)
+
+    def clear(q: np.ndarray) -> np.ndarray:
+        i = np.clip(np.floor(q).astype(int), 0, (w - 1, h - 1))
+        return free[i[:, 1], i[:, 0]]
+
+    for _ in range(120):  # smooth, but never onto land, nor from one side of a cape to the other
+        mid = at.copy()
+        mid[1:-1] = (at[:-2] + 2 * at[1:-1] + at[2:]) / 4
+        ok = clear(mid)
+        ok[1:-1] &= clear((mid[1:-1] + at[:-2]) / 2) & clear((mid[1:-1] + at[2:]) / 2)
+        at[ok] = mid[ok]
+    return np.vstack([p[:1], at, p[-1:]]) / FINE + lo
+
+
+def ashore(way: np.ndarray, middle: float) -> bool:
+    """Whether a ship's way crosses land: looked at closely on the coast that is drawn, all of it but the ports and what
+    was dug."""
+    step = np.hypot(*np.diff(way, axis=0).T)
+    n = max(2, math.ceil(float(step.sum()) * 25))
+    u = np.concatenate([[0.0], np.cumsum(step)])
+    p = np.stack([np.interp(np.linspace(0, u[-1], n), u, way[:, k]) for k in (0, 1)], 1)
+    off = np.minimum(np.hypot(*(p - way[0]).T), np.hypot(*(p - way[-1]).T)) > QUAY
+    for line in _dug(middle):
+        for a, b in zip(line, line[1:]):
+            t = np.clip(((p - a) @ (b - a)) / max(1e-9, float((b - a) @ (b - a))), 0, 1)
+            off &= np.hypot(*(p - a - t[:, None] * (b - a)).T) > 0.25
+    p = p[off]
+    if not len(p):
+        return False
+    rings = rings_in((*(p.min(0) - 1), *(p.max(0) + 1)), middle)
+    inside = np.zeros(len(p), int)
+    for r in rings:
+        (x0, y0), (x1, y1) = r.min(0), r.max(0)
+        for i in np.flatnonzero((p[:, 0] > x0) & (p[:, 0] < x1) & (p[:, 1] > y0) & (p[:, 1] < y1)):
+            inside[i] += cv2.pointPolygonTest(r.astype(np.float32).reshape(-1, 1, 2), (float(p[i, 0]), float(p[i, 1])), False) > 0
+    return bool((inside % 2).any())

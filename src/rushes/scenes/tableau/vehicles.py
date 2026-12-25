@@ -156,6 +156,119 @@ def _shapes(icon: str) -> list[Shape] | None:
     return _car() if icon in ("car", "car-profile", "taxi", "jeep") else None
 
 
+# the same ones from above, their front to the right: on a map they lie on the ground and turn with their way
+def _ship_above() -> list[Shape]:
+    order = (MAIN, RED, WARM, LIGHT, GLASS, RED, MAIN)
+    out: list[Shape] = [
+        ([(6, 24), (30, 4), (800, 4), (920, 60), (994, 140), (920, 220), (800, 276), (30, 276), (6, 256)], MAIN),
+        ([(24, 36), (40, 20), (792, 20), (902, 72), (966, 140), (902, 208), (792, 260), (40, 260), (24, 244)], LIGHT),
+    ]
+    for c in range(7):
+        for r in range(4):
+            if c < 6 or r in (1, 2):
+                x, y = 200 + c * 92, 32 + r * 55
+                out.append((_box(x, y, x + 86, y + 51), order[(3 * c + 2 * r) % 7]))
+    out += [(_box(56, 14, 172, 266, 8), LIGHT), (_box(146, 26, 168, 254, 4), GLASS), (_box(74, 104, 122, 176, 6), RED)]
+    return [*out, (_box(86, 118, 110, 162, 4), DARK), (_disc(896, 140, 16), DARK)]
+
+
+def _sail_above() -> list[Shape]:
+    hull = [(10, 60), (120, 14), (560, 8), (820, 70), (994, 160), (820, 250), (560, 312), (120, 306), (10, 260)]
+    deck = [(50, 82), (140, 44), (550, 40), (790, 92), (930, 160), (790, 228), (550, 280), (140, 276), (50, 238)]
+    return [
+        (hull, MAIN), (deck, LIGHT), (_box(120, 112, 300, 208, 20), GLASS), ([(560, 160), (70, 236), (110, 330), (330, 300)], LIGHT),
+        ([(970, 160), (520, 176), (610, 300)], RED), (_disc(560, 160, 17), DARK), ([(70, 228), (560, 152), (562, 168), (72, 244)], DARK),
+    ]  # fmt: skip
+
+
+def _road_above(long: float, colour: int, cab: float, cargo: int | None) -> list[Shape]:
+    """What drives: a body ``long`` units by 1000, the roof from its tail to ``cab``, and ``cargo`` for a box behind."""
+    w = 1000 / long
+    out: list[Shape] = [(_box(4, 6, 996, w - 6, min(70.0, 0.2 * w)), colour)]
+    if cargo is not None:
+        out.append((_box(8, 0, 700, w, 8), cargo))
+        out.append((_box(8, 0.38 * w, 700, 0.62 * w), RED))
+        return [*out, (_box(900, 0.12 * w, 950, 0.88 * w, 10), GLASS)]
+    tail = 0.17 * 1000 if long < 3 else 30
+    out += [(_box(cab, 0.12 * w, cab + min(110, 0.24 * w), 0.88 * w, 16), GLASS)]
+    if long < 3:
+        out += [
+            (_box(tail - 46, 0.16 * w, tail + 26, 0.84 * w, 14), GLASS),
+            (_box(tail + 40, 0.10 * w, cab - 14, 0.90 * w, 34), LIGHT),
+        ]
+    else:
+        out += [(_box(60 + 220 * i, 0.26 * w, 200 + 220 * i, 0.74 * w, 12), LIGHT) for i in range(4)]
+    return [*out, (_box(960, 0.10 * w, 992, 0.26 * w, 6), WARM), (_box(960, 0.74 * w, 992, 0.90 * w, 6), WARM)]
+
+
+def _plane_above() -> list[Shape]:
+    half: list[Shape] = [
+        ([(610, 455), (400, 455), (240, 20), (345, 8)], LIGHT), ([(290, 130), (380, 115), (345, 8), (240, 20)], RED), ([(130, 450), (40, 450), (4, 300), (60, 296)], RED), (_box(400, 262, 520, 306, 18), WARM),
+    ]  # fmt: skip
+    other: list[Shape] = [([(x, 1000 - y) for x, y in p], sheet) for p, sheet in half]
+    body = [
+        (20, 484),
+        (120, 456),
+        (780, 446),
+        (900, 458),
+        (966, 482),
+        (994, 500),
+        (966, 518),
+        (900, 542),
+        (780, 554),
+        (120, 544),
+        (20, 516),
+    ]
+    nose = [(884, 470), (928, 482), (936, 500), (928, 518), (884, 530)]
+    return [*half, *other, (body, LIGHT), (_box(60, 492, 860, 508), RED), (nose, GLASS)]
+
+
+def _train_above() -> list[Shape]:
+    out: list[Shape] = [
+        (_box(4, 4, 484, 126, 10), MAIN),
+        ([(516, 4), (880, 4), (970, 34), (994, 65), (970, 96), (880, 126), (516, 126)], MAIN),
+    ]
+    out += [(_box(480, 26, 520, 104), DARK), (_box(20, 52, 470, 78), LIGHT), (_box(530, 52, 850, 78), LIGHT)]
+    out += [(_box(60 + 200 * i, 30, 150 + 200 * i, 100, 8), GLASS) for i in range(2)]
+    return [*out, (_box(600, 30, 690, 100, 8), GLASS), ([(884, 24), (936, 42), (948, 65), (936, 88), (884, 106)], GLASS)]
+
+
+def above(icon: str, look: Look) -> Cutout | None:
+    """The vehicle from above, its front to the right; None for what has no such picture."""
+    if not can_draw(icon):
+        return None
+    if icon == "sailboat":
+        got = _sail_above()
+    elif floats(icon):
+        got = _ship_above()
+    elif AIRCRAFT.match(icon):
+        got = _plane_above()
+    elif re.match(r"^(train|tram)", icon):
+        got = _train_above()
+    elif icon == "bus":
+        got = _road_above(3.6, WARM, 880.0, None)
+    elif re.match(r"^(truck|van$)", icon):
+        got = _road_above(3.2, MAIN, 720.0, LIGHT)
+    else:
+        got = _road_above(2.2, RED, 640.0, None)
+    return _paint(got, look)[0]
+
+
+def card(picture: Cutout, look: Look) -> Cutout:
+    """Something without a front that can be told, or with no picture from above: on a round card."""
+    got = _paint([(_disc(500, 500, 494), LIGHT), (_disc(500, 500, 452), GLASS), (_disc(500, 500, 440), LIGHT)], look)[
+        0
+    ].rgba.copy()
+    h, w = got.shape[:2]
+    a, b = picture.rgba.shape[:2]
+    s = 0.62 * w / math.hypot(a, b) * 1.18
+    src = cv2.resize(picture.rgba, None, fx=s, fy=s, interpolation=cv2.INTER_AREA if s < 1 else cv2.INTER_LINEAR)
+    y, x = (h - src.shape[0]) // 2, (w - src.shape[1]) // 2
+    part = got[y : y + src.shape[0], x : x + src.shape[1]]
+    part[:] = part * (1 - src[..., 3:]) + src
+    return Cutout(got)
+
+
 def can_draw(icon: str) -> bool:
     return _shapes(icon) is not None
 

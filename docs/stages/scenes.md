@@ -42,10 +42,12 @@ four different ones: up to 100 are that many separate pictures, more than that i
 
 **Maps.** The ground of the scene becomes the map: a ship starts on water, a plane in the air, and the camera rises with it
 and follows its way from place to place. The coasts are real, so are the heights that shade the land. Borders are drawn
-very faintly, and only when a country was named. A made vehicle always moves forward: Rushes shows its picture and the
-mirrored one to the AI service of `[llm]` and asks once which points to the right. Without a clear answer, and without an
-image service, Rushes draws the vehicle itself.
-A ship is drawn far larger than it is, so it keeps to the side of its line where there is water, and lies beside its port in the end. A
+very faintly, and only when a country was named. As the camera rises, the vehicle turns from its side to its top and then
+lies on its way: bow and stern both stay on the line, so it turns as the way turns. Rushes draws ships, planes, trains and
+road vehicles itself, because it needs both views. Anything else that travels rides on a round card.
+A longer leg takes longer, as far as the words leave room, and no place is left before its name could be read. The vehicle
+starts and stops beside a place, not on top of it. Names stay sharp while the map moves. A ship sails only over water, on the
+same coasts that are drawn; canals, straits and a few river mouths are opened by hand. Without such a way there is no made map. A
 name that finds no room beside its place is joined to it by a thread. In an upright video the map
 is turned when the way then fills the picture better.
 
@@ -82,7 +84,7 @@ Each scene is drawn from a small plan, and every one of its frames is checked be
 - a change starts within 3 frames of its word, and no word of a label shows before it is said;
 - no text lies over another text, leaves the frame or is smaller than `qa.min_text_px`;
 - the copies beside a number are as many as it says, or a single one;
-- no ship is over land, no route runs through a name, and every name is nearest to its own place;
+- no ship's way crosses land outside its ports and the canals, no route runs through a name, and every name is nearest to its own place;
 - the text's contrast is at least 4.5 : 1;
 - nothing is suddenly there or gone, and whatever moves fast has motion blur.
 
