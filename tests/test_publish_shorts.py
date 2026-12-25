@@ -237,6 +237,17 @@ def test_a_run_before_does_not_vouch_for_what_changed_since(publish, project, tm
     refused(publish("--short", "1"))
 
 
+@pytest.mark.parametrize("undone", [False, True])
+def test_a_run_before_does_not_vouch_for_a_file_that_is_gone(publish, project, undone):
+    """A step no longer names it among what it reads; it would come out another way all the same."""
+    if undone:
+        project.edits(cut=[3])
+        project.finish(but=("package", "thumbnails", "shorts"))
+        (project.take / "edits.json").unlink()
+    (project.take / "transcript.json").unlink()
+    refused(publish("--short", "1"))
+
+
 def test_older_edit_made_while_a_run_works(publish, project):
     """It waits in the edit log until that run lets go of edits.json."""
     from rushes import edit_log

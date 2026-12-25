@@ -247,6 +247,7 @@ def _stands(ctx: Ctx, state: dict, asks: dict) -> bool:
     files = [rel for rel, f in (state.get("files") or {}).items() if f.get("stage") in there]
     return (
         "shorts" in there
+        and all(deps[n] & chain - (there - late) for n in there & late)  # else its own files changed, or are gone
         and read(chain - (there - late)) <= read(there - late)
         and all(_as_made(ctx, state, rel) for rel in files)
         and kept.still_there(ctx, *decided)
