@@ -41,7 +41,25 @@ _COUNTED = {
     "pounds", "tons", "tonnes", "percent", "stations", "times", "years", "hours", "days", "watts", "kilograms", "kilos",
     "islands", "species", "words", "homes", "houses", "families",
 }  # fmt: skip
-_WHEN = {"in", "since", "from", "to", "until", "till", "through", "after", "before", "and", "between", "year", "by", "during"}
+_WHEN = {
+    "in",
+    "since",
+    "from",
+    "to",
+    "until",
+    "till",
+    "through",
+    "after",
+    "before",
+    "and",
+    "between",
+    "year",
+    "by",
+    "during",
+    "the",
+    "here",
+}
+_SHOWS = {"go", "look", "turn", "move", "come", "get", "start", "begin", "talk", "show", "want", "will", "are", "can", "have"}
 _TEENS: dict[str, int] = {
     w: n for n, w in enumerate("ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(), 10)
 }
@@ -93,6 +111,26 @@ def _spelled(toks: list[str]) -> tuple[int, int, bool] | None:
     return (head + n[0], 1 + n[1], False) if n and n[0] >= 10 else None
 
 
+def _to_us(who: str, does: str) -> bool:
+    """ "now let us", "today I", "now you can see", "today we look at": about the video, not about a time."""
+    return who in ("let", "let's", "lets", "i", "i'm", "i'd", "i'll", "i've", "we're", "we'll", "you'll") or (
+        who in ("we", "you") and does in _SHOWS
+    )
+
+
+def _number_before(toks: list[str], end: int) -> int | None:
+    """The number written before word ``end``: "a hundred and forty", "25", "a few"; None: none that can be counted."""
+    k = end
+    while k > 0 and (_count(toks[k - 1]) is not None or (toks[k - 1] == "and" and k > 1 and toks[k - 2] == "hundred")):
+        k -= 1
+    total = 0
+    for tok in toks[k:end]:
+        if tok != "and":
+            n = _count(tok) or 0
+            total = max(1, total) * 100 if tok == "hundred" else total + n
+    return total or None
+
+
 def _count(tok: str) -> int | None:
     if tok.isdigit():
         return int(tok)
@@ -133,23 +171,42 @@ def _named(raw: list[str], toks: list[str]) -> list[tuple[int, int, int]]:
         elif (m := _YEAR.match(t)) and "," not in raw[i].rstrip(",") and "." not in raw[i].rstrip("."):
             year = (int(m[1]), bool(m[2]))
         elif (m := _SHORT_DECADE.match(t)) and (m[1] or at(i - 1) == "the") and not warm:
-            year = ((2000 if m[2] == "20" else 1900) + int(m[2]), True)
-        elif got := _spelled(toks[i : i + 4]):
+            year = (1900 + int(m[2]), True)
+        elif got := _spelled(toks[i : i + 6]):
             year, n = (got[0], got[2]), got[1]
         elif at(i - 1) == "the" and t.endswith("ies") and t[:-3] + "y" in _TENS and not warm:
             year = (1900 + 10 * _TENS[t[:-3] + "y"], True)  # "the fifties"
-        if year is not None and 1000 <= year[0] <= 2199 and (year[1] or not _counts(at(i - 1), at(i + n))):
+        if year is not None and 1000 <= year[0] <= 2199 and (year[1] or not _counts(year[0], at(i - 1), at(i + n))):
             out.append((i, year[0], year[0] + (9 if year[1] else 0)))
         elif span := _present(raw, toks, i):
             out.append((i, *span))
         i += n
-    return out
+    return _compared(toks, out)
 
 
-def _counts(before: str, after: str) -> bool:
-    """Whether a number between these two words says how many: "2000 trees", but not "in 2000 scientists found"."""
-    several = len(after) > 3 and after.endswith("s") and after not in ("this", "was", "has", "its")
+def _counts(year: int, before: str, after: str) -> bool:
+    """Whether a number between these two words says how many: "2000 trees", but not "in 2000 scientists found" and not "the
+    1998 floods"."""
+    several = year % 100 == 0 and len(after) > 3 and after.endswith("s") and after not in ("this", "was", "has", "its")
     return after in _COUNTED or after == "of" or (several and before not in _WHEN)
+
+
+def _compared(toks: list[str], found: list[tuple[int, int, int]]) -> list[tuple[int, int, int]]:
+    """The times without the one something is compared with, where a sentence names both now and a year: "warmer today than
+    in 1950" is about now, "unlike today, 1950 was cool" about 1950."""
+    now, years = [f for f in found if f[2] == NOW], [f for f in found if f[2] != NOW]
+    if not now or not years:
+        return found
+
+    def beside(f: tuple[int, int, int], words: tuple[str, ...]) -> bool:
+        k = f[0] - 1
+        while k >= 0 and toks[k] in ("in", "the", "of", "it", "was", "is", "with", "to", "what", "around", "about", "year"):
+            k -= 1
+        return k >= 0 and toks[k] in words
+
+    about = [f for f in now if not beside(f, ("unlike", "than", "compared"))]
+    then = [f for f in years if not beside(f, ("than", "compared", "since", "unlike"))]
+    return [f for f in found if f in about or f in then] or found
 
 
 def _present(raw: list[str], toks: list[str], i: int) -> tuple[int, int] | None:
@@ -157,10 +214,10 @@ def _present(raw: list[str], toks: list[str], i: int) -> tuple[int, int] | None:
     at = lambda k: toks[k] if 0 <= k < len(toks) else ""  # noqa: E731
     t, two, now = toks[i], (at(i), at(i + 1)), (NOW, NOW)
     if t in ("today", "today's", "nowadays", "currently", "tonight"):  # "today I want to show you" is about the video
-        shows = t == "today" and at(i + 1) in ("i", "i'm", "i'd", "i'll", "i've", "we're", "we'll", "let", "let's", "lets")
+        shows = t == "today" and _to_us(at(i + 1), at(i + 2))
         return None if shows or (t == "today's" and at(i + 1) in ("video", "episode", "topic", "show")) else now
     if t == "now":  # "Now, let us start" says nothing about a time
-        opens = (i == 0 and raw[0].endswith(",")) or at(i + 1) in ("let", "let's", "lets", "if", "i", "i'm", "look", "imagine")
+        opens = (i == 0 and raw[0].endswith(",")) or at(i + 1) in ("if", "look", "imagine") or _to_us(at(i + 1), at(i + 2))
         return (
             None
             if opens or two == ("now", "and") and at(i + 2) in ("then", "again") or (at(i - 1), at(i + 1)) == ("from", "on")
@@ -188,11 +245,7 @@ def _present(raw: list[str], toks: list[str], i: int) -> tuple[int, int] | None:
     if t == "last" and at(i + 1) in _TIME_OF:
         return now
     if t == "ago" and (long := _LONG.get(at(i - 1))):
-        n = _count(at(i - 2))
-        if at(i - 2) == "hundred" and (c := _count(at(i - 3))):
-            n = c * 100
-        elif n is not None and n < 10 and (tens := _TENS.get(at(i - 3))):
-            n += tens * 10
+        n = _number_before(toks, i - 1)
         if n is None and (long == 1 or at(i - 2).startswith(("thousand", "million", "billion"))):
             return None  # "years ago", "a million years ago"
         back = (n or 3) * long // (2 if (at(i - 3), at(i - 2)) == ("half", "a") else 1)
@@ -207,10 +260,14 @@ def _pair(a: Any, b: Any) -> Run:
 
 def named_run(name: str) -> Run:
     """The years a file name says the clip runs through: "warming_1880-2023.mp4"."""
-    if re.search(r"\d{4}[-_.]?\d\d[-_.]\d\d(?!\d)", Path(name).stem):  # a date, so the rest is a time of day
-        return []
-    m = re.search(r"(?<!\d)(1[5-9]\d\d|20\d\d)[ _]*(?:-|–|_| |to)[ _]*(1[5-9]\d\d|20\d\d)(?!\d)", Path(name).stem)
-    return _pair(m[1], m[2]) if m and int(m[2]) - int(m[1]) >= SPAN_MIN_Y else []
+    stem = Path(name).stem
+    for m in re.finditer(r"(?<!\d)(1[5-9]\d\d|20\d\d)[ _]*(?:-|–|_| |to)[ _]*(1[5-9]\d\d|20\d\d)(?!\d)", stem):
+        dated = re.search(r"(?:19|20)\d\d[-_.]?\d\d[-_.]?\d\d", stem[: m.start()])
+        if dated and all(int(x[2:]) < 60 and int(x[:2]) < 24 for x in m.groups()):
+            continue  # after a date it is a time of day: "2024-05-01_1530-2045"
+        if int(m[2]) - int(m[1]) >= SPAN_MIN_Y:
+            return _pair(m[1], m[2])
+    return []
 
 
 def running(years: Sequence[int] | None, name: str, seen: Run | None = None) -> Run:
@@ -280,14 +337,16 @@ def heard(marks: Sequence[Sequence[float]], t0: float, t1: float) -> list[tuple[
     return during or [(m[3], m[4]) for m in near]
 
 
+def counted(named: Sequence[Sequence[float]]) -> Sequence[Sequence[float]]:
+    """The times that count together: now beside a year only where it is said last, "from 1950 to today"."""
+    return [m for m in named if m[1] != NOW] if named and named[-1][1] != NOW else named
+
+
 def meant(run: Run, named: Sequence[Sequence[float]]) -> tuple[float, float] | None:
-    """The first and the last year the words ask of a clip with these years; None: they ask for nothing it has. Now counts
-    beside a year only where it is said last: "from 1950 to today", but not "unlike today, in 1950"."""
+    """The first and the last year the words ask of a clip with these years; None: they ask for nothing it has."""
     y0, y1 = run[0][1], run[-1][1]
-    if named and named[-1][1] != NOW:
-        named = [m for m in named if m[1] != NOW]
     out = []
-    for first, last in named:
+    for first, last in counted(named):
         a, b = (y1 - (NOW - y) if y > NOW - 1000 else y for y in (first, last))  # now is where the clip ends
         if b < y0 - NEAR_Y or a > y1 + NEAR_Y:
             continue

@@ -181,7 +181,7 @@ def insert_wishes(look: dict, units: list[dict], prof: Any) -> dict[int, list[di
             out.setdefault(n, []).append(
                 {"kind": "clip", "file": hit["name"], "from": start, "hold": hold,
                  "start": {"word": word, "t": t}, "why": f'your profile shows it when "{word}" is said', "insert": name,
-                 **({"layout": cfg["layout"]} if cfg.get("layout") else {})}
+                 "layout": cfg.get("layout") or broll.INSERT_DEFAULTS["layout"]}
             )  # fmt: skip
     return out
 

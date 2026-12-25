@@ -788,7 +788,7 @@ def plan(
             p = 0
         stop = n  # the window's end (exclusive clip frame): past it the clip holds, slows or loops
         win = {"mode": "start", "reason": "from the clip's start" if p == 0 else f"continues at clip frame {p}"}
-        named = CT.heard(marks, x["out0"], x["out1"]) if n and ic["window"] != "start" else []
+        named = CT.counted(CT.heard(marks, x["out0"], x["out1"])) if n and ic["window"] != "start" else []
         run = CT.running(ic.get("years"), "")
         if ic["at_s"] is not None:
             p = max(0, min(round(float(ic["at_s"]) * fps), max(0, n - 1))) if n else round(float(ic["at_s"]) * fps)
@@ -839,7 +839,7 @@ def plan(
 
 def _said_then(kept: list[Kept], marks: list[list[float]], span: dict) -> list[str]:
     """The words that name a time for this span (``clip_time.heard``), for its reason."""
-    named = CT.heard(marks, span["out0"], span["out1"])
+    named = CT.counted(CT.heard(marks, span["out0"], span["out1"]))
     at = [
         m[0] for m in marks if (m[3], m[4]) in named and abs(m[0] - span["out0"]) <= CT.SENTENCE_S + span["out1"] - span["out0"]
     ]

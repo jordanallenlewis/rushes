@@ -52,6 +52,12 @@ def test_words_about_now(text):
 @pytest.mark.parametrize(("text", "years"), [
     ("In 1950, it was cool.", (1950, 1950)), ("The 1950s were cool.", (1950, 1959)), ("In the '80s it rose.", (1980, 1989)),
     ("In nineteen fifty three it rose.", (1953, 1953)), ("The nineteen fifties were cool.", (1950, 1959)),
+    ("A hundred and forty years ago.", (NOW - 140, NOW - 140)), ("In nineteen hundred and fifty three it rose.", (1953, 1953)),
+    ("As you see, 1950 looks cooler.", (1950, 1950)), ("The 1998 floods were bad.", (1998, 1998)), ("Here 2016 sets a record.", (2016, 2016)),
+    ("In the 20s it was cool.", (1920, 1929)), ("In the twenties it was cool.", (1920, 1929)),
+    ("This decade is the warmest one since 1880.", (NOW, NOW)), ("Today it is much warmer than in 1950.", (NOW, NOW)),
+    ("The last 30 years compared with 1950.", (NOW - 30, NOW)), ("Unlike today it was cooler in 1950.", (1950, 1950)),
+    ("In 1950 it was cooler than today.", (1950, 1950)),
     ("In nineteen hundred and fifty it rose.", (1950, 1950)), ("In nineteen oh five it rose.", (1905, 1905)), ("The mid-1950s.", (1950, 1959)),
     ("In the fifties it was cool.", (1950, 1959)), ("In twenty-ten it rose.", (2010, 2010)), ("In 2000 scientists found it.", (2000, 2000)),
     ("In two thousand and ten it rose.", (2010, 2010)), ("In twenty twenty three it rose.", (2023, 2023)),
@@ -64,7 +70,7 @@ def test_a_year_is_heard_however_it_is_said(text, years):
 
 @pytest.mark.parametrize("text", [
     "The ocean current flows north.", "2000 people came.", "By 2,000 stations.", "Now, let us start.", "Temperatures in the 80s.",
-    "So now let us look at the map.", "Every now and then it rains.", "From now on we look at the map.", "Today I want to show you a map.",
+    "Now you can see the map.", "Today we look at ice.", "Now we go to the map.", "So now let us look at the map.", "Every now and then it rains.", "From now on we look at the map.", "Today I want to show you a map.",
     "In today's video we look at ice.", "A million years ago it was hot.", "Two thousand years ago.", "Years ago it was cold.",
     "2000 trees fell.", "Two thousand of them.", "It rose 2.5 degrees.", "Give me a moment.", "One at a time.", "It lasted a long time.",
 ])  # fmt: skip
@@ -74,7 +80,8 @@ def test_words_that_name_no_time(text):
 
 @pytest.mark.parametrize(("name", "run"), [
     ("warming_1880-2023.mp4", [1880, 2023]), ("sea ice 1979 to 2024.mov", [1979, 2024]), ("trip 2019-2020.mp4", None),
-    ("IMG_20230101_120000.mp4", None), ("clip_1920x1080.mp4", None), ("2023-1880.mp4", None), ("cam_2024-05-01_1530-2045.mp4", None),
+    ("IMG_20230101_120000.mp4", None), ("clip_1920x1080.mp4", None), ("2023-1880.mp4", None), ("cam_2024-05-01_1530-2045.mp4", None), ("VID_20240501_1530-2045.mp4", None),
+    ("warming_1880-2023_2024-05-01.mp4", [1880, 2023]), ("warming_1880-2023-10-01.mp4", [1880, 2023]), ("map_1880-2023_10-20.mp4", [1880, 2023]),
 ])  # fmt: skip
 def test_the_years_in_a_file_name(name, run):
     assert [p[1] for p in CT.named_run(name)] == (run or [])
@@ -171,6 +178,8 @@ def test_without_a_storyboard_the_words_choose_the_part_too():
     ins = {**DATA, "max_s": 8.0, "years": [1880, 2023]}
     sp = _one(ins, "the warming of this decade is clear . " + " ".join(["x"] * 30) + " .")
     assert sp["clip_f1"] == 900 and sp["clip_f0"] == 900 - (sp["f1"] - sp["f0"]) and sp["window"]["mode"] == "end"
+    then = _one(ins, "unlike today the warming in 1950 was small . " + " ".join(["x"] * 30) + " .")
+    assert then["clip_f1"] - then["clip_f0"] == then["f1"] - then["f0"] and then["clip_f1"] == round((1950 - 1880) / 143 * 900)
     before = _one(ins, "today we see warming . " + " ".join(["x"] * 30) + " .")
     assert before["window"]["mode"] == "end", "said earlier in the same sentence"
 
@@ -344,7 +353,8 @@ def test_from_the_words_to_the_finished_film(tmp_path, capsys, monkeypatch):
     toml = tmp_path / "br.toml"
     head = toml.read_text().split("[broll.inserts.map]")[0]
     toml.write_text(
-        head + 'library = "../clips"\n[broll.inserts.map]\nfile = "map.mp4"\nphrases = ["the map"]\nyears = [1880, 2023]\nmax_s = 3.0\nmin_s = 1.0\n'
+        head
+        + 'library = "../clips"\n[broll.inserts.map]\nfile = "map.mp4"\nphrases = ["the map"]\nyears = [1880, 2023]\nmax_s = 3.0\nmin_s = 1.0\n'
         'layout = "screen"\ntransition_s = 0\n[camoverlay]\nenabled = true\nstyle = "rounded"\n[captions]\nburn = false\n'
         "[thumbnails]\ncount = 0\n[retakes]\nenabled = false\n"
     )

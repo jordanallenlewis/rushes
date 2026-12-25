@@ -17,6 +17,7 @@ import fnmatch
 import re
 from typing import Any
 
+from ..broll import INSERT_DEFAULTS
 from ..decision_id import rev_of
 from . import edits, in_time
 from .bind import _shown
@@ -96,8 +97,9 @@ class _Finder:
             out["seconds"] = edits.r3(max(0.0, min([hold, row["s"] - before(t), *(e - before(t) for e in ends)])))
             pic["from"] = out["from"] = self.starts(clip, row, word, t, out["seconds"], start, more.get("insert", ""))
             pic |= {"insert": more["insert"]} if more.get("insert") else {}
-            if layout := in_time.facts(clip["file"], self.prof, None, word, more.get("insert", "")).get("layout"):
-                pic["layout"] = layout
+            chosen = (self.prof.get("broll.inserts") or {}).get(more.get("insert", "")) if self.prof is not None else None
+            if chosen:
+                pic["layout"] = chosen.get("layout") or INSERT_DEFAULTS["layout"]
             if out["seconds"] >= edits.PART_MIN_S:
                 out["instead"] = old["file"] if old and old["file"] != clip["file"] else ""
                 out["set"] = [{"entry": f"beats/{row['id']}/seen", "to": laid([*rest, pic])}]
