@@ -5,11 +5,14 @@ from __future__ import annotations
 import errno
 import json
 import os
+import re
 import socket
 import ssl
 import subprocess
 import sys
 import urllib.error
+import urllib.request
+from pathlib import Path
 
 import pytest
 
@@ -41,6 +44,47 @@ def test_an_error_from_outside_is_one_sentence_and_a_step(error, says, step):
     plain = firstaid.explain(error)
     assert plain is not None and says in plain.message and step in plain.fix
     assert "\n" not in plain.message and "Errno" not in plain.message and "report" not in plain.fix
+
+
+def _cert(code, said):
+    e = ssl.SSLCertVerificationError(1, f"[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: {said} (_ssl.c:1000)")
+    e.verify_code, e.verify_message = code, said
+    return urllib.error.URLError(e)
+
+
+NET = "https://models.example.org/w.bin"
+
+
+@pytest.mark.parametrize(
+    ("error", "says", "step"),
+    [
+        (urllib.error.URLError(ConnectionRefusedError(111, "Connection refused")), "models.example.org could not be reached: Connection refused.", "internet connection"),
+        (urllib.error.URLError(socket.gaierror(-2, "Name or service not known")), "models.example.org could not be reached: Name or service not known.", "internet connection"),
+        (urllib.error.URLError(TimeoutError("timed out")), "models.example.org could not be reached: timed out.", "internet connection"),
+        (urllib.error.URLError(OSError("Tunnel connection failed: 403 Forbidden")), "could not be reached: Tunnel connection failed: 403 Forbidden.", "internet"),
+        (ConnectionResetError(104, "Connection reset by peer"), "The connection to models.example.org broke: Connection reset by peer.", "internet"),
+        (TimeoutError("The read operation timed out"), "The connection to models.example.org broke: The read operation timed out.", "internet"),
+        (_cert(10, "certificate has expired"), "The certificate of models.example.org has expired.", "date and the time"),
+        (_cert(9, "certificate is not yet valid"), "The certificate of models.example.org is not valid yet.", "date and the time"),
+        (_cert(62, "Hostname mismatch"), "The certificate that came is not the one of models.example.org.", "another network"),
+        (_cert(20, "unable to get local issuer certificate"), "does not trust the certificate of models.example.org (unable to get local", "SSL_CERT_FILE"),
+    ],
+)  # fmt: skip
+def test_a_failed_download_names_the_host_and_the_cause(error, says, step, monkeypatch):
+    monkeypatch.setattr(urllib.request, "getproxies", dict)
+    plain = firstaid.explain(error, NET)
+    assert plain is not None and says in plain.message and step in plain.fix
+    assert "[" not in plain.message and "_ssl" not in plain.message and "proxy" not in plain.fix
+
+
+def test_a_failed_download_names_the_proxy_without_its_password(monkeypatch):
+    refused = urllib.error.URLError(ConnectionRefusedError(111, "Connection refused"))
+    for by in ("http://jane:secret@proxy.example.org:3128", "proxy.example.org:3128"):
+        monkeypatch.setattr(urllib.request, "getproxies", lambda by=by: {"https": by})
+        monkeypatch.setattr(urllib.request, "proxy_bypass", lambda host: False)
+        plain = firstaid.explain(refused, NET)
+        assert plain.message.endswith("could not be reached through the proxy proxy.example.org:3128: Connection refused.")
+        assert "HTTPS_PROXY" in plain.fix and "secret" not in str(plain.as_dict())
 
 
 def test_a_folder_of_someone_else_in_the_container(monkeypatch):
@@ -345,11 +389,84 @@ def test_a_pipe_that_breaks_inside_is_still_an_error(monkeypatch, capsys):
     assert json.loads(capsys.readouterr().out)["error"]["kind"] == "internal"
 
 
-def test_a_run_without_the_captions_step_needs_no_caption_filter(tmp_path, monkeypatch, capsys):
-    monkeypatch.setattr(firstaid, "ffmpeg_can", lambda name: False)
-    for change in ('stages.skip=["captions"]', "captions.mode=off"):
-        main(["run", str(tmp_path), "--set", change])
-        assert "cannot draw captions" not in capsys.readouterr().err, change
+NO_CAPTIONS = {
+    "captions.burn=false": {"captions.burn": False},
+    "captions.mode=off": {"captions.mode": "off"},
+    'stages.skip=["captions"]': {"stages.skip": ["captions"]},
+    'stages.skip=["render"]': {"stages.skip": ["render"]},
+}
+
+
+@pytest.fixture
+def no_libass(monkeypatch):
+    monkeypatch.setattr("rushes.util.QUIET", False)
+    monkeypatch.setattr(firstaid, "need_ffmpeg", lambda: None)
+    monkeypatch.setattr(firstaid, "ffmpeg_can", lambda name: name != "ass")
+    ran = []
+    monkeypatch.setattr(pipeline, "run", lambda ctx, *a, **k: ran.append(ctx) or True)
+    return ran
+
+
+def _spoken(take, words=("hello",)):
+    said = [{"w": w, "t0": float(n), "t1": n + 0.5} for n, w in enumerate(words)]
+    (take / "transcript.json").write_text(json.dumps({"words": said}), encoding="utf-8")
+    return take
+
+
+@pytest.mark.parametrize(
+    ("how", "where"),
+    [*((how, "--set") for how in NO_CAPTIONS), *((how, "edits.json") for how in NO_CAPTIONS if "skip" not in how)],
+)
+def test_a_run_that_burns_no_captions_needs_no_caption_filter(how, where, tmp_path, no_libass, capsys):
+    take = _spoken(tmp_path)
+    if where == "edits.json":  # a choice kept with the take
+        (take / "edits.json").write_text(json.dumps({"profile": NO_CAPTIONS[how]}), encoding="utf-8")
+    main(["run", str(take), *(["--set", how] if where == "--set" else [])])
+    assert len(no_libass) == 1 and "cannot draw captions" not in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("words", [None, ()])
+def test_nobody_is_refused_captions_for_a_recording_that_may_be_silent(words, tmp_path, no_libass, capsys):
+    if words is not None:
+        _spoken(tmp_path, words)
+    main(["run", str(tmp_path)])
+    err = capsys.readouterr().err
+    assert len(no_libass) == 1 and "WARNING: This ffmpeg cannot draw captions" in err and "captions.mode=off" in err
+    ctx = no_libass[0]
+    (ctx.work / "words.json").write_text("[]", encoding="utf-8")
+    pipeline._stop_without_caption_filter(ctx, "cut")  # nothing is said: the edit goes on
+    (ctx.work / "words.json").write_text('[{"w": "hello", "t0": 0, "t1": 1}]', encoding="utf-8")
+    pipeline._stop_without_caption_filter(ctx, "transcribe")
+    with pytest.raises(RushesError, match="cannot draw captions"):
+        pipeline._stop_without_caption_filter(ctx, "cut")
+
+
+@pytest.mark.parametrize(
+    ("burn", "events", "can", "burned"),
+    [(True, 1, True, True), (False, 1, True, True), (False, 1, False, False), (True, 0, False, False), (True, 1, False, True)],
+)
+def test_a_short_asks_for_the_caption_filter_only_when_it_draws_one(burn, events, can, burned, ctx_factory, monkeypatch):
+    """`captions.mode = "off"` is what the printed step says: the Short must then be made too."""
+    import pysubs2
+
+    from rushes.stages import shorts
+
+    monkeypatch.setattr(shorts, "ffmpeg_can", lambda name: can)
+    ctx = ctx_factory(**{"captions.burn": burn})
+    subs = pysubs2.SSAFile()
+    subs.events = [pysubs2.SSAEvent(0, 1000, "hello")] * events
+    ass = ctx.w("short1.ass")
+    assert shorts._burned(ctx, subs, ass) == (ass if burned else None) and ass.is_file()
+
+
+def test_a_finished_video_is_not_refused(tmp_path, no_libass, monkeypatch):
+    monkeypatch.setattr(pipeline, "_standing", lambda ctx, stages, names, deps, of=None: {"render"})
+    work = _spoken(tmp_path) / "_rushes" / "talking-head" / "work"
+    work.mkdir(parents=True)
+    (work / "words.json").write_text('[{"w": "hello", "t0": 0, "t1": 1}]', encoding="utf-8")
+    main(["run", str(tmp_path)])
+    assert len(no_libass) == 1
+    assert main(["run", str(tmp_path), "--force"]) == 127 and len(no_libass) == 1
 
 
 @pytest.mark.parametrize(
@@ -390,10 +507,8 @@ def test_doctor_without_ffprobe_fails_as_it_says(monkeypatch, capsys):
     assert "ffprobe" in json.loads(capsys.readouterr().out)["error"]["message"]
 
 
-def test_an_ffmpeg_without_captions_is_said_before_the_work(tmp_path, monkeypatch, capsys):
-    monkeypatch.setattr(firstaid, "need_ffmpeg", lambda: None)
-    monkeypatch.setattr(firstaid, "ffmpeg_can", lambda name: False)
-    assert main(["run", str(tmp_path)]) == 127
+def test_an_ffmpeg_without_captions_is_said_before_the_work(tmp_path, no_libass, capsys):
+    assert main(["run", str(_spoken(tmp_path))]) == 127 and no_libass == []
     err = capsys.readouterr().err
     assert "cannot draw captions" in err and "\nfix: " in err and "captions.mode=off" in err
     assert not (tmp_path / "_rushes").exists()
@@ -413,6 +528,40 @@ def test_a_step_that_misses_the_caption_filter_says_so(ctx_factory, monkeypatch)
 @pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
 def test_ffmpeg_is_asked_for_a_filter():
     assert firstaid.ffmpeg_can("scale") and not firstaid.ffmpeg_can("no-such-filter")
+
+
+@pytest.mark.skipif(not os.path.exists("/dev/full"), reason="needs a file that is always full")
+@pytest.mark.parametrize("how", [{"subtype": "FLOAT", "format": "WAV"}, {"subtype": "PCM_24", "format": "FLAC"}])
+def test_a_sound_that_finds_no_room_says_the_disk_is_full(how):
+    """libsndfile says only "System error." for it."""
+    import numpy as np
+
+    from rushes.media import write_sound
+
+    with pytest.raises(OSError) as e:
+        write_sound("/dev/full", np.random.default_rng(1).random(200_000, "float32"), 48000, **how)
+    plain = firstaid.explain(e.value)
+    assert plain is not None and plain.message == "The disk is full: there is no room left to write /dev/full."
+
+
+def test_a_sound_with_another_fault_keeps_its_own_error(tmp_path):
+    import soundfile as sf
+
+    from rushes.media import write_sound
+
+    with pytest.raises(sf.LibsndfileError):
+        write_sound(tmp_path / "x.wav", [[0.0] * 2000], 48000)  # more channels than a file can have
+    with pytest.raises(OSError) as e:
+        write_sound(tmp_path / "gone" / "x.wav", [0.0], 48000)
+    assert e.value.errno == errno.ENOENT
+
+
+def test_every_sound_is_written_by_the_one_that_knows_why_it_failed():
+    root = Path(firstaid.__file__).parent
+    direct = [
+        f.name for f in root.rglob("*.py") if re.search(r"\bsf\.write\(|\bsoundfile\.write\(", f.read_text(encoding="utf-8"))
+    ]
+    assert direct == ["media.py"]
 
 
 @pytest.mark.skipif(not os.path.exists("/dev/full"), reason="needs a file that is always full")

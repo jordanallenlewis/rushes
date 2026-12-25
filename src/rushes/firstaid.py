@@ -8,18 +8,25 @@ a container or a virtual environment that is not active, where plain ``pip`` wou
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import importlib.util
 import re
 import shutil
+import socket
+import ssl
 import subprocess
 import sys
+import urllib.error
+import urllib.parse
+from http.client import HTTPException, IncompleteRead
 from pathlib import Path
 from typing import Any
 
 from .contract import RushesError
 
 FFMPEG_MIN = 6
+NODE = "Node.js 22.12 or newer"  # to build the studio's pages: hatch_build.py, NODE_MIN
 INSTALL_PAGE = "https://github.com/jordanallenlewis/rushes/blob/main/docs/how-to/install.md"
 ISSUES = "https://github.com/jordanallenlewis/rushes/issues"
 REPORT = f"report it with the lines above: {ISSUES}"
@@ -143,20 +150,53 @@ def full_disk_error(where: Any = None) -> RushesError:
     )
 
 
-def network_error(e: BaseException, url: str = "") -> RushesError | None:
-    """No connection, a certificate this computer does not trust, or a server that said no. None for anything else."""
-    import socket  # noqa: PLC0415 - a command that works never loads these
-    import ssl  # noqa: PLC0415
-    import urllib.error  # noqa: PLC0415
-    import urllib.parse  # noqa: PLC0415
+def _cause(chain: list[BaseException]) -> str:
+    """The system's own words for what went wrong, without its numbers: "Connection refused"."""
+    for x in reversed(chain):  # the innermost error knows most
+        if isinstance(x, urllib.error.URLError) and isinstance(x.reason, BaseException):
+            continue
+        if isinstance(x, (OSError, HTTPException)):
+            said = " ".join(str(getattr(x, "strerror", None) or x).split()) or type(x).__name__
+            return re.sub(r" \(_ssl\.c:\d+\)|^\[(?:Errno|WinError) -?\d+\] ", "", said).rstrip(".")
+    return ""
 
+
+def _proxy(url: str) -> str:
+    """The proxy that stands between this computer and ``url``, without the password that may be in it."""
+    import urllib.request  # noqa: PLC0415
+
+    u = urllib.parse.urlsplit(url)
+    with contextlib.suppress(ValueError, OSError):
+        by = urllib.request.getproxies().get(u.scheme)
+        if by and u.hostname and not urllib.request.proxy_bypass(u.hostname):
+            at = urllib.parse.urlsplit(by if "://" in by else f"//{by}")
+            return f"{at.hostname}:{at.port}" if at.port else str(at.hostname or "")
+    return ""
+
+
+def _certificate(e: ssl.SSLCertVerificationError, host: str) -> RushesError:
+    code, said = getattr(e, "verify_code", 0), getattr(e, "verify_message", "") or ""
+    if code in (9, 10):  # X509_V_ERR_CERT_NOT_YET_VALID, _HAS_EXPIRED: of the server, or of the clock here
+        what = "is not valid yet" if code == 9 else "has expired"
+        fix = "check the date and the time of this computer; if they are right, the server has to repair it: try again later"
+        return RushesError("stage_failed", f"The certificate of {host} {what}.", fix=fix)
+    if code in (62, 64):  # X509_V_ERR_HOSTNAME_MISMATCH, _IP_ADDRESS_MISMATCH
+        fix = "something in this network answers in its place: sign in to the network in a browser, or try another network"
+        return RushesError("stage_failed", f"The certificate that came is not the one of {host}.", fix=fix)
+    fix = "behind a company network, set SSL_CERT_FILE to its certificate file and try again"
+    if sys.platform == "darwin":
+        fix = "with Python from python.org, run 'Install Certificates.command' in its Applications folder; " + fix
+    more = f" ({said})" if said else ""
+    return RushesError("stage_failed", f"This computer does not trust the certificate of {host}{more}.", fix=fix)
+
+
+def network_error(e: BaseException, url: str = "") -> RushesError | None:
+    """No connection, one that broke, a certificate that is not right, or a server that said no: each with the cause as
+    the system words it. None for anything else."""
     chain = _chain(e)
-    host = urllib.parse.urlparse(url).hostname or "the server"
-    if any(isinstance(x, ssl.SSLCertVerificationError) for x in chain):
-        fix = "behind a company network, set SSL_CERT_FILE to its certificate file and try again"
-        if sys.platform == "darwin":
-            fix = "with Python from python.org, run 'Install Certificates.command' in its Applications folder; " + fix
-        return RushesError("stage_failed", f"This computer does not trust the certificate of {host}.", fix=fix)
+    host = urllib.parse.urlsplit(url).hostname or "the server"
+    if bad := next((x for x in chain if isinstance(x, ssl.SSLCertVerificationError)), None):
+        return _certificate(bad, host)
     http = next((x for x in chain if isinstance(x, urllib.error.HTTPError)), None)
     if http is not None:
         if http.code == 429:
@@ -166,14 +206,23 @@ def network_error(e: BaseException, url: str = "") -> RushesError | None:
         else:
             fix = "try again later"
         return RushesError("stage_failed", f"{host} refused the download (HTTP {http.code}).", fix=fix)
-    if any(isinstance(x, (socket.gaierror, ConnectionError, TimeoutError, urllib.error.URLError)) for x in chain):
-        fix = "check the internet connection (and HTTPS_PROXY, if you use a proxy), then run the same command again"
-        return RushesError("stage_failed", f"{host} could not be reached.", fix=fix)
-    return None
+    never = (urllib.error.URLError, socket.gaierror, ConnectionRefusedError)
+    if not any(isinstance(x, (*never, ConnectionError, TimeoutError, IncompleteRead)) for x in chain):
+        return None
+    cause, by = _cause(chain), _proxy(url)
+    way = f" through the proxy {by}" if by else ""
+    if any(isinstance(x, never) for x in chain):
+        said = f"{host} could not be reached{way}"
+        look = f"check the internet connection and the proxy {by} (HTTPS_PROXY)" if by else "check the internet connection"
+    else:
+        said, look = f"The connection to {host}{way} broke", "check the internet connection"
+    message = f"{said}: {cause}." if cause else f"{said}."
+    return RushesError("stage_failed", message, fix=f"{look}, then run the same command again")
 
 
-def explain(e: BaseException) -> RushesError | None:
-    """The plain sentence and the next step for an error that is not Rushes' own fault, or None."""
+def explain(e: BaseException, url: str = "") -> RushesError | None:
+    """The plain sentence and the next step for an error that is not Rushes' own fault, or None. With the ``url`` of a
+    download also a connection that broke, which elsewhere may be one between two parts of Rushes."""
     if disk_full(e):
         return full_disk_error(getattr(e, "filename", None))
     if isinstance(e, FileNotFoundError):
@@ -200,8 +249,8 @@ def explain(e: BaseException) -> RushesError | None:
                 else "use a folder of your own, or give your user the right to write there",
             )
         return None
-    if type(e).__module__ == "urllib.error":  # URLError, HTTPError
-        return network_error(e, str(getattr(e, "url", "") or ""))
+    if url or type(e).__module__ == "urllib.error":  # URLError, HTTPError
+        return network_error(e, url or str(getattr(e, "url", "") or ""))
     return None
 
 

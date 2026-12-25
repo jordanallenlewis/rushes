@@ -38,7 +38,7 @@ cd ..
 ```
 
 In PowerShell write `curl.exe` instead of `curl`: there `curl` alone is another command. Rushes newer than 0.4.0 beta 2 has the take inside:
-`rushes project new my-take --example`. Then make the first video:
+`rushes project example my-take`. Then make the first video:
 
 ```bash
 rushes run my-take --profile talking-head
@@ -68,14 +68,14 @@ pipx install "rushes[serve] @ git+https://github.com/jordanallenlewis/rushes@mai
 ```
 
 This works without Node.js. The command line is complete, but the pages of the studio (`rushes serve`) are made with
-Node.js 22 or newer: without it, the studio shows one page that says how to get them. Installs from PyPI, the container, the
-nightly and the desktop app have the studio inside.
+Node.js 22.12 or newer. Without it, or with an older one, the studio shows one page that says how to get them. Installs
+from PyPI, the nightly and the desktop app have the studio inside.
 
 `RUSHES_UI_BUILD` decides what the build does, for `pip`, `pipx`, `uv` and `uv build` alike:
 
 | Value | What it does |
 |---|---|
-| `auto` (default) | Builds the pages. Without Node.js 22 it uses those already in `ui/dist`, or goes on without, with a warning |
+| `auto` (default) | Builds the pages. Without Node.js 22.12 or newer it uses those already in `ui/dist`, or goes on without, with a warning |
 | `skip` | Leaves the pages out, also with Node.js. The fastest build |
 | `require` | Stops when Node.js is missing. For whoever publishes a build |
 

@@ -50,8 +50,9 @@ from .. import redact as redact_mod
 from ..artifacts import read_artifact, write_artifact
 from ..captions_place import BOX_PAD
 from ..contract import RushesError
+from ..firstaid import ffmpeg_can
 from ..hardware import mezzanine_encoder, mezzanine_pix_fmt
-from ..media import audio_streams, count_frames, fps_rational, output_colour, probe, video_stream
+from ..media import audio_streams, count_frames, fps_rational, output_colour, probe, video_stream, write_sound
 from ..pipeline import MEZZANINE_KEYS, Ctx, StageFailed, mezzanine_writer, stage
 from ..render.compose import (
     Source,
@@ -182,7 +183,7 @@ def short_audio(mix: Path, t0: float, t1: float, dst: Path, target: float, tp: f
     g = solve_gain(x, sr, target, tp)
     y, _ = master_limit(x * np.float32(undb(g)), sr, tp)
     y = y.astype(np.float32)
-    sf.write(str(dst), y, sr, subtype="FLOAT")
+    write_sound(dst, y, sr, subtype="FLOAT")
     return {
         "target": target,
         "gain_db": round(float(g), 2),
@@ -412,6 +413,18 @@ def fit_chunks(
     return out
 
 
+def _burned(ctx: Ctx, subs: pysubs2.SSAFile, ass: Path) -> Path | None:
+    """The caption file a Short burns, or None. Without a caption in it no caption filter is asked for, and with
+    ``captions.burn = false`` an ffmpeg that has none makes the Short without them, not no Short at all."""
+    subs.save(str(ass))
+    if not subs.events:
+        return None
+    if not ctx.p("captions.burn", True) and not ffmpeg_can("ass"):
+        log(f"shorts: WARNING: {ass.stem} has no captions, because this ffmpeg cannot draw them (it has no libass)")
+        return None
+    return ass
+
+
 def short_caption_subs(
     ctx: Ctx,
     T0: float,
@@ -571,7 +584,7 @@ def render_fit(ctx: Ctx, k: int, T0: float, T1: float, aud: Path) -> dict:
     cfg = caption_cfg(ctx, W, H, vertical_captions(ctx))
     ass = ctx.w(f"short{k}.ass")
     rules, rt = reading_rules(cfg["captions"], f), T1 - T0
-    short_caption_subs(ctx, T0, T1, cfg, W, H, sorted(joins), rt, rules=rules).save(str(ass))
+    burned = _burned(ctx, short_caption_subs(ctx, T0, T1, cfg, W, H, sorted(joins), rt, rules=rules), ass)
     intro = _intro_run(ctx, edl, F0, F1)
     fit_boxes, fit_t1 = _fit_redactions(boxes, T0, T1, F0, F1, intro_frame_range(edl), f)
     blur = redact_mod.short_graph(fit_boxes, "bin", "bout", *src_size, T0, fit_t1, fps)
@@ -613,7 +626,8 @@ def render_fit(ctx: Ctx, k: int, T0: float, T1: float, aud: Path) -> dict:
         graph += f";{''.join(labels)}concat=n={len(labels)}:v=1:a=0[joined]"
         last = "joined"
         inputs.append(["-i", src.path])
-    graph += f";[{last}]{ass_filter(ass, burn_fontsdir(ctx, ctx.w(FONTS_DIR)))},format=yuv420p[v]"
+    text = f"{ass_filter(burned, burn_fontsdir(ctx, ctx.w(FONTS_DIR)))}," if burned else ""
+    graph += f";[{last}]{text}format=yuv420p[v]"
     dst = ctx.o(f"short_{k}.mp4")
     frames = F1 - F0
     used = encode(ctx, graph, inputs, aud, fps, frames, dst, colour)
@@ -770,7 +784,7 @@ def render_reframe(ctx: Ctx, k: int, win: dict, S0: int, S1: int, spans: list[di
     rules, rt = reading_rules(cfg["captions"], f), N / f  # cue edges on the Short's own (output) frames
     joins = [c / f for c in cuts if 0 < c < N]  # the edit's cuts inside the Short
     subs = short_caption_subs(ctx, T0, S1 / f, cfg, W, H, joins, rt, rules=rules, cx=band["cx"])
-    subs.save(str(ass))
+    burned = _burned(ctx, subs, ass)
     src_pix = video_stream(probe(rush)).get("pix_fmt")
     enc = mezzanine_encoder("ffv1", mezzanine_pix_fmt(src_pix))
     sources = WindowSources(
@@ -806,7 +820,7 @@ def render_reframe(ctx: Ctx, k: int, win: dict, S0: int, S1: int, spans: list[di
     try:
         for i, w in enumerate(windows):
             dst = rd / f"window_{i:04d}.mkv"
-            compose_window(w, sources, ass, enc, dst)
+            compose_window(w, sources, burned, enc, dst)
             parts.append((dst, w.frames))
         listing = rd / "joined.ffconcat"
         concat_windows(parts, f, listing)

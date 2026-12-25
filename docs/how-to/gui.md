@@ -254,7 +254,7 @@ The version is at the foot of the sidebar. Click it for **Settings, Updates**, w
 ## If the page says the studio is missing
 
 A Rushes from PyPI has the studio inside. A copy made from git without Node.js does not: the page then shows the command to
-get it ([install](install.md#from-git-without-node)). In a source checkout, build it once (Node 22 or newer):
+get it ([install](install.md#from-git-without-node)). In a source checkout, build it once (Node 22.12 or newer):
 
 ```bash
 cd ui && npm ci && npm run build

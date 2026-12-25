@@ -157,7 +157,7 @@ def _whose_project(take: Path, outdir: Path, prof: Any) -> None:
 
 
 def cmd_run(args: argparse.Namespace) -> int:
-    from .pipeline import STAGE_NAMES, Ctx, load_state, run  # noqa: PLC0415
+    from .pipeline import STAGE_NAMES, Ctx, burns_captions, load_state, run  # noqa: PLC0415
 
     mode = getattr(args, "copilot", "off")
     if mode != "off" and (args.tier != "full" or args.only or args.from_ or args.to or args.replay):
@@ -186,12 +186,14 @@ def cmd_run(args: argparse.Namespace) -> int:
         if s and s not in STAGE_NAMES:
             raise RushesError("usage", f"unknown stage {s}; stages: {' '.join(STAGE_NAMES)}", fix="use one of `rushes stages`")
     whole = not (args.from_ or args.to or args.only)
-    burned = prof.get("captions.mode", "running") != "off" and "captions" not in (prof.get("stages.skip") or [])
-    if whole and burned and not firstaid.ffmpeg_can("ass"):
-        raise firstaid.no_captions()  # now, not when everything else is done
     outdir = _outdir(take, prof.name, args.out)
-    _whose_project(take, outdir, prof)
     ctx = Ctx(take=take, outdir=outdir, profile=prof, no_signoff=args.no_signoff, serial=args.serial)
+    no_filter = whole and not firstaid.ffmpeg_can("ass")
+    burned = no_filter and burns_captions(ctx, args.force)
+    if burned:
+        raise firstaid.no_captions()  # now, not when everything else is done
+    ctx._shared["no_caption_filter"] = no_filter and burned is None
+    _whose_project(take, outdir, prof)
     ctx.retry_model = args.retry_model
     # Status loads the saved profile without one-run flags (including the studio's sign-off mode).
     # Compare like with like. Changes to per-take overrides are covered by edits.json itself.
@@ -210,6 +212,9 @@ def cmd_run(args: argparse.Namespace) -> int:
         log(f"profile warning: {w}")
     for w in firstaid.ffmpeg_warnings({"present": True, "version": ffmpeg_version()}):
         log(f"WARNING: {w}")
+    if ctx._shared["no_caption_filter"]:
+        none = firstaid.no_captions()
+        log(f"WARNING: {none.message} If words are found in the recording, this run stops there. fix: {none.fix}")
     _sigterm_interrupts()  # a cancelled run (rushes serve, a process manager) still gets its error + run_end events
     human = not args.json
     if args.events == "-":
@@ -1670,7 +1675,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     own += [m] if own[0] not in (m := models_dir()).parents else []
     L.append("folders of Rushes (cache and models, programs, settings): " + ", ".join(str(p) for p in own))
     if ui_dir(None) is None:
-        L.append(f"studio: its pages are not in this copy. Install Node.js 22 or newer, then: {firstaid.studio_step()}")
+        L.append(f"studio: its pages are not in this copy. Install {firstaid.NODE}, then: {firstaid.studio_step()}")
     L += _verdict(caps, ff_warn, core_missing)
     print(fit("\n".join(L)))
     return EXIT["missing_tool"] if _no_ffmpeg(caps) else 0

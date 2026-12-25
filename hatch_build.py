@@ -16,6 +16,7 @@ with EACCES. A failed npm step names the fix."""
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -23,7 +24,8 @@ from pathlib import Path
 
 from hatchling.builders.hooks.plugin.interface import BuildHookInterface
 
-NODE_MAJOR = 22  # ui/package.json, engines
+NODE_MIN = (22, 12)  # ui/package.json, engines: what the locked build tools start with
+NEED = f"Node.js {'.'.join(map(str, NODE_MIN))} or newer"
 MODES = ("auto", "require", "skip")
 
 
@@ -36,8 +38,8 @@ def find_npm() -> str | None:
         said = subprocess.run([node, "--version"], capture_output=True, text=True, timeout=30).stdout
     except (OSError, subprocess.SubprocessError):
         return None
-    major = said.strip().removeprefix("v").split(".")[0]
-    return npm if major.isdigit() and int(major) >= NODE_MAJOR else None
+    found = re.match(r"v?(\d+)\.(\d+)", said.strip())
+    return npm if found and (int(found[1]), int(found[2])) >= NODE_MIN else None
 
 
 def _warn(text: str) -> None:
@@ -61,19 +63,19 @@ def _npm(npm: str, args: list[str], ui: Path, cache: Path | None) -> None:
     if r.returncode == 0:
         return
     err = (r.stderr or "").strip()
-    eacces = "EACCES" in err or "EPERM" in err
-    where = f"npm_config_cache={cache}" if cache is not None else "npm_config_cache=<a folder you own>"
-    why = (
-        "npm could not write its cache (EACCES: a folder owned by another user, often ~/.npm after an earlier sudo npm)"
-        if eacces
-        else "the web UI build failed"
-    )
+    why, fixes = "the web UI build failed", []
+    if "EACCES" in err or "EPERM" in err:
+        why = "npm could not write its cache (EACCES: a folder owned by another user, often ~/.npm after an earlier sudo npm)"
+        where = f"npm_config_cache={cache}" if cache is not None else "npm_config_cache=<a folder you own>"
+        fixes = [
+            f"build with another npm cache: {where} uv build",
+            "or give ~/.npm back to your user: sudo chown -R $USER ~/.npm",
+        ]
+    fixes.append(f"{'or ' if fixes else ''}install without the studio's pages: RUSHES_UI_BUILD=skip")
     raise RuntimeError(
-        f"npm {' '.join(args)} failed (exit {r.returncode}): {why}.\n"
-        f"  fix: build with another npm cache: {where} uv build\n"
-        "  or give ~/.npm back to your user: sudo chown -R $USER ~/.npm\n"
-        "  or install without the studio's pages: RUSHES_UI_BUILD=skip\n"
-        f"  npm said: {err[-600:]}"
+        f"npm {' '.join(args)} failed (exit {r.returncode}): {why}.\n  fix: "
+        + "\n  ".join(fixes)
+        + f"\n  npm said: {err[-600:]}"
     )
 
 
@@ -91,14 +93,13 @@ def ui_dist(root: Path, *, prebuilt: bool, npm: str | None) -> Path | None:
         return None
     if not prebuilt:
         if not npm:
-            need = f"Node.js {NODE_MAJOR} or newer"
             if mode == "require":
-                raise RuntimeError(f"the studio's pages (ui/) need {need} with npm, and it was not found (RUSHES_UI_BUILD=require)")
+                raise RuntimeError(f"the studio's pages (ui/) need {NEED} with npm, and it was not found (RUSHES_UI_BUILD=require)")
             if (dist / "index.html").is_file():
-                _warn(f"{need} was not found: the studio's pages that were already built in ui/dist are used as they are.")
+                _warn(f"{NEED} was not found: the studio's pages that were already built in ui/dist are used as they are.")
                 return dist
             _warn(
-                f"{need} was not found: installed without the studio (`rushes serve`); everything else works.\n"
+                f"{NEED} was not found: installed without the studio (`rushes serve`); everything else works.\n"
                 "  To get the studio, install Node.js and then this again, or a release (pipx install rushes), which can be older."
             )
             return None

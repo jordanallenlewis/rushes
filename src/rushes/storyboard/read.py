@@ -39,6 +39,7 @@ from ..media import (
     picture_end,
     probe,
     video_stream,
+    write_sound,
 )
 from ..pipeline import Ctx
 from ..source_tags import DROP
@@ -214,7 +215,7 @@ def _refilled(words: list[dict], spans: list[tuple[float, float]], wav: Path, he
     for k, (a, b) in enumerate(holes):
         start = max(0.0, a - 4.0)
         part = wav.with_name(f"again-{k}.wav")
-        sf.write(str(part), x[int(start * rate) : int((b + 2.0) * rate)], rate)
+        write_sound(part, x[int(start * rate) : int((b + 2.0) * rate)], rate)
         try:
             found = [dict(w, t0=round(w["t0"] + start, 3), t1=round(w["t1"] + start, 3)) for w in hear(part)]
         finally:

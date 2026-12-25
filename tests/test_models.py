@@ -1,5 +1,7 @@
 """Hashed model downloads (`rushes models list|fetch|path`): network only in `fetch`, verified, atomic."""
 
+import contextlib
+import errno
 import hashlib
 import http.server
 import json
@@ -143,7 +145,8 @@ def test_what_arrived_stays_for_the_next_command_and_is_said(server, store, wait
     breaks.extend([5000, 0, 0, 0])
     with pytest.raises(RushesError) as e:
         models.fetch("toy", registry=_reg(server))
-    assert "could not be reached" in e.value.message and "the next try goes on from there" in e.value.message
+    assert "The connection to 127.0.0.1 broke" in e.value.message and "the next try goes on from there" in e.value.message
+    assert "could not be reached" not in e.value.message
     assert "run the same command again" in e.value.fix
     with pytest.raises(RushesError):
         models.model_path("toy", registry=_reg(server))  # half a file is no model
@@ -158,6 +161,52 @@ def test_a_slow_line_that_breaks_often_gets_there(server, waits, monkeypatch):
     breaks.extend([2000] * 9)
     assert models.fetch("toy", registry=_reg(server)).read_bytes() == BLOB
     assert waits == [2.0] * 9
+
+
+def test_a_server_that_always_begins_again_is_given_up(server, store, waits, monkeypatch):
+    """It ignores the place asked for and breaks here and there: only more of the file than ever before is a step forward."""
+    monkeypatch.setattr(models, "CHUNK", 1000)
+    resumes[0] = False
+    breaks.extend([1500, 9000] * 50)
+    with pytest.raises(RushesError, match="broke"):
+        models.fetch("toy", registry=_reg(server))
+    assert len(asked) == 5  # 1500, 9000 (a step forward), and three more tries
+
+
+@pytest.mark.parametrize("raised", [PermissionError(13, "Permission denied"), OSError(30, "Read-only file system")])
+def test_a_models_folder_that_cannot_be_written_is_a_failed_download(raised, server, store, monkeypatch):
+    """An edit with `models.auto_fetch_core` goes on without the model after it (`degraded`), so no other error may come."""
+    real = Path.mkdir
+
+    def mkdir(self, *a, **k):
+        if store in (self, *self.parents):
+            raise type(raised)(*raised.args, str(self))
+        return real(self, *a, **k)
+
+    monkeypatch.setattr(Path, "mkdir", mkdir)
+    with pytest.raises(RushesError) as e:
+        models.fetch("toy", registry=_reg(server))
+    assert e.value.kind == "stage_failed" and f"toy: Rushes has no permission to use {store}" in e.value.message
+    assert asked == []
+
+
+def test_a_disk_without_locks_still_gets_its_model(server, store, monkeypatch):
+    @contextlib.contextmanager
+    def none(path):
+        raise OSError(errno.ENOLCK, "No locks available")
+        yield
+
+    monkeypatch.setattr(models, "file_lock", none)
+    assert models.fetch("toy", registry=_reg(server)).read_bytes() == BLOB
+
+
+def test_the_answer_for_programs_says_why_a_download_failed(store, monkeypatch, capsys):
+    from tests.fake_llm import closed_port_url
+
+    monkeypatch.setattr(models, "load", lambda path=None: _core_reg(closed_port_url().removesuffix("/v1")))
+    assert main(["models", "fetch", "--core", "--json"]) == EXIT["stage_failed"]
+    said = json.loads(capsys.readouterr().out)["error"]["message"]
+    assert "127.0.0.1 could not be reached: " in said and "refused" in said
 
 
 def test_a_server_that_cannot_go_on_sends_the_whole_file(server, waits):

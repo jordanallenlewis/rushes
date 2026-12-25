@@ -37,6 +37,7 @@ from ..audiolab import SILENT_FLOOR, dynamics_gates, measure
 from ..edges import click_spans
 from ..failed_checks import check_summary, failed_checks
 from ..gatehelp import explain, failure, plain_detail, track_hint
+from ..media import write_sound
 from ..pipeline import Ctx, StageFailed, stage
 from ..storyboard import follow, pins
 from ..timeline import from_dicts, intro_frame_range, loud_spans, output_fps, words_in_pieces
@@ -254,7 +255,7 @@ def splice(
     for i, n in reversed([(i, n) for i, n in enumerate(gaps) if n]):
         at = sum(round((float(p["src1"]) - float(p["src0"])) * sr) for p in pieces[: i + 1])
         y = np.concatenate((y[:at], np.zeros(n, np.float32), y[at:]))
-    sf.write(str(dst), y, sr, subtype="FLOAT")
+    write_sound(dst, y, sr, subtype="FLOAT")
 
 
 def _insert_timeline_gaps(path: Path, pieces: list[dict]) -> None:
@@ -266,7 +267,7 @@ def _insert_timeline_gaps(path: Path, pieces: list[dict]) -> None:
     for i, n in reversed([(i, n) for i, n in enumerate(gaps) if n]):
         at = sum(round((float(p["src1"]) - float(p["src0"])) * sr) for p in pieces[: i + 1])
         x = np.concatenate((x[:at], np.zeros((n, x.shape[1]), np.float32), x[at:]))
-    sf.write(str(path), x, sr, subtype="FLOAT")
+    write_sound(path, x, sr, subtype="FLOAT")
 
 
 def _insert_intro_audio(
@@ -310,7 +311,7 @@ def _insert_intro_audio(
                 tail = np.repeat(tail.mean(1, keepdims=True), y.shape[1], axis=1)
             theta = (np.arange(count, dtype=np.float32) + 0.5) / count * np.pi / 2
             y[slot : slot + count] = y[slot : slot + count] * np.sin(theta[:, None]) + tail * np.cos(theta[:, None])
-            sf.write(str(tmp), np.clip(y, -1.0, 1.0), sr, subtype="FLOAT")
+            write_sound(tmp, np.clip(y, -1.0, 1.0), sr, subtype="FLOAT")
     put_in_place(tmp, path)
 
 
@@ -333,7 +334,7 @@ def level_voice(path: Path, over: float) -> dict:
     x, leveler = voice_chain.leveler(x, sr, voice_chain.WORK_LUFS)
     x, peaks = voice_chain.peak_catcher(x, sr, over)
     x, tone = voice_chain.tone_match(x, sr, bright)  # last: catching the peaks of vowels lifts the treble too
-    sf.write(str(path), x, sr, subtype="FLOAT")
+    write_sound(path, x, sr, subtype="FLOAT")
     return {"leveler": leveler, "peak_catcher": peaks, "tone_match": tone}
 
 
@@ -357,7 +358,7 @@ def fit_peaks(src: Path, dst: Path, target: float, tp: float, *, cap: bool) -> d
             return fit | {"fits": False, "limited_db": round(g + peak - ceiling, 1)}
         x, taken = voice_chain.master_limit(x * np.float32(voice_chain.undb(g)), sr, ceiling)
         fit["limited_db"] = round(float(taken.max()), 1)
-    sf.write(str(dst), x, sr, subtype="FLOAT")
+    write_sound(dst, x, sr, subtype="FLOAT")
     return fit
 
 
@@ -425,7 +426,7 @@ def _align(ref: Path, out: Path) -> None:
         return
     lag = max(0, lag_samples(x, y, sr, max_lag=_MAX_LAG, both=False))
     y = y[lag : lag + len(x)]
-    sf.write(str(out), np.pad(y, [(0, len(x) - len(y))] + [(0, 0)] * (y.ndim - 1)), sr, subtype="FLOAT")
+    write_sound(out, np.pad(y, [(0, len(x) - len(y))] + [(0, 0)] * (y.ndim - 1)), sr, subtype="FLOAT")
 
 
 def _buses(voice: Path, ctx: Ctx) -> None:
@@ -433,8 +434,8 @@ def _buses(voice: Path, ctx: Ctx) -> None:
     import soundfile as sf  # noqa: PLC0415
 
     x, sr = sf.read(str(voice), dtype="float32")
-    sf.write(ctx.w("voice_bus.wav"), x, sr, subtype="FLOAT")
-    sf.write(ctx.w("fx_bus.wav"), x * 0, sr, subtype="FLOAT")
+    write_sound(ctx.w("voice_bus.wav"), x, sr, subtype="FLOAT")
+    write_sound(ctx.w("fx_bus.wav"), x * 0, sr, subtype="FLOAT")
 
 
 BUSES = ("voice_bus", "fx_bus", "mix")

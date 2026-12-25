@@ -29,7 +29,7 @@ from ..contract import RushesError
 from ..failed_checks import failed_checks
 from ..fonts import BOLD, INTER_DIR, REGULAR
 from ..hardware import EncoderChoice, mezzanine_encoder, mezzanine_pix_fmt
-from ..media import Colour, audio_streams, count_frames, fps_rational, output_colour, probe, video_stream
+from ..media import Colour, audio_streams, count_frames, fps_rational, output_colour, probe, video_stream, write_sound
 from ..pipeline import MEZZANINE_KEYS, Ctx, StageFailed, mezzanine_writer, stage
 from ..render import fastpath, watermark
 from ..render.aside import Framing
@@ -148,7 +148,7 @@ def fill_tail(audio: Path, dst: Path) -> Path:
     dst.parent.mkdir(parents=True, exist_ok=True)
     data, sr = sf.read(audio, dtype="float32", always_2d=True)  # r+ refuses WAVs with a LIST (string) header
     data[start + first :] = tail[first:] + air
-    sf.write(dst, data, sr, subtype=info.subtype, format=info.format)
+    write_sound(dst, data, sr, subtype=info.subtype, format=info.format)
     return dst
 
 

@@ -1109,6 +1109,36 @@ def _stage_done(ctx: Ctx, st: Stage, cache: str, note: str | None = None) -> Non
     ctx.events.done(cache, note=note, nothing_to_do=report.nothing_to_do(ctx, st.name))
 
 
+def burns_captions(ctx: Ctx, force: bool = False) -> bool | None:
+    """Whether a whole run draws captions into the master, asked before it starts, by the rule of the `render` stage.
+    None: the settings want them, but nobody knows yet whether a word is said in the recording."""
+    if not ctx.p("captions.burn", True) or ctx.p("captions.mode", "running") == "off":
+        return False
+    if {"captions", "render"} & set(ctx.p("stages.skip") or []):
+        return False
+    from .stages.transcribe import _sidecar, read_sidecar  # noqa: PLC0415
+
+    words = ctx.outdir / "work" / "words.json"  # not ``ctx.w``: a refused run leaves no folder behind
+    given = words if words.is_file() else _sidecar(ctx.take)
+    try:
+        if given is None or not read_sidecar(given):
+            return None
+    except (OSError, ValueError, KeyError, TypeError):  # the stage that reads it says what is wrong with it
+        return None
+    if force or not words.is_file():
+        return True
+    stages = load_stages()
+    deps = run_graph(ctx, stages, STAGE_NAMES)
+    return "render" not in _standing(ctx, stages, STAGE_NAMES, deps, lambda n: n == "render")
+
+
+def _stop_without_caption_filter(ctx: Ctx, stage: str) -> None:
+    """The run began with an ffmpeg that cannot draw captions and without knowing whether there will be any (the CLI
+    said so). Now the words are there: stop before the long steps, with the transcript kept."""
+    if stage == "cut" and ctx._shared.get("no_caption_filter") and jload(ctx.w("words.json")):
+        raise no_captions()
+
+
 def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
     # every return below emits the terminal event (or run aborts it)
     ctx.events.stage_start(st.name, LAYERS.get(st.name), lane=lane)
@@ -1183,6 +1213,7 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
     heartbeat.start()
     run_token = RUN.set(ctx)  # disclosure checks (rushes.privacy) are made against this run
     try:
+        _stop_without_caption_filter(ctx, st.name)
         st.fn(ctx)
         ok, err, info = True, None, {}
     except RushesError as e:  # StageFailed, EngineError, licence_blocked, ...

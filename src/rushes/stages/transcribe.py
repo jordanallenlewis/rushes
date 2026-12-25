@@ -28,7 +28,7 @@ from .. import signs
 from ..artifacts import read_artifact, write_artifact
 from ..cache import hashes_memo, read_text_shared, rush_hash
 from ..contract import RushesError
-from ..media import holds_nothing
+from ..media import holds_nothing, write_sound
 from ..pipeline import Ctx, StageFailed, stage
 from ..timeline import video_offset_s
 from ..trims import UNALIGNED_TOLD, is_filler, norm
@@ -692,7 +692,7 @@ def _check_transcript(
         with tempfile.TemporaryDirectory(dir=wav.parent) as tmp:
             clip = Path(tmp) / "voice.wav"
             samples, rate = sf.read(wav, start=round(start * 16000), stop=round(end * 16000), dtype="int16")
-            sf.write(clip, samples, rate)
+            write_sound(clip, samples, rate)
             try:
                 if engine == "faster-whisper":
                     new = join_words(faster_whisper(ctx, clip, context=context))

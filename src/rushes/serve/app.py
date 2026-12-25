@@ -3376,9 +3376,9 @@ a{color:var(--link)}
 </style>
 </head><body><main>
 <h1>The studio is not in this copy of Rushes</h1>
-<p>Its pages are made with Node.js, which was not there when this copy was installed. The command line works as always.</p>
+<p>Its pages are made with %NODE% when Rushes is installed, and this copy was made without them. The command line works as always.</p>
 <ol>
-<li>Install <a href="https://nodejs.org/en/download">Node.js 22 or newer</a>.</li>
+<li>Install <a href="https://nodejs.org/en/download">%NODE%</a>.</li>
 <li>In the terminal where Rushes runs, press Ctrl+C.</li>
 <li>Open a new terminal and run this:<pre>%STEP%</pre></li>
 <li>Start <code>rushes serve --open</code> again.</li>
@@ -3392,4 +3392,5 @@ def _placeholder() -> str:
     """The page of an installation without the studio's pages (made from git without Node.js, or a fresh checkout)."""
     why = "" if firstaid.method() == "source" else "Releases have the studio inside, but can be older than this copy."
     page = _PLACEHOLDER.replace("%STEP%", html.escape(firstaid.studio_step())).replace("%WHY%", why)
+    page = page.replace("%NODE%", firstaid.NODE)
     return page.replace("%PAGE%", firstaid.INSTALL_PAGE)

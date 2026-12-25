@@ -19,6 +19,7 @@ progress events.
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import errno
 import hashlib
@@ -28,7 +29,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from http.client import HTTPException
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -191,13 +192,12 @@ def _changed_upstream(f: dict, mid: str, size: str) -> RushesError:
 
 def _download(f: dict, dest: Path, mid: str, progress: Progress | None = None) -> None:
     _check_url(f["url"])
-    part = _part(dest)
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    have = _arrived(dest)
-    if have > f["size"]:
-        part.unlink()
-        have = 0
+    part, have = _part(dest), _arrived(dest)
     try:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        if have > f["size"]:
+            part.unlink()
+            have = 0
         if have < f["size"]:
             _room(f["size"] - have, mid, dest.parent)
             headers = {"user-agent": "rushes-models"} | ({"range": f"bytes={have}-"} if have else {})
@@ -262,33 +262,44 @@ def _download(f: dict, dest: Path, mid: str, progress: Progress | None = None) -
 
 def _failed(e: BaseException, f: dict, dest: Path, mid: str) -> RushesError:
     """One sentence and a next step for a download that did not finish, with what is kept of it."""
-    plain = firstaid.explain(e) or firstaid.network_error(e, f["url"])
+    plain = firstaid.explain(e, f["url"])
     if plain is None:
         plain = RushesError("stage_failed", f"The download failed: {e}", fix="run the same command again")
     here = _arrived(dest)
-    kept = f" {here / 1e6:.0f} of {f['size'] / 1e6:.0f} MB are here and stay; the next try goes on from there." if here else ""
+    kept = f" {here / 1e6:.1f} of {f['size'] / 1e6:.1f} MB are here and stay; the next try goes on from there." if here else ""
     return RushesError(plain.kind, f"{mid}: {plain.message}{kept}", fix=plain.fix)
 
 
 def download(f: dict, dest: Path, mid: str, progress: Progress | None = None) -> None:
     """``_download``, again after a passing network problem. A slow line that breaks now and then gets there: the tries
-    are counted anew whenever one brought the file forward."""
-    n = 0
+    are counted anew whenever more of the file is here than ever before. (More than after the last try is not enough: a
+    server that begins again each time and breaks at varying places would be asked for ever.)"""
+    n, best = 0, _arrived(dest)
     while True:
-        before = _arrived(dest)
         try:
             return _download(f, dest, mid, progress)
         except RushesError as e:
             if not util.passing_network_error(e.__cause__):
                 raise
-            if _arrived(dest) >= before + CHUNK:
+            if (here := _arrived(dest)) >= best + CHUNK:
                 n = 0
+            best = max(best, here)
             if n == len(util.DOWNLOAD_WAITS_S):
                 raise
             wait = util.DOWNLOAD_WAITS_S[n]
             n += 1
             log(f"{e.message} Trying again in {wait:.0f} s ({n} of {len(util.DOWNLOAD_WAITS_S)}).")
         time.sleep(wait)
+
+
+@contextlib.contextmanager
+def _one_at_a_time(lock: Path) -> Iterator[None]:
+    """A second command waits for the first one's file. Where no lock can be had (a folder nobody may write to, a network
+    disk without locks) it goes on without one: `_download` says what is wrong, when something is."""
+    with contextlib.ExitStack() as held:
+        with contextlib.suppress(OSError):
+            held.enter_context(file_lock(lock))
+        yield
 
 
 def fetch(id: str, *, accept_licence: bool = False, registry: list[dict] | None = None, progress: Progress | None = None) -> Path:
@@ -306,7 +317,7 @@ def fetch(id: str, *, accept_licence: bool = False, registry: list[dict] | None 
         )
     pairs = list(zip(_files(m), m["files"], strict=True))
     if not all(_intact(p, f, deep=True) for p, f in pairs):
-        with file_lock(pairs[0][0].parent / ".lock"):  # a second command waits for the first one's file
+        with _one_at_a_time(pairs[0][0].parent / ".lock"):
             for p, f in pairs:
                 if not _intact(p, f, deep=True):
                     download(f, p, id, progress)

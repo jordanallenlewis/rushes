@@ -18,6 +18,7 @@ from pathlib import Path
 import numpy as np
 
 from ..audio.dsp import peak_blocks
+from ..media import write_sound
 from ..util import log
 from . import ff
 
@@ -87,7 +88,7 @@ def hold(video: Path, mix: Path, seconds: float, bitrate: str) -> bool:
             over = np.flatnonzero(got > limit)
             x *= _dips(over, aim / got[over], n, sr)[:, None]
             quieter, out = d / "mix.wav", d / f"{k}{video.suffix}"
-            sf.write(quieter, x, sr, subtype="FLOAT", format="RF64")
+            write_sound(quieter, x, sr, subtype="FLOAT", format="RF64")
 
             copy = [
                 "ffmpeg",
