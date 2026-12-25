@@ -72,7 +72,7 @@
 
 <main id="main">
 <div class="wrap hero">
-  <span class="pill">Open source · Apache-2.0 · pre-alpha</span>
+  <span class="pill">Open source · Apache-2.0 · beta</span>
   <h1>The open-source<br>AI video editor.</h1>
   <p class="sub">A free, open-source video editor that runs AI on your own machine: you steer every edit, or let it run hands-off. It runs on a CPU and is faster with a GPU. It cuts the retakes, fillers and dead air, captions it, levels the sound and checks the result.</p>
   <div class="cta">
@@ -148,7 +148,7 @@
       <ul><li>Runs on CPU, faster on any GPU: NVIDIA, AMD, Intel and Apple are picked per stage.</li>
       <li>Heavy engines (matte, depth, speech-to-text) can run on another machine's GPU over your network.</li>
       <li>After pairing, check what each computer can do and download missing models with its owner’s approval.</li>
-      <li>Footage stays on your machines.</li></ul></div>
+      <li>Footage stays on your machines, unless you choose a hosted AI service or publish.</li></ul></div>
     <div class="card"><h3>Hands-on or hands-off</h3>
       <p><span class="tag">guided</span><span class="tag">hands-on</span><span class="tag">hands-off</span></p>
       <ul><li>Hands-off: the agent does the whole run from your profile.</li>
@@ -164,7 +164,7 @@
 <section id="install"><div class="wrap">
   <div class="kicker">Install</div>
   <h2>Local first.</h2>
-  <p class="lead">Needs Python 3.11+ and FFmpeg on your PATH. Footage never leaves your machine unless you point it at your own GPU worker.</p>
+  <p class="lead">Needs Python 3.11+ and FFmpeg on your PATH. Footage stays on your machine unless you set up something that sends it: your own GPU worker, a hosted AI service or an upload.</p>
   <div class="tabs" role="tablist" aria-label="Install options">
     <button type="button" role="tab" id="t-cpu" aria-controls="p-cpu" aria-selected="true" class="on">CPU</button>
     <button type="button" role="tab" id="t-gpu" aria-controls="p-gpu" aria-selected="false">Local GPU</button>
@@ -180,7 +180,7 @@ rushes run ./my-take --profile talking-head</div>
   <div class="pane" id="p-gpu" role="tabpanel" aria-labelledby="t-gpu" hidden><div class="code"><button type="button" class="copy">Copy</button>pipx install "rushes[asr,align,matte,face,cuda]"
 rushes doctor                 <span class="c"># shows the GPU and the encoders that work</span>
 rushes run ./my-take --profile talking-head --hardware nvidia</div>
-    <p>AMD (ROCm, Vulkan), Intel (QSV, OpenVINO) and Apple (Metal, CoreML) presets work the same way. See the hardware guide.</p></div>
+    <p>AMD (ROCm, Vulkan), Intel (QSV, VAAPI) and Apple (Metal, CoreML) presets work the same way. See the hardware guide.</p></div>
   <div class="pane" id="p-rem" role="tabpanel" aria-labelledby="t-rem" hidden><div class="code"><button type="button" class="copy">Copy</button><span class="c"># on the GPU machine (same Rushes version)</span>
 python -m rushes.worker serve --host GPU_HOST_IP --port 8792 --token-file worker-token \
     --allow-ip THIS_MACHINE_IP --engines matte/birefnet,asr/faster-whisper
@@ -204,7 +204,7 @@ rushes run ./my-take</div>
 <footer><div class="wrap">
   <p>Rushes is created and maintained by <a class="credit-link" href="https://jordanallenlewis.com/?utm_source=rushes-site&utm_medium=footer&utm_campaign=rushes">Jordan Allen Lewis</a>.<br>
   Apache-2.0 · <a href="https://github.com/jordanallenlewis/rushes">Source on GitHub</a> · <a href="https://github.com/jordanallenlewis/rushes/blob/main/LICENSE">Licence</a></p>
-  <p>Pre-alpha: expect rough edges. No analytics, no cookies, no third-party requests.</p>
+  <p>Beta: expect rough edges. No analytics, no cookies, no third-party requests.</p>
 </div></footer>
 <script src="app.js" defer></script>
 </body>
