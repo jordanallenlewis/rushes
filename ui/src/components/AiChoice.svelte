@@ -64,7 +64,7 @@
   const switched = (r: ServiceRow) => !setup && (r.id === 'local' || r.id.startsWith('provider:'));
   const canFlip = (r: ServiceRow) => !saving && data?.own === false && (r.step.kind === 'choose' || r.step.kind === 'model' || r.step.kind === 'test');
   function fixedWhy(r: ServiceRow): string {
-    if (data?.own !== false) return data?.own ? `The profile ${profileName(data.profile)} names its own AI service.` : 'This version of Rushes takes the choice from the profile.';
+    if (data?.own !== false) return data?.own ? `The style ${profileName(data.profile)} names its own AI service.` : 'This version of Rushes takes the choice from the style.';
     return `${r.state}: ${r.step.label.toLowerCase()} first.`;
   }
   async function flip(r: ServiceRow) {
@@ -172,10 +172,10 @@
           <small class="now">Job choices are active. Choosing a single service below replaces them.</small>
         {:else}<small class="now"><strong>{groups.current.name}</strong>{#if groups.current.id !== 'none'}{' · '}{groups.current.detail}{/if}{' · '}{SENDS_TEXT[groups.current.sends]}</small>{/if}
       </div>
-      <a class="btn" href="#/profiles/{encodeURIComponent(data.profile)}" title="Choose another profile in Profiles">Open the profile</a>
+      <a class="btn" href="#/profiles/{encodeURIComponent(data.profile)}" title="Choose another style in Styles">Open the style</a>
     </section>
     <div class="bar"><h3 class="group">Models Rushes can ask</h3><button class="btn ghost" disabled={loading} onclick={load}><Icon name="rerun" size={14} />Check again</button></div>
-    <p class="hint">{#if data.own}The profile {profileName(data.profile)} names its own AI service, so change it in its <span class="mono">[llm]</span> section.{:else}The choice is for every profile that does not name its own.{/if} Rushes never asks for a key or a password.</p>
+    <p class="hint">{#if data.own}The style {profileName(data.profile)} names its own AI service, so change it in its <span class="mono">[llm]</span> section.{:else}The choice is for every style that does not name its own.{/if} Rushes never asks for a key or a password.</p>
   {/if}
   <ul class="rows" class:panel={setup} class:flat={!setup}>{#each shown as r (r.id)}{@render row(r)}{/each}</ul>
   {#if setup}

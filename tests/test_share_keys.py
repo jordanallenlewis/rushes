@@ -19,7 +19,7 @@ def test_every_schema_key_is_in_exactly_one_class_with_a_reason():
         assert rule.cls in ("shared", "local", "never") and len(rule.why) > 10, key
         above = [key.rsplit(".", n)[0] for n in range(1, key.count(".") + 1)]
         assert not any(a in share.RULES for a in above), f"{key} is classified twice: by itself and by a key above it"
-        assert any(leaf == key or leaf.startswith(key + ".") for leaf in LEAVES), f"{key} is not a profile key"
+        assert any(leaf == key or leaf.startswith(key + ".") for leaf in LEAVES), f"{key} is not a style key"
 
 
 def test_every_section_and_key_of_the_schema_is_covered():

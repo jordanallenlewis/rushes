@@ -111,7 +111,7 @@
     const what = confirm; confirm = null;
     try {
       if (what === 'withdraw') { await app.client.styleWithdraw(id); hub.styles = null; app.toast('ok', `${styleName(slug)} is withdrawn. People who have it keep it.`); app.go({ view: 'styles', section: undefined }); }
-      else if (what) { await app.client.post(`api/profiles/${encodeURIComponent(what)}/remove`, { yes: true }); got = ''; await refresh(); app.toast('ok', `${what} is gone from your profiles.`); }
+      else if (what) { await app.client.post(`api/profiles/${encodeURIComponent(what)}/remove`, { yes: true }); got = ''; await refresh(); app.toast('ok', `${what} is gone from your styles.`); }
     } catch (e) { const t = trouble(e); app.toast('error', t.title, t.text); }
   }
   $effect(() => { if (hub.handle) asking = false; });
@@ -123,7 +123,7 @@
   const rows = $derived(compared ? sayChanges(compared.changes, style?.facts) : []);
 </script>
 
-<Toolbar crumbs={[{ label: 'Profiles', href: '#/profiles' }, { label: 'Find a style', href: '#/styles' }, { label: styleName(slug) }]}>
+<Toolbar crumbs={[{ label: 'Styles', href: '#/profiles' }, { label: 'Find a style', href: '#/styles' }, { label: styleName(slug) }]}>
   {#snippet trailing()}<ProjectMenu label="More: sign in, report" items={menu} down />{/snippet}
 </Toolbar>
 
@@ -223,7 +223,7 @@
 
 {#if getting && style}<GetStyle {style} keep={done} taken={profiles.map((p) => p.name)} onclose={() => (getting = false)} ongot={gotIt} />{/if}
 {#if report}<ReportForm style={id} what={report} onclose={() => (report = null)} />{/if}
-{#if confirm}<ConfirmDialog title={confirm === 'withdraw' ? `Withdraw ${styleName(slug)}?` : `Remove ${confirm}?`} message={confirm === 'withdraw' ? 'It leaves the site, with its ratings and comments. People who have it keep it.' : 'It leaves your profiles. Projects you made with it keep their videos.'} confirmLabel={confirm === 'withdraw' ? 'Withdraw' : 'Remove'} cancelLabel="Keep it" destructive onconfirm={() => void confirmed()} oncancel={() => (confirm = null)} />{/if}
+{#if confirm}<ConfirmDialog title={confirm === 'withdraw' ? `Withdraw ${styleName(slug)}?` : `Remove ${confirm}?`} message={confirm === 'withdraw' ? 'It leaves the site, with its ratings and comments. People who have it keep it.' : 'It leaves your styles. Projects you made with it keep their videos.'} confirmLabel={confirm === 'withdraw' ? 'Withdraw' : 'Remove'} cancelLabel="Keep it" destructive onconfirm={() => void confirmed()} oncancel={() => (confirm = null)} />{/if}
 
 <style>
   .page { flex: 1; min-height: 0; overflow: auto; padding: var(--s-7) var(--s-9) var(--s-12); }

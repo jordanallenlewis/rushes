@@ -521,12 +521,12 @@ async function learns(page: Page, s: Board) {
   return bodies;
 }
 
-test('the same answer three times is offered once to the profile, and taken back', async ({ page }) => {
+test('the same answer three times is offered once to the style, and taken back', async ({ page }) => {
   const s = await open(page, { talk: true, board: talked.board, offer });
   const bodies = await learns(page, s);
   await asked(page, 'the same answer in your last 3 videos');
   await shot(page, 'offer');
-  await ask(page).getByRole('button', { name: 'Put it in my profile' }).click();
+  await ask(page).getByRole('button', { name: 'Put it in my style' }).click();
   await expect(page.getByTestId('agent-kept')).toContainText('is now part of my-talking-head');
   await asked(page, 'Who tied the boat to the wall?');
   await shot(page, 'offer-yes');
@@ -536,7 +536,7 @@ test('the same answer three times is offered once to the profile, and taken back
   expect(s.posts).toBe(0); // this video is as it was
 });
 
-test('a profile that asks less says so, and the person’s own choice wins', async ({ page }) => {
+test('a style that asks less says so, and the person’s own choice wins', async ({ page }) => {
   const starts = (name: string) => page.route('**/api/profiles', async (r) => {
     const got = await (await r.fetch()).json();
     got.data = got.data.map((p: { name: string }) => (p.name === 'talking-head' ? { ...p, level: name } : p));
@@ -544,7 +544,7 @@ test('a profile that asks less says so, and the person’s own choice wins', asy
   });
   await starts('hands-off');
   await talk(page);
-  await expect(page.getByTestId('agent-level')).toContainText('This profile starts hands-off. You usually work guided.');
+  await expect(page.getByTestId('agent-level')).toContainText('This style starts hands-off. You usually work guided.');
   await expect(ask(page)).toHaveCount(0);
   await shot(page, 'level');
   await page.getByRole('button', { name: 'Work guided' }).click();

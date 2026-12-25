@@ -254,7 +254,7 @@ def test(cfg: dict[str, Any], service: str) -> dict[str, Any]:
         if not key:
             return {"service": service, "ok": False, "sent": False, "message": f"{env} is not set"}
         if cfg.get("provider") != p.id or not cfg.get("model"):
-            fix = f'set llm.provider = "{p.id}" and llm.model in the profile'
+            fix = f'set llm.provider = "{p.id}" and llm.model in the style'
             return {"service": service, "ok": False, "sent": False, "message": f"no model to ask: {fix}"}
         run = {**cfg, "api_key_env": env}
     timeout = LOCAL_TIMEOUT_S if service == "local" else TEST_TIMEOUT_S

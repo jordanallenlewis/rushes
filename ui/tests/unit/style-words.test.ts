@@ -5,7 +5,7 @@ import { problemsOf, sayChanges, sayCopy, sayFacts, sayValue, styleName, trouble
 import type { Envelope } from '../../src/lib/types';
 
 const facts = { 'cut.max_pause': 0.3, 'captions.burn': true, 'captions.size': 0.11, 'moves.style': 'energetic', 'sound.music': 'none', 'render.width': 1920, 'render.height': 1080 };
-const error = (code: string, status = 409, message = 'the hub said no', more = {}) => new ApiError(status, { rushes_json: 1, command: 'x', ok: false, data: { code, ...more }, error: { kind: 'usage', message, fix: 'rushes profile sign-in' }, warnings: [] } as unknown as Envelope);
+const error = (code: string, status = 409, message = 'the hub said no', more = {}) => new ApiError(status, { rushes_json: 1, command: 'x', ok: false, data: { code, ...more }, error: { kind: 'usage', message, fix: 'rushes style sign-in' }, warnings: [] } as unknown as Envelope);
 
 describe('what a style does, in words', () => {
   it('says the four or five things people notice', () => {
@@ -46,7 +46,7 @@ describe('what went wrong, for a person', () => {
     for (const [code, kind] of [['closed', 'closed'], ['off', 'off'], ['unreachable', 'unreachable'], ['signed_out', 'signed_out'], ['not_found', 'gone'], ['blocked', 'blocked'], ['bad_signature', 'old'], ['daily_limit', 'busy'], ['gone', 'gone'], ['not_listed', 'busy'], ['hub_full', 'busy'], ['busy', 'busy'], ['resting', 'busy'], ['publishing_rests', 'rests'], ['read_only', 'rests'], ['account_again', 'busy'], ['muted', 'you'], ['no_handle', 'you'], ['new_word', 'other']]) {
       const t = trouble(error(code));
       expect(t.kind).toBe(kind);
-      expect(`${t.title} ${t.text}`).not.toMatch(/\bhub\b|rushes profile|undefined/);
+      expect(`${t.title} ${t.text}`).not.toMatch(/\bhub\b|rushes (style|profile)|undefined/);
     }
   });
   it('says that a style was taken down, and never more about why', () => {

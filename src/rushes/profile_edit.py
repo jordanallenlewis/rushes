@@ -31,7 +31,7 @@ def toml_value(v: Any) -> str:
         return '"' + "".join(json.dumps(c)[1:-1] if ord(c) < 0x10000 else f"\\U{ord(c):08x}" for c in v) + '"'
     if isinstance(v, (list, tuple)):
         return "[" + ", ".join(toml_value(x) for x in v) + "]"
-    raise RushesError("usage", f"cannot write {v!r} into a profile", fix="set the value by hand")
+    raise RushesError("usage", f"cannot write {v!r} into a style", fix="set the value by hand")
 
 
 def _flat(d: dict, pre: str = "") -> dict[str, Any]:
@@ -96,10 +96,10 @@ def set_keys(
         raise RushesError(
             "usage",
             f"{ref} is a shared style, and its versions never change",
-            fix=f"make your own: rushes profile new my-style --extends hub:{ref}, then change that",
+            fix=f"make your own: rushes style new my-style --extends hub:{ref}, then change that",
         )
     if shared_file(path):
-        raise RushesError("usage", f"{path.name} is a shared style", fix="import it (rushes profile import), then change yours")
+        raise RushesError("usage", f"{path.name} is a shared style", fix="import it (rushes style import), then change yours")
     text = read_text_shared(path)
     for key, value, provenance in changes:
         text = _edit(path, text, key, value, provenance, lock, effective_locks)

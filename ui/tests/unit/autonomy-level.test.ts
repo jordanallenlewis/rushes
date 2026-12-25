@@ -5,7 +5,7 @@ import { writePref } from '../../src/lib/prefs';
 beforeEach(() => { writePref('rushes.autonomy', ''); writePref('rushes.autonomy.profiles', ''); });
 const rows = [{ name: 'quick', level: 'hands-off' }, { name: 'plain', level: '' }, { name: 'odd', level: 'never' }];
 
-it('takes the choice made with a profile, then the profile, then the last choice', () => {
+it('takes the choice made with a style, then the style, then the last choice', () => {
   const a = new AutonomyState();
   a.know(rows);
   expect([a.of('quick'), a.of('plain'), a.of('odd')]).toEqual(['hands-off', 'guided', 'guided']);
@@ -21,7 +21,7 @@ it('takes the choice made with a profile, then the profile, then the last choice
   expect([later.of('quick'), later.of('plain')]).toEqual(['guided', 'guided']);
 });
 
-it('says it again when the profile changes its level, and not when it asks more', () => {
+it('says it again when the style changes its level, and not when it asks more', () => {
   const a = new AutonomyState();
   a.know(rows);
   a.profile = 'quick';
@@ -34,7 +34,7 @@ it('says it again when the profile changes its level, and not when it asks more'
   expect(a.lowered).toBeNull();
 });
 
-it('is not told what the person just wrote into the profile', () => {
+it('is not told what the person just wrote into the style', () => {
   const a = new AutonomyState();
   a.know(rows);
   a.profile = 'plain';

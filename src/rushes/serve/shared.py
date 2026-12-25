@@ -302,7 +302,7 @@ def routes(
     def _compare(r: Request, b: dict) -> dict:
         profile = _only(b, **{"with": str}).get("with", "")
         if profile not in names():
-            raise RushesError("usage", "that is not the name of a profile", fix="GET /api/profiles lists them")
+            raise RushesError("usage", "that is not the name of a style", fix="GET /api/profiles lists them")
         return hub_styles.compare(style(r), profile, profile_dirs())
 
     @on(STYLE + "/comments", "serve hub comments")
@@ -430,7 +430,7 @@ def routes(
         _only(b, name=str, changes=str, good_for=str, not_for=str, base=int, seen=str, confirm=str)
         profile = r.path_params["profile"]
         if profile not in names():  # a name, never a path
-            raise RushesError("usage", "that is not the name of a profile", fix="GET /api/profiles lists them")
+            raise RushesError("usage", "that is not the name of a style", fix="GET /api/profiles lists them")
         texts = {k: b.get(k) for k in ("changes", "good_for", "not_for", "base")}
         plan = hub_styles.publish(profile, b.get("name"), paths=profile_dirs(), **texts)
         if "seen" not in b:

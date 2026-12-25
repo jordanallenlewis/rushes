@@ -2,7 +2,7 @@
 description = "Narrated video essay with illustrative footage and chapters in the description"
 extends = "base"
 platforms = ["youtube"]
-changelog = ["0.1: initial built-in profile from reference essay measurements"]
+changelog = ["0.1: initial built-in style from reference essay measurements"]
 
 [ingest]
 audio = "*voice*"          # a separate narration file when present; otherwise the main file supplies audio

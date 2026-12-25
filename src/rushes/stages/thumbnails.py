@@ -744,7 +744,7 @@ def _subject_stills(
         record: dict[str, Any] = {"path": written, "accepted": False, "reason": None}
         records.append(record)
         if path is None:
-            record["reason"] = "file not found (a relative path is read beside the profile, then in the take folder)"
+            record["reason"] = "file not found (a relative path is read beside the style, then in the take folder)"
             continue
         ok, why = subject_still.validate(path)
         record["sha256"] = subject_still.sha256_of(path)
@@ -1823,7 +1823,7 @@ def thumbnails(ctx: Ctx) -> None:
         pins.record(ctx, "thumbnails", rows)
 
     if count <= 0:
-        follow("this profile makes no thumbnails (thumbnails.count)")
+        follow("this style makes no thumbnails (thumbnails.count)")
         write_artifact(
             ctx.o("thumbnails.json"),
             "thumbnails",
@@ -1968,7 +1968,7 @@ def thumbnails(ctx: Ctx) -> None:
         elif any(start <= float(idea) <= end for start, end in redacted):
             why_not = "something private is said or shown at that moment"
         elif still_candidates:
-            why_not = "the profile gives its own picture (thumbnails.subject_still)"
+            why_not = "the style gives its own picture (thumbnails.subject_still)"
         else:
             why_not, manual = "", float(idea)
         follow(why_not, **({} if why_not else {"source_t": round(float(idea) + offset, 3)}))

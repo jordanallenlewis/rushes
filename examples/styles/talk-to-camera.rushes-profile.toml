@@ -1,4 +1,4 @@
-# A Rushes style. Needs Rushes 0.4.0 or newer: rushes profile import <this file>
+# A Rushes style. Needs Rushes 0.4.0 or newer: rushes style import <this file>
 description = "One person talking to the camera: steady pace, large amber captions, slow camera drift, music only at the start and the end"
 extends = "builtin:talking-head"
 

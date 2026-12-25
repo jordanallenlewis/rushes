@@ -1025,7 +1025,7 @@ def build(
             why = "ran on an older work/edl.json" if how == "inputs" else "is older than work/edl.json"
             warnings.append(
                 f"{rel} ({stage} stage) {why}: its {what} are marked stale; refresh them with "
-                f"`rushes run <take> --profile <profile> --force --only {stage}`"
+                f"`rushes run <take> --style <style> --force --only {stage}`"
             )
 
     cues = (cap or {}).get("cues")

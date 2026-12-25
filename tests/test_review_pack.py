@@ -966,7 +966,7 @@ def test_stale_uses_the_edl_fingerprint_each_consumer_recorded(tmp_path):
     assert all(x["stale"] for x in p["captions"] + p["graphics"])
     warn = "\n".join(p["warnings"])
     assert "work/captions.json (captions stage) ran on an older work/edl.json" in warn
-    assert "`rushes run <take> --profile <profile> --force --only captions`" in warn
+    assert "`rushes run <take> --style <style> --force --only captions`" in warn
 
 
 def test_older_captions_without_a_cue_list_are_rebuilt_with_a_warning(tmp_path):

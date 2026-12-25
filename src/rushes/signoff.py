@@ -176,7 +176,7 @@ def review_pack_hash(outdir: Path) -> str | None:
 
 def where(ctx: Ctx) -> str:
     """``<take> --profile <name> [--out <run>]``: the arguments that name this run in a fix line."""
-    w = f"{ctx.take} --profile {ctx.profile.name}"
+    w = f"{ctx.take} --style {ctx.profile.name}"
     default = Path(ctx.take) / "_rushes" / ctx.profile.name
     return w if Path(ctx.outdir).resolve() == default.resolve() else f"{w} --out {ctx.outdir}"
 

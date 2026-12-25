@@ -55,7 +55,7 @@ describe('captions band: drag vertically to set captions.position', () => {
     expect(baselineOf([])).toBe(0.879); // the base profile's captions.position
     expect(baselineOf([{}, { placement: {} }])).toBe(0.879);
   });
-  it('follows the finger and stays within the profile range', () => {
+  it('follows the finger and stays within the style range', () => {
     expect(dragBaseline(0.9, -0.2)).toBeCloseTo(0.7, 6);
     expect(dragBaseline(0.9, 0.5)).toBe(BASELINE_MAX);
     expect(dragBaseline(0.2, -0.5)).toBe(BASELINE_MIN);

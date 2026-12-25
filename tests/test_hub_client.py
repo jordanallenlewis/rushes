@@ -55,7 +55,7 @@ def test_switched_off_nothing_is_asked(fake_hub, monkeypatch):
         lambda: hub.style("example/quick-cuts"),
         lambda: hub.poster("example/quick-cuts"),
     ):
-        assert _refused("off", f).fix == "rushes profile hub on"
+        assert _refused("off", f).fix == "rushes style hub on"
     assert fake_hub.asked == []
     settings.write({"hardware.remote": "off"})  # another setting keeps the switch
     assert not hub.enabled()

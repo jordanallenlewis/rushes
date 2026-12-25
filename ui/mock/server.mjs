@@ -452,8 +452,8 @@ CAPS.profile_preview = !argv.includes('--no-profile-preview');
 function takeSet(b) {
   if (!b || typeof b !== 'object' || Array.isArray(b) || !('set' in b)) return { set: {}, rest: b, error: null };
   const { set, ...rest } = b;
-  if (!CAPS.profile_keys) return { error: "unknown profile field 'set'" };
-  if (!set || typeof set !== 'object' || Array.isArray(set)) return { error: 'set must be an object of profile keys' };
+  if (!CAPS.profile_keys) return { error: "unknown style field 'set'" };
+  if (!set || typeof set !== 'object' || Array.isArray(set)) return { error: 'set must be an object of style keys' };
   for (const [key, value] of Object.entries(set)) {
     if (!MOCK_SAFE_SET.has(key)) return { error: `'${key}' is not a key the studio may set` };
     if (!['string', 'number', 'boolean'].includes(typeof value)) return { error: `${key} must be text, a number, or true or false` };
@@ -490,7 +490,7 @@ route('POST', '/api/profile/draft', async (req, res) => {
   const b = await body(req);
   if (!b) return fail(res, 400, 'profile draft', 'usage', 'bad JSON', 'send a JSON body');
   const got = draftOf(b);
-  if (got.error) return fail(res, 400, 'profile draft', 'usage', got.error, 'send an object of profile answers');
+  if (got.error) return fail(res, 400, 'profile draft', 'usage', got.error, 'send an object of style answers');
   send(res, 200, env('profile draft', got.draft));
 });
 route('POST', '/api/profile/save', async (req, res) => {
@@ -502,10 +502,10 @@ route('POST', '/api/profile/save', async (req, res) => {
   if (save.error) return fail(res, 400, 'profile save', 'usage', save.error, 'send answers and overwrite only');
   const { answers } = save;
   const draft = profileDraft(answers);
-  if (draft.errors.length) return fail(res, 400, 'profile save', 'usage', draft.errors[0], 'fix the profile answers and preview them again');
+  if (draft.errors.length) return fail(res, 400, 'profile save', 'usage', draft.errors[0], 'fix the style answers and preview them again');
   const slug = profileSlug(answers.name);
-  if (BUILT_IN.includes(slug)) return fail(res, 409, 'profile save', 'locked', `'${slug}' is a built-in profile`, 'save it under another name');
-  if (mockProfiles.has(slug) && !save.overwrite) return fail(res, 409, 'profile save', 'locked', `Profile '${slug}' already exists`, 'send "overwrite": true to replace it');
+  if (BUILT_IN.includes(slug)) return fail(res, 409, 'profile save', 'locked', `'${slug}' is a built-in style`, 'save it under another name');
+  if (mockProfiles.has(slug) && !save.overwrite) return fail(res, 409, 'profile save', 'locked', `Style '${slug}' already exists`, 'send "overwrite": true to replace it');
   mockProfiles.set(slug, Object.keys(set.set).length ? withSet(draft.toml, set.set) : draft.toml);
   send(res, 200, env('profile save', { path: path.join(ROOT, '.config', 'rushes', 'profiles', `${slug}.toml`), name: slug }));
 });
@@ -519,11 +519,11 @@ route('POST', '/api/profile/preview', async (req, res) => {
   // {"profile": name}: a profile as it is saved; otherwise the answers (and set) of one that is not saved yet
   let stage = 'render';
   if (typeof b.profile === 'string') {
-    if (!BUILT_IN.includes(b.profile) && !mockProfiles.has(b.profile)) return fail(res, 404, 'profile preview', 'missing', `no profile ${b.profile}`, 'choose a profile from the list');
+    if (!BUILT_IN.includes(b.profile) && !mockProfiles.has(b.profile)) return fail(res, 404, 'profile preview', 'missing', `no style ${b.profile}`, 'choose a style from the list');
     if (/^enabled = true$/m.test((mockProfiles.get(b.profile) ?? '').split('[bokeh]')[1]?.split('[')[0] ?? '')) stage = 'bokeh';
   } else {
     const got = draftOf(b);
-    if (got.error || got.draft.errors.length) return fail(res, 400, 'profile preview', 'usage', got.error ?? got.draft.errors[0], 'fix the profile answers');
+    if (got.error || got.draft.errors.length) return fail(res, 400, 'profile preview', 'usage', got.error ?? got.draft.errors[0], 'fix the style answers');
     if (got.set['bokeh.enabled'] === true) stage = 'bokeh';
   }
   const id = `pv-${previews.size + 1}`;
@@ -570,7 +570,7 @@ route('GET', '/api/profiles', (req, res) => {
     gameplay: 'Edits gameplay around the action (on the roadmap).',
     'short-vertical': 'Creates a vertical edit for short-form video.',
   };
-  send(res, 200, env('profile list', [...base.map((name) => ({ name, description: descriptions[name] ?? '' })), ...[...mockProfiles.keys()].map((name) => ({ name, description: abouts.get(name) ?? 'Saved profile' }))]));
+  send(res, 200, env('profile list', [...base.map((name) => ({ name, description: descriptions[name] ?? '' })), ...[...mockProfiles.keys()].map((name) => ({ name, description: abouts.get(name) ?? 'Saved style' }))]));
 });
 route('POST', '/api/takes', async (req, res) => {
   if (NO_NEW) return fail(res, 405, 'serve', 'usage', 'not found', 'update the server to create projects in Studio');
@@ -738,7 +738,7 @@ route('POST', '/api/ai/test', async (req, res) => {
   const out = b.service === 'local'
     ? { ok: true, sent: true, message: 'answered in 0.4 s', reply: 'ready' }
     : b.service === 'openai'
-      ? { ok: false, sent: false, message: 'no model to ask: set llm.provider = "openai" and llm.model in the profile' }
+      ? { ok: false, sent: false, message: 'no model to ask: set llm.provider = "openai" and llm.model in the style' }
       : { ok: false, sent: false, message: 'ANTHROPIC_API_KEY is not set' };
   send(res, 200, env('serve ai test', { service: b.service, profile, ...out }));
 });
@@ -1166,7 +1166,7 @@ function takeOk(res, take, profile = 'talking-head') {
     return false;
   }
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(profile)) {
-    fail(res, 404, 'serve', 'usage', 'bad profile', 'a profile name');
+    fail(res, 404, 'serve', 'usage', 'bad style', 'a style name');
     return false;
   }
   return true;
@@ -1476,9 +1476,9 @@ function feedbackErrors(b, pack = null) {
   for (const k of Object.keys(b)) if (!['schema', 'decisions', 'notes', 'text', 'profile'].includes(k)) errs.push(`unknown key ${k}`);
   // rushes.feedback.profile_errors: per-take profile values, reviewed keys only (the captions band: captions.position)
   if (b.profile !== undefined) {
-    if (!b.profile || typeof b.profile !== 'object' || Array.isArray(b.profile)) errs.push('profile must be an object');
-    else for (const k of Object.keys(b.profile)) if (!MOCK_SAFE_SET.has(k)) errs.push(`profile: ${k}: not a profile key a take may set`);
-    if (typeof b.profile?.['captions.position'] === 'number' && !(b.profile['captions.position'] >= 0.1 && b.profile['captions.position'] <= 0.98)) errs.push('profile: captions.position must be 0.1-0.98');
+    if (!b.profile || typeof b.profile !== 'object' || Array.isArray(b.profile)) errs.push('style must be an object');
+    else for (const k of Object.keys(b.profile)) if (!MOCK_SAFE_SET.has(k)) errs.push(`style: ${k}: not a style key a take may set`);
+    if (typeof b.profile?.['captions.position'] === 'number' && !(b.profile['captions.position'] >= 0.1 && b.profile['captions.position'] <= 0.98)) errs.push('style: captions.position must be 0.1-0.98');
   }
   const seen = new Set();
   if (b.schema !== undefined && b.schema !== 'rushes.feedback/1') errs.push('schema must be rushes.feedback/1');
@@ -1499,7 +1499,7 @@ function feedbackErrors(b, pack = null) {
       if (!given.length || given.some((f) => !allowed.includes(f))) errs.push(`decision ${i}: change ${given.join(',') || '(nothing)'} not taken by ${d.id}`);
       if (d.params && String(d.id).startsWith('overlay:')) {
         const owner = entry?.owner ?? String(d.id).split(':')[1]; // the pack entry's owner, as serve reads it
-        for (const k of Object.keys(d.params)) if (!MOCK_SAFE_SET.has(`${owner}.${k}`)) errs.push(`decision ${i}: ${owner}.${k}: not a profile key a take may set (rushes.setkeys.SAFE_SET_KEYS)`);
+        for (const k of Object.keys(d.params)) if (!MOCK_SAFE_SET.has(`${owner}.${k}`)) errs.push(`decision ${i}: ${owner}.${k}: not a style key a take may set (rushes.setkeys.SAFE_SET_KEYS)`);
       }
       if (String(d.id).startsWith('move:') && 'params' in d) errs.push(...moveParamsErrors(d.params).map((m) => `decision ${i}: ${m}`));
     } else if (given.length) errs.push(`decision ${i}: ${given.join(',')} only go with change`);
@@ -1630,7 +1630,7 @@ route('POST', '/api/takes/{take}/feedback/parse', async (req, res, p, url) => {
   const onScreen = (x) => typeof x.out0 === 'number' && x.out0 <= (b.at ?? -1) && (b.at ?? -1) < x.out1;
   const target = sel ?? all.find((x) => x.id.startsWith('cut:') && onScreen(x));
   if (/^(?:remove|delete|get rid of|cut) (?:this|it|that)$|^take (?:this|it|that) out$/.test(low) && target) return ok([{ decision: { id: target.id, rev: target.rev, action: 'reject' }, say: `Remove ${target.id.startsWith('cut:') ? `piece ${target.n}` : 'it'}`, stage: target.id.startsWith('cut:') ? 'cut' : null, t: target.out0 ?? null }]);
-  send(res, 200, env('feedback parse', { understood: false, via: null, changes: [], text: b.text, message: 'NOT applied: Rushes did not understand this; it understands longer or shorter by some seconds, remove this, put this back, and move the camera or the captions to a place. There is no language model set up ([llm] in the profile) to read it. It stays a note for whoever drives Rushes.' }));
+  send(res, 200, env('feedback parse', { understood: false, via: null, changes: [], text: b.text, message: 'NOT applied: Rushes did not understand this; it understands longer or shorter by some seconds, remove this, put this back, and move the camera or the captions to a place. There is no language model set up ([llm] in the style) to read it. It stays a note for whoever drives Rushes.' }));
 });
 route('GET', '/api/takes/{take}/signoff',(req, res, p, url) => takeOk(res, p.take, prof(url)) && send(res, 200, env('signoff status', signoffData(p.take, prof(url)))));
 route('POST', '/api/takes/{take}/signoff/{group}', async (req, res, p) => {
@@ -1662,7 +1662,7 @@ route('POST', '/api/takes/{take}/keep', async (req, res, p, url) => {
   const answers = b.close ? {} : (b.answers ?? {});
   const written = Object.keys(answers).filter((key) => answers[key] === 'always');
   if (written.length && KEEP_BUILT_IN && !b.name) return fail(res, 400, 'keep', 'usage', `${prof(url)} is built in, so it is not changed`, 'save a copy under a name of your own');
-  if (b.name === 'taken') return fail(res, 400, 'keep', 'usage', 'there is already a profile named taken', 'choose another name');
+  if (b.name === 'taken') return fail(res, 400, 'keep', 'usage', 'there is already a style named taken', 'choose another name');
   keepAnswers.set(k, { ...(keepAnswers.get(k) ?? {}), ...answers });
   send(res, 200, env('keep', { profile: b.name ?? prof(url), file: null, written, undo: written.length && !b.name ? 1 : null, answers }));
 });
@@ -1737,7 +1737,7 @@ route('GET', '/media/{take}/{profile}/live/{file}', (req, res, p) => {
 route('GET', '/api/takes/{take}/compare', (req, res, p, url) => {
   if (!takeOk(res, p.take, prof(url))) return;
   const why = 'the stage pictures (work/mezz) are removed once the master passes QA';
-  const fix = `rushes run ${p.take} --profile ${prof(url)} --force --only skin bokeh --set render.keep_mezzanine=true`;
+  const fix = `rushes run ${p.take} --style ${prof(url)} --force --only skin bokeh --set render.keep_mezzanine=true`;
   const run = { only: ['skin', 'bokeh'], force: true, set: ['render.keep_mezzanine=true'] };
   send(res, 200, env('serve compare', { stages: [{ stage: 'skin', ok: false, why, fix, run }, { stage: 'bokeh', ok: true }, { stage: 'render', ok: true }] }));
 });
@@ -1749,7 +1749,7 @@ route('GET', '/media/{take}/{profile}/beforeafter/{stage}', (req, res, p, url) =
   const f = path.join(dir, `${p.stage}-${viewName}.png`);
   if (p.stage === 'skin')
     // The mock's skin pictures stand for a real run whose passed master removed work/mezz: answer as the server does.
-    return fail(res, 404, 'serve media', 'usage', 'no skin picture for piece 3: the stage pictures (work/mezz) are removed once the master passes QA', 'rushes run <take> --profile talking-head --force --only skin bokeh --set render.keep_mezzanine=true');
+    return fail(res, 404, 'serve media', 'usage', 'no skin picture for piece 3: the stage pictures (work/mezz) are removed once the master passes QA', 'rushes run <take> --style talking-head --force --only skin bokeh --set render.keep_mezzanine=true');
   if (!exists(f)) return fail(res, 404, 'serve media', 'usage', `no picture for ${p.stage}`, 'stages with a picture: skin, bokeh, render');
   sendFile(req, res, f);
 });

@@ -51,7 +51,7 @@ def render(body: dict, paths: list[str]) -> tuple[float, dict]:
         try:
             profile, _, _ = profile_builder.draft_profile(body["answers"], body.get("set"))
         except profile_builder.ProfileBuilderError as e:
-            raise RushesError("usage", str(e), fix="check the profile answers and reviewed keys") from e
+            raise RushesError("usage", str(e), fix="check the style answers and reviewed keys") from e
 
     # The gold square is the moving subject in scripts/make_sample_take.py.
     x, y = int(280 + 200 * math.sin(1.8 / 3)), int(140 + 60 * math.cos(1.8 / 2))

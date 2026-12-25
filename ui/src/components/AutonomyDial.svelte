@@ -3,7 +3,7 @@
   import { autonomy, type Autonomy } from '../lib/autonomy.svelte';
   const opts: { v: Autonomy; label: string; hint: string }[] = [
     { v: 'hands-off', label: 'Hands-off', hint: 'The agent runs everything to the end; you can still watch and review every choice.' },
-    { v: 'guided', label: 'Guided', hint: 'The profile decides where the run stops for you.' },
+    { v: 'guided', label: 'Guided', hint: 'The style decides where the run stops for you.' },
     { v: 'hands-on', label: 'Hands-on', hint: 'The render waits until you sign off the cut, the look and the package.' },
   ];
   // Hands-on needs a serve that takes `signoff: true` (capabilities.signoff); without it the run is guided.

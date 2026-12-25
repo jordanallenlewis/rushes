@@ -48,8 +48,8 @@ def target(prof: Any) -> Path:
     if BUILTIN.resolve() in path.parents:
         raise RushesError(
             "usage",
-            f"{prof.name} is a built-in profile, and a proposal is written only into your own profile",
-            fix=f"make your own: rushes profile new my-{prof.name} --extends {prof.name}, then propose for it",
+            f"{prof.name} is a built-in style, and a proposal is written only into your own style",
+            fix=f"make your own: rushes style new my-{prof.name} --extends {prof.name}, then propose for it",
         )
     return path
 

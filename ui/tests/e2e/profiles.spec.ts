@@ -5,14 +5,14 @@ import { faint } from './util';
 
 test.use({ viewport: { width: 1600, height: 900 } });
 
-const list = (page: Page) => page.getByRole('navigation', { name: 'Profiles' });
+const list = (page: Page) => page.getByRole('navigation', { name: 'Styles' });
 const entry = (page: Page, id: string) => page.locator(`[data-profile="${id}"]`);
-const style = (page: Page) => page.getByRole('complementary', { name: 'Style' });
+const style = (page: Page) => page.getByRole('complementary', { name: 'Sliders' });
 const macro = (page: Page, id: string) => page.locator(`[data-macro="${id}"]`);
 const slider = (page: Page, label: string) => style(page).getByRole('slider', { name: label, exact: true });
 const word = (page: Page, id: string) => macro(page, id).getByTestId('macro-word');
 const status = (page: Page) => page.getByTestId('profile-status');
-const dialog = (page: Page) => page.getByRole('dialog', { name: 'Save profile as' });
+const dialog = (page: Page) => page.getByRole('dialog', { name: 'Save style as' });
 const names = (page: Page) => page.evaluate(() => fetch('api/profiles').then((r) => r.json()).then((b: { data: { name: string }[] }) => b.data.map((p) => p.name)));
 /** An older serve: the same contract without some capabilities. */
 const without = (page: Page, ...caps: string[]) =>
@@ -38,7 +38,7 @@ const saveAs = async (page: Page, name: string, button: 'Save' | 'Replace' = 'Sa
   await expect(dialog(page)).toBeHidden();
 };
 
-test('the built-in profiles are listed and are never changed in place', async ({ page }) => {
+test('the built-in styles are listed and are never changed in place', async ({ page }) => {
   const saves: Request[] = [];
   page.on('request', (r) => { if (r.url().includes('/api/profile/save')) saves.push(r); });
   await open(page);
@@ -72,7 +72,7 @@ test('the built-in profiles are listed and are never changed in place', async ({
   await list(page).getByRole('button', { name: /^Vlog copy/ }).click();
   await page.getByRole('button', { name: 'Save as…' }).click();
   await dialog(page).getByLabel('Name').fill('Vlog');
-  await expect(dialog(page).getByRole('status')).toContainText('built-in profile’s name');
+  await expect(dialog(page).getByRole('status')).toContainText('built-in style’s name');
   await expect(dialog(page).getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
   await page.keyboard.press('Enter');
   expect(saves).toHaveLength(0);
@@ -88,7 +88,7 @@ test('the built-in profiles are listed and are never changed in place', async ({
   expect(await names(page)).toEqual(before);
 });
 
-test('moving a slider writes the keys the profile builder writes', async ({ page }) => {
+test('moving a slider writes the keys the style builder writes', async ({ page }) => {
   await duplicate(page, 'talking-head');
   await slider(page, 'Pacing').press('ArrowRight');
   await slider(page, 'Captions').press('End');
@@ -197,17 +197,17 @@ test('the sample renders again after a change, with its progress shown until it 
   await expect(page.locator('#pf-stage')).toHaveAttribute('aria-busy', 'false');
 });
 
-test('build from questions: the answers and the sliders are one profile, and saving is asked for', async ({ page }) => {
+test('build from questions: the answers and the sliders are one style, and saving is asked for', async ({ page }) => {
   await open(page);
   await page.getByRole('button', { name: 'Build from questions' }).click();
   await expect(page.getByRole('tab', { name: 'Questions' })).toHaveAttribute('aria-selected', 'true');
-  const form = page.getByRole('form', { name: 'The profile builder’s questions' });
+  const form = page.getByRole('form', { name: 'The style builder’s questions' });
   await expect(form.locator('[data-question]')).toHaveCount(19);
-  await expect(form.getByLabel('Profile name', { exact: true })).toHaveValue('My Channel');
-  await form.getByLabel('Profile name', { exact: true }).fill('Field Notes');
-  await form.getByLabel('Profile name', { exact: true }).press('Tab');
+  await expect(form.getByLabel('Style name', { exact: true })).toHaveValue('My Channel');
+  await form.getByLabel('Style name', { exact: true }).fill('Field Notes');
+  await form.getByLabel('Style name', { exact: true }).press('Tab');
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Field Notes');
-  await form.getByLabel('Base profile', { exact: true }).selectOption('screen-tutorial');
+  await form.getByLabel('Base style', { exact: true }).selectOption('screen-tutorial');
   await form.getByLabel('Pacing', { exact: true }).selectOption('tight');
   await expect(word(page, 'pacing')).toHaveText('Tight');
   await slider(page, 'Room sound').press('Home');
@@ -252,7 +252,7 @@ test('build from questions: the answers and the sliders are one profile, and sav
   // saving under the name it has says that it replaces the file
   await slider(page, 'Pacing').press('Home');
   await page.getByRole('button', { name: 'Save as…' }).click();
-  await expect(dialog(page).getByRole('status')).toContainText('A profile named field-notes exists. Saving replaces it.');
+  await expect(dialog(page).getByRole('status')).toContainText('A style named field-notes exists. Saving replaces it.');
   const sent = page.waitForRequest((r) => r.url().includes('/api/profile/save'));
   await dialog(page).getByRole('button', { name: 'Replace', exact: true }).click();
   expect(((await sent).postDataJSON() as { overwrite: boolean }).overwrite).toBe(true);
@@ -263,11 +263,13 @@ test('build from questions: the answers and the sliders are one profile, and sav
 test('the screen is reachable and usable from the keyboard', async ({ page }) => {
   await page.goto('#/');
   await page.keyboard.press('Control+k');
-  await page.getByRole('combobox', { name: 'Command' }).fill('profiles style');
-  await expect(page.getByRole('dialog', { name: 'Command palette' }).getByRole('option').first()).toHaveText(/Profiles: the style of your videos/);
+  for (const words of ['styles how', 'profiles']) { // the second: what the page was called before
+    await page.getByRole('combobox', { name: 'Command' }).fill(words);
+    await expect(page.getByRole('dialog', { name: 'Command palette' }).getByRole('option').first()).toHaveText(/Styles: how your videos look and sound/);
+  }
   await page.keyboard.press('Enter');
   await expect(page).toHaveURL(/#\/profiles$/);
-  await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Profiles' })).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Styles' })).toHaveAttribute('aria-current', 'page');
   // the list moves with the arrow keys
   await entry(page, 'talking-head').getByRole('button').focus();
   await page.keyboard.press('ArrowDown');
@@ -281,9 +283,9 @@ test('the screen is reachable and usable from the keyboard', async ({ page }) =>
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Screen tutorial');  // a copy stops when the selection moves
   // duplicate from the palette, move a slider, wipe the sample, save and cancel
   await page.keyboard.press('Control+k');
-  await page.getByRole('combobox', { name: 'Command' }).fill('duplicate profile');
+  await page.getByRole('combobox', { name: 'Command' }).fill('duplicate style');
   // offered once the profile just selected has loaded
-  await expect(page.getByRole('dialog', { name: 'Command palette' }).getByRole('option').first()).toHaveText(/Duplicate this profile/);
+  await expect(page.getByRole('dialog', { name: 'Command palette' }).getByRole('option').first()).toHaveText(/Duplicate this style/);
   await page.keyboard.press('Enter');
   await expect(status(page)).toContainText('Not saved yet');
   await slider(page, 'Graphics').focus();
@@ -307,7 +309,7 @@ test('the screen is reachable and usable from the keyboard', async ({ page }) =>
   const named = await page.locator('#app [data-command]:visible').evaluateAll((els) => [...new Set(els.map((e) => e.getAttribute('data-command')!))]);
   expect(named).toEqual(expect.arrayContaining(['profiles.new', 'profiles.save', 'profiles.revert', 'profiles.keys', 'panel.inspector']));
   await page.keyboard.press('Control+k');
-  await page.getByRole('combobox', { name: 'Command' }).fill('profile');
+  await page.getByRole('combobox', { name: 'Command' }).fill('style');
   const listed = await page.getByRole('dialog', { name: 'Command palette' }).locator('[data-command]').evaluateAll((els) => els.map((e) => e.getAttribute('data-command')));
   for (const id of ['profiles.new', 'profiles.save', 'profiles.keys']) expect(listed).toContain(id);
 });
@@ -319,7 +321,7 @@ test('an older Rushes: answers only, no sample, and the keys to write by hand', 
   await expect(page.getByTestId('profile-sample')).toHaveCount(0);
   for (const label of ['Pacing', 'Captions', 'Room sound']) await expect(slider(page, label)).toBeEnabled();
   for (const label of ['Camera motion', 'Look', 'Graphics']) await expect(slider(page, label)).toBeDisabled();
-  await expect(macro(page, 'camera')).toContainText('takes this from the profile’s file');
+  await expect(macro(page, 'camera')).toContainText('takes this from the style’s file');
   const keys = style(page).getByRole('switch', { name: /^Show keys/ });
   if ((await keys.getAttribute('aria-checked')) !== 'true') await keys.click();
   await expect(style(page).getByRole('group', { name: 'Keys of Camera motion' })).toContainText('moves.style');
@@ -336,18 +338,18 @@ test('an older Rushes: answers only, no sample, and the keys to write by hand', 
   await expect(page.getByRole('heading', { name: 'No sample from here yet' })).toBeVisible();
 });
 
-test('a profile says which AI service it uses, and opens the settings for it', async ({ page }) => {
+test('a style says which AI service it uses, and opens the settings for it', async ({ page }) => {
   await open(page, 'podcast-2cam');
   await expect(style(page).getByTestId('profile-ai')).toContainText('Sends');
-  await style(page).getByRole('button', { name: 'AI services for this profile' }).click();
+  await style(page).getByRole('button', { name: 'AI services for this style' }).click();
   await expect(page).toHaveURL(/#\/settings\/ai$/);
   await expect(page.locator('#current-title')).toHaveText('In use for Two-camera podcast');
-  await page.getByRole('link', { name: 'Open the profile' }).click();
+  await page.getByRole('link', { name: 'Open the style' }).click();
   await expect(page).toHaveURL(/#\/profiles\/podcast-2cam$/);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Two-camera podcast');
 });
 
-test('duplicate starts with typed values from the selected profile', async ({ page }) => {
+test('duplicate starts with typed values from the selected style', async ({ page }) => {
   const values = {
     'cut.max_pause': 0.41, 'cut.pre_roll': 0.11, 'cut.post_roll': 0.17, 'cut.max_cuts_per_min': 19,
     'captions.position': 0.72, 'captions.style': 'highlight', 'captions.highlight': 'both',
@@ -369,11 +371,11 @@ test('duplicate starts with typed values from the selected profile', async ({ pa
   });
 });
 
-test('on a phone the profile sits under the picker, at the full width', async ({ page }) => {
+test('on a phone the style sits under the picker, at the full width', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('#/profiles/vlog');
   const at = await page.getByRole('heading', { name: 'Vlog', exact: true }).boundingBox();
-  const picker = page.getByRole('combobox', { name: 'Profile', exact: true });
+  const picker = page.getByRole('combobox', { name: 'Style', exact: true });
   await expect(picker).toBeVisible();
   const above = await picker.boundingBox();
   expect(at!.y).toBeGreaterThanOrEqual(above!.y + above!.height);
@@ -381,7 +383,7 @@ test('on a phone the profile sits under the picker, at the full width', async ({
   expect(at!.width).toBeGreaterThan(20);
 });
 
-test('what a profile asks is seen and changed where the profile is edited', async ({ page }) => {
+test('what a style asks is seen and changed where the style is edited', async ({ page }) => {
   await page.route('**/api/contract', async (route) => {
     const doc = await (await route.fetch()).json();
     doc.data.serve.capabilities.style = true;
@@ -405,7 +407,7 @@ test('what a profile asks is seen and changed where the profile is edited', asyn
   });
   await duplicate(page, 'vlog');
   await saveAs(page, 'asks-me');
-  await page.getByRole('tab', { name: 'Style' }).click();
+  await page.getByRole('tab', { name: 'Details' }).click();
   const box = page.getByRole('region', { name: 'What it asks you' });
   await expect(box).toContainText('Your answers, not asked any more');
   const cdp = await page.context().newCDPSession(page);
@@ -421,7 +423,7 @@ test('what a profile asks is seen and changed where the profile is edited', asyn
   await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: false });
   await page.setViewportSize({ width: 1600, height: 900 });
   await box.getByLabel('How much it asks at first').selectOption('Hands-on');
-  await expect(page.getByText('Videos of this profile start hands-on. What you choose in a project wins.')).toBeVisible();
+  await expect(page.getByText('Videos of this style start hands-on. What you choose in a project wins.')).toBeVisible();
   await box.getByRole('button', { name: 'Ask me again: Sound' }).click();
   await expect(page.getByText('Sound: you are asked again.')).toBeVisible();
   await expect(box).not.toContainText('Your answers');

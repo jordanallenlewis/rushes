@@ -38,7 +38,7 @@ WEIGHTS = {
 }
 WHY = {
     "needs_pick": "a note here needs you to pick what it meant",
-    "blocked": "a note here is blocked by a locked profile key",
+    "blocked": "a note here is blocked by a locked style key",
     "no_target": "a note here found nothing on screen to change",
     "not_understood": "a note here was not understood",
     "note_seam": "a note cut or restored speech here: check the new join",

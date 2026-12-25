@@ -31,7 +31,7 @@
           },
           "tier": {
             "type": "string",
-            "description": "Who proposed it: local, hosted, rules, folder, profile or neutral."
+            "description": "Who proposed it: local, hosted, rules, folder, `profile` (the style file) or neutral."
           },
           "source": {
             "type": "string",

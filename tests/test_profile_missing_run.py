@@ -34,7 +34,7 @@ def test_finished_run_reads_without_its_profile(take, argv):
     missing = env["data"]["profile_missing"]
     assert missing["profile"] == "gone-profile"
     assert "not installed" in missing["message"]
-    assert "gone-profile.toml" in missing["fix"] and "--profile-path" in missing["fix"]
+    assert "gone-profile.toml" in missing["fix"] and "--style-path" in missing["fix"]
 
 
 def test_status_reads_the_run_folder(take):
@@ -57,7 +57,7 @@ def test_unknown_profile_without_a_run_still_fails(tmp_path):
     t.mkdir()
     env, rc = call(["status", str(t), "--profile", "gone-profile"])
     assert rc != 0 and env["error"]["kind"] == "profile_invalid"
-    assert "no profile named 'gone-profile'" in env["error"]["message"]
+    assert "no style named 'gone-profile'" in env["error"]["message"]  # style_word: the old name
 
 
 def test_a_broken_installed_profile_is_not_hidden(take, tmp_path):

@@ -135,7 +135,7 @@ def test_the_broll_step_shows_the_approved_file_and_not_the_profiles(tmp_path):
     f = _frames(out / "out" / "master.mp4")
     mid = f[(spans[0]["f0"] + spans[0]["f1"]) // 2][20:-20, 20:-20].reshape(-1, 3).mean(0)
     assert mid[1] > 100 and mid[0] < 60 and mid[2] < 60, "the approved green clip is in the film"
-    assert _is("blue", f[round(4.0 * 30)]), "the profile's own clip is not"
+    assert _is("blue", f[round(4.0 * 30)]), "the style's own clip is not"
 
 
 def _ctx_of(out, take, tmp_path):

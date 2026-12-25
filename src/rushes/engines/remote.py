@@ -2763,7 +2763,7 @@ def doctor_probe(env: Mapping[str, str] = os.environ, *, remote: str = "auto", w
         return RemoteStatus("none")
     shown = display_url(url)
     if remote == "off":
-        return RemoteStatus("off", 'hardware.remote = "off" in the profile', worker=shown)
+        return RemoteStatus("off", 'hardware.remote = "off" in the style', worker=shown)
     try:
         cfg = config_from_env(env)
     except ValueError:

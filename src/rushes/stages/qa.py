@@ -4529,7 +4529,7 @@ def plugin_terms(licence: str, flags: list[str], own: str = "") -> str:
     """The qa.json terms line of a plugin: its licence, registry flags and the terms its manifest states (``own``)."""
     extra = f" (flags: {', '.join(flags)})" if flags else ""
     return (
-        f"{licence}{extra}: an out-of-process plugin the profile opted in to with plugins.allow; not part of Rushes "
+        f"{licence}{extra}: an out-of-process plugin the style opted in to with plugins.allow; not part of Rushes "
         "and not distributed with it. Its own licence governs its use and its output: read it before publishing or "
         "commercial use." + (f" The plugin states: {own}" if own else "")
     )

@@ -185,7 +185,7 @@
           },
           "params": {
             "type": "object",
-            "description": "Safe owner profile values that can override this review decision."
+            "description": "Safe owner style values that can override this review decision."
           },
           "broll": {
             "type": "string",

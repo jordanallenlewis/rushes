@@ -195,7 +195,7 @@ def message(name: str) -> str:
 
 
 def fix(name: str) -> str:
-    return f"turn on what makes {name!r} in the profile, or remove {name!r} from {KEY}"
+    return f"turn on what makes {name!r} in the style, or remove {name!r} from {KEY}"
 
 
 def write(outdir: Path, names: list[str], tools: list[dict] | None = None) -> dict:

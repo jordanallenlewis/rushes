@@ -158,7 +158,7 @@ def test_picture_delay_override_wins_and_is_recorded_without_a_probe(tmp_path, m
     assert ing["video_delays"]["main"] == {
         "video_delay_ms": 250.0,
         "source": "override",
-        "reason": "profile override",
+        "reason": "style override",
     }
 
 

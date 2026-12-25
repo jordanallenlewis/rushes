@@ -374,7 +374,7 @@
 {/if}
 {#if enabled || target}
   <form onsubmit={e => { e.preventDefault(); submit(); }}>
-    {#if readOnly}<small>Choose an installed profile to send messages.</small>{/if}
+    {#if readOnly}<small>Choose an installed style to send messages.</small>{/if}
     {#if noService && !target}<small>Choose a service in Settings for questions.</small>{/if}
     {#if enabled && active && !during}<small>Changes wait until this run ends</small>{/if}
     {#if point}

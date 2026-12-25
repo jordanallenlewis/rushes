@@ -39,11 +39,11 @@ const noProject = (take: string): LoadError => ({ title: `No project called ${ta
  * at a missing file names that file, and any other fault shows the reason the server gives. */
 export function profileProblem(profile: string, e: ApiError): LoadError {
   const file = e.envelope?.error?.file?.split(/[\\/]/).pop();
-  if (file) return { title: `The brand file ${file} is missing`, text: `The profile ${profile} uses it. ${e.fix}` };
-  const gone = /^no (?:built-in )?profile named '([^']+)'|^the shared style (\S+) is not on this computer/.exec(e.message);
+  if (file) return { title: `The brand file ${file} is missing`, text: `The style ${profile} uses it. ${e.fix}` };
+  const gone = /^no (?:built-in )?(?:style|profile) named '([^']+)'|^the shared style (\S+) is not on this computer/.exec(e.message);
   const name = gone?.[1] ?? gone?.[2]; // another name: a profile this one builds on
-  if (name && (profile === name || profile.endsWith(`:${name}`))) return { title: `No profile called ${profile}`, text: 'It may have been renamed or deleted. Open the project from the list to use the profile it was made with.' };
-  return { title: `The profile ${profile} cannot be used`, text: e.message };
+  if (name && (profile === name || profile.endsWith(`:${name}`))) return { title: `No style called ${profile}`, text: 'It may have been renamed or deleted. Open the project from the list to use the style it was made with.' };
+  return { title: `The style ${profile} cannot be used`, text: e.message };
 }
 
 export class Session {

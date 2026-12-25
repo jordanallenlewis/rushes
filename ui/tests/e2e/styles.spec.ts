@@ -7,7 +7,7 @@ const list = (page: Page) => page.getByTestId('style-list');
 const tile = (page: Page, id: string) => page.locator(`[data-style="${id}"]`);
 test.beforeEach(async ({ page }) => { await set(page, { reset: true }); });
 
-test('from Profiles to a style that moves, by mouse and by keyboard, and nothing loads before', async ({ page }) => {
+test('from the Styles page to a shared one that moves, by mouse and by keyboard, and nothing loads before', async ({ page }) => {
   const asked: string[] = []; page.on('request', (r) => asked.push(r.url()));
   await page.goto('#/profiles');
   await page.getByRole('link', { name: 'Find more styles' }).press('Enter'); // no pointer, or it may rest on a tile
@@ -79,7 +79,7 @@ test('with nothing shared the page asks for the first style, and has nothing to 
   await expect(first).toContainText('Nobody has shared one here yet');
   await expect(page.getByRole('searchbox')).toHaveCount(0);
   await expect(page.getByRole('group', { name: 'Kind of video' })).toHaveCount(0);
-  await first.getByRole('link', { name: 'Open your profiles' }).click();
+  await first.getByRole('link', { name: /^Open your (styles|profiles)$/ }).click();
   await expect(page).toHaveURL(/#\/profiles$/);
 });
 
@@ -98,7 +98,7 @@ test('a person without styles: yours says how, another says so', async ({ page }
   await set(page, { handle: 'morning-light' });
   await page.goto('#/styles/@morning-light');
   await expect(page.getByRole('heading', { name: 'You share no style yet' })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Open your profiles' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Open your styles' })).toBeVisible();
   await page.goto('#/styles/@nobody-here');
   await expect(page.getByRole('heading', { name: 'nobody-here shares no style right now' })).toBeVisible();
 });
@@ -207,10 +207,10 @@ test('a style for a new project: found, got and picked there', async ({ page }) 
   await expect(page.getByLabel('compared with').locator('option:checked')).toHaveText('Vlog, chosen now');
   await page.getByRole('button', { name: 'Get this style' }).click();
   const dialog = page.getByRole('dialog', { name: 'Get Quick cuts' });
-  await expect(dialog.getByLabel('Name in your profiles')).toBeFocused();
-  await dialog.getByLabel('Name in your profiles').fill('talking-head');
+  await expect(dialog.getByLabel(/^Name in your (styles|profiles)$/)).toBeFocused();
+  await dialog.getByLabel(/^Name in your (styles|profiles)$/).fill('talking-head');
   await expect(dialog.getByRole('button', { name: 'Get this style' })).toBeDisabled();
-  await dialog.getByLabel('Name in your profiles').fill('My fast one');
+  await dialog.getByLabel(/^Name in your (styles|profiles)$/).fill('My fast one');
   await dialog.getByRole('button', { name: 'Get this style' }).click();
   await page.getByRole('button', { name: 'Use it for sample-take' }).click();
   await expect(page.getByRole('radio', { name: /My Fast One/ })).toBeChecked();
@@ -255,7 +255,7 @@ test('an update shows what it changes, keeps your changes, and one click goes ba
   await page.goto('#/profiles/fast');
   await expect(page.getByRole('link', { name: 'Its shared style' })).toBeVisible();
   await page.waitForTimeout(500);
-  expect(asked, 'opening Profiles asks the site nothing (SECURITY.md)').toEqual([]);
+  expect(asked, 'opening Styles asks the site nothing (SECURITY.md)').toEqual([]);
   await page.getByRole('button', { name: 'Check for updates' }).click();
   await page.getByRole('link', { name: 'See the update' }).click();
   const yours = page.getByTestId('style-yours');

@@ -88,7 +88,7 @@ test.describe('New project, the last step', () => {
       await page.getByRole('button', { name: 'Continue' }).click();
       await expect(page.getByRole('heading', { name: 'Ready to start' })).toBeVisible();
       const rows = page.locator('.summary > div');
-      await expect(rows.locator('dt')).toHaveText(['Project', 'Footage', 'Profile', 'How often to ask', 'Co-pilot']);
+      await expect(rows.locator('dt')).toHaveText(['Project', 'Footage', 'Style', 'How often to ask', 'Co-pilot']);
       for (const row of await rows.all()) await onScreen(row);
       await onScreen(page.getByRole('button', { name: 'Start run' }));
       if (phone) for (const b of await page.locator('.summary button, .summary select').all()) expect((await touchable(b)).h).toBeGreaterThanOrEqual(44);
@@ -116,7 +116,7 @@ test.describe('New project, the last step', () => {
     const ready = page.getByRole('heading', { name: 'Ready to start' });
     await expect(ready).toBeVisible();
 
-    await page.getByRole('button', { name: 'Change the profile' }).click();
+    await page.getByRole('button', { name: 'Change the style' }).click();
     await page.getByRole('radio', { name: /Screen tutorial/ }).check();
     await page.getByRole('button', { name: 'Continue' }).click();
     await expect(ready).toBeFocused();
@@ -172,7 +172,7 @@ const LABELS: [string, string, string[]][] = [
   ['the sidebar', '#/settings', ['.sidebar nav > .row .txt']],
   ['the devices', '#/hardware', ['.drow .name', '.drow .kind', '.drow .meter .num', '.drow .temp', '.drow .warn', '.toolbar .c']],
   ['the outputs', '#/take/sample-take/talking-head/outputs', ['.olist .name']],
-  ['the profiles', '#/profiles', ['.pick .name', '.status .state']],
+  ['the styles', '#/profiles', ['.pick .name', '.status .state']],
   ['the decision counts', review, ['.dl .tally', '.dl .filters button']],
   ['the shortcuts', '#/settings/shortcuts', ['.srow .title']],
 ];
@@ -197,7 +197,7 @@ for (const [what, path, selectors] of LABELS) {
   });
 }
 
-test.describe('New project, a profile that asks less than usual', () => {
+test.describe('New project, a style that asks less than usual', () => {
   for (const [width, height] of SIZES) {
     test(`says so in the list, and one press takes the usual level, at ${width} x ${height}`, async ({ browser }, info) => {
       const phone = width === 390;
@@ -212,7 +212,7 @@ test.describe('New project, a profile that asks less than usual', () => {
       await page.getByRole('button', { name: 'Continue' }).click();
       const row = page.locator('.summary > div').filter({ hasText: 'How often to ask' });
       await expect(row).toContainText('Hands-off');
-      await expect(row).toContainText('This profile starts hands-off. You usually work guided.');
+      await expect(row).toContainText('This style starts hands-off. You usually work guided.');
       await expect(row.getByRole('button', { name: 'Change how often to ask' })).toBeVisible();
       for (const each of await page.locator('.summary > div').all()) await onScreen(each);
       await onScreen(page.getByRole('button', { name: 'Start run' }));
@@ -222,7 +222,7 @@ test.describe('New project, a profile that asks less than usual', () => {
       if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/new-lowered-${width}.png` });
       await row.getByRole('button', { name: 'Work guided' }).click();
       await expect(row).toContainText('Guided');
-      await expect(row).not.toContainText('This profile starts');
+      await expect(row).not.toContainText('This style starts');
       if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/new-${width}.png` });
       await context.close();
     });

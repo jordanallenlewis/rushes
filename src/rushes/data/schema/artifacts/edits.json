@@ -634,7 +634,7 @@
       "propertyNames": {
         "pattern": "^[a-z_]+(\\.[a-z0-9_]+)+$"
       },
-      "description": "per-take profile values ({\"<dotted key>\": value}), layered after --set; checked like a profile"
+      "description": "per-take style values ({\"<dotted key>\": value}), layered after --set; checked like a style"
     },
     "broll": {
       "type": "array",

@@ -566,7 +566,7 @@ def plan(
                 if ic["read_measured_s"] > 0 and ic["read_declared"]:
                     cand["length"] += (
                         f"; its picture measures a read time of {ic['read_measured_s']:g} s,"
-                        f" the profile's min_read_s {ic['min_read_s']:g} s wins"
+                        f" the style's min_read_s {ic['min_read_s']:g} s wins"
                     )
                 cand |= {"min_on_screen_s": round(floor, 3), "floor_f": round(floor * fps)}
                 if floor > max(ic["max_s"], need) + 1e-9:

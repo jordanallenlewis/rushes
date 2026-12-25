@@ -111,7 +111,7 @@ def _open(ref: str, notes: list[str]) -> Here:
 def blocked(ref: str, why: str) -> HubError:
     return HubError(
         "blocked", f"{ref} was blocked by the people who run the hub: {why or 'no reason given'}",
-        "choose another style: rushes profile search", "profile_invalid",
+        "choose another style: rushes style search", "profile_invalid",
     )  # fmt: skip
 
 
@@ -234,7 +234,7 @@ def _facts(here: Here) -> tuple[dict[str, Any], list[str]]:
         f"{ref}, version {version}, by {author}",
         *([f"  {text}"] if text else []),
         f"  licence {table['licence']}: anyone may use and change it; made with Rushes {table['made_with']}",
-        f"  builds on the built-in profile {data['extends']}" + (f"; made from {data['parent']}" if data["parent"] else ""),
+        f"  builds on the built-in style {data['extends']}" + (f"; made from {data['parent']}" if data["parent"] else ""),
         f"It changes {len(rows)} setting{'s' * (len(rows) != 1)}:",
         *(f"  {r['label']}: {say(r['value'])} (usually {say(r['usual'])})" for r in rows),
     ]
@@ -287,7 +287,7 @@ def _new_file(name: str) -> Path:
     f = folder / f"{name}.toml"
     if f.exists() or f.is_symlink():
         raise RushesError(
-            "usage", f"you have a profile {name} already", fix="give another name at the end of the command, or update that one"
+            "usage", f"you have a style {name} already", fix="give another name at the end of the command, or update that one"
         )
     return f
 
@@ -298,7 +298,7 @@ def _create(f: Path, text: str) -> dict[str, Any]:
         with open(f, "xb") as h:  # never over a file that came in between
             h.write(text.encode())
     except FileExistsError:
-        raise RushesError("usage", f"you have a profile {f.stem} already", fix="choose another name") from None
+        raise RushesError("usage", f"you have a style {f.stem} already", fix="choose another name") from None
     try:
         P.load(str(f))
     except BaseException:
@@ -331,8 +331,8 @@ def _my_file(name: str) -> tuple[Path, str]:
     if name not in have:
         raise RushesError(
             "usage",
-            f"{share.clean(name)[:80]!r} is not a profile of yours that builds on a shared style",
-            fix=f"yours are: {', '.join(have)}" if have else "get one first: rushes profile search",
+            f"{share.clean(name)[:80]!r} is not a style you got from a shared one",
+            fix=f"yours are: {', '.join(have)}" if have else "get one first: rushes style search",
         )
     return user_profiles_dir() / f"{name}.toml", have[name]
 
@@ -349,13 +349,13 @@ def get(text: str, name: str | None = None) -> Plan:
     here = bring(text)
     data, lines = _facts(here)
     body = (
-        f"# Your changes go below and win over the shared style. New version: rushes profile update {f.stem}\n"
+        f"# Your changes go below and win over the shared style. New version: rushes style update {f.stem}\n"
         f'description = "{_described(here.name)}"\n'
         f'extends = "{P.HUB}{here.name}"\n'
     )
     return Plan(
         data | {"profile": f.stem, "file": str(f), "done": False},
-        [*lines, f"It becomes your profile {f.stem}. Nothing else of yours changes."],
+        [*lines, f"It becomes your style {f.stem}. Nothing else of yours changes."],
         f"get it as {f.stem}?",
         lambda: _create(f, body),
     )
@@ -455,14 +455,14 @@ def _repoint(f: Path, old: str, new: str, why: str = "") -> dict[str, Any]:
         raise RushesError(
             "usage", f"{f.name} is laid out in a way Rushes cannot change", fix=f'write extends = "hub:{new}" by hand'
         )
-    H.snapshot(f, why or f"before rushes profile update to {new}")
+    H.snapshot(f, why or f"before rushes style update to {new}")
     _write(f, text)
     try:
         P.load(str(f))
     except BaseException:
         _write(f, before.decode("utf-8"))
         raise
-    return {"back": f"rushes profile restore {f.stem}@{len(H.versions(f))}"}
+    return {"back": f"rushes style restore {f.stem}@{len(H.versions(f))}"}
 
 
 def before(name: str) -> int | None:
@@ -486,7 +486,7 @@ def back(name: str) -> dict[str, Any]:
     f, full = _my_file(name)
     n = before(name)
     if n is None:
-        raise RushesError("usage", f"there is no older version of {name} to go back to", fix=f"rushes profile history {name}")
+        raise RushesError("usage", f"there is no older version of {name} to go back to", fix=f"rushes style history {name}")
     ref = full.rpartition("@")[0]
     _repoint(f, full, f"{ref}@{n}", f"before going back to {ref}@{n}")
     return {"profile": name, "style": ref, "from": int(full.rpartition("@")[2]), "version": n, "done": True}
@@ -537,7 +537,7 @@ def remove(text: str) -> Plan:
         if f is None or not f.is_file():
             raise RushesError("usage", f"{ref}{f'@{version}' if version else ''} is not on this computer", fix="name its version")
         if users := [k for k, v in mine().items() if v == full]:
-            raise RushesError("usage", f"your profile {users[0]} builds on it", fix=f"rushes profile remove {users[0]}")
+            raise RushesError("usage", f"your style {users[0]} builds on it", fix=f"rushes style remove {users[0]}")
 
         def drop() -> dict[str, Any]:
             for x in (f, f.with_suffix(".lock.json"), f.with_suffix(".sha256"), _receipt(full)):
@@ -551,12 +551,12 @@ def remove(text: str) -> Plan:
     own = _own_settings(f)
 
     def delete() -> dict[str, Any]:
-        kept = H.snapshot(f, "before rushes profile remove")
+        kept = H.snapshot(f, "before rushes style remove")
         f.unlink()
         return {"kept": str(kept) if kept else None}
 
-    lines = [f"Your profile {text} ({full}) is deleted. Finished videos and their folders stay."]
-    lines += [f"You changed these in it: {', '.join(own)}. A copy stays in the profile's history."] if own else []
+    lines = [f"Your style {text} ({full}) is deleted. Finished videos and their folders stay."]
+    lines += [f"You changed these in it: {', '.join(own)}. A copy stays in the style's history."] if own else []
     return Plan({"profile": text, "style": full.rpartition("@")[0], "yours": own, "file": str(f), "done": False}, lines, "delete it?", delete)  # fmt: skip
 
 
@@ -570,7 +570,7 @@ def warnings(prof: P.Profile) -> list[str]:
         if why is not None:
             names = [k for k, v in mine().items() if v == ref]
             name = prof.name if prof.name in names else names[0] if names else ""
-            todo = f"rushes profile update {name}, or rushes profile remove {name}" if name else "use another style"
+            todo = f"rushes style update {name}, or rushes style remove {name}" if name else "use another style"
             out.append(f"the shared style {ref} was blocked by the people who run the hub ({why}). It still works here: {todo}")
     return out
 
@@ -726,7 +726,7 @@ def _send(ref: str, body: dict[str, Any], values: dict[str, Any], profile: str) 
     if not public:
         note = "it could not be read back yet: look at its page"
     elif public != values:
-        note = f"the hub shows other settings than you sent: look at its page, or rushes profile withdraw {ref}"
+        note = f"the hub shows other settings than you sent: look at its page, or rushes style withdraw {ref}"
     return {"created": d.get("created") is True, "page": f"{hub.address()}/styles/{ref}", "note": note}
 
 

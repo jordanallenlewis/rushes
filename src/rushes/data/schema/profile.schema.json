@@ -1,7 +1,7 @@
 {
  "$schema": "https://json-schema.org/draft/2020-12/schema",
  "$id": "https://rushes.dev/schema/profile.json",
- "title": "Rushes profile",
+ "title": "Rushes style",
  "type": "object",
  "additionalProperties": {
   "type": "object",
@@ -21,19 +21,19 @@
  "properties": {
   "name": {
    "type": "string",
-   "description": "Profile name (defaults to the file name)."
+   "description": "Style name (defaults to the file name)."
   },
   "description": {
    "type": "string",
-   "description": "One line: what kind of video this profile is for."
+   "description": "One line: what kind of video this style is for."
   },
   "extends": {
    "type": "string",
-   "description": "Profile this one builds on; only differences need to be written. Tables keyed by entry name (broll.inserts, graphics.callouts, graphics.links, lint.proper, style.targets) merge by entry: an entry replaces the parent's entry of that name, an empty entry removes it (docs/profiles.md)."
+   "description": "Style this one builds on; only differences need to be written. Tables keyed by entry name (broll.inserts, graphics.callouts, graphics.links, lint.proper, style.targets) merge by entry: an entry replaces the parent's entry of that name, an empty entry removes it (docs/profiles.md)."
   },
   "brand": {
    "type": "string",
-   "description": "Path to a brand.toml (fonts, colours, logo, links), relative to this profile file."
+   "description": "Path to a brand.toml (fonts, colours, logo, links), relative to this style file."
   },
   "platforms": {
    "type": "array",
@@ -51,21 +51,21 @@
   },
   "locks": {
    "type": "array",
-   "description": "Keys the creator settled for every video (an \"always\" note writes one); profile explain marks them [locked].",
+   "description": "Keys the creator settled for every video (an \"always\" note writes one); style explain marks them [locked].",
    "items": {
     "type": "string"
    }
   },
   "provenance": {
    "type": "object",
-   "description": "Where imported values came from: dotted key -> source (written by rushes style import; profile explain shows it).",
+   "description": "Where imported values came from: dotted key -> source (written by rushes style import; style explain shows it).",
    "additionalProperties": {
     "type": "string"
    }
   },
   "share": {
    "type": "object",
-   "description": "Written by rushes profile export: what a shared style is and where it came from (docs/reference/shared-styles.md). No stage reads it.",
+   "description": "Written by rushes style export: what a shared style is and where it came from (docs/reference/shared-styles.md). No stage reads it.",
    "additionalProperties": false,
    "properties": {
     "format": {
@@ -82,7 +82,7 @@
     },
     "schema": {
      "type": "integer",
-     "description": "Version of the profile settings."
+     "description": "Version of the style settings."
     },
     "made_with": {
      "type": "string",
@@ -215,7 +215,7 @@
     },
     "remote": {
      "type": "string",
-     "description": "Remote GPU worker (docs/remote-workers.md): auto uses the worker named by RUSHES_REMOTE_URL when one is set; off keeps every engine on this machine, whatever the environment says; on = you chose that worker: it is used whatever hardware.accel says about this machine, and hardware.missing applies when it does not answer. The URL and token stay in environment variables, never in a profile.",
+     "description": "Remote GPU worker (docs/remote-workers.md): auto uses the worker named by RUSHES_REMOTE_URL when one is set; off keeps every engine on this machine, whatever the environment says; on = you chose that worker: it is used whatever hardware.accel says about this machine, and hardware.missing applies when it does not answer. The URL and token stay in environment variables, never in a style.",
      "enum": [
       "auto",
       "on",
@@ -579,7 +579,7 @@
     },
     "cam_as_main_when_alone": {
      "type": "boolean",
-     "description": "Use a file matched by ingest.cam as the main video when it is the take's only non-B-roll video. Off by default so profiles that require gameplay or screen footage still fail when only a camera file exists."
+     "description": "Use a file matched by ingest.cam as the main video when it is the take's only non-B-roll video. Off by default so styles that require gameplay or screen footage still fail when only a camera file exists."
     },
     "audio": {
      "type": "string",
@@ -1604,7 +1604,7 @@
     },
     "peak_dip_db": {
      "type": "number",
-     "description": "Dip the music bed (audio.music or the soundscape's) this many dB over the 1.5 s before the top-salience moment (the kept sentence with the highest work/salience.json score, at least 0.5), back over 0.5 s once it lands; qa reports the measured dip as bed_dip_before_peak_db. 0 = off; 3-15 = on (music profiles use 8).",
+     "description": "Dip the music bed (audio.music or the soundscape's) this many dB over the 1.5 s before the top-salience moment (the kept sentence with the highest work/salience.json score, at least 0.5), back over 0.5 s once it lands; qa reports the measured dip as bed_dip_before_peak_db. 0 = off; 3-15 = on (music styles use 8).",
      "anyOf": [
       {
        "const": 0
@@ -3876,7 +3876,7 @@
       },
       "font": {
        "type": "string",
-       "description": "anton or inter (bundled), a font file (relative to the profile), or an installed family (fontconfig). Empty: the brand font when set, else Anton (Inter for thin)."
+       "description": "anton or inter (bundled), a font file (relative to the style), or an installed family (fontconfig). Empty: the brand font when set, else Anton (Inter for thin)."
       },
       "position": {
        "type": "string",
@@ -3953,7 +3953,7 @@
     },
     "subject_still": {
      "type": "array",
-     "description": "One or more approved stills of the presenter (a deliberate thumbnail photo: good expression, even light). Each is checked like a video frame (face found, eyes open and to camera, mouth closed or smiling, sharp face, room for the whole head, size) and, when it passes, is used ahead of the take's frames; one that fails is left out and the reason is recorded in out/thumbnails.json. Relative paths are read beside the profile, then in the take folder. The face is never generated or reshaped.",
+     "description": "One or more approved stills of the presenter (a deliberate thumbnail photo: good expression, even light). Each is checked like a video frame (face found, eyes open and to camera, mouth closed or smiling, sharp face, room for the whole head, size) and, when it passes, is used ahead of the take's frames; one that fails is left out and the reason is recorded in out/thumbnails.json. Relative paths are read beside the style, then in the take folder. The face is never generated or reshaped.",
      "items": {
       "type": "string",
       "minLength": 1
@@ -4189,7 +4189,7 @@
     },
     "storyboard": {
      "type": "string",
-     "description": "Whether the storyboard is approved before the edit is made. ask: only the light steps (reading the recordings and the words) run until a person approved it. auto: the profile approves it once the full words are there. off: nobody is asked. An approved storyboard is followed in each case, and the finished video is checked against it. An agent can neither approve nor change this.",
+     "description": "Whether the storyboard is approved before the edit is made. ask: only the light steps (reading the recordings and the words) run until a person approved it. auto: the style approves it once the full words are there. off: nobody is asked. An approved storyboard is followed in each case, and the finished video is checked against it. An agent can neither approve nor change this.",
      "enum": [
       "ask",
       "auto",
@@ -4198,7 +4198,7 @@
     },
     "level": {
      "type": "string",
-     "description": "How much the studio asks when a video of this profile is started: hands-off (it decides and writes down why), guided (at most two questions) or hands-on (one thing at a time). What you choose in the studio wins. Empty = the level you chose last. It is yours alone: a shared style never holds it, and the command line does not read it.",
+     "description": "How much the studio asks when a video of this style is started: hands-off (it decides and writes down why), guided (at most two questions) or hands-on (one thing at a time). What you choose in the studio wins. Empty = the level you chose last. It is yours alone: a shared style never holds it, and the command line does not read it.",
      "enum": [
       "",
       "hands-off",
@@ -4214,12 +4214,12 @@
    "properties": {
     "notes": {
      "type": "string",
-     "description": "Your house style in plain words (\"tight cuts, big bold captions, no music\"). `rushes profile notes <profile>` maps it onto profile values and shows each mapping (docs/how-to/house-style.md); kept with the profile so it can be mapped again after an upgrade. Read by no stage. Empty = none.",
+     "description": "Your house style in plain words (\"tight cuts, big bold captions, no music\"). `rushes style notes <style>` maps it onto style values and shows each mapping (docs/how-to/house-style.md); kept with the style so it can be mapped again after an upgrade. Read by no stage. Empty = none.",
      "maxLength": 8000
     },
     "choose": {
      "type": "array",
-     "description": "Profile keys a model may set per take (`rushes feedback apply --propose`), within the schema's bounds; every other key stays as the profile sets it. Keys in locks never. Empty = every key a take may set (rushes.setkeys.SAFE_SET_KEYS).",
+     "description": "Style keys a model may set per take (`rushes feedback apply --propose`), within the schema's bounds; every other key stays as the style sets it. Keys in locks never. Empty = every key a take may set (rushes.setkeys.SAFE_SET_KEYS).",
      "items": {
       "type": "string"
      }
@@ -4356,7 +4356,7 @@
     },
     "api_key_env": {
      "type": "string",
-     "description": "Environment variable holding the API key (never put keys in profiles).",
+     "description": "Environment variable holding the API key (never put keys in styles).",
      "x-rushes-connection": true
     },
     "timeout": {

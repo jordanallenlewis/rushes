@@ -76,7 +76,7 @@ describe('Agent conversation', () => {
 // Stage subjects and reasons from the decision stream, including declined options.
 it.each([
   ['Keep the second attempt', 'complete sentence and steadier pace', 'I kept the second take because you finished the sentence and spoke more steadily.'],
-  ['Shorten pauses longer than 0.6 s', "the talking-head profile's pacing; keeps breaths", 'I shortened pauses longer than 0.6 s. I left room for natural breaths.'],
+  ['Shorten pauses longer than 0.6 s', "the talking-head style's pacing; keeps breaths", 'I shortened pauses longer than 0.6 s. I left room for natural breaths.'],
   ['Push in to 112% at 0:12', 'covers the jump cut at 12.40 s', 'I zoomed in at 0:12 to hide the cut.'],
   ['punch-in at 3.00 s: none of them', 'no punch-in: no visible jump to cover (3 px): the flow carries it', 'I skipped the zoom at 0:03 because the cut was already smooth.'],
   ['push-in at 2.00 s: kind push-in', "push-in toward a point: 'it matters'; 10% over 2.0 s toward the face", 'I zoomed in at 0:02 to draw attention to this part.'],

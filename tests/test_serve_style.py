@@ -35,7 +35,7 @@ def test_notes_propose_then_write_into_the_users_profile(root):
     doc = tomllib.loads((root / "profiles" / "mine.toml").read_text())
     assert r.json()["ok"] and doc["sound"]["music"] == "none" and "cut" not in doc
     hist = c.get("/api/profiles/mine/history", headers=AUTH).json()["data"]["versions"]
-    assert len(hist) == 1 and hist[0]["reason"].startswith("rushes profile notes --write")
+    assert len(hist) == 1 and hist[0]["reason"].startswith("rushes style notes --write")
 
 
 def test_approved_rows_are_saved_exactly_and_only_with_write(root):

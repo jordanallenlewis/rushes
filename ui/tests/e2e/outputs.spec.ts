@@ -66,7 +66,7 @@ test('outputs: a list of what the run made; the selected one is shown, exported 
   await expect(page.getByRole('tab', { name: /Outputs/ })).toHaveAttribute('aria-selected', 'true');
 });
 
-test('run switcher: every run of the take with its profile, status and time, newest first (#16)', async ({ page }) => {
+test('run switcher: every run of the take with its style, status and time, newest first (#16)', async ({ page }) => {
   // The fixture runs are dated 2026-12-08/09; past 7 days the label turns into a date. Pin the clock so it reads "ago".
   await page.clock.install({ time: new Date('2026-12-10T12:00:00Z') });
   await page.goto('#/take/sample-take/talking-head/run');

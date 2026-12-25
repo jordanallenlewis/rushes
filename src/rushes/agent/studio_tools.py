@@ -337,7 +337,7 @@ _ALL = [
     ),
     StudioTool(
         "rushes_styles",
-        "The styles (profiles). list: those on this computer. explain: what each setting of one is, its value and where it comes "
+        "The editing styles. list: those on this computer. explain: what each setting of one is, its value and where it comes "
         "from (keys: only these). history: its earlier versions. search and look: styles other people share; the person adds one.",
         "profile",
         {

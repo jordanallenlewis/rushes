@@ -21,13 +21,13 @@
     },
     "profile_values": {
       "type": "object",
-      "description": "Effective dotted profile values for reproducible commands derived from this run.",
+      "description": "Effective dotted style values for reproducible commands derived from this run.",
       "additionalProperties": true
     },
     "shared_styles": {
       "type": "array",
       "items": { "type": "string" },
-      "description": "Shared styles the profile is built from, handle/name@version, nearest first; absent when there is none."
+      "description": "Shared styles this one is built from, handle/name@version, nearest first; absent when there is none."
     },
     "created": {
       "type": "string"

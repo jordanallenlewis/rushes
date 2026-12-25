@@ -74,13 +74,13 @@ test('without a site for shared styles, nothing leads to one', async ({ page }) 
   await page.keyboard.press('Control+k');
   const palette = page.getByRole('dialog', { name: 'Command palette' });
   await palette.getByRole('combobox').fill('styles');
-  await expect(palette.getByRole('option', { name: /Profiles/ })).toBeVisible();
+  await expect(palette.getByRole('option', { name: /Styles/ })).toBeVisible();
   await expect(palette.getByRole('option', { name: /find more styles/i })).toHaveCount(0);
   await page.keyboard.press('Escape');
   for (const to of ['#/styles', '#/styles/sam/loud', '#/profiles/vlog/share']) {
     await page.goto(to);
     await expect(page.getByRole('heading', { name: 'Shared styles are not open yet' })).toBeVisible();
-    await expect(page.getByRole('link', { name: 'Go to your profiles' })).toHaveAttribute('href', '#/profiles');
+    await expect(page.getByRole('link', { name: 'Go to your styles' })).toHaveAttribute('href', '#/profiles');
   }
   await page.goto('#/new');
   await page.getByLabel('Project name').fill(`closed-${Date.now()}`);

@@ -81,7 +81,7 @@ OUTBOUND = {
     "rushes.hub:<module>": "no take data: imports http.client for its connections and exception types",
     # every request to the hub, shared styles and the account: ``hub._on`` refuses while shared styles are off, except to
     # end a sign-in the person ended (that one token or code is all it sends). A publish is shown and confirmed first.
-    "rushes.hub:_ask_once": "no take data: shared styles and the account, when the user asks; off: rushes profile hub off",
+    "rushes.hub:_ask_once": "no take data: shared styles and the account, when the user asks; off: rushes style hub off",
     "rushes.readiness:<module>": "no connection: http.client is imported only for the name of its error",
     "rushes.workers:<module>": "no connection: http.client is imported only for the name of its error",
     "rushes.telemetry:_post": "no take data: a usage report checked against telemetry.schema.json; not called without an address",

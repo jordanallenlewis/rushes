@@ -24,7 +24,7 @@ describe('settings', () => {
     expect(rows.get('cut.max_pause')?.locked).toBe(false);
   });
 
-  it('that shape the look come first, in plain words, leaving out keys the profile lacks', () => {
+  it('that shape the look come first, in plain words, leaving out keys the style lacks', () => {
     const groups = lookGroups(rows);
     expect(groups.map((g) => g.group.id)).toEqual(['pacing', 'captions', 'sound']);
     expect(groups[0].rows).toEqual([{ key: 'cut.max_pause', label: 'Longest pause kept (s)', about: '', value: 0.5, from: 'profiles/mine.toml', locked: false }]);
@@ -54,7 +54,7 @@ describe('proposal rows', () => {
   it('show values in plain words', () => {
     expect([plainValue(true), plainValue('after_hook'), plainValue(0.30000001), plainValue(null)]).toEqual(['on', 'after hook', '0.3', 'not set']);
   });
-  it('show values as the profile file writes them, cut short', () => {
+  it('show values as the style file writes them, cut short', () => {
     expect(shown('none')).toBe('"none"');
     expect(shown(0.5)).toBe('0.5');
     expect(shown('x'.repeat(80), 10)).toBe(`"${'x'.repeat(8)}…`);

@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 SECTIONS = ("hardware", "llm")
-HEADER = "# This computer's choices for Rushes: `rushes setup`, or Settings in the studio. A profile's own value wins.\n"
+HEADER = "# This computer's choices for Rushes: `rushes setup`, or Settings in the studio. A style's own value wins.\n"
 
 
 def path() -> Path:
@@ -52,7 +52,7 @@ def _read() -> tuple[dict[str, Any], dict[str, str], bool]:
     bad = sorted(k for k, v in data.items() if k not in SECTIONS or not isinstance(v, dict))
     if bad:
         raise ProfileError(
-            f"{p}: {bad[0]!r} does not belong here (only [hardware], [llm], [computers] and [hub]); put it in a profile"
+            f"{p}: {bad[0]!r} does not belong here (only [hardware], [llm], [computers] and [hub]); put it in a style"
         )
     return flatten(data), names, hub.get("enabled", True)
 

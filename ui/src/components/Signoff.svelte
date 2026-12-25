@@ -66,7 +66,7 @@
           <i class="dot {v}"></i>
           <span class="copy" title={why(g)}><b>{names[g.group]}</b><small>{detail(g)}</small></span>
           <input class="input" placeholder="Note (optional)" aria-label="Note for {names[g.group]}" disabled={!g.can_sign} value={notes[g.group] ?? g.note ?? ''} oninput={(e) => (notes = { ...notes, [g.group]: e.currentTarget.value })} onkeydown={(e) => { if (e.key === 'Enter' && g.can_sign) void sign(g); }} />
-          <button class="btn sm" disabled={!g.can_sign || readOnly} aria-busy={busy === g.group} title={readOnly ? 'Read-only: the profile of this run is not installed here' : g.can_sign ? '' : why(g)} onclick={() => sign(g)}>{v === 'signed' ? 'Sign again' : 'Sign'}</button>
+          <button class="btn sm" disabled={!g.can_sign || readOnly} aria-busy={busy === g.group} title={readOnly ? 'Read-only: the style of this run is not installed here' : g.can_sign ? '' : why(g)} onclick={() => sign(g)}>{v === 'signed' ? 'Sign again' : 'Sign'}</button>
         </div>
       {/each}
     </div>

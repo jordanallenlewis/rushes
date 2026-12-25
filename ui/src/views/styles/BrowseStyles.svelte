@@ -48,7 +48,7 @@
   const reachable = $derived(!wrong || wrong.kind === 'other' || wrong.kind === 'busy');
 </script>
 
-<Toolbar crumbs={person ? [{ label: 'Profiles', href: '#/profiles' }, { label: 'Find a style', href: '#/styles' }, { label: person }] : [{ label: 'Profiles', href: '#/profiles' }, { label: 'Find a style' }]}>
+<Toolbar crumbs={person ? [{ label: 'Styles', href: '#/profiles' }, { label: 'Find a style', href: '#/styles' }, { label: person }] : [{ label: 'Styles', href: '#/profiles' }, { label: 'Find a style' }]}>
   {#snippet trailing()}{#if reachable && menu.length}<ProjectMenu label="More: sign in, switch off" items={menu} down />{/if}{/snippet}
 </Toolbar>
 
@@ -63,7 +63,7 @@
     {#if asking && !hub.handle}<SignIn first why="Sign in to rate, comment and share your own styles." />{/if}
     <SignedOutHere />
     {#if person && wrong?.kind === 'gone'}
-      <EmptyState level={2} icon="profile" title={mine ? 'You share no style yet' : `${person} shares no style right now`}><p>{mine ? 'Open a profile of yours and choose “Share this style”. You see everything that becomes public before it does.' : 'Styles you got from them keep working.'}</p><div class="acts">{#if mine}<a class="btn" href="#/profiles">Open your profiles</a>{:else}<a class="btn" href="#/styles">Find another style</a>{/if}</div></EmptyState>
+      <EmptyState level={2} icon="profile" title={mine ? 'You share no style yet' : `${person} shares no style right now`}><p>{mine ? 'Open one of your styles and choose “Share this style”. You see everything that becomes public before it does.' : 'Styles you got from them keep working.'}</p><div class="acts">{#if mine}<a class="btn" href="#/profiles">Open your styles</a>{:else}<a class="btn" href="#/styles">Find another style</a>{/if}</div></EmptyState>
     {:else if wrong}<HubTrouble trouble={wrong} onagain={() => void load()} />
     {:else}
       {#if !person && !nobody}
@@ -78,7 +78,7 @@
       {#if !list}<ul class="grid" aria-busy="true" aria-label="Loading styles">{#each [1, 2, 3, 4, 5, 6] as n (n)}<li class="ghost"><div class="skeleton pic"></div><div class="skeleton l1"></div><div class="skeleton l2"></div></li>{/each}</ul>
       {:else if list.length}
         <ul class="grid" aria-label="Styles" aria-busy={!person && hub.loading} data-testid="style-list">{#each list as s (s.id)}<StyleTile style={s} />{/each}
-          {#if invite}<li class="invite"><a href="#/profiles"><span class="pic"><Icon name="plus" size={20} /></span><b>Share one of yours</b><span>Any profile you made can become a style.</span></a></li>{/if}</ul>
+          {#if invite}<li class="invite"><a href="#/profiles"><span class="pic"><Icon name="plus" size={20} /></span><b>Share one of yours</b><span>Any style you made can be shared.</span></a></li>{/if}</ul>
         {#if more}<div class="next"><button class="btn lg" disabled={hub.loading} onclick={() => void load(true)}>{hub.loading ? 'Loading…' : 'Show more'}</button></div>{/if}
       {:else if hub.filtered && !person}
         <EmptyState level={2} icon="search" title="No style fits"><p>Try another word, or look at all of them.</p><div class="acts"><button class="btn" onclick={() => hub.clear()}>Show all styles</button></div></EmptyState>

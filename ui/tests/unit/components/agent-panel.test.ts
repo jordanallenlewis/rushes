@@ -447,11 +447,11 @@ function withOffer(o: Partial<typeof offer> = {}) {
   return { ...t, learn };
 }
 
-it('offers the same answer once, puts it in the profile, and takes it back', async () => {
+it('offers the same answer once, puts it in the style, and takes it back', async () => {
   const { learn, sent, s } = withOffer();
   expect(await screen.findByText(/the same answer in your last 3 videos/)).toBeVisible();
   expect(screen.getAllByTestId('agent-question')).toHaveLength(1);
-  await fireEvent.click(screen.getByRole('button', { name: 'Put it in my profile' }));
+  await fireEvent.click(screen.getByRole('button', { name: 'Put it in my style' }));
   expect(await screen.findByTestId('agent-kept')).toHaveTextContent('is now part of mine, so I stop asking');
   expect(learn).toHaveBeenCalledWith(s.profile, { accept: ['sound.music'] });
   expect(await screen.findByText('Who tied the boat to the wall?')).toBeVisible();
@@ -464,7 +464,7 @@ it('offers the same answer once, puts it in the profile, and takes it back', asy
   expect(learn).toHaveBeenLastCalledWith(s.profile, { reject: ['sound.music'] });
 });
 
-it('remembers a no, and makes a new profile where the one in use is not the person’s own', async () => {
+it('remembers a no, and makes a new style where the one in use is not the person’s own', async () => {
   const first = withOffer();
   await fireEvent.click(await screen.findByRole('button', { name: 'No, keep asking' }));
   expect(await screen.findByText('Who tied the boat to the wall?')).toBeVisible();
@@ -472,7 +472,7 @@ it('remembers a no, and makes a new profile where the one in use is not the pers
   expect(screen.queryByTestId('agent-kept')).toBeNull();
   cleanup();
   const { learn, s } = withOffer({ own: false, name: 'my-talking-head' });
-  await fireEvent.click(await screen.findByRole('button', { name: 'Put it in my profile' }));
+  await fireEvent.click(await screen.findByRole('button', { name: 'Put it in my style' }));
   expect(await screen.findByTestId('agent-kept')).toHaveTextContent('Choose it for your next video.');
   expect(learn).toHaveBeenLastCalledWith(s.profile, { accept: ['sound.music'], name: 'my-talking-head' });
 });
@@ -484,13 +484,13 @@ it('offers nothing at hands-off', async () => {
   expect(screen.queryByTestId('agent-question')).toBeNull();
 });
 
-it('says when a profile asks less than its person usually wants', async () => {
+it('says when a style asks less than its person usually wants', async () => {
   autonomy.set('hands-on');
   const { s } = talk();
   autonomy.profile = s.profile;
   autonomy.know([{ name: s.profile, level: 'hands-off' }]);
   try {
-    expect(await screen.findByTestId('agent-level')).toHaveTextContent('This profile starts hands-off. You usually work hands-on.');
+    expect(await screen.findByTestId('agent-level')).toHaveTextContent('This style starts hands-off. You usually work hands-on.');
     expect(screen.queryByTestId('agent-question')).toBeNull();
     await fireEvent.click(screen.getByRole('button', { name: 'Work hands-on' }));
     expect(await screen.findByText('What should somebody remember from this video?')).toBeVisible();

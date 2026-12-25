@@ -51,7 +51,7 @@ describe('a new port keeps', () => {
     expect(shell.inspectorWidth).toBe(400);
   });
 
-  it('the profile editor\'s "show keys"', async () => {
+  it('the style editor\'s "show keys"', async () => {
     let { profileStore } = await import('../../src/lib/profiles.svelte');
     profileStore.setShowKeys(true);
     profileStore.setKeyNames(false);

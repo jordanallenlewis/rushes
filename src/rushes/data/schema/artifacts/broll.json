@@ -278,7 +278,7 @@
     "min_on_screen_s": {
       "type": "number",
       "minimum": 0,
-      "description": "broll.min_on_screen_s: the profile's on-screen floor for every span (seconds)"
+      "description": "broll.min_on_screen_s: the style's on-screen floor for every span (seconds)"
     },
     "focus_min_phone_px": {
       "type": "number",

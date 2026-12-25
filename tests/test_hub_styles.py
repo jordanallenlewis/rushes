@@ -162,7 +162,7 @@ def test_an_update_keeps_your_own_changes(fake_hub):
     assert (prof.get("cut.max_pause"), prof.get("captions.size")) == (1.8, 0.07)
     assert "# bigger" in f.read_text() and "version 2" in f.read_text()
     assert Path(H.versions(f)[-1]["path"]).read_bytes() == before
-    assert back == "rushes profile restore mine@1"
+    assert back == "rushes style restore mine@1"
     call(["profile", "restore", "mine@1"])
     assert P.load("mine").get("cut.max_pause") == 1.5
 
@@ -202,7 +202,7 @@ def test_a_blocked_style_warns_and_keeps_working(fake_hub, monkeypatch):
     monkeypatch.setattr(socket, "create_connection", no_network)
     monkeypatch.setattr(socket.socket, "connect", no_network)
     said = hub_styles.warnings(P.load("mine"))
-    assert len(said) == 1 and "blocked" in said[0] and "rushes profile remove mine" in said[0] and "\x1b" not in said[0]
+    assert len(said) == 1 and "blocked" in said[0] and "rushes style remove mine" in said[0] and "\x1b" not in said[0]
     assert P.load("mine").get("cut.max_pause") == 1.5  # until the person decides
     assert "blocked" in call(["profile", "validate", "mine"])[0]["warnings"][0]
 
@@ -415,6 +415,6 @@ def test_a_command_typed_before_the_site_is_open_says_what_works_today(fake_hub,
     for line in ("search", f"look {REF}", f"get {REF}", f"try {REF} {tmp_path}", f"fork {REF} x", "update", "update my", "publish my",
                  f"withdraw {REF}", f"rate {REF} --stars 4 --yes", f"report {REF} --reason spam", "sign-in"):  # fmt: skip
         e = call(["profile", *line.split()])[0]["error"]
-        assert e["message"] == "shared styles are not open yet" and "rushes profile export" in e["fix"], line
+        assert e["message"] == "shared styles are not open yet" and "rushes style export" in e["fix"], line
     assert fake_hub.asked == []
     assert call(["profile", "hub"])[1] == 0

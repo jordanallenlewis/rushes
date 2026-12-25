@@ -62,19 +62,19 @@ describe('KeepStyle', () => {
     expect(await screen.findByText('mine is back to how it was.')).toBeVisible();
   });
 
-  it('saves a new profile under a name', async () => {
+  it('saves a new style under a name', async () => {
     const c = client();
     show(c);
     await screen.findByRole('heading');
     expect(screen.queryByLabelText('Save to')).toBeNull(); // where to save is asked only once there is something to save
     await pick('Music', 'Always');
-    await fireEvent.change(screen.getByLabelText('Save to'), { target: { value: screen.getByRole<HTMLOptionElement>('option', { name: 'a new profile' }).value } });
+    await fireEvent.change(screen.getByLabelText('Save to'), { target: { value: screen.getByRole<HTMLOptionElement>('option', { name: 'a new style' }).value } });
     await fireEvent.input(await screen.findByLabelText('Name'), { target: { value: 'My clips' } });
     await fireEvent.click(screen.getByRole('button', { name: 'Keep 1' }));
     await waitFor(() => expect(c.keepAnswer.mock.calls[0][2]).toMatchObject({ name: 'My clips' }));
   });
 
-  it('never offers to change a built-in profile, only a copy', async () => {
+  it('never offers to change a built-in style, only a copy', async () => {
     const c = client(question({ own: false, copy_name: 'my-talking-head' }), result({ profile: 'my-talking-head', undo: null }));
     show(c, { profile: 'talking-head' });
     await screen.findByRole('heading');
@@ -111,12 +111,12 @@ describe('KeepStyle', () => {
 
   it('says why an answer was refused and keeps the choices open', async () => {
     const c = client();
-    c.keepAnswer.mockRejectedValueOnce(new Error('there is already a profile named mine'));
+    c.keepAnswer.mockRejectedValueOnce(new Error('there is already a style named mine'));
     show(c);
     await screen.findByRole('heading');
     await pick('Music', 'Always');
     await fireEvent.click(screen.getByRole('button', { name: 'Keep 1' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('there is already a profile named mine');
+    expect(await screen.findByRole('alert')).toHaveTextContent('there is already a style named mine');
     await waitFor(() => expect(c.keep).toHaveBeenCalledTimes(2));
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(screen.getByRole('heading')).toBeVisible();

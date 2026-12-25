@@ -95,7 +95,7 @@
     },
     "settings": {
       "type": "array",
-      "description": "Each per-take profile value that was set, oldest first, with who set it. edits.json profile holds the value in use.",
+      "description": "Each per-take style value that was set, oldest first, with who set it. `profile` in edits.json holds the value in use.",
       "items": {
         "type": "object",
         "required": ["key", "value", "source", "at"],

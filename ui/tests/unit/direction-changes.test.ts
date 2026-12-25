@@ -25,7 +25,7 @@ describe('typed directions as proposed changes', () => {
     expect(changes[2]).toMatchObject({ id: 'profile:camoverlay.corner', profile: { 'camoverlay.corner': 'top-left' }, stage: 'moves' });
   });
 
-  it('writes them as decisions and profile values apply understands, and reads them back', () => {
+  it('writes them as decisions and style values apply understands, and reads them back', () => {
     const f = withChanges({ schema: 'rushes.feedback/1', decisions: [], notes: [] }, changes);
     expect(f.decisions).toEqual([
       { id: 'broll:abcdef0123', rev: '22222222', action: 'change', hold: 5.5, note: 'Keep the map insert on screen 2 s longer (5.5 s)' },

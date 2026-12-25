@@ -1,4 +1,4 @@
-# A Rushes style. Needs Rushes 0.4.0 or newer: rushes profile import <this file>
+# A Rushes style. Needs Rushes 0.4.0 or newer: rushes style import <this file>
 description = "A lesson on a screen recording: the whole screen stays in view, small low captions, time to read, your camera in a corner"
 extends = "builtin:screen-tutorial"
 

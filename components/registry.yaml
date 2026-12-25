@@ -233,7 +233,7 @@ components:
   - rocm
   - cuda
   - apple
-  notes: The one ASR runtime with first-class backends on all four hardware profiles. Model large-v3-turbo.
+  notes: The one ASR runtime with first-class backends on all four hardware presets. Model large-v3-turbo.
   invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_whisper_cpp.py
     entry: rushes.stages.transcribe:whisper_cpp
     checked: "2026-12-18"
@@ -1053,7 +1053,7 @@ components:
   - all
   hardware_profiles:
   - cpu
-  notes: '161 releases. Per-profile targets: -14 LUFS YouTube/Shorts reference, -16 for speech-heavy long form.'
+  notes: '161 releases. Per-style targets: -14 LUFS YouTube/Shorts reference, -16 for speech-heavy long form.'
   invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_audio.py
     entry: rushes.stages.audio:audio
     checked: "2026-12-22"
@@ -1643,7 +1643,7 @@ components:
   - qsv
   - apple
   - cpu
-  notes: 'Profiles: amd-linux = hevc_vaapi/av1_vaapi (e.g. Radeon 780M/890M list AV1 EncSlice); nvidia = *_nvenc; intel = *_qsv; apple = *_videotoolbox; cpu = libx264/libsvtav1. Upload masters at high bitrate
+  notes: 'Presets: amd-linux = hevc_vaapi/av1_vaapi (e.g. Radeon 780M/890M list AV1 EncSlice); nvidia = *_nvenc; intel = *_qsv; apple = *_videotoolbox; cpu = libx264/libsvtav1. Upload masters at high bitrate
     (YouTube 4K30 SDR 35-45 Mbps H.264 reference; HEVC/AV1 accepted).'
   contract: {covered_by: ffmpeg}
 - id: svt-av1
@@ -1666,7 +1666,7 @@ components:
   - all
   hardware_profiles:
   - cpu
-  notes: CPU-only profile's quality encoder.
+  notes: CPU-only preset's quality encoder.
   contract: {covered_by: ffmpeg}
 - id: ffmpeg-detectors
   stage: qa
@@ -2204,7 +2204,7 @@ components:
   - all
   hardware_profiles:
   - cpu
-  notes: TRUE GAP. Map curve drops to output-time words via the EDL, tag the edit decision at that point (cut type, view, overlay, pause length), and accumulate per-profile stats that tune plan/cut defaults.
+  notes: TRUE GAP. Map curve drops to output-time words via the EDL, tag the edit decision at that point (cut type, view, overlay, pause length), and accumulate per-style stats that tune plan/cut defaults.
     No open project does this.
   contract: {none: "Rushes' own code, no third-party call, absent"}
 - id: listmonk

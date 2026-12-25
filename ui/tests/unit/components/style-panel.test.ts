@@ -50,7 +50,7 @@ describe('StylePanel', () => {
     expect(screen.getByText(/Settings that move it/)).toHaveTextContent('cut.max_pause');
   });
 
-  it('maps notes to a diff and writes only the checked rows into your own profile', async () => {
+  it('maps notes to a diff and writes only the checked rows into your own style', async () => {
     const c = client();
     render(StylePanel, { profile: 'mine', own: true, client: c });
     await fireEvent.input(screen.getByRole('textbox', { name: 'Describe your style' }), { target: { value: 'tight cuts, no music' } });
@@ -119,7 +119,7 @@ describe('StylePanel', () => {
     expect((await screen.findByText('Captions: halo above')).closest('dt')).toHaveTextContent('How bright the picture is before captions get a halo');
   });
 
-  it('never offers to write a built-in profile', async () => {
+  it('never offers to write a built-in style', async () => {
     render(StylePanel, { profile: 'talking-head', own: false, client: client() });
     await fireEvent.input(screen.getByRole('textbox', { name: 'Describe your style' }), { target: { value: 'no music' } });
     await fireEvent.click(screen.getByRole('button', { name: 'Show the settings' }));

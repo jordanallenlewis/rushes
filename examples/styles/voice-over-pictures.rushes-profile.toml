@@ -1,4 +1,4 @@
-# A Rushes style. Needs Rushes 0.4.0 or newer: rushes profile import <this file>
+# A Rushes style. Needs Rushes 0.4.0 or newer: rushes style import <this file>
 description = "A told story over photos and footage: pictures drift and melt into each other, muted film colours, a calm bed that breathes"
 extends = "builtin:voiceover-essay"
 

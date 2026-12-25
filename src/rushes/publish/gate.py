@@ -18,7 +18,7 @@ def check_publishable(outdir: Path) -> None:
         raise RushesError(
             "usage",
             "publish needs a passed run (out/qa.json pass); run `rushes run` first",
-            fix="rushes run <take> with the same profile",
+            fix="rushes run <take> with the same style",
         )
     qa = jload(qa_p)
     st_p = Path(outdir) / "state.json"

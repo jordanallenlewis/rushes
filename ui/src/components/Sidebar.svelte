@@ -72,7 +72,7 @@
       </ul>
     {/if}
     <span class="grow"></span>
-    <a class="row" href="#/profiles" aria-current={app.route.view === 'profiles' || app.route.view === 'styles' ? 'page' : undefined} title={shell.rail && !sheet ? 'Profiles' : undefined} onclick={() => (shell.navOpen = false)}><Icon name="profile" /><span class="txt">Profiles</span></a>
+    <a class="row" href="#/profiles" aria-current={app.route.view === 'profiles' || app.route.view === 'styles' ? 'page' : undefined} title={shell.rail && !sheet ? 'Styles' : undefined} onclick={() => (shell.navOpen = false)}><Icon name="profile" /><span class="txt">Styles</span></a>
     {#if app.has('setup')}<a class="row" href="#/hardware" aria-current={app.route.view === 'hardware' ? 'page' : undefined} title={shell.rail && !sheet ? 'Hardware' : undefined} onclick={() => (shell.navOpen = false)}><Icon name="chip" /><span class="txt">Hardware</span></a>{/if}
     {#if settings}<a class="row" href={settings.href} aria-current={app.route.view === 'settings' && !onAccount ? 'page' : undefined} title={shell.rail && !sheet ? settings.label : undefined} onclick={() => (shell.navOpen = false)}><Icon name="settings" /><span class="txt">{settings.label}</span></a>{/if}
     <button class="row" data-command="help.shortcuts" title={shell.rail && !sheet ? 'Keyboard shortcuts' : undefined} onclick={() => { shell.navOpen = false; app.sheet = true; }}><Icon name="keyboard" /><span class="txt">Keyboard shortcuts</span></button>

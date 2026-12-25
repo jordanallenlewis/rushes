@@ -174,7 +174,7 @@ def import_kit(folder: Path, out: Path, *, name: str, extends: str, force: bool 
     if there and not force:
         raise RushesError(
             "usage",
-            f"profile {name!r} exists: {', '.join(t.name for t in there)} in {out}",
+            f"style {name!r} exists: {', '.join(t.name for t in there)} in {out}",
             fix="pick another --name, or add --force to replace them (each is kept as <file>.bak-<time> first)",
         )
     if not folder.is_dir():

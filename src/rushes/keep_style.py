@@ -277,7 +277,7 @@ def new_profile(prof: Any, name: str) -> Any:
 
     slug, folder = profile_slug(name), _folder(prof)
     if _taken(slug, folder):
-        raise RushesError("usage", f"there is already a profile named {slug}", fix="choose another name")
+        raise RushesError("usage", f"there is already a style named {slug}", fix="choose another name")
     path = P.new(slug, prof.name, folder)
     return P.load(str(path), [str(folder)])
 
@@ -309,7 +309,7 @@ def answer(
         rows = [r for r in q["rows"] if choices.get(r["key"]) == "always"]
         out: dict[str, Any] = {"profile": prof.name, "file": None, "written": [], "undo": None}
         if name is not None and not rows:
-            raise RushesError("usage", "a new profile needs a choice to keep", fix="answer always for one of them")
+            raise RushesError("usage", "a new style needs a choice to keep", fix="answer always for one of them")
         if rows:
             if name is None and not q["own"]:
                 raise RushesError(

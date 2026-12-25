@@ -56,7 +56,7 @@
           </li>
         {/each}
       </ul>
-      {#if !learned?.own}<p class="note">{profile} is built in, so it is not changed. Duplicate it in Profiles to keep these.</p>{/if}
+      {#if !learned?.own}<p class="note">{profile} is built in, so it is not changed. Duplicate it in Styles to keep these.</p>{/if}
     {/if}
     {#if said}<p class="note" role="status">{said}</p>{/if}
     {#if problem}<p class="bad" role="alert">{problem}</p>{/if}

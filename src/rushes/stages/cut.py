@@ -1175,7 +1175,7 @@ def validate(
     runtime = sum(p["src1"] - p["src0"] for p in pieces)
     cpm = (len(pieces) - 1 - trim_joins(pieces, trim_spans)) / max(runtime / 60, 1e-6)  # trim joins: their own count
     if runtime > 60 and cpm > E["max_cuts_per_min"]:
-        warn.append(f"{cpm:.1f} cuts per minute (profile cut.max_cuts_per_min = {E['max_cuts_per_min']})")
+        warn.append(f"{cpm:.1f} cuts per minute (style cut.max_cuts_per_min = {E['max_cuts_per_min']})")
     return rej, warn
 
 
@@ -1355,7 +1355,7 @@ def pf5_notice(profile) -> None:  # noqa: ANN001 - rushes.profiles.Profile
     if on:
         what = ", ".join(k.split(".")[1].replace("_", " ") for k, _ in on)
         keys = ", ".join(f'{k} = "keep"' for k, _ in on)
-        log(f"cut: the built-in {on[0][1]} profile now removes {what} inside sentences; set {keys} to opt out")
+        log(f"cut: the built-in {on[0][1]} style now removes {what} inside sentences; set {keys} to opt out")
 
 
 def unaligned_notice(ctx: Ctx, tr: dict) -> None:

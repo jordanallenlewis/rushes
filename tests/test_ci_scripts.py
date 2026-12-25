@@ -38,7 +38,7 @@ def test_good_titles(t):
     [
         ("v0.3 finish: remote matte", "type"),
         ("Fix: something", "type(scope)"),
-        ("feat(profiles): Add LinkedIn preset", "lower case"),
+        ("feat(styles): Add LinkedIn preset", "lower case"),
         ("fix: keep cards clear.", "full stop"),
         ("feature: new thing", "unknown type"),
         ("fix: " + "x" * 120, "characters"),

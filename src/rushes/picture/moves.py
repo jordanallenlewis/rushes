@@ -287,7 +287,7 @@ def plan(
     frames = int(pieces[-1]["f1"]) if pieces else 0
     out = Plan(style, dict(cfg), fps, frames)
     if not pieces or (style == "off" and not (cfg.get("cover_screen_cuts", True) and cfg.get("screen_main"))):
-        off = "camera moves are switched off in this profile (moves.style)"
+        off = "camera moves are switched off in this style (moves.style)"
         out.odd = {k: ("not_possible", off) for k in (*cfg.get("asked_push", {}), *cfg.get("asked_dissolve", {}))}
         return out
     # ``off`` disables decorative moves. Screen cut coverage has its own switch and uses the quiet subtle framing.

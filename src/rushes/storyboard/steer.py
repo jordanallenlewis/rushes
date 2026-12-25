@@ -154,7 +154,7 @@ class Table:
         self.state = edit_log.add_up(**self.history)
         got = self.boards.board(self.run, self.prof.name, self.entries)
         if got is None:
-            where = f"{self.take} --profile {self.prof.name}"
+            where = f"{self.take} --style {self.prof.name}"
             raise RushesError("usage", "There is no storyboard here yet.", fix=f"rushes storyboard make {where}")
         self.doc, self.rev, self.newest = got
         self.said = self.boards.said(self.take, self.doc, self.rev, self.files)

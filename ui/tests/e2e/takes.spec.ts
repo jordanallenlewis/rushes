@@ -80,6 +80,6 @@ test('completed take detail asks before starting another run', async ({ page }) 
   await page.getByRole('button', { name: 'More: cancel run, output folder, shortcuts' }).click();
   await page.getByRole('menuitem', { name: /Run again|Run from the start/ }).click();
   const dialog = page.getByRole('alertdialog');
-  await expect(dialog).toContainText('Run “Welcome to the sample take” again? A new full run may replace its videos for the profile Talking head.');
+  await expect(dialog).toContainText('Run “Welcome to the sample take” again? A new full run may replace its videos for the style Talking head.');
   await dialog.getByRole('button', { name: 'Cancel' }).click();
 });

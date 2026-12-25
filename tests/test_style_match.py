@@ -166,7 +166,7 @@ def test_every_metric_moves_with_real_profile_keys():
     for name, (_what, keys) in sm.METRICS.items():
         for k in keys:
             sec, key = k.split(".", 1)
-            assert key in SPEC[sec], f"{name}: {k} is not a profile key"
+            assert key in SPEC[sec], f"{name}: {k} is not a style key"
 
 
 def _profile(tmp_path, body: str) -> P.Profile:

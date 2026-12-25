@@ -83,7 +83,7 @@
       "description": "The line copied to the head of the edit (rushes.cold_open); absent without one"
     },
     "trimmed_words": {"type": "array", "items": {"type": "integer", "minimum": 0}, "description": "indices of transcript words removed inside kept sentences by word-level trims (work/trims.json); absent when there are none"},
-    "caption_dropped_words": {"type": "array", "items": {"type": "integer", "minimum": 0}, "description": "indices of filler words (and, only with captions.clean_repeats, repeated words) the profile removes but the cut had to keep (no room or no aligned times: work/trims.json why tight, unaligned, min_trim or min_piece); the captions leave them out, the picture and sound keep them; absent when there are none"},
+    "caption_dropped_words": {"type": "array", "items": {"type": "integer", "minimum": 0}, "description": "indices of filler words (and, only with captions.clean_repeats, repeated words) the style removes but the cut had to keep (no room or no aligned times: work/trims.json why tight, unaligned, min_trim or min_piece); the captions leave them out, the picture and sound keep them; absent when there are none"},
     "stray_words": {"type": "array", "items": {"type": "integer", "minimum": 0}, "description": "indices of words of cut sentences that the lead or tail kept around a kept sentence still holds (half the word or more); they may be heard, the captions leave them out; absent when there are none"},
     "pauses": {
       "type": "array",

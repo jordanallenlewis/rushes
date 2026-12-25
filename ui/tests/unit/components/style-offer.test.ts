@@ -50,7 +50,7 @@ describe('StyleOffer', () => {
     expect(await screen.findByRole('status')).toHaveTextContent('Not offered again until the evidence changes');
   });
 
-  it('offers no Accept for a built-in profile', async () => {
+  it('offers no Accept for a built-in style', async () => {
     render(StyleOffer, { profile: 'talking-head', client: client(false), ask: 1 });
     expect(await screen.findByText(/is built in, so it is not changed/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Accept' })).toBeNull();

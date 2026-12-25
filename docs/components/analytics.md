@@ -24,5 +24,5 @@ Retention curve = elapsedVideoTimeRatio x audienceWatchRatio/relativeRetentionPe
 - **Used by:** analytics, plan  **Formats:** all  **Hardware:** cpu
 - **Fallback:** manual review
 
-TRUE GAP. Map curve drops to output-time words via the EDL, tag the edit decision at that point (cut type, view, overlay, pause length), and accumulate per-profile stats that tune plan/cut defaults. No open project does this.
+TRUE GAP. Map curve drops to output-time words via the EDL, tag the edit decision at that point (cut type, view, overlay, pause length), and accumulate per-style stats that tune plan/cut defaults. No open project does this.
 

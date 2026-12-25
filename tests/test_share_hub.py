@@ -132,7 +132,7 @@ def test_it_works_in_an_agent_session(tmp_path, data_dir, monkeypatch):
     monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
     monkeypatch.setenv("RUSHES_PROFILE_SEARCH", "builtin,user")
     assert P.load("mine").get("cut.max_pause") == P.load("hub:example/quick-cuts@4").get("cut.max_pause") == 1.5
-    with pytest.raises(P.ProfileError, match="leaves the profile folders"):
+    with pytest.raises(P.ProfileError, match="leaves the style folders"):
         P.load("path")
 
 

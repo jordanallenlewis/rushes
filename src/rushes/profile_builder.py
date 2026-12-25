@@ -52,16 +52,16 @@ class Question:
 
 
 _QUESTIONS = (
-    Question("name", "Profile name", "text", (), "My Channel", "A name for this channel or video format."),
+    Question("name", "Style name", "text", (), "My Channel", "A name for this channel or video format."),
     Question(
         "base_profile",
-        "Base profile",
+        "Base style",
         "choice",
         ("talking-head", "screen-tutorial", "podcast-2cam", "vlog", "gameplay", "short-vertical"),
         "talking-head",
         "The built-in format closest to the videos you make.",
     ),
-    Question("description", "Description", "text", (), "", "Optional one-line description of this profile."),
+    Question("description", "Description", "text", (), "", "Optional one-line description of this style."),
     Question("brand_font_family", "Brand font family", "text", (), "", "Installed font family used by captions and thumbnails."),
     Question(
         "brand_font_file",
@@ -69,7 +69,7 @@ _QUESTIONS = (
         "file",
         (),
         "",
-        "Optional .ttf, .otf or .ttc file; its containing folder becomes the profile font folder.",
+        "Optional .ttf, .otf or .ttc file; its containing folder becomes the style font folder.",
     ),
     Question("accent_colour", "Accent colour", "colour", (), "#ffd400", "Highlight colour as #RRGGBB."),
     Question("caption_position", "Caption position", "choice", ("top", "middle", "bottom"), "bottom", "Where captions sit."),
@@ -95,7 +95,7 @@ _QUESTIONS = (
         "choice",
         ("rounded", "circle", "cutout"),
         "rounded",
-        "Shape of the camera overlay when the base profile uses one.",
+        "Shape of the camera overlay when the base style uses one.",
     ),
     Question(
         "camoverlay_corner",
@@ -110,7 +110,7 @@ _QUESTIONS = (
     Question("pacing", "Pacing", "choice", ("calm", "natural", "tight"), "natural", "How firmly pauses are tightened."),
     Question("intro", "Intro", "file", (), "", "Optional intro clip path."),
     Question("outro", "Outro", "file", (), "", "Optional outro clip path."),
-    Question("render_fps", "Frame rate", "number", (), None, "Optional output frame rate; blank follows the base profile."),
+    Question("render_fps", "Frame rate", "number", (), None, "Optional output frame rate; blank follows the base style."),
     Question("render_width", "Width", "integer", (), None, "Optional output width in pixels."),
     Question("render_height", "Height", "integer", (), None, "Optional output height in pixels."),
 )
@@ -136,10 +136,10 @@ def defaults() -> dict[str, Any]:
 
 def profile_slug(name: object) -> str:
     if not isinstance(name, str) or not name.strip():
-        raise ProfileBuilderError("Profile name is required")
+        raise ProfileBuilderError("Style name is required")
     clean = name.strip()
     if len(clean) > 80 or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 _-]*", clean):
-        raise ProfileBuilderError("Profile name may use letters, numbers, spaces, underscores and hyphens only")
+        raise ProfileBuilderError("Style name may use letters, numbers, spaces, underscores and hyphens only")
     return re.sub(r"[-_ ]+", "-", clean.lower()).strip("-")
 
 
@@ -253,7 +253,7 @@ def _toml_value(value: Any) -> str:
         return str(value)
     if isinstance(value, float):
         return str(value)
-    raise ProfileBuilderError(f"Cannot write profile value of type {type(value).__name__}")
+    raise ProfileBuilderError(f"Cannot write style value of type {type(value).__name__}")
 
 
 def _shown(value: Any) -> str:
@@ -275,7 +275,7 @@ def _reviewed(keys: object) -> dict[str, Any]:
     if keys is None:
         return {}
     if not isinstance(keys, dict):
-        raise ProfileBuilderError("set must be an object of profile keys")
+        raise ProfileBuilderError("set must be an object of style keys")
     for key, value in keys.items():
         if not isinstance(key, str) or not (is_safe_set_key(key) or key in proposable() or key == "style.notes"):
             raise ProfileBuilderError(f"'{key}' is not a key the studio may set")
@@ -294,20 +294,20 @@ def draft_profile(given: dict[str, Any], keys: dict[str, Any] | None = None) -> 
             extra=[str(profiles.BUILTIN)],
         )
     except profiles.ProfileError as e:
-        raise ProfileBuilderError(f"Base profile: {e}") from e
+        raise ProfileBuilderError(f"Base style: {e}") from e
     changed = {key: value for key, value in {**_overrides(answer), **extra}.items() if base.values.get(key) != value}
-    description = answer["description"] or f"Profile for {answer['name']}"
+    description = answer["description"] or f"Style for {answer['name']}"
     flat = {**base.values, **changed, "name": answer["name"], "description": description}
     source = {
         **base.source,
-        **dict.fromkeys(changed, "profile builder"),
-        "name": "profile builder",
-        "description": "profile builder",
+        **dict.fromkeys(changed, "style builder"),
+        "name": "style builder",
+        "description": "style builder",
     }
     candidate = profiles.Profile(answer["name"], Path(f"{profile_slug(answer['name'])}.toml"), flat, source)
     errors = profiles.validate(candidate)
     if errors:
-        raise ProfileBuilderError("The answers do not make a valid profile: " + "; ".join(errors))
+        raise ProfileBuilderError("The answers do not make a valid style: " + "; ".join(errors))
 
     return candidate, answer, changed
 
@@ -317,7 +317,7 @@ def build_profile(given: dict[str, Any], keys: dict[str, Any] | None = None) -> 
     reviewed keys (``_reviewed``) written after the answers' own, so a key both set wins."""
     candidate, answer, changed = draft_profile(given, keys)
     description = candidate.get("description")
-    lines = ["# Built by `rushes profile new --ask`. Only settings that differ from the selected base are written."]
+    lines = ["# Built by `rushes style new --ask`. Only settings that differ from the selected base are written."]
     lines.extend(f"# Answer: {q.label} = {_shown(answer[q.id])}" for q in _QUESTIONS)
     builtin_base = f"builtin:{answer['base_profile']}"
     lines += [
@@ -337,7 +337,7 @@ def build_profile(given: dict[str, Any], keys: dict[str, Any] | None = None) -> 
     try:
         parsed = profiles.flatten(tomllib.loads(text))
     except Exception as e:  # pragma: no cover - the writer handles a closed value set
-        raise ProfileBuilderError(f"Could not write the profile TOML: {e}") from e
+        raise ProfileBuilderError(f"Could not write the style TOML: {e}") from e
     expected = {
         "name": answer["name"],
         "description": description,
@@ -345,7 +345,7 @@ def build_profile(given: dict[str, Any], keys: dict[str, Any] | None = None) -> 
         **changed,
     }
     if parsed != expected:
-        raise ProfileBuilderError("The profile draft did not contain exactly the validated answers")
+        raise ProfileBuilderError("The style draft did not contain exactly the validated answers")
     return text
 
 
@@ -375,7 +375,7 @@ def _write_profile_file(path: Path, text: str) -> None:
     try:
         opened = os.fstat(fd)
         if not stat.S_ISREG(opened.st_mode) or opened.st_nlink != 1:
-            raise ProfileBuilderError("Could not create a private regular temporary profile")
+            raise ProfileBuilderError("Could not create a private regular temporary style")
         if hasattr(os, "fchmod"):
             os.fchmod(fd, 0o644)
         with os.fdopen(fd, "w", encoding="utf-8") as file:
@@ -434,8 +434,8 @@ def _publish_with_path_lock(temporary: Path, candidate: Path, slug: str) -> None
     """No genuine no-replace primitive here (no hard links, no renameat2): refuse rather than risk overwriting a
     profile another writer creates between a check and a replacing rename."""
     raise ProfileBuilderError(
-        f"Could not save profile '{slug}': this filesystem supports neither hard links nor an atomic no-replace "
-        "rename, so a new profile cannot be published safely here; save to another folder"
+        f"Could not save style '{slug}': this filesystem supports neither hard links nor an atomic no-replace "
+        "rename, so a new style cannot be published safely here; save to another folder"
     )
 
 
@@ -444,7 +444,7 @@ def _publish_no_replace_by_path(temporary: Path, candidate: Path, slug: str) -> 
         os.link(temporary, candidate, follow_symlinks=False)
         return
     except FileExistsError as e:
-        raise ProfileExistsError(f"Profile '{slug}' already exists") from e
+        raise ProfileExistsError(f"Style '{slug}' already exists") from e
     except OSError:
         pass
     try:
@@ -455,7 +455,7 @@ def _publish_no_replace_by_path(temporary: Path, candidate: Path, slug: str) -> 
             return
         _publish_with_path_lock(temporary, candidate, slug)
     except FileExistsError as e:
-        raise ProfileExistsError(f"Profile '{slug}' already exists") from e
+        raise ProfileExistsError(f"Style '{slug}' already exists") from e
 
 
 def _save_profile_by_path(root: Path, filename: str, slug: str, text: str, overwrite: bool) -> None:
@@ -471,7 +471,7 @@ def _save_profile_by_path(root: Path, filename: str, slug: str, text: str, overw
     except ProfileExistsError:
         raise
     except OSError as e:
-        raise ProfileBuilderError(f"Could not save profile '{slug}': {e.strerror or e}") from e
+        raise ProfileBuilderError(f"Could not save style '{slug}': {e.strerror or e}") from e
     finally:
         try:
             temporary.unlink()
@@ -483,8 +483,8 @@ def _publish_with_dir_fd_lock(temporary: str, filename: str, slug: str, director
     """No genuine no-replace primitive here (no hard links, no renameat2): refuse rather than risk overwriting a
     profile another writer creates between a check and a replacing rename."""
     raise ProfileBuilderError(
-        f"Could not save profile '{slug}': this filesystem supports neither hard links nor an atomic no-replace "
-        "rename, so a new profile cannot be published safely here; save to another folder"
+        f"Could not save style '{slug}': this filesystem supports neither hard links nor an atomic no-replace "
+        "rename, so a new style cannot be published safely here; save to another folder"
     )
 
 
@@ -499,7 +499,7 @@ def _publish_no_replace_by_dir_fd(temporary: str, filename: str, slug: str, dire
         )
         return
     except FileExistsError as e:
-        raise ProfileExistsError(f"Profile '{slug}' already exists") from e
+        raise ProfileExistsError(f"Style '{slug}' already exists") from e
     except OSError:
         pass
     try:
@@ -507,7 +507,7 @@ def _publish_no_replace_by_dir_fd(temporary: str, filename: str, slug: str, dire
             return
         _publish_with_dir_fd_lock(temporary, filename, slug, directory_fd)
     except FileExistsError as e:
-        raise ProfileExistsError(f"Profile '{slug}' already exists") from e
+        raise ProfileExistsError(f"Style '{slug}' already exists") from e
 
 
 def save_profile(
@@ -524,7 +524,7 @@ def save_profile(
     if overwrite and candidate.is_file() and not candidate.is_symlink():
         from .profile_history import snapshot  # noqa: PLC0415
 
-        snapshot(candidate, "the profile builder replaced it")
+        snapshot(candidate, "the style builder replaced it")
     if not _supports_profile_dir_fd():
         _save_profile_by_path(root, filename, slug, text, overwrite)
         return candidate
@@ -538,7 +538,7 @@ def save_profile(
     try:
         directory_fd = os.open(root, directory_flags)
     except OSError as e:
-        raise ProfileBuilderError(f"Could not open the profiles folder: {e.strerror or e}") from e
+        raise ProfileBuilderError(f"Could not open the styles folder: {e.strerror or e}") from e
     temporary = f".{slug}.{secrets.token_hex(12)}.tmp"
     fd = -1
     try:
@@ -550,7 +550,7 @@ def save_profile(
         fd = os.open(temporary, flags, 0o600, dir_fd=directory_fd)
         opened = os.fstat(fd)
         if not stat.S_ISREG(opened.st_mode) or opened.st_nlink != 1:
-            raise ProfileBuilderError("Could not create a private regular temporary profile")
+            raise ProfileBuilderError("Could not create a private regular temporary style")
         if hasattr(os, "fchmod"):
             os.fchmod(fd, 0o644)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
@@ -564,9 +564,9 @@ def save_profile(
             else:
                 _publish_no_replace_by_dir_fd(temporary, filename, slug, directory_fd)
         except FileExistsError as e:
-            raise ProfileExistsError(f"Profile '{slug}' already exists") from e
+            raise ProfileExistsError(f"Style '{slug}' already exists") from e
         except OSError as e:
-            raise ProfileBuilderError(f"Could not save profile '{slug}': {e.strerror or e}") from e
+            raise ProfileBuilderError(f"Could not save style '{slug}': {e.strerror or e}") from e
     finally:
         if fd >= 0:
             os.close(fd)

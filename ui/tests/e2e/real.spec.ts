@@ -38,18 +38,18 @@ test('devices: let others use this one, refuse its own address and stop sharing'
   }
 });
 
-test('the profile editor sets reviewed keys on a copy (capability profile_keys, #723)', async ({ page }) => {
+test('the style editor sets reviewed keys on a copy (capability profile_keys, #723)', async ({ page }) => {
   // Nothing is saved: a draft only, so the server's computer keeps no profile from this test.
   const drafts: { set?: Record<string, unknown> }[] = [];
   page.on('request', (r) => { if (r.url().includes('/api/profile/draft')) drafts.push(r.postDataJSON()); });
   await page.goto('#/profiles/vlog');
   await page.getByRole('button', { name: 'Duplicate to edit' }).click();
-  const style = page.getByRole('complementary', { name: 'Style' });
+  const style = page.getByRole('complementary', { name: 'Sliders' });
   const camera = style.getByRole('slider', { name: 'Camera motion', exact: true });
   await expect(camera).toBeEnabled();
   // Vlog has a custom pause and post-roll. Check the untouched draft before editing the camera.
   await expect.poll(() => drafts[0]?.set).toMatchObject({ 'cut.max_pause': 1.1, 'cut.post_roll': 0.5, 'cut.max_cuts_per_min': 12 });
-  await expect(page.locator('[data-macro="camera"]')).not.toContainText('takes this from the profile’s file');
+  await expect(page.locator('[data-macro="camera"]')).not.toContainText('takes this from the style’s file');
   await camera.focus();
   await page.keyboard.press('Home');
   await expect.poll(() => drafts.some((d) => d.set?.['moves.style'] === 'off')).toBe(true);
@@ -90,7 +90,7 @@ test('hardware samples arrive only while Hardware is open', async ({ page }) => 
   expect(samples).toBe(count);
 });
 
-test('the real sample wipe renders a saved profile and changes with a draft', async ({ page }) => {
+test('the real sample wipe renders a saved style and changes with a draft', async ({ page }) => {
   await page.goto('#/profiles/vlog');
   const sample = page.getByTestId('profile-sample');
   const ready = sample.locator('.stack.ready');

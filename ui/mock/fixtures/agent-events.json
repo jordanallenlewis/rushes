@@ -106,7 +106,7 @@
       "type": "decided",
       "id": "d-pauses",
       "choice": "Shorten pauses longer than 0.6 s",
-      "why": "the talking-head profile's pacing; keeps breaths",
+      "why": "the talking-head style's pacing; keeps breaths",
       "rejected": [
         {
           "label": "Cut every pause",

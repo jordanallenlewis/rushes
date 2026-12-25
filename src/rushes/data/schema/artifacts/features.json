@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "rushes.features/1",
   "title": "Features used (out/features.json)",
-  "description": "Which tools fired in this run and how often, read from the run's own artifacts (rushes.features): camera moves by kind, dissolves, B-roll, source cards, graphics by kind, chapter strip, layout, camera overlay, music bed, ambience, SFX, captions, picture layers, intro/outro, chapters, thumbnails, shorts and titles. Written at the end of every completed run, cached runs included. expect lists the profile's qa.expect_features and the ones this run did not use.",
+  "description": "Which tools fired in this run and how often, read from the run's own artifacts (rushes.features): camera moves by kind, dissolves, B-roll, source cards, graphics by kind, chapter strip, layout, camera overlay, music bed, ambience, SFX, captions, picture layers, intro/outro, chapters, thumbnails, shorts and titles. Written at the end of every completed run, cached runs included. expect lists the style's qa.expect_features and the ones this run did not use.",
   "type": "object",
   "required": ["schema", "moves", "dissolves", "broll", "cards", "graphics", "music", "sfx", "captions", "picture"],
   "properties": {
@@ -73,7 +73,7 @@
           "used": {"type": ["string", "null"], "description": "What did it in this run; null when nothing did."},
           "status": {"enum": ["best", "fallback", "off", "idle"]},
           "why": {"type": "string"},
-          "fix": {"type": "string", "description": "The command or profile key that gives the job to the first choice."},
+          "fix": {"type": "string", "description": "The command or style key that gives the job to the first choice."},
           "version": {"type": ["string", "null"]},
           "ready": {"type": "boolean", "description": "The first choice can run on this machine."}
         },

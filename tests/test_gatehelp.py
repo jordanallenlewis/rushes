@@ -102,7 +102,7 @@ def test_every_gate_has_a_plain_language_entry():
         assert h.profile_key is None or h.profile_key in profile.values, name
         assert h.profile_key is None or h.profile_key in h.fix, name
         assert h.cause and h.fix, name
-        assert re.search(r"\b[a-z_]+\.[a-z_]+\b", h.fix), f"{name}: the fix names no profile key"
+        assert re.search(r"\b[a-z_]+\.[a-z_]+\b", h.fix), f"{name}: the fix names no style key"
 
 
 def test_unknown_gate_still_explains_itself():

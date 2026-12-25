@@ -21,18 +21,18 @@ it('shows loading, a recoverable error and the empty folder before uploading', a
   expect(await screen.findByText('Waiting for footage…')).toBeVisible();
 });
 
-it('blocks Continue while profiles are missing and allows retry', async () => {
+it('blocks Continue while styles are missing and allows retry', async () => {
   vi.spyOn(app.client, 'files').mockResolvedValue({
     take: 'take', path: 'take', other: 0, files: [{ name: 'cut.mp4', kind: 'video', size: 123, mtime: 1 }],
   });
   vi.spyOn(app.client, 'profiles').mockRejectedValueOnce(new Error('Offline')).mockResolvedValueOnce([])
     .mockResolvedValue([{ name: 'talking-head', description: 'Presenter' }]);
   openProject();
-  expect(await screen.findByText(/Could not load profiles/)).toBeVisible();
+  expect(await screen.findByText(/Could not load styles/)).toBeVisible();
   const next = screen.getByRole('button', { name: 'Continue' });
   expect(next).toBeDisabled();
   await fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
-  expect(await screen.findByText(/No profiles available/)).toBeVisible();
+  expect(await screen.findByText(/No styles available/)).toBeVisible();
   expect(next).toBeDisabled();
   await fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
   expect(await screen.findByRole('radio')).toBeChecked();

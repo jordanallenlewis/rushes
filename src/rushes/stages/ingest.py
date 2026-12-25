@@ -386,7 +386,7 @@ def delay_record(
     setting to try, logged and kept in the record; qa's ``lip_sync`` judges only what the render adds (#425).
     """
     if isinstance(setting, Real) and not isinstance(setting, bool):
-        return {"video_delay_ms": float(setting), "source": "override", "reason": "profile override"}
+        return {"video_delay_ms": float(setting), "source": "override", "reason": "style override"}
     if str(setting or "auto").lower() != "auto":
         raise StageFailed(
             f"video delay for {rush.name} must be a number or 'auto', got {setting!r}",

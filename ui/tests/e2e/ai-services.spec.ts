@@ -44,7 +44,7 @@ test('a test makes one request and says what came back', async ({ page }) => {
   // a profile that names its own service shows the lines for its file, and can be tested from there
   await page.setViewportSize({ width: 1600, height: 900 });
   await page.goto('#/profiles/podcast-2cam');
-  await page.getByRole('button', { name: 'AI services for this profile' }).click();
+  await page.getByRole('button', { name: 'AI services for this style' }).click();
   await expect(page.locator('#current-title')).toHaveText('In use for Two-camera podcast');
   await page.getByRole('button', { name: 'Use it: OpenAI API' }).click();
   await page.getByRole('button', { name: 'Test OpenAI API' }).click();

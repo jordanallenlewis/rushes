@@ -59,15 +59,15 @@ for (const [width, height] of [[1024, 768], [390, 844]] as const) {
   });
 }
 
-test('Profiles on a phone: one picker holds every profile', async ({ page }) => {
+test('Styles on a phone: one picker holds every style', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await withProfiles(page);
   await page.goto('#/');
   await page.goto('#/profiles');
-  const picker = page.getByRole('combobox', { name: 'Profile', exact: true });
+  const picker = page.getByRole('combobox', { name: 'Style', exact: true });
   await expect(picker).toBeInViewport({ ratio: 1 });
   expect((await box(picker)).height).toBeGreaterThanOrEqual(44);
-  await expect(page.getByRole('navigation', { name: 'Profiles' })).toBeHidden(); // one way, not two
+  await expect(page.getByRole('navigation', { name: 'Styles' })).toBeHidden(); // one way, not two
   const [pick, head] = [await box(page.locator('.picker')), await box(page.locator('.pane .head'))];
   expect(pick.height).toBeLessThan(110);
   expect(head.y - pick.y - pick.height).toBeLessThan(8);
@@ -80,7 +80,7 @@ test('Profiles on a phone: one picker holds every profile', async ({ page }) => 
 
 test.describe('New project, Choices', () => {
   for (const [width, height] of [[1440, 900], [1024, 768], [390, 844]] as const) {
-    test(`16 profiles in named groups, without internal names, at ${width} x ${height}`, async ({ page }) => {
+    test(`16 styles in named groups, without internal names, at ${width} x ${height}`, async ({ page }) => {
       await page.setViewportSize({ width, height });
       await withProfiles(page);
       await page.goto('#/');
@@ -104,11 +104,11 @@ test.describe('New project, Choices', () => {
       expect(await noSideways(page)).toBe(true);
       // the name for the command line is where the rest of the details are
       await page.locator('details.advanced > summary').click();
-      await expect(page.locator('details.advanced')).toContainText('--profile gameplay');
+      await expect(page.locator('details.advanced')).toContainText('--style gameplay');
     });
   }
 
-  test('a profile of your own comes first, and two that read the same say which is which', async ({ page }) => {
+  test('a style of your own comes first, and two that read the same say which is which', async ({ page }) => {
     await withProfiles(page, ['talking-head', 'my-show', 'my_show']);
     await page.goto('#/new/sample-take');
     await expect(page.locator('.pgroup h3')).toHaveText(['Yours', 'Someone talking']);

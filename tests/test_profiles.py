@@ -131,7 +131,7 @@ def test_base_has_every_schema_key():
 
 def test_schema_file_in_sync():
     committed = json.loads((P.DATA / "schema" / "profile.schema.json").read_text(encoding="utf-8"))
-    assert committed == json_schema(), "run: rushes profile schema > src/rushes/data/schema/profile.schema.json"
+    assert committed == json_schema(), "run: rushes style schema > src/rushes/data/schema/profile.schema.json"
 
 
 def test_camoverlay_corner_schema_accepts_auto_corners_and_side_aliases():
@@ -141,7 +141,7 @@ def test_camoverlay_corner_schema_accepts_auto_corners_and_side_aliases():
 
 def test_reference_doc_in_sync():
     assert (ROOT / "docs" / "profile-reference.md").read_text(encoding="utf-8") == reference_markdown(), (
-        "run: rushes profile schema --markdown > docs/profile-reference.md"
+        "run: rushes style schema --markdown > docs/profile-reference.md"
     )
 
 
@@ -204,7 +204,7 @@ def test_removed_thumbnail_keys_load_ignored_with_one_warning_each(tmp_path, cap
     profile = P.load("legacy-thumbs", [str(tmp_path)])
     warnings = capsys.readouterr().err
     for key in ("text", "max_words", "templates", "face_range"):
-        message = f"WARNING: profile key thumbnails.{key} is no longer used and is ignored"
+        message = f"WARNING: style key thumbnails.{key} is no longer used and is ignored"
         assert warnings.count(message) == 1
         assert profile.get(f"thumbnails.{key}") is None
     P.load("legacy-thumbs", [str(tmp_path)])  # the studio loads profiles many times a second: warned once per key and process
@@ -284,7 +284,7 @@ def test_a_brand_templates_dir_is_relative_to_the_brand_file(tmp_path):
 
 def test_loading_a_brand_file_as_a_profile_explains_instead_of_crashing(tmp_path):
     (tmp_path / "brand.toml").write_text('[brand]\nname = "Example Show"\n', encoding="utf-8")
-    with pytest.raises(P.ProfileError, match="brand file, not a profile"):
+    with pytest.raises(P.ProfileError, match="brand file, not a style"):
         P.load("brand", [str(tmp_path)])
 
 

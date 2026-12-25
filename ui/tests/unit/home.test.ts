@@ -41,26 +41,26 @@ describe('home project state', () => {
   });
 });
 describe('take name validation', () => {
-  it.each([['my video', ''], ['', 'Give the project a name.'], ['../x', 'Start with a letter or a digit.'], ['a/b', 'Use letters, digits, spaces, dots, dashes and underscores only.'], ['x.', 'Do not end with a dot or a space.'], ['Profiles', '"Profiles" is reserved; pick another name.'], ['CON', 'That name is reserved on Windows; pick another.']])('%s', (name, result) => expect(takeNameProblem(name)).toBe(result));
+  it.each([['my video', ''], ['', 'Give the project a name.'], ['../x', 'Start with a letter or a digit.'], ['a/b', 'Use letters, digits, spaces, dots, dashes and underscores only.'], ['x.', 'Do not end with a dot or a space.'], ['Profiles', '"Profiles" is reserved; pick another name.'], ['CON', 'That name is reserved on Windows; pick another.']])('%s', (name, result) => expect(takeNameProblem(name)).toBe(result)); // style_word: the old name
   it('formats sizes', () => { expect(fmtBytes(1536)).toBe('1.5 KB'); expect(fmtBytes(5 * 1024 ** 3)).toBe('5.0 GB'); });
   it('uses the browser local date in suggested names', () => { expect(suggestTakeName(new Date(2026, 11, 11, 23, 30))).toBe('video-2026-12-11'); });
 });
-describe('profile presentation', () => {
+describe('style presentation', () => {
   it('uses friendly names with a title-case fallback', () => {
     expect(profileName('talking-head')).toBe('Talking head');
-    expect(profileName('my_custom-profile')).toBe('My Custom Profile');
+    expect(profileName('my_custom-profile')).toBe('My Custom Profile'); // style_word: the old name
   });
   it('removes implementation-status notes from descriptions', () => {
     expect(cleanProfileDescription('Cuts a conversation (v0.1 stub; more on the roadmap).')).toBe('Cuts a conversation.');
-    expect(cleanProfileDescription('A complete profile (for interviews).')).toBe('A complete profile (for interviews).');
+    expect(cleanProfileDescription('A complete style (for interviews).')).toBe('A complete style (for interviews).');
   });
   it('sorts Talking head first, then by friendly name', () => {
     expect(['vlog', 'screen-tutorial', 'talking-head', 'gameplay'].sort(compareProfiles)).toEqual(['talking-head', 'gameplay', 'screen-tutorial', 'vlog']);
   });
 });
 describe('new-project routes', () => { it('round trips', () => { expect(parseHash('#/new/my%20video')).toMatchObject({ view: 'new', take: 'my video' }); expect(hashFor({ view: 'new', take: 'my video' })).toBe('#/new/my%20video'); }); });
-describe('profiles in groups', () => {
-  it('lists every profile once: your own first, then what most people film', () => {
+describe('styles in groups', () => {
+  it('lists every style once: your own first, then what most people film', () => {
     const rows = ['vlog', 'zebra', 'screen-lesson', 'talk-to-camera', 'talking-head', 'my-show'].map((name) => ({ name }));
     expect(groupProfiles(rows).map((g) => [g.name, g.items.map((r) => r.name)])).toEqual([
       ['Yours', ['my-show', 'zebra']],

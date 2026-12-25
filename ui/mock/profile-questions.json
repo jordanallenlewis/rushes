@@ -1,7 +1,7 @@
 [
  {
   "id": "name",
-  "label": "Profile name",
+  "label": "Style name",
   "kind": "text",
   "choices": [],
   "default": "My Channel",
@@ -9,7 +9,7 @@
  },
  {
   "id": "base_profile",
-  "label": "Base profile",
+  "label": "Base style",
   "kind": "choice",
   "choices": [
    "talking-head",
@@ -28,7 +28,7 @@
   "kind": "text",
   "choices": [],
   "default": "",
-  "help": "Optional one-line description of this profile."
+  "help": "Optional one-line description of this style."
  },
  {
   "id": "brand_font_family",
@@ -44,7 +44,7 @@
   "kind": "file",
   "choices": [],
   "default": "",
-  "help": "Optional .ttf, .otf or .ttc file; its containing folder becomes the profile font folder."
+  "help": "Optional .ttf, .otf or .ttc file; its containing folder becomes the style font folder."
  },
  {
   "id": "accent_colour",
@@ -101,7 +101,7 @@
    "cutout"
   ],
   "default": "rounded",
-  "help": "Shape of the camera overlay when the base profile uses one."
+  "help": "Shape of the camera overlay when the base style uses one."
  },
  {
   "id": "camoverlay_corner",
@@ -168,7 +168,7 @@
   "kind": "number",
   "choices": [],
   "default": null,
-  "help": "Optional output frame rate; blank follows the base profile."
+  "help": "Optional output frame rate; blank follows the base style."
  },
  {
   "id": "render_width",

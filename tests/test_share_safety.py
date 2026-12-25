@@ -89,7 +89,7 @@ def _import(tmp_path, capsys, name, body, *more):
 
 @pytest.mark.parametrize(("key", "value", "why"), [r[1:] for r in REFUSED], ids=[r[0].replace(" ", "-") for r in REFUSED])
 def test_a_style_is_refused_and_says_why(tmp_path, capsys, key, value, why):
-    rc, out = _import(tmp_path, capsys, "x.rushes-profile.toml", setting(key, value), "--yes")
+    rc, out = _import(tmp_path, capsys, "x.rushes-style.toml", setting(key, value), "--yes")
     said = out["error"]["message"]
     assert rc != 0 and why in said and key.split(".")[0] in said, said
     assert not (tmp_path / "p").exists()
@@ -136,7 +136,7 @@ def test_no_shared_setting_is_one_an_agent_session_refuses(tmp_path, monkeypatch
     shared = {k for k, kinds in share._flat_rules().items() if "shared" in kinds}
     assert P._agent_refused(dict.fromkeys(shared, "x")) == []
     (tmp_path / "mine.toml").write_text('extends = "talking-head"\n[captions]\nsize = 0.05\n')
-    f = tmp_path / "calm.rushes-profile.toml"
+    f = tmp_path / "calm.rushes-style.toml"
     assert main(["profile", "export", "mine", "--profile-path", str(tmp_path), "-o", str(f)]) == 0
     assert main(["profile", "import", str(f), "--dir", str(tmp_path / "p")]) == 0
     capsys.readouterr()
@@ -203,10 +203,10 @@ def test_an_agent_is_not_shown_a_strangers_text(tmp_path, monkeypatch, capsys):
 @pytest.mark.parametrize(
     ("name", "why"),
     [
-        ("talking-head", "is, or looks like, the built-in profile talking-head"),
-        ("Talking_Head", "looks like, the built-in profile talking-head"),
-        ("ta1king-head", "looks like, the built-in profile talking-head"),
-        ("base", "the built-in profile base"),
+        ("talking-head", "is, or looks like, the built-in style talking-head"),
+        ("Talking_Head", "looks like, the built-in style talking-head"),
+        ("ta1king-head", "looks like, the built-in style talking-head"),
+        ("base", "the built-in style base"),
         ("CON", "a device on Windows"),
         ("aux.v2", "a device on Windows"),
         ("lpt1", "a device on Windows"),
@@ -214,16 +214,16 @@ def test_an_agent_is_not_shown_a_strangers_text(tmp_path, monkeypatch, capsys):
         ("calm.toml", "an ending"),
         ("example--quick-cuts", "marks a style kept by version"),
         ("brand", "a name for brand files"),
-        (".calm", "not a plain profile name"),
-        ("-calm", "not a plain profile name"),
-        ("calm cuts", "not a plain profile name"),
-        ("c\u0430lm", "not a plain profile name"),  # a Cyrillic a
-        ("calm\u200b", "not a plain profile name"),
-        ("..\\calm", "not a plain profile name"),
-        ("c:calm", "not a plain profile name"),
-        ("x" * 65, "not a plain profile name"),
-        ("My-Show", "looks like your profile my_show"),
-        ("my-sh0w", "looks like your profile my_show"),
+        (".calm", "not a plain style name"),
+        ("-calm", "not a plain style name"),
+        ("calm cuts", "not a plain style name"),
+        ("c\u0430lm", "not a plain style name"),  # a Cyrillic a
+        ("calm\u200b", "not a plain style name"),
+        ("..\\calm", "not a plain style name"),
+        ("c:calm", "not a plain style name"),
+        ("x" * 65, "not a plain style name"),
+        ("My-Show", "looks like your style my_show"),
+        ("my-sh0w", "looks like your style my_show"),
     ],
 )
 def test_a_style_cannot_take_such_a_name(tmp_path, name, why):
@@ -232,12 +232,12 @@ def test_a_style_cannot_take_such_a_name(tmp_path, name, why):
 
 
 def test_the_import_refuses_the_name_of_a_built_in_and_prints_no_escape(tmp_path, capsys):
-    rc, out = _import(tmp_path, capsys, "vlog.rushes-profile.toml", style(), "--yes")
-    assert rc != 0 and "the built-in profile vlog" in out["error"]["message"] and "rename" in out["error"]["fix"]
+    rc, out = _import(tmp_path, capsys, "vlog.rushes-style.toml", style(), "--yes")
+    assert rc != 0 and "the built-in style vlog" in out["error"]["message"] and "rename" in out["error"]["fix"]
     if os.name == "nt":  # no file there can have such a name
         assert not (tmp_path / "p").exists()
         return
-    rc, out = _import(tmp_path, capsys, "x\x1b[31m.rushes-profile.toml", style(), "--yes")
+    rc, out = _import(tmp_path, capsys, "x\x1b[31m.rushes-style.toml", style(), "--yes")
     assert rc != 0 and "\x1b" not in out["error"]["message"] and not (tmp_path / "p").exists()
 
 
@@ -280,17 +280,17 @@ def test_cleaned_text_stays_as_it_is(text):
 
 # ---------------------------------------------------------------------------------------------- used, edited, replaced
 def test_the_rules_hold_for_a_shared_file_that_is_used_without_an_import(tmp_path, capsys):
-    good, bad = tmp_path / "good.rushes-profile.toml", tmp_path / "bad.rushes-profile.toml"
+    good, bad = tmp_path / "good.rushes-style.toml", tmp_path / "bad.rushes-style.toml"
     good.write_text(setting("cut.max_pause", "1.7"))
     bad.write_text(setting("scan.enabled", "false"))
     prof = P.load(str(good))
     assert prof.get("cut.max_pause") == 1.7 and prof.get("qa.max_pause") == 1.8
     with pytest.raises(P.ProfileError, match="never switches off the privacy check"):
         P.load(str(bad))
-    (tmp_path / "mine.toml").write_text('extends = "bad.rushes-profile"\n')
+    (tmp_path / "mine.toml").write_text('extends = "bad.rushes-style"\n')
     with pytest.raises(P.ProfileError, match="never switches off the privacy check"):
         P.load("mine", [str(tmp_path)])
-    assert {n: d for n, _p, d in P.list_profiles([str(tmp_path)])}["bad.rushes-profile"] == "(not a valid shared style)"
+    assert {n: d for n, _p, d in P.list_profiles([str(tmp_path)])}["bad.rushes-style"] == "(not a valid shared style)"
     with pytest.raises(RushesError, match="is a shared style"):
         profile_edit.set_keys(good, [("scan.enabled", False, "p")])
 
@@ -300,10 +300,10 @@ def test_replacing_a_profile_names_your_own_settings_that_go(tmp_path, capsys):
     own = tmp_path / "p" / "calm.toml"
     own.write_text('extends = "talking-head"\nlocks = ["cut.tail"]\n[scan]\nwords = ["someone"]\n[hardware]\nremote = "off"\n')
     before = own.read_text()
-    rc, out = _import(tmp_path, capsys, "calm.rushes-profile.toml", style())
+    rc, out = _import(tmp_path, capsys, "calm.rushes-style.toml", style())
     assert rc == 0 and out["data"]["written"] is False and own.read_text() == before
     assert out["data"]["replaces"] == ["hardware.remote", "locks", "scan.words"]
-    f = tmp_path / "calm.rushes-profile.toml"
+    f = tmp_path / "calm.rushes-style.toml"
     assert main(["profile", "import", str(f), "--dir", str(tmp_path / "p"), "--yes"]) == 0
     said = capsys.readouterr().out
     assert "your own settings in calm.toml that go" in said and "  scan.words\n" in said
@@ -349,7 +349,7 @@ def test_an_export_checks_every_font_and_the_file_name(tmp_path, monkeypatch, ca
     with pytest.raises(share.ShareError, match="thumbnails.poster.font: holds the name of this computer"):
         share.export(P.load("mine", [str(tmp_path)]))
     (tmp_path / "workshop7-calm.toml").write_text('extends = "talking-head"\n')
-    f = tmp_path / "workshop7-calm.rushes-profile.toml"
+    f = tmp_path / "workshop7-calm.rushes-style.toml"
     assert main(["profile", "export", "workshop7-calm", "--profile-path", str(tmp_path), "-o", str(f)]) == 0
     assert "holds the name of this computer or of its user" in capsys.readouterr().out
 

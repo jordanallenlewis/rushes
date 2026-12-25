@@ -164,7 +164,7 @@ export function hub({ route, send, env, fail, body, sendFile, argv, profiles, bu
   route('POST', `${ONE}/get`, about((res, x, b) => {
     const name = b.name || x.name;
     if (!/^[a-z0-9][a-z0-9._-]{0,63}$/i.test(name)) return say(res, 400, 'profile get', 'usage', `the name ${JSON.stringify(name)} has a character that cannot be used`);
-    if (profiles.has(name) || builtIn().includes(name)) return say(res, 400, 'profile get', 'usage', `you have a profile ${name} already`);
+    if (profiles.has(name) || builtIn().includes(name)) return say(res, 400, 'profile get', 'usage', `you have a style ${name} already`);
     if (b.yes) { mine.set(name, { style: x.id, version: version(x) }); profiles.set(name, { about: `Shared style ${x.id}, version ${version(x)}, by ${x.handle}` }); }
     send(res, 200, env('profile get', { style: x.id, version: version(x), profile: name, changes: [], notes: [], done: !!b.yes }));
   }, 'profile get'));
@@ -175,7 +175,7 @@ export function hub({ route, send, env, fail, body, sendFile, argv, profiles, bu
   }, 'profile try'));
   route('POST', '/api/profiles/{profile}/update', async (req, res, p) => {
     const b = await body(req); if (stopped(res, 'profile update')) return;
-    const have = mine.get(p.profile); if (!have) return say(res, 400, 'profile update', 'usage', 'not a profile that builds on a shared style');
+    const have = mine.get(p.profile); if (!have) return say(res, 400, 'profile update', 'usage', 'not a style you got from a shared one');
     const x = all().find((y) => y.id === have.style); const to = x ? version(x) : 0; const base = { profile: p.profile, style: have.style, from: have.version, blocked: s.blocked.has(have.style) ? 'it pretends to be someone else' : null };
     if (to <= have.version) return send(res, 200, env('profile update', { ...base, to: null, current: !base.blocked, note: '', done: false }));
     if (b.yes) { have.before = have.version; have.version = to; profiles.set(p.profile, { about: `Shared style ${have.style}, version ${to}, by ${x.handle}` }); }
@@ -189,7 +189,7 @@ export function hub({ route, send, env, fail, body, sendFile, argv, profiles, bu
   route('POST', '/api/profiles/{profile}/remove', async (req, res, p) => { const b = await body(req); if (b.yes) { mine.delete(p.profile); profiles.delete(p.profile); } send(res, 200, env('profile remove', { profile: p.profile, done: !!b.yes })); });
   route('POST', '/api/profiles/{profile}/publish', async (req, res, p) => {
     const b = await body(req); if (stopped(res, 'profile publish') || outside(res, 'profile publish')) return;
-    if (!profiles.has(p.profile)) return say(res, 400, 'profile publish', 'usage', 'you have no profile of that name');
+    if (!profiles.has(p.profile)) return say(res, 400, 'profile publish', 'usage', 'you have no style of that name');
     const name = b.name || p.profile.toLowerCase(); const id = `${s.handle}/${name}`;
     if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(name)) return say(res, 400, 'profile publish', 'usage', 'a style’s name has small letters, digits and single dashes');
     if (['changes', 'good_for', 'not_for'].some((k) => /https?:\/\/|\S@\S/.test(b[k] ?? ''))) return say(res, 400, 'profile publish', 'refused', 'the text holds a web or mail address', { problems: [{ code: 'address', key: 'good_for', text: 'Take the address out: a style never carries one.' }] });

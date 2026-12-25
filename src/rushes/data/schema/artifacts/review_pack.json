@@ -930,7 +930,7 @@
           },
           "params": {
             "type": "object",
-            "description": "Profile values a review change can use to override this overlay decision."
+            "description": "Style values a review change can use to override this overlay decision."
           }
         },
         "additionalProperties": false
@@ -1109,7 +1109,7 @@
     },
     "sound": {
       "type": "array",
-      "description": "the soundscape's choices, present when it made any: music per section (music:<hash> over [\"music\", section]), the ambience bed (ambience:<hash> over [\"ambience\"]) and each SFX (sfx:<hash> over the event kind, rush and the Take time of the event, ms); swap or mute them with the sound.* profile keys",
+      "description": "the soundscape's choices, present when it made any: music per section (music:<hash> over [\"music\", section]), the ambience bed (ambience:<hash> over [\"ambience\"]) and each SFX (sfx:<hash> over the event kind, rush and the Take time of the event, ms); swap or mute them with the sound.* style keys",
       "items": {
         "type": "object",
         "required": [

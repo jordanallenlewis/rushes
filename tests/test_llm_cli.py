@@ -137,7 +137,7 @@ def test_import_cannot_inherit_program(tmp_path, capsys):
     src = tmp_path / "example.toml"
     src.write_text('extends = "parent"\n')
     assert main(["profile", "import", str(src), "--profile-path", str(tmp_path), "--dir", str(tmp_path / "dest"), "--json"]) != 0
-    assert "builds on a built-in profile only" in capsys.readouterr().out
+    assert "can only build on a built-in one" in capsys.readouterr().out
     assert not (tmp_path / "dest").exists()
 
 

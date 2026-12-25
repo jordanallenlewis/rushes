@@ -146,7 +146,7 @@ def value(entry: dict, current: Any) -> Any:
     if op == "at_least":
         return v if not isinstance(current, (int, float)) or isinstance(current, bool) or current < v else current
     if op in ("mul", "add", "fewer") and (isinstance(current, bool) or not isinstance(current, (int, float))):
-        raise ValueError(f"{entry['key']}: {op} needs a number, the profile has {current!r}")
+        raise ValueError(f"{entry['key']}: {op} needs a number, the style has {current!r}")
     return style_value(entry["key"], op, v, current, _bounds(entry["key"]))
 
 
@@ -262,7 +262,7 @@ def approved(prof: Any, rows: Any) -> list[dict]:
     _open, blocked = locked(prof, list(out.values()))
     if blocked:
         raise RushesError(
-            "usage", f"locked: {', '.join(r['key'] for r in blocked)}", fix="take it out of the profile's locks, or untick it"
+            "usage", f"locked: {', '.join(r['key'] for r in blocked)}", fix="take it out of the style's locks, or untick it"
         )
     return list(out.values())
 

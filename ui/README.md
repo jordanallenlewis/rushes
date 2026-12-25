@@ -23,7 +23,7 @@ Against a real server: `npm run build`, then `rushes serve --root <takes> --ui u
 npm run check                 # svelte-check
 npx vitest run                # unit and component tests (models, tokens/contrast, licence check, components)
 npx playwright test           # browser tests against mock servers (one per state; older servers without capabilities too)
-RUSHES_E2E_URL='<url serve printed>' RUSHES_E2E_TAKE=<take> RUSHES_E2E_PROFILE=<profile> npx playwright test
+RUSHES_E2E_URL='<url serve printed>' RUSHES_E2E_TAKE=<take> RUSHES_E2E_PROFILE=<style> npx playwright test
                               # the same browser checks against a real rushes serve
 node ../scripts/licence_check_js.mjs --lock package-lock.json   # production licences must be permissive
 ```
@@ -54,6 +54,6 @@ node ../scripts/licence_check_js.mjs --lock package-lock.json   # production lic
   an item has `id`, `title`, `keys`, `accelerator` and `enabled`), `startDrag(path)` and `reveal(path)` (Outputs).
   `<html>` carries `data-os`, `data-chrome`, `data-inactive` and what the shell said, and the stylesheet does the
   rest (`tests/e2e/native-shell.spec.ts` stands in for a shell).
-- `src/views/`: project list, new project, first run, take shell (run, review, outputs), profiles, hardware, settings. `src/components/`: everything they are built from.
+- `src/views/`: project list, new project, first run, take shell (run, review, outputs), styles, hardware, settings. `src/components/`: everything they are built from.
 - `mock/`: a mock of the serve API (`server.mjs`) and the fixture builder (`make-fixture.mjs`); fixtures are derived
   from the CC0 sample take (see `mock/fixtures/MANIFEST.md`).

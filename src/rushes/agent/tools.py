@@ -151,7 +151,7 @@ class ToolSpec:
             props["name"]["default"] = _commands()["run"]["inputSchema"]["properties"]["profile"]["default"]
         for key in ("profile", "name"):
             if key in props:
-                props[key]["description"] = "Built-in or user-config profile name"
+                props[key]["description"] = "Built-in or user-config style name"
         if "set" in props:
             props["set"]["items"]["pattern"] = "^[^=-][^=]*=.*$"
         if "frames" in props:
@@ -199,7 +199,7 @@ _T: list[ToolSpec] = [
     ToolSpec("rushes_contract", "The CLI/JSON contract: commands, flags, error kinds, exit codes.", "contract"),
     ToolSpec(
         "rushes_stages",
-        "The pipeline stages in order, with their layer and the profile keys each reads.",
+        "The pipeline stages in order, with their layer and the style keys each reads.",
         "stages",
     ),
     ToolSpec(
@@ -225,13 +225,13 @@ _T: list[ToolSpec] = [
     ),
     ToolSpec(
         "rushes_profile_show",
-        "A profile's resolved keys (after extends, hardware and --set).",
+        "A style's resolved keys (after extends, hardware and --set).",
         "profile",
         "show",
     ),
     ToolSpec(
         "rushes_profile_validate",
-        "Validate a profile (unknown keys with a did-you-mean, bad values).",
+        "Validate a style (unknown keys with a did-you-mean, bad values).",
         "profile",
         "validate",
     ),
@@ -323,8 +323,8 @@ def _inside(value: str, root: Path, what: str) -> str:
 def _bare_name(value: str, what: str) -> str:
     if not _BARE_NAME.fullmatch(value):
         raise _refuse(
-            f"{what} {value!r} must be a bare profile name (letters, digits, - and _)",
-            fix="agent tools take built-in or user-config profiles by name; a profile file is the user's to pass on the CLI",
+            f"{what} {value!r} must be a bare style name (letters, digits, - and _)",
+            fix="agent tools take built-in or user-config styles by name; a style file is the user's to pass on the CLI",
         )
     return value
 
@@ -346,7 +346,7 @@ def _check_set(items: list[str]) -> None:
             raise _refuse(
                 f"set {key!r} is not allowed for agent tools",
                 fix="agents may set only creative and quality keys (rushes.setkeys.SAFE_SET_KEYS); "
-                "other keys belong in a profile the user writes",
+                "other keys belong in a style the user writes",
             )
         try:  # parsed the way the profile loader parses it
             value = tomllib.loads(f"v = {item.split('=', 1)[1]}")["v"]

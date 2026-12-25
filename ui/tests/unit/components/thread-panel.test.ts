@@ -72,7 +72,7 @@ describe('ThreadPanel', () => {
       await vi.waitFor(() => expect(sessionStorage.getItem('rushes.waiting.t/p')).not.toContain('music'));
     });
 
-    it('stay with their own project and profile, and a cancelled one does not come back', async () => {
+    it('stay with their own project and style, and a cancelled one does not come back', async () => {
       vi.spyOn(app.client, 'thread').mockResolvedValue({ messages: [] });
       const first = render(ThreadPanel, { take: 't', profile: 'p', active: true });
       await screen.findByText(/Say what to change/);

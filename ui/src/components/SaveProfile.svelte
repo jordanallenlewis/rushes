@@ -34,7 +34,7 @@
       onsaved(r.name, next);
     } catch (err) {
       if (err instanceof ApiError && err.status === 409 && !replaces) clash = true;
-      else { const { text, fix } = plainError(err); said = err instanceof ApiError ? `${sentence(text)} ${sentence(fix)}`.trim() : 'The profile could not be saved.'; }
+      else { const { text, fix } = plainError(err); said = err instanceof ApiError ? `${sentence(text)} ${sentence(fix)}`.trim() : 'The style could not be saved.'; }
     } finally { saving = false; }
   }
   function keys(e: KeyboardEvent) {
@@ -54,8 +54,8 @@
 <div class="smoke scrim" role="presentation" onclick={onclose}></div>
 <div class="save dialog" bind:this={dialog} role="dialog" tabindex="-1" aria-modal="true" aria-labelledby="sp-title" onkeydown={keys}>
   <form onsubmit={save} novalidate>
-    <h2 id="sp-title">Save profile as</h2>
-    <p class="about">A profile is one file. Choose it by this name when you start a project.</p>
+    <h2 id="sp-title">Save style as</h2>
+    <p class="about">A style is one file. Choose it by this name when you start a project.</p>
     <label class="field">
       <span class="label">Name</span>
       <input class="input" bind:this={input} bind:value={name} type="text" autocomplete="off" spellcheck="false" maxlength="80" aria-describedby="sp-result" aria-invalid={!!problem} oninput={() => { clash = false; said = ''; }} />
@@ -63,7 +63,7 @@
     <p id="sp-result" class="result" class:bad={!!problem || !!said} class:warn={!problem && !said && replaces} role="status" aria-live="polite">
       {#if problem}<Icon name="warn" size={14} /><span>{problem}</span>
       {:else if said}<Icon name="warn" size={14} /><span>{said}</span>
-      {:else if replaces}<Icon name="warn" size={14} /><span>A profile named <span class="mono">{slug}</span> exists. Saving replaces it.</span>
+      {:else if replaces}<Icon name="warn" size={14} /><span>A style named <span class="mono">{slug}</span> exists. Saving replaces it.</span>
       {:else}<span>Saved as <span class="mono">{slug}.toml</span></span>{/if}
     </p>
     <div class="actions">

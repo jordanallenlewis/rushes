@@ -53,7 +53,7 @@
           },
           "params": {
             "type": "object",
-            "description": "change: a graphic's params (merged), an overlay owner's profile values, or a move's framing {centre: [x, y], scale}"
+            "description": "change: a graphic's params (merged), an overlay owner's style values, or a move's framing {centre: [x, y], scale}"
           },
           "hold": {
             "type": "number",
@@ -160,7 +160,7 @@
               "video",
               "always"
             ],
-            "description": "video (default): this video only; always: a style note becomes a locked key with provenance in the profile file"
+            "description": "video (default): this video only; always: a note about the whole video becomes a locked key with provenance in the style file"
           },
           "mark": {
             "type": "object",
@@ -193,7 +193,7 @@
     },
     "profile": {
       "type": "object",
-      "description": "per-take profile values to set in edits.json profile (only rushes.setkeys.SAFE_SET_KEYS keys, checked against the profile schema): the studio's captions band writes captions.position here"
+      "description": "style values for this take, to set in `profile` of edits.json (only rushes.setkeys.SAFE_SET_KEYS keys, checked against the schema of settings): the studio's captions band writes captions.position here"
     }
   },
   "additionalProperties": false

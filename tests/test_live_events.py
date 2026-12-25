@@ -49,7 +49,7 @@ def test_a_stage_the_profile_leaves_off_ends_with_a_valid_skip_and_its_note(run)
     ev, sink, _, clock = run
     ev.stage_start("matte", "picture")
     clock[0] += 0.5  # an off stage still writes its empty record: its secs are not zero
-    ev.done("skip", note="profile: matte.enabled = false")
+    ev.done("skip", note="style: matte.enabled = false")
     ev.stage_start("render", "derived")
     ev.done("miss")
     ev.end_run(True, None)
@@ -58,7 +58,7 @@ def test_a_stage_the_profile_leaves_off_ends_with_a_valid_skip_and_its_note(run)
         validate(e)
     assert check_sequence(events) == []
     done = [(e["stage"], e["cache"], e.get("note"), e["secs"]) for e in events if e["type"] == "done"]
-    assert done == [("matte", "skip", "profile: matte.enabled = false", 0.5), ("render", "miss", None, 0.0)]
+    assert done == [("matte", "skip", "style: matte.enabled = false", 0.5), ("render", "miss", None, 0.0)]
 
 
 @live

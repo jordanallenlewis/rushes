@@ -287,7 +287,7 @@ def record(
                 "key": key,
                 "videos": [*seen[s], video],
                 "note": {"t": mine[0]["t"], "text": mine[0]["text"], "scope": "always"},
-                "why": f"the same note in {len(seen[s]) + 1} videos: set scope always to lock {key} in the profile",
+                "why": f"the same note in {len(seen[s]) + 1} videos: set scope always to lock {key} in the style",
             }
         )
     old = videos.get(video)

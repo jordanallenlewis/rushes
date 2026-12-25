@@ -141,7 +141,7 @@ def test_a_kept_result_belongs_to_its_pins_profile_and_version(approved_run, cap
     pins.write(ctx.work, own)
     assert kept._found(ctx, st, kept._finished(ctx, st)[1]) is not None
     other = ctx_of(run, "moves.min_cut_step=0.2")
-    assert kept._found(other, st, kept._finished(other, st)[1]) is None, "another profile"
+    assert kept._found(other, st, kept._finished(other, st)[1]) is None, "another style"
     now = entries(run)
     assert kept.still_there(ctx, edit_log.document(now), ctx.profile.values, asks)
     monkeypatch.setattr(st, "version", st.version + 1)

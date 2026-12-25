@@ -58,13 +58,13 @@
   const whole = $derived(!!wrong && ['closed', 'off', 'unreachable', 'old', 'rests', 'you'].includes(wrong.kind));
 </script>
 
-<Toolbar crumbs={[{ label: 'Profiles', href: '#/profiles' }, { label: profile, href: `#/profiles/${encodeURIComponent(profile)}` }, { label: 'Share' }]} />
+<Toolbar crumbs={[{ label: 'Styles', href: '#/profiles' }, { label: profile, href: `#/profiles/${encodeURIComponent(profile)}` }, { label: 'Share' }]} />
 <main class="page">
   <div class="wrap">
     {#if done}
-      <EmptyState level={2} icon="check" title="{done.style} is public"><p>Anyone can find it now. It can take a few minutes until others can get it. {done.note ?? ''}</p><div class="acts mid"><a class="btn primary" href={styleHref(done.style)}>See its page</a><a class="btn" href="#/profiles/{encodeURIComponent(profile)}">Back to Profiles</a></div></EmptyState>
+      <EmptyState level={2} icon="check" title="{done.style} is public"><p>Anyone can find it now. It can take a few minutes until others can get it. {done.note ?? ''}</p><div class="acts mid"><a class="btn primary" href={styleHref(done.style)}>See its page</a><a class="btn" href="#/profiles/{encodeURIComponent(profile)}">Back to Styles</a></div></EmptyState>
     {:else}
-      <header><h1>Share {profile}</h1><p>Others can find it, use it and change it. Your profile stays yours and does not change.</p></header>
+      <header><h1>Share {profile}</h1><p>Others can find it, use it and change it. Your style stays yours and does not change.</p></header>
       {#if ready && hub.state && !hub.state.enabled}<HubTrouble trouble={{ kind: 'off', title: 'Shared styles are switched off', text: 'Switch them on to share a style.' }} onagain={() => void again()} />
       {:else if whole && wrong}<HubTrouble trouble={wrong} onagain={() => void again()} />
       {:else if ready && !hub.handle}<SignIn plain why="Sign in first: your style is shared under your handle, the name others see." />
@@ -83,7 +83,7 @@
               <h2 id="sh-public">What becomes public</h2>
               <dl>
                 <div><dt>By</dt><dd>{hub.handle}</dd></div><div><dt>Name</dt><dd>{plan.style.split('/')[1]}</dd></div>
-                {#if plan.description}<div><dt>Description</dt><dd>{plan.description}<br /><small>From your profile. Change it there.</small></dd></div>{/if}
+                {#if plan.description}<div><dt>Description</dt><dd>{plan.description}<br /><small>From your style. Change it there.</small></dd></div>{/if}
                 {#if said.good_for}<div><dt>Good for</dt><dd>{said.good_for}</dd></div>{/if}{#if said.not_for}<div><dt>Not for</dt><dd>{said.not_for}</dd></div>{/if}{#if said.changes}<div><dt>What is new</dt><dd>{said.changes}</dd></div>{/if}
                 {#each plan.settings as s (s.key)}<div><dt>{sayLabel(s.key, s.label)}</dt><dd>{s.key === 'captions.size' ? sayCaptionSize(s.value, plan.settings.some((x) => x.key === 'render.height' && Number(x.value) > 1200)) : sayValue(s.key, s.value)}</dd></div>{/each}</dl>
               <p class="quiet">With it go the usual settings it builds on, so that it looks the same everywhere.{#if plan.lock_says_you_set.length}{' '}That list also names {plan.lock_says_you_set.length === 1 ? 'a setting' : 'settings'} you changed, but not the value: {plan.lock_says_you_set.map((k) => sayLabel(k, k)).join(', ')}.{/if}</p>

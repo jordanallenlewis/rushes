@@ -36,7 +36,7 @@
     "max_upscale": {
       "type": "number",
       "minimum": 0,
-      "description": "Effective upscale allowed past the source resolution (the style's preset when the profile says 0)."
+      "description": "Effective upscale allowed past the source resolution (the preset of moves.style when the setting is 0)."
     },
     "max_per_min": {
       "type": "number",
@@ -300,7 +300,7 @@
     "min_gap_s": {
       "type": "number",
       "minimum": 0,
-      "description": "Least seconds between the starts of two moves (the style's preset unless the profile sets it)."
+      "description": "Least seconds between the starts of two moves (the preset of moves.style unless it is set)."
     },
     "min_salience": {
       "type": "number",
@@ -329,7 +329,7 @@
     "idle_s": {
       "type": "number",
       "minimum": 0,
-      "description": "Flow: the longest a face piece stays still, and the planned length of one flow move (the style's preset unless the profile sets it)."
+      "description": "Flow: the longest a face piece stays still, and the planned length of one flow move (the preset of moves.style unless it is set)."
     },
     "screen_max_zoom": {
       "type": "number",

@@ -351,8 +351,8 @@ def build_app(cfg: Config) -> Starlette:
         if not safe_name(prof) or "." in prof:
             raise RushesError(
                 "usage",
-                f"profile {prof!r} is not a profile name",
-                fix="pass a name: GET /api/contract lists none; see `rushes profile list`",
+                f"style {prof!r} is not a style name",
+                fix="pass a name: GET /api/contract lists none; see `rushes style list`",
             )
         return prof
 
@@ -375,7 +375,7 @@ def build_app(cfg: Config) -> Starlette:
             raise _NotFound(rel, fix or "list takes with GET /api/takes") from None
 
     def rerun_cmd(take: str, prof: str) -> str:
-        return f"rushes run {take} --profile {prof}"
+        return f"rushes run {take} --style {prof}"
 
     async def cli(argv: list[str]) -> Response:
         from ..cli import call  # noqa: PLC0415
@@ -450,12 +450,12 @@ def build_app(cfg: Config) -> Starlette:
         if set(body) == {"profile"} and body["profile"]:
             profile_of(_text(body["profile"], "profile"))
         elif "answers" not in body or set(body) - {"answers", "set"}:
-            raise RushesError("usage", "invalid profile preview", fix="send a profile name or answers with optional set")
+            raise RushesError("usage", "invalid style preview", fix="send a style name or answers with optional set")
         try:
             async with heavy:
                 seconds, frames = await anyio.to_thread.run_sync(preview.render, body, profile_dirs())
         except ProfileNotFound as e:
-            raise _NotFound(str(e), "choose a profile from GET /api/profiles", plain=True) from e
+            raise _NotFound(str(e), "choose a style from GET /api/profiles", plain=True) from e
         key = secrets.token_hex(12)
         picture = {"take": spec.PREVIEW_TAKE, "profile": key, "stage": "render", "at": 0}
         status = {
@@ -487,9 +487,7 @@ def build_app(cfg: Config) -> Starlette:
         if "answers" in body:
             unknown = sorted(set(body) - {"answers", "overwrite", "set"})
             if unknown:
-                raise RushesError(
-                    "usage", f"unknown profile save field {unknown[0]!r}", fix="send answers, overwrite and set only"
-                )
+                raise RushesError("usage", f"unknown style save field {unknown[0]!r}", fix="send answers, overwrite and set only")
         answers = body.get("answers", body)
         keys = body.get("set") if "answers" in body else None
         overwrite = body.get("overwrite", False)
@@ -502,7 +500,7 @@ def build_app(cfg: Config) -> Starlette:
         except ProfileExistsError as e:
             raise RushesError("locked", str(e), fix='send "overwrite": true to replace it') from e
         except ProfileBuilderError as e:
-            raise RushesError("usage", str(e), fix="fix the profile answers and preview them again") from e
+            raise RushesError("usage", str(e), fix="fix the style answers and preview them again") from e
         return _ok("profile save", {"path": str(path), "name": path.stem})
 
     @handle("serve open")
@@ -1034,7 +1032,7 @@ def build_app(cfg: Config) -> Starlette:
                 raise RushesError(
                     "usage",
                     f"{key} cannot be set over the API",
-                    fix="set it in the profile file, or run rushes run --set on the command line; the API takes the keys in rushes.setkeys.SAFE_SET_KEYS",
+                    fix="set it in the style file, or run rushes run --set on the command line; the API takes the keys in rushes.setkeys.SAFE_SET_KEYS",
                 )
             argv.append(f"--set={s}")
         if body.get("force"):
@@ -1140,7 +1138,7 @@ def build_app(cfg: Config) -> Starlette:
         if not isinstance(profiles, list) or not profiles or len(profiles) > 64:
             raise RushesError("usage", "name the projects to delete", fix='send {"profiles": ["talking-head"]}')
         if not all(isinstance(p, str) and p for p in profiles):
-            raise RushesError("usage", "each profile is a name", fix='send {"profiles": ["talking-head"]}')
+            raise RushesError("usage", "each style is a name", fix='send {"profiles": ["talking-head"]}')
         return [profile_of(p) for p in profiles]
 
     @handle("project rename")

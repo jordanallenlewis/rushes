@@ -147,7 +147,7 @@ def name_problem(name: str, dest: Path | None = None) -> str | None:
     """Why ``name`` cannot be the name an imported style is installed under, or None. ``dest`` is the folder it goes to:
     its own name there is fine (the caller asks before it replaces a file), one that only looks the same is not."""
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", name):
-        return "is not a plain profile name (letters, digits, dash, dot and underscore, at most 64)"
+        return "is not a plain style name (letters, digits, dash, dot and underscore, at most 64)"
     low = name.lower()
     if low.split(".")[0] in _DEVICES:
         return "is the name of a device on Windows"
@@ -159,11 +159,11 @@ def name_problem(name: str, dest: Path | None = None) -> str | None:
         return "is a name for brand files"
     alike = {_skeleton(b): b for b in _builtin_names()}
     if (b := alike.get(_skeleton(name))) is not None:
-        return f"is, or looks like, the built-in profile {b}; yours would be used in its place"
+        return f"is, or looks like, the built-in style {b}; yours would be used in its place"
     if dest is not None and dest.is_dir():
         for f in sorted(dest.glob("*.toml")):
             if f.stem != name and _skeleton(f.stem) == _skeleton(name):
-                return f"looks like your profile {f.stem}"
+                return f"looks like your style {f.stem}"
     return None
 
 
@@ -293,7 +293,7 @@ def _font(v: Any) -> Verdict:  # it reaches CSS, the caption file and fontconfig
 def _builtin_parent(v: Any) -> Verdict:
     if isinstance(v, str) and v.startswith("builtin:") and v[8:] in _builtin_names():
         return None
-    return "extends", "a shared style builds on a built-in profile only, such as builtin:talking-head"
+    return "extends", "a shared style can only build on a built-in one, such as builtin:talking-head"
 
 
 def _description(v: Any) -> Verdict:
@@ -330,9 +330,9 @@ def _eq(v: Any) -> Verdict:
 # ---- the top of a profile and the brand
 _shared("", "says what the style is and what it builds on", description=_description, extends=_builtin_parent)
 _shared("", "the platforms the style is made for", platforms=_platforms)
-_local("", "the file name is the name of a profile", "name")
+_local("", "the file name is the name of a style", "name")
 _local("", "names a file of yours; its colours and font family are in the shared file", "brand")
-_never("", "your own notes about your profile", "changelog provenance")
+_never("", "your own notes about your style", "changelog provenance")
 _never("", "locks would silently win over the other person's own changes; they travel as advice (share.fixed)", "locks")
 _never("", "written by Rushes for each file", "share")
 _shared("brand_values", "the colours of the look", "text_color outline_color accent_color card_color")
@@ -926,7 +926,7 @@ class Shared:
         head = {k: self.values[k] for k in ("description", "extends", "platforms") if k in self.values}
         head |= {f"share.{k}": self.share[k] for k in _SHARE if k in self.share}
         rest = {k: v for k, v in sorted(self.values.items()) if k not in head}
-        note = f"A Rushes style. Needs Rushes {NEEDS} or newer: rushes profile import <this file>"
+        note = f"A Rushes style. Needs Rushes {NEEDS} or newer: rushes style import <this file>"
         return dumps(head | rest, [note, *notes])
 
     def installed(self, lock: Lock | None = None) -> str:
@@ -1062,7 +1062,7 @@ def read(raw: bytes) -> Shared:
     table = doc.pop("share", None)
     problems = _share_problems(table)
     if "extends" not in doc:
-        problems.append(Problem("extends", "extends", "is missing: say which built-in profile the style builds on"))
+        problems.append(Problem("extends", "extends", "is missing: say which built-in style this one builds on"))
     sifted = _sift(doc)
     problems += [Problem(x.cls, x.key, _why_not(x)) for x in sifted.left] + sifted.problems
     if problems:
@@ -1320,7 +1320,7 @@ def export(prof: P.Profile, *, names: tuple[str, ...] | None = None) -> Export:
     builtin = P.BUILTIN.resolve()
     own = [Path(f) for f in prof.chain if builtin not in Path(f).resolve().parents]
     if not own:
-        raise RushesError("usage", f"{prof.name} is a built-in profile", fix="export your own profile (rushes profile new)")
+        raise RushesError("usage", f"{prof.name} is a built-in style", fix="export your own style (rushes style new)")
     base = next(Path(f) for f in prof.chain if builtin in Path(f).resolve().parents)
     flat: dict[str, Any] = {}
     made: dict[str, Any] = {}  # what the lock of a style below filled in: it goes into the new lock, not into the file
@@ -1345,7 +1345,7 @@ def export(prof: P.Profile, *, names: tuple[str, ...] | None = None) -> Export:
         if (bad := text_problem(str(_at(sifted.tree, key) or ""), names)) and not any(p.key == key for p in sifted.problems)
     ]
     if problems:
-        raise ShareError(problems, fix="change those values in your profile, then export again")
+        raise ShareError(problems, fix="change those values in your style, then export again")
     values = P.flatten(sifted.tree)
     shared = Shared(values, {})
     lock = lock_text(effective(load_text(shared.text() + _made_text(made))), _told(P.flatten(sifted.own), base.stem))
@@ -1478,7 +1478,7 @@ def unpacked(file: Path) -> dict[str, Any]:
         raise P.ProfileError(f"{file} cannot be read ({e.strerror})") from e
     except ShareError as e:
         raise P.ProfileError(
-            f"{file} is not a valid shared style: {e.message} (a profile of your own has a name that ends in .toml alone)"
+            f"{file} is not a valid shared style: {e.message} (a style of your own has a name that ends in .toml alone)"
         ) from e
     return {**P.unflatten(shared.values), "share": shared.share}
 

@@ -322,7 +322,7 @@ def ask_again(prof: Any, whats: list[str]) -> list[str]:
 
     rows = [r for r in settled(prof) if r["what"] in whats]
     if missing := sorted(set(whats) - {r["what"] for r in rows}):
-        raise RushesError("usage", f"not settled in {prof.name}: {', '.join(missing)}", fix="see rushes profile learn")
+        raise RushesError("usage", f"not settled in {prof.name}: {', '.join(missing)}", fix="see rushes style learn")
     keys = {k: v for r in rows for k, v in r["values"].items()}
     profile_edit.unset_keys(profile_proposal.target(prof), list(keys), reason="ask me again")
     remember_rejected(prof.name, [{"key": k, "proposed": v, "rule": "answer"} for k, v in keys.items()])
@@ -368,7 +368,7 @@ def text_report(d: dict) -> str:
         f"not asked any more: {r['about']} ({', '.join(f'{k} = {j(v)}' for k, v in r['values'].items())})" for r in d["settled"]
     ]
     if not d["rows"]:
-        lines.append("no correction repeats often enough to propose a profile change")
+        lines.append("no correction repeats often enough to propose a style change")
     elif "written" in d:
         lines.append(f"wrote {len(d['written'])} key(s) into {d['file']}" if d["written"] else "wrote nothing")
     else:

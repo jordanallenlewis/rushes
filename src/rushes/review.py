@@ -198,7 +198,7 @@ def build(outdir: Path, warn_only: set[str] | None = None, n_frames: int = STRIP
         raise RushesError(
             "usage",
             f"no finished master in {outdir} (out/master.mp4 and work/edl.json are needed)",
-            fix="rushes run <take> --profile <name> first, then rushes review <take> with the same profile",
+            fix="rushes run <take> --style <name> first, then rushes review <take> with the same style",
         )
     edl = read_artifact(edl_p, "edl")
     mj_p, qa_p = outdir / "out" / "master.json", outdir / "out" / "qa.json"

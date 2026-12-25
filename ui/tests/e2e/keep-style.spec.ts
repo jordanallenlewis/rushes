@@ -71,10 +71,10 @@ test.describe('on a phone', () => {
       expect(box.height).toBeGreaterThanOrEqual(43);
       expect(box.x + box.width).toBeLessThanOrEqual(390);
     }
-    await page.getByLabel('Save to').selectOption({ label: 'a new profile' });
+    await page.getByLabel('Save to').selectOption({ label: 'a new style' });
     await page.getByLabel('Name').fill('taken');
     await page.getByRole('button', { name: 'Keep 1' }).tap();
-    await expect(page.getByRole('alert')).toHaveText(/already a profile named taken/);
+    await expect(page.getByRole('alert')).toHaveText(/already a style named taken/);
     await expect(page.getByRole('alert')).toBeInViewport();
     await shot(page, 'phone-refused');
     await page.getByLabel('Name').fill('My clips');

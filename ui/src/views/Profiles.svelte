@@ -43,7 +43,7 @@
     const built: Entry[] = names.map((name) => ({ id: name, kind: 'builtin', label: profileName(name), about: about.get(name) ?? '', editable: false }));
     const own: Entry[] = !builtIn.length ? [] : (rows ?? []).filter((r) => !builtIn.includes(r.name)).map((r) => (
       { id: r.name, kind: 'own', label: String(store.made[r.name]?.answers.name ?? profileName(r.name)), about: about.get(r.name) ?? '', editable: !!store.made[r.name] }));
-    const fresh: Entry[] = Object.keys(store.fresh).map((id) => ({ id, kind: 'draft', label: String(store.edits[id]?.answers.name || 'New profile'), about: '', editable: true }));
+    const fresh: Entry[] = Object.keys(store.fresh).map((id) => ({ id, kind: 'draft', label: String(store.edits[id]?.answers.name || 'New style'), about: '', editable: true }));
     return { built, own: [...own, ...fresh] };
   });
   const all = $derived([...entries.built, ...entries.own]);
@@ -61,7 +61,7 @@
   const styled = $derived(!!app.caps.style && !!current && current.kind !== 'draft');
   const tabs = $derived<Tab[]>([...(work ? (app.caps.profile_preview ? ['preview', 'questions', 'file'] as Tab[] : ['questions', 'file'] as Tab[]) : ['preview'] as Tab[]), ...(styled ? ['style'] as Tab[] : [])]);
   const shownTab = $derived(tabs.includes(tab) ? tab : tabs[0]);
-  const TAB_WORDS: Record<Tab, string> = { preview: 'Preview', questions: 'Questions', file: 'File', style: 'Style' };
+  const TAB_WORDS: Record<Tab, string> = { preview: 'Preview', questions: 'Questions', file: 'File', style: 'Details' };
   const status = $derived.by(() => {
     if (!current) return '';
     if (current.kind === 'builtin') return builtIn.length ? 'Built in. Duplicate it to change it.' : 'Built in. It cannot be changed here.';
@@ -69,13 +69,13 @@
     if (current.kind === 'draft') return 'Not saved yet';
     return dirty ? 'Changed, not saved' : 'Saved';
   });
-  $effect(() => { document.title = `${current ? `${current.label} · ` : ''}Profiles · Rushes`; });
+  $effect(() => { document.title = `${current ? `${current.label} · ` : ''}Styles · Rushes`; });
 
   async function load() {
     try {
       const [q, r] = await Promise.all([app.client.profileQuestions().catch(() => [] as ProfileQuestion[]), app.client.profiles()]);
       questions = q; rows = r; failed = false;
-    } catch (e) { failed = true; app.error(e, 'Could not list the profiles'); }
+    } catch (e) { failed = true; app.error(e, 'Could not list the styles'); }
   }
   onMount(() => { void load(); });
 
@@ -109,7 +109,7 @@
       const id = store.add(duplicateOf(source.id, source.label, questions, taken(), values));
       select(id);
       said = values ? `A copy of ${source.label}.` : `This server uses builder defaults on top of ${source.label}.`;
-    } catch (e) { app.error(e, 'Could not copy the profile'); }
+    } catch (e) { app.error(e, 'Could not copy the style'); }
   }
   function fromQuestions() {
     if (!questions?.length) return;
@@ -119,7 +119,7 @@
     const id = store.add({ answers: { ...start, name }, set: {} });
     select(id);
     tab = 'questions';
-    said = 'A new profile. Answer the questions, then save it.';
+    said = 'A new style. Answer the questions, then save it.';
   }
   function change(next: ProfileDraft) {
     if (!current?.editable) return;
@@ -176,7 +176,7 @@
     if (!d) { file = null; return; }
     let dead = false;
     const h = setTimeout(() => {
-      app.client.profileDraft(d.answers, d.set).then((f) => { if (!dead) file = f; }).catch((e: unknown) => { if (!dead) file = { toml: null, errors: [e instanceof Error ? e.message : 'The profile could not be checked.'] }; });
+      app.client.profileDraft(d.answers, d.set).then((f) => { if (!dead) file = f; }).catch((e: unknown) => { if (!dead) file = { toml: null, errors: [e instanceof Error ? e.message : 'The style could not be checked.'] }; });
     }, 200);
     return () => { dead = true; clearTimeout(h); };
   });
@@ -231,14 +231,14 @@
   }
 
   onMount(() => commands.register([
-    { id: 'panel.inspector', title: 'Show or hide the inspector', group: 'Profiles', keys: 'Mod+Alt+I / I', icon: 'inspector', menu: 'View', aliases: ['style', 'sliders', 'right pane'], run: () => shell.toggleInspector('profiles') },
-    { id: 'profiles.duplicate', title: 'Duplicate this profile to edit', group: 'Profiles', icon: 'copy', aliases: ['copy', 'customise', 'own profile'], when: () => current?.kind === 'builtin' && !!questions?.length, run: duplicate },
-    { id: 'profiles.new', title: 'New profile: build from questions', group: 'Profiles', icon: 'plus', aliases: ['profile builder', 'create', 'channel'], when: () => !!questions?.length, run: fromQuestions },
-    { id: 'profiles.save', title: 'Save the profile as…', group: 'Profiles', keys: 'Mod+S', inFields: true, icon: 'check', aliases: ['write', 'keep'], when: () => !!work, run: () => (saving = true) },
-    { id: 'profiles.revert', title: 'Revert the profile’s changes', group: 'Profiles', icon: 'undo', aliases: ['undo', 'reset'], when: () => dirty, run: revert },
-    { id: 'profiles.questions', title: 'Profile: answer the builder’s questions', group: 'Profiles', icon: 'profile', aliases: ['build from questions', 'form'], when: () => !!work, run: () => (tab = 'questions') },
-    { id: 'profiles.style', title: 'Profile: how close a project is to the style', group: 'Profiles', icon: 'gauge', aliases: ['house style', 'style match', 'style notes', 'learn'], when: () => styled, run: () => (tab = 'style') },
-    { id: 'profiles.keys', get title() { return `${store.showKeys ? 'Hide' : 'Show'} the profile keys of each slider`; }, group: 'Profiles', icon: 'sliders', aliases: ['toml', 'exact values', 'advanced'], run: () => { shell.setInspector(true, 'profiles'); store.setShowKeys(!store.showKeys); } },
+    { id: 'panel.inspector', title: 'Show or hide the inspector', group: 'Styles', keys: 'Mod+Alt+I / I', icon: 'inspector', menu: 'View', aliases: ['sliders', 'right pane'], run: () => shell.toggleInspector('profiles') },
+    { id: 'profiles.duplicate', title: 'Duplicate this style to edit', group: 'Styles', icon: 'copy', aliases: ['copy', 'customise', 'make it mine'], when: () => current?.kind === 'builtin' && !!questions?.length, run: duplicate },
+    { id: 'profiles.new', title: 'New style: build from questions', group: 'Styles', icon: 'plus', aliases: ['style builder', 'create', 'channel'], when: () => !!questions?.length, run: fromQuestions },
+    { id: 'profiles.save', title: 'Save the style as…', group: 'Styles', keys: 'Mod+S', inFields: true, icon: 'check', aliases: ['write', 'keep'], when: () => !!work, run: () => (saving = true) },
+    { id: 'profiles.revert', title: 'Revert the style’s changes', group: 'Styles', icon: 'undo', aliases: ['undo', 'reset'], when: () => dirty, run: revert },
+    { id: 'profiles.questions', title: 'Style: answer the builder’s questions', group: 'Styles', icon: 'profile', aliases: ['build from questions', 'form'], when: () => !!work, run: () => (tab = 'questions') },
+    { id: 'profiles.style', title: 'Style: how close a project comes, and what it learned', group: 'Styles', icon: 'gauge', aliases: ['house style', 'style match', 'style notes', 'learn', 'details'], when: () => styled, run: () => (tab = 'style') },
+    { id: 'profiles.keys', get title() { return `${store.showKeys ? 'Hide' : 'Show'} the style keys of each slider`; }, group: 'Styles', icon: 'sliders', aliases: ['toml', 'exact values', 'advanced'], run: () => { shell.setInspector(true, 'profiles'); store.setShowKeys(!store.showKeys); } },
   ]));
 </script>
 
@@ -274,7 +274,7 @@
   <div class="insp" data-testid="profile-style">
     <div class="set-rows opts">
       <div class="set-row">
-        <span class="set-what" id="pf-keys"><span>Show keys</span><small>The profile keys each slider writes.</small></span>
+        <span class="set-what" id="pf-keys"><span>Show keys</span><small>The style keys each slider writes.</small></span>
         <button class="switch" role="switch" aria-checked={store.showKeys} aria-labelledby="pf-keys" data-command="profiles.keys" onclick={() => store.setShowKeys(!store.showKeys)}></button>
       </div>
       {#if store.showKeys}
@@ -294,7 +294,7 @@
         <div class="mhead">
           <label for="pm-{m.id}">{m.label}</label>
           {#if work && !locked && (word === 'Custom' || (m.through === 'set' && at !== null))}
-            <button class="btn sm ghost reset" aria-label="Reset {m.label}" title={m.through === 'set' ? 'Leave it to the base profile' : 'Back to the slider’s own values'} onclick={() => work && change(moveTo(m, work, m.through === 'set' ? null : at))}>Reset</button>
+            <button class="btn sm ghost reset" aria-label="Reset {m.label}" title={m.through === 'set' ? 'Leave it to the base style' : 'Back to the slider’s own values'} onclick={() => work && change(moveTo(m, work, m.through === 'set' ? null : at))}>Reset</button>
           {/if}
           <output class="word" for="pm-{m.id}" data-testid="macro-word">{word}</output>
         </div>
@@ -302,7 +302,7 @@
           oninput={(e) => slide(m, e.currentTarget.value)} onclick={(e) => { if (at === null) slide(m, e.currentTarget.value); }} onkeydown={(e) => { if (at === null && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); slide(m, e.currentTarget.value); } }} />
         <div class="ends" aria-hidden="true"><span>{m.ends[0]}</span><span>{m.ends[1]}</span></div>
         {#if says}<p class="note" id="pm-{m.id}-says" data-testid="macro-says">{says}</p>{/if}
-        {#if work && m.through === 'set' && !canSet}<p class="note">This version of Rushes takes this from the profile’s file. Show keys names what to write there.</p>{/if}
+        {#if work && m.through === 'set' && !canSet}<p class="note">This version of Rushes takes this from the style’s file. Show keys names what to write there.</p>{/if}
         {#if store.showKeys}
           <div class="keys" class:bare={!store.keyNames} data-testid="macro-keys" role="group" aria-label="Keys of {m.label}">
             {#each (work ? keysOf(m, work) : keysOf(m, { answers: {}, set: {} })) as k (k.key)}{@render keyField(m, k)}{/each}
@@ -315,14 +315,14 @@
       <section class="aisec" aria-labelledby="pf-ai">
         <h3 class="label" id="pf-ai">AI service</h3>
         <p class="now" data-testid="profile-ai">{svc.name}<span class="dim">{' · '}{SENDS_TEXT[svc.sends]}</span></p>
-        <p class="note">{ai.own ? 'This profile names its own service in its file.' : 'It follows the choice in the settings.'}</p>
-        <button class="btn" onclick={openAi}>AI services for this profile</button>
+        <p class="note">{ai.own ? 'This style names its own service in its file.' : 'It follows the choice in the settings.'}</p>
+        <button class="btn" onclick={openAi}>AI services for this style</button>
       </section>
     {/if}
   </div>
 {/snippet}
 
-<Toolbar crumbs={current ? [{ label: 'Profiles' }, { label: current.label, testid: 'profile-crumb' }] : [{ label: 'Profiles' }]}>
+<Toolbar crumbs={current ? [{ label: 'Styles' }, { label: current.label, testid: 'profile-crumb' }] : [{ label: 'Styles' }]}>
   {#snippet trailing()}
     {#if questions?.length}<button class="btn" data-command="profiles.new" onclick={fromQuestions}><Icon name="plus" size={14} />Build from questions</button>{/if}
     <button class="btn icon ghost insp-toggle" data-command="panel.inspector" aria-label="{open ? 'Hide' : 'Show'} the inspector" aria-pressed={open} title="{open ? 'Hide' : 'Show'} the inspector ({inspectorKeys})" onclick={() => shell.toggleInspector('profiles')}><Icon name="inspector" /></button>
@@ -336,21 +336,21 @@
   {#if rows && current}
     <!-- a phone: one picker with every profile in it, instead of a list that is cut -->
     <div class="picker">
-      <label for="pf-pick">Profile</label>
+      <label for="pf-pick">Style</label>
       <Select id="pf-pick" value={current.id} onchange={(e) => select((e.currentTarget as HTMLSelectElement).value)}>
         <optgroup label="Built in">{#each entries.built as e (e.id)}<option value={e.id}>{e.label}</option>{/each}</optgroup>
         {#if entries.own.length}<optgroup label="Yours">{#each entries.own as e (e.id)}<option value={e.id}>{e.label}{changed(e) ? ` (${e.kind === 'draft' ? 'not saved' : 'changed'})` : ''}</option>{/each}</optgroup>{/if}
       </Select>
       {@render styleLinks()}
-      {#if builtIn.length && !entries.own.length}<p class="none">None of your own yet. Duplicate a built-in profile to make it yours.</p>{/if}
+      {#if builtIn.length && !entries.own.length}<p class="none">None of your own yet. Duplicate a built-in style to make it yours.</p>{/if}
     </div>
-    <nav class="plist" bind:this={list} aria-label="Profiles">
+    <nav class="plist" bind:this={list} aria-label="Styles">
       <h2 class="label" id="pl-built">Built in</h2>
       <ul aria-labelledby="pl-built">{#each entries.built as e (e.id)}{@render pick(e)}{/each}</ul>
       {#if builtIn.length}
         <h2 class="label" id="pl-own">Yours</h2>
         {#if entries.own.length}<ul aria-labelledby="pl-own">{#each entries.own as e (e.id)}{@render pick(e)}{/each}</ul>
-        {:else}<p class="none">None yet. Duplicate a built-in profile to make it yours.</p>{/if}
+        {:else}<p class="none">None yet. Duplicate a built-in style to make it yours.</p>{/if}
       {/if}
       {@render styleLinks()}
     </nav>
@@ -358,9 +358,9 @@
       <header class="head">
         <div class="what">
           <h1>{current.label}</h1>
-          <p class="about">{current.kind === 'draft' ? `Based on ${profileName(String(work?.answers.base_profile ?? ''))}` : current.about || (current.kind === 'own' ? 'Your profile' : '')}</p>
+          <p class="about">{current.kind === 'draft' ? `Based on ${profileName(String(work?.answers.base_profile ?? ''))}` : current.about || (current.kind === 'own' ? 'Your style' : '')}</p>
         </div>
-        {#if current.kind !== 'draft'}<p class="cli" data-testid="profile-cli" title="--profile {current.id}">On the command line <code class="mono">{current.id}</code></p>{/if}
+        {#if current.kind !== 'draft'}<p class="cli" data-testid="profile-cli" title="--style {current.id}">On the command line <code class="mono">{current.id}</code></p>{/if}
         {#if tabs.length > 1}
           <div class="seg" role="tablist" aria-label="What the pane shows">
             {#each tabs as t (t)}<button role="tab" id="pf-tab-{t}" aria-selected={shownTab === t} aria-controls="pf-stage" tabindex={shownTab === t ? 0 : -1} onclick={() => (tab = t)}
@@ -374,7 +374,7 @@
         {/if}
         {#if shownTab === 'preview'}
           {#if !app.caps.profile_preview && app.capsLoaded}
-            <EmptyState icon="profile" title="No sample from here yet"><p>This version of Rushes renders a profile when a project runs with it. Start a project with {current.label} to see it.</p></EmptyState>
+            <EmptyState icon="profile" title="No sample from here yet"><p>This version of Rushes renders a style when a project runs with it. Start a project with {current.label} to see it.</p></EmptyState>
           {:else}
             <div class="sample">
               <div class="frame" data-testid="profile-sample" data-preview={pv.id}>
@@ -385,7 +385,7 @@
             </div>
           {/if}
         {:else if shownTab === 'questions' && work && questions}
-          <form class="form set-rows" aria-label="The profile builder’s questions" onsubmit={(e) => e.preventDefault()}>
+          <form class="form set-rows" aria-label="The style builder’s questions" onsubmit={(e) => e.preventDefault()}>
             {#each questions as q (q.id)}
               {@const v = work.answers[q.id]}
               <div class="set-row" data-question={q.id}>
@@ -415,7 +415,7 @@
           <div class="filed">
             {#if file?.toml}<pre class="mono toml" data-testid="profile-file">{file.toml}</pre>
             {:else if !file}<div class="skeleton blank"></div>{/if}
-            <p class="note">What “Save as…” writes: the same file <span class="mono">rushes profile new</span> writes for these answers. Only settings that differ from the base are in it.</p>
+            <p class="note">What “Save as…” writes: the same file <span class="mono">rushes style new</span> writes for these answers. Only settings that differ from the base are in it.</p>
           </div>
         {/if}
       </div>
@@ -443,11 +443,11 @@
         {/if}
       </footer>
     </main>
-    {#if open}<div class="side"><Inspector label="Style" agent={style} /></div>{/if}
+    {#if open}<div class="side"><Inspector label="Sliders" agent={style} /></div>{/if}
   {:else if failed}
-    <main class="pane"><EmptyState icon="warn" title="Could not list the profiles"><button class="btn" onclick={load}>Try again</button></EmptyState></main>
+    <main class="pane"><EmptyState icon="warn" title="Could not list the styles"><button class="btn" onclick={load}>Try again</button></EmptyState></main>
   {:else if rows}
-    <main class="pane"><EmptyState icon="profile" title="No profiles"><p>This Rushes server lists no profile.</p></EmptyState></main>
+    <main class="pane"><EmptyState icon="profile" title="No styles"><p>This Rushes server lists no style.</p></EmptyState></main>
   {:else}
     <main class="pane"><div class="skeleton tall" aria-busy="true"></div></main>
   {/if}

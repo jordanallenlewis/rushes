@@ -12,7 +12,7 @@ Generated from `components/registry.yaml`. Licence tiers: **core** (may be a har
 - **Used by:** render  **Formats:** all  **Hardware:** vaapi, cuda, qsv, apple, cpu
 - **Fallback:** libx264 / libsvtav1 on CPU
 
-Profiles: amd-linux = hevc_vaapi/av1_vaapi (e.g. Radeon 780M/890M list AV1 EncSlice); nvidia = *_nvenc; intel = *_qsv; apple = *_videotoolbox; cpu = libx264/libsvtav1. Upload masters at high bitrate (YouTube 4K30 SDR 35-45 Mbps H.264 reference; HEVC/AV1 accepted).
+Presets: amd-linux = hevc_vaapi/av1_vaapi (e.g. Radeon 780M/890M list AV1 EncSlice); nvidia = *_nvenc; intel = *_qsv; apple = *_videotoolbox; cpu = libx264/libsvtav1. Upload masters at high bitrate (YouTube 4K30 SDR 35-45 Mbps H.264 reference; HEVC/AV1 accepted).
 
 ## SVT-AV1
 
@@ -24,5 +24,5 @@ Profiles: amd-linux = hevc_vaapi/av1_vaapi (e.g. Radeon 780M/890M list AV1 EncSl
 - **Used by:** render  **Formats:** all  **Hardware:** cpu
 - **Fallback:** libx264
 
-CPU-only profile's quality encoder.
+CPU-only preset's quality encoder.
 

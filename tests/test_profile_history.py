@@ -67,7 +67,7 @@ def test_cli_history_diff_and_restore(tmp_path, capsys):
     capsys.readouterr()
     assert main(["profile", "history", "mine", *pp, "--json"]) == 0
     vs = json.loads(capsys.readouterr().out)["data"]["versions"]
-    assert len(vs) == 1 and vs[0]["reason"].startswith("rushes profile notes --write")
+    assert len(vs) == 1 and vs[0]["reason"].startswith("rushes style notes --write")
     assert main(["profile", "diff", "mine@1", "mine", *pp, "--json"]) == 0
     rows = {r["key"]: r for r in json.loads(capsys.readouterr().out)["data"]}
     assert rows["sound.music"]["mine@1"] == "auto" and rows["sound.music"]["mine"] == "none"
@@ -119,7 +119,7 @@ def test_cli_export_then_import_round_trips_and_asks_before_replacing(tmp_path, 
     from rushes.cli import main
 
     d = _mine(tmp_path)
-    out = tmp_path / "mine.rushes-profile.toml"
+    out = tmp_path / "mine.rushes-style.toml"
     assert main(["profile", "export", "mine", "--profile-path", str(d), "-o", str(out)]) == 0
     dest = tmp_path / "elsewhere"
     assert main(["profile", "import", str(out), "--dir", str(dest)]) == 0
@@ -132,16 +132,16 @@ def test_cli_export_then_import_round_trips_and_asks_before_replacing(tmp_path, 
     assert P.load("mine", [str(dest)]).get("captions.max_chars") == 20
     assert main(["profile", "import", str(out), "--dir", str(dest), "--yes"]) == 0
     assert P.load("mine", [str(dest)]).get("captions.max_chars") == 28
-    assert H.versions(dest / "mine.toml")[-1]["reason"].startswith("before rushes profile import")
+    assert H.versions(dest / "mine.toml")[-1]["reason"].startswith("before rushes style import")
 
 
 def test_import_refuses_an_invalid_profile(tmp_path, capsys):
     from rushes.cli import main
 
-    bad = tmp_path / "bad.rushes-profile.toml"
+    bad = tmp_path / "bad.rushes-style.toml"
     bad.write_text('extends = "builtin:talking-head"\n[captions]\nsize = 9\n')
     assert main(["profile", "import", str(bad), "--dir", str(tmp_path / "x"), "--json"]) != 0
-    assert "not a valid profile" in json.loads(capsys.readouterr().out)["error"]["message"]
+    assert "not a valid style" in json.loads(capsys.readouterr().out)["error"]["message"]
     assert not (tmp_path / "x").exists()
 
 
@@ -169,7 +169,7 @@ def test_import_refuses_program_before_replacing(tmp_path, capsys, program_setti
 
     key, value = program_setting
     dest = _mine(tmp_path)
-    src = tmp_path / "mine.rushes-profile.toml"
+    src = tmp_path / "mine.rushes-style.toml"
     src.write_text(H.dumps({"extends": "builtin:talking-head", key: value}, []))
     assert main(["profile", "import", str(src), "--dir", str(dest), "--yes", "--json"]) != 0
     message = json.loads(capsys.readouterr().out)["error"]["message"]
@@ -246,7 +246,7 @@ def test_import_refuses_a_file_that_builds_on_another_profile_of_yours(tmp_path,
     dest = tmp_path / "dest"
     assert main(["profile", "import", str(src), "--profile-path", str(d), "--dir", str(dest), "--json"]) != 0
     message = json.loads(capsys.readouterr().out)["error"]["message"]
-    assert "extends: a shared style builds on a built-in profile only" in message
+    assert "extends: a shared style can only build on a built-in one" in message
     assert not dest.exists()
 
 
@@ -280,7 +280,7 @@ def test_a_shared_profile_never_chooses_the_server_or_the_key(tmp_path, capsys, 
     """With both set by the sender, this machine's key and the transcript would go to the sender's server."""
     from rushes.cli import main
 
-    src = tmp_path / "style.rushes-profile.toml"
+    src = tmp_path / "style.rushes-style.toml"
     src.write_text(H.dumps({"extends": "builtin:talking-head", key: value}, []))
     dest = tmp_path / "dest"
     assert main(["profile", "import", str(src), "--dir", str(dest), "--yes", "--json"]) != 0

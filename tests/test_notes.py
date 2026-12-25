@@ -237,7 +237,7 @@ def test_an_always_note_never_edits_a_built_in_profile(tmp_path, capsys):
     take, run, _p = _synthetic_run(tmp_path)
     (take / "feedback.json").write_text(json.dumps(_doc(notes=[{"t": 1.0, "text": "bigger captions", "scope": "always"}])))
     rc, env = _cli(capsys, "feedback", "apply", str(take), "--out", str(run), "-p", "talking-head")
-    assert rc == 2 and env["error"]["kind"] == "usage" and "rushes profile new" in env["error"]["fix"]
+    assert rc == 2 and env["error"]["kind"] == "usage" and "rushes style new" in env["error"]["fix"]
 
 
 # --------------------------------------------------------------------------------------------------- repeats

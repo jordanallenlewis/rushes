@@ -1,4 +1,4 @@
-# A Rushes style. Needs Rushes 0.4.0 or newer: rushes profile import <this file>
+# A Rushes style. Needs Rushes 0.4.0 or newer: rushes style import <this file>
 description = "Upright and quick, for one idea in under a minute: capitals that pop, almost no pauses, energetic camera, a driving track"
 extends = "builtin:short-vertical"
 

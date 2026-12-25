@@ -81,7 +81,7 @@ def display_name(take: str, outdir: Path) -> dict:
 def check_name(name: object) -> str:
     """A project name as stored: one line, whitespace collapsed, 1 to ``NAME_MAX`` characters."""
     if not isinstance(name, str):
-        raise RushesError("usage", "the project name must be text", fix='rushes project rename <take> -p <profile> --name "..."')
+        raise RushesError("usage", "the project name must be text", fix='rushes project rename <take> -p <style> --name "..."')
     clean = _clean(name)
     if not clean:
         raise RushesError("usage", "the project name is empty", fix="pass a name, or --clear to go back to the video's title")
@@ -92,7 +92,7 @@ def check_name(name: object) -> str:
 
 def _profile_ok(profile: object) -> str:
     if not isinstance(profile, str) or not _PROFILE.fullmatch(profile):
-        raise RushesError("usage", f"{profile!r} is not a profile name", fix="pass the profile of the run, e.g. -p talking-head")
+        raise RushesError("usage", f"{profile!r} is not a style name", fix="pass the style of the run, e.g. -p talking-head")
     return profile
 
 
@@ -221,7 +221,7 @@ def delete(take: Path, profiles: list[str], *, permanent: bool = False, dry_run:
     them from there, so a run that starts afterwards gets a fresh folder and nothing it writes is deleted."""
     take = Path(take)
     if not profiles:
-        raise RushesError("usage", "no project named", fix="pass -p <profile> (repeatable) or --all")
+        raise RushesError("usage", "no project named", fix="pass -p <style> (repeatable) or --all")
     folders = [run_folder(take, p) for p in dict.fromkeys(profiles)]
     t = time.time() if now is None else now
     trash = take / "_rushes" / TRASH_DIR

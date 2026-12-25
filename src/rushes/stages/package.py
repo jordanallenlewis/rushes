@@ -261,7 +261,7 @@ def package(ctx: Ctx) -> None:
     named = asked["title"].strip() if asked else ""
     why_not = ""
     if named and P["title"] and P["title"] != named:
-        why_not = "the profile gives this video its own title (package.title)"
+        why_not = "the style gives this video its own title (package.title)"
     elif len(named) > int(P["title_max"]):
         why_not = f"it is longer than {P['title_max']} characters (package.title_max)"
     pins.record(ctx, "package", [pins.row(asked, "not_possible" if why_not else "followed", why_not)] if asked else [])

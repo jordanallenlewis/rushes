@@ -59,7 +59,7 @@ def _refuse_installed_plugin(family: str, choice: str, allow: set[str], engines:
         raise RushesError(
             "licence_blocked",
             f"{family}.engine = {choice!r} is an installed plugin engine that is not opted in",
-            fix=f'read its licence ({exe} --licence), then add plugins.allow = ["{eid}"] to the profile',
+            fix=f'read its licence ({exe} --licence), then add plugins.allow = ["{eid}"] to the style',
             stage=stage,
         )
 
@@ -117,7 +117,7 @@ def _resolve(  # noqa: ANN202
         raise RushesError(
             "licence_blocked",
             f"{family}: plugin engine(s) not opted in: {ids}",
-            fix=f'add the engine id to plugins.allow in the profile, e.g. plugins.allow = ["{blocked[0].id}"], after reading its licence',
+            fix=f'add the engine id to plugins.allow in the style, e.g. plugins.allow = ["{blocked[0].id}"], after reading its licence',
             stage=stage,
         )
     raise EngineError(
@@ -173,7 +173,7 @@ def select(family: str, ctx: Ctx, *, remote: str | None = None, probe: bool = Fa
         raise EngineError(
             "unavailable",
             f"no engines registered for {family}",
-            fix=(f"did you mean '{near[0]}'? (a profile section named {family!r} holds only engine and params keys)")
+            fix=(f"did you mean '{near[0]}'? (a style section named {family!r} holds only engine and params keys)")
             if near
             else "install the extra or plugin that provides one, or skip the stage",
             stage=ctx.stage,
@@ -277,7 +277,7 @@ def check_params(port: Port, bound: BoundEngine, ctx: Ctx) -> None:
         raise RushesError(
             "profile_invalid",
             f"{fam}.params{'.' + where if where else ''}: {e.message} (engine {m.id})",
-            fix=f"fix the value in the profile; {m.id} accepts: {', '.join(sorted((m.params_schema.get('properties') or {}))) or 'no params'}",
+            fix=f"fix the value in the style; {m.id} accepts: {', '.join(sorted((m.params_schema.get('properties') or {}))) or 'no params'}",
             stage=ctx.stage,
         )
 

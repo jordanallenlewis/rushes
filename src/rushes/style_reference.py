@@ -187,5 +187,5 @@ def text_report(d: dict) -> str:
         f"{k}: {v['value']:g} ({v['reason']}; confidence {v['confidence']:.0%}); moved by {', '.join(v['keys'])}"
         for k, v in d["targets"].items()
     ]
-    lines += ["", "proposed targets (add them to your profile; nothing was written):", d["toml"]]
+    lines += ["", "proposed targets (add them to your style; nothing was written):", d["toml"]]
     return "\n".join(lines)

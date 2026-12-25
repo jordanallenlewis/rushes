@@ -173,10 +173,10 @@ export const profileSlug = (name: string): string => name.trim().toLowerCase().r
 /** Why a name cannot be used, or ''. A built-in profile's name is never written over. */
 export function nameProblem(name: string, builtIn: string[]): string {
   const n = name.trim();
-  if (!n) return 'Give the profile a name.';
+  if (!n) return 'Give the style a name.';
   if (n.length > 80) return 'Use at most 80 characters.';
   if (!/^[A-Za-z0-9][A-Za-z0-9 _-]*$/.test(n)) return 'Use letters, numbers, spaces, underscores and hyphens only.';
-  if (builtIn.includes(profileSlug(n))) return 'That is a built-in profile’s name. Choose another.';
+  if (builtIn.includes(profileSlug(n))) return 'That is a built-in style’s name. Choose another.';
   return '';
 }
 

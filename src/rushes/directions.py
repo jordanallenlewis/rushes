@@ -658,7 +658,7 @@ def parse_to_run(
     # edits.json never picks where notes go.
     provider = Provider({**base_profile.section("llm"), "job": "notes"})
     if not getattr(provider, "enabled", False):
-        msg = f"{NOT_APPLIED}: {why}. There is no language model set up ([llm] in the profile) to read it. {KEPT}"
+        msg = f"{NOT_APPLIED}: {why}. There is no language model set up ([llm] in the style) to read it. {KEPT}"
         return {**r, "via": None, "text": text, "message": msg}
     ep = take / "edits.json"
     take_prof = with_take_values(

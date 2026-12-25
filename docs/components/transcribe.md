@@ -12,7 +12,7 @@ Generated from `components/registry.yaml`. Licence tiers: **core** (may be a har
 - **Used by:** transcribe  **Formats:** all  **Hardware:** cpu, vulkan, rocm, cuda, apple
 - **Fallback:** faster-whisper (MIT, PyPI faster-whisper 1.2.1) on CPU int8
 
-The one ASR runtime with first-class backends on all four hardware profiles. Model large-v3-turbo.
+The one ASR runtime with first-class backends on all four hardware presets. Model large-v3-turbo.
 
 ## faster-whisper
 

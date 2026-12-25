@@ -1467,7 +1467,7 @@ def _cards(ctx: Ctx) -> dict:
         elif eng.manifest.id == "graphics/cinetic":
             status, reason = "selected", "Cinetic selected"
         elif named and ctx.p("graphics.engine") not in CINETIC_CHOICES:
-            status, reason = "profile", "profile choice"
+            status, reason = "profile", "style choice"
         else:
             status, reason = "unavailable", "Cinetic unavailable"
         if face or (eng.manifest.id in SUPPORTED_KINDS and (grouped or kind not in SUPPORTED_KINDS[eng.manifest.id])):

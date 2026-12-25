@@ -255,7 +255,7 @@ def sound(ask: dict, rep: dict) -> tuple[str, str]:
             if (heard or d.get("mood")) != want:
                 return "adjusted", f"no {want} music fits; {heard or d.get('mood')} music plays"
     if ask.get("place") and (mixed.get("asked") or {}).get("place") != ask["place"]:
-        return "adjusted", "the sound of the place is as the profile has it"
+        return "adjusted", "the sound of the place is as the style has it"
     return ("adjusted", mixed["place"]) if ask.get("place") and mixed.get("place") else ("followed", "")
 
 

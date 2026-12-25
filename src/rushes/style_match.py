@@ -210,7 +210,7 @@ def text_report(result: dict) -> str:
     """A table for a person: score, then each target with what to change when it is off."""
     rows = result["targets"]
     if not rows:
-        return "style match: no style.targets in this profile (see docs/how-to/house-style.md)"
+        return "no style.targets are set, so there is nothing to score against (see docs/how-to/house-style.md)"
     head = "style match: " + ("n/a (nothing measurable)" if result["score"] is None else f"{result['score']:g}/100")
     lines = [head]
     for r in rows:

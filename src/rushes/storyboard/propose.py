@@ -180,7 +180,7 @@ def insert_wishes(look: dict, units: list[dict], prof: Any) -> dict[int, list[di
             start, hold = insert_window(cfg, hit["duration"])
             out.setdefault(n, []).append(
                 {"kind": "clip", "file": hit["name"], "from": start, "hold": hold,
-                 "start": {"word": word, "t": t}, "why": f'your profile shows it when "{word}" is said'}
+                 "start": {"word": word, "t": t}, "why": f'your style shows it when "{word}" is said'}
             )  # fmt: skip
     return out
 

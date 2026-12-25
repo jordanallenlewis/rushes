@@ -48,7 +48,7 @@ def test_the_import_refuses_every_file_and_writes_nothing(tmp_path, capsys):
     for name, *_rest in CASES:
         assert main(["profile", "import", str(folder / name), "--dir", str(dest), "--yes", "--json"]) != 0, name
         error = json.loads(capsys.readouterr().out)["error"]
-        assert error["kind"] == "profile_invalid" and "not a valid profile" in error["message"], name
+        assert error["kind"] == "profile_invalid" and "not a valid style" in error["message"], name
     assert not dest.exists()
 
 

@@ -81,7 +81,7 @@
       </details>
     {/if}
     {#if message}<p role="status">{message}</p>{/if}
-    {#if readOnly && items.some(item => item.decision)}<p class="muted">Editing requires a writable profile and saved feedback.</p>{/if}
+    {#if readOnly && items.some(item => item.decision)}<p class="muted">Editing requires a writable style and saved feedback.</p>{/if}
     {#each groups as group, index}
       {#if index && group.length}<h3>Notes on this cut</h3>{/if}
       {#each group as item}

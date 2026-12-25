@@ -2,7 +2,7 @@
 # (wide) camera; speaker-driven camera switching (diarization + active speaker) is on the roadmap (docs/stages/cut.md).
 description = "Two-person podcast or interview (v0.1: wide shot only; camera switching on the roadmap)"
 extends = "base"
-changelog = ["0.1: stub profile (no camera switching yet)"]
+changelog = ["0.1: stub style (no camera switching yet)"]
 
 [ingest]
 main = "*wide*"

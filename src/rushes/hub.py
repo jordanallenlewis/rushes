@@ -167,7 +167,7 @@ def closed() -> HubError:
     return HubError(
         "closed",
         "shared styles are not open yet",
-        "you can send styles as files today: rushes profile export, rushes profile import",
+        "you can send styles as files today: rushes style export, rushes style import",
     )
 
 
@@ -191,7 +191,7 @@ def person_only(what: str) -> None:
 def _on(asked_for: bool = False) -> str:
     """The hub's address. ``asked_for``: the person ends a sign-in, which works while shared styles are switched off too."""
     if not enabled() and not (asked_for and address()):
-        raise HubError("off", "shared styles on the internet are switched off", "rushes profile hub on", "usage")
+        raise HubError("off", "shared styles on the internet are switched off", "rushes style hub on", "usage")
     must_be_offered()
     return address()
 
@@ -350,7 +350,7 @@ FULL = {
     "busy": ("too many people are signing in or writing at the hub right now, so nothing was stored", "try again {again}"),
     "resting": (
         "the hub has answered enough for today",
-        "try again {again}; a version you can name still comes: rushes profile get handle/name@4",
+        "try again {again}; a version you can name still comes: rushes style get handle/name@4",
     ),
 }
 # Other answers that only waiting helps with, in our words too.
@@ -361,7 +361,7 @@ WAIT = {
     ),
     "publishing_rests": (
         "the hub takes no new versions for a short while, so nothing was published",
-        "publish again {again}; your profile here is as it was",
+        "publish again {again}; your style here is as it was",
     ),
     "account_again": (
         "you deleted your account there today, and the same sign-in cannot open a new one on that day",
@@ -420,8 +420,8 @@ def refusal(a: Answer) -> HubError:
         if isinstance(p.get("code"), str) and _WORD.match(p["code"])
     ]
     fix = {
-        410: "choose another style: rushes profile search",
-        401: "rushes profile sign-in",
+        410: "choose another style: rushes style search",
+        401: "rushes style sign-in",
         429: f"try again {again}" if again else "wait a little, then try again",
         503: f"try again {again or 'later'}",
     }.get(a.status, "change what it names, then try again")
@@ -1044,7 +1044,7 @@ def person(who: str, page: int = 1) -> dict[str, Any]:
         d = _call("GET", f"/hub/v1/people/{who}?page={page}")
     except HubError as e:
         if e.code == "not_found":
-            raise HubError("not_found", f"nobody called @{who} shares styles", "rushes profile search", "usage") from None
+            raise HubError("not_found", f"nobody called @{who} shares styles", "rushes style search", "usage") from None
         kept, rows = _offline(e)
         cards = [c | {"facts": _facts_of_lock(x)} for x in rows if (c := _card(x)) and c["handle"] == who]
         return {
@@ -1062,7 +1062,7 @@ def person(who: str, page: int = 1) -> dict[str, Any]:
 
 
 def not_there(ref: str) -> HubError:
-    return HubError("not_found", f"there is no shared style {ref}: it may have been withdrawn", "rushes profile search", "usage")
+    return HubError("not_found", f"there is no shared style {ref}: it may have been withdrawn", "rushes style search", "usage")
 
 
 def ratings(ref: str) -> dict[str, Any]:
@@ -1270,7 +1270,7 @@ def handle() -> str:
     raise (
         refusal(a)
         if a.status == 404
-        else HubError("signed_out", "you are not signed in to the hub", "rushes profile sign-in", "usage")
+        else HubError("signed_out", "you are not signed in to the hub", "rushes style sign-in", "usage")
     )
 
 
@@ -1286,7 +1286,7 @@ def as_person(method: str, path: str, body: dict | None = None) -> dict[str, Any
             if e.code != "signed_out":
                 raise
             _forget(refused := token)
-    raise HubError("signed_out", "the hub no longer knows this sign-in", "rushes profile sign-in", "usage")
+    raise HubError("signed_out", "the hub no longer knows this sign-in", "rushes style sign-in", "usage")
 
 
 def _token() -> str:
@@ -1479,7 +1479,7 @@ class SignIn:
 
     def _ask(self) -> bool:
         if time.monotonic() > self.ends:
-            raise HubError("expired_token", "the code is too old: nobody confirmed it in time", "rushes profile sign-in", "usage")
+            raise HubError("expired_token", "the code is too old: nobody confirmed it in time", "rushes style sign-in", "usage")
         self.offline = False
         if self.token:
             return self._whose()
@@ -1509,9 +1509,9 @@ class SignIn:
         if error == "slow_down":
             self.every = min(60.0, self.every + 5)
         elif error == "access_denied":
-            raise HubError("access_denied", "the sign-in was refused in the browser", "rushes profile sign-in", "usage")
+            raise HubError("access_denied", "the sign-in was refused in the browser", "rushes style sign-in", "usage")
         elif error != "authorization_pending":
-            raise HubError("expired_token", "the code is no longer valid", "rushes profile sign-in", "usage")
+            raise HubError("expired_token", "the code is no longer valid", "rushes style sign-in", "usage")
         return False
 
     def _whose(self) -> bool:
@@ -1525,9 +1525,7 @@ class SignIn:
             return False
         handle = me.get("handle")
         if not isinstance(handle, str) or not share.HANDLE.match(handle):
-            raise HubError(
-                "no_handle", f"choose a handle first: {account_page()}#shared", "then: rushes profile sign-in", "usage"
-            )
+            raise HubError("no_handle", f"choose a handle first: {account_page()}#shared", "then: rushes style sign-in", "usage")
         self.handle = handle
         return True
 
@@ -1537,7 +1535,7 @@ class SignIn:
         with _accounts_open() as rows:
             held = _ended(rows)  # what is due may be on its way back to the hub already
             if not self.token or any(held.get(k, 0.0) <= time.time() for k in self._all):
-                raise HubError("expired_token", "nobody answered in time", "rushes profile sign-in", "usage")
+                raise HubError("expired_token", "nobody answered in time", "rushes style sign-in", "usage")
             for k in self._all:
                 del held[k]
             old = _match(rows.get(address(), {}).get("token"), _TOKEN)

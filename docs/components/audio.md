@@ -60,7 +60,7 @@ Best Python audio graph and VST3 host, but GPL: never import from the core.
 - **Used by:** audio  **Formats:** all  **Hardware:** cpu
 - **Fallback:** own loudnorm two-pass
 
-161 releases. Per-profile targets: -14 LUFS YouTube/Shorts reference, -16 for speech-heavy long form.
+161 releases. Per-style targets: -14 LUFS YouTube/Shorts reference, -16 for speech-heavy long form.
 
 ## pyloudnorm
 

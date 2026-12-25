@@ -183,7 +183,7 @@ def _undo(ctx: Any, reply: dict) -> None:
         raise RushesError("usage", "This change is no longer available.", fix="Reload the conversation.")
     changes = json.loads(receipt.read_text(encoding="utf-8"))
     if changes["profile"] != ctx.profile.name:
-        raise RushesError("usage", "This edit belongs to another profile.", fix="Open the original profile.")
+        raise RushesError("usage", "This edit belongs to another style.", fix="Open the original style.")
     edit_log.settle(ctx.take)
     with RunLock(ctx.outdir), EditsLock(ctx.take, shared=False):
         files = _files(ctx)
@@ -194,7 +194,7 @@ def _undo(ctx: Any, reply: dict) -> None:
             _check(kind, doc, files[kind].name)
             docs[kind] = doc
         if set(changes["delta"]["edits"].get("profile", {})) & set(ctx.profile.get("locks") or []):
-            raise RushesError("usage", "This choice is locked.", fix="Check the profile locks.")
+            raise RushesError("usage", "This choice is locked.", fix="Check the style locks.")
         with_take_values(ctx.profile, docs["edits"].get("profile") or {}, "edits.json")
         for kind, doc in docs.items():
             if kind == "edits":

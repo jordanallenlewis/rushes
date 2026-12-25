@@ -528,7 +528,7 @@ class EditsLock:
         return RushesError(
             "locked",
             f"{doing} {self.path.parent / 'edits.json'}",
-            fix="wait for it to finish (any profile of the take), then try again",
+            fix="wait for it to finish (any style of the take), then try again",
         )
 
     def _link(self, p: Path) -> RushesError:

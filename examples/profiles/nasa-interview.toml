@@ -13,7 +13,7 @@
 # Conditions (NASA media guidelines): no speaker name or title in the graphics, no NASA logo, no implied endorsement;
 # the credit line stays in the description.
 # Run with:
-#   rushes run ./take --profile nasa-interview --profile-path examples/profiles
+#   rushes run ./take --style nasa-interview --style-path examples/profiles
 description = "Example: interview with data-animation B-roll, one-line captions and quiet music"
 extends = "talking-head"
 changelog = [
@@ -125,7 +125,7 @@ strip = false                 # chapters stay in the description
 enabled = false
 
 [qa]
-# What this profile wires up; a missing one is a warning in qa.json and out/features.json, never a failure.
+# What this style wires up; a missing one is a warning in qa.json and out/features.json, never a failure.
 expect_features = [
   "broll",
   "music", "sfx", "picture.grade", "picture.skin", "picture.bokeh", "moves",

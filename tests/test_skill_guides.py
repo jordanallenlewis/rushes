@@ -563,7 +563,7 @@ def test_context_selection(tmp_path, monkeypatch):
             assert {r["form"] for r in full.value.rows} == {"none"} and full.value.need > 8192
     assert len(calls) == 2  # nothing is sent without the skills
     assert [r["skills"][0]["form"] for r in ctx._shared["ai_jobs"]] == ["full", "short"]
-    for term in ("Never invent facts", "job instructions", "output format", "user profile"):
+    for term in ("Never invent facts", "job instructions", "output format", "user profile"):  # style_word: the old name
         assert term in calls[0]
 
 

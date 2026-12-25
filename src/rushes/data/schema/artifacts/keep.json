@@ -18,7 +18,7 @@
     },
     "answers": {
       "type": "object",
-      "description": "per profile key; empty when the question was closed",
+      "description": "per style key; empty when the question was closed",
       "additionalProperties": {
         "type": "object",
         "required": [
@@ -36,7 +36,7 @@
           "value": {},
           "profile": {
             "type": "string",
-            "description": "always: the profile it was saved in"
+            "description": "always: the style it was saved in"
           }
         },
         "additionalProperties": false

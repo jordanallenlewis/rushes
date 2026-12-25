@@ -152,7 +152,7 @@ def test_plain_descriptions_are_not_refused():
 
 
 def test_a_built_in_profile_is_not_exported():
-    with pytest.raises(RushesError, match="is a built-in profile"):
+    with pytest.raises(RushesError, match="is a built-in style"):
         share.export(P.load("builtin:vlog"))
 
 
@@ -186,7 +186,7 @@ def _copies(tmp_path):
 @pytest.mark.parametrize("name", [f"own-{n}" for n in BUILT_IN if n != "base"])
 def test_every_built_in_makes_the_round_trip(tmp_path, capsys, name):
     d, dest = _copies(tmp_path), tmp_path / "dest"
-    f = tmp_path / f"{name}.rushes-profile.toml"
+    f = tmp_path / f"{name}.rushes-style.toml"
     assert main(["profile", "export", name, "--profile-path", str(d), "-o", str(f), "--json"]) == 0
     left = {x["key"] for x in json.loads(capsys.readouterr().out)["data"]["left_out"]}
     assert main(["profile", "import", str(f), "--dir", str(dest), "--json"]) == 0
@@ -205,7 +205,7 @@ def test_every_built_in_makes_the_round_trip(tmp_path, capsys, name):
 def test_every_shared_built_in_makes_a_video_that_passes(tmp_path, sample_take, capsys, name):
     """The sample through the imported style, with the settings of the session's sample run (tests/conftest.py)."""
     d, dest = _copies(tmp_path), tmp_path / "dest"
-    f = tmp_path / f"{name}.rushes-profile.toml"
+    f = tmp_path / f"{name}.rushes-style.toml"
     assert main(["profile", "export", name, "--profile-path", str(d), "-o", str(f)]) == 0
     assert main(["profile", "import", str(f), "--dir", str(dest)]) == 0
     capsys.readouterr()
@@ -233,7 +233,7 @@ def test_the_pauses_check_follows_the_pauses(settings_, want):
 
 
 def test_a_calm_style_brings_its_check_with_it(tmp_path, capsys):
-    f = tmp_path / "calm.rushes-profile.toml"
+    f = tmp_path / "calm.rushes-style.toml"
     f.write_text(setting("cut.max_pause", "1.7"), encoding="utf-8")
     assert main(["profile", "import", str(f), "--dir", str(tmp_path / "p")]) == 0
     prof = P.load("calm", [str(tmp_path / "p")])
@@ -288,7 +288,7 @@ def _changed_rushes(tmp_path, monkeypatch, **changes):
 def exported(tmp_path, capsys):
     (tmp_path / "own").mkdir()
     (tmp_path / "own" / "mine.toml").write_text(MINE, encoding="utf-8")
-    f = tmp_path / "mine.rushes-profile.toml"
+    f = tmp_path / "mine.rushes-style.toml"
     assert main(["profile", "export", "mine", "--profile-path", str(tmp_path / "own"), "-o", str(f)]) == 0
     capsys.readouterr()
     return f
@@ -325,7 +325,7 @@ def test_the_report_has_the_check_that_is_installed(tmp_path, monkeypatch, capsy
     """The check follows the pauses as they were made, not the ones of a later Rushes the report first compared with."""
     (tmp_path / "own").mkdir()
     (tmp_path / "own" / "mine.toml").write_text('extends = "talking-head"\n[cut]\nmax_pause = 1.5\n', encoding="utf-8")
-    f = tmp_path / "mine.rushes-profile.toml"
+    f = tmp_path / "mine.rushes-style.toml"
     assert main(["profile", "export", "mine", "--profile-path", str(tmp_path / "own"), "-o", str(f)]) == 0
     key_pause = P.load("builtin:talking-head").get("cut.key_pause")
     _changed_rushes(tmp_path, monkeypatch, key=("[cut]\n", "[cut]\nkey_pause = 1.8\n"))
@@ -350,7 +350,7 @@ def test_the_files_are_the_bytes_that_were_hashed_on_every_system(tmp_path, monk
     d.mkdir()
     (d / "mine.toml").write_text(MINE, encoding="utf-8")
     monkeypatch.setattr(Path, "write_text", windows)
-    f = tmp_path / "mine.rushes-profile.toml"
+    f = tmp_path / "mine.rushes-style.toml"
     assert main(["profile", "export", "mine", "--profile-path", str(d), "-o", str(f)]) == 0
     assert main(["profile", "import", str(f), "--dir", str(tmp_path / "p")]) == 0
     for made in (f, tmp_path / "mine@1.lock.json", tmp_path / "p" / "mine.toml"):
@@ -390,7 +390,7 @@ def test_a_setting_of_another_rushes_is_reported_not_written(tmp_path, capsys):
     check = share.check_lock(share.load_text(out.shared.text()), lock)
     assert check.gone == ["cut.setting_of_old"] and check.added == ["moves.flow"] and check.changed == []
     out.shared.share["values_sha256"] = lock.sha256
-    f = tmp_path / "old.rushes-profile.toml"
+    f = tmp_path / "old.rushes-style.toml"
     f.write_bytes(out.shared.text().encode())
     (tmp_path / "old@1.lock.json").write_text(json.dumps(doc), encoding="utf-8")
     argv = ["profile", "import", str(f), "--dir", str(tmp_path / "p")]

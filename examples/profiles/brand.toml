@@ -1,4 +1,4 @@
-# Example brand file (fictional show). Profiles point at it with: brand = "brand.toml"
+# Example brand file (fictional show). Styles point at it with: brand = "brand.toml"
 [brand]
 name = "Example Show"
 font = "DejaVu Sans"

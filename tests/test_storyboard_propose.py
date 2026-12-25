@@ -169,7 +169,7 @@ def test_the_profiles_own_clip_wins(tmp_path):
     wishes = insert_wishes(look, st.units, st.prof)
     assert [w["file"] for rows in wishes.values() for w in rows] == ["harbour.mp4"]
     plan = st.apply_house(st.settle(plan))
-    assert any("your profile" in (n.get("seen") or {}).get("why", "") for n in plan.notes.values())
+    assert any("your style" in (n.get("seen") or {}).get("why", "") for n in plan.notes.values())
 
 
 def test_pictures_need_consent(tmp_path, monkeypatch):

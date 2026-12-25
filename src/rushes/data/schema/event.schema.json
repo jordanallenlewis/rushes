@@ -217,11 +217,11 @@
         "miss",
         "skip"
       ],
-      "description": "done: hit = cached result reused, miss = the stage ran, skip = the profile leaves the stage off (stages.skip, or <stage>.enabled = false: note says which)."
+      "description": "done: hit = cached result reused, miss = the stage ran, skip = the style leaves the stage off (stages.skip, or <stage>.enabled = false: note says which)."
     },
     "note": {
       "type": "string",
-      "description": "done: why, when known: \"stages.skip\", \"profile: <stage>.enabled = false\" (cache skip), \"take store\" (cache hit)."
+      "description": "done: why, when known: \"stages.skip\", \"style: <stage>.enabled = false\" (cache skip), \"take store\" (cache hit)."
     },
     "title": { "type": "string", "description": "Short explanation of what stopped." },
     "detail": { "type": "string", "description": "Plain reason with recording time when known." },
@@ -237,7 +237,7 @@
           "time": { "type": ["number", "null"], "minimum": 0 },
           "value": { "type": ["number", "array", "null"], "items": { "type": "number" } },
           "limit": { "type": ["number", "array", "null"], "items": { "type": "number" } },
-          "fixable": { "type": "boolean", "description": "A profile setting can address the problem." },
+          "fixable": { "type": "boolean", "description": "A style setting can address the problem." },
           "fix": { "type": ["string", "null"] },
           "profile_key": { "type": ["string", "null"] },
           "rerun_from": { "type": ["string", "null"] },

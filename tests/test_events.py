@@ -374,7 +374,7 @@ def test_a_stage_the_profile_switches_off_reports_skip_with_the_profile_key(tmp_
         for e in evs:
             validate(e)
         done = {e["stage"]: (e["cache"], e.get("note")) for e in evs if e["type"] == "done"}
-        assert done == {"matte": ("skip", "profile: matte.enabled = false"), "bokeh": (want, None), "cut": (want, None)}
+        assert done == {"matte": ("skip", "style: matte.enabled = false"), "bokeh": (want, None), "cut": (want, None)}
     assert calls == ["matte", "bokeh", "cut"]  # the off stage ran once, like the others: only its event changed
 
 
@@ -431,7 +431,7 @@ def test_sample_run_events_every_stage_in_order(sample_run):
     # is on in base and places nothing without inserts)
     off = {e["stage"]: e["note"] for e in evs if e["type"] == "done" and e["cache"] == "skip"}
     stages_off = ("matte", "skin", "bokeh", "layout", "graphics", "cards", "scenes", "camoverlay")
-    assert off == {s: f"profile: {s}.enabled = false" for s in stages_off}
+    assert off == {s: f"style: {s}.enabled = false" for s in stages_off}
     assert any(e["type"] == "gate" and e["stage"] == "qa" for e in evs)
     prog = [e for e in evs if e["type"] == "progress" and e["stage"] == "render"]
     assert prog and prog[-1]["fraction"] == 1.0

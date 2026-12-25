@@ -111,7 +111,7 @@ SPEC: dict[str, dict[str, tuple]] = {
             "Remote GPU worker (docs/remote-workers.md): auto uses the worker named by RUSHES_REMOTE_URL when one is set; "
             "off keeps every engine on this machine, whatever the environment says; on = you chose that worker: it is used "
             "whatever hardware.accel says about this machine, and hardware.missing applies when it does not answer. The "
-            "URL and token stay in environment variables, never in a profile.",
+            "URL and token stay in environment variables, never in a style.",
             {"enum": ["auto", "on", "off"]},
         ),
         "missing": (
@@ -270,7 +270,7 @@ SPEC: dict[str, dict[str, tuple]] = {
         "cam_as_main_when_alone": (
             B,
             "Use a file matched by ingest.cam as the main video when it is the take's only non-B-roll video. "
-            "Off by default so profiles that require gameplay or screen footage still fail when only a camera file exists.",
+            "Off by default so styles that require gameplay or screen footage still fail when only a camera file exists.",
             {},
         ),
         "audio": (S, "Glob for a separate audio recorder file to use as the master audio; empty = the main file's audio.", {}),
@@ -977,7 +977,7 @@ SPEC: dict[str, dict[str, tuple]] = {
             F,
             "Dip the music bed (audio.music or the soundscape's) this many dB over the 1.5 s before the top-salience "
             "moment (the kept sentence with the highest work/salience.json score, at least 0.5), back over 0.5 s once "
-            "it lands; qa reports the measured dip as bed_dip_before_peak_db. 0 = off; 3-15 = on (music profiles use 8).",
+            "it lands; qa reports the measured dip as bed_dip_before_peak_db. 0 = off; 3-15 = on (music styles use 8).",
             {"anyOf": [{"const": 0}, {"minimum": 3, "maximum": 15}]},
         ),
         "sfx": (
@@ -2550,7 +2550,7 @@ SPEC: dict[str, dict[str, tuple]] = {
                     },
                     "font": {
                         "type": S,
-                        "description": "anton or inter (bundled), a font file (relative to the profile), or an installed "
+                        "description": "anton or inter (bundled), a font file (relative to the style), or an installed "
                         "family (fontconfig). Empty: the brand font when set, else Anton (Inter for thin).",
                     },
                     "position": {
@@ -2614,7 +2614,7 @@ SPEC: dict[str, dict[str, tuple]] = {
             "One or more approved stills of the presenter (a deliberate thumbnail photo: good expression, even light). "
             "Each is checked like a video frame (face found, eyes open and to camera, mouth closed or smiling, sharp face, "
             "room for the whole head, size) and, when it passes, is used ahead of the take's frames; one that fails is "
-            "left out and the reason is recorded in out/thumbnails.json. Relative paths are read beside the profile, then "
+            "left out and the reason is recorded in out/thumbnails.json. Relative paths are read beside the style, then "
             "in the take folder. The face is never generated or reshaped.",
             {"items": {"type": S, "minLength": 1}},
         ),
@@ -2768,14 +2768,14 @@ SPEC: dict[str, dict[str, tuple]] = {
         "storyboard": (
             S,
             "Whether the storyboard is approved before the edit is made. ask: only the light steps (reading the recordings "
-            "and the words) run until a person approved it. auto: the profile approves it once the full words are there. "
+            "and the words) run until a person approved it. auto: the style approves it once the full words are there. "
             "off: nobody is asked. An approved storyboard is followed in each case, and the finished video is checked "
             "against it. An agent can neither approve nor change this.",
             {"enum": ["ask", "auto", "off"]},
         ),
         "level": (
             S,
-            "How much the studio asks when a video of this profile is started: hands-off (it decides and writes down why), "
+            "How much the studio asks when a video of this style is started: hands-off (it decides and writes down why), "
             "guided (at most two questions) or hands-on (one thing at a time). What you choose in the studio wins. Empty = "
             "the level you chose last. It is yours alone: a shared style never holds it, and the command line does not read it.",
             {"enum": ["", "hands-off", "guided", "hands-on"]},
@@ -2784,15 +2784,15 @@ SPEC: dict[str, dict[str, tuple]] = {
     "style": {
         "notes": (
             S,
-            'Your house style in plain words ("tight cuts, big bold captions, no music"). `rushes profile notes '
-            "<profile>` maps it onto profile values and shows each mapping (docs/how-to/house-style.md); kept with the "
-            "profile so it can be mapped again after an upgrade. Read by no stage. Empty = none.",
+            'Your house style in plain words ("tight cuts, big bold captions, no music"). `rushes style notes '
+            "<style>` maps it onto style values and shows each mapping (docs/how-to/house-style.md); kept with the "
+            "style so it can be mapped again after an upgrade. Read by no stage. Empty = none.",
             {"maxLength": 8000},
         ),
         "choose": (
             L,
-            "Profile keys a model may set per take (`rushes feedback apply --propose`), within the schema's bounds; "
-            "every other key stays as the profile sets it. Keys in locks never. Empty = every key a take may set "
+            "Style keys a model may set per take (`rushes feedback apply --propose`), within the schema's bounds; "
+            "every other key stays as the style sets it. Keys in locks never. Empty = every key a take may set "
             "(rushes.setkeys.SAFE_SET_KEYS).",
             {"items": {"type": S}},
         ),
@@ -2882,7 +2882,7 @@ SPEC: dict[str, dict[str, tuple]] = {
         ),
         "api_key_env": (
             S,
-            "Environment variable holding the API key (never put keys in profiles).",
+            "Environment variable holding the API key (never put keys in styles).",
             {"x-rushes-connection": True},
         ),
         "timeout": (I, "Request timeout in seconds.", {"minimum": 1}),
@@ -2906,16 +2906,16 @@ SPEC: dict[str, dict[str, tuple]] = {
 }
 
 TOP: dict[str, tuple] = {
-    "name": (S, "Profile name (defaults to the file name).", {}),
-    "description": (S, "One line: what kind of video this profile is for.", {}),
+    "name": (S, "Style name (defaults to the file name).", {}),
+    "description": (S, "One line: what kind of video this style is for.", {}),
     "extends": (
         S,
-        "Profile this one builds on; only differences need to be written. Tables keyed by entry name (broll.inserts, "
+        "Style this one builds on; only differences need to be written. Tables keyed by entry name (broll.inserts, "
         "graphics.callouts, graphics.links, lint.proper, style.targets) merge by entry: an entry replaces the parent's "
         "entry of that name, an empty entry removes it (docs/profiles.md).",
         {},
     ),
-    "brand": (S, "Path to a brand.toml (fonts, colours, logo, links), relative to this profile file.", {}),
+    "brand": (S, "Path to a brand.toml (fonts, colours, logo, links), relative to this style file.", {}),
     "platforms": (
         L,
         "Delivery targets checked by QA and used by package/shorts (youtube, shorts, tiktok, reels, vimeo, linkedin).",
@@ -2924,17 +2924,17 @@ TOP: dict[str, tuple] = {
     "changelog": (L, "One line per edit, newest last, so the format's evolution stays readable.", {"items": {"type": S}}),
     "locks": (
         L,
-        'Keys the creator settled for every video (an "always" note writes one); profile explain marks them [locked].',
+        'Keys the creator settled for every video (an "always" note writes one); style explain marks them [locked].',
         {"items": {"type": S}},
     ),
     "provenance": (
         D,
-        "Where imported values came from: dotted key -> source (written by rushes style import; profile explain shows it).",
+        "Where imported values came from: dotted key -> source (written by rushes style import; style explain shows it).",
         {"additionalProperties": {"type": S}},
     ),
     "share": (
         D,
-        "Written by rushes profile export: what a shared style is and where it came from (docs/reference/shared-styles.md). "
+        "Written by rushes style export: what a shared style is and where it came from (docs/reference/shared-styles.md). "
         "No stage reads it.",
         {
             "additionalProperties": False,
@@ -2942,7 +2942,7 @@ TOP: dict[str, tuple] = {
                 "format": {"type": I, "description": "Version of this table."},
                 "id": {"type": S, "description": "handle/name on a hub; empty in a file exported without one."},
                 "version": {"type": I, "description": "Version of the style: whole numbers, counted by the hub."},
-                "schema": {"type": I, "description": "Version of the profile settings."},
+                "schema": {"type": I, "description": "Version of the style settings."},
                 "made_with": {"type": S, "description": "Rushes version that wrote the file."},
                 "licence": {"type": S, "description": "Always CC0-1.0."},
                 "parent": {"type": S, "description": "handle/name@version it was forked from; information only."},
@@ -3039,7 +3039,7 @@ def json_schema(ports: list[Port] | None = None) -> dict[str, Any]:
     return {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "$id": "https://rushes.dev/schema/profile.json",
-        "title": "Rushes profile",
+        "title": "Rushes style",
         "type": "object",
         "additionalProperties": PLUGIN_FAMILY,
         "properties": props,
@@ -3048,12 +3048,12 @@ def json_schema(ports: list[Port] | None = None) -> dict[str, Any]:
 
 def reference_markdown(ports: list[Port] | None = None) -> str:
     lines = [
-        "# Profile reference",
+        "# Style reference",
         "",
-        "Generated from `src/rushes/schema.py` by `rushes profile schema --markdown`. Do not edit by hand.",
+        "Generated from `src/rushes/schema.py` by `rushes style schema --markdown`. Do not edit by hand.",
         "",
-        "Every key below can be set in any profile; unset keys inherit from the profile named in `extends`, and finally from the",
-        "built-in `base` profile. `rushes profile explain <name>` prints the effective value of each key and the file it came from.",
+        "Every key below can be set in any style; unset keys inherit from the style named in `extends`, and finally from the",
+        "built-in `base` style. `rushes style explain <name>` prints the effective value of each key and the file it came from.",
         "",
         "## Top level",
         "",

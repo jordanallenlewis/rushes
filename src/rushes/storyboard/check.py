@@ -224,7 +224,7 @@ def match(
         for a in wanted:
             row = rows.get(a["key"])
             if off:
-                state, why = "not_possible", "this step is switched off in the profile (stages.skip)"
+                state, why = "not_possible", "this step is switched off in the style (stages.skip)"
             elif row is None:
                 state, why = "fault", f"{OWNERS[owner]} says nothing about it, so the storyboard was not followed here"
             else:
@@ -274,7 +274,7 @@ def named(approved: dict, meta: dict | None, thumbs: list[dict] | None, said: di
         same = got.casefold() == approved["title"].casefold()
         add("The title", "package", "" if same else f'it is "{got}", not "{approved["title"]}"')
     if approved.get("thumbnail") and thumbs is not None and not thumbs:
-        out["how"].append({"what": "The thumbnail idea", "how": "not used: this profile makes no thumbnails", "seen": False})
+        out["how"].append({"what": "The thumbnail idea", "how": "not used: this style makes no thumbnails", "seen": False})
     elif approved.get("thumbnail") and thumbs is not None:
         row = next(iter(said.get("thumbnails") or []), {})
         shown = [i.get("source_t") for i in thumbs]

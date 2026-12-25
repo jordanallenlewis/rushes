@@ -157,7 +157,7 @@
         {#if kept}
           {#if q.own}
             <label class="where">Save to
-              <select class="input" bind:value={copy} disabled={busy}><option value={false}>{profile}</option><option value={true}>a new profile</option></select>
+              <select class="input" bind:value={copy} disabled={busy}><option value={false}>{profile}</option><option value={true}>a new style</option></select>
             </label>
           {/if}
           {#if copy}
@@ -177,7 +177,7 @@
     {#if done}
       <p role="status" tabindex="-1" bind:this={said}>
         {#if undone}{done.profile} is back to how it was.
-        {:else if !done.written.length}Nothing was added to a profile.
+        {:else if !done.written.length}Nothing was added to a style.
         {:else if done.undo}Saved to {done.profile}. Your next video with it starts this way.
         {:else}Saved as {done.profile}. Pick it when you start your next video.{/if}
       </p>

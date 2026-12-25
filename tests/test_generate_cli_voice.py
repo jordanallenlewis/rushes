@@ -164,5 +164,5 @@ def test_profile_table_validates_and_reaches_the_provider(tts, tmp_path):
     assert not P.validate(prof)
     rows = {row["id"]: row for row in generate.provider_status(prof.section("generate"))}
     assert rows["cli:fake"]["available"] is True
-    result = generate.voice("From a profile.", ctx=prof, cache_dir=tmp_path / "cache")
+    result = generate.voice("From a style.", ctx=prof, cache_dir=tmp_path / "cache")
     assert result.path is not None and result.provider == "cli:fake", result.notices

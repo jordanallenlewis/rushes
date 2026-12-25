@@ -168,7 +168,7 @@ def retakes(ctx: Ctx) -> None:
     sents = read_artifact(ctx.w("sentences.json"), "sentences")
     if not ctx.p("retakes.enabled", True):
         write_artifact(ctx.w("flags.json"), "flags", {})
-        log("retakes: disabled by profile")
+        log("retakes: disabled by style")
         return
     flags = flag_sentences(
         sents,

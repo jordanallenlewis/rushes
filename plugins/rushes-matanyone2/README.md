@@ -64,7 +64,7 @@ They are shown at first use instead, and recorded wherever the model's output go
 
 - `rushes-engine-matanyone2 --fetch-weights` prints them and downloads nothing until you add `--accept-licence`;
 - `rushes-engine-matanyone2 --licence` prints the full text; `--check` prints the terms the first time it runs;
-- the first time Rushes loads the plugin on a machine (a run whose profile allows it, or `rushes bench` naming it),
+- the first time Rushes loads the plugin on a machine (a run whose style allows it, or `rushes bench` naming it),
   Rushes itself prints the terms on stderr, even with `RUSHES_QUIET=1` (once; a marker in Rushes' user cache, written
   even when stderr goes nowhere, such as a service or a redirected job: the banner and qa.json still carry the terms). The
   plugin's own protocol requests print nothing: Rushes captures their stderr;
@@ -98,7 +98,7 @@ folder: Rushes finds `rushes-engine-matanyone2` there.
 ## Use
 
 ```toml
-# your profile
+# your style
 [plugins]
 allow = ["matte/matanyone2"]     # the opt-in: without it Rushes refuses with licence_blocked
 
@@ -118,7 +118,7 @@ max_size = 1080                   # MatAnyone 2 works at a short side of at most
 | `erode_dilate` | 10 | px kernel of the dilate-then-erode on the first-frame mask |
 | `prompt` | `person` | SAM 3 text prompt |
 
-Settings that are not profile values travel as environment variables named `RUSHES_ENGINE_MATANYONE2_*` (the only
+Settings that are not style values travel as environment variables named `RUSHES_ENGINE_MATANYONE2_*` (the only
 ones besides PATH, locale and GPU variables that reach the plugin): `_HOME` (data folder; default
 `~/.cache/rushes/plugins/matanyone2`, `%LOCALAPPDATA%\rushes\plugins\matanyone2` on Windows), `_WEIGHTS` (the
 `.pth` file), `_SAM3_CHECKPOINT`.

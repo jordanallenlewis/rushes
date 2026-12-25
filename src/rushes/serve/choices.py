@@ -33,7 +33,7 @@ def sync(root: Path, body: dict) -> dict:
         or not isinstance(values, dict)
         or not all(name and _valid(store, value) for name, value in values.items())
     ):
-        raise RushesError("usage", "invalid studio choices", fix="send devices or profiles keyed by name")
+        raise RushesError("usage", "invalid studio choices", fix="send devices or styles keyed by name")
 
     directory = settings.path().parent / "studio"
     if store == "devices":

@@ -212,7 +212,7 @@ def test_existing_profile_new_is_unchanged(tmp_path):
     from rushes.cli import main
 
     assert main(["profile", "new", "mine", "--extends", "screen-tutorial", "--dir", str(tmp_path)]) == 0
-    assert (tmp_path / "mine.toml").read_text(encoding="utf-8").startswith("# mine: your profile.")
+    assert (tmp_path / "mine.toml").read_text(encoding="utf-8").startswith("# mine: your style.")
 
 
 def test_camoverlay_corner_is_a_profile_key_and_safe_override():
@@ -268,7 +268,7 @@ def test_save_profile_windows_branch_uses_path_operations(tmp_path, monkeypatch)
         return real_rename(src, dst, **kwargs)
 
     monkeypatch.setattr(os, "rename", windows_rename)
-    fallback = builder.save_profile(answers(name="Fallback Profile"), directory=profiles_dir)
+    fallback = builder.save_profile(answers(name="Fallback Style"), directory=profiles_dir)
     assert fallback.is_file()
     assert len(rename_calls) == 1
     assert rename_calls[0][1] == fallback
@@ -316,7 +316,7 @@ def test_save_profile_failed_locked_rename_leaves_no_destination(tmp_path, monke
     monkeypatch.setattr(builder, "_rename_noreplace", lambda *_args, **_kwargs: False)
     monkeypatch.setattr(os, "rename", lambda *_args, **_kwargs: (_ for _ in ()).throw(OSError(errno.EIO, "write error")))
 
-    with pytest.raises(builder.ProfileBuilderError, match="Could not save profile"):
+    with pytest.raises(builder.ProfileBuilderError, match="Could not save style"):
         builder.save_profile(answers(), directory=profiles_dir)
 
     assert not (profiles_dir / "my-channel.toml").exists()
@@ -354,10 +354,10 @@ def test_overwrite_replaces_hard_link_without_changing_other_name(tmp_path):
     outside.write_text("keep me", encoding="utf-8")
     os.link(outside, profiles_dir / "my-channel.toml")
 
-    save_profile(answers(description="new profile"), overwrite=True, directory=profiles_dir)
+    save_profile(answers(description="new style"), overwrite=True, directory=profiles_dir)
 
     assert outside.read_text(encoding="utf-8") == "keep me"
-    assert 'description = "new profile"' in (profiles_dir / "my-channel.toml").read_text(encoding="utf-8")
+    assert 'description = "new style"' in (profiles_dir / "my-channel.toml").read_text(encoding="utf-8")
     assert (profiles_dir / "my-channel.toml").stat().st_ino != outside.stat().st_ino
 
 

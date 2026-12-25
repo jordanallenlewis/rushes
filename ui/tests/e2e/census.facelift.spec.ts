@@ -20,7 +20,7 @@ const SCREENS: Screen[] = [
   { name: 'settings, advanced', hash: '#/settings/advanced', ready: (p) => expect(p.getByRole('heading', { name: 'Advanced' })).toBeVisible() },
   { name: 'hardware', hash: '#/hardware', ready: (p) => expect(p.locator('[data-device]').first()).toBeVisible() },
   { name: 'profiles', hash: '#/profiles', ready: (p) => expect(p.getByTestId('sample-status')).toContainText('rendered') },
-  { name: 'profiles, a copy with its keys', hash: '#/profiles/vlog', ready: (p) => expect(p.getByRole('button', { name: 'Duplicate to edit' })).toBeVisible(),
+  { name: 'styles, a copy with its keys', hash: '#/profiles/vlog', ready: (p) => expect(p.getByRole('button', { name: 'Duplicate to edit' })).toBeVisible(),
     then: async (p) => { await p.getByRole('button', { name: 'Duplicate to edit' }).click(); const keys = p.getByRole('switch', { name: /^Show keys/ }); if ((await keys.getAttribute('aria-checked')) !== 'true') await keys.click(); await p.getByRole('tab', { name: 'Questions' }).click(); await expect(p.locator('[data-question]').first()).toBeVisible(); } },
   { name: 'run', hash: `#/${T}/run`, ready: (p) => expect(p.getByRole('slider', { name: /^Scrub rendered/ })).toBeVisible() },
   { name: 'review', hash: `#/${T}/review`, ready: (p) => expect(p.locator('.viewer video, .viewer img').first()).toBeVisible(), primaries: 2 },

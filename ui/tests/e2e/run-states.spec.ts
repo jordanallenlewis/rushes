@@ -102,8 +102,8 @@ test.describe('phone, finished run', () => {
 });
 
 // #352: serve answers status and sign-off from the run folder when the run's profile is not installed here, and says so.
-test('a finished run whose profile is not installed shows read-only, with one note', async ({ page }) => {
-  const missing = { profile: 'talking-head', message: "profile 'talking-head' is not installed here: this run can be viewed but not re-run", fix: 'to re-run it, copy talking-head.toml into ~/.config/rushes/profiles (or the projects\' profiles folder), or pass --profile-path with the folder that holds it' };
+test('a finished run whose style is not installed shows read-only, with one note', async ({ page }) => {
+  const missing = { profile: 'talking-head', message: "style 'talking-head' is not installed here: this run can be viewed but not re-run", fix: 'to re-run it, copy talking-head.toml into ~/.config/rushes/profiles (or the projects\' styles folder), or pass --style-path with the folder that holds it' };
   for (const what of ['status', 'signoff']) {
     await page.route(new RegExp(`/api/takes/sample-take/${what}\\?`), async (route) => {
       const res = await route.fetch();
@@ -116,7 +116,7 @@ test('a finished run whose profile is not installed shows read-only, with one no
   await expect(note).toContainText('talking-head');
   await expect(note).toContainText('talking-head.toml');
   await expect(page.locator('.status-strip h1')).toBeVisible();
-  await expect(page.getByText(/No profile called/)).toHaveCount(0);
+  await expect(page.getByText(/No style called/)).toHaveCount(0);
   await page.getByRole('button', { name: 'More: cancel run, output folder, shortcuts' }).click();
   await expect(page.getByRole('menuitem', { name: /Run again|Run from the start|Start the run/ })).toHaveCount(0);
   await page.keyboard.press('Escape');

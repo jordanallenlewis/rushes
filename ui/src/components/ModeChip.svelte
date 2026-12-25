@@ -27,7 +27,7 @@
     {:else}
       <AutonomyDial />
     {/if}
-    <p class="help">Hands-off never stops. Guided stops where your profile asks for a sign-off. Hands-on stops at every sign-off.</p>
+    <p class="help">Hands-off never stops. Guided stops where your style asks for a sign-off. Hands-on stops at every sign-off.</p>
   </div>{/if}
 </details>
 

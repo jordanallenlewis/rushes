@@ -31,7 +31,7 @@ describe('the sliders', () => {
   });
 
   for (const macro of MACROS.filter((m) => m.through === 'answers')) {
-    it(`${macro.label}: each stop writes the keys the builder writes, on every base profile`, () => {
+    it(`${macro.label}: each stop writes the keys the builder writes, on every base style`, () => {
       const family = new Set(macro.stops.flatMap((s) => Object.keys(s.keys)));
       for (const base of BASES) {
         const files = macro.stops.map((_, i) => written(moveTo(macro, fresh(base), i)));
@@ -69,7 +69,7 @@ describe('the sliders', () => {
     expect(saysOf(MACROS[0], setKey(fresh(), 'cut.max_pause', 0.9))).toBe(''); // typed by hand: no stop's words fit
   });
 
-  it('values written beside the sliders reach them, so saving the profile again keeps them', () => {
+  it('values written beside the sliders reach them, so saving the style again keeps them', () => {
     const d = withWritten(moveTo(MACROS[1], fresh(), 1), { 'moves.max_per_min': 3, 'cut.max_pause': 1.2, 'moves.style': 'off', 'captions.highlight': 'both', 'sound.ambience': 'none', 'sound.sfx_on': ['graphics'] });
     expect(d.set).toEqual({ 'moves.max_per_min': 3, 'cut.max_pause': 1.2, 'moves.style': 'off' });
     expect(d.answers).toMatchObject({ caption_highlight: 'both', ambience: false });
@@ -102,23 +102,23 @@ describe('the sliders', () => {
   });
 });
 
-describe('profile texts', () => {
-  it('reads the keys of a profile file', () => {
+describe('style texts', () => {
+  it('reads the keys of a style file', () => {
     const toml = '# a comment\nname = "My Channel"\nextends = "builtin:vlog"\n\n[cut]\nmax_pause = 0.5\nmax_cuts_per_min = 20\n\n[sound]\nambience = "none"\n\n[bokeh]\nenabled = true\n';
     expect(tomlKeys(toml)).toEqual({ name: 'My Channel', extends: 'builtin:vlog', 'cut.max_pause': 0.5, 'cut.max_cuts_per_min': 20, 'sound.ambience': 'none', 'bokeh.enabled': true });
     expect([shownValue('auto'), shownValue(0.5), shownValue(false)]).toEqual(['"auto"', '0.5', 'false']);
   });
 
-  it('names: the slug the builder uses, and a built-in profile\'s name is refused', () => {
+  it('names: the slug the builder uses, and a built-in style\'s name is refused', () => {
     expect(profileSlug(' My  Channel_two ')).toBe('my-channel-two');
     expect(nameProblem('My Channel', BASES)).toBe('');
-    expect(nameProblem('', BASES)).toMatch(/Give the profile a name/);
+    expect(nameProblem('', BASES)).toMatch(/Give the style a name/);
     expect(nameProblem('Talking Head', BASES)).toMatch(/built-in/);
     expect(nameProblem('a/b', BASES)).toMatch(/letters, numbers/);
     expect(nameProblem('x'.repeat(81), BASES)).toMatch(/80/);
   });
 
-  it('a duplicate of a built-in profile is the builder\'s defaults on that base, under a free name', () => {
+  it('a duplicate of a built-in style is the builder\'s defaults on that base, under a free name', () => {
     const d = duplicateOf('vlog', 'Vlog', QUESTIONS, []);
     expect(d.answers).toMatchObject({ name: 'Vlog copy', base_profile: 'vlog', pacing: 'natural' });
     expect(d.set).toEqual({});
@@ -157,7 +157,7 @@ describe('profile texts', () => {
   });
 });
 
-it('copies typed profile answers, including custom timing, without forwarding arbitrary keys', () => {
+it('copies typed style answers, including custom timing, without forwarding arbitrary keys', () => {
   const values = {
     'cut.max_pause': 0.41, 'cut.pre_roll': 0.11, 'cut.post_roll': 0.17, 'cut.max_cuts_per_min': 19,
     'captions.position': 0.72, 'captions.style': 'highlight', 'captions.highlight': 'both',

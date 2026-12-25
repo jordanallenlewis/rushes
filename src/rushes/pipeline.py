@@ -1103,7 +1103,7 @@ def _stage_done(ctx: Ctx, st: Stage, cache: str, note: str | None = None) -> Non
     off (``<stage>.enabled = false``) still runs and is cached as before, but reports ``skip`` with the profile key as
     the note, as a ``stages.skip`` stage does: consumers tell "off" from "ran" without reading the profile (#77)."""
     if not stage_enabled(ctx, st):
-        cache, note = "skip", f"profile: {st.name}.enabled = false"
+        cache, note = "skip", f"style: {st.name}.enabled = false"
     report = importlib.import_module(".work_report", __package__)
     ctx.events.done(cache, note=note, nothing_to_do=report.nothing_to_do(ctx, st.name))
 
@@ -1273,7 +1273,7 @@ def _from_store(ctx: Ctx, st: Stage, key: str) -> bool:
     mark(ctx, st.name, "done", key=key, secs=0.0, inputs=_run_inputs(ctx, st), note="take store", **rec)
     _record_produced(ctx, st.name, key, before, st)
     if st.name not in ctx.events.unneeded():
-        log(f"{st.name}: from the take store (another profile of this take made it with the same key)")
+        log(f"{st.name}: from the take store (another style of this take made it with the same key)")
     _stage_done(ctx, st, "hit", note="take store")
     return True
 

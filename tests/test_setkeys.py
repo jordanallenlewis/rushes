@@ -30,7 +30,7 @@ def test_safe_set_keys_are_reviewed_creative_keys():
     for key in SAFE_SET_KEYS:
         sec, _, name = key.partition(".")
         head, _, leaf = name.partition(".")
-        assert sec in SPEC and head in SPEC[sec], f"{key} is not a profile key"
+        assert sec in SPEC and head in SPEC[sec], f"{key} is not a style key"
         typ, desc, extra = SPEC[sec][head]
         assert sec not in _FORBIDDEN_SECTIONS or key in _REVIEWED_EXCEPTIONS, key
         assert not name.endswith("_env") and "env" not in name.split("_"), key
@@ -38,7 +38,7 @@ def test_safe_set_keys_are_reviewed_creative_keys():
             # A nested profile namespace (rushes.main.video_delay_ms, added with per-rush picture delays): the
             # reviewed key is the leaf, so check the leaf's own schema rather than the namespace object.
             props = extra.get("properties", {}) if typ == "object" else {}
-            assert leaf in props, f"{key} is not a profile key"
+            assert leaf in props, f"{key} is not a style key"
             child = props[leaf]
             typ, desc = child["type"], child.get("description", "")
             extra = {k: v for k, v in child.items() if k not in ("type", "description")}

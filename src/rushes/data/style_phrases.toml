@@ -1,6 +1,6 @@
-# Style phrasebook: plain-language house-style phrases -> profile values (`rushes profile notes`, rushes.style_notes).
+# Style phrasebook: plain-language house-style phrases -> style values (`rushes style notes`, rushes.style_notes).
 #
-# Each [[phrase]] has a regular expression `pattern` matched against one lower-cased phrase of the notes, the profile
+# Each [[phrase]] has a regular expression `pattern` matched against one lower-cased phrase of the notes, the style
 # `key` it moves, an `op` and a `value`:
 #   set       the key becomes `value`
 #   at_most   the key becomes `value` unless it is already lower
@@ -13,7 +13,7 @@
 # specific patterns before general ones. A phrase no pattern matches is listed as unmapped (the LLM port may map it).
 # A pattern never matches right after "almost" or "hardly" ("almost no music") unless it holds that word itself.
 #
-# [labels] names settings in plain words, for people who never open a profile file.
+# [labels] names settings in plain words, for people who never open a style file.
 
 [labels]
 "cut.max_pause" = "Longest pause kept (s)"

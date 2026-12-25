@@ -1,5 +1,5 @@
 # Example: a creator's screen-tutorial format. Run with:
-#   rushes run ./take --profile example-tutorials --profile-path examples/profiles
+#   rushes run ./take --style example-tutorials --style-path examples/profiles
 description = "Example Show: screen tutorials"
 extends = "screen-tutorial"
 brand = "brand.toml"

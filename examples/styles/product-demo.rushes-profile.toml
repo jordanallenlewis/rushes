@@ -1,4 +1,4 @@
-# A Rushes style. Needs Rushes 0.4.0 or newer: rushes profile import <this file>
+# A Rushes style. Needs Rushes 0.4.0 or newer: rushes style import <this file>
 description = "Showing what a product does: brisk and bright, true colours, short captions that slide up, quick zooms into detail shots"
 extends = "builtin:talking-head"
 

@@ -53,7 +53,7 @@
           </div>
         {/if}
         <div class="set-row">
-          <div class="set-what"><span>Sign out on this computer</span><small>{about === 'offline' ? `${hub.site} cannot be told right now. Rushes tells it the next time.` : `Ends the sign-in here and on ${hub.site}.`} Your profiles and videos stay.</small></div>
+          <div class="set-what"><span>Sign out on this computer</span><small>{about === 'offline' ? `${hub.site} cannot be told right now. Rushes tells it the next time.` : `Ends the sign-in here and on ${hub.site}.`} Your styles and videos stay.</small></div>
           <button class="btn" disabled={leaving} onclick={out}>{leaving ? 'Signing out…' : 'Sign out'}</button>
         </div>
       </div>

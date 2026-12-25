@@ -31,7 +31,7 @@ const TRIM_WHY: Record<string, string> = {
   min_trim: 'too short to be worth a cut',
   min_piece: 'cutting it would leave a piece too short to watch',
   veto: 'you asked to keep it',
-  profile: 'your profile keeps these',
+  profile: 'your style keeps these',
 };
 /** A word trim as one sentence: what was cut or kept, and for a kept one why. */
 export function plainTrim(t: { reason?: string; text: string; action: string; why?: string | null }): string {

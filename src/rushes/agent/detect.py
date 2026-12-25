@@ -175,7 +175,7 @@ def local_model(cfg: dict[str, Any] | None) -> dict[str, Any]:
     ``auto`` detects. ``cfg`` is the profile's ``llm`` section; None (the profile could not be read) looks for nothing,
     because the opt-out could not be read either."""
     if cfg is None:
-        return {"url": None, "model": None, "why": "not checked: the profile could not be read"}
+        return {"url": None, "model": None, "why": "not checked: the style could not be read"}
     provider = cfg.get("provider", "auto")
     if provider == "none":
         return {"url": None, "model": None, "why": "local detection off (llm.provider = none)"}

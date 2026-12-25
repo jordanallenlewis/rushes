@@ -76,7 +76,7 @@ describe('Session event stream', () => {
   });
 });
 
-it('keeps skipped profile keys pending after Apply', async () => {
+it('keeps skipped style keys pending after Apply', async () => {
   const { app } = await import('../../src/lib/app.svelte');
   const { Session } = await import('../../src/lib/session.svelte');
   const s = new Session('t', 'p');

@@ -18,7 +18,7 @@ import path from 'node:path';
 
 const [takeDir, profile, destRoot, ...rest] = process.argv.slice(2);
 if (!takeDir || !profile || !destRoot) {
-  console.error('usage: make-fixture.mjs <take-dir> <profile> <dest-root> [--frames N] [--media copy|ref:<path>] [--h H]');
+  console.error('usage: make-fixture.mjs <take-dir> <style> <dest-root> [--frames N] [--media copy|ref:<path>] [--h H]');
   process.exit(2);
 }
 const opt = (k, d) => {

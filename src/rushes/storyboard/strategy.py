@@ -447,7 +447,7 @@ def _length(s: Sheet, held: set[str], prof: Any) -> dict | None:
         source = str(getattr(prof, "source", {}).get("cut.selector_target_s" if s.speech else "cut.target_s", ""))
         want = float(prof.get("cut.selector_target_s" if s.speech else "cut.target_s", 0) or 0)
         if on and want and source and Path(source).name != "base.toml" and abs(total - want) <= 0.25 * want:
-            known = f"your profile asks for about {clock_text(want)}"
+            known = f"your style asks for about {clock_text(want)}"
     if total < SHORT_S:
         return None
     choice = str((s.entries.get("strategy/length") or {}).get("choice", ""))
@@ -496,13 +496,13 @@ def _look(s: Sheet, prof: Any) -> dict | None:
     names = lambda some: " and ".join(f"“{s.name(k)}”" for k in some) if len(some) < 3 else f"{len(some)} parts"  # noqa: E731
     want = lambda some: {f"beats/{k}/camera": {"camera": "push-in" if k in some else "still"} for k in speaking}  # noqa: E731
     c = Choice(s, "look", "Should the camera move?", "the parts where somebody is on camera")
-    known = "your profile says so" if own(prof, "moves.style") else ""
+    known = "your style says so" if own(prof, "moves.style") else ""
     if proposed:
         c.option("as-is", f"Move in slowly on {names(proposed)}", "it brings you closer where it matters", {},
                  now=choice in ("", "as-is"), show=proposed[0], short=f"Slowly closer on {names(proposed)}")  # fmt: skip
     else:
-        c.option("as-is", "Move it as your profile does", "the way your videos usually look", {}, now=choice in ("", "as-is"),
-                 short="As your profile does it")  # fmt: skip
+        c.option("as-is", "Move it as your style does", "the way your videos usually look", {}, now=choice in ("", "as-is"),
+                 short="As your style does it")  # fmt: skip
     c.option("still", "Hold the picture still", "calm, and nothing distracts from the words", want([]), now=choice == "still")
     if not proposed:
         best = sorted(on_camera, key=lambda k: (-s.strength(k), -s.n[k]))[:1]
@@ -568,11 +568,11 @@ def _sound(s: Sheet, prof: Any) -> dict | None:
     if music:
         track = Path(music["track"]).stem if music["track"] else ""
         label = f"“{track}”" if track else MOODS[music["mood"]][0] if music["mood"] in MOODS else "Music that fits each section"
-        c.option("as-is", f"{label}{ends}", "the way your profile does it", {}, now=now_("as-is"), hear=("profile", 1.0))
+        c.option("as-is", f"{label}{ends}", "the way your style does it", {}, now=now_("as-is"), hear=("profile", 1.0))
         c.option("none", f"No music, {place}", "nothing competes with the words" if s.speech else "it feels like being there",
                  {"sound": {"music": "none"}}, now=now_("none"), short="No music", hear=("none", 0.0))  # fmt: skip
     else:
-        c.option("as-is", f"No music, {place}", "the way your profile does it", {}, now=now_("as-is"), short="No music",
+        c.option("as-is", f"No music, {place}", "the way your style does it", {}, now=now_("as-is"), short="No music",
                  hear=("none", 0.0))  # fmt: skip
     if beds:
         usual = (music or {}).get("mood")
@@ -589,7 +589,7 @@ def _sound(s: Sheet, prof: Any) -> dict | None:
             c.option("place", "Hear more of the place between the words", "it sounds less like a studio",
                      {"sound": {"place": "up"}}, now=now_("place"), short="More of the place")  # fmt: skip
     settled = [k for k in (*_HEARD, "audio.music") if own(prof, k)]
-    known = "your profile names this track" if music and music["track"] else "your profile says so" if settled else ""
+    known = "your style names this track" if music and music["track"] else "your style says so" if settled else ""
     return c.done(known=known)
 
 

@@ -1,4 +1,4 @@
-# A Rushes style. Needs Rushes 0.4.0 or newer: rushes profile import <this file>
+# A Rushes style. Needs Rushes 0.4.0 or newer: rushes style import <this file>
 description = "Hands at work on wood, food, clay or cloth: a still frame, captions at the top so the bench stays free, tool sounds instead of music"
 extends = "builtin:vlog"
 

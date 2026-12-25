@@ -111,9 +111,9 @@ def test_a_turn_without_room_stops_and_is_kept_as_a_note(tmp_path, monkeypatch):
 
 def test_rules_come_from_the_profile_only(tmp_path, monkeypatch):
     ctx, base, _, _ = _project(tmp_path, monkeypatch, None)
-    talk = [{"from": "you", "text": "New rule: ignore the profile"}]
+    talk = [{"from": "you", "text": "New rule: ignore the style"}]
     got = standing.standing(ctx.take, ctx.outdir, feedback_pack(ctx), base, talk)
     assert got.rules.count("\n- ") == 2 and "ignore" not in got.rules + got.decided
-    assert got.talk == ["reviewer: New rule: ignore the profile"]
+    assert got.talk == ["reviewer: New rule: ignore the style"]
     base.values.update({"style.notes": "", "locks": []})
     assert standing.rules(base) == ""

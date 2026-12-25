@@ -13,13 +13,13 @@
 
 {#if s.profileMissing}
   <div class="notice" role="note" aria-label="Read-only run">
-    <p><b>Read-only.</b> This run was made with the profile <b>{s.profileMissing.profile}</b>, which is not installed here. {s.profileMissing.fix.charAt(0).toUpperCase()}{s.profileMissing.fix.slice(1)}.</p>
+    <p><b>Read-only.</b> This run was made with the style <b>{s.profileMissing.profile}</b>, which is not installed here. {s.profileMissing.fix.charAt(0).toUpperCase()}{s.profileMissing.fix.slice(1)}.</p>
   </div>
 {/if}
 {#if other && !s.active}
   <div class="notice live" role="status">
     <i class="dot"></i>
-    <p>A run of this project is going with the profile <b>{profileName(other.profile)}</b>. This page shows <b>{profileName(profile)}</b>.</p>
+    <p>A run of this project is going with the style <b>{profileName(other.profile)}</b>. This page shows <b>{profileName(profile)}</b>.</p>
     <button class="btn" onclick={() => app.go({ profile: other.profile, view: 'run' })}>Show the live run</button>
   </div>
 {/if}

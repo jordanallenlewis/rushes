@@ -270,7 +270,7 @@ def check_entry(entry: dict, index: dict[str, tuple[str, dict]]) -> list[str]:
         bad = [k for k in entry.get("params") or {} if not is_safe_set_key(f"{owner}.{k}")]
         if bad:
             errs.append(
-                f"decision {i}: {', '.join(f'{owner}.{k}' for k in bad)}: not a profile key a take may set "
+                f"decision {i}: {', '.join(f'{owner}.{k}' for k in bad)}: not a style key a take may set "
                 "(rushes.setkeys.SAFE_SET_KEYS)"
             )
     return errs
@@ -302,9 +302,9 @@ def profile_errors(values: object) -> list[str]:
     from .setkeys import is_safe_set_key  # noqa: PLC0415
 
     if not isinstance(values, dict):
-        return ["profile must be an object of profile keys"]
+        return ['"profile" must be an object of style keys']
     return [
-        f"profile: {k}: not a profile key a take may set (rushes.setkeys.SAFE_SET_KEYS)" for k in values if not is_safe_set_key(k)
+        f'"profile": {k}: not a style key a take may set (rushes.setkeys.SAFE_SET_KEYS)' for k in values if not is_safe_set_key(k)
     ]
 
 
@@ -1001,7 +1001,7 @@ def apply(
         for change in mapped:
             path = change["path"]
             if path.startswith("profile.") and path.removeprefix("profile.") in locks:
-                return [], f"{path} is locked in the profile"
+                return [], f"{path} is locked in the style"
         if locks and not reason:
             ed.update(candidate)
         return mapped, reason
@@ -1046,12 +1046,12 @@ def apply(
         changes += ch
         remember(ch, fp)
     for k in sorted(set(feedback.get("profile") or {}) & set(locks)):
-        warnings.append(f"profile: {k} is locked in the profile (locks); not set for this take")
+        warnings.append(f'"profile": {k} is locked in the style (locks); not set for this take')
     requested = {k: v for k, v in (feedback.get("profile") or {}).items() if k not in locks}
     if requested:
         bad = profile_errors(requested)
         if bad:
-            raise _usage(f"{where}: " + "; ".join(bad), fix="drop the key, or set it in the profile file", where=where)
+            raise _usage(f"{where}: " + "; ".join(bad), fix="drop the key, or set it in the style file", where=where)
         prof = ed.setdefault("profile", {})
         for k, v in sorted(requested.items()):
             if prof.get(k) != v or k not in prof:
@@ -1075,9 +1075,12 @@ def apply(
         src = f"note@{float(n['t']):g}"
         if r["status"] == "applied":
             if "key" in r and r["key"] in locks and r["scope"] != "always":
-                r |= {"status": "blocked", "lock": r["key"], "why": f"{r['key']} is locked in the profile (locks)"}
+                r |= {"status": "blocked", "lock": r["key"], "why": f"{r['key']} is locked in the style (locks)"}
             elif "key" in r and base is None:
-                r |= {"status": "no_target", "why": "a style note needs the profile (rushes feedback apply)"}
+                r |= {
+                    "status": "no_target",
+                    "why": "a note about the whole video changes a setting of the style, and none is loaded here (rushes feedback apply)",
+                }
             elif "key" in r and r["scope"] == "always":
                 always.append({"key": r["key"], "value": r["value"], "note": {"t": r["t"], "text": r["text"]}})
             elif "key" in r:
@@ -1278,7 +1281,7 @@ def propose(
             return []
         bad = profile_errors(values)
         allowed = set(model_keys(profile))
-        bad += [f"profile: {k}: not a key the model may set (style.choose, locks)" for k in values if k not in allowed]
+        bad += [f'"profile": {k}: not a key the model may set (style.choose, locks)' for k in values if k not in allowed]
         if bad:
             return bad
         from .profiles import with_take_values  # noqa: PLC0415
@@ -1642,7 +1645,7 @@ def apply_and_draft(ctx: Any, base_profile: Any, reload: Callable[[], Any], *, h
     d["v2"] = {"file": v["file"], "width": v["width"], "height": v["height"], "frames": v["frames"]}
     d["review"] = review
     d["seconds"] = secs
-    d["next"] = f"review {v['file']}, then: rushes run {ctx.take} --profile {prof.name}"
+    d["next"] = f"review {v['file']}, then: rushes run {ctx.take} --style {prof.name}"
     if secs["total"] > V2_BUDGET_S:
         d["warnings"].append(f"the v2 proxy took {secs['total']:.0f} s, over the {V2_BUDGET_S} s budget")
     return d
@@ -1677,8 +1680,8 @@ def write_always(base_profile: Any, always: list[dict], take: Path) -> list[dict
     if BUILTIN.resolve() in target.parents:
         raise RushesError(
             "usage",
-            f'an "always" note writes into the profile, and {base_profile.name} is built in',
-            fix=f"make your own: rushes profile new my-{base_profile.name} --extends {base_profile.name}, and run with it",
+            f'an "always" note writes into the style, and {base_profile.name} is built in',
+            fix=f"make your own: rushes style new my-{base_profile.name} --extends {base_profile.name}, and run with it",
         )
     out = []
     for a in always:

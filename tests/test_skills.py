@@ -120,12 +120,12 @@ def test_talking_head_says_when_to_use_it_and_stays_private():
     assert "Use when" in desc and "Do not use" in desc
     steps = [
         "rushes doctor --json",
-        "rushes profile explain talking-head",
-        "rushes run ./take --profile talking-head",
-        "rushes qa ./take --profile talking-head",
+        "rushes style explain talking-head",
+        "rushes run ./take --style talking-head",
+        "rushes qa ./take --style talking-head",
         '`./take/edits.json`: `{"cut"',
-        "re-run\n`rushes run ./take --profile talking-head --json`",
-        "rushes publish ./take --profile talking-head --dry-run",
+        "re-run\n`rushes run ./take --style talking-head --json`",
+        "rushes publish ./take --style talking-head --dry-run",
     ]
     at = [text.index(s) for s in steps]
     assert at == sorted(at), "the steps are in order"

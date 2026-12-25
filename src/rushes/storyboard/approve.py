@@ -365,7 +365,7 @@ class Gate:
         return self.mode != "auto" and not self.closed and not (load(self.run) or {}).get("unsupported")
 
     def _error(self, ctx: Ctx, message: str, *, make: bool = False) -> RushesError:
-        where = f"{ctx.take} --profile {ctx.profile.name}"
+        where = f"{ctx.take} --style {ctx.profile.name}"
         if self.run.resolve() != (Path(ctx.take) / "_rushes" / ctx.profile.name).resolve():
             where += f" --out {self.run}"
         fix = f"look at it in the studio and press Approve and build, or `rushes storyboard approve {where}`"
@@ -379,10 +379,10 @@ class Gate:
         if not (self.run / "work" / "storyboard" / "proposal.json").is_file():
             from .propose import Maker  # noqa: PLC0415
 
-            log("storyboard: made and approved by the profile (review.storyboard = auto)")
+            log("storyboard: made and approved by the style (review.storyboard = auto)")
             Maker(take, ctx.profile, self.run).make()
         approve(take, self.run, prof, by="profile", profile=ctx.profile)
-        ctx.events.decided("storyboard", "review.storyboard = auto: approved by the profile", chosen="approved")
+        ctx.events.decided("storyboard", "review.storyboard = auto: approved by the style", chosen="approved")
 
     def _bind(self, ctx: Ctx) -> RushesError | None:
         """The approved parts on the full words: what each step is asked, or which part the recording does not support."""
@@ -426,7 +426,7 @@ class Gate:
         except Exception as e:  # noqa: BLE001 - the video is worth more than this note
             log(f"storyboard: the style's pictures could not be compared ({type(e).__name__}: {e})")
         if self.left_out:
-            where = f"{ctx.take} --profile {ctx.profile.name}"
+            where = f"{ctx.take} --style {ctx.profile.name}"
             ctx.events.notice("notice", offers.say(self.left_out), fix=f"rushes storyboard view {where}")
 
     def _settle(self, ctx: Ctx) -> RushesError | None:

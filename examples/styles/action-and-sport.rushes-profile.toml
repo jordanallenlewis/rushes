@@ -1,4 +1,4 @@
-# A Rushes style. Needs Rushes 0.4.0 or newer: rushes profile import <this file>
+# A Rushes style. Needs Rushes 0.4.0 or newer: rushes style import <this file>
 description = "The best moments of a ride, a match or a jump: strong contrast, the real sound up front, a driving track, very large capitals"
 extends = "builtin:vlog"
 

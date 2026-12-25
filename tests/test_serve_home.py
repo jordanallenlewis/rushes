@@ -43,9 +43,9 @@ def test_profiles_list(root):
 
 def test_profiles_list_reads_root_profiles(root):
     (root / "profiles").mkdir()
-    (root / "profiles" / "mine-xyz.toml").write_text('description = "a root profile"\n')
+    (root / "profiles" / "mine-xyz.toml").write_text('description = "a root style"\n')
     data = make_client(root).get("/api/profiles", headers=AUTH).json()["data"]
-    assert {"name": "mine-xyz", "description": "a root profile", "level": ""} in data
+    assert {"name": "mine-xyz", "description": "a root style", "level": ""} in data
 
 
 # ------------------------------------------------------------------------------------------------ new take
@@ -74,7 +74,7 @@ def test_take_new_existing_file_is_409_even_with_exist_ok(root):
 
 @pytest.mark.parametrize(
     "name",
-    ["", "..", ".", ".hidden", "_rushes", "a/b", "../x", "a\\b", "/abs", "profiles", "PROFILES", "example", "Example",
+    ["", "..", ".", ".hidden", "_rushes", "a/b", "../x", "a\\b", "/abs", "profiles", "PROFILES", "example", "Example",  # style_word: the old name
      "x.", "x ", "a" * 129, 5, None, ["x"], "con", "NUL.txt", "a\x00b", "tab\there"],
 )  # fmt: skip
 def test_take_new_bad_names(root, tmp_path, name):

@@ -27,7 +27,7 @@ afterEach(async () => {
 });
 
 describe('mock serve status', () => {
-  it('selects the newest run folder when profile is omitted', async () => {
+  it('selects the newest run folder when style is omitted', async () => {
     const root = await mkdtemp(path.join(tmpdir(), 'rushes-mock-'));
     roots.push(root);
     const oldRun = path.join(root, 'take', '_rushes', 'talking-head');

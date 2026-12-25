@@ -4,7 +4,7 @@ async function expectNoHorizontalScroll(page: import('@playwright/test').Page) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 }
 
-test('new project validates, uploads, chooses profile and starts', async ({ page }) => {
+test('new project validates, uploads, chooses style and starts', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('#/new');
   await expectNoHorizontalScroll(page);

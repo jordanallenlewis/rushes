@@ -297,7 +297,7 @@ def test_run_cli_refuses_then_renders_once_signed(tmp_path, monkeypatch, capsys)
     assert main(run) == 1
     env = _env(capsys)
     assert env["ok"] is False and env["error"]["kind"] == "gate_failed" and env["error"]["stage"] == "render"
-    assert f"rushes signoff cut {take} --profile talking-head --out {out}" in env["error"]["fix"]
+    assert f"rushes signoff cut {take} --style talking-head --out {out}" in env["error"]["fix"]
     assert env["data"]["stages"]["render"] == "held"
     assert main(["status", str(take), "--out", str(out)]) == 0
     assert any(line.split()[:2] == ["render", "held"] for line in capsys.readouterr().out.splitlines())

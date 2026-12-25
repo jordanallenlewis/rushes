@@ -1,23 +1,23 @@
-# Profile reference
+# Style reference
 
-Generated from `src/rushes/schema.py` by `rushes profile schema --markdown`. Do not edit by hand.
+Generated from `src/rushes/schema.py` by `rushes style schema --markdown`. Do not edit by hand.
 
-Every key below can be set in any profile; unset keys inherit from the profile named in `extends`, and finally from the
-built-in `base` profile. `rushes profile explain <name>` prints the effective value of each key and the file it came from.
+Every key below can be set in any style; unset keys inherit from the style named in `extends`, and finally from the
+built-in `base` style. `rushes style explain <name>` prints the effective value of each key and the file it came from.
 
 ## Top level
 
 | Key | Type | What it does |
 |---|---|---|
-| `name` | string | Profile name (defaults to the file name). |
-| `description` | string | One line: what kind of video this profile is for. |
-| `extends` | string | Profile this one builds on; only differences need to be written. Tables keyed by entry name (broll.inserts, graphics.callouts, graphics.links, lint.proper, style.targets) merge by entry: an entry replaces the parent's entry of that name, an empty entry removes it (docs/profiles.md). |
-| `brand` | string | Path to a brand.toml (fonts, colours, logo, links), relative to this profile file. |
+| `name` | string | Style name (defaults to the file name). |
+| `description` | string | One line: what kind of video this style is for. |
+| `extends` | string | Style this one builds on; only differences need to be written. Tables keyed by entry name (broll.inserts, graphics.callouts, graphics.links, lint.proper, style.targets) merge by entry: an entry replaces the parent's entry of that name, an empty entry removes it (docs/profiles.md). |
+| `brand` | string | Path to a brand.toml (fonts, colours, logo, links), relative to this style file. |
 | `platforms` | array | Delivery targets checked by QA and used by package/shorts (youtube, shorts, tiktok, reels, vimeo, linkedin). |
 | `changelog` | array | One line per edit, newest last, so the format's evolution stays readable. |
-| `locks` | array | Keys the creator settled for every video (an "always" note writes one); profile explain marks them [locked]. |
-| `provenance` | object | Where imported values came from: dotted key -> source (written by rushes style import; profile explain shows it). |
-| `share` | object | Written by rushes profile export: what a shared style is and where it came from (docs/reference/shared-styles.md). No stage reads it. |
+| `locks` | array | Keys the creator settled for every video (an "always" note writes one); style explain marks them [locked]. |
+| `provenance` | object | Where imported values came from: dotted key -> source (written by rushes style import; style explain shows it). |
+| `share` | object | Written by rushes style export: what a shared style is and where it came from (docs/reference/shared-styles.md). No stage reads it. |
 
 ## [stages]
 
@@ -39,7 +39,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `threads` | integer | 0.. | CPU threads available to each compute-heavy stage. 0 = affinity/cgroup cpu.max quota minus hardware.reserve_cores; an explicit value is still capped by affinity and quota. |
 | `reserve_cores` | integer | 0.. | Logical CPU cores left free for the OS and pipeline coordination when hardware.threads is automatic. |
 | `utilization` | boolean |  | Sample host CPU busy cores and local/remote GPU busy percent once per second and write work/utilization.json. |
-| `remote` | string | `auto`, `on`, `off` | Remote GPU worker (docs/remote-workers.md): auto uses the worker named by RUSHES_REMOTE_URL when one is set; off keeps every engine on this machine, whatever the environment says; on = you chose that worker: it is used whatever hardware.accel says about this machine, and hardware.missing applies when it does not answer. The URL and token stay in environment variables, never in a profile. |
+| `remote` | string | `auto`, `on`, `off` | Remote GPU worker (docs/remote-workers.md): auto uses the worker named by RUSHES_REMOTE_URL when one is set; off keeps every engine on this machine, whatever the environment says; on = you chose that worker: it is used whatever hardware.accel says about this machine, and hardware.missing applies when it does not answer. The URL and token stay in environment variables, never in a style. |
 | `missing` | string | `stop`, `fallback` | What a run does at its start when a device you chose by name (hardware.accel = a GPU backend such as cuda, or hardware.remote = on) is not there and only the CPU is left for the model stages: stop = end before any stage and name the device; fallback = go on with a warning. rushes setup and the studio write stop. |
 | `reserve` | string | `run`, `studio` | How long this computer's GPU is reserved for Rushes: run = while a run is active; studio = for as long as the studio is open (its own runs still take turns). Other programs can still use the GPU. The studio reads it from settings.toml. |
 | `where` | object |  | Where one heavy stage runs, over hardware.accel and hardware.remote for that stage only: auto = as those say; cpu = this computer's CPU; gpu = this computer's GPU (the run says so when there is none it can use); remote = the remote worker (as hardware.remote = on, so hardware.missing applies when it does not answer). |
@@ -85,7 +85,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `main` | string |  | Glob (relative to the take folder) for the main video; empty = the largest video file (B-roll files of broll.inserts never count). |
 | `clips` | string |  | Glob for several recordings to join, in name order, into the main one (clips that differ in size, rate or sound are conformed to the first; not with ingest.cam or ingest.audio); empty = one recording. |
 | `cam` | string |  | Glob for a separate camera file (picture-in-picture layouts); empty = none. |
-| `cam_as_main_when_alone` | boolean |  | Use a file matched by ingest.cam as the main video when it is the take's only non-B-roll video. Off by default so profiles that require gameplay or screen footage still fail when only a camera file exists. |
+| `cam_as_main_when_alone` | boolean |  | Use a file matched by ingest.cam as the main video when it is the take's only non-B-roll video. Off by default so styles that require gameplay or screen footage still fail when only a camera file exists. |
 | `audio` | string |  | Glob for a separate audio recorder file to use as the master audio; empty = the main file's audio. |
 | `audio_track` | integer or string | 0.. | Which audio stream of the main file (or of the ingest.audio file) is the voice: auto reads the stream titles and takes the one marked edit, raw, mic or voice (in that order), never one marked mix, desktop, game or music, else the first; a number is the stream index (0 = first); other text picks the first stream whose title contains it. ingest.json records the choice and why. |
 | `sync` | string | `xcorr`, `none` | How extra files are synced to the main file: xcorr (audio cross-correlation) or none. |
@@ -307,7 +307,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `beat_align` | boolean |  | Start each section's track on the phase that puts one of its beats on the crossfade (beats from the licence file's bpm and beat0, else a built-in beat tracker). |
 | `ambience` | string | `auto`, `roomtone`, `pack`, `none` | A continuous room bed in gaps, ducked another 24 dB under actual speech, so no cut drops to digital silence: auto = the take's own room tone when it is within 12 dB of the level, else the pack's room air; roomtone; pack; none. |
 | `ambience_db` | number | -60..-40 | Level of the ambience bed in gaps (dBFS RMS per channel; base defaults to -58, just below the -55 pause-floor ceiling). |
-| `peak_dip_db` | number |  | Dip the music bed (audio.music or the soundscape's) this many dB over the 1.5 s before the top-salience moment (the kept sentence with the highest work/salience.json score, at least 0.5), back over 0.5 s once it lands; qa reports the measured dip as bed_dip_before_peak_db. 0 = off; 3-15 = on (music profiles use 8). |
+| `peak_dip_db` | number |  | Dip the music bed (audio.music or the soundscape's) this many dB over the 1.5 s before the top-salience moment (the kept sentence with the highest work/salience.json score, at least 0.5), back over 0.5 s once it lands; qa reports the measured dip as bed_dip_before_peak_db. 0 = off; 3-15 = on (music styles use 8). |
 | `sfx` | string | `subtle`, `energetic`, `off` | Sound design on the event groups allowed by sfx_on. Taste rule: sound supports, never distracts. subtle uses soft whooshes and clicks; energetic also supports push-ins; off. |
 | `sfx_on` | array |  | Event groups allowed to carry SFX: graphics, transitions (camera-overlay entrances), moves (punch-ins and push-ins), moments (hits, fails, wins, reveals and scene changes in work/moments.json), or jokes (punchlines from work/salience.json and laughter from work/moments.json). With sfx_family also scenes (the changes of the drawn scenes) and type (the large spoken words). The default is graphics only; camera moves stay silent. |
 | `sfx_family` | string | `off`, `soft`, `clean`, `deep` | Sounds that belong together: one sound for each kind of moment, louder for what matters more, each on its frame, with quiet around the main message (soft, clean or deep). They replace the pack and generated sounds. off = each sound is chosen on its own. |
@@ -646,7 +646,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `width` | integer | 64.. | Thumbnail width. |
 | `height` | integer | 64.. | Thumbnail height. |
 | `presenter_source` | string | `auto`, `main`, `cam` | Presenter source for thumbnail cut-outs: auto prefers a dedicated camera rush with a usable face track, main uses the primary rush, and cam requests the camera but falls back to main when it is unavailable. |
-| `subject_still` | array |  | One or more approved stills of the presenter (a deliberate thumbnail photo: good expression, even light). Each is checked like a video frame (face found, eyes open and to camera, mouth closed or smiling, sharp face, room for the whole head, size) and, when it passes, is used ahead of the take's frames; one that fails is left out and the reason is recorded in out/thumbnails.json. Relative paths are read beside the profile, then in the take folder. The face is never generated or reshaped. |
+| `subject_still` | array |  | One or more approved stills of the presenter (a deliberate thumbnail photo: good expression, even light). Each is checked like a video frame (face found, eyes open and to camera, mouth closed or smiling, sharp face, room for the whole head, size) and, when it passes, is used ahead of the take's frames; one that fails is left out and the reason is recorded in out/thumbnails.json. Relative paths are read beside the style, then in the take folder. The face is never generated or reshaped. |
 | `provider_plate` | boolean |  | Staged scenes and generated plates. When a local image model that follows the prompt can run (even with generate.enabled false) and a concept model answers, thumbnails are staged scenes with the real presenter placed in them; otherwise, with media generation enabled, one background plate per validated generic topic is tried before usable real footage and the deterministic procedural fallback. false turns both off. |
 | `broll_plates` | boolean |  | Offer the edit's own B-roll (the strongest frame of each insert, up to three) as background plates of the face-led design. A usable B-roll plate is chosen before screen crops and the procedural plate when no generated plate is used; false leaves B-roll out. The band and poster styles pick their frames themselves. |
 | `max_candidates` | integer | 3..240 | Maximum low-resolution candidates sent to face, expression and pose scoring on the first pass. Cheap sharpness, neighbour motion and luma metrics keep the sharpest frame of every equal slice of the take (a smile lasts a second or two), then fill by rank within a per-shot and per-sentence share; later relax steps may score more when the reduced set cannot satisfy the unchanged quality gates. |
@@ -703,15 +703,15 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | Key | Type | Allowed | What it does |
 |---|---|---|---|
 | `signoff` | boolean |  | Hold the final render until cut, look and package are signed off for the current stage keys (`rushes signoff`, docs/how-to/sign-off.md); `rushes run --no-signoff` overrides it for one run. |
-| `storyboard` | string | `ask`, `auto`, `off` | Whether the storyboard is approved before the edit is made. ask: only the light steps (reading the recordings and the words) run until a person approved it. auto: the profile approves it once the full words are there. off: nobody is asked. An approved storyboard is followed in each case, and the finished video is checked against it. An agent can neither approve nor change this. |
-| `level` | string | ``, `hands-off`, `guided`, `hands-on` | How much the studio asks when a video of this profile is started: hands-off (it decides and writes down why), guided (at most two questions) or hands-on (one thing at a time). What you choose in the studio wins. Empty = the level you chose last. It is yours alone: a shared style never holds it, and the command line does not read it. |
+| `storyboard` | string | `ask`, `auto`, `off` | Whether the storyboard is approved before the edit is made. ask: only the light steps (reading the recordings and the words) run until a person approved it. auto: the style approves it once the full words are there. off: nobody is asked. An approved storyboard is followed in each case, and the finished video is checked against it. An agent can neither approve nor change this. |
+| `level` | string | ``, `hands-off`, `guided`, `hands-on` | How much the studio asks when a video of this style is started: hands-off (it decides and writes down why), guided (at most two questions) or hands-on (one thing at a time). What you choose in the studio wins. Empty = the level you chose last. It is yours alone: a shared style never holds it, and the command line does not read it. |
 
 ## [style]
 
 | Key | Type | Allowed | What it does |
 |---|---|---|---|
-| `notes` | string |  | Your house style in plain words ("tight cuts, big bold captions, no music"). `rushes profile notes <profile>` maps it onto profile values and shows each mapping (docs/how-to/house-style.md); kept with the profile so it can be mapped again after an upgrade. Read by no stage. Empty = none. |
-| `choose` | array |  | Profile keys a model may set per take (`rushes feedback apply --propose`), within the schema's bounds; every other key stays as the profile sets it. Keys in locks never. Empty = every key a take may set (rushes.setkeys.SAFE_SET_KEYS). |
+| `notes` | string |  | Your house style in plain words ("tight cuts, big bold captions, no music"). `rushes style notes <style>` maps it onto style values and shows each mapping (docs/how-to/house-style.md); kept with the style so it can be mapped again after an upgrade. Read by no stage. Empty = none. |
+| `choose` | array |  | Style keys a model may set per take (`rushes feedback apply --propose`), within the schema's bounds; every other key stays as the style sets it. Keys in locks never. Empty = every key a take may set (rushes.setkeys.SAFE_SET_KEYS). |
 | `targets` | object |  | Measurable targets of the house style, scored per run by `rushes style-match` (docs/how-to/house-style.md). Metric -> { value, tolerance, weight }, e.g. cuts_per_min = { value = 9, tolerance = 1.5 }. value: the target; tolerance: how far off still scores full marks (default 15 % of value), the score falls to 0 at three tolerances out; weight: its share of the run's score (default 1). Metrics: runtime_s, cuts_per_min, mean_piece_s, zooms_per_min, broll_per_min, broll_share, graphics_per_min, sfx_per_min, music_share, caption_words_per_cue, median_piece_s, lower_thirds_per_min, chapters_per_10min, face_share, trim_share, caption_chars_per_line. Read by no stage: it never changes an edit, only how a run is scored. Empty = no targets. |
 
 ## [llm]
@@ -730,7 +730,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `local_model` | string |  | Model name for the local tier (empty: the first model the server lists). |
 | `thinking` | boolean |  | Let a reasoning model think before answering (openai-compatible: chat_template_kwargs.enable_thinking). Off by default: short validated answers do not need it, and thinking can use up llm.max_tokens. |
 | `detect_timeout` | number | 0.05..10 | Seconds to wait for a local server to answer GET /models; a down endpoint costs at most this. |
-| `api_key_env` | string |  | Environment variable holding the API key (never put keys in profiles). |
+| `api_key_env` | string |  | Environment variable holding the API key (never put keys in styles). |
 | `timeout` | integer | 1.. | Request timeout in seconds. |
 | `max_tokens` | integer | 64.. | Maximum tokens per reply. |
 | `seed` | integer | 0.. | Seed sent with every model request whose provider takes one (openai-compatible, openai), so a run asks the same way each time; temperature stays as it is. Decided events record the provider, model, seed and a prompt digest of each model choice (docs/explanation/house-style.md). |

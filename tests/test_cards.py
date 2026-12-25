@@ -395,7 +395,7 @@ def test_card_box_moves_a_caption_clear():
     ("fixture_name", "phrase", "content_tag"),
     [
         ("github_readme.html", "bounded source capture", "article"),
-        ("docs_page.html", "deterministic profile layers", "main"),
+        ("docs_page.html", "deterministic style layers", "main"),
         ("news_article.html", "local transit project", "article"),
     ],
 )
@@ -415,7 +415,7 @@ def test_js_off_page_fixtures_are_server_rendered_and_capture_ready(fixture_name
     ("fixture_name", "phrase"),
     [
         ("github_readme.html", "bounded source capture"),
-        ("docs_page.html", "deterministic profile layers"),
+        ("docs_page.html", "deterministic style layers"),
         ("news_article.html", "local transit project"),
     ],
 )
@@ -1660,7 +1660,7 @@ def test_safe_error_is_idempotent_on_its_vocabulary():
     ("fixture_name", "phrase"),
     [
         ("github_readme.html", "bounded source capture"),
-        ("docs_page.html", "deterministic profile layers"),
+        ("docs_page.html", "deterministic style layers"),
         ("news_article.html", "local transit project"),
     ],
 )

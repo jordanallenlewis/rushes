@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "rushes.notes_log/1",
-  "title": "Notes log of a profile (<user data>/notes/<profile>.json)",
-  "description": "Every video's timecoded notes, as rushes feedback apply recorded them for one profile, so a note repeated across videos is found: its repeat-note rate per video and a proposal to lock a style note repeated in a third video. Delete the file to start counting again.",
+  "title": "Notes log of a style (<user data>/notes/<style>.json)",
+  "description": "Every video's timecoded notes, as rushes feedback apply recorded them for one style, so a note repeated across videos is found: its repeat-note rate per video and a proposal to lock a style note repeated in a third video. Delete the file to start counting again.",
   "type": "object",
   "required": [
     "schema",
