@@ -38,9 +38,10 @@ QUOTE_IT = 'Put the source in quotes: source "NASA GISTEMP v4"'
 SMALL = set(
     "a an the this that these those there here it its i we you me us our my your they them is are was were be of in on for as with at and "
     "from show shows showing shown draw draws drawing drawn display make makes create give let see use using please thanks also then "
-    "can could will chart charts graph graphs plot picture diagram numbers data table file values figures".split()
+    "can could will chart charts graph graphs plot picture diagram".split()
 )
-_THINGS = set("table file data numbers values figures chart charts graph graphs plot picture diagram".split())
+# the few of them that say nothing more inside "mark ...": there "us" and "it" are no pronouns
+SMALL_IN_MARK = set("a an the and of in on at for with also then please that".split())
 _COUNTS = {w: k for k, w in enumerate("one two three four five six seven eight nine ten eleven twelve".split(), 1)}
 _COUNTS |= {"fifteen": 15, "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "hundred": 100, "a hundred": 100}
 _COUNT = rf"(?:\d+|{'|'.join(sorted(_COUNTS, key=len, reverse=True))})"
@@ -48,7 +49,8 @@ _UNITS = r"(?:years?|months?|weeks?|days?|hours?|seasons?|quarters?|rows?|values
 
 # a day, a month or season, a year, or another number; 2021 of 2021-06 is none of them, and 1990-2020 are two years
 _ONE = r"(\d{4}-\d{2}-\d{2}|\d{4}-\d{2}(?![\d-])|\d{4}(?!\d|-\d{2}(?!\d))|(?<!\d-)(?<![\d.,])\d{1,3}(?![\d%]|[.,]\d)|\d{5,})"
-_END = r"(?![\w%\u00b0'])(?!\s*[%\u00b0/*+]|[.,]\d)"
+# "since 10 years" and "up to 2000 births" count something, and name no row
+_END = rf"(?![\w%\u00b0'])(?!\s*[%\u00b0/*+]|[.,]\d)(?!\s+(?:{_UNITS}\b|(?:the\s+)?{COLUMN}))"
 _YEARS = r"(?:(?:the\s+)?(?:years?|months?|days?|seasons?|weeks?)\s+)?"
 _RANGE = re.compile(
     rf"(?<![\w.,-])(?:(?:from|in|between|of|during|for)\s+)?{_YEARS}(?:{_ONE}\s*(?:to|until|till|through|-|\u2013|\u2014)|(?<=between ){_ONE}\s+and|(?<=between the years ){_ONE}\s+and)"
@@ -61,7 +63,7 @@ _SINCE = re.compile(
 )
 _UNTIL = re.compile(rf"\b(until|till|up\s+to|before)\s+{_YEARS}{_ONE}{_END}", re.IGNORECASE)
 _LATEST = re.compile(
-    rf"(?:\b(?:of|in|for|from|during|over)\s+)?\b(?:the\s+)?(last|latest|past|first)\s+(?:({_COUNT})\s+({_UNITS})|(decade|century))\b(?!\s*['-])",
+    rf"(?:\b(?:of|in|for|from|during|over)\s+)?\b(?:the\s+)?(last|latest|past|first)\s+(?:({_COUNT})\s+({_UNITS})|(decade))\b(?!\s*['-])",
     re.IGNORECASE,
 )
 _NINETIES = re.compile(
@@ -85,7 +87,7 @@ _LAST = re.compile(
 _WARM = re.compile(r"warmest|hottest|coldest", re.IGNORECASE)
 _HEAT = re.compile(r"temp|warm|heat|celsius|fahrenheit|kelvin|\u00b0", re.IGNORECASE)
 _SUMS = re.compile(
-    r"(?:(?:grand|sub)[ -]?)?totals?(?:\s.*)?|sums?|means?|averages?|overall|median|altogether|(?:the\s+)?world|all(?:\s.*)?|insgesamt|gesamt|summe|"
+    r"(?:.*[\s-])?(?:sub)?totals?(?:\s.*)?|sums?|means?|averages?|overall|median|altogether|(?:the\s+)?world|all(?:\s.*)?|insgesamt|gesamt|summe|totaal|totale|ensemble|"
     r"mittel(?:wert)?|durchschnitt|(?:sum|mean|average|total)\s+of\s.*",
     re.IGNORECASE,
 )
@@ -180,9 +182,7 @@ def _named(word: str) -> bool:
 
 
 _WORD = re.compile(r"[ ]*([^\s,;()\"]+)")
-_VERSION = re.compile(
-    r",[ ]*([A-Z][\w-]*(?:[ ][A-Z][\w-]*)*[ ][^\W\d_]+\d(?:[\w.]*\w)?)(?=[ ]*(?:[;\n),]|\.?$|\.\s))"
-)  # ", GISTEMP v4"
+_VERSION = re.compile(r",[ ]*([A-Z]{2,}[\w-]*[ ][^\W\d_]+\d(?:[\w.]*\w)?)(?=[ ]*(?:[;\n),]|\.?$|\.\s))")  # ", GISTEMP v4"
 
 
 def _source_end(text: str, at: int, table: Table | None) -> int:
@@ -205,10 +205,14 @@ def _source_end(text: str, at: int, table: Table | None) -> int:
             continue
         if some and (small or not _named(word)):
             break
-        if low in _WISHES | SMALL and low not in ("me", "us"):
+        if low in _WISHES | SMALL and low not in ("me", "us") and not (some and low in ("chart", "charts")):
             if some:
                 raise ValueError(f'"{word}" can be a wish or a part of the source. {QUOTE_IT}')
             break
+        if not some and not _named(word) and low not in ("me", "us") and i == at:
+            raise ValueError(f'"{word}" after the source is not clear. {QUOTE_IT}')  # source unknown, source below
+        if some and low.endswith(("ed", "ing")) and len(low) > 4:
+            raise ValueError(f'"{word}" can be a wish or a part of the source. {QUOTE_IT}')  # Reversed, Sorted
         if not re.search(r"[^\W\d_]", word) or (not _named(word) and re.search(r"\d", word)):
             break
         end, i, some, small = m.start(1) + len(word), m.end(), some + 1, not _named(word)
@@ -216,6 +220,8 @@ def _source_end(text: str, at: int, table: Table | None) -> int:
             break
     if end == at:
         return at
+    if text[at:end].strip(" .").lower() in ("tbd", "n/a", "na", "none", "unknown", "missing", "tba", "?"):
+        raise ValueError(SAY)
     if (more := _VERSION.match(text, end)) and not _known(more[1], table):
         if not any(w.lower() in _WISHES | SMALL for w in more[1].split()):
             end = more.end(1)
@@ -289,10 +295,36 @@ def steps(table: Table, x: str) -> str:
         return col.step
     have = [v for v in col.values if v is not None] if col.kind == "number" else []
     name = x.strip().lower()
-    if have and all(v == int(v) and 1000 <= abs(v) <= 2500 for v in have) and not re.search(r"month|week|day|hour|quarter", name):
+    if have and all(v == int(v) and 1000 <= abs(v) <= 2500 for v in have) and _YEARLY.search(name):
         return "year"
+    return next((u for u in ("month", "week", "day", "hour", "season", "quarter") if have and re.search(rf"\b{u}s?\b", name)), "")
+
+
+_YEARLY = re.compile(r"year|jahr|ann|a\u00f1o|\bano\b|\brok\b|\u00e5r|jaar|date|time|when|season|period|^fy$|^column \d+$")
+
+
+def pace(table: Table, x: str) -> str:
+    """How far the rows of ``x`` stand from one another: days that lie a week apart are weekly."""
+    if (step := steps(table, x)) != "day" or table.column(x).kind != "date":
+        return step
+    at = sorted({p for p in table.column(x).places if p is not None})
+    if any(p % 1 for p in at):
+        return "hour"
+    gaps = [int(b - a) for a, b in zip(at, at[1:])]
+    usual = max(set(gaps), key=gaps.count) if gaps else 0
     return next(
-        (u for u in ("year", "month", "week", "day", "hour", "season", "quarter") if have and re.search(rf"\b{u}s?\b", name)), ""
+        (
+            u
+            for u, days in (
+                ("day", (1,)),
+                ("week", (7,)),
+                ("month", (28, 29, 30, 31)),
+                ("quarter", (90, 91, 92)),
+                ("year", (365, 366)),
+            )
+            if usual in days
+        ),
+        "",
     )
 
 
@@ -353,10 +385,13 @@ def _months_on(day: dt.date, n: int) -> dt.date:
     y, m = divmod(k, 12)
     if not 1 <= y <= 9999:
         raise ValueError("that is further back than a calendar goes")
-    return dt.date(y, m + 1, min(day.day, calendar.monthrange(y, m + 1)[1]))
+    last = calendar.monthrange(y, m + 1)[1]
+    if day.day == calendar.monthrange(day.year, day.month)[1]:  # from the end of a month to the end of a month
+        return dt.date(y, m + 1, last)
+    return dt.date(y, m + 1, min(day.day, last))
 
 
-def _lately(table: Table, x: str, first: bool, n: int, unit: str) -> dict:
+def _lately(table: Table, x: str, y: str, first: bool, n: int, unit: str) -> dict:
     """The rows of "the last 3 months": counted in time, not in rows, unless rows were asked for."""
     rows, col, step = _by_place(table, x), table.column(x), steps(table, x)
     said = f"of the {'first' if first else 'last'} {n} {unit}{'s' if n != 1 else ''}"
@@ -368,6 +403,7 @@ def _lately(table: Table, x: str, first: bool, n: int, unit: str) -> dict:
         )
     begin, end = rows[0][0], rows[-1][0]
     if unit in ("row", "value"):
+        rows = [q for q in rows if unit == "row" or not y or table.number(q[1], y) is not None]
         some = rows[:n] if first else rows[-n:]
         return _from_to(table, x, None if first else some[0][0], some[-1][0] if first else None, said)
     times = {("quarter", "year"): 4, ("quarter", "quarter"): 1, ("season", "season"): 1}
@@ -392,7 +428,7 @@ def _lately(table: Table, x: str, first: bool, n: int, unit: str) -> dict:
     return _from_to(table, x, None if first else end - many + 1e-6, begin + many - 1e-6 if first else None, said)
 
 
-def _take_stretch(rest: Rest, table: Table, x: str, spots: list[tuple[int, int]]) -> dict:
+def _take_stretch(rest: Rest, table: Table, x: str, y: str, spots: list[tuple[int, int]]) -> dict:
     """The one stretch the request names. A second one stays, and is asked about."""
 
     def one(rx: re.Pattern[str]) -> re.Match[str] | None:
@@ -405,10 +441,12 @@ def _take_stretch(rest: Rest, table: Table, x: str, spots: list[tuple[int, int]]
         a, b = [g for g in m.groups() if g]
         return between(table, x, a, b)
     if m := one(_NINETIES):
+        if m[1].endswith("00"):
+            raise ValueError(f"the {m[1]}s can be ten years or a hundred. Say the years: from {m[1]} to {int(m[1]) + 9}")
         return between(table, x, m[1], str(int(m[1]) + 9))
     if m := one(_LATEST):
-        n = {"decade": 10, "century": 100}.get((m[4] or "").lower()) or (int(m[2]) if m[2].isdigit() else _COUNTS[m[2].lower()])
-        return _lately(table, x, m[1].lower() == "first", n, (m[3] or "years").lower().rstrip("s"))
+        n = 10 if m[4] else int(m[2]) if m[2].isdigit() else _COUNTS[m[2].lower()]
+        return _lately(table, x, y, m[1].lower() == "first", n, (m[3] or "years").lower().rstrip("s"))
     low = high = None
     said = []
     if m := one(_SINCE):
@@ -444,10 +482,34 @@ def _words(text: str) -> list[str]:
     return re.findall(r"\d+|[^\W\d_]+", text)
 
 
+_OTHERS = {"none", "all", "other", "others", "any", "no"}
+
+
 def _exactly(name: str) -> re.Pattern[str]:
     """A name as it stands in a text; "US" and "It" are no "us" and "it"."""
-    small = name.lower() in SMALL or len(name) == 1
+    small = name.lower() in SMALL | _OTHERS or len(name) == 1
     return re.compile(rf"(?<![\w.,-]){re.escape(name)}(?![\w%]|[.,]\d|-\w)", 0 if small else re.IGNORECASE)
+
+
+def _small_names(rest: Rest, table: Table, x: str, by: str) -> None:
+    """A column or a row that is called US, It or Will: a small letter leaves open whether it is meant."""
+    names = {c for c in table.columns if table.kind(c) == "number"}
+    names |= {table.text(r, c) for c in (x, by) if c and table.kind(c) == "text" for r in range(len(table.rows))}
+    for name in (n for n in names if n.lower() in SMALL | _OTHERS and len(n) > 1):
+        for m in re.finditer(rf"(?<![\w]){re.escape(name)}(?![\w])", rest.text, re.IGNORECASE):
+            before, after = rest.text[: m.start()], rest.text[m.end() :]
+            if re.search(r"[\"\u201c]$", before) and re.match(r"[\"\u201d]", after):
+                rest.text = before + name + after  # in quotes it is the name
+            elif m[0] == name and name != name.lower():
+                continue
+            elif re.search(r"\b(?:show|give|let|draw|make)\s+$", before, re.IGNORECASE) and not re.match(
+                r"\s*(?:and\b|[,;]|$)", after
+            ):
+                continue
+            else:
+                raise ValueError(
+                    f'"{m[0]}" can be {name!r} of the table or a small word. Put it in quotes if you mean the name: "{name}"'
+                )
 
 
 def _take_columns(rest: Rest, table: Table, but: set[str], pointed: list[tuple[int, int]]) -> list[tuple[int, int, str]]:
@@ -463,10 +525,10 @@ def _take_columns(rest: Rest, table: Table, but: set[str], pointed: list[tuple[i
     token = re.compile(r"(?<![\w.,-])(?:\d+|[^\W\d_]+)(?![\w%]|[.,]\d|-\w)")
     while True:
         have = {c for *_, c in found}
-        left = [m for m in token.finditer(rest.text) if m[0].lower() not in SMALL or m[0].lower() in _THINGS]
+        left = [m for m in token.finditer(rest.text) if m[0].lower() not in SMALL]
         fits = []
         for c in able:
-            mine = [w for w in _words(c) if w.lower() not in SMALL or w.lower() in _THINGS]
+            mine = [w for w in _words(re.sub(r"[(\[].*?[)\]]", " ", c)) if w.lower() not in SMALL]
             hit = [m for m in left if any(alike(m[0], w) for w in mine)]
             if letters := {m[0].lower() for m in hit if not m[0].isdigit()}:
                 spare = sum(not any(alike(m[0], w) for m in hit) for w in mine)
@@ -477,10 +539,30 @@ def _take_columns(rest: Rest, table: Table, but: set[str], pointed: list[tuple[i
         *rank, column, hit = fits[0]
         if same := [c for *k, c, other in fits[1:] if k == rank and {m.start() for m in hit} & {m.start() for m in other}]:
             raise ValueError(f"several columns fit that. Say which one to show: {', '.join([column, *same])}")
+        if rank[2] < 0 and column not in have:
+            said = " ".join(m[0] for m in hit)
+            raise ValueError(f'"{said}" is a part of the name of the column {column!r}. Say its whole name if you mean it')
         found += [(*m.span(), column) for m in hit]
         for m in hit:
             rest.used(*m.span(), COLUMN)
-    return sorted(found)
+    found.sort()
+    for (_, b, one), (c, _, two) in zip(found, found[1:]):  # "birth and death rate" are two rates
+        tail = _words(two)[-1]
+        if one != two and len(_words(two)) > 1 and re.fullmatch(r"\s*and\s*", rest.text[b:c]):
+            short = _words(one)
+            if other := next(
+                (
+                    n
+                    for n in able
+                    if n not in (one, two)
+                    and len(_words(n)) == len(short) + 1
+                    and alike(_words(n)[-1], tail)
+                    and all(alike(v, w) for v, w in zip(_words(n), short))
+                ),
+                "",
+            ):
+                raise ValueError(f"is {one!r} or {other!r} meant? Say the whole name of both columns")
+    return found
 
 
 def _take_not(rest: Rest, table: Table) -> tuple[int, str] | None:
@@ -502,7 +584,7 @@ class Named:
     at: int
     x: str = ""
     name: str = ""
-    label: str = ""
+    end: int = 0
     way: tuple[str, int, int] | None = None  # (up, down, last, first; which one; how many) until the rows are known
 
 
@@ -510,7 +592,7 @@ def _regions(rest: Rest) -> list[tuple[int, int]]:
     """What stands behind "mark", to the end of that wish."""
     stop = (
         rf"(?=[;\n{SOURCE}]|\.\s|\.?$|\s+[-\u2013\u2014]\s|(?:\s*,\s*|\s+)(?:and\s+|then\s+|please\s+)*(?:{_POINT}|show|draw|compare|use|called|titled|title|with\s+\S+\s+decimal|"
-        r"(?:as|in)\s+(?:an?\s+|the\s+)?(?:bars?|columns?|lines?|curves?|map|globe)|on\s+(?:a|the)\s+(?:map|globe))\b"
+        r"(?:as|in)\s+(?:an?\s+|the\s+)?(?:bars?|columns?|lines?|curves?|map|globe)|on\s+(?:a|the)\s+(?:map|globe)|(?:the\s+)?record\s+so\s+far)\b"
         rf"|(?:\s*,\s*|\s+(?={_STRETCH_WORDS}))(?:and\s+|then\s+)?(?:for\s+|of\s+|in\s+|over\s+)?(?:{_STRETCH_WORDS}))"
     )
     out = []
@@ -522,7 +604,21 @@ def _regions(rest: Rest) -> list[tuple[int, int]]:
         out.append(m.span(1))
         rest.used(m.start(), m.start(1))
         rest.used(*m.span(2))
-    return sorted(out)
+    out.sort()
+    for _, b in out:
+        a = max(p for p, q in out if q == b)
+        part, after = rest.text[a:b], rest.text[b:]
+        if not (
+            m := re.match(
+                rf"\s*(,)?\s*(and\s+)?(?:then\s+)?(?:for\s+|of\s+|in\s+|over\s+)?(?:{_STRETCH_WORDS})", after, re.IGNORECASE
+            )
+        ):
+            continue
+        # "mark the highest since 2000" is one wish; "mark 2010 until 2015" would mark a stretch
+        alone = re.search(_EXTREME, part) and not re.search(r"\d|,|\band\b|\blast\b|\bfirst\b", part, re.IGNORECASE)
+        if m[2] or not (m[1] or alone):
+            raise ValueError("A stretch cannot be marked. Say it by itself, for example: from 2000 to 2020, mark the highest")
+    return out
 
 
 _STRETCH_WORDS = r"(?:from|between)\s+(?:the\s+)?(?:years?\s+)?\d|(?:since|until|till|after|before|up\s+to)\s+(?:the\s+)?(?:years?\s+)?\d|the\s+(?:last|past|first)\s+\w+\s+(?:years?|months?|weeks?|days?|hours?|seasons?|quarters?|rows?|values?)\b"
@@ -556,7 +652,7 @@ def _take_names(rest: Rest, table: Table, x: str, by: str, pointed: list[tuple[i
         if len({table.text(r, x) for r in rows}) > 1:
             when = ", ".join(table.text(r, x) for r in rows[:4])
             raise ValueError(f'"{m[0]}" is the name of {len(rows)} rows. Say which one: {when}')
-        out.append(Named(a, table.text(rows[0], x), table.text(rows[0], by) if by else ""))
+        out.append(Named(a, table.text(rows[0], x), table.text(rows[0], by) if by else "", b))
         rest.used(a, b, ROW)
 
     low = rest.text.lower()  # a table can have 20,000 names, and a request a few
@@ -566,7 +662,15 @@ def _take_names(rest: Rest, table: Table, x: str, by: str, pointed: list[tuple[i
             one(m, names[n])
     if by:  # a part of a name: "Chile" of "1960 Great Chilean Earthquake"
         while m := next((m for m in _capitals(rest.text, pointed) if _part_of(m[0], table, by)), None):
-            one(m, _part_of(m[0], table, by))
+            rows = _part_of(m[0], table, by)
+            near = [v for v in re.findall(r"(?<![\w-])\d{4}(?![\w-])", " ".join(rest.text[a:b] for a, b in pointed))]
+            sure = [r for r in rows if any(D.same(table, r, x, v) for v in near)]
+            if len(sure) != 1:
+                r = (sure or rows)[0]
+                raise ValueError(
+                    f'"{m[0]}" is a part of {table.text(r, by)!r}. If you mean it, say when: mark {m[0]} in {table.text(r, x)}'
+                )
+            one(m, sure)
     return out
 
 
@@ -610,12 +714,17 @@ def _take_ways(rest: Rest, table: Table, pointed: list[tuple[int, int]], columns
             raise ValueError(
                 f"{m[0].strip()!r} is said of temperatures, and nothing in the table says it holds any. Say the highest or the lowest"
             )
-        out.append(Named(m.start(), way=("up" if m[2] else "down", _ORDER.get(rank, 0), many)))
+        out.append(Named(m.start(), end=m.end(), way=("up" if m[2] else "down", _ORDER.get(rank, 0), many)))
         out[-1].name = m[0]
     for m in rest.take(_LAST, ROW, pointed):
         first = "first" in m[0].lower()
-        out.append(Named(m.start(), way=("first" if first else "last", 0, 1)))
+        out.append(Named(m.start(), end=m.end(), way=("first" if first else "last", 0, 1)))
     return out
+
+
+def _sums(names: Iterable[str]) -> str:
+    """The first name that adds up other rows."""
+    return next((v for v in names if _SUMS.fullmatch(v.strip(" :.*")) or "\u03a3" in v or "\u2211" in v), "")
 
 
 def _find(n: Named, table: Table, doc: dict) -> list[dict]:
@@ -624,22 +733,21 @@ def _find(n: Named, table: Table, doc: dict) -> list[dict]:
     way, rank, many = n.way
     said, y, x = n.name, doc.get("y") or [], doc["x"]
     s = D.resolve({k: v for k, v in doc.items() if k != "marks"} | {"title": "", "source": ""}, table)
+    names = [table.text(r, x) for r in s.rows] + ([table.text(r, doc["name"]) for r in s.rows] if doc.get("name") else [])
+    if table.kind(x) == "text" and way != "first" and (odd := _sums(names)):
+        raise ValueError(f"{odd!r} looks like a row that adds up others. Name the row to mark, or take {odd!r} out of the table")
     if way in ("last", "first"):
         c = y[0] if y else ""
         rows = [r for r in s.rows if not c or table.number(r, c) is not None]
         if table.kind(x) == "text" and D.backwards([table.text(r, x) for r in rows]):
             raise ValueError(f"the rows of {table.name} run from new to old: name the row to mark, as the column {x!r} writes it")
+        if table.kind(x) == "text" and (why := D.unsorted([table.text(r, x) for r in rows], x)):
+            raise ValueError(why)
         return [_row(table, doc, rows[-1 if way == "last" else 0])]
     if len(y) != 1:
         raise ValueError(
             f"{said.strip()!r}: of which column? Name the row to mark" if y else f"{said.strip()!r}: say of which column"
         )
-    if table.kind(x) == "text":
-        names = [table.text(r, x) for r in s.rows] + ([table.text(r, doc["name"]) for r in s.rows] if doc.get("name") else [])
-        if odd := next((v for v in names if _SUMS.fullmatch(v.strip())), ""):
-            raise ValueError(
-                f"{odd!r} looks like a row that adds up others. Name the row to mark, or take {odd!r} out of the table"
-            )
     rows_ = [(v, r) for r in s.rows if (v := table.number(r, y[0])) is not None]
     least, most = min(v for v, _ in rows_), max(v for v, _ in rows_)
     if least < 0 and re.search(r"largest|biggest|strongest|greatest|smallest|weakest|most|least", said, re.IGNORECASE):
@@ -658,17 +766,18 @@ _FORM = r"(?:\s+(?:chart|graph|plot|diagram)s?)?"
 _KIND_OF = (
     ("globe", r"\b(?:(?:on|as)\s+)?(?:an?\s+|the\s+)?globe\b"),
     ("map", r"\b(?:(?:on|as)\s+)?(?:an?\s+|the\s+)?maps?\b"),
-    ("where", r"\bwhere(?:\s+(?:they|it|these|those)\s+(?:were|was|are|is|happened|hit))?\b|\bplaces\b"),
+    ("where", r"\bwhere(?:\s+(?:they|it|these|those)\s+(?:were|was|are|is|happened|hit))?\b|(?<!decimal )\bplaces\b"),
     ("record", rf"\b(?:the\s+)?(?:highest|largest|biggest|maximum)(?:\s+(?:values?|{COLUMN}+))?\s+so\s+far\b|\brecords?(?:\s+so\s+far)?\b|\b(?:with\s+)?(?:a\s+|the\s+)?counter\b"),
-    ("bars", rf"\b(?:as|in)\s+(?:a\s+|the\s+)?columns?{_FORM}(?!\s*{COLUMN})\b|\bbars?{_FORM}\b"),
+    ("bars", rf"\b(?:as|in)\s+(?:a\s+|the\s+)?columns?{_FORM}(?!\s*{COLUMN})\b|\bbars{_FORM}\b|\bbar\s+(?:chart|graph|plot|diagram)s?\b"),
     ("lines", rf"\b(?:as\s+)?(?:an?\s+|the\s+)?(?:lines?|curves?){_FORM}\b"),
 )  # fmt: skip
 
 
-def _take_kind(rest: Rest) -> str:
+def _take_kind(rest: Rest, spots: list[tuple[int, int]]) -> str:
+    """The kind of picture, from what stands outside of a mark: in "mark 2003 as a record year" it is no kind."""
     found: list[str] = []
     for kind, pattern in _KIND_OF:
-        if rest.take(pattern, KIND):
+        if rest.take(pattern, KIND, spots):
             found.append(kind)
     if "where" in found:
         found.remove("where")
@@ -678,10 +787,14 @@ def _take_kind(rest: Rest) -> str:
     return found[0] if found else ""
 
 
+_TIMES = {"year", "month", "week", "day", "hour", "season", "quarter", "minute"}
+
+
 def _x_words(table: Table, x: str) -> str:
-    """What the rows can be called: "years", "countries"."""
-    out = {w.lower() for w in _words(x) if len(w) > 2 and w.lower() not in SMALL}
-    out |= {u} if (u := steps(table, x)) else set()
+    """What the rows can be called: "years", "countries". The rows of "Country or Area" are no areas."""
+    name = [w.lower() for w in _words(x) if w.lower() not in ("name", "names", "code")]
+    out = {name[0]} if len(name) == 1 and len(name[0]) > 2 and name[0] not in SMALL | _TIMES else set()
+    out |= {u} if (u := pace(table, x)) else set()
     every = {f for w in out for f in (w, f"{w}s", f"{w}es", *([f"{w[:-1]}ies"] if w.endswith("y") else []))}
     return "|".join(sorted(map(re.escape, every), key=len, reverse=True)) or r"(?!)"
 
@@ -699,7 +812,7 @@ _PACE = {
 
 def _take_x(rest: Rest, table: Table, x: str, pointed: list[tuple[int, int]]) -> None:
     """Words that say what a row is: "yearly", "per year", "by country", "all the years", "over time"."""
-    words, step = _x_words(table, x), steps(table, x)
+    words, step = _x_words(table, x), pace(table, x)
     out = rest.outside(pointed)
     rest.take(
         rf"\b(?:(?:by|per|each|every|for\s+(?:each|every)|of\s+(?:each|every)|all(?:\s+of)?(?:\s+the)?|over\s+(?:the|all)|across\s+(?:the|all))\s+)?(?:{words})\b",
@@ -707,8 +820,9 @@ def _take_x(rest: Rest, table: Table, x: str, pointed: list[tuple[int, int]]) ->
         out,
     )
     if step:
-        rest.take(rf"\b(?:{_PACE[step]})\b|\bover\s+time\b", X, out)
-    rest.take(r"\ball\s+(?:of\s+)?(?:the\s+)?(?:values|numbers|rows|data)\b", DONE, out)
+        rest.take(rf"\b(?:{_PACE[step]})\b", X, out)
+    if step or table.kind(x) == "date":
+        rest.take(r"\bover\s+time\b", X, out)
     if pointed:
         rest.take(rf"\b(?:{words}|rows?|value)\b", X, pointed)
 
@@ -718,9 +832,17 @@ _HARMLESS = (
     r"\b(?:while|when|as)\s+(?:I|we)\s+(?:say|talk|speak|explain|read)(?:\s+(?:this|that|it))?\b",
     r"\b(?:on|over|in|for|during|under)\s+this\s+(?:part|sentence|scene|video|clip|bit)\b",
     r"\b(?:I|we)(?:\s+would|'d)\s+like(?:\s+to\s+(?:see|show|have))?\b|\b(?:I|we)\s+(?:want|need)(?:\s+to\s+(?:see|show|have))?\b",
-    rf"\b(?:number|amount|level)s?\s+of\s+(?:the\s+)?(?={COLUMN})",
+    rf"\b(?:number|amount|level|value|figure)s?\s+(?:of|for)\s+(?:the\s+)?(?={COLUMN})|\bdata\s+(?:of|for|on)\s+(?:the\s+)?(?={COLUMN})",
+    rf"\bboth\s+(?=(?:the\s+)?{COLUMN}+\s+and\s+(?:the\s+)?{COLUMN})|\b(?:only|just)\s+(?={DONE}+\s+(?:the\s+)?{ROW})",
     rf"\bcolumns?\s+(?={COLUMN})|(?<={COLUMN})\s+columns?\b",
     rf"\b(?:only|just)\s+(?=(?:the\s+|as\s+|a\s+)*[{COLUMN}{STRETCH}{KIND}{ROW}])",
+)
+
+
+_THE_FILE = (
+    r"\b(?:(?:from|of|in|with|using)\s+)?(?:this|that|the|my|our)\s+(?:file|table|data)\b(?!\s+(?:of|for|on)\b)",
+    r"^\s*(?:please\s+)?(?:show|draw|display|plot)\s+(?:me\s+|us\s+)?(?:the|these|this|my|our)\s+(?:numbers|figures)\b(?!\s+(?:of|for|on)\b)",
+    r"\b(?:from|of|with)\s+these\s+numbers\b",
 )
 
 
@@ -744,6 +866,13 @@ def _together(text: str, columns: list[tuple[int, int, str]], pointed: list[tupl
             ):
                 said = " ".join(re.sub(f"[{_MARKS}]", " ", gap).split())
                 raise _not_understood(said or "two rows beside one another", 'Join the rows to mark with "and"')
+    if m := re.search(rf"{X}\s+(?:on|over|by|to|in)\s+(?:the\s+)?{X}", text):  # year on year
+        raise _not_understood(
+            "one row beside another", "The values are shown as the file has them. Work a change out in the table"
+        )
+    for a, b in pointed:
+        if m := re.search(rf"{ROW}.*\b(?:in|of|on)\s+(?:(?:the|this|that)\s+)?{X}", text[a:b]):
+            raise _not_understood("the row in another row", "Name the rows to mark")
     if (m := re.search(f"{X}+\\s+with\\s+(?:the\\s+)?{COLUMN}", text)) and not any(a <= m.start() < b for a, b in pointed):
         raise _not_understood("with", "Which rows are shown is said as a stretch: from 1990 to 2000")
 
@@ -754,16 +883,20 @@ _OUT = re.compile(
 )
 
 
-def _left(text: str) -> list[re.Match[str]]:
+def _left(text: str, pointed: list[tuple[int, int]]) -> list[re.Match[str]]:
     """The words, figures and signs nothing has used."""
     loud = bool(re.search(r"[a-z]", text))  # US is no "us", unless everything is written so
     out = []
     for m in re.finditer(rf"[^\W{_MARKS}]+|[^\s\w{_MARKS}]", text):
         w, before = m[0], text[: m.start()]
+        if (w in "!?" and re.match(r"[^\s\"')]", text[m.end() :])) or (w in "-\u2013\u2014" and re.search(r"[,;:]\s*$", before)):
+            out.append(m)  # "births, !deaths" and "births, - deaths" say something
+            continue
         if w in ",.;:!?()&" or (w in "-\u2013\u2014" and not re.search(r"\S$", before) and not re.match(r"\S", text[m.end() :])):
             continue
         shout = loud and w.isupper() and w != "I" and (len(w) > 1 or bool(re.search(r"[^.;\n\s]\s*$", before)))
-        if w.lower() not in SMALL or shout:
+        small = SMALL_IN_MARK if any(a <= m.start() < b for a, b in pointed) else SMALL
+        if w.lower() not in small or shout:
             out.append(m)
     return out
 
@@ -775,7 +908,7 @@ def _said(whole: str, at: int) -> str:
 
 def _nothing_left(text: str, whole: str, table: Table, x: str, pointed: list[tuple[int, int]]) -> None:
     """A wish that was not understood is said: a picture of something else would look like an answer."""
-    if not (left := _left(text)):
+    if not (left := _left(text, pointed)):
         return
     if out := next((m for m in left if _OUT.fullmatch(m[0])), None):
         raise _not_understood(
@@ -811,8 +944,12 @@ def read(text: str, table: Table, raw: str = "") -> Wish:
         if len(m) > 1:
             raise ValueError("say once which mark has the decimals")
         doc["decimal"] = "," if m[0][1].lower() == "comma" else "."
-        table = table.told(doc["decimal"])
-    if m := rest.take(r"\bwith\s+(\d|no|one|two|three)\s+decimals?\b(?!\s+(?:comma|point))"):
+        table_, table = table, table.told(doc["decimal"])
+        if not any(table_.column(c).ask for c in table.columns):
+            raise ValueError(
+                "the decimals of this file are already clear, and a picture always has a decimal point. Leave that out"
+            )
+    if m := rest.take(r"\bwith\s+(\d|no|one|two|three)\s+(?:decimals?(?:\s+places?)?)\b(?!\s+(?:comma|point))"):
         if len(m) > 1:
             raise ValueError("say once how many decimals to show")
         doc["decimals"] = int(m[0][1]) if m[0][1].isdigit() else {"no": 0, "one": 1, "two": 2, "three": 3}[m[0][1].lower()]
@@ -827,6 +964,12 @@ def read(text: str, table: Table, raw: str = "") -> Wish:
     by = next((c for c, k in kinds.items() if k == "text" and c != x), "") if lat and lon else ""
     far = next((c for c in table.columns if kinds[c] == "number" and re.search(r"\bkm\b|reach|radius", c, re.IGNORECASE)), "")
 
+    if titles and re.match(r"(?:called|named|titled)\b", titles[0][0], re.IGNORECASE):  # "the line called "deaths""
+        names = [c for c in table.columns] + [table.text(r, c) for c in (x, by) if c for r in range(len(table.rows))]
+        if any(title.lower() == n.lower() for n in names):
+            raise ValueError(f'"{title}" is a name in the table. If it is the title, say: title "{title}"')
+    for pattern in _THE_FILE:
+        rest.take(pattern)
     labels = [(m.start(), _inside(m)) for m in rest.take(_LABEL)]
     pointed = _regions(rest)
     if lost := next((v for p, v in labels if not any(a <= p < b for a, b in pointed)), ""):
@@ -835,12 +978,13 @@ def read(text: str, table: Table, raw: str = "") -> Wish:
         part = rest.text[a:b]
         if any(rx.search(part) for rx in (_RANGE, _SINCE, _UNTIL, _NINETIES, _LATEST)):
             raise ValueError("Say the stretch by itself, for example: from 2000 to 2020, mark the highest")
+    _small_names(rest, table, x, by)
     rest.text = re.sub(r"[\"\u201c\u201d\u201e\u00ab\u00bb]", " ", rest.text)  # another quoted word is a word
     named = _take_names(rest, table, x, by, pointed)
     ways = _take_ways(rest, table, pointed, " ".join([table.name, *(c + table.column(c).unit for c in table.columns if c != x)]))
     named += ways
     for m in rest.take(re.compile(rf"(?<![\w.,-]){_ONE}(?![\w-]|[.,]\d)"), ROW, _rows_in(rest, table, x, pointed)):
-        named.append(Named(m.start(), m[1]))
+        named.append(Named(m.start(), m[1], end=m.end()))
 
     excluded = _take_not(rest, table)
     spots = _take_columns(rest, table, {x, lat, lon}, pointed)
@@ -852,11 +996,17 @@ def read(text: str, table: Table, raw: str = "") -> Wish:
     beside = {c for a, _, c in spots if any(p <= a < q for p, q in pointed)} - {
         c for a, _, c in spots if not any(p <= a < q for p, q in pointed)
     }
+    if len(columns) > 1 and any(c != columns[0] and any(p <= a < q for p, q in pointed) for a, _, c in spots):
+        raise ValueError(
+            f"with several lines a row is marked on the first one, {columns[0]!r}. Name another one first, or show one line"
+        )
     if beside and len(columns) > len(beside):
         raise ValueError(
             f"{', '.join(sorted(beside))}: a row is pointed out in the columns that are shown. Name every column to show before what is marked"
         )
-    kind = _take_kind(rest)
+    if len(columns) > 1 and re.search(rf"[;,.\n]\s*(?:and\s+|then\s+)?(?:use|show|draw)\s+(?:the\s+)?{COLUMN}", rest.text):
+        raise ValueError(f"which columns to show is said twice. Name them once: {', '.join(columns)}")
+    kind = _take_kind(rest, rest.outside(pointed))
     ranges = [m for m in _RANGE.finditer(rest.text)]
     averages = re.search(r"\baverages\b|\bmeans\b|\bcompar\w+\b.*\b(?:average|mean)\b", rest.text, re.IGNORECASE)
     comparing = bool(re.search(r"\bcompar(?:e|ing)\b", rest.text, re.IGNORECASE))
@@ -868,6 +1018,13 @@ def read(text: str, table: Table, raw: str = "") -> Wish:
     elif comparing and len(columns) > 1:
         rest.take(r"\bcompar(?:e|ing)\b", KIND)
         kind = kind or "lines"
+    if kind == "record" and (
+        re.search(rf"{KIND}\s+{COLUMN}", rest.text)
+        or {w.lower() for c in columns for w in _words(c)} & {"low", "lows", "lowest", "min", "minimum"}
+    ):
+        raise ValueError("record shows the highest value so far, step by step. If you mean that, say: the record so far")
+    if kind == "record" and kinds[x] == "text" and (odd := _sums([table.text(r, x) for r in range(len(table.rows))])):
+        raise ValueError(f"{odd!r} looks like a row that adds up others, and would be the record. Take it out of the table")
     if kind:
         asked.add("kind")
     if kind in D.PLACES and not (lat and lon):
@@ -928,12 +1085,15 @@ def read(text: str, table: Table, raw: str = "") -> Wish:
         if pointed:
             raise ValueError("averages points out its two stretches and no single rows")
     else:
-        doc |= _take_stretch(rest, table, x, rest.outside(pointed))
+        doc |= _take_stretch(rest, table, x, (doc.get("y") or [""])[0], rest.outside(pointed))
     asked |= {"from", "to"}
     _take_x(rest, table, x, pointed)
     for pattern in _HARMLESS:
         rest.take(pattern)
     _together(rest.text, spots, pointed, comparing)
+    if kind != "averages" and re.search(rf"\bwith\s+{STRETCH}", rest.text):
+        raise _not_understood("with", "Which rows are shown is said as a stretch: from 1990 to 2000")
+    _one_or_many(named, whole, rest.text)
     if kind == "lines" and len(columns) > 1:
         rest.take(r"\b(?:versus|vs|against|to)\b" if comparing else r"\b(?:versus|vs)\b")
     _nothing_left(rest.text, whole, table, x, pointed)
@@ -945,6 +1105,13 @@ def read(text: str, table: Table, raw: str = "") -> Wish:
             )
 
     marks: list[dict] = []
+    order = sorted(named, key=lambda n: n.at)
+    for one, two in zip(order, order[1:]):  # mark 1998 and 2010 as "dry": one of them, or both?
+        if [a for a, b in pointed if a <= one.at < b] == [a for a, b in pointed if a <= two.at < b]:
+            if not any(one.at < p < two.at for p, _ in labels) and any(
+                two.at < p and not any(two.at < o.at < p for o in order) for p, _ in labels
+            ):
+                raise ValueError("beside which row do these words stand? Give each row its own, or mark them in two wishes")
     for n in sorted(named, key=lambda n: n.at):
         rows = _find(n, table, doc) if n.way else [{"x": n.x, **({"name": n.name[:80]} if n.name else {})}]
         after = [(p, v) for p, v in labels if n.at < p and not any(n.at < o.at < p for o in named)]
@@ -970,7 +1137,29 @@ def read(text: str, table: Table, raw: str = "") -> Wish:
     return Wish(doc | {"source": source}, marks, asked)
 
 
+def _one_or_many(named: list[Named], whole: str, text: str) -> None:
+    """ "the last years" and "most countries" are several rows, and nobody said how many."""
+    ways = sorted((n for n in named if n.way), key=lambda n: n.at)
+    for n in ways:
+        after = re.match(r"\s+(?:of\s+(?:the\s+)?)?([^\W\d_]+)", whole[n.end :])
+        used = text[n.end + after.start(1)] if after else ""
+        if (
+            n.way
+            and n.way[2] == 1
+            and after
+            and after[1].lower().endswith("s")
+            and used in (X, DONE, after[1][0])
+            and used != COLUMN
+        ):
+            raise _not_understood(f"{whole[n.at : n.end]} {after[1]}", "Say how many: mark the two highest")
+        if re.search(r"\b(?:most|least)$", whole[n.at : n.end].strip(), re.IGNORECASE) and used != COLUMN:
+            raise _not_understood(whole[n.at : n.end].strip(), "Say the highest or the lowest")
+    for a, b in zip(ways, ways[1:]):
+        if a.way and b.way and a.way[2] > 1 and b.way[2] == 1 and not re.match(r"the\b", whole[b.at :], re.IGNORECASE):
+            raise _not_understood(whole[a.at : b.end], "Say how many of each: mark the two highest and the lowest")
+
+
 def _rows_in(rest: Rest, table: Table, x: str, pointed: list[tuple[int, int]]) -> list[tuple[int, int]]:
     """Where a pointed out number is a row."""
-    rx = re.compile(rf"(?<![\w.,-]){_ONE}(?![\w-]|[.,]\d)")
+    rx = re.compile(rf"(?<![\w.,-]){_ONE}(?![\w-]|[.,]\d|\s+{_UNITS}\b)", re.IGNORECASE)  # "3 months" are no March
     return [m.span() for a, b in pointed for m in rx.finditer(rest.text, a, b) if there(table, x, m[1])]

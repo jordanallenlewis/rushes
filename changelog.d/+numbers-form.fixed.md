@@ -1,1 +1,1 @@
-The form for a picture of numbers can choose the column that names or orders the rows, the columns of a place and of its name, and a unit for each line. An answer that comes late, for a table you have left, is dropped
+The form for a picture of numbers has a field for everything its document can say: the column that names or orders the rows, the columns of a place and of its name, a unit for each line, decimals, words beside an average and the small dot a place leaves. An answer that comes late, for a table you have left, is dropped

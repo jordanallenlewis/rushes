@@ -1,1 +1,1 @@
-In a picture of numbers, `2021-05` in a column called week is a week and no May, a unit is only written beside the column it belongs to, lines ask about dates that can be read in two ways and about months out of order, and "the highest" asks when a table has a row called Total
+In a picture of numbers, `2021-05` in a column called week is a week and no May, a unit is only written beside a column that the file counts in it, lines ask about dates that can be read in two ways and about rows out of their order, and "the highest" asks when a table has a row called Total

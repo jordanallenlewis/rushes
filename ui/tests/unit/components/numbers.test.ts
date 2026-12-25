@@ -163,6 +163,29 @@ describe('numbers on a part', () => {
     await new Promise((r) => setTimeout(r, 20));
     expect((screen.getByText('Show it') as HTMLButtonElement).disabled).toBe(true);
   });
+  it('has a field for everything a document says', async () => {
+    const averages = { ...doc, kind: 'averages', groups: [{ from: '1', to: '2' }, { from: '2', to: '3' }] };
+    const { asked } = open(true, () => ({ tables: [table], entry: ENTRY, row, drop: [], scene: { score } }));
+    await fireEvent.click(screen.getByText('Change'));
+    await fireEvent.input(screen.getByLabelText('Decimals'), { target: { value: '2' } });
+    await fireEvent.input(screen.getByLabelText('What is measured'), { target: { value: 'Metres' } });
+    await fireEvent.input(screen.getAllByLabelText('From')[0], { target: { value: '1' } });
+    await fireEvent.input(screen.getByLabelText('To'), { target: { value: '3' } });
+    await waitFor(() => expect(asked.at(-1)!.data).toMatchObject({ decimals: 2, note: 'Metres', from: '1', to: '3' }), { timeout: 2000 });
+    await fireEvent.change(screen.getByLabelText('Picture'), { target: { value: 'averages' } });
+    for (const [n, name] of (['From', 'To'] as const).entries()) {
+      const fields = screen.getAllByLabelText(name).slice(-2);
+      await fireEvent.input(fields[0], { target: { value: averages.groups[0][n ? 'to' : 'from'] } });
+      await fireEvent.input(fields[1], { target: { value: averages.groups[1][n ? 'to' : 'from'] } });
+    }
+    await fireEvent.input(screen.getAllByLabelText('Words beside the average')[1], { target: { value: 'today' } });
+    await waitFor(() => expect((asked.at(-1)!.data as NumbersDoc).groups).toEqual([{ from: '1', to: '2' }, { from: '2', to: '3', label: 'today' }]), { timeout: 2000 });
+    await fireEvent.change(screen.getByLabelText('Picture'), { target: { value: 'globe' } });
+    await fireEvent.change(screen.getByLabelText('Reach in km'), { target: { value: 'wind' } });
+    await fireEvent.input(screen.getByLabelText('A dot stays'), { target: { value: '4' } });
+    await fireEvent.click(screen.getByLabelText('Leave a small dot behind'));
+    await waitFor(() => expect(asked.at(-1)!.data).toMatchObject({ kind: 'globe', reach: 'wind', stay: 4, trail: true }), { timeout: 2000 });
+  });
   it('asks for the unit of every line', async () => {
     const { asked } = open(true, () => ({ tables: [table], entry: ENTRY, row, drop: [], scene: { score } }));
     await fireEvent.click(screen.getByText('Change'));

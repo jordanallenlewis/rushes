@@ -202,40 +202,120 @@ def unit_of(doc: dict, column: str, y: Sequence[str]) -> str | None:
     return unit
 
 
-# what stands behind the name of a column and can be nothing but a unit: "rain (mm)", "temp_°C"
-_UNIT = (
-    r"°\s?[CFK]|℃|℉|%|‰|mm|cm|km|kg|km/h|km²|km2|m/s|m²|m³|mph|knots?|kn|mbar|hPa|kPa|ppm|ppb|kWh|MWh|GWh|TWh|kW|MW|GW|percent|celsius|fahrenheit|kelvin|"
-    r"inch(?:es)?|feet|miles?|met(?:re|er)s?|hours?|minutes?|seconds?|dollars?|euros?|[$€£¥₹]"
-)
-_IN_NAME = re.compile(
-    rf"[(\[]\s*(?:in\s+)?({_UNIT}|m|g|t|l|ml|ha|h|s|C|F|K|USD|EUR|GBP|ft|in|lb|mi)\s*[)\]]\s*$|(?:\s|,|_|/)\s*(?:in\s+)?({_UNIT})\s*$",
-    re.IGNORECASE,
-)
-_ALSO = {
-    "percent": "%", "pct": "%", "celsius": "c", "fahrenheit": "f", "kelvin": "k", "℃": "c", "℉": "f", "kilometres": "km", "kilometers": "km",
-    "metres": "m", "meters": "m", "metre": "m", "meter": "m", "millimetres": "mm", "millimeters": "mm", "miles": "mi", "mile": "mi", "inches": "in", "inch": "in",
-    "feet": "ft", "hours": "h", "hour": "h", "knots": "kn", "knot": "kn", "dollars": "$", "dollar": "$", "usd": "$", "us$": "$", "euros": "€", "euro": "€", "eur": "€",
-    "gbp": "£", "seconds": "s", "second": "s", "minutes": "min", "minute": "min", "km2": "km²",
+# what a column can be counted in, as people write it behind (or before) its name
+_COUNTED = {
+    "\u00b0c": "\u00b0c", "celsius": "\u00b0c", "degc": "\u00b0c", "\u2103": "\u00b0c", "\u00b0f": "\u00b0f", "fahrenheit": "\u00b0f", "degf": "\u00b0f", "\u2109": "\u00b0f", "kelvin": "kelvin",
+    "%": "%", "percent": "%", "pct": "%", "\u2030": "\u2030", "ppm": "ppm", "ppb": "ppb", "$": "$", "usd": "$", "us$": "$", "dollar": "$", "dollars": "$", "\u20ac": "\u20ac", "eur": "\u20ac", "euro": "\u20ac",
+    "euros": "\u20ac", "\u00a3": "\u00a3", "gbp": "\u00a3", "pounds": "\u00a3", "\u00a5": "\u00a5", "jpy": "\u00a5", "yen": "\u00a5", "chf": "chf", "sek": "sek", "nok": "nok", "dkk": "dkk", "pln": "pln", "inr": "\u20b9", "\u20b9": "\u20b9",
+    "mm": "mm", "millimetres": "mm", "millimeters": "mm", "cm": "cm", "centimetres": "cm", "centimeters": "cm", "km": "km", "kilometres": "km", "kilometers": "km", "metres": "m", "meters": "m", "metre": "m",
+    "miles": "mi", "mile": "mi", "mi": "mi", "inches": "in", "inch": "in", "feet": "ft", "ft": "ft", "kg": "kg", "kilograms": "kg", "tons": "t", "tonnes": "t", "ton": "t", "tonne": "t", "mt": "Mt", "gt": "Gt", "kt": "kt",
+    "lb": "lb", "lbs": "lb", "km/h": "km/h", "kph": "km/h", "kmh": "km/h", "mph": "mph", "m/s": "m/s", "knots": "kn", "knot": "kn", "kn": "kn", "kwh": "kWh", "mwh": "MWh", "gwh": "GWh", "twh": "TWh", "kw": "kW", "mw": "MW", "gw": "GW",
+    "kj": "kJ", "mj": "MJ", "kcal": "kcal", "hpa": "hPa", "mbar": "hPa", "kpa": "kPa", "pa": "Pa", "bar": "bar", "km\u00b2": "km\u00b2", "km2": "km\u00b2", "m\u00b2": "m\u00b2", "m2": "m\u00b2", "m\u00b3": "m\u00b3", "m3": "m\u00b3",
+    "hours": "h", "hour": "h", "minutes": "min", "minute": "min", "seconds": "s", "second": "s", "litres": "l", "liters": "l", "mmhg": "mmHg",
+    "thousand": "thousand", "thousands": "thousand", "million": "million", "millions": "million", "mio": "million", "mn": "million", "billion": "billion", "billions": "billion", "bn": "billion",
 }  # fmt: skip
+_IN_BRACKETS = {
+    "m": "m",
+    "g": "g",
+    "t": "t",
+    "l": "l",
+    "h": "h",
+    "s": "s",
+    "c": "\u00b0c",
+    "f": "\u00b0f",
+    "k": "k",
+    "in": "in",
+    "min": "min",
+    "ha": "ha",
+    "ml": "ml",
+    "ms": "ms",
+    "db": "db",
+}
+_SHARES = {
+    "per",
+    "/",
+    "day",
+    "week",
+    "month",
+    "year",
+    "person",
+    "capita",
+    "head",
+    "hour",
+    "h",
+    "s",
+    "second",
+    "a",
+    "of",
+    "gdp",
+    "total",
+    "km\u00b2",
+    "km2",
+    "m\u00b2",
+    "m2",
+    "km",
+    "kg",
+    "ha",
+    "inhabitant",
+    "inhabitants",
+    "people",
+}
+
+
+def _counted(text: str, bracket: bool = False) -> str:
+    """One spelling of a unit, or nothing when the words are no unit: "deg C" and "Celsius" are one, "male" is none."""
+    text = re.sub(r"(?i)\bparts per (million|billion)\b", lambda m: f"pp{m[1][0].lower()}", text)
+    text = re.sub(r"(?i)\bdeg(?:rees?)?\.?\s*([cf])\b", "\u00b0\\1", re.sub(r"\u00b0\s+", "\u00b0", text.strip(" .")))
+    one = {**_COUNTED, **(_IN_BRACKETS if bracket else {})}
+
+    def word(w: str) -> str:
+        got = one.get(w.lower(), "")
+        if got and w[:1].lower() == "m" and w not in one and w.lower() not in ("mio", "mn") and len(w) <= 3 and got[:1] != w[:1]:
+            return w  # mW is no MW, and Mm no mm
+        return got
+
+    if whole := word(text):
+        return whole
+    parts = [w for w in re.split(r"\s+|(/)", text) if w]
+    first = next((k for k, w in enumerate(parts) if w.lower() in ("/", "per", "of")), len(parts))
+    head = [word(w) for w in parts[:first] if w.lower() != "in"]
+    if not head or not all(head) or any(w.lower() not in _SHARES for w in parts[first:]):
+        return ""
+    return " ".join([*sorted(head), *("per" if w == "/" else w.lower() for w in parts[first:])])
 
 
 def _own_unit(table: Table, column: str) -> str:
-    """What the file says a column is counted in: beside its values, or at the end of its name."""
+    """What the file says a column is counted in: beside its values, or in its name: "rain (mm)", "price EUR", "temp_c"."""
     col = table.column(column)
     if unit := (col.before + col.unit).strip():
         return unit
-    m = _IN_NAME.search(column)
-    return (m[1] or m[2]).strip() if m else ""
+    if (m := re.search(r"[(\[]([^()\[\]]{1,24})[)\]]\s*((?:per|/)\s*\w+)?\s*$", column)) and _counted(
+        said := f"{m[1]} {m[2] or ''}".strip(), True
+    ):
+        return said
+    if re.search(r"(?i)temp\w*[_ ][cf]$", column):
+        return f"\u00b0{column[-1].upper()}"
+    words = re.sub(r"_|,", " ", re.sub(r"(?<=[a-z])(?=[A-Z]{2,}$)", " ", column)).split()
+    if _counted(" ".join(words)):  # "parts per million"
+        return " ".join(words)
+    if any(w.lower() in ("per", "/") for w in words):
+        return ""  # "price per kg" is counted in no kg
+    for some in (words[-2:], words[-1:], words[:1]) if len(words) > 1 else ():
+        if len(some) < len(words) and _counted(said := re.sub(r"(?i)^in ", "", " ".join(some))):
+            return said
+    return ""
 
 
-def _one_unit(a: str, b: str) -> bool:
-    a, b = (re.sub(r"[\s°.]", "", v.lower()) for v in (a, b))
-    return _ALSO.get(a, a) == _ALSO.get(b, b)
+def _one_unit(own: str, given: str) -> bool:
+    """Whether two ways to write a unit mean the same. What nobody knows has to be written the same."""
+    a, b = (_counted(v, True) for v in (own, given))
+    return a == b if a and b else re.sub(r"[\s.]", "", own) == re.sub(r"[\s.]", "", given)
 
 
-def _with_unit(own: str, given: str) -> bool:
-    """Whether what is written after a value is the unit of its column, also as a part: " million km"."""
-    return _one_unit(own, given) or any(_one_unit(own, w) for w in given.split())
+def unit_said(table: Table, column: str, unit: str) -> bool:
+    """Whether a unit is the one the file gives a column."""
+    own = _own_unit(table, column)
+    return not unit.strip() or bool(own) and _one_unit(own, unit)
 
 
 def _wrong_unit(doc: dict, table: Table, y: Sequence[str]) -> list[str]:
@@ -244,9 +324,18 @@ def _wrong_unit(doc: dict, table: Table, y: Sequence[str]) -> list[str]:
         return []
     if isinstance(given, list) and len(given) != len(y):
         return [f"unit names {len(given)}, and {len(y)} column{'s are' if len(y) != 1 else ' is'} drawn. Give one for each"]
+    if odd := next(
+        (
+            u
+            for u in ([given] if isinstance(given, str) else given)
+            if re.search(r"(?<![^\W\d_])\d|^\s*[+\-\u2212.,eE]\d|^[.,\-\u2212+]", u)
+        ),
+        "",
+    ):
+        return [f"the unit {odd.strip()!r} has figures or signs that would change the value beside it"]
     own = {c: _own_unit(table, c) for c in y}
     for c in y:
-        if own[c] and (said := unit_of(doc, c, y)) is not None and not _with_unit(own[c], said):
+        if own[c] and (said := unit_of(doc, c, y)) is not None and not _one_unit(own[c], said):
             return [f"the column {c!r} is counted in {own[c]}, not in {said.strip()!r}. Leave the unit out, or correct it"]
     if isinstance(given, str) and len(y) > 1 and not all(own.values()):
         each = ", ".join(repr(given) if n == 0 else '" ..."' for n in range(len(y))).replace("'", '"')
@@ -530,6 +619,58 @@ def _evenly(days: Sequence[dt.date]) -> bool:
     return min(by_day) > 0 and (len(set(by_day)) == 1 or (len(set(by_month)) == 1 and len({d.day for d in days}) == 1))
 
 
+_DAYS = "mon tue wed thu fri sat sun".split()
+
+
+def _in_order(cells: Sequence[str]) -> list[bool]:
+    """Whether rows that count something ("Apr-21", "Week 10", "Q2 21", Monday) stand in that order, or run round once as
+    November, December, January do; [] when they count nothing, and one answer when they do."""
+    if len(cells) < 3:
+        return []
+    clean = [c.strip(" .") for c in cells]
+    bare = [month_of(c) if re.fullmatch(r"[^\W\d_]+", c) else 0 for c in clean]
+    days = [
+        _DAYS.index(c[:3].lower()) + 1
+        if re.fullmatch(r"(?i)(?:mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?|sun)(?:day)?", c)
+        else 0
+        for c in clean
+    ]
+    for told, most in ((bare, 12), (days, 7)):
+        if all(told) and len(set(told)) > 2:
+            steps = [(b - a) % most for a, b in zip(told, told[1:])]
+            return [told == sorted(set(told)) or (len(set(steps)) == 1 and 0 < steps[0] < most / 2)]
+    if not all(re.search(r"\d", c) for c in clean):
+        return []
+    shapes = {re.sub(r"\d+", "#", re.sub(r"[^\W\d_]{3,}", lambda m: "M" if month_of(m[0]) else m[0].lower(), c)) for c in clean}
+    if len(shapes) > 1:
+        return []  # "Under 5" and "5 to 9" are names
+    part = re.compile(r"(?i)(?<![^\W\d_])[QHTSM](\d{1,2})(?!\d)")
+    ways = []
+    for c in clean:
+        small = [int(v) for v in part.findall(c)]
+        rest = [int(v) for v in re.findall(r"\d+", part.sub(" ", c))]
+        month = next((k for w in re.findall(r"[^\W\d_]{3,}", c) if (k := month_of(w))), 0)
+        if month and len(rest) == 1:
+            ways.append(((rest[0], month, *small), (month, rest[0], *small)))  # Apr-21 is a year, 1 Apr a day
+        elif month or small:
+            ways.append(((*reversed(rest), month, *small), (*rest, month, *small)))
+        else:
+            ways.append(((*rest,), (*reversed(rest),)))
+    for n in (0, 1):
+        keys = [w[n] for w in ways]
+        turns = [k for k, (a, b) in enumerate(zip(keys, keys[1:])) if a >= b]
+        if not turns:
+            return [True]
+        if (
+            len(turns) == 1
+            and len(keys[0]) == 1
+            and all(b[0] - a[0] == 1 for k, (a, b) in enumerate(zip(keys, keys[1:])) if k != turns[0])
+            and keys[turns[0] + 1][0] == 1
+        ):
+            return [True]  # week 51, 52, 1, 2
+    return [False]
+
+
 def unsorted(cells: Sequence[str], x: str) -> str:
     """Why rows cannot be drawn one after the other in time: their dates can be read in two ways and stand in even steps in
     neither, or their months stand in another order, as they do when a table was sorted by the alphabet."""
@@ -546,12 +687,10 @@ def unsorted(cells: Sequence[str], x: str) -> str:
             read = " or the ".join(f"{w.day} {MONTHS[w.month - 1]}" for w in dict.fromkeys(w[days.index(m)] for w in ways))
             meant = f", which can be the {read}" if len(ways) == 2 and read else ""
             return f"the column {x!r} says {m[0]!r}{meant}, and rows on a line need their place in time. Write its dates as 2012-10-29"
-    months = [month_of(c.strip(" .")) if re.fullmatch(r"[^\W\d_]+\.?", c.strip()) else 0 for c in cells]
-    if len(cells) > 2 and all(months) and len(set(months)) > 2:
-        steps = [(b - a) % 12 for a, b in zip(months, months[1:])]
-        if sum(steps) > 11 or not all(steps):  # more than once round the year
-            if any(d != 1 for d in steps):
-                return f"the months in the column {x!r} are not in their order ({', '.join(cells[:3])}). Sort the rows, or write 2021-04"
+    for ways in _in_order(cells):
+        if ways:
+            return ""
+        return f"the rows in the column {x!r} are not in their order ({', '.join(cells[:3])}). Sort them, or write dates as 2012-10-29"
     return ""
 
 

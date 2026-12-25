@@ -264,6 +264,7 @@
                     <option value="">None</option>{#each numbers as c (c.name)}<option value={c.name}>{c.name}</option>{/each}
                   </Select></div>
               {/if}
+              <label class="check"><input type="checkbox" checked={!!doc.trail} onchange={(e) => change({ trail: e.currentTarget.checked || undefined })} />Leave a small dot behind</label>
               <label class="field"><span class="label">A dot stays</span><input class="input" type="number" min="0" step="any" placeholder="To the end" value={doc.stay || ''} oninput={(e) => change({ stay: Number(e.currentTarget.value) || undefined })} /></label>
             </div>
           {/if}
@@ -271,6 +272,7 @@
             <label class="field"><span class="label">From</span><input class="input" bind:value={doc.from} oninput={() => change()} placeholder="First row" /></label>
             <label class="field"><span class="label">To</span><input class="input" bind:value={doc.to} oninput={() => change()} placeholder="Last row" /></label>
           </div>
+          <label class="field"><span class="label">Decimals</span><input class="input" type="number" min="0" max="12" placeholder="As in the file" value={doc.decimals ?? ''} oninput={(e) => change({ decimals: e.currentTarget.value === '' ? undefined : Number(e.currentTarget.value) })} /></label>
           <div class="field"><span class="label" id="numbers-start">The numbers begin</span>
             <Select aria-labelledby="numbers-start" value={wordAt(doc.start ?? {})} onchange={(e) => setStart(e.currentTarget.value)}>
               <option value="">At once</option>
@@ -278,8 +280,8 @@
             </Select></div>
           {#if doc.groups}
             {#each doc.groups as g, n (n)}
-              <fieldset><legend class="label">{n ? 'Second average' : 'First average'}</legend>
-                <div class="row"><input class="input" aria-label="From" placeholder="From" bind:value={g.from} oninput={() => change()} /><input class="input" aria-label="To" placeholder="To" bind:value={g.to} oninput={() => change()} />{@render when(g)}</div></fieldset>
+              <fieldset class="average"><legend class="label">{n ? 'Second average' : 'First average'}</legend>
+                <div class="row"><input class="input" aria-label="From" placeholder="From" bind:value={g.from} oninput={() => change()} /><input class="input" aria-label="To" placeholder="To" bind:value={g.to} oninput={() => change()} /><input class="input" aria-label="Words beside the average" placeholder="Label" maxlength="40" bind:value={g.label} oninput={() => change()} />{@render when(g)}</div></fieldset>
             {/each}
           {:else}
             <fieldset><legend class="label">Point out</legend>
@@ -323,6 +325,7 @@
   .input:focus-visible, textarea:focus-visible { outline: 2px solid var(--c-focus); outline-offset: 1px; }
   .row .input { flex: 1; width: 0; }
   .row .input.short { flex: 0 0 72px; }
+  .check { display: flex; align-items: center; gap: var(--s-2); align-self: end; min-height: var(--h-md); }
   .row.mark .input:not(.short) { flex: 1 0 104px; }
   .row > :global(.select) { flex: 1 1 88px; }
   .checks { display: flex; flex-wrap: wrap; gap: var(--s-2) var(--s-5); }

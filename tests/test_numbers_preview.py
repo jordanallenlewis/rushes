@@ -85,6 +85,22 @@ def test_the_storyboard_and_the_build_agree(both, name, values):
         )
 
 
+def test_an_um_that_stays_changes_nothing(both, monkeypatch):
+    from tests.number_scenes import CASES
+
+    text = CASES["bars"]["text"]
+    for said in (f"{text} Um uh um.", f"Um uh {text}", text.replace("For decades", "For um decades")):
+        monkeypatch.setitem(CASES["bars"], "text", said)
+        (built, no), (shown, why) = both()
+        # the storyboard counts from the first word on, the film from its own start: at most one frame of rounding
+        assert built and shown and abs(built["frames"] - shown["frames"]) <= 1 and not no and not why
+
+
+def test_the_frames_are_the_ones_of_the_film(both):
+    (_, _), (shown, _) = both(**{"render.fps": 25.0})
+    assert shown["fps"] == 25.0
+
+
 def test_a_picture_the_build_would_drop_is_refused_in_the_storyboard(both):
     (built, _), (shown, why) = both(**{"qa.min_text_px": 36.0})
     assert built is None and shown is None and "smaller than 36" in why

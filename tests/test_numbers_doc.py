@@ -303,7 +303,7 @@ IN_CELLS = "month,temperature,rain\n2021-01,3.5 °C,40 mm\n2021-02,4.5 °C,640 m
         (IN_CELLS, ["temperature", "rain"], None, ""),
         (UNITS, ["temperature"], " °C", ""),
         (IN_CELLS, ["rain"], " mm", ""),
-        ("year,cost ($),share (%)\n2001,5,1\n2002,6,2\n".encode(), ["cost ($)"], " mn dollars", ""),
+        ("year,cost ($),share (%)\n2001,5,1\n2002,6,2\n".encode(), ["cost ($)"], " mn dollars", "is counted in"),
         ("year,cost ($),share (%)\n2001,5,1\n2002,6,2\n".encode(), ["share (%)"], " percent", ""),
         (b"year,change (male)\n2001,5\n2002,6\n", ["change (male)"], " °C", ""),
     ],
@@ -340,6 +340,70 @@ def test_a_week_is_no_month(name):
 def test_what_a_column_of_dates_counts(name, cells, step, first):
     col = T.parse("a.csv", f"{name},v\n{''.join(f'{c},1.5{chr(10)}' for c in cells)}".encode()).column(name)
     assert (col.kind, col.step, col.names[0]) == ("date", step, first)
+
+
+@pytest.mark.parametrize(
+    "name, cells",
+    [
+        ("week", ["2021-5", "2021-6"]), ("week", ["2021/5", "2021/6"]), ("week", ["5/2021", "6/2021"]), ("week", ["05.2021", "06.2021"]), ("yearweek", ["2021-05", "2021-06"]),
+        ("epiweek", ["202105", "202106"]), ("Wochennummer", ["2021-05", "2021-06"]), ("weekly", ["2021-05", "2021-06"]), ("YYYY-WW", ["2021-05", "2021-06"]),
+    ],
+)  # fmt: skip
+def test_a_week_is_a_week_however_it_is_written(name, cells):
+    col = T.parse("a.csv", f"{name},v\n{''.join(f'{c},1.5{chr(10)}' for c in cells)}".encode()).column(name)
+    assert (col.step, col.names[0]) == ("week", "Week 5, 2021")
+
+
+@pytest.mark.parametrize("name", ["month", "month (4 weeks)", "weeks per month", "month, not week", "week-ending month"])
+def test_a_month_that_speaks_of_weeks_is_a_month(name):
+    col = T.parse("a.csv", f'"{name}",v\n2021-01,1.5\n2021-02,2.5\n'.encode()).column(name)
+    assert (col.step, col.names[0]) == ("month", "January 2021")
+
+
+@pytest.mark.parametrize(
+    "column, unit, fits",
+    [
+        ("power (mW)", " MW", False), ("power (mW)", " mW", True), ("length (m)", " M", False), ("length (mm)", " Mm", False), ("distance (km)", " million km", False),
+        ("rain (mm)", "0 mm", False), ("rain (mm)", "00 mm", False), ("rain", "e6", False), ("rain", "-3", False), ("rain", " 000", False), ("temp_c", " \u00b0F", False), ("temp_c", " \u00b0C", True),
+        ("temperature (deg C)", " \u00b0F", False), ("temperature (deg C)", " \u00b0C", True), ("price EUR", " $", False), ("price EUR", " \u20ac", True), ("price_usd", " \u20ac", False),
+        ("sales in USD", " \u20ac", False), ("sales in USD", " dollars", True), ("rain (mm/day)", " inches", False), ("rain (mm) per day", " mm per day", True), ("rain (mm per year)", " \u00b0C", False),
+        ("mm rain", " \u00b0C", False), ("rainMM", " \u00b0C", False), ("weight (tonnes)", " kg", False), ("weight (tonnes)", " t", True), ("time (min)", " h", False), ("pressure (Pa)", " bar", False),
+        ("population (thousands)", " million", False), ("people (millions)", " million", True), ("GDP (billion $)", " $", False), ("GDP (billion $)", " bn dollars", True),
+        ("change (male)", " \u00b0C", True), ("rain", " mm", True), ("area", " km\u00b2", True), ("area (km2)", " km\u00b2", True), ("gas", " CO2", True),
+    ],
+)  # fmt: skip
+def test_a_unit_is_the_one_of_the_name(column, unit, fits):
+    t = T.parse("a.csv", f'year,"{column}"\n2001,3.5\n2002,4.5\n'.encode())
+    doc = {"kind": "bars", "file": "a.csv", "y": [column], "title": "A", "source": "the town", "unit": unit}
+    assert (D.problems(doc, t) == []) == fits, D.problems(doc, t)
+
+
+@pytest.mark.parametrize(
+    "cells, sound",
+    [
+        ("Apr-21, Aug-21, Feb-21, Jan-21, Jul-21", False), ("Apr 21, Aug 21, Feb 21", False), ("2021 April, 2021 August, 2021 December, 2021 February", False),
+        ("1 Apr, 1 Aug, 1 Feb, 1 Jan", False), ("Week 1, Week 10, Week 11, Week 2", False), ("Day 1, Day 10, Day 2", False), ("Friday, Monday, Saturday, Sunday", False),
+        ("2021M1, 2021M10, 2021M2", False), ("Q1 21, Q1 22, Q2 21", False), ("H1 2021, H1 2022, H2 2021", False), ("FY21, FY20, FY22", False), ("June, July, May", False),
+        ("April, August, December, February", False), ("Jan-21, Feb-21, Mar-21", True), ("Week 51, Week 52, Week 1, Week 2", True), ("Q3 21, Q4 21, Q1 22", True),
+        ("Monday, Tuesday, Wednesday", True), ("Saturday, Sunday, Monday", True), ("FY20, FY21, FY22", True), ("0-4, 5-9, 10-14", True), ("Under 5, 5 to 9, 10 to 14", True),
+        ("Lagos, Lima, Oslo", True), ("1 Jan, 2 Jan, 1 Feb", True), ("Dec-20, Jan-21, Feb-21", True),
+    ],
+)  # fmt: skip
+def test_a_line_runs_in_the_order_of_its_rows(cells, sound):
+    rows = "".join(f'"{c}",{k + 1}\n' for k, c in enumerate(cells.split(", ")))
+    t = T.parse("a.csv", f"when,v\n{rows}".encode())
+    assert t.kind("when") == "text" or sound
+    for kind in ("lines", "record"):
+        assert (D.problems({"kind": kind, "file": "a.csv", "title": "A", "source": "the town"}, t) == []) == sound, cells
+    rows = cells.split(", ")
+    groups = [{"from": rows[0], "to": rows[0]}, {"from": rows[1], "to": rows[-1]}]
+    assert (
+        D.problems({"kind": "averages", "file": "a.csv", "title": "A", "source": "the town", "groups": groups}, t) == []
+    ) == sound
+
+
+def test_no_number_of_its_own_beside_a_row():
+    assert "7" in wrong(marks=[{"x": 2024, "label": "7 degrees more", "word": "2024"}])[0]
 
 
 def test_a_week_that_is_none_is_shown_as_it_is_written():

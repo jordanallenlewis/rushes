@@ -30,7 +30,7 @@ SYSTEM = (
     "You turn a request into the document of one animated chart or map for a video. Reply with JSON only, the same fields as the "
     "first version you are given. Rules: one idea. title: the idea in at most seven plain words, no colon. note: what is measured. "
     "Never write a value: a row is named by its x, and its figure is read from the file. A number in title, note or label must be "
-    "in the table or in the words. marks: at most three rows, only ones the request asks for, or that the words talk about, each with "
+    "in the table or in the words. marks: the rows of the first version, no other ones, each with "
     "the word it is said on, taken from the words. averages needs two groups from .. to and no marks. map and globe need columns "
     "of latitude and longitude. Do not change file, source, nor what the request asks for: its kind, columns, stretch and rows."
 )
@@ -136,17 +136,18 @@ def write(cfg: dict[str, Any] | None, text: str, table: Table, words: Sequence[Y
         got.pop("sha256", None)
         for k in ("decimal", "letters"):  # how the file is written is not a model's to say either
             got.pop(k, None)
-        given = got.get("unit") or []
-        if any(
-            u and not _written(u, [text, *table.columns, *units])
-            for v in (given if isinstance(given, list) else [given])
-            for u in [str(v).strip()]
+        given = got.get("unit") or []  # what it is counted in is not its to say either
+        y = got.get("y") or start.get("y") or []
+        each = [given] if isinstance(given, str) else given
+        if (
+            not isinstance(y, list)
+            or len(each) != len(y)
+            or not all(isinstance(u, str) and c in table.columns and D.unit_said(table, c, u) for u, c in zip(each, y))
         ):
-            got.pop("unit")  # nor what it is counted in: only as the request, a column or its cells say it
+            got.pop("unit", None)
         kept = {k: start[k] for k in ("source", "decimal") if k in start}
         return _times({**got, "file": table.name, **kept}, words)
 
-    units = [table.column(c).unit for c in table.columns]
     about = {k: v for k, v in table.told(start.get("decimal")).about().items() if k in ("columns", "rows", "first")}
     said = " ".join(w.text for w in words)
     user = (
@@ -162,8 +163,7 @@ def write(cfg: dict[str, Any] | None, text: str, table: Table, words: Sequence[Y
     return finished(got.data), {"by": "model", "why": got.why, **got.choice()}
 
 
-def _written(unit: str, texts: Sequence[str]) -> bool:
-    return any(re.search(rf"(?<![^\W\d_]){re.escape(unit)}(?![^\W\d_])", t, re.IGNORECASE) for t in texts)
+_CREDIT = re.compile(r"\b(?:sources?|courtesy|according\s+to|data\s*:|data\s+(?:by|from))\b|\bdata\s*:", re.IGNORECASE)
 
 
 def _changed(start: dict, doc: dict, asked: set[str], marks: Sequence[dict]) -> list[str]:
@@ -188,12 +188,23 @@ def _changed(start: dict, doc: dict, asked: set[str], marks: Sequence[dict]) -> 
         (str(g["from"]), str(g["to"])) for g in start["groups"]
     ]:
         found.append("the two stretches are the ones the request names")
+    for k in ("lat", "lon", "name", "reach", "trail", "start"):
+        if doc.get(k, start.get(k)) != start.get(k):
+            found.append(f"{k} is {start.get(k)!r}")
     got = doc.get("marks") or []
-    if "marks" in asked:
-        if sorted(str(m.get("x")) for m in got) != sorted(str(m["x"]) for m in marks):
-            found.append(f"marks are the rows the request names: {', '.join(str(m['x']) for m in marks)}")
-        elif any(m["label"] not in [g.get("label") for g in got if same(g.get("x"), m["x"])] for m in marks if "label" in m):
-            found.append("a label the request gives stays as it is")
+    if sorted((str(m.get("x")), str(m.get("name", ""))) for m in got) != sorted(
+        (str(m["x"]), str(m.get("name", ""))) for m in marks
+    ):
+        found.append(f"marks are the rows the request names, with their name: {json.dumps(list(marks), ensure_ascii=False)}")
+    elif any(m["label"] not in [g.get("label") for g in got if same(g.get("x"), m["x"])] for m in marks if "label" in m):
+        found.append("a label the request gives stays as it is")
+    texts = [
+        str(doc.get("note", "")),
+        str(doc.get("title", "")) if "title" not in asked else "",
+        *(str(m.get("label", "")) for m in [*got, *(doc.get("groups") or [])]),
+    ]
+    if any(_CREDIT.search(t) for t in texts):
+        found.append("the source stands under the picture. Do not name one in another text")
     return found[:4]
 
 

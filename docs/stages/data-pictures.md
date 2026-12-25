@@ -23,8 +23,8 @@ Open the storyboard, choose a part and press **Show numbers here**.
 1. Choose a file, or paste a table.
 2. Say what it should show, for example "the yearly change as bars, mark 2024, source NASA", and press **Make the picture**. Or press
    **Fill in the fields**.
-3. The picture plays at once. Change any field and it is drawn again; when something does not work, it says why. The fields can do what the
-   document can: also which column names or orders the rows, and on a map the columns of the place and of its name.
+3. The picture plays at once. Change any field and it is drawn again; when something does not work, it says why. There is a field
+   for everything in [the document](#the-document).
 4. Press **Show it**. Nothing is kept before that, and undo takes it back.
 
 The rest of this page does the same on the command line. An agent has the same change.
@@ -39,7 +39,8 @@ bars work between the cells, and so does what a spreadsheet saves on Windows in 
 - **`1,234` can be two numbers.** Rushes reads it from the rest of the file. When nothing settles it, it asks: it shows the line and
   both readings, and draws nothing before you have answered.
 - **Dates** like `2012-10-29`, `2012-10`, `29.10.2012`, `Mar 2021`, `01.2020` or `2021 Q2`, years, and seasons like `2008-09`. `2021-05` is a
-  week in a column that is called week, and `2021-W05` everywhere. Lines need dates that can be read in one way: `03/04/2021` is asked about.
+  week in a column that is called week, and `2021-W05` everywhere. Lines need rows in their order: months by the alphabet are asked about, and so are dates like `03/04/2021`,
+  unless they stand in even steps.
 - **Places** as `-78.6` or `78.6W`; a row without a place is not shown. A reach is counted in km from the middle, and its column says so: `reach (km)`.
 - **Empty cells**, `n/a` and `#N/A` are gaps, not zeros. A cell that is no number among numbers is refused with its line.
 - The page and `rushes storyboard view` show the least and the most of each column as they were read: look at them once.
@@ -89,14 +90,15 @@ Rules read the request, in English:
 
 **Every word counts.** Small words ("show", "the", "please") are passed over. Any other word, figure or sign that Rushes did not use is
 asked about, and nothing is drawn: "leave out 2020", "as a pie", "the total", "births over deaths". A row cannot be left out in words, and
-a year or a country named by itself is asked about too: say "mark 2020" to point it out. "The last 3 months" is counted in time, also when
+a year or a country named by itself is asked about too: say "mark 2020" to point it out. A column is named by its whole name. A stretch that goes further than the table ends where the
+table does. "The last 3 months" is counted in time, also when
 each row is a day.
 
 **The source** has to be in your request, or in the file as a line `# source: ...`. A name of several words needs capitals (source World Bank) or
 quotes (source "the harbour office"), so that no wish is taken for a part of it.
 
 With an AI service in `[llm]` (a local model, an API or a signed-in program) a better title, note and better words are written; it passes
-the same check. It cannot change what you asked for, and it can never name a source or a value. Without one, or with an answer that
+the same check. It cannot change what you asked for, and its document can never name a source, a unit or a value. Whether its words are true is for you to read before you press **Show it**. Without one, or with an answer that
 does not hold, the rules' document is used. The rules read first, so a request in another language is asked about, also with an AI service.
 
 A row that is pointed out comes on the word that says it. When nobody says it, it comes late in the part: look, and choose another word.
@@ -136,7 +138,7 @@ A picture that breaks a rule is refused where you ask for it, with the reason:
 - every bar, point, dot and figure is measured in the finished drawing and has to be the value of the file;
 - a number in a title, a note or a label is in the columns that are shown, or it was said. The `unit` and the `source` are yours;
 - the file is the one you looked at. When it was changed, look at the picture again;
-- a unit is the one of its column: °C beside a column in mm is refused;
+- a unit is the one the file gives its column, beside the values or in the name (`rain (mm)`): °C there is refused, and so are figures in a unit;
 - text is readable (4.5 : 1, at least `qa.min_text_px`), stays in the frame, keeps clear of other text and of the captions;
 - the source is on every frame, and the finished picture stands long enough to read.
 

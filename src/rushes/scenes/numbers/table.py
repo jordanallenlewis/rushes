@@ -403,9 +403,9 @@ def _proof(t: Table, k: int) -> set[str]:
 
 # ---------------------------------------------------------------------------------------------------------- dates
 _WEEK = re.compile(r"(\d{4})[ -]?(?:W|KW|CW)[ -]?(\d{1,2})|(?:W|KW|CW)[ -]?(\d{1,2})[ -/](\d{4})", re.IGNORECASE)
-_PLAIN_WEEK = re.compile(r"(\d{4})[-/]?(\d{2})()()")  # only in a column that is called week
+_PLAIN_WEEK = re.compile(r"(\d{4})(?:[-/.]?(\d{2})|[-/.](\d))()|()(\d{1,2})[-/.](\d{4})")  # only in a column that is called week
 _WEEKS = re.compile(
-    r"(?<![^\W\d_])(?:(?:iso|calendar)?weeks?(?:no|nr|num|number)?|[kc]?wk?s?|(?:kalender)?wochen?|semaines?|semanas?|settiman[ae]|vecka|veckor|uger?|uker?|viikko|"
+    r"(?<![^\W\d_])(?:(?:iso|calendar|year|epi)?-?week(?:s|ly|no|nr|num|number)?|yyyy[ -]?ww|(?:kalender)?wochen?(?:nr|nummer)|[kc]?wk?s?|(?:kalender)?wochen?|semaines?|semanas?|settiman[ae]|vecka|veckor|uger?|uker?|viikko|"
     r"tydzie\u0144|t\u00fdden|hafta)(?![^\W\d_])",
     re.IGNORECASE,
 )
@@ -413,6 +413,8 @@ _MONTHLY = re.compile(r"(?<![^\W\d_])(?:months?|monate?|mois|mes|mese|m\u00eas|m
 
 
 def _called(name: str, what: re.Pattern[str]) -> bool:
+    if what is _WEEKS and _MONTHLY.search(name.replace("_", " ")):
+        return False  # "month (4 weeks)" holds months
     return bool(what.search(re.sub(r"(?<=[a-z])(?=[A-Z])|_", " ", name)))
 
 
@@ -420,10 +422,12 @@ def _weeks(cells: Sequence[str], name: str) -> tuple[list[float], list[str], str
     """2021-W05, and 2021-05 in a column that is called week: weeks from Monday on, as ISO 8601 counts them."""
     of = [_WEEK.fullmatch(c) for c in cells]
     if not all(of) and _called(name, _WEEKS):
-        of = [_WEEK.fullmatch(c) or _PLAIN_WEEK.fullmatch(c) for c in cells]
-    if not all(of):
+        plain = [_PLAIN_WEEK.fullmatch(c) for c in cells]
+        told = [(int(m[1] or m[7]), int(m[2] or m[3] or m[6])) for m in plain if m]
+    else:
+        told = [(int(m[1] or m[4]), int(m[2] or m[3])) for m in of if m]
+    if len(told) < len(cells):
         return None
-    told = [(int(m[1] or m[4]), int(m[2] or m[3])) for m in of if m]
     try:
         at = [float(dt.date.fromisocalendar(y, w, 1).toordinal()) for y, w in told]
     except ValueError:
@@ -436,7 +440,7 @@ def _dates(cells: Sequence[str], name: str = "") -> tuple[list[float], list[str]
     and what they count (`Column.step`). ``name``: what the column is called: 2021-05 is a month, unless it says week."""
     if weeks := _weeks(cells, name):
         return weeks
-    if _called(name, _WEEKS) and all(re.fullmatch(r"\d{4}-\d{2}", c) for c in cells):
+    if _called(name, _WEEKS) and all(_PLAIN_WEEK.fullmatch(c) for c in cells):
         return None  # there is no such week: shown as it is written, and never as a month
     seasons = [_SEASON.fullmatch(c) for c in cells]
     if all(m and str(int(m[1]) + 1).endswith(m[2]) for m in seasons) and len(cells) > 1 and not _called(name, _MONTHLY):

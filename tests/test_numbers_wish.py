@@ -199,6 +199,8 @@ def _day_of(name, cell):
 
 def _back(day, months):
     y, m = divmod(day.year * 12 + day.month - 1 - months, 12)
+    if (day + dt.timedelta(1)).day == 1:  # three months before the 28th of February is the last of November
+        return dt.date(y + m // 11, (m + 1) % 12 + 1, 1) - dt.timedelta(1)
     return dt.date(y, m + 1, min(day.day, calendar.monthrange(y, m + 1)[1]))
 
 
@@ -335,7 +337,7 @@ def test_a_wish_is_no_part_of_a_source(said, source):
         ("year,rain\n2001,3\n2002,9\n2003,2\n", "mark the warmest year", "temperatures"),
         ("year,v\n2001,3\n2002,9\n2003,2\n", "on a map", "latitude"),
         ("year,v\n2001,3\n2002,9\n2003,2\n", "mark 2001, 2002, 2003 and the last", "is said twice|at most 3|was not understood"),
-        ("year,v,w\n2001,3,1\n2002,9,1\n2003,2,1\n", "v, mark the highest w", "Name every column to show"),
+        ("year,v,w\n2001,3,1\n2002,9,1\n2003,2,1\n", "v, mark the highest w", "marked on the first one, 'v'"),
         ("day,v\n2021-01-01,3\n2021-01-02,9\n", "the last 3 hours", "only one row"),
     ],
 )  # fmt: skip
@@ -366,3 +368,78 @@ def test_a_row_is_marked_under_its_whole_name():
         wish.read("a map, mark Sumatra, source USGS", twice)
     assert wish.read("a map, mark the 2012 Sumatra, source USGS", twice).marks == [{"x": "2012", "name": "Sumatra"}]
     assert t.columns
+
+
+def test_the_small_words_are_these_and_no_others():
+    """A word more in this list is a word that is left out in silence: ask what it could mean before you add one."""
+    assert " ".join(sorted(wish.SMALL)) == (
+        "a also an and are as at be can chart charts could create diagram display draw drawing drawn draws for from give graph graphs here "
+        "i in is it its let make makes me my of on our picture please plot see show showing shown shows thanks that the them then there these they this those us use using was we were will with you your"
+    )
+    assert " ".join(sorted(wish.SMALL_IN_MARK)) == "a also an and at for in of on please that the then with"
+
+
+MORE = {
+    "codes": "country,GDP\nDE,4\nUS,9\nIT,2\nFR,3\nPE,1\n",
+    "uk": "year,UK,US\n" + "".join(f"{y},{y % 7},{y % 5}\n" for y in range(1990, 2025)),
+    "areas": "Country or Area,Population\nPeru,33\nChad,17\nItaly,59\n",
+    "lows": "year,high,low\n2001,5,1\n2002,6,0.5\n2003,4,2\n",
+    "rates": "year,births,deaths,birth rate,death rate\n2001,5,1,2,3\n2002,6,2,2,3\n2003,4,3,2,3\n",
+    "growth": "country,GDP per capita,GDP growth (%),population density\nPeru,3,1,2\nChad,2,1,2\n",
+    "total": "country,v\nPeru,3\nChad,2\nWorld total,5\n",
+    "sigma": "country,v\nPeru,3\nChad,2\n\u03a3,5\n",
+    "alphabet": "month,rain\nApril,3\nAugust,4\nDecember,5\nFebruary,6\nJanuary,3\n",
+    "monthly": "date,rain\n" + "".join(f"{(dt.date(2020 + (k + 1) // 12, (k + 1) % 12 + 1, 1) - dt.timedelta(1))},{k % 5}\n" for k in range(18)),
+    "hills": "elevation,cost\n1000,1\n1100,2\n1200,3\n",
+    "one_to_twelve": "month,rain\n" + "".join(f"{m},{m % 5}\n" for m in range(1, 13)),
+}  # fmt: skip
+TABLES |= MORE
+
+
+@pytest.mark.parametrize(
+    "name, text",
+    [
+        *(("lands", t) for t in ("mark Peru and Italy, bar Germany", "mark the highest, bar Germany", "mark Peru, the record", "mark Peru with a line", "mark most countries", 'mark Peru and the country called "Germany"', "GDP, source World Bank and Germany", "countries with GDP")),
+        *(("years", t) for t in (
+            "mark 2003 as a record year", "mark 2010 with a line", "mark 2003, the highest so far", "mark 2010 until 2015", "mark the highest and the last 5 years",
+            "mark the last and the first 10 years", "mark 2018 and the years after 2015", "mark the highest and the years since 2010", "rain since 10 years",
+            "rain after 5 years", "mark the highest since 10 years", "rain in the 1900s", "rain in the 2000s", "rain of the last century", "rain as a table", "make a table",
+            "rain in numbers", "rain with the values on the bars", "rain as bars and show the numbers", "show all the values of rain", "rain with a decimal comma",
+            "year on year change", "the rain year on year", "mark the highest in this year", "mark the highest in 2020", "mark most years", "mark the last years", "mark the first years and 2010",
+            "mark the highest values", "mark the two highest and lowest", 'mark 1998 and 2010 as "dry"', "rain in the US", 'rain as "without 2020"', "in the 1990s, the last 10 years",
+            "with grid and legend in bold", "rain with labels", "just 2020", "rain, source NASA Reversed", "rain, source unknown", "rain, source TBD", "rain, the source is wrong", "rain, source NASA, Style v2")),
+        ("codes", "gdp of us"), ("codes", "gdp, mark fr, it and de"), ("codes", "gdp, mark de and us"), ("uk", "show uk and us"),
+        ("areas", "population per area"), ("lows", "the record low"), ("lows", "the record so far of the low"), ("rates", "birth and death rate"),
+        ("growth", "GDP"), ("growth", "population"), ("total", "mark the highest"), ("total", "the record so far"), ("total", "mark the last"), ("sigma", "mark the highest"),
+        ("alphabet", "mark the last"), ("monthly", "daily rain"), ("hills", "cost per year"), ("hills", "cost of the last 300 years"), ("one_to_twelve", "mark 3 months"),
+        ("people", "births and deaths, mark 1995 in deaths"), ("people", "births and deaths; use births"), ("people", "births, !deaths"), ("people", "births, - deaths"),
+        ("people", 'births and a line titled "deaths"'), ("people", "show the years with up to 2000 births"), ("people", "births of the years with between 1995 and 2005 deaths"),
+        ("people", "births, rate"), ("quakes", "a map, mark Alaskan"),
+    ],
+)  # fmt: skip
+def test_what_somebody_else_found_is_asked_about(name, text):
+    """Requests of a reader who tried to be misunderstood: each of these was drawn as something else."""
+    text = text if "source" in text else f"{text}, source NASA"
+    assert read(name, text) is None
+
+
+@pytest.mark.parametrize(
+    "name, text, want, marks",
+    [
+        ("uk", "show the US", {"y": ["US"]}, []),
+        ("codes", 'mark "US" and DE', {}, ["US", "DE"]),
+        ("codes", "show us the gdp, mark FR", {}, ["FR"]),
+        ("monthly", "monthly rain of the last 3 months", {"from": "2021-04-30"}, []),
+        ("monthly", "rain of the first 3 months", {"to": "2020-03-31"}, []),
+        ("people", "both births and deaths", {"y": ["births", "deaths"]}, []),
+        ("people", "births and deaths, mark 1995 births", {"y": ["births", "deaths"]}, ["1995"]),
+        ("years", "only mark 2003", {}, ["2003"]),
+        ("years", "mark the year with the most rain", {}, [str(max(range(1990, 2025), key=lambda y: (y * 7) % 41))]),
+        ("years", "rain with 1 decimal place", {"decimals": 1}, []),
+        ("years", "show the numbers of this file as bars", {"kind": "bars"}, []),
+        ("quakes", "a map, mark the 1964 Alaska", {}, ["1964"]),
+    ],
+)  # fmt: skip
+def test_and_what_is_clear_is_drawn(name, text, want, marks):
+    doc, got = read(name, f"{text}, source NASA")
+    assert want.items() <= doc.items() and [m["x"] for m in got] == marks

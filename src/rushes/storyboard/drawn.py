@@ -22,6 +22,7 @@ from ..caption_band import band_of
 from ..scenes import make as M
 from ..scenes import numbers, plan
 from ..scenes import say as Y
+from ..trims import is_filler
 from ..util import log
 from .board import spell
 from .edits import resolve
@@ -61,6 +62,7 @@ def scenes_of(
     film = (int(profile.get("render.width") or size[0]), int(profile.get("render.height") or size[1]))
     band = band_of(profile, *film) if captions else None
     strip, text_px = band.y if band else None, float(profile.get("qa.min_text_px") or 30.0)
+    rate = float(profile.get("render.fps") or fps)
     alike = abs(film[0] / film[1] - size[0] / size[1]) < 0.01
     floor = strip if alike else (TALL_FLOOR if tall else FLOOR) if captions else None
     out: list[dict] = []
@@ -88,7 +90,7 @@ def scenes_of(
             look,
             *frame,
             text_px,
-            fps,
+            fps if data is None else rate,
             *_table(take, data),
         )
         if isinstance(score, str):
@@ -96,7 +98,7 @@ def scenes_of(
                 why[s.entry] = score
             continue
         at = round(s.t0 - part["from"], 3)
-        row = {"part": part["id"], "at": at, "dur": round(score["frames"] / fps, 3), "score": score}
+        row = {"part": part["id"], "at": at, "dur": round(score["frames"] / score["fps"], 3), "score": score}
         if data is not None:
             row["entry"] = s.entry
         elif films is not None:
@@ -162,7 +164,7 @@ def _spoken(doc: dict, said: dict[str, dict], parts: Sequence[dict]) -> tuple[li
         clock = p["from"]
         for a, b in p["spans"]:
             for text, t0, t1 in (said.get(p["id"]) or {}).get("words", []):
-                if a <= (t0 + t1) / 2 < b:
+                if a <= (t0 + t1) / 2 < b and not is_filler(Y.bare(str(text))):  # no scene stands on an "um", as in the build
                     x = clock + max(t0, a) - a
                     words.append(Y.Word(x, max(x + 0.02, clock + min(t1, b) - a), spell(text, spelling)))
                     took.append((float(t0), file[p["id"]]))

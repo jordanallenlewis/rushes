@@ -273,6 +273,46 @@ def test_a_model_cannot_change_what_was_asked_for(monkeypatch, change):
     assert who["by"] == "rules" and doc == rules
 
 
+MAP = b"year,lat,lon,mag,place\n1950,1,1,8.0,Assam\n1960,-39,-73,8.1,Valdivia\n1960,-38,-74,9.5,Concepcion\n1964,61,-147,9.2,Alaska\n"
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"marks": [{"x": "1960", "name": "Concepcion"}]}, {"lon": "mag"}, {"lat": "lon"}, {"name": "mag"}, {"trail": True},
+        {"note": "Source: the World Bank"}, {"note": "Data: a serious institute"}, {"title": "Data by the Met Office"},
+    ],
+)  # fmt: skip
+def test_a_model_cannot_move_a_place_or_name_a_source_elsewhere(monkeypatch, change):
+    t, said = T.parse("a.csv", MAP), timed(CASES["bars"]["text"])
+    ask = "a map of the mag, mark Valdivia, source USGS"
+    rules = write.by_rule(ask, t, said)
+    _answers(monkeypatch, {**rules, "title": "They shake"})
+    assert write.write({}, ask, t, said)[1]["by"] == "model"
+    _answers(monkeypatch, {**rules, "title": "They shake", **change})
+    doc, who = write.write({}, ask, t, said)
+    assert who["by"] == "rules" and doc == rules
+
+
+def test_a_model_points_out_nothing_nobody_asked_for(monkeypatch):
+    t, said = table("temperature.csv"), timed(CASES["bars"]["text"])
+    rules = write.by_rule("bars, source NASA", t, said)
+    _answers(monkeypatch, {**rules, "marks": [{"x": 2010, "label": "a flood killed many", "word": "warmest"}]})
+    assert write.write({}, "bars, source NASA", t, said) == (
+        rules,
+        {"by": "rules", "why": write.write({}, "bars, source NASA", t, said)[1]["why"]},
+    )
+
+
+@pytest.mark.parametrize("unit, kept", [("0", False), (" NASA", False), (" bars", False), (" 2024", False), (" mm", True)])
+def test_a_unit_comes_from_the_file(monkeypatch, unit, kept):
+    t, said = T.parse("a.csv", b"year,rain (mm)\n2022,3\n2023,5\n2024,9\n"), timed(CASES["bars"]["text"])
+    ask = "rain as bars, mark 2024, source NASA"
+    _answers(monkeypatch, {**write.by_rule(ask, t, said), "unit": unit})
+    doc, who = write.write({}, ask, t, said)
+    assert who["by"] == "model" and ("unit" in doc) == kept
+
+
 def test_a_unit_is_no_part_of_a_word(monkeypatch):
     words = timed(CASES["bars"]["text"])
     _answers(monkeypatch, {**write.by_rule(ASK, table("temperature.csv"), words), "unit": " g"})  # of "change"
