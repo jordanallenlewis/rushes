@@ -20,7 +20,8 @@ from .contract import RushesError
 from .exposure_match import clock
 
 OVER_S = 0.3  # s of a stretch that may still play under a sentence that stays, before it is worth saying
-_TIME = re.compile(r"(?:(?:(\d+):)?(\d+):)?(\d+(?:\.\d+)?)")
+SHORTEST_S = 0.008  # less than a frame at any rate: nothing would leave the video
+_TIME = re.compile(r"(?:(?:(\d{1,3}):)?(\d{1,5}):)?(\d{1,7}(?:\.\d{1,9})?)")  # no recording runs for years
 
 
 def _seconds(text: str) -> float | None:
@@ -32,7 +33,7 @@ def stretch(text: str) -> tuple[float, float]:
     """``0:05-0:12.5`` (or plain seconds, or with hours) as two times of the recording."""
     first, dash, last = text.partition("-")
     a, b = _seconds(first), _seconds(last) if dash else None
-    if a is None or b is None or a >= b:
+    if a is None or b is None or b - a < SHORTEST_S:
         raise RushesError(
             "usage",
             f"{text!r} is not a stretch of the recording",
@@ -59,7 +60,7 @@ def leave_out(take: Path, sentences: list[dict], text: str, by: str, *, length: 
     a, b = stretch(text)
     if length is not None and a >= length:
         raise RushesError("usage", f"the recording ends at {clock(length)}", fix="give a stretch before that")
-    b = min(b, length) if length is not None else b
+    b = max(a + SHORTEST_S, min(b, length)) if length is not None else b
     state, history = edit_log._update(take, read_only=dry)  # a hand edit is recorded first: it is a change like any other
     before = edit_log.file_part(state["entries"])
     doc = edit_log.document(before, edit_log.emptied(history["operations"], state))

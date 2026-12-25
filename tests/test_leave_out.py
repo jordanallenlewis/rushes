@@ -20,7 +20,9 @@ def test_a_stretch_is_written_as_people_write_times(text, want):
     assert stretch(text) == want
 
 
-@pytest.mark.parametrize("text", ["", "5", "12-5", "5-5", "a-b", "1-2-3"])
+@pytest.mark.parametrize(
+    "text", ["", "5", "12-5", "5-5", "a-b", "1-2-3", "0-0.0002", "1:00.001-1:00.002", "0-" + "9" * 400, "9" * 30 + ":00-1"]
+)
 def test_anything_else_is_refused_with_an_example(text):
     with pytest.raises(RushesError) as e:
         stretch(text)
