@@ -1,0 +1,1 @@
+A computer clock that jumps no longer costs anything: a project deleted while the clock stood in the past keeps its week in the trash, the trash is not emptied in the first day after the clock was set, version 3 of a style stays version 3, and no step is shown as finished in less than no time.

@@ -203,7 +203,7 @@ def _connection_failure(error: BaseException) -> bool:
 
 def _mark_unreachable(base: str) -> None:
     with _LOCK:
-        _UNREACHABLE[base] = time.time()
+        _UNREACHABLE[base] = time.monotonic()
         _PROBES.pop(base, None)
 
 
@@ -455,7 +455,7 @@ def probe(settings: dict[str, Any], *, fresh: bool = False, deadline: float | No
     base = endpoint(settings)
     if not base:
         raise WanGPError("no WanGP URL configured (url or base_url_env)")
-    now = time.time()
+    now = time.monotonic()
     with _LOCK:
         hit = _PROBES.get(base)
         if hit and not fresh and now - hit[0] < PROBE_TTL_S:
@@ -471,7 +471,7 @@ def probe(settings: dict[str, Any], *, fresh: bool = False, deadline: float | No
         "capabilities": sorted(cap.value for cap, task in TASKS.items() if task in tasks),
     }
     with _LOCK:
-        _PROBES[base] = (time.time(), info)
+        _PROBES[base] = (time.monotonic(), info)
     return info
 
 
@@ -499,7 +499,7 @@ class WanGPProvider(Provider):
             return False
         with _LOCK:
             failed = _UNREACHABLE.get(base)
-        return not (failed and time.time() - failed < UNREACHABLE_TTL_S)
+        return not (failed and time.monotonic() - failed < UNREACHABLE_TTL_S)
 
     def generate(self, request: Request) -> Generated:
         settings = request.settings

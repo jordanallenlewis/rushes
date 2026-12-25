@@ -2767,7 +2767,11 @@ def build_app(cfg: Config) -> Starlette:
     else:
         routes.append(Route("/", placeholder))
 
+    clock = ClockWatch()
+
     def cleanup() -> None:
+        if not clock.right():
+            return  # the next look is in an hour
         empty_trash(root)
         # A new take can have a partial upload before it has a _rushes folder.
         with contextlib.suppress(OSError):
@@ -2814,6 +2818,27 @@ def build_app(cfg: Config) -> Starlette:
     app.add_middleware(Gate, going=going, refuse=lambda: _err("serve", "locked", RESTARTS, "wait a moment, then try again", 503))
     app.add_middleware(Guard, cfg=cfg)
     return app
+
+
+class ClockWatch:
+    """Whether the computer's clock may be trusted to say that something is a week old. For ``HOLD_S`` after somebody or
+    something set it by more than a minute, it may not: a clock that is wrong for an hour must not empty the trash."""
+
+    HOLD_S = 86400.0
+
+    def __init__(self) -> None:
+        from .. import copies  # noqa: PLC0415
+
+        self._wall, self._steady, self._jump = lambda: copies.wall(), lambda: copies.steady(), copies.JUMP_S
+        self._ahead, self._hold = self._wall() - self._steady(), 0.0
+
+    def right(self) -> bool:
+        steady = self._steady()
+        ahead = self._wall() - steady
+        if abs(ahead - self._ahead) > self._jump:
+            self._hold = steady + self.HOLD_S
+        self._ahead = ahead
+        return steady >= self._hold
 
 
 def empty_trash(root: Path) -> int:

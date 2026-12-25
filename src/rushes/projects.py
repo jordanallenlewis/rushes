@@ -214,6 +214,13 @@ def _move(src: Path, dst: Path, again: Callable[[], None] | None = None) -> None
         raise RushesError("locked", e.said, fix=e.fix) from e
 
 
+def _not_before(folders: list[Path]) -> float:
+    """Now, but never earlier than the last work in ``folders``: a clock that stands in the past (an empty battery) would
+    date a delete years back, and the trash would be emptied the moment the clock is right again."""
+    worked = [f.stat().st_mtime for od in folders for f in (od / "state.json", od) if f.exists()]
+    return max([time.time(), *worked])
+
+
 def delete(take: Path, profiles: list[str], *, permanent: bool = False, dry_run: bool = False, now: float | None = None) -> dict:
     """Move each project to the take's trash (``permanent``: delete it now, no undo). All or nothing: a missing project
     or one that is running refuses the whole call, and every project is moved out under its held run lock, the moves
@@ -223,7 +230,7 @@ def delete(take: Path, profiles: list[str], *, permanent: bool = False, dry_run:
     if not profiles:
         raise RushesError("usage", "no project named", fix="pass -p <profile> (repeatable) or --all")
     folders = [run_folder(take, p) for p in dict.fromkeys(profiles)]
-    t = time.time() if now is None else now
+    t = _not_before(folders) if now is None else now
     trash = take / "_rushes" / TRASH_DIR
     moved: list[tuple[Path, Path, dict]] = []
     with _held(take, folders):

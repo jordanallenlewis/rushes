@@ -1163,7 +1163,7 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
     ctx._shared.setdefault("ran", set()).add(st.name)
     overlays.clear(ctx, st.name)  # the stage registers its overlays afresh: one it no longer places vanishes
     before = _snapshot(ctx)
-    t = time.time()
+    t = time.monotonic()  # what a step took, whatever is done to the clock meanwhile
     recorder = ctx._shared.get("utilization_recorder")
     if recorder is not None:
         recording, _ = _utilization_call(ctx, recorder, "stage_start", st.name)
@@ -1189,7 +1189,7 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
         ok, err, info = False, str(e), {"kind": e.envelope_kind, "fix": e.fix, **failure_fields(st.name, e.envelope_kind, e)}
     except KeyboardInterrupt:  # Ctrl-C: record it (never leave "running" behind), then let the CLI report it
         ctx.stage = None
-        mark(ctx, st.name, "failed", key=None, secs=round(time.time() - t, 1), error="interrupted", kind="interrupted")
+        mark(ctx, st.name, "failed", key=None, secs=round(time.monotonic() - t, 1), error="interrupted", kind="interrupted")
         raise
     except Exception as e:  # noqa: BLE001
         ok, err, info = (
@@ -1208,7 +1208,7 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
         ctx.stage = None
         if recorder is not None:
             _utilization_call(ctx, recorder, "stage_end", st.name)
-    secs = round(time.time() - t, 1)
+    secs = round(time.monotonic() - t, 1)
     if cancelled(ctx):  # the run was interrupted while this stage worked: nothing of it is kept or announced
         mark(ctx, st.name, "failed", key=None, secs=secs, error="interrupted", kind="interrupted")
         return False

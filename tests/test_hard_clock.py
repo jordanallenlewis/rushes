@@ -1,0 +1,114 @@
+"""A clock that jumps: a battery that is empty, a computer that asks the time after it starts, a person who sets it."""
+
+from __future__ import annotations
+
+import time
+
+import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
+
+from rushes import copies, profile_history, projects
+from rushes.pipeline import Ctx, load_state, run_stage
+from rushes.profiles import load
+
+DAY = 86400.0
+
+
+class Clock:
+    def __init__(self, monkeypatch):
+        self.shift, real = 0.0, time.time
+        monkeypatch.setattr(time, "time", lambda: real() + self.shift)
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    return Clock(monkeypatch)
+
+
+@pytest.mark.parametrize("jump", [-3600.0, 3600.0, -50 * 365 * DAY])
+def test_a_step_never_takes_less_than_nothing_or_a_year(tmp_path, clock, jump):
+    from rushes.pipeline import Stage
+
+    (tmp_path / "take").mkdir()
+    ctx = Ctx(take=tmp_path / "take", outdir=tmp_path / "run", profile=load("talking-head", hardware="cpu"))
+
+    def work(ctx: Ctx) -> None:
+        clock.shift = jump
+
+    step = Stage("plan", work, reads=[], inputs=[], outputs=[], summary="", module="rushes.stages.plan")
+    assert run_stage(ctx, step)
+    assert 0 <= load_state(ctx)["stages"]["plan"]["secs"] < 60
+
+
+@settings(max_examples=40, deadline=None)
+@given(shifts=st.lists(st.integers(-3 * 86400, 3 * 86400), min_size=2, max_size=6))
+def test_version_three_of_a_style_stays_version_three(tmp_path_factory, shifts):
+    """``name@3`` counts the saved versions in the order they were made, whatever the clock said."""
+    file = tmp_path_factory.mktemp("styles") / "mine.toml"
+    with pytest.MonkeyPatch.context() as mp:
+        real = time.gmtime
+        for k, shift in enumerate(shifts):
+            file.write_text(f"# {k}\n")
+            mp.setattr(time, "gmtime", lambda s=None, d=shift: real((time.time() if s is None else s) + d))
+            profile_history.snapshot(file, "test")
+        made = [profile_history.version_file(file, n + 1).read_text() for n in range(len(shifts))]
+    assert made == [f"# {k}\n" for k in range(len(shifts))]
+
+
+def _project(tmp_path):
+    take = tmp_path / "take"
+    run = take / "_rushes" / "talking-head"
+    run.mkdir(parents=True)
+    (run / "state.json").write_text("{}")
+    return take
+
+
+def test_a_project_deleted_while_the_clock_stood_in_the_past_keeps_its_week(tmp_path, clock):
+    take = _project(tmp_path)
+    clock.shift = 1000.0 - time.time()  # 1970
+    projects.delete(take, ["talking-head"])
+    clock.shift = 0.0  # the computer asked for the time
+    assert projects.purge(take)["removed"] == [] and len(projects.trash_list(take)) == 1
+    clock.shift = 8 * DAY
+    assert len(projects.purge(take)["removed"]) == 1
+
+
+def test_the_trash_waits_a_day_after_the_clock_was_set(monkeypatch):
+    pytest.importorskip("starlette")
+    from rushes.serve.app import ClockWatch
+
+    at = {"wall": 1e9, "steady": 0.0}
+    monkeypatch.setattr(copies, "wall", lambda: at["wall"])
+    monkeypatch.setattr(copies, "steady", lambda: at["steady"])
+
+    def later(seconds: float, jump: float = 0.0) -> None:
+        at["steady"] += seconds
+        at["wall"] += seconds + jump
+
+    watch = ClockWatch()
+    assert watch.right()
+    later(3600)
+    assert watch.right()  # an hour is an hour
+    later(3600, jump=30 * DAY)
+    assert not watch.right()
+    later(3600, jump=-30 * DAY)  # put right again: another day
+    assert not watch.right()
+    later(DAY - 60)
+    assert not watch.right()
+    later(120)
+    assert watch.right()
+
+
+def test_a_server_that_did_not_answer_is_asked_again_after_the_clock_went_back(monkeypatch, clock):
+    from rushes.generate import wangp
+
+    settings_ = {"url": "http://127.0.0.1:9"}
+    monkeypatch.setitem(wangp._UNREACHABLE, wangp.endpoint(settings_), 0.0)  # noqa: SLF001
+    steady = [0.0]
+    monkeypatch.setattr(time, "monotonic", lambda: steady[0])
+    wangp._UNREACHABLE[wangp.endpoint(settings_)] = 0.001  # noqa: SLF001
+    provider = wangp.WanGPProvider()
+    assert not provider.available(settings_)
+    clock.shift, steady[0] = -7200.0, wangp.UNREACHABLE_TTL_S + 1
+    assert provider.available(settings_)
