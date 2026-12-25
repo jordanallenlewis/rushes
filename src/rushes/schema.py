@@ -744,6 +744,20 @@ SPEC: dict[str, dict[str, tuple]] = {
         "compress": (B, "Gentle speech leveller (2:1) before loudness normalisation.", {}),
         "deess": (B, "ffmpeg deesser on the voice.", {}),
         "music": (S, "Path to a music bed (licence recorded in the take's manifest); empty = none.", {}),
+        "music_start_s": (
+            F,
+            "Where in your own music (audio.music) or a generated bed the music starts (s). -1 = at its beginning, or where "
+            "sound.music_start says.",
+            {"minimum": -1, "maximum": 36000},
+        ),
+        "music_end": (
+            S,
+            "How your own music or a generated bed ends: fade = it plays on and fades out with the video; last_sentence = "
+            "it starts on the beat that puts its last hit just before the last sentence, so the video closes with the "
+            "music's own ending (without a clear hit, its last sound falls on the end of the video). Needs music longer "
+            "than the video.",
+            {"enum": ["fade", "last_sentence"]},
+        ),
         "music_duck_db": (F, "Music level under speech, in dB below the voice.", {"minimum": 0, "maximum": 40}),
         "music_generate": (
             S,
