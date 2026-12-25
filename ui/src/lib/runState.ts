@@ -47,11 +47,11 @@ export interface PhaseView {
   secs?: number | null;
 }
 
-// A stage cut short by a cancel or a restart is stopped, not failed, and one held for the storyboard waits: both show
-// as unfinished.
+// A stage cut short by a cancel or a restart is stopped, not failed, and one held for the storyboard or a sign-off waits:
+// all show as unfinished.
 function stageStatus(stage: StageView | undefined): StageStatus {
   if (!stage) return 'waiting';
-  return stage.status === 'failed' && (stage.error?.kind === 'interrupted' || waitsForBoard(stage.error)) ? 'waiting' : stage.status;
+  return stage.status === 'failed' && (stage.error?.kind === 'interrupted' || waitsForBoard(stage.error) || (stage.name === 'render' && waitsForSignoff(stage.error))) ? 'waiting' : stage.status;
 }
 
 export function phases(r: RunView, lastSecs: Record<string, number> = {}): PhaseView[] {
@@ -109,10 +109,10 @@ export type Tone = 'running' | 'success' | 'warning' | 'danger' | 'info' | 'neut
 export interface NeedsYou {
   title: string;
   covers: string;
-  /** null: the storyboard waits for the person, not a sign-off. */
+  /** The part to sign off next; null when that is not known (yet), or when `board` says what comes next. */
   group: SignoffGroupName | null;
-  /** The storyboard waits: whether there is one to open, it has to be made first, or it was approved since and
-   * the video can be built. */
+  /** The storyboard waits: whether there is one to open, or it has to be made first. `build`: it was approved since, or
+   * every part was signed, and the video can be made. */
   board?: 'open' | 'make' | 'build';
   steps: { group: SignoffGroupName; label: string; state: 'signed' | 'current' | 'next' | 'stale' }[];
 }
@@ -160,12 +160,15 @@ const GROUP_COVERS: Record<SignoffGroupName, string> = {
   package: 'the graphics, captions and chapter names',
 };
 
-function signoffNeed(signoff: SignoffStatus | null): NeedsYou | null {
-  if (!signoff) return null;
+const build = (title: string): NeedsYou => ({ title, covers: 'The video can be made now.', group: null, board: 'build', steps: [] });
+function signoffNeed(signoff: SignoffStatus | null, signed: boolean): NeedsYou {
+  if (signed) return build(ALL_SIGNED);
+  // which part comes next has not come yet, or cannot be read
+  if (!signoff?.groups.length) return { title: 'Waiting for your sign-off', covers: 'Look at the edit and sign it off, then it goes on.', group: null, steps: [] };
   const order: SignoffGroupName[] = ['cut', 'look', 'package'];
   const groups = [...signoff.groups].sort((a, b) => order.indexOf(a.group) - order.indexOf(b.group));
   const target = groups.find((group) => group.state !== 'signed');
-  if (!target) return null;
+  if (!target) return build(ALL_SIGNED);
   let seen = false;
   const steps = groups.map((group) => {
     let state: 'signed' | 'current' | 'next' | 'stale';
@@ -316,11 +319,15 @@ function capitalize(text: string): string {
 
 // The one-run signoff flag does not change the saved profile returned by signoff status.
 // Only a held render or an explicit sign-off error proves the gate actually stopped this run.
-function signoffHold(r: RunView, signoff: SignoffStatus | null, held: boolean): NeedsYou | null {
+function signoffHold(r: RunView, signoff: SignoffStatus | null, held: boolean, signed: boolean): NeedsYou | null {
   if (!r.ended || r.ok !== false || (r.failed && r.failed !== 'render')) return null;
-  const gate = [r.endError, r.stages.render?.error].some(e =>
-    e?.kind === 'signoff' || (e?.kind === 'gate_failed' && /review\.signoff|sign[- ]off/i.test(e.message)));
-  return gate || (held && r.failed === 'render') ? signoffNeed(signoff) : null;
+  const gate = [r.endError, r.stages.render?.error].some(waitsForSignoff);
+  return gate || (held && r.failed === 'render') ? signoffNeed(signoff, signed) : null;
+}
+export const ALL_SIGNED = 'All signed';
+/** The render was held because cut, look and package are not all signed (review.signoff). */
+export function waitsForSignoff(e: { kind?: string; message?: string } | null | undefined): boolean {
+  return e?.kind === 'signoff' || (e?.kind === 'gate_failed' && /review\.signoff|sign[- ]off/i.test(e.message ?? ''));
 }
 
 /** The step was held because a person has not approved the storyboard yet (review.storyboard). Runs of Rushes up to 0.4
@@ -334,7 +341,7 @@ function boardHold(r: RunView, hasBoard?: boolean, approved = false): NeedsYou |
   if (!r.ended || r.ok !== false) return null;
   const error = r.order.map((name) => r.stages[name]?.error).find(waitsForBoard) ?? (waitsForBoard(r.endError) ? r.endError : null);
   if (!error) return null;
-  if (approved) return { title: 'The storyboard is approved', covers: 'The video can be made now.', group: null, board: 'build', steps: [] };
+  if (approved) return build('The storyboard is approved');
   const board = (hasBoard ?? !NO_BOARD.test(error.message)) ? 'open' : 'make';
   // what the run said is from when it stopped: a storyboard can have been made since
   const covers = board === 'make' ? 'There is no storyboard yet. It comes first, before anything heavy starts.'
@@ -380,8 +387,8 @@ export function summarize(i: {
   master?: boolean;
   /** Whether a storyboard was made; undefined when that is not known. */
   hasBoard?: boolean;
-  /** The storyboard was approved after the run stopped for it. */
-  boardApproved?: boolean;
+  /** What the run stopped for and was approved or signed since. */
+  ready?: 'storyboard' | 'signoff';
   /** The id in the events of the run that is going; null while it has written none. */
   activeRun?: string | null;
   /** How the project list says it stands, for a run whose events do not come. */
@@ -397,7 +404,7 @@ export function summarize(i: {
   const r = i.active && i.r.ended && i.activeRun !== undefined && !own ? emptyRun() : i.r;
   // A failure seen in this run's own events outranks an older interruption read from persisted status.
   const failure = makeFailure(r, i.lastSecs, i.master);
-  const hold = boardHold(r, i.hasBoard, i.boardApproved) ?? signoffHold(r, i.signoff, !!i.renderHeld);
+  const hold = boardHold(r, i.hasBoard, i.ready === 'storyboard') ?? signoffHold(r, i.signoff, !!i.renderHeld, i.ready === 'signoff');
   let kind: RunKind;
   let needsYou: NeedsYou | null = null;
   if (hold) {

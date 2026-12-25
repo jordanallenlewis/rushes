@@ -2,7 +2,6 @@
 
 import json
 import shutil
-import time
 from pathlib import Path
 
 import pytest
@@ -43,7 +42,8 @@ def approve_cli(run, action="approve"):
 def edit(run, entry, to, op):
     from rushes import edit_log
 
-    row = {"schema": edit_log.SCHEMA, "op": op, "by": "person", "at": "2026-01-01T00:00:00Z", "set": [{"entry": entry, "to": to}]}
+    change = {"entry": entry, "drop": True} if to is None else {"entry": entry, "to": to}
+    row = {"schema": edit_log.SCHEMA, "op": op, "by": "person", "at": "2026-01-01T00:00:00Z", "set": [change]}
     edit_log.record(run.take, [row], lambda *_: None)
 
 
@@ -250,8 +250,8 @@ def test_a_run_that_waits_did_not_fail(sample_run, capsys, started, monkeypatch)
     assert "failed" not in json.loads(capsys.readouterr().out)["error"]["message"]
 
 
-def test_a_board_changed_after_its_approval_waits_again(sample_run, capsys, started):
-    from rushes.project_desk import board_approved, waits_for
+def test_a_board_changed_after_its_approval_waits_until_it_is_the_approved_one_again(sample_run, capsys, started, tmp_path):
+    from rushes.project_desk import ready, show, waits_for
 
     run = sample_run.take / "_rushes" / PROF
     run.parent.mkdir(exist_ok=True)
@@ -261,11 +261,26 @@ def test_a_board_changed_after_its_approval_waits_again(sample_run, capsys, star
     )
     board(here, capsys)
     assert go(here, capsys)[0] == 6
-    time.sleep(1.1)  # the times in state.json are whole seconds
     assert approve_cli(here) == 0
     stages = load_state(ctx_of(here))["stages"]
-    assert board_approved(stages, run) and waits_for(stages, run) is None
+    assert ready(stages, run) == "storyboard" and waits_for(stages, run) is None
     a = approve.load(run)["parts"][0]
     t1 = next(w[2] for w in a["words"][1:] if w[2] - a["t0"] > 0.6)
     edit(here, f"beats/{a['id']}/end", {"t1": t1}, "one")
-    assert not board_approved(stages, run) and waits_for(stages, run) == "storyboard"
+    assert ready(stages, run) is None and waits_for(stages, run) == "storyboard"
+
+    # the build is held for that change, then the change is taken back: what was approved is what is there again
+    assert go(here, capsys)[0] == 6
+    stages = load_state(ctx_of(here))["stages"]
+    assert waits_for(stages, run) == "storyboard"
+    edit(here, f"beats/{a['id']}/end", None, "two")
+    assert waits_for(stages, run) is None and ready(stages, run) == "storyboard"
+    got = show(here.take, ctx_of(here).profile, run)
+    assert got["storyboard"]["state"] == "approved" and got["stopped"] is None and "Run it" in got["next"]
+    # the same project in a folder of its own choice (--out)
+    out = shutil.copytree(run, tmp_path / "elsewhere")
+    assert show(here.take, ctx_of(here).profile, out)["stopped"] is None
+    # an approval that was cut off while it was written approves nothing
+    whole = (run / approve.FILE).read_text()
+    (run / approve.FILE).write_text(whole[: len(whole) // 2])
+    assert waits_for(stages, run) == "storyboard" and ready(stages, run) is None

@@ -110,8 +110,9 @@ class Jobs:
         with job.lock:
             job.result, job.ended = (env, text), time.monotonic()
             if job.state != "stopped":
-                held = "held" in ((env.get("data") or {}).get("stages") or {}).values()
-                board = (env.get("error") or {}).get("kind") == "needs_answer"
+                error = env.get("error") or {}
+                held = ((env.get("data") or {}).get("stages") or {}).get(error.get("stage")) == "held"  # not an older hold
+                board = error.get("kind") == "needs_answer"
                 waits = "waits for the storyboard" if board else "waits for sign-off" if held else "failed"
                 job.state = "done" if env.get("ok") else waits
 

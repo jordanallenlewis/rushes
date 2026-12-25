@@ -1348,6 +1348,7 @@ def _signoff_gate(ctx: Ctx) -> bool:
         return True
     mark(ctx, "render", "held", error=err.message, kind=err.kind, fix=err.fix)
     log(f"render: held: {err.message}")
+    ctx.events.error(err.kind, err.message, err.fix, title="Waiting for your sign-off", detail=err.message)
     return False
 
 

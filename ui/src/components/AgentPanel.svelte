@@ -72,7 +72,7 @@
   // person takes back into their own hands is asked at any level.
   const strategy = $derived(s.board?.strategy ?? null);
   const boardAsks = $derived.by((): Decision[] => {
-    if (!strategy || summary.needsYou?.group || !canWrite || s.board?.busy) return [];
+    if (!strategy || (summary.needsYou && !summary.needsYou.board) || !canWrite || s.board?.busy) return [];
     const by = new Map(strategy.decisions.map(d => [d.id, d]));
     const mine = s.board?.reopened;
     const ids = [...(mine ? [mine] : []), ...(strategy.ask[autonomy.level] ?? []).filter(id => id !== mine && !closed[id] && !waiting.includes(id))];
@@ -111,7 +111,11 @@
   const sentenceOf = (t: string) => t[0].toUpperCase() + t.slice(1) + (/[.!?]$/.test(t) ? '' : '.');
   const lower = (t: string) => (/^[A-Z][a-z]/.test(t) ? t[0].toLowerCase() + t.slice(1) : t);
   const nowLine = $derived.by((): { text: string; detail: string; waiting: boolean } | null => {
-    if (summary.needsYou) return { text: 'Waiting for you', detail: summary.needsYou.group ? `Sign off the ${summary.needsYou.group} to continue.` : 'Approve the storyboard to continue.', waiting: true };
+    if (summary.needsYou) {
+      const { group, board, title, covers } = summary.needsYou;
+      if (board === 'build') return { text: title, detail: covers, waiting: true };
+      return { text: 'Waiting for you', detail: group ? `Sign off the ${group} to continue.` : board ? 'Approve the storyboard to continue.' : covers, waiting: true };
+    }
     if (s.board?.busy) return { text: 'Making the storyboard', detail: '', waiting: false };
     if (summary.kind === 'paused') return { text: 'Paused', detail: 'Your work is saved.', waiting: true };
     if (!live) return null;

@@ -125,3 +125,11 @@ def test_a_build_that_waits_for_a_person_did_not_fail(jobs, monkeypatch, kind, s
     monkeypatch.setattr(tools, "call_tool", lambda *a, **k: env)
     it.start("rushes_run", dict(RUN))
     assert _until(it, "job-1", said)["state"] == said
+
+
+def test_a_build_that_fails_after_an_older_hold_has_failed(jobs, monkeypatch):
+    it = jobs("pass")
+    env = envelope("run", False, {"stages": {"render": "held", "cut": "failed"}}, RushesError("stage_failed", "x", stage="cut"))
+    monkeypatch.setattr(tools, "call_tool", lambda *a, **k: env)
+    it.start("rushes_run", dict(RUN))
+    assert _until(it, "job-1", "failed")["state"] == "failed"

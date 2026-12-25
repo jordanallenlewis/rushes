@@ -1,25 +1,31 @@
 // What changed between two looks at the runs and the paired devices, as notices. Pure.
 import type { NoticeInput } from './noticeModel';
 import { shortPaths } from './traceback';
-import { waitsForBoard } from './runState';
+import { waitsForBoard, waitsForSignoff } from './runState';
 import type { PairedWorker, Run } from './types';
 import { checkVerdict, type Verdict } from './verdict';
 
 export interface RunNews { run: Run; kind: 'done' | 'failed' | 'answer' }
 
+interface Ended { failed_checks?: unknown[]; master?: string | null; stages?: Record<string, string> }
+const dataOf = (run: Run): Ended | null => (run.envelope?.data as Ended | null | undefined) ?? null;
+
 /** The run stopped because it waits for a sign-off or for the storyboard (the same rule as runState.ts). */
 export function needsAnswer(run: Run): 'signoff' | 'storyboard' | null {
   const e = run.envelope?.error ?? null;
   if (!e) return run.exit_code === 6 ? 'storyboard' : null; // the exit code of its own, when nothing else came through
-  if (e.kind === 'signoff' || (e.kind === 'gate_failed' && /review\.signoff|sign[- ]off/i.test(e.message))) return 'signoff';
-  if (waitsForBoard(e as { title?: string }) || (e.kind === 'gate_failed' && /storyboard/i.test(e.message))) return 'storyboard';
-  return null;
+  if (waitsForBoard(e as { title?: string })) return 'storyboard';
+  // a step that failed waits for nobody, whatever its message is about: a final check compares with the storyboard too
+  const was = e.stage ? dataOf(run)?.stages?.[e.stage] : undefined;
+  if (e.stage === 'qa' || (was && was !== 'held')) return null;
+  if (waitsForSignoff(e)) return 'signoff';
+  return e.kind === 'gate_failed' && /storyboard/i.test(e.message) ? 'storyboard' : null;
 }
 
-/** What the final check said, when that is why the run failed. */
+/** What the final check said, when that is why the run failed. Other steps check their work too: then no video was made. */
 function failedChecks(run: Run): Verdict | null {
-  const data = run.envelope?.data as { failed_checks?: unknown[]; master?: string | null } | null | undefined;
-  return data?.failed_checks?.length ? checkVerdict({ failed: data.failed_checks.length, made: !!data.master }) : null;
+  const data = dataOf(run);
+  return run.envelope?.error?.stage === 'qa' && data?.failed_checks?.length ? checkVerdict({ failed: data.failed_checks.length, made: !!data.master }) : null;
 }
 
 /** How a run ended, beyond its state: what it waits for from a person, or what the final check said. */

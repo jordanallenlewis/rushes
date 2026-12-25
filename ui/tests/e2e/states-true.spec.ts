@@ -132,6 +132,22 @@ for (const [width, height] of [[1440, 900], [393, 852], [320, 568]] as const) {
       });
     }
 
+    test('a project whose parts are all signed can make its video: it is not broken and not done', async ({ page }) => {
+      await lay(page, { end: 'signed' });
+      await page.goto('#/');
+      const card = page.locator('article[data-take="sample-take"]');
+      await expect(card.getByTestId('project-status')).toHaveText('All signed');
+      await expect(card.getByRole('button', { name: 'Make the video', exact: true })).toBeVisible();
+      await page.goto(RUN);
+      await expect(page.locator('.status-strip h1')).toHaveText('All signed');
+      await expect(page.locator('.status-strip')).toContainText('The video can be made now.');
+      if (!phone) await expect(page.locator('.statusbar .state')).toHaveText('All signed');
+      expect(await page.locator('body').innerText()).not.toMatch(/\bfailed\b|stopped|went wrong|could not/i);
+      const start = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/run'));
+      await page.locator('.status-strip').getByRole('button', { name: 'Make the video' }).click();
+      expect((await start).postDataJSON()).not.toHaveProperty('from');
+    });
+
     // #372
     test('an error inside Rushes is one line and a way on; what the program said is one press away', async ({ page, context }) => {
       await context.grantPermissions(['clipboard-read', 'clipboard-write']);

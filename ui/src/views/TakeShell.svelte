@@ -179,14 +179,14 @@
   const paused = $derived(s.active?.state === 'paused');
   // steps were done, but the events that say how it ended have not come (yet): that is no project that never started
   const heard = $derived(s.heard && (!!run.run || s.conn === 'norun' || !Object.keys(s.status?.stages ?? {}).length));
-  const summary = $derived(summarize({ r: run, active: !!s.active, paused: !!paused, lastSecs: s.lastSecs, now, signoff: s.signoff, renderHeld: s.status?.stages.render?.status === 'held', stopped, videoSecs: s.duration || null, master: row?.master, hasBoard: row?.storyboard, boardApproved: row?.board_approved, heard, standing: s.heard && row && row.status !== 'none' ? runStatusText(row) : undefined, activeSince: s.active?.started, activeRun: s.active && !s.active.argv?.includes('draft') ? s.active.events_run : undefined }));
+  const summary = $derived(summarize({ r: run, active: !!s.active, paused: !!paused, lastSecs: s.lastSecs, now, signoff: s.signoff, renderHeld: s.status?.stages.render?.status === 'held', stopped, videoSecs: s.duration || null, master: row?.master, hasBoard: row?.storyboard, ready: row?.ready, heard, standing: s.heard && row && row.status !== 'none' ? runStatusText(row) : undefined, activeSince: s.active?.started, activeRun: s.active && !s.active.argv?.includes('draft') ? s.active.events_run : undefined }));
   const hasRun = $derived(!!run.run || !!s.status || run.ended);
   // #352: a run whose profile is not installed here shows, but nothing offers to run it again
   const readOnly = $derived(!!s.profileMissing);
   const answerFirst = $derived(shell.phone && offerAnswer(summary, blocking, readOnly));
   // Unsigned groups alone never mean the render is waiting.
   const awaitsBoard = $derived(!!summary.needsYou?.board && summary.needsYou.board !== 'build' && !onBoard);
-  const awaitsReview = $derived(!!summary.needsYou?.group);
+  const awaitsReview = $derived(!!summary.needsYou && !summary.needsYou.board);
   const accepted = $derived(summary.kind === 'done' && !!s.signoff?.groups.length && s.signoff.groups.every((group) => group.state === 'signed'));
   const modeLive = $derived(!!s.active || summary.kind === 'needs-you');
 
@@ -403,7 +403,8 @@
   {:else if summary.needsYou && !readOnly}
     <!-- the storyboard's own tab carries the mark: a second item with its name would say it twice (#236) -->
     {#if summary.needsYou.group}<button class="btn primary primary-control" disabled={busy} onclick={phoneAction}><Icon name="check" />Sign off</button>
-    {:else if !app.caps.storyboard}<button class="btn primary primary-control" onclick={() => app.go({ view: 'storyboard' })}><Icon name="grid" />Storyboard</button>{/if}
+    {:else if summary.needsYou.board === 'build'}<button class="btn primary primary-control" disabled={busy} onclick={() => startRun()}><Icon name="play" />Make the video</button>
+    {:else if summary.needsYou.board && !app.caps.storyboard}<button class="btn primary primary-control" onclick={() => app.go({ view: 'storyboard' })}><Icon name="grid" />Storyboard</button>{/if}
   {:else if live && !paused && !s.loadError}<button class="btn" disabled={busy} onclick={() => canPause ? control('pause') : cancelRun()}><Icon name={canPause ? 'pause' : 'stop'} />{canPause ? 'Pause' : 'Cancel'}</button>
   {:else if summary.kind === 'paused'}<button class="btn primary primary-control" disabled={busy} onclick={() => control('resume')}><Icon name="play" />Resume</button>
   {:else if summary.failure?.checks && app.route.view !== 'run'}<button class="btn primary primary-control" onclick={() => app.go({ view: 'run' })}><Icon name="octagon" />Checks</button>

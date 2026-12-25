@@ -3268,25 +3268,29 @@ def _updated(od: Path) -> float | None:
 
 def _standing(od: Path) -> dict:
     """How a run folder stands: ``status``; ``waits_for`` while it waits for a person (``storyboard`` or ``signoff``);
-    ``board_approved`` when the storyboard it waited for was approved since;
-    with ``failed``, whether it was ``interrupted`` (a cancel, a restart), and ``checks_failed``, how many checks the
-    finished video did not pass, when nothing else failed."""
+    ``ready`` with the same words once that person has done it and the video can be made; with ``failed``, whether it was
+    ``interrupted`` (a cancel, a restart), and ``checks_failed``, how many checks the finished video did not pass, when
+    nothing else failed. A video that is newer than the check that failed has not been checked: ``partial``."""
     p = _inside(od, "state.json")
     if p is None or not p.is_file():
         return {"status": "none"}
     try:
-        stages = jload(p).get("stages", {})
+        stages = project_desk.steps_of(jload(p))
     except (OSError, ValueError):
         return {"status": "none"}
-    if waits := project_desk.waits_for(stages, od):
-        return {"status": "waiting", "waits_for": waits}
-    ready = {"board_approved": True} if project_desk.board_approved(stages, od) else {}
-    if failed := [n for n, v in stages.items() if v.get("status") == "failed"]:
+    what, over = project_desk.hold(stages, od)
+    if what and not over:
+        return {"status": "waiting", "waits_for": what}
+    ready = {"ready": what} if what else {}
+    if failed := project_desk.failed_steps(stages):
         checks = stages["qa"].get("failed_checks") if failed == ["qa"] else None
         last = max(failed, key=lambda n: str(stages[n].get("at") or ""))
         cut_short = stages[last].get("kind") == "interrupted"
-        return {"status": "failed", "interrupted": cut_short} | ready | ({"checks_failed": len(checks)} if checks else {})
-    return {"status": "done" if (f := _inside(od, "out/master.mp4")) and f.is_file() else "partial"} | ready
+        count = {"checks_failed": len(checks)} if checks and isinstance(checks, list) else {}
+        return {"status": "failed", "interrupted": cut_short} | ready | count
+    unchecked = stages.get("qa", {}).get("status") == "failed"
+    made = (f := _inside(od, "out/master.mp4")) and f.is_file()
+    return {"status": "done" if made and not unchecked else "partial"} | ready
 
 
 async def _bounded_body(request: Request, limit: int, what: str, status: int = 400) -> bytes:

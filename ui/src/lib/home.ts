@@ -28,7 +28,7 @@ export function projectState(files: number, run: RunRow | undefined, status?: St
     return { kind: 'new', label: 'Not started', progress: null, action: { id: 'start', label: 'Start' } };
   }
   if (run.status === 'waiting') return { kind: 'waiting', label: runStatusText(run), progress: null, action: run.waits_for === 'signoff' ? { id: 'review', label: 'Review' } : { id: 'storyboard', label: run.storyboard === false ? 'Make storyboard' : 'Open storyboard' } };
-  if (run.board_approved) return { kind: 'waiting', label: runStatusText(run), progress: null, action: { id: 'resume', label: 'Make the video' } };
+  if (run.ready) return { kind: 'waiting', label: runStatusText(run), progress: null, action: { id: 'resume', label: 'Make the video' } };
   if (run.status === 'done' && run.master) return { kind: 'done', label: 'Done', progress: null, action: { id: 'open', label: 'Open' } };
   // the video is there: running it again is not what comes next, seeing what the check found is
   if (run.status === 'failed' && run.checks_failed && run.master) return { kind: 'checks', label: runStatusText(run), progress: null, action: { id: 'checks', label: 'See the checks' } };

@@ -89,6 +89,7 @@
       <button class="btn primary" disabled={busy} onclick={onresume}>Resume</button>
     {:else if summary.kind === 'needs-you' && summary.needsYou && !readOnly}
       {#if summary.needsYou.group}<button class="btn primary" disabled={busy} onclick={onsign}>Sign off the {summary.needsYou.group}</button>
+      {:else if !summary.needsYou.board}<button class="btn primary" onclick={onreview}>Review</button>
       {:else}<button class="btn primary" disabled={busy} onclick={onboard}>{summary.needsYou.board === 'make' ? 'Make the storyboard' : summary.needsYou.board === 'build' ? 'Make the video' : 'Open the storyboard'}</button>{/if}
     {:else if summary.failure}
       <button class="btn ghost" aria-expanded={detailsOpen} onclick={ontoggle}>Details</button>

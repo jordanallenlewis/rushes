@@ -10,6 +10,8 @@ from rushes import project_desk
 from rushes.cli import main
 from rushes.contract import RushesError
 
+APPROVED = json.dumps({"parts": [], "unsupported": []})  # an approval, as far as these tests need one
+
 
 def _run(capsys, *argv: str) -> dict:
     rc = main([*argv, "--json"])
@@ -81,8 +83,6 @@ def test_show_says_why_a_build_stopped(tmp_path, capsys):
 
 
 def test_what_a_stopped_build_waits_for(tmp_path):
-    import os
-
     from rushes.project_desk import stopped, waits_for
 
     held = {"status": "held", "at": "2026-01-01T10:00:00Z", "error": "The storyboard is waiting for your approval."}
@@ -96,17 +96,14 @@ def test_what_a_stopped_build_waits_for(tmp_path):
     # a storyboard can hold the render too, when only that was asked for
     assert waits_for({"render": held}) == "storyboard"
     assert waits_for({"render": {**held, "error": "review.signoff is on and the final render needs cut signed"}}) == "signoff"
-    board = tmp_path / "storyboard.json"
-    board.write_text("{}")
-    os.utime(board, (0, 0))  # approved long before: the storyboard changed since
     assert waits_for({"plan": held}, tmp_path) == "storyboard"
-    os.utime(board)
+    (tmp_path / "storyboard.json").write_text(APPROVED)
     assert waits_for({"plan": held}, tmp_path) is None
 
 
 def test_a_hold_that_is_over_is_no_wait(tmp_path):
     from rushes import signoff
-    from rushes.project_desk import board_approved, stopped, waits_for
+    from rushes.project_desk import ready, stopped, waits_for
 
     held = {"status": "held", "at": "2026-01-01T10:00:00Z", "error": "The storyboard is waiting for your approval."}
     done = {"status": "done", "key": "k", "at": "2026-01-01T12:00:00Z"}
@@ -115,8 +112,8 @@ def test_a_hold_that_is_over_is_no_wait(tmp_path):
     same = {"status": "failed", "at": held["at"], "error": "no space"}
     got = stopped({"plan": held, "cut": same})
     assert waits_for({"plan": held, "cut": same}) is None and got["stage"] == "cut" and got["others"] == ["plan"]
-    (tmp_path / "storyboard.json").write_text("{}")
-    assert board_approved({"plan": held}, tmp_path) and not board_approved({"plan": done}, tmp_path)
+    (tmp_path / "storyboard.json").write_text(APPROVED)
+    assert ready({"plan": held}, tmp_path) == "storyboard" and ready({"plan": done}, tmp_path) is None
 
     stages = {n: done for names in signoff.GROUPS.values() for n in names}
     stages["render"] = {
@@ -130,6 +127,7 @@ def test_a_hold_that_is_over_is_no_wait(tmp_path):
         doc = signoff.sign(doc, group, signoff.fingerprints(stages), at="2026-01-01T14:00:00Z")
     signoff.save(tmp_path, doc)
     assert waits_for(stages, tmp_path) is None, "all three are signed: nothing waits for the person"
+    assert ready(stages, tmp_path) == "signoff"
 
 
 def test_stopped_names_the_wait_that_is_on(tmp_path):
@@ -140,7 +138,7 @@ def test_stopped_names_the_wait_that_is_on(tmp_path):
     assert stopped({"render": sign, "plan": board})["stage"] == "plan", "the newest, not the first"
     assert stopped({"plan": board, "cut": {"status": "done", "at": "2026-01-01T12:00:00Z"}}) is None, "the build went on"
     assert stopped({"plan": board}, tmp_path)["stage"] == "plan"
-    (tmp_path / "storyboard.json").write_text("{}")
+    (tmp_path / "storyboard.json").write_text(APPROVED)
     assert stopped({"plan": board}, tmp_path) is None, "approved since"
 
 
@@ -155,7 +153,7 @@ def test_show_says_that_the_build_can_go_on(tmp_path, capsys):
     held = {"status": "held", "at": "2026-01-01T10:00:00Z", "error": "The storyboard is waiting for your approval."}
     failed = {"status": "failed", "at": "2026-01-01T09:00:00Z", "error": "pauses"}
     (run / "state.json").write_text(json.dumps({"schema": STATE_SCHEMA, "stages": {"plan": held, "qa": failed}}))
-    (run / "storyboard.json").write_text("{}")
+    (run / "storyboard.json").write_text(APPROVED)
     got = _run(capsys, "project", "show", str(take), "-p", "talking-head")["data"]
     assert got["ready"] == "storyboard" and got["next"] == "The storyboard is approved. Run it."
 
@@ -170,4 +168,36 @@ def test_a_damaged_storyboard_does_not_take_the_list_away(tmp_path):
         for approved in ("[]", "null", "{}"):
             (run / "work/storyboard/proposal.json").write_text(proposal)
             (run / "storyboard.json").write_text(approved)
-            assert waits_for(held, run) in (None, "storyboard")
+            assert waits_for(held, run) == "storyboard", "what cannot be read approves nothing"
+
+
+def test_a_check_of_an_older_video_is_not_why_it_stopped(tmp_path):
+    from rushes.project_desk import stopped
+
+    qa = {"status": "failed", "at": "2026-01-01T10:00:00Z", "error": "pauses"}
+    render = {"status": "done", "at": "2026-01-01T09:00:00Z"}
+    assert stopped({"render": render, "qa": qa})["stage"] == "qa"
+    assert stopped({"render": {**render, "at": qa["at"]}, "qa": qa})["stage"] == "qa", "in the same second"
+    assert stopped({"render": {**render, "at": "2026-01-01T11:00:00Z"}, "qa": qa}) is None, "a newer video, not checked yet"
+    row = {"running": False, "sources": [1], "storyboard": {"state": "none"}, "asks_first": False, "ready": None, "signoff": []}
+    row |= {"steps": {"render": "done", "qa": "failed"}, "stopped": None, "outputs": [{"path": "out/master.mp4"}]}
+    assert "has not been checked" in project_desk._next(row)
+
+
+def test_a_damaged_state_file_breaks_nothing(tmp_path):
+    from rushes.project_desk import _state, stopped, waits_for
+
+    for stages in (
+        None,
+        3,
+        [],
+        "x",
+        {"plan": None},
+        {"plan": 3},
+        {"plan": ["held"]},
+        {"plan": {"status": "held", "at": 5, "error": 7}},
+    ):
+        (tmp_path / "state.json").write_text(json.dumps({"stages": stages}))
+        got = _state(tmp_path)
+        assert waits_for(got, tmp_path) in (None, "storyboard")
+        stopped(got, tmp_path)

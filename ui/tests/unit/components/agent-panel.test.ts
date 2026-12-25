@@ -512,3 +512,16 @@ it('says what it understood before it asks to spend minutes on it', async () => 
   expect(await screen.findByTestId('understood')).toHaveTextContent('I could not tell yet what to change.');
   expect(app.client.say).not.toHaveBeenCalled();
 });
+
+it('says what is true of a run that waited: approve, sign, or that the video can be made', async () => {
+  const s = new Session('take', 'profile');
+  vi.spyOn(s, 'loadFeedback').mockResolvedValue();
+  const need = (more: object) => ({ kind: 'needs-you', needsYou: { title: 'All signed', covers: 'The video can be made now.', group: null, steps: [], ...more } }) as unknown as RunSummary;
+  const panel = render(AgentPanel, { s, summary: need({ board: 'open' }) });
+  expect(await screen.findByTestId('agent-now')).toHaveTextContent('Approve the storyboard to continue.');
+  await panel.rerender({ s, summary: need({ group: 'look' }) });
+  expect(screen.getByTestId('agent-now')).toHaveTextContent('Sign off the look to continue.');
+  await panel.rerender({ s, summary: need({ board: 'build' }) });
+  expect(screen.getByTestId('agent-now')).toHaveTextContent('All signed');
+  expect(screen.getByTestId('agent-now')).not.toHaveTextContent(/Approve|Sign off/);
+});

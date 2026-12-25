@@ -1,6 +1,6 @@
 // Which run of a take to lead with (#16), and how a run that stopped half-way is described (#18).
 // A take folder holds one run folder per profile (`_rushes/<profile>`); several can exist side by side.
-import { BOARD_WAITS } from './runState';
+import { ALL_SIGNED, BOARD_WAITS } from './runState';
 import type { Status, TakeRun } from './types';
 import { checkVerdict } from './verdict';
 
@@ -31,7 +31,7 @@ export function orderRuns(rows: RunRow[], times: Record<string, number | null | 
 export function viewOf(run: RunRow): 'storyboard' | 'run' | 'review' {
   if (!run.running && run.status === 'none' && run.storyboard) return 'storyboard';
   if (!run.running && run.status === 'waiting') return run.waits_for === 'signoff' ? 'review' : 'storyboard';
-  return !run.running && run.status === 'done' && !run.board_approved ? 'review' : 'run';
+  return !run.running && run.status === 'done' && !run.ready ? 'review' : 'run';
 }
 
 export function leadRun(rows: RunRow[], times: Record<string, number | null | undefined> = {}): RunRow | undefined {
@@ -62,11 +62,13 @@ export function interrupted(status: Status | null | undefined): Interrupted | nu
 const STATUS_TEXT: Record<string, string> = { done: 'Finished', failed: 'Stopped', partial: 'Part done', none: 'Not run' };
 /** What a run waits for from a person, in the words of the Run page. */
 export const waitText = (what: 'storyboard' | 'signoff' | null | undefined): string => (what === 'storyboard' ? BOARD_WAITS : 'Waiting for you');
+/** What it waited for is done: the video can be made. */
+const READY_TEXT = { storyboard: 'Storyboard approved', signoff: ALL_SIGNED } as const;
 /** How a run that is over stands, in a few words: the same ones in the project list, the sidebar and the run switcher. */
 export function runStatusText(row: RunRow): string {
   if (row.running) return 'Running';
   if (row.status === 'waiting') return waitText(row.waits_for);
-  if (row.board_approved) return 'Storyboard approved';
+  if (row.ready) return READY_TEXT[row.ready];
   if (row.status === 'failed' && row.checks_failed) return checkVerdict({ failed: row.checks_failed, made: row.master }).short;
   if (row.status === 'failed' && row.interrupted === false) return 'Failed';
   return STATUS_TEXT[row.status] ?? row.status;
@@ -74,7 +76,7 @@ export function runStatusText(row: RunRow): string {
 /** The dot beside it: moving, fine, a problem, a question for the person, or nothing to say. */
 export function runDot(row: RunRow | undefined): 'live' | 'done' | 'warning' | 'ask' | 'partial' | 'none' {
   if (row?.running) return 'live';
-  if (row?.board_approved && row.status !== 'waiting') return 'ask';
+  if (row?.ready && row.status !== 'waiting') return 'ask';
   return ({ done: 'done', failed: 'warning', waiting: 'ask', partial: 'partial' } as const)[row?.status ?? ''] ?? 'none';
 }
 

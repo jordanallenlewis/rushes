@@ -199,7 +199,7 @@ describe('run summaries', () => {
     seq = 0;
     const none = fold([start(['plan']), begin('plan'), event('error', 'plan', { kind: 'needs_answer', message: 'There is no storyboard yet. It comes first, before anything heavy starts.', fix: '' }), end(false, 'plan')]);
     expect(summarize({ ...baseInput(none), hasBoard: true }).needsYou).toMatchObject({ board: 'open', covers: 'The storyboard is waiting for your approval. Nothing heavy starts before that.' });
-    expect(summarize({ ...baseInput(none), hasBoard: true, boardApproved: true })).toMatchObject({ headline: 'The storyboard is approved', needsYou: { board: 'build', covers: 'The video can be made now.' } });
+    expect(summarize({ ...baseInput(none), hasBoard: true, ready: 'storyboard' })).toMatchObject({ headline: 'The storyboard is approved', needsYou: { board: 'build', covers: 'The video can be made now.' } });
   });
 
   it('an internal error says what to do, never what the program said', () => {
@@ -227,7 +227,7 @@ describe('run summaries', () => {
     expect(stale.needsYou?.steps[0].state).toBe('stale');
   });
 
-  it('a failure in this run outranks an older interruption, and a sign-off failure without status is still a failure', () => {
+  it('a failure in this run outranks an older interruption, and a sign-off waits for the person before its status has come', () => {
     seq = 0;
     const failed = fold([start(['qa']), begin('qa'), event('gate', 'qa', { gate: 'bokeh_halo_p90', ok: false, warn_only: false }), event('error', 'qa', { kind: 'quality', message: 'QA: The halo is too strong.', fix: 'lower' }), end(false, 'qa')]);
     const s1 = summarize({ ...baseInput(failed), stopped: { stage: 'matte', done: 9 } });
@@ -235,7 +235,8 @@ describe('run summaries', () => {
     expect(s1.failure?.remedy?.primary.label).toBe('Re-run with softer blur');
     seq = 0;
     const held = fold([start(['render']), begin('render'), event('error', 'render', { kind: 'signoff', message: 'Sign-off required', fix: 'sign' }), end(false, 'render')]);
-    expect(summarize({ ...baseInput(held), signoff: null }).kind).toBe('failed');
+    // which part comes next has not come yet, or cannot be read: it waits all the same, as the project list says
+    expect(summarize({ ...baseInput(held), signoff: null })).toMatchObject({ kind: 'needs-you', headline: 'Waiting for your sign-off', failure: null });
   });
 
   it('distinguishes a one-run hold from an unrelated render failure with unsigned groups', () => {
@@ -247,7 +248,15 @@ describe('run summaries', () => {
     expect(summarize({ ...input, renderHeld: true }).pill.label).toBe('Waiting for you');
     expect(summarize({ ...input, r: render('review.signoff is on and the final render needs cut, look and package signed') }).kind).toBe('needs-you');
     expect(summarize({ ...input, r: render('sign-off missing: look is not signed') }).kind).toBe('needs-you');
-    expect(summarize({ ...input, renderHeld: true, signoff: signoff(['signed', 'signed', 'signed']) }).needsYou).toBeNull();
+    const signed = { headline: 'All signed', kind: 'needs-you', pill: { label: 'Waiting for you' }, failure: null, needsYou: { group: null, board: 'build', covers: 'The video can be made now.' } };
+    expect(summarize({ ...input, renderHeld: true, signoff: signoff(['signed', 'signed', 'signed']) })).toMatchObject(signed);
+    // the project list knew it first: signed on another page or from the command line
+    expect(summarize({ ...input, renderHeld: true, ready: 'signoff' })).toMatchObject(signed);
+    // what a run of before said of the same hold
+    const old = fold([start(['render']), begin('render'), event('error', 'render', { kind: 'internal', message: 'render never finished', fix: '' }), end(false, 'render')]);
+    expect(summarize({ ...input, r: old, renderHeld: true, signoff: signoff(['signed', 'signed', 'signed']) })).toMatchObject(signed);
+    // a render that did fail stays a failure, signed or not
+    expect(summarize({ ...input, signoff: signoff(['signed', 'signed', 'signed']) }).kind).toBe('failed');
   });
 
   it('a cancelled run is stopped, not failed', () => {

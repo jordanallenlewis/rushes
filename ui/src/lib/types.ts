@@ -256,8 +256,8 @@ export interface TakeRun {
   storyboard?: boolean;
   /** With status `waiting`: what a person has to look at first. */
   waits_for?: 'storyboard' | 'signoff';
-  /** The storyboard was approved after the last run stopped for it: the video can be made. */
-  board_approved?: boolean;
+  /** What the last run stopped for and a person has approved or signed since: the video can be made. */
+  ready?: 'storyboard' | 'signoff';
   /** With status `failed`: how many checks the finished video did not pass, when nothing else failed. */
   checks_failed?: number;
   /** With status `failed`: it was cancelled or cut short. */

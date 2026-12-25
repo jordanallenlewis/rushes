@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import contextlib
 import shutil
-import time
 from pathlib import Path
 from typing import Any
 
@@ -102,8 +101,21 @@ def add(take: Path, files: list[str]) -> dict:
 
 # ------------------------------------------------------------------------------------------------------ where it stands
 def _state(run: Path) -> dict[str, Any]:
-    got = projects._read_json(run / "state.json").get("stages")  # noqa: SLF001
-    return got if isinstance(got, dict) else {}
+    return steps_of(projects._read_json(run / "state.json"))  # noqa: SLF001
+
+
+def steps_of(doc: Any) -> dict[str, Any]:
+    """The steps in a ``state.json``, whatever else is in it: one damaged file must not take the project list away."""
+    got = doc.get("stages") if isinstance(doc, dict) else None
+    return {n: s for n, s in got.items() if isinstance(s, dict)} if isinstance(got, dict) else {}
+
+
+def failed_steps(stages: dict[str, Any]) -> list[str]:
+    """The steps that failed. A final check that failed before the newest render says nothing about that video
+    (``rushes qa`` calls it stale), so it is not among them."""
+    at = lambda n: str(stages.get(n, {}).get("at") or "")  # noqa: E731
+    newer = stages.get("render", {}).get("status") == "done" and at("render") > at("qa")
+    return [n for n, s in stages.items() if s.get("status") == "failed" and not (n == "qa" and newer)]
 
 
 def _held(stages: dict[str, Any]) -> tuple[str, str] | None:
@@ -121,59 +133,64 @@ def _held(stages: dict[str, Any]) -> tuple[str, str] | None:
     return None if went_on else held
 
 
-def _approved_since(run: Path, at: str) -> bool:
-    """The storyboard was approved after ``at``, and is still the one that was approved."""
-    try:
-        when = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime((run / "storyboard.json").stat().st_mtime))
-    except OSError:
-        return False
-    if when <= at:
+def _approved(run: Path, take: Path) -> bool:
+    """Whether the storyboard as it is now is the one that was approved. It is compared, not dated: a change that was
+    taken back is no change, and the approval is as old as it was."""
+    if not (run / "storyboard.json").is_file():
         return False
     from .storyboard import approve  # noqa: PLC0415
 
-    # one damaged file must not take the whole project list away
+    # one damaged file must not take the whole project list away; what cannot be read approves nothing
     with contextlib.suppress(OSError, ValueError, KeyError, TypeError, AttributeError, IndexError, RushesError):
-        got = approve.current(run.parent.parent, run, run.name) if run.parent.name == "_rushes" else None
-        return got is None or approve.state(run, got[0], got[2], got[3])["state"] == "approved"
-    return True
+        approved = approve.load(run) or {}
+        got = approve.current(take, run, approved.get("profile") or run.name)
+        if got is None:  # the proposal was cleaned away: what was approved still stands
+            return not approve.unsupported(approved)
+        return approve.state(run, got[0], got[2], got[3])["state"] == "approved"
+    return False
 
 
-def waits_for(stages: dict[str, Any], run: Path | None = None) -> str | None:
-    """What the last build waits for from a person: ``storyboard``, ``signoff``, or None. With ``run``, what was approved
-    or signed since then is no wait any more."""
-    if (hold := _held(stages)) is None:
-        return None
-    at, name = hold
+def _signed(stages: dict[str, Any], run: Path) -> bool:
+    from . import signoff  # noqa: PLC0415
+
+    with contextlib.suppress(OSError, ValueError, KeyError, TypeError, AttributeError, RushesError):
+        rows = signoff.group_status(signoff.load(run), signoff.fingerprints(stages))
+        return all(r["state"] == "signed" for r in rows)
+    return False
+
+
+def hold(stages: dict[str, Any], run: Path | None = None, take: Path | None = None) -> tuple[str | None, bool]:
+    """What the last build stopped for: ``storyboard``, ``signoff``, or None; and whether a person has done it since (only
+    with ``run``), so that the build can go on. ``take``: where the run folder is not in ``<take>/_rushes``."""
+    if (held := _held(stages)) is None:
+        return None, False
+    name = held[1]
     if name == "render" and "review.signoff" in str(stages[name].get("error") or ""):
-        if run is not None:
-            from . import signoff  # noqa: PLC0415
-
-            with contextlib.suppress(OSError, ValueError, KeyError, RushesError):
-                rows = signoff.group_status(signoff.load(run), signoff.fingerprints(stages))
-                if all(r["state"] == "signed" for r in rows):
-                    return None
-        return "signoff"
-    return None if run is not None and _approved_since(run, at) else "storyboard"
+        return "signoff", run is not None and _signed(stages, run)
+    return "storyboard", run is not None and _approved(run, take or run.parent.parent)
 
 
-def ready(stages: dict[str, Any], run: Path) -> str | None:
-    """What the last build waited for that a person has done since (``storyboard`` or ``signoff``): it can go on now."""
-    waited = waits_for(stages)
-    return waited if waited and waits_for(stages, run) is None else None
+def waits_for(stages: dict[str, Any], run: Path | None = None, take: Path | None = None) -> str | None:
+    """What the last build waits for from a person. With ``run``, what was approved or signed since then is no wait any
+    more."""
+    what, over = hold(stages, run, take)
+    return None if over else what
 
 
-def board_approved(stages: dict[str, Any], run: Path) -> bool:
-    """The last build stopped for the storyboard, and it was approved since: the video can be made."""
-    return ready(stages, run) == "storyboard"
+def ready(stages: dict[str, Any], run: Path, take: Path | None = None) -> str | None:
+    """What the last build waited for that a person has done since: it can go on now."""
+    what, over = hold(stages, run, take)
+    return what if over else None
 
 
-def stopped(stages: dict[str, Any], run: Path | None = None) -> dict | None:
+def stopped(stages: dict[str, Any], run: Path | None = None, take: Path | None = None) -> dict | None:
     """Why the last build stopped: the step that waits or, when nothing waits, the first that failed; what it said and
     what to do. None once what it waited for is done (``run``: approved and signed since then count)."""
     rows = [(str(s.get("at") or ""), n) for n, s in stages.items() if s.get("status") in ("failed", "held")]
-    failed = sorted(r for r in rows if stages[r[1]]["status"] == "failed")
-    if waits_for(stages, run) is not None and (hold := _held(stages)):
-        name = hold[1]
+    standing = failed_steps(stages)
+    failed = sorted(r for r in rows if r[1] in standing)
+    if waits_for(stages, run, take) is not None and (held := _held(stages)):
+        name = held[1]
     elif failed:
         name = failed[0][1]  # the ones after it only follow
     else:
@@ -225,8 +242,8 @@ def show(take: Path, prof: Any, run: Path) -> dict:
     out: dict[str, Any] = {
         "take": take.name, "profile": prof.name, "sources": sources(take), "running": run.is_dir() and projects._live(run),  # noqa: SLF001
         "storyboard": {"state": "none"}, "asks_first": approve.mode_of(ctx) == "ask",
-        "steps": {n: s.get("status") for n, s in stages.items()}, "stopped": stopped(stages, run),
-        "ready": ready(stages, run), "outputs": [],
+        "steps": {n: s.get("status") for n, s in stages.items()}, "stopped": stopped(stages, run, take),
+        "ready": ready(stages, run, take), "outputs": [],
         # null before the work starts: only then is it known whose project it is
         "agent_may_sign": agent_rights.mode() == "all" or (agent_rights.mode() == "own" and agent_rights.started_by_agent(run))
         if (run / projects.PROJECT_FILE).is_file() or stages or agent_rights.mode() != "own"
@@ -274,6 +291,8 @@ def _next(d: dict) -> str:
         if d["stopped"] and ready:
             return f"The final video waits: make a draft, look at the {ready} and sign it off."
         return "Run it."
+    if d["steps"].get("qa") == "failed":  # not why it stopped: it failed for the video before this one
+        return "The video is there, but it has not been checked. Run it."
     return "The video is there. Look at it, read the check, and ask for changes."
 
 

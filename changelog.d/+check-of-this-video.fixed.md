@@ -1,0 +1,1 @@
+A failed check is only told of the video it looked at. When the sound step stops a run, the notice no longer says that the video is made. When the video differs from its storyboard, the notice no longer asks you to approve one. A newer video no longer carries the failed checks of the one before.

@@ -587,6 +587,15 @@ def test_the_project_list_says_what_a_project_waits_for(root):
     assert row(cut={"status": "done"}, qa=qa) == {"status": "failed", "waits_for": None, "checks_failed": 2}
     assert row(cut={"status": "failed"}, qa=qa) == {"status": "failed", **nothing}
     assert row(cut={"status": "done"}) == {"status": "done", **nothing}
+    # the check failed for the video before this one: this one has not been checked yet
+    assert row(render={"status": "done"}, qa=qa) == {"status": "failed", "waits_for": None, "checks_failed": 2}
+    assert row(qa=qa, render={"status": "done"}) == {"status": "partial", **nothing}
+    # a damaged file is no reason to lose the list
+    for odd in (3, "x", {"a": 1}, None):
+        assert row(qa={"status": "failed", "failed_checks": odd}) == {"status": "failed", **nothing}
+    for odd in ([], [1], {"stages": []}, {"stages": 3}, {"stages": {"cut": 3, "qa": None}}):
+        (run / "state.json").write_text(json.dumps(odd))
+        assert c.get("/api/takes", headers=AUTH).status_code == 200
 
     def cut_short(**stages):
         row(**stages)
@@ -595,3 +604,23 @@ def test_the_project_list_says_what_a_project_waits_for(root):
     assert cut_short(cut={"status": "failed", "kind": "interrupted"}) is True
     assert cut_short(cut={"status": "failed", "kind": "internal"}) is False
     assert cut_short(cut={"status": "done"}) is None
+
+
+def test_the_project_list_says_that_all_is_signed(root):
+    from rushes import signoff
+
+    run = root / "take1" / "_rushes" / "talking-head"
+    (run / "out").mkdir(parents=True)
+    (run / "out" / "master.mp4").write_bytes(b"x")  # the video of an earlier build
+    done = {"status": "done", "key": "k", "at": "2026-01-01T10:00:00Z"}
+    held = {"status": "held", "at": "2026-01-01T11:00:00Z", "error": "review.signoff is on and the final render needs cut signed"}
+    stages = {n: done for names in signoff.GROUPS.values() for n in names} | {"render": held}
+    (run / "state.json").write_text(json.dumps({"stages": stages}))
+    c = make_client(root)
+    row = lambda: c.get("/api/takes", headers=AUTH).json()["data"][0]["runs"][0]  # noqa: E731
+    assert row()["status"] == "waiting" and "ready" not in row()
+    doc: dict = {}
+    for group in signoff.ORDER:
+        doc = signoff.sign(doc, group, signoff.fingerprints(stages), at="2026-01-01T12:00:00Z")
+    signoff.save(run, doc)
+    assert row()["ready"] == "signoff", "nobody made the new video yet: the project is not simply done"
