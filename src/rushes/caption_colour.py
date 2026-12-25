@@ -5,7 +5,9 @@ not carry a word in the colour of its ground. Brightness does not say so (gold o
 read), so the measure is the distance between the two colours in Oklab, where equal steps look equally large.
 
 ``close_share`` measures one caption box: the word-sized window with the most pixels in (nearly) the word's own colour.
-The highlight visits every word, so the worst window counts. The captions stage writes a caption with such a window in
+The highlight visits every word, so the worst window counts. Only ground from which the plain text colour stands out
+clearly better counts (``CLEARLY``): on cream or sand a gold word reads about as well as a white one, and a caption
+without its highlight would gain nothing. The captions stage writes a caption with such a window in
 the plain text colour, and the qa gate ``caption_legibility`` measures the same thing on what was burned.
 
 ``drawn_part`` finds what a data clip draws (bars, areas, coloured curves) on its flat ground, so that captions can keep
@@ -22,6 +24,7 @@ from .captions_place import Box
 
 CLOSE = 0.11  # Oklab distance: nearer than this a word melts into its ground (gold on yellow 0.03, on orange 0.106)
 CLOSE_VIVID = 0.14  # on a vivid ground already nearer than this: every orange of a chart (skin and sand are no such ground)
+CLEARLY = 1.8  # the plain colour must lie this many times further away: on sand white does by 1.6, on orange by 2.1
 VIVID = 0.13  # Oklab chroma of a vivid ground
 CLOSE_SHARE = 0.35  # share of a word's window in that colour from which the word cannot be read
 WORD_EMS = 2.0  # a short word's width in font sizes
@@ -47,15 +50,19 @@ def oklab(rgb) -> np.ndarray:  # noqa: ANN001
     return np.cbrt(lms) @ np.array([[0.21045, 1.978, 0.0259], [0.79362, -2.42859, 0.78277], [-0.00407, 0.45059, -0.80868]])
 
 
-def close_share(reg: np.ndarray, colour: str, em: float, opacity: float = 0.0, backdrop: str = "#101010") -> float:
+def close_share(
+    reg: np.ndarray, colour: str, em: float, opacity: float = 0.0, backdrop: str = "#101010", text: str = "#FFFFFF"
+) -> float:
     """The largest share of a word-sized window of ``reg`` (RGB, the picture under a caption box) in nearly ``colour``,
-    under a backdrop of ``opacity``. ``em``: the font size in pixels of ``reg``."""
+    where the plain ``text`` colour reads clearly better, under a backdrop of ``opacity``. ``em``: the font size in
+    pixels of ``reg``."""
     if reg.size == 0:
         return 0.0
     under = reg.astype(np.float64) * (1 - opacity) + np.array(rgb_of(backdrop)) * opacity
     lab = oklab(under)
     limit = np.where(np.linalg.norm(lab[..., 1:], axis=2) >= VIVID, CLOSE_VIVID, CLOSE)
-    near = np.linalg.norm(lab - oklab(rgb_of(colour)), axis=2) < limit
+    away, plain = (np.linalg.norm(lab - oklab(rgb_of(c)), axis=2) for c in (colour, text))
+    near = (away < limit) & (plain > CLEARLY * away)
     h, w = near.shape
     wh, ww = min(h, max(1, round(em))), min(w, max(1, round(WORD_EMS * em)))
     c = np.pad(near.astype(np.int64).cumsum(axis=0).cumsum(axis=1), ((1, 0), (1, 0)))

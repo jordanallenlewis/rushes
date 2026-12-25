@@ -2006,7 +2006,7 @@ def word_look(C: dict, B: dict, H: int) -> scrim_mod.WordLook:
     """How the coloured words are drawn on a picture ``H`` px high, for `scrim_mod.WordLook.fault`."""
     box = float(C.get("box", 0.0) or 0.0)
     crisp = float(C.get("outline", 0)) * float(C["size"]) * H >= 1 and box <= 0
-    return scrim_mod.WordLook(float(C["size"]), B.get("outline_color") or "#101010", crisp, box)
+    return scrim_mod.WordLook(float(C["size"]), B.get("outline_color") or "#101010", crisp, box, B.get("text_color") or "#FFFFFF")
 
 
 def plain_words(p: dict, colours: list[str], look: scrim_mod.WordLook, activity: Callable | None, limits: tuple) -> dict | None:

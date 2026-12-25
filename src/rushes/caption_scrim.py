@@ -107,19 +107,22 @@ class WordLook:
     edge: str  # the colour of the outline, a box and a scrim
     crisp: bool  # a solid outline of a pixel or more, without a box
     box: float = 0.0  # the opacity of ``captions.box``
+    text: str = "#FFFFFF"  # the plain text colour, which a word keeps when its own does not read
 
     def fault(
         self, gray: np.ndarray, rgb: np.ndarray, cue: dict, colour: str, scrim: float, busy_max: float, min_contrast: float
     ) -> dict | None:
         """What makes a word in ``colour`` hard to read on the picture (whole frames, ``gray`` and ``rgb``) under ``cue``'s box: the
-        ground has nearly its colour (``caption_colour.close_share``: an outline does not save that word), or it fails
-        the measure of the plain text (`illegible`) with its own brightness. None when it reads."""
+        ground has nearly its colour and the plain one reads clearly better (``caption_colour.close_share``: an outline
+        does not save that word), or it fails the measure of the plain text (`illegible`) with its own brightness. None
+        when it reads."""
         box = tuple(cue["box"])
         opacity = max(scrim, self.box)
         leg = legibility(crop(gray, box), opacity, _gray(colour), _gray(self.edge))
         if self.crisp and cue.get("style") != "halo":
             leg["contrast"] = max(leg["contrast"], round(contrast(_gray(colour), _gray(self.edge)), 2))
-        close = close_share(crop(rgb, box), colour, self.em * float(cue.get("scale") or 1.0) * rgb.shape[0], opacity, self.edge)
+        em = self.em * float(cue.get("scale") or 1.0) * rgb.shape[0]
+        close = close_share(crop(rgb, box), colour, em, opacity, self.edge, self.text)
         if close < CLOSE_SHARE and not illegible(leg, busy_max, min_contrast):
             return None
         return {"word_colour": colour, "close": close, **leg}

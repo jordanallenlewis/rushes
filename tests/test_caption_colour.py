@@ -84,6 +84,11 @@ def check(rgb, c, cap=CAP, brand=None, paint=None):
         ((128, 128, 128), True),
         ((77, 208, 225), True),  # light blue: as bright as gold, and plainly another colour
         ((224, 172, 105), True),  # skin
+        ((255, 225, 170), True),  # cream: a white word stands out no better there, so nothing is won without the highlight
+        ((245, 222, 179), True),  # wheat
+        ((230, 205, 160), True),  # sand
+        ((210, 180, 140), True),  # a tan wall
+        ((250, 210, 130), False),  # a wall in yellow light: white is three times as far from it as gold
         (DARK, True),
     ],
 )
@@ -401,6 +406,15 @@ def test_a_yellow_area_under_a_gold_word_is_burned_in_the_plain_colour(tmp_path)
     assert {g: r.gates[g] for g in GATES} == dict.fromkeys(GATES, True), r.info
     events = [e for e in pysubs2.load(str(tmp_path / "run/work/captions.ass")) if e.layer == 1]
     assert any("&H004DD3FF&" in e.text for e in events if e.start < 5000)  # over the speaker the highlight stays
+
+
+@needs_ocr
+def test_on_a_cream_wall_the_highlight_stays_and_the_check_agrees(tmp_path):
+    cj, shot, r = run_stage(tmp_path, Image.new("RGB", (W, H), (255, 225, 170)), kind="footage")
+    over = cj["placement"]["cues"][1]
+    assert "highlight" not in over and cj["placement"]["highlight_plain"] == 0
+    assert ink(shot, over["box"], cc.rgb_of(GOLD)) > 1000
+    assert {g: r.gates[g] for g in GATES} == dict.fromkeys(GATES, True), r.info
 
 
 @needs_ocr
