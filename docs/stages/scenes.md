@@ -41,16 +41,15 @@ sends the first picture along as the style of the others where the service takes
 four different ones: up to 100 are that many separate pictures, more than that is a heap beside the number.
 
 **Maps.** The ground of the scene becomes the map: a ship starts on water, a plane in the air, and the camera rises with it,
-the ground slides away in sheets and uncovers the map. The camera follows its way from place to place. The coasts are real, so are the heights that shade the land. Borders are drawn
-very faintly, and only when a country was named. Rushes makes
-ships, planes, trains and road vehicles itself, as small solid models: the same vehicle is seen from its side on the stage and
-from above on the map, and bow and stern both stay on the line, so it turns as the way turns. Anything else that travels
-stands on the map as its picture.
-A longer leg takes longer, as far as the words leave room, and no place is left before its name could be read. The vehicle
-starts and stops beside a place, not on top of it. Names stay sharp while the map moves. A ship sails only over water, on the
-same coasts that are drawn; canals, straits and a few river mouths are opened by hand. Without such a way there is no made map. A
-name that finds no room beside its place is joined to it by a thread. In an upright video the map
-is turned when the way then fills the picture better.
+the ground slides away in sheets and uncovers the map. The camera follows its way from place to place. The coasts are real,
+so are the heights that shade the land. Borders are drawn very faintly, and only when a country was named. Rushes makes
+ships, planes, trains and road vehicles itself, as small solid models: the same vehicle is seen from its side on the stage
+and from above on the map, and bow and stern both stay on the line, so it turns as the way turns. Anything else that travels
+stands on the map as its picture. A longer leg takes longer, as far as the words leave room, and no place is left before its
+name could be read. The vehicle starts and stops beside a place, not on top of it. Names stay sharp while the map moves. A
+ship sails only over water, on the same coasts that are drawn; canals, straits and a few river mouths are opened by hand.
+Without such a way there is no made map. A name that finds no room beside its place is joined to it by a thread. In an
+upright video the map is turned when the way then fills the picture better.
 
 **Charts, shares and pairs.** A chart says what its values are of ("solar, % of the town's power"), in the words of the
 sentence; without such words there is no chart. Its columns start at zero, share one scale and have the values that were

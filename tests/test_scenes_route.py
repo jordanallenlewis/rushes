@@ -256,6 +256,7 @@ def test_the_stage_slides_off_the_map_and_nothing_shows_through(tmp_path):
     img, land = film._rise(v, f).astype(int), film._land(v).astype(int)
     far = int((v.horizon + 0.42 * film._new(f) * route.LONG * np.tan(v.pitch) + 12) * film.k)  # nearer than the hills
     off = np.abs(img - land).mean(-1)[far:]
+    off[:8] = 0  # there the hills' foot is
     top = np.argmax(off > 12, 0)  # in each column the map ends at the edge of a sheet
     assert np.percentile(top, 5) > 20
     assert np.mean([off[:y, x].mean() for x, y in enumerate(top)]) < 3  # above it is the map, and nothing else
