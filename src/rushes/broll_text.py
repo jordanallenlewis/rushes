@@ -90,12 +90,16 @@ def text_in_frame(
         small = part.resize((max(1, part.width // COARSE), max(1, part.height // COARSE)), Image.Resampling.LANCZOS)
         sx, sy = part.width / small.width, part.height / small.height
         # small type can read as one tall box down there: where the full picture has a clear line of it, that holds
-        lines = [b["box"] for b in boxes if float(b.get("confidence", 100.0)) >= SURE_CONFIDENCE and _WORD.search(str(b["text"]))]
+        lines = [
+            tuple(b["box"])
+            for b in boxes
+            if float(b.get("confidence", 100.0)) >= SURE_CONFIDENCE and _WORD.search(str(b["text"]))
+        ]
         for b in (coarse or ocr)(small)[0]:
             x, y, w, h = b["box"]
-            box = [x * sx, y * sy, w * sx, h * sy]
+            box = (x * sx, y * sy, w * sx, h * sy)
             if box[3] > TEXT_H[1] * H and not any(intersection(box, s) > 0 for s in lines if s[3] < box[3] / 2):
-                boxes = [*boxes, b | {"box": box}]
+                boxes = [*boxes, b | {"box": list(box)}]
     cand = []
     for b in boxes:
         x, y, w, h = (float(v) for v in b["box"])
