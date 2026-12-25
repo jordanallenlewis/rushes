@@ -395,8 +395,8 @@ def test_a_part_with_almost_no_voice_does_not_say_where_it_belongs():
     ps = pieces((0.0, 6.0), (6.0, 8.0), (8.3, 20.0))
     heard = cut_of(src, ps)
     heard[600:800] = src[585:785]  # the sound chain changes the noise, and it happens to fit 150 ms later
-    sound = L.Sound(src, heard, ps)
-    assert L.slipped(sound, 0.1) == []
+    heard[690:697] = LOUD - 6  # the little voice there is stands where it belongs
+    assert L.slipped(L.Sound(src, heard, ps), 0.1) == []
 
 
 def test_an_effect_on_a_short_part_is_not_taken_for_a_slip(tmp_path):
