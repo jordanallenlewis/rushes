@@ -844,6 +844,17 @@ test('on another device nothing is saved: the list is for the person at that com
   await expect(tile(page, Q)).toBeVisible();
   await expect(page.getByRole('button', { name: /^Save/ })).toHaveCount(0);
   await expect(page.getByRole('link', { name: /^Saved/ })).toHaveCount(0);
+  await page.goto('#/styles/saved'); await page.reload(); // by an address from before
+  await expect(tile(page, Q)).toBeVisible();
+});
+
+test('a save that fails is shown as what it is, also when nothing answers', async ({ page }) => {
+  await page.goto(`#/styles/${Q}`);
+  await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeVisible();
+  await page.route('**/api/hub/saved*', (r) => r.abort());
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByText('It could not be saved').first()).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeVisible();
 });
 
 test('a click on Save counts before the saved list is there, and after another one failed', async ({ page }) => {
