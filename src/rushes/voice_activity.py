@@ -15,6 +15,7 @@ Invariants:
 
 from __future__ import annotations
 
+from bisect import bisect_right
 from pathlib import Path
 
 import numpy as np
@@ -54,13 +55,18 @@ def speech_spans(path: Path) -> list[tuple[float, float]] | None:
     return [(s["start"] / RATE, s["end"] / RATE) for s in get_speech_timestamps(_samples(path), opts)]
 
 
-def voiced(words: list[dict], spans: list[tuple[float, float]] | None, pad: float = 0.4) -> list[dict]:
+def near(words: list[dict], spans: list[tuple[float, float]] | None, pad: float = 0.4) -> list[dict]:
     """The words that lie where a voice was heard: a recogniser invents text over engines, wind and music."""
     if spans is None:
         return words
-    if sum(b - a for a, b in spans) < SPEECH_MIN_S:
-        return []
-    return [w for w in words if any(w["t0"] < b + pad and w["t1"] > a - pad for a, b in spans)]
+    ends = [b + pad for _, b in spans]  # both go up: the detector's stretches never overlap
+    at = [bisect_right(ends, w["t0"]) for w in words]
+    return [w for w, k in zip(words, at) if k < len(spans) and w["t1"] > spans[k][0] - pad]
+
+
+def voiced(words: list[dict], spans: list[tuple[float, float]] | None, pad: float = 0.4) -> list[dict]:
+    """``near``, and none at all in a file with too little voice for speech."""
+    return [] if spans is not None and sum(b - a for a, b in spans) < SPEECH_MIN_S else near(words, spans, pad)
 
 
 def without_background(env: np.ndarray, spans: list[tuple[float, float]] | None, hop: float = edges.HOP) -> np.ndarray:

@@ -1,0 +1,1 @@
+The first storyboard of an interview is ready sooner on a computer without a graphics card: words and sounds are read side by side, the speech model is loaded once, and a cut-off word at the end no longer costs up to a minute.

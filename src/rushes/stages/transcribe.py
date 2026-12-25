@@ -21,20 +21,25 @@ import sys
 import threading
 import warnings
 from collections.abc import Callable, Iterator
+from concurrent.futures import Future, ThreadPoolExecutor
 from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from .. import hearing, signs
+from .. import hearing, signs, voice_activity
 from ..artifacts import read_artifact, write_artifact
 from ..cache import hashes_memo, read_text_shared, rush_hash
 from ..contract import RushesError
 from ..media import holds_nothing
 from ..pipeline import Ctx, StageFailed, stage
+from ..storyboard import pins
 from ..timeline import video_offset_s
 from ..trims import UNALIGNED_TOLD, is_filler, norm
 from ..util import jload, log, run, vhash, which
 from ..vocab import shown_names, unique
+
+if TYPE_CHECKING:
+    import numpy as np
 
 # Disfluent initial prompts: a recogniser primed with fillers writes them down instead of dropping them and stretching
 # the neighbouring words over them (OpenAI's prompting guide; measured on whisper.cpp large-v3-turbo: 0 -> 11 fillers
@@ -245,18 +250,43 @@ def _key_values(ctx: Ctx, values: dict) -> dict:
     values = names_key(ctx, values)
     if version := _sign_version(ctx):
         values["rapidocr"] = version
-    if str(ctx.p("transcribe.align", "auto")) != "auto" or not trims_wanted(ctx) or align.language_note(_lang(ctx)):
-        return values
-    side = _sidecar(ctx.take)
-    if side is not None and sidecar_timing(side) == "sidecar":
-        return values  # exact sidecar times: never aligned
     if ALIGN_RAN_BLOCKED in ctx.model_notices:
         blocked = True
     elif ALIGN_RAN_READY in ctx.model_notices:
         blocked = False
     else:
         blocked = align.readiness() is not None
+    engine = asr_engine(ctx)
+    if engine in ("whisper.cpp", "faster-whisper") and (said := _storyboard_said(ctx, engine, blocked)):
+        values = {**values, "storyboard.said": said}
+    if str(ctx.p("transcribe.align", "auto")) != "auto" or not trims_wanted(ctx) or align.language_note(_lang(ctx)):
+        return values
+    side = _sidecar(ctx.take)
+    if side is not None and sidecar_timing(side) == "sidecar":
+        return values  # exact sidecar times: never aligned
     return {**values, "transcribe.align_blocked": True} if blocked else values
+
+
+def _amode_now(ctx: Ctx, blocked: bool) -> str:
+    """What ``align_mode`` will answer for recognised words, without a word to anybody."""
+    from .. import align  # noqa: PLC0415
+
+    mode = str(ctx.p("transcribe.align", "auto"))
+    if mode == "none" or (mode == "auto" and not trims_wanted(ctx)) or align.language_note(_lang(ctx)):
+        return "none"
+    return "none" if blocked else "ctc"
+
+
+def _storyboard_said(ctx: Ctx, engine: str, blocked: bool) -> str | None:
+    """What the storyboard heard, for the key: when this transcript was taken from it, and when somebody approved a
+    storyboard that heard other words than the run had by itself. The words that were approved are then the run's."""
+    path = ctx.w("transcribe.json")
+    record = read_artifact(path, "transcribe") if path.is_file() else {}
+    if pins.approved_by_somebody(ctx):
+        theirs = hearing.kept_said(ctx, hear_key(ctx, engine, _amode_now(ctx, blocked)))
+        if theirs is not None and theirs != record.get("said"):
+            return theirs
+    return record.get("said") if record.get("from") == "storyboard" else None
 
 
 def asr_plan(ctx: Ctx, engine: str, exact: bool = False) -> tuple[str, str | None]:
@@ -661,8 +691,46 @@ def align_quality(words: list[dict]) -> dict:
     return {**align.quality(words), "version": f"{align.MODEL_ID}@{model['files'][0]['sha256'][:12]}"}
 
 
-def align_ctc(ctx: Ctx, wav16: Path, words: list[dict]) -> list[dict]:
-    """Force-align the recogniser's words on the 16 kHz voice (``rushes.align``)."""
+class _Letters:
+    """The letters the aligner hears in one sound. They do not depend on the words: they are worked out while the recogniser
+    listens, which gains little from more than two processor cores, and once, also for the parts that are listened to
+    again."""
+
+    def __init__(self, wav16: Path):
+        self.wav16 = wav16
+        self.stopped = threading.Event()
+        self.pool = ThreadPoolExecutor(1, thread_name_prefix="align")
+
+    def __enter__(self) -> _Letters:
+        from ..compute import share  # noqa: PLC0415
+
+        self.all: Future[np.ndarray] = self.pool.submit(self._hear, max(1, share() // 2))
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        if any(exc):  # nobody will ask for them any more
+            self.stopped.set()
+        self.pool.shutdown()
+
+    def _hear(self, threads: int) -> np.ndarray:
+        import soundfile as sf  # noqa: PLC0415
+
+        from .. import align  # noqa: PLC0415
+        from ..models import model_path  # noqa: PLC0415
+
+        emit = align.onnx_emitter(model_path(align.MODEL_ID), threads=threads, stop=self.stopped.is_set)
+        return emit(sf.read(str(self.wav16), dtype="float32")[0])
+
+    def part(self, first: int, samples: np.ndarray) -> np.ndarray:
+        """Those of ``samples``, which start at sample ``first`` (on ``align.HOP``) of the sound."""
+        from .. import align  # noqa: PLC0415
+
+        return self.all.result()[first // align.HOP :][: max(1, len(samples) // align.HOP)]
+
+
+def align_ctc(ctx: Ctx, wav16: Path, words: list[dict], letters: Callable | None = None) -> list[dict]:
+    """Force-align the recogniser's words on the 16 kHz voice (``rushes.align``). ``letters``: what the aligner heard in
+    it, when that is known."""
     import soundfile as sf  # noqa: PLC0415
 
     from .. import align  # noqa: PLC0415
@@ -673,7 +741,7 @@ def align_ctc(ctx: Ctx, wav16: Path, words: list[dict]) -> list[dict]:
     x, rate = sf.read(str(wav16), dtype="float32")
     if x.ndim > 1:
         x = x.mean(axis=1)
-    out, n = align.align_words(x, words, align.onnx_emitter(model_path(align.MODEL_ID)), rate)
+    out, n = align.align_words(x, words, letters or align.onnx_emitter(model_path(align.MODEL_ID)), rate)
     q = align.quality(out)
     log(
         f"transcribe: aligned {n} of {len(words)} words ({align.MODEL_ID}); {q['unaligned_s']:.1f} s on recogniser "
@@ -695,14 +763,18 @@ def _check_transcript(
     vocabulary: list[str],
     tries: tuple[tuple[float, float], ...] = ((0.0, 0.0),),
     local: bool = False,
+    voice: list[tuple[float, float]] | None = None,
+    letters: _Letters | None = None,
 ) -> tuple[list[dict], list[dict]]:
     """``(words, gaps)``: stretches with speech and no words are listened to again. ``tries``: how much of the sound before
-    and after a stretch each try hears as well (s); a few words on their own are often not enough to understand them."""
+    and after a stretch each try hears as well (s); a few words on their own are often not enough to understand them.
+    ``voice``: where a voice was heard; no word is taken from elsewhere."""
     import tempfile  # noqa: PLC0415
 
     import soundfile as sf  # noqa: PLC0415
 
-    from ..transcript_fit import repair, speech_spans  # noqa: PLC0415
+    from ..align import HOP  # noqa: PLC0415
+    from ..transcript_fit import repair, speech_spans, with_edges, without_echo  # noqa: PLC0415
 
     speech = speech_spans(wav)
     duration = sf.info(wav).duration
@@ -714,8 +786,9 @@ def _check_transcript(
         context = asr_context(style_prompt(ctx), vocabulary)
         with tempfile.TemporaryDirectory(dir=wav.parent) as tmp:
             clip = Path(tmp) / "voice.wav"
-            first, last = max(0.0, start - around[0]), min(duration, end + around[1])
-            samples, rate = sf.read(wav, start=round(first * 16000), stop=round(last * 16000), dtype="int16")
+            at = int(max(0.0, start - around[0]) * 16000 / HOP) * HOP  # on the aligner's grid
+            first, last = at / 16000, min(duration, end + around[1])
+            samples, rate = sf.read(wav, start=at, stop=round(last * 16000), dtype="int16")
             sf.write(clip, samples, rate)
             try:
                 if engine == "faster-whisper":
@@ -723,7 +796,7 @@ def _check_transcript(
                 else:
                     new = whisper_cpp(ctx, clip, context=context, dtw=not ctc)
                 if ctc and new:
-                    new = align_ctc(ctx, clip, new)
+                    new = align_ctc(ctx, clip, new, *([partial(letters.part, at)] if letters else []))
             except (StageFailed, subprocess.CalledProcessError) as exc:
                 log(f"transcribe: could not check this section again: {exc}")
                 return []
@@ -731,10 +804,15 @@ def _check_transcript(
             for key in ("t0", "t1", "asr_t0", "asr_t1", "gap_t0", "gap_t1"):
                 if key in word:
                     word[key] += first
-        if any(around):  # only what lies in the stretch itself; a word at its edge ends there
-            new = [w for w in new if start <= (w["t0"] + w["t1"]) / 2 <= end]
-            new = [w | {"t0": max(w["t0"], start), "t1": min(w["t1"], end)} for w in new]
-        return new
+        new = voice_activity.near(new, voice)
+        middle = [(w["t0"] + w["t1"]) / 2 for w in new]  # only what lies in the stretch itself; a word at its edge ends there
+        lead = [w for w, m in zip(new, middle) if m < start]
+        trail = [w for w, m in zip(new, middle) if m > end]
+        new = [w | {"t0": max(w["t0"], start), "t1": min(w["t1"], end)} for w, m in zip(new, middle) if start <= m <= end]
+        if not any(around):  # nothing was heard beyond it
+            lead, trail = [], []
+        new = without_echo(result, new, start, end, lead, trail)
+        return with_edges(result, new, start, end, lead, trail)
 
     result, issues = words, []
     for around in tries:
@@ -749,7 +827,7 @@ def _check_transcript(
     return result, gaps
 
 
-HEAR = 1  # raise it when ``hear`` hears differently: what the storyboard kept is then not used again
+HEAR = 2  # raise it when ``hear`` hears differently: what the storyboard kept is then not used again
 
 
 def hear_key(ctx: Ctx, engine: str, amode: str) -> str:
@@ -763,7 +841,28 @@ def hear_key(ctx: Ctx, engine: str, amode: str) -> str:
 def hear(ctx: Ctx, wav16: Path, engine: str, amode: str, *, local: bool = False) -> dict:
     """Listen to one sound: ``{words, gaps, record, ran}``. The storyboard and the full edit both listen with this, so
     both have the same words. ``gaps``: speech that was not understood (``t0``, ``t1``, ``speech_s``). ``local``: on this
-    computer only, not on a worker."""
+    computer only, not on a worker. Words are never taken from sound in which nobody speaks: a recogniser makes them up
+    there (engines, wind, music)."""
+    from ..engines.asr import kept_loaded  # noqa: PLC0415
+
+    spans = voice_activity.speech_spans(wav16) if wav16.is_file() else None
+    if spans == []:
+        log("transcribe: nobody speaks in this sound, so there are no words to read")
+        return {"words": [], "gaps": [], "record": {}, "ran": {}}
+    with kept_loaded(), _Letters(wav16) if amode == "ctc" and wav16.is_file() else contextlib.nullcontext() as letters:
+        return _hear(ctx, wav16, engine, amode, local, spans, letters)
+
+
+def _hear(
+    ctx: Ctx,
+    wav16: Path,
+    engine: str,
+    amode: str,
+    local: bool,
+    spans: list[tuple[float, float]] | None,
+    letters: _Letters | None,
+) -> dict:
+    """``hear`` in sound where somebody speaks (``spans``)."""
     prompt = verbatim_prompt(ctx, amode)
     vocabulary, _ = asr_vocabulary(ctx)
     context = asr_context(prompt or style_prompt(ctx), vocabulary)
@@ -784,12 +883,40 @@ def hear(ctx: Ctx, wav16: Path, engine: str, amode: str, *, local: bool = False)
     words.sort(key=lambda w: w["t0"])  # the recogniser's order; alignment keeps it (never re-sorted after)
     if engine != "whisper.cpp":  # whisper.cpp has already joined its raw tokens, including DTW times
         words = join_words(words)
+    words = _with_a_voice(words, spans)
     if amode == "ctc" and words:
-        words = align_ctc(ctx, wav16, words)
+        words = align_ctc(ctx, wav16, words, *([partial(letters.part, 0)] if letters else []))
     gaps: list[dict] = []
     if wav16.is_file():
-        words, gaps = _check_transcript(ctx, wav16, words, engine, amode == "ctc", vocabulary, TRIES, local)
+        words, gaps = _check_transcript(ctx, wav16, words, engine, amode == "ctc", vocabulary, TRIES, local, spans, letters)
     return {"words": words, "gaps": gaps, "record": record, "ran": ran}
+
+
+def _with_a_voice(words: list[dict], spans: list[tuple[float, float]] | None) -> list[dict]:
+    """``words`` without those the recogniser made up; the log names them: where nobody speaks, and one word again and again
+    in no time at all, which it writes at a cut-off end ("the, the, the")."""
+    again = {id(b) for a, b in zip(words, words[1:]) if b["t1"] <= b["t0"] and norm(a["w"]) == norm(b["w"])}
+    kept = [w for w in voice_activity.near(words, spans) if id(w) not in again]
+    if len(kept) < len(words):
+        there = {id(w) for w in kept}
+        gone = [w for w in words if id(w) not in there]
+        said = ", ".join(f"'{w['w']}' at {w['t0']:.2f}s" for w in gone[:8]) + (" ..." if len(gone) > 8 else "")
+        log(f"transcribe: {len(gone)} words left out because nobody says them there: {said}")
+    return kept
+
+
+def _hear_from(ctx: Ctx, wav16: Path, engine: str, amode: str, start: float, end: float | None) -> dict:
+    """``hear`` one clip of a joined take: the sound from ``start`` to ``end`` (s), with its times on the take's clock."""
+    import tempfile  # noqa: PLC0415
+
+    import soundfile as sf  # noqa: PLC0415
+
+    with tempfile.TemporaryDirectory(dir=wav16.parent) as tmp:
+        clip = Path(tmp) / "voice16.wav"
+        x, rate = sf.read(str(wav16), start=round(start * 16000), stop=None if end is None else round(end * 16000), dtype="int16")
+        sf.write(clip, x, rate)
+        got = hear(ctx, clip, engine, amode)
+    return got | {k: hearing.moved(got[k], start) for k in ("words", "gaps")}
 
 
 def _voice_seconds(ctx: Ctx) -> float | None:
@@ -936,14 +1063,21 @@ def transcribe(ctx: Ctx) -> None:
         log(f"transcribe: {message}")
         ctx.events.notice("notice", message)
     elif eng in ("whisper.cpp", "faster-whisper"):
-        got = hearing.kept(ctx, wav16, hear_key(ctx, eng, amode))
-        if got is not None:
+        got = hearing.kept(ctx, wav16, hear_key(ctx, eng, amode), partial(_hear_from, ctx, wav16, eng, amode))
+        if got is None:
+            got = hear(ctx, wav16, eng, amode)
+        else:
             log("transcribe: this is the sound the storyboard was made from; its transcript is used")
             from_board = {"from": "storyboard"}
-        else:
-            got = hear(ctx, wav16, eng, amode)
+            if got["again"]:  # clips it kept no transcript of
+                from_board["listened_to"] = names = [hearing.sources(ctx)[n][0].name for n in got["again"]]
+                log(f"transcribe: listened to {', '.join(names)} here")
         words, gaps, language_record, ran = got["words"], got["gaps"], got["record"], got["ran"]
-        if more := hearing.added(hearing.shown(ctx) or words, words):
+        from_board["said"] = hearing.said(words)
+        if not words:
+            ctx.events.notice("notice", "Nobody was heard speaking in the recording, so there are no words to read.")
+        board = hearing.shown(ctx)
+        if board is not None and (more := hearing.added(board, words)):
             from_board["heard_more"] = more
             log(f"transcribe: {hearing.told(more)}")
             ctx.events.notice("notice", hearing.told(more))

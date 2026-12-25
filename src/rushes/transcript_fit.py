@@ -103,24 +103,89 @@ def windows(words: list[dict], speech: list[Span], issues: list[Problem], durati
     return result
 
 
+def _token(w: dict) -> str:
+    return "".join(c for c in w["w"].casefold() if c.isalnum())
+
+
 def _keeps_neighbours(
     words: list[dict], new: list[dict], issues: list[Problem], a: float, b: float, fillers: bool = True
 ) -> bool:
     """Reliable words must still occur in order, allowing punctuation changes and insertions. ``fillers`` off: an "uh"
     may go, which a recogniser that was not asked for them leaves out."""
 
-    def token(w: dict) -> str:
-        return "".join(c for c in w["w"].casefold() if c.isalnum())
-
-    retry = (token(w) for w in new if not w.get("unheard"))
+    retry = (_token(w) for w in new if not w.get("unheard"))
     for w in words:
         if w.get("unheard") or w["t0"] < a or w["t1"] > b or (not fillers and is_filler(w["w"])):
             continue
         if any(not p.missing and p.start < w["t1"] and w["t0"] < p.end for p in issues):
             continue
-        if (text := token(w)) and text not in retry:
+        if (text := _token(w)) and text not in retry:
             return False
     return True
+
+
+def _tokens(words: list[dict]) -> list[str]:
+    return [_token(w) for w in words]
+
+
+def with_edges(words: list[dict], new: list[dict], a: float, b: float, lead: list[dict], trail: list[dict]) -> list[dict]:
+    """``new`` with the first and last words of the stretch that the retry heard too, but timed just outside it: without
+    them it would seem to have lost them. They keep the times they had, where those fit; else they get the retry's, and so
+    do the words after them that both heard."""
+    old = [w for w in words if a <= w["t0"] and w["t1"] <= b]
+    before, after = [w for w in words if w["t1"] <= a and w["t0"] < a], [w for w in words if w["t0"] >= b]
+    if not new:
+        return new
+    for n in range(min(3, len(old), len(lead)), 0, -1):
+        said = _tokens(old[:n])
+        if any(said) and said == _tokens(lead[-n:]) and said not in (_tokens(new[:n]), _tokens(before[-n:])):
+            if old[n - 1]["t1"] <= new[0]["t0"] + 0.1:
+                start = old[n - 1]["t1"]
+                new = [*old[:n], *({**w, "t0": max(w["t0"], start), "t1": max(w["t1"], start)} for w in new)]
+            else:
+                more = _agree(before[::-1], lead[:-n][::-1])
+                new = [*lead[len(lead) - n - more :], *new]
+            old = old[n:]
+            break
+    for n in range(min(3, len(old), len(trail)), 0, -1):
+        said = _tokens(old[-n:])
+        if any(said) and said == _tokens(trail[:n]) and said not in (_tokens(new[-n:]), _tokens(after[:n])):
+            if old[-n]["t0"] >= new[-1]["t1"] - 0.1:
+                stop = old[-n]["t0"]
+                new = [*({**w, "t0": min(w["t0"], stop), "t1": min(w["t1"], stop)} for w in new), *old[-n:]]
+            else:
+                new = [*new, *trail[: n + _agree(after, trail[n:])]]
+            break
+    return new
+
+
+def _agree(xs: list[dict], ys: list[dict]) -> int:
+    """How many words from the start on are the same in both."""
+    return next((k for k, (x, y) in enumerate(zip(xs, ys)) if _token(x) != _token(y)), min(len(xs), len(ys)))
+
+
+ECHO_S = 0.5  # a word this close to the edge of a stretch can be the word beyond it, heard a little later or earlier
+
+
+def without_echo(words: list[dict], new: list[dict], a: float, b: float, lead: list[dict], trail: list[dict]) -> list[dict]:
+    """``new``, the words a retry heard from ``a`` to ``b``, without those that are the ones before or after that stretch
+    in ``words`` once more: a retry times a word at the edge a little off, and it would stand there twice. ``lead`` and
+    ``trail``: what the retry heard outside the stretch; a word it heard there as well was said twice."""
+
+    def echo(near: list[dict], own: list[dict], beyond: list[dict]) -> int:
+        """How many of ``own`` repeat ``near``; all three lists start at the edge and go away from it."""
+        for n in range(min(3, len(near), len(own)), 0, -1):
+            said = [_token(w) for w in reversed(near[:n])]
+            if any(said) and said == [_token(w) for w in own[:n]]:
+                twice = said == [_token(w) for w in reversed(beyond[:n])]
+                apart = max(near[0]["t0"], own[0]["t0"]) - min(near[0]["t1"], own[0]["t1"])
+                return 0 if twice or apart > ECHO_S else n
+        return 0
+
+    before = [w for w in words if w["t1"] <= a and w["t0"] < a]
+    after = [w for w in words if w["t0"] >= b]
+    new = new[echo(before[:-4:-1], new, lead[::-1]) :]
+    return new[: len(new) - echo(after[:3], new[::-1], trail)]
 
 
 def repair(
@@ -137,8 +202,12 @@ def repair(
         if b - a > WINDOW_S + 1e-6 or b <= a:
             continue
         new = decode(a, b)
-        if not new or any(not a <= w["t0"] <= w["t1"] <= b for w in new):
+        if not new or any(w["t0"] > w["t1"] for w in new):
             continue
+        # A retry can agree with words beyond the stretch: they are heard anew with it, none of them split.
+        a, b = min(a, new[0]["t0"]), max(b, *(w["t1"] for w in new))
+        a = min((w["t0"] for w in words if w["t0"] < a < w["t1"]), default=a)
+        b = max((w["t1"] for w in words if w["t0"] < b < w["t1"]), default=b)
         if any(x["t0"] > y["t0"] for x, y in zip(new, new[1:])):
             continue
         candidate = [w for w in words if w["t1"] <= a and w["t0"] < a] + new + [w for w in words if w["t0"] >= b and w["t1"] > b]

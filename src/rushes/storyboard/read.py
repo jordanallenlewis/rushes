@@ -31,7 +31,7 @@ import numpy as np
 
 from ..cache import atomic_write, read_text_shared
 from ..contract import RushesError
-from ..hearing import LOOK_DIR, RECIPE, folder  # noqa: F401 - RECIPE: part of the names of what is kept
+from ..hearing import LOOK_DIR, RECIPE, folder, transcript  # noqa: F401 - RECIPE: part of the names of what is kept
 from ..media import (
     AUDIO_EXT,
     VIDEO_EXT,
@@ -46,7 +46,7 @@ from ..media import (
 from ..pipeline import Ctx
 from ..source_tags import DROP
 from ..util import log, run
-from ..voice_activity import SPEECH_MIN_S, voiced
+from ..voice_activity import SPEECH_MIN_S
 
 STILL_EXT = {".jpg", ".jpeg", ".png", ".webp"}
 PIECE_S = 30.0  # one light copy file; playback can start before the rest is ready
@@ -159,10 +159,13 @@ def voice_files(row: dict) -> tuple[Path, Path]:
         folder.mkdir(parents=True, exist_ok=True)
         with atomic_write(play) as a, atomic_write(hear) as b:
             one = ["-map", "0:a:0", "-ac", "1", "-c:a", "pcm_s16le", "-f", "wav"]
+            # by the same steps as the full edit (``ingest``, then ``transcribe``): several channels mixed at 48 kHz without
+            # rounding, then 16 kHz. Mixed in 16 bits they come out 3 dB quieter, and another level is heard differently.
+            mixed = ["-af", "aformat=sample_fmts=flt:sample_rates=48000:channel_layouts=mono"]
             # a broken stream still gives its good part; -xerror would throw that away
             r = subprocess.run(
                 ["ffmpeg", "-v", "error", "-nostdin", "-y", "-i", row["path"], *one, "-ar", "24000", str(a)]
-                + [*one, "-ar", "16000", str(b)],
+                + [*one, *mixed, "-ar", "16000", str(b)],
                 capture_output=True,
                 check=False,
             )
@@ -204,7 +207,7 @@ def hear_words(row: dict, ctx: Ctx, threads: int) -> dict:
     engine = "whisper.cpp" if T.asr_engine(ctx, sidecar=False) == "whisper.cpp" else "faster-whisper"
     amode, _ = T.align_mode(ctx, engine)
     kept = Path(row["dir"]) / f"words-{T.hear_key(ctx, engine, amode)}.json"
-    if (old := _load(kept)) is not None:
+    if (old := transcript(kept)) is not None:
         os.utime(kept)
         return old
     _, wav = voice_files(row)
@@ -214,12 +217,15 @@ def hear_words(row: dict, ctx: Ctx, threads: int) -> dict:
     spans = speech_spans(wav)
     # without the speech detector, sound with nothing on it still never reaches the recogniser (it makes words up)
     if holds_nothing(wav) or (spans is not None and sum(b - a for a, b in spans) < SPEECH_MIN_S):
-        return _store(kept, {"words": [], "timing": "none", "engine": "none", "language": lang})
+        nothing = {"words": [], "timing": "none", "engine": "none", "language": lang}
+        if not spans:  # with a little voice in it, the full edit listens to it itself
+            nothing["heard"] = {"gaps": [], "record": {}, "ran": {}}
+        return _store(kept, nothing)
     # this computer only: the storyboard must not wait for, or fail on, a busy worker
     heard = T.hear(ctx, wav, engine, amode, local=True)
     for w in heard["words"]:
         w |= {k: round(float(v), 4) for k, v in w.items() if isinstance(v, float)}
-    words, timing = voiced(heard["words"], spans), "aligned" if amode == "ctc" else "asr"
+    words, timing = heard["words"], "aligned" if amode == "ctc" else "asr"
     language = heard["record"].get("language") or lang
     if words and timing == "asr" and language.startswith("en"):
         words, timing = _aligned(words, wav, threads)  # the page plays by these times, whatever the edit asks for
@@ -591,17 +597,23 @@ class Reader:
                 if got["timing"] == "asr" and got["words"]:
                     msg = f"Word times in {r['name']} are rough: the word aligner is not installed (rushes models fetch-core)."
                     self.tell("problem", file=r["name"], message=msg)
-            except (OSError, RushesError, ValueError) as e:
-                r["problem"] = f"The words of {r['name']} could not be read: {getattr(e, 'message', None) or type(e).__name__}."
+            except (OSError, RushesError, ValueError, LookupError, RuntimeError, subprocess.CalledProcessError) as e:
+                failed = (
+                    "the speech recognition tool failed" if isinstance(e, subprocess.CalledProcessError) else type(e).__name__
+                )
+                r["problem"] = f"The words of {r['name']} could not be read: {getattr(e, 'message', None) or failed}."
                 log(f"storyboard: {r['problem']} ({e})")
                 self.tell("problem", file=r["name"], message=r["problem"])
             self.tell("words", file=r["name"], words=len(r["words"]), timing=r["timing"])
         self.seconds["words"] = round(time.monotonic() - self.started, 2)
 
     def share_of(self, what: str) -> int:
-        """Words and pictures side by side halve the threads; whoever is left alone gets them all."""
+        """Words and pictures side by side halve the threads, the odd one is for the words, which take longer; whoever is
+        alone gets them all."""
         other = "pictures" if what == "words" else "words"
-        return self.threads if other in self.seconds or self.threads == 1 else max(1, self.threads // 2)
+        alone = other in self.seconds or (what == "words" and not any(r["kind"] == "video" for r in self.rows))
+        half = self.threads // 2
+        return self.threads if alone or self.threads == 1 else self.threads - half if what == "words" else half
 
     def pictures(self) -> None:
         from ..stages.analyze import _select_face  # noqa: PLC0415

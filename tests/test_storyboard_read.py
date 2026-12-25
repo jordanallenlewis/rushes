@@ -159,6 +159,43 @@ def test_speech_nobody_understood_is_told(tmp_path, monkeypatch, heard):
     assert "words were not understood" in " ".join(board.show(doc).split())
 
 
+@pytest.mark.parametrize(
+    ("error", "said"),
+    [
+        (subprocess.CalledProcessError(3, ["whisper-cli"]), "the speech recognition tool failed"),
+        (RuntimeError("the sound file is damaged"), "RuntimeError"),
+        (KeyError("transcription"), "KeyError"),
+    ],
+)
+def test_a_recogniser_that_fails_on_one_file_does_not_stop_the_others(tmp_path, monkeypatch, heard, error, said):
+    """whisper-cli ends with an error on one recording: that one is named, the other still has its words."""
+    ctx = _ctx(tmp_path)
+    _clip(ctx.take / "a.mp4")
+    _clip(ctx.take / "b.mp4", seconds=4)
+    first = [{"w": w, "t0": 0.2 * k, "t1": 0.2 * k + 0.15} for k, w in enumerate(SENTENCE)]
+
+    def whisper(ctx, wav, *a, **k):
+        if "4." in read.probe(wav)["format"]["duration"][:2]:
+            raise error
+        return [dict(w) for w in first]
+
+    monkeypatch.setattr("rushes.stages.transcribe.asr_engine", lambda ctx, sidecar=True: "whisper.cpp")
+    monkeypatch.setattr("rushes.stages.transcribe.whisper_cpp", whisper)
+    reader, told = _reader(ctx, monkeypatch)
+    a, b = reader.read()["files"]
+    assert len(a["words"]) == len(SENTENCE) and a["problem"] is None
+    assert b["words"] == [] and b["problem"] == f"The words of b.mp4 could not be read: {said}."
+    assert b["shots"] and [k for k, _ in told][-1] == "read"
+
+
+def test_clean_speech_is_listened_to_once(tmp_path, monkeypatch, heard):
+    """Listening again costs a second storyboard: only a stretch with speech and no words is worth it."""
+    ctx = _ctx(tmp_path)
+    _clip(ctx.take / "a.mp4")
+    monkeypatch.setattr("rushes.transcript_fit.speech_spans", lambda wav: [(0.0, 2.6)])
+    assert _reader(ctx, monkeypatch)[0].read()["files"][0]["words"] and len(heard) == 1
+
+
 def test_a_drawn_out_uh_is_no_speech_that_was_not_understood():
     uh = [{"w": "back,", "t0": 1.0, "t1": 1.4}, {"w": "uh,", "t0": 2.5, "t1": 2.52}, {"w": "then", "t0": 2.9, "t1": 3.1}]
     assert read.unclear([{"t0": 1.4, "t1": 2.5, "speech_s": 1.1}], uh) == []
@@ -223,6 +260,53 @@ def test_a_silent_picture_is_footage_and_a_voice_is_talk():
     ]  # fmt: skip
     give_roles(rows)
     assert [r["role"] for r in rows] == ["talk", "footage", "still"]
+
+
+def test_no_thread_is_left_over_while_words_and_pictures_are_read(tmp_path):
+    reader = Reader(_ctx(tmp_path), threads=3)
+    reader.rows = [{"kind": "video"}, {"kind": "sound"}]
+    assert (reader.share_of("words"), reader.share_of("pictures")) == (2, 1)
+    reader.seconds["pictures"] = 1.0
+    assert reader.share_of("words") == 3
+    for threads, words, pictures in ((1, 1, 1), (2, 1, 1), (4, 2, 2), (7, 4, 3)):
+        reader = Reader(_ctx(tmp_path), threads=threads)
+        reader.rows = [{"kind": "video"}]
+        assert (reader.share_of("words"), reader.share_of("pictures")) == (words, pictures)
+        reader.rows = [{"kind": "sound"}]
+        assert reader.share_of("words") == threads
+
+
+def test_a_sound_is_heard_with_the_model_loaded_once(tmp_path, monkeypatch):
+    """Listening again to a few seconds must not cost another load of the model; afterwards it is gone."""
+    import sys
+    import types
+
+    import soundfile as sf
+
+    from rushes.stages import transcribe as T
+
+    loaded, asked, freed = [], [], []
+
+    class Model:
+        def __init__(self, *a, **k):
+            loaded.append(a)
+
+        def transcribe(self, audio, **k):
+            asked.append(len(audio))
+            word = types.SimpleNamespace(word=" hello", start=0.2, end=0.9, probability=1.0)
+            return iter([types.SimpleNamespace(words=[word])]), types.SimpleNamespace(language="en")
+
+    monkeypatch.setitem(sys.modules, "faster_whisper", types.SimpleNamespace(WhisperModel=Model))
+    monkeypatch.setattr(asr, "release_model", freed.append)
+    monkeypatch.setattr(asr, "cuda_devices", lambda: 0)
+    monkeypatch.setattr("rushes.voice_activity.speech_spans", lambda wav: [(0.1, 11.0)])
+    monkeypatch.setattr("rushes.transcript_fit.speech_spans", lambda wav: [(0.1, 1.0), (8.0, 11.0)])
+    wav = tmp_path / "a.wav"
+    sf.write(wav, np.zeros(16000 * 12, "float32"), 16000)
+    ctx = _ctx(tmp_path)
+    for n in (1, 2):
+        got = T.hear(ctx, wav, "faster-whisper", "none", local=True)
+        assert got["words"] and len(asked) == 3 * n and len(loaded) == n == len(freed)
 
 
 def test_more_threads_never_change_what_is_asked(tmp_path, monkeypatch):

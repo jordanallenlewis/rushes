@@ -110,6 +110,7 @@ def _stage_context(ctx, monkeypatch, tmp_path):
     monkeypatch.setattr(tr, "run", lambda *a, **k: None)
     monkeypatch.setattr("rushes.transcript_fit.repair", second_look)
     monkeypatch.setattr("rushes.transcript_fit.speech_spans", lambda _wav: [])
+    monkeypatch.setattr("rushes.voice_activity.speech_spans", lambda _wav: [(0.0, 0.5)])
     tr.transcribe(ctx)
     return seen, json.loads(ctx.w("transcribe.json").read_text())
 
