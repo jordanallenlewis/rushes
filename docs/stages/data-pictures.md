@@ -13,6 +13,7 @@ style, on the word that says it. It needs no other program, no AI service and no
 | `record` | the highest value so far: stairs that climb when a row is higher than all before it, with a large counter |
 | `averages` | two stretches of rows compared: every row as a quiet bar, and the average of each stretch as a level line with its value |
 | `lines` | up to four columns as lines, each named at its end, on one scale |
+| `map` | a dot for every row with a latitude and a longitude; they come and go while the year (or the day) runs |
 
 ## Give Rushes the file
 
@@ -55,6 +56,8 @@ The storyboard plays it at once, before anything is rendered.
 | `note`, `unit`, `decimals` | what is measured, what is written after a value, fewer decimals than the file has |
 | `marks` | up to three rows that are pointed out: `x`, `label`, and the `word` it happens on |
 | `groups` | `averages`: two stretches, each with `from`, `to`, the `word` it comes on and a `label`. Rushes works the average out |
+| `lat`, `lon`, `name` | `map`: the columns of the place and of what it is called. `lat` and `lon` are found by their names |
+| `stay`, `trail` | `map`: how long a dot stays, counted in `x` (years, days; 0: to the end), and whether a small one is left |
 | `start` | the `word` on which the numbers begin to come in; without it, at once |
 
 It is kept in `edits.json` under `scenes`, with the times of its words and the checksum of the file, so every change can be

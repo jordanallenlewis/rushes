@@ -173,6 +173,30 @@ def _line(score: dict, n: dict, d: dict, want: float | None, last: int, s: Serie
     return None
 
 
+def _spot(score: dict, n: dict, d: dict, want: float | None, last: int, s: Series) -> str | None:
+    """A dot lies where its row says, as large as its value says, from its year on and no longer than it should."""
+    from .places import LARGEST, PLAIN, east_of, equal_earth  # noqa: PLC0415
+
+    x, y, size, _ = play.formation(n, d["frame"])[d["copy"]]
+    lat, lon = want, s.table.number(d["row"], s.lon)
+    if lat is None or lon is None:
+        return "a place it does not name"
+    m = score["_scale"]
+    px, py = equal_earth(east_of(lon, m["middle"]), lat)
+    if math.hypot(x - (px * m["one"] + m["dx"]), y - (py * m["one"] + m["dy"])) > OFF:
+        return "a dot in another place"
+    wide = PLAIN
+    if s.y:
+        most = max(s.value(k) or 0.0 for k in range(len(s.rows)))
+        wide = LARGEST * math.sqrt((s.table.number(d["row"], s.y[0]) or 0.0) / most)
+    if d["gone"] > d["frame"] and abs(size - wide) > OFF:
+        return f"a dot {size:.1f} wide, not {wide:.1f}"
+    end = play.formation(n, last)[d["copy"]][2]
+    if math.isfinite(d["gone"]) and d["gone"] + score["fps"] < last and end > 0.5 * wide:
+        return "a dot that does not go"
+    return None
+
+
 def _highest(s: Series) -> list[float]:
     """The highest value up to each row, from the file."""
     out: list[float] = []
@@ -214,4 +238,5 @@ _MEASURE = {
     "level": _level,
     "mean": _mean,
     "line": _line,
+    "spot": _spot,
 }

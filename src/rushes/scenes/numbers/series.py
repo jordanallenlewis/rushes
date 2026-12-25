@@ -174,13 +174,13 @@ class Plane:
             p.stands_for(node, "dot", k, column, copy=n)
 
 
-def beside(p: Page) -> tuple[Box, Box]:
+def beside(p: Page, share: float = 0.355, high: float = 420) -> tuple[Box, Box]:
     """A column of words on the left and the picture on the right; on an upright frame the picture is below."""
     x0, y0, x1, y1 = p.area
     if p.tall:
         head = p.head(x1 - x0)
-        return (x0, head[3] + 30, x1, head[3] + 420), (x0, head[3] + 470, x1, p.foot - 2.2 * AXIS)
-    col = 0.355 * (x1 - x0)
+        return (x0, head[3] + 30, x1, head[3] + high), (x0, head[3] + high + 50, x1, p.foot - 2.2 * AXIS)
+    col = share * (x1 - x0)
     head = p.head(col)
     return (x0, head[3] + 40, x0 + col, p.foot), (x0 + col + 0.055 * (x1 - x0), y0 + 12, x1, y1 - 2.2 * AXIS - 12)
 

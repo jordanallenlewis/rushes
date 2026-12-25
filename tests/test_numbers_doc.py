@@ -12,7 +12,7 @@ def table(name):
     return T.parse(name, (TABLES / name).read_bytes())
 
 
-def wrong(name="bars", **change):
+def wrong(name="bars", /, **change):
     words, data = case(name, **change)
     return D.problems(data, table(data["file"]) if data["file"] else None, words)
 
@@ -106,3 +106,19 @@ def test_an_average_is_the_one_of_the_file():
 )
 def test_two_groups(change, says):
     assert says in "; ".join(wrong("averages", **change))
+
+
+@pytest.mark.parametrize(
+    "change, says",
+    [
+        ({"lat": "magnitude", "lon": "nowhere"}, "no column of the longitude"),
+        ({"lat": "year"}, "not on the globe"),
+        ({"kind": "bars"}, "bars has no name"),
+        ({"x": "place"}, "no year"),
+        ({"from": 1960, "to": 1960, "marks": []}, "nothing to run through"),
+        ({"marks": [{"x": 1960, "name": "Atlantis"}]}, "called 'Atlantis'"),
+        ({"file": "temperature.csv", "name": "year", "y": []}, "y"),
+    ],
+)
+def test_places(change, says):
+    assert says in "; ".join(wrong("map", **change))

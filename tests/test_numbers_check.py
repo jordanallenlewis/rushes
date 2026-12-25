@@ -102,3 +102,14 @@ def test_a_line_that_leaves_its_values_is_found(faulty):
         nodes[_of(score, "line")]["points"][41] -= 6
 
     assert "wrong at 1979" in faulty(bent, "lines")
+
+
+def test_a_dot_in_another_place_is_found(faulty):
+    def moved(nodes, score):
+        nodes[_of(score, "spot")]["forms"][1]["_p"][7, 0] += 4
+        nodes[_of(score, "spot")]["forms"][0]["_p"][7, 0] += 4
+
+    def larger(nodes, score):
+        nodes[_of(score, "spot")]["forms"][1]["_p"][7, 2] *= 1.1
+
+    assert "another place" in faulty(moved, "map") and "wide" in faulty(larger, "map")

@@ -271,9 +271,10 @@
                         "bars",
                         "record",
                         "averages",
-                        "lines"
+                        "lines",
+                        "map"
                       ],
-                      "description": "bars: one bar a row, above and below zero; record: the highest value so far, with a counter; averages: two stretches of rows and their averages; lines: up to four columns as lines"
+                      "description": "bars: one bar a row, above and below zero; record: the highest value so far, with a counter; averages: two stretches of rows and their averages; lines: up to four columns as lines; map: a dot for every place, over the years"
                     },
                     "file": {
                       "type": "string",
@@ -302,7 +303,34 @@
                       "minItems": 1,
                       "maxItems": 4,
                       "uniqueItems": true,
-                      "description": "the column to draw; for lines up to four"
+                      "description": "the column to draw; for lines up to four; map: what the size of a dot stands for"
+                    },
+                    "lat": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 90,
+                      "description": "map: the column of the latitude (default: found by its name)"
+                    },
+                    "lon": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 90,
+                      "description": "map: the column of the longitude"
+                    },
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 90,
+                      "description": "map: the column of what a place is called"
+                    },
+                    "stay": {
+                      "type": "number",
+                      "minimum": 0,
+                      "description": "map: how long a dot stays, in x (years, days); 0: to the end"
+                    },
+                    "trail": {
+                      "type": "boolean",
+                      "description": "map: a small dot is left where one was"
                     },
                     "from": {
                       "anyOf": [
@@ -389,6 +417,12 @@
                             "minLength": 1,
                             "maxLength": 40,
                             "description": "words beside the value"
+                          },
+                          "name": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 80,
+                            "description": "map: which row of that x, by a part of its name"
                           },
                           "word": {
                             "type": "string",

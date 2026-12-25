@@ -36,6 +36,7 @@ NUMBERS = (
     "record",
     "averages",
     "lines",
+    "map",
 )  # the kinds of `rushes.scenes.numbers`, which this module loads only when it draws one
 MUSIC = ("none", "calm", "warm", "upbeat", "focus")
 CHANGES_MOST = 40
@@ -91,7 +92,7 @@ SCHEMA: dict[str, Any] = {
             "data": {
                 "type": "object",
                 "description": "numbers: {kind, file, title, source, and as needed x, y, from, to, note, unit, decimals, marks}. "
-                f"kind: {', '.join(NUMBERS)}. file: a name from `tables`. title: the one idea. source: who measured it. y: the column (lines: up to four). marks: "
+                f"kind: {', '.join(NUMBERS)}. file: a name from `tables`. title: the one idea. source: who measured it. y: the column (lines: up to four). map: also lat, lon, name, stay, trail. marks: "
                 "[{x, label, word}], a row by its x and the word it is pointed out on. groups (averages): two of {from, to, label, word}. Values come from the file, never from you. "
                 "Full description: docs/stages/data-pictures.md.",
             },

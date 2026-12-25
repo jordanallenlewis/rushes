@@ -44,6 +44,15 @@ CASES = {
             "marks": [{"x": 2025, "word": "today"}],
         },
     },
+    "map": {
+        "text": "Here is every great earthquake since 1905. They do not come just anywhere: again and again they draw the same line round "
+        "the Pacific. The strongest one ever measured hit Chile in 1960, and people felt it on the other side of the ocean.",
+        "data": {
+            "kind": "map", "file": "earthquakes.csv", "title": "The ring that shakes", "y": ["magnitude"], "name": "place",
+            "note": "Earthquakes of magnitude 8.2 and more", "source": "USGS earthquake catalogue", "stay": 25, "trail": True,
+            "marks": [{"x": 1960, "name": "Chil", "label": "Chile", "word": "Chile"}],
+        },
+    },
 }  # fmt: skip
 
 
@@ -54,10 +63,10 @@ def folder(take: Path) -> Path:
     return take
 
 
-def case(name: str, **change):
-    """(words, the document with the times of its words)."""
+def case(name: str, /, **change):
+    """(words, the document with the times of its words). A change to None takes a field away."""
     words = timed(CASES[name]["text"])
-    data = {**copy.deepcopy(CASES[name]["data"]), **change}
+    data = {k: v for k, v in {**copy.deepcopy(CASES[name]["data"]), **change}.items() if v is not None}
     for m in [*data.get("marks", []), *data.get("groups", []), *([data["start"]] if "start" in data else [])]:
         if "word" in m and "t" not in m:
             m["t"] = next(w.t0 for w in words if w.text.strip(".,") == m["word"])
@@ -68,7 +77,7 @@ def row(words, data, **more):
     return {"t": words[0].t0, "until": words[-1].t0, "scene": {"data": data}, **more}
 
 
-def made(take, name, size=(1920, 1080), floor=0.8, style=None, words=None, **change):
+def made(take, name, /, size=(1920, 1080), floor=0.8, style=None, words=None, **change):
     """The checked scene of a case, as the stage and the storyboard make it."""
     own, data = case(name, **change)
     words = words or own

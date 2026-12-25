@@ -65,3 +65,38 @@ def test_columns_in_two_units_have_one_scale(tmp_path):
     (tmp_path / "data" / "two.csv").write_text("year,a,b\n1,1,100\n2,2,300\n3,3,200\n")
     score = made(tmp_path, "lines", file="two.csv", y=["a", "b"], marks=[], title="Two", note="Made up").score
     assert set(score["_scale"]) == {"zero", "one", "x0", "x1", "first", "last"}
+
+
+def test_every_land_is_as_large_as_it_is():
+    """Equal Earth: a square degree takes as much room at the equator as its share further north."""
+    from rushes.scenes.numbers.places import equal_earth
+
+    def area(lat):
+        x, y = equal_earth([0, 1, 1, 0], [lat, lat, lat + 1, lat + 1])
+        return abs(np.dot(x, np.roll(y, 1)) - np.dot(y, np.roll(x, 1))) / 2
+
+    assert area(60) / area(0) == pytest.approx(np.cos(np.radians(60.5)), rel=0.01)
+    assert equal_earth(180, 0)[0] == pytest.approx(2.7066, abs=1e-3)
+
+
+def test_dots_come_and_go(tmp_path):
+    from rushes.scenes import play
+
+    def there(**change):
+        score = made(tmp_path, "map", marks=[], **change).score
+        dots = next(n for n in score["nodes"] if n["kind"] == "many")
+        return [int((play.formation(play.ready(score) and dots, f)[:, 2] > 1).sum()) for f in range(score["frames"])]
+
+    all_of_them = there(stay=0, trail=False)
+    assert all_of_them[-1] == 46 and all_of_them == sorted(all_of_them)
+    some = there(stay=15, trail=False)
+    assert 0 < some[-1] < max(some) < 46
+    assert there(stay=15, trail=True)[-1] == 46
+
+
+def test_a_part_of_the_world_is_shown_large(tmp_path):
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "near.csv").write_text("year,lat,lon\n2001,60,10\n2005,55,12\n2009,59,18\n")
+    change = {"file": "near.csv", "title": "In the north", "note": "Made up", "y": None, "marks": None, "name": None}
+    near, far = (made(tmp_path, "map", **c).score["_scale"]["one"] for c in (change, {}))
+    assert near > 2 * far
