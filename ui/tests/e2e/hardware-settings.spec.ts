@@ -33,6 +33,27 @@ const run = async (page: Page, words: string, title: string | RegExp) => {
 };
 
 test.describe('hardware', () => {
+  test('the graphics filters are added, stopped and removed in Hardware', async ({ page }) => {
+    const set = (body: object) => page.evaluate((b) => fetch('mock/readiness', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) }).then((r) => r.ok), body);
+    const part = { id: 'pytorch', name: 'Graphics filters', size: 2.1e9, licence: 'BSD-3-Clause', download: true, finish: true, fix: '' };
+    await hardware(page);
+    try {
+      await set({ missing: [{ task: 'Smooth skin', parts: [part] }, { task: 'Blur the background', parts: [part] }] });
+      await page.reload();
+      await page.getByRole('button', { name: 'Add graphics filters (2.1 GB)' }).click();
+      await expect(page.getByRole('progressbar', { name: 'Download progress' })).toBeVisible();
+      await page.getByRole('button', { name: 'Stop', exact: true }).click();
+      await expect(page.getByRole('button', { name: 'Add graphics filters (2.1 GB)' })).toBeVisible();
+      await set({ missing: [], added: [{ id: 'pytorch', name: 'Graphics filters', size: 2.1e9 }] });
+      await page.reload();
+      await page.getByTestId('added-pytorch').getByRole('button', { name: 'Remove' }).click();
+      await page.getByRole('button', { name: 'Remove them' }).click();
+      await expect(page.getByTestId('added-pytorch')).toHaveCount(0);
+    } finally {
+      await set({});
+    }
+  });
+
   // The switch is a 28 x 16 pill (inside a 44 px target on touch); in a narrow row it must not stretch.
   for (const hasTouch of [false, true]) test(`the sharing switch keeps its shape at every width${hasTouch ? ', on touch' : ''}`, async ({ browser }, info) => {
     const context = await browser.newContext({ baseURL: info.project.use.baseURL, hasTouch, isMobile: hasTouch });
