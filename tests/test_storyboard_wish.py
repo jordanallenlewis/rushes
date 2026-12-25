@@ -1169,9 +1169,9 @@ def test_less_that_other_wishes_did_already_brings_nothing_back_on_a_new_version
 
 def test_an_excepted_part_is_held_against_a_length_on_a_new_version(it):
     """Only ``hold`` says that it stays: no edit of the part itself does."""
-    it.ask("leave out the satellites, not the old ones, and make it 1 minute")
+    it.ask("leave out the satellites, not the old ones, and make it 90 seconds")
     assert "Old satellites" in it.titles()
-    over(it, "a", left=(0,))
+    over(it, "a", left=(12,))
     assert "Old satellites" in it.titles() and "The satellites" not in it.titles()
 
 
@@ -1325,6 +1325,12 @@ def test_a_broken_letter_is_no_error(it):
         "Cut anything except the city.",
         "Neither the city nor my father should go.",
         "Under no circumstances cut the city.",
+        "The city still has to be there.",
+        "The city must survive the cut.",
+        "Please protect the city.",
+        "Please hold on to the city.",
+        "Nobody cuts the city.",
+        "The city shouldn't go anywhere.",
     ],
 )
 def test_a_length_never_takes_out_what_was_said_to_stay(it, stay):
@@ -1348,6 +1354,10 @@ def test_a_length_before_two_that_stay_is_carried_out(it, joint):
         "My father kept a diary of the first frost is too personal",
         "Last summer was the coldest one we have ever measured",
         "Water warms faster than land",
+        "The coast is always a few weeks ahead of the hills",
+        "Wrap up with how would anyone know that a year is the hottest",
+        "Never open with: my father kept a diary of the first frost",
+        "My father kept a diary of the first frost should be the second line",
         "even when it is warmer than normal, we do not go back to what it was",
     ],
 )
@@ -1396,3 +1406,98 @@ def test_why_a_bit_longer_is_not_possible_is_true(it):
 def test_the_numbers_of_a_list_are_no_wishes(it):
     got = it.ask("1. Leave out the city\n2) End on my father")
     assert "The city" not in it.titles() and it.titles()[-1] == "My father" and not got["left"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Make it 2 minutes. There is too much talking in the video.",
+        "There are too many numbers in it, make it 2 minutes",
+        "Make it 2 minutes. There's a lot of repetition in there.",
+        "Make it 2 minutes. I look tired in the video.",
+        "Make it 2 minutes. Nobody stays until the end.",
+        "Make it 2 minutes. It should stay interesting.",
+        "Make it 2 minutes. It should keep people watching.",
+        "Make it 2 minutes ok?",
+    ],
+)
+def test_a_remark_does_not_hold_a_length_back(it, text):
+    it.ask(text)
+    assert it.view()["seconds"] < 135
+
+
+@pytest.mark.parametrize(
+    "words, title",
+    [
+        ("How would anybody know that a year is the hottest", QUESTION),
+        ("My father wrote a diary of the first frost", "My father"),
+        ("Last summer was the hottest one we have ever measured", "A warm record"),
+        ("Water warms slower than land", "Sea and land"),
+        ("A normal is the average of 30 years", "What a normal is"),
+        ("How would anyone know that a year is the hottest, that is the heart of it", QUESTION),
+        ("“How would anyone know that a year is the hottest” is what it is about", QUESTION),
+        ("My father kept a diary of the first frost, because it is so personal", "My father"),
+        ("People forget to ask: how would anyone know that a year is the hottest?", QUESTION),
+        ("Never forget: how would anyone know that a year is the hottest?", QUESTION),
+    ],
+)
+def test_own_words_that_say_a_line_nearly_or_say_why_move_the_opening(it, words, title):
+    answer(it, words)
+    assert it.titles()[0] == title
+
+
+def test_a_number_in_another_spelling_cuts_no_line(it):
+    it.ask("end on “a normal is the average of 30 years”")
+    assert "thirty years" in it.view()["parts"][-1]["text"]
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "part “The city”",
+        "my part “The city”",
+        "the whole part “The city”",
+        "the part called “The city”",
+        "the chapter “The city”",
+    ],
+)
+def test_more_ways_to_say_the_part_called(it, name):
+    it.ask(f"leave out {name}")
+    assert "The city" not in it.titles() and len(it.titles()) == 16
+
+
+@pytest.mark.parametrize("text", ["- 30 seconds\n- Leave out the city", "-30 seconds\n-no music"])
+def test_a_dash_in_a_list_is_never_the_whole_length(it, text):
+    got = it.ask(text)
+    assert it.view()["seconds"] > 250 and "30 seconds shorter" in got["text"]
+
+
+@pytest.mark.parametrize("text", ["make it 2 minutes\ud83d", "leave out the city\ud83d"])
+def test_a_broken_letter_is_no_question(it, text):
+    got = conversation.turn(it.ctx, "change", text, None, "board:", None)["reply"]
+    assert got["status"] == "applied" and "question" not in got["text"]
+
+
+@pytest.mark.parametrize("text", ["leave out the city ?", "change the title to Swedish"])
+def test_a_question_with_a_space_and_another_language_change_nothing(it, text):
+    it.ask(text)
+    assert not it.ops()
+
+
+def test_a_title_can_be_said_to_be_the_ending(it):
+    it.ask("“My father” should be the ending")
+    assert it.titles()[-1] == "My father"
+
+
+def test_a_shortened_video_keeps_its_parts_on_a_version_with_other_parts(it):
+    it.ask("make it 1 minute")
+    before = it.titles()
+    over(it, "a", left=(0, 3, 9, 12))  # none of these was in it
+    assert it.titles() == before
+
+
+def test_a_limit_on_a_version_of_long_parts_does_not_cut_far_below(it):
+    """The last part that goes may take much away: what went before it comes back when it fits."""
+    it.ask("no longer than 2 minutes")
+    over(it, "a", left=(3, 4, 13, 18), together=2)
+    assert 100 <= it.view()["seconds"] <= 120.5

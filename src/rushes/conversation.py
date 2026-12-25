@@ -248,7 +248,7 @@ def turn(
     ctx: Any, mode: str, text: str, at: float | None, selected: str | None, undo: str | None, words: str | None = None
 ) -> dict:
     # half of an emoji, as a cut-off paste leaves it, cannot be stored
-    text, words = (x if not isinstance(x, str) else x.encode("utf-8", "replace").decode() for x in (text, words))
+    text, words = (x if not isinstance(x, str) else x.encode("utf-8", "ignore").decode() for x in (text, words))
     text = text.strip()
     if mode not in ("ask", "change", "undo") or not 0 < len(text) <= directions.MAX_TEXT:
         raise RushesError("usage", "Invalid message.", fix="Ask a short question or describe a change.")

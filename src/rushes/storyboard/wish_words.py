@@ -403,7 +403,7 @@ def _title(m: re.Match) -> dict | None:
         r"\bnot\b|\binstead of\b|\brather than\b|\bif\b|\bunless\b| or |\ue000", title, re.I
     ):
         return None
-    if re.match(r"(?:something|anything|whatever|what|be|a better|better|different|another|more|less|after|like|the same|upper ?case|lower ?case|capitals|bold|an? \w+er|part \w+|(?:in(?:to)? )?(?:english|german|french|spanish|italian|portuguese|dutch|polish|russian|turkish|arabic|hindi|chinese|japanese|korean)$|to|by|say|match|an? (?:question|name|line|word|quote)|the (?:first|last|same|name|line|sentence|question))\b", title, re.I):  # fmt: skip
+    if re.match(r"(?:something|anything|whatever|what|be|a better|better|different|another|more|less|after|like|the same|upper ?case|lower ?case|capitals|bold|an? \w+er|part \w+|(?:in(?:to)? )?(?:english|german|french|spanish|italian|portuguese|dutch|polish|russian|turkish|arabic|hindi|chinese|japanese|korean|swedish|norwegian|danish|finnish|greek|czech|slovak|hungarian|romanian|bulgarian|croatian|serbian|ukrainian|hebrew|persian|urdu|bengali|thai|vietnamese|indonesian|malay|swahili|catalan|latin)$|to|by|say|match|an? (?:question|name|line|word|quote)|the (?:first|last|same|name|line|sentence|question))\b", title, re.I):  # fmt: skip
         return None
     return (
         None
@@ -496,8 +496,8 @@ _RULES: list[tuple[re.Pattern[str], Callable[[re.Match], dict | None]]] = [
         (r"(?:the )?(?:very )?(?:ending|end|last (?:line|sentence|part|words?|thing))\s*(?:should be|must be|shall be|is|:)\s*(.+)", lambda m: _end_of("end", m[1], sure=False)),
         (rf"(?:(?:let|have|make)\s+)?(?:{_IT}\s+)?(?:should |must |to )?(?:open|opens|start|starts|begin|begins|lead)(?:\s+{_IT})?\s+(on|with|by saying|at)\s+(.+)", lambda m: _end_of("open", m[2], at=m[1].lower() == "at")),
         (r"(?:the )?(?:very )?(?:opening|start|beginning|first (?:line|sentence|part|words?|thing))\s*(?:should be|must be|shall be|is|:)\s*(.+)", lambda m: _end_of("open", m[1], sure=False)),
-        (rf"(.+?)\s+(?:{_MODAL} )?(?:comes?|go(?:es)?|be)\s+first", lambda m: _end_of("open", m[1]) if _thing(m[1]) else None),
-        (rf"(.+?)\s+(?:{_MODAL} )?(?:comes?|go(?:es)?|be)\s+last", lambda m: _end_of("end", m[1]) if _thing(m[1]) else None),
+        (rf"(.+?)\s+(?:{_MODAL} )?(?:comes?|go(?:es)?|be)\s+(?:first|the (?:opening|start|beginning))", lambda m: _end_of("open", m[1]) if _thing(m[1]) else None),
+        (rf"(.+?)\s+(?:{_MODAL} )?(?:comes?|go(?:es)?|be)\s+(?:last|the (?:ending|end))", lambda m: _end_of("end", m[1]) if _thing(m[1]) else None),
         # what it is called
         (r"(?:(?:change|set|make)\s+(?:the\s+)?title\s+to|(?:the\s+)?(?:new\s+)?title\s*(?:should be|must be|is|:))\s*(.+)", _title),
         (rf"(?:call|name|title)\s+{_IT}\s*:?\s+(.+)", _title),
@@ -638,7 +638,7 @@ def _bare_start(c: str) -> str:
         c = shape.sub(plain, c)
     while (short := _POLITE.sub("", c)) != c:
         c = short
-    return re.sub(r"(?:[\s,]+(?:please|thanks?|thank you)|\s*,\s*ok(?:ay)?)$", "", c, flags=re.I).strip(" ,;:")
+    return re.sub(r"(?:[\s,]+(?:please|thanks?|thank you)|(?<!\bit)[\s,]+ok(?:ay)?)$", "", c, flags=re.I).strip(" ,;:")
 
 
 def _limits(rows: list[dict]) -> list[dict]:
@@ -658,6 +658,20 @@ def _limits(rows: list[dict]) -> list[dict]:
         else:
             out.append(w)
     return out
+
+
+_CALLED = re.compile(
+    r"(?:\b(?:the|my|our) (?:whole |entire )?|(?<=\bout )|(?<=\bback )|(?<=\bwith )|(?<=\bon )|(?<=\band )|(?<=\bkeep )|(?<=\bremove )|(?<=\bafter )|(?<=\bbefore ))"
+    r"(?:parts?|chapters?|bits?|sections?|scenes?|lines?|sentences?) (?:called |named |titled )?(?=\ue000)",
+    re.I,
+)
+
+
+def _line(x: str) -> str:
+    """A line of a list without what counts it. "- 30 seconds" may still mean less there."""
+    x = re.sub(r"^\s*([-–−—])(?=\d)", r"\1 ", x)
+    rest = re.sub(r"^\s*(?:[-–−—•*]|(?:\d{1,2}[.)-]|\(?\w{1,2}\)))\s+", "", x)
+    return x if re.match(r"\s*[-–−—]", x) and LENGTH.fullmatch(rest.strip(" .!,;")) else rest
 
 
 def read(text: str) -> list[dict]:
@@ -705,17 +719,15 @@ def read(text: str) -> list[dict]:
 
     lines = text.split("\n")
     if (
-        sum(bool(re.match(r"\s*(?:[-–−—•*]|\d{1,2}[.)]\s)", x)) for x in lines) > 1
+        sum(bool(re.match(r"\s*(?:[-–−—•*]|(?:\d{1,2}[.)-]|\(?\w{1,2}\))\s)", x)) for x in lines) > 1
     ):  # a list: its dashes are no minus, or nobody can tell
-        text = "\n".join(re.sub(r"^\s*([-–−—])(?=\d)", r"\1 ", re.sub(r"^\s*(?:[-–−—•*]|\d{1,2}[.)])\s+", "", x)) for x in lines)
+        text = "\n".join(_line(x) for x in lines)
     text = re.sub("[\ue000-\uf8ff]", "", text)  # private letters: ours stand for what was in quotation marks
     masked = _IF_YOU_CAN.sub(" ", _QUOTED.sub(mask, " ".join(re.sub(r"\n+", ". ", text.strip()).split())))
-    masked = re.sub(
-        r"\bthe (?:parts?|bits?|sections?|scenes?|lines?|sentences?) (?=\ue000)", "", masked, flags=re.I
-    )  # “The city”
+    masked = _CALLED.sub("", masked)  # "the part “The city”" is "“The city”"
     rows: list[dict] = []
     back = False
-    told = re.split(r"((?<=\S)[.!?;]+(?=\s|$))", masked)
+    told = re.split(r"((?<=\S)\s*[.!?;]+(?=\s|$))", masked)
     for sentence, stop in zip(told[::2], [*told[1::2], ""]):
         start = sentence.strip(" ,;:-–.!?•*")
         back |= bool(rows and _TAKEN_BACK.match(start))

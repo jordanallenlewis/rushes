@@ -85,6 +85,7 @@ The parts change at once. The answer says what changed, how long the video is no
 Nothing is rendered: you still approve the storyboard.
 
 - **Undo** takes the whole request back. Under **Each change** you can undo one of them.
+  After you went over to another version of the storyboard, undo an older request in **History**.
 - A length never takes out a part you set yourself. When you ask for a change of something you set yourself, it changes and
   the answer says so.
 - "Cut 30 seconds" makes the video that much shorter than it is now. "Cut it to 3 minutes" says how long it should be, "no
@@ -94,7 +95,8 @@ Nothing is rendered: you still approve the storyboard.
 - "Leave out the satellites, not the models" and "leave out parts 3 to 8 except part 5" leave the exception alone.
 - When a sentence can mean two things ("leave out this or that", "if it is too long, ..."), nothing is guessed: the answer
   says so and that wish changes nothing. The same goes for two wishes that cannot go together, and for a question such as
-  "leave out the city?". When it is not clear what should stay, the length waits too.
+  "leave out the city?" (a line or a title may end with a question mark). When it is not clear which part should stay, the
+  length waits too.
 - Without an AI service these work: a length ("two minutes", "a bit shorter"), "leave out part 5", "leave out the
   satellites", "bring back ...", "keep ...", "start with ..." and "end on ..." a line that is said, moving and swapping parts,
   the order it was filmed in, the title, the music and a still camera.

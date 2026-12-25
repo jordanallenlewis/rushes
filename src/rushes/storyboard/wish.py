@@ -72,9 +72,10 @@ _FROM = re.compile(r"^(?:(?:everything|anything|all|the parts|the rest)\s+)?(aft
 
 
 _TO_STAY = re.compile(  # said of something that no rule read: it may be just what a length takes out
-    r"\b(?:(?:stays?|staying)(?! (?:calm|short|under|below))|remains?|kept|keep|untouched|touched|included?|neither|no circumstances|"
-    r"(?:anything|everything|all) (?:but|except)|(?:be|left|want .+) in\b|(?:not|never) (?:be |get )?(?:go|cut|removed|dropped|left out|taken out))\b|"
-    r"^(?:but )?not the\b| in (?:it|there|the (?:video|film))$",
+    r"\b(?:stays?|remains?|(?:be|is|are) (?:kept|included|there|left in|in))(?=\s*$|,| (?:in|as|there|put|too|untouched|please)\b)|"
+    r"\b(?:survives?|untouched|neither|no circumstances|(?:nobody|no one) (?:cuts?|touch(?:es)?)|(?:anything|everything|all) (?:but|except))\b|"
+    r"(?:\bnot|\bnever|n['’]t) (?:be |get )?(?:go|cut|removed|dropped|left out|taken out|touched)\b|^(?:protect|preserve|hold on to|(?:but )?not the)\b|"
+    r"^(?:the|my|our|his|her|their) (?!.*\b(?:is|are|was|were)\b).+ in (?:it|there|the (?:video|film))$",
     re.I,
 )
 _FORBIDS = "I am not sure what {} forbids, and a new length could do just that. Name the parts that have to stay"
@@ -112,14 +113,24 @@ def denies(tokens: list[str]) -> bool:
     return bool(_DENIES & set(tokens))
 
 
-def replaced(want: list[str], some: list[str]) -> bool:
-    """Whether a word that matters stands for another one: "coldest" where "warmest" was said, but not "satelites"."""
-    for op, a, b, c, d in difflib.SequenceMatcher(None, want, some, autojunk=False).get_opcodes():
-        mine, said = ([x for x in part if stems(x)] for part in (want[a:b], some[c:d]))
-        if op == "replace" and max(b - a, d - c) <= 3 and mine and said:
-            if not any(difflib.SequenceMatcher(None, x, y).ratio() > 0.7 for x in mine for y in said):
-                return True
-    return False
+_OPPOSITES = [
+    tuple(re.compile(rf"(?:{x})(?:er|est|ly|s|ed)?$") for x in pair)
+    for pair in (
+        ("warm|hot|hott", "cold|cool"), ("fast|quick", "slow"), ("ahead", "behind"), ("before", "after"), ("first", "last"),
+        ("more|most", "less|least|fewer"), ("many", "few"), ("high", "low"), ("long", "short"), ("good|better|best", "bad|worse|worst"),
+        ("always", "never"), ("rise|rose|up", "fall|fell|down"), ("big|bigg|large", "small|little"), ("easy|easi", "hard"), ("right", "wrong"),
+    )
+]  # fmt: skip
+
+
+def opposite(want: list[str], some: list[str]) -> bool:
+    """Whether one says "coldest" where the other says "warmest"."""
+    has = lambda side, tokens: any(side.match(x) for x in tokens)  # noqa: E731
+    return any(
+        has(a, want) and not has(b, want) and has(b, some) and not has(a, some)
+        for pair in _OPPOSITES
+        for a, b in (pair, pair[::-1])
+    )
 
 
 def is_request(row: dict) -> bool:
@@ -232,7 +243,7 @@ class Finder:
                     if len(bag & set(some)) < 0.6 * len(bag) or some[0] not in bag or some[-1] not in bag:
                         continue
                     ratio = difflib.SequenceMatcher(None, want, some, autojunk=False).ratio()
-                    if ratio > best and not replaced(want, some):
+                    if ratio > best and not opposite(want, some):
                         best, found = ratio, {"file": file, "t0": rows[k][1], "t1": rows[k + n - 1][2]}
         return found
 
@@ -250,7 +261,7 @@ class Finder:
                 said = stems(" ".join(x[4] for x in rows[start : k + 1]))
                 share = len(carry & said) / len(carry)
                 told, want = [x[0] for x in rows[start : k + 1]], phrase_tokens(text)
-                if share > best and denies(told) == denies(want) and not replaced(want, told):
+                if share > best and denies(told) == denies(want) and not opposite(want, told):
                     best, found = share, {"file": file, "t0": rows[start][1], "t1": r[2]}
                 start = k + 1
         return found
@@ -1828,7 +1839,7 @@ def _by_hand(row: dict) -> dict:
 
 
 _ELSE = re.compile(
-    r"\b(?:avoid|forget|hate|dislike|ignore|stop|ends?|ending|last|finally|finish|clos(?:e|es|ing) (?:with|on|it)|instead|rather|except|skip|cut|remove|drop|delete|omit|exclude|"
+    r"\b(?:avoid|hate|dislike|ignore|boring|dull|wrong|irrelevant|too \w+|second|next|middle|ends?|ending|conclu(?:de|sion)|wrap up|round off|last|finally|finish|clos(?:e|es|ing) (?:with|on|it)|instead|rather|except|skip|cut|remove|drop|delete|omit|exclude|"
     r"later|(?:leave|take|keep) (?:\w+ ){0,3}?(?:out|away)|get rid of)\b"
 )
 
@@ -1848,12 +1859,8 @@ def _asks_else(f: Finder, words: str, line: dict) -> bool:
     beside = [x for n, x in enumerate(told) if not any(m.a <= n < m.a + m.size for m in long)]
     unsaid = [x for n, x in enumerate(said) if not any(m.b <= n < m.b + m.size for m in long)]
     before = told[: long[0].a] if long else told
-    # "... is boring", "... should be next": what the same sentence goes on to say of the line
-    until = long[-1].a + long[-1].size if long else 0
-    raw = [x for x in words.split() if phrase_tokens(x)]
-    if len(told) - until > 1 and not re.search(r"[.!?;:]\W*$", raw[until - 1]):
-        return True
-    return denies(beside) or denies(unsaid) or "but" in before or bool(_ELSE.search(" ".join(beside)))
+    more = re.sub(r"\b(?:never|dont|don't|do not) forget\b", "", " ".join(beside))  # that is just what to remember
+    return denies(more.split()) or denies(unsaid) or "but" in before or bool(_ELSE.search(more) or re.match(r"(?:please )?(?:forget|stop)\b", more))  # fmt: skip
 
 
 def own_words(boards: Any, take: Path, run: Path, prof: str, row: dict) -> dict:
