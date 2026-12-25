@@ -22,6 +22,7 @@ class Look:
     cloud: str
     sun: str
     inside: str  # what shows where something breaks open
+    maps: bool = field(default=False, kw_only=True)  # maps are made in it; else a scene with a map is drawn with icons
     land: tuple[str, ...]  # a map's land, from the coast up to the snow
     sea: tuple[str, str, str]  # its water, from far out to the shore
     way: str  # the way that was travelled
@@ -36,6 +37,7 @@ class Look:
 
 PAPER = Look(
     name="paper",
+    maps=True,
     says=(
         "Handmade layered cut-paper illustration: many stacked sheets of thick coloured paper with visible fibres and crisp "
         "hand-cut edges, each layer lifted a little so soft real shadows fall between them, warm light from the upper left, "

@@ -22,11 +22,14 @@ ROUTES = {
 }
 
 
+MAPS = sorted(n for n, k in LOOKS.items() if k.maps)
+
+
 def trip(text, tmp_path, look="paper", size=SMALL, floor=0.85):
     words = timed(text)
     s = plan.choose(words, most=1)[0]
     part = words[s.i0 : s.i1 + 1]
-    needs = wanted(s.doc, part, size)
+    needs = wanted(s.doc, part, size, LOOKS[look])
     got = P.make({"generate": {"enabled": False}}, tmp_path, needs, LOOKS[look], "")
     return make(s.doc, part, s.t1, 99.0, 30.0, LOOKS[look], size, tmp_path, needs, got, floor), part
 
@@ -187,6 +190,15 @@ def test_an_upright_map_is_turned_so_that_the_way_fills_it(tmp_path):
     assert np.ptp(way[:, 1]) > 0.25 * t.high and np.ptp(way[:, 0]) > 0.4 * t.wide
 
 
+def test_a_map_is_only_made_in_a_style_that_has_maps():
+    words = timed(SHIP)
+    s = plan.choose(words, most=1)[0]
+    part = words[s.i0 : s.i1 + 1]
+    assert MAPS == ["paper"] and wanted(s.doc, part, SMALL, LOOKS["paper"])
+    with pytest.raises(P.NoPictures, match="maps are not made"):  # before any picture is asked for
+        wanted(s.doc, part, SMALL, LOOKS["ink"])
+
+
 def test_the_land_is_where_it_is():
     paper, per = LOOKS["paper"], 6.0
     box = (-60.0, -70.0, 60.0, 40.0)
@@ -204,7 +216,7 @@ def test_the_land_is_where_it_is():
         assert b > r
 
 
-@pytest.mark.parametrize("look", sorted(LOOKS))
+@pytest.mark.parametrize("look", MAPS)
 def test_the_map_scene_is_painted(tmp_path, look):
     made, part = trip(SHIP, tmp_path, look)
     n = made.f1 - made.f0
@@ -217,7 +229,7 @@ def test_the_map_scene_is_painted(tmp_path, look):
     assert np.abs(cv2.blur(a, (3, 3)).astype(int) - cv2.blur(b, (3, 3))).mean() > 1.0
 
 
-@pytest.mark.parametrize("look", sorted(LOOKS))
+@pytest.mark.parametrize("look", MAPS)
 def test_the_number_can_be_read_over_any_ground(tmp_path, look):
     made, _ = trip(SHIP, tmp_path, look)
     t = made.film.trip
@@ -325,6 +337,35 @@ def test_a_coast_has_a_sharp_edge_from_its_first_picture(tmp_path):
         part = come[on] / far[on]
         seen = (part > 0.25).mean()
         assert ((part > 0.25) & (part < 0.75)).mean() < 0.06 + 0.12 * seen, u  # it is there or not, and never half
+
+
+def test_a_number_and_its_unit_lie_on_cards_of_one_width(routed):
+    big, unit = (next(w for w in routed.trip.said if w.role == r) for r in ("number", "label"))
+    assert big.half[0] == unit.half[0]
+    middle = [w.x + (w.box[0] + w.box[2]) / 2 for w in (big, unit)]
+    assert abs(middle[0] - middle[1]) < 0.01
+    for w in (big, unit):
+        assert (w.box[2] - w.box[0]) / 2 < w.half[0]  # the words stay on their card
+
+
+def test_a_ship_never_hides_the_dot_of_a_place(routed, monkeypatch):
+    t, k = routed.trip, routed.k
+    hidden = 0
+    for f in range(round(t.names[0].f + 0.25 * t.fps), t.frames, 3):
+        shown = routed.frame(f).astype(int)
+        with monkeypatch.context() as m:
+            m.setattr(routed, "_ride", lambda *_: None)
+            bare = routed.frame(f).astype(int)
+        for n in t.names:
+            if f < n.f + 0.25 * t.fps:
+                continue
+            x, y, _ = t.view(f + 0.25)(n.at)[0] * k
+            r = max(1, round(5 * k))
+            a, b = (q[round(y) - r : round(y) + r + 1, round(x) - r : round(x) + r + 1] for q in (shown, bare))
+            assert np.abs(a - b).mean() <= 8, (f, n.text)
+            p = t.pose(f + 0.25)
+            hidden += p.box[0] < x / k < p.box[2] and p.box[1] < y / k < p.box[3]
+    assert hidden  # it does pass one
 
 
 def test_the_number_lies_in_the_open_sea_when_there_is_room(tmp_path):

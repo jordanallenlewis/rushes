@@ -1,1 +1,1 @@
-Explainer scenes with made pictures now also cover maps with real coasts and relief that a ship, plane, train or car travels across, charts that say what their values are of, shares, and prices compared by stacks true to scale, in 16:9 and 9:16.
+Explainer scenes with made pictures now also cover maps with real coasts and relief that a ship, plane, train or car travels across, charts that say what their values are of, shares, and prices compared by stacks true to scale, in 16:9 and 9:16. Maps are made in the `paper` style; with `ink` they stay drawn with icons.

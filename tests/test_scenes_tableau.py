@@ -35,7 +35,7 @@ def scene(root, name, look="paper", size=SMALL, **kw):
 
 
 def build(root, s, part, look="paper", size=SMALL, **kw):
-    needs = wanted(s.doc, part, size)
+    needs = wanted(s.doc, part, size, LOOKS[look])
     kinds = ["many" if n.many else "takes" if n.takes else "one" for n in needs]
     got = [
         P._drawn(n) if n.rolls else P.Picture(n.id, f"{k}.png", "test", None, "", "") for n, k in zip(needs, kinds, strict=True)
@@ -122,7 +122,7 @@ def test_side_by_side_each_stands_as_high_as_its_number(root, tmp_path, size):
     words = timed("A new bus costs four hundred thousand dollars but a car costs thirty thousand dollars.")
     s = plan.choose(words, most=1, enough=0)[0]
     part = words[s.i0 : s.i1 + 1]
-    needs = wanted(s.doc, part, size)
+    needs = wanted(s.doc, part, size, LOOKS["paper"])
     assert needs and all(n.rolls for n in needs)  # drawn, so that the wheels can turn
     got = P.make({"generate": {"enabled": False}}, tmp_path, needs, LOOKS["paper"], "")
     made = make(s.doc, part, s.t1, 99.0, 30.0, LOOKS["paper"], size, tmp_path, needs, got, 0.85)

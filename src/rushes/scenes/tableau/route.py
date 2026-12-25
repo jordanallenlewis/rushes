@@ -164,6 +164,7 @@ class Said:
     role: str
     until: float
     box: tuple[float, float, float, float]
+    half: tuple[float, float]  # of its card
 
 
 @dataclass
@@ -653,13 +654,15 @@ class Planner:
                         best = (cost, x, y)
             if best is None:
                 continue
-            spots.append((best[0] + 1.6 * (NUMBER - size), size, small, b, c, hw, bw, below, *best[1:]))
+            spots.append((best[0] + 1.6 * (NUMBER - size), size, small, b, c, wide / 2, below, *best[1:]))
         if spots:  # a little smaller if it then lies in the open sea, and not on the land it is about
-            _, size, small, b, c, hw, bw, below, x, y = min(spots)
+            _, size, small, b, c, half, below, x, y = min(spots)  # both cards are as wide as the wider one
             if big:
-                t.said.append(Said(big, size, x + bw - (b[0] + b[2]) / 2, y, f, "number", 1e9, b))
+                t.said.append(Said(big, size, x + half - (b[0] + b[2]) / 2, y, f, "number", 1e9, b, (half, _card(b, size)[1])))
             if words:
-                t.said.append(Said(words, small, x + hw - (c[0] + c[2]) / 2, y + below, late, "label", 1e9, c))
+                t.said.append(
+                    Said(words, small, x + half - (c[0] + c[2]) / 2, y + below, late, "label", 1e9, c, (half, _half(c, small)[1]))
+                )
             return
         raise NoWay(f"the map has no room for {big or words!r}")
 
@@ -723,8 +726,7 @@ class Film(film.Film):
 
     def _note(self, w: Said, seed: int) -> letters.Part:
         big = w.role == "number"  # its signs are cut out one by one and lie on the card
-        half = (_card if big else _half)(w.box, w.size)
-        rgba, shade, up = letters.strip("" if big else w.text, w.size, self.look, self.k, half, seed)
+        rgba, shade, up = letters.strip("" if big else w.text, w.size, self.look, self.k, w.half, seed)
         x, y = (w.box[0] + w.box[2]) / 2 - rgba.shape[1] / up / 2, -w.size / 2 - rgba.shape[0] / up / 2
         return letters.Part(rgba, shade, x, y, up)
 
@@ -929,30 +931,38 @@ class Film(film.Film):
         self._put(img, src, m, fade)
 
     def _moment(self, t: float) -> np.ndarray:
-        trip, fps = self.trip, self.trip.fps
+        trip = self.trip
         v = trip.view(t)
         a, b = trip.rises
         img = self._rise(v, t) if t < b and self.stage is not None else self._land(v)
         self._light(img, v, t)
         self._way(img, v, t)
         self._comes(img, v, t)
-        for n in trip.names:
-            u = (t - n.f + 0.5) / (0.22 * fps)
+        return img
+
+    def _pins(self, img: np.ndarray, v: View, t: float) -> None:
+        """The dot of each place."""
+        for n in self.trip.names:
+            u = (t - n.f + 0.5) / (0.22 * self.trip.fps)
             if u > 0:
                 x, y, z = v(n.at)[0]
-                self._flat(
-                    img, self.pin[0], self.pin[1], x, y, settle(u, 1.5) * min(1.1, 0.5 + 0.5 * z), 0.0, min(1.0, u * 3), 3.0, 0.86
-                )
-        return img
+                s = settle(u, 1.5) * min(1.1, 0.5 + 0.5 * z)
+                self._flat(img, self.pin[0], self.pin[1], x, y, s, 0.0, min(1.0, u * 3), 3.0, 0.86)
 
     def _travels(self, img: np.ndarray, t: float) -> None:
         """What travels, sharp as the words are: the eye goes with it."""
         for n in self.trip.names:
             self._thread(img, n, self.trip.view(t), t)
-        if (p := self.trip.pose(t)) is None:
+        v, p = self.trip.view(t), self.trip.pose(t)
+        over = p is not None and (self.trip.aloft or self.trip.solid is None)  # it flies over a place, or stands on it
+        if p is None or over:
+            self._pins(img, v, t)
+        if p is None:
             return
         self._wake(img, p, t)
         self._ride(img, p)
+        if not over:  # what passes a place does not hide it
+            self._pins(img, v, t)
         a, b = self.trip.rises
         u = (t - a) / (0.24 * max(1.0, b - a))
         fade = 1 - glide((u - 0.6) / 0.4)

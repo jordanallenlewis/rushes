@@ -32,7 +32,7 @@ said cannot appear. A person can add one with a named source, and the source is 
 | `style` | The picture |
 |---|---|
 | `paper` (default) | layered cut paper: a picture of each thing on one long stage that a camera travels along, with hills, shadows and depth |
-| `ink` | the same, in shaded ink and gouache |
+| `ink` | the same, in shaded ink and gouache; a scene with a map is drawn with icons |
 | `icons` | line icons on a plain ground; needs no service |
 
 The pictures come from the image service of [`[generate]`](../generate.md), local or hosted: any that draws what a prompt

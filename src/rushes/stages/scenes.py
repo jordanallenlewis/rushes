@@ -204,7 +204,7 @@ def _film(
     from ..scenes import tableau  # noqa: PLC0415
     from ..scenes.tableau import pictures as P  # noqa: PLC0415
 
-    root, needs = P.folder(ctx.take), tableau.wanted(doc, part, size)
+    root, needs = P.folder(ctx.take), tableau.wanted(doc, part, size, look)
     got = P.make(ctx, root, needs, look, P.said_for(part))
     film = tableau.make(doc, part, s.t1, last, fps, look, size, root, needs, got, floor, float(ctx.p("qa.min_text_px", 30.0)))
     rows = [{**asdict(p), "generated": not p.drawn, "file": "" if p.drawn else f"_rushes/{P.FOLDER}/{p.file}"} for p in got]

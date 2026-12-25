@@ -51,7 +51,7 @@ class Pictures:
             return
         try:
             with bound(self.ctx):  # what may leave this computer is checked against this take
-                P.make(self.ctx, P.folder(self.ctx.take), tableau.wanted(doc, part, size), look, P.said_for(part))
+                P.make(self.ctx, P.folder(self.ctx.take), tableau.wanted(doc, part, size, look), look, P.said_for(part))
         except Exception as e:  # noqa: BLE001 - the scene is drawn with icons
             self.why.append(str(e))
             log(f"storyboard: a scene stays drawn with icons ({e})")
@@ -104,7 +104,7 @@ class _Shelf:
             fps /= 2
         root = P.folder(self.take)
         try:
-            needs = tableau.wanted(doc, part, size)
+            needs = tableau.wanted(doc, part, size, self.look)
         except tableau.NoPictures:
             return None
         if (got := P.kept(root, needs, self.look)) is None:
