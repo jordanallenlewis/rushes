@@ -124,7 +124,8 @@ Everything in the studio works without a mouse, from a new project to the finish
 
 - **Tab** goes through the page in the order you see it, and a gold ring shows where you are. The first stop is **Skip to
   the page**, past the sidebar; in Review, **Skip the decisions** goes past the list to the video.
-- **Enter** or **Space** presses what has the ring. Tabs, choices and menus are one stop: the arrow keys move inside them.
+- **Enter** or **Space** presses what has the ring. On a row of a list and on a picture only Enter does: Space plays the
+  video there, or shows the picture large. Tabs, choices and menus are one stop: the arrow keys move inside them.
 - **Escape** closes a dialog or a menu, and you are back where you were.
 - **Ctrl+K** (Cmd+K on a Mac) finds any command by its name, and **?** lists the shortcuts of the page. Change a shortcut,
   or switch it off, under **Settings**, **Shortcuts**.
@@ -134,7 +135,7 @@ Everything in the studio works without a mouse, from a new project to the finish
 - A graphic or a clip that lies over the picture is carried the same way: Tab to it on the timeline, left
   and right move it, up and down change how long it stays.
 - To mark a part of the picture, choose a shape and press Shift+Tab until the picture has the ring. **Enter** puts the shape
-  down, the arrow keys move it, Shift with the arrows changes its size, **Delete** takes it away.
+  down, the arrow keys move it, Shift with the arrows changes its size (or moves the tip of an arrow), **Delete** takes it away.
 
 The studio follows what you set in your browser and your system: larger text (up to 200 %), more
 contrast, less motion, light or dark. The last three also have a switch under **Settings**, **Appearance**.

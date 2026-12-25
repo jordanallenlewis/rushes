@@ -30,7 +30,8 @@ npx playwright test --project a11y
 node ../scripts/licence_check_js.mjs --lock package-lock.json   # production licences must be permissive
 ```
 
-Accessibility (`tests/e2e/a11y*.ts`): `a11y-states.ts` lists every page and state. `a11y.spec.ts` scans each one with axe,
+Accessibility (`tests/e2e/a11y*.ts`): `a11y-states.ts` lists every page and the states they
+can be in. `a11y.spec.ts` scans each one with axe,
 in dark and light, on a desk and on a phone, and fails on a fault of any impact with the rule, the element and the reason; it
 measures the icons too. (A button that an open menu covers for the moment does not count as too small.)
 `a11y-people.spec.ts` does what a scan cannot: it goes from a new project to the finished video by keyboard alone, tabs
