@@ -20,6 +20,9 @@ BLOB = b"rushes test weights " * 1000
 
 
 fails: list[int] = []  # HTTP errors the server answers before it serves the file
+breaks: list[int] = []  # how many bytes the server sends before it drops the connection, one entry per request
+asked: list[str] = []  # the Range header of each request
+resumes = [True]  # whether the server can go on in the middle of a file
 
 
 @pytest.fixture
@@ -28,6 +31,9 @@ def server(tmp_path):
     root.mkdir()
     (root / "w.bin").write_bytes(BLOB)
     fails.clear()
+    breaks.clear()
+    asked.clear()
+    resumes[:] = [True]
 
     class H(http.server.SimpleHTTPRequestHandler):
         def __init__(self, *a, **k):
@@ -41,7 +47,18 @@ def server(tmp_path):
                 return
             if fails:
                 return self.send_error(fails.pop(0))
-            super().do_GET()
+            rng = self.headers.get("range", "")
+            asked.append(rng)
+            if self.path != "/w.bin" or (not rng and not breaks):
+                return super().do_GET()
+            data = (root / "w.bin").read_bytes()
+            start = int(rng.removeprefix("bytes=").rstrip("-")) if rng and resumes[0] else 0
+            self.send_response(206 if start else 200)
+            if start:
+                self.send_header("Content-Range", f"bytes {start}-{len(data) - 1}/{len(data)}")
+            self.send_header("Content-Length", str(len(data) - start))
+            self.end_headers()
+            self.wfile.write(data[start : start + breaks.pop(0)] if breaks else data[start:])
 
         def log_message(self, *a):
             pass
@@ -107,6 +124,83 @@ def test_fetch_gives_up_with_the_plain_error(server, store, waits, codes, waited
         models.fetch("toy", registry=_reg(server))
     assert f"HTTP {codes[0]}" in e.value.message and len(waits) == waited
     assert not [p for p in store.rglob("*") if p.is_file()], "nothing stored"
+
+
+def test_a_broken_download_goes_on_where_it_stopped(server, store, waits):
+    breaks.extend([5000, 3000])
+    assert models.fetch("toy", registry=_reg(server)).read_bytes() == BLOB
+    assert asked == ["", "bytes=5000-", "bytes=8000-"] and waits == [2.0, 8.0]
+    assert sorted(p.name for p in store.rglob("*") if p.is_file()) == ["w.bin", "w.bin.sha256"]
+
+
+def test_what_arrived_stays_for_the_next_command_and_is_said(server, store, waits):
+    breaks.extend([5000, 0, 0, 0])
+    with pytest.raises(RushesError) as e:
+        models.fetch("toy", registry=_reg(server))
+    assert "could not be reached" in e.value.message and "the next try goes on from there" in e.value.message
+    assert "run the same command again" in e.value.fix
+    with pytest.raises(RushesError):
+        models.model_path("toy", registry=_reg(server))  # half a file is no model
+    asked.clear()
+    assert models.fetch("toy", registry=_reg(server)).read_bytes() == BLOB
+    assert asked == ["bytes=5000-"]
+
+
+def test_a_slow_line_that_breaks_often_gets_there(server, waits, monkeypatch):
+    """Every try that brings the file forward counts the tries anew; only a line that brings nothing gives up."""
+    monkeypatch.setattr(models, "CHUNK", 1000)
+    breaks.extend([2000] * 9)
+    assert models.fetch("toy", registry=_reg(server)).read_bytes() == BLOB
+    assert waits == [2.0] * 9
+
+
+def test_a_server_that_cannot_go_on_sends_the_whole_file(server, waits):
+    resumes[0] = False
+    breaks.append(5000)
+    assert models.fetch("toy", registry=_reg(server)).read_bytes() == BLOB
+
+
+def test_a_damaged_part_is_thrown_away_once(server, store):
+    reg = _reg(server)
+    (store / "toy").mkdir(parents=True)
+    (store / "toy" / "w.bin.part").write_bytes(b"x" * 5000)
+    assert models.fetch("toy", registry=reg).read_bytes() == BLOB
+    assert asked == ["bytes=5000-", ""]
+
+
+def test_two_commands_at_once_fetch_it_once(server, monkeypatch, tmp_path):
+    monkeypatch.setenv("RUSHES_CACHE", str(tmp_path / "cache"))
+    got = []
+    both = [threading.Thread(target=lambda: got.append(models.fetch("toy", registry=_reg(server)))) for _ in range(4)]
+    for t in both:
+        t.start()
+    for t in both:
+        t.join(30)
+    assert len(got) == 4 and asked == [""] and got[0].read_bytes() == BLOB
+
+
+def test_a_full_disk_is_said_before_the_download(server, store, monkeypatch):
+    monkeypatch.setattr(models.shutil, "disk_usage", lambda p: type("U", (), {"free": 10 * 10**6})())
+    for ask in (lambda: models.fetch("toy", registry=_reg(server)), lambda: models.fetch_core(registry=_core_reg(server))):
+        with pytest.raises(RushesError) as e:
+            ask()
+        assert "not enough free space" in e.value.message and "has 10 MB" in e.value.message
+        assert "free some space" in e.value.fix and "RUSHES_MODELS" in e.value.fix
+    assert asked == []
+
+
+def test_a_disk_that_fills_up_meanwhile_is_no_network_problem(server, store, monkeypatch, waits):
+    real = open
+
+    def full(path, mode="r", *a, **k):
+        if str(path).endswith(".part") and "b" in mode and "r" not in mode:
+            raise OSError(28, "No space left on device", str(path))
+        return real(path, mode, *a, **k)
+
+    monkeypatch.setattr(models, "open", full, raising=False)
+    with pytest.raises(RushesError) as e:
+        models.fetch("toy", registry=_reg(server))
+    assert "disk is full" in e.value.message and "free some space" in e.value.fix and waits == []
 
 
 def test_only_passing_network_errors_are_tried_again():

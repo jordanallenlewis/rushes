@@ -1,0 +1,262 @@
+"""The next step for a person whose computer, not whose edit, is in the way.
+
+Two things a new user meets before any video is made: an error that comes from outside Rushes (a full disk, a missing
+ffmpeg, no network, a folder that is not theirs), and a command that does not fit how they installed it. ``explain`` turns
+the first into one plain sentence with a next step. ``fit`` rewrites the ``pip install`` in a message for pipx, uv, uvx,
+a container or a virtual environment that is not active, where plain ``pip`` would install into another place.
+"""
+
+from __future__ import annotations
+
+import errno
+import importlib.util
+import re
+import shutil
+import sys
+from pathlib import Path
+from typing import Any
+
+from .contract import RushesError
+
+FFMPEG_MIN = 6
+INSTALL_PAGE = "https://github.com/jordanallenlewis/rushes/blob/main/docs/how-to/install.md"
+ISSUES = "https://github.com/jordanallenlewis/rushes/issues"
+REPORT = f"report it with the lines above: {ISSUES}"
+_FULL = re.compile(r"No space left on device|not enough space on the disk|Disk quota exceeded", re.I)
+_FULL_CODES = (errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC))
+_FULL_WINDOWS = (39, 112)  # ERROR_HANDLE_DISK_FULL, ERROR_DISK_FULL
+_IN_USE_WINDOWS = (32, 33)  # ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION
+
+
+# ------------------------------------------------------------------------------------------------------------- ffmpeg
+def ffmpeg_step() -> str:
+    """How to get an ffmpeg that Rushes can use on this system."""
+    if sys.platform == "win32":
+        return "winget install Gyan.FFmpeg, then open a new terminal and try again"
+    if sys.platform == "darwin":
+        return (
+            "brew install ffmpeg-full, then: echo 'export PATH=\"$(brew --prefix ffmpeg-full)/bin:$PATH\"' >> ~/.zprofile"
+            " and open a new terminal"
+        )
+    if shutil.which("apt"):
+        return "sudo apt install ffmpeg"
+    if shutil.which("dnf"):
+        return "sudo dnf install ffmpeg (from RPM Fusion; Fedora's own ffmpeg-free cannot write H.264)"
+    if shutil.which("pacman"):
+        return "sudo pacman -S ffmpeg"
+    return f"install ffmpeg {FFMPEG_MIN} or newer with your package manager"
+
+
+def missing_ffmpeg(name: str = "ffmpeg") -> RushesError:
+    return RushesError("missing_tool", f"{name} not found: Rushes needs FFmpeg to read and write video.", fix=ffmpeg_step())
+
+
+def need_ffmpeg() -> None:
+    """Before a command that makes a video: both programs are there."""
+    for name in ("ffmpeg", "ffprobe"):
+        if shutil.which(name) is None:
+            raise missing_ffmpeg(name)
+
+
+def ffmpeg_warnings(ffmpeg: dict[str, Any]) -> list[str]:
+    """What is wrong with the ffmpeg that ``hardware.detect`` found: too old, or without the caption filter."""
+    from .util import ffmpeg_major  # noqa: PLC0415
+
+    if not ffmpeg.get("present"):
+        return []
+    out = []
+    major = ffmpeg_major(str(ffmpeg.get("version") or ""))
+    if major is not None and major < FFMPEG_MIN:
+        version = str(ffmpeg["version"]).split()[2]
+        out.append(f"ffmpeg {version} is too old: install ffmpeg {FFMPEG_MIN} or newer ({INSTALL_PAGE}#ffmpeg-is-too-old)")
+    if (ffmpeg.get("filters") or {}).get("ass") is False:
+        out.append(f"this ffmpeg cannot draw captions (it has no libass): {ffmpeg_step()}")
+    return out
+
+
+# -------------------------------------------------------------------------------------------- errors from outside Rushes
+def _chain(e: BaseException) -> list[BaseException]:
+    out: list[BaseException] = []
+    todo: list[Any] = [e]
+    while todo and len(out) < 12:
+        x = todo.pop(0)
+        if isinstance(x, BaseException) and x not in out:
+            out.append(x)
+            todo += [x.__cause__, x.__context__, getattr(x, "reason", None)]
+    return out
+
+
+def disk_full(e: BaseException) -> bool:
+    for x in _chain(e):
+        if isinstance(x, OSError) and (x.errno in _FULL_CODES or getattr(x, "winerror", None) in _FULL_WINDOWS):
+            return True
+        said = [str(x), getattr(x, "stderr", None), getattr(x, "output", None)]
+        if any(_FULL.search(s.decode(errors="replace") if isinstance(s, bytes) else str(s)) for s in said if s):
+            return True
+    return False
+
+
+def full_disk_error(where: Any = None) -> RushesError:
+    return RushesError(
+        "stage_failed",
+        "The disk is full" + (f": there is no room left to write {where}." if where else "."),
+        fix="free some space (rushes cache gc --max-gb 1 empties most of Rushes' own cache), then run the same command again",
+    )
+
+
+def network_error(e: BaseException, url: str = "") -> RushesError | None:
+    """No connection, a certificate this computer does not trust, or a server that said no. None for anything else."""
+    import socket  # noqa: PLC0415 - a command that works never loads these
+    import ssl  # noqa: PLC0415
+    import urllib.error  # noqa: PLC0415
+    import urllib.parse  # noqa: PLC0415
+
+    chain = _chain(e)
+    host = urllib.parse.urlparse(url).hostname or "the server"
+    if any(isinstance(x, ssl.SSLCertVerificationError) for x in chain):
+        fix = "behind a company network, set SSL_CERT_FILE to its certificate file and try again"
+        if sys.platform == "darwin":
+            fix = "with Python from python.org, run 'Install Certificates.command' in its Applications folder; " + fix
+        return RushesError("stage_failed", f"This computer does not trust the certificate of {host}.", fix=fix)
+    http = next((x for x in chain if isinstance(x, urllib.error.HTTPError)), None)
+    if http is not None:
+        if http.code == 429:
+            fix = "wait five minutes, then run the same command again"
+        elif http.code in (401, 403, 407):
+            fix = "a proxy or a firewall may block it: try another network, or ask who runs this one"
+        else:
+            fix = "try again later"
+        return RushesError("stage_failed", f"{host} refused the download (HTTP {http.code}).", fix=fix)
+    if any(isinstance(x, (socket.gaierror, ConnectionError, TimeoutError, urllib.error.URLError)) for x in chain):
+        fix = "check the internet connection (and HTTPS_PROXY, if you use a proxy), then run the same command again"
+        return RushesError("stage_failed", f"{host} could not be reached.", fix=fix)
+    return None
+
+
+def explain(e: BaseException) -> RushesError | None:
+    """The plain sentence and the next step for an error that is not Rushes' own fault, or None."""
+    if disk_full(e):
+        return full_disk_error(getattr(e, "filename", None))
+    if isinstance(e, FileNotFoundError):
+        named = Path(str(e.filename)).stem.lower() if e.filename else ""
+        if named in ("ffmpeg", "ffprobe") and shutil.which(str(e.filename)) is None:
+            return missing_ffmpeg(named)
+        if not named and getattr(e, "winerror", None) == 2:  # Windows does not say which program it did not find
+            for name in ("ffmpeg", "ffprobe"):
+                if shutil.which(name) is None:
+                    return missing_ffmpeg(name)
+        return None
+    if isinstance(e, PermissionError) or (isinstance(e, OSError) and e.errno == errno.EROFS):
+        if getattr(e, "winerror", None) in _IN_USE_WINDOWS:
+            what = f"{e.filename} is" if e.filename else "a file is"
+            return RushesError(
+                "stage_failed", f"{what} open in another program.", fix="close that program, then run the same command again"
+            )
+        if e.filename:
+            return RushesError(
+                "stage_failed",
+                f"Rushes has no permission to use {e.filename}.",
+                fix="use a folder of your own, or give your user the right to write there",
+            )
+        return None
+    if type(e).__module__ == "urllib.error":  # URLError, HTTPError
+        return network_error(e, str(getattr(e, "url", "") or ""))
+    return None
+
+
+# ---------------------------------------------------------------------------------- commands for this very installation
+_PIP = re.compile(
+    r"(?:\buv )?(?:\bpython3? -m )?\bpip install (?P<up>-U |--upgrade )?(?P<what>[\"']?rushes(?:\[(?P<extras>[\w, -]+)\])?[\"']?)?"
+)
+_PLAYWRIGHT = re.compile(r"(?<!-m )\bplaywright install\b")
+
+
+def _quoted(path: str) -> str:
+    return f'"{path}"' if re.search(r"[\s()&]", path) else path
+
+
+def _uv_receipt() -> dict[str, Any]:
+    """What ``uv tool install`` was asked for: ``{"name": "rushes", "extras": [...]}``, with a url for an own build."""
+    import tomllib  # noqa: PLC0415
+
+    try:
+        with open(Path(sys.prefix) / "uv-receipt.toml", "rb") as f:
+            wanted = tomllib.load(f)["tool"]["requirements"]
+        return next(r for r in wanted if r.get("name") == "rushes")
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, StopIteration):
+        return {}
+
+
+def method() -> str:
+    """How this copy was installed, as ``newest.method``, with ``uvx`` (a copy uv throws away again) on its own."""
+    from . import newest  # noqa: PLC0415
+
+    how = newest.method()
+    if how == "pip" and re.search(r"[\\/](archive-v\d+|environments-v\d+)[\\/]", sys.prefix):
+        return "uvx"
+    return how
+
+
+def _active() -> bool:
+    """A plain ``pip`` typed here is the one of this environment."""
+    pip = shutil.which("pip")
+    return pip is not None and Path(pip).parent == Path(sys.executable).parent
+
+
+def _install(m: re.Match[str], how: str) -> str:
+    up, what, extras = m["up"], m["what"] or "", m["extras"]
+    names = [x.strip() for x in (extras or "").split(",") if x.strip()]
+    if up and what:  # an update, not a new part
+        if how in ("pipx", "uv"):
+            return {"pipx": "pipx upgrade rushes", "uv": "uv tool upgrade rushes"}[how]
+        if how == "docker":
+            return "docker pull ghcr.io/jordanallenlewis/rushes"
+    if how == "docker":
+        return f"this part is not in the container; install Rushes on the computer itself for it ({INSTALL_PAGE})"
+    head = {"pipx": "pipx runpip rushes install "}.get(how)
+    if how == "uvx" and names:
+        return f'uvx --from "rushes[{",".join(names)}]" rushes'
+    if how == "uv" and names:
+        have = _uv_receipt()
+        if have and not set(have) - {"name", "extras", "specifier"}:
+            both = sorted({*(have.get("extras") or []), *names})
+            return f'uv tool install "rushes[{",".join(both)}]{have.get("specifier", "")}"'
+    if head is None:
+        exe = _quoted(sys.executable)
+        head = f"{exe} -m pip install " if importlib.util.find_spec("pip") else f"uv pip install --python {exe} "
+    return f"{head}{up or ''}{what}"
+
+
+def fit(text: str) -> str:
+    """``text`` with its ``pip install`` commands as they work for this installation."""
+    if "pip install" not in text and "playwright install" not in text:
+        return text
+    how = method()
+    if how not in ("pipx", "uv", "uvx", "docker", "pip") or (how == "pip" and _active()):
+        return text  # a source checkout, the desktop app, or pip in its active environment: right as it is
+    text = _PIP.sub(lambda m: _install(m, how), text)
+    return _PLAYWRIGHT.sub(lambda m: f"{_quoted(sys.executable)} -m playwright install", text)
+
+
+def fit_all(value: Any) -> Any:
+    """``fit`` for every text of a JSON document."""
+    if isinstance(value, str):
+        return fit(value)
+    if isinstance(value, dict):
+        return {k: fit_all(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [fit_all(v) for v in value]
+    return value
+
+
+def studio_step() -> str:
+    """How this copy gets the studio's pages when it was built without them."""
+    how = method()
+    if how == "source":
+        return "cd ui && npm ci && npm run build"
+    return {
+        "pip": fit("python -m pip install --force-reinstall --no-deps rushes"),
+        "pipx": 'pipx install --force "rushes[serve]"',
+        "uv": 'uv tool install --force "rushes[serve]"',
+        "uvx": 'uvx --from "rushes[serve]" rushes serve',
+    }.get(how, f"install Rushes again: {INSTALL_PAGE}")
