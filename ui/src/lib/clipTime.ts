@@ -25,7 +25,7 @@ function meant(run: Run, named: [number, number][]): [number, number] | null {
   if (named.length && named[named.length - 1][1] !== NOW) named = named.filter((m) => m[1] !== NOW);
   for (const mark of named) {
     const [a, b] = mark.map((y) => (y > NOW - 1000 ? y1 - (NOW - y) : y));
-    if (b < y0 - NEAR_Y || a > y1 + NEAR_Y) continue;
+    if (b < y0 - NEAR_Y) continue; // later than its last year: its end is the nearest there is
     out.push([Math.min(Math.max(a, y0), y1), Math.min(Math.max(b, y0), y1)]);
   }
   return out.length ? [Math.min(...out.map((x) => x[0])), Math.max(...out.map((x) => x[1]))] : null;

@@ -83,6 +83,97 @@ def test_words_that_name_no_time(text):
     assert named(text) == []
 
 
+# What a sentence asks of a clip that runs from 1880 to 2023, shown for 4 of its 20 seconds: the last year that is seen;
+# None: the words are not clear, so nothing is chosen for them and the clip plays as it does without years.
+MEANS = [
+    # a year before an everyday noun is a year where the word in front of it says so
+    ("In 2012 people noticed that it was warmer.", 2012), ("In 2012 families moved away.", 2012), ("In 2012 homes burned.", 2012),
+    ("In 2012 species vanished.", 2012), ("In 2012 miles of coast were lost.", 2012), ("Since 2012 people have moved away.", 2023),
+    ("From 2012 people moved away.", 2012), ("In 2000 people noticed it.", 2000), ("Until 2012 homes were safe.", 2012),
+    ("In July 2012 people noticed it.", 2012), ("After all, by 2012 families had left.", 2012), ("The 2012 homes survey was bad.", 2012),
+    ("From 1900 to 2000 people moved away.", 2000), ("Between 1900 and 2000 families left.", 2000), ("In 2000, people noticed.", 2000),
+    ("In nineteen fifty people noticed it.", 1950), ("Before 2000 people knew little.", 2000), ("After 2000 homes got bigger.", 2023), ("2000 marks a turning point.", 2000), ("In 2012 of all years it broke.", 2012),
+    # and a number of things where it does not
+    ("We asked 2000 people.", None), ("The data come from 2000 stations.", None), ("In 2000 miles there is no road.", None),
+    ("In 2000 years the ice will be gone.", None), ("About 2000 homes burned.", None), ("The 2000 people who came were cold.", None),
+    ("It grew to 2000 people.", None), ("It costs $2000 now and then.", None), ("It is 2000% more.", None), ("There were more than 2000.", None),
+    ("Take the 1950m road.", None), ("Between 1900 and 2000 homes burned down.", 2000),
+    # "since": from that year on, so up to the clip's end
+    ("Since 1950 it has warmed.", 2023), ("It has warmed since the early 1950s.", 2023), ("Not since 1936 was it this hot.", 2023),
+    ("Ever since about 1950 it has warmed.", 2023), ("From 1950 on it warmed.", 2023), ("From the 1950s onwards it warmed.", 2023),
+    ("After 1950 it warmed quickly.", 2023), ("Shortly after 1950 it cooled.", 1950), ("Two years after 1950 it cooled.", 1950),
+    ("Since 1950 it has warmed, but 1998 was a shock.", 1998), ("From 1950 to 1980 it cooled.", 1980), ("After 1950 and before 1980 it cooled.", 1980),
+    # centuries
+    ("In the 20th century it rose.", 2000), ("In the twentieth century it rose.", 2000), ("In the 19th century it was cool.", 1900),
+    ("In the 21st century it is hot.", 2023), ("In the twenty-first century it is hot.", 2023), ("In the twenty first century it is hot.", 2023),
+    ("In the early 20th century it was cool.", 1930), ("In the mid-20th century it was cool.", 1960), ("Late in the 19th century it was cool.", 1900),
+    ("In the first half of the 20th century it was cool.", 1950), ("At the beginning of the 20th century it was cool.", 1910),
+    ("At the turn of the 20th century it was cool.", 1900), ("The first decade of this century was hot.", 2010),
+    ("The last decade of the 19th century was cool.", 1900), ("In the 19th and 20th centuries it rose.", 2000),
+    ("Since the 19th century it has warmed.", 2023), ("At the beginning of this century it rose.", 2010),
+    ("In the last century it was cooler.", 2000), ("Over the last century it has warmed.", 2023), ("In the 1800s it was cool.", 1899),
+    ("In the eighteen hundreds it was cool.", 1899), ("In the 1900s it was cool.", 1909),
+    # "now", "today" and the like about the video
+    ("Now you see how it rose.", None), ("Now you see how the ice melts.", None), ("Now we see that the ice melts.", None), ("Now watch the ice.", None),
+    ("You can now see the ice.", None), ("So now the interesting part.", None), ("We now turn to the ice.", None), ("Click on the map now.", None),
+    ("Now that we have the map, look at it.", None), ("Now for the ice.", None), ("As we now know, 1936 was hot.", 1936), ("Now the ice.", None),
+    ("So far so good.", None), ("So far, so good!", None), ("So far we have looked at the ice.", None), ("That is not so far away.", None),
+    ("I uploaded this today.", None), ("We uploaded this video today.", None), ("Thanks for watching today.", None), ("I recently made a map.", None),
+    ("Today you will see how it rose.", None), ("I filmed this last summer.", None), ("My camera broke this week.", None), ("My map is up to date.", None),
+    ("Today is about the ice.", None), ("The record of 1936 still stands today.", 1936), ("At the moment of the break it was cold.", None),
+    # and about the time
+    ("It is the warmest year so far.", 2023), ("So far this century it has only risen.", 2023), ("Right now the ice is at its lowest.", 2023),
+    ("Now it is warmer than that.", 2023), ("I think it is warmer today.", 2023), ("In 1950 it was cool, but now it is hot.", 2023),
+    ("Until now it has only risen.", 2023), ("To this day it has not cooled.", 2023), ("On this day in 1936 it was hot.", 1936),
+    # an age is no decade
+    ("In her early thirties she moved away.", None), ("In his 30s he moved away.", None), ("She was in her mid-thirties.", None), ("People in their late 20s left.", None),
+    ("In early thirties style.", None), ("In the early thirties it was hot.", 1939), ("The thirties and forties were hot.", 1949),
+    # later than the clip: its end is the nearest there is
+    ("It will be hot by 2100.", 2023), ("By the end of the century it will be hot.", 2023), ("In the next fifty years it will rise.", 2023),
+    ("In the coming decades it will rise.", 2023),
+    # compared with a year, or long gone
+    ("It is far above 1990 levels.", 2023), ("In 1936 it was hotter than ever.", 1936), ("In past decades it was cooler.", None),
+    ("Five thousand years ago it was cool.", None), ("5000 years ago it was cool.", None), ("This decade is the warmest.", 2023), ("In 1936 it was hot.", 1936),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(("text", "last"), MEANS, ids=[t for t, _ in MEANS])
+def test_common_sentences_show_no_year_that_contradicts_them(text, last):
+    """The same answer for the storyboard and, without one, for the ``broll`` step."""
+    words = [(w, k * 0.3) for k, w in enumerate(text.split())]
+    named_ = CT.heard(CT.times(words), 0.0, len(words) * 0.3)
+    run = [[0.0, 1880], [1.0, 2023]]
+    start = CT.fit(20.0, 4.0, run, named_)
+    got = None if start is None else CT.year_at(run, (start + 4.0) / 20)
+    # a year in the first 4 s of the clip shows with the ones after it: the clip cannot start any earlier
+    assert got == (None if last is None else max(last, 1908))
+    assert (CT.meant(run, named_) or (None, None))[1] == last
+
+
+REVIEWED = {  # what the build without a storyboard showed for these before, by main's rule: the year the clip ended at
+    "In 2012 people noticed": 2012, "In 2012 families moved": 2012, "In 2012 homes burned": 2012, "In 2012 species vanished": 2012,
+    "Since 1950 it has warmed": 2023, "In the 20th century it rose": 2000, "Now you see how it rose": None, "So far so good": None,
+    "I uploaded this today": None, "In her early thirties she left": None, "It will be hot by 2100": 2023, "This decade is hot": 2023,
+    "In 1936 it was hot": 1936,
+}  # fmt: skip
+
+
+@pytest.mark.parametrize(("text", "last"), REVIEWED.items(), ids=REVIEWED)
+def test_without_a_storyboard_the_same_sentences_choose_the_same_part(text, last):
+    from .test_broll import DATA, FPS, _sents, _words, frame_pieces
+
+    said = _words(f"{text} warming . " + " ".join(["x"] * 30) + " .", step=0.5)
+    ends = _sents(said, [len(text.split()), len(said) - 1])
+    insert = {**DATA, "max_s": 8.0, "years": [1880, 2023]}
+    (sp,) = B.plan(
+        said, ends, frame_pieces([(0.0, 30.0)], FPS), [], 30.0, FPS, {"gis": insert}, {}, clip_frames={"gis": 900}
+    ).spans
+    if last is None:
+        assert (sp["clip_f0"], sp["window"]["mode"]) == (0, "start")
+    else:
+        assert sp["clip_f1"] == round((last - 1880) / 143 * 900)
+
+
 @pytest.mark.parametrize(("name", "run"), [
     ("warming_1880-2023.mp4", [1880, 2023]), ("sea ice 1979 to 2024.mov", [1979, 2024]), ("trip 2019-2020.mp4", None),
     ("IMG_20230101_120000.mp4", None), ("clip_1920x1080.mp4", None), ("2023-1880.mp4", None), ("cam_2024-05-01_1530-2045.mp4", None), ("VID_20240501_1530-2045.mp4", None),
