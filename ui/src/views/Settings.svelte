@@ -11,6 +11,7 @@
   import { estimateText } from '../lib/setup';
   import { shell } from '../lib/shell.svelte';
   import { appearance } from '../lib/theme.svelte';
+  import { updates } from '../lib/updates.svelte';
   import type { AiServices, Hardware, SetupCheck } from '../lib/types';
   import Account from '../components/Account.svelte';
   import AiChoice from '../components/AiChoice.svelte';
@@ -25,8 +26,8 @@
   const LAYOUT = 'rushes.home.layout';
   const LAYOUTS = [{ id: '', label: 'Automatic' }, { id: 'grid', label: 'Grid' }, { id: 'list', label: 'List' }];
   const STATE = { ok: { icon: 'check', text: 'Worked' }, failed: { icon: 'warn', text: 'Did not work' }, skipped: { icon: 'dot-lg', text: 'Not tested' } } as const;
-  const section = $derived(sectionOf(app.route.section, app.caps));
-  const listed = $derived(SETTINGS_SECTIONS.filter((x) => sectionShown(x.id, app.caps)));
+  const section = $derived(sectionOf(app.route.section, app.caps, updates.shown));
+  const listed = $derived(SETTINGS_SECTIONS.filter((x) => sectionShown(x.id, app.caps, updates.shown)));
   const here = $derived(SETTINGS_SECTIONS.find((x) => x.id === section) ?? SETTINGS_SECTIONS[0]);
   $effect(() => { document.title = `${here.label} · Settings · Rushes`; });
 

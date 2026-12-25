@@ -5,6 +5,7 @@
 // by going to `/desktop/updates/<what>?key=<key>`, an address the app's window catches before anything is loaded: only the
 // page in that window can ask, never a web page, another browser or a paired device. Without the app the engine asks
 // GitHub (rushes.newest), and somebody updates by hand.
+import { ApiError } from './api';
 import { app } from './app.svelte';
 import { REPO_URL } from './home';
 import { notices } from './notices.svelte';
@@ -30,6 +31,9 @@ const bridge = (): Bridge => window as unknown as Bridge;
 
 export class Updates {
   here = $state.raw<VersionState | null>(null);
+  /** This server does not tell versions (a hosted studio, or an engine from before this): there is nothing to show. */
+  private untold = $state(false);
+  get shown(): boolean { return this.byApp || !this.untold; }
   told = $state.raw<Told | null>(null);
   checking = $state(false);
   private page: string | null = null;
@@ -73,7 +77,12 @@ export class Updates {
   }
 
   async look(): Promise<void> {
-    try { this.here = { ...(await app.client.engine()), why: this.here?.why ?? null }; } catch { /* an engine from before this, or one that restarts now */ }
+    try {
+      this.here = { ...(await app.client.engine()), why: this.here?.why ?? null };
+      this.untold = false;
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 404) this.untold = true; // anything else: one that restarts now
+    }
   }
   /** Whether it matters what goes on: only while an update could be installed. */
   get waits(): boolean { return this.byApp && ['available', 'downloading', 'ready', 'waiting', 'soon', 'failed'].includes(this.told!.phase); }
