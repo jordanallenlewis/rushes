@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { candidateLabel, consideringLine, used, decisionRows, intent, merge, nextTurn, past, plain, question, routineLine, shouldAsk, spoken, option, understoodLine, wording, decisionQuestion, type Pending } from '../../src/lib/conversation';
+import { candidateLabel, consideringLine, used, decisionRows, foldRepeats, intent, merge, nextTurn, past, plain, question, routineLine, shouldAsk, spoken, option, understoodLine, wording, decisionQuestion, type Pending } from '../../src/lib/conversation';
 import type { DirectionAnswer, ReviewPack } from '../../src/lib/types';
 
 describe('Agent conversation', () => {
@@ -70,6 +70,15 @@ describe('Agent conversation', () => {
     expect(decisionRows([d(1, 0.9), d(2, 0.9)]).map(r => r.kind)).toEqual(['decision', 'decision']);
     const log = merge(rows, [{ id: 'm1', text: 'why?', from: 'you', at: new Date(3500).toISOString() }]);
     expect(log.map(r => r.key)).toEqual(['routine-camera', 'm1', 'decision-4']);
+  });
+
+  it('says two equal messages in a row once, and keeps equal ones apart when something stands between', () => {
+    const d = (t: number, choice: string, confidence = 0.9) => ({ id: String(t), decision: `cut:${t}`, choice, why: '', rejected: [], confidence, stage: 'cut', t });
+    const rows = foldRepeats([d(1, 'word trim: a'), d(2, 'word trim: b'), d(3, 'end screen: x'), d(4, 'word trim: c'), d(5, 'word trim: d', 0.4)].map(x => ({ key: 'd' + x.t, time: x.t, kind: 'decision' as const, decision: x })));
+    expect(rows.map(r => r.kind === 'routine' ? `${r.same} ${r.items.length}` : r.key)).toEqual(['I cut a few words. 2', 'd3', 'd4', 'd5']);
+    const said = (key: string, time: number, text: string) => ({ key, time, text });
+    const you = { id: 'm1', text: 'why?', from: 'you' as const, at: new Date(2500).toISOString() };
+    expect(merge([said('a', 1, 'Saved.'), said('b', 2, 'Saved.'), said('c', 3, 'Saved.')], [you]).map(r => r.key)).toEqual(['a', 'm1', 'c']);
   });
 });
 

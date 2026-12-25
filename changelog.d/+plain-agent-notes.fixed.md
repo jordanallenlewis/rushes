@@ -1,0 +1,1 @@
+Each note in the agent panel says in plain words what was found and where, with a link to the time in the video when there is one. Notes that say the same are shown once, and what the final check already lists is not repeated.
