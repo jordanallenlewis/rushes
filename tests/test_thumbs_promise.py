@@ -39,6 +39,11 @@ from .test_thumbs import _stage_ctx, ffmpeg_only
         "climate change",
         "budget cut",
         "heat wave",
+        "small changes",
+        "two different directions",
+        "baseline was higher",
+        "cut flowers",
+        "work week",
         "",
     ],
 )
@@ -68,6 +73,13 @@ def test_scraps_of_a_sentence_are_refused(scrap):
         "RIVER ROSE 2 METERS",
         "PRICES FELL",
         "IT NEVER STOPPED",
+        "Cut your bills",  # an order may start with any plain verb
+        "Use less salt",
+        "Lose weight",
+        "Protect the bees",
+        "Sleep better",
+        "3 ways to save",
+        "PRICES WENT HIGHER",
     ],
 )
 def test_words_that_say_something_alone_pass(line):

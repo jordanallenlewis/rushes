@@ -36,7 +36,24 @@ _NUMBER = frozenset(
 _PART = frozenset("half third quarter fifth sixth seventh eighth ninth tenth".split())  # of what?
 _ORDER = frozenset(
     "stop avoid never don't build learn try make get keep watch find save fix start quit forget skip meet bake cook grow eat choose write "
-    "read sell earn".split()
+    "read sell earn add allow ask become believe breathe bring buy carry connect create destroy discover explain explode feed follow "
+    "give go hear hide improve invent know listen lose measure melt pay peel perform predict prevent produce protect prove pull push put "
+    "raise recover reduce refuse remember remove repair replace reveal say see send solve speak spend stay steal survive swallow take "
+    "teach tell think throw unlock wear win".split()
+)
+# Words that open what an order is about: "Cut your bills" is one, "cut flowers" is a thing.
+_OBJECT = frozenset(
+    "your my our his her their its the a an this that these those it them him me us yourself every all both any some less more fewer "
+    "better well now".split()
+)
+_COUNTED_NOTHING = frozenset("direction side thing way part kind type case point reason option step time one".split())  # of what?
+_COMPARED = frozenset(
+    "higher lower bigger smaller larger greater warmer colder cooler hotter faster slower longer shorter better worse stronger weaker "
+    "older newer earlier later cheaper safer deeper wider taller".split()
+)
+_ADJECTIVES = frozenset(
+    "small big large huge tiny great good bad new old young long short high low deep wide real true false different other same whole "
+    "early late hard easy hot cold warm cool dry wet dark light main own few many several first last next".split()
 )
 _REGULAR = """
 add agree allow answer appear arrive ask attack bake beat begin belong believe boil bounce break breathe bring build burn buy call
@@ -84,7 +101,7 @@ _VERBS = frozenset(_REGULAR) | frozenset(_IRREGULAR) | frozenset(form for verb i
 
 def _names(word: str) -> bool:
     """Whether ``word`` can be what a claim is about, and not a word that only describes the next one."""
-    return word in _NAMES or not (is_function(word) or word in _PART or _DESCRIBES.match(word))
+    return word in _NAMES or not (is_function(word) or word in _PART | _ADJECTIVES or _DESCRIBES.match(word))
 
 
 def _about(low: list[str], i: int) -> bool:
@@ -97,6 +114,18 @@ def _about(low: list[str], i: int) -> bool:
             subject.endswith("s") and not subject.endswith(("ss", "us", "is"))
         )
     return subject in ("i", "we", "you", "they", "he", "she", "it", "nobody", "everyone") or bool(subject and _names(subject))
+
+
+def _is_object(rest: list[str]) -> bool:
+    """Whether the words after a verb say what it is done to, or how: then the verb is an order."""
+    return bool(rest) and rest[0] in _OBJECT and (len(rest) > 1 or rest[0] in ("less", "more", "better", "well", "now"))
+
+
+def _counts(rest: list[str]) -> bool:
+    """Whether the words after a number say what is counted: "10 degrees", but not "two different directions"."""
+    things = [w for w in rest if not is_function(w) and w not in _NUMBER]
+    named = any(w not in _ADJECTIVES and w.removesuffix("s") not in _COUNTED_NOTHING for w in things)
+    return named and any(not is_function(w) and w not in _NUMBER for w in rest[:3])
 
 
 def nobody_does_it(line: str) -> str | None:
@@ -119,10 +148,14 @@ def says_nothing(line: str) -> str | None:
         return None
     if low[0] in _AUX and len(low) >= 3:
         return None
+    if low[-1] in _COMPARED and len(low) > 1 and low[-2] in ("was", "were") and not re.search(r"\d", line):
+        return f"'{low[-1]}' compares with something nobody named"
+    if low[0] in _BARE and _is_object(low[1:]):
+        return None
     for i, word in enumerate(low):
         rest = low[i + 1 :]
         counted = any(c.isdigit() for c in word) or word in _NUMBER
-        if counted and not (word == "one" and not rest) and any(not is_function(w) and w not in _NUMBER for w in rest[:3]):
+        if counted and not (word == "one" and not rest) and _counts(rest):
             return None
         if counted and i and low[i - 1] in _VERBS and i >= 2:
             return None  # "RIVER ROSE 2"
