@@ -218,7 +218,7 @@ board. An edit of the storyboard reaches the video once the storyboard is approv
 You can undo while a run is working. The run finishes with the edit it started with, and your change reaches the edit when it ends.
 
 In a terminal, `rushes edits list <take>` shows the same list, and `undo`, `redo`, `back`, `name`, `compare` and `forget`
-take the steps. `--dry-run` only says what would happen. [What each edit makes again](../reference/edits.md) has the full table.
+take the steps, and `rushes edits leave-out <take> 0:05-0:12` takes a stretch of the recording out. `--dry-run` only says what would happen. [What each edit makes again](../reference/edits.md) has the full table.
 
 ## Type a direction
 

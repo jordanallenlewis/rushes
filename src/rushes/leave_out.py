@@ -1,0 +1,75 @@
+"""Leave a stretch of the recording out of the video: ``rushes edits leave-out <take> 0:05-0:12``.
+
+A part that something is wrong with (light that could not be matched, say) is known by its time. Speech is edited by
+sentences and the rest by its place, so the stretch becomes both: every sentence that lies mostly in it goes into ``cut``
+and the stretch itself into ``cut_spans``, which never touches a word. It is one change in the history, so one undo takes
+it back.
+
+Invariants:
+- A sentence that lies mostly outside the stretch stays. Test: tests/test_leave_out.py::test_only_what_lies_in_the_stretch_goes
+- One undo brings back exactly what was there. Test: tests/test_leave_out.py::test_one_undo_takes_it_back
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+from . import cut_spans, edit_history, edit_log
+from .contract import RushesError
+from .exposure_match import clock
+
+OVER_S = 0.3  # s of a stretch that may still play under a sentence that stays, before it is worth saying
+_TIME = re.compile(r"(?:(?:(\d+):)?(\d+):)?(\d+(?:\.\d+)?)")
+
+
+def _seconds(text: str) -> float | None:
+    m = _TIME.fullmatch(text.strip())
+    return int(m[1] or 0) * 3600 + int(m[2] or 0) * 60 + float(m[3]) if m else None
+
+
+def stretch(text: str) -> tuple[float, float]:
+    """``0:05-0:12.5`` (or plain seconds, or with hours) as two times of the recording."""
+    first, dash, last = text.partition("-")
+    a, b = _seconds(first), _seconds(last) if dash else None
+    if a is None or b is None or a >= b:
+        raise RushesError(
+            "usage",
+            f"{text!r} is not a stretch of the recording",
+            fix="give the start and the end, such as 0:05-0:12: rushes edits leave-out <take> 0:05-0:12",
+        )
+    return a, b
+
+
+def apply(edits: dict, sentences: list[dict], a: float, b: float) -> list[int]:
+    """Put the stretch ``a``..``b`` of the main recording out of ``edits``, in place. Returns the sentences that go."""
+    gone = {int(s["id"]) for s in sentences if min(b, s["t1"]) - max(a, s["t0"]) > (s["t1"] - s["t0"]) / 2}
+    for field, ids in (("cut", set(edits.get("cut") or []) | gone), ("keep", set(edits.get("keep") or []) - gone)):
+        if ids:
+            edits[field] = sorted(ids)
+        else:
+            edits.pop(field, None)
+    cut_spans.edit(edits, "cut_spans", "main", a, b)
+    return sorted(gone)
+
+
+def leave_out(take: Path, sentences: list[dict], text: str, by: str, *, dry: bool = False) -> dict:
+    """Record it as one change: ``{say, changed, sentences, before, after}``. ``dry``: only what would happen."""
+    a, b = stretch(text)
+    state, history = edit_log._update(take, read_only=dry)  # a hand edit is recorded first: it is a change like any other
+    before = edit_log.file_part(state["entries"])
+    doc = edit_log.document(before, edit_log.emptied(history["operations"], state))
+    gone = apply(doc, sentences, a, b)
+    changes = edit_log.difference(before, edit_log._entries(doc))
+    after = state["entries"]
+    if changes:
+        row = edit_history.row(by, say=f"Left out {text.strip()} of the recording", **changes)
+        after = edit_log.add_up(history["start"], [*history["operations"], row])["entries"]
+        if not dry:
+            edit_log.write(take, [row])
+    say = f"Left out {text.strip()} of the recording" if changes else f"{text.strip()} of the recording is out already"
+    # A sentence is never cut in half, so one that runs over an end of the stretch and stays still plays a piece of it.
+    if over := [s for s in sentences if int(s["id"]) not in gone and min(b, s["t1"]) - max(a, s["t0"]) > OVER_S]:
+        where = " and ".join(f"{clock(s['t0'])}-{clock(s['t1'])}" for s in over)
+        say += f". The sentence at {where} lies mostly outside it and stays; take it out in Review if it should go too"
+    return {"say": say, "changed": bool(changes) and not dry, "sentences": gone, "before": state["entries"], "after": after}

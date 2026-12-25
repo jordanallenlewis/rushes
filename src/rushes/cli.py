@@ -2846,6 +2846,18 @@ def cmd_edits(args: argparse.Namespace) -> int:
         lines += [f"{v['op'][:8]} {v['at']} {v['by']:<6} named   {v['name']}" for v in shown["versions"]]
         _out(args, shown, "\n".join(lines) or "no edits yet")
         return 0
+    if args.action == "leave-out":
+        from .artifacts import read_artifact  # noqa: PLC0415
+        from .leave_out import leave_out  # noqa: PLC0415
+
+        prof = _load(args)
+        ctx = Ctx(take=take, outdir=_outdir(take, prof.name, args.out), profile=prof)
+        heard = ctx.w("sentences.json")
+        rows = list(read_artifact(heard, "sentences")) if heard.is_file() else []
+        got = leave_out(take, rows, " ".join(args.what), origin.who(), dry=args.dry_run)
+        got["effect"] = edit_effects.step(ctx, got.pop("before"), got.pop("after"))
+        _out(args, got, "\n".join([got["say"], *([got["effect"]["say"]] if got["changed"] or args.dry_run else [])]))
+        return 0
     known = [r["op"] for r in edit_log.load(take)["operations"]]
 
     def full(op: str) -> str:
@@ -3427,11 +3439,15 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser(
         "edits",
         help="the history of every edit of a take: list, undo (the last change, or one by its id), redo, back (to a change, "
-        "a named version or `start`), name a version, compare two, forget a name, or table (what each edit makes again)",
+        "a named version or `start`), name a version, compare two, forget a name, leave-out (a stretch of the recording), or table (what each edit makes again)",
     )
-    p.add_argument("action", choices=["list", "undo", "redo", "back", "name", "compare", "forget", "table"])
+    p.add_argument("action", choices=["list", "undo", "redo", "back", "name", "compare", "forget", "leave-out", "table"])
     p.add_argument("take", nargs="?", help="the take folder (not for table)")
-    p.add_argument("what", nargs="*", help="an id from list (its first characters are enough), `start`, or the new name")
+    p.add_argument(
+        "what",
+        nargs="*",
+        help="an id from list (its first characters are enough), `start`, the new name, or a stretch (0:05-0:12)",
+    )
     common(p)
     p.add_argument("--out", help="run folder (default <take>/_rushes/<profile>)")
     p.add_argument("--together", action="store_true", help="undo: also undo the later changes that need it")
