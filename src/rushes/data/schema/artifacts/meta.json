@@ -83,6 +83,10 @@
           ],
           "description": "publish.synthetic_media as the run was told: true or false comes before what was found."
         },
+        "by_run": {
+          "type": "boolean",
+          "description": "The choice was given to this one run (--set), so a profile that says otherwise does not replace it."
+        },
         "video": {
           "type": "array",
           "items": {

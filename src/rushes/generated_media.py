@@ -20,6 +20,8 @@ Invariants:
 from __future__ import annotations
 
 import threading
+from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -29,6 +31,7 @@ from .util import jload, log
 
 if TYPE_CHECKING:
     from .pipeline import Ctx
+    from .profiles import Profile
 
 KEY = "publish.synthetic_media"
 AUTO = "auto"
@@ -38,18 +41,31 @@ SAY_IT = f"Say it yourself: --set {KEY}=true if it has generated pictures, clips
 LOCK = threading.Lock()  # the package step may write out/meta.json while the render takes the answer back
 
 
-def chosen(meta: dict, value: Any, by_hand_now: bool = False) -> bool | str:
-    """The person's choice: the profile's or ``--set`` true or false, else the one the run was told and wrote down.
-    ``by_hand_now``: this very command was given ``value``, so an ``auto`` takes the earlier choice back."""
-    if isinstance(value, bool):
-        return value
-    if by_hand_now:
-        return AUTO
+@dataclass(frozen=True)
+class Choice:
+    """What the person said: true, false or ``auto``. ``run``: to this one command (``--set``), not in the profile."""
+
+    value: bool | str = AUTO
+    run: bool = False
+
+
+def told(profile: Profile) -> Choice:
+    """The choice this command was given."""
+    value = profile.get(KEY, AUTO)
+    return Choice(value if isinstance(value, bool) else AUTO, profile.source.get(KEY) == "--set")
+
+
+def chosen(meta: dict, now: Choice) -> Choice:
+    """The choice that counts for the finished files of ``meta``: this command's ``--set`` (``auto`` takes an earlier
+    choice back), else what the run that made them was told by ``--set``, else the profile, else what it said then."""
     kept = meta.get("generated")
+    if now.run:
+        return now
     if isinstance(kept, dict):
-        return kept["asked"] if isinstance(kept.get("asked"), bool) else AUTO
-    # before Rushes looked by itself, true could only come from the person; false was also what nobody had set
-    return True if (meta.get("status") or {}).get(FIELD) is True else AUTO
+        then = Choice(kept["asked"], kept.get("by_run") is True) if isinstance(kept.get("asked"), bool) else Choice()
+    else:  # before Rushes looked by itself, true could only come from the person; false was also what nobody had set
+        then = Choice(True) if (meta.get("status") or {}).get(FIELD) is True else Choice()
+    return then if then.run or now.value == AUTO else now
 
 
 def _sent(value: Any, outdir: Path) -> Path:
@@ -119,17 +135,16 @@ def _named(found: list[str], thumbnail: bool | None) -> str:
     return _listed(names + (["a generated picture in the thumbnail"] if thumbnail else []))
 
 
-def answer(meta: dict, outdir: Path, asked: bool | str, short: dict | None = None) -> dict:
-    """``meta`` with the answer for the files it names. ``asked``: `chosen`. ``short``: the item of ``out/shorts.json``
+def answer(meta: dict, outdir: Path, choice: Choice, short: dict | None = None) -> dict:
+    """``meta`` with the answer for the files it names. ``choice``: `chosen`. ``short``: the item of ``out/shorts.json``
     that is uploaded in place of the video (it has no thumbnail)."""
     video = _video(meta, outdir, short)
     thumbnail, why = (False, "") if short else _thumbnail(meta, outdir)
     found = list(video.found.values())
     named, unsure = _named(found, thumbnail), video.unsure + ([why] if why else [])
-    if isinstance(asked, bool):
-        said = YES if asked else NO
-        text = f"{'Marked' if asked else 'Not marked'} as containing generated media, because you set it so."
-        text += f" It has {named}." if named and not asked else ""
+    if choice.value != AUTO:
+        said, text = _by_hand(choice)
+        text += f" It has {named}." if named and said == NO else ""
     elif named:
         said, text = YES, f"Marked as containing generated media: it has {named}."
     elif unsure:
@@ -139,41 +154,52 @@ def answer(meta: dict, outdir: Path, asked: bool | str, short: dict | None = Non
         if not short and (others := _others(meta, outdir)):
             one = len(others) == 1
             text = f"{_listed(others)} {'shows' if one else 'show'} a generated picture: say so on the video site if you use {'it' if one else 'one'}."
-    kept = {"answer": said, "asked": asked, "video": [k for k in KINDS if k in found], "thumbnail": thumbnail}
-    return _with(meta, kept | ({"unsure": unsure} if unsure else {}) | {"text": text})
+    found = [k for k in KINDS if k in found]
+    return _with(meta, choice, {"answer": said, "video": found, "thumbnail": thumbnail, "text": text}, unsure)
 
 
-def _with(meta: dict, generated: dict) -> dict:
+def _by_hand(choice: Choice) -> tuple[str, str]:
+    marked = choice.value is True
+    return YES if marked else NO, f"{'Marked' if marked else 'Not marked'} as containing generated media, because you set it so."
+
+
+def _with(meta: dict, choice: Choice, generated: dict, unsure: Sequence[str] = ()) -> dict:
     status = {k: v for k, v in (meta.get("status") or {}).items() if k != FIELD}
+    generated |= {"asked": choice.value} | ({"by_run": True} if choice.run and choice.value != AUTO else {})
+    generated |= {"unsure": list(unsure)} if unsure else {}
     if generated["answer"] != NOT_KNOWN:
         status[FIELD] = generated["answer"] == YES
     return {**meta, "status": status, "generated": generated}
 
 
-def pending(meta: dict, asked: Any) -> dict:
+def pending(meta: dict, choice: Choice) -> dict:
     """``meta`` before the video and its thumbnail are finished: only a choice by hand is known."""
-    asked = asked if isinstance(asked, bool) else AUTO
-    said = NOT_KNOWN if asked == AUTO else YES if asked else NO
-    text = "Not known yet whether it has generated media: the run has not finished."
-    if asked != AUTO:
-        text = f"{'Marked' if asked else 'Not marked'} as containing generated media, because you set it so."
-    return _with(meta, {"answer": said, "asked": asked, "video": [], "thumbnail": None, "text": text})
+    said, text = NOT_KNOWN, "Not known yet whether it has generated media: the run has not finished."
+    if choice.value != AUTO:
+        said, text = _by_hand(choice)
+    return _with(meta, choice, {"answer": said, "video": [], "thumbnail": None, "text": text})
+
+
+def start(path: Path, meta: dict, profile: Profile) -> None:
+    """Write a new ``out/meta.json`` (the package step). A choice that only an earlier run was told ends here: said aloud."""
+    now = told(profile)
+    with LOCK:
+        before = _json(path).get("generated")
+        if now.value == AUTO and isinstance(before, dict) and before.get("by_run") is True:
+            log(f"package: {KEY} was {str(before.get('asked')).lower()} for the run before, not for this one: {AUTO}")
+        write_artifact(path, "meta", pending(meta, now))
 
 
 def reopen(ctx: Ctx) -> None:
     """A step is about to replace the video or its thumbnail: until the run ends, the old answer is nobody's."""
     with LOCK:
-        _rewrite(ctx, lambda meta: pending(meta, chosen(meta, ctx.p(KEY, AUTO), _by_hand(ctx))))
+        _rewrite(ctx, lambda meta: pending(meta, chosen(meta, told(ctx.profile))))
 
 
 def finish(ctx: Ctx) -> None:
     """Complete ``out/meta.json`` when the steps of a run have ended. A file that already says it is left alone."""
     with LOCK:
-        _rewrite(ctx, lambda meta: answer(meta, ctx.outdir, chosen(meta, ctx.p(KEY, AUTO), _by_hand(ctx))))
-
-
-def _by_hand(ctx: Ctx) -> bool:
-    return ctx.profile.source.get(KEY) == "--set"
+        _rewrite(ctx, lambda meta: answer(meta, ctx.outdir, chosen(meta, told(ctx.profile))))
 
 
 def _rewrite(ctx: Ctx, change: Any) -> None:

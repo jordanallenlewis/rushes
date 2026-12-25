@@ -296,9 +296,13 @@ def _bumpers(ctx: Ctx) -> list[tuple[str, Path]]:
 
 def _generated(ctx: Ctx, edl: dict) -> generated_facts.Facts:
     """What the new master shows and plays that was generated, noted now, while everything that went in is there."""
-    mark = watermark.from_ctx(ctx)
-    files = [p for _, p in _bumpers(ctx)] + ([mark.image] if mark else [])
-    return generated_facts.in_video(ctx, load_overlays(ctx), *files, pieces=edl["pieces"])
+
+    def find() -> generated_facts.Facts:
+        mark = watermark.from_ctx(ctx)
+        files = [p for _, p in _bumpers(ctx)] + ([mark.image] if mark else [])
+        return generated_facts.in_video(ctx, load_overlays(ctx), *files, pieces=edl["pieces"])
+
+    return generated_facts.safely(find)
 
 
 def window_path(

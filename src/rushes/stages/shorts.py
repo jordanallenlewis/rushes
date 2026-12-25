@@ -361,11 +361,15 @@ def shorts(ctx: Ctx) -> None:
 
 def _generated(ctx: Ctx, edl: dict, item: dict, f0: int, f1: int) -> generated_facts.Facts:
     """What the Short of output frames ``[f0, f1)`` shows and plays that was generated."""
-    laid = {o["id"] for o in item.get("overlays") or []}  # what `render_reframe` drew; the other fits lay nothing over
-    overlays = [o for o in overlays_mod.composited(overlays_mod.load(ctx)) if o["id"] in laid] if laid else []
-    sting = _intro_run(ctx, edl, f0, f1)
-    pieces = [p for p in edl["pieces"] if "f0" not in p or (int(p["f0"]) < f1 and f0 < int(p["f1"]))]
-    return generated_facts.in_video(ctx, overlays, *([Path(sting[1].path)] if sting else []), pieces=pieces)
+
+    def find() -> generated_facts.Facts:
+        laid = {o["id"] for o in item.get("overlays") or []}  # what `render_reframe` drew; the other fits lay nothing over
+        overlays = [o for o in overlays_mod.composited(overlays_mod.load(ctx)) if o["id"] in laid] if laid else []
+        sting = _intro_run(ctx, edl, f0, f1)
+        pieces = [p for p in edl["pieces"] if "f0" not in p or (int(p["f0"]) < f1 and f0 < int(p["f1"]))]
+        return generated_facts.in_video(ctx, overlays, *([Path(sting[1].path)] if sting else []), pieces=pieces)
+
+    return generated_facts.safely(find)
 
 
 def _face_band(samples: list[dict], sh: int, ch: int, H: int, y0: int = 0) -> tuple[int, int] | None:

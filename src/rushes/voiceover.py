@@ -33,7 +33,7 @@ from typing import Any
 import numpy as np
 import soundfile as sf
 
-from .generated_facts import VOICE_MARK, sha256_of
+from .generated_facts import KINDS, look, mark, safely, sha256_of
 from .util import run
 
 SR = 48000
@@ -217,10 +217,11 @@ def build(
     sf.write(str(out / "narration.wav"), np.clip(track, -1.0, 1.0), SR, subtype="PCM_24")
     (out / "transcript.srt").write_text("\n".join(srt), encoding="utf-8")
 
+    under = safely(lambda: look(recording))  # its own sound is not used
     cmd = ["ffmpeg", "-v", "error", "-nostdin", "-y", "-i", str(recording), "-i", str(out / "narration.wav")]
     cmd += ["-filter_complex", hold_filter(plan["holds"], frames, fps), "-map", "[v]", "-map", "1:a", "-r", f"{fps:.6f}"]
     cmd += ["-c:v", "libx264", "-crf", "16", "-preset", "medium", "-pix_fmt", "yuv420p", "-c:a", "pcm_s24le"]
-    cmd += [*DROP, "-metadata:s:a:0", "title=voice", "-metadata", f"comment={VOICE_MARK}"]
+    cmd += [*DROP, "-metadata:s:a:0", "title=voice", *mark(under, "voice")]
     cmd += [str(out / TAKE_VIDEO)]
     done = run(cmd, capture_output=True, encoding="utf-8", errors="replace", check=False)
     if done.returncode:
@@ -238,6 +239,8 @@ def build(
         "sections": [{"cue_s": s.cue_s, "text": s.text, "shift_s": sh} for s, sh in zip(sections, plan["shift_s"], strict=True)],
         "lines": records,
         "holds": plan["holds"],
+        # what the recording under the voice was itself, where it was generated
+        "under": [k for k in KINDS if k in under.found.values()] + (["unknown"] if under.unsure else []),
         # to know both again under another name: the upload details name a generated voice (rushes.generated_media)
         "files": {n: {"bytes": (out / n).stat().st_size, "sha256": sha256_of(out / n)} for n in (TAKE_VIDEO, "narration.wav")},
     }

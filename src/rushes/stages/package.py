@@ -345,9 +345,7 @@ def package(ctx: Ctx) -> None:
     }
     if (screen := end_screen_meta(ctx, edl)) is not None:
         meta["end_screen"] = screen
-    asked = ctx.p(generated_media.KEY, generated_media.AUTO)
-    with generated_media.LOCK:  # whether it has generated media is known when the run ends (rushes.generated_media)
-        write_artifact(ctx.o("meta.json"), "meta", generated_media.pending(meta, asked))
+    generated_media.start(ctx.o("meta.json"), meta, ctx.profile)  # whether it has generated media is known at the run's end
     ctx.o("description.txt").write_text(title + "\n\n" + desc + "\n", encoding="utf-8")
     log(f"package: '{title}' ({len(desc)} chars, {len(tags)} tags, privacy {privacy})")
     if errs or hard:

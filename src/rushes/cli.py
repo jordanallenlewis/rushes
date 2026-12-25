@@ -2058,9 +2058,8 @@ def cmd_publish(args: argparse.Namespace) -> int:
             chapters=[],
             snippet=dict(meta["snippet"], title=s["title"][:100] or meta["snippet"]["title"], description=s["text"][:4900]),
         )
-    now = prof.source.get(generated_media.KEY) == "--set"
-    asked = generated_media.chosen(meta, prof.get(generated_media.KEY, generated_media.AUTO), now)
-    meta = generated_media.answer(meta, outdir, asked, short=s if args.short else None)
+    choice = generated_media.chosen(meta, generated_media.told(prof))
+    meta = generated_media.answer(meta, outdir, choice, short=s if args.short else None)
     generated = meta["generated"]
     told = [generated["text"]] if generated["text"] else []
     dry = args.dry_run or prof.get("publish.target") == "none"

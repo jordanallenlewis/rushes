@@ -34,8 +34,7 @@ if TYPE_CHECKING:
     from .pipeline import Ctx
 
 KINDS = ("picture", "clip", "voice")
-MARK = "rushes.generate"  # the PNG text chunk of ``rushes.generate``, and how the comment of a narrated video starts
-VOICE_MARK = f"{MARK}: voice"
+MARK = "rushes.generate"  # the PNG text chunk of ``rushes.generate``, and how the comment `mark` writes starts
 STILL_EXT = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
 UNKNOWN = "unknown"
 MUSIC = "it plays generated music, and video sites do not agree on whether that counts"
@@ -84,7 +83,8 @@ def safely(find: Callable[[], Facts]) -> Facts:
 # ------------------------------------------------------------------------------------------------------- one file
 @dataclass(frozen=True)
 class _Record:
-    """A generated file as its record describes it. ``kind``: one of `KINDS`, ``music``, `UNKNOWN`, or "" (drawn)."""
+    """A generated file as its record describes it. ``kind``: of `KINDS`, ``music``, `UNKNOWN` (several joined by ``+``:
+    a voice over a made clip), or "" (drawn)."""
 
     kind: str
     file: Path
@@ -125,7 +125,9 @@ def _records(folder: Path) -> list[_Record]:
             kind = UNKNOWN if not isinstance(doc, dict) else "voice" if doc.get("generated") is True else ""
             files = (doc.get("files") if isinstance(doc, dict) else None) or {}
             if kind:
-                out += [_entry(files.get(n), kind, folder / n) for n in ("screen.mkv", "narration.wav")]
+                under = [k for k in doc.get("under") or [] if isinstance(k, str)] if kind != UNKNOWN else []
+                out.append(_entry(files.get("screen.mkv"), "+".join([kind, *under]), folder / "screen.mkv"))
+                out.append(_entry(files.get("narration.wav"), kind, folder / "narration.wav"))
         elif doc is None:
             out.append(_Record(UNKNOWN, file))
         elif isinstance(doc, dict) and doc.get("generated") is True:
@@ -148,7 +150,8 @@ def _marked(path: Path) -> str | None:
             tags = (probe(path).get("format") or {}).get("tags") or {}
             said = next((str(v) for k, v in tags.items() if k.lower() == "comment"), "")
             if said.startswith(f"{MARK}: "):
-                return _COUNTS.get(said.removeprefix(f"{MARK}: "), UNKNOWN)
+                named = said.removeprefix(f"{MARK}: ").split("+")
+                return "+".join(k if k in KINDS else UNKNOWN for k in named)
     except Exception:  # noqa: BLE001 - a file that does not open says nothing; the stage that uses it reports it
         return None
     return None
@@ -221,7 +224,20 @@ def _there(path: Path, take: Path | None) -> Path | None:
     return None
 
 
-def _counted(kind: str, name: str, shown: bool, heard: bool) -> Facts:
+def mark(facts: Facts, *more: str) -> list[str]:
+    """ffmpeg options that leave in a file Rushes builds what was generated in it, to know it without its record."""
+    kinds = [*more, *sorted(set(facts.found.values())), *([UNKNOWN] if facts.unsure else [])]
+    return ["-metadata", f"comment={MARK}: {'+'.join(dict.fromkeys(kinds))}"] if kinds else []
+
+
+def _counted(kinds: str, name: str, shown: bool, heard: bool) -> Facts:
+    out = Facts()
+    for n, kind in enumerate(kinds.split("+")):
+        out += _counts(kind, name, f"{name}#{n}" if n else name, shown, heard)
+    return out
+
+
+def _counts(kind: str, name: str, key: str, shown: bool, heard: bool) -> Facts:
     if kind == "" or (kind == "voice" and not heard) or (kind == "music" and not heard):
         return Facts()
     if kind == "music":
@@ -230,7 +246,7 @@ def _counted(kind: str, name: str, shown: bool, heard: bool) -> Facts:
         return Facts(unsure=[f"the notes on {name} cannot be read"])
     if kind != "voice" and not shown:
         return Facts(unsure=[f"its sound comes from {name}, which was generated"])
-    return Facts({name: kind})
+    return Facts({key: kind})
 
 
 def look(path: Path | str, take: Path | None = None, *, shown: bool = True, heard: bool = False) -> Facts:
@@ -267,7 +283,7 @@ def beside(file: Path, name: str = "", *, shown: bool = True, heard: bool = Fals
         gone = not r.file.is_file() and _class(r.file) == _class(file)
         if gone:
             out += Facts(unsure=[f"{name} may be {r.file.name}, which was generated"])
-        elif r.kind == "voice":  # it may have been mixed into this one: only the person knows
+        elif "voice" in r.kind:  # it may have been mixed into this one: only the person knows
             out += Facts(unsure=[f"{name} may use the generated voice of {r.file.name}"])
     return out
 

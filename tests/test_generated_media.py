@@ -84,7 +84,7 @@ class Run:
 
     def package(self) -> None:
         meta = {**META, "video": str(self.out / "master.mp4"), "thumbnail": str(self.out / "thumbnail_1.jpg")}
-        write_artifact(self.ctx.o("meta.json"), "meta", M.pending(meta, self.ctx.p(M.KEY)))
+        M.start(self.ctx.o("meta.json"), meta, self.ctx.profile)
 
     def render(self) -> None:
         master = self.ctx.o("master.mp4")
@@ -339,6 +339,36 @@ def test_a_choice_by_hand_comes_first(tmp_path, sent, told):
     run.ctx.profile.values["publish.synthetic_media"] = "auto"
     M.finish(run.ctx)  # a later run of one other step was not told: the choice stays
     assert run.meta()["generated"]["asked"] is told
+
+
+def test_what_one_run_was_told_beats_the_profile_until_it_is_taken_back(tmp_path, sent, capsys, monkeypatch):
+    """Many a profile holds ``false`` from the time when that was what everybody had."""
+    run = Run(tmp_path, asked=True)
+    run.ctx.profile.source["publish.synthetic_media"] = "--set"
+    run.make()
+    mine = tmp_path / "mine.toml"
+    mine.write_text('extends = "talking-head"\n[publish]\nsynthetic_media = false\n')
+    args = ["publish", str(run.take), "--profile", str(mine), "--out", str(run.ctx.outdir), "--dry-run"]
+    assert main(args) == 0 and '"containsSyntheticMedia": true' in capsys.readouterr().out
+    assert main([*args, "--set", "publish.synthetic_media=false"]) == 0
+    assert '"containsSyntheticMedia": false' in capsys.readouterr().out
+    run.ctx.profile = load("talking-head", hardware="cpu")
+    M.finish(run.ctx)  # a later run of one step, told nothing
+    assert run.meta()["generated"] | {"text": ""} == {
+        "answer": YES, "asked": True, "by_run": True, "video": [], "thumbnail": False, "text": ""}  # fmt: skip
+    monkeypatch.setattr("rushes.util.QUIET", False)
+    run.make()  # a whole new run, told nothing: it starts from the profile, and says so
+    assert run.meta()["generated"]["answer"] == NO
+    assert "was true for the run before, not for this one" in capsys.readouterr().err
+
+
+def test_the_profile_decides_for_a_run_that_was_told_nothing(tmp_path, sent):
+    run = Run(tmp_path).make()
+    for told in ("true", "false"):
+        mine = tmp_path / f"{told}.toml"
+        mine.write_text(f'extends = "talking-head"\n[publish]\nsynthetic_media = {told}\n')
+        now = M.chosen(run.meta(), M.told(load(str(mine), hardware="cpu")))
+        assert now == M.Choice(told == "true")
 
 
 def test_a_choice_by_hand_answers_what_nobody_can_know(tmp_path, sent):
@@ -653,6 +683,30 @@ def test_a_narrated_take_is_known_by_its_own_marks(tmp_path, fake_voice):  # noq
     assert F.look(alone / "demo.mkv", heard=True).found == {"demo.mkv": "voice"}
     (out / "narration.wav").rename(out / "sound.wav")
     assert F.look(out / "sound.wav", shown=False, heard=True).found == {"sound.wav": "voice"}
+
+
+@ffmpeg_only
+def test_a_voice_over_a_generated_clip_and_a_sting_with_a_generated_logo(tmp_path, fake_voice):  # noqa: F811
+    """What Rushes builds from a generated file is known too, also without the records beside it."""
+    from rushes import sting
+    from rushes import voiceover as V
+    from tests.test_voiceover import CTX, _recording
+
+    rec, out = tmp_path / "rec.mp4", tmp_path / "narrated"
+    _recording(rec, 2.0)
+    _record(rec, "video_clip")
+    V.build(rec, "0:00 Hi.", out, ctx=CTX, cache_dir=tmp_path / "cache")
+    assert sorted(F.look(out / "screen.mkv", heard=True).found.values()) == ["clip", "voice"]
+    (out / "voiceover.json").unlink()
+    assert sorted(F.look(out / "screen.mkv", heard=True).found.values()) == ["clip", "voice"]
+    assert list(F.look(out / "screen.mkv").found.values()) == ["clip"]
+    Image.new("RGB", (64, 32), "red").save(tmp_path / "logo.png")
+    size = {"width": 64, "height": 36, "fps": 10.0, "seconds": 0.5}
+    sting.render({"logo": str(tmp_path / "logo.png")}, tmp_path / "s" / "own.mp4", **size)
+    assert F.look(tmp_path / "s" / "own.mp4").generated is False
+    _record(tmp_path / "logo.png", "image")
+    sting.render({"logo": str(tmp_path / "logo.png")}, tmp_path / "s" / "made.mp4", **size)
+    assert list(F.look(tmp_path / "s" / "made.mp4").found.values()) == ["picture"]
 
 
 @ffmpeg_only
