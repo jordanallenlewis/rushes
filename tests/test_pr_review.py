@@ -343,3 +343,15 @@ def test_a_version_of_a_shared_style_is_no_email_address():
     assert not says("quick-cuts@4.toml and mine@1.lock.json")
     for line in ("someone@4.toml.org", "someone@mail.toml.org", "someone@12.dev"):
         assert says(line), line
+
+
+def test_the_author_line_of_a_font_licence_keeps_its_address():
+    def says(line, name="src/rushes/data/fonts/OFL-some-font.txt"):
+        r = run(files=GOOD_FILES + [f(name, patch="@@ -0,0 +1 @@\n+" + line + "\n")])
+        return "an email address" in joined(r.must)
+
+    notice = 'Copyright (c) 2010-2012, A Foundry (someone@' + 'foundry.dev www.foundry.dev), with Reserved Font Name "Some"'
+    assert not says(notice)
+    assert says("Write to someone@" + "foundry.dev")  # another line of the same file
+    for name in ("docs/x.md", "src/rushes/data/fonts/README.md", "docs/OFL-some-font.txt"):
+        assert says(notice, name), name
