@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import Any
 
 from ..setkeys import SAFE_SET_KEYS
+from ..signoff import BESIDE
 from . import gate
 from .tools import BACKGROUND, GUIDE_TASKS, NO_TEXT, refused_args, required_guide, sendable, short, tool_table
 
@@ -261,6 +262,12 @@ class Guide:
     @staticmethod
     def _person_signs(d: dict) -> dict:
         open_ = ", ".join(r["group"] for r in d["signoff"] if r["state"] != "signed") or "the storyboard"
+        rows = [r for r in d["signoff"] if r["state"] != "signed"]
+        if rows and all(r["state"] == "stale" and set(r.get("changed") or ["?"]) <= set(BESIDE) for r in rows):
+            what = ", ".join(rows[0]["changed"])
+            return ask(
+                f"The person signed this edit, and your run would make it differently ({what}). Run it again without settings of your own, or tell the person what is different and ask them to sign {open_} again in the studio."
+            )
         return ask(f"The sign-off here is the person's. Ask them to look and to sign {open_} in the studio; then go on.")
 
     def _sign(self, args: dict, d: dict) -> list[dict]:

@@ -810,6 +810,14 @@ def test_a_lock_on_the_sign_off_gets_no_hands_on(tmp_path, monkeypatch):
     assert steps[0]["args"] == {**own, "tier": "full"} and "locked" in steps[0]["why"]
 
 
+def test_a_run_with_other_settings_than_signed_says_so():
+    rows = [{"group": "cut", "state": "signed"}, {"group": "package", "state": "stale", "changed": ["settings"]}]
+    say = lambda rows: next_step.Guide._person_signs({"signoff": rows})["ask_person"]  # noqa: E731
+    assert "without settings of your own" in say(rows)
+    rows[1]["changed"] = ["captions", "settings"]
+    assert "sign package in the studio" in say(rows)
+
+
 def test_only_the_person_goes_back_to_what_they_did_not_sign(ways, monkeypatch):
     compared = {k: {"n": n, "may_go_back": n == 2} for k, n in (("a", 1), ("b", 2))}
     steps = ways().after("rushes_versions", {"take": "harbour", "action": "compare", "versions": [1, 2]}, _good(compared))
