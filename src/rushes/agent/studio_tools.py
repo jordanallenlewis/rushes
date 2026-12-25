@@ -77,6 +77,10 @@ def confine(tool: str, args: dict, inside: Callable[[str, str], str], bare: Call
             bare(a[k], k)
     if tool in ("rushes_style_new", "rushes_style_change"):
         bare(a["name"], "name")
+    if tool == "rushes_style_from_video":
+        a["video"] = inside(a["video"], "video")
+        if "name" in a:
+            bare(a["name"], "name")
     if tool == "rushes_styles" and "name" in a:
         if a["action"] in ("explain", "history"):
             bare(a["name"], "name")
@@ -85,6 +89,15 @@ def confine(tool: str, args: dict, inside: Callable[[str, str], str], bare: Call
                 "usage", f"{a['name']!r} is not the name of a shared style", fix="use person/name, as search shows it"
             )
     return a
+
+
+def _from_video(a: dict) -> list[str]:
+    line = ["suggest", a["video"], "--look"]
+    if "name" in a:
+        line += [f"--as={a['name']}", f"--extends={a.get('extends', 'talking-head')}"]
+    elif a.get("answers"):
+        raise RushesError("usage", "answers need a name for the style they go into", fix="add name")
+    return line + [f"--answer={k}={v}" for k, v in (a.get("answers") or {}).items()]
 
 
 @dataclass(frozen=True)
@@ -315,10 +328,10 @@ _ALL = [
     StudioTool(
         "rushes_style_match",
         "How close the video is to what its style asks for (cuts per minute, zooms, captions ...): each target with its value, a "
-        "score, and the settings that move it.",
+        "score, and the settings that move it. look: also hold the finished video against the video its style was read from.",
         "style-match",
-        {},
-        lambda a: [a["take"]],
+        {"look": _flag("Compare the look too, part by part (some seconds). Only for a style made by rushes_style_from_video.")},
+        lambda a: [a["take"], *_options(a, "look")],
     ),
     StudioTool(
         "rushes_versions",
@@ -363,6 +376,25 @@ _ALL = [
         {"name": _text("Its name: letters, digits, - and _.", 64), "extends": _text("The style it builds on.", default="talking-head")},
         lambda a: ["new", a["name"], f"--extends={a.get('extends', 'talking-head')}"],
         ("name",),
+        of_take=False,
+    ),
+    StudioTool(
+        "rushes_style_from_video",
+        "Read the look of one finished video (letters, colours, where words stand, how they come in, pace, sound) on this computer, "
+        "and with name make a style of it. Rows with ask true could not be read well: ask the person, never guess. Only settings "
+        "are kept, no picture, music, font or name of the video.",
+        "profile",
+        {
+            "video": _text("The video, inside the session folder.", LONG, pattern="^[^-]"),
+            "name": _text("Make a new style of this name. Without it nothing is written.", 64),
+            "extends": _text("The style it builds on.", default="talking-head"),
+            "answers": {
+                "type": "object", "maxProperties": 20, "additionalProperties": {"type": "string", "maxLength": 40},
+                "description": 'What the person said, row to choice: {"letters": "serif", "ink": "#ffcc00", "music": "leave"}.',
+            },
+        },
+        _from_video,
+        ("video",),
         of_take=False,
     ),
     StudioTool(
@@ -499,6 +531,9 @@ COVERS: dict[str, str] = {
     "GET /api/profile/questions": "the page's questions; rushes_style_change takes the same answers as words or settings",
     "POST /api/profile/draft": "rushes_style_change",
     "POST /api/profile/save": "rushes_style_new",
+    "PUT /api/look/video/{name}": "rushes_style_from_video",
+    "POST /api/look/picture": _PAGE,
+    "POST /api/look/save": "rushes_style_from_video",
     "GET /api/contract": "rushes_contract",
     "GET /api/hub/styles": "rushes_styles",
     "GET /api/hub/styles/{handle}/{name}": "rushes_styles",

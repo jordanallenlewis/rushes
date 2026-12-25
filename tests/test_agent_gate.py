@@ -139,7 +139,11 @@ def test_tools_without_a_take_need_none(tmp_path):
     calls = {"rushes_styles": {"action": "list"}, "rushes_projects": {}}
     calls |= dict.fromkeys(("rushes_contract", "rushes_stages", "rushes_doctor", "rushes_devices"), {})
     calls |= dict.fromkeys(("rushes_profile_show", "rushes_profile_validate"), {})
-    assert set(calls) == (gate.NO_TAKE | gate.NAMES) - {"rushes_style_new", "rushes_style_change"}  # these two write
+    assert set(calls) == (gate.NO_TAKE | gate.NAMES) - {
+        "rushes_style_new",
+        "rushes_style_change",
+        "rushes_style_from_video",
+    }  # these write
     for tool, args in calls.items():
         env = tools.call_tool(tool, args, root=tmp_path)
         assert env["ok"], env["error"]

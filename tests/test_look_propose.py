@@ -1,0 +1,167 @@
+"""From a reading to a profile: what is sure is set, what is not is asked, and nothing of the video goes along (#1049)."""
+
+from __future__ import annotations
+
+import copy
+import json
+import tomllib
+
+import pytest
+
+from rushes import profiles, share
+from rushes.cli import main
+from rushes.contract import RushesError
+from rushes.look import propose as P
+from rushes.look import read as R
+from rushes.look import save
+
+
+def _v(value, sure=0.95, at=(3.2,), seen=""):
+    return {"value": value, "sure": sure, "at": list(at), "seen": seen}
+
+
+CAPTIONS = {
+    "schema": R.SCHEMA, "seconds": 20.0, "size": [1280, 720], "phrases": 8, "marks": 0,
+    "values": {
+        "frame.shape": _v(1.778), "frame.bars": _v(0.0), "picture.drawn": _v(0.0), "text.kind": _v("captions"), "text.cover": _v(0.8),
+        "text.serif": _v(True), "text.bold": _v(False), "text.pen": _v(0.1), "text.narrow": _v(False), "text.italic": _v(False), "text.upper": _v(True),
+        "text.size": _v(0.05), "text.y": _v(0.72), "text.side": _v("middle"), "text.lines": _v(1), "text.chars": _v(26), "text.single": _v(False),
+        "text.outline": _v(0.09), "text.box": _v(0.0), "text.entrance": _v("rise"), "colour.ink": _v("#ffeecc"), "colour.accent": _v("#ff0066"),
+        "colour.job": _v("spoken"), "colour.ground": _v("#334455"), "rhythm.cuts_per_min": _v(12.0), "rhythm.mean_piece_s": _v(5.0),
+        "rhythm.zooms_per_min": _v(3.0), "rhythm.pushes_per_min": _v(0.0), "sound.music": _v(True), "sound.under_db": _v(18.0), "sound.hits": _v(False),
+    },
+}  # fmt: skip
+
+
+def _large() -> dict:
+    d = copy.deepcopy(CAPTIONS)
+    d["values"] |= {
+        "text.kind": _v("large"), "text.big.serif": _v(False), "text.big.narrow": _v(True), "text.serif": _v(False), "text.big.pen": _v(0.2),
+        "text.ratio": _v(2.1), "colour.ink": _v("#101010"), "colour.ground": _v("#efe9dc"), "colour.paper": _v("#efe9dc"), "picture.drawn": _v(1.0),
+        "frame.bars": _v(0.1),
+    }  # fmt: skip
+    return d
+
+
+def test_a_sure_reading_becomes_the_settings():
+    keys, own, left = P.chosen(P.propose(CAPTIONS))
+    assert not own and not left
+    assert keys["brand_values.font"] == "Instrument Serif" and keys["captions.bold"] is False and keys["captions.case"] == "upper"
+    assert keys["captions.position"] == 0.72 and keys["captions.animate"] == "rise" and keys["captions.highlight"] == "spoken"
+    assert keys["brand_values.text_color"] == "#ffeecc" and keys["brand_values.accent_color"] == "#ff0066"
+    assert keys["sound.music"] == "auto" and keys["sound.music_under_db"] == 18.0 and keys["sound.sfx"] == "off"
+
+
+def test_an_unsure_value_is_asked_and_not_written():
+    d = copy.deepcopy(CAPTIONS)
+    d["values"]["text.serif"]["sure"] = 0.5
+    doc = P.propose(d)
+    row = next(r for r in doc["rows"] if r["id"] == "letters")
+    assert row["ask"] and row["pick"] is None and row["guess"] == "serif" and "letters" in doc["summary"]
+    text, info = P.profile_text(doc, "mine", "talking-head")
+    assert "brand_values" in text and "font" not in tomllib.loads(text)["brand_values"] and info["open"] == ["letters"]
+    text, info = P.profile_text(doc, "mine", "talking-head", {"letters": "narrow"})
+    assert tomllib.loads(text)["brand_values"]["font"] == "Anton" and not info["open"]
+    assert tomllib.loads(text)["provenance"]["brand_values.font"] == "your answer"
+
+
+def test_answers_win_and_wrong_ones_are_refused():
+    doc = P.propose(CAPTIONS)
+    keys, own, _ = P.chosen(doc, {"ink": "#00FF00", "accent": "#112233", "music": "leave", "place": "top"})
+    assert (
+        keys["brand_values.text_color"] == "#00ff00"
+        and keys["brand_values.accent_color"] == "#112233"
+        and "sound.music" not in keys
+    )
+    assert keys["captions.position"] == 0.16 and {o["id"] for o in own} == {"ink", "accent", "music", "place"}
+    for bad in ({"nothing": "x"}, {"place": "#ffffff"}, {"letters": "comic"}):
+        with pytest.raises(RushesError):
+            P.chosen(doc, bad)
+
+
+def test_what_rushes_cannot_do_is_said():
+    doc = P.propose(_large())
+    assert [c["part"] for c in doc["cannot"]] == ["size", "case", "ink", "accent", "entrance", None]
+    keys = P.chosen(doc)[0]
+    assert (
+        keys["graphics.type.fonts"] == "poster" and keys["graphics.type.colour"] == "#efe9dc"
+    )  # never dark words on the dark shade
+    assert doc["not_read"]
+
+
+@pytest.mark.parametrize("reading", [CAPTIONS, _large()], ids=["captions", "large"])
+def test_every_choice_validates(reading):
+    doc, base = P.propose(reading), profiles.load("talking-head")
+    for row in doc["rows"]:
+        assert row["guess"] in {c["id"] for c in row["choices"]}
+        for c in row["choices"]:
+            text, _ = P.profile_text(doc, "mine", "talking-head", {row["id"]: c["id"]})
+            flat = P.merged(c["keys"])
+            assert not profiles.value_errors(base, {k: v for k, v in flat.items() if not k.startswith("style.targets.")}), (
+                row["id"],
+                c,
+            )
+            tomllib.loads(text)
+
+
+@pytest.mark.parametrize("reading", [CAPTIONS, _large()], ids=["captions", "large"])
+def test_the_profile_can_be_shared_and_names_no_video(tmp_path, reading):
+    got = save.save(reading, "My look", directory=tmp_path)
+    prof = profiles.load("my-look", [str(tmp_path)])
+    assert not profiles.validate(prof) and got["name"] == "my-look"
+    out = share.export(prof, names=())
+    text = out.shared.text()
+    shared = share.read(text.encode())
+    assert shared.values["brand_values.accent_color"] == "#ff0066"
+    assert (
+        not [k for k in shared.values if k.startswith("provenance")]
+        and "look.json" not in text
+        and "finished video at" not in text
+    )
+
+
+def test_an_existing_profile_is_never_replaced(tmp_path):
+    save.save(CAPTIONS, "mine", directory=tmp_path)
+    before = (tmp_path / "mine.toml").read_text()
+    for name in ("mine", "talking-head", "../x"):
+        with pytest.raises(RushesError):
+            save.save(_large(), name, directory=tmp_path)
+    assert (tmp_path / "mine.toml").read_text() == before and save.load(tmp_path / "mine.toml")["reading"] == CAPTIONS
+
+
+def test_the_differences_wanted_are_kept(tmp_path):
+    save.save(_large(), "mine", answers={"music": "none"}, directory=tmp_path)
+    kept = save.load(tmp_path / "mine.toml")["kept"]
+    assert {k["part"] for k in kept} >= {"music", "ink", "accent"} and all(k["why"] for k in kept)
+
+
+def test_the_command_reads_asks_and_saves(tmp_path, monkeypatch, capsys):
+    d = copy.deepcopy(CAPTIONS)
+    d["values"]["sound.hits"]["sure"] = 0.4
+    monkeypatch.setattr(R, "read", lambda p: d)
+    assert main(["profile", "suggest", "v.mp4", "--look"]) == 0
+    said = capsys.readouterr().out
+    assert "? hits" in said and "--answer hits=on|off" in said and "nothing was written" in said
+    argv = [
+        "profile",
+        "suggest",
+        "v.mp4",
+        "--look",
+        "--as",
+        "mine",
+        "--dir",
+        str(tmp_path),
+        "--answer",
+        "hits=on",
+        "--answer",
+        "ink=#00ff00",
+        "--json",
+    ]
+    assert main(argv) == 0
+    saved = json.loads(capsys.readouterr().out)["data"]["saved"]
+    assert (
+        saved["open"] == [] and saved["settings"]["brand_values.text_color"] == "#00ff00" and (tmp_path / "mine.toml").is_file()
+    )
+    for bad in (["--answer", "hits"], ["--answer", "hits=on"], ["--style"]):
+        assert main(["profile", "suggest", "v.mp4", "--look", *bad]) == 2
+    assert main(["profile", "suggest", "https://example.com/v.mp4", "--look"]) == 2

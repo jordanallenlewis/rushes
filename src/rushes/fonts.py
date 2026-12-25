@@ -16,6 +16,14 @@ REGULAR = INTER_DIR / "Inter-400.ttf"
 MEDIUM = INTER_DIR / "Inter-500.ttf"  # card titles: Cinetic takes regular or medium text faces only
 BOLD = INTER_DIR / "Inter-700.ttf"
 
+# The other faces that come with Rushes, by family: a profile names one of them without a font folder of its own.
+_FONTS = INTER_DIR.parent
+BUNDLED = {
+    "instrument serif": _FONTS / "instrument-serif" / "InstrumentSerif-Regular.ttf",
+    "anton": _FONTS / "Anton-Regular.ttf",
+    "abril fatface": _FONTS / "AbrilFatface-Regular.ttf",
+}
+
 
 @lru_cache(maxsize=128)
 def _probe(path: Path) -> ImageFont.FreeTypeFont:

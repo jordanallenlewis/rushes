@@ -27,7 +27,7 @@ from .. import redact as redact_mod
 from ..artifacts import read_artifact, write_artifact
 from ..contract import RushesError
 from ..failed_checks import failed_checks
-from ..fonts import BOLD, INTER_DIR, REGULAR
+from ..fonts import BOLD, BUNDLED, INTER_DIR, REGULAR
 from ..hardware import EncoderChoice, mezzanine_encoder, mezzanine_pix_fmt
 from ..media import Colour, audio_streams, count_frames, fps_rational, output_colour, probe, video_stream
 from ..pipeline import MEZZANINE_KEYS, Ctx, StageFailed, mezzanine_writer, stage
@@ -57,8 +57,9 @@ MAX_RUNS = 8  # pieces (open decoders) per window part
 
 
 def caption_fontsdir(ctx: Ctx) -> str:
-    """The primary caption font directory, with brand faces taking precedence."""
-    return ctx.p("brand_values.font_dir") or str(INTER_DIR)
+    """The primary caption font directory: the brand's own faces, else the folder of a face that comes with Rushes."""
+    face = BUNDLED.get(str(ctx.p("brand_values.font") or "").casefold())
+    return ctx.p("brand_values.font_dir") or str(face.parent if face else INTER_DIR)
 
 
 def burn_fontsdir(ctx: Ctx, folder: Path | None = None) -> str:
@@ -701,6 +702,7 @@ def in_source_order(pieces: list[dict]) -> bool:
             "hardware.where.render",  # the remote worker's encoder, when chosen for it (#702)
             "captions.burn",
             "captions.mode",
+            "brand_values.font",
             "brand_values.font_dir",
             "brand_values.logo",  # the watermark's image when render.watermark_image is empty
         ),

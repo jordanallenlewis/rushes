@@ -29,7 +29,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .fonts import BOLD, REGULAR, covering_font, supports
+from .fonts import BOLD, BUNDLED, REGULAR, covering_font, supports
 
 CHAR_W = 0.58  # average glyph advance as a share of the font size (a wide sans)
 WIDTH_MARGIN = 1.08  # safety margin on the estimated text width (real glyph advances vary by font)
@@ -77,6 +77,8 @@ def font_file(family: str, bold: bool, fontsdir: str = "") -> str | None:
                 return str(f)
     if family.casefold() == "inter":
         return str(BOLD if bold else REGULAR)
+    if family.casefold() in BUNDLED:
+        return str(BUNDLED[family.casefold()])
     if shutil.which("fc-match"):
         try:
             out = subprocess.run(

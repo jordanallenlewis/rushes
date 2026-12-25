@@ -514,8 +514,11 @@ def save_profile(
     given: dict[str, Any], *, overwrite: bool = False, directory: Path | None = None, keys: dict[str, Any] | None = None
 ) -> Path:
     """Atomically publish a validated draft (``build_profile``) with mode 0644 in the profiles directory."""
-    text = build_profile(given, keys)
-    slug = profile_slug(given.get("name"))
+    return publish_text(build_profile(given, keys), profile_slug(given.get("name")), overwrite=overwrite, directory=directory)
+
+
+def publish_text(text: str, slug: str, *, overwrite: bool = False, directory: Path | None = None) -> Path:
+    """Atomically write the text of a checked profile as ``<slug>.toml`` in the profiles directory."""
     root = (directory or user_profiles_dir()).expanduser()
     root.mkdir(parents=True, exist_ok=True)
     root = root.resolve()
