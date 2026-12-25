@@ -263,7 +263,7 @@ def recorded(take, pack, *drags):
         doc = {"schema": "rushes.feedback/1", "decisions": [drag]}
         before = edit_log.document(edit_log.sync(take)["entries"])
         res = feedback.apply(pack, doc, json.loads(json.dumps(before)), scoped=True)
-        rows = feedback._history_rows(before, res["edits"], res, doc, pack, {}, [])
+        rows = feedback._history_rows(take, before, res["edits"], res, doc, pack, {}, [])
         edit_log.write(take, rows)
         yield rows
 
