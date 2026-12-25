@@ -6,6 +6,7 @@ import io
 import json
 import os
 import shutil
+import subprocess
 
 import pytest
 
@@ -92,20 +93,24 @@ def test_a_caption_makes_its_seconds_of_the_video_and_its_undo_none(project):
 
 
 @pytest.mark.e2e
-def test_a_graphic_put_in_makes_its_seconds_of_the_video(project):
-    """The step that draws graphics runs, and of the finished video only the seconds the new one is seen in."""
-    on = {"profile": {"graphics.enabled": True}}
-    project.edits(**on)
-    project.run()
+def test_a_clip_taken_out_makes_its_seconds_of_the_video(project, tmp_path):
+    """The step that places clips runs, and of the finished video only the seconds the clip was seen in."""
+    lib = tmp_path / "library"
+    lib.mkdir()
+    shapes = ["-f", "lavfi", "-i", "testsrc2=s=640x360:r=30:d=8", "-c:v", "libx264", "-pix_fmt", "yuv420p"]
+    subprocess.run(["ffmpeg", "-v", "error", *shapes, str(lib / "shapes.mp4")], check=True)
+    inserts = 'broll.inserts={shapes={file="shapes*", phrases=["every cut lands"], min_read_s=0, max_s=4}}'
+    on = [x for v in ("broll.enabled=true", f'broll.library="{lib.as_posix()}"', inserts) for x in ("--set", v)]
+    project.run(*on)
     whole = json.loads((project.out / "out/master.json").read_text())
-    said = json.loads((project.out / "work/edl.json").read_text())["pieces"][2]["sids"][0]
-    project.edits(**on, overlays=[{"sid": said, "kind": "lower-third", "params": {"title": "New", "subtitle": "Here"}}])
-    assert {"graphics", "render"} <= project.run()
+    (clip,) = json.loads((project.out / "work/overlays/broll.json").read_text())["overlays"]
+    (span,) = json.loads((project.out / "work/broll.json").read_text())["spans"]
+    assert clip["id"] in whole["overlay_ids"]
+    project.edits(broll=[{"insert": "shapes", "t": span["src"], "hide": True}])
+    assert {"broll", "render"} <= project.run(*on)
     info = json.loads((project.out / "out/master.json").read_text())
-    rows = json.loads((project.out / "work/overlays/graphics.json").read_text())["overlays"]
-    new = next(o for o in rows if o["id"] not in whole["overlay_ids"])
     (a, _), (_, b) = info["made_again"]["ranges"][0], info["made_again"]["ranges"][-1]
-    assert new["id"] in info["overlay_ids"] and a <= new["out0"] and new["out1"] <= b
+    assert clip["id"] not in info["overlay_ids"] and a <= clip["out0"] and clip["out1"] <= b
     assert info["frames"] == whole["frames"] and info["made_again"]["frames"] < 0.8 * whole["frames"]
 
 
