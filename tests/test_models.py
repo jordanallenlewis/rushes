@@ -346,6 +346,16 @@ def test_without_room_for_two_the_whole_file_is_written_over_the_part(server, st
     assert "w.bin.part.new" not in seen
 
 
+def test_a_place_the_server_does_not_know_costs_nothing_that_arrived(server, store, waits):
+    (store / "toy").mkdir(parents=True)
+    (store / "toy" / "w.bin.part").write_bytes(BLOB[:15000])
+    (store / "toy" / "w.bin.part.new").write_bytes(b"left by a command that was killed")
+    fails.extend([416, 501, 501])
+    with pytest.raises(RushesError, match="HTTP 501"):
+        models.fetch("toy", registry=_reg(server))
+    assert [p.name for p in _kept(store)] == ["w.bin.part"] and _kept(store)[0].read_bytes() == BLOB[:15000]
+
+
 def test_a_file_that_was_replaced_is_still_said_after_a_broken_try(server, store):
     (store / "toy").mkdir(parents=True)
     (store / "toy" / "w.bin.part").write_bytes(BLOB[:5000])

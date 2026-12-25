@@ -176,6 +176,11 @@ def _part(dest: Path) -> Path:
     return dest.with_name(dest.name + ".part")
 
 
+def _beside(part: Path) -> Path:
+    """A second start of the same file, while it is shorter than the first."""
+    return part.with_name(part.name + ".new")
+
+
 def _arrived(dest: Path) -> int:
     try:
         return _part(dest).stat().st_size
@@ -192,7 +197,7 @@ def _written(part: Path, *, new: bool, size: int) -> Iterator[IO[bytes]]:
         with open(part, "wb" if new else "ab") as out:
             yield out
         return
-    beside = part.with_name(part.name + ".new")
+    beside = _beside(part)
     try:
         with open(beside, "wb") as out:
             yield out
@@ -268,10 +273,7 @@ def _download(f: dict, dest: Path, mid: str, progress: Progress | None = None, *
             part.unlink(missing_ok=True)
         raise
     except urllib.error.HTTPError as e:
-        if e.code == 416 and have:  # the server does not know this place in the file
-            part.unlink(missing_ok=True)
-            return _download(f, dest, mid, progress)
-        if e.code in (400, 403) and have:  # a firewall may refuse every request for a part of a file
+        if e.code in (400, 403, 416) and have:  # a firewall or a server may refuse every request for a part of a file
             return _download(f, dest, mid, progress, resume=False)
         if e.code in (404, 410):
             raise RushesError(
@@ -299,6 +301,8 @@ def download(f: dict, dest: Path, mid: str, progress: Progress | None = None) ->
     are counted anew whenever more of the file is here than ever before. (More than after the last try is not enough: a
     server that begins again each time and breaks at varying places would be asked for ever.) Where going on brought nothing
     at the end, the whole file is asked for once: what is here must not stand in the way of every later command."""
+    with contextlib.suppress(OSError):
+        _beside(_part(dest)).unlink(missing_ok=True)  # left by a command that was killed
     n, best = 0, _arrived(dest)
     while True:
         before = _arrived(dest)
