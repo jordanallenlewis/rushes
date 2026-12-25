@@ -118,7 +118,12 @@ def _cut_short(s: dict) -> bool:
 def stopped(stages: dict[str, Any]) -> dict | None:
     """Why the last build stopped: the step, what it said and what to do. ``interrupted``: somebody stopped it, or its
     process ended in the middle of a step (no run is there any more, and a step still says it is running)."""
+    from .pipeline import STAGE_NAMES  # noqa: PLC0415
+
     failed = [(str(s.get("at") or ""), n, s) for n, s in stages.items() if s.get("status") in ("failed", "held", "running")]
+    if (stages.get("render") or {}).get("status") == "held":  # what failed after it was about the video before this one
+        after = STAGE_NAMES[STAGE_NAMES.index("render") + 1 :]
+        failed = [r for r in failed if r[1] not in after or r[2]["status"] == "running"]
     if not failed:
         return None
     order = [n for _, n, s in sorted(failed, key=lambda r: r[0]) if s.get("status") in ("failed", "running")]
@@ -251,7 +256,8 @@ def show(take: Path, prof: Any, run: Path) -> dict:
         "storyboard": {"state": "none"}, "asks_first": approve.mode_of(ctx) == "ask",
         "steps": {n: s.get("status") for n, s in stages.items()}, "outputs": [],
         # null before the work starts: only then is it known whose project it is
-        "agent_may_sign": agent_rights.mode() == "all" or (agent_rights.mode() == "own" and agent_rights.started_by_agent(run))
+        "agent_may_sign": agent_rights.mode() == "all" or (agent_rights.mode() == "own" and agent_rights.started_by_agent(run, take, prof.name)
+                                                                  and not signoff.asked(take, prof.name, run))
         if (run / projects.PROJECT_FILE).is_file() or stages or agent_rights.mode() != "own"
         else None,
     }  # fmt: skip

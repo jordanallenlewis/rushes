@@ -369,6 +369,116 @@ def test_the_request_is_per_profile_and_a_damaged_one_holds(tmp_path, monkeypatc
     assert not of("vlog")  # a person's own run does what it says
 
 
+def _as_agent(monkeypatch, on: bool = True) -> None:
+    monkeypatch.setenv("RUSHES_AGENT_GUARD", "1") if on else monkeypatch.delenv("RUSHES_AGENT_GUARD", raising=False)
+
+
+def _folder(run, held: bool = False) -> None:
+    from rushes.artifacts import write_artifact
+
+    run.mkdir(parents=True, exist_ok=True)
+    stages = _stages({})
+    if held:
+        stages["render"] |= {"status": "held", "error": f"{signoff.SAYS} and waits"}
+    write_artifact(run / "state.json", "state", {"take": "x", "stages": stages, "history": [], "notes": []})
+
+
+def test_no_other_folder_or_style_leads_past_the_request(tmp_path, monkeypatch, capsys):
+    """The agent has a project of its own beside the person's, and sends each of the two into the folder of the other."""
+    from rushes import agent_rights, pipeline
+    from rushes.cli import main
+    from rushes.profiles import load
+
+    monkeypatch.delenv(agent_rights.ENV, raising=False)
+    take, other = tmp_path / "take", tmp_path / "other"
+    take.mkdir()
+    other.mkdir()
+    pipeline.load_stages()
+    made = []
+    monkeypatch.setattr(pipeline.REGISTRY["render"], "fn", lambda ctx: made.append(ctx.outdir))
+    hers, mine = take / "_rushes" / "talking-head", take / "_rushes" / "vlog"
+    only = ["--only", "render", "--force", "--json"]
+    _folder(hers)
+    assert main(["run", str(take), *only, "--set", "review.signoff=true"]) == 1
+    _as_agent(monkeypatch)
+    agent_rights.claim(take, mine, load("vlog"))
+    _folder(mine)
+    assert agent_rights.started_by_agent(mine)
+    tries = [
+        [str(take), "--profile", "talking-head", "--out", str(mine)],  # her request, in the agent's folder
+        [str(take), "--profile", "vlog", "--out", str(hers)],  # the agent's style, over her video
+        [str(other), "--profile", "vlog", "--out", str(hers)],  # and other recordings
+        [str(take), "--profile", "talking-head", "--out", str(tmp_path / "third")],
+    ]
+    _folder(tmp_path / "third")
+    for where in tries:
+        assert main(["run", *where, *only]) == 1, where
+        assert main(["signoff", "cut", *where, "--json"]) == 2, where  # nor does it sign there
+    assert made == []
+    for g in signoff.ORDER:
+        assert main(["signoff", g, str(take), "--profile", "vlog", "--json"]) == 0  # its own project stays its own
+    assert main(["run", str(take), "--profile", "vlog", *only]) == 0 and made == [mine]
+    capsys.readouterr()
+
+
+def test_the_request_stays_with_a_run_folder_of_its_own_name(tmp_path, monkeypatch, capsys):
+    from rushes.cli import main
+
+    take, out = _cli_run_folder(tmp_path, monkeypatch)
+    only = ["--out", str(out), "--only", "render", "--force", "--json"]
+    main(["run", str(take), *only, "--set", "review.signoff=true"])
+    _as_agent(monkeypatch)
+    assert main(["run", str(take), "--profile", "vlog", *only]) == 1
+    _as_agent(monkeypatch, False)
+    assert main(["run", str(take), *only, "--no-signoff"]) == 0
+    _as_agent(monkeypatch)
+    assert main(["run", str(take), "--profile", "vlog", *only]) == 0  # taken back everywhere
+    capsys.readouterr()
+
+
+def test_an_older_held_project_is_kept_from_a_new_folder_and_the_trash(tmp_path, monkeypatch, capsys):
+    from rushes.cli import main
+
+    take = tmp_path / "take"
+    run = take / "_rushes" / "talking-head"
+    _folder(run, held=True)
+    _as_agent(monkeypatch)
+    assert signoff.asked(take, "talking-head", tmp_path / "elsewhere")
+    assert main(["project", "delete", str(take), "-p", "talking-head", "--json"]) == 0
+    assert not run.exists() and signoff.asked(take, "talking-head", run)
+    _as_agent(monkeypatch, False)
+    signoff.remember(take, "talking-head", False)
+    _folder(run, held=True)
+    assert not signoff.asked(take, "talking-head", run)  # taken back, though the render still says held
+    capsys.readouterr()
+
+
+def test_hands_off_takes_back_what_only_a_held_render_says(tmp_path):
+    from rushes.profiles import load
+
+    run = tmp_path / "_rushes" / "talking-head"
+    _folder(run, held=True)
+    signoff.settle_request(tmp_path, run, load("talking-head"), no_signoff=True)
+    assert not signoff.asked(tmp_path, "talking-head", run)
+
+
+def test_a_draft_with_the_request_hands_the_project_over(tmp_path, monkeypatch):
+    from rushes import agent_rights, draft
+    from rushes.cli import main
+    from rushes.contract import RushesError as Err
+    from rushes.profiles import load
+
+    monkeypatch.delenv(agent_rights.ENV, raising=False)
+    run = tmp_path / "_rushes" / "talking-head"
+    _as_agent(monkeypatch)
+    agent_rights.claim(tmp_path, run, load("talking-head"))
+    _as_agent(monkeypatch, False)
+    monkeypatch.setattr(draft, "run_draft", lambda *a: (_ for _ in ()).throw(Err("usage", "enough")))
+    main(["run", str(tmp_path), "--tier", "draft", "--set", "review.signoff=true", "--json"])
+    _as_agent(monkeypatch)
+    assert not agent_rights.may_sign(run, tmp_path, "talking-head") and not agent_rights.started_by_agent(run)
+
+
 def test_a_request_that_cannot_be_kept_stops_no_run(tmp_path):
     (tmp_path / "_rushes").write_text("a file where the folder would be")
     signoff.remember(tmp_path, "vlog", True)

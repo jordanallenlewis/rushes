@@ -683,3 +683,59 @@ def test_what_no_command_line_holds_is_a_wrong_call(tmp_path, text):
     (tmp_path / "harbour").mkdir()
     env = tools.call_tool("rushes_say", {"take": "harbour", "text": text}, root=tmp_path)
     assert env["error"]["kind"] == "usage" and env["error"]["fix"]
+
+
+@pytest.mark.parametrize("value", ["9" * 5000, "[" * 5000])
+def test_a_value_nobody_can_read_is_a_wrong_call(tmp_path, value):
+    (tmp_path / "harbour").mkdir()
+    with pytest.raises(RushesError, match="cannot be read") as e:
+        tools.checked_args("rushes_run", {"take": "harbour", "set": [f"cut.max_pause={value}"]}, tmp_path)
+    assert e.value.kind == "usage"
+
+
+def test_a_busy_project_is_no_failure_however_often_one_asks(ways):
+    env = envelope("run", False, {}, RushesError("locked", "another run"))
+    it = ways()
+    assert {it.after("rushes_run", {"take": "harbour"}, env)[0].get("tool") for _ in range(6)} == {"rushes_project"}
+
+
+def test_one_failure_read_again_is_one_failure(ways):
+    failed = envelope("run", False, {}, RushesError("internal", "broken"))
+    ended = lambda job: {"job": job, "state": "failed", "result": failed}  # noqa: E731
+    it, started = ways(), lambda job: ("rushes_run", {"take": "harbour"})
+    assert all("tool" in it.progress({}, ended("job-1"), started)[0] for _ in range(5))
+    it.progress({}, ended("job-2"), started)
+    assert "ask_person" in it.progress({}, ended("job-3"), started)[0]
+
+
+def test_a_held_run_that_only_runs_again_goes_to_the_person(ways, monkeypatch):
+    from rushes import project_desk
+
+    monkeypatch.setattr(project_desk, "show", lambda *a: _state(step="run"))
+    held, it = envelope("run", False, {"stages": {"render": "held"}}, RushesError("gate_failed", "x", stage="render")), ways()
+    seen = [it.after("rushes_run", {"take": "harbour"}, held)[0] for _ in range(3)]
+    assert "tool" in seen[0] and "ask_person" in seen[2]
+
+
+def test_a_hidden_project_name_is_not_offered(ways, tmp_path, monkeypatch):
+    from rushes import profiles
+
+    real = profiles.load
+
+    def load(name, *a, **k):
+        prof = real("talking-head", *a, **k)
+        prof.values["scan.words"] = ["blue heron"] if name == "hush" else []
+        return prof
+
+    monkeypatch.setattr(profiles, "load", load)
+    (tmp_path / "blue_heron" / "_rushes" / "hush").mkdir(parents=True)
+    takes = [{"take": t, "projects": [{"profile": "hush"}]} for t in ("blue_heron", "harbour")]
+    got = ways().after("rushes_projects", {}, envelope("overview", True, {"takes": takes}))
+    assert "heron" not in json.dumps(got) and got[0]["args"]["take"] == "harbour"
+
+
+def test_a_name_that_makes_no_project_is_asked_for_again(ways, tmp_path):
+    (first, *_) = ways().after(
+        "rushes_project", {"take": "x\ny", "action": "new"}, envelope("new", False, {}, RushesError("usage", "no name"))
+    )
+    assert first["args"] == {"action": "new"} and first["fill"] == ["take"]

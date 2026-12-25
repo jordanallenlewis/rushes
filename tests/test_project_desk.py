@@ -117,6 +117,9 @@ def test_next_never_asks_for_what_is_done(tmp_path, monkeypatch):
     draft = lambda when: {"draft": {"at": when, "current": when >= at}}  # noqa: E731
     assert _stand(monkeypatch, run, held, **ok, **draft("2025"))[0] == "draft"  # it shows an older edit
     assert _stand(monkeypatch, run, held, **ok, **draft("2027"))[0] == "sign"
+    late = {**held, "qa": {"status": "failed", "error": "x", "at": "2025-12-31T00:00:00Z"}}  # about the video before this one
+    assert _stand(monkeypatch, run, late, **ok, **draft("2027"))[0] == "sign"
+    assert _stand(monkeypatch, run, {**late, "cut": {"status": "failed", "error": "x"}}, **ok)[0] == "fix"
     signed = [{"group": g, "state": "signed", "can_sign": True} for g in signoff.ORDER]
     assert _stand(monkeypatch, run, held, **ok, signoff=signed)[0] == "run"
     video = {"outputs": [{"path": "out/master.mp4"}]}

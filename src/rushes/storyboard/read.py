@@ -337,7 +337,7 @@ class Stopped(OSError):
     """ffmpeg was told to end. It closes a short file then; the recording is not damaged."""
 
 
-def _was_stopped(code: int) -> bool:
+def was_stopped(code: int) -> bool:
     return code in (255, -signal.SIGTERM, -signal.SIGINT, 128 + signal.SIGTERM, 128 + signal.SIGINT)
 
 
@@ -355,7 +355,7 @@ def light_copy(row: dict, piece: tuple[int, float, float], threads: int, hurry: 
     got = 0.0
     with atomic_write(dst) as tmp:
         r = in_the_background(copy_args(row, a, b, tmp, threads), hurry)
-        if _was_stopped(r.returncode):
+        if was_stopped(r.returncode):
             raise Stopped(f"the copy from {a:.0f} s on was stopped")
         if r.returncode < 0:
             raise OSError(f"the copy from {a:.0f} s on ended by signal {-r.returncode}")

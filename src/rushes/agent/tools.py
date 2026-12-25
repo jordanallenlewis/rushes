@@ -374,6 +374,8 @@ def _check_set(items: list[str]) -> None:
             value = tomllib.loads(f"v = {item.split('=', 1)[1]}")["v"]
         except tomllib.TOMLDecodeError:
             continue  # a plain string
+        except (ValueError, RecursionError):  # thousands of digits or brackets
+            raise _refuse(f"set {key!r}: this value cannot be read", fix=f"set {key} to a shorter value") from None
         if not _finite(value):
             raise _refuse(f"set {key!r}: values must be finite numbers (no nan or inf)", fix=f"set {key} to a real number")
 
@@ -522,7 +524,7 @@ def _check_line(argv: list[str]) -> None:
     """What no command line can hold is a wrong call, not a fault of the server."""
     for item in argv:
         try:
-            size = len(item.encode())
+            size = len(os.fsencode(item))  # a folder above the session may have a name that is no text
         except UnicodeEncodeError:
             size = -1
         if size < 0 or "\0" in item:

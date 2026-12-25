@@ -52,6 +52,20 @@ def test_an_agent_signs_what_it_started_until_a_person_asks_to(project, monkeypa
     assert not agent_rights.started_by_agent(run)
 
 
+def test_an_agent_brings_back_no_style_that_asks_for_less(monkeypatch, tmp_path):
+    from rushes import cli
+
+    texts = ("[review]\nsignoff = true\n[cut]\nmax_pause = 0.4\n", "[review]\nsignoff = true\n", "[cut]\nmax_pause = 0.4\n")
+    now, same, less = (tmp_path / f"{k}.toml" for k in range(3))
+    for p, text in zip((now, same, less), texts):
+        p.write_text(text)
+    cli._agent_keeps_guards(now, less)  # a person may
+    _agent(monkeypatch)
+    cli._agent_keeps_guards(now, same)
+    with pytest.raises(RushesError, match="review.signoff"):
+        cli._agent_keeps_guards(now, less)
+
+
 def test_a_style_that_asks_first_keeps_the_sign_off(project, monkeypatch, tmp_path):
     (tmp_path / "mine.toml").write_text('extends = "talking-head"\n[review]\nsignoff = true\n')
     take, _ = project

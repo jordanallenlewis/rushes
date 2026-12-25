@@ -213,7 +213,7 @@ def remember(take: Path, prof: str, asks: bool) -> None:
     with _LOCK:
         modes = _modes(take)
         new = {**(modes or {}), prof: asks}
-        if new == modes or (modes == {} and not asks):
+        if new == modes:
             return
         try:
             with atomic_write(Path(take) / "_rushes" / MODES_FILE) as tmp:
@@ -222,35 +222,64 @@ def remember(take: Path, prof: str, asks: bool) -> None:
             log(f"sign-off: the request could not be kept for later runs ({type(e).__name__})")
 
 
-def asked(take: Path, prof: str, run: Path) -> bool:
-    """Whether a person asked for the sign-offs of this take and profile. An unreadable note counts as yes."""
+def _waits(run: Path) -> bool:
+    """Whether the render of a person's project waits for sign-offs, as an older Rushes left it without a note."""
     from .agent_rights import started_by_agent  # noqa: PLC0415
     from .projects import _read_json  # noqa: PLC0415
 
-    modes = _modes(take)
-    if modes is None or prof in modes:
-        return modes is None or modes[prof]
-    # a project from before the request was kept: its render still waits
     stages = _read_json(Path(run) / "state.json").get("stages")
     held = stages.get(GATED_STAGE) if isinstance(stages, dict) else None
-    waits = isinstance(held, dict) and held.get("status") == "held" and str(held.get("error") or "").startswith(SAYS)
-    return waits and not started_by_agent(run)
+    if not isinstance(held, dict) or held.get("status") != "held":
+        return False
+    return str(held.get("error") or "").startswith(SAYS) and not started_by_agent(run)
+
+
+def asked(take: Path, prof: str, run: Path) -> bool:
+    """Whether a person asked for the sign-offs here: of this take and profile, or of what is made in this run folder,
+    whatever take and profile a call names with it. A note that cannot be read counts as yes."""
+    from .agent_rights import asks_sign_off  # noqa: PLC0415
+
+    run, own = Path(run), _modes(take)
+    if own is None or own.get(prof) or asks_sign_off(run):
+        return True
+    if run.parent.name == "_rushes":  # the folder of a take and a profile of its own
+        owner = _modes(run.parent.parent)
+        if owner is None or owner.get(run.name):
+            return True
+    return prof not in own and any(_waits(r) for r in (run, Path(take) / "_rushes" / prof))
 
 
 def settle_request(take: Path, run: Path, prof: Any, *, no_signoff: bool = False) -> None:
     """At the start of a run: keep what a person says about the sign-offs, and give the run of an agent session what a
     person asked for, as if it said so itself (the cut reads the setting, so without it the agent would make another one)."""
-    from . import origin  # noqa: PLC0415
+    from . import agent_rights, origin  # noqa: PLC0415
+    from .util import log  # noqa: PLC0415
 
     key = "review.signoff"
-    if not origin.guarded():
-        if no_signoff:
-            remember(take, prof.name, False)
-        elif prof.source.get(key) == "--set":
-            remember(take, prof.name, bool(prof.get(key)))
-    elif not prof.get(key) and asked(take, prof.name, run):
-        prof.values[key], prof.source[key] = True, MODES_FILE
-        remember(take, prof.name, True)  # also where only the held render said so
+    if origin.guarded():
+        if not prof.get(key) and asked(take, prof.name, run):
+            prof.values[key], prof.source[key] = True, MODES_FILE
+        if prof.name not in (_modes(take) or {}) and _waits(Path(take) / "_rushes" / prof.name):
+            remember(take, prof.name, True)  # so far only the held render says so
+        return
+    asks = False if no_signoff else bool(prof.get(key)) if prof.source.get(key) == "--set" else None
+    if asks is None or not asks and not asked(take, prof.name, run):
+        return
+    remember(take, prof.name, asks)
+    try:
+        agent_rights.note_request(run, asks)
+        if asks:
+            agent_rights.hand_over(run)
+    except (OSError, RushesError) as e:
+        log(f"sign-off: the request could not be kept in the project ({type(e).__name__})")
+
+
+def keep_request(take: Path, prof: str) -> None:
+    """Before a project goes to the trash: a request only its held render tells of holds for a new one too."""
+    from . import origin  # noqa: PLC0415
+
+    if origin.guarded() and asked(take, prof, Path(take) / "_rushes" / prof):
+        remember(take, prof, True)
 
 
 def enforced(ctx: Ctx) -> bool:

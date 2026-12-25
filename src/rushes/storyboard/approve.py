@@ -224,7 +224,7 @@ def approve(take: Path, run: Path, prof: str, *, by: str = "person", seen: str |
     from . import large_type  # noqa: PLC0415
 
     if by == "person" and origin.guarded():
-        agent_rights.check(run, "approve the storyboard")
+        agent_rights.check(run, "approve the storyboard", take, prof)
         by = origin.AGENT
         if seen is None:
             raise RushesError(

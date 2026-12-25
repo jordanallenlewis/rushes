@@ -870,10 +870,31 @@ def _profile_history(args: argparse.Namespace, a: str) -> int:
     path = P.find(name, args.profile_path)
     if P.BUILTIN.resolve() in path.resolve().parents:
         raise RushesError("usage", f"{name} is a built-in profile", fix="restore a version of your own profile")
+    _agent_keeps_guards(path, H.version_file(path, n))
     H.restore(path, n)
     P.load(name, args.profile_path)  # the restored file still loads
     _out(args, {"profile": name, "restored": n, "file": str(path)}, f"restored {name}@{n} into {path}")
     return 0
+
+
+def _agent_keeps_guards(now: Path, then: Path) -> None:
+    """An agent session brings back no version that asks for less: the sign-offs, the checks and the hidden words are the
+    person's, as they are in every other change it makes."""
+    import tomllib  # noqa: PLC0415
+
+    from . import origin  # noqa: PLC0415
+    from .profiles import flatten  # noqa: PLC0415
+
+    if not origin.guarded():
+        return
+    a, b = (flatten(tomllib.loads(p.read_text(encoding="utf-8"))) for p in (now, then))
+    theirs = ("review.", "scan.", "qa.", "lint.", "stages.")
+    if bad := sorted(k for k in {*a, *b} if k.startswith(theirs) and a.get(k) != b.get(k)):
+        raise RushesError(
+            "usage",
+            f"an agent cannot bring back this version: it changes {', '.join(bad[:5])}",
+            fix="ask the person to restore it",
+        )
 
 
 def _style_name(file: Path) -> str:
@@ -2179,6 +2200,11 @@ def cmd_project(args: argparse.Namespace) -> int:
         profiles = [r["profile"] for r in projects.list_projects(folder, sizes=False)]
         if not profiles:
             raise RushesError("usage", f"{folder.name} has no projects", fix="list them with `rushes project list <take>`")
+    if not args.dry_run:
+        from . import signoff  # noqa: PLC0415
+
+        for name in profiles:
+            signoff.keep_request(folder, name)
     d = projects.delete(folder, profiles, permanent=args.permanent, dry_run=args.dry_run)
     if args.hide and not args.dry_run:
         from . import hidden  # noqa: PLC0415
@@ -2498,7 +2524,7 @@ def cmd_signoff(args: argparse.Namespace) -> int:
             fix=f"rushes run {at} --to {signoff.GROUPS[group][-1]}, review it, then sign",
         )
     if group:
-        agent_rights.check(ctx.outdir, f"sign off the {group}")
+        agent_rights.check(ctx.outdir, f"sign off the {group}", take, prof.name)
         with RunLock(ctx.outdir):
             fps = signoff.fingerprints(load_state(ctx)["stages"])
             doc = signoff.sign(
@@ -2830,7 +2856,7 @@ def cmd_version(args: argparse.Namespace) -> int:
     if len(nums) != 1:
         raise RushesError("usage", "revert needs one version number", fix="rushes version revert <take> 2")
     d = history.revert(run, take, nums[0])
-    d["next"] = f"rushes run {take} --profile {prof.name}"
+    d["next"] = f"rushes project show {take} --profile {prof.name}"
     _out(args, d, f"{d['turn']['summary']}\nnext: {d['next']}")
     return 0
 

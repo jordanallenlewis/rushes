@@ -25,6 +25,7 @@ from . import origin
 from .contract import RushesError
 
 ENV = "RUSHES_AGENT_SIGN_OFF"
+ASKS = "asks_sign_off"  # in project.json: a person wants to sign off what is made in this folder
 MODES = ("own", "all", "none")
 
 
@@ -55,8 +56,40 @@ def _save(run: Path, doc: dict[str, Any]) -> None:
     jsave(path, {**doc, "schema": PROJECT_SCHEMA})
 
 
-def started_by_agent(run: Path) -> bool:
-    return _doc(run).get("started_by") == origin.AGENT
+def started_by_agent(run: Path, take: Path | None = None, prof: str | None = None) -> bool:
+    """Whether an agent session started this project. With ``take`` and ``prof``: this folder as the project of them; a run
+    of other recordings or in another style that is sent into the folder is not what the agent started."""
+    doc, run = _doc(run), Path(run)
+    if doc.get("started_by") != origin.AGENT:
+        return False
+    if prof is not None and doc.get("profile", run.name) != prof:
+        return False
+    if take is None or run.resolve().is_relative_to(Path(take).resolve()):
+        return True
+    return doc.get("take") == Path(take).name
+
+
+def asks_sign_off(run: Path) -> bool:
+    """Whether a person asked for the sign-offs of what is made in this folder."""
+    return _doc(run).get(ASKS) is True
+
+
+def note_request(run: Path, asks: bool) -> None:
+    """Keep that request in the folder itself, so that it holds whatever style or recordings a run names with it."""
+    doc = _doc(run)
+    if (doc.get(ASKS) is True) != asks:
+        _save(run, {**doc, ASKS: True} if asks else {k: v for k, v in doc.items() if k != ASKS})
+
+
+def may_sign(run: Path, take: Path | None = None, prof: str | None = None) -> bool:
+    """Whether this session may decide in the person's place here."""
+    from . import signoff  # noqa: PLC0415
+
+    if not origin.guarded() or mode() == "all":
+        return True
+    if mode() == "none" or not started_by_agent(run, take, prof):
+        return False
+    return take is None or prof is None or not signoff.asked(take, prof, run)
 
 
 def claim(take: Path, run: Path, prof: Any) -> None:
@@ -73,7 +106,8 @@ def claim(take: Path, run: Path, prof: Any) -> None:
         return  # the person's own style asks to look first
     if any((run / n).exists() for n in ("state.json", "project.json", approve.FILE, "work/storyboard/proposal.json")):
         return
-    _save(run, {"started_by": origin.AGENT})
+    inside = run.resolve().is_relative_to(Path(take).resolve())
+    _save(run, {"started_by": origin.AGENT, "profile": prof.name, **({} if inside else {"take": Path(take).name})})
 
 
 def hand_over(run: Path) -> None:
@@ -82,9 +116,9 @@ def hand_over(run: Path) -> None:
         _save(run, {k: v for k, v in _doc(run).items() if k != "started_by"})
 
 
-def refusal(run: Path, what: str) -> RushesError | None:
+def refusal(run: Path, what: str, take: Path | None = None, prof: str | None = None) -> RushesError | None:
     """Why this session may not ``what`` (None: it may). A person always may."""
-    if not origin.guarded() or mode() == "all" or (mode() == "own" and started_by_agent(run)):
+    if may_sign(run, take, prof):
         return None
     why = "the person keeps every sign-off" if mode() == "none" else "this project is the person's"
     return RushesError(
@@ -94,6 +128,6 @@ def refusal(run: Path, what: str) -> RushesError | None:
     )
 
 
-def check(run: Path, what: str) -> None:
-    if err := refusal(run, what):
+def check(run: Path, what: str, take: Path | None = None, prof: str | None = None) -> None:
+    if err := refusal(run, what, take, prof):
         raise err

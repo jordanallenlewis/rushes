@@ -141,6 +141,8 @@ def make_clip(src: Path, what: dict) -> None:
     with atomic_write(dst) as tmp:
         cmd = ["ffmpeg", "-v", "error", "-nostdin", "-y", "-i", str(src), "-map", "0:v:0", "-an", "-vf", fit]
         r = read.in_the_background([*cmd, "-threads", str(_threads()), *enc, *DROP, str(tmp)])
+        if read.was_stopped(r.returncode):
+            raise read.Stopped("it was stopped")
         if r.returncode or not tmp.is_file() or not tmp.stat().st_size:
             raise OSError(r.stderr.decode(errors="replace")[-200:])
 

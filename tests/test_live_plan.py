@@ -327,6 +327,12 @@ def test_a_copy_that_was_stopped_ends_no_other(tmp_path, monkeypatch):
     assert copies.failed(one[0]) and not codes
 
 
+def test_a_clip_that_was_stopped_is_tried_again(tmp_path, monkeypatch):
+    monkeypatch.setattr(live_plan.read, "in_the_background", lambda *_a: subprocess.CompletedProcess([], 255, b"", b""))
+    with pytest.raises(live_plan.read.Stopped):
+        live_plan.make_clip(tmp_path / "a.mov", {"file": tmp_path / "k/light/000.mp4", "alpha": False, "side": 640})
+
+
 def test_a_drawn_scene_plays_once_it_is_drawn(sample_run):
     from rushes import overlays
 

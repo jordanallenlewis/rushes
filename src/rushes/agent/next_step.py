@@ -75,6 +75,7 @@ class Memory:
     broken: list[str] = field(default_factory=list)  # answers this module could not read (a fault of its own; the tests look)
     since: dict[str, float] = field(default_factory=dict)  # project -> when it was found busy
     waits: Counter = field(default_factory=Counter)  # project -> how often it was busy with somebody else's run
+    judged: set[str] = field(default_factory=set)  # runs whose end was counted: reading it again is no new failure
     failures: Counter = field(default_factory=Counter)  # (tool, what was asked and how it failed) -> how often
 
 
@@ -86,6 +87,7 @@ class Guide:
         self.root, self.memory, self.unread, self.jobs = root, memory, unread, jobs
         self._shown: dict[str, dict] = {}  # where a project stands, during one answer
         self._tool = ""
+        self._again = False  # the end of a run that was read before
         self._waits = False  # the step is to look again later
         self._unseen = False  # a look whose pictures stayed on this computer
 
@@ -288,9 +290,11 @@ class Guide:
 
     def _finished(self, args: dict, d: dict) -> list[dict]:
         own = self._own(args)
+        folder = self._folder(args)
+        home = folder.relative_to(self.root).as_posix() if folder else d["take"]
         out = [
             ask(
-                f"The video is ready: {d['take']}/_rushes/{d['profile']}/out/master.mp4. Tell the person, and ask whether anything should change. {CHANGE_WAYS}"
+                f"The video is ready: {'' if home == '.' else home + '/'}_rushes/{d['profile']}/out/master.mp4. Tell the person, and ask whether anything should change. {CHANGE_WAYS}"
             )
         ]
         return [
@@ -385,8 +389,10 @@ class Guide:
     def done_projects(self, args: dict, d: dict) -> list[dict]:
         from ..project_desk import sources  # noqa: PLC0415
 
-        there = []
-        for t in [t for t in d["takes"] if NO_TEXT not in t["take"]][:3]:  # a call cannot name a folder that is no text
+        there: list[dict] = []
+        for t in [t for t in d["takes"] if NO_TEXT not in t["take"] and self._sayable([t["take"]], {})][
+            :3
+        ]:  # a call cannot name a folder that is no text
             styles = [r["profile"] for r in t["projects"]]
             own = {
                 "take": f"./{t['take']}" if t["take"].startswith("-") else t["take"],
@@ -397,9 +403,7 @@ class Guide:
         new = step("rushes_project", {"take": name, "action": "new"}, "Start a project. The name is yours to choose.")
         example = step("rushes_project", {"take": name, "action": "example"}, "Start with the sample recording, to try Rushes.")
         here = [
-            step(
-                "rushes_project", {"take": ".", "action": "show"}, "The session folder is a project itself: see where it stands."
-            )
+            step("rushes_project", {"take": ".", "action": "show"}, "Or work in the session folder itself: see where it stands.")
         ]
         if (self.root / "_rushes").is_dir():
             return [*here, *there, new, example]
@@ -754,7 +758,12 @@ class Guide:
             )
         if not d.get("result"):
             return self.after("rushes_status", own, {"ok": True, "data": {}})
-        return self.after(tool, own, d["result"])
+        self._again = d["job"] in self.memory.judged
+        self.memory.judged.add(d["job"])
+        try:
+            return self.after(tool, own, d["result"])
+        finally:
+            self._again = False
 
     # ----------------------------------------------------------------------------------------------- after what failed
     def _failed(self, tool: str, args: dict, env: dict, given: dict) -> list[dict]:
@@ -769,13 +778,18 @@ class Guide:
         what = self._key(args) if kept else {k: v for k, v in given.items() if k != "background"}
         said_so = json.dumps([what, kind, stage], sort_keys=True, default=str)
         same = (tool, hashlib.sha256(said_so.encode()).hexdigest())
-        self.memory.failures[same] += 1
+        self.memory.failures[same] += 0 if self._again else 1
         times = self.memory.failures[same]
         if not self._valid(tool, given):
             tired = [ask("The same call was refused again and again. Tell the person what you wanted to do.")]
             return [*(tired if times >= TIRED else []), *self.wrong_call(tool, given)]
         if held := self._held(args, data):
-            return held
+            if times < TIRED or "ask_person" in held[0]:
+                return held
+            return [
+                ask("The final video waits, and running it again changes nothing. Ask the person to look at the project."),
+                *held,
+            ]
         bad = [k for k in given if k not in args]
         if times >= TIRED and kept:
             step_ = f"The step {stage} failed" if stage else "This was kept on this computer"
@@ -785,7 +799,7 @@ class Guide:
                 ),
                 *self._somewhere(),
             ]
-        if times >= TIRED:
+        if times >= TIRED and kind != "locked":  # that another run works is no failure, however often one asks
             return [
                 ask(f"This failed {times} times in the same way. Tell the person what error.message says, and ask how to go on."),
                 *(self._look_up(tool, args) if not bad else self._somewhere()),
@@ -1014,7 +1028,11 @@ class Guide:
                 return self._footage(own)
             if do == "rename" and "name" not in args:
                 return [step("rushes_project", {**own, "action": "rename"}, "Say the new name.", ("name",))]
-            if do in ("new", "example") and self._folder(args):
+            if do in ("new", "example") and self._folder(args) is None:
+                return [
+                    step("rushes_project", {"action": do}, "Choose another name: letters, digits, spaces, - and _.", ("take",))
+                ]
+            if do in ("new", "example"):
                 return [
                     step("rushes_project", {"take": args["take"], "action": "show"}, "It is there already: see where it stands."),
                     step("rushes_project", {"action": do}, "Or start one with another name.", ("take",)),
