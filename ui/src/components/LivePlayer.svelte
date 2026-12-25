@@ -8,7 +8,7 @@
   // are the plan's, as on the timeline, also while a change makes the edit longer or shorter (`clock`).
   import { onMount, untrack } from 'svelte';
   import { createBoardPlayer, type BoardPlayer } from '../lib/boardPlayer';
-  import { clock, liveBoard, type LivePlan, type LiveUrls } from '../lib/livePlan';
+  import { clock, liveBoard, rate, type LivePlan, type LiveUrls } from '../lib/livePlan';
 
   let { plan, now, urls, player = $bindable(null), ontimeupdate, onplay, onpause, onclick }: {
     /** The edit as planned, and with the person's changes on top. */
@@ -27,7 +27,9 @@
     get paused() { return !p?.playing; },
     get currentTime() { return at(); },
     set currentTime(t) {
-      const play = time.toPlay(t);
+      // the first frame that is not before it: a caption is on screen when its own start is asked for
+      const fps = rate(now);
+      const play = Math.ceil(time.toPlay(t) * fps - 0.05) / fps;
       asked = { plan: t, play };
       p?.seek(play);
     },

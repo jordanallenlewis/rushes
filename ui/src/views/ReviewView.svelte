@@ -505,7 +505,7 @@
     try {
       await asking; // it reads the same files
       if (s.fb.dirty && !(await s.saveFeedback())) return;
-      const during = app.caps.live_edit && !!activeId;
+      const during = app.caps.live_edit; // the server knows whether a run works right now; this page looks every few seconds
       const r = await app.client.applyFeedback(s.take, s.profile, during ? { during } : undefined);
       if (during && r?.waiting !== undefined) {
         // the run picks it up; the picture shows it already
