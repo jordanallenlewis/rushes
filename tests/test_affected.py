@@ -58,6 +58,9 @@ def test_in_doubt_and_outside_a_pull_request_everything_runs(part, files, env):
         (["examples/sample-take/take.mp4"], {"tests", "ui"}),
         (["tests/fixtures/cut_edges.json"], {"tests", "ui"}),
         (["docs/assets/brand/rushes-mark-white.svg"], {"installer"}),
+        (["docs/design/GLOSSARY.md"], {"ui"}),
+        (["src/rushes/pipeline.py"], {"tests", "ui"}),
+        (["docs/\udcff.md", "ui/日本.svg"], {"ui"}),
         (["documents.py"], {"tests"}),  # a name that only begins like a folder of OUTSIDE
         (["README.md.py"], {"tests"}),
         (["a new folder/x"], {"tests"}),  # what nobody has thought of yet
@@ -268,7 +271,10 @@ def watch(tmp_path, monkeypatch):
     [
         ("open", ("{root}/docs/a.md", "r", 0), "docs/a.md"),
         ("open", ("{root}/src/../docs/a.md", "r", 0), "docs/a.md"),
+        ("open", ("{root}//docs/a.md", "r", 0), "docs/a.md"),
         ("open", ("{root}/src/a.py", "r", 0), None),
+        ("subprocess.Popen", ("gitleaks", ["gitleaks", "stdin", "--no-banner"], "{root}", None), None),
+        ("subprocess.Popen", ("ffmpeg", ["ffmpeg", "-i", "file:{root}/docs/a.mp4"], "{root}", None), "docs/a.mp4"),
         ("open", ("{root}/ui/dist/index.html", "r", 0), None),
         ("open", (3, "r", 0), None),
         ("os.scandir", ("{root}/docs",), "docs"),

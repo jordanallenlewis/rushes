@@ -41,11 +41,14 @@ ROOT = Path(__file__).resolve().parents[2]
 UI_INPUTS = (
     ".github/",
     "desktop/",
+    "docs/assets/thumbs-target/nasa-ice-age/plate.jpg",
+    "docs/design/GLOSSARY.md",
     "examples/sample-take/",
     "scripts/ci/",
     "scripts/licence_check_js.mjs",
-    "tests/fixtures/cut_edges.json",
-    "tests/fixtures/live_moves.json",
+    "src/rushes/pipeline.py",
+    "tests/data/",
+    "tests/fixtures/",
     "ui/",
 )
 INSTALLER_INPUTS = (
@@ -98,11 +101,17 @@ def changed(root: Path = ROOT) -> list[str] | None:
     first parent). A renamed file counts under both names. None: there is no such commit to ask."""
 
     def git(*args: str) -> str:
-        return subprocess.run(["git", "-C", str(root), *args], capture_output=True, check=True, encoding="utf-8").stdout
+        return subprocess.run(
+            ["git", "-C", str(root), *args], capture_output=True, check=True, encoding="utf-8", errors="surrogateescape"
+        ).stdout
 
     try:
         git("rev-parse", "--verify", "--quiet", "HEAD^2")  # a merge commit
-        return [f for f in git("diff", "--name-only", "--no-renames", "-z", "HEAD^1", "HEAD").split("\0") if f]
+        return [
+            f
+            for f in git("diff", "--name-only", "--no-renames", "--ignore-submodules=none", "-z", "HEAD^1", "HEAD").split("\0")
+            if f
+        ]
     except (OSError, subprocess.CalledProcessError):
         return None
 
@@ -131,6 +140,7 @@ def main(argv: list[str]) -> int:
     if len(argv) != 1 or argv[0] not in ("tests", *JOBS):
         sys.exit(__doc__)
     line, why = decide(argv[0], changed(), dict(os.environ))
+    why = why.encode("ascii", "backslashreplace").decode()  # a file name can hold what this computer cannot print
     print(f"{line}: {why}")
     for name, text in (("GITHUB_OUTPUT", line), ("GITHUB_STEP_SUMMARY", f"{argv[0]}: {why}")):
         if os.environ.get(name):

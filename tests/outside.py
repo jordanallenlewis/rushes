@@ -5,7 +5,7 @@ Nobody has to remember it: tests/conftest.py watches every test on Linux and mac
 a file in OUTSIDE fails while its file is not in READERS. A program whose reads nobody can see from here (git, node, a
 shell, another Python) counts as reading everything when it is started in the repository or handed a path there. Not so
 ffmpeg, which reads the files in its arguments (they are looked at), a program that is only asked for its version, the
-few that say something about the computer, and Rushes itself: it also runs from an installed wheel, where there is no
+few that say something about the computer, one that reads its standard input (gitleaks), and Rushes itself: it also runs from an installed wheel, where there is no
 repository (tests/test_affected.py holds its sources to that).
 
 What a library reads in C (a picture opened by OpenCV) and what a process of ``multiprocessing`` reads is not seen. For
@@ -84,6 +84,7 @@ READERS = frozenset(
         "tests/test_serve_csp.py",
         "tests/test_serve_home.py",
         "tests/test_serve_left.py",
+        "tests/test_serve_pickup.py",
         "tests/test_serve_supervised.py",
         "tests/test_setup.py",
         "tests/test_sharding.py",
@@ -106,6 +107,7 @@ UNTRACKED = ("ui/dist", "ui/node_modules")  # built or installed here, never par
 SEEN_THROUGH = frozenset(
     {"ffmpeg", "ffprobe", "rushes", "nvidia-smi", "fc-match", "fc-list", "ps", "true", "false", "sleep"}
     | {"uname", "ldconfig", "gcc", "cc", "ld"}  # ctypes.util.find_library asks these where a library is
+    | {"sysctl", "vm_stat", "ioreg", "rocm-smi", "rocminfo"}  # which processor and graphics card this is
 )
 EVERYTHING = "(a program that may read any file)"
 
@@ -151,7 +153,7 @@ class Watch:
             if not isinstance(path, (bytes, os.PathLike)):
                 return None
             path = os.fsdecode(path)
-        if not path.startswith(os.sep) or "/." in path:
+        if not path.startswith(os.sep) or "/." in path or "//" in path:
             path = os.path.abspath(path)
         if not path.startswith(self.near):
             return None
@@ -184,9 +186,15 @@ class Watch:
         if len(words) > 3 and words[:2] == ["nice", "-n"]:
             words = words[3:]
         rushes = words[1:2] == ["-m"] and "".join(words[2:3]).split(".")[0] == "rushes"
-        if not words or os.path.basename(words[0]) in SEEN_THROUGH or words[1:] == ["--version"] or rushes:
+        if (
+            not words
+            or os.path.basename(words[0]) in SEEN_THROUGH
+            or words[1:] == ["--version"]
+            or words[1:2] == ["stdin"]
+            or rushes
+        ):
             for w in words[1:]:
-                self._path(w)
+                self._path(w.removeprefix("file:"))
             return
         where = os.path.abspath(os.fsdecode(cwd)) if isinstance(cwd, (str, bytes, os.PathLike)) else os.getcwd()
         if where.startswith(self.root) or any(self.root in w for w in words[1:]):

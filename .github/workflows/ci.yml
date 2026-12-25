@@ -332,11 +332,14 @@ jobs:
           sparse-checkout: |
             /.github/
             /desktop/
+            /docs/assets/thumbs-target/nasa-ice-age/plate.jpg
+            /docs/design/GLOSSARY.md
             /examples/sample-take/
             /scripts/ci/
             /scripts/licence_check_js.mjs
-            /tests/fixtures/cut_edges.json
-            /tests/fixtures/live_moves.json
+            /src/rushes/pipeline.py
+            /tests/data/
+            /tests/fixtures/
             /ui/
       - name: Can this change reach the studio?
         id: affected
