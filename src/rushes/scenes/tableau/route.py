@@ -249,7 +249,6 @@ class Planner:
         """``rider``: what travels, its pictogram, its width by its height. ``start``: where it stands on the stage."""
         self.w, self.h, self.look, self.fps, self.frames, self.floor = *size, look, fps, frames, floor
         self.wider = wider
-        self._small: np.ndarray | None = None
         places = [s for s in steps if s.get("place")]
         at = [(float(s["place"]["lon"]), float(s["place"]["lat"])) for s in places]
         icon = rider[1] if rider else ""
@@ -470,9 +469,10 @@ class Planner:
             b = self._measure(big, size, "number") if big else (0.0, 0.0, 0.0, 0.0)
             c = self._measure(words, small, "label") if words else (0.0, 0.0, 0.0, 0.0)
             hw, hh = _half(c, small) if words else (0.0, 0.0)  # its words are on a strip, as the names are
-            wide = max(b[2], 2 * hw)
-            below = (max(b[3], 0.0) + 24.0 + hh + small / 2) if big else 0.0  # from line to line
-            up, down = (-b[1] if big else hh + small / 2), (below + hh - small / 2 if words else b[3])
+            bw, bh = _card(b, size) if big else (0.0, 0.0)  # so is the number: it can be read over any land and sea
+            wide = 2 * max(bw, hw)
+            below = (bh - size / 2 + 12.0 + hh + small / 2) if big else 0.0  # from line to line
+            up, down = (bh + size / 2 if big else hh + small / 2), (below + hh - small / 2 if words else bh - size / 2)
             best = None
             for x in np.linspace(70, self.w - 70 - wide, 24):
                 for y in np.linspace(60 + up, self.floor - 30 - down, 18):
@@ -484,10 +484,7 @@ class Planner:
                         continue
                     if (gap := _near(r, whole)) < 22:
                         continue
-                    q = np.stack(np.meshgrid(np.linspace(r[0], r[2], 9), np.linspace(r[1], y, 7)), -1).reshape(-1, 2)
-                    lit = self._light(views[-1].back(q[:, 0], q[:, 1]))
-                    cost = 900 * float(lit.std()) + 4000 * max(0.0, 0.78 - float(lit.mean()))
-                    cost += (
+                    cost = (
                         0.35 * abs((r[0] + r[2]) / 2 - self.w / 2) + 0.25 * abs((r[1] + r[3]) / 2 - self.h / 2) - min(gap, 90.0)
                     )
                     if best is None or cost < best[0]:
@@ -496,22 +493,13 @@ class Planner:
                 continue
             _, x, y = best
             if big:
-                t.said.append(Said(big, size, x, y, f, "number", 1e9, b))
+                t.said.append(Said(big, size, x + bw - (b[0] + b[2]) / 2, y, f, "number", 1e9, b))
             if words:
                 t.said.append(
                     Said(words, small, x + hw - (c[0] + c[2]) / 2, y + below, f + (UNIT if big else 0), "label", 1e9, c)
                 )
             return
         raise NoWay(f"the map has no room for {big or words!r}")
-
-    def _light(self, p: np.ndarray) -> np.ndarray:
-        """How light the map is at its points ``p``, 0 to 1."""
-        if self._small is None:
-            box = (-400.0, -168.0, 400.0, 130.0)
-            self._small = cv2.cvtColor(relief.sheet(self.look, box, self.trip.middle, 2.0, 0.5), cv2.COLOR_RGB2GRAY)
-        i = np.clip(((p - (-400.0, -168.0)) * 2).astype(int), 0, (self._small.shape[1] - 1, self._small.shape[0] - 1))
-        far = np.clip(np.maximum((relief.NORTH - p[:, 1]) / 28.0, (p[:, 1] - relief.SOUTH) / 22.0), 0, 1)
-        return self._small[i[:, 1], i[:, 0]] / 255 * (1 - far) + 0.9 * far
 
     def _measure(self, text: str, size: float, role: str) -> tuple[float, float, float, float]:
         return letters.measure(text, size, self.look, role)
@@ -525,6 +513,11 @@ def _on(u: float) -> float:
 def _half(box: tuple[float, float, float, float], size: float) -> tuple[float, float]:
     """Half the width and height of the strip for words of that box."""
     return (box[2] - box[0]) / 2 + 0.50 * size, 0.96 * size
+
+
+def _card(box: tuple[float, float, float, float], size: float) -> tuple[float, float]:
+    """The same for a number."""
+    return (box[2] - box[0]) / 2 + 0.26 * size, 0.74 * size
 
 
 def _round(t: Trip, p: Pose) -> tuple[float, float, float, float]:
@@ -566,15 +559,16 @@ class Film(film.Film):
         self.sheets = self._sheets()
         self.strips_ = [letters.strip(n.text, n.size, look, self.k, n.half, 5 + i) for i, n in enumerate(trip.names)]
         self.said = [
-            letters.parts(w.text, w.size, w.role, look, self.k)
-            if w.role == "number" else [self._note(w, 40 + i)] for i, w in enumerate(trip.said)
-        ]  # fmt: skip
+            [self._note(w, 40 + i), *(letters.parts(w.text, w.size, w.role, look, self.k) if w.role == "number" else [])]
+            for i, w in enumerate(trip.said)
+        ]
         self.pin = letters.pin(look, self.k)
         self.lit = [relief.rings_in((-540.0, -180.0, 540.0, 180.0), trip.middle, name) for name, _ in trip.lands]
 
     def _note(self, w: Said, seed: int) -> letters.Part:
-        half = _half(w.box, w.size)
-        rgba, shade, up = letters.strip(w.text, w.size, self.look, self.k, half, seed)
+        big = w.role == "number"  # its signs are cut out one by one and lie on the card
+        half = (_card if big else _half)(w.box, w.size)
+        rgba, shade, up = letters.strip("" if big else w.text, w.size, self.look, self.k, half, seed)
         x, y = (w.box[0] + w.box[2]) / 2 - rgba.shape[1] / up / 2, -w.size / 2 - rgba.shape[0] / up / 2
         return letters.Part(rgba, shade, x, y, up)
 
@@ -783,7 +777,7 @@ class Film(film.Film):
                 h, wide = part.rgba.shape[:2]
                 x, y = w.x + part.x + wide / part.up / 2, w.y + part.y + h / part.up / 2 + (1 - out(u)) * 46
                 s = self.k / part.up * (0.55 + 0.45 * settle(u, 1.5))
-                turn = (1 - out(u)) * (-14 if n % 2 else 11) if big else 0.0
+                turn = (1 - out(u)) * (-14 if n % 2 else 11) if big and n else 0.0
                 self._flat(
                     img, part.rgba, part.shade, x, y, s, turn, min(1.0, u * 2.5, gone), 5.0 + 3.0 * big + 22 * (1 - out(u))
                 )

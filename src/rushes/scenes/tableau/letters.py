@@ -134,7 +134,7 @@ def strip(
     x0, y0, x1, y1 = pad * up, pad * up, w - pad * up, h - pad * up
     bent = lambda: float(rng.uniform(-1.6, 1.6)) * up  # noqa: E731 - no hand cuts quite straight
     if look.pen:  # a ribbon with notched ends
-        cut = 0.32 * (y1 - y0)
+        cut = min(0.32 * (y1 - y0), 28 * up)
         shape = [(x0, y0), (x1, y0), (x1 - cut, h / 2), (x1, y1), (x0, y1), (x0 + cut, h / 2)]
     else:
         shape = [(x0 + bent(), y0 + bent()), (w / 2, y0 + bent()), (x1 + bent(), y0 + bent()), (x1 + bent(), y1 + bent()),

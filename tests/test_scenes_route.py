@@ -90,3 +90,16 @@ def test_the_map_scene_is_painted(tmp_path, look):
         assert abs(x["f"] - (round(part[x["word"]].t0 * 30) - made.f0)) <= 3
     a, b = made.film.frame(n - 20), made.film.frame(n - 2)  # it never comes to rest
     assert np.abs(cv2.blur(a, (3, 3)).astype(int) - cv2.blur(b, (3, 3))).mean() > 1.0
+
+
+@pytest.mark.parametrize("look", sorted(LOOKS))
+def test_the_number_can_be_read_over_any_ground(tmp_path, look):
+    made, _ = trip(SHIP, tmp_path, look)
+    t = made.film.trip
+    img = made.film.frame(t.frames - 1) / 255
+    for w in t.said:
+        x0, x1 = (int((w.x + w.box[k]) * img.shape[0] / t.high) for k in (0, 2))
+        y0, y1 = (int(y * img.shape[0] / t.high) for y in (w.y - w.size, w.y))
+        light = (np.where(img <= 0.04045, img / 12.92, ((img + 0.055) / 1.055) ** 2.4) @ (0.2126, 0.7152, 0.0722))[y0:y1, x0:x1]
+        dark, pale = np.percentile(light, (4, 80))
+        assert (pale + 0.05) / (dark + 0.05) >= 4.5, w.text
