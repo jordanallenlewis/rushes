@@ -170,16 +170,16 @@ def shown(items: Iterable[T], order: Sequence[int]) -> Iterator[T]:
     """``items[k]`` for each ``k`` of ``order`` (never falling, as `donors` gives it), reading each item once."""
     source = iter(items)
     at = -1
-    item: T | None = None
+    last: list[T] = []
     try:
         for k in order:
             while at < k:
                 try:
-                    item = next(source)
+                    last = [next(source)]
                 except StopIteration:
                     return
                 at += 1
-            yield item  # type: ignore[misc]
+            yield last[0]
     finally:
         close = getattr(source, "close", None)
         if callable(close):
