@@ -39,7 +39,8 @@ film is made ([#1050](https://github.com/jordanallenlewis/rushes/issues/1050)).
 - The browser follows the rules of the steps (`ui/src/lib/captionRules.ts`, `cameraRules.ts`). The steps themselves
   write the cases both must pass, several rounds of changes long (`tests/fixtures/player_rules.json`).
 - What only the update can work out is said under the player: where a caption breaks anew inside a sentence that was
-  cut, the short dissolve over a cut beside a camera move, a slow camera path without one of its parts.
+  cut, the camera on a changed cut, the short dissolve over a cut beside a camera move, a slow camera path without one of
+  its parts, the line a video opens on, and where a caption stands with `captions.place = "auto"`.
 - A message is read when it is sent, and what it was read as is laid on the picture like a change made by hand. When only
   a language model can read it, that happens while the run works, and the run writes what was read.
 - A run that reads the recording or plans the cut makes the light copies meanwhile (`rushes.play_copies`), not only one

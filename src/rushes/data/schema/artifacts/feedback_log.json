@@ -43,6 +43,10 @@
             "type": "string",
             "description": "the decision's rev when it was applied"
           },
+          "left": {
+            "type": "boolean",
+            "description": "a later feedback file did not hold the entry: one that holds it again asks for it anew"
+          },
           "section": {
             "type": "string"
           },

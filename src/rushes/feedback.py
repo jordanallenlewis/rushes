@@ -259,7 +259,7 @@ def check_entry(entry: dict, index: dict[str, tuple[str, dict]]) -> list[str]:
             v = entry.get(f)
             if f in entry and not (isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and v >= 0):
                 errs.append(f"decision {i}: {f} must be a finite number of seconds, 0 or more")
-            elif f in entry and v > LONGEST_S:
+            elif isinstance(v, (int, float)) and v > LONGEST_S:
                 errs.append(f"decision {i}: {f} must be at most {LONGEST_S:g} seconds")
         if sec in ("captions", "moves") and entry.get("hold") == 0:
             errs.append(f"decision {i}: hold must be more than 0 seconds (reject it to leave it out)")
@@ -812,6 +812,16 @@ def _in_place(change: dict, entry: dict, ed: dict) -> bool:
     return any(has(row) for row in ed.get(path) or [] if own or bool(row.get("hide")) == bool(value.get("hide")))
 
 
+def mark_left(log: dict, *docs: dict) -> bool:
+    """Mark the applied entries none of the feedback files ``docs`` holds any more (``left``): one that is in a later file
+    was asked for again. Returns whether a mark is new."""
+    here = {entry_fp(d) for doc in docs for d in doc.get("decisions") or []}
+    new = [r for r in log.get("applied") or [] if r["entry"] not in here and not r.get("left")]
+    for r in new:
+        r["left"] = True
+    return bool(new)
+
+
 def _superseded(fp: str, decisions: list[dict], log: dict | None) -> bool:
     """A done decision is not re-applied when this same file holds a decision applied after it (by the applied-log) on
     the same edit path: the file itself records that it was undone on purpose (drag in, then back out)."""
@@ -1038,7 +1048,10 @@ def apply(
             # before and has been changed since can be asked for again, word for word.
             if i not in index or _superseded(fp, decisions, log):
                 continue
-            stands = entry.keys() & {"edges", "words"} or entry.get("rev", index[i][1]["rev"]) == index[i][1]["rev"]
+            # A file that is only kept and applied once more never writes over what was changed since: only an entry that
+            # had left the file (``mark_left``) is asked for anew.
+            anew = done[fp].get("left") and entry.get("rev", index[i][1]["rev"]) == index[i][1]["rev"]
+            stands = entry.keys() & {"edges", "words"} or anew
             if not stands or all(_in_place(change, entry, edits or {}) for change in done[fp].get("changes") or []):
                 continue
             del done[fp]
@@ -1480,6 +1493,7 @@ def apply_to_run(
         anchors = graphics_anchors(run / "work" / "draft" if "work/draft/work/graphics.json" in pack["inputs"] else run)
         lp = run / LOG_FILE
         log = read_artifact(lp, "feedback_log") if lp.exists() else {"applied": []}
+        marked = mark_left(log, doc, read_doc(take))  # a message is no file: what the take's own file holds stays there
         # an entry whose edit was undone in the history may be applied again; its row stays where versions count it
         undone = edit_history.undone(take)
         every = log.get("applied") or []
@@ -1593,7 +1607,7 @@ def apply_to_run(
                 if changed:
                     edit_log.write(take, steps, held=True)  # the history first, then edits.json from it
                     build()  # the run's review.json follows the edits just written, so a second apply changes nothing
-                if recs or res["settings"] or res["unresolved"] or copilot_action == "undo" or redone:
+                if recs or res["settings"] or res["unresolved"] or copilot_action == "undo" or redone or marked:
                     gone = [r for r in every if r.get("edit") in undone]
                     kept = [r for r in every if r in gone or r in log["applied"]]
                     kept += [r for r in log["applied"] if r not in kept]  # a suggestion put back

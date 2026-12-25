@@ -237,7 +237,9 @@ def test_the_same_place_can_be_asked_for_again():
     places = [1.6, 1.8, 1.6, 1.8]
     for at in places:
         now = caption_pack(edits)
-        r = fb.apply(now, change(now["captions"][1], time=at), edits, log=log)
+        asked = change(now["captions"][1], time=at)
+        fb.mark_left(log, asked)
+        r = fb.apply(now, asked, edits, log=log)
         assert len(r["applied"]) == 1, (at, r["already"])
         edits = r["edits"]
         log["applied"] += r["applied"]
@@ -302,6 +304,19 @@ def test_two_captions_in_one_file_can_both_be_asked_for_again():
     first = {"decisions": [change(a, hold=2.0)["decisions"][0], change(b, hold=2.0)["decisions"][0]]}
     r = fb.apply(p, first, {})
     log = {"applied": r["applied"]}
+    fb.mark_left(log, {"decisions": []})
     gone = {"captions": [c for c in r["edits"]["captions"] if c["t"] != a["src"]]}  # the first one was changed back since
     again = fb.apply(p, first, gone, log=log)
     assert [x["id"] for x in again["applied"]] == [a["id"]] and [x["id"] for x in again["already"]] == [b["id"]]
+
+
+def test_a_file_that_is_kept_never_writes_over_what_was_changed_since():
+    """Only an entry that had left the file is asked for anew; without it, or with a rev that is back, it stays done."""
+    p = caption_pack()
+    e = p["captions"][1]
+    for entry in (change(e, text="mine"), {"decisions": [{"id": e["id"], "action": "change", "text": "mine"}]}):
+        log = {"applied": fb.apply(p, entry, {})["applied"]}
+        later = {"captions": [{"t": 12.0, "text": "a later correction"}]}
+        assert not fb.mark_left(log, entry)
+        r = fb.apply(p, entry, later, log=log)
+        assert r["already"] and r["edits"] == later

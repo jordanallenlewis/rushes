@@ -208,6 +208,30 @@ describe('a part that was brought back', () => {
   });
 });
 
+describe('a video that opens on a line of its body', () => {
+  const opening = piece(0, 20);
+  const opened = { ...timedPlan, pieces: [opening, { ...piece(60, 0) }, { ...piece(120, 10) }, { ...piece(180, 20) }], frames: 240 } as LivePlan;
+  const cuts = [{ ...cut('cut:o', 0, 20), cold_open: true, sids: [9] }, { ...cut('cut:a', 60, 0), sids: [1] }, { ...cut('cut:b', 120, 10), sids: [2] }, { ...cut('cut:c', 180, 20), sids: [9] }];
+  const review = { ...timedPack, cuts } as unknown as ReviewPack;
+  const sources = (votes: object) => changed(opened, review, [], votes as never).pieces.map((p) => p.src0);
+  it('gets a sentence back in its body, never before the opening', () => expect(sources(no('removed:x'))).toEqual([20, 0, 10, 14, 20]));
+  it('opens on nothing that is out, and says that another line can come', () => {
+    expect(sources(no('cut:c'))).toEqual([0, 10]);
+    expect(changed(opened, review, [], no('cut:c')).later).toContain('The line the video opens on is chosen again with the update.');
+    expect(sources(no('cut:o'))).toEqual([20, 0, 10, 20]); // the copy is steered by its own decision
+  });
+});
+
+describe('a cut under the camera', () => {
+  it('says that the camera is planned again', () => {
+    expect(changed(timedPlan, timedPack, [], no('cut:a')).later).toContain('The camera is planned again for the new cut with the update.');
+    expect(changed(timedPlan, timedPack, [change('caption:1', { text: 'x' })], {}).later).toBeUndefined();
+  });
+  it('says that captions come later where the edit does not have their data', () => {
+    expect(changed({ ...plan, moves: [] }, pack, [], no('removed:x')).later).toEqual(['The captions of the part that came back are added with the update.']);
+  });
+});
+
 describe('a caption or a camera move at another time', () => {
   const cases = (name: string) => JSON.parse(readFileSync(join(process.cwd(), `../tests/fixtures/${name}.json`), 'utf8')).cases;
   it('goes where the update puts it, on every case both run', () => {

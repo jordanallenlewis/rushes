@@ -92,6 +92,12 @@ def named() -> dict[str, tuple]:
                 lambda s: [ask(c(s, "but it never"), hold=0.6), ask(c(s, "Then came"), hold=5.0)],
             ), every, 2,
         ),
+        "a long correction is set narrower": (
+            *then(
+                lambda s: [ask(c(s, "We fixed"), text="We really did fix all twenty four of those old machines by hand and nobody helped")],
+                lambda s: [ask(c(s, "We really"), text="We fixed them.")],
+            ), every, 0,
+        ),
         "one left out, others in two rows": (
             *then(
                 lambda s: [ask(c(s, "We fixed"), "reject")],
@@ -99,6 +105,11 @@ def named() -> dict[str, tuple]:
             ), every, 5,
         ),
     }  # fmt: skip
+
+
+def body(state: dict, says: str) -> dict:
+    """The caption in the body, not its copy in the opening."""
+    return [c for c in state["pack"]["captions"] if says in c["text"]][-1]
 
 
 def cut_cases() -> dict[str, tuple]:
@@ -123,6 +134,13 @@ def cut_cases() -> dict[str, tuple]:
                 lambda s: [ask(s["pack"]["removed"][0], "reject"), ask(c(s, "Would we"), time=snapped(c(s, "Would we")["t0"] - 0.5))],
                 lambda s: [ask(c(s, "Would we"), time=snapped(c(s, "Would we")["t0"] - 1.0))],
             ), every - {2}, 3,
+        ),
+        "a video that opens on a later line": (
+            *then(
+                lambda s: [ask(body(s, "Would we"), time=snapped(body(s, "Would we")["t0"] + 0.2))],
+                lambda s: [ask(s["pack"]["removed"][0], "reject"), ask(body(s, "Would we"), text="Would anybody do it again?")],
+                lambda s: [ask(next(p for p in s["pack"]["cuts"] if 3 in p["sids"] and not p.get("cold_open")), "reject")],
+            ), every - {1}, 0, 3,
         ),
     }  # fmt: skip
 
@@ -155,8 +173,9 @@ def held_views() -> list[dict]:
 def cases(root: Path) -> dict:
     def talks(rows: dict) -> list[dict]:
         done = []
-        for k, (name, (choose, n, start, look)) in enumerate(rows.items()):
-            step = Captions(root / f"{len(rows)}-{k}", random.Random(k), start, SHORT, **LOOKS[look])
+        for k, (name, (choose, n, start, look, *opening)) in enumerate(rows.items()):
+            first = opening[0] if opening else None
+            step = Captions(root / f"{len(rows)}-{k}", random.Random(k), start, SHORT, first, **LOOKS[look])
             done.append({"name": name, "rounds": caption_rounds(step, choose, n)})
         return done
 

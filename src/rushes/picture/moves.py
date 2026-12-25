@@ -1073,7 +1073,7 @@ def least_frames(m: dict) -> int:
 
 def fit_span(at: int, long: int, taken: list[tuple[int, int]], frames: int, least: int) -> tuple[int, int] | None:
     """Where a move asked for at frame ``at`` for ``long`` frames goes: the free stretch nearest to ``at`` that holds
-    ``least`` frames; the start counts before the length. None without one. ``fitSpan`` in ui/src/lib/livePlan.ts does the
+    ``least`` frames; the start counts before the length. None without one. ``fitSpan`` in ui/src/lib/cameraRules.ts does the
     same, and both run the cases of tests/fixtures/put_moves.json."""
     free, end = [], 0
     for a, b in [*sorted(taken), (frames, frames)]:

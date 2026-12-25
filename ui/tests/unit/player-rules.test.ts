@@ -22,7 +22,7 @@ const base = {
 const none = { captions: [], cuts: [], removed: [], graphics: [], overlays: [], broll: [], cards: [], layout: [], moves: [], sound: [] };
 
 interface CaptionRound { before: { runtime: number; captions: object[]; cuts: { f0: number; f1: number; src0: number; src1: number }[]; removed: object[]; letters: Letters }; asked: Asked[]; frames: number; after: unknown[][] }
-type Seen = [number, number, string, number, number, number];
+type Seen = [number, number, string, number, number, number, number];
 export function onScreen(letters: Letters, frames: number): Seen[] {
   const out: Seen[] = [];
   const lit = letters.lay!.look.lit?.toLowerCase();
@@ -32,7 +32,7 @@ export function onScreen(letters: Letters, frames: number): Seen[] {
     const head = e.spans[0].tags!;
     const words = e.spans.filter((s) => s.text.trim() && s.text !== '\\N');
     const [x, y] = head.move ? [head.move[2], head.move[3]] : head.pos!;
-    const now = [e.spans.map((s) => s.text).join('').replace(/\\N/g, ' / '), lit ? words.findIndex((s) => s.tags?.fill?.toLowerCase() === lit) : -1, x, y] as const;
+    const now = [e.spans.map((s) => s.text).join('').replace(/\\N/g, ' / '), lit ? words.findIndex((s) => s.tags?.fill?.toLowerCase() === lit) : -1, x, y, head.t ? 100 : (head.fscx ?? 100)] as const;
     const last = out.at(-1);
     if (last && last[1] === f && now.every((v, i) => v === last[i + 2])) last[1] = f + 1;
     else out.push([f, f + 1, ...now]);
@@ -50,8 +50,10 @@ function captionPlan(b: CaptionRound['before']): [LivePlan, ReviewPack] {
 function differs(a: Seen[], b: Seen[], frames: number): string[] {
   const at = (list: Seen[]) => { const row: string[] = new Array(frames).fill(''); for (const [f, t, ...x] of list) row.fill(JSON.stringify(x), f, Math.min(t, frames)); return row; };
   const [p, q] = [at(a), at(b)];
+  // the letters are measured one by one here, and as one line there: a percent or two apart
+  const alike = (x: string, y: string) => { if (x === y) return true; if (!x || !y) return false; const [u, v] = [JSON.parse(x), JSON.parse(y)]; return JSON.stringify(u.slice(0, -1)) === JSON.stringify(v.slice(0, -1)) && Math.abs(u.at(-1) - v.at(-1)) <= 2; };
   const out: string[] = [];
-  for (let f = 0; f < frames; f++) if (p[f] !== q[f] && (!f || p[f - 1] !== p[f] || q[f - 1] !== q[f])) out.push(`${f}: ${p[f]} | ${q[f]}`);
+  for (let f = 0; f < frames; f++) if (!alike(p[f], q[f]) && (!f || p[f - 1] !== p[f] || q[f - 1] !== q[f])) out.push(`${f}: ${p[f]} | ${q[f]}`);
   return out;
 }
 

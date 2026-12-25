@@ -2174,6 +2174,24 @@ def line_colours(C: dict, B: dict) -> tuple[str, str, str]:
     return active_colour(B), mark, B.get("text_color") or "#FFFFFF"
 
 
+def letter_widths(C: dict, B: dict, W: int, H: int) -> dict | None:
+    """What a one-row line may take of the picture and how wide each letter is (``squeeze``), for the studio to fit a text
+    somebody is still writing: ``{room, each, other}`` in pixels. None where a line is not fitted."""
+    if int(C["lines"]) != 1 or str(C.get("show") or "cue") == "word":
+        return None
+    fs = int(round(H * C["size"]))
+    measure = text_measurer(_caption_family(C, B), bool(C.get("bold", False)), str(B.get("font_dir") or ""))
+    if measure is None:
+        return None
+    box = float(C.get("box", 0.0) or 0.0)
+    outline = round(fs * BOX_PAD, 1) if box > 0 else round(fs * C["outline"], 1)
+    letters = [chr(n) for n in (*range(32, 127), *range(161, 384))]
+    many = 20  # of each, so that the rounding of one does not count
+    each = {c: round(measure(c * many, fs) / many, 2) for c in letters}
+    room = min(W * (0.8 if H > W else 0.68), W) - 2 * outline
+    return {"room": round(room, 2), "each": each, "other": round(measure("\u4e2d" * many, fs) / many, 2)}
+
+
 def squeeze(width: float, W: int, H: int, x: int, outline: float) -> int | None:
     """How narrow (percent) a one-row line of this width is set to fit the picture; None when it fits. Room is left for
     the vertical platforms' buttons."""

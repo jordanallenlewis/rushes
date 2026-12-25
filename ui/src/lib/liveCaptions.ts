@@ -1,7 +1,7 @@
 // The captions of the planned edit with the changes that wait on them: lib/captionRules.ts says when each one is shown and
 // which word is lit, this draws them. A caption no change reaches keeps the step's own drawing. Pure.
 import type { Change } from './changes';
-import { even, layCaptions, litSteps, ms3, pairWords, rowsOf, textLeft, wordSteps, type CaptionLay, type CueAsk, type LayCue, type Shown, type Word } from './captionRules';
+import { even, layCaptions, litSteps, ms3, pairWords, rowsOf, squeezed, textLeft, wordSteps, type CaptionLay, type CueAsk, type LayCue, type Shown, type Word } from './captionRules';
 import { frameAt, type Letter, type Letters, type Span, type Tags } from './letters';
 import type { CaptionEntry, ReviewPack } from './types';
 
@@ -25,6 +25,7 @@ export interface LaidCaptions {
 }
 
 const MANY = 'The captions around this change are set again with the update.';
+const STANDS = 'Where the changed captions stand in the picture is chosen again with the update.';
 const ROWS = 'Where the new text breaks into two rows is set with the update.';
 const key = (t: number | null | undefined) => (t == null ? null : even(t * 1000));
 const ends = (w: Word) => /[.?!…]["'’”»›)\]}]*$/.test(w[2]);
@@ -53,10 +54,9 @@ function asked(lay: CaptionLay, pack: ReviewPack, changes: Change[], gone: (id: 
   return lay.cues.map((cue) => {
     const here = cue.src === null ? [] : (by.get(key(cue.src)!) ?? []);
     let ask = cue.ask;
-    for (const c of here) {
-      const mine = changes.find((x) => x.id === c.id);
-      if (mine || gone(c.id)) ask = askWith(ask, c, mine, gone(c.id));
-    }
+    // a line the video opens on is said twice, and the edit has one row for both: the last one asked for counts
+    for (const x of changes) { const c = here.find((e) => e.id === x.id); if (c) ask = askWith(ask, c, x, false); }
+    for (const c of here) if (gone(c.id) && !changes.some((x) => x.id === c.id)) ask = { hide: true };
     return { ...cue, ...(ask ? { ask } : {}), ...(first.has(even(cue.words[0][0] * lay.rules.fps)) ? { first: true } : {}) };
   });
 }
@@ -65,7 +65,8 @@ function asked(lay: CaptionLay, pack: ReviewPack, changes: Change[], gone: (id: 
 export function captionAt(letters: Letters, pack: ReviewPack, changes: Change[], id: string): [number, number] | null {
   const lay = letters.lay!;
   const c = pack.captions.find((x) => x.id === id);
-  const got = layCaptions(asked(lay, pack, changes, () => false), lay.rules, lay.runtime, lay.pictures ?? []).find((s) => key(s.cue.src) === key(c?.src));
+  const same = pack.captions.filter((x) => key(x.src) === key(c?.src)); // the line the video opens on is said twice
+  const got = layCaptions(asked(lay, pack, changes, () => false), lay.rules, lay.runtime, lay.pictures ?? []).filter((s) => key(s.cue.src) === key(c?.src))[same.findIndex((x) => x.id === id)];
   return got ? [got.f0, got.f1] : null;
 }
 
@@ -124,6 +125,12 @@ export function layLetters(letters: Letters, pack: ReviewPack, changes: Change[]
       cues.push(...back.filter((c) => c.words.length).map((c) => ({ ...c, rows: n < all.length ? undefined : c.rows })));
     }
     cues.sort((a, b) => a.words[0][0] - b.words[0][0]);
+    // a phrase that starts right after or right before a very short one can be joined with it
+    const close = gap + rules.flash + Math.floor(rules.max_late_s * fps);
+    cues.forEach((c, i) => {
+      const next = cues[i + 1];
+      if (next && (!c.of || !next.of) && even(next.words[0][0] * fps) - even(c.words[0][0] * fps) <= close) later.add(MANY);
+    });
   }
   const shown = layCaptions(cues, rules, cut ? cut.runtime : lay.runtime, pictures ?? pics);
 
@@ -133,6 +140,7 @@ export function layLetters(letters: Letters, pack: ReviewPack, changes: Change[]
   const secs = (f: number) => (f - 0.2) / fps;
   const entry = new Map<Letter, CaptionEntry | undefined>();
   const events: Letter[] = [];
+  const cased = (t: string) => (look.case === 'upper' ? t.toUpperCase() : look.case === 'lower' ? t.toLowerCase() : t).replace(/\{/g, '(').replace(/\}/g, ')').replace(/\\/g, '/');
   const heads = new Map<Shown, { tags: Tags; style: string }>();
   const linesOf = (s: Shown) => (wasOf((s.cue as Mine).of ?? s.cue)?.events ?? []).filter((e) => !plate(e));
   shown.forEach((s, k) => {
@@ -142,11 +150,11 @@ export function layLetters(letters: Letters, pack: ReviewPack, changes: Change[]
     const like = [...beside].sort((a, b) => a.t0 - b.t0).at(-1);
     if (!like) return;
     const tags = still(like.spans[0]?.tags ?? {});
-    const old = (s.cue as Mine).of?.words.map((w) => w[2]).join(' ').length;
-    const now = s.words.map((w) => w[2]).join(' ').length;
-    if (!own.length) tags.fscx = s.cue.narrow;
-    else if (tags.fscx !== undefined && old) tags.fscx = Math.floor((tags.fscx * old) / now);
-    if (tags.fscx === undefined || tags.fscx >= 100) delete tags.fscx;
+    const said = s.words.map((w) => w[2]).join(' ');
+    const before = wasOf((s.cue as Mine).of ?? s.cue)?.s.words.map((w) => w[2]).join(' ');
+    const planned = s.cue.words.map((w) => w[2]).join(' ');
+    if (!own.length || said !== before || like.spans[0]?.tags?.t) tags.fscx = !own.length && said === planned ? s.cue.narrow : squeezed(cased(said), look.wide);
+    if (tags.fscx === undefined) delete tags.fscx;
     heads.set(s, { tags, style: like.style });
   });
   shown.forEach((s, k) => {
@@ -161,6 +169,7 @@ export function layLetters(letters: Letters, pack: ReviewPack, changes: Change[]
     if (kept) return old.events.forEach((e) => put(d ? { ...e, t0: secs(frameAt(e.t0, fps) + d), t1: secs(frameAt(e.t1, fps) + d) } : e));
     const head = heads.get(s);
     if (!head) return;
+    if (look.place === 'auto') later.add(STANDS);
     const plates = (old?.events ?? []).filter(plate);
     const whole = (n: number) => { const o = shown[n] && wasOf((shown[n].cue as Mine).of ?? shown[n].cue); return !!o?.events.some((e) => plate(e) && frameAt(e.t0, fps) <= o.s.f0 && frameAt(e.t1, fps) >= o.s.f1); };
     const f1 = touch(shown, k) && whole(k) && whole(k + 1) ? shown[k + 1].f0 : s.f1;
@@ -172,17 +181,17 @@ export function layLetters(letters: Letters, pack: ReviewPack, changes: Change[]
   /** The events of one caption, as `build_subs` writes them. */
   function line(s: Shown, f1: number, head: { tags: Tags; style: string }, next: { tags: Tags; style: string } | undefined, fromLast: boolean, toNext: boolean): Letter[] {
     const cue = s.cue as Mine;
-    const fresh = !cue.of || s.words.length !== cue.of.words.length || s.words.some((w, i) => w[2] !== cue.of!.words[i][2]);
+    const planned = (cue.of ?? cue).words;
+    const fresh = s.words.length !== planned.length || s.words.some((w, i) => w[2] !== planned[i][2]);
     let rows = cue.rows ?? [s.words.length];
     if (fresh || rows.reduce((a, b) => a + b, 0) !== s.words.length) {
-      const got = cue.of || !cue.rows ? rowsOf(s.words, cue.wrap ?? look.max_chars, look.lines) : { rows, sure: true };
+      const got = rowsOf(s.words, cue.wrap ?? look.max_chars, look.lines);
       if (!got.sure) later.add(ROWS);
       rows = got.rows;
     }
     const pairs = cue.of && fresh && cue.marks ? pairWords(s.words.map((w) => w[2]), cue.words.map((w) => w[2])) : null;
     const marked = (i: number) => !!cue.marks?.includes(pairs ? (pairs[i] ?? -1) : i);
     const said = s.words.map((w): [number, number] => [even(w[0] * fps), even(w[1] * fps)]);
-    const cased = (t: string) => (look.case === 'upper' ? t.toUpperCase() : look.case === 'lower' ? t.toLowerCase() : t).replace(/\{/g, '(').replace(/\}/g, ')').replace(/\\/g, '/');
     const breaks = new Set(rows.reduce<number[]>((all, n) => [...all, (all.at(-1) ?? 0) + n], []));
     const text = (lit: (i: number) => boolean): Span[] => s.words.flatMap((w, i): Span[] => [
       { text: cased(w[2]), tags: { fill: lit(i) ? look.lit : marked(i) ? look.mark : look.text } },

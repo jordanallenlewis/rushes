@@ -16,7 +16,7 @@ export interface LayCue {
   first?: boolean;
 }
 export interface Reading { min_s: number; max_s: number; max_cps: number; gap_frames: number; fps: number; hold_s: number; chain_s: number; max_late_s: number; flash: number }
-export interface Look { max_chars: number; lines: number; case: string; word: boolean; still: boolean; lit: string | null; mark: string | null; text: string; enter?: { fade: number; tags?: object; rise?: number } }
+export interface Look { max_chars: number; lines: number; case: string; word: boolean; still: boolean; /** `band`, `auto` or `off`: how the step finds where a line stands. */ place?: string; /** The room a line has and the width of each letter, pixels: `letter_widths`. */ wide?: { room: number; each: Record<string, number>; other: number } | null; lit: string | null; mark: string | null; text: string; enter?: { fade: number; tags?: object; rise?: number } }
 export interface Large { w0: number; w1: number; f0: number; f1: number }
 export interface CaptionLay {
   runtime: number | null; restarts?: number[]; pictures?: number[]; cues: LayCue[]; left: { sid: number; src0: number; src1: number; cues: LayCue[] }[];
@@ -30,9 +30,11 @@ export function even(x: number): number {
   const down = Math.floor(x);
   return x - down === 0.5 ? down + (down % 2 === 0 ? 0 : 1) : Math.round(x);
 }
-export const ms3 = (x: number) => even(x * 1000) / 1000;
+/** Python's `round(x, n)`: to the nearest of the number as it is stored, a true half to the even digit. */
+const digits = (x: number, n: number) => (Number.isInteger(x * 1048576) && Math.abs((x * 10 ** n) % 1) === 0.5 ? even(x * 10 ** n) / 10 ** n : Number(x.toFixed(n)));
+export const ms3 = (x: number) => digits(x, 3);
 /** Times are kept to the microsecond: without that, a word on the edge between two frames would fall on either. */
-export const us6 = (x: number) => even(x * 1e6) / 1e6;
+export const us6 = (x: number) => digits(x, 6);
 const plain = (s: string) => s.replace(/[^\p{L}\p{N}_']/gu, '').toLowerCase();
 const textOf = (c: Word[]) => c.map((w) => w[2]).join(' ');
 /** Length as Python counts it. */
@@ -230,6 +232,13 @@ export function litSteps(said: [number, number][], f0: number, f1: number, moved
   }
   if (!steps.length && f1 > f0) steps.push([-1, f0, f1]);
   return { steps, tied };
+}
+
+/** `squeeze`: how narrow (percent) a line is set to fit the picture; undefined when it fits. */
+export function squeezed(text: string, wide: Look['wide']): number | undefined {
+  if (!wide) return undefined;
+  const width = [...text].reduce((a, c) => a + (wide.each[c] ?? wide.other), 0);
+  return width > wide.room ? Math.max(1, Math.floor((100 * wide.room) / width)) : undefined;
 }
 
 // ---- its rows ----

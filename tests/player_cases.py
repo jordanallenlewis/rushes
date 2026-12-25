@@ -50,9 +50,9 @@ def spoken(rng: random.Random, talk: list[str]) -> tuple[list[dict], list[dict]]
     return words, sents
 
 
-def edl_of(words: list[dict], sents: list[dict], edits: dict, start: set[int]) -> dict:
+def edl_of(words: list[dict], sents: list[dict], edits: dict, start: set[int], opening: int | None = None) -> dict:
     """The cut, as far as these cases need one: whole sentences, and single words taken out of them. One that was brought
-    back plays from its first word to its last, as the page plays it."""
+    back plays from its first word to its last, as the page plays it. ``opening``: the sentence the video opens on."""
     kept = sorted((start - set(edits.get("cut") or [])) | set(edits.get("keep") or []))
     out_words = {x for x in edits.get("cut_words") or []}
     ref = lambda w: f"word:main:{round(w['t0'] * 1000)}-{round(w['t1'] * 1000)}"  # noqa: E731
@@ -73,10 +73,15 @@ def edl_of(words: list[dict], sents: list[dict], edits: dict, start: set[int]) -
             else:
                 spans.append([x, y, [sid]])
     pieces, f = [], 0
-    for a, b, sids in spans:
+    if opening in kept:  # the body plays it again
+        s = sents[opening]
+        spans.insert(0, [s["t0"], s["t1"], [opening], True])
+    for a, b, sids, *first in spans:
         n = max(1, round((b - a) * FPS))
         p = {"rush": "main", "src0": round(a, 6), "src1": round(a + n / FPS, 6), "out0": round(f / FPS, 6)}
-        pieces.append(p | {"out1": round((f + n) / FPS, 6), "f0": f, "f1": f + n, "sids": sids})
+        pieces.append(
+            p | {"out1": round((f + n) / FPS, 6), "f0": f, "f1": f + n, "sids": sids} | ({"cold_open": True} if first else {})
+        )
         f += n
     return {
         "engine": "words", "fps": FPS, "out_fps": FPS, "source": "take.mp4", "pieces": pieces, "runtime": pieces[-1]["out1"],
@@ -89,11 +94,13 @@ def edl_of(words: list[dict], sents: list[dict], edits: dict, start: set[int]) -
 class Captions:
     """The captions step on one take: ``state(edits)`` is what the studio gets after it ran."""
 
-    def __init__(self, root: Path, rng: random.Random, start: set[int], talk: list[str] = TALK, **look):
+    def __init__(
+        self, root: Path, rng: random.Random, start: set[int], talk: list[str] = TALK, opening: int | None = None, **look
+    ):
         from rushes.profiles import load
 
         self.words, self.sents = spoken(rng, talk)
-        self.start = start
+        self.start, self.opening = start, opening
         prof = load("talking-head", hardware="cpu")
         prof.values.update({"captions.place": "off", **look})
         root.mkdir(parents=True, exist_ok=True)
@@ -104,7 +111,9 @@ class Captions:
         self.broll: list[dict] = []
 
     def state(self, edits: dict) -> dict:
-        edl = edl_of(self.words, self.sents, edits, self.start)
+        edl = edl_of(self.words, self.sents, edits, self.start, self.opening)
+        if not any(p.get("cold_open") for p in edl["pieces"]):
+            self.opening = None  # which line it opens on next is the cut's choice
         write_artifact(self.ctx.w("edl.json"), "edl", edl)
         (self.ctx.take / "edits.json").write_text(json.dumps({"schema": "rushes.edits/2", **edits}), encoding="utf-8")
         ctx = Ctx(take=self.ctx.take, outdir=self.ctx.outdir, profile=self.ctx.profile)
@@ -112,7 +121,7 @@ class Captions:
         doc = read_artifact(ctx.w("captions.json"), "captions")
         letters = live_plan.captions(ctx.w("captions.ass"), lambda _f, _b: "f", lambda _k: [1000, 900, 300])
         size = int(ctx.p("render.height"))
-        cfg = caption_cfg(ctx, int(ctx.p("render.width")), size) | {"H": size}
+        cfg = caption_cfg(ctx, int(ctx.p("render.width")), size) | {"W": int(ctx.p("render.width")), "H": size}
         letters["lay"] = live_plan.caption_lay(ctx.w("captions.json"), cfg, FPS)
         review = pack(edl, words=self.words, sentences=self.sents, cues=doc["cues"])
         return {"letters": letters, "edl": edl, "pack": review}
@@ -126,11 +135,21 @@ def for_page(state: dict) -> dict:
         "runtime": state["edl"]["runtime"],
         "captions": [keep(c, "id", "rev", "t0", "t1", "text", "src", "word_t0", "long", "row") for c in p["captions"]],
         "cuts": [
-            keep(c, "id", "rev", "f0", "f1", "src0", "src1", "out0", "out1", "sids", "sentences", "words") for c in p["cuts"]
+            keep(c, "id", "rev", "f0", "f1", "src0", "src1", "out0", "out1", "sids", "sentences", "words", "cold_open")
+            for c in p["cuts"]
         ],
         "removed": [keep(r, "id", "rev", "sid", "src0", "src1", "text") for r in p["removed"]],
-        "letters": state["letters"] | {"events": [small(e) for e in state["letters"]["events"]]},
+        "letters": state["letters"]
+        | {"events": [small(e) for e in state["letters"]["events"]], "lay": few(state["letters"]["lay"])},
     }
+
+
+def few(lay: dict) -> dict:
+    """The widths of the letters these words can use, for the size of the file."""
+    if not (wide := lay["look"]["wide"]):
+        return lay
+    each = {c: w for c, w in wide["each"].items() if c.isascii() and (c.isalpha() or c in " .,?'0123456789")}
+    return lay | {"look": lay["look"] | {"wide": wide | {"each": each}}}
 
 
 def small(e: dict) -> dict:
@@ -145,7 +164,7 @@ def small(e: dict) -> dict:
 
 
 def on_screen(letters: dict, frames: int) -> list[list]:
-    """``[from, to, text, the lit word, x, baseline]`` for every stretch of frames that shows one thing."""
+    """``[from, to, text, the lit word, x, baseline, how narrow it is set]`` for every stretch of frames that shows one thing."""
     out: list[list] = []
     lit = (letters["lay"]["look"]["lit"] or "").lower()
     for f in range(frames):
@@ -159,8 +178,8 @@ def on_screen(letters: dict, frames: int) -> list[list]:
                   if lit and (s.get("tags") or {}).get("fill", "").lower() == lit]  # fmt: skip
             head = e["spans"][0].get("tags") or {}
             x, y = (head["move"][2:4]) if "move" in head else head["pos"]
-            now = [text, at[0] if at else -1, x, y]
-        if out and out[-1][2:] == now:
+            now = [text, at[0] if at else -1, x, y, 100 if "t" in head else head.get("fscx", 100)]
+        if now and out and out[-1][1] == f and out[-1][2:] == now:
             out[-1][1] = f + 1
         elif now:
             out.append([f, f + 1, *now])
@@ -181,6 +200,7 @@ def caption_rounds(step: Captions, choose, rounds: int) -> list[dict]:
         decisions = choose(state, n)
         if not decisions:
             break
+        fb.mark_left(log, {"decisions": decisions})  # a new file every time, as the studio writes it
         r = fb.apply(state["pack"], {"decisions": decisions}, edits, log=log)
         log["applied"] += r["applied"]
         edits = r["edits"]
@@ -206,7 +226,7 @@ def random_captions(rng: random.Random, state: dict, many: int, cuts: bool = Fal
         elif p["removed"]:
             out.append(ask(rng.choice(p["removed"]), "reject"))
     for e in rng.sample(caps, min(many, len(caps))):
-        kind = rng.choice(["move", "move", "move", "back", "long", "text", "less", "hide"])
+        kind = rng.choice(["move", "move", "move", "back", "long", "text", "less", "hide", "wordy"])
         long = e["t1"] - e["t0"]
         if kind == "move":
             at = min(max(0.0, e["t0"] + rng.uniform(-2.5, 2.5)), end - 0.3)
@@ -218,6 +238,15 @@ def random_captions(rng: random.Random, state: dict, many: int, cuts: bool = Fal
             out.append(ask(e, hold=round(f / FPS, 3)))
         elif kind == "hide" and len(caps) > 3:
             out.append(ask(e, "reject"))
+        elif kind == "wordy":
+            out.append(
+                ask(
+                    e,
+                    text=" ".join(
+                        rng.choices("a really long correction with far more words than before".split(), k=rng.randint(6, 16))
+                    ),
+                )
+            )
         elif kind == "less" and len(e["text"].split()) > 2:
             said = e["text"].split()
             del said[rng.randrange(len(said))]
@@ -283,6 +312,7 @@ def camera_rounds(step: Camera, choose, rounds: int) -> list[dict]:
         decisions = choose(state, n)
         if not decisions:
             break
+        fb.mark_left(log, {"decisions": decisions})  # a new file every time, as the studio writes it
         r = fb.apply(state["pack"], {"decisions": decisions}, edits, log=log)
         log["applied"] += r["applied"]
         edits = r["edits"]
@@ -333,7 +363,8 @@ def some(seed: int, root: Path, kind: str, many: int, rounds: int = 3) -> list[d
         step: Camera | Captions = Camera(rng, durs, gaps, screens, **more)
         return camera_rounds(step, lambda s, _n: random_moves(rng, s, many), rounds)
     start = set(range(len(TALK))) - {rng.randrange(len(TALK))}
-    step = Captions(root, rng, start, **LOOKS[seed % len(LOOKS)])
+    opening = rng.choice(sorted(start)[2:]) if rng.random() < 0.3 else None
+    step = Captions(root, rng, start, opening=opening, **LOOKS[seed % len(LOOKS)])
     return caption_rounds(step, lambda s, _n: random_captions(rng, s, many, kind == "cuts"), rounds)
 
 

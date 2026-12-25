@@ -343,7 +343,7 @@ def captions(path: Path, fonts: Callable[[str, bool], str], metrics: Callable[[s
 def caption_lay(path: Path, cfg: dict, fps: float) -> dict | None:
     """What the captions were laid out from (``captions.json`` ``lay``) with the rules and the look of a line: the page
     lays a change on it as the step will (ui/src/lib/captionRules.ts). None for captions made before that was kept."""
-    from ..stages.captions import entrance, flash_frames, highlight_mode, line_colours  # noqa: PLC0415
+    from ..stages.captions import entrance, flash_frames, highlight_mode, letter_widths, line_colours  # noqa: PLC0415
 
     try:
         doc = read_artifact(path, "captions")
@@ -358,6 +358,7 @@ def caption_lay(path: Path, cfg: dict, fps: float) -> dict | None:
     into = _tags(tags)
     rise = into.pop("move", [0, 0])[1]
     look = {
+        "place": str(C.get("place", "band")), "wide": letter_widths(C, cfg["brand"], cfg["W"], cfg["H"]),
         "enter": {"fade": fade, "tags": into, "rise": rise},
         "max_chars": int(C["max_chars"]), "lines": int(C["lines"]), "case": str(C.get("case") or "as_spoken"),
         "word": str(C.get("show") or "cue") == "word", "still": mode in ("keywords", "none"),
@@ -590,7 +591,7 @@ class Plans:
         if burn and ass is not None and ass.is_file():
             brand = str(ctx.p("brand_values.font_dir") or "")
             letters = captions(ass, lambda family, bold: self.font(family, bold, brand), self.metrics)
-            if lay := caption_lay(ass.with_name("captions.json"), caption_cfg(ctx, width, height) | {"H": height}, f):
+            if lay := caption_lay(ass.with_name("captions.json"), caption_cfg(ctx, width, height) | {"W": width, "H": height}, f):
                 letters["lay"] = lay
 
         # -- everything laid over the picture

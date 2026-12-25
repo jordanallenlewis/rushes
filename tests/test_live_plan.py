@@ -141,6 +141,23 @@ def test_nothing_to_play_before_there_is_a_cut(sample_run):
     assert Plans().build(ctx_of(sample_run)) == {"state": "none"}
 
 
+def test_the_page_gets_what_the_captions_and_the_moves_were_laid_out_from(sample_run):
+    ctx = ctx_of(sample_run)
+    doc = built(ctx)
+    lay = doc["captions"]["lay"]
+    said = json.loads(ctx.w("captions.json").read_text())
+    assert lay["cues"] == said["lay"]["cues"] and lay["rules"]["flash"] == 8 and lay["look"]["lit"].startswith("#")
+    left = {x["sid"] for x in lay["left"]}
+    kept = set(json.loads(ctx.w("edl.json").read_text())["kept_sentences"])
+    assert left and not left & kept  # the captions of the sentences that are out, for when one comes back
+    assert doc["camera"] == json.loads(ctx.w("moves.json").read_text()).get("lay")
+    # an edit from before that was written down still plays, without a place to lay a change on
+    said.pop("lay")
+    ctx.w("captions.json").write_text(json.dumps(said))
+    old = Plans().build(ctx_of(sample_run))
+    assert old["captions"]["events"] and "lay" not in old["captions"]
+
+
 def test_the_camera_cases_are_what_the_render_does():
     """tests/fixtures/live_moves.json: the studio's own copy of the formula runs the same cases (live-plan.test.ts)."""
     from rushes.render.camera import Seg, rect

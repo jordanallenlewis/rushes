@@ -25,6 +25,8 @@ export interface LivePiece {
   at: number; frames: number; start: number; src0: number; src1: number; runs: [number, number, number, boolean][]; finished?: string;
   /** Set by `changed`: which planned piece it is (null: brought back), and how many of its first frames are cut off. */
   was?: number | null; off?: number;
+  /** Set by `changed`: the line the video opens on, a copy of one that plays again later. */
+  opening?: boolean;
   /** With `was`: where it lies in the mix that was made of the plan, and for how many frames. */
   mixed?: number; kept?: number;
 }
@@ -227,10 +229,20 @@ export function changed(plan: LivePlan, pack: ReviewPack | null, changes: Change
   const cutOf = (p: LivePiece) => pack.cuts.find((c) => near(c.src0, p.src0, 1e-3) && c.f0 === p.at);
   let touched = false;
   let pieces: LivePiece[] = [];
+  const body = pack.cuts.filter((c) => !c.cold_open);
   plan.pieces.forEach((p, i) => {
     const c = cutOf(p);
-    const own = { ...p, was: i, off: 0, mixed: p.at, kept: p.frames };
-    if (c && gone(c.id)) return void (touched = true);
+    const own: LivePiece = { ...p, was: i, off: 0, mixed: p.at, kept: p.frames, ...(c?.cold_open ? { opening: true } : {}) };
+    if (c && !c.cold_open && gone(c.id)) return void (touched = true);
+    if (c?.cold_open) { // a "no" to the copy itself changes nothing (`_map`: the cold_open decision steers it)
+      // it opens on a line of the body, and goes or loses words with it
+      const line = body.filter((x) => x.sids?.some((s) => c.sids?.includes(s)));
+      if (line.some((x) => gone(x.id) || of(x.id)?.words || of(x.id)?.edges)) later.add(OPENING);
+      if (line.length && line.every((x) => gone(x.id))) return void (touched = true);
+      const less = line.reduce((all: LivePiece[], x) => { const out = of(x.id)?.words?.out; return out && !gone(x.id) ? all.flatMap((q) => reworded(q, x, { out }, fps)) : all; }, [own]);
+      if (less.length !== 1 || less[0] !== own) touched = true;
+      return void pieces.push(...less);
+    }
     const { edges, words } = (c && of(c.id)) ?? {};
     if (!c || !(edges || words)) return void pieces.push(own);
     touched = true;
@@ -241,12 +253,12 @@ export function changed(plan: LivePlan, pack: ReviewPack | null, changes: Change
   const lead = plan.pieces.length ? plan.pieces[0].start - plan.pieces[0].src0 * fps : 0;
   for (const r of pack.removed) {
     if (!gone(r.id)) continue; // a rejected removal is a sentence that comes back
-    if (pieces.some((p) => p.src0 <= r.src0 && r.src1 <= p.src1)) continue;
+    if (pieces.some((p) => !p.opening && p.src0 <= r.src0 && r.src1 <= p.src1)) continue;
     touched = true;
     const start = Math.max(0, Math.round(r.src0 * fps + lead));
     const frames = Math.max(1, even((r.src1 - r.src0) * fps));
     const back: LivePiece = { at: 0, frames, start, src0: r.src0, src1: r.src1, runs: [[0, start, frames, false]], was: null, off: 0 };
-    const next = pieces.findIndex((p) => p.src0 >= r.src0);
+    const next = pieces.findIndex((p) => !p.opening && p.src0 >= r.src0);
     pieces = next < 0 ? [...pieces, back] : [...pieces.slice(0, next), back, ...pieces.slice(next)];
   }
   if (touched && pieces.length) {
@@ -285,6 +297,8 @@ export function changed(plan: LivePlan, pack: ReviewPack | null, changes: Change
       }),
       captions: plan.captions && { ...plan.captions, events: plan.captions.events.flatMap(seconds) },
     };
+    if (plan.moves.length || plan.camera?.moves.length) later.add(CAMERA);
+    if (plan.captions && !plan.captions.lay && lay.pieces.some((p) => p.was == null)) later.add(WORDS);
     cutTo = { ...played(plan.pieces, lay.pieces, fps), span, runtime: us6(lay.frames / fps) };
   }
 
@@ -424,6 +438,9 @@ function picturesNow(plan: LivePlan, layers: LiveLayer[], cut: NewCut | null, fp
     .sort((a, b) => a - b);
 }
 
+const CAMERA = 'The camera is planned again for the new cut with the update.';
+const OPENING = 'The line the video opens on is chosen again with the update.';
+const WORDS = 'The captions of the part that came back are added with the update.';
 const CLOSE = 'The close-up beside this move can still change with the update.';
 const SOFT = 'The cut beside this camera move can still be softened with the update.';
 const PATH = 'The slow camera path is planned again with the update.';
