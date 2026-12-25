@@ -56,8 +56,7 @@ def cut_out(rgb: np.ndarray, pieces: int = 1) -> list[Cutout]:
     big = [i + 1 for i in np.argsort(-area) if area[i] > max(SPECK, area.max() * 0.08)] if count > 1 else []
     if len(big) != pieces:
         raise BadPicture(f"it shows {len(big)} separate things, not {pieces}")
-    # the ground's light is taken out of the soft edge
-    front = np.clip((img - (1 - a[..., None]) * bg) / np.maximum(a[..., None], 0.15), 0, 255)
+    front, a = _edge(img, a, bg)
     out = []
     for i in big:
         x, y, w, h = (int(stats[i, k]) for k in (cv2.CC_STAT_LEFT, cv2.CC_STAT_TOP, cv2.CC_STAT_WIDTH, cv2.CC_STAT_HEIGHT))
@@ -66,6 +65,32 @@ def cut_out(rgb: np.ndarray, pieces: int = 1) -> list[Cutout]:
         rgba = np.concatenate([front[s] / 255.0 * own[..., None], own[..., None]], -1).astype(np.float32)
         out.append(Cutout(cv2.copyMakeBorder(rgba, 3, 3, 3, 3, cv2.BORDER_CONSTANT)))
     return out
+
+
+def _edge(img: np.ndarray, a: np.ndarray, bg: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The picture's own colour and how much of each edge point it covers. Along the edge the ground shines through, more
+    than its difference in colour tells, and would be a light line on anything dark: the colour comes from a little
+    further in, and how far the point lies between that and the ground is what it covers."""
+    core = cv2.erode((a > 0.98).astype(np.uint8), np.ones((3, 3), np.uint8), iterations=2)
+    far, near = cv2.distanceTransformWithLabels(1 - core, cv2.DIST_L2, 5, labelType=cv2.DIST_LABEL_PIXEL)
+    at = np.flatnonzero(core)
+    front = np.clip((img - (1 - a[..., None]) * bg) / np.maximum(a[..., None], 0.15), 0, 255)
+    if not len(at):
+        return front, a
+    of = np.zeros(int(near.max()) + 1, np.int64)
+    of[near.ravel()[at]] = at
+    band = (far > 0) & (far < 7) & (a > 0)
+    own = img.reshape(-1, 3)[of[near[band]]]
+    way = own - bg
+    length = (way**2).sum(1)
+    part = np.clip(((img[band] - bg) * way).sum(1) / np.maximum(length, 1), 0, 1)
+    sure = length > 60.0**2  # a pale petal on the pale ground keeps what it had
+    cover = np.where(sure, part, a[band])
+    a, front = a.copy(), front.copy()
+    a[band] = cover
+    clean = np.clip((img[band] - (1 - cover[:, None]) * bg) / np.maximum(cover[:, None], 0.35), 0, 255)
+    front[band] = np.where(sure[:, None], clean, front[band])
+    return front, a
 
 
 def halves(c: Cutout, inside: tuple[float, float, float], seed: int = 1) -> tuple[Cutout, Cutout]:

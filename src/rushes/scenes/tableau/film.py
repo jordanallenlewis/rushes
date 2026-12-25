@@ -1,356 +1,418 @@
-"""Paints a `direct.Set`: the stage in perspective, every cut-out with its shadow, words that belong to the picture."""
+"""Paints a `direct.Set`: the stage, every cut-out with its shadow, and words that belong to the picture.
+
+The shutter is open for half a frame. Instead of painting the whole picture again for each moment of it, every layer is
+painted once and blurred by its own way: the stage and what rests on it along the camera's move, what flies by the mean
+of its moments on a small patch. `Film.truth` is the slow way, for the comparison.
+
+Invariants:
+- The fast picture is the slow one. Test: tests/test_scenes_tableau.py::test_the_fast_picture_is_the_slow_one
+"""
 
 from __future__ import annotations
 
-import functools
 import math
-from dataclasses import dataclass
 
 import cv2
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont
 
+from . import land, letters
 from .cut import Cutout
-from .direct import FAR, FOOT, HORIZON, SKY, Pose, Set, Words, out, settle
+from .direct import FAR, FOOT, GONE_S, HORIZON, SKY, Item, Pose, Set, Steam, Thing, out, seen, settle
+from .look import Look, rgb
 
-LIGHT = (0.55, 0.16)  # which way a shadow falls on the ground, for each unit of height
-MOST = 40  # moments in one frame
-
-
-@dataclass(frozen=True)
-class Look:
-    """What the words and shadows of a style are made of."""
-
-    number: str
-    label: str
-    back: str = ""  # the sheet behind a cut number
-    hatch: bool = False  # drawn with a pen
-    shadow: str = "#2a1608"
-    depth: float = 0.42  # how dark a shadow is
-    font: str = ""
-    small: str = ""
-
-
-def _rgb(c: str) -> np.ndarray:
-    return np.array([int(c[i : i + 2], 16) for i in (1, 3, 5)], np.float32) / 255
+LEAN = (0.55, 0.16)  # which way a shadow falls on the ground, for each unit of height
+OPEN = 0.5  # of a frame
+STEP = 1.3, 1.1  # output pixels between two moments of something that flies: these, and so many for each 1920 of the width
+MOST = 32
+Matrix = np.ndarray
 
 
 class Film:
-    def __init__(self, scene: Set, art: dict[str, Cutout], stage: np.ndarray, look: Look, size: tuple[int, int]):
+    def __init__(self, scene: Set, art: dict[str, Cutout], look: Look, size: tuple[int, int]):
         self.set, self.look, (self.w, self.h) = scene, look, size
         self.k = size[0] / 1920.0
         self.art = art
-        self.levels: dict[str, list[np.ndarray]] = {}
-        self.stage, self.horizon = self._stage(stage)
+        self.levels = {n: _levels(c.rgba) for n, c in art.items()}
+        self.soft = {n: _soft(c.rgba[..., 3]) for n, c in art.items()}
+        self.feet = {n: _foot(c.rgba[..., 3], self.soft[n].shape) for n, c in art.items() if "#" not in n}
+        self.sky = land.sky(look, *size)
+        self.strips = land.strips(look, scene, self.k)
+        self.ground = land.ground(look, self.k)
+        self.words = [letters.parts(w.text, w.size, w.role, look, self.k) for w in scene.words]
         yy, xx = np.mgrid[0 : self.h, 0 : self.w].astype(np.float32)
         r = np.hypot((xx / self.w - 0.5) * 1.05, yy / self.h - 0.47)
-        self.vignette = (1 - 0.34 * np.clip(r - 0.36, 0, 1) ** 1.5)[..., None].astype(np.float32)
-        self.xx = (np.arange(self.w, dtype=np.float32) - self.w / 2) / self.k
-        self.yy = np.arange(self.h, dtype=np.float32) / self.k
-        self.texts = {i: self._word(t) for i, t in enumerate(scene.words)}
+        dim = 1 - 0.34 * np.clip(r - 0.36, 0, 1) ** 1.5
+        self.dim = cv2.merge([(dim * 255 + 0.5).astype(np.uint8)] * 3)
+        tint = 1 - rgb(look.shadow)
+        self.tint = (255 - np.arange(256)[:, None] * tint[None] + 0.5).astype(np.uint8).reshape(256, 1, 3)
 
-    # -------------------------------------------------------------------------------------------- the stage
-    def _stage(self, plate: np.ndarray) -> tuple[np.ndarray, float]:
-        """The setting at working size, its horizon found, with a grain as fine as the output."""
-        img = plate.astype(np.float32) / 255
-        h, w = img.shape[:2]
-        rows = cv2.GaussianBlur(img.mean((1, 2)).reshape(-1, 1), (1, 5), 0).ravel()
-        lo, hi = int(0.40 * h), int(0.72 * h)
-        horizon = (lo + int(np.abs(np.diff(rows[lo:hi])).argmax()) + 1) / h
-        k = 1.12 * self.w / w
-        img = cv2.resize(img, None, fx=k, fy=k, interpolation=cv2.INTER_CUBIC)
-        rng = np.random.default_rng(3)
-        n = rng.normal(0, 1, img.shape[:2]).astype(np.float32)
-        s = max(0.6, 0.5 * self.k)
-        grain = cv2.GaussianBlur(n, (0, 0), 3.2 * s, sigmaY=0.8 * s) * 2.0 + cv2.GaussianBlur(n, (0, 0), 0.7 * s) * 0.8
-        img *= 1 + 0.018 * grain[..., None]
-        return (np.clip(img, 0, 1) * 65535 + 0.5).astype(np.uint16), horizon  # half the room of a float
-
-    def _ground(self, cx: float, z: float) -> np.ndarray:
-        """Sky and hills follow the camera a little, the ground more the nearer it is."""
-        sh, sw = self.stage.shape[:2]
-        zy = 1 + (z - 1) * 0.5
-        y = HORIZON + (self.yy - HORIZON - 6 * (z - 1)) / zy
-        par = np.where(y < HORIZON, FAR, FAR + (1 - FAR) * np.clip((y - HORIZON) / (FOOT - HORIZON), 0, 1.6) ** 0.7)
-        zoom = 1 + (z - 1) * np.where(y < HORIZON, 0.5, 0.5 + 0.5 * np.clip((y - HORIZON) / (FOOT - HORIZON), 0, 1))
-        u = (cx * par[:, None] + self.xx[None] / zoom[:, None] + 1920 * 0.5) * (sw / (1.12 * 1920))
-        above = y / HORIZON * self.horizon * sh
-        below = (self.horizon + (y - HORIZON) / (1080 - HORIZON) * (1 - self.horizon) * 0.97) * sh
-        v = np.where(y < HORIZON, above, below)
-        got = cv2.remap(self.stage, u.astype(np.float32), np.repeat(v[:, None], self.w, 1).astype(np.float32),
-                        cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT_101)  # fmt: skip
-        return cv2.multiply(got, 1 / 65535, dtype=cv2.CV_32F)
-
-    # -------------------------------------------------------------------------------------------- cut-outs
-    def _level(self, art: str, px: float) -> np.ndarray:
-        """The cut-out at a size a little over the wanted one."""
-        if art not in self.levels:
-            row = [self.art[art].rgba]
-            while min(row[-1].shape[:2]) > 24:
-                row.append(cv2.resize(row[-1], None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA))
-            self.levels[art] = row
-        row = self.levels[art]
-        n = 0
-        while n + 1 < len(row) and row[n + 1].shape[0] >= px * 0.98:
-            n += 1
-        return row[n]
-
-    def _shade(self, art: str) -> np.ndarray:
-        return _soft(self, art)
-
-    def _put(self, img: np.ndarray, src: np.ndarray, m: np.ndarray, alpha: float = 1.0, under: float | None = None) -> None:
-        """Lays a premultiplied picture over the frame through the 2 x 3 matrix ``m``."""
-        h, w = src.shape[:2]
+    # -------------------------------------------------------------------------------------------- laying one over another
+    def _bounds(self, m: Matrix, w: int, h: int) -> tuple[int, int, int, int]:
         c = m @ np.array([[0, w, w, 0], [0, 0, h, h], [1, 1, 1, 1]], np.float64)
-        x0, y0 = max(0, math.floor(c[0].min()) - 1), max(0, math.floor(c[1].min()) - 1)
-        x1, y1 = min(self.w, math.ceil(c[0].max()) + 1), min(self.h, math.ceil(c[1].max()) + 1)
+        return math.floor(c[0].min()) - 1, math.floor(c[1].min()) - 1, math.ceil(c[0].max()) + 1, math.ceil(c[1].max()) + 1
+
+    def _inside(self, box: tuple[int, int, int, int], under: float | None = None) -> tuple[int, int, int, int] | None:
+        x0, y0, x1, y1 = max(0, box[0]), max(0, box[1]), min(self.w, box[2]), min(self.h, box[3])
         if under is not None:
             y1 = min(y1, int(under))
-        if x1 - x0 < 1 or y1 - y0 < 1:
+        return (x0, y0, x1, y1) if x1 - x0 >= 1 and y1 - y0 >= 1 else None
+
+    def _put(self, img: np.ndarray, src: np.ndarray, m: Matrix, alpha: float = 1.0, under: float | None = None) -> None:
+        """A premultiplied picture over ``img`` (three channels, or four for a layer) through the 2 x 3 matrix ``m``."""
+        box = self._inside(self._bounds(m, src.shape[1], src.shape[0]), under)
+        if box is not None:
+            got = _warp(src, m, box)
+            if alpha < 1:
+                got = cv2.convertScaleAbs(got, alpha=alpha)
+            _over(img[box[1] : box[3], box[0] : box[2]], got)
+
+    def _darken(self, imgs: list[np.ndarray], src: np.ndarray, m: Matrix, alpha: float) -> None:
+        """A shadow: it only darkens, each picture of ``imgs`` alike."""
+        box = self._inside(self._bounds(m, src.shape[1], src.shape[0]))
+        if box is None or alpha <= 0.004:
             return
-        m = m.copy()
-        m[:, 2] -= (x0, y0)
-        got = cv2.warpAffine(src, m, (x1 - x0, y1 - y0), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT)
-        part = img[y0:y1, x0:x1]
-        if got.ndim == 2:  # a shadow: it only darkens
-            part *= 1 - got[..., None] * alpha * (1 - _rgb(self.look.shadow))
-        else:
-            part *= 1 - got[..., 3:] * alpha
-            part += got[..., :3] * alpha
+        got = cv2.convertScaleAbs(_warp(src, m, box), alpha=alpha)
+        keep = cv2.LUT(cv2.merge([got, got, got]), self.tint)
+        for img in imgs:
+            part = img[box[1] : box[3], box[0] : box[2]]
+            if part.shape[2] == 4:
+                keep = cv2.merge([*cv2.split(keep), np.full(got.shape, 255, np.uint8)])
+            cv2.multiply(part, keep, part, 1 / 255)
 
-    def _view(self, x: float, y: float, cx: float, z: float, par: float = 1.0) -> tuple[float, float, float]:
-        zoom = 1 + (z - 1) * par
-        return (self.w / 2 + (x - cx * par) * zoom * self.k, (HORIZON + (y - HORIZON) * zoom) * self.k, zoom * self.k)
+    # -------------------------------------------------------------------------------------------- the stage
+    def _stage(self, f: float, a: tuple[float, float], b: tuple[float, float]) -> np.ndarray:
+        """Sky, hills and ground, each at its own speed and blurred along it."""
+        (cx, z), far = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2), abs(b[0] - a[0]) * self.k
+        img = self.sky.copy()
+        for s in self.strips:
+            x, y, zoom = seen(s.x + s.drift * f, s.y, cx, z, s.par)
+            r = zoom / land.WIDE
+            m = np.array([[r, 0, x * self.k], [0, r, y * self.k]], np.float64)
+            box = self._inside(self._bounds(m, s.rgba.shape[1], s.rgba.shape[0]))
+            if box is not None:
+                got = _along(_warp(s.rgba, m, box), far * s.par)
+                _over(img[box[1] : box[3], box[0] : box[2]], got)
+        self._ground(img, cx, z, far)
+        return img
 
-    def _shadow(self, img: np.ndarray, art: str, kind: str, p: Pose, cx: float, z: float) -> None:
-        src, pad, unit = self._shade(art)
-        h, w = src.shape[:2]
-        x, y, k = self._view(p.x, p.ground, cx, z)
-        s = p.h * k / unit
+    def _ground(self, img: np.ndarray, cx: float, z: float, far: float) -> None:
+        """The ground lies flat: the nearer a row, the faster it goes by."""
+        top = math.floor(HORIZON * self.k)
+        h, k = self.h - top, self.k
+        slope = (1 - FAR) / (FOOT - HORIZON)
+
+        def spot(x: float, row: float) -> tuple[float, float]:
+            """Where a point of the picture is on the ground's sheet."""
+            y = (row + top) / k
+            near = FAR + slope * (y - HORIZON)
+            zoom = 1 + (z - 1) * near
+            return ((cx * near + (x / k - 960) / zoom) * k, max(0.0, (y - HORIZON) / zoom) * k)
+
+        w = self.w
+        n = self.ground.shape[1]
+        at = [(0, 0), (w, 0), (0, h), (w, h)]
+        to = np.float32([spot(*p) for p in at])
+        to[:, 0] -= math.floor(to[0, 0] / n) * n
+        m = cv2.getPerspectiveTransform(np.float32(at), to)
+        got = cv2.warpPerspective(
+            self.ground, m, (w, h), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_WRAP
+        )
+        if far * FAR >= 1:
+            wide = [_odd(far * (FAR + slope * (y / k))) for y in range(h)]
+            y = 0
+            while y < h:
+                e = y
+                while e < h and wide[e] == wide[y]:
+                    e += 1
+                got[y:e] = cv2.blur(got[y:e], (wide[y], 1), borderType=cv2.BORDER_REFLECT_101)
+                y = e
+        img[top:] = got
+
+    # -------------------------------------------------------------------------------------------- shadows and cut-outs
+    def _shadow(self, imgs: list[np.ndarray], art: str, kind: str, p: Pose, cx: float, z: float) -> None:
+        src = self.soft[art]
+        h, w = src.shape
+        x, y, zoom = seen(p.x, p.ground, cx, z)
+        x, y, k = x * self.k, y * self.k, zoom * self.k
+        s = p.h * k / SOFT
         if kind == "item":
             far = min(1.0, p.lift / 420.0)
             s *= 1.0 + 0.25 * far
             a = math.radians(p.turn)
             c, n = math.cos(a) * s, math.sin(a) * s
-            # turned, then pressed flat on the ground
-            m = np.array([[c, -n, 0], [n * 0.72, c * 0.72, 0]], np.float64)
-            m[:, 2] = np.array([x + (0.10 * p.h + 0.45 * p.lift) * k, y - 0.40 * p.h * k + 0.13 * p.h * k]) - m[:, :2] @ (
-                w / 2,
-                h / 2,
-            )
-            self._put(img, src, m, self.look.depth * 1.25 * (1 - far) ** 1.5 * p.alpha)
+            m = np.array([[c, -n, 0], [n * 0.72, c * 0.72, 0]], np.float64)  # turned, then pressed flat on the ground
+            m[:, 2] = np.array([x + (0.10 * p.h + 0.45 * p.lift) * k, y - 0.27 * p.h * k]) - m[:, :2] @ (w / 2, h / 2)
+            self._darken(imgs, src, m, self.look.depth * 1.25 * (1 - far) ** 1.5 * p.dark)
             return
         # what stands throws a long shadow along the ground, and a dark one where it touches it
-        lift = max(0.0, 1 - p.lift / 300.0)
-        lean = LIGHT[0] * p.sy
-        flat = -LIGHT[1] * p.sy
-        foot = h - pad
-        a = math.radians(p.turn)
-        m = np.array([[s * p.sx, -lean * s * -1, 0], [0, flat * s * -1, 0]], np.float64)
-        m[0, 1] = -lean * s
-        m[1, 1] = -flat * s
-        m[:, 2] = np.array([x + math.sin(a) * 0.1 * p.h * k, y - 6 * k]) - m[:, :2] @ (w / 2, foot)
-        m = m if flat else m
-        self._put(img, src, m, self.look.depth * 0.8 * lift * p.alpha)
+        near = max(0.0, 1 - p.lift / 300.0)
+        foot = h - EDGE
+        m = np.array([[s * p.sx, -LEAN[0] * p.sy * s, 0], [0, LEAN[1] * p.sy * s, 0]], np.float64)
+        m[:, 2] = np.array([x + math.sin(math.radians(p.turn)) * 0.1 * p.h * k, y - 6 * k]) - m[:, :2] @ (w / 2, foot)
+        self._darken(imgs, src, m, self.look.depth * 0.8 * near)
         m = np.array([[s * p.sx * 0.94, 0, 0], [0, s * 0.055, 0]], np.float64)
-        m[:, 2] = np.array([x + 4 * k, y + 3 * k]) - m[:, :2] @ (w / 2, foot - 0.40 * (h - 2 * pad))
-        self._put(img, _foot(self, art), m, self.look.depth * 1.5 * lift * p.alpha)
+        m[:, 2] = np.array([x + 4 * k, y + 3 * k]) - m[:, :2] @ (w / 2, foot - 0.40 * (h - 2 * EDGE))
+        self._darken(imgs, self.feet[art], m, self.look.depth * 1.5 * near)
 
-    def _thing(self, img: np.ndarray, art: str, kind: str, p: Pose, cx: float, z: float, sway: float, t: float) -> None:
-        x, y, k = self._view(p.x, p.y, cx, z)
-        src = self._level(art, p.h * k)
-        h, w = src.shape[:2]
+    def _place(self, th: Thing, p: Pose, cx: float, z: float, t: float) -> tuple[int, Matrix, float | None]:
+        """Which size of the cut-out is used, the way it is laid down, and the line under which it is hidden."""
+        x, y, zoom = seen(p.x, p.y, cx, z)
+        x, y, k = x * self.k, y * self.k, zoom * self.k
+        row = self.levels[th.art]
+        n = 0
+        while n + 1 < len(row) and row[n + 1].shape[0] >= p.h * k * 0.98:
+            n += 1
+        h, w = row[n].shape[:2]
         s = p.h * k / h
         a = math.radians(p.turn)
-        c, n = math.cos(a), math.sin(a)
-        anchor = (w / 2, h / 2) if kind == "item" else (w / 2, h)
-        if kind == "item":
-            y -= 0.40 * p.h * k
-        m = np.array([[c * s * p.sx, -n * s * p.sy, 0], [n * s * p.sx, c * s * p.sy, 0]], np.float64)
-        if sway:  # the whole picture leans in a light wind, its top the most
-            m[0, 1] += -sway * s * 0.012 * (math.sin(2 * math.pi * t / 3.4) + 0.4 * math.sin(2 * math.pi * t / 1.9 + 1))
-        m[:, 2] = np.array([x, y]) - m[:, :2] @ anchor
-        under = None if p.under is None else self._view(p.x, p.under, cx, z)[1] + 0.05 * p.h * k
-        self._put(img, src, m, p.alpha, under)
+        c, q = math.cos(a), math.sin(a)
+        m = np.array([[c * s * p.sx, -q * s * p.sy, 0], [q * s * p.sx, c * s * p.sy, 0]], np.float64)
+        if th.sway:  # it leans in a light wind, its top the most
+            m[0, 1] -= th.sway * s * 0.012 * (math.sin(2 * math.pi * t / 3.4) + 0.4 * math.sin(2 * math.pi * t / 1.9 + 1))
+        item = th.kind == "item"
+        m[:, 2] = np.array([x, y - (0.40 * p.h * k if item else 0)]) - m[:, :2] @ (w / 2, h / 2 if item else h)
+        return n, m, None if p.under is None else (seen(p.x, p.under, cx, z)[1] * self.k + 0.05 * p.h * k)
 
-    # -------------------------------------------------------------------------------------------- words
-    def _word(self, t: Words) -> list[tuple[np.ndarray, np.ndarray, float, float, float]]:
-        """Each letter of a number, each word of a label: its picture, its shadow, where it stands and its size."""
-        up = 1.25 * self.k
-        big = t.role == "number"
-        face = self.look.font if big else self.look.small
-        probe = ImageFont.truetype(face, 1000)
-        cap = -probe.getbbox("H", anchor="ls")[1]
-        font = ImageFont.truetype(face, round(t.size * up * 1000 / cap))
-        parts = list(t.text) if big else [w + " " for w in t.text.split()]
-        made, x = [], 0.0
-        pad = round(34 * up)
-        for i, part in enumerate(parts):
-            l, a, r, b = font.getbbox(part.rstrip() or part, anchor="ls")
-            size = (max(1, r - l) + 2 * pad, max(1, b - a) + 2 * pad)
-            mask = Image.new("L", size, 0)
-            ImageDraw.Draw(mask).text((pad - l, pad - a), part.rstrip() or part, font=font, fill=255, anchor="ls")
-            m = np.asarray(mask, np.float32) / 255
-            made.append((*self._letter(m, big, i, up), x + (l - pad) / up, (a - pad) / up, up))
-            x += (font.getlength(part)) / up + (0.012 * t.size if big else 0)
-        return made
-
-    def _letter(self, m: np.ndarray, big: bool, i: int, up: float) -> tuple[np.ndarray, np.ndarray]:
-        look = self.look
-        h, w = m.shape
-        rng = np.random.default_rng(40 + i)
-        noise = rng.normal(0, 1, (h, w)).astype(np.float32)
-        s = max(0.6, 0.5 * up)
-        fibre = cv2.GaussianBlur(noise, (0, 0), 3 * s, sigmaY=0.8 * s) * 2 + cv2.GaussianBlur(noise, (0, 0), 0.8 * s)
-        ink = _rgb(look.number if big else look.label)
-        if look.hatch:
-            yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
-            inner = cv2.erode(m, np.ones((3, 3), np.uint8), iterations=max(1, round(2.6 * up)))
-            wave = np.sin((yy + 0.35 * xx) * 2 * math.pi / (7.5 * up) + 0.35 * fibre)
-            heavy = -0.55 + 1.25 * np.clip((yy / h - 0.2) * 0.9 + (xx / w - 0.3) * 0.5, 0, 1)
-            line = np.clip((wave + heavy) * 1.5 * up + 0.5, 0, 1)
-            fill = ink[None, None] * (1 + 0.05 * fibre[..., None])
-            fill = fill * (1 - 0.62 * (line * inner)[..., None]) if big else fill
-            edge = (m - inner)[..., None] if big else 0.0
-            rgb = fill * (1 - edge) + _rgb(look.label) * edge
-            a = m
-        else:
-            soft = cv2.GaussianBlur(m, (0, 0), 1.6 * up)
-            gx, gy = cv2.Sobel(soft, cv2.CV_32F, 1, 0) * up, cv2.Sobel(soft, cv2.CV_32F, 0, 1) * up
-            lit = np.clip((gx + gy) * 0.55, -0.5, 0.6)  # its edge takes the light from the upper left
-            rgb = ink[None, None] * (1 + 0.055 * fibre[..., None]) + (0.42 * lit)[..., None] * (1.0 if big else 0.4)
-            a = m
-            if big and look.back:
-                n = max(1, round(7 * up))
-                wide = cv2.dilate(m, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * n + 1, 2 * n + 1)))
-                drop = cv2.GaussianBlur(np.roll(m, (round(5 * up), round(5 * up)), (0, 1)), (0, 0), 3.5 * up)
-                under = _rgb(look.back)[None, None] * (1 + 0.05 * fibre[..., None]) * (1 - 0.55 * drop[..., None])
-                rgb = rgb * m[..., None] + under * (1 - m[..., None])
-                a = np.maximum(m, wide)
-        rgba = np.concatenate([np.clip(rgb, 0, 1) * a[..., None], a[..., None]], -1).astype(np.float32)
-        near = cv2.GaussianBlur(a, (0, 0), 3.0 * up)
-        far = cv2.GaussianBlur(a, (0, 0), 10.0 * up)
-        return rgba, (0.55 * near + 0.45 * far).astype(np.float32)
-
-    def _write(self, img: np.ndarray, i: int, t: float, cx: float, z: float) -> None:
-        word = self.set.words[i]
-        gone = 1 - (t - word.until) / (0.22 * self.set.fps)
-        if t < word.f - 0.5 or gone <= 0:
+    def _moving(self, img: np.ndarray, th: Thing, f: float, open_: float, n: int) -> None:
+        """The mean of ``n`` moments of one thing, over ``img``."""
+        rows = []
+        for i in range(n):
+            t = f + open_ * (i + 0.5) / n
+            if (p := th.pose(t)) is not None and p.h >= 1:
+                rows.append(self._place(th, p, *self.set.camera(t), t / self.set.fps))
+        if not rows:
             return
+        if len(rows) == n == 1:
+            self._put(img, self.levels[th.art][rows[0][0]], rows[0][1], under=rows[0][2])
+            return
+        level = min(r[0] for r in rows)
+        src = self.levels[th.art][level]
+        ms = []
+        for got, m, _ in rows:  # all from one size of it
+            m = m.copy()
+            m[:, :2] *= np.array(
+                [self.levels[th.art][got].shape[1] / src.shape[1], self.levels[th.art][got].shape[0] / src.shape[0]]
+            )
+            ms.append(m)
+        boxes = np.array([self._bounds(m, src.shape[1], src.shape[0]) for m in ms])
+        box = self._inside((*boxes[:, :2].min(0).tolist(), *boxes[:, 2:].max(0).tolist()))  # type: ignore[arg-type]
+        if box is None:
+            return
+        total = np.zeros((box[3] - box[1], box[2] - box[0], 4), np.uint16)
+        for m, (_, _, under) in zip(ms, rows):
+            got = _warp(src, m, box)
+            if under is not None:
+                got[max(0, int(under) - box[1]) :] = 0
+            cv2.add(total, got, total, dtype=cv2.CV_16U)
+        _over(img[box[1] : box[3], box[0] : box[2]], cv2.convertScaleAbs(total, alpha=1 / n))
+
+    # -------------------------------------------------------------------------------------------- words and steam
+    def _write(self, img: np.ndarray, i: int, t: float, cx: float, z: float) -> bool:
+        """The words as they are at ``t``; whether they are in the picture."""
+        word, look, fps = self.set.words[i], self.look, self.set.fps
+        gone = 1 - (t - word.until) / (GONE_S * fps)
+        if t < word.f - 0.5 or gone <= 0:
+            return False
         big = word.role == "number"
-        for n, (rgba, shade, dx, dy, up) in enumerate(self.texts[i]):
-            u = (t - word.f + 0.5 - n * (0.8 if big else 1.6)) / (0.20 * self.set.fps)
+        for n, part in enumerate(self.words[i]):
+            u = (t - word.f + 0.5 - n * (0.8 if big else 1.6)) / (0.20 * fps)
             if u <= 0:
                 continue
-            g = settle(u, 1.5)
-            x, y, k = self._view(word.x + dx, word.y + dy, cx, z, SKY)
-            h, w = rgba.shape[:2]
-            s = k / up * (0.55 + 0.45 * g)
+            x, y, zoom = seen(word.x + part.x, word.y + part.y, cx, z, SKY)
+            x, y, k = x * self.k, y * self.k, zoom * self.k
+            h, w = part.rgba.shape[:2]
+            s = k / part.up * (0.55 + 0.45 * settle(u, 1.5))
             a = math.radians((1 - out(u)) * (-14 if n % 2 else 11)) if big else 0.0
             c, q = math.cos(a) * s, math.sin(a) * s
             m = np.array([[c, -q, 0], [q, c, 0]], np.float64)
-            mid = np.array([x + w / up * k / 2, y + h / up * k / 2 + (1 - out(u)) * 46 * k])
-            m[:, 2] = mid - m[:, :2] @ (w / 2, h / 2)
+            m[:, 2] = np.array([x + w / part.up * k / 2, y + h / part.up * k / 2 + (1 - out(u)) * 46 * k]) - m[:, :2] @ (
+                w / 2,
+                h / 2,
+            )
             fade = min(1.0, u * 2.5, gone)
-            if not self.look.hatch:  # it hangs a little before the sky
+            if not look.pen:  # it hangs a little before the sky
                 d = m.copy()
-                off = (7 if big else 2.5) + 26 * (1 - out(u))
+                off = (3.0 + 4.0 * min(1.0, word.size / 200)) + 26 * (1 - out(u))
                 d[:, 2] += (off * k, 1.25 * off * k)
-                self._put(img, shade, d, 0.62 * self.look.depth / 0.42 * fade * (1.0 if big else 0.55))
-            self._put(img, rgba, m, fade)
+                if img.shape[2] == 3:
+                    self._darken([img], part.shade, d, 0.62 * fade)
+                else:  # on a layer of its own the shadow is a dark film
+                    film = [cv2.convertScaleAbs(part.shade, alpha=float(v)) for v in rgb(look.shadow)]
+                    self._put(img, cv2.merge([*film, part.shade]), d, 0.62 * fade)
+            self._put(img, part.rgba, m, fade)
+        return True
+
+    def _steam(self, img: np.ndarray, s: Steam, t: float, cx: float, z: float) -> None:
+        """Three slow curls over something hot."""
+        age = (t - s.f) / self.set.fps
+        if age <= 0:
+            return
+        k = self.k
+        x, y, zoom = seen(s.x, s.y, cx, z)
+        half, high = round(170 * zoom * k), round((s.high + 30) * zoom * k)
+        a = np.zeros((high, 2 * half), np.uint8)
+        k *= zoom
+        for i, (dx, tall, wide) in enumerate(((-62, 0.74, 10), (4, 1.0, 13), (66, 0.66, 9))):
+            grown = out((age - 0.16 * i) / 0.9)
+            if grown <= 0:
+                continue
+            v = np.linspace(0, grown, 40)
+            side = dx + (8 + 24 * v) * np.sin(2 * math.pi * (1.15 * v - 0.42 * age) + 1.7 * i) * np.minimum(1, v * 3)
+            thick = wide * np.sin(math.pi * np.clip(v / max(grown, 1e-3), 0, 1)) ** 0.7
+            yy = high - 6 * k - v * tall * s.high * k
+            mid = half + side * k
+            if self.look.pen:
+                p = np.stack([mid, yy], 1)
+                cv2.polylines(a, [np.int32(p * 16)], False, 190, max(1, round(2.0 * k)), cv2.LINE_AA, 4)
+            else:
+                p = np.concatenate([np.stack([mid - thick * k, yy], 1), np.stack([mid + thick * k, yy], 1)[::-1]])
+                cv2.fillPoly(a, [np.int32(p * 16)], 235, cv2.LINE_AA, 4)
+        m = np.array([[1, 0, x * self.k - half], [0, 1, y * self.k - high + 6 * k]], np.float64)
+        if not self.look.pen:
+            d = m.copy()
+            d[:, 2] += (4 * k, 5 * k)
+            self._darken([img], cv2.GaussianBlur(a, (0, 0), 4 * k), d, 0.30)
+        colour = rgb(self.look.line if self.look.pen else self.look.cloud)
+        self._put(img, cv2.merge([*(cv2.convertScaleAbs(a, alpha=float(c)) for c in colour), a]), m)
 
     # -------------------------------------------------------------------------------------------- a frame
-    def moment(self, t: float, base: np.ndarray | None = None, going: frozenset[int] | None = None) -> np.ndarray:
-        """What is seen at ``t``. With ``going`` alone: all but those things, only their shadows. With ``base`` as well:
-        those things and the words, over it."""
-        cx, z = self.set.camera(t)
-        there = []
+    def paint(self, f: float, open_: float = OPEN) -> np.ndarray:
+        """The picture while the shutter is open from ``f`` on for ``open_`` of a frame."""
+        a, b, (cx, z) = self.set.camera(f), self.set.camera(f + open_), self.set.camera(f + open_ / 2)
+        mid, second = f + open_ / 2, (f + open_ / 2) / self.set.fps
+        far = abs(b[0] - a[0]) * self.k * z
+        img = self._stage(mid, a, b)
+        there: list[tuple[Thing, Pose, int]] = []
         for th in self.set.things:
-            if base is not None and going is not None and th.key not in going:
-                continue
-            p = th.pose(t)
+            p = th.pose(mid) or th.pose(f + open_)
             if p is None or p.h < 1:
                 continue
-            wide, high = self.art[th.art].shape
-            if abs((p.x - cx) * z) <= 960 + 1.6 * p.h * max(1.0, wide / high):
-                there.append((th.row, th.key, th, p))
-        there.sort(key=lambda r: r[:2])
-        second = t / self.set.fps
-        if base is None:
-            img = self._ground(cx, z)
-            for _, _, th, p in there:
-                if th.kind == "stand" or p.lift > 0:
-                    self._shadow(img, th.art, th.kind, p, cx, z)
-            for _, key, th, p in there:
-                if p.lift <= 0 and (going is None or key not in going):
-                    if th.kind == "item":
-                        self._shadow(img, th.art, th.kind, p, cx, z)
-                    self._thing(img, th.art, th.kind, p, cx, z, th.sway, second)
-            if going is not None:
-                return img
-        else:
-            img = base.copy()
-        for _, _, th, p in there:
-            if p.lift > 0 or base is not None:
-                self._thing(img, th.art, th.kind, p, cx, z, th.sway, second)
-        for i in range(len(self.set.words)):  # last: nothing ever passes before a word
-            self._write(img, i, t, cx, z)
+            aspect = self.art[th.art].shape[0] / self.art[th.art].shape[1]
+            if abs((p.x - cx) * z) <= 960 + 1.6 * p.h * max(1.0, aspect):
+                there.append((th, p, self._speed(th, f, open_, a, b)))
+        there.sort(key=lambda r: (r[0].row, r[0].key))
+        fast = far >= 1.0
+        floor = np.full((self.h, self.w, 3), 255, np.uint8) if fast else img  # what the shadows leave of the light
+        for th, p, _ in there:
+            if th.kind == "stand" or p.lift > 0:
+                self._shadow([floor], th.art, th.kind, p, cx, z)
+        layer: np.ndarray | None = None
+        flat = [th for th in there if th[1].lift <= 0]
+        if fast:  # all shadows of what rests, on the ground at once
+            for th, p, _ in flat:
+                if th.kind == "item":
+                    self._shadow([floor], th.art, th.kind, p, cx, z)
+            top = round((HORIZON - 260) * self.k)
+            cv2.multiply(img[top:], _along(floor[top:], far), img[top:], 1 / 255)
+        for th, p, n in flat:
+            if n > 1 and not (fast and isinstance(th.pose, Item)):
+                if layer is not None:
+                    _over(img, _along(layer, far))
+                    layer = None
+                self._moving(img, th, f, open_, n)
+                continue
+            if fast and layer is None:
+                layer = np.zeros((self.h, self.w, 4), np.uint8)
+            to = img if layer is None else layer
+            if th.kind == "item":
+                self._shadow([to], th.art, th.kind, p, cx, z)
+            level, m, under = self._place(th, p, cx, z, second)
+            self._put(to, self.levels[th.art][level], m, under=under)
+        if layer is not None:
+            _over(img, _along(layer, far))
+        for s in self.set.steam:
+            self._steam(img, s, mid, cx, z)
+        for th, p, n in there:
+            if p.lift > 0:
+                self._moving(img, th, f, open_, n)
+        self._text(img, mid, cx, z, far * SKY if fast else 0.0)
+        cv2.multiply(img, self.dim, img, 1 / 255)
         return img
 
-    def going(self, f: float) -> frozenset[int] | None:
-        """The things that move during a frame, when all else, the camera too, is at rest; none when it is not."""
-        (x0, z0), (x1, z1) = self.set.camera(f), self.set.camera(f + 0.5)
-        if (abs(x1 - x0) + 960 * abs(z1 - z0)) * self.k > 0.8:
-            return None
-        keys = set()
-        for th in self.set.things:
-            a, b = th.pose(f), th.pose(f + 0.5)
-            if a != b or (a is not None and a.lift > 0):
-                if th.kind == "stand":
-                    return None
-                keys.add(th.key)
-        return frozenset(keys)
+    def _text(self, img: np.ndarray, t: float, cx: float, z: float, far: float) -> None:
+        if far < 1:
+            for i in range(len(self.words)):
+                self._write(img, i, t, cx, z)
+            return
+        layer = np.zeros((self.h, self.w, 4), np.uint8)
+        if any([self._write(layer, i, t, cx, z) for i in range(len(self.words))]):
+            end = round(HORIZON * self.k)  # words hang in the sky
+            _over(img[:end], _along(layer[:end], far))
 
-    def moments(self, f: float) -> int:
-        """How often a frame is looked at: as fast as its fastest thing goes, over half a frame."""
-        (x0, z0), (x1, z1) = self.set.camera(f), self.set.camera(f + 0.5)
-        far = abs(x1 - x0) + 960 * abs(z1 - z0)
-        for th in self.set.things:
-            a, b = th.pose(f), th.pose(f + 0.5)
-            if a is not None and b is not None and abs(a.x - x0) < 1200:
-                far = max(far, math.hypot(b.x - a.x - (x1 - x0), b.y - a.y), abs(b.turn - a.turn) / 57.3 * 0.5 * a.h)
-        return int(min(MOST, max(1, math.ceil(far * self.k / 5.0))))
+    def _speed(self, th: Thing, f: float, open_: float, a: tuple[float, float], b: tuple[float, float]) -> int:
+        """How many moments of it make its blur."""
+        if open_ <= 0:
+            return 1
+        p, q = th.pose(f), th.pose(f + open_)
+        if p is None or q is None:
+            return 6
+        if p == q and abs(b[0] - a[0]) * self.k < 1:
+            return 1
+        (x0, y0, z0), (x1, y1, z1) = seen(p.x, p.y, *a), seen(q.x, q.y, *b)
+        far = math.hypot(x1 - x0, y1 - y0) + 0.5 * abs(q.h * z1 - p.h * z0) + abs(math.radians(q.turn - p.turn)) * 0.5 * q.h
+        return int(min(MOST, max(1, math.ceil(far * self.k / (STEP[0] + STEP[1] * self.k)))))
 
     def frame(self, f: int) -> np.ndarray:
-        n = self.moments(f)
-        going = self.going(f) if n > 2 else None
-        base = None if going is None else self.moment(f + 0.25, going=going)
-        img = self.moment(f + 0.0, base, going) if base is not None else self.moment(f + 0.0)
-        for i in range(1, n):
-            img += self.moment(f + 0.5 * i / n, base, going if base is not None else None)
-        img *= self.vignette * (255 / n)
-        img += np.random.default_rng(f).random((self.h, self.w, 1), np.float32)
-        return np.clip(img, 0, 255, out=img).astype(np.uint8)
+        return self.paint(float(f))
+
+    def truth(self, f: int, n: int = 48) -> np.ndarray:
+        """The same frame the slow way: the mean of ``n`` whole pictures."""
+        total = np.zeros((self.h, self.w, 3), np.float32)
+        for i in range(n):
+            total += self.paint(f + OPEN * (i + 0.5) / n, 0.0)
+        return (total / n + 0.5).astype(np.uint8)
 
 
-@functools.lru_cache(maxsize=128)
-def _soft(film: Film, art: str) -> tuple[np.ndarray, int, float]:
-    """A blurred silhouette, its margin, and the height of the picture in it."""
-    a = film.art[art].rgba[..., 3]
-    s = 220.0 / a.shape[0]
+SOFT, EDGE = 220.0, 26  # the height of a silhouette for shadows, and its margin
+
+
+def _odd(v: float) -> int:
+    return 2 * int(v / 2 + 0.25) + 1
+
+
+def _along(img: np.ndarray, far: float) -> np.ndarray:
+    """Blurred over ``far`` pixels from side to side."""
+    n = _odd(far)
+    return img if n < 3 else cv2.blur(img, (n, 1), borderType=cv2.BORDER_REPLICATE)
+
+
+def _warp(src: np.ndarray, m: Matrix, box: tuple[int, int, int, int]) -> np.ndarray:
+    m = m.copy()
+    m[:, 2] -= box[:2]
+    size = (box[2] - box[0], box[3] - box[1])
+    return cv2.warpAffine(src, m, size, flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT)
+
+
+def _over(part: np.ndarray, got: np.ndarray) -> None:
+    """The premultiplied ``got`` over ``part``, in place."""
+    rest = cv2.bitwise_not(got[..., 3])
+    if part.shape[2] == 4:
+        cv2.multiply(part, cv2.merge([rest, rest, rest, rest]), part, 1 / 255)
+        cv2.add(part, got, part)
+    else:
+        cv2.multiply(part, cv2.merge([rest, rest, rest]), part, 1 / 255)
+        cv2.add(part, cv2.cvtColor(got, cv2.COLOR_BGRA2BGR), part)
+
+
+def _levels(rgba: np.ndarray) -> list[np.ndarray]:
+    row = [rgba]
+    while min(row[-1].shape[:2]) > 24:
+        row.append(cv2.resize(row[-1], None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA))
+    return [r if r.dtype == np.uint8 else (r * 255 + 0.5).astype(np.uint8) for r in row]
+
+
+def _soft(a: np.ndarray) -> np.ndarray:
+    """A blurred silhouette with a margin."""
+    s = SOFT / a.shape[0]
     a = cv2.resize(a, None, fx=s, fy=s, interpolation=cv2.INTER_AREA)
-    pad = 26
-    a = cv2.copyMakeBorder(a, pad, pad, pad, pad, cv2.BORDER_CONSTANT)
-    return cv2.GaussianBlur(a, (0, 0), 7.0), pad, 220.0
+    a = cv2.copyMakeBorder(a, EDGE, EDGE, EDGE, EDGE, cv2.BORDER_CONSTANT)
+    return (cv2.GaussianBlur(a, (0, 0), 7.0) * 255 + 0.5).astype(np.uint8)
 
 
-@functools.lru_cache(maxsize=128)
-def _foot(film: Film, art: str) -> np.ndarray:
+def _foot(a: np.ndarray, shape: tuple[int, int]) -> np.ndarray:
     """The part of the silhouette near the ground, drawn up to a whole height: the dark line of contact."""
-    src, pad, _ = _soft(film, art)
-    a = film.art[art].rgba[..., 3]
     low = a[int(0.94 * a.shape[0]) :].max(0)
-    row = cv2.resize(low.reshape(1, -1), (src.shape[1] - 2 * pad, 1), interpolation=cv2.INTER_AREA)
-    m = np.zeros_like(src)
-    m[pad + 40 : -pad - 40, pad:-pad] = row
-    return cv2.GaussianBlur(m, (0, 0), 16.0, sigmaY=30.0) * 1.0
+    m = np.zeros(shape, np.float32)
+    row = cv2.resize(low.reshape(1, -1), (shape[1] - 2 * EDGE, 1), interpolation=cv2.INTER_AREA)
+    m[EDGE + 40 : -EDGE - 40, EDGE:-EDGE] = row
+    return (cv2.GaussianBlur(m, (0, 0), 16.0, sigmaY=30.0) * 255 + 0.5).astype(np.uint8)
