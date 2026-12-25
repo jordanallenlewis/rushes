@@ -1,0 +1,56 @@
+import pytest
+
+from rushes.scenes import say
+from tests.scene_words import timed
+
+
+def amounts(text):
+    return [x for x in say.found(timed(text)) if isinstance(x, say.Amount)]
+
+
+@pytest.mark.parametrize(
+    ("text", "value"),
+    [
+        ("It makes ten thousand acorns a year.", 10_000),
+        ("It takes a hundred and fifty thousand dollars.", 150_000),
+        ("We drove 1,250 miles.", 1250),
+        ("It holds twenty four eggs.", 24),
+        ("There were two and a half billion people.", 2.5e9),
+        ("We walked three and a half miles.", 3.5),
+    ],
+)
+def test_numbers_as_said(text, value):
+    (got,) = amounts(text)
+    assert got.size == value
+
+
+@pytest.mark.parametrize(
+    "text", ["It is not a hundred miles.", "It is between twenty and thirty miles.", "It took 5 to 10 days."]
+)
+def test_what_is_not_a_number(text):
+    assert amounts(text) == []
+
+
+def test_a_verb_is_not_a_thing():
+    assert [x.icon for x in say.found(timed("The heart pumps it round.")) if isinstance(x, say.Thing)] == ["heart"]
+
+
+def test_a_label_is_the_speakers_noun_phrase():
+    words = timed("It makes up only two percent of your weight.")
+    a = next(x for x in say.found(words) if isinstance(x, say.Amount))
+    assert [w.text for w in words[a.label[0] : a.label[1] + 1]] == ["of", "your", "weight."]
+    words = timed("The coffee tree stands where three adults sleep.")
+    tree, bed = (
+        [x for x in say.found(words) if isinstance(x, say.Thing)][0],
+        next(t for i in range(len(words)) if (t := say.thing(words, i)) and t.icon == "bed"),
+    )
+    assert say.phrase(words, tree) == (1, 2) and say.phrase(words, bed) is None
+
+
+def test_a_counted_thing_keeps_both_its_words():
+    (a,) = amounts("About a hundred lightning bolts strike every second.")
+    assert a.label and a.label[1] - a.label[0] == 1
+    for text in ("One in five people reads on a screen.", "One cow drinks a lot.", "Forty percent of the team leaves early."):
+        assert all(
+            x.label is None or text.split()[x.label[1]] in ("people", "cow", "team") for x in amounts(text)
+        )  # a verb is no label

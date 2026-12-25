@@ -214,9 +214,37 @@ def test_an_interview_whose_light_changes_matches_across_the_cut(tmp_path, ctx_f
     assert steps["off"] > 25 and steps["match"] < 5
     assert gates == {"off": False, "match": True}
     stretches = doc["exposure"]["roles"]["main"]["stretches"]
-    assert stretches[0]["start"][0] > 0 and max(abs(s["start"][0]) for s in stretches) <= 0.9  # recorded and bounded
+    # Subject and room are darker by the same share, so one gain lifts both; the cooler tint goes too.
+    assert 1.4 < stretches[0]["start"][4] <= 2**0.9 and stretches[0]["start"][2] < 0
+    assert max(abs(s["start"][0]) for s in stretches) <= 0.9  # recorded and bounded
     assert all(s["before"]["subject"] and s["after"]["subject"] for s in stretches)
     assert GATE_HELP["subject_step"].profile_key == "picture.exposure"
+
+
+def test_light_measured_by_an_older_version_is_said_and_never_left_out_silently(tmp_path, ctx_factory, monkeypatch):
+    """An update changed what is measured; a run that starts after the analysis still finds the old rows."""
+    from rushes.exposure_match import SPREAD, outdated
+    from rushes.stages.picture import picture
+
+    rgb = clip([85] * 30 + [125] * 60)
+    path, faces = video(tmp_path, rgb), [dict(t=i / 5, box=[0.4, 0.2, 0.2, 0.2]) for i in range(45)]
+    rows = samples(rgb[::2], faces, 5, 0)
+    old = [[*row[: -1 - len(SPREAD)], row[-1]] for row in rows]
+    assert outdated(old) and not outdated(rows) and not outdated([])
+    for light, warned in ((old, True), (rows, False)):
+        track = dict(faces=faces, light=light, scenes=[])
+        inputs = dict(ingest=dict(main=str(path), duration=9, fps=FPS), analysis=dict(rushes=dict(main=track)))
+        monkeypatch.setattr("rushes.stages.picture.read_artifact", lambda path, name, inputs=inputs: inputs[name])
+        values = {"layout": "single", "fit": "pad", "denoise": "off", "lut": "", "eq": "", "exposure": "auto"}
+        ctx = ctx_factory(**{f"picture.{k}": v for k, v in values.items()}, **{"render.width": 64, "render.height": 36})
+        ctx.work.mkdir(parents=True, exist_ok=True)
+        ctx.w("analysis.json").touch()
+        said = []
+        monkeypatch.setattr(
+            ctx.events, "notice", lambda kind, message, said=said, **k: said.append((kind, message, k.get("fix")))
+        )
+        picture(ctx)
+        assert [k for k, m, fix in said if "older Rushes" in m and "again" in fix] == (["warning"] if warned else [])
 
 
 def test_capped_step_does_not_hide_uncapped_failure(ctx_factory):
@@ -462,6 +490,54 @@ def test_a_match_stops_where_highlights_would_clip():
     free, held = stops((90, 90, 90)), stops((140, 190, 238))
     assert free > 0.5
     assert held <= 0.2
+
+
+def dimmed(share, sky=None):
+    """A white studio whose first seconds are faded: every pixel at ``share`` of what the same view shows later."""
+    rgb = np.empty((160, 36, 64, 3), np.uint8)
+    rgb[:] = 250
+    rgb[:, 20:, :] = (200, 190, 180)
+    rgb[:, :10, :12] = 90
+    rgb[:, 8:30, 22:42] = (150, 118, 100)
+    rgb[:60] = np.rint(rgb[:60] * share)
+    if sky:
+        rgb[:, :8, 14:] = sky
+    return rgb, [dict(t=i / 5, box=[0.36, 0.25, 0.28, 0.5]) for i in range(80)]
+
+
+def test_an_evenly_dimmed_part_comes_all_the_way_back(tmp_path):
+    """A programme that fades its opening: the curve would stop at the white wall and leave the face dark."""
+    rgb, faces = dimmed(0.64)
+    pieces, p, rec, _ = plan(rgb, faces=faces)
+    first, last = rec["stretches"][0], rec["stretches"][-1]
+    assert first["start"][4] == pytest.approx(1 / 0.64, abs=0.04)
+    assert first["after"]["face"] == pytest.approx(last["after"]["face"], abs=3)
+    path = video(tmp_path, rgb)
+    out = pixels(path, f"[0:v]{filters(timeline(p, 'main', pieces, FPS), 0, len(rgb)).lstrip(',')}[v]").astype(int)
+    assert abs(out[20] - out[120]).max() <= 4  # light and colour
+
+
+def test_a_person_who_moves_does_not_keep_the_faded_part_dark():
+    """Measured on a real interview: the fade is even, but the darkest share of the picture (hair, trousers) sits a few
+    codes off, because it follows how the person sits."""
+    from rushes.exposure_match import _undim
+
+    faded = [77.5, 132.0, 0.2, -0.2, 0.0, 77.0, 79.2, 0.6, 55.5, 77.8, 99.3, 122.5, 145.7, 169.7, 169.7, 171.4]
+    rest = [113.1, 194.3, -3.9, 3.0, 0.0, 112.2, 115.9, 0.1, 71.8, 109.6, 148.3, 180.9, 217.0, 235.0, 235.0, 235.0]
+    params = _undim(np.array(faded), np.array(rest), 1.0, 0.9)
+    assert params and params[4] == pytest.approx(1.7, abs=0.01)
+    assert params[2:4] == (0, 0), "the window is blown out in the rest, so the two tints cannot be compared"
+    no_white = [*rest[:13], 225.0, 228.0, 230.0]
+    assert _undim(np.array(faded), np.array(no_white), 1.0, 0.9) is None, "a window that did not follow the fade"
+    other_light = [*rest[:9], 95.0, *rest[10:]]
+    assert _undim(np.array(faded), np.array(other_light), 1.0, 0.9) is None
+
+
+def test_a_lamp_that_did_not_dim_is_not_blown_out():
+    """The same fade, but the sky in the window stayed as it was: that is other light, not a faded picture."""
+    rgb, faces = dimmed(0.64, sky=(225, 228, 232))
+    rec = plan(rgb, faces=faces)[2]
+    assert all(s["start"][4] == s["end"][4] == 1 for s in rec["stretches"])
 
 
 def test_a_handheld_walk_keeps_its_light():

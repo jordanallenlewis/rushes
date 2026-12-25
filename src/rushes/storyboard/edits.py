@@ -5,7 +5,9 @@ does the same sum in ``ui/src/lib/storyboard.ts`` so that an edit shows at once;
 holds the examples both must agree on.
 
 Entries, each one small thing so that every change can be undone on its own, in any order:
-``beats/<id>/keep`` {keep}, ``beats/<id>/start`` {t0}, ``beats/<id>/end`` {t1}, ``beats/<id>/camera`` {camera: push-in | still}, ``order/<id>`` {rank}, ``title`` text,
+``beats/<id>/keep`` {keep}, ``beats/<id>/start`` {t0}, ``beats/<id>/end`` {t1}, ``beats/<id>/camera`` {camera: push-in | still},
+``beats/<id>/seen`` {seen: the picture over the part, or ``{kind: filmed}`` for none}, ``beats/<id>/type@<ms>``
+{type: a change to the large words from that word on}, ``order/<id>`` {rank}, ``title`` text,
 ``brief`` text, ``sound`` {music: none | a mood, place: up | down} (what of it was decided), ``strategy/<decision>`` {choice, by} (``rushes.storyboard.strategy``), and
 ``storyboard/<profile>`` {rev}: the version of the proposal the person works on, so a better one never moves things
 under their hands.
@@ -13,6 +15,7 @@ under their hands.
 Invariants:
 - The page and this module give the same result. Test: tests/test_storyboard_edits.py::test_examples
 - Undoing every edit gives the proposal's own order, parts and lengths. Test: tests/test_storyboard_edits.py::test_no_edits_is_the_proposal
+- A picture chosen by hand replaces the proposal's, and taking it back gives that one again. Test: tests/test_storyboard_steer.py::test_a_picture_is_added_swapped_and_removed
 - An edit never reaches outside the part the proposal chose, and at least one part stays. Test: tests/test_storyboard_edits.py::test_refused
 """
 
@@ -22,7 +25,7 @@ import math
 from typing import Any
 
 from ..contract import RushesError
-from .board import spell
+from .board import STUMBLE_GAP_S, spell
 
 LEAD_S, TAIL_S = 0.08, 0.18  # sound kept around the words of a part, where nobody else speaks
 PART_MIN_S = 0.5  # a part shorter than this is no part
@@ -32,6 +35,7 @@ TITLE_MOST = 120
 CAPTION_CHARS = 32  # captions.max_chars of the built-in profiles
 CAPTION_CHARS_TALL = 18  # and of short-vertical
 BRIEF_MOST = 2000
+PICTURES = ("clip", "still", "screen")  # what can be laid over a part
 SECTIONS = ("beats", "order", "title", "storyboard", "brief", "strategy", "sound")
 
 
@@ -91,6 +95,27 @@ def resolve(doc: dict, words: dict[str, dict], entries: dict[str, Any]) -> dict:
     return {"title": entries.get("title", doc["title"]), "seconds": r3(clock), "parts": rows, "lost": lost}
 
 
+def filmed(seen: dict | None) -> dict:
+    """What a part shows without a picture laid over it."""
+    seen = seen or {"kind": "speaker"}
+    return seen.get("otherwise") or seen.get("until_then") or seen
+
+
+def pictured(doc: dict, entries: dict[str, Any]) -> dict:
+    """The storyboard with the pictures somebody chose by hand in place of the proposed ones."""
+    chosen = {k.split("/")[1]: v["seen"] for k, v in entries.items() if k.startswith("beats/") and k.endswith("/seen")}
+    if not chosen:
+        return doc
+
+    def part(b: dict) -> dict:
+        if (new := chosen.get(b["id"])) is None:
+            return b
+        own = filmed(b.get("seen"))
+        return {**b, "seen": own if new["kind"] == "filmed" else {**new, "otherwise": own}}
+
+    return {**doc, "beats": [part(b) for b in doc["beats"]], "left_out": [part(b) for b in doc["left_out"]]}
+
+
 def _spans(said: dict | None, t0: float, t1: float, trims: list[list[float]]) -> list[list[float]]:
     """What is played of a recording between two word edges: with a little air, without the pauses taken out."""
     a, b = t0, t1
@@ -137,12 +162,21 @@ def check(doc: dict, words: dict[str, dict], operation: dict) -> None:
             raise _no("This part is not in the storyboard any more.", "Reload the page to see the newest storyboard.")
         if section == "order":
             continue
-        field = {"keep": "keep", "start": "t0", "end": "t1", "camera": "camera"}.get(what)
+        if what.startswith("type@") and what[5:].isdigit():
+            from .large_type import check as fits  # noqa: PLC0415
+
+            if value is not None and not (set(value) == {"type"} and fits(value["type"])):
+                raise _no("This change does not fit the large words.")
+            continue
+        field = {"keep": "keep", "start": "t0", "end": "t1", "camera": "camera", "seen": "seen"}.get(what)
         if field is None or (value is not None and set(value) != {field}):
             raise _no("This change does not belong to the storyboard.")
         at = parts[key]["at"]
         if value is not None and field in ("t0", "t1") and not at["t0"] - EPS <= value[field] <= at["t1"] + EPS:
             raise _no("A part can only be shortened inside what Rushes chose.")
+        start = value["seen"].get("start") if value is not None and field == "seen" else None
+        if start and not at["t0"] - EPS <= start["t"] <= at["t1"] + EPS:
+            raise _no("A picture starts on a word of its own part.")
 
 
 def leans(entries: dict[str, Any], changes: list[dict]) -> list[str]:
@@ -185,6 +219,14 @@ def words_of(doc: dict, files: dict[str, list[dict]]) -> dict[str, dict]:
     return out
 
 
+def taken_out(t0: float, t1: float, trims: list[list[float]]) -> bool:
+    """Whether a word goes with one of a part's cuts. A cut leaves half of ``STUMBLE_GAP_S`` beside each word that stays, so
+    a stumble right after the word before it can lie in that air and not in the cut: it goes too. A word that stays ends
+    before the air begins."""
+    air = STUMBLE_GAP_S / 2 + 0.005  # the cuts are written in hundredths of a second
+    return any(a <= (t0 + t1) / 2 <= b or (a - air <= t0 and t1 <= b + air) for a, b in trims)
+
+
 def captions_of(doc: dict, words: dict[str, dict], *, tall: bool = False) -> dict[str, list[list]]:
     """Per part its captions as ``[t0, t1, text, starts]`` in the recording's time: the page only moves them.
     ``starts``: when each word of the text is said, for the word that lights up."""
@@ -193,8 +235,7 @@ def captions_of(doc: dict, words: dict[str, dict], *, tall: bool = False) -> dic
     for b in [*doc["beats"], *doc["left_out"]]:
         cues: list[list] = []
         for text, t0, t1 in (words.get(b["id"]) or {}).get("words", []):
-            mid = (t0 + t1) / 2
-            if any(x <= mid <= y for x, y in b["heard"]["trims"]):
+            if taken_out(t0, t1, b["heard"]["trims"]):
                 continue
             last = cues[-1] if cues else None
             if last and len(last[2]) + 1 + len(text) <= most and t0 - last[1] < 0.5 and last[2][-1] not in ".?!":

@@ -1,23 +1,23 @@
-# Agent sessions: your own agent CLI driving Rushes (spike)
+# Agent sessions: your own agent program driving Rushes
 
-> **Status: spike (v0.3 D1b).** The `rushes mcp` and `rushes agent` commands are beta and may change or go away after
-> the desktop app go / no-go (D3). Nothing here is needed for a normal `rushes run`.
+> **Status: beta.** `rushes mcp` covers everything a person does in the studio, except what only a person may do. Names and
+> arguments of its tools can still change. `rushes agent` is a smaller experiment. Nothing here is needed for a normal
+> `rushes run`.
 
 Rushes is CLI- and JSON-first: an agent that can run shell commands can already drive it (see
-[../agents.md](../agents.md)). This spike adds two things for agents that work better with tools than with a shell,
-and for a future desktop app that hosts the agent session (design note: `docs/design/desktop-app.md`):
+[../agents.md](../agents.md)). Two things are for agents that work better with tools than with a shell:
 
 - **`rushes mcp`**: the Rushes tools served over the Model Context Protocol on stdio.
 - **`rushes agent`**: launch your own installed, logged-in agent CLI with those tools, through an `agent` port.
 
 ## The tools are the CLI
 
-The server handles `rushes_guide` directly. It also serves the same content at `rushes://guide/edit`,
-`rushes://guide/feedback` and `rushes://guide/export`. Each connection tracks successful reads separately.
+The server handles `rushes_guide`, `rushes_progress` and `rushes_job` directly. It also serves the same content at `rushes://guide/edit`,
+`rushes://guide/storyboard`, `rushes://guide/feedback` and `rushes://guide/export`. Each connection tracks successful reads separately.
 Results of the other tools repeat the skills, the person's rules and the project's decisions in a second text, because the
 agent program may have shortened what it read before (`rushes.agent.standing`).
 Each task returns one full skill per call. Follow `next` with the `skill` argument or append the skill name
-to the resource URI. A run, feedback change or export requires every part of its task in this connection.
+to the resource URI. A storyboard change, a run, feedback or an export requires every part of its task in this connection.
 
 Each tool below is one `rushes ... --json` command line, run as a child process; the tool returns that command's
 JSON envelope, unless the privacy check below withholds it. There is no tool logic of its own beyond the checks below.
@@ -37,10 +37,34 @@ JSON envelope, unless the privacy check below withholds it. There is no tool log
 | `rushes_review_pack` | `rushes review-pack <take> [--dest DIR] ... --json` (every decision with a stable id) |
 | `rushes_feedback_apply` | `rushes feedback apply <take> ... --json` |
 | `rushes_export` | `rushes run <take> --only render ... --json` |
+| `rushes_projects`, `rushes_project` | `rushes project overview\|show\|new\|example\|add\|rename\|delete\|trash\|restore\|hide\|unhide ... --json` |
+| `rushes_storyboard`, `_make`, `_edit`, `_approve` | `rushes storyboard view\|make\|edit --do\|approve --seen\|withdraw <take> ... --json` |
+| `rushes_signoff` | `rushes signoff status\|cut\|look\|package <take> ... --json` |
+| `rushes_edits`, `rushes_versions` | `rushes edits ... --json`, `rushes version list\|compare\|revert ... --json` |
+| `rushes_say`, `rushes_feedback` | `rushes thread say\|show ... --json`, `rushes feedback save\|show ... --json` |
+| `rushes_look`, `rushes_style_match` | `rushes look <take> ... --json`, `rushes style-match <take> ... --json` |
+| `rushes_styles`, `rushes_style_new`, `rushes_style_change` | `rushes profile list\|explain\|history\|search\|look\|new\|notes --write\|restore ... --json` |
+| `rushes_devices` | `rushes worker list --json` (without the addresses) |
 
 `rushes mcp --list --json` prints the table with each tool's input schema, without starting a server.
-See [connect a client](../how-to/mcp.md). Sign-off (`rushes signoff`, `rushes run --no-signoff`) is
-deliberately not a tool: it is the human's gate before the final render, and an agent never signs or skips it.
+See [connect a client](../how-to/mcp.md). A test compares the tools with the actions of the studio: a new action needs a
+tool, or a written reason why an agent has none (`COVERS` in `rushes/agent/studio_tools.py`).
+
+A run can go on in the background. It is the same command in the same kind of child process, followed through its
+[event stream](../reference/events.md). Progress holds names of steps, states and numbers, never a message of a step.
+
+## Whose sign-off it is
+
+A sign-off says that somebody looked. An agent that makes a whole video has to be able to give one, and it must not
+give yours. So each one records who gave it (`by`: `person` or `agent`), the studio shows it, and you decide with
+`rushes mcp --sign-off` what an agent may sign:
+
+- `own` (default): the storyboard and the sign-offs of projects an agent session started. A project is yours when you
+  worked on it before, when its style asks for the sign-offs, or from the moment you turn on Hands-on in it.
+- `all`: those of your projects too.
+- `none`: nothing, and the final video of the agent waits for you.
+
+Nothing goes round a sign-off: `rushes run --no-signoff` is not a tool. The rule is in `rushes/agent_rights.py`.
 
 ## What the agent's model sees
 
@@ -50,15 +74,20 @@ after the command ended and before the agent gets it (`rushes.agent.gate`), with
 
 | State of the take | What passes |
 |---|---|
-| the tool has no take (`contract`, `stages`, `doctor`, `profile_*`) | always |
-| the run folder has a transcript | any result, when the whole transcript and the result's own text are clean and the project is not restricted (redaction boxes, a scan drop) |
-| no transcript yet | `run`, `run_stage`, `status` and error messages, when their text and a transcript file you put in the take are clean and the project is not restricted; nothing else |
+| the tool has no take (`contract`, `stages`, `doctor`, `devices`, styles) | always |
+| the list of projects | when no name in it reads as private |
+| there is a transcript, of the run or of its storyboard | any result, when each whole transcript and the result's own text are clean and the project is not restricted (redaction boxes, a scan drop) |
+| no transcript yet | `run`, `run_stage`, `status`, `project`, `signoff` and error messages, when their text and a transcript file you put in the take are clean and the project is not restricted; nothing else |
 | the check fails, or transcribe stopped half way | nothing |
 
 A withheld result is a `gate_failed` error with `data.withheld: true` and the reason: sentence ids and rule names, never
 the text found. The command itself has run, its files are in the run folder, and the session goes on. The logs of tool
 commands are dropped, because they can quote the transcript and an agent program keeps its server's log; run the same
 command in a terminal to see them. `scan.words` entries are blanked in every result.
+
+Frames leave only with `rushes mcp --pictures`. Rushes then reads the text in each frame it is about to return and checks
+that too. If it cannot read it (`rushes[ocr]` is not installed), there is no transcript, or the project is restricted, the
+result names the files and the reason, and holds no picture.
 
 **What this does not cover.** Rushes checks what its tools return, not what the agent program reads by itself:
 
@@ -253,8 +282,9 @@ sign-in. OpenAI describes scripts that use your saved Codex sign-in, but not oth
 for automation. So a key or a local model is the documented route, and a signed-in program is your own choice. `rushes agent` stays a beta command, and no release or
 README presents it as a supported way to use a consumer plan.
 
-## Limits of the spike
+## Limits
 
-- One-shot sessions only (`claude -p`, `codex exec`); a multi-turn session inside an app (stream-json input) is D2's question.
-- Tool calls block until the command finishes (or its timeout); progress events (D1) are not forwarded yet.
-- No review-loop feedback tool yet (R3).
+- `rushes agent` runs one-shot sessions only (`claude -p`, `codex exec`). For a conversation, add the server to your
+  agent program.
+- A background run ends with the connection, and cannot be paused on Windows.
+- A wish in plain words works for the finished cut (`rushes_say`). On the storyboard an agent sends exact changes.

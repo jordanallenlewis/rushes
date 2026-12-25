@@ -5,7 +5,7 @@ Stages are listed in layers, most fundamental first (the display order, and the 
   1 source   ingest -> analyze (face track, screen activity)
   2 words    transcribe -> retakes -> plan -> cut (EDL, validated)
   3 safety   scan (secrets / personal data on what is kept) before any pixels are finished
-  4 picture  picture -> broll -> cards -> layout -> audio -> moves -> matte -> skin -> bokeh -> camoverlay -> graphics -> chapterstrip -> captions -> sfx -> render (the master)
+  4 picture  picture -> broll -> cards -> layout -> audio -> moves -> matte -> skin -> bokeh -> camoverlay -> graphics -> chapterstrip -> scenes -> captions -> sfx -> render (the master)
   5 gate     qa (deterministic gates on the master)
   6 derived  package -> thumbnails -> shorts        (publish is a separate, explicit command)
 
@@ -75,6 +75,8 @@ STAGE_NAMES = [
     "camoverlay",
     "graphics",
     "chapterstrip",
+    "scenes",
+    "spokentype",
     "captions",
     "sfx",
     "render",
@@ -103,6 +105,8 @@ LAYERS = {
     "camoverlay": "picture",
     "graphics": "picture",
     "chapterstrip": "picture",
+    "scenes": "picture",
+    "spokentype": "picture",
     "captions": "picture",
     "sfx": "picture",
     "render": "picture",
@@ -131,6 +135,8 @@ MODULES = {
     "camoverlay": "camoverlay",
     "graphics": "graphics",
     "chapterstrip": "chapterstrip",
+    "scenes": "scenes",
+    "spokentype": "spokentype",
     "captions": "captions",
     "sfx": "sfx",
     "render": "render",
@@ -273,6 +279,8 @@ _FAILURE_TASKS = {
     "camoverlay": "add the camera view",
     "graphics": "add the graphics",
     "chapterstrip": "add the chapter bar",
+    "scenes": "draw the explainer scenes",
+    "spokentype": "set the spoken words as large type",
     "captions": "add the captions",
     "sfx": "add sound effects",
     "render": "create the finished video",
@@ -435,6 +443,7 @@ class Ctx:
     model_notices: set[str] = field(default_factory=set)  # this run's model notices and markers (cleared by _run)
     no_signoff: bool = False  # ``rushes run --no-signoff``: the render does not wait for sign-offs (``rushes.signoff``)
     apply_take_profile: bool = True  # historical consumers can use their recorded resolved profile without current edits
+    retry_model: bool = False  # ``rushes run --retry-model``: steps that went without the local model are made again
     serial: bool = False  # ``rushes run --serial``: one stage at a time in STAGE_NAMES order (ADR 0020)
     _shared: dict = field(default_factory=dict, repr=False)  # what every stage's view of the run shares (caps)
     # called by the engine layer before an engine runs on a backend (``BoundEngine.attempt``): the runner re-admits the
@@ -662,9 +671,17 @@ def finished_key(ctx: Ctx, st: Stage, record: dict) -> str | None:
     return record["key"] if cache_key(view, st, fp) == record["key"] else None
 
 
-def _standing(ctx: Ctx, stages: dict[str, Stage], names: list[str], deps: dict[str, set[str]]) -> set[str]:
-    """The engine stages of this run that will not run: finished (``finished_key``), their outputs in place, and every
-    stage they depend on in this run finished or skipped too (one that runs again may change their input)."""
+def _retried(ctx: Ctx, record: dict) -> bool:
+    """A finished step that this run makes again, because it had to do without the local model."""
+    return ctx.retry_model and bool(record.get("without_model"))
+
+
+def _standing(
+    ctx: Ctx, stages: dict[str, Stage], names: list[str], deps: dict[str, set[str]], of: Callable[[str], bool] | None = None
+) -> set[str]:
+    """The engine stages of this run (or the ones ``of`` picks) that will not run: finished (``finished_key``), their
+    outputs in place, and every stage they depend on in this run finished or skipped too (one that runs again may
+    change their input)."""
     records = load_state(ctx)["stages"]
     skip = ctx.p("stages.skip") or []
     memo: dict[str, bool] = {}
@@ -675,6 +692,7 @@ def _standing(ctx: Ctx, stages: dict[str, Stage], names: list[str], deps: dict[s
         try:
             return (
                 rec.get("status") == "done"
+                and not _retried(ctx, rec)
                 and all(p.exists() for p in outputs)
                 and not any(stale_reason(ctx.outdir / o) for o in st.outputs)
                 and all(stands(d) for d in deps.get(n, ()))
@@ -688,7 +706,8 @@ def _standing(ctx: Ctx, stages: dict[str, Stage], names: list[str], deps: dict[s
             memo[n] = n in skip or finished(n)
         return memo[n]
 
-    return {n for n in names if (records.get(n) or {}).get("chosen") and stands(n)}
+    of = of or (lambda n: bool((records.get(n) or {}).get("chosen")))
+    return {n for n in names if of(n) and stands(n)}
 
 
 def _file_id(p: Path) -> list[int] | None:
@@ -766,7 +785,7 @@ def edits_fp(p: Path, sections: tuple[str, ...] | None = None) -> str:
             continue
         if name.endswith("?"):
             value = True
-        elif name in ("cut", "keep", "keep_trims", "cut_spans", "keep_spans") and isinstance(value, list):
+        elif name in ("cut", "keep", "keep_trims", "cut_words", "cut_spans", "keep_spans") and isinstance(value, list):
             value = sorted({json.dumps(v): v for v in value}.values(), key=lambda v: (str(type(v)), v))
         view[name] = value
     if not view:
@@ -1029,6 +1048,7 @@ def mark(ctx: Ctx, name: str, status: str, **info: Any) -> None:
             "mesh",
             "before",
             "asked_key",
+            "without_model",
         ):
             s.pop(attr, None)
         if status == "done":
@@ -2044,6 +2064,9 @@ def _run(
         stage_plan=plans,
         **sched.report,
     )
+    wake = importlib.import_module(".wake", __package__)
+    asking = {n for n in now_names if wake.asks(ctx, n)}
+    wake.for_run(ctx, asking if force or not asking else asking - _standing(ctx, stages, names, deps, asking.__contains__))
     recorder = None
     if bool(ctx.p("hardware.utilization", True)):
         # Sampling is run diagnostics, not stage output or stage-key material.
@@ -2099,6 +2122,7 @@ def _run(
             compute = importlib.import_module(".compute", __package__)
             with compute.share(pl.threads or ctx.compute_threads()):
                 rerun = (force and (not only or n in only)) or (force_audio and n == "audio")
+                rerun = rerun or (ctx.retry_model and _retried(ctx, load_state(ctx)["stages"].get(n) or {}))
                 return run_stage(sctx, stages[n], force=rerun, lane=pl.lane)
         finally:
             sctx.on_backend = None
@@ -2115,6 +2139,7 @@ def _run(
         serial=mode == "serial",
         on_state=on_state,
         rank=plan.rank if plan is not None else None,
+        background=[n for n in names if LAYERS.get(n) == "derived"],
         missing=lambda n, w: _missing_inputs(ctx, stages, n, w),
         thread_init=children.bind,
     )

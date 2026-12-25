@@ -500,7 +500,13 @@ def load(
             val = tomllib.loads(f"v = {v}")["v"]
         except tomllib.TOMLDecodeError:
             val = v
-        cli_values[k.strip()] = val
+        k = k.strip()
+        table = next((d for d in _DICT_KEYS if k.startswith(d + ".")), None)
+        if table:  # read as one table (`ctx.p("graphics.type")`): the setting goes into it, beside the profile's own
+            whole = cli_values.get(table, flat.get(table))
+            cli_values[table] = {**(whole if isinstance(whole, dict) else {}), k[len(table) + 1 :]: val}
+        else:
+            cli_values[k] = val
     if os.environ.get("RUSHES_AGENT_GUARD") == "1" and (blocked := _locked(cli_values, flat.get("locks") or [])):
         # an agent's --set is a proposal, and no proposal changes a key the creator owns (style.lock); theirs may
         raise ProfileError(

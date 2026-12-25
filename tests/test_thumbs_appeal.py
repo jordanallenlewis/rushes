@@ -58,7 +58,7 @@ def _cards_for(ctx):
 def test_stage_gates_distinct_concepts_and_records_scores(ctx_factory, tmp_path, monkeypatch):
     from rushes.stages import thumbnails
 
-    ctx = _stage_ctx(ctx_factory, tmp_path, face=False, **{"thumbnails.style": "face"})
+    ctx = _stage_ctx(ctx_factory, tmp_path, face=True, **{"thumbnails.style": "face"})
     cards = _cards_for(ctx)
     keys = [card["concept_key"] for card in cards]
     assert all(set(key) == {"frame", "plate", "headline", "side"} for key in keys)
@@ -81,7 +81,7 @@ def test_a_repeated_concept_fails_the_distinct_gate(ctx_factory, tmp_path, monke
 
     # every candidate gets the same headline, plate and side: only the frame can differ, which is one field
     monkeypatch.setattr(thumbnails, "fallback_headlines", lambda cues, title: [(["SAME", "WORDS"], set())])
-    ctx = _stage_ctx(ctx_factory, tmp_path, face=False, **{"thumbnails.style": "face"})
+    ctx = _stage_ctx(ctx_factory, tmp_path, face=True, **{"thumbnails.style": "face"})
     cards = _cards_for(ctx)
     assert cards[0]["gates"]["distinct_concept"] is True
     assert all(card["gates"]["distinct_concept"] is False and card["pass"] is False for card in cards[1:])

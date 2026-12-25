@@ -3,6 +3,8 @@ name = "codex"
 quality_rank = 70
 output = "{output}"
 model_args = ["-m", "{model}"]
+max_refs = 2
+ref_args = ["-i", "{ref}"]  # after the prompt
 env = []
 command = [
   "codex", "exec", "--skip-git-repo-check", "-C", "{workdir}",

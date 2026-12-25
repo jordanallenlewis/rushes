@@ -15,7 +15,7 @@ from rushes import review_pack as rp
 from rushes.audiolab import measure
 from rushes.stages.audio import splice_pcm
 from rushes.stages.cut import BY_HAND, build_edl
-from rushes.storyboard.board import _loud
+from rushes.storyboard import board, propose
 
 from .test_edges import _cut_ctx
 from .test_planned_pauses import _check
@@ -120,6 +120,19 @@ def test_a_long_moment_is_held_to_its_limit_and_the_rest_is_listed(tmp_path):
     assert _silent(short)[0]["src1"] - 13.0 <= 3.1
 
 
+def test_words_made_up_over_the_noise_do_not_hide_it(tmp_path, monkeypatch):
+    """A recogniser writes words over an engine: they are neither the voice's level nor the end of the moment."""
+    import soundfile as sf
+
+    spec = [*COUNT[:3], *((w, 20.0 + 0.5 * k, 20.4 + 0.5 * k) for k, w in enumerate(["we", "use", "the", "data."] * 4))]
+    monkeypatch.setattr("rushes.stages.cut.speech_spans", lambda _path: [(a, b) for _, a, b in COUNT[:3]])
+    ctx = _cut_ctx(tmp_path, spec, [], 34.0)
+    sf.write(ctx.w("voice.wav"), _noise([(14.0, 33.0)], 34.0, [(a, b) for _, a, b in COUNT[:3]]), RATE)
+    edl = build_edl(ctx)
+    first = next(p for p in edl["pieces"] if p.get("loud"))
+    assert first["src0"] == pytest.approx(13.7, abs=0.1)
+
+
 def test_the_setting_switches_it_off(tmp_path):
     _, edl = _cut(tmp_path, [(18.0, 23.0)], **{"cut.loud_moments": False})
     assert not _silent(edl) and not any("without words" in w for w in edl["warnings"])
@@ -152,7 +165,7 @@ def test_a_moment_between_sentences_that_were_cut_goes_with_them_and_is_listed(t
 def test_the_video_may_end_on_a_loud_moment(tmp_path):
     ctx, edl = _cut(tmp_path, [(31.5, 44.0)], duration=44.0)
     assert edl["pieces"][-1]["loud"] and edl["edges"]["end_free"] and not edl["edges"]["start_free"]
-    assert edl["tail_pad_s"] == 0 and edl["fade_out_s"] > 0
+    assert edl["tail_pad_s"] == 0 and edl["fade_out_s"] == 0  # it is still loud there: the picture does not go black in it
     q = dict(min_tail_s=0.3, master_s=edl["runtime"], last_word_out_s=edl["runtime"] - edl["tail_s"])
     ok, info = edges.edges_gate(edl, edges_env(ctx), **q)
     assert ok, info
@@ -252,9 +265,158 @@ def test_room_tone_is_not_read_in_it(tmp_path):
     assert measure(tmp_path / "b.wav", [(9.3, 10.0)])["floor_pause"] > -20
 
 
-def test_a_storyboard_says_what_it_does_not_play():
-    files = [{"name": "take.mp4", "loud": [[30.0, 42.0]]}, {"name": "b.mp4"}]
-    talk = {"at": {"file": "take.mp4", "t0": 25.0, "t1": 45.0}, "heard": {"text": "Ten."}}
-    (line,) = _loud(files, [talk])
-    assert line.startswith("take.mp4 at 0:30: something much louder than the voice happens for 12 s")
-    assert _loud(files, [talk | {"heard": {"text": ""}}]) == []
+# ------------------------------------------------------------------------------------------------ what is kept of one
+def _swell(parts, duration):
+    """Noise that changes its level: [(t0, t1, level)]."""
+    x = 0.0005 * np.random.default_rng(3).standard_normal(int(duration * RATE))
+    for a, b, level in parts:
+        x[int(a * RATE) : int(b * RATE)] *= level / 0.0005
+    return x.astype(np.float32)
+
+
+def test_a_second_rise_too_late_in_it_is_seen_through():
+    y = _swell([(10.0, 16.5, 0.1), (16.5, 40.0, 0.4)], 41.0)  # engines run, then it lifts off
+    a, b = loud_moments.chosen(y, RATE, (9.7, 40.0), 8.0)
+    assert (a, b) == pytest.approx((12.2, 20.5), abs=1.1)
+    even = _swell([(10.0, 40.0, 0.2)], 41.0)
+    assert loud_moments.chosen(even, RATE, (9.7, 40.0), 8.0)[0] == 9.7  # nothing new in it: from where it starts
+
+
+def test_what_is_kept_has_a_picture():
+    y = _swell([(10.0, 40.0, 0.2)], 41.0)
+    span = (9.7, 40.0)
+    assert loud_moments.chosen(y, RATE, span, 8.0, [(15.0, 25.0)]) == pytest.approx((9.7, 15.0), abs=0.1)
+    assert loud_moments.chosen(y, RATE, span, 8.0, [(9.0, 25.0)])[0] == pytest.approx(25.0, abs=0.1)
+    assert loud_moments.chosen(y, RATE, span, 8.0, [(9.0, 41.0)])[0] == 9.7  # all of it is black: the sound alone counts
+    words = _words((1.0, 9.0))
+    y[RATE : 9 * RATE] = 0.02
+    (m,) = loud_moments.moments(y, RATE, words, 8.0, lambda a, b: [(15.0, 15.8), (15.9, 25.0)])
+    assert [why for *_, why in m.rest] == [loud_moments.BLACK, loud_moments.MORE]
+    (fades,) = loud_moments.moments(y, RATE, words, 8.0, lambda a, b: [(13.0, 13.8), (14.6, 15.2)])
+    assert fades.kept[0] < 13.0 and fades.kept[1] > 16.0  # two short fades in the footage stay in it
+    assert m.rest[0][:2] == (15.0, 25.0) and m.rest[1][:2] == pytest.approx((25.0, 40.0), abs=0.1)
+
+
+def test_a_black_picture_is_found_in_a_file(tmp_path):
+    import subprocess
+
+    from rushes.media import black_runs
+
+    clip = tmp_path / "clip.mp4"
+    dark = "drawbox=color=black:t=fill:enable='between(t,2,3.95)+between(t,5,5.35)'"
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=s=160x90:r=20:d=8", "-vf", dark, "-y", clip], check=True
+    )
+    want = [2.0, 4.0, 5.0, 5.4]
+    assert [t for run in black_runs(clip, 1.0, 7.0) for t in run] == pytest.approx(want, abs=0.12)
+    assert black_runs(clip, 6.0, 8.0) == [] and black_runs(tmp_path / "none.mp4", 0.0, 1.0) == []
+
+
+# ------------------------------------------------------------------------------------------------ the storyboard
+LOUD_CASES = {
+    "a countdown, then the action": (COUNT[:3], [(14.0, 33.0)]),
+    "the action first": (COUNT[3:], [(3.0, 9.0)]),
+    "between the words": (COUNT, [(18.0, 23.0)]),
+    "music under the speech": ([(w, a, b) for w, a, b in COUNT], [(0.0, 34.0)]),
+    "music as loud as the voice": (COUNT, []),
+}
+
+
+def _storyboard(tmp_path, spec, loud, duration=34.0, kind="sound", **settings):
+    """The storyboard by rules of a take of made-up words and sound, through the light read's own measuring."""
+    import soundfile as sf
+
+    from rushes.storyboard import read
+
+    from .storyboard_look import profile, row, shot
+
+    folder = tmp_path / "look"
+    folder.mkdir()
+    y = _noise(loud, duration, [(a, b) for _, a, b in spec])
+    for name in ("voice24.wav", "voice16.wav"):
+        sf.write(folder / name, y, RATE)
+    words = [{"w": w, "t0": a, "t1": b, "i": i} for i, (w, a, b) in enumerate(spec)]
+    talk = row("take.mp4", "talk" if spec else "footage", words, [shot(0.0, duration, 0.0)], duration, dir=str(folder), kind=kind)
+    talk["loud"] = read.loud_parts(talk, settings.get("cut.loud_max_s", 8.0))
+    look, prof = {"files": [talk], "library": []}, profile(**settings)
+    units = board.units_of(look, prof)
+    return board.lay_out(look, units, propose.rules_plan(look, units, prof), prof)
+
+
+@pytest.mark.parametrize("case", list(LOUD_CASES))
+def test_the_storyboard_plays_the_loud_moments_the_cut_keeps(tmp_path, case):
+    spec, loud = LOUD_CASES[case]
+    (tmp_path / "cut").mkdir()
+    _, edl = _cut(tmp_path / "cut", loud, spec=spec)
+    doc = _storyboard(tmp_path, spec, loud)
+    silent = [b for b in doc["beats"] if not b["heard"]["text"]]
+    kept = [(p["src0"], p["src1"]) for p in _silent(edl)]
+    assert len(kept) == len(silent) == (0 if case.startswith("music") else 1)
+    for b, (a, z) in zip(silent, kept):
+        assert (b["at"]["t0"], b["at"]["t1"]) == pytest.approx((a, z), abs=0.1)
+        assert b["seen"]["kind"] == "scene" and "speaker" not in board.seen_text(b["seen"])
+        assert b["title"] == "The loud moment" and b["why"].startswith("Something much louder than the voice")
+        assert b["plays"]["s"] == pytest.approx(z - a, abs=0.1)
+    rest = [(b["at"]["t0"], b["at"]["t1"], b["why"]) for b in doc["left_out"] if not b["heard"]["text"]]
+    listed = [(r["src0"], r["src1"], r["why"]) for r in edl.get("left_out", [])]
+    assert [r[2] for r in rest] == [r[2] for r in listed]
+    assert [t for r in rest for t in r[:2]] == pytest.approx([t for r in listed for t in r[:2]], abs=0.1)
+    order = [b["at"]["t0"] for b in doc["beats"]]
+    assert order == sorted(order)
+
+
+def test_the_rest_of_a_long_moment_can_be_brought_back(tmp_path):
+    from rushes.storyboard import edits
+
+    doc = _storyboard(tmp_path, COUNT[:3], [(14.0, 33.0)])
+    (rest,) = [b for b in doc["left_out"] if not b["heard"]["text"]]
+    assert rest["why"] == loud_moments.MORE and rest["title"] == "The loud moment" and rest["s"] > 10
+    said = edits.words_of(doc, {})
+    parts = edits.resolve(doc, said, {f"beats/{rest['id']}/keep": {"keep": True}})["parts"]
+    assert [p["keep"] for p in parts] == [True] * len(parts) and parts[-1]["id"] == rest["id"]
+
+
+def test_a_recording_of_nothing_but_loud_action_shows_it(tmp_path):
+    doc = _storyboard(tmp_path, [], [(22.0, 27.0)], kind="video", **{"cut.target_s": 6.0})
+    assert any(b["at"]["t0"] <= 22.5 and b["at"]["t1"] >= 25.0 for b in doc["beats"])
+
+
+def test_a_loud_moment_between_lines_left_out_is_left_out_with_them():
+    from .storyboard_look import profile, row, shot
+
+    words = [{"w": w, "t0": a, "t1": b, "i": i} for i, (w, a, b) in enumerate(COUNT)]
+    talk = row("take.mp4", "talk", words, [shot(0.0, 34.0, 0.0)], 34.0, loud=[{"kept": [17.7, 23.0], "rest": []}])
+    look, prof = {"files": [talk], "library": []}, profile()
+    units = board.units_of(look, prof)
+    assert [u["flag"] for u in units if u.get("loud")] == [None]
+    said = [u | {"flag": "retake"} for u in units if u["text"]]
+    (gone,) = board._loud(talk, said)
+    assert board.FLAG_WHY[gone["flag"]] == loud_moments.AROUND_OUT
+
+
+@pytest.mark.parametrize("prohibit", [None, {2}], ids=["", "next to something private"])
+def test_an_approved_loud_part_is_built_like_one_of_the_cut(tmp_path, prohibit):
+    """Its sound counts as loud everywhere after the cut, and a privacy hit beside it takes it out here too."""
+    import soundfile as sf
+
+    from rushes.artifacts import read_artifact
+    from rushes.storyboard import bind, pins
+
+    from .test_storyboard_bind import approved, part
+
+    spec, loud = COUNT[:3], [(12.4, 33.0)]
+    ctx = _cut_ctx(tmp_path, spec, [], 34.0)
+    sf.write(ctx.w("voice.wav"), _noise(loud, 34.0, [(a, b) for _, a, b in spec]), RATE)
+    (moment,) = loud_moments.moments(_noise(loud, 34.0, [(a, b) for _, a, b in spec]), RATE, _words(*[w[1:] for w in spec]), 8.0,
+                                     lambda a, b: [])  # fmt: skip
+    doc = approved([part(1, 1.0, 1.6), part(2, 11.0, 11.6), part(3, *moment.kept)], spec)
+    words, ing = read_artifact(ctx.w("words.json"), "words"), read_artifact(ctx.w("ingest.json"), "ingest")
+    pins.write(ctx.work, bind.pins_of(doc, bind.fit(doc, words, ing)))
+    edl = build_edl(ctx, prohibit=prohibit)
+    row = read_artifact(ctx.work / "followed" / "cut.json", "followed")["rows"][-1]
+    if prohibit:
+        assert not _silent(edl) and row["state"] == "not_possible" and "private" in row["why"]
+        return
+    assert [bool(p.get("loud")) for p in edl["pieces"]] == [False, False, True] and row["state"] == "followed"
+    assert (edl["pieces"][-1]["src0"], edl["pieces"][-1]["src1"]) == pytest.approx(moment.kept, abs=0.25)
+    assert not edl.get("fade_out_s")

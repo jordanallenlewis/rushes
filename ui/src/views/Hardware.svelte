@@ -421,7 +421,7 @@
 
 <Toolbar crumbs={[{ label: 'Hardware' }]}>
   {#snippet trailing()}
-    {#if app.caps.setup}<button class="btn" data-command="hardware.add-worker" onclick={() => (adding = true)}><Icon name="plus" size={14} />Add device</button>{/if}
+    {#if app.caps.setup || app.has('setup')}<button class="btn" data-command="hardware.add-worker" onclick={() => (adding = true)}><Icon name="plus" size={14} />Add device</button>{/if}
     <button class="btn icon ghost insp-toggle" data-command="panel.inspector" aria-label="{open ? 'Hide' : 'Show'} the inspector" aria-pressed={open} title="{open ? 'Hide' : 'Show'} the inspector ({inspectorKeys})" onclick={() => shell.toggleInspector('hardware')}><Icon name="inspector" /></button>
   {/snippet}
 </Toolbar>

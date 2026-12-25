@@ -32,6 +32,13 @@
             "type": "string",
             "description": "When it was signed (UTC, ISO 8601)."
           },
+          "by": {
+            "enum": [
+              "person",
+              "agent"
+            ],
+            "description": "Who signed; absent: not recorded."
+          },
           "stages": {
             "type": "object",
             "description": "Stage name -> the stage key it approved (\"skipped\" for a skipped stage).",
@@ -82,6 +89,9 @@
             "type": "string"
           },
           "action": {
+            "type": "string"
+          },
+          "by": {
             "type": "string"
           }
         },

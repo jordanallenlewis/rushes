@@ -135,8 +135,10 @@ describe('a server that does not tell versions', () => {
     engine.mockRejectedValue(new ApiError(404, null));
     await u.look();
     expect(u.shown).toBe(false);
+    expect(new Updates().shown).toBe(false); // the next visit does not draw it first and then take it away
     engine.mockResolvedValue(here);
     await u.look();
     expect(u.shown).toBe(true);
+    expect(new Updates().shown).toBe(true);
   });
 });

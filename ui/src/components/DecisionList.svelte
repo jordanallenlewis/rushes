@@ -148,6 +148,14 @@
   .dec.current .acts { background: linear-gradient(to right, transparent, var(--c-hover) var(--s-6)); }
   .dec:hover .acts, .dec:focus-within .acts, .dec.current .acts { opacity: 1; }
   .yn { display: grid; place-items: center; width: var(--h-xs); height: var(--h-xs); padding: 0; border: 0; border-radius: var(--r-xs); background: transparent; color: var(--c-muted); transition: background-color var(--m-fast) var(--ease), color var(--m-fast) var(--ease); }
+  /* 24 px to look at, 40 px high to press: the row is 52 px, and the two share the room between them */
+  @media (pointer: fine) {
+    .yn { position: relative; }
+    .yn::before { content: ''; position: absolute; inset: -8px -2px; }
+    .yn:first-child::before { left: -8px; }
+    .yn:last-child::before { right: -8px; }
+  }
+  .yn:active { transform: scale(0.94); }
   .yn:hover { background: color-mix(in oklch, var(--c-text) 12%, transparent); color: var(--c-text); }
   .yn.yes { color: var(--c-text); background: color-mix(in oklch, var(--c-text) 12%, transparent); }
   .yn.no { color: var(--c-text); box-shadow: inset 0 0 0 1px var(--c-line-strong); }

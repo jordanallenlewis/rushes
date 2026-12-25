@@ -1,0 +1,1 @@
+Studio: a switch, a toolbar button, a tab of a project and Keep or Reject in a review row are pressed on 40 px, though they look as small as before; tabs, filters, menu rows and the sidebar answer a press at once; a link that looks like a button has a button's pointer.

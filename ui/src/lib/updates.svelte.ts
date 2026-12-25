@@ -7,6 +7,7 @@
 // GitHub (rushes.newest), and somebody updates by hand.
 import { ApiError } from './api';
 import { app } from './app.svelte';
+import { rememberRow, rowSeen } from './capsSeen';
 import { REPO_URL } from './home';
 import { notices } from './notices.svelte';
 import { ofBytes } from './noticeModel';
@@ -18,6 +19,7 @@ import { whileVisible } from './whileVisible';
 
 const SEEN = 'rushes.version.seen';
 const LATER = 'rushes.update.later';
+const UNTOLD = 'no-updates';
 const LATER_S = 3 * 24 * 3600;
 const LOOK_MS = 60_000;
 const AUTO_MS = 3600_000;
@@ -31,8 +33,9 @@ const bridge = (): Bridge => window as unknown as Bridge;
 
 export class Updates {
   here = $state.raw<VersionState | null>(null);
-  /** This server does not tell versions (a hosted studio, or an engine from before this): there is nothing to show. */
-  private untold = $state(false);
+  /** This server does not tell versions (a hosted studio, or an engine from before this): there is nothing to show.
+   *  Kept for the next visit, so the row is not drawn first and then taken away. */
+  private untold = $state(rowSeen(UNTOLD));
   get shown(): boolean { return this.byApp || !this.untold; }
   told = $state.raw<Told | null>(null);
   checking = $state(false);
@@ -79,10 +82,14 @@ export class Updates {
   async look(): Promise<void> {
     try {
       this.here = { ...(await app.client.engine()), why: this.here?.why ?? null };
-      this.untold = false;
+      this.tells(true);
     } catch (e) {
-      if (e instanceof ApiError && e.status === 404) this.untold = true; // anything else: one that restarts now
+      if (e instanceof ApiError && e.status === 404) this.tells(false); // anything else: one that restarts now
     }
+  }
+  private tells(on: boolean): void {
+    this.untold = !on;
+    rememberRow(UNTOLD, !on);
   }
   /** Whether it matters what goes on: only while an update could be installed. */
   get waits(): boolean { return this.byApp && ['available', 'downloading', 'ready', 'waiting', 'soon', 'failed'].includes(this.told!.phase); }

@@ -10,11 +10,15 @@
   <a class="version" class:rail class:news={!!line.news} href="#/settings/updates" aria-label={rail ? [line.label, line.news].filter(Boolean).join(', ') : undefined} title={rail ? [line.label, line.news].filter(Boolean).join(' · ') : 'Version and updates'} onclick={onopen} data-testid="version">
     <span class="num">{rail ? line.short : line.label}</span>{' '}{#if line.news}{#if rail}<i aria-hidden="true"></i>{:else}<span class="new">{line.news}</span>{/if}{/if}
   </a>
+{:else}
+  <!-- the version is on its way: its row is kept, so the rows over it do not move when it comes -->
+  <span class="version" class:rail aria-hidden="true"></span>
 {/if}
 
 <style>
   .version { position: relative; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; column-gap: var(--s-4); min-height: var(--h-sm); padding: 0 var(--s-4); border-radius: var(--r-sm); color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); text-decoration: none; }
-  .version:hover { background: var(--c-hover); color: var(--c-text); }
+  .version:focus-visible { outline-offset: -2px; }
+  a.version:hover { background: var(--c-hover); color: var(--c-text); }
   .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
   .new { color: var(--c-text); font-weight: 600; }
   .rail { justify-content: center; margin-inline: -4px; padding: 0; font-size: var(--fs-micro); }

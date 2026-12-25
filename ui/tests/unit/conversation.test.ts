@@ -14,6 +14,14 @@ describe('Agent conversation', () => {
     queue.shift();
     expect(nextTurn(queue, false, false)?.undo).toBe('m2');
   });
+  it('sends a change during a run that picks changes up, and leaves out the ones that wait or were refused', () => {
+    const say = (text: string, more: Partial<Pending> = {}): Pending => ({ text, point: { at: 1 }, mode: 'change', ...more }) as Pending;
+    expect(nextTurn([say('Louder')], true, false)).toBeUndefined();
+    expect(nextTurn([say('Louder')], true, false, true)?.text).toBe('Louder');
+    const queue = [say('a', { held: 'x' }), say('b', { why: 'That is gone.' }), say('c', { point: { at: 1, part: 'music' } as never }), say('d')];
+    expect(nextTurn(queue, true, false, true)?.text).toBe('d');
+    expect(nextTurn(queue, false, false, true)?.text).toBe('c'); // a part of the storyboard waits for the end of the run
+  });
   it('keeps questions separate from directions and lets each level choose', () => {
     expect(question('Why this music')).toBe(true);
     expect(question('Remove this')).toBe(false);
@@ -72,6 +80,7 @@ it.each([
   ['Push in to 112% at 0:12', 'covers the jump cut at 12.40 s', 'I zoomed in at 0:12 to hide the cut.'],
   ['punch-in at 3.00 s: none of them', 'no punch-in: no visible jump to cover (3 px): the flow carries it', 'I skipped the zoom at 0:03 because the cut was already smooth.'],
   ['push-in at 2.00 s: kind push-in', "push-in toward a point: 'it matters'; 10% over 2.0 s toward the face", 'I zoomed in at 0:02 to draw attention to this part.'],
+  ['punch-in at 4.00 s: kind punch-in', "close-up on a key point: 'it matters'; held at 1.30x until the next cut", 'I zoomed in at 0:04 to draw attention to this part.'],
   ['ken-burns at 5.00 s: none of them', 'no ken-burns: text would go soft (cap 1.010)', 'I skipped the zoom at 0:05 to keep the text sharp.'],
   ['region-punch-in at 7.50 s: kind region-punch-in', 'region punch-in 1.50x on the on-screen event at 3.25 s; holds 1.1 s', 'I zoomed in at 0:07 to draw attention to this part.'],
   ['reaction-punch-in at 9.50 s: kind reaction-punch-in', 'reaction punch-in 1.20x on the on-screen event at 8.25 s; holds 1.1 s', 'I zoomed in at 0:09 to draw attention to this part.'],

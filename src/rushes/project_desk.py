@@ -1,0 +1,216 @@
+"""What a program needs to run a project from its first file to its last version: ``rushes project overview``, ``new``,
+``example``, ``add`` and ``show``.
+
+A take is a folder of recordings; a project is that take with one style. ``show`` says where a project stands: what is
+there, what waits and for whom, and why the last build stopped. It holds states, names of files and messages of Rushes,
+no text of the recordings.
+
+Invariants:
+- Footage is copied, never moved, and never replaces a file. Test: tests/test_project_desk.py::test_footage_is_copied_and_never_replaces
+- A new project never uses a folder that is there already. Test: tests/test_project_desk.py::test_new_and_example
+"""
+
+from __future__ import annotations
+
+import shutil
+from pathlib import Path
+from typing import Any
+
+from . import projects
+from .contract import RushesError
+from .media import AUDIO_EXT, VIDEO_EXT
+
+STILL_EXT = {".jpg", ".jpeg", ".png", ".webp"}
+RESERVED = {"profiles", "example"}  # <root>/profiles holds the profiles of a root; "example" is a route of the studio
+ROOM_LEFT = 2 << 30  # bytes a copy leaves free
+
+
+def _kind(p: Path) -> str | None:
+    ext = p.suffix.lower()
+    return "video" if ext in VIDEO_EXT else "sound" if ext in AUDIO_EXT else "picture" if ext in STILL_EXT else None
+
+
+def sources(take: Path) -> list[dict]:
+    """The recordings directly in the take folder."""
+    return [
+        {"name": p.name, "kind": kind, "bytes": p.stat().st_size}
+        for p in sorted(Path(take).iterdir())
+        if not p.name.startswith(".") and p.is_file() and (kind := _kind(p))
+    ]
+
+
+# ------------------------------------------------------------------------------------------------------- a new project
+def new(folder: Path, *, example: bool = False) -> dict:
+    """Make the take folder ``folder``; ``example``: with the sample recording that comes with Rushes."""
+    from .serve import home, spec  # noqa: PLC0415 - the studio makes them the same way
+
+    folder = Path(folder)
+    if not home.new_name_ok(folder.name) or folder.name in RESERVED:
+        raise RushesError(
+            "usage", f"{folder.name!r} is not a name for a project folder", fix="use letters, digits, spaces, - and _"
+        )
+    if not folder.parent.is_dir():
+        raise RushesError("usage", f"{folder.parent} is not a folder", fix="name a folder directly under one that exists")
+    files = []
+    if example:
+        src = spec.example_source()
+        files = [src / n for n in ("take.mp4", "transcript.json", "MANIFEST.md")]
+        if not files[0].is_file():
+            raise RushesError("missing_tool", "the example is not part of this installation", fix="add footage of your own")
+    try:
+        made = home.mkdir_beneath(folder.parent, folder.name)
+    except home.Exists:
+        made = False
+    if not made:
+        raise RushesError("usage", f"{folder.name!r} already exists", fix="pick another name, or add footage to that one")
+    if files:
+        with home.Folder(folder.parent, folder.name) as into:
+            for f in files:
+                if f.is_file():
+                    home.copy_new(into, f, f.name)
+    return {"take": folder.name, "sources": sources(folder)}
+
+
+def add(take: Path, files: list[str]) -> dict:
+    """Copy recordings into a take. All are looked at before the first one is copied."""
+    from .serve import home  # noqa: PLC0415
+
+    take = Path(take)
+    found = [Path(f).expanduser().resolve() for f in files]
+    if not found:
+        raise RushesError("usage", "add needs --file", fix="rushes project add <take> --file recording.mp4")
+    for p in found:
+        if not p.is_file():
+            raise RushesError("usage", f"{p} is not a file", fix="name one recording per --file")
+        if _kind(p) is None or not home.new_name_ok(p.name):
+            raise RushesError(
+                "usage", f"{p.name} is not a video, a sound or a picture Rushes reads", fix="mp4, mov, wav, mp3, jpg ..."
+            )
+        if (take / p.name).exists():
+            raise RushesError("usage", f"{p.name} is already in {take.name}", fix="rename the file first; nothing was copied")
+    if len({p.name for p in found}) < len(found):
+        raise RushesError("usage", "two of these files have the same name", fix="rename one; nothing was copied")
+    if shutil.disk_usage(take).free < sum(p.stat().st_size for p in found) + ROOM_LEFT:
+        raise RushesError("bad_input", "there is not enough free space for a copy", fix="free some space; nothing was copied")
+    with home.Folder(take.parent, take.name) as into:
+        for p in found:
+            home.copy_new(into, p, p.name)
+    return {"take": take.name, "added": [p.name for p in found], "sources": sources(take)}
+
+
+# ------------------------------------------------------------------------------------------------------ where it stands
+def _state(run: Path) -> dict[str, Any]:
+    got = projects._read_json(run / "state.json").get("stages")  # noqa: SLF001
+    return got if isinstance(got, dict) else {}
+
+
+def stopped(stages: dict[str, Any]) -> dict | None:
+    """Why the last build stopped: the step, what it said and what to do."""
+    failed = [(str(s.get("at") or ""), n, s) for n, s in stages.items() if s.get("status") in ("failed", "held")]
+    if not failed:
+        return None
+    order = [n for _, n, s in sorted(failed, key=lambda r: r[0]) if s.get("status") == "failed"]
+    name = order[0] if order else failed[0][1]  # the first step that failed; the ones after it only follow
+    s = stages[name]
+    return {
+        "stage": name, "state": s["status"], "why": str(s.get("error") or s.get("note") or ""), "fix": str(s.get("fix") or ""),
+        "others": sorted(n for _, n, _ in failed if n != name),
+    }  # fmt: skip
+
+
+def overview(root: Path) -> dict:
+    """Every take directly under ``root`` with its projects, in names, numbers and states."""
+    from .hidden import hidden_set  # noqa: PLC0415
+
+    root, away, out = Path(root), hidden_set(), []
+    for d in sorted(root.iterdir()):
+        if d.name.startswith((".", "_")) or d.is_symlink() or not d.is_dir() or str(d.resolve()) in away:
+            continue
+        rows = []
+        for r in projects.list_projects(d, sizes=False):
+            run = Path(r["outdir"])
+            rows.append({
+                "profile": r["profile"], "storyboard": _board(run), "video": (run / "out/master.mp4").is_file(),
+                "stopped": stopped(_state(run)) is not None, "running": projects._live(run),  # noqa: SLF001
+            })  # fmt: skip
+        n = len(sources(d))
+        if n or rows:
+            out.append({"take": d.name, "recordings": n, "projects": rows})
+    return {"folder": root.name, "takes": out}
+
+
+def _board(run: Path) -> str:
+    if (run / "storyboard.json").is_file():
+        return "approved"
+    return "made" if (run / "work/storyboard/proposal.json").is_file() else "none"
+
+
+def show(take: Path, prof: Any, run: Path) -> dict:
+    """Where one project stands, and the next step."""
+    from . import agent_rights, signoff  # noqa: PLC0415
+    from .pipeline import Ctx, load_state  # noqa: PLC0415
+    from .serve.guard import files_beneath  # noqa: PLC0415
+    from .storyboard import approve, steer  # noqa: PLC0415
+
+    take, run = Path(take), Path(run)
+    ctx = Ctx(take=take, outdir=run, profile=prof)
+    stages = load_state(ctx)["stages"] if (run / "state.json").is_file() else {}
+    out: dict[str, Any] = {
+        "take": take.name, "profile": prof.name, "sources": sources(take), "running": run.is_dir() and projects._live(run),  # noqa: SLF001
+        "storyboard": {"state": "none"}, "asks_first": approve.mode_of(ctx) == "ask",
+        "steps": {n: s.get("status") for n, s in stages.items()}, "stopped": stopped(stages), "outputs": [],
+        # null before the work starts: only then is it known whose project it is
+        "agent_may_sign": agent_rights.mode() == "all" or (agent_rights.mode() == "own" and agent_rights.started_by_agent(run))
+        if (run / projects.PROJECT_FILE).is_file() or stages or agent_rights.mode() != "own"
+        else None,
+    }  # fmt: skip
+    if (run / "work/storyboard/proposal.json").is_file():
+        got = approve.current(take, run, prof.name)
+        if got is None:
+            out["storyboard"] = {"state": "unreadable"}  # made by another version of Rushes: it can be made again
+        else:
+            doc, _, entries, said, _ = got
+            state = approve.state(run, doc, entries, said)
+            out["storyboard"] = {k: state[k] for k in ("state", "at", "by")}
+            board_ctx = Ctx(take=take, outdir=run / "work/storyboard", profile=prof)
+            out["storyboard"]["style_changes"] = steer.style_changes(doc, board_ctx)
+    if (run / "out").is_dir():
+        out["outputs"] = [
+            {"path": f"out/{n}", "bytes": st.st_size} for n, st in files_beneath(run, "out") if not n.startswith(".")
+        ]
+    signed = signoff.group_status(signoff.load(run), signoff.fingerprints(stages)) if stages else []
+    out["signoff"] = [{k: r[k] for k in ("group", "state", "by", "can_sign", "missing", "changed")} for r in signed]
+    out["next"] = _next(out)
+    return out
+
+
+def _next(d: dict) -> str:
+    """What to do now, in one sentence."""
+    board, video = d["storyboard"]["state"], any(o["path"] == "out/master.mp4" for o in d["outputs"])
+    if d["running"]:
+        return "A run is working on this project. Wait for it."
+    if not d["sources"]:
+        return "Add footage."
+    if board in ("none", "unreadable") and not d["steps"]:
+        return "Make the storyboard."
+    if board in ("none", "changed") and d["asks_first"]:
+        return "Look at the storyboard, change it, then approve it."
+    if board == "changed":
+        return "The storyboard changed after it was approved. Approve it again."
+    if d["stopped"] and d["stopped"]["state"] == "failed" and d["stopped"]["stage"] != "render":
+        return f"The step {d['stopped']['stage']} failed. Read why, fix it and run again."
+    if d["stopped"] or not video:
+        ready = next((r["group"] for r in d["signoff"] if r["can_sign"] and r["state"] != "signed"), None)
+        if d["stopped"] and ready:
+            return f"The final video waits: make a draft, look at the {ready} and sign it off."
+        return "Run it."
+    return "The video is there. Look at it, read the check, and ask for changes."
+
+
+def text_of(d: dict) -> str:
+    lines = [f"{d['take']} ({d['profile']}): {len(d['sources'])} recordings, storyboard {d['storyboard']['state']}"]
+    if s := d["stopped"]:
+        lines.append(f"stopped at {s['stage']}: {s['why']}" + (f"\n  fix: {s['fix']}" if s["fix"] else ""))
+    lines += [f"  {r['group']:<8} {r['state']}" for r in d["signoff"]]
+    lines += [f"  {o['path']}  {o['bytes'] / 1e6:.1f} MB" for o in d["outputs"]]
+    return "\n".join([*lines, d["next"]])

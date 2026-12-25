@@ -2,7 +2,8 @@
 //
 // The feedback file takes `change` only where `rushes feedback apply` can apply it: a caption's text, a chapter's
 // title, a graphic's params / hold / place, an overlay owner's params (safe profile keys), a camera move's framing
-// (params centre / scale), a kept piece's dragged edges (edges src0 / src1, take seconds; lib/cutEdges.ts), a B-roll
+// (params centre / scale), a kept piece's dragged edges (edges src0 / src1, take seconds; lib/cutEdges.ts) and single
+// words (words out / back; lib/words.ts), a B-roll
 // span's length and start (hold / time). A typed direction the parser understood (`rushes feedback parse`,
 // fromDirection) can also propose a reject: it is written with a PROPOSED note, so a reload keeps it a pending change
 // and not a vote. Per-take profile values (the captions band's `captions.position`) go in the file's own
@@ -52,7 +53,7 @@ const SECTION_FIELDS: Record<string, (keyof ChangeFields)[]> = {
   graphic: ['params', 'hold', 'place', 'time'],
   overlay: ['params'],
   move: ['params'],
-  cut: ['edges'],
+  cut: ['edges', 'words'],
   broll: ['hold', 'time'],
 };
 /** The stage a change of a decision re-runs from, for one read back from the file (which does not say it). An overlay's
@@ -118,7 +119,7 @@ export function changesFrom(f: Feedback | null | undefined): Change[] {
     if (d.action === 'reject' && d.note?.startsWith(PROPOSED)) out.push({ id: d.id, ...(d.rev ? { rev: d.rev } : {}), action: 'reject', label: d.note.slice(PROPOSED.length) });
     if (d.action !== 'change') continue;
     const fb: ChangeFields = {};
-    for (const k of ['text', 'title', 'params', 'hold', 'place', 'edges', 'time'] as const) if (d[k] !== undefined) (fb as Record<string, unknown>)[k] = d[k];
+    for (const k of ['text', 'title', 'params', 'hold', 'place', 'edges', 'words', 'time'] as const) if (d[k] !== undefined) (fb as Record<string, unknown>)[k] = d[k];
     const stage = SECTION_STAGE[d.id.split(':', 1)[0]];
     out.push({ id: d.id, ...(d.rev ? { rev: d.rev } : {}), label: d.note ?? 'change', fb, ...(stage ? { stage } : {}) });
   }
@@ -152,7 +153,7 @@ export function fromDirection(a: DirectionAnswer): Change[] {
     const rev = d.rev ? { rev: d.rev } : {};
     if (d.action === 'reject') return { id: d.id, ...rev, action: 'reject' as const, ...base };
     const fb: ChangeFields = {};
-    for (const k of ['text', 'title', 'params', 'hold', 'place', 'edges', 'time'] as const) if (d[k] !== undefined) (fb as Record<string, unknown>)[k] = d[k];
+    for (const k of ['text', 'title', 'params', 'hold', 'place', 'edges', 'words', 'time'] as const) if (d[k] !== undefined) (fb as Record<string, unknown>)[k] = d[k];
     return { id: d.id, ...rev, fb, ...base };
   });
 }

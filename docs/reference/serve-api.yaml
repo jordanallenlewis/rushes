@@ -1724,6 +1724,7 @@ paths:
                     force: {type: boolean}
                     dry_run: {type: boolean, description: "write nothing; `effect` says what applying makes again and about how long"}
                     feedback: {type: object, description: "with dry_run: these decisions instead of the saved file"}
+                    during: {type: boolean, description: "while a run of the profile works: the run picks the saved decisions up (202, `waiting`: {id, kind, say, state}; GET .../live says when they are applied, or why not)"}
                     profile: {type: string}
                   additionalProperties: false
                 - type: object
@@ -1735,6 +1736,7 @@ paths:
                   additionalProperties: false
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
+        "202": {$ref: "#/components/responses/Envelope"}
         "400": {$ref: "#/components/responses/Error"}
         "409": {$ref: "#/components/responses/Error"}
   /api/takes/{take}/feedback/parse:
@@ -1871,6 +1873,29 @@ paths:
         "200": {$ref: "#/components/responses/Envelope"}
         "400": {$ref: "#/components/responses/Error"}
         "404": {$ref: "#/components/responses/Error"}
+  /api/takes/{take}/live:
+    get:
+      tags: [serve]
+      summary: "The planned edit as a player shows it before it is rendered, and the changes that wait for a run"
+      description: |
+        state: none until the cut is planned, then ready with the plan the render reads (src/rushes/serve/live_plan.py), in
+        output frames: width, height, fps [num, den], frames, sources {name: {key, files, chunk, fps}} (light copies under
+        /media/{take}/@light/{key}), pieces [{at, frames, start, src0, src1, runs: [[offset, source frame, frames, held]],
+        finished?}], colour and shades (curves and saturation), moves, framing, dissolves, layers (graphics and pictures with box, z,
+        fade and their file), captions (the drawing instructions of the burned-in captions; a font under
+        /media/{take}/@font/{key}), sound {mix, voice, offset, stamp} (the mix under
+        /media/{take}/{profile}/@sound/{name}.wav), ready per part, stand_ins [{id, say, ready}] (what the finished
+        picture has and this one has not), making (files still being made) and rev. With ?rev= of the last answer an
+        unchanged plan is {state: ready, same: true, rev, making}. waiting: [{id, kind: review|chat, say, state:
+        waiting|applied|refused, why, result, at}], the changes sent while a run worked.
+      parameters:
+        - {$ref: "#/components/parameters/take"}
+        - {$ref: "#/components/parameters/profile"}
+        - {name: rev, in: query, schema: {type: string}}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
   /api/takes/{take}/outputs:
     get:
       tags: [serve]
@@ -1929,7 +1954,8 @@ paths:
         supply the saved reply id in undo and the original profile. Undo restores the affected values without starting
         a run and refuses a conflicting later edit. The three modes return message, reply, rerun_from, next and run.
         The optional undoable flag on a reply is computed from a local undo record beside the Studio settings.
-        Studio queues changes and undo while a run holds the take. Questions can read the latest snapshots during a run.
+        With during: true a change or an undo said while a run works answers 202 with `waiting`; the run picks it up,
+        and GET .../thread lists it under `waiting` until then. Questions can read the latest snapshots during a run.
         For a choice, text names the subject and words contains the person's reply for the conversation. A direct write while busy returns 409.
       parameters: [{$ref: "#/components/parameters/take"}, {$ref: "#/components/parameters/profile"}]
       requestBody:
@@ -1950,8 +1976,10 @@ paths:
                 signoff: {const: true}
                 no_signoff: {const: true}
                 run: {type: boolean}
+                during: {type: boolean, description: "with change or undo: a run that works picks it up (202)"}
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
+        "202": {$ref: "#/components/responses/Envelope"}
         "400": {$ref: "#/components/responses/Error"}
         "409": {$ref: "#/components/responses/Error"}
   /api/takes/{take}/versions:
@@ -2193,6 +2221,17 @@ paths:
       responses:
         "200": {description: audio, content: {audio/flac: {}}}
         "404": {$ref: "#/components/responses/Error"}
+  /media/{take}/@type/{pair}/{level}:
+    get:
+      tags: [media]
+      summary: A font of the words set as large type, for the storyboard; HEAD too
+      parameters:
+        - {$ref: "#/components/parameters/take"}
+        - {name: pair, in: path, required: true, schema: {type: string, enum: [editorial, contrast, clean, poster]}}
+        - {name: level, in: path, required: true, schema: {type: string, enum: [small, big]}}
+      responses:
+        "200": {description: the font, content: {font/ttf: {}}}
+        "404": {$ref: "#/components/responses/Error"}
   /media/{take}/@light/{key}/still.jpg:
     get:
       tags: [media]
@@ -2207,15 +2246,39 @@ paths:
   /media/{take}/@light/{key}/{path}:
     get:
       tags: [media]
-      summary: "light/NNN.mp4 (a small copy of 30 s of a recording) or voice24.wav (its sound), with Range; HEAD too"
+      summary: "light/NNN.mp4 (a small copy of 30 s of a recording; .webm with transparency), voice24.wav (its sound) or picture.png (jpg, webp), with Range; HEAD too"
       description: Nothing else of the folder is served, and no link is followed. Cache-Control private, max-age=3600.
       parameters:
         - {$ref: "#/components/parameters/take"}
         - {name: key, in: path, required: true, schema: {type: string, pattern: "^[0-9a-f]{20}-r[0-9]{1,4}$"}}
-        - {name: path, in: path, required: true, schema: {type: string, pattern: "^(light/[0-9]{3}[.]mp4|voice24[.]wav)$"}}
+        - {name: path, in: path, required: true, schema: {type: string, pattern: "^(light/[0-9]{3}[.](mp4|webm)|voice24[.]wav|picture[.](png|jpe?g|webp))$"}}
         - {$ref: "#/components/parameters/range"}
       responses:
-        "200": {description: "the whole file (Accept-Ranges bytes)", content: {video/mp4: {}, audio/wav: {}}}
+        "200": {description: "the whole file (Accept-Ranges bytes)", content: {video/mp4: {}, video/webm: {}, audio/wav: {}, image/png: {}, image/jpeg: {}, image/webp: {}}}
+        "206": {$ref: "#/components/responses/Partial"}
+        "404": {$ref: "#/components/responses/Error"}
+        "416": {description: Range Not Satisfiable}
+  /media/{take}/@font/{key}:
+    get:
+      tags: [media]
+      summary: A font the captions of GET .../live are drawn with; only keys that answer named are served
+      parameters:
+        - {$ref: "#/components/parameters/take"}
+        - {name: key, in: path, required: true, schema: {type: string, pattern: "^[0-9a-f]{20}$"}}
+      responses:
+        "200": {description: the font file, content: {font/ttf: {}, font/otf: {}}}
+        "404": {$ref: "#/components/responses/Error"}
+  /media/{take}/{profile}/@sound/{name}.wav:
+    get:
+      tags: [media]
+      summary: The mix of the planned edit (Range); no-store, because the next run replaces it
+      parameters:
+        - {$ref: "#/components/parameters/take"}
+        - {$ref: "#/components/parameters/profile_path"}
+        - {name: name, in: path, required: true, schema: {enum: [mix, mix_sfx, voice_bus]}}
+        - {$ref: "#/components/parameters/range"}
+      responses:
+        "200": {description: "the whole file (Accept-Ranges bytes)", content: {audio/wav: {}}}
         "206": {$ref: "#/components/responses/Partial"}
         "404": {$ref: "#/components/responses/Error"}
         "416": {description: Range Not Satisfiable}
@@ -2430,6 +2493,7 @@ components:
         only: {type: array, items: {type: string}}
         set: {type: array, items: {type: string, description: "KEY=VALUE; KEY from rushes.setkeys.SAFE_SET_KEYS only"}}
         force: {type: boolean}
+        retry_model: {type: boolean, description: "make again only the parts the built-in rules made because the local model did not answer (a stage's without_model in the status), and what is made from them"}
         no_signoff: {type: boolean}
         signoff: {const: true, description: "hands-on: the render waits for sign-off (review.signoff=true). Only true (else 400), not with no_signoff; no_signoff renders without"}
         storyboard: {enum: [ask, auto], description: "who approves the storyboard before anything heavy starts (review.storyboard): a person, or the profile"}

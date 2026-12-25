@@ -512,3 +512,18 @@ def test_a_plugin_in_a_job_is_killed_through_its_job(monkeypatch):
     sa._kill(p)
     procs._kill(p)
     assert killed == [("job", p._rushes_job), ("job", p._rushes_job)]
+
+
+def test_a_stand_in_is_registered_for_one_test_only():
+    """With the next test: whichever runs first, the other finds no trace of it."""
+    from rushes.engines.matte import MATTE, fake_engine
+
+    assert "matte/left-behind" not in MATTE.engines()
+    MATTE.register(fake_engine(id="matte/left-behind"))
+
+
+def test_a_stand_in_of_another_test_is_gone():
+    from rushes.engines.matte import MATTE, fake_engine
+
+    assert "matte/left-behind" not in MATTE.engines()
+    MATTE.register(fake_engine(id="matte/left-behind"))

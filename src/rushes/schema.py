@@ -436,6 +436,41 @@ SPEC: dict[str, dict[str, tuple]] = {
             {"enum": ["pill", "plain"]},
         ),
     },
+    "scenes": {
+        "enabled": (
+            B,
+            "Draw what is explained: where the words name things, numbers or places, a picture of them is drawn over the whole "
+            "frame, each change on its word (docs/stages/scenes.md). Works with no AI service.",
+            {},
+        ),
+        "most": (I, "The most scenes of one video.", {"minimum": 0, "maximum": 20}),
+        "apart_s": (F, "The least time between two scenes, in seconds.", {"minimum": 0, "maximum": 600}),
+        "style": (
+            S,
+            "What the scenes are made of: paper (layered cut paper) or ink (shaded ink and gouache), with a picture of each thing "
+            "from the image service of [generate], kept beside the recording; icons = line icons. Without an image service, or "
+            "when a picture is no good twice, the whole scene is drawn with icons and work/scenes.json says why.",
+            {"enum": ["paper", "ink", "icons"]},
+        ),
+        "llm": (
+            B,
+            "Let the AI service of [llm] improve each scene. It can only point at words that were said, and its answer is "
+            "checked; without one, or with a wrong one, the scene made by rule stays.",
+            {},
+        ),
+        "paper": (S, "The ground a scene with icons is drawn on.", {"pattern": "^#[0-9a-fA-F]{6}$"}),
+        "ink": (S, "Lines and words.", {"pattern": "^#[0-9a-fA-F]{6}$"}),
+        "accent": (
+            S,
+            "The colour of what matters; empty: brand_values.accent_color, else a gold.",
+            {"pattern": "^(#[0-9A-Fa-f]{6})?$"},
+        ),
+        "fonts": (
+            S,
+            "The fonts of the words and the figures: clean (sans) or poster (sans words, narrow heavy figures).",
+            {"enum": ["clean", "poster"]},
+        ),
+    },
     "cut": {
         "engine": (
             S,
@@ -522,8 +557,8 @@ SPEC: dict[str, dict[str, tuple]] = {
         ),
         "loud_max_s": (
             F,
-            "With cut.loud_moments: the most kept of one such stretch (s), counted from where the sound rises. A longer one "
-            "ends there with a short fade of its sound, and Review lists the rest.",
+            "With cut.loud_moments: the most kept of one such stretch (s), around where the sound rises. A longer one "
+            "ends there with a short fade of its sound, and Review and the storyboard list the rest.",
             {"minimum": 1, "maximum": 600},
         ),
         "pre_roll": (F, "Seconds kept before speech starts (breath).", {"minimum": 0}),
@@ -744,7 +779,7 @@ SPEC: dict[str, dict[str, tuple]] = {
             S,
             "voice = the measured voice finish chain (pre-gain to -23 LUFS, high-pass, de-plosive, conditional denoise, "
             "expander, EQ, de-esser, leveler, peak catcher, gain solve with a true-peak limiter; dynamics gates); "
-            "simple = the v0.1 ffmpeg chain (high-pass, denoise, deess, compress, loudnorm).",
+            "simple = a shorter chain (high-pass, denoise, deess, compress, one gain to the target).",
             {"enum": ["voice", "simple"]},
         ),
         "eq": (
@@ -1205,10 +1240,37 @@ SPEC: dict[str, dict[str, tuple]] = {
             "With phrase cards enabled, phrases, built-in lower thirds, stats and chapters share these settings. "
             'Use entrance = "words" for spoken timing on phrases and 0.1 s between groups on other cards, '
             '"line" for simultaneous arrival or "none" for settled text from the first frame. '
-            'Set accent to one zero-based word index for the brand accent colour, or "none".',
+            'Set accent to one zero-based word index for the brand accent colour, or "none". '
+            "where sets the spoken words themselves as large type beside the speaker, over a side of the picture that "
+            'falls into shade: "key" for the sentences that matter most, "all" for every one, "off" (the default) for '
+            "none; the burned captions leave out what it shows. fonts, size, colour, side, dark and max_zoom are its look.",
             {
                 "additionalProperties": False,
                 "properties": {
+                    "where": {"type": S, "enum": ["off", "key", "all"], "description": "The sentences set as large type."},
+                    "fonts": {
+                        "type": S,
+                        "enum": ["editorial", "contrast", "clean", "poster"],
+                        "description": "The pair of fonts: running words and the word that matters.",
+                    },
+                    "size": {"type": F, "minimum": 0.5, "maximum": 1.6, "description": "Times the usual size of the words."},
+                    "colour": {
+                        "type": S,
+                        "pattern": "^(#[0-9A-Fa-f]{6})?$",
+                        "description": "The words' colour; empty: warm white.",
+                    },
+                    "side": {
+                        "type": S,
+                        "enum": ["auto", "left", "right"],
+                        "description": "The words' side of the speaker; auto: the side the speaker looks towards.",
+                    },
+                    "dark": {
+                        "type": F,
+                        "minimum": 0.4,
+                        "maximum": 0.97,
+                        "description": "How deep the shade behind the words is, at least: it gets deeper where they need it.",
+                    },
+                    "max_zoom": {"type": F, "minimum": 1, "maximum": 2, "description": "The closest the speaker is framed."},
                     "entrance": {"type": S, "enum": ["words", "line", "none"]},
                     "accent": {"anyOf": [{"type": I, "minimum": 0, "maximum": 4}, {"type": S, "enum": ["none"]}]},
                 },
@@ -1705,6 +1767,14 @@ SPEC: dict[str, dict[str, tuple]] = {
             "nothing else covers then gets a morph cut (an 8-frame blend across the join, audio untouched). 0 = keep "
             "the small hard punches.",
             {"minimum": 0, "maximum": 0.5},
+        ),
+        "close_up": (
+            F,
+            "moves: the scale of a deliberate close-up, like a second camera: a sentence that matters and starts at a cut "
+            "opens its piece in this closer framing, held until the next cut goes back to wide. 1 = off. It has to be at "
+            "least 1 + min_cut_step (1.15 to 1.35 reads as another shot) and is limited by max_upscale (a 4K source has "
+            "the room). Counted in max_per_min and min_gap_s.",
+            {"minimum": 1, "maximum": 1.5},
         ),
         "idle_s": (
             F,
@@ -2421,8 +2491,8 @@ SPEC: dict[str, dict[str, tuple]] = {
         "count": (I, "Number of thumbnail candidates.", {"minimum": 0, "maximum": 12}),
         "style": (
             S,
-            "Thumbnail style: face is the face-led design (the presenter cut out over a plate with a headline); band "
-            "is the headline band (one full-bleed real frame, one solid band, one line of condensed type with up to "
+            "Thumbnail style: face is the face-led design (the presenter cut out over a plate with a headline; when "
+            "nobody presents the video: band); band is the headline band (one full-bleed real frame, one solid band, one line of condensed type with up to "
             "two accent words), for commentary, news, reviews, tips lists and series; poster is one full-bleed real "
             "frame with one to three big words straight on the picture (thumbnails.poster: a bold, outline or thin "
             "look, its own font, a close-up crop, a step number), for footage that carries the video; auto takes band "

@@ -87,7 +87,7 @@ Presenter source frames receive the same measured, take-wide camera exposure cur
 card (its number and line from `work/graphics.json`), then its title card, then the video title. With the creative
 tier, a grounded option whose words all come from a stat card ranks first among unused options; the stat-card text
 also goes to the tier as on-screen grounding. When no creative model answers, candidate `N` takes entry `N` of that
-order (wrapping), set in reading order, so a take with a stat card gets its first headline from it and a take
+order (wrapping; without a person on camera each line once), set in reading order, so a take with a stat card gets its first headline from it and a take
 without one falls back to its title card or title.
 
 **No title.** When nobody speaks and `package.title` is empty, the package stage calls the video `Untitled video`. That
@@ -159,6 +159,9 @@ A face in the footage is not yet a presenter. The stage uses the edit's own pict
 face is inside the edit, when the faces there are a weak and rare glimpse (every score under 0.8, in under 5 % of the
 samples), or when nobody speaks and faces look at the camera in under 5 % of the samples.
 
+The default (`face`) design is built around a person who is cut out. Without one, and without a `subject_still` that
+passes, the stage uses the headline-band style: the picture fills the thumbnail, never a frame on a drawn background.
+
 - **Which frames:** up to five a second from every shot of the edit (`max_candidates` in all), taken from the source
   footage, so no burned-in caption shows. In the `band` and `poster` styles, up to 40 portraits join them: a clear face at
   least a tenth of the picture tall, also from outside the edit (more than 30 s away only when its colours match the edit's own pictures), never from a span the scan or a redaction excludes. Such
@@ -169,12 +172,27 @@ samples), or when nobody speaks and faces look at the camera in under 5 % of the
   Light is judged on the subject: dark surroundings cost nothing, and white costs only in a picture that is bright all
   over, so a flame, sparks or the sun do not count as overexposed. After the first portrait, a view of something else goes
   before an about equal middling one.
+- **What happens there:** a frame counts a little more in a loud moment the cut kept, in the second with the most movement
+  of its piece, and at a callout or `cut.include`. It decides between about equal pictures, never for a clearly weaker one.
+- **Text burned into the footage** (a counter, a clock, coordinates) is found by its shape, without a text reader
+  (`rushes.thumbs.burned`). The picture is shown closer without it when most of the subject stays in view; else it
+  loses a quarter of its score. Words of the thumbnail never lie over it: they take the other edge, or the picture
+  has none.
 - **Words in the picture:** a frame with large readable words (a banner, a slide) keeps half its score, and under a third
   when they are the headline's own. This needs the `ocr` extra.
 - **Where the headline goes:** top or bottom, and on a wide `poster` cover also left or right: where it hides least of
   the subject, and off anything that may be a face (a visor, a mask). Over a portrait the letters shrink to fit the free
   edge before they move beside the face.
-- **Different covers:** one per shot first, then a second view of a shot; never two nearly equal pictures, a dissolve,
+- **The headline** must be clear to someone who has not seen the video (`phrases.needs_context`): a title that a person gave
+  always is; one taken from the talk or written by a model is left out with an unexplained abbreviation, a word that
+  points back ("this", "they"), an opening of talk ("so", "roger") or little else than a number. Each line is on one thumbnail
+  only, and the others are pictures without words, which is no fault. Text you fix yourself is on all of them.
+- **With a model:** it gets the whole transcript, what is measured in the picture (where the eye goes, the colours, the
+  loudest moment) and the earlier headlines. Its lines must pass the same test and say something new.
+- **Different covers:** one per camera shot first (an edit cuts one camera shot into many pieces), then one per piece, then a
+  second view; two crops of one still scene are one picture. A shot far weaker than the best one does not go before
+  another view of a better shot, and a picture that looks like a chosen one waits for others. A small subject is shown
+  closer when that is the better picture. Never two nearly equal pictures, a dissolve,
   or a blurred, black or washed-out picture.
 - **Too few good portraits** in the `band` and `poster` styles: the other covers come from shots that show no face.
 - **A drawn background** only when no frame is usable; `notices` says why.
@@ -216,8 +234,8 @@ never enlarged, and without a reader the whole screen is shown and `notices` say
 ## Headline-band style
 
 `thumbnails.style = "band"` swaps the face-led design for an editorial headline band, for commentary, news,
-reviews, tips lists and recurring series, where the subject's own imagery carries the thumbnail. It is opt-in; the
-default stays `face`, and `auto` takes the band only when no presenter frame passes the face gates.
+reviews, tips lists and recurring series, where the subject's own imagery carries the thumbnail. The default is `face`,
+which takes the band when nobody presents the video; `auto` also takes it when no presenter frame passes the face gates.
 
 - **Frame:** one real frame per candidate, full bleed, cover-cropped to the canvas with a light grade (contrast 1.08,
   saturation 1.12). Presenter picks (only frames that pass `frame_flattering`, a medium close-up framed on the face)
@@ -232,7 +250,7 @@ default stays `face`, and `auto` takes the band only when no presenter frame pas
   on the band. The rest is white.
 - **Series:** `thumbnails.band.series_text = "THIS WEEK IN *CODE*"` fixes the headline; asterisks mark accent words.
 
-Band gates: one line, at most two accent words, no face box under the band, text contrast at least 7:1, and the
+Band gates: one line, at most two accent words, no face box and no burned-in text under the band, text contrast at least 7:1, and the
 headline readable at 168x94 (an OCR round trip when an OCR engine is installed, else at least 9 px glyph height).
 A failed gate makes the card `needs_a_look`. The brief is `rushes.thumb-band/1`.
 
@@ -267,7 +285,7 @@ three looks (`thumbnails.poster.look`), so channels of different kinds get diffe
 - **Accent:** the frame's dominant saturated hue, or `#RRGGBB`, lifted towards white until it reaches 4.5:1 against the
   brightest picture behind the words.
 
-Poster gates: no face box under the words, text contrast at least 4.5:1, and the headline readable at 168x94 (OCR when
+Poster gates: no face box and no burned-in text under the words, text contrast at least 4.5:1, and the headline readable at 168x94 (OCR when
 installed, else at least 9 px glyph height). The brief is `rushes.thumb-poster/1`.
 
 ## Gates

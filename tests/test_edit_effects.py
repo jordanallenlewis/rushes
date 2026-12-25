@@ -20,6 +20,7 @@ EXAMPLES = {
     "cut": ({}, {"cut": [1]}),
     "keep": ({}, {"keep": [1]}),
     "keep_trims": ({}, {"keep_trims": ["trim:main:1000-1200"]}),
+    "cut_words": ({}, {"cut_words": ["word:main:1000-1200"]}),
     "cut_spans": ({}, {"cut_spans": ["main:5000-8000"]}),
     "keep_spans": ({}, {"keep_spans": ["main:5000-8000"]}),
     "cold_open": ({}, {"cold_open": 2}),
@@ -36,6 +37,8 @@ EXAMPLES = {
     "layout": ({}, {"layout": [{"t": 1.0, "hide": True}]}),
     "thumbnail": ({}, {"thumbnail": {"text": "New"}}),
     "shorts": ({}, {"shorts": [{"from": 0, "to": 2}]}),
+    "scenes": ({}, {"scenes": [{"t": 1.0, "hide": True}]}),
+    "type": ({}, {"type": [{"t": 1.0, "off": True}]}),
 }
 
 
@@ -97,7 +100,8 @@ def test_the_table_is_what_the_keys_do(project, monkeypatch):
     rows = fx.table(project.profile)
     named = [r for r in rows if r["edit"] in fx.KINDS]
     assert [r["edit"] for r in named] == [k.split()[0] for k in EXAMPLES]
-    needs = {"cards": "cards.enabled=true", "takes": "retakes.script=script.md"}  # read only when they are in use
+    # read only when they are in use
+    needs = {"cards": "cards.enabled=true", "takes": "retakes.script=script.md", "type": "graphics.type.where=all"}
     (project.take / "script.md").write_text("One line.\n")
     for row, (name, (before, after)) in zip(named, EXAMPLES.items()):
         ctx = project
@@ -108,14 +112,14 @@ def test_the_table_is_what_the_keys_do(project, monkeypatch):
         assert direct == set(row["direct"]), name
         assert every <= {*row["direct"], *row["after"]}, name
         if {"plan", "cut", "retakes"} & direct or name in ("captions", "thumbnail", "shorts"):
-            assert every == {*row["direct"], *row["after"]} - {"cards"}, name  # source cards are off in the sample
+            assert every == {*row["direct"], *row["after"]} - {"cards", "scenes"}, name  # both are off in the sample
 
 
 def test_every_storyboard_edit_is_in_the_table():
     """What each asks of the steps is compared with the storyboard itself in test_undo_storyboard.py."""
     from rushes.storyboard.edits import SECTIONS
 
-    assert fx.STORYBOARD.keys() == {*SECTIONS, "camera", "approval"}
+    assert fx.STORYBOARD.keys() == {*SECTIONS, "camera", "seen", "large", "approval"}
 
 
 def test_no_kind_of_edit_is_left_out(monkeypatch):

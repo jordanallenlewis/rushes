@@ -975,20 +975,15 @@ components:
       - highpass: {f: "{highpass}", poles: "2"}
       - afftdn: {nr: "10", nf: "-50", tn: "1"}
       - deesser: {i: "0.4"}
-      - acompressor: {threshold: -24dB, ratio: "2", attack: "20", release: "300", knee: "2.8", detection: rms,
-                      makeup: "1"}
     voice_denoise:  # audio.chain = voice (rushes.audio.chain:denoise): reduction and noise floor from the take
       - afftdn: {nr: "{cap}", nf: "{nf}"}
     loudness_measure:  # without ffmpeg-normalize (rushes.stages.audio:loudnorm_2pass), first pass
       - loudnorm: {I: "{target}", TP: "{tp}", LRA: "11", print_format: json}
-    loudness_apply:  # second pass: the first pass's numbers, linear, back from loudnorm's 192 kHz
+    # second pass: the first pass's numbers, linear, back from loudnorm's 192 kHz. LRA is the take's own when that is
+    # over 11, and I stops where the peaks reach TP: either one would switch loudnorm to its dynamic mode.
+    loudness_apply:
       - loudnorm: {I: "{target}", TP: "{tp}", LRA: "11", measured_I: "{i}", measured_TP: "{mtp}", measured_LRA: "{lra}",
                    measured_thresh: "{thresh}", offset: "{offset}", linear: "true"}
-      - aresample: {"": "48000"}
-    trim:  # one linear gain when the measured loudness still misses, with a true-peak limiter at 192 kHz
-      - volume: {"": "{gain}dB"}
-      - aresample: {"": "192000"}
-      - alimiter: {limit: "{limit}", level: "false", latency: "true"}
       - aresample: {"": "48000"}
 - id: lsp-plugins
   stage: audio
@@ -1060,10 +1055,12 @@ components:
   invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_audio.py
     entry: rushes.stages.audio:audio
     checked: "2026-12-22"
-    # EBU R128, two passes, linear where the input allows it (never --dynamic or --lower-only). -ar is needed: EBU mode
-    # otherwise writes 192 kHz. -f: a re-run overwrites the mix.
+    # EBU R128, two passes, always one linear gain: its dynamic mode makes a voice's volume wander, and it falls back to
+    # that when the gain would pass the peak ceiling or the loudness range is over -lrt. The two long flags rule both out.
+    # -ar is needed: EBU mode otherwise writes 192 kHz. -f: a re-run overwrites the mix.
     argv: {"-nt": ebu, "-t": "{target}", "-tp": "{tp}", "-lrt": "11", "-ar": "48000", "-c:a": pcm_f32le, "-f": true,
-           "--dynamic": false, "--lower-only": false}
+           "--keep-lra-above-loudness-range-target": true, "--auto-lower-loudness-target": true, "--dynamic": false,
+           "--lower-only": false}
 - id: pyloudnorm
   stage: audio
   name: pyloudnorm
@@ -2925,19 +2922,20 @@ components:
     entry: rushes (every cv2 call)
     checked: "2026-12-22"
     # The most positional arguments per function. The next slot is often an optional output array: an option put there
-    # is dropped without an error.
+    # is dropped without an error. add and multiply write into their first picture (its name again in the output slot).
     positional: {BFMatcher: 1, Canny: 3, DISOpticalFlow_create: 1, GaussianBlur: 3, Laplacian: 2, ORB_create: 0, SIFT_create: 1,
-      Sobel: 4, blur: 2, boxFilter: 3, circle: 5, connectedComponentsWithStats: 1, convertScaleAbs: 1, convexHull: 1,
-      copyMakeBorder: 6, cvtColor: 2, dilate: 2, distanceTransform: 3, ellipse: 8, erode: 2,
-      estimateAffinePartial2D: 2, fillConvexPoly: 3, floodFill: 4, getPerspectiveTransform: 2, getRotationMatrix2D: 3,
-      getStructuringElement: 2, imencode: 3, inpaint: 4, integral: 1, magnitude: 2, morphologyEx: 3, polylines: 6,
-      rectangle: 5, remap: 4, resize: 2, setNumThreads: 1, threshold: 4, warpAffine: 3, warpPerspective: 3}
+      LUT: 2, Sobel: 4, add: 3, approxPolyDP: 3, bitwise_not: 1, blur: 2, boxFilter: 3, circle: 5, connectedComponents: 1,
+      connectedComponentsWithStats: 1, contourArea: 1, convertScaleAbs: 1, convexHull: 1,
+      copyMakeBorder: 6, cvtColor: 2, dilate: 2, distanceTransform: 3, distanceTransformWithLabels: 3, drawContours: 5, ellipse: 8, erode: 2,
+      estimateAffinePartial2D: 2, fillConvexPoly: 3, fillPoly: 5, findContours: 3, floodFill: 4, getPerspectiveTransform: 2, getRotationMatrix2D: 3,
+      getStructuringElement: 2, imdecode: 2, imencode: 3, inpaint: 4, integral: 1, line: 6, magnitude: 2, merge: 1, morphologyEx: 3, multiply: 4, polylines: 7,
+      rectangle: 5, remap: 4, resize: 2, setNumThreads: 1, split: 1, threshold: 4, warpAffine: 3, warpPerspective: 3}
     keywords: {resize: [interpolation], connectedComponentsWithStats: [connectivity]}
     connectivity: 8
     threads: 1  # frame workers own the parallelism
     # frames are RGB; BGRA only to hand a frame to imencode
     colour_codes: [COLOR_RGB2BGRA, COLOR_RGB2GRAY, COLOR_RGB2HSV, COLOR_HSV2RGB, COLOR_RGB2LAB, COLOR_LAB2RGB,
-      COLOR_RGB2YCrCb]
+      COLOR_RGB2YCrCb, COLOR_RGBA2RGB]
     never: [imshow, namedWindow, waitKey, imread, VideoCapture, VideoWriter]  # headless; ffmpeg reads the media
 - id: ctranslate2
   stage: transcribe
@@ -3093,7 +3091,7 @@ models:
   update_source:
     type: url-size   # the files[0] URL; its size differs once the file behind it changes
   core_set: true
-  used_by: matte; hair/face/body/clothes classes
+  used_by: matte; hair/face/body/clothes classes; qa, hands under large words
   files:
   - name: selfie_multiclass_256x256.tflite
     url: https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float32/latest/selfie_multiclass_256x256.tflite

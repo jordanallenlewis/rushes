@@ -1,5 +1,6 @@
 // App-wide state: the API client, capabilities, the route (hash based, so serve only needs to serve "/").
 import { Client } from './api';
+import { capsSeen, drawn, rememberCaps, type LayoutCap } from './capsSeen';
 import { sentence } from './conversation';
 import type { NoticeAction, Tone } from './noticeModel';
 import { notices } from './notices.svelte';
@@ -61,6 +62,9 @@ class AppState {
   /** This server has no sign-off: nothing asks for one and no button offers it. Unknown until the server has answered. */
   get noSignoff(): boolean { return this.capsLoaded && !this.caps.signoff; }
   capsLoaded = $state(false);
+  private seen = capsSeen();
+  /** Draw what depends on a capability? Before the server answers, as it answered last time: nothing jumps in later. */
+  has(key: LayoutCap): boolean { return drawn(key, this.caps, this.capsLoaded, this.seen); }
   route = $state<Route>(parseHash(typeof location === 'undefined' ? '' : location.hash));
   sheet = $state(false);
 
@@ -76,6 +80,7 @@ class AppState {
     }
     try {
       this.caps = await this.client.capabilities();
+      rememberCaps(this.caps);
       this.client.resumable = this.caps.upload_resume === true; // an older serve takes whole files only
     } catch (e) {
       this.error(e, 'Could not reach Rushes');

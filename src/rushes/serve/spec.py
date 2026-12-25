@@ -139,14 +139,18 @@ ENDPOINTS: list[tuple[str, str, str | None]] = [
     ("POST", "/api/takes/{take}/storyboard/edits", None),
     ("POST", "/api/takes/{take}/storyboard/make", "storyboard make"),
     ("POST", "/api/takes/{take}/storyboard/approve", "storyboard approve"),
+    ("GET", "/api/takes/{take}/live", None),
     ("GET", "/api/takes/{take}/outputs", None),
     ("GET", "/api/takes/{take}/frames", None),
     ("GET", "/api/takes/{take}/compare", None),
     ("GET", "/media/{take}/source/{name}", None),
     ("GET", "/media/{take}/source/{name}/poster.jpg", None),
     ("GET", "/media/{take}/@music/{mood}", None),
+    ("GET", "/media/{take}/@type/{pair}/{level}", None),
     ("GET", "/media/{take}/@light/{key}/still.jpg", None),
     ("GET", "/media/{take}/@light/{key}/{path}", None),
+    ("GET", "/media/{take}/@font/{key}", None),
+    ("GET", "/media/{take}/{profile}/@sound/{name}.wav", None),
     ("GET", "/media/{take}/{profile}/master", None),
     ("GET", "/media/{take}/{profile}/draft", None),
     ("GET", "/media/{take}/{profile}/preview/{path}", None),
@@ -208,6 +212,9 @@ def capabilities(parser) -> dict:  # noqa: ANN001
         "sharing": True,
         "storyboard": "storyboard" in sub.choices,  # GET /storyboard, POST .../edits and .../make, /media/{take}/@light (#849)
         "storyboard_approval": True,  # POST .../storyboard/approve; run and rerun bodies take "storyboard": "ask" | "auto"
+        # GET /api/takes/{take}/live: the planned edit, played before it is rendered; POST .../feedback/apply and .../thread
+        # take "during": true, and the run picks the change up (#1050)
+        "live_edit": True,
         # /api/hub and below: shared styles from the internet, once there is a site to ask; whether it is on is in GET /api/hub
         "hub": "search" in list(profile_actions),  # as the help lists it (hub.offered): no stage may import the hub
         "example": _example_bundled(),  # POST /api/takes/example: false in an install without the sample take

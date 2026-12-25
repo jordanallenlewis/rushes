@@ -118,8 +118,8 @@
                     "setup": {"type": "integer", "minimum": 0},
                     "src0": {"type": "number"},
                     "src1": {"type": "number"},
-                    "start": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4},
-                    "end": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4},
+                    "start": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 5},
+                    "end": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 5},
                     "before": {"type": "object"},
                     "after": {"type": "object"}
                   }

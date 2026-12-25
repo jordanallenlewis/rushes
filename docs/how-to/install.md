@@ -29,6 +29,17 @@ Other ways to run it: `uvx rushes --help` (no install, needs [uv](https://docs.a
 itself, see [CONTRIBUTING](../../CONTRIBUTING.md). A daily pre-release is described in [nightly](nightly.md); it is
 unstable, not for real work.
 
+## The container
+
+The container keeps your footage under `/work` and downloaded models in `/cache`:
+
+```bash
+docker run --rm -v "$PWD/my-take:/work/my-take" -v rushes-cache:/cache \
+  ghcr.io/jordanallenlewis/rushes run my-take --profile talking-head
+```
+
+It runs as uid 1000; add `--user "$(id -u):$(id -g)"` if your files belong to another user.
+
 ## Linux
 
 Goal: install Rushes on Debian 13 or later or Ubuntu 24.04 or later. Their `apt` ships Python 3.11 or newer and
