@@ -1,0 +1,136 @@
+"""A folder of projects as disks really leave it: one broken file, one folder nobody may open, one name in an old encoding.
+Nothing of that may take the other projects away, and a project whose own notes are broken can be made again."""
+
+# ruff: noqa: F811
+from __future__ import annotations
+
+import json
+import os
+import sys
+from pathlib import Path
+
+import pytest
+from hypothesis import HealthCheck, given, settings
+from hypothesis import strategies as st
+
+from rushes import history
+from rushes.artifacts import read_artifact, stale_reason
+from rushes.cache import rush_hashes
+from rushes.contract import RushesError
+from rushes.pipeline import Ctx, load_state, mark
+from rushes.profiles import load
+
+BROKEN = [
+    b"",
+    b"\0" * 64,
+    b'{"stages": {"ing',
+    b"[]",
+    b"null",
+    b"7",
+    b"\xff\xfe\x00\x81",
+    b'{"stages": []}',
+    b'{"stages": {"cut": 3}}',
+]
+
+
+@pytest.fixture
+def root(tmp_path, monkeypatch):
+    monkeypatch.setenv("RUSHES_CONFIG_DIR", str(tmp_path / "cfg"))
+    root = tmp_path / "root"
+    for name in ("broken", "good"):
+        (root / name / "_rushes" / "talking-head" / "work").mkdir(parents=True)
+        (root / name / "take.mp4").write_bytes(b"\0" * 10)
+        (root / name / "_rushes" / "talking-head" / "state.json").write_text('{"stages": {}}')
+    return root
+
+
+def _listed(root: Path) -> list[str]:
+    pytest.importorskip("starlette")
+    from .test_serve_api import AUTH, make_client
+
+    r = make_client(root).get("/api/takes", headers=AUTH)
+    assert r.status_code == 200, r.text
+    return [t["take"] for t in r.json()["data"]]
+
+
+@pytest.mark.parametrize("file", ["state.json", "work/ingest.json", "project.json", "out/meta.json"])
+def test_one_broken_file_hides_no_project(root, file):
+    path = root / "broken" / "_rushes" / "talking-head" / file
+    path.parent.mkdir(exist_ok=True)
+    for data in BROKEN:
+        path.write_bytes(data)
+        assert _listed(root) == ["broken", "good"], data
+
+
+def test_a_folder_nobody_may_open_hides_no_project(root, monkeypatch):
+    """The system folders of an external disk are such folders."""
+    closed = root / "System Volume Information"
+    closed.mkdir()
+    listing = Path.iterdir
+
+    def iterdir(self):  # the tests may run as root, whom no folder refuses
+        if self == closed:
+            raise PermissionError(13, "Permission denied", str(self))
+        return listing(self)
+
+    monkeypatch.setattr(Path, "iterdir", iterdir)
+    assert _listed(root) == ["broken", "good"]
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="only Linux keeps such names")
+def test_a_file_name_in_an_old_encoding_hides_no_project(root):
+    Path(os.fsdecode(os.fsencode(root / "broken") + b"/caf\xe9.mp4")).write_bytes(b"\0" * 10)
+    assert _listed(root) == ["broken", "good"]
+
+
+def _ctx(tmp_path) -> Ctx:
+    (tmp_path / "take").mkdir(exist_ok=True)
+    return Ctx(take=tmp_path / "take", outdir=tmp_path / "run", profile=load("talking-head", hardware="cpu"))
+
+
+@settings(max_examples=60, deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])
+@given(data=st.sampled_from(BROKEN) | st.binary(max_size=80))
+def test_a_project_with_a_broken_state_file_can_be_made_again(tmp_path, data):
+    ctx = _ctx(tmp_path)
+    ctx.outdir.mkdir(exist_ok=True)
+    (ctx.outdir / "state.json").write_bytes(data)
+    assert load_state(ctx)["stages"] == {}
+    mark(ctx, "ingest", "done", key="k")
+    assert load_state(ctx)["stages"]["ingest"]["status"] == "done"
+    assert any("every st" in n for n in load_state(ctx)["notes"])  # and it is said that all steps run again
+
+
+@pytest.mark.parametrize("data", [b"", b"[]", b"null", b"\0\0", b'{"x": 3}'])
+def test_a_broken_list_of_file_hashes_is_made_again(tmp_path, data):
+    memo, f = tmp_path / "hashes.json", tmp_path / "a.mp4"
+    f.write_bytes(b"abc")
+    want = rush_hashes([f], tmp_path / "other.json")
+    memo.write_bytes(data)
+    assert rush_hashes([f], memo) == want
+    memo.write_text(json.dumps({str(f.resolve()): "text"}))
+    assert rush_hashes([f], memo) == want
+
+
+@pytest.mark.parametrize("data", [b"", b"\0" * 9, b"\xff\xfe\x00\x81", b"null", b"7", b"[1]"])
+def test_a_broken_result_is_made_again_and_a_broken_edits_file_is_named(tmp_path, data):
+    (tmp_path / "edl.json").write_bytes(data)
+    assert stale_reason(tmp_path / "edl.json")
+    (tmp_path / "edits.json").write_bytes(data)
+    with pytest.raises(RushesError) as e:
+        read_artifact(tmp_path / "edits.json", "edits")
+    assert e.value.kind == "usage" and "edits.json" in e.value.message
+
+
+@pytest.mark.parametrize("data", [b"", b"null", b"[]", b"\xff\xfe\x00", b"{}"])
+def test_a_broken_history_keeps_the_kept_versions_and_goes_on(tmp_path, data):
+    ctx = _ctx(tmp_path)
+    run = ctx.outdir
+    (run / "out").mkdir(parents=True)
+    (run / "out" / "master.mp4").write_bytes(b"one")
+    assert history.record(run, ctx.take)["n"] == 1
+    (run / history.FILE).write_bytes(data)
+    assert history.versions(run) == []
+    (run / "out" / "master.mp4").write_bytes(b"two!")
+    turn = history.record(run, ctx.take)
+    assert turn["n"] == 2 and (run / turn["version"] / "out" / "master.mp4").read_bytes() == b"two!"
+    assert (run / "versions" / "1" / "out" / "master.mp4").read_bytes() == b"one"

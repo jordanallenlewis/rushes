@@ -1015,7 +1015,14 @@ def load_state(ctx: Ctx) -> dict:
     with STATE_LOCK:
         if not p.exists():
             return fresh
-        st = jload(p)
+        try:
+            st = jload(p)
+        except ValueError:  # empty, cut short or no text: a full disk, a power cut, a sync program
+            st = None
+    stages = st.get("stages", {}) if isinstance(st, dict) else None
+    if not isinstance(st, dict) or not isinstance(stages, dict) or not all(isinstance(s, dict) for s in stages.values()):
+        # it only says what is finished, so the steps can be made again; a run that stops here could never be started again
+        return {**fresh, "notes": ["state.json could not be read: every step runs again"]}
     # integer 2 was written by the first v0.2 builds (same layout); anything else: cache keys changed, every stage
     # re-runs (DESIGN 19, old run folders)
     if st.get("schema") not in (STATE_SCHEMA, 2):

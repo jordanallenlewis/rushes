@@ -167,13 +167,15 @@ def _rush_hashes(paths: list[Path], memo: Path) -> list[str]:
             table = json.loads(memo.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             table = {}
+        if not isinstance(table, dict):
+            table = {}
     out, dirty = [], False
     for path in map(Path, paths):
         st = path.stat()
         ident = [st.st_size, st.st_mtime_ns, st.st_ino]
         k = str(path.resolve())
         hit = table.get(k)
-        if hit and hit.get("id") == ident:
+        if isinstance(hit, dict) and hit.get("id") == ident and hit.get("hash"):
             out.append(hit["hash"])
             continue
         digest = _blake_file(path)

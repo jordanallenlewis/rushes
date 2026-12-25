@@ -173,12 +173,32 @@ def _dur(s: float) -> str:
 
 
 def load(run: Path) -> dict:
+    """The recorded turns; none when the record is missing or broken (the kept versions stay in their folders, and the
+    next turn is numbered after them)."""
     from .artifacts import read_artifact  # noqa: PLC0415
+    from .contract import RushesError  # noqa: PLC0415
+    from .util import log  # noqa: PLC0415
 
-    p = Path(run) / FILE
+    p, none = Path(run) / FILE, {"schema": "rushes.history/1", "turns": []}
     if not p.is_file():
-        return {"schema": "rushes.history/1", "turns": []}
-    return read_artifact(p, "history")
+        return none
+    try:
+        doc = read_artifact(p, "history")
+    except RushesError as e:
+        if "newer" in e.message:  # written by a newer Rushes: never started over
+            raise
+        doc = None
+    if isinstance(doc, dict) and isinstance(doc.get("turns"), list):
+        return doc
+    log(f"{FILE} could not be read: the list of versions starts again")
+    return none
+
+
+def _next_number(run: Path, last: dict | None) -> int:
+    """One more than every turn recorded and every version kept, so no kept version is ever taken for a new one."""
+    folder = Path(run) / VERSIONS
+    kept = [int(d.name) for d in folder.iterdir() if d.name.isdigit()] if folder.is_dir() else []
+    return max([last["n"] if last else 0, *kept]) + 1
 
 
 def record(run: Path, take: Path | None = None, *, prune: bool = True) -> dict | None:
@@ -204,7 +224,7 @@ def record(run: Path, take: Path | None = None, *, prune: bool = True) -> dict |
         applied = []
     since = int(last.get("log_n", 0)) if last else 0
     decisions = list(dict.fromkeys(str(a["id"]) for a in applied[since:] if ":" in str(a.get("id", ""))))
-    n = (last["n"] + 1) if last else 1
+    n = _next_number(run, last)
     turn = {"n": n, "run": run_id, "at": now(), "stages": ran, "decisions": decisions}
     turn |= {"outputs": cards, "log_n": len(applied)}
     turn["summary"] = summary(turn, first=last is None)

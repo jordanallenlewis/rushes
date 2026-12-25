@@ -164,6 +164,13 @@ def read_artifact(path: Path, name: str, *, unwrap: bool = True) -> Any:
             fix=f"fix the JSON in {path.name}" if user else "delete the run folder file; a re-run rebuilds it",
             file=f"{path.name}:{e.lineno}",
         ) from e
+    except UnicodeDecodeError as e:
+        raise RushesError(
+            "usage" if user else "internal",
+            f"{path.name}: not a text file in UTF-8",
+            fix=f"save {path.name} as UTF-8" if user else "delete the run folder file; a re-run rebuilds it",
+            file=path.name,
+        ) from e
     if name == "edits":
         if not isinstance(doc, dict):
             raise RushesError("usage", f"{path.name}: must be a JSON object", fix="see docs: edits file", file=path.name)
@@ -174,6 +181,13 @@ def read_artifact(path: Path, name: str, *, unwrap: bool = True) -> Any:
                 log(f"warning: {path.name}: ignoring unknown field {k!r}" + (f"; did you mean '{near[0]}'?" if near else ""))
                 doc = {a: b for a, b in doc.items() if a != k}
             doc = _migrate_edits_v1(doc)  # v0.1 file: cut, keep, chapters only; accepted forever
+    elif not isinstance(doc, dict) and not (name in WRAP and isinstance(doc, list)):
+        raise RushesError(
+            "internal",
+            f"{path.name}: holds no {name} (cut short or overwritten)",
+            fix="delete the run folder file; a re-run rebuilds it",
+            file=path.name,
+        )
     elif not (isinstance(doc, dict) and "schema" in doc):
         log(f"note: {path.name} has no schema (written by an older rushes); read as is, a re-run rewrites it")
         return doc

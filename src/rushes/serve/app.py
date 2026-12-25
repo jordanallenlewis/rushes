@@ -3103,6 +3103,14 @@ def _inside(base: Path, *parts: str) -> Path | None:
         return None
 
 
+def _entries(folder: Path) -> list[Path]:
+    """What lies in ``folder``, in name order; nothing in one that may not be opened (a system folder of a disk)."""
+    try:
+        return sorted(folder.iterdir())
+    except OSError:
+        return []
+
+
 def _takes(root: Path, runs: Runs) -> list[dict]:
     out = []
     hidden_paths = hidden_mod.hidden_set()
@@ -3113,13 +3121,13 @@ def _takes(root: Path, runs: Runs) -> list[dict]:
         if d is None or not d.is_dir():
             continue
         media = []
-        for p in sorted(d.iterdir()):
+        for p in _entries(d):
             q = _inside(d, p.name) if p.suffix.lower() in VIDEO_EXT | AUDIO_EXT else None
             if q is not None and q.is_file():  # a linked file outside the take is not probed or listed
                 media.append(p)
         videos = [p.name for p in media if p.suffix.lower() in VIDEO_EXT]
         rr = _inside(d, "_rushes")
-        names = sorted(p.name for p in rr.iterdir() if safe_name(p.name)) if rr is not None and rr.is_dir() else []
+        names = [p.name for p in _entries(rr) if safe_name(p.name)] if rr is not None and rr.is_dir() else []
         runs_dirs = {n: od for n in names if (od := _inside(rr, n)) is not None and od.is_dir()}
         profiles = list(runs_dirs)
         if not videos and not profiles:
@@ -3210,6 +3218,8 @@ def _sources(media: list[Path], ingest: Path | None) -> list[dict]:
     if ingest is not None:
         try:
             ing = jload(ingest)
+            if not isinstance(ing, dict):
+                raise ValueError("no record")
             for role, key in (("main", "main"), ("cam", "cam"), ("audio", "audio_file")):
                 if ing.get(key):
                     roles[Path(ing[key]).name] = role
@@ -3251,8 +3261,11 @@ def _state(od: Path) -> str:
     if p is None or not p.is_file():
         return "none"
     try:
-        stages = jload(p).get("stages", {})
+        doc = jload(p)
+        stages = doc.get("stages", {}) if isinstance(doc, dict) else None
     except (OSError, ValueError):
+        return "none"
+    if not isinstance(stages, dict) or not all(isinstance(v, dict) for v in stages.values()):
         return "none"
     if any(v.get("status") == "failed" for v in stages.values()):
         return "failed"
