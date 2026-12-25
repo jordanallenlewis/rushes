@@ -50,6 +50,20 @@ test('a page with a fault fails, and the report names the rule and the element',
   expect(await paleIcons(page)).toEqual([expect.stringContaining('Faint')]);
 });
 
+test('a menu that is open excuses only the buttons it lies over', async ({ page }) => {
+  await page.goto('#/');
+  await expect(page.locator('article[data-take]').first()).toBeVisible();
+  await page.evaluate(() => {
+    const box = (what: string, x: number, y: number, w: number, h: number, more = '') => `<${what} style="position:fixed;z-index:200;left:${x}px;top:${y}px;width:${w}px;height:${h}px;padding:0;background:#000;color:#fff" ${more}></${what.split(' ')[0]}>`;
+    document.querySelector('main')!.insertAdjacentHTML('beforeend',
+      box('button', 400, 400, 40, 40, 'id="small" aria-label="Small"') + box('button', 410, 390, 60, 60, 'id="neighbour" aria-label="Neighbour"')
+      + box('button', 700, 400, 40, 40, 'id="covered" aria-label="Covered"')
+      + `<div class="popover" role="group" aria-label="Menu" style="position:fixed;z-index:201;left:710px;top:390px;width:80px;height:60px;background:#000"><button aria-label="Entry" style="width:80px;height:60px;padding:0;background:#000;color:#fff"></button></div>`);
+  });
+  const small = (await faults(page)).filter((f) => f.rule === 'target-size').flatMap((f) => f.elements.map((e) => e.target));
+  expect(small).toEqual(['#small']); // its neighbour is no menu
+});
+
 test('every fault that is allowed to stay links to its issue', () => {
   for (const a of ALLOWED) expect(a.issue.split('/issues/')[1] ?? '', `${a.rule} at ${a.target}`).toMatch(/^[0-9]+$/);
   expect(ALLOWED.length).toBeLessThanOrEqual(5);

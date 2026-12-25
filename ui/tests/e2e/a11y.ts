@@ -14,17 +14,28 @@ export const ALLOWED: { rule: string; target: string; issue: string }[] = [];
 /** WCAG 2.0 to 2.2, levels A and AA, and what axe calls best practice (landmarks, headings and their order). */
 const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'];
 
+/**
+ * Of buttons that are too small because something lies over them: which are so only under an open menu or list. They are
+ * not small, and free again as soon as it closes. What lies over them has to be the menu, not another button.
+ */
+const underMenu = (page: Page, small: { at: string; over: string[] }[]): Promise<boolean[]> => page.evaluate((small) => small.map(({ at, over }) => {
+  const menus = over.map((q) => document.querySelector(q)?.closest('.popover, [role="listbox"]'));
+  return menus.length > 0 && menus.every((m) => m && !m.contains(document.querySelector(at)));
+}), small);
+
 /** What is wrong on the page as it is now. Every impact counts, not only the serious and critical ones. */
 export async function faults(page: Page): Promise<Fault[]> {
-  const covered = await page.locator('.popover, [role="listbox"]').count() > 0;
   const { violations } = await new AxeBuilder({ page }).withTags(TAGS).analyze();
+  const path = (target: unknown[]) => target.flat().join(' ');
+  const small = violations.filter((v) => v.id === 'target-size').flatMap((v) => v.nodes).map((n) => ({ at: path(n.target), over: n.any.flatMap((c) => (c.message.includes('partially obscured') ? c.relatedNodes ?? [] : [])).map((r) => path(r.target)) }));
+  const covered = await underMenu(page, small);
+  const excused = new Set(small.filter((_, i) => covered[i]).map((s) => s.at));
   return violations
     .map((v) => ({
       rule: v.id, impact: v.impact ?? 'unknown', help: v.help, url: v.helpUrl,
       elements: v.nodes
-        .map((n) => ({ target: n.target.flat().join(' '), html: n.html, why: [...n.any, ...n.all, ...n.none].map((c) => c.message).join('; ') }))
-        // an open menu lies over the buttons under it, for as long as it is open: they are not small
-        .filter((e) => !(covered && v.id === 'target-size' && e.why.includes('partially obscured')))
+        .map((n) => ({ target: path(n.target), html: n.html, why: [...n.any, ...n.all, ...n.none].map((c) => c.message).join('; ') }))
+        .filter((e) => !(v.id === 'target-size' && excused.has(e.target)))
         .filter((e) => !ALLOWED.some((a) => a.rule === v.id && a.target === e.target)),
     }))
     .filter((v) => v.elements.length);
