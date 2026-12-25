@@ -871,16 +871,11 @@ def _profile_history(args: argparse.Namespace, a: str) -> int:
     path = P.find(name, args.profile_path)
     if P.BUILTIN.resolve() in path.resolve().parents:
         raise RushesError("usage", f"{name} is a built-in profile", fix="restore a version of your own profile")
-    before, was = path.read_bytes(), P.load(name, args.profile_path, validate_it=False).values if origin.guarded() else {}
+    if origin.guarded():  # looked at where it is kept: the style itself never says less, not even for a moment
+        now, then = (P.load(str(p), args.profile_path, validate_it=False).values for p in (path, H.version_file(path, n)))
+        _agent_keeps_guards(now, then)
     H.restore(path, n)
-    try:
-        now = P.load(name, args.profile_path).values  # the restored file still loads
-        if origin.guarded():
-            _agent_keeps_guards(was, now)
-    except (P.ProfileError, RushesError):
-        if origin.guarded():
-            path.write_bytes(before)
-        raise
+    P.load(name, args.profile_path)  # the restored file still loads
     _out(args, {"profile": name, "restored": n, "file": str(path)}, f"restored {name}@{n} into {path}")
     return 0
 

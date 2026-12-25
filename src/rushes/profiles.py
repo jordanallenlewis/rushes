@@ -512,6 +512,9 @@ def load(
         raise ProfileError(
             f"blocked_by_lock: {', '.join(blocked)} locked in profile '{name_of(path)}' (locks); an agent may not change it"
         )
+    if os.environ.get("RUSHES_AGENT_GUARD") == "1":  # an agent that asks for what the style asks for anyway takes no credit
+        same = [k for k in ("review.storyboard", "review.signoff") if k in cli_values and cli_values[k] == flat.get(k)]
+        cli_values = {k: v for k, v in cli_values.items() if k not in same}
     _merge_values(flat, source, cli_values, "--set")
     if (
         flat.get("llm.provider") == "openai-compatible"

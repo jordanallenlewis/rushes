@@ -68,7 +68,10 @@ def test_an_agent_brings_back_no_style_that_asks_for_less(monkeypatch, tmp_path,
     text, first, second = kid.read_text(), *[v["n"] for v in sorted(profile_history.versions(kid), key=lambda v: v["n"])]
     restore = lambda n: main(["profile", "restore", f"kid@{n}", "--profile-path", str(tmp_path), "--json"])  # noqa: E731
     _agent(monkeypatch)
-    assert restore(first) == 2 and kid.read_text() == text and "review.signoff, scan.words" in (said := capsys.readouterr().out)
+    kept, seen = len(profile_history.versions(kid)), []
+    monkeypatch.setattr(profile_history, "restore", lambda *a, real=profile_history.restore: (seen.append(a), real(*a))[1])
+    assert restore(first) == 2 and not seen and len(profile_history.versions(kid)) == kept  # it was never touched
+    assert kid.read_text() == text and "review.signoff, scan.words" in (said := capsys.readouterr().out)
     assert "nightingale" not in said
     assert restore(second) == 0 and "max_pause" not in kid.read_text()
     monkeypatch.delenv("RUSHES_AGENT_GUARD")
@@ -116,6 +119,24 @@ def test_a_sign_off_a_person_asked_for_makes_every_run_folder_of_the_take_theirs
     other = take / "_rushes" / "elsewhere"
     agent_rights.claim(take, other, load("talking-head"))
     assert not agent_rights.started_by_agent(other)
+
+
+def test_asking_for_what_the_style_asks_for_gives_an_agent_no_right(project, monkeypatch, tmp_path):
+    """``hands_on`` over a style with sign-offs: they are still the person's, and so are the signatures."""
+    from rushes.pipeline import Ctx
+
+    (tmp_path / "careful.toml").write_text('extends = "talking-head"\n[review]\nsignoff = true\n')
+    take, _ = project
+    run = take / "_rushes" / "careful"
+    hands_on = ["review.storyboard=ask", "review.signoff=true"]
+    signed = {"signoffs": {"cut": {"by": "agent", "stages": {}}}}
+    _agent(monkeypatch)
+    prof = load("careful", [str(tmp_path)], None, hands_on)
+    agent_rights.claim(take, run, prof)
+    assert not agent_rights.started_by_agent(run)
+    assert signoff.counted(Ctx(take=take, outdir=run, profile=prof), signed)["signoffs"] == {}
+    plain = Ctx(take=take, outdir=take / "_rushes" / "talking-head", profile=load("talking-head", None, None, hands_on))
+    assert signoff.counted(plain, signed) == signed  # its own request, in a style that does not ask
 
 
 @pytest.mark.parametrize("mode", ["none", "whatever"])
