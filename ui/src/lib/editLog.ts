@@ -22,6 +22,8 @@ export interface EditState {
 }
 
 const entry = /^(brief|sound|title|cold_open|thumbnail|(storyboard|strategy|offers|beats|order|joins|needs|files|cut|keep|keep_trims|cut_words|cut_spans|keep_spans|chapters|redact|overlays|shorts|captions|moves|graphics|profile|broll|cards|layout|takes)\/\S.*)$/;
+/** Written with an edit, by Rushes: two edits that both write it do not meet there (`AUTOMATIC` in edit_log.py). */
+const automatic = /^beats\/[^/]+\/fit$/;
 const name = (v: unknown): v is string => typeof v === 'string' && /\S/.test(v);
 const key = (v: unknown): v is string => name(v) && entry.test(v);
 const number = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
@@ -45,7 +47,8 @@ function checkValue(k: string, value: unknown) {
   function valid() {
     switch (section) {
       case 'order': return number(row.rank);
-      case 'beats': return ('keep' in row || 't0' in row || 't1' in row || 'camera' in row || 'seen' in row || 'type' in row)
+      case 'beats': return ('keep' in row || 't0' in row || 't1' in row || 'camera' in row || 'seen' in row || 'type' in row || 'fit' in row)
+        && (!('fit' in row) || (!!row.fit && typeof row.fit === 'object' && !Array.isArray(row.fit) && Object.keys(row.fit).length > 0))
         && (!('seen' in row) || pictures(row.seen))
         && (!('type' in row) || (!!row.type && typeof row.type === 'object' && !Array.isArray(row.type) && Object.keys(row.type).length > 0))
         && (!('camera' in row) || row.camera === 'push-in' || row.camera === 'still')
@@ -146,7 +149,7 @@ export function addUp(start: Entries, rows: readonly Operation[]): EditState {
   rows.forEach((row, i) => {
     if ('set' in row) for (const { entry } of row.set) {
       const later = winners.get(entry);
-      if (later !== undefined && later > i) (changed[row.op] ??= {})[entry] = rows[later].op;
+      if (later !== undefined && later > i && !automatic.test(entry)) (changed[row.op] ??= {})[entry] = rows[later].op;
     }
   });
   const ranks = Object.entries(entries).filter(([k]) => k.startsWith('order/'))
@@ -194,7 +197,7 @@ export function leanedOn(rows: readonly Operation[], undone: readonly string[], 
   const at = rows.findIndex((r) => r.op === op);
   const row = rows[at];
   if (!row || !('set' in row)) return false;
-  const mine = new Set(row.set.map((c) => c.entry));
+  const mine = new Set(row.set.map((c) => c.entry).filter((k) => !automatic.test(k)));
   return rows.slice(at + 1).some((r) => 'set' in r && !undone.includes(r.op)
     && (r.set.some((c) => mine.has(c.entry)) || !!r.needs?.some((k) => mine.has(k))));
 }

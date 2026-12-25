@@ -52,6 +52,9 @@ describe('leanedOn', () => {
     expect(leanedOn(rows, [], 'b')).toBe(false);
     expect(leanedOn(rows, [], 'd')).toBe(false);
   });
+  it('is false where the two only meet in what Rushes writes with an edit', () => {
+    expect(leanedOn([row('a', ['beats/x/seen', 'beats/x/fit']), row('b', ['beats/x/end', 'beats/x/fit'])], [], 'a')).toBe(false);
+  });
 });
 
 it('names the large words of a part, and refuses an empty change to them', () => {

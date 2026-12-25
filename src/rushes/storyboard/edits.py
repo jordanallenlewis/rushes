@@ -7,7 +7,8 @@ holds the examples both must agree on.
 Entries, each one small thing so that every change can be undone on its own, in any order:
 ``beats/<id>/keep`` {keep}, ``beats/<id>/start`` {t0}, ``beats/<id>/end`` {t1}, ``beats/<id>/camera`` {camera: push-in | still},
 ``beats/<id>/seen`` {seen: the picture over the part, with the ones after it as ``more``, or ``{kind: filmed}`` for none}, ``beats/<id>/type@<ms>``
-{type: a change to the large words from that word on}, ``order/<id>`` {rank}, ``title`` text,
+{type: a change to the large words from that word on}, ``beats/<id>/fit`` {fit: per clip what decides which part of it shows}
+(written with an edit of the part, never by a person; ``rushes.storyboard.in_time``), ``order/<id>`` {rank}, ``title`` text,
 ``brief`` text, ``sound`` {music: none | a mood, place: up | down} (what of it was decided), ``strategy/<decision>`` {choice, by} (``rushes.storyboard.strategy``), ``offers/<id>`` {left: true} (a picture that was offered and not taken, ``rushes.storyboard.offers``), and
 ``storyboard/<profile>`` {rev}: the version of the proposal the person works on, so a better one never moves things
 under their hands.
@@ -26,6 +27,7 @@ from typing import Any
 
 from ..clip_time import SENTENCE_S, times
 from ..contract import RushesError
+from ..edit_log import AUTOMATIC
 from .board import STUMBLE_GAP_S, spell
 
 LEAD_S, TAIL_S = 0.08, 0.18  # sound kept around the words of a part, where nobody else speaks
@@ -92,7 +94,8 @@ def resolve(doc: dict, words: dict[str, dict], entries: dict[str, Any]) -> dict:
             join = "cut"  # it ran straight on into a part that is not there any more
         a["join"] = join
     known = {r["id"] for r in rows}
-    lost = sorted(k for k in entries if k.startswith(("beats/", "order/")) and k.split("/")[1] not in known)
+    own = (k for k in entries if k.startswith(("beats/", "order/")) and not AUTOMATIC.fullmatch(k))
+    lost = sorted(k for k in own if k.split("/")[1] not in known)
     return {"title": entries.get("title", doc["title"]), "seconds": r3(clock), "parts": rows, "lost": lost}
 
 
@@ -172,7 +175,7 @@ def check(doc: dict, words: dict[str, dict], operation: dict) -> None:
             if value is not None and not (set(value) == {"type"} and fits(value["type"])):
                 raise _no("This change does not fit the large words.")
             continue
-        field = {"keep": "keep", "start": "t0", "end": "t1", "camera": "camera", "seen": "seen"}.get(what)
+        field = {"keep": "keep", "start": "t0", "end": "t1", "camera": "camera", "seen": "seen", "fit": "fit"}.get(what)
         if field is None or (value is not None and set(value) != {field}):
             raise _no("This change does not belong to the storyboard.")
         at = parts[key]["at"]

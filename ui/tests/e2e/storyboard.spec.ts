@@ -682,14 +682,31 @@ test('a clip still shows the years that fit after its part or the picture beside
   const earlier = page.getByRole('button', { name: 'End one word earlier' }).first();
   await earlier.click();
   await expect(row).toContainText('to 2023'); // at once, before anything is sent
-  await expect.poll(() => s.ops.flatMap((x) => x.set ?? []).filter((c) => /^beats/.test(c.entry)).map((c) => c.entry.split('/')[2])).toEqual(['end', 'seen']);
-  expect((chosen(s)[0] as unknown as { from: number }).from).toBeGreaterThan(23.5);
+  await expect.poll(() => s.ops.flatMap((x) => x.set ?? []).filter((c) => /^beats/.test(c.entry)).map((c) => c.entry.split('/')[2])).toEqual(['end', 'fit']); // no picture is written down
+  await expect(row).not.toContainText('Shows 2014');
   await expect(box.getByRole('button', { name: 'As first proposed' })).toHaveCount(0); // nobody chose another picture
   await shot(page, 'shortened-years');
   await row.click();
   await box.getByRole('button', { name: 'Shorter' }).click();
   await expect(row).toContainText('to 2023'); // still not taken for a part chosen by hand
   await page.locator('[data-command="board.undo"]').first().click();
+  await page.locator('[data-command="board.undo"]').first().click();
+  await expect(row).toContainText('1.5 s. Shows 2014 to 2023');
+  // a picture that was added before the part was shortened is taken back alone
+  const say = () => s.ops.at(-1)?.say ?? '';
+  await page.getByRole('button', { name: 'Add a picture' }).click();
+  await box.getByRole('list', { name: 'Your pictures' }).getByRole('button', { name: /wall/ }).click();
+  await expect.poll(say).toContain('Added');
+  const added = s.ops.at(-1)!.op;
+  await earlier.click();
+  await expect.poll(say).toContain('Shortened');
+  const between = s.ops.filter((x) => x.set).slice(-2).map((x) => x.set!.map((c) => c.entry.split('/')[2]));
+  expect(between).toEqual([['seen', 'fit'], ['end', 'fit']]);
+  s.ops = [...s.ops, { schema: 'rushes.edit_log/1', op: 'elsewhere', by: 'person', at: '2026-01-01T10:00:00Z', undo: added } as unknown as Op];
+  await expect(box.locator('.row')).toHaveCount(1, { timeout: 15_000 }); // read again
+  await expect(row).toContainText('to 2023');
+  await expect(row).not.toContainText('Shows 2014');
+  await expect(box.getByRole('button', { name: 'As first proposed' })).toHaveCount(0);
   await page.locator('[data-command="board.undo"]').first().click();
   await expect(row).toContainText('1.5 s. Shows 2014 to 2023');
   // a second picture over its end, and away again

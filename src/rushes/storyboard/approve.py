@@ -48,6 +48,12 @@ def said_in(row: dict, said: dict | None, trims: list[list[float]]) -> list[list
     return [w for w in inside if not edits.taken_out(w[1], w[2], trims)]
 
 
+def _shown_of(seen: dict) -> dict:
+    """What a part shows, without the note of who placed a clip: that changes nothing anybody sees."""
+    out = {k: v for k, v in seen.items() if k != "placed"}
+    return out | {"more": [_shown_of(s) for s in seen["more"]]} if "more" in seen else out
+
+
 def parts_of(doc: dict, entries: dict[str, Any], said: dict[str, dict]) -> list[dict]:
     """The parts in the video, in playing order, with everything a step has to follow. ``rev`` is the hash of what is
     approved about a part: its own words, picture, cards and place, and nothing that a neighbour decides."""
@@ -69,7 +75,7 @@ def parts_of(doc: dict, entries: dict[str, Any], said: dict[str, dict]) -> list[
             "trims": trims,
             "rank": row["rank"],
             "again": bool(b.get("again")),
-            "seen": b.get("seen") or {"kind": "speaker"},
+            "seen": _shown_of(b.get("seen") or {"kind": "speaker"}),
             "cards": b.get("cards") or [],
             "camera": {"kind": row["camera"]} if "camera" in row else b.get("camera"),
             "next": (b.get("next") or {}).get("join", "cut"),
@@ -178,7 +184,7 @@ def current(take: Path, run: Path, prof: str, entries: dict | None = None) -> tu
     if entries is None:
         there = (take / edit_log.LOG).exists() or (take / "edits.json").exists()
         entries = edit_log.snapshot(take) if there else {}
-    got = boards.board(run, prof, entries)
+    got = boards.board(run, prof, entries, take=take)
     if got is None:
         return None
     doc, rev, _ = got

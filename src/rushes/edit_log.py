@@ -27,6 +27,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 from collections.abc import Callable
 from contextlib import nullcontext
 from datetime import datetime
@@ -42,6 +43,9 @@ from .util import now
 
 SCHEMA = schema_id("edit_log")
 LOG = "edit-log.ndjson"
+
+
+AUTOMATIC = re.compile(r"beats/[^/]+/fit")  # written with an edit, by Rushes: two edits that both write it do not meet there
 
 
 def _error(message: str) -> RushesError:
@@ -71,7 +75,7 @@ def _picture(seen: object) -> bool:
     if not isinstance(seen, dict) or seen.get("kind") not in ("clip", "still", "screen"):
         return False
     if (
-        seen.keys() - {"kind", "file", "from", "hold", "start", "shows", "why", "layout", "insert"}
+        seen.keys() - {"kind", "file", "from", "hold", "start", "shows", "why", "layout", "insert", "placed"}
         or not {"file", "from", "hold"} <= seen.keys()
     ):
         return False
@@ -80,7 +84,36 @@ def _picture(seen: object) -> bool:
     timed = _number(seen["from"]) and seen["from"] >= 0 and _number(seen["hold"]) and seen["hold"] > 0
     said = start is None or (isinstance(start, dict) and isinstance(start.get("word"), str) and _number(start.get("t")))
     over = seen.get("layout", "screen") in ("screen+cam", "screen")  # whether the speaker stays over it
+    over = over and seen.get("placed", "hand") in ("words", "hand")  # who chose the part of the clip that shows
     return named and timed and said and over and all(isinstance(seen.get(k, ""), str) for k in ("shows", "why", "insert"))
+
+
+def _fit(clips: object) -> bool:
+    """What decides which part of each clip over a part shows (``storyboard.in_time.follow``): file -> its row."""
+
+    def one(fit: object) -> bool:
+        if not isinstance(fit, dict) or fit.keys() - {"run", "at_s", "window", "cumulative"}:
+            return False
+        run = fit.get("run", [[0, 0]])
+        pairs = (
+            isinstance(run, list) and bool(run) and all(isinstance(p, list) and len(p) == 2 and all(map(_number, p)) for p in run)
+        )
+        plain = _number(fit.get("at_s", 0)) and fit.get("window", "end") in ("start", "end")
+        return pairs and plain and isinstance(fit.get("cumulative", False), bool)
+
+    def insert(x: object) -> bool:
+        if not isinstance(x, dict) or x.keys() != {"insert", "phrases", "fit"} or not isinstance(x["phrases"], list):
+            return False
+        said = all(isinstance(p, list) and all(isinstance(w, str) for w in p) for p in x["phrases"])
+        return isinstance(x["insert"], str) and said and one(x["fit"])
+
+    def clip(c: object) -> bool:
+        if not isinstance(c, dict) or not {"seconds", "fit"} <= c.keys() <= {"seconds", "fit", "fits"}:
+            return False
+        rows = c.get("fits", [])
+        return _number(c["seconds"]) and c["seconds"] > 0 and one(c["fit"]) and isinstance(rows, list) and all(map(insert, rows))
+
+    return isinstance(clips, dict) and bool(clips) and all(map(clip, clips.values()))
 
 
 def _check_value(entry: str, value: object) -> None:
@@ -89,9 +122,12 @@ def _check_value(entry: str, value: object) -> None:
     if section == "order":
         valid = _number(row.get("rank"))
     elif section == "beats":
-        valid = bool(row.keys() & {"keep", "t0", "t1", "camera", "seen", "type"}) and isinstance(row.get("keep", True), bool)
+        valid = bool(row.keys() & {"keep", "t0", "t1", "camera", "seen", "type", "fit"}) and isinstance(
+            row.get("keep", True), bool
+        )
         valid &= row.get("camera", "still") in ("still", "push-in")
         valid &= "seen" not in row or _seen(row["seen"])
+        valid &= "fit" not in row or _fit(row["fit"])
         valid &= "type" not in row or isinstance(row["type"], dict) and bool(row["type"])
         valid &= all(_number(row[k]) and row[k] >= 0 for k in ("t0", "t1") if k in row)
     elif section == "sound":
@@ -239,7 +275,7 @@ def add_up(start: dict, operations: list[dict]) -> dict:
         for change in row.get("set", []):
             key = change["entry"]
             later = winners.get(key, -1)
-            if later > i:
+            if later > i and not AUTOMATIC.fullmatch(key):
                 changed.setdefault(row["op"], {})[key] = operations[later]["op"]
 
     ranks = [(v["rank"], k[6:]) for k, v in entries.items() if k.startswith("order/")]

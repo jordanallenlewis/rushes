@@ -102,17 +102,23 @@ class Boards:
                 p.unlink(missing_ok=True)
 
     def board(
-        self, run: Path, prof: str, entries: dict, rev: str | None = None, *, read_only: bool = False
+        self, run: Path, prof: str, entries: dict, rev: str | None = None, *, read_only: bool = False, take: Path | None = None
     ) -> tuple[dict, str, str] | None:
-        """(document, its rev, the newest rev): the version asked for, else the one the person works on, else the newest."""
+        """(document, its rev, the newest rev): the version asked for, else the one the person works on, else the newest.
+        ``take``: its clips are fitted to the words of their parts as they are now (``in_time.fitted``); who only reads the
+        words of a storyboard leaves it out."""
         new = self._doc(run / "work/storyboard/proposal.json") if read_only else self.newest(run)
         if new is None:
             return None
         want = rev or (entries.get(f"storyboard/{prof}") or {}).get("rev")
+        doc, shown = new
         if want and want != new[1] and REV.fullmatch(want):
             if got := self._doc(run / "work" / "storyboard" / "boards" / f"{want}.json"):
-                return edits.pictured(got[0], entries), want, new[1]
-        return edits.pictured(new[0], entries), new[1], new[1]
+                doc, shown = got[0], want
+        doc = edits.pictured(doc, entries)
+        if take is not None:
+            doc = in_time.fitted(doc, entries, self.said(take, doc, shown, self.files(take, prof)))
+        return doc, shown, new[1]
 
     # -- the material behind it
     def files(self, take: Path, prof: str) -> dict[str, dict]:
@@ -309,7 +315,7 @@ def view(
     history = edit_log.load(take) if (take / edit_log.LOG).exists() or (take / "edits.json").exists() else {}
     history = history or {"start": {}, "operations": []}
     entries = edit_log.add_up(**history)["entries"]
-    doc, shown, newest = boards.board(run, prof, entries, rev)  # type: ignore[misc]
+    doc, shown, newest = boards.board(run, prof, entries, rev, take=take)  # type: ignore[misc]
     said = boards.said(take, doc, shown, files)
     offered = offers.find(doc, entries, said, p, have)
     plays: dict[str, set[int]] = {}
@@ -398,7 +404,7 @@ def playable(boards: Boards, take: Path, run: Path, prof: str) -> Any:
     """The check of a step in the history: whatever it takes back, the storyboard can still be played."""
 
     def check(state: dict, history: dict) -> None:
-        if (got := boards.board(run, prof, state["entries"])) is not None:
+        if (got := boards.board(run, prof, state["entries"], take=take)) is not None:
             doc, rev, _ = got
             edits.check_result(doc, boards.said(take, doc, rev, boards.files(take, prof)), state["entries"])
 
@@ -406,8 +412,8 @@ def playable(boards: Boards, take: Path, run: Path, prof: str) -> Any:
 
 
 def _and_so(doc: dict, history: dict, row: dict, said: dict[str, dict], clips: dict[str, dict] | None) -> list[dict]:
-    """What an edit asks for besides itself: the clips of a part it shortens or lays pictures on fit the words again
-    (``in_time.follow``), and a picture it takes off is remembered (``offers.taken_off``)."""
+    """What an edit writes down besides itself: what fits the clips of a part it shortens or lays pictures on to the words
+    again (``in_time.follow``), and a picture it takes off is remembered (``offers.taken_off``)."""
     n = history["operations"].index(row)
     was, now_ = (edit_log.add_up(history["start"], history["operations"][:k])["entries"] for k in (n, n + 1))
     more = in_time.follow(doc, was, now_, said, lambda: clips) if clips is not None else []
@@ -422,7 +428,7 @@ def edit(boards: Boards, take: Path, run: Path, prof: str, body: dict, dirs: lis
     if not isinstance(given, list) or not 1 <= len(given) <= OPS_MOST or not isinstance(seen, int) or seen < 0:
         raise RushesError("usage", "send one or more edits", fix='{"operations": [{"op": "id", "set": [...]}], "seen": 0}')
     rows = [_operation(x) for x in given]
-    about = re.compile(r"beats/[^/]+/(?:start|end|seen)")
+    about = re.compile(r"beats/[^/]+/(?:start|end|seen)|storyboard/.+")
     touch = [r for r in rows if any(about.fullmatch(str(c.get("entry"))) for c in r.get("set") or [] if isinstance(c, dict))]
     clips: dict[str, dict] | None = None
     if touch and dirs is not None:  # before the log is locked: looking for the style's clips reads the log as well
@@ -432,7 +438,7 @@ def edit(boards: Boards, take: Path, run: Path, prof: str, body: dict, dirs: lis
 
     def check(state: dict, history: dict) -> None:
         entries = state["entries"]
-        got = boards.board(run, prof, entries)
+        got = boards.board(run, prof, entries, take=take)
         if got is None:
             raise RushesError("usage", "There is no storyboard here yet.", fix="Make the storyboard first.")
         doc, rev, _ = got

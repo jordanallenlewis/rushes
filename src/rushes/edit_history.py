@@ -57,6 +57,11 @@ def _keys(row: dict) -> set[str]:
     return {c["entry"] for c in row.get("set", [])}
 
 
+def _changed(row: dict) -> set[str]:
+    """The entries a change is about, without those Rushes writes with it: two changes of one part do not meet there."""
+    return {k for k in _keys(row) if not edit_log.AUTOMATIC.fullmatch(k)}
+
+
 def latest(operations: list[dict]) -> tuple[str | None, str | None]:
     """What Undo and Redo act on: the last change in force, and the last step back that no change followed."""
     off = _undone(operations)
@@ -135,11 +140,11 @@ def with_it(start: dict, operations: list[dict], op: str) -> dict[str, list[str]
         found = {}
         for r in operations:
             if r["op"] in chosen:
-                touched |= _keys(r)
+                touched |= _changed(r)
             elif r["op"] not in off and "set" in r:
                 if gone := [k for k in after["waiting"].get(r["op"], []) if r["op"] not in before["waiting"]]:
                     found[r["op"]] = [f"It needs {edit_log.plain(k)}, which this change made." for k in gone]
-                elif again := _again(_keys(r), touched):
+                elif again := _again(_changed(r), touched):
                     found[r["op"]] = [f"It changed {edit_log.plain(k)} again." for k in again]
         if not found:
             order = [r["op"] for r in operations]

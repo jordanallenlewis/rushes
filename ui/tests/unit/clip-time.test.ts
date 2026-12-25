@@ -19,11 +19,15 @@ describe('the part of a clip that fits what is said', () => {
 });
 
 describe('a part or a picture beside it that changed', () => {
-  it.each(refit.cases as unknown as { name: string; seen: sb.Seen | null; was: Entries; now: Entries; changes: Change[]; times?: ct.Mark[] }[])('fits again as the build does: $name', (c) => {
+  it.each(refit.cases as unknown as { name: string; seen: sb.Seen | null; was: Entries; now: Entries; changes: Change[]; shows: number[]; times?: ct.Mark[] }[])('fits again as the build does: $name', (c) => {
     const doc = structuredClone(edited.board) as unknown as sb.BoardDoc, words = structuredClone(edited.words) as unknown as sb.Words;
     words[refit.part].times = c.times ?? (refit.times as ct.Mark[]);
     if (c.seen) doc.beats[0].seen = { ...c.seen, otherwise: { kind: 'speaker' } };
     expect(sb.follow(doc, words, refit.pictures as sb.PictureFile[], c.was, c.now)).toEqual(c.changes);
+    const entries: Entries = { ...c.now, ...Object.fromEntries(c.changes.map((x) => [x.entry, 'to' in x ? x.to : undefined])) };
+    const add = (from: sb.BoardDoc) => sb.fitted(sb.pictured(from, entries), words, entries), got = add(doc), { seen } = got.beats[0];
+    expect([seen!, ...(seen!.more ?? [])].map((s) => s.from)).toEqual(c.shows);
+    expect(add(got)).toEqual(got);
     // the page gets a storyboard to which the server already added what it knows
     expect(sb.follow(sb.pictured(doc, c.was), words, refit.pictures as sb.PictureFile[], c.was, c.now)).toEqual(c.changes);
   });

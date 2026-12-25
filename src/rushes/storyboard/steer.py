@@ -159,7 +159,7 @@ class Table:
 
     def read(self) -> None:
         self.state = edit_log.add_up(**self.history)
-        got = self.boards.board(self.run, self.prof.name, self.entries)
+        got = self.boards.board(self.run, self.prof.name, self.entries, take=self.take)
         if got is None:
             where = f"{self.take} --profile {self.prof.name}"
             raise RushesError("usage", "There is no storyboard here yet.", fix=f"rushes storyboard make {where}")
@@ -475,8 +475,11 @@ def _follow(t: Table, c: dict, rows: list[dict]) -> list[dict]:
             if {k: v for k, v in s.items() if v is not None} not in before
         ]
         fixed = next(((s["file"], (s.get("start") or {}).get("t")) for s in changed), None)
-    more = in_time.follow(t.doc, t.entries, entries, t.said, lambda: {p["file"]: p for p in t.pictures()}, fixed)
-    more = [x for x in more if "to" in x or x["entry"] in t.entries]
+    doc, said = t.doc, t.said
+    if c["do"] == "use_newest":  # its parts show other pictures
+        doc, rev, _ = t.boards.board(t.run, t.prof.name, entries)
+        said = t.boards.said(t.take, doc, rev, t.files)
+    more = in_time.follow(doc, t.entries, entries, said, lambda: {p["file"]: p for p in t.pictures()}, fixed)
     new = {x["entry"] for x in more}
     return [*(x for x in rows if x["entry"] not in new), *more]
 
@@ -610,7 +613,7 @@ def change(take: Path, run: Path, prof: Any, given: Any) -> dict:
         t.read()
     before = edit_log.add_up(t.history["start"], t.history["operations"][: t.start])["entries"]
     final = [x for x in wanted.values() if "to" in x or x["entry"] in before]
-    if not final:
+    if all(edit_log.AUTOMATIC.fullmatch(x["entry"]) for x in final):  # also none at all
         raise _no("The storyboard is like this already.", "look at it with `rushes storyboard view`")
     pin, rows = f"storyboard/{prof.name}", []
     # as on the page: the first change notes which version it was made on; what the video is for asks for a new one

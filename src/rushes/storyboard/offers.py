@@ -46,7 +46,7 @@ MOST = 40
 
 def pictures(beat: dict) -> list[dict]:
     """The pictures laid over a part, each as an edit can hold it."""
-    own = ("kind", "file", "from", "hold", "start", "shows", "why", "layout", "insert")
+    own = ("kind", "file", "from", "hold", "start", "shows", "why", "layout", "insert", "placed")
     rows = _shown({"seen": beat.get("seen") or {"kind": "speaker"}})
     return [{"from": 0.0, "hold": 6.0, **{k: s[k] for k in own if k in s}} for s in rows]
 
@@ -102,12 +102,17 @@ class _Finder:
         if (chosen := self.entries.get(f"beats/{key}/seen")) is None:
             return False
         now, first = pictures(self.beats[key]), pictures({"seen": self.beats[key].get("proposed")})
-        what = lambda s: {k: v for k, v in s.items() if k != "from" and v}  # noqa: E731
+        what = lambda s: {k: v for k, v in s.items() if k not in ("from", "placed") and v}  # noqa: E731
         if chosen["seen"]["kind"] == "filmed" or [what(s) for s in now] != [what(s) for s in first]:
             return True
         marks = self.said.get(key, {}).get("times") or []
-        fits = lambda i, s: in_time.by_itself(row, now, i, self.clips.get(s["file"]), marks)  # noqa: E731
-        return any(a["from"] != b["from"] and not fits(i, a) for i, (a, b) in enumerate(zip(now, first)))
+        free = lambda i, s: (
+            s.get("placed") == "words"
+            or (  # noqa: E731
+                "placed" not in s and in_time.by_itself(row, now, i, self.clips.get(s["file"]), marks)
+            )
+        )
+        return any(a["from"] != b["from"] and not free(i, a) for i, (a, b) in enumerate(zip(now, first)))
 
     def was_taken_off(self, file: str, parts: Iterable[str]) -> bool:
         """Remembered (``taken_off``), or written down by an earlier version: it was proposed there and is not there now."""

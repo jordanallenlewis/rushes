@@ -9,8 +9,9 @@ import pytest
 
 from rushes import broll as B
 from rushes import clip_time as CT
-from rushes import edit_log
+from rushes import edit_history, edit_log
 from rushes.artifacts import read_artifact
+from rushes.contract import RushesError
 from rushes.pipeline import load_stages, run_stage
 from rushes.storyboard import approve, bind, board, check, edits, follow, in_time, offers, pins, propose, steer
 
@@ -769,6 +770,9 @@ def test_the_check_of_the_film_knows_whether_the_speaker_was_approved():
 
 # ------------------------------------------------------------------------------------------------ to see and to change
 pytest.importorskip("starlette")
+from rushes.serve.storyboard import Boards  # noqa: E402
+from rushes.serve.storyboard import edit as serve_edit  # noqa: E402
+
 from .test_serve_storyboard import A, take  # noqa: E402, F401 - the fixture
 from .test_storyboard_offers import it  # noqa: E402, F401 - the fixture
 
@@ -899,7 +903,14 @@ def test_the_page_and_the_build_fit_a_changed_part_the_same(case):
     said[REFIT["part"]]["times"] = case.get("times") or REFIT["times"]
     if case["seen"]:
         doc["beats"][0]["seen"] = {**case["seen"], "otherwise": {"kind": "speaker"}}
-    assert in_time.follow(doc, case["was"], case["now"], said, lambda: clips) == case["changes"]
+    changes = in_time.follow(doc, case["was"], case["now"], said, lambda: clips)
+    assert changes == case["changes"]
+    for x in changes:
+        edit_log._check_value(x["entry"], x["to"])
+    entries = {**case["now"], **{x["entry"]: x["to"] for x in changes}}
+    got = in_time.fitted(edits.pictured(doc, entries), entries, said)
+    assert [s["from"] for s in offers.pictures(got["beats"][0])] == case["shows"]
+    assert in_time.fitted(edits.pictured(got, entries), entries, said) == got, "adding up again changes nothing"
 
 
 def test_a_picture_beside_it_leaves_the_years_that_fit(dated):
@@ -997,6 +1008,127 @@ def test_an_old_approval_is_still_the_approved_one(dated):
     approve.approve(dated.take, dated.run, "talking-head")
     dated.style(map={**MAP, "layout": "screen"})
     assert dated.page()["approval"]["state"] == "approved" and dated.first()["speaker"] is False
+
+
+# --------------------------------------------------------------- a clip fitted again is nobody's choice of the pictures
+def newer(dated, *pics):
+    """A newer storyboard with these pictures on part 1, beside the one the person works on."""
+    path = dated.run / "work/storyboard/proposal.json"
+    doc = json.loads(path.read_text())
+    doc["point"] += " Again."
+    doc["beats"][0]["seen"] = {**pics[0], "more": list(pics[1:]), "otherwise": {"kind": "speaker"}}
+    path.write_text(json.dumps(doc))
+    dated.page()
+
+
+MAP_PIC = {"kind": "clip", "file": "map.mp4", "from": 7.5, "hold": 1.5, "start": {"word": "harbour", "t": 4.0}}
+BOAT_PIC = {"kind": "clip", "file": "boat.mp4", "from": 0.0, "hold": 1.0, "start": {"word": "The boat", "t": 2.0}}
+
+
+def shorten(dated, by, said, words):
+    if by == "command":
+        dated.do({"do": "end_at", "part": 1, "word": said[-2]})
+    else:
+        pin = {"op": "pin", "set": [{"entry": "storyboard/talking-head", "to": {"rev": dated.page()["rev"]}}]}
+        cut = {"op": "cut", "say": "x", "set": [{"entry": f"beats/{A}/end", "to": {"t1": words[-2][2]}}]}
+        serve_edit(Boards(), dated.take, dated.run, "talking-head", {"operations": [pin, cut]}, [])
+
+
+def go_on(dated, by):
+    if by == "command":
+        dated.do({"do": "use_newest"})
+    else:
+        on_page(dated, "newest", {"entry": "storyboard/talking-head", "to": {"rev": dated.page()["newest"]}})
+
+
+@pytest.mark.parametrize("by", ["command", "page"])
+def test_a_newer_storyboard_shows_its_pictures_on_a_part_that_was_shortened(dated, by):
+    """Nobody chose a picture there: the clip only followed the words."""
+    from .test_storyboard_offers import left_out
+
+    said, words = proposed(dated)
+    shorten(dated, by, said, words)
+    assert ends_at(dated) == 2023
+    dated.style(
+        map={"file": "map.mp4", "phrases": ["harbour"], "years": [1880, 2023], "max_s": 2.0},
+        boat={"file": "boat.mp4", "phrases": ["the boat"], "max_s": 1.0},
+    )
+    newer(dated, BOAT_PIC, MAP_PIC)
+    go_on(dated, by)
+    assert [p["file"] for p in dated.view()["parts"][0]["pictures"]] == ["boat.mp4", "map.mp4"]
+    assert ends_at(dated, 1) == 2023 and dated.view()["parts"][0]["shortened"]
+    assert dated.page()["offers"] == [] and left_out(dated) == []
+
+
+@pytest.mark.parametrize("by", ["command", "page"])
+def test_a_clip_that_only_the_newer_storyboard_shows_is_fitted_too(dated, by):
+    """The part was shortened before the clip was there."""
+    said, words = proposed(dated, file="boat.mp4", **{"from": 0.0})
+    shorten(dated, by, said, words)
+    newer(dated, MAP_PIC)
+    go_on(dated, by)
+    assert dated.first()["file"] == "map.mp4" and dated.first()["seconds"] < 1.5 and ends_at(dated) == 2023
+
+
+@pytest.mark.parametrize("by", ["command", "page"])
+def test_shortening_writes_no_picture_down(dated, by):
+    said, words = proposed(dated)
+    shorten(dated, by, said, words)
+    assert dated.first()["from"] != 7.5 and f"beats/{A}/seen" not in edit_log.snapshot(dated.take)
+
+
+def test_what_rushes_wrote_with_an_edit_is_no_edit_of_its_own(dated):
+    said, _ = proposed(dated)
+    with pytest.raises(RushesError, match="like this already"):
+        dated.do({"do": "start_at", "part": 1, "word": said[1]}, {"do": "whole", "part": 1})
+    dated.do({"do": "end_at", "part": 1, "word": said[-2]})
+    newer(dated, MAP_PIC)
+    go_on(dated, "command")
+    path = dated.run / "work/storyboard/proposal.json"
+    doc = json.loads(path.read_text())
+    doc["beats"][0]["id"], doc["point"] = "beat:9999999999", "Another one."
+    path.write_text(json.dumps(doc))
+    dated.page()
+    entries = edit_log.snapshot(dated.take) | {"storyboard/talking-head": {"rev": dated.page()["newest"]}}
+    assert edits.resolve(doc, {}, entries)["lost"] == [f"beats/{A}/end"], "it does not count as one that fits no more"
+
+
+def undo(dated, k):
+    """The change ``k`` undone by itself, and what the history asks first."""
+    op = [r for r in edit_log.load(dated.take)["operations"] if r.get("say")][k]["op"]
+    return edit_history.act(dated.take, "undo", op=op, by="person")
+
+
+def test_an_older_picture_change_is_undone_alone_after_shortening(dated):
+    said, words = proposed(dated)
+    dated.do({"do": "picture", "part": 1, "file": "boat.mp4", "word": said[-3], "also": True, "seconds": 0.5})
+    assert ends_at(dated) == 2023
+    dated.do({"do": "end_at", "part": 1, "word": said[-2]})
+    assert ends_at(dated) == 2023
+    got = undo(dated, 0)
+    assert not got.get("ask"), "the shortening changed no picture"
+    (only,) = dated.view()["parts"][0]["pictures"]
+    assert only["file"] == "map.mp4" and ends_at(dated) == 2023 and dated.view()["parts"][0]["shortened"]
+    undo(dated, 1)
+    assert dated.first()["from"] == 7.5, "as it was proposed"
+
+
+@pytest.mark.parametrize("by", ["command", "page"])
+def test_one_file_twice_and_the_second_set_to_the_start_of_the_first(dated, by):
+    """The start of the first was chosen by the words; that says nothing about the second."""
+    proposed(dated, **{"from": 8.2, "hold": 0.8, "start": {"word": "The", "t": 2.0}})
+    dated.do({"do": "picture", "part": 1, "file": "map.mp4", "word": "harbour", "also": True, "seconds": 0.6})
+    starts = lambda: [p["from"] for p in dated.view()["parts"][0]["pictures"]]  # noqa: E731
+    assert starts() == [8.2, 8.4]
+    dated.do({"do": "picture", "part": 1, "which": 2, "from": 3.0})
+    if by == "command":
+        dated.do({"do": "picture", "part": 1, "which": 2, "from": 8.2})
+    else:
+        rows = offers.pictures(dated.page()["board"]["beats"][0])
+        on_page(dated, "same", {"entry": f"beats/{A}/seen", "to": offers.laid([rows[0], {**rows[1], "from": 8.2}])})
+    assert starts() == [8.2, 8.2]
+    dated.do({"do": "camera", "part": 1, "to": "still"}, {"do": "picture", "part": 1, "which": 1, "seconds": 0.6})
+    assert starts() == [8.4, 8.2], "each on its own, also after the next change"
 
 
 def test_the_speaker_is_only_spoken_of_where_there_is_one(tmp_path):

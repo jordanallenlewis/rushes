@@ -55,7 +55,7 @@ export class BoardSession {
     if (!d) return this.state.entries;
     return this.with([{ entry: `beats/${d.id}/${d.side}`, to: { [d.side === 'start' ? 't0' : 't1']: d.t } }]).entries;
   });
-  readonly doc = $derived(this.answer?.state === 'ready' ? sb.pictured(this.answer.board, this.entries) : null);
+  readonly doc = $derived(this.answer?.state === 'ready' ? sb.fitted(sb.pictured(this.answer.board, this.entries), this.answer.words, this.entries) : null);
   readonly offers = $derived(this.answer?.offers ?? []);
   readonly now: sb.Resolved | null = $derived(this.doc && this.answer ? sb.resolve(this.doc, this.answer.words, this.entries) : null);
   readonly beats = $derived(new Map(this.doc ? sb.beatsOf(this.doc).map((b) => [b.id, b]) : []));
@@ -199,7 +199,7 @@ export class BoardSession {
     if (by) this.push({ undo: by.op });
   }
 
-  /** The entries after a change, and the change with what it asks of the clips over its parts. */
+  /** The entries after a change, and the change with what fits the clips over its parts to the words. */
   private with(set: Change[]): { entries: Entries; set: Change[] } {
     const add = (to: Entries, rows: Change[]) => {
       const out = { ...to };
