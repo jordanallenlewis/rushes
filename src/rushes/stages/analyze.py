@@ -319,9 +319,10 @@ def refine_cut(
     if even:
         ss = max(0.0, (f0 - 0.25) / src_fps)
     else:
-        f0 = max(0, int(np.floor(picture_before(rush, f0 / src_fps) * src_fps)))
-        ss = max(0.0, f0 / src_fps - 1e-4)
-        vf = f"{cfr_filter(src_fps)}:start_time=0,{vf}"
+        up = max(0, int(np.floor(picture_before(rush, f0 / src_fps) * src_fps)))
+        ss = max(0.0, up / src_fps - 1e-4)
+        # a slide can stand for an hour: only the frames around the cut leave the filter
+        vf = f"{cfr_filter(src_fps)}:start_time=0,trim=start_frame={f0 - up},setpts=PTS-STARTPTS,{vf}"
     cmd = ["-ss", f"{ss:.6f}", "-i", rush, "-map", "0:v:0", "-an", "-vf", vf, "-frames:v", f1 - f0 + 1, "-f", "rawvideo", "-"]
     raw = _ffmpeg(cmd, slots=slots, threads=threads)
     n = len(raw) // (w * h)

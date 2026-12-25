@@ -23,7 +23,8 @@ proxy: `[analyze] fps` samples per second, at most `[analyze] width` pixels wide
   without a fade, or when many full-width row edges appear at once, and only if the same view returns within 5 s, so
   cuts, fades and cards do not count. Banding is only looked for in camera footage (a separate camera file, or a main
   file with a face in it); elsewhere only a black flash of at most 0.2 s counts. Damaged frames are no scenes, no
-  activity and no light samples.
+  activity and no light samples. A place that does not decode at all does not stop the step: it reads on behind it, says
+  that the recording is damaged inside, and still fails when the pictures do not cover the recording.
 
 Later stages share this instead of decoding again: matte skips pieces without a face, camoverlay frames the camera on
 the median face box and picks calm corners, captions avoid the face, thumbnails pick frontal frames, shorts reframe.

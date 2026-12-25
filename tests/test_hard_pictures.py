@@ -154,3 +154,18 @@ def test_a_rate_that_changes_early_is_called_variable(tmp_path):
     f = tmp_path / "dark.mp4"
     f.write_bytes(_shots(tmp_path, "if(lt(t,4),1,not(mod(n,3)))", "30"))
     assert media.detect_vfr(f)[0]
+
+
+def test_a_cut_after_a_long_still_picture_costs_only_the_frames_around_it(tmp_path, monkeypatch):
+    """A slide stood for ten minutes: every frame of that time was decoded into memory."""
+    from rushes.stages import analyze as A
+
+    f = tmp_path / "slides.mp4"
+    graph = "[0:v][1:v]concat=n=2:v=1,select='eq(n,0)+gte(n,600)',setpts='if(eq(N,0),0,600+N-1)/TB'[v]"
+    ff("-f", "lavfi", "-i", "testsrc2=s=320x180:r=1:d=600", "-f", "lavfi", "-i", "color=0x305080:s=320x180:r=1:d=5",
+       "-filter_complex", graph, "-map", "[v]", "-fps_mode", "vfr", "-c:v", "libx264", "-pix_fmt", "yuv420p", f)  # fmt: skip
+    sizes, real = [], A._ffmpeg  # noqa: SLF001
+    monkeypatch.setattr(A, "_ffmpeg", lambda *a, **k: sizes.append(len(r := real(*a, **k))) or r)
+    frame, diff = A.refine_cut(f, 599.7, 600.1, 24.0, (320, 180), even=False)
+    assert frame == 600 * 24 and diff > 0.05
+    assert max(sizes) <= 40 * 160 * 90
