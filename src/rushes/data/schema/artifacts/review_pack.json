@@ -651,6 +651,10 @@
               }
             },
             "additionalProperties": false
+          },
+          "word_t0": {
+            "type": "number",
+            "description": "when its first word is said, output seconds: a time set in review is kept from there"
           }
         },
         "additionalProperties": false
@@ -1102,6 +1106,15 @@
             "minItems": 2,
             "maxItems": 2,
             "description": "the crop centre at the move's start and end, [[x0, y0], [x1, y1]] in frame fractions (the studio draws the framing from it)"
+          },
+          "least": {
+            "type": "number",
+            "minimum": 0,
+            "description": "the shortest it can be, seconds; only on a move that can be moved in time"
+          },
+          "flow": {
+            "const": true,
+            "description": "part of the slow camera path; it gives way to a move that is placed there"
           }
         },
         "additionalProperties": false

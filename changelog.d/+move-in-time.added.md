@@ -1,0 +1,1 @@
+Drag a caption or a camera move on its track in Review to start it earlier or later, or drag its end to make it longer or shorter. The player shows it at once, and the video follows with the next update.

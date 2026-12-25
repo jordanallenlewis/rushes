@@ -61,7 +61,7 @@ from __future__ import annotations
 
 import math
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from ..render.camera import Seg, clamp_centre, ease, move_segments, sample, transform_at, zoom_box
 from .prosody import LIFT_WEIGHT, SAL_FLOOR, Z_FULL
@@ -674,7 +674,12 @@ def plan(
         out.considered.append(_skip(pieces[m["piece"]], m["kind"], f"vetoed in review ({m['id']})"))
         if m["kind"] in ("punch-in", "cut-cover"):  # the vetoed piece shows wide, and so does the next: no cut reframes
             vetoed_punch.add(m["piece"])
-    moves = kept
+    timings = [v for v in cfg.get("vetoes") or [] if not v.get("hide") and ("time" in v or "hold" in v)]
+    moves = retime(out, pieces, kept, timings, fps, frames, screens or set())
+    for m in moves:
+        m["rev"] = rev_of([m["scale0"], m["scale1"], m["ease"], m["f1"] - m["f0"], m["centre"], m.get("path"),
+                           *([m["f0"]] if m.get("timed") else [])])  # fmt: skip
+    kept = moves
     if min_step > 0:  # moves.min_cut_step: 0 keeps the small hard punches
         moves = _no_small_steps(out, pieces, info, moves, fps, frames, opaque, head, rev_of, ms, min_step, S.slow_rate)
     if close:
@@ -862,6 +867,9 @@ def plan(
                 "decision_id": d["id"],
             }
         )
+    for m in moves:
+        if "least" in m:
+            m["least"] = least_frames(m)  # its scale may have changed since
     out.moves = moves
     out.dissolves = dissolves
     _judge_pushes(out, pieces, cfg)
@@ -1023,6 +1031,114 @@ def reframe(m: dict, fr: dict, cap: float, head: float) -> None:
         m["centre"] = [[_round(c0[0]), _round(c0[1])], [_round(c1[0]), _round(c1[1])]]
     m["upscale"] = _round(max(float(m["scale0"]), float(m["scale1"])) / head)
     m["reason"] = f"{m['reason']}; framed in review"
+
+
+# ------------------------------------------------------------------------------------------------ a person's timing
+
+
+def movable(m: dict) -> bool:
+    """Whether a person may move this one in time. A cut cover, a dissolve and a close-up belong to their cut, the flow
+    is one path through many pieces, and what a source card left of a move goes by the card."""
+    whole = not m.get("path") or m["kind"] in BOX_PUNCHES and "split around" not in str(m["reason"])
+    return m["kind"] not in (*COVER_KINDS, "screen-reframe") and not m.get("flow") and not m.get("close") and whole
+
+
+def _box_parts(path: list) -> tuple[int, int]:
+    """The keyframes a box punch-in holds its view between."""
+    top = max(q[1] for q in path)
+    at = [i for i, q in enumerate(path) if q[1] >= top - 1e-6]
+    return at[0], at[-1]
+
+
+def least_frames(m: dict) -> int:
+    """The fewest frames the move can take: a held view half a second, an eased one as long as it needs to stay smooth, a
+    box punch-in its zoom in and out."""
+    n, half = int(m["f1"]) - int(m["f0"]), max(1, round(0.5 * fps_of(m)))
+    if m.get("path"):
+        a, b = _box_parts(m["path"])
+        return int(m["path"][a][0]) - int(m["f0"]) + int(m["f1"]) - int(m["path"][b][0])
+    if m["ease"] == "hold" or m["scale0"] == m["scale1"] and m["centre"][0] == m["centre"][1]:
+        return half
+    segs = [replace(g, f0=g.f0 - int(m["f0"]), f1=g.f1 - int(m["f0"])) for g in segments([{**m, "hold_to": None}])]
+    fast = max(_rate(v) for v in sample(segs, n))
+    return min(max(n, half), max(half, math.ceil(n * fast / MAX_RATE - 1e-9)))
+
+
+def fit_span(at: int, long: int, taken: list[tuple[int, int]], frames: int, least: int) -> tuple[int, int] | None:
+    """Where a move asked for at frame ``at`` for ``long`` frames goes: the free stretch nearest to ``at`` that holds
+    ``least`` frames; the start counts before the length. None without one. ``fitSpan`` in ui/src/lib/livePlan.ts does the
+    same, and both run the cases of tests/fixtures/put_moves.json."""
+    free, end = [], 0
+    for a, b in [*sorted(taken), (frames, frames)]:
+        if a - end >= least:
+            free.append((end, a))
+        end = max(end, b)
+    if not free:
+        return None
+    a, b = min(free, key=lambda g: abs(min(max(at, g[0]), g[1] - least) - at))
+    f0 = min(max(at, a), b - least)
+    return f0, min(b, f0 + max(long, least))
+
+
+def _frame_of_take(pieces: list[dict], t: float, fps: float) -> int | None:
+    for p in pieces:
+        if float(p["src0"]) - 1e-6 <= t < float(p["src1"]):
+            return int(p["f0"]) + round((t - float(p["src0"])) * fps)
+    return None
+
+
+def retime(out: Plan, pieces: list[dict], moves: list[dict], timings: list[dict], fps: float, frames: int, screens: set) -> list:
+    """edits.json moves ``time`` (take seconds) and ``hold`` (seconds): the move starts and lasts as a person set it. It
+    keeps its place in the review (its key), stays clear of the other moves and of screen pieces, and the slow moves of the
+    flow it lands on give way. One that ends zoomed in stays there until the next cut or move, so the picture never jumps
+    back in the middle of a shot. ``least`` marks the moves this can be done to."""
+    for m in moves:
+        if movable(m):
+            m["least"] = least_frames(m)
+    blocked = [(int(p["f0"]), int(p["f1"])) for k, p in enumerate(pieces) if k in screens]
+    for v in timings:
+        m = next(
+            (m for m in moves if "least" in m and m["kind"] == v["kind"] and abs(float(v["t"]) - m["src0"]) < VETO_TOL), None
+        )
+        if m is None:
+            continue
+        old0, old1 = int(m["f0"]), int(m["f1"])
+        at = _frame_of_take(pieces, float(v["time"]), fps) if "time" in v else old0
+        others = [q for q in moves if q is not m]
+        taken = [*blocked, *((int(q["f0"]), int(q.get("hold_to") or q["f1"])) for q in others if not q.get("flow"))]
+        long = round(float(v["hold"]) * fps) if "hold" in v else old1 - old0
+        spot = None if at is None else fit_span(at, long, taken, frames, m["least"])
+        if spot is None:
+            why = "its new time is not in the edit any more" if at is None else "there is no room for it"
+            out.considered.append(_skip(pieces[m["piece"]], m["kind"], f"moved in review, but {why}: it stays"))
+            continue
+        f0, f1 = spot
+        if m.get("path"):
+            a, b = _box_parts(m["path"])  # the zoom in and out keep their speed, the view between them gives
+            into, back = (
+                [[int(q[0]) + by, *q[1:]] for q in part]
+                for part, by in ((m["path"][: a + 1], f0 - old0), (m["path"][b:], f1 - old1))
+            )
+            m["path"] = [*into, *back]
+        m["f0"], m["f1"], m["timed"], m["reviewed"] = f0, f1, True, True
+        m["piece"] = next(k for k, p in enumerate(pieces) if f0 < int(p["f1"]))
+        m["out0"] = _out_at(pieces[m["piece"]], f0)
+        m["out1"] = _out_at(next(p for p in pieces if f1 <= int(p["f1"])), f1)
+        m["reason"] += "; moved in review"
+        m.pop("hold_to", None)
+        if m["ease"] != "hold" and not m.get("path") and m["scale1"] > 1.0 + 1e-6:
+            cut = next(int(p["f1"]) for p in pieces if f1 <= int(p["f1"]))
+            stay = min([cut, *(a for a, _ in taken if a >= f1)])
+            if stay > f1:
+                m["hold_to"] = stay
+        flow = [q for q in others if q.get("flow")]
+        gone = [q for q in flow if q["f0"] < int(m.get("hold_to") or f1) and f0 < q["f1"]]
+        for g in gone:  # and what runs on from it on either side (the list grows meanwhile)
+            gone += [q for q in flow if q not in gone and (q["f1"] == g["f0"] or q["f0"] == g["f1"])]
+        for q in gone:
+            moves.remove(q)
+            out.considered.append(_skip(pieces[q["piece"]], q["kind"], "gives way to a move placed in review"))
+    return sorted(moves, key=lambda m: m["f0"])
 
 
 # ------------------------------------------------------------------------------------------------ flow
@@ -2066,7 +2182,7 @@ def smoothness(m: dict) -> tuple[bool, float]:
     """The one smoothness rule (#538), ``moves_smooth`` per move and the planner's check before it emits a move: the
     sampled scale and centre are monotonic, not stepped (jitter at most ``JITTER_RATIO``) and, for a camera move, change
     at most ``MAX_RATE`` per frame (a screen reframe's zoom has its own caps). ``(ok, jitter)``."""
-    segs = segments([m])
+    segs = segments([{**m, "hold_to": None}])  # what it stays on afterwards does not move
     f0, f1 = min(g.f0 for g in segs), max(g.f1 for g in segs)
     sc, cx, cy = sample([Seg(g.f0 - f0, g.f1 - f0, g.s0, g.s1, g.c0, g.c1, g.ease) for g in segs], f1 - f0)
     if m.get("kind") in BOX_PUNCHES:  # zoom in, hold, zoom out: each run on its own, under the punch's own rate cap

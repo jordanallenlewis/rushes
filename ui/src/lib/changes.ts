@@ -2,7 +2,7 @@
 //
 // The feedback file takes `change` only where `rushes feedback apply` can apply it: a caption's text, a chapter's
 // title, a graphic's params / hold / place, an overlay owner's params (safe profile keys), a camera move's framing
-// (params centre / scale), a kept piece's dragged edges (edges src0 / src1, take seconds; lib/cutEdges.ts) and single
+// (params centre / scale), the start and length (time / hold) of a graphic, a caption or a camera move, a kept piece's dragged edges (edges src0 / src1, take seconds; lib/cutEdges.ts) and single
 // words (words out / back; lib/words.ts), a B-roll
 // span's length and start (hold / time). A typed direction the parser understood (`rushes feedback parse`,
 // fromDirection) can also propose a reject: it is written with a PROPOSED note, so a reload keeps it a pending change
@@ -40,6 +40,22 @@ export interface Change {
   answer?: boolean;
 }
 
+/** The parts of a layer's change that say something of their own: where it was put, and what else was done to it. */
+export type Part = 'time' | 'rest';
+const PART = ' · ';
+const isTime = (part: string) => / (starts at|lasts) \d/.test(part);
+/** The changes with one part of a layer's change set anew, or taken off (`fields` null); the other part stays. */
+export function withPart(changes: Change[], d: { id: string; rev?: string; t: number; stage: string }, part: Part, fields: ChangeFields | null, says: string): Change[] {
+  const [old, others] = [changes.find((c) => c.id === d.id && !c.action), changes.filter((c) => c.id !== d.id)];
+  const { time, hold, ...rest } = old?.fb ?? {};
+  const timing = { ...(time !== undefined ? { time } : {}), ...(hold !== undefined ? { hold } : {}) };
+  const fb: ChangeFields = part === 'time' ? { ...rest, ...fields } : { ...timing, ...fields };
+  if (!Object.keys(fb).length) return others;
+  const said = (old?.label ?? '').split(PART);
+  const label = (part === 'time' ? [...said.filter((x) => x && !isTime(x)), fields ? says : ''] : [fields ? says : '', ...said.filter(isTime)]).filter(Boolean).join(PART);
+  return [...others, { id: d.id, ...(d.rev ? { rev: d.rev } : {}), fb, t: d.t, stage: d.stage, label }];
+}
+
 export function draftCorrection(f: DraftFinding): Change | null {
   const d = f.decision;
   if (f.kind !== 'caption' || d?.action !== 'change' || !d.id.startsWith('caption:') || !d.text || !d.rev) return null;
@@ -48,11 +64,11 @@ export function draftCorrection(f: DraftFinding): Change | null {
 
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
 const SECTION_FIELDS: Record<string, (keyof ChangeFields)[]> = {
-  caption: ['text'],
+  caption: ['text', 'time', 'hold'],
   chapter: ['title'],
   graphic: ['params', 'hold', 'place', 'time'],
   overlay: ['params'],
-  move: ['params'],
+  move: ['params', 'time', 'hold'],
   cut: ['edges', 'words'],
   broll: ['hold', 'time'],
 };

@@ -203,6 +203,15 @@
           "hide": {
             "type": "boolean",
             "description": "drop the cue"
+          },
+          "shift": {
+            "type": "number",
+            "description": "the cue starts this many seconds after its first word is said (below 0: before it), set in review; the cues beside it give way"
+          },
+          "hold": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "description": "how long the cue stays on screen in seconds, set in review"
           }
         },
         "required": [
@@ -210,7 +219,7 @@
         ],
         "additionalProperties": false
       },
-      "description": "caption overrides: change the text of, or hide, the cue that starts on the word at take time t"
+      "description": "caption overrides: change the text or the time of, or hide, the cue that starts on the word at take time t"
     },
     "scenes": {
       "type": "array",
@@ -527,6 +536,16 @@
             "minimum": 1,
             "maximum": 3,
             "description": "framing: the crop scale (1 = the whole frame; a punch-in holds it, a push-in or Ken Burns ends on it); capped by the source's headroom (moves.max_upscale)"
+          },
+          "time": {
+            "type": "number",
+            "minimum": 0,
+            "description": "the move's start in take seconds, set in review (feedback gives it in output seconds; apply converts it, so it stays on its words through a later recut)"
+          },
+          "hold": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "description": "the move's length in seconds, set in review"
           }
         },
         "required": [
@@ -548,7 +567,9 @@
             "required": [
               "scale"
             ]
-          }
+          },
+          {"required": ["time"]},
+          {"required": ["hold"]}
         ],
         "not": {
           "required": [
@@ -564,12 +585,14 @@
               "required": [
                 "scale"
               ]
-            }
+            },
+            {"required": ["time"]},
+            {"required": ["hold"]}
           ]
         },
         "additionalProperties": false
       },
-      "description": "camera-move vetoes and framings (rushes feedback reject or change of a move: id): the moves stage leaves out the move of that kind starting at take time t (hide), or gives it that crop centre and scale"
+      "description": "camera-move vetoes and framings (rushes feedback reject or change of a move: id): the moves stage leaves out the move of that kind starting at take time t (hide), or gives it that crop centre, scale, start and length"
     },
     "graphics": {
       "type": "array",

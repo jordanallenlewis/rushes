@@ -17,7 +17,11 @@ export interface LetterStyle {
   font: string; metrics: [number, number, number]; size: number; bold: boolean; fill: string; fill_a: number; line: string; line_a: number;
   bord: number; an: number; spacing: number;
 }
-export interface Letters { w: number; h: number; styles: Record<string, LetterStyle>; events: Letter[] }
+export interface Letters {
+  w: number; h: number; styles: Record<string, LetterStyle>; events: Letter[];
+  /** Frames between two cues, and the fewest a cue is shown. */
+  gap?: number; flash?: number;
+}
 
 /** The time libass is asked with for frame `f`. */
 export const frameMs = (f: number, fps: number) => Math.floor((f * 1000) / fps + 1e-6);
@@ -49,6 +53,59 @@ export function retext(events: Letter[], t0: number, t1: number, text: string): 
     });
     return { ...e, spans };
   });
+}
+
+/** Puts the cues a person moved in place ([cue, first frame, frames]; null keeps what it had), as the captions step does:
+ * `put_cues` of src/rushes/stages/captions.py. Both run the cases of tests/fixtures/put_cues.json. Changes `fs` and says
+ * which cues changed. */
+export function putCues(fs: [number, number][], asked: [number, number | null, number | null][], end: number, gap: number, flash: number): number[] {
+  const done = new Set<number>();
+  for (const [k, at, long] of [...asked].sort((a, b) => a[0] - b[0])) {
+    const lo = k ? fs[k - 1][0] + flash + gap : 0;
+    const hi = k + 1 < fs.length ? fs[k + 1][1] - flash - gap : end;
+    if (hi - lo < flash) continue;
+    const n = Math.max(flash, long ?? fs[k][1] - fs[k][0]);
+    const f0 = Math.min(Math.max(at ?? fs[k][0], lo), hi - flash);
+    const f1 = Math.min(f0 + n, hi);
+    fs[k] = [f0, f1];
+    done.add(k);
+    if (k && fs[k - 1][1] > f0 - gap) { fs[k - 1] = [fs[k - 1][0], f0 - gap]; done.add(k - 1); }
+    if (k + 1 < fs.length && fs[k + 1][0] < f1 + gap) { fs[k + 1] = [f1 + gap, fs[k + 1][1]]; done.add(k + 1); }
+  }
+  return [...done].sort((a, b) => a - b);
+}
+
+/** The first frame an event of the captions file is on: its times lie a little before the frame. */
+export const frameAt = (t: number, fps: number) => Math.ceil(t * fps - 0.05);
+
+/** A cue's events on other frames: the line comes and goes with [f0, f1), and the lit word still follows the voice. */
+export function putEvents(events: Letter[], from: [number, number], to: [number, number], fps: number): Letter[] {
+  const inside = (e: Letter) => { const mid = (frameAt(e.t0, fps) + frameAt(e.t1, fps)) / 2; return mid >= from[0] && mid < from[1]; };
+  const at = (f: number) => (f - 0.2) / fps;
+  const [t0, t1] = [at(to[0]), at(to[1])];
+  const own = events.filter((e) => inside(e) && !e.spans.some((s) => s.tags?.p)).sort((a, b) => a.t0 - b.t0);
+  const plates = events.filter((e) => inside(e) && e.spans.some((s) => s.tags?.p)).map((e) => ({ ...e, t0, t1 }));
+  if (!own.length) return plates.length ? [...events.filter((e) => !inside(e)), ...plates] : events;
+  const head = (e: Letter) => e.spans[0]?.tags ?? {};
+  const first = own[0];
+  /** `e` with the way in of the cue, or without one. */
+  const opens = (e: Letter, on: boolean): Letter => {
+    const { move, fad: _f, t: _t, ...rest } = head(e);
+    const still: Tags = { ...rest, pos: rest.pos ?? (move ? [move[2], move[3]] : undefined) };
+    const [lead, ...others] = e.spans;
+    return { ...e, spans: [{ ...lead, tags: on ? { ...head(first), fill: head(e).fill } : still }, ...others] };
+  };
+  let put = own.map((e, i) => ({ ...e, t0: Math.max(e.t0, t0), t1: i === own.length - 1 ? t1 : Math.min(e.t1, t1) })).filter((e) => e.t1 - e.t0 > 0.5 / fps);
+  if (!put.length) put = [{ ...own[own.length - 1], t0, t1 }];
+  if (put[0].t0 - t0 > 0.5 / fps) {
+    if (own.length === 1) put[0].t0 = t0;
+    else {
+      const lit = first.spans.findIndex((s) => s.text.trim() && s.tags?.fill);
+      const dark = first.spans.map((s, i) => (i === lit ? { ...s, tags: { ...s.tags, fill: own[1].spans[i]?.tags?.fill ?? null } } : s));
+      put = [{ ...first, spans: dark, t0, t1: put[0].t0 }, ...put];
+    }
+  }
+  return [...events.filter((e) => !inside(e)), ...plates, ...put.map((e, i) => (own.length === 1 ? e : opens(e, i === 0)))];
 }
 
 const NS = 'http://www.w3.org/2000/svg';

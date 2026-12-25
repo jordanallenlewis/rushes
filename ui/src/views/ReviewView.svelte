@@ -2,7 +2,7 @@
   import { ApiError } from '../lib/api';
   import { plainError } from '../lib/plainError';
   import { sentence } from '../lib/conversation';
-  import { applies, draftCorrection } from '../lib/changes';
+  import { applies, draftCorrection, withPart } from '../lib/changes';
   import { saidOf, withCut } from '../lib/words';
   import { onMount, tick, untrack } from 'svelte';
   import { openRequest } from '../lib/openRequest.svelte';
@@ -41,7 +41,7 @@
   import { finishMark, markFromDecision, marksAt } from '../lib/noteMark';
   import FirstPicture from '../components/FirstPicture.svelte';
   import LivePlayer, { type Playable } from '../components/LivePlayer.svelte';
-  import { changed, notShown } from '../lib/livePlan';
+  import { changed, lands, notShown } from '../lib/livePlan';
   import { notApplied } from '../lib/live.svelte';
   import { holds, placeNow, timed, trackOf, TRACKS } from '../lib/tracks';
   import { whileVisible } from '../lib/whileVisible';
@@ -135,7 +135,7 @@
   const cur = $derived(curD ? list.indexOf(curD) : -1);
   const openCount = $derived(list.filter((d) => d.votable && rowState(s.fb, d) === 'open').length);
   const markers = $derived<Marker[]>(shownList.map((d) => ({
-    id: d.id, ...placeNow(d, s.changes), track: trackOf(d), timed: canEdit && d.votable && timed(d.id), changed: s.changes.some((c) => c.id === d.id), state: rowState(s.fb, d), unsure: isUnsure(joined.get(d.id)), current: d === curD,
+    id: d.id, ...placeNow(d, s.changes), track: trackOf(d), timed: canEdit && d.votable && timed(d.id, pack), changed: s.changes.some((c) => c.id === d.id), state: rowState(s.fb, d), unsure: isUnsure(joined.get(d.id)), current: d === curD,
     label: `${d.label} ${fmtTime(d.t0)}`, short: d.kind === 'caption' ? d.text : d.label, lane: d.kind === 'cut' || d.kind === 'removed' || d.kind === 'trim' ? 0 : 1,
   })));
   const flagsNow = $derived(flags(s.edl?.pieces ?? [], s.words?.words));
@@ -219,13 +219,22 @@
   $effect(() => { if (source === 'live' && plan) videoAspect = plan.width / plan.height; });
   const rows = $derived(app.caps.live_edit ? TRACKS.filter((name) => list.some((d) => trackOf(d) === name)) : []);
   const holdOn = $derived(rows.length ? holds(pack, s.words, plan?.beats) : []);
-  /** A layer dragged on its track: graphics and extra footage take a time and a length. */
-  function onlayer(id: string, to: { t0: number; t1: number }, mode: 'move' | 'end') {
+  /** A layer dragged on its track, or moved by a frame: graphics, extra footage, captions and camera moves take a time and
+   * a length. A caption or a camera move lands beside the others, never on them. */
+  function onlayer(id: string, to: { t0: number; t1: number }, mode: 'move' | 'end', nudge = false) {
     const d = list.find((x) => x.id === id);
-    if (!d) return;
+    if (!d || !pack) return;
+    const own = d.kind === 'caption' || d.kind === 'move';
+    if (own) to = lands(pack, plan, id, to, mode === 'move', s.changes);
     const r3 = (v: number) => Math.round(v * 1000) / 1000;
     const near = (a: number, b: number) => Math.abs(a - b) < 0.5 / fps;
     s.edit((fb, changes) => {
+      if (own) {
+        const fields: ChangeFields = { ...(near(to.t0, d.t0) ? {} : { time: r3(to.t0) }), ...(near(to.t1 - to.t0, d.t1 - d.t0) ? {} : { hold: r3(to.t1 - to.t0) }) };
+        const says = [fields.time !== undefined ? `starts at ${fmtTime(to.t0, true)}` : '', fields.hold !== undefined ? `lasts ${(to.t1 - to.t0).toFixed(1)} s` : ''].filter(Boolean).join(', ');
+        const what = { id, rev: d.rev, t: d.t0, stage: d.kind === 'caption' ? 'captions' : 'moves' };
+        return { fb, changes: withPart(changes, what, 'time', says ? fields : null, `${d.label} ${says}`) };
+      }
       const old = changes.find((c) => c.id === id);
       const { time: _t, hold: _h, ...rest } = old?.fb ?? {};
       const [time, hold] = [near(to.t0, d.t0) ? undefined : r3(to.t0), near(to.t1 - to.t0, d.t1 - d.t0) ? undefined : r3(to.t1 - to.t0)];
@@ -236,7 +245,8 @@
       return { fb, changes: [...others, { id, rev: d.rev, fb: fields, t: d.t0, stage: id.startsWith('graphic:') ? 'graphics' : 'broll', label }] };
     });
     picked = id;
-    if (mode === 'move') seek(Math.min(to.t0 + 0.4, (to.t0 + to.t1) / 2));
+    if (nudge) seek(to.t0); // the frame it starts on
+    else if (mode === 'move') seek(Math.min(to.t0 + 0.4, (to.t0 + to.t1) / 2));
   }
   const cuts = $derived(canEdit ? alignedCuts(pack, s.edl?.pieces ?? []) : null);
   // a dragged edge stays where it was dragged, until it is applied, dropped or undone
@@ -788,7 +798,7 @@
 
   // ---- a camera move's framing (#20): the move under the playhead shows its crop; drag it to move the centre,
   // pinch (or the wheel, or + / -) to change its scale; arrow keys nudge. A `move:` change with params centre / scale.
-  const curMove = $derived(arrange ? (pack?.moves ?? []).find((m) => t >= m.out0 && t < m.out1) ?? null : null);
+  const curMove = $derived(arrange ? (pack?.moves ?? []).find((m) => { const at = placeNow({ id: m.id, t0: m.out0, t1: m.out1 }, s.changes); return t >= at.t0 && t < at.t1; }) ?? null : null);
   let cropLive = $state<Record<string, Framing>>({});
   let crop = $state<{ id: string; x0: number; y0: number; f0: Framing; el: DOMRect; d0: number } | null>(null);
   const cropFingers = new Map<number, { x: number; y: number }>();
@@ -801,10 +811,9 @@
   function commitFraming(m: MoveEntry, f: Framing) {
     const o = framingOf(m);
     s.edit((fb, changes) => {
-      const rest = changes.filter((c) => c.id !== m.id);
-      if (Math.abs(f.cx - o.cx) < 1e-3 && Math.abs(f.cy - o.cy) < 1e-3 && Math.abs(f.scale - o.scale) < 1e-3) return { fb, changes: rest };
+      const same = Math.abs(f.cx - o.cx) < 1e-3 && Math.abs(f.cy - o.cy) < 1e-3 && Math.abs(f.scale - o.scale) < 1e-3;
       const label = `${m.kind} at ${fmtTime(m.out0)} framed ${f.scale.toFixed(2)}x at ${Math.round(f.cx * 100)}%, ${Math.round(f.cy * 100)}%`;
-      return { fb, changes: [...rest, { id: m.id, rev: m.rev, fb: { params: { centre: [f.cx, f.cy], scale: f.scale } }, t: m.out0, stage: 'moves', label }] };
+      return { fb, changes: withPart(changes, { id: m.id, rev: m.rev, t: m.out0, stage: 'moves' }, 'rest', same ? null : { params: { centre: [f.cx, f.cy], scale: f.scale } }, label) };
     });
   }
   function cropDown(e: PointerEvent, m: MoveEntry) {
@@ -934,7 +943,7 @@
 {/snippet}
 
 {#snippet item()}
-  <DecisionItem {s} {pack} onhear={hear} d={curD} a={curD ? joined.get(curD.id) ?? null : null} {fps} open={openCount} {onvote} />
+  <DecisionItem {s} {pack} onplace={canEdit ? (id, to) => onlayer(id, to, 'move', true) : undefined} onhear={hear} d={curD} a={curD ? joined.get(curD.id) ?? null : null} {fps} open={openCount} {onvote} />
 {/snippet}
 
 {#snippet tools()}

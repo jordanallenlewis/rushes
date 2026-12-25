@@ -127,7 +127,7 @@ def caption_timing(
     (plus a frame) after its first word, and lies before ``runtime``. No cue lasts under ``min_flash_s``, flagged or not,
     except one spanning the whole of an edit shorter than that. A single word that does not end a sentence never shows
     under ``min_s``, flagged ``short`` or not: a stranded fragment ("We" before the rest of its phrase) reads as a
-    flicker."""
+    flicker. A cue flagged ``moved`` stands where a person put it: only a flash, a missing gap and the end count."""
     errs, tol = [], 1.5e-3  # cue times are stored to the millisecond
     # an edit shorter than a flash shows its one cue for the whole edit: that cue is not a flash
     whole = lambda a, b: runtime is not None and a <= tol and b >= runtime - frame_s - tol  # noqa: E731
@@ -135,23 +135,24 @@ def caption_timing(
     for c in sorted(cues, key=lambda c: float(c["t0"])):
         t0, t1 = float(c["t0"]), float(c["t1"])
         flags = c.get("flags") or []
+        by_hand = "moved" in flags
         dur = t1 - t0
-        if dur < min_s - tol and "short" not in flags:
+        if dur < min_s - tol and "short" not in flags and not by_hand:
             errs.append(f"{t0:.2f}s: cue lasts {dur:.2f}s (min {min_s}s)")
-        elif dur < min_s - tol and _stranded(str(c["text"])):
+        elif dur < min_s - tol and not by_hand and _stranded(str(c["text"])):
             errs.append(f"{t0:.2f}s: a lone word {str(c['text']).strip()!r} shows for {dur:.2f}s: a stranded fragment")
         if dur <= 0:
             errs.append(f"{t0:.2f}s: cue has no duration")
         elif dur < min_flash_s - tol and not whole(t0, t1):
             errs.append(f"{t0:.2f}s: cue flashes for {dur:.2f}s (min {min_flash_s}s, even when short)")
-        if dur > max_s + tol:
+        if dur > max_s + tol and not by_hand:
             errs.append(f"{t0:.2f}s: cue lasts {dur:.2f}s (max {max_s}s)")
         if prev_end is not None and t0 - prev_end < gap_s - tol:
             errs.append(f"{t0:.2f}s: gap of {t0 - prev_end:.3f}s after the previous cue (min {gap_s:.3f}s)")
         cps = len(str(c["text"]).replace("\n", " ")) / max(dur, 1e-3)
         if cps > max_cps * 1.002 + 1e-6 and "fast" not in flags:  # stored ms-rounded times vs frame-exact flags
             errs.append(f"{t0:.2f}s: {cps:.1f} chars/s (max {max_cps})")
-        if max_late is not None and c.get("word_t0") is not None:
+        if max_late is not None and c.get("word_t0") is not None and not by_hand:
             late = t0 - float(c["word_t0"])
             if late > max_late + frame_s + tol:
                 errs.append(f"{t0:.2f}s: starts {late:.2f}s late after its first word (max {max_late}s)")

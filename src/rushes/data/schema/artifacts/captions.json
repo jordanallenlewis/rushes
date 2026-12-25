@@ -122,7 +122,8 @@
               "enum": [
                 "fast",
                 "late",
-                "short"
+                "short",
+                "moved"
               ]
             }
           },

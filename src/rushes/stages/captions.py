@@ -714,6 +714,7 @@ class Reading:
     chain_s: float = 0.5  # a gap shorter than this closes to gap_frames (back-to-back cues)
     max_late_s: float = 0.25  # a cue never starts more than this after its first word
     restart_frames: frozenset[int] = frozenset()  # the visible copy must cover the first attempt
+    moved: tuple[tuple[int, int | None, int | None], ...] = ()  # (cue, frames after its first word, length) set by a person
 
     def allowed_delay(self, start: int) -> int:
         return 0 if start in self.restart_frames else max(0, math.floor(self.max_late_s * self.fps + 1e-6))
@@ -1200,8 +1201,10 @@ def cue_frames(
       earlier (never later), keeping their gaps.
     - ``pictures`` (output times where the picture changes: B-roll in and out, ``picture_changes``): a cue never shows
       a sliver over the picture before or after its own (``align_to_pictures``).
+    - A cue a person moved (``r.moved``) stands where they put it (``put_cues``).
     - Flags: ``fast`` (the shown reading speed still exceeds ``max_cps``: the speech outruns the limit), ``late`` (starts
-      more than a frame after its first word), ``short`` (under ``min_s``: it gave way to the next cue or the end)."""
+      more than a frame after its first word), ``short`` (under ``min_s``: it gave way to the next cue or the end),
+      ``moved`` (a person set its time, or it gave way to one they set)."""
     fps, g = r.fps, r.gap_frames
     fr = lambda t: round(t * fps)  # noqa: E731
     min_f, max_f = math.ceil(r.min_s * fps - 1e-6), math.floor(r.max_s * fps + 1e-6)
@@ -1235,12 +1238,42 @@ def cue_frames(
             nxt = p[0]
     if pictures and r.max_late_s > 0:
         align_to_pictures(fs, [fr(c[0][0]) for c in chunks], [fr(t) for t in pictures], r)
+    asked = [(k, None if by is None else fr(chunks[k][0][0]) + by, long) for k, by, long in r.moved if k < len(chunks)]
+    by_hand = put_cues(fs, asked, rt if rt is not None else max([1, *(f1 for _, f1 in fs)]) + round(r.max_s * fps), g, flash_f)
     out = []
-    for (f0, f1), c in zip(fs, chunks):
+    for k, ((f0, f1), c) in enumerate(zip(fs, chunks)):
         chars, w0 = len(_txt(c)), fr(c[0][0])
         flags = (["late"] if f0 > w0 + 1 else []) + (["fast"] if chars * fps / (f1 - f0) > r.max_cps + 1e-9 else [])
-        out.append((f0, f1, flags + (["short"] if f1 - f0 < min_f else [])))
+        out.append((f0, f1, flags + (["short"] if f1 - f0 < min_f else []) + (["moved"] if k in by_hand else [])))
     return out
+
+
+def put_cues(
+    fs: list[list[int]], asked: Sequence[tuple[int, int | None, int | None]], end: int, gap: int, flash: int
+) -> set[int]:
+    """Put each ``(cue, first frame, length)`` a person asked for in place (``fs``: ``[f0, f1]`` frames, changed here;
+    None keeps what the rules gave). The cue stays between its neighbours, which give way down to a flash; the studio's
+    ``putCue`` (ui/src/lib/letters.ts) does the same, and both run the cases of tests/fixtures/put_cues.json. Returns the
+    cues whose time changed."""
+    changed: set[int] = set()
+    for k, at, long in sorted(asked):
+        lo = fs[k - 1][0] + flash + gap if k else 0
+        hi = fs[k + 1][1] - flash - gap if k + 1 < len(fs) else end
+        if hi - lo < flash:
+            continue
+        f0, f1 = fs[k]
+        n = max(flash, f1 - f0 if long is None else long)
+        f0 = min(max(f0 if at is None else at, lo), hi - flash)
+        f1 = min(f0 + n, hi)
+        fs[k][:] = [f0, f1]
+        changed.add(k)
+        if k and fs[k - 1][1] > f0 - gap:
+            fs[k - 1][1] = f0 - gap
+            changed.add(k - 1)
+        if k + 1 < len(fs) and fs[k + 1][0] < f1 + gap:
+            fs[k + 1][0] = f1 + gap
+            changed.add(k + 1)
+    return changed
 
 
 def cue_times(
@@ -1326,7 +1359,7 @@ def picture_tails(
     out: dict[int, tuple[int, int]] = {}
     for k, (c, (_f0, f1, _fl)) in enumerate(zip(chunks, frs)):
         b = f1
-        if b not in changes or round(c[-1][1] * fps) <= b:
+        if b not in changes or round(c[-1][1] * fps) <= b or "moved" in _fl:
             continue
         end = free[k][1]
         if k + 1 < len(frs):
@@ -1467,13 +1500,15 @@ def apply_overrides(
     legacy_src_idx: list[int] | None = None,
     spans: list[tuple] | None = None,
     legacy_spans: list[tuple] | None = None,
+    timed: list[tuple[int, dict]] | None = None,
 ) -> tuple[list[list[list]], list[tuple]]:
     """edits.json ``captions`` (``{t, text?, hide?}``) applied to the chunks. An override matches the cue whose first
     source word starts at take time ``t`` (to the millisecond, as the review pack's caption ``src``). ``hide`` drops
     the cue; ``text`` replaces its words, so the ASS, SRT/VTT, the lint and the cue list agree. The cue keeps its source span (``w0``/``w1``): its review-pack id
     stays, its rev changes. ``legacy_src_idx`` accepts overrides saved before trimmed words were removed from source
     ranges; the corrected anchor always wins. Words the text only leaves out go, and the others keep their times; with
-    another number of words they are spread evenly over the cue's span. Returns the chunks and their spans (for ``cue_records``)."""
+    another number of words they are spread evenly over the cue's span. ``timed`` takes the cues with a ``shift`` or a ``hold``
+    (their place in the list, and the override): their words keep their times. Returns the chunks and their spans (for ``cue_records``)."""
     spans = spans if spans is not None else chunk_spans(chunks, src_idx)
     if not overrides:
         return chunks, spans
@@ -1510,6 +1545,8 @@ def apply_overrides(
                     [round(a + i * d, 3), round(a + (i + 1) * d, 3) if i + 1 < len(toks) else b, tok]
                     for i, tok in enumerate(toks)
                 ]
+        if timed is not None and o is not None and ("shift" in o or "hold" in o):
+            timed.append((len(out_c), o))
         out_c.append(c)
         out_s.append(sp)
     return out_c, out_s
@@ -2059,7 +2096,7 @@ def build_subs(
     for ci, c in enumerate(chunks):
         wrap = (placed[ci].get("wrap") if placed else None) or C["max_chars"]  # a cue narrowed beside a B-roll card
         lines = split_lines(c, wrap, C["lines"])
-        f0, f1 = frs[ci][0], frs[ci][1]
+        f0, f1, moved = frs[ci][0], frs[ci][1], "moved" in frs[ci][2]
         # both cues sit on a scrim that runs on over the gap between them: these words stay on it, never an empty plate
         run_on = ci < len(touch) and touch[ci] and whole(ci) and whole(ci + 1)
         if run_on:
@@ -2131,12 +2168,15 @@ def build_subs(
             # Zero-duration tokens from a cut may share an instant. Give that group one frame
             # together so a burst of ties cannot push the following spoken word late.
             cursor = f0
+            said = [round(w[0] * rules.fps) for w in flat]
             for i, w in enumerate(flat):
                 if i in tied:
                     continue
                 start = max(cursor, at_f(w[0]))
                 if start >= f1:
                     break
+                if moved and i + 1 < len(flat) and said[i + 1] <= f0:
+                    continue  # a line put after its words does not run through those that are over
                 j = i + 1
                 while j < len(flat) and at_f(flat[j][0]) == start and at_f(flat[j][1]) == start and at_f(w[1]) == start:
                     tied[j] = i
@@ -2837,6 +2877,7 @@ def captions(ctx: Ctx) -> None:
     write_caption_words([word for chunk in chunks for word in chunk])
     if highlight_mode(C) in ("spoken", "both") and ctx.w("voice.wav").exists():
         _highlight_onsets(ow, pieces, ctx.w("voice.wav"))
+    timed: list[tuple[int, dict]] = []
     chunks, spans = apply_overrides(
         chunks,
         src_idx,
@@ -2845,7 +2886,10 @@ def captions(ctx: Ctx) -> None:
         legacy_src_idx=legacy_src_idx,
         spans=spans,
         legacy_spans=legacy_spans,
+        timed=timed,
     )
+    in_frames = lambda o, key: round(float(o[key]) * rules.fps) if key in o else None  # noqa: E731
+    rules = replace(rules, moved=tuple((k, in_frames(o, "shift"), in_frames(o, "hold")) for k, o in timed))
     pictures = picture_changes(bspans)  # a cue never shows a sliver over the B-roll before or after its own
     frs = cue_frames(chunks, rules, runtime, pictures)
     times = cue_times(chunks, rules, runtime, pictures)
@@ -2949,7 +2993,7 @@ def captions(ctx: Ctx) -> None:
                 accent=C if highlight_mode(C) in ("keywords", "both") else None,
                 pictures=pictures,
             ),
-            "reading": {k: v for k, v in asdict(rules).items() if k != "restart_frames"},
+            "reading": {k: v for k, v in asdict(rules).items() if k not in ("restart_frames", "moved")},
             "fast": sum("fast" in f for *_, f in times),
             "late": sum("late" in f for *_, f in times),
             "short": sum("short" in f for *_, f in times),

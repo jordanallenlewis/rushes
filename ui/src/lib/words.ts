@@ -1,7 +1,7 @@
 // The words of a piece or a caption, one by one (#1061): which play, which are out and why, and the change that takes one
 // out or puts it back. The review pack lists them per cut (`words`); a change goes into the cut's `change` decision as
 // `words: {out, back}`, beside a dragged edge (`edges`) when there is one. Pure.
-import type { Change } from './changes';
+import { withPart, type Change } from './changes';
 import type { ChangeFields, CutEntry, PackWord, ReviewPack } from './types';
 
 export interface ShownWord {
@@ -165,6 +165,6 @@ export function onlyCaptions(pack: ReviewPack, changes: Change[], x: ShownWord):
 export const oneLine = (s: string) => s.trim().replace(/\s+/g, ' ');
 /** The changes with a caption's new words; what it says now is no change. */
 export function withText(changes: Change[], c: Cue & { rev: string }, text: string): Change[] {
-  const others = changes.filter((k) => k.id !== c.id);
-  return oneLine(text) === oneLine(c.text) ? others : [...others, { id: c.id, rev: c.rev, fb: { text: oneLine(text) }, t: c.t0, stage: 'captions', label: `Caption “${oneLine(text)}”` }];
+  const same = oneLine(text) === oneLine(c.text);
+  return withPart(changes, { id: c.id, rev: c.rev, t: c.t0, stage: 'captions' }, 'rest', same ? null : { text: oneLine(text) }, `Caption “${oneLine(text)}”`);
 }

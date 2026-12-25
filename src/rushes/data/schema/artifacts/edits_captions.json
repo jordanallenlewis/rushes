@@ -30,6 +30,15 @@
           "hide": {
             "type": "boolean",
             "description": "drop the cue"
+          },
+          "shift": {
+            "type": "number",
+            "description": "the cue starts this many seconds after its first word is said (below 0: before it), set in review; the cues beside it give way"
+          },
+          "hold": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "description": "how long the cue stays on screen in seconds, set in review"
           }
         },
         "required": [
@@ -37,7 +46,7 @@
         ],
         "additionalProperties": false
       },
-      "description": "caption overrides: change the text of, or hide, the cue that starts on the word at take time t"
+      "description": "caption overrides: change the text or the time of, or hide, the cue that starts on the word at take time t"
     }
   },
   "additionalProperties": false

@@ -1,11 +1,12 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { broughtIn, changed, clock, fadeAt, framingAt, liveBoard, moveAt, notShown, pictureIn, playsAt, type LiveAnswer, type LiveFraming, type LiveMove, type LivePlan, type LiveUrls, type Waiting } from '../../src/lib/livePlan';
-import { frameMs, measure, mountLetters, onFrame, type Letters } from '../../src/lib/letters';
+import { broughtIn, changed, clock, fadeAt, fitSpan, lands, framingAt, liveBoard, moveAt, notShown, pictureIn, playsAt, type LiveAnswer, type LiveFraming, type LiveMove, type LivePlan, type LiveUrls, type Waiting } from '../../src/lib/livePlan';
+import { frameAt, frameMs, measure, mountLetters, onFrame, putCues, putEvents, type Letter, type Letters } from '../../src/lib/letters';
 import { LiveEdit, notApplied, stepOf } from '../../src/lib/live.svelte';
-import { dragged, holds, placeNow, snapTo, trackOf } from '../../src/lib/tracks';
-import type { Change } from '../../src/lib/changes';
+import { dragged, holds, placeNow, snapTo, timed, trackOf } from '../../src/lib/tracks';
+import { changesFrom, withChanges, withPart, type Change } from '../../src/lib/changes';
+import { toFeedback, emptyFeedback } from '../../src/lib/reviewModel';
 import type { ReviewPack } from '../../src/lib/types';
 
 // The planned edit as it plays before it is rendered (#1050).
@@ -153,6 +154,63 @@ describe('what a change brought back', () => {
   });
 });
 
+// the same edit, whose captions and camera move can be moved in time
+const timedPack = { ...pack, out_fps: 30, captions: pack.captions.map((c) => ({ ...c, word_t0: c.t0 })), moves: pack.moves!.map((m) => ({ ...m, kind: 'push-in', least: 0.5 })) } as ReviewPack;
+
+describe('a caption or a camera move at another time', () => {
+  const cases = (name: string) => JSON.parse(readFileSync(join(process.cwd(), `../tests/fixtures/${name}.json`), 'utf8')).cases;
+  it('goes where the update puts it, on every case both run', () => {
+    for (const c of cases('put_cues')) {
+      const fs = c.cues.map((x: [number, number]) => [...x]);
+      expect(putCues(fs, c.asked, c.end, c.gap, c.flash), c.why).toEqual(c.changed);
+      expect(fs, c.why).toEqual(c.to);
+    }
+    for (const c of cases('put_moves')) expect(fitSpan(c.at, c.long, c.taken, c.frames, c.least), JSON.stringify(c)).toEqual(c.to);
+  });
+  it('is drawn there at once', () => {
+    const on = (p: LivePlan, f: number) => p.captions!.events.filter((e) => onFrame(e, frameMs(f, 30))).map((e) => e.spans.map((x) => x.text).join('')).join('|');
+    const now = changed(plan, timedPack, [change('caption:2', { time: 2.5, hold: 1 })], {});
+    expect([74, 75, 104, 105, 120].map((f) => on(now, f))).toEqual(['', 'three', 'three', '', '']);
+    // earlier than the one before it ends: that one gives way
+    const early = changed(plan, timedPack, [change('caption:2', { time: 1 })], {});
+    expect([27, 28, 30, 74, 75].map((f) => on(early, f))).toEqual(['one two', '', 'three', 'three', '']);
+    const cam = changed(plan, timedPack, [change('move:1', { time: 4, hold: 1 })], {});
+    expect(cam.moves).toMatchObject([{ f0: 120, f1: 150, s1: 1.2 }, { f0: 150, f1: 180, s0: 1.2, s1: 1.2, ease: 'hold' }]);
+    expect(moveAt(cam.moves, 60)).toEqual([0, 0, 1]);
+    // on a cut that changed too, it is where that moment plays now
+    const both = changed(plan, timedPack, [change('move:1', { time: 4 })], no('cut:a'));
+    expect(both.moves[0]).toMatchObject({ f0: 60, f1: 120 });
+  });
+  it('makes the slow camera path give way, and stops at another move', () => {
+    const slow = (f0: number, f1: number): LiveMove => ({ ...plan.moves[0], f0, f1 });
+    const p = { ...plan, moves: [slow(0, 30), slow(60, 90), slow(90, 120), slow(150, 180)] };
+    const m = (id: string, out0: number, out1: number, more = {}) => ({ id, rev: '1', kind: 'push-in', out0, out1, ...more });
+    const pk = { ...timedPack, moves: [m('move:a', 0, 1, { least: 0.5 }), m('move:b', 2, 3, { flow: true }), m('move:c', 3, 4, { flow: true }), m('move:d', 5, 6, { least: 0.5 })] } as unknown as ReviewPack;
+    const now = changed(p, pk, [change('move:a', { time: 3.5, hold: 5 })], {});
+    expect(now.moves.map((x) => [x.of, x.f0, x.f1])).toEqual([['move:a', 105, 150], ['move:d', 150, 180]]);
+    expect(lands(pk, p, 'move:a', { t0: 4.5, t1: 5.5 }, true, [])).toEqual({ t0: 4, t1: 5 }); // all of it, before the next one
+    expect(lands(timedPack, plan, 'caption:1', { t0: 0, t1: 5 }, false, []).t1).toBeCloseTo((165 - 15 - 2) / 30, 5);
+  });
+  it('keeps the lit word with the voice', () => {
+    const word = (t0: number, t1: number, lit: number, head = {}): Letter => ({ t0, t1, layer: 1, style: 'cap', spans: [{ text: '', tags: { pos: [1, 2], ...head } }, ...['a', 'b', 'c'].map((text, i) => ({ text, tags: { fill: i === lit ? '#ffd34d' : null } }))] });
+    const own = [word(1, 1.5, 0, { fad: [80, 0] }), word(1.5, 2, 1), word(2, 3, 2)];
+    const lit = (e: Letter[]) => e.map((x) => [frameAt(x.t0, 30), frameAt(x.t1, 30), x.spans.slice(1).findIndex((s) => s.tags?.fill), !!x.spans[0].tags!.fad]);
+    expect(lit(putEvents(own, [30, 90], [15, 75], 30))).toEqual([[15, 30, -1, true], [30, 45, 0, false], [45, 60, 1, false], [60, 75, 2, false]]);
+    expect(lit(putEvents(own, [30, 90], [50, 110], 30))).toEqual([[50, 60, 1, true], [60, 110, 2, false]]);
+    expect(lit(putEvents(own, [30, 90], [100, 130], 30))).toEqual([[100, 130, 2, true]]);
+  });
+  it('is one change with its words or its framing, saved and read again', () => {
+    const d = { id: 'caption:ad30f9b8c7', rev: '12345678', t: 1, stage: 'captions' };
+    let all = withPart([], d, 'rest', { text: 'Hello.' }, 'Caption “Hello.”');
+    all = withPart(all, d, 'time', { time: 2 }, 'Caption starts at 0:02.00');
+    expect(all).toMatchObject([{ fb: { text: 'Hello.', time: 2 }, label: 'Caption “Hello.” · Caption starts at 0:02.00' }]);
+    const back = changesFrom(withChanges(toFeedback(emptyFeedback()), all));
+    expect(back[0].fb).toEqual({ text: 'Hello.', time: 2 });
+    expect(withPart(back, d, 'rest', null, '')).toMatchObject([{ fb: { time: 2 }, label: 'Caption starts at 0:02.00' }]);
+    expect(withPart(withPart(back, d, 'time', null, ''), d, 'rest', null, '')).toEqual([]);
+  });
+});
+
 describe('what the player gets', () => {
   it('has every piece on its frame, both sides of a dissolve, and the layers in their order', () => {
     const board = liveBoard(plan, urls);
@@ -204,7 +262,9 @@ describe('the tracks', () => {
   it('show a layer where the change puts it', () => {
     const d = { id: 'graphic:l3', t0: 4.5, t1: 5.5 };
     expect(placeNow(d, [change('graphic:l3', { time: 1 })])).toEqual({ t0: 1, t1: 2 });
-    expect(placeNow({ ...d, id: 'move:1' }, [change('move:1', { time: 1 })])).toEqual({ t0: 4.5, t1: 5.5 });
+    expect(placeNow({ ...d, id: 'move:1' }, [change('move:1', { time: 1, hold: 2 })])).toEqual({ t0: 1, t1: 3 });
+    expect(placeNow({ ...d, id: 'music:bed' }, [change('music:bed', { time: 1 })])).toEqual({ t0: 4.5, t1: 5.5 });
+    expect([timed('move:1', timedPack), timed('move:1', pack), timed('caption:1', timedPack), timed('caption:1', pack), timed('graphic:l3', pack)]).toEqual([true, false, true, false, true]);
   });
 });
 

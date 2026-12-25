@@ -168,7 +168,21 @@
           },
           "src0": {
             "type": "number",
-            "description": "Take time of the move's first frame (its decision anchor)."
+            "description": "Take time of the move's first frame as it was planned: its decision anchor, also after a person moved it."
+          },
+          "least": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "The fewest frames this move can take. Only on a move a person can place in time."
+          },
+          "timed": {
+            "type": "boolean",
+            "description": "A person set its start or its length (edits.json moves time, hold)."
+          },
+          "hold_to": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "The move stays on its last framing up to this frame: a move a person placed that ends inside a shot."
           },
           "key": {
             "type": "array"

@@ -166,6 +166,13 @@ def caption_cues(words_out: list[list], max_chars: int, lines: int, cuts: list[f
 
 
 # ------------------------------------------------------------------------------------------------ ids
+def _by_hand(cue: dict) -> list:
+    """What a person set of a cue's time, for its rev: when it starts after its first word, and how long it stays."""
+    if "moved" not in (cue.get("flags") or []) or cue.get("word_t0") is None:
+        return []
+    return [_r(float(cue["t0"]) - float(cue["word_t0"])), _r(float(cue["t1"]) - float(cue["t0"]))]
+
+
 def _r(x: float) -> float:
     return round(float(x), 6)
 
@@ -499,13 +506,14 @@ def pack(
         reason = str(c.get("reason") or "")
         e = entry(
             key,
-            [" ".join(str(c["text"]).split()), c.get("w1"), pl] + ([reason] if reason else []),
+            [" ".join(str(c["text"]).split()), c.get("w1"), pl] + ([reason] if reason else []) + _by_hand(c),
             "take" if at is not None else "out",
             t0=_r(c["t0"]),
             t1=_r(c["t1"]),
             src=at / 1000 if at is not None else None,
             text=str(c["text"]),
             **({"reason": reason} if reason else {}),
+            **({"word_t0": _r(c["word_t0"])} if not reason and c.get("word_t0") is not None else {}),
             stale="captions" in stale,
             _ord=[_r(c["t0"]), c.get("w0"), i],
         )
@@ -641,7 +649,8 @@ def pack(
             key = m.get("key") or [m["kind"], m.get("rush", "main"), ms(float(src)) if src is not None else None]
             e = entry(
                 key,
-                [m["scale0"], m["scale1"], m["ease"], int(m["f1"]) - int(m["f0"]), m["centre"]],
+                [m["scale0"], m["scale1"], m["ease"], int(m["f1"]) - int(m["f0"]), m["centre"]]
+                + ([int(m["f0"])] if m.get("timed") else []),
                 "take" if src is not None else "out",
                 kind=str(m["kind"]),
                 out0=_r(m["out0"]),
@@ -657,6 +666,11 @@ def pack(
             )
             if m.get("centre"):  # the framing, so the studio can draw and drag the crop
                 e["centre"] = [[_r(c[0]), _r(c[1])] for c in m["centre"]]
+            if m.get("least"):  # it can be moved in time, and made as short as this
+                long = float(m["out1"]) - float(m["out0"])
+                e["least"] = _r(int(m["least"]) * long / max(1, int(m["f1"]) - int(m["f0"])))
+            if m.get("flow"):  # it gives way to a move a person puts there
+                e["flow"] = True
             mv.append(e)
         mv.sort(key=lambda e: e["out0"])
         out["moves"] = mv

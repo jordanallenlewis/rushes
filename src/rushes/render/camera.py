@@ -126,6 +126,10 @@ def move_segments(moves: list[dict]) -> list[Seg]:
             continue
         c0, c1 = m["centre"]
         segs.append(Seg(int(m["f0"]), int(m["f1"]), float(m["scale0"]), float(m["scale1"]), tuple(c0), tuple(c1), m["ease"]))
+        if m.get("hold_to"):  # it stays where it ended until the next cut or move
+            segs.append(
+                Seg(int(m["f1"]), int(m["hold_to"]), float(m["scale1"]), float(m["scale1"]), tuple(c1), tuple(c1), "hold")
+            )
     return segs
 
 

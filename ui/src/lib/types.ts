@@ -667,6 +667,10 @@ export interface MoveEntry extends EntryBase {
   reason: string;
   /** The crop centre at the start and end, [[x0, y0], [x1, y1]] (frame fractions). */
   centre?: [number, number][];
+  /** The shortest it can be, seconds; only on a move that can be moved in time. */
+  least?: number;
+  /** Part of the slow camera path: it gives way to a move that is placed there. */
+  flow?: true;
 }
 export interface ChapterEntry extends EntryBase {
   t: number;
@@ -680,6 +684,8 @@ export interface CaptionEntry extends EntryBase {
   t1: number;
   text: string;
   src: number | null;
+  /** When its first word is said, output seconds; only on a caption that can be moved in time. */
+  word_t0?: number;
   /** Where the captions stage placed the cue: its baseline (share of the height) and box [x, y, w, h]. */
   placement?: { baseline?: number; style?: string; box?: [number, number, number, number] } | null;
 }
@@ -776,7 +782,7 @@ export interface ChangeFields {
   edges?: { src0?: number; src1?: number };
   /** Words of a kept piece to take out or to put back, by their `ref` (cut: ids). */
   words?: { out?: string[]; back?: string[] };
-  /** A graphic's or a B-roll span's start, output seconds. */
+  /** The start of a graphic, a B-roll span, a caption or a camera move, output seconds. */
   time?: number;
 }
 export interface FeedbackDecision extends ChangeFields {

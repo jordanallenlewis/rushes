@@ -1,6 +1,6 @@
 // The tracks under the picture (#1050): every decision of the edit in its own row, where each can be picked, moved,
-// trimmed and turned off. Pure; what a drag may do is what `rushes feedback apply` can write (graphics and extra
-// footage take a time and a length, a cut its edges, everything a "no").
+// trimmed and turned off. Pure; what a drag may do is what `rushes feedback apply` can write (graphics, extra footage,
+// captions and camera moves take a time and a length, a cut its edges, everything a "no").
 import type { Change } from './changes';
 import type { Decision } from './reviewModel';
 import type { ReviewPack, WordsOut } from './types';
@@ -14,8 +14,13 @@ export function trackOf(d: Pick<Decision, 'kind'>): Track {
   if (d.kind === 'graphic' || d.kind === 'chapter') return 'Scenes';
   return d.kind === 'sound' ? 'Sound' : 'Pictures';
 }
-/** Whether a decision takes another time and length. */
-export const timed = (id: string) => /^(graphic|broll):/.test(id);
+/** Whether a decision takes another time and length: with `pack`, whether this one does (a camera move that belongs to a
+ * cut and a phrase card keep theirs). */
+export function timed(id: string, pack?: ReviewPack | null): boolean {
+  if (!/^(graphic|broll|caption|move):/.test(id)) return false;
+  if (!pack || /^(graphic|broll):/.test(id)) return true;
+  return id.startsWith('move:') ? !!pack.moves?.find((m) => m.id === id)?.least : pack.captions.find((c) => c.id === id)?.word_t0 !== undefined;
+}
 
 /** Where a decision is with the changes that wait on it. */
 export function placeNow(d: Pick<Decision, 'id' | 't0' | 't1'>, changes: Change[]): { t0: number; t1: number } {

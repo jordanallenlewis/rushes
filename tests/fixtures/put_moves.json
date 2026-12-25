@@ -1,0 +1,115 @@
+{
+ "about": "rushes.picture.moves.fit_span and fitSpan in ui/src/lib/livePlan.ts: a move asked for at frame `at` for `long` frames, among the frames that are taken.",
+ "cases": [
+  {
+   "at": 50,
+   "long": 30,
+   "taken": [],
+   "frames": 300,
+   "least": 10,
+   "to": [
+    50,
+    80
+   ]
+  },
+  {
+   "at": 50,
+   "long": 30,
+   "taken": [
+    [
+     70,
+     100
+    ]
+   ],
+   "frames": 300,
+   "least": 10,
+   "to": [
+    50,
+    70
+   ]
+  },
+  {
+   "at": 65,
+   "long": 30,
+   "taken": [
+    [
+     70,
+     100
+    ]
+   ],
+   "frames": 300,
+   "least": 10,
+   "to": [
+    60,
+    70
+   ]
+  },
+  {
+   "at": 90,
+   "long": 30,
+   "taken": [
+    [
+     70,
+     100
+    ]
+   ],
+   "frames": 300,
+   "least": 10,
+   "to": [
+    100,
+    130
+   ]
+  },
+  {
+   "at": 290,
+   "long": 60,
+   "taken": [],
+   "frames": 300,
+   "least": 20,
+   "to": [
+    280,
+    300
+   ]
+  },
+  {
+   "at": 50,
+   "long": 3,
+   "taken": [],
+   "frames": 300,
+   "least": 10,
+   "to": [
+    50,
+    60
+   ]
+  },
+  {
+   "at": -20,
+   "long": 30,
+   "taken": [
+    [
+     0,
+     10
+    ]
+   ],
+   "frames": 300,
+   "least": 10,
+   "to": [
+    10,
+    40
+   ]
+  },
+  {
+   "at": 50,
+   "long": 30,
+   "taken": [
+    [
+     0,
+     295
+    ]
+   ],
+   "frames": 300,
+   "least": 10,
+   "to": null
+  }
+ ]
+}

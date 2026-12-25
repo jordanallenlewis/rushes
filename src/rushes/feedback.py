@@ -98,10 +98,10 @@ CHANGE_FIELDS = {
     "cuts": ("edges", "words"),
     "removed": (),
     "chapters": ("title",),
-    "captions": ("text",),
+    "captions": ("text", "time", "hold"),
     "graphics": ("params", "hold", "place", "time"),
     "overlays": ("params",),
-    "moves": ("params",),
+    "moves": ("params", "time", "hold"),
     "sound": (),
     "broll": ("hold", "time"),
     "cards": (),
@@ -253,11 +253,13 @@ def check_entry(entry: dict, index: dict[str, tuple[str, dict]]) -> list[str]:
             errs.append(f"decision {i}: {', '.join(bad)}: no such word in the edit (the review pack lists them: cuts words ref)")
         elif both := sorted(set(asked.get("out") or []) & set(asked.get("back") or [])):
             errs.append(f"decision {i}: {', '.join(both)} cannot go out and come back at once")
-    if sec == "broll" and act == "change":
+    if sec in ("broll", "captions", "moves") and act == "change":
         for f in ("hold", "time"):
             v = entry.get(f)
             if f in entry and not (isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and v >= 0):
                 errs.append(f"decision {i}: {f} must be a finite number of seconds, 0 or more")
+        if sec != "broll" and entry.get("hold") == 0:
+            errs.append(f"decision {i}: hold must be more than 0 seconds (reject it to leave it out)")
     if sec == "cold_open" and act == "change" and "sid" in entry:
         if not isinstance(entry["sid"], int) or isinstance(entry["sid"], bool) or entry["sid"] < 0:
             errs.append(f"decision {i}: sid must be a sentence id (work/transcript.txt)")
@@ -405,7 +407,19 @@ def _map(sec: str, e: dict, entry: dict, ed: dict, pack: dict, graphics_anchors:
             return [], "the caption has no take-time anchor (it sits outside every kept piece)"
         t = round(float(e["src"]), 3)
         items = [c for c in ed.get("captions") or [] if ms(float(c["t"])) != ms(t)]
-        new = {"t": t, "hide": True} if act == "reject" else {"t": t, "text": str(entry["text"])}
+        old = next((c for c in ed.get("captions") or [] if ms(float(c["t"])) == ms(t)), {})
+        if act == "reject":
+            new = {"t": t, "hide": True}
+        else:  # new words keep the time set earlier, and the other way round; the time is kept from its first word on
+            new = {"t": t} | {k: old[k] for k in ("text", "shift", "hold") if k in old}
+            if "text" in entry:
+                new["text"] = str(entry["text"])
+            if "time" in entry:
+                if e.get("word_t0") is None:
+                    return [], "this caption is a phrase of its own: its words set its time"
+                new["shift"] = round(float(entry["time"]) - float(e["word_t0"]), 3)
+            if "hold" in entry:
+                new["hold"] = round(float(entry["hold"]), 3)
         ed["captions"] = sorted([*items, new], key=lambda c: (float(c["t"]), canon(c)))
         return [{"path": "captions", "op": "set", "value": new}], None
     if sec == "graphics":
@@ -438,8 +452,20 @@ def _map(sec: str, e: dict, entry: dict, ed: dict, pack: dict, graphics_anchors:
         new: dict[str, Any] = {"kind": kind, "t": round(t, 3)}
         if act == "reject":
             new["hide"] = True
-        else:  # a framing: the moves stage gives the move this crop centre and scale (capped by the headroom)
-            prm = entry["params"]
+        else:  # a framing: the moves stage gives the move this crop centre and scale (capped by the headroom); a start
+            # (output seconds, kept in take seconds so that it stays on its words) and a length
+            was = next((m for m in ed.get("moves") or [] if m.get("kind") == kind and ms(float(m["t"])) == ms(new["t"])), {})
+            new |= {k: was[k] for k in ("centre", "scale", "time", "hold") if k in was}
+            prm = entry.get("params") or {}
+            if ("time" in entry or "hold" in entry) and e.get("least") is None:
+                return [], "this camera move belongs to its cut and cannot be moved in time"
+            if "time" in entry:
+                at = _to_take(pack, float(entry["time"]))
+                if at is None:
+                    return [], f"time {float(entry['time']):g} s is not inside the kept edit"
+                new["time"] = round(at, 3)
+            if "hold" in entry:
+                new["hold"] = round(float(entry["hold"]), 3)
             if "centre" in prm:
                 new["centre"] = [round(float(v), 4) for v in prm["centre"]]
             if "scale" in prm:
@@ -1250,7 +1276,8 @@ def propose(
         "(graphics), params (overlays), move {out0, out1} (face beats, layout: ids), hold/time (a B-roll span's length "
         "in seconds and start in output seconds, broll: ids) or edges {src0, src1} (a kept piece's new start or end in "
         "take seconds, cut: ids) or words {out, back} (single words of a kept piece to take out or put back, cut: ids, by the "
-        "word: refs listed with it). Removed sentences, camera moves and source cards take only approve or reject. "
+        "word: refs listed with it) or time/hold (start in output seconds and length in seconds of a caption or a camera "
+        "move, caption: and move: ids). Removed sentences and source cards take only approve or reject. "
     )
     settings = ""
     if profile is not None:
