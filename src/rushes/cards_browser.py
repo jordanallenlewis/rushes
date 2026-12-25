@@ -258,7 +258,7 @@ _NOTICE_JS = r"""
   const named = /cookie|consent|gdpr|onetrust|cmp-|privacy-(banner|notice)/i;
   // a box that only has the name has to say more: a list of recipes may be called cookies too
   const plain = /(we|site|website|page|us(e|es|ing)|our|store|set|policy|settings|preferences|third.party)\W+(\w+\W+){0,3}cookies?\b|cookies?\W+(\w+\W+){0,3}(policy|settings|preferences|to improve|to analy|to personal|from)|consent|gdpr|dsgvo|einwillig|rgpd/i;
-  const presses = /^\W*(accept|agree|allow|reject|decline|refuse|deny|akzept|zustimm|ablehn|accepter|refuser|aceptar|rechazar|ok\b|got it|i understand|only necessary|necessary only)/i;
+  const presses = /\b(accept|agree|allow|reject|decline|refuse|deny|consent|understand|got it|necessary|essential|continue)\b|akzeptier|annehm|zustimm|ablehn|accepter|refuser|aceptar|rechazar|accetta|rifiuta|^\W*(ok|okay|close|dismiss)\W*$/i;
   const all = [...document.body.querySelectorAll('*')].slice(0, 20000);
   const over = e => getComputedStyle(e).position === 'fixed' || getComputedStyle(e).position === 'sticky'
     || e.matches('dialog[open], [role=dialog], [role=alertdialog], [aria-modal=true]');
@@ -270,8 +270,14 @@ _NOTICE_JS = r"""
       .some(b => { const t = (b.innerText || b.value || b.getAttribute('aria-label') || '').trim(); return t.length < 60 && presses.test(t); });
   };
   const found = all.filter(e => notice(e) && (over(e) || named.test(e.id + ' ' + (e.getAttribute('class') || ''))));
-  // of boxes in boxes: the outermost one that lies over the page, else the innermost
-  const go = found.filter(e => over(e) ? !found.some(o => o !== e && over(o) && o.contains(e)) : !found.some(o => o !== e && (e.contains(o) || (over(o) && o.contains(e)))));
+  // of boxes in boxes the innermost one, and the ones around it that say hardly more: a shell may hold the page as well
+  const size = e => (e.innerText || '').trim().length;
+  const go = [...new Set(found.filter(e => !found.some(o => o !== e && e.contains(o))).map(e => {
+    let whole = e;
+    for (let p = e.parentElement; p && p !== document.body && !p.matches('main, article, nav'); p = p.parentElement)
+      if (size(p) > size(e) + 40) break; else if (over(p)) whole = p;
+    return whole;
+  }))];
   for (const e of go) e.style.setProperty('display', 'none', 'important');
   if (go.length) {
     for (const e of all) {
@@ -290,6 +296,8 @@ _LINES_JS = r"""
 ({most, height}) => {
   const out = [], walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   const block = e => { while (e && e !== document.body && getComputedStyle(e).display.startsWith('inline')) e = e.parentElement; return e; };
+  // the box inside a line (a button, a tile) a text stands in: two of them are two words
+  const atom = e => { while (e && e !== document.body && getComputedStyle(e).display === 'inline') e = e.parentElement; return e; };
   const clips = new Map();
   // the boxes around an element that cut off what does not fit in them
   const cut = e => {
@@ -301,7 +309,7 @@ _LINES_JS = r"""
     return clips.get(e);
   };
   const seen = (r, e) => { const x = r.x + r.width / 2, y = r.y + r.height / 2; return cut(e).every(c => x >= c.left && x <= c.right && y >= c.top && y <= c.bottom); };
-  let node, last = null, n = 0, gap = false;
+  let node, last = null, inside = null, n = 0, gap = false;
   const put = (text, r, own) => {
     if (r.width < 1 || r.height < 4) return;
     const x = r.x + scrollX, y = r.y + scrollY;
@@ -321,6 +329,8 @@ _LINES_JS = r"""
     if (!parent || ['SCRIPT', 'STYLE', 'TEMPLATE'].includes(parent.tagName)) continue;
     if (!value.trim()) { gap = true; continue; }
     if (!parent.checkVisibility({opacityProperty: true, visibilityProperty: true})) continue;
+    const box_ = atom(parent);
+    if (box_ !== inside) { gap = true; inside = box_; }
     const own = block(parent), rx = /\S+/g;
     let m, end = 0;
     while ((m = rx.exec(value)) && out.length < most && n++ < 40000) {
@@ -348,7 +358,7 @@ _LINES_JS = r"""
 
 # Whether the page is a form to sign in: with a password, or one that asks for the name first.
 _SIGN_IN_JS = r"""
-() => !!document.querySelector('input[type=password]') || (/(sign|log)[ -]?in|anmelden|einloggen/i.test(document.title + ' ' + (document.querySelector('h1, h2')?.innerText || ''))
+() => !!document.querySelector('input[type=password]') || (/\b(sign|log)[ -]?in\b|\banmelden\b|\beinloggen\b/i.test(document.title + ' ' + (document.querySelector('h1, h2')?.innerText || ''))
   && !!document.querySelector('form input[type=email], form input[type=text], form input:not([type])'))
 """
 

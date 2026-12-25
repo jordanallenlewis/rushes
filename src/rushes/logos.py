@@ -35,6 +35,7 @@ SHAPES = (0.8, 3.2)  # the plate is never narrower or longer than this
 PAD = 0.16  # ground around the logo, in heights of the plate
 ENTER_S, LEAVE_S = 0.3, 0.22
 MIN_S = 1.2
+SHORT = {"dr", "mr", "mrs", "ms", "st", "prof", "no", "vs", "jr", "sr"}  # their full stop ends no sentence
 LIGHT, DARK = (246, 246, 244), (22, 24, 28)  # the plate: the one the logo stands out from
 MIDDLE = (122, 126, 132)
 GAP = 0.02  # to the face, in widths of the frame
@@ -103,6 +104,7 @@ def mentions(words: list[list], logos: list[dict]) -> dict[str, list[tuple[float
     for w in words:
         own = _tokens(str(w[2]))
         ends = bool(re.search(r"[.?!][\"')”’]*$", str(w[2])))
+        ends = ends and not (own and own[-1] in SHORT)
         said += [(t, float(w[0]), ends and k == len(own) - 1) for k, t in enumerate(own)]
     tokens, hits = [t for t, _, _ in said], []
     for logo in logos:
@@ -112,7 +114,8 @@ def mentions(words: list[list], logos: list[dict]) -> dict[str, list[tuple[float
                 hits += [
                     (k, k + n, logo["name"], phrase)
                     for k in range(len(tokens) - n + 1)
-                    if tokens[k : k + n] == want and ("." in phrase or not any(end for _, _, end in said[k : k + n - 1]))
+                    if tokens[k : k + n] == want
+                    and (re.search(r"[.?!]", phrase) or not any(end for _, _, end in said[k : k + n - 1]))
                 ]
     out: dict[str, list[tuple[float, str]]] = {logo["name"]: [] for logo in logos}
     for a, b, name, phrase in sorted(hits, key=lambda h: (h[0], h[0] - h[1])):

@@ -136,6 +136,9 @@ def test_an_ordinary_word_is_no_site(it, address, words):  # noqa: F811
         (["red", "dot", "in", "the"], None),
         (["a", "dot", "at", "noon"], None),
         (["tides", "dot", "co", "dot", "uk"], "https://tides.co.uk/"),
+        (["the", "dot", "com", "bubble"], None),
+        (["every", "dot", "com", "company"], None),
+        (["tides", "dot", "co"], "https://tides.co/"),
         (["docs", "dot", "example", "dot", "org"], "https://docs.example.org/"),
     ],
 )
@@ -170,6 +173,13 @@ def test_a_screenshot_of_your_own_is_shown_from_a_word_on(it):  # noqa: F811
     assert (pic["kind"], pic["hold"], pic["start"]["word"]) == ("still", 1.5, "boat")
     assert (shot["address"], shot["kind"]) == (BOAT, "screenshot") and shot["day"]
     assert pic["file"] not in [o["file"] for o in it.page()["offers"]]  # it is no new footage
+
+
+def test_a_small_screenshot_is_said_to_look_soft(it):  # noqa: F811
+    (it.take / "small.png").write_bytes(_screenshot((640, 480)))
+    (it.take / "large.png").write_bytes(_screenshot((3000, 2000)))
+    assert "will look soft" in it.do({"do": "page", "part": 1, "file": "small.png"})["changed"][0]
+    assert "soft" not in it.do({"do": "page", "part": 1, "file": "large.png"})["changed"][0]
 
 
 def test_a_page_that_cannot_be_shown_changes_nothing(it):  # noqa: F811

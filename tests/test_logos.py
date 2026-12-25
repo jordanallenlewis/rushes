@@ -216,6 +216,8 @@ def test_the_logo_is_shown_whole_and_stands_out(tmp_path, size, shape):
         (".NET", "the net is torn", 0),
         (".NET", "it runs on .NET now", 1),
         ("Tern Desk", "we saw a tern. Desk work is dull", 0),
+        ("Ahoy! Mail", "we use Ahoy! Mail daily", 1),
+        ("Dr Harbour", "a cake by Dr. Harbour", 1),
         ("Dr. Paint", "ask Dr. Paint about it", 1),
         ("Cafe\u0301 Nine", "at Café Nine", 1),
     ],
@@ -241,3 +243,16 @@ def test_a_sideways_photo_of_a_logo_stands_upright(tmp_path):
     exif[0x0112] = 6
     im.save(tmp_path / "x.jpg", exif=exif)
     assert LG._open(tmp_path / "x.jpg").size == (100, 400)
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+def test_two_names_at_once_and_an_earlier_card_stand_apart(show, monkeypatch):
+    from rushes.stages import graphics as G
+
+    said = "the tern desk and harbour paint".split()
+    first, second = show(NAMES, said=said, step=0.4)[1]["logos"]["shown"]
+    assert second["out0"] < first["out1"] and apart(corners(first["box"]), corners(second["box"]))
+    there = tuple(first["box"][k] for k in "xywh")
+    monkeypatch.setattr(G, "_overlay_boxes", lambda ctx, a, b: [there])
+    for r in show(NAMES, said=said, step=0.4)[1]["logos"]["shown"]:
+        assert apart(corners(r["box"]), corners(first["box"]))

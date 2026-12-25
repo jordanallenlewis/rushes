@@ -263,7 +263,9 @@ _REFRESH = re.compile(rb"<meta\b[^>]*http-equiv\s*=\s*[\"']?refresh\b[^>]*>", re
 
 def _forwards(body: bytes) -> str:
     """Where a page sends its reader on by itself within three seconds, or ""."""
-    for tag in _REFRESH.findall(body[:200_000]):
+    for tag in _REFRESH.findall(
+        re.sub(rb"<!--.*?-->|<script\b.*?</script>", b"", body[:200_000], flags=re.DOTALL | re.IGNORECASE)
+    ):
         said = html.unescape(tag.decode("utf-8", "replace"))
         if got := re.search(r"content\s*=\s*[\"']?\s*(\d+)[\d.]*\s*[;,]\s*url\s*=\s*['\"]?([^'\">\s]+)", said, re.IGNORECASE):
             return got[2] if int(got[1]) <= 3 else ""
@@ -338,11 +340,10 @@ def _readable(page: dict, picture: Image.Image) -> None:
     said = sum(len(x["text"]) for x in page["lines"])
     if page["password"] and said < 600:
         raise PageError("This page asks for a sign-in. Rushes never signs in anywhere.")
-    words = " ".join(x["text"] for x in page["lines"])
-    if said < 500 and _GUARD.search(words):
-        raise PageError("The site does not let Rushes open this page.")
-    if said < 500 and _PROGRAMS.search(words):
-        raise PageError(_EMPTY)
+    for pattern, why in ((_GUARD, "The site does not let Rushes open this page."), (_PROGRAMS, _EMPTY)):
+        rest = [x["text"] for x in page["lines"] if not pattern.search(x["text"])]
+        if len(rest) < len(page["lines"]) and sum(map(len, rest)) < 60:  # it says little else
+            raise PageError(why)
     small = picture.convert("L").resize((64, 64))
     tones = small.tobytes()
     if said < 20 and max(tones) - min(tones) < 24:
@@ -373,6 +374,10 @@ def kept(take: Path, key: str) -> dict | None:
         texts = all(isinstance(doc[k], str) for k in ("id", "kind", "address", "landed", "day", "look", "title"))
         whole = texts and doc["width"] > 0 and doc["height"] > 0 and all(len(x["box"]) == 4 and x["text"] for x in doc["lines"])
         there = ["page.jpg", "own.png"] if doc["kind"] == "screenshot" else ["page.jpg", "sent.json"]
+        whole = whole and len(doc["window"]) == 2 and min(doc["notices"], doc["missing"]) >= 0
+        if doc["kind"] == "page":
+            sent = json.loads((folder / "sent.json").read_text(encoding="utf-8"))
+            there += [sent[doc["landed"]]["body"], *(x["body"] for x in sent.values())]
         return doc if whole and all((folder / n).is_file() for n in there) else None
     except (OSError, ValueError, KeyError, TypeError):
         return None
@@ -439,6 +444,8 @@ def find_line(doc: dict, words: str) -> int:
     norm = lambda s: " ".join(re.findall(r"\w+", unicodedata.normalize("NFKC", s).casefold()))  # noqa: E731
     want = norm(words)
     rows = [k for k, x in enumerate(doc["lines"]) if want and f" {want} " in f" {norm(x['text'])} "]
+    if not rows and re.search(r"[\u0e00-\u0eff\u1000-\u109f\u3040-\u30ff\u3400-\u9fff]", want):  # written without spaces
+        rows = [k for k, x in enumerate(doc["lines"]) if want.replace(" ", "") in norm(x["text"]).replace(" ", "")]
     exact = [k for k in rows if norm(doc["lines"][k]["text"]) == want]
     if len(rows) == 1 or len(exact) == 1:
         return (exact or rows)[0]
@@ -595,6 +602,8 @@ def plan(shot: dict, frames: int, fps: float, out: tuple[int, int], band: tuple 
     h = w * shape
     x = min(max(0.0, ax + aw / 2 - w / 2), shot["width"] - w)
     y = min(max(0.0, ay + ah / 2 - (rows[0] + rows[1]) / 2 * h), max(0.0, shot["height"] - h))
+    if line is not None and not (x <= line[0] and line[0] + line[2] <= x + w):  # a video of another shape than the picture's
+        x = min(max(0.0, line[0] + min(line[2], w) / 2 - w / 2), shot["width"] - w)
     if line is not None:  # a little air between the marker and the captions
         air = min(0.02 * h, max(0.0, ((rows[1] - rows[0]) * h - line[3]) / 2))
         y = max(y, line[1] + line[3] + air - rows[1] * h)

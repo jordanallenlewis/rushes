@@ -232,8 +232,9 @@ def test_the_move_is_calm_and_ends_clear_of_the_captions(tmp_path, line, out):
     scale, cx, cy = P.sample(P.F.segments(how["focus"]["moves"]), 180)
     still = how["page"]["still"]
     assert still < 120 and len(set(zip(scale[still:], cx[still:], cy[still:]))) == 1  # it comes to rest
-    fastest = max(abs(b - a) * 30 * s for v in (cx, cy) for a, b, s in zip(v, v[1:], scale))
-    assert fastest <= 0.6  # frame widths a second: a fixed number, whatever the module says
+    # sideways, up and down and closer, all at once, in frame widths a second: a fixed number, whatever the module says
+    move = [P.F._peak(g, 30) for g in P.F.segments(how["focus"]["moves"]) if g.f1 <= still]
+    assert P.SPEED <= 0.6 and all(v <= 0.6 for v in move)
 
 
 @pytest.mark.parametrize("size", [(1920, 1080), (1080, 1920), (1080, 1080)])
@@ -544,3 +545,83 @@ def test_the_page_itself_counts_towards_the_limit(tmp_path):
     for k in range(2):
         assert archive({"id": k, "url": ARTICLE}, root=tmp_path, budget=budget)["ok"]
     assert budget.total == 1000  # once
+
+
+# ------------------------------------------------------------------------------------------------ the second round
+@browser
+def test_a_shell_that_holds_the_page_and_a_notice_keeps_the_page(tmp_path):
+    shell = "<div style='position:fixed;inset:0;overflow:auto'><h2>Tides of the bay</h2><p>The water is out for six hours and comes in again.</p><p>Boats leave at noon and return in the evening light.</p>{}</div>"
+    doc = _look(tmp_path, shell.format("<div class='cookie-banner'>We use cookies <button>Accept</button></div>"))
+    assert doc["notices"] == 1 and _said(doc)[0] == "Tides of the bay" and len(_said(doc)) == 3
+    shop = "<div style='position:sticky;top:0'><a>Cookies</a> <a>Accepted cards</a></div><p>Our shop.</p>"
+    assert _look(tmp_path, shop, fresh=True)["notices"] == 0
+
+
+@browser
+def test_the_usual_buttons_of_a_notice_are_known(tmp_path):
+    words = [
+        "I agree",
+        "I accept",
+        "Yes, I agree",
+        "Alle akzeptieren",
+        "Annehmen",
+        "Tout accepter",
+        "Continue",
+        "Essential cookies only",
+        "OK",
+    ]
+    # one page with all of them, each in a box of its own
+    boxes = "".join(
+        f"<div style='position:fixed;bottom:{k * 40}px'>We use cookies on this site <button>{w}</button></div>"
+        for k, w in enumerate(words)
+    )
+    doc = _look(tmp_path, f"<p>The page.</p>{boxes}")
+    assert doc["notices"] == len(words) and _said(doc) == ["The page."]
+
+
+@browser
+@pytest.mark.parametrize(
+    "body",
+    [
+        "<title>Blog index</title><h1>Blog index</h1><form><input type=text></form><p>All we wrote.</p>",
+        "<h1>Design in the harbour</h1><form><input></form>",
+        "<h1>Contact forms without JavaScript</h1><p>Two kilobytes are enough for a form that everybody can send, old or new.</p>",
+        "<p>The harbour wall keeps the water out for six hours, and then lets it in again.</p><noscript>Please enable JavaScript to see the comments.</noscript>",
+        "<h1>Just a moment</h1><p>The tide stands still between two breaths, the boats lie on their sides and wait for the sea to come back.</p>",
+        "<!-- <meta http-equiv=refresh content='0;url=/other'> --><h1>Harbour lamps</h1>",
+    ],
+)
+def test_a_short_page_is_still_a_page(tmp_path, body):
+    assert _said(_look(tmp_path, body))
+
+
+@browser
+def test_boxes_side_by_side_are_not_one_word(tmp_path):
+    box = "<span style='display:inline-block;width:60px'>Left</span><span style='display:inline-block'>Right</span>"
+    assert " ".join(_said(_look(tmp_path, box))) == "Left Right"
+
+
+def test_a_phrase_inside_a_line_without_spaces_is_found():
+    doc = {"lines": [{"text": "潮汐は海の水位が変わる現象です。"}, {"text": "二行目"}]}
+    assert P.find_line(doc, "海の水位") == 0
+
+
+@browser
+@pytest.mark.parametrize("damage", ["body", "sent", "look"])
+def test_a_page_kept_in_pieces_is_opened_again(tmp_path, damage):
+    folder = tmp_path / P.KEPT / _look(tmp_path, "<h1>Tide</h1>")["id"]
+    if damage == "body":
+        (folder / "000.body").unlink()
+    elif damage == "sent":
+        (folder / "sent.json").write_text("{}")
+    else:
+        doc = json.loads((folder / "look.json").read_text())
+        del doc["window"]
+        (folder / "look.json").write_text(json.dumps(doc))
+    assert P.take_shot(tmp_path, _look(tmp_path, "<h1>Tide</h1>")["id"], (1280, 720), line=0)
+
+
+def test_a_shot_in_a_video_of_another_shape_still_shows_its_line():
+    shot = {"width": 1920, "height": 1080, "area": [0, 0, 1920, 1080], "line": {"text": "x", "box": [60, 500, 400, 30]}}
+    how = P.plan(shot, 120, 30, (1080, 1920), BAND)
+    assert how["page"]["line"][2] == pytest.approx(400 / how["page"]["end"][2], abs=2e-3)

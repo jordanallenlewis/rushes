@@ -28,7 +28,28 @@ HOLD_S = 6.0
 MOST = 12
 _ADDRESS = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
 _ENDS = "com|org|net|io|dev|app|ai|co|edu|gov|info|tv|eu|uk|de|fr|es|it|nl|ch|at|se|no|dk|ca|au|nz|in|jp|br|us"
-_ENDS_SAID = "com|org|net|io|dev|app|ai|edu|gov|info|tv|eu|uk|de|fr|ch|nl"  # after "dot"; "in", "at" and "it" are words
+_ENDS_SAID = "com|co|org|net|io|dev|app|ai|edu|gov|info|tv|eu|uk|de|fr|ch|nl"  # after "dot"; "in", "at" and "it" are words
+_SMALL = {
+    "the",
+    "an",
+    "every",
+    "this",
+    "that",
+    "these",
+    "my",
+    "your",
+    "our",
+    "his",
+    "her",
+    "their",
+    "its",
+    "some",
+    "any",
+    "each",
+    "of",
+    "and",
+    "or",
+}
 _SPOKEN = re.compile(rf"(?:https?://)?(?:[a-z0-9-]+\.)+(?:{_ENDS})(?:/[^\s,;!?]*)?", re.IGNORECASE)
 
 
@@ -86,7 +107,12 @@ def _aloud(words: list[list]) -> list[tuple[int, str, str]]:
         while end + 2 < len(texts) and texts[end + 1].casefold() == "dot" and re.fullmatch(r"[\w-]{2,}", texts[end + 2]):
             end += 2
         labels = texts[k : end + 1 : 2]
-        if len(labels) > 1 and re.fullmatch(r"[\w-]{2,}", labels[0]) and re.fullmatch(_ENDS_SAID, labels[-1].casefold()):
+        if (
+            len(labels) > 1
+            and labels[0].casefold() not in _SMALL
+            and re.fullmatch(r"[\w-]{2,}", labels[0])
+            and re.fullmatch(_ENDS_SAID, labels[-1].casefold())
+        ):
             out.append((k, " dot ".join(labels), ".".join(labels).casefold()))
         elif _SPOKEN.fullmatch(texts[k]):
             out.append((k, texts[k], texts[k]))
