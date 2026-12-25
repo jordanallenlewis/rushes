@@ -126,6 +126,42 @@ def test_somebody_who_opens_the_studio_now_and_then_gets_the_space_back(tmp_path
     assert all(a or b for a, b in zip(emptied, emptied[1:]))
 
 
+def test_a_computer_that_sets_its_clock_at_every_start_gets_the_space_back(tmp_path, monkeypatch):
+    """Its battery is empty: it starts in 2001 and asks for the time a minute later."""
+    pytest.importorskip("starlette")
+    monkeypatch.setenv("RUSHES_CACHE", str(tmp_path))
+    from rushes.serve.app import ClockWatch
+
+    at = {"wall": 0.0, "steady": 0.0}
+    monkeypatch.setattr(copies, "wall", lambda: at["wall"])
+    monkeypatch.setattr(copies, "steady", lambda: at["steady"])
+    emptied = []
+    for day in range(10):
+        at |= {"wall": 1e9, "steady": 1e6 * day}
+        watch = ClockWatch(tmp_path)
+        looks = [watch.right()]
+        for hour in range(8):
+            at |= {"wall": 1.7e9 + day * DAY + hour * 3600, "steady": 1e6 * day + 60 + hour * 3600}
+            looks.append(watch.right())
+        emptied.append(any(looks))
+    assert all(a or b for a, b in zip(emptied[1:], emptied[2:]))
+
+
+def test_a_day_that_has_begun_does_not_cover_a_clock_a_year_ahead(tmp_path, monkeypatch):
+    pytest.importorskip("starlette")
+    monkeypatch.setenv("RUSHES_CACHE", str(tmp_path))
+    from rushes.serve.app import ClockWatch
+
+    at = {"now": 1e9}
+    monkeypatch.setattr(copies, "wall", lambda: at["now"])
+    monkeypatch.setattr(copies, "steady", lambda: at["now"])
+    assert ClockWatch(tmp_path).right()
+    at["now"] += 7 * DAY
+    assert not ClockWatch(tmp_path).right()  # away for a week: the trash waits a day
+    at["now"] += 300 * DAY
+    assert not ClockWatch(tmp_path).right()
+
+
 def test_a_studio_that_opens_with_a_wrong_clock_empties_no_trash(tmp_path, monkeypatch, clock):
     pytest.importorskip("starlette")
     monkeypatch.setenv("RUSHES_CACHE", str(tmp_path / "cache"))

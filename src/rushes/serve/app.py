@@ -2837,10 +2837,11 @@ class ClockWatch:
     something set it by more than a minute, it may not: a clock that is wrong for an hour must not empty the trash. Nor
     when the studio starts at a time that is before its last look or more than ``GAP_S`` after it (a long holiday, or a
     wrong clock: the trash waits one more day). The day also passes while the studio is closed, so somebody who opens it
-    for an hour a week gets the space back the next time."""
+    for an hour a week gets the space back the next time, and so does a computer that sets its clock at every start."""
 
     HOLD_S = 86400.0
     GAP_S = 5 * 86400.0
+    KEPT_S = 60 * 86400.0  # a day that began longer ago says nothing about the clock of today
 
     def __init__(self, root: Path) -> None:
         from .. import copies  # noqa: PLC0415
@@ -2856,23 +2857,24 @@ class ClockWatch:
             last, since = float(last), None if since is None else float(since)
         except (OSError, ValueError, TypeError):
             last, since = now, None  # the first look at this folder: nothing to compare with
-        if now < last - self._jump:
-            self._wait(self.HOLD_S)
-        elif since is not None and since <= now:
-            if (left := since + self.HOLD_S - now) > 0:
-                self._wait(left)
-                self._since = since
-        elif now > last + self.GAP_S:
-            self._wait(self.HOLD_S)
+        self._since = since
+        if since is not None or not last - self._jump <= now <= last + self.GAP_S:
+            self._wait()
 
-    def _wait(self, seconds: float) -> None:
-        self._hold, self._since = self._steady() + seconds, self._wall()
+    def _wait(self) -> None:
+        """Wait for the rest of the day that has begun, or for a new one when the clock says nothing about that."""
+        now, since = self._wall(), self._since
+        if since is None or not since <= now <= since + self.KEPT_S:
+            if since is None or now > since:
+                self._since = now
+            since = now  # the clock went back: the day that had begun is kept for when it is right again
+        self._hold = self._steady() + max(0.0, since + self.HOLD_S - now)
 
     def right(self) -> bool:
         steady = self._steady()
         ahead = self._wall() - steady
         if abs(ahead - self._ahead) > self._jump:
-            self._wait(self.HOLD_S)
+            self._wait()
         self._ahead = ahead
         if ok := steady >= self._hold:
             self._since = None
