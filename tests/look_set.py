@@ -1,10 +1,10 @@
 """A set of made videos with known words, for one question: when the reader says it is sure, is it right? (#1049)
 
 Two programs draw the words: Pillow, and libass through ffmpeg. The grounds are flat colours, soft and busy drawings and real
-public-domain footage (`tests/fixtures/real`); some copies are soft. One half (``TUNE``) is what the reader was made with. The
-other (``HELD``) has other fonts, colours, texts and footage, and is only for judging it.
+public-domain footage (`tests/fixtures/real`); some copies are soft. ``TUNE`` is what the reader was made with, ``HELD`` found the
+mistakes it then still made. ``FRESH`` has other fonts, colours and grounds again and only judges it; so do the scenes ``held-scenes``.
 
-    uv run python -m tests.look_set            # both halves, as a table: how often right, how often sure, how often both
+    uv run python -m tests.look_set            # all of them, as tables: how often right, how often sure, how often right when sure
     uv run python -m tests.look_set held -v    # one half, with every reading that is wrong and said to be sure
 """
 
@@ -14,6 +14,7 @@ import hashlib
 import multiprocessing
 import os
 import random
+import shutil
 import struct
 import subprocess
 import sys
@@ -30,7 +31,7 @@ OURS = REPO / "src/rushes/data/fonts"
 SYSTEM = Path("/usr/share/fonts/truetype")
 REAL = REPO / "tests/fixtures/real"
 FPS = 25
-VERSION = 5
+VERSION = 6
 SURE = 0.7
 
 
@@ -90,6 +91,7 @@ class Clip:
     seed: int = 0
     soft: float = 1.0  # a soft copy: shrunk to this share and packed hard, and by pillow enlarged again
     seconds: float = 9.6
+    large: Font | None = None  # large type: the font of the longest word, twice as high; blocks left and right by turns
 
 
 def rgb(h: str) -> tuple[int, int, int]:
@@ -177,6 +179,31 @@ def phrases(c: Clip) -> list[tuple[float, float, list[str]]]:
     return out
 
 
+def block(c: Clip, k: int, words: list[str]) -> list[tuple[str, Font, float, str, float, float]]:
+    """A block of large type: (text, font, capital's height in px, colour, middle, baseline) of each line."""
+    w, h = c.size
+    assert c.large
+    big = max(range(len(words)), key=lambda j: len(words[j]))
+    cap, cx, y = c.cap * h, w * (0.3 if k % 2 else 0.68), h * (0.22 + 0.1 * (k % 4))
+    out = []
+    for ln in (words[:big], [words[big]], words[big + 1 :]):
+        if ln:
+            is_big = ln == [words[big]]
+            y += (2.0 if is_big else 1.0) * cap * 1.05
+            out.append(
+                (
+                    " ".join(ln),
+                    c.large if is_big else c.font,
+                    cap * (2.0 if is_big else 1.0),
+                    c.accent if is_big and c.accent else c.ink,
+                    cx,
+                    y,
+                )
+            )
+            y += 0.6 * cap
+    return out
+
+
 def _spoken(p: tuple[float, float, list[str]], t: float) -> int:
     return min(len(p[2]) - 1, int((t - p[0]) / ((p[1] - p[0]) / len(p[2]))))
 
@@ -190,6 +217,12 @@ def _pillow(c: Clip):
 
     def layer(k: int, said: int) -> np.ndarray:
         words = all_[k][2]
+        if c.large:
+            im = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+            for t, f, tall, colour, cx, y in block(c, k, words):
+                of = ImageFont.truetype(str(f.file), _px(f.file, tall))
+                ImageDraw.Draw(im).text((cx, y), t, font=of, fill=(*rgb(colour), 255), anchor="ms")
+            return np.asarray(im)
         gap, x = font.getlength(" "), (w - font.getlength(" ".join(words))) / 2
         im = Image.new("RGBA", (w, h), (0, 0, 0, 0))
         d = ImageDraw.Draw(im)
@@ -210,7 +243,7 @@ def _pillow(c: Clip):
         if k is None:
             yield pic
             continue
-        said = _spoken(all_[k], t) if c.accent else 0
+        said = _spoken(all_[k], t) if c.accent and not c.large else 0
         if (k, said) not in kept:
             kept[k, said] = layer(k, said)
         lay, u = kept[k, said], 1.0 if c.entrance == "none" else min(1.0, (t - all_[k][0] + 1 / FPS) / 0.28)
@@ -221,7 +254,7 @@ def _pillow(c: Clip):
             back = (1 / s, 0, cx - cx / s, 0, 1 / s, cy - cy / s)
             lay = np.asarray(Image.fromarray(lay).transform((w, h), Image.Transform.AFFINE, back, Image.Resampling.BILINEAR))
             u = 1.0
-        a0, a1 = max(0, int(c.y * h - 4 * cap)), min(h, int(c.y * h + 3 * cap))
+        a0, a1 = (0, h) if c.large else (max(0, int(c.y * h - 4 * cap)), min(h, int(c.y * h + 3 * cap)))
         out = pic.copy()
         alpha = lay[a0:a1, :, 3:].astype(np.float32) / 255 * u
         out[a0:a1] = (out[a0:a1] * (1 - alpha) + lay[a0:a1, :, :3] * alpha + 0.5).astype(np.uint8)
@@ -252,7 +285,17 @@ def _ass(c: Clip) -> str:
         "pop": rf"\pos({x},{y:.1f})\fscx60\fscy60\t(0,280,\fscx100\fscy100)",
     }[c.entrance]  # fmt: skip
     rows = []
-    for a, b, words in phrases(c):
+    for k, (a, b, words) in enumerate(phrases(c)):
+        if c.large:
+            for t, f, tall, colour, cx, base in block(c, k, words):
+                over, under = _cell(f.file)
+                cell = _px(f.file, tall) * (over + under)
+                how = rf"\pos({cx:.1f},{base + under / (over + under) * cell:.1f})" + (
+                    r"\fad(280,0)" if c.entrance == "fade" else ""
+                )
+                look = rf"\fn{f.family}\b{int(f.heavy)}\fs{cell:.2f}\1c{col(colour)[:2] + col(colour)[4:]}&"
+                rows.append(f"Dialogue: 0,{at(a)},{at(b)},D,,0,0,0,,{{{how}{look}}}{t}")
+            continue
         if not c.accent:
             rows.append(f"Dialogue: 0,{at(a)},{at(b)},D,,0,0,0,,{{{way}}}{' '.join(words)}")
             continue
@@ -281,7 +324,14 @@ def make(c: Clip, folder: Path) -> Path:
     vf, sub = [], out.with_suffix(".ass")
     if c.maker == "libass":
         sub.write_text(_ass(c), encoding="utf-8")
-        vf.append(f"ass={sub}:fontsdir={c.font.file.parent}")
+        fonts = folder / "fonts"  # libass takes one folder: it holds every font of the set
+        fonts.mkdir(exist_ok=True)
+        for f in (c.font, c.large):
+            if f and not (there := fonts / f.file.name).exists():
+                part = there.with_suffix(f".{os.getpid()}")
+                shutil.copy(f.file, part)
+                part.replace(there)
+        vf.append(f"ass={sub}:fontsdir={fonts}")
     if c.soft < 1:
         vf += [f"scale={round(w * c.soft / 2) * 2}:{round(h * c.soft / 2) * 2}"]
         if c.maker == "pillow":  # a blurry copy; the other stays a small one
@@ -358,6 +408,42 @@ HELD = _half(
 )  # fmt: skip
 
 
+def _large(name: str, seed: int, fonts: list[Font], bigs: list[Font], says: int) -> list[Clip]:
+    g, out = random.Random(seed), []
+    there, big = ([f for f in fs if f.file.is_file()] for fs in (fonts, bigs))
+    looks = [
+        ("#ffffff", "#ffb020", "#15181f"),
+        ("#181818", "#c02a1c", "#ece6d8"),
+        ("#f3e6c8", "", "#22301f"),
+        ("#ffffff", "#7ce0ff", "soft-dark"),
+    ]
+    for maker in ("pillow", "libass"):
+        for k in range(6):
+            ink, accent, ground = looks[(k + (maker == "libass")) % 4]
+            out.append(Clip(
+                name=f"{name}-large-{maker}-{k}", maker=maker, font=there[k % len(there)], large=big[k % len(big)], says=says, cap=g.choice((0.045, 0.055)), ink=ink,
+                accent=accent, ground="soft" if ground == "soft-dark" else ground, entrance=("none", "fade")[k % 2], seed=2 * (seed * 50 + k),
+            ))  # fmt: skip
+    return out
+
+
+FONTS_FRESH = [
+    Font(SYSTEM / "dejavu/DejaVuSans.ttf", "DejaVu Sans"),
+    Font(SYSTEM / "dejavu/DejaVuSerif-Bold.ttf", "DejaVu Serif", heavy=True, serif=True, bold=True),
+    Font(SYSTEM / "liberation/LiberationSerif-Bold.ttf", "Liberation Serif", heavy=True, serif=True, bold=True),
+    Font(SYSTEM / "crosextra/Carlito-Regular.ttf", "Carlito"),
+    Font(SYSTEM / "crosextra/Caladea-Regular.ttf", "Caladea", serif=True),
+    Font(OURS / "inter/Inter-700.ttf", "Inter", heavy=True, bold=True),
+    Font(OURS / "Anton-Regular.ttf", "Anton", bold=True, narrow=True),
+]
+TUNE += _large("tune", 1, FONTS_TUNE[:3], [FONTS_TUNE[3], FONTS_TUNE[2], FONTS_TUNE[4]], 0)
+# FRESH is looked at once, after the last change to the reader: its table is the one in docs/design/look-copy.md
+FRESH = _half(
+    "fresh", 3, FONTS_FRESH, ["#ffffff", "#ffffff", "#fdf6e3", "#ffd9ec", "#222222"], ["#ff7a00", "#00d1ff", "#b6ff00", "#ff3b6b"],
+    ["#0d0d0d", "#2f3e2f", "#4d4d6b", "#7a7a7a", "#8f8f8f", "#adadad", "#d9c7a8", "#dfe9f2"], ["engine.mp4", "rocket-stand.webm", "weld-90.webm", "spacewalk-120.webm"], 1,
+) + _large("fresh", 3, FONTS_FRESH[:5], [FONTS_FRESH[6], FONTS_FRESH[1], FONTS_FRESH[5]], 1)  # fmt: skip
+
+
 # ------------------------------------------------------------------------------------------------ right or wrong
 def judge(c: Clip, v: dict) -> dict[str, tuple[bool, float, object, object]]:
     """For each reading: (right, how sure, what was read, what it is)."""
@@ -377,7 +463,8 @@ def judge(c: Clip, v: dict) -> dict[str, tuple[bool, float, object, object]]:
     is_("rhythm.zooms_per_min", lambda x: x == 0, 0)
     is_("frame.bars", lambda x: x == 0, 0)
     is_("frame.split", lambda x: x == "", "")
-    is_("text.kind", lambda x: x == "captions", "captions")
+    kind = "large" if c.large else "captions"
+    is_("text.kind", lambda x: x == kind, kind)
     if v["text.kind"]["value"] == "none":
         return out
     f = c.font
@@ -386,6 +473,15 @@ def judge(c: Clip, v: dict) -> dict[str, tuple[bool, float, object, object]]:
     is_("text.narrow", lambda x: x == f.narrow, f.narrow)
     is_("text.upper", lambda x: x == c.upper, c.upper)
     is_("text.size", lambda x: abs(x / c.cap - 1) <= 0.15, c.cap)
+    if c.large:
+        g = c.large
+        is_("text.big.serif", lambda x: x == g.serif, g.serif)
+        is_("text.big.narrow", lambda x: x == g.narrow, g.narrow)
+        is_("text.side", lambda x: x == "both", "both")
+        is_("colour.ink", colour(c.ink), c.ink)
+        is_("colour.accent", colour(c.accent), c.accent)
+        is_("text.entrance", lambda x: x == c.entrance, c.entrance)
+        return out
     is_("text.y", lambda x: abs(x - c.y) <= 0.02, c.y)
     is_("text.side", lambda x: x == "middle", "middle")
     is_("text.lines", lambda x: x == 1, 1)
@@ -447,7 +543,7 @@ def text(t: dict[str, tuple[int, int, int, int]]) -> str:
 def main(argv: list[str]) -> None:
     from . import look_scenes as Q
 
-    halves = {"tune": TUNE, "held": HELD, "scenes": Q.TUNE, "held-scenes": Q.JUDGE}
+    halves = {"tune": TUNE, "held": HELD, "fresh": FRESH, "scenes": Q.TUNE, "held-scenes": Q.JUDGE}
     some = [a for a in argv if a not in halves and not a.startswith("-")]  # only clips whose names hold one of these
     for name in [a for a in argv if a in halves] or list(halves):
         got = measure([c for c in halves[name] if not some or any(a in c.name for a in some)])

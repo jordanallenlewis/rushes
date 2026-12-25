@@ -184,7 +184,8 @@ def judge(s: Scene, v: dict) -> dict[str, tuple[bool, float, object, object]]:
     is_("frame.split", lambda x: x == {"split": "side by side", "stacked": "one over the other"}.get(s.frame, ""), s.frame)
     border = v.get("frame.border") or {"value": "", "sure": v["frame.bars"]["sure"]}
     out["frame.border"] = (bool(border["value"]) == (s.frame == "border"), border["sure"], border["value"], s.frame)
-    out["text.kind"] = (v["text.kind"]["value"] == "none", v["text.kind"]["sure"], v["text.kind"]["value"], "none")
+    if "studio.mp4" not in s.pics:  # that one shows a page with words on it
+        out["text.kind"] = (v["text.kind"]["value"] == "none", v["text.kind"]["sure"], v["text.kind"]["value"], "none")  # fmt: skip
     return out
 
 
