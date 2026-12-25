@@ -1561,10 +1561,10 @@ def build_app(cfg: Config) -> Starlette:
         at = _float(request.query_params.get("at") or "0", "at")
         try:
             async with heavy:
-                jpg = await anyio.to_thread.run_sync(story_mod.still, t, key, at)
+                jpg, stays = await anyio.to_thread.run_sync(story_mod.still, t, key, at)
         except (Refused, OSError, subprocess.SubprocessError):
             raise _NotFound("no picture there yet", "it is made while the storyboard is made", plain=True) from None
-        return Response(jpg, media_type="image/jpeg", headers=LIGHT)
+        return Response(jpg, media_type="image/jpeg", headers=LIGHT if stays else {"Cache-Control": "no-store"})
 
     # -------------------------------------------------------------------------------- events
 

@@ -245,6 +245,54 @@ def test_a_still_comes_from_the_recording_until_there_is_a_light_copy(client, ta
         assert r.status_code == 200
         rgb = Image.open(io.BytesIO(r.content)).convert("RGB").getpixel((100, 60))
         assert rgb[colour] > 200 and rgb[2 - colour] < 60
+    assert not list((look / "stills").glob("*"))  # the copy's own picture takes its place
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+def test_the_early_still_of_an_hdr_recording_has_the_colours_of_its_copy(client, take):
+    import io
+    import subprocess
+
+    from PIL import Image, ImageChops, ImageStat
+
+    key = key_of(client)
+    look = take / "_rushes" / read.LOOK_DIR / key
+    hdr = ["-color_primaries", "bt2020", "-color_trc", "smpte2084", "-colorspace", "bt2020nc", "-pix_fmt", "yuv420p10le"]
+    src = take / "harbour.mov"
+    made = [
+        "ffmpeg",
+        "-v",
+        "error",
+        "-y",
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc=s=320x180:d=1",
+        "-c:v",
+        "libx265",
+        *hdr,
+        "-x265-params",
+        "log-level=error",
+    ]
+    subprocess.run([*made, src], check=True)
+    row = json.loads((look / "file.json").read_text()) | {"path": str(src), "width": 320, "height": 180, "hdr": True}
+    (look / "file.json").write_text(json.dumps(row))
+    copy = look / "light/000.mp4"
+    copy.unlink()
+
+    kept: list[bool] = []
+
+    def seen():
+        r = client.get(f"/media/harbour/@light/{key}/still.jpg?at=0.4")
+        assert r.status_code == 200
+        kept.append("max-age" in r.headers["cache-control"])
+        return Image.open(io.BytesIO(r.content)).convert("RGB")
+
+    early = seen()
+    subprocess.run(read.copy_args(row, 0, 1, copy, 2), check=True)
+    late = seen()
+    assert kept == [False, True]
+    assert early.size == late.size and max(ImageStat.Stat(ImageChops.difference(early, late)).mean) < 4
 
 
 # ------------------------------------------------------------------------------------------------------------ making

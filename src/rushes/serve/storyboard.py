@@ -18,8 +18,10 @@ import re
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -346,15 +348,16 @@ def _operation(x: Any) -> dict:
 
 
 # --------------------------------------------------------------------------------------------------------------- media
-def still(take: Path, key: str, at: float) -> bytes:
+def still(take: Path, key: str, at: float) -> tuple[bytes, bool]:
     """A small JPEG of a recording at ``at`` seconds, from its light copy (or the picture file itself), kept beside it.
-    Until the copy is made it comes from the recording: that is the first picture of an edit nothing was made for yet."""
+    Until the copy is made it comes from the recording, in the colours the copy will have: that is the first picture of an
+    edit nothing was made for yet, and it is not kept. ``(picture, whether it may be kept)``."""
     rel = f"_rushes/{read.LOOK_DIR}/{key}"
     at = round(at, 1)
     dst = take / rel / "stills" / f"at-{round(at * 1000):09d}.jpg"
     try:
         with os.fdopen(guard.open_beneath(take, f"{rel}/stills/{dst.name}"), "rb") as f:
-            return f.read(4 << 20)
+            return f.read(4 << 20), True
     except guard.Refused:
         pass
     with os.fdopen(guard.open_beneath(take, f"{rel}/file.json"), "rb") as f:  # Refused: no such folder, or a link
@@ -362,7 +365,8 @@ def still(take: Path, key: str, at: float) -> bytes:
     guard.confine(take, rel)
     n = int(at // read.PIECE_S)
     light = f"{rel}/light/{n:03d}.mp4"
-    if row["kind"] != "still" and os.path.lexists(take / light):
+    early = row["kind"] != "still" and not os.path.lexists(take / light)
+    if row["kind"] != "still" and not early:
         os.close(guard.open_beneath(take, light))  # Refused: a link
         cmd = ["-ss", f"{at - n * read.PIECE_S:.3f}", "-i", str(take / light)]
     else:
@@ -371,8 +375,14 @@ def still(take: Path, key: str, at: float) -> bytes:
             raise guard.Refused(key)
         cmd = [*([] if row["kind"] == "still" else ["-ss", f"{at:.3f}"]), "-i", str(src)]
     dst.parent.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="rushes-still-") if early else nullcontext() as away:
+        colours = read.plain_colours(row) if early else ""
+        return _drawn(Path(away) / dst.name if away else dst, cmd, colours and f"{colours},format=yuv420p", key), not early
+
+
+def _drawn(dst: Path, cmd: list[str], colours: str, key: str) -> bytes:
     with atomic_write(dst) as tmp:
-        scale = f"scale={STILL_WIDTH}:{STILL_WIDTH}:force_original_aspect_ratio=decrease"
+        scale = f"scale={STILL_WIDTH}:{STILL_WIDTH}:force_original_aspect_ratio=decrease" + colours
         full = ["ffmpeg", "-v", "error", "-nostdin", "-y", *cmd, "-frames:v", "1", "-vf", scale, "-f", "mjpeg", str(tmp)]
         done = subprocess.run(full, capture_output=True, check=False, timeout=30)
         if done.returncode or not tmp.stat().st_size:

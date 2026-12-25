@@ -303,14 +303,20 @@ def copy_fps(fps: float) -> float:
     return max(1.0, fps)
 
 
+def plain_colours(row: dict) -> str:
+    """The filters that show a high dynamic range picture on an ordinary screen, "" for any other. Shown simply: the
+    finished video has its own conversion."""
+    if not row.get("hdr"):
+        return ""
+    return ",zscale=t=linear:npl=100,format=gbrpf32le,tonemap=hable:desat=0,zscale=p=bt709:t=bt709:m=bt709:r=tv"
+
+
 def copy_args(row: dict, start: float, end: float, dst: Path, threads: int) -> list[str]:
     side = max(row["width"], row["height"])
     k = min(1.0, COPY_SIDE / side)
     w, h = (max(2, round(x * k / 2) * 2) for x in (row["width"], row["height"]))
     rate = fps_rational(copy_fps(row["fps"]))
-    vf = f"fps={rate.numerator}/{rate.denominator},scale={w}:{h}:flags=fast_bilinear"
-    if row.get("hdr"):  # shown simply; the finished video has its own conversion
-        vf += ",zscale=t=linear:npl=100,format=gbrpf32le,tonemap=hable:desat=0,zscale=p=bt709:t=bt709:m=bt709:r=tv"
+    vf = f"fps={rate.numerator}/{rate.denominator},scale={w}:{h}:flags=fast_bilinear" + plain_colours(row)
     return [
         *("ffmpeg", "-v", "error", "-nostdin", "-y", "-threads", str(threads)),
         *("-ss", f"{start:.3f}", "-t", f"{end - start:.3f}", "-i", row["path"], "-map", "0:v:0", "-an", "-sn", "-dn"),
