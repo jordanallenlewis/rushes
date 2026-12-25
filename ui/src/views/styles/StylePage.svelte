@@ -45,11 +45,11 @@
   $effect(() => { document.title = `${styleName(slug)} · Rushes`; });
 
   async function load() {
-    try { style = await app.client.sharedStyle(id); wrong = null; } catch (e) { wrong = trouble(e); style = null; }
+    try { style = await app.here.sharedStyle(id); wrong = null; } catch (e) { wrong = trouble(e); style = null; }
   }
   async function refresh() { await Promise.all([hub.load(), load()]); }
   async function around() {
-    const [p, t, runs] = await Promise.all([app.client.profiles().catch(() => []), app.client.takes().catch(() => []), app.client.runs().catch(() => [] as Run[])]);
+    const [p, t, runs] = await Promise.all([app.here.profiles().catch(() => []), app.here.takes().catch(() => []), app.here.runs().catch(() => [] as Run[])]);
     profiles = p.filter((x) => x.name !== 'base'); takes = t.filter((x) => x.videos.length);
     const names = new Set(profiles.map((x) => x.name));
     const last = [...runs].sort((a, b) => (b.started ?? 0) - (a.started ?? 0)).find((r) => names.has(r.profile))?.profile ?? takes.flatMap((x) => x.profiles).find((x) => names.has(x));
@@ -64,7 +64,7 @@
     const w = against; const v = style?.version;
     if (!w || !v) return;
     let dead = false; compareBad = '';
-    app.client.styleCompare(id, w).then((d) => { if (!dead) compared = d; }).catch((e: unknown) => { if (!dead) { compared = null; compareBad = trouble(e).text; } });
+    app.here.styleCompare(id, w).then((d) => { if (!dead) compared = d; }).catch((e: unknown) => { if (!dead) { compared = null; compareBad = trouble(e).text; } });
     return () => { dead = true; };
   });
 
@@ -73,7 +73,7 @@
     if (!which) return;
     starting = true; tryBad = '';
     const had = takes.find((t) => t.take === which)?.profiles.includes(`${handle}--${slug}`) ?? false;
-    try { const run = await app.client.styleTry(id, which); hub.tried = { style: id, take: which, profile: run.profile, run, had }; choosing = false; show = 'mine'; hub.playing = ''; triedOn = which; requestAnimationFrame(() => tryBox?.focus()); } catch (e) { const t = trouble(e); tryBad = `${t.title}. ${t.text}`; choosing = true; } finally { starting = false; }
+    try { const run = await app.here.styleTry(id, which); hub.tried = { style: id, take: which, profile: run.profile, run, had }; choosing = false; show = 'mine'; hub.playing = ''; triedOn = which; requestAnimationFrame(() => tryBox?.focus()); } catch (e) { const t = trouble(e); tryBad = `${t.title}. ${t.text}`; choosing = true; } finally { starting = false; }
   }
   function tryIt() {
     if (hub.forTake && take === hub.forTake) void start(take); else choosing = true;
@@ -82,7 +82,7 @@
   $effect(() => {
     if (!running || !tried) return;
     const t = setInterval(async () => {
-      try { const run = await app.client.get<Run>(`api/runs/${encodeURIComponent(tried.run.run_id)}`); if (hub.tried?.run.run_id === run.run_id) hub.tried = { ...hub.tried, run }; } catch (e) { if (e instanceof ApiError && e.status === 404) hub.tried = null; }
+      try { const run = await app.here.get<Run>(`api/runs/${encodeURIComponent(tried.run.run_id)}`); if (hub.tried?.run.run_id === run.run_id) hub.tried = { ...hub.tried, run }; } catch (e) { if (e instanceof ApiError && e.status === 404) hub.tried = null; }
     }, 1500);
     return () => clearInterval(t);
   });
@@ -92,26 +92,26 @@
     const t = tried; if (!t) return;
     hub.tried = null; triedOn = ''; requestAnimationFrame(() => tryButton?.focus());
     const url = `api/runs/${encodeURIComponent(t.run.run_id)}`;
-    try { await app.client.post(`${url}/cancel`, {}); } catch { /* it had ended */ }
+    try { await app.here.post(`${url}/cancel`, {}); } catch { /* it had ended */ }
     if (t.had) return;
     try {
-      for (let n = 0; n < 20 && ['running', 'paused'].includes((await app.client.get<Run>(url)).state); n++) await new Promise((r) => setTimeout(r, 500));
-      await app.client.deleteProjects(t.take, [t.profile]);
+      for (let n = 0; n < 20 && ['running', 'paused'].includes((await app.here.get<Run>(url)).state); n++) await new Promise((r) => setTimeout(r, 500));
+      await app.here.deleteProjects(t.take, [t.profile]);
     } catch { /* there was nothing yet */ }
   }
   async function notForMe() {
     const t = tried; if (!t) return;
     hub.tried = null; triedOn = ''; requestAnimationFrame(() => tryButton?.focus());
     if (t.had) { app.toast('info', 'The draft stays in its project.'); return; }
-    try { await app.client.deleteProjects(t.take, [t.profile]); app.toast('info', 'The draft is in the trash.'); } catch (e) { app.error(e, 'Could not remove the draft'); }
+    try { await app.here.deleteProjects(t.take, [t.profile]); app.toast('info', 'The draft is in the trash.'); } catch (e) { app.error(e, 'Could not remove the draft'); }
   }
-  async function gotIt(name: string) { getting = false; got = name; await refresh(); profiles = (await app.client.profiles().catch(() => profiles)).filter((x) => x.name !== 'base'); }
+  async function gotIt(name: string) { getting = false; got = name; await refresh(); profiles = (await app.here.profiles().catch(() => profiles)).filter((x) => x.name !== 'base'); }
   function use(name: string) { const t = project || null; hub.picked = name; hub.forTake = null; app.go({ view: 'new', take: t, section: undefined }); }
   async function confirmed() {
     const what = confirm; confirm = null;
     try {
-      if (what === 'withdraw') { await app.client.styleWithdraw(id); hub.styles = null; app.toast('ok', `${styleName(slug)} is withdrawn. People who have it keep it.`); app.go({ view: 'styles', section: undefined }); }
-      else if (what) { await app.client.post(`api/profiles/${encodeURIComponent(what)}/remove`, { yes: true }); got = ''; await refresh(); app.toast('ok', `${what} is gone from your profiles.`); }
+      if (what === 'withdraw') { await app.here.styleWithdraw(id); hub.styles = null; app.toast('ok', `${styleName(slug)} is withdrawn. People who have it keep it.`); app.go({ view: 'styles', section: undefined }); }
+      else if (what) { await app.here.post(`api/profiles/${encodeURIComponent(what)}/remove`, { yes: true }); got = ''; await refresh(); app.toast('ok', `${what} is gone from your profiles.`); }
     } catch (e) { const t = trouble(e); app.toast('error', t.title, t.text); }
   }
   $effect(() => { if (hub.handle) asking = false; });
@@ -185,7 +185,7 @@
           {/if}
           {#if done && tried && show === 'mine'}
             <!-- svelte-ignore a11y_media_has_caption -->
-            <video class="mine" controls playsinline preload="metadata" src={app.client.media(tried.take, tried.profile, 'draft')} data-testid="try-video"></video>
+            <video class="mine" controls playsinline preload="metadata" src={app.here.media(tried.take, tried.profile, 'draft')} data-testid="try-video"></video>
           {:else}<StyleMedia {style} big />{#if !style.clip}<p class="quiet">No sample yet. This drawing is made from its settings.</p>{/if}{/if}
 
           <section aria-labelledby="st-changes">

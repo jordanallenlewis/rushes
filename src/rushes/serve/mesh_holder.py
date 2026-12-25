@@ -177,7 +177,7 @@ class Holder:
 
         if waits:
             self.pickup.refuse(
-                lambda c: over(c["by"], c["hosted"]) or c["by"]["id"] not in open_to,
+                lambda c: over(c["by"], c["hosted"]) or c["by"]["id"] not in open_to or not self.shown(c["take"]),
                 "The device it came from may no longer change this project.",
             )
 

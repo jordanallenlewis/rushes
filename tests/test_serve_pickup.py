@@ -284,6 +284,45 @@ def test_a_change_from_another_device_during_a_run(root):
     assert [(r.by, r.hosted) for r in runs] == [(None, True), (None, False)] and box.edits()["graphics"]
 
 
+def test_a_change_goes_when_the_project_is_kept_here(root, monkeypatch):
+    """The owner keeps the project off the other devices: a change of one that still waits is not written."""
+    from rushes import lan
+
+    monkeypatch.setattr(lan, "pair_rows", lambda doc: [{"id": "f1", "name": "Notebook", "own": True, "projects": True}])
+    box = Box(root, [["matte"], []])
+    run, seen = box.start(), []
+    change(box, run, FRIEND, seen=seen)
+    box.c.app.state.holder.stop_ended()
+    assert [c["state"] for c in box.waiting()] == ["waiting"]
+    assert box.c.post("/api/takes/take1/mesh", json={"shown": False}).status_code == 200
+    try:
+        assert [c["state"] for c in box.waiting()] == ["refused"]
+        box.finish("matte")
+        box.until(lambda: not box.c.app.state.pickup.count())
+        assert not seen
+    finally:
+        box.c.post("/api/takes/take1/mesh", json={"shown": True})
+
+
+def test_a_run_that_cannot_go_on_holds_nothing_up(root, monkeypatch):
+    """No space left, for one: the change is in the edit, an update does not wait for ever, and the next change is taken."""
+    box = Box(root, [["matte"], []])
+    run, seen = box.start(), []
+    runs, pickup_ = box.c.app.state.runs, box.c.app.state.pickup
+    change(box, run, seen=seen)
+
+    def full(*a, **k):
+        raise OSError(28, "No space left on device")
+
+    with monkeypatch.context() as m:
+        m.setattr(runs, "start", full)
+        box.finish("matte")
+        box.until(lambda: not pickup_.count())
+    assert seen and box.waiting()[0]["state"] == "applied"
+    change(box, run, seen=seen)
+    box.until(lambda: len(seen) == 2 and len(box.starts()) == 2)
+
+
 def test_an_update_waits_for_a_change_that_waits(root):
     box = Box(root, [["matte"], []])
     run = box.start()

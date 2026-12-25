@@ -123,6 +123,17 @@ class PickUp:
         return going <= set.union(*(c["touches"] for c in rows))
 
     def _work(self, take: str, run: Run) -> None:
+        try:
+            self._follow(take, run)
+        except Exception as e:  # noqa: BLE001 - what waits is told so, and nobody waits for this thread
+            log(f"serve: the changes of {take} were not picked up ({type(e).__name__}: {e})")
+            with self._lock:
+                self._working.discard(take)
+                for c in self._all.get(take, []):
+                    if c["state"] == "waiting":
+                        c.update(state="refused", why="It could not be applied. It is still in your list.")
+
+    def _follow(self, take: str, run: Run) -> None:
         while True:
             stopped = False
             while run.state in LIVE and not run.done.is_set():
@@ -176,6 +187,9 @@ class PickUp:
                 if e.kind != "locked" or time.monotonic() > end:
                     log(f"serve: {run.take} did not go on after a change: {e.message}")
                     return run
+            except OSError as e:  # no space left, too many open files: the change is in the edit, a run can be started again
+                log(f"serve: {run.take} did not go on after a change: {e}")
+                return run
             time.sleep(LOOK_S)
 
     def _apply(self, c: dict) -> bool:

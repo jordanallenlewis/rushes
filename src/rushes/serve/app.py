@@ -1200,6 +1200,7 @@ def build_app(cfg: Config) -> Starlette:
         if body["shown"]:
             only_here(request)
         await anyio.to_thread.run_sync(mesh_holder.Kept(mesh_member.folder()).set, t, not body["shown"])
+        await anyio.to_thread.run_sync(holder.stop_ended)
         return _ok("serve take mesh", {"take": t.name, "kept": not body["shown"]})
 
     async def mesh_pass_ep(request: Request) -> Response:
