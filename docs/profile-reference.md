@@ -682,7 +682,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `target` | string | `youtube`, `none` | Where `rushes publish` uploads. |
 | `privacy` | string | `private`, `unlisted`, `public` | Upload privacy. Always sent explicitly and read back. public also needs --confirm-public on the command line. |
 | `made_for_kids` | boolean |  | selfDeclaredMadeForKids. |
-| `synthetic_media` | boolean |  | containsSyntheticMedia (realistic altered or generated content). |
+| `synthetic_media` | boolean or string | `auto`, `true`, `false` | containsSyntheticMedia (realistic altered or generated content). auto = true when the video shows a generated picture or clip or has a generated voice, or its thumbnail shows a generated picture; true or false is sent as it is. |
 | `paid_placement` | boolean |  | Declares paid product placement. |
 | `publish_at` | string |  | ISO 8601 time for a scheduled publish (privacy stays private until then). |
 | `playlist` | string |  | Playlist id to add the upload to (empty = none). |

@@ -648,7 +648,7 @@ def _offered_assets(
             notes.append(f"{asset_id}: skipped unusable plate: {reason}")
             path.unlink(missing_ok=True)
             continue
-        plates[asset_id] = {"path": path, "kind": "broll"}
+        plates[asset_id] = {"path": path, "kind": "broll", "generated": row.get("generated") is True}
         offered_plates.append(
             {
                 "id": asset_id,
@@ -871,7 +871,8 @@ def _band_frames(
             path.unlink(missing_ok=True)
             continue
         hashes.append(value)
-        footage.append({"t": None, "path": path, "kind": "broll", "insert": row.get("insert")})
+        made = row.get("generated") is True
+        footage.append({"t": None, "path": path, "kind": "broll", "insert": row.get("insert"), "generated": made})
     picked: list[dict] = []
     left_out: list[dict] = []
 
@@ -1399,6 +1400,7 @@ def _band_thumbnails(
                 "file": str(output),
                 "brief": str(brief_file),
                 "source_t": item["t"],
+                "generated": item.get("generated") is True,
                 "subject_role": None,
                 "layout": style,
                 "text": headline,
@@ -1609,6 +1611,7 @@ def _staged_card(
         "file": str(output),
         "brief": str(record_file),
         "source_t": candidate.get("t") if person is not None else None,
+        "generated": True,
         "subject_role": None,
         "layout": composite.layout,
         "text": composite.words,
@@ -2352,7 +2355,7 @@ def thumbnails(ctx: Ctx) -> None:
                 usable_plate, reason = _plate_usable(generated.path, footage=False)
                 if usable_plate:
                     provider_id = "provider"
-                    plates[provider_id] = {"path": generated.path, "kind": "provider", "prompt": topic}
+                    plates[provider_id] = {"path": generated.path, "kind": "provider", "prompt": topic, "generated": True}
                     offered_plates.insert(
                         0,
                         {
@@ -2395,10 +2398,12 @@ def thumbnails(ctx: Ctx) -> None:
             skin_strength=float(ctx.p("skin.strength", 0.0)),
         )
         fallback_used = creative.source == "fallback"
+        plate_shown = str(creative_brief.get("plate"))
         try:
             assembled = assemble(creative_brief, inputs)
         except (ValueError, OSError) as error:
             fallback_used = True
+            plate_shown = next(iter(plates))  # as ``plain_brief`` picks
             asset_notes.append(f"creative assembly fell back: {error}")
             headline = headline if fixed_text or not title else title
             assembled = plain_brief(headline, inputs)
@@ -2463,6 +2468,7 @@ def thumbnails(ctx: Ctx) -> None:
             "file": str(output),
             "brief": str(brief_file),
             "source_t": candidate["t"],
+            "generated": (plates.get(plate_shown) or {}).get("generated") is True,
             "subject_role": role if candidate["t"] is not None else None,
             "subject_source": _subject_source(candidate, still_records, role),
             "layout": "subject" if has_matte else "plain",

@@ -15,6 +15,18 @@ test('outputs: a thumbnail that needs a look says so on its picture, and why bes
   await expect(page.getByText('No real frame: a drawn background was used')).toBeVisible();
 });
 
+test('outputs: the words for the upload say what is generated in the video', async ({ page }) => {
+  const text = 'Marked as containing generated media: it has a generated clip and a generated picture in the thumbnail.';
+  await page.route(/\/file\/meta\.json/, (route) => route.fulfill({ json: {
+    snippet: { title: 'Welcome to the sample take', description: 'A short sample.', tags: ['talking head'] },
+    generated: { video: ['clip'], thumbnail: true, text },
+  } }));
+  await page.goto('#/take/sample-take/talking-head/outputs');
+  await page.getByRole('navigation', { name: 'Outputs' }).getByRole('button', { name: /^Title, description, tags/ }).click();
+  await expect(page.getByTestId('generated-media')).toContainText('Generated media');
+  await expect(page.getByText(text)).toBeVisible();
+});
+
 // #29: everything the run made, in one place (mock with the outputs listing and file endpoint: GUI2 asks A1, A4).
 test('outputs: a list of what the run made; the selected one is shown, exported and its link copied', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);

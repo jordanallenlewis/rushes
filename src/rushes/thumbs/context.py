@@ -59,6 +59,7 @@ def broll_frames(broll: dict | None, ingest: dict | None = None, samples: int = 
             stats = frame_stats(rgb)
             score = appeal(stats)
             row = {"insert": name, "file": path, "t": round(at, 3), **stats, "score": round(score, 3)}
+            row["generated"] = bool(span.get("generated"))
             if name not in best or row["score"] > best[name]["score"]:
                 best[name] = row
     return sorted(best.values(), key=lambda row: -row["score"])

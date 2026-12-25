@@ -56,6 +56,34 @@
     },
     "runtime": {
       "type": "number"
+    },
+    "generated": {
+      "description": "What is generated in the video and on its thumbnail (status.containsSyntheticMedia), or that a setting by hand decided, in one plain sentence. Missing when there is nothing to say.",
+      "type": "object",
+      "required": [
+        "video",
+        "thumbnail",
+        "text"
+      ],
+      "properties": {
+        "video": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "picture",
+              "clip",
+              "voice"
+            ]
+          }
+        },
+        "thumbnail": {
+          "type": "boolean"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
     }
   },
   "additionalProperties": true

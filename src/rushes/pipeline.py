@@ -2157,7 +2157,10 @@ def _run(
         out = ex.run()
         ctx.failed = out.failed
         ok = out.ok
-        from . import job_report  # noqa: PLC0415
+        from . import generated_media, job_report  # noqa: PLC0415
+
+        with _still_made_by(ctx, "out/meta.json"):  # the thumbnails came after it: only now is everything known
+            generated_media.finish(ctx)
 
         jobs = not job_report.STAGE_JOBS.keys().isdisjoint(names)
         check = "qa" in names or (jobs and ctx.o("qa.json").exists())

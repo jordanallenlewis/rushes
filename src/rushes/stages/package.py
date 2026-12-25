@@ -319,7 +319,7 @@ def package(ctx: Ctx) -> None:
     status = {
         "privacyStatus": privacy,
         "selfDeclaredMadeForKids": bool(ctx.p("publish.made_for_kids")),
-        "containsSyntheticMedia": bool(ctx.p("publish.synthetic_media")),
+        "containsSyntheticMedia": ctx.p("publish.synthetic_media") is True,  # "auto": rushes.generated_media, after the run
         "embeddable": True,
         "license": "youtube",
     }

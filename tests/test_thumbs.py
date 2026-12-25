@@ -601,6 +601,7 @@ def test_staged_scenes_are_the_default_when_a_scene_generator_runs(ctx_factory, 
     doc = json.loads(ctx.o("thumbnails.json").read_text())
     assert doc["staged"]["used"] and "local:fixed-scene" in doc["staged"]["reason"]
     assert [card["layout"] for card in cards] == ["scene", "before_after", "scene"]
+    assert all(card["generated"] for card in cards)
     assert "distinct real frames" in requests[0]  # the concept step reads the whole video
     scene, pair = cards[0], cards[1]
     assert scene["staged"]["side"] in ("left", "right") and scene["cutout"] is not None  # the real cut-out
@@ -624,6 +625,7 @@ def test_no_concept_keeps_the_frame_and_plate_recipe_and_says_so(ctx_factory, tm
     cards, prompts, _requests, ctx = _staged_run(ctx_factory, tmp_path, monkeypatch, [])
     doc = json.loads(ctx.o("thumbnails.json").read_text())
     assert doc["staged"] == {"used": False, "reason": "no concept: no model tier answered"}
+    assert not any(card["generated"] for card in cards)  # real frames on a drawn background
     assert prompts == [] and all(card["layout"] in ("subject", "plain") for card in cards)
 
 

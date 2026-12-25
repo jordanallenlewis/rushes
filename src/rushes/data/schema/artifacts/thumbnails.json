@@ -17,6 +17,10 @@
           "brief": {"type": "string"},
           "source_t": {"type": ["number", "null"]},
           "subject_role": {"enum": ["main", "cam", null]},
+          "generated": {
+            "description": "Whether a generated picture shows in it (a scene, a background or a frame of a generated clip). A drawn background does not count.",
+            "type": "boolean"
+          },
           "layout": {"enum": ["subject", "plain", "band", "poster", "scene", "before_after"]},
           "text": {"type": "string"},
           "creative": {

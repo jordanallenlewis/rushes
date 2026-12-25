@@ -57,7 +57,8 @@ Alternatives:
 | `package.language` | `"en"` | Default language of the metadata. |
 | `package.title_max` | `100` | Maximum title length. |
 | `publish.privacy` | `"private"` | Written to the status block. |
-| `publish.made_for_kids`, `publish.synthetic_media`, `publish.paid_placement` | `false` | Declarations written to the metadata. |
+| `publish.made_for_kids`, `publish.paid_placement` | `false` | Declarations written to the metadata. |
+| `publish.synthetic_media` | `"auto"` | `auto` marks the video when it has [generated media](#generated-media); `true` or `false` is written as it is. |
 | `publish.publish_at` | `""` | ISO 8601 time for a scheduled publish. |
 | `publish.playlist` | `""` | Playlist id. |
 | `brand_values.links`, `brand_values.credits` | from the brand file | Fill `{links}` and `{credits}`. |
@@ -74,6 +75,12 @@ Alternatives:
 - Log: which server and model wrote the copy, or why the rules title was used.
 
 The stage key holds the resolved local endpoint when `package.llm` is on, so starting a local server re-runs `package`.
+
+## Generated media
+
+Video sites ask whether a video holds generated media. With `publish.synthetic_media = "auto"` Rushes answers by itself: `status.containsSyntheticMedia` is `true` when the finished video shows a generated picture or clip (B-roll, or a drawn scene with made pictures) or has a voice made by `rushes voiceover`, or when the thumbnail that is uploaded (`thumbnail_1.jpg`) shows a generated picture. Music, sound effects, drawn graphics and drawn backgrounds do not count.
+
+`meta.json` `generated.text` says it in one sentence, for example "Marked as containing generated media: it has a generated clip and a generated picture in the thumbnail." The Studio shows it under "Title, description, tags", and `rushes publish --dry-run` prints it. The thumbnails are made after this step, so the runner fills it in when the run ends, and `rushes publish` checks it again.
 
 ## GPU and hardware
 

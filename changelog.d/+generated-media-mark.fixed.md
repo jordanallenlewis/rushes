@@ -1,0 +1,1 @@
+A video with a generated picture, clip or voice, or a generated picture in its thumbnail, is now marked as containing generated media in its upload details by itself. The page with the title and description says so and names what was generated. `publish.synthetic_media` set to `true` or `false` still comes first; the new default is `auto`.
