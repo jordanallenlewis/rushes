@@ -654,6 +654,21 @@ def mem_headroom_bytes(meminfo: str | None = None, proc_cgroup: str | None = Non
     return avail
 
 
+def rss_mb(pids: list[int], proc: str = "/proc") -> float:
+    """The memory these processes hold now, in MB (10^6 bytes); 0 for one that is gone, and where there is no ``/proc``
+    (not Linux)."""
+    kb = 0
+    for pid in pids:
+        try:
+            for line in Path(proc, str(pid), "status").read_text(encoding="utf-8").splitlines():
+                if line.startswith("VmRSS:"):
+                    kb += int(line.split()[1])
+                    break
+        except (OSError, ValueError, IndexError):
+            continue
+    return kb * 1024 / 1e6
+
+
 def _idle_file_cache(stat: Path) -> int:
     """``inactive_file`` bytes of a cgroup's ``memory.stat`` (0 when unreadable)."""
     try:

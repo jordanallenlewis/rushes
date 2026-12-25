@@ -687,7 +687,7 @@ class Events:
         *,
         piece: int | None,
         pieces: int | None,
-        before: int,
+        before: int | Callable[[], int],
         frames: int,
         total: int,
         span: tuple[float, float] = (0.0, 1.0),
@@ -701,8 +701,8 @@ class Events:
         """Open a piece for `tick`: code inside it (an engine's frame loop, an ffmpeg call of render) reports frames
         done in the piece with ``tick(n, image=...)``, and the stage gets ``progress`` (fraction and frames, no
         ``piece``: that field means a piece just finished) at most every ``PIECE_EVERY_S`` and a live ``frame`` at
-        most every ``FRAME_EVERY_S``. ``before`` frames of ``total`` were done before the piece; the stage's fraction
-        runs over ``span``. Without an image a tick's frame comes from ``source`` at ``src_t0 + n / fps`` (a remote
+        most every ``FRAME_EVERY_S``. ``before`` frames of ``total`` were done before the piece (a function: by the pieces
+        beside it, asked at every report); the stage's fraction runs over ``span``. Without an image a tick's frame comes from ``source`` at ``src_t0 + n / fps`` (a remote
         engine's piece), else none. Never changes what the stage computes: reporting only. ``check(n)`` is called at every
         tick; what it raises ends the piece (`rushes.engines.frames.Superseded`)."""
         opened = _Piece(self, piece, pieces, before, frames, total, span, t_out0, fps, kind, source, src_t0)
@@ -880,7 +880,7 @@ class _Piece:
         if n < self.last_n or (not force and (n <= self.last_n or now - self.last < PIECE_EVERY_S)):
             return
         self.last, self.last_n = now, n
-        done = self.before + n
+        done = (self.before() if callable(self.before) else self.before) + n
         lo, hi = self.span
         rate = None
         if self.ready_at is not None and self.ready_n is None:  # the first batch lands with the marker: it is the base

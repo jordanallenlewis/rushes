@@ -31,7 +31,7 @@ from ..fonts import BOLD, INTER_DIR, REGULAR
 from ..hardware import EncoderChoice, mezzanine_encoder, mezzanine_pix_fmt
 from ..media import Colour, audio_streams, count_frames, fps_rational, output_colour, probe, video_stream
 from ..pipeline import MEZZANINE_KEYS, Ctx, StageFailed, mezzanine_writer, stage
-from ..render import fastpath, watermark
+from ..render import fastpath, hwdec, several, watermark
 from ..render.aside import Framing
 from ..render.camera import Seg
 from ..render.compose import (
@@ -146,9 +146,11 @@ def fill_tail(audio: Path, dst: Path) -> Path:
     ramp = round(sr * 0.02)
     air[:ramp] *= np.linspace(0, 1, ramp)[:, None]
     dst.parent.mkdir(parents=True, exist_ok=True)
-    data, sr = sf.read(audio, dtype="float32", always_2d=True)  # r+ refuses WAVs with a LIST (string) header
-    data[start + first :] = tail[first:] + air
-    sf.write(dst, data, sr, subtype=info.subtype, format=info.format)
+    with sf.SoundFile(audio) as f:  # r+ refuses WAVs with a LIST (string) header; copied in blocks: two hours are 3 GB
+        with sf.SoundFile(dst, "w", sr, f.channels, info.subtype, format=info.format) as out:
+            for block in f.blocks(20 * sr, frames=start + first, dtype="float32", always_2d=True):
+                out.write(block)
+            out.write(tail[first:] + air)
     return dst
 
 
@@ -350,7 +352,8 @@ def window_path(
         cam_tail = video_tail_clone_frames(ing, "cam", fps)
         cam = [(p.f0, Source(ing["cam"], max(0, round((p.src0 + co) * f)), p.frames, cam_tail)) for p in pieces if p.frames > 0]
     overlays = load_overlays(ctx)
-    src_pix = video_stream(probe(ing["main"])).get("pix_fmt")
+    vs = video_stream(probe(ing["main"]))
+    src_pix = vs.get("pix_fmt")
     # window parts are always lossless FFV1; render.mezzanine only governs what the pixel stages write
     enc = mezzanine_encoder("ffv1", mezzanine_pix_fmt(src_pix))
     sources = WindowSources(
@@ -418,18 +421,13 @@ def window_path(
             kind="gate_failed",
             detail="Choose a range that includes some of the recording.",
         )
-    parts: list[tuple[Path, int]] = []
-    for i, w in enumerate(windows):
-        dst = rd / f"window_{i:04d}.mkv"
-        before = sum(n for _, n in parts)
-        with ctx.events.piece(piece=i, pieces=len(windows), before=before, frames=w.frames, total=edit_frames, span=(0.0, 0.8)):
-            compose_window(w, sources, ass, enc, dst)  # its ffmpeg reports frames while it runs (render.ff)
-        parts.append((dst, w.frames))
-        ctx.events.frame(
-            dst, t=w.frames / 2 / fps, piece=i, t_out=w.out0 + w.frames / 2 / fps, captioned=ass is not None
-        )  # live, throttled
-        done = sum(n for _, n in parts)  # windows are most of the work; the delivery encode is the last fifth
-        ctx.events.progress(fraction=0.8 * done / max(1, edit_frames), piece=i, pieces=len(windows), frames=done)
+    planned = len(windows)
+    sources.hwdec = hwdec.exact(ctx, [s.path for _, s in base if s.path == ing["main"]] + ([ing["cam"]] if cam else []))
+    read_mb = several.picture_mb(int(vs.get("width") or 1920), int(vs.get("height") or 1080), str(src_pix or "yuv420p"))
+    todo = several.plan(ctx, windows, sources, read_mb)
+    windows = todo.windows  # the long ones in parts
+    # windows are most of the work; the delivery encode is the last fifth
+    parts = several.compose_all(ctx, todo, sources, ass, enc, rd, (0.0, 0.8))
     mix = master_audio(ctx)
     timeline_frames = round(float(edl["runtime"]) * f)
     spans: list[list[int]] = []
@@ -581,7 +579,7 @@ def window_path(
     result = {
         "encoder": used,
         "path": "windows",
-        "windows": len(windows),
+        "windows": planned,
         "overlay_ids": sorted(shown),
         "mix": f"work/{mix.name}",
         "mezzanine": enc.encoder,
@@ -592,6 +590,7 @@ def window_path(
         "intro_frames": intro_frames,
         "tail_pad_frames": tail_n,
         "timeline_intro_frames": timeline_intro_frames,
+        "parts_bytes": sum(p.stat().st_size for p, _ in parts),  # the next run reckons its space with it (workfiles)
         "intro_place": (intro_decision or {}).get("place", "start"),
         "insert_edges": insert_edges,
         "bumper_transition_s": transition_s,

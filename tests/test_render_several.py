@@ -1,0 +1,366 @@
+"""Several windows of a long video at once (#1027): the same frames, in the memory that is free, told in order."""
+
+import os
+import shutil
+import subprocess
+import threading
+import time
+
+import pytest
+
+from rushes import events as E
+from rushes import procs
+from rushes.hardware import mezzanine_encoder, rss_mb
+from rushes.pipeline import Ctx, StageFailed
+from rushes.profiles import load
+from rushes.render import several
+from rushes.render.compose import Source, WindowSources, compose_window
+from rushes.render.windows import Window, split_windows
+
+ffmpeg_only = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg missing")
+W, H, FPS = 160, 90, 30.0
+ENC = mezzanine_encoder("ffv1", "yuv420p")
+
+
+def _ff(*args):
+    subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-y", *map(str, args)], check=True)
+
+
+@pytest.fixture
+def ctx(tmp_path, monkeypatch):
+    c = Ctx(take=tmp_path, outdir=tmp_path / "run", profile=load("talking-head", hardware="cpu"))
+    c.stage = "render"
+    monkeypatch.setattr(Ctx, "compute_threads", lambda self: 4)
+    return c
+
+
+def windows_of(seconds: float, each: float = 1.0) -> list[Window]:
+    n = round(each * FPS)
+    return [Window(a / FPS, (a + n) / FPS, a, a + n, ()) for a in range(0, round(seconds * FPS), n)]
+
+
+def plain(frames: int) -> WindowSources:
+    return WindowSources(FPS, "30/1", W, H, "yuv420p", [(0, Source("take.mp4", 0, frames))])
+
+
+# ----------------------------------------------------------------------------------------------------- the pictures
+@ffmpeg_only
+def test_the_same_edit_gives_the_same_frames(ctx, tmp_path):
+    """Everything a window can hold (a camera move, a dissolve, a graded stretch, a camera inset, a fading card,
+    captions, a held picture) made whole and one by one, and split into parts four at a time."""
+    from rushes.render.camera import Seg
+    from rushes.render.compose import held_runs
+
+    take, cam, card = tmp_path / "take.mp4", tmp_path / "cam.mp4", tmp_path / "card.mkv"
+    _ff("-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=40", "-c:v", "libx264", "-preset", "ultrafast", "-g", "90", take)
+    _ff("-f", "lavfi", "-i", "mandelbrot=s=160x90:r=30", "-t", "40", "-c:v", "libx264", "-preset", "ultrafast", cam)
+    _ff("-f", "lavfi", "-i", "testsrc=s=80x44:r=30:d=6", "-vf", "format=yuva420p", "-c:v", "ffv1", card)
+    ass = tmp_path / "c.ass"
+    lines = [f"Dialogue: 0,0:00:{k:02d}.20,0:00:{k:02d}.90,D,,0,0,0,,{{\\fad(200,200)}}line {k}" for k in range(0, 34, 2)]
+    ass.write_text(
+        "[Script Info]\nPlayResX: 160\nPlayResY: 90\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour\n"
+        "Style: D,Inter,12,&H00FFFFFF\n[Events]\n"
+        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n" + "\n".join(lines),
+        encoding="utf-8",
+    )
+    base = [
+        (0, Source(str(take), 30, 450)),
+        *held_runs(450, str(take), 520, 300, ((40, 90),)),
+        (750, Source(str(take), 900, 270)),
+    ]
+    overlay = {"id": "card", "out0": 8.0, "out1": 14.0, "clip": str(card), "box": {"x": 0.1, "y": 0.1, "w": 0.5, "h": 0.5}}
+    overlay["fade"] = {"in": 0.4, "out": 0.4, "ease": "smooth"}
+    grade = (1.0, 0.9, 0.0, 0.0, 1.0)
+    S = WindowSources(
+        FPS, "30/1", W, H, "yuv420p", base, {"card": overlay}, pre=["eq=contrast=1.1"], match=[(100, 700, grade)],
+        cam=[(0, Source(str(cam), 0, 1020))], pip={"size": 0.3, "margin": 0.02, "corner": "bottom-right"},
+        moves=[Seg(60, 640, 1.0, 1.4, (0.5, 0.5), (0.3, 0.4), "ease-in-out")], dissolves={450: 6, 750: 3},
+    )  # fmt: skip
+    ws = split_windows(34.0, FPS, [overlay])
+    one = several.Plan(ws)
+    many = several.plan(ctx, ws, S, 0.1)
+    assert many.jobs == 4 and len(many.windows) > len(ws) == 3
+    assert sum(w.frames for w in many.windows) == sum(w.frames for w in ws)
+
+    def frames(todo, name):
+        folder = tmp_path / name
+        folder.mkdir()
+        parts = several.compose_all(ctx, todo, S, ass, ENC, folder, (0.0, 0.8))
+        assert [p.name for p, _ in parts] == [f"window_{i:04d}.mkv" for i in range(len(todo.windows))]
+        out = []
+        for p, n in parts:
+            cmd = ["ffmpeg", "-v", "error", "-i", str(p), "-f", "framemd5", "-"]
+            text = subprocess.run(cmd, capture_output=True, text=True, check=True).stdout
+            md5 = [line.split(",")[-1].strip() for line in text.splitlines() if not line.startswith("#")]
+            assert len(md5) == n
+            out += md5
+        return out
+
+    want = frames(one, "one")
+    assert len(set(want)) > 900  # a moving picture, not one still
+    assert frames(many, "many") == want
+
+
+def test_a_filter_that_remembers_pictures_keeps_its_window_whole(ctx):
+    ws = windows_of(60, 60)
+    S = plain(1800)
+    assert len(several.plan(ctx, ws, S, 1.0).windows) == 12
+    S.pre = ["hqdn3d=1.5:1.5:6:6"]
+    assert several.plan(ctx, ws, S, 1.0) == several.Plan(ws, 1, None, 1.0)
+    for chain in ("eq=brightness=t/10:eval=frame", "tmix=3", "[a][b]blend"):
+        S.pre = [chain]
+        assert not several.splittable(S)
+
+
+# ------------------------------------------------------------------------------------------------------- the memory
+class Fake:
+    """Stands in for ``compose_window``: how many run at once, and what each does."""
+
+    def __init__(self, monkeypatch, act=lambda k: time.sleep(0.03)):
+        self.now = self.most = 0
+        self.threads, self.by_start, self.order, self.lock, self.act = set(), [], [], threading.Lock(), act
+        monkeypatch.setattr(several, "compose_window", self)
+
+    def __call__(self, w, sources, ass, enc, dst, *, threads=None):
+        with self.lock:
+            self.now += 1
+            self.most = max(self.most, self.now)
+            self.threads.add(threads)
+            self.by_start.append(threads)
+            self.order.append(w.f0)
+        try:
+            self.act(w)
+        finally:
+            with self.lock:
+                self.now -= 1
+
+
+def run(ctx, ws, tmp_path, read_mb=1.0):
+    todo = several.plan(ctx, ws, plain(ws[-1].f1), read_mb)
+    return todo, several.compose_all(ctx, todo, plain(ws[-1].f1), None, ENC, tmp_path, (0.0, 0.8))
+
+
+def test_as_many_at_once_as_the_step_has_threads(ctx, tmp_path, monkeypatch):
+    fake = Fake(monkeypatch)
+    todo, parts = run(ctx, windows_of(12), tmp_path)
+    assert todo.jobs == fake.most == 4 and fake.by_start[:9] == [2] * 9
+    assert parts == [(tmp_path / f"window_{i:04d}.mkv", 30) for i in range(12)]
+    monkeypatch.setattr(Ctx, "compute_threads", lambda self: 1)
+    fake = Fake(monkeypatch)
+    run(ctx, windows_of(12), tmp_path)
+    assert fake.most == 1 and fake.threads == {None}
+
+
+def test_the_memory_limit_of_the_run_is_kept(ctx, tmp_path, monkeypatch):
+    ws = windows_of(12)
+    need = several.window_mb(ws[0], plain(360), 12.0, 2)
+    ctx.profile.values["hardware.max_memory_gb"] = 2.5 * need / 1000
+    fake = Fake(monkeypatch)
+    todo, _ = run(ctx, ws, tmp_path, read_mb=12.0)
+    assert todo.jobs == fake.most == 2 and min(fake.by_start) == 2
+    ctx.room_gb = lambda: 0.1 * need / 1000  # the stages beside it took the rest: still one, so the run goes on
+    fake = Fake(monkeypatch)
+    run(ctx, ws, tmp_path, read_mb=12.0)
+    assert fake.most == 1 and len(fake.order) == 12
+
+
+def test_no_piece_starts_into_memory_that_is_not_there(ctx, tmp_path, monkeypatch):
+    """Other programs fill the memory while the video is made: fewer run at once, and more again when it is free."""
+    ctx.profile.values["hardware.max_memory_gb"] = 100
+    monkeypatch.setattr(several, "total_ram_gb", lambda: 8.0)
+    monkeypatch.setattr(several, "LOOK_S", 0.01)
+    need = several.window_mb(windows_of(1)[0], plain(30), 1.0, 2)
+    free = {"mb": 512 + 2.5 * need}
+    monkeypatch.setattr(several, "mem_headroom_bytes", lambda: int(free["mb"] * 1e6))
+    fake = Fake(monkeypatch)
+    run(ctx, windows_of(8), tmp_path)
+    assert fake.most == 2
+    free["mb"] = 0
+    fake = Fake(monkeypatch)
+    run(ctx, windows_of(4), tmp_path)
+    assert fake.most == 1 and len(fake.order) == 4
+    free["mb"] = 10_000
+    fake = Fake(monkeypatch)
+    run(ctx, windows_of(8), tmp_path)
+    assert fake.most == 4
+
+
+def test_pieces_that_take_more_than_reckoned_hold_the_next_back(ctx, monkeypatch):
+    ctx.profile.values["hardware.max_memory_gb"] = 1.0
+    monkeypatch.setattr(several, "mem_headroom_bytes", lambda: 10**12)
+    room = several._Room(ctx)
+    group = procs.Group(None)
+    room.running = [several._Job(group, 200.0)]
+    assert room.fits(200.0)
+    monkeypatch.setattr(several, "rss_mb", lambda pids: 600.0)  # three times the reckoning: so will the next one
+    assert not room.fits(200.0)
+    monkeypatch.setattr(several, "rss_mb", lambda pids: 0.0)
+    assert not room.fits(200.0)  # remembered
+
+
+def test_a_piece_the_system_stopped_is_made_again_alone(ctx, tmp_path, monkeypatch):
+    killed = []
+
+    def act(w):
+        time.sleep(0.02)
+        if w.f0 == 60 and not killed:
+            killed.append(w.f0)
+            e = StageFailed("window 60-90 failed:")
+            e.returncode = -9
+            raise e
+        if w.f0 == 60:
+            assert fake.now == 1
+
+    fake = Fake(monkeypatch, act)
+    _, parts = run(ctx, windows_of(8), tmp_path)
+    assert killed and fake.order.count(60) == 2 and len(parts) == 8
+
+
+def test_the_reckoning_covers_what_a_window_takes(ctx, tmp_path):
+    """Against a real ffmpeg, small pictures and many files: never less than it takes, and not several times more."""
+    if shutil.which("ffmpeg") is None or not rss_mb([os.getpid()]):
+        pytest.skip("needs ffmpeg and /proc")
+    take = tmp_path / "take.mp4"
+    _ff("-f", "lavfi", "-i", "testsrc2=s=1280x720:r=30:d=8", "-c:v", "libx264", "-preset", "ultrafast", take)
+    S = WindowSources(FPS, "30/1", 1280, 720, "yuv420p", [(k * 30, Source(str(take), k * 30, 30)) for k in range(8)])
+    w = Window(0.0, 8.0, 0, 240, ())
+    group, peak, over = procs.Group(None), [0.0], threading.Event()
+
+    def watch():
+        while not over.wait(0.01):
+            peak[0] = max(peak[0], rss_mb([p.pid for p in group.alive()]))
+
+    t = threading.Thread(target=watch)
+    t.start()
+    try:
+        with ctx.stage_worker(group):
+            compose_window(w, S, None, ENC, tmp_path / "w.mkv", threads=1)
+    finally:
+        over.set()
+        t.join()
+    reckoned = several.window_mb(w, S, several.picture_mb(1280, 720, "yuv420p"), 1)
+    assert 0.4 * reckoned < peak[0] < 1.1 * reckoned
+
+
+# ------------------------------------------------------------------------------------------- what the user is told
+def test_progress_and_the_live_picture_go_forward(ctx, tmp_path, monkeypatch):
+    """The first window is the slowest: nothing is told out of order, and no figure runs back."""
+    got = []
+    monkeypatch.setattr(E, "PIECE_EVERY_S", 0.0)
+    monkeypatch.setattr(ctx.events, "progress", lambda **k: got.append(("progress", k)))
+    monkeypatch.setattr(ctx.events, "frame", lambda src, **k: got.append(("frame", k)))
+
+    def act(w):
+        for n in (10, 20, 30):
+            time.sleep(0.05 if w.f0 == 0 else 0.005)
+            E.tick(n)
+
+    Fake(monkeypatch, act)
+    run(ctx, windows_of(8), tmp_path)
+    ends = [k for what, k in got if what == "progress" and k.get("piece") is not None]
+    assert [k["piece"] for k in ends] == list(range(8)) and ends[-1]["frames"] == 240
+    assert ends[-1]["fraction"] == pytest.approx(0.8)
+    shown = [k["t_out"] for what, k in got if what == "frame"]
+    assert shown == sorted(shown) and len(shown) == 8
+    inside = [k["frames"] for what, k in got if what == "progress" and k.get("piece") is None]
+    assert max(inside) > 60 and max(inside) <= 240  # the windows beside each other count together
+
+
+def test_a_failed_piece_stops_the_others(ctx, tmp_path, monkeypatch):
+    def act(w):
+        if w.f0 == 30:
+            time.sleep(0.1)
+            raise StageFailed("window 30-60: wrote 29 frames, the plan needs 30", kind="gate_failed")
+        subprocess.run(["sleep", "30"], check=True)
+
+    fake = Fake(monkeypatch, act)
+    t = time.monotonic()
+    with pytest.raises(StageFailed, match="wrote 29 frames"):
+        run(ctx, windows_of(20), tmp_path)
+    assert time.monotonic() - t < 5 and len(fake.order) <= 5
+
+
+def test_an_interrupted_run_stops_every_piece(ctx, tmp_path, monkeypatch):
+    fake = Fake(monkeypatch, lambda w: subprocess.run(["sleep", "30"], check=True))
+    children, failed = procs.Children(), []
+
+    def stage():
+        children.bind()
+        try:
+            run(ctx, windows_of(20), tmp_path)
+        except Exception as e:  # noqa: BLE001
+            failed.append(e)
+
+    t = threading.Thread(target=stage)
+    t.start()
+    while fake.now < 4:
+        time.sleep(0.01)
+    time.sleep(0.1)
+    children.cancel()
+    t.join(5)
+    assert not t.is_alive() and failed and len(fake.order) <= 8
+
+
+def test_the_runner_tells_the_render_what_the_other_steps_leave(ctx):
+    assert ctx.memory_room_gb() > 0
+    ctx.profile.values["hardware.max_memory_gb"] = 7
+    assert ctx.memory_room_gb() == 7
+    ctx.room_gb = lambda: 3.5
+    assert ctx.memory_room_gb() == 3.5
+
+
+# ------------------------------------------------------------------------------------------------ the graphics card
+def _with_a_card(ctx, monkeypatch):
+    monkeypatch.setattr("rushes.render.hwdec.decoder_args", lambda accel, caps: [] if accel == "cpu" else ["-hwaccel", "cuda"])
+    ctx.profile.values["hardware.accel"] = "auto"
+    ctx._caps = {}
+
+
+@ffmpeg_only
+def test_the_card_decodes_only_what_it_decodes_exactly(ctx, tmp_path, monkeypatch):
+    from rushes.render import hwdec
+
+    good, other = tmp_path / "good.mp4", tmp_path / "other.mkv"
+    _ff("-f", "lavfi", "-i", "testsrc2=s=160x90:r=30:d=2", "-pix_fmt", "yuv420p", "-c:v", "libx264", good)
+    _ff("-f", "lavfi", "-i", "testsrc2=s=160x90:r=30:d=2", "-c:v", "ffv1", other)
+    _with_a_card(ctx, monkeypatch)
+    real, asked = hwdec._pictures, []
+
+    def pictures(path, at, pix, args):
+        asked.append((at, bool(args)))
+        return real(path, at, pix, [])
+
+    monkeypatch.setattr(hwdec, "_pictures", pictures)
+    assert hwdec.exact(ctx, [str(good), str(good), str(other)]) == {str(good): (["-hwaccel", "cuda"], "yuv420p")}
+    assert asked == [(0.0, False), (1.0, False), (0.0, True), (1.0, True)]  # the start and the middle, both ways
+    monkeypatch.setattr(hwdec, "_pictures", lambda *a: real(*a[:3], [])[: 3 if not a[3] or a[1] == 0 else 2])
+    assert hwdec.exact(ctx, [str(good)]) == {}  # one picture is missing in the middle
+    monkeypatch.setattr(hwdec, "_pictures", lambda *a: [])
+    assert hwdec.exact(ctx, [str(good)]) == {}  # nothing to compare proves nothing
+    ctx.profile.values["hardware.accel"] = "cpu"
+    monkeypatch.setattr(hwdec, "_pictures", pictures)
+    assert hwdec.exact(ctx, [str(good)]) == {}
+
+
+@ffmpeg_only
+def test_a_window_the_card_fails_is_made_in_software(tmp_path, monkeypatch):
+    from rushes.render import ff
+
+    take = tmp_path / "take.mp4"
+    _ff("-f", "lavfi", "-i", "testsrc2=s=160x90:r=30:d=2", "-pix_fmt", "yuv420p", "-c:v", "libx264", take)
+    base = [(0, Source(str(take), 0, 30)), (30, Source(str(take), 30, 30))]
+    S = WindowSources(FPS, "30/1", W, H, "yuv420p", base, hwdec={str(take): (["-hwaccel", "cuda"], "yuv420p")})
+    real, commands = ff.ffmpeg, []
+
+    def ffmpeg(cmd, **k):
+        cmd = list(map(str, cmd))
+        commands.append(cmd)
+        if len(commands) == 1:
+            graph = (tmp_path / "w.filter").read_text()
+            assert "[0:v]format=yuv420p[base0_sw]" in graph and "[1:v]format=yuv420p[base1_sw]" in graph
+            return subprocess.CompletedProcess(cmd, 1, "", "no device")
+        return real(cmd, **k)
+
+    monkeypatch.setattr(ff, "ffmpeg", ffmpeg)
+    compose_window(Window(0.0, 2.0, 0, 60, ()), S, None, ENC, tmp_path / "w.mkv")
+    assert commands[0].count("cuda") == 2 and "cuda" not in commands[1] and S.hwdec == {}
