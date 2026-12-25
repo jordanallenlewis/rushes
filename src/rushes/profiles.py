@@ -648,6 +648,9 @@ def validate(prof: Profile) -> list[str]:
             bad = [k for k in (e.instance or {}) if k not in (e.schema.get("properties") or {})]
             for k in bad:
                 full = f"{parent}.{k}" if parent else k
+                if parent == "scan" and os.environ.get("RUSHES_AGENT_GUARD") == "1":  # a slip there can be a hidden word
+                    errs.append("scan: a key that is not known; known keys: " + ", ".join(e.schema.get("properties") or {}))
+                    continue
                 known = list((e.schema.get("properties") or {}).keys())
                 hint = difflib.get_close_matches(k, known, n=1)
                 src = prof.source.get(full) or next((s for kk, s in prof.source.items() if kk.startswith(full + ".")), "?")

@@ -35,7 +35,7 @@ rushes run my-take --profile talking-head --to scan        # pieces and chapters
 rushes signoff cut my-take --profile talking-head --note "pieces and chapters ok"
 rushes run my-take --profile talking-head --to camoverlay  # the picture layer
 rushes signoff look my-take --profile talking-head --sample "pieces 2, 7 and 11 at full quality"
-rushes run my-take --profile talking-head --to sfx         # graphics, captions and sound effects
+rushes run my-take --profile talking-head --to captions    # graphics and captions
 rushes signoff package my-take --profile talking-head
 rushes run my-take --profile talking-head                  # the render starts
 ```
@@ -67,7 +67,7 @@ group just signed, or null) and `groups`, one entry per sign-off with `state` (`
 |---|---|---|
 | `cut` | ingest, analyze, transcribe, retakes, plan, cut, scan | the kept pieces, their order and the chapters (scan is included because its redactions rewrite the EDL) |
 | `look` | picture, audio, matte, skin, bokeh, camoverlay | look and sound: grade, the mix, matte, skin, bokeh and the camera overlay, judged on a sample |
-| `package` | graphics, chapterstrip, scenes, spokentype, captions, sfx | graphics and captions as they will be burned in, and the sound effects on them |
+| `package` | graphics, chapterstrip, scenes, spokentype, captions | graphics and captions as they will be burned in |
 
 A stage that is skipped (`stages.skip`) is approved as skipped. A stage that has not finished cannot be signed: the
 error tells you how far to run.
@@ -75,8 +75,9 @@ error tells you how far to run.
 Title and description drafts (the `package` stage) and thumbnails are made after the master, because they read the
 QA report and each other. They cannot hold the render that makes them, so the package sign-off records their keys
 when they exist and `status` lists them under `drafts_changed` when they change, without blocking anything. Render
-settings, QA and shorts are not part of any sign-off; only an agent session waits with its shorts until the edit is signed.
-A package sign-off from before the sound effects were part of it still counts for your own runs. An agent asks you to sign it again.
+settings, QA and shorts are not part of any sign-off of yours. An [agent program](mcp.md) is held more strictly: it may only make the
+video and the vertical cuts exactly as they were when you signed the package, with the same settings, inserts, moves, sound effects and
+blurred areas. A package sign-off from an older Rushes does not say those, so an agent asks you to sign it again.
 
 The audio stage checks the mix against the QA loudness thresholds, so its key holds `qa.loudness_tolerance`,
 `qa.max_true_peak`, `qa.min_crest`, `qa.max_limiter_share`, `qa.max_pause_floor` and `qa.warn_only`: changing one of

@@ -185,8 +185,9 @@ def hidden_words(takes: list[Path], styles: Iterable[str] = ()) -> list[str]:
 
     names = set(styles)
     for take in takes:
-        with contextlib.suppress(OSError):
-            names |= {p.name for p in (take / "_rushes").iterdir() if p.is_dir() and not p.name.startswith((".", "_"))}
+        for folder in (take / "_rushes", take / "_rushes" / ".trash"):  # a project in the trash hides its words still
+            with contextlib.suppress(OSError):
+                names |= {p.name.partition("~")[0] for p in folder.iterdir() if p.is_dir()}
     out: list[str] = []
     with _agent_env():
         os.environ.pop("RUSHES_AGENT_GUARD", None)  # only read here: a style an agent may not run hides its words too
@@ -195,6 +196,33 @@ def hidden_words(takes: list[Path], styles: Iterable[str] = ()) -> list[str]:
                 words = profiles.load(name, validate_it=False).get("scan.words")
                 out += [words] if isinstance(words, str) else [w for w in words or [] if isinstance(w, str)]
     return list(dict.fromkeys(w for w in out if w.strip()))
+
+
+def hide_text(value: Any, words: list[str]) -> Any:
+    """``value`` with these words blanked in every string, whatever setting or message holds them."""
+    if not words:
+        return value
+    if isinstance(value, dict):
+        return {k: hide_text(v, words) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [hide_text(v, words) for v in value]
+    if not isinstance(value, str):
+        return value
+    each = "|".join(re.escape(w.strip()) for w in sorted(words, key=len, reverse=True))
+    return re.sub(rf"(?<!\w)(?:{each})(?!\w)", HIDDEN, value, flags=re.I)
+
+
+def hide_in_style(env: dict, args: dict) -> dict:
+    """An answer about styles, or an error of one, without the words the styles of the call hide."""
+    from .. import profiles  # noqa: PLC0415
+
+    words: list[str] = []
+    for name in {str(args[k]) for k in ("name", "extends", "profile") if k in args}:
+        with contextlib.suppress(profiles.ProfileError, OSError, ValueError):  # not to be read: its error names no value
+            words += hidden_words([], {name})
+    err = env.get("error")
+    said = {k: hide_text(v, words) if k in ("message", "fix") else v for k, v in err.items()} if isinstance(err, dict) else err
+    return {**env, "data": hide_text(env.get("data"), words), "warnings": hide_text(env.get("warnings"), words), "error": said}
 
 
 def hide_names(env: dict, root: Path) -> dict:

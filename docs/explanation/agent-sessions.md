@@ -79,7 +79,7 @@ Nothing goes round a sign-off: `rushes run --no-signoff` is not a tool, and what
 signatures count and are shown, and which finished video an agent may put in place. So an agent that is no longer allowed to
 sign is refused at once, and what it signed before no longer counts. A finished video counts as signed only for the steps it
 was made from: where the sign-offs are yours, an agent goes back to no version, restores no project and brings back no kept
-result that you did not sign, and it cannot write into a folder inside your project either. What an agent asks for itself
+result that you did not sign, makes none with other settings, and names no folder inside a project as its run folder. What an agent asks for itself
 (`hands_on`) holds its own runs, never yours.
 
 ## What the agent's model sees
@@ -117,7 +117,7 @@ result names the files and the reason, and holds no picture.
 - Claude Code started by `rushes agent` has no built-in tools, but your own user-level hooks still run. If you add
   `rushes mcp` to an interactive session, that session has its usual file and shell tools.
 - An agent that runs `rushes ... --json` in a shell gets no check at all.
-- `scan.words` belong to a style. An agent that works on recordings you never used with that style does not know them.
+- `scan.words` belong to a style. An agent that works on recordings you never used with that style does not know them. Neither does one after the project with that style is gone from the trash.
 - The detectors find patterns, not meaning: a clean transcript goes to the model as it is. So do your prompt, file and
   folder names, and your profile settings (except `scan.words`).
 

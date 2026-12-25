@@ -326,7 +326,6 @@ def cmd_eval(args: argparse.Namespace) -> int:
 
 
 def cmd_draft(args: argparse.Namespace) -> int:
-    from . import signoff  # noqa: PLC0415
     from .draft import DEFAULT_HEIGHT, run_draft  # noqa: PLC0415
     from .pipeline import Ctx  # noqa: PLC0415
 
@@ -340,7 +339,7 @@ def cmd_draft(args: argparse.Namespace) -> int:
     for w in style_warnings(prof):
         log(f"profile warning: {w}")
     outdir = _outdir(take, prof.name, args.out)
-    signoff.settle_request(take, outdir, prof)
+    _whose_project(take, outdir, prof)
     ctx = Ctx(take=take, outdir=outdir, profile=prof)
     try:
         rec = run_draft(ctx, int(getattr(args, "height", None) or DEFAULT_HEIGHT), bool(args.force))
@@ -2838,7 +2837,7 @@ def cmd_version(args: argparse.Namespace) -> int:
 
     def about(n: int) -> dict:
         """Whether this version has every sign-off, and whether who asks may put it back."""
-        steps = next((t.get("keys") or {} for t in history.load(run)["turns"] if t["n"] == n), {})
+        steps = agent_rights.version_steps(next((t for t in history.load(run)["turns"] if t["n"] == n), {}))
         return {
             "signed": agent_rights.signed(run, take, prof, steps),
             "may_go_back": agent_rights.may_put(run, take, prof, steps),

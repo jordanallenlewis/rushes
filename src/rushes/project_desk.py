@@ -110,14 +110,16 @@ def check_restore(take: Path, trash_id: str) -> None:
     from . import agent_rights, profiles  # noqa: PLC0415
 
     run = Path(take) / "_rushes" / projects.TRASH_DIR / str(trash_id)
-    if not agent_rights.origin.guarded() or run.parent.name != projects.TRASH_DIR or not (run / "out" / "master.mp4").is_file():
+    if not agent_rights.origin.guarded() or run.parent.name != projects.TRASH_DIR:
         return
     name = run.name.partition("~")[0]
     try:
         prof: Any = profiles.load(name, validate_it=False)
     except profiles.ProfileError:
         prof = name
-    agent_rights.check_video(run, take, prof, agent_rights.video_steps(run), "bring this project back")
+    agent_rights.check_video(
+        run, take, prof, [agent_rights.video_steps(run, take, k) for k in ("main", "vertical")], "bring this project back"
+    )
 
 
 # ------------------------------------------------------------------------------------------------------ where it stands

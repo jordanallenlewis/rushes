@@ -258,6 +258,8 @@ STYLE_TOOLS = {  # every call about a style that reads one
         '[scan]\nwords = [["bluebird"]]\n',
         '[scan.words]\na = "bluebird"\n',
         'scan = "bluebird"\n',
+        "[scan]\nbluebird = 1\n",
+        'locks = ["bluebird"]\n[scan]\nwords = ["bluebird"]\n[brand_values]\nname = "Bluebird"\n',
         'locks = ["scan.words", "cut.max_pause"]\n[scan]\nwords = ["bluebird"]\n',
     ],
 )
@@ -306,6 +308,9 @@ def test_a_word_hidden_in_one_style_of_a_recording_is_hidden_in_all(tmp_path, mo
     (take / "_rushes" / "mine").mkdir()
     env = _call(tmp_path, "rushes_status")
     assert _withheld(env, "sentence 0 (scan.words)") and "bluebird" not in json.dumps(env).lower()
+    (take / "_rushes" / ".trash").mkdir()  # an agent may put it there
+    (take / "_rushes" / "mine").rename(take / "_rushes" / ".trash" / "mine~20260101T000000")
+    assert _withheld(_call(tmp_path, "rushes_status"), "sentence 0 (scan.words)")
 
 
 def test_a_project_whose_name_is_hidden_is_not_listed(tmp_path, monkeypatch):

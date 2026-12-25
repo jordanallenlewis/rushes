@@ -511,6 +511,8 @@ def call_tool(
     except RushesError as e:  # nothing ran: the message is about the agent's own arguments
         return envelope(short(tool), False, {}, e)
     env = gate.hide_words(sendable(_run_child(argv, root, timeout, on_start, TOOLS[tool].stdin(a))))
+    if tool in gate.NO_TAKE or (env.get("error") or {}).get("kind") == "profile_invalid":
+        env = gate.hide_in_style(env, a)
     if tool in gate.NAMES:
         env = _without_hidden_names(env, root)
     if isinstance(env.get("data"), dict):

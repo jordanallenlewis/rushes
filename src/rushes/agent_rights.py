@@ -26,6 +26,8 @@ Invariants:
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 from pathlib import Path
 from typing import Any
@@ -185,23 +187,53 @@ def hands_on_fits(prof: Any) -> bool:
 
 
 # ------------------------------------------------------------------------------------------ which video is a signed one
-def _main(run: Path) -> list[int] | None:
-    try:
-        st = (Path(run) / "out" / "master.mp4").stat()
-    except OSError:
-        return None
-    return [st.st_size, st.st_mtime_ns]
+_NOT_IN_IT = ("thumbnails.", "package.", "hardware.", "qa.")  # settings that change no picture and no sound of a video
 
 
-def _last_turn(run: Path) -> dict[str, Any]:
+def steps(run: Path, take: Path | None, values: dict[str, Any] | None = None) -> dict[str, str | None]:
+    """What the last run made, step by step (``signoff.fingerprints``), and what else makes a video of it
+    (``signoff.BESIDE``). ``values``: the settings of the run that asks, else those of the last run."""
+    from . import signoff  # noqa: PLC0415
+    from .setkeys import SAFE_SET_KEYS  # noqa: PLC0415
+
+    state, stages, out = recorded(run, "state.json"), _stages(run), {}
+    for n in ("broll", "cards", "layout", "moves"):
+        s = stages.get(n) or {}
+        out[n] = (
+            str(s["key"]) if s.get("status") == "done" and s.get("key") else "skipped" if s.get("status") == "skipped" else None
+        )
+    # by what was placed: the key of the step also depends on which other steps a run has
+    out["effects"] = _digest(recorded(run, "work/sfx.json").get("events") or [])
+    now = state.get("profile_values") if values is None else values
+    now = now if isinstance(now, dict) else {}
+    out["settings"] = _digest({k: now.get(k) for k in SAFE_SET_KEYS if not k.startswith(_NOT_IN_IT)})
+    out["redactions"] = _digest(recorded(take, "edits.json").get("redact") or [] if take else [])
+    return {**signoff.fingerprints(stages), **out}
+
+
+def _digest(value: Any) -> str:
+    return hashlib.sha256(json.dumps(value, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def _turns(run: Path) -> list[dict[str, Any]]:
     turns = recorded(run, "history.json").get("turns")
-    return turns[-1] if isinstance(turns, list) and turns and isinstance(turns[-1], dict) else {}
+    return [t for t in turns if isinstance(t, dict)] if isinstance(turns, list) else []
 
 
-def _is_its_video(run: Path, turn: dict[str, Any]) -> bool:
-    """Whether the finished video that is in place is the one of this version."""
-    cards = [c for c in turn.get("outputs") or [] if isinstance(c, dict) and c.get("kind") == "main"]
-    return bool(cards) and cards[0].get("stamp") is not None and cards[0]["stamp"] == _main(run)
+def _stamps(run: Path, kind: str) -> list:
+    """The files of this kind that are in place: the finished video, or the vertical cuts."""
+    out = []
+    for p in sorted((Path(run) / "out").glob("master.mp4" if kind == "main" else "short_*.mp4")):
+        if not p.name.endswith(".part.mp4"):
+            st = p.stat()
+            out.append([f"out/{p.name}", [st.st_size, st.st_mtime_ns]])
+    return out
+
+
+def _is_in_place(run: Path, turn: dict[str, Any], kind: str = "main") -> bool:
+    """Whether what is in place of this kind is what this version has."""
+    cards = [[c.get("path"), c.get("stamp")] for c in turn.get("outputs") or [] if isinstance(c, dict) and c.get("kind") == kind]
+    return bool(cards) and sorted(cards, key=str) == sorted(_stamps(run, kind), key=str)
 
 
 def _made_after(stages: dict[str, Any], at: str) -> bool:
@@ -214,52 +246,70 @@ def _made_after(stages: dict[str, Any], at: str) -> bool:
 
 def _stages(run: Path) -> dict[str, Any]:
     got = recorded(run, "state.json").get("stages")
-    return got if isinstance(got, dict) else {}
+    return {n: s for n, s in got.items() if isinstance(s, dict)} if isinstance(got, dict) else {}
 
 
-def video_steps(run: Path) -> dict[str, str]:
-    """The steps the finished video in place was made from, each with its key: what a sign-off of this video covers.
-    Empty when nobody can say (a version of an older Rushes, a file put there by hand)."""
-    from . import signoff  # noqa: PLC0415
-
-    turn = _last_turn(run)
-    if _is_its_video(run, turn) and ("keys" in turn or "reverted_to" in turn):
-        return turn.get("keys") or {}
+def video_steps(run: Path, take: Path | None = None, kind: str = "main") -> dict[str, str] | None:
+    """The steps the finished video in place was made from, each with its key: what a sign-off of this video covers
+    (``kind`` vertical: the same of the vertical cuts). Empty when nobody can say (a version of an older Rushes, a file put
+    there by hand); None: there is none."""
+    if not _stamps(run, kind):
+        return None
+    turn = (_turns(run) or [{}])[-1]
+    field = "keys" if kind == "main" else "cut_keys"
+    if _is_in_place(run, turn, kind) and (field in turn or "reverted_to" in turn):
+        return turn.get(field) or {}
     stages = _stages(run)
-    made = stages.get(signoff.GATED_STAGE) or {}
+    made = stages.get("render" if kind == "main" else "shorts") or {}
     if made.get("status") != "done" or _made_after(stages, str(made.get("at") or "")):
         return {}
-    return {n: k for n, k in signoff.fingerprints(stages).items() if k}
+    return {n: k for n, k in steps(run, take).items() if k}
 
 
 def put_back_steps(run: Path) -> dict[str, str] | None:
     """After somebody went back to an earlier version: the steps of the video that is there, until a step is made anew.
     None: nobody did, so what the last run made is what there is to sign."""
-    turn, stages = _last_turn(run), _stages(run)
-    if not turn.get("reverted_to") or not _is_its_video(run, turn):
+    turns, stages = _turns(run), _stages(run)
+    if not turns or not _is_in_place(run, turns[-1]):
         return None
-    at = str(turn.get("at") or "")
-    if _made_after(stages, at) or str((stages.get("render") or {}).get("at") or "") > at:
-        return None
-    return turn.get("keys") or {}
+    same = lambda t: [c.get("stamp") for c in t.get("outputs") or [] if c.get("kind") == "main"]  # noqa: E731
+    for turn in reversed(turns):  # new thumbnails or vertical cuts since then are versions with the same video
+        if same(turn) != same(turns[-1]):
+            return None
+        if turn.get("reverted_to"):
+            at = str(turn.get("at") or "")
+            if _made_after(stages, at) or str((stages.get("render") or {}).get("at") or "") > at:
+                return None
+            return turn.get("keys") or {}
+    return None
 
 
-def signed(run: Path, take: Path, prof: Any, steps: dict[str, str]) -> bool:
-    """Whether a video made from ``steps`` has every sign-off, each one of those that count here."""
+def version_steps(turn: dict[str, Any]) -> list[dict[str, str] | None]:
+    """The steps of each video a version has: the main cut, the vertical cuts."""
+    kinds = {c.get("kind") for c in turn.get("outputs") or []}
+    return [turn.get(field) or {} if kind in kinds else None for kind, field in (("main", "keys"), ("vertical", "cut_keys"))]
+
+
+def signed(run: Path, take: Path, prof: Any, videos: list[dict[str, str] | None]) -> bool:
+    """Whether every one of these videos, each given by its steps, has every sign-off that counts here (None: no video)."""
     from . import signoff  # noqa: PLC0415
 
-    doc = signoff.count(signoff.load(run), agents=agents(run, take, prof))
-    return bool(steps) and all(r["state"] == "signed" for r in signoff.group_status(doc, steps))
+    try:
+        doc = signoff.count(signoff.load(run), agents=agents(run, take, prof))
+    except RushesError:
+        return False  # a damaged record says nothing
+    made = [v for v in videos if v is not None]
+    return all(v and all(r["state"] == "signed" for r in signoff.group_status(doc, v)) for v in made)
 
 
-def may_put(run: Path, take: Path, prof: Any, steps: dict[str, str]) -> bool:
-    """Whether this session may put a video made from ``steps`` in place: a person always, an agent where the sign-offs are
-    not the person's, and a signed one."""
-    return not origin.guarded() or not persons(take, prof, run) or signed(run, take, prof, steps)
+def may_put(run: Path, take: Path, prof: Any, videos: list[dict[str, str] | None]) -> bool:
+    """Whether this session may put these videos in place: a person always, an agent where the sign-offs are not the
+    person's, and signed ones."""
+    return not origin.guarded() or not persons(take, prof, run) or signed(run, take, prof, videos)
 
 
-def check_video(run: Path, take: Path, prof: Any, steps: dict[str, str], what: str) -> None:
-    if not may_put(run, take, prof, steps):
+def check_video(run: Path, take: Path, prof: Any, videos: list[dict[str, str] | None], what: str) -> None:
+    if not may_put(run, take, prof, videos):
         raise RushesError(
             "usage",
             f"an agent cannot {what}: the sign-offs are the person's here, and they did not sign that video",

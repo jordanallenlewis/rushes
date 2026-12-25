@@ -286,33 +286,98 @@ def test_what_was_signed_before_counts_when_it_comes_back(desk):
     assert desk.signed_by()[-1] == "stale"
 
 
-def test_other_sound_effects_are_another_video(desk, monkeypatch):
-    """The last step before the video that an agent can set is covered by the sign-offs as well."""
-    assert "sfx" in signoff.GROUPS["package"]
+def _state(desk, **stages) -> None:
+    path = desk.run / "state.json"
+    state = json.loads(path.read_text())
+    for name, key in stages.items():
+        state["stages"][name]["key"] = key
+    path.write_text(json.dumps(state))
+
+
+@pytest.mark.parametrize("stage", ["render", "shorts"])
+@pytest.mark.parametrize(
+    "change", ["render.upscale", "captions.burn", "shorts", "broll", "cards", "layout", "moves", "effects", "redactions"]
+)
+def test_an_agent_makes_exactly_what_was_signed(three, monkeypatch, stage, change):
+    """No step the sign-offs name is different: a setting only the last step reads, one step run by itself, a blurred area."""
+    _as_agent(monkeypatch)
+    flags = {"captions.burn": ["--set=captions.burn=false"], "shorts": ["--set=shorts.min_s=3"]}
+    flags["render.upscale"] = [f"--set=render.upscale={str(not load('talking-head').get('render.upscale')).lower()}"]
+    assert three.render(only=stage) == "done"
+    if change in ("broll", "cards", "layout", "moves"):
+        _state(three, **{change: "another"})
+    elif change == "effects":
+        (three.run / "work").mkdir(exist_ok=True)
+        (three.run / "work" / "sfx.json").write_text('{"events": [{"t": 1}]}')
+    elif change == "redactions":
+        (three.take / "edits.json").write_text(
+            '{"schema": "rushes.edits/2", "redact": [{"rush": "main", "t0": 0, "t1": 1, "x": 0, "y": 0, "w": 0.5, "h": 0.5}]}'
+        )
+    assert three.render(*flags.get(change, []), only=stage) == "held"
+    assert three.show()["signoff"][-1]["state"] == "stale"
+    _as_agent(monkeypatch, False)
+    if change != "redactions":
+        assert three.signed_by() == ["person"] * 3 and three.render(ASK) == "done"  # a person is held for none of it
+
+
+def test_the_other_steps_of_a_run_hold_nobody(desk):
+    """The key of the sound effects depends on whether the check runs too; the documented order signs once."""
     desk.sign()
-    state = json.loads((desk.run / "state.json").read_text())
-    state["stages"]["sfx"]["key"] = "more of them"
-    (desk.run / "state.json").write_text(json.dumps(state))
-    assert desk.render(ASK) == "held"
+    _state(desk, sfx="another key, the same sounds")
+    assert desk.render(ASK) == "done"
 
 
-def test_a_sign_off_of_before_that_names_no_sound_effects(desk, monkeypatch):
+def test_a_sign_off_of_an_older_rushes(desk, monkeypatch):
     """It counts for the person as it did. An agent session cannot know what it was given for, and asks again."""
     desk.sign()
     doc = signoff.load(desk.run)
-    del doc["signoffs"]["package"]["stages"]["sfx"]
+    del doc["signoffs"]["package"]["beside"]
     signoff.save(desk.run, doc)
     assert desk.signed_by() == ["person"] * 3 and desk.render(ASK) == "done"
     _as_agent(monkeypatch)
-    desk.captions("k-captions")
-    assert desk.signed_by()[-1] == "unsigned" and desk.render() == "held"
+    assert desk.signed_by()[-1] == "stale" and desk.render() == "held"
+
+
+def test_new_thumbnails_after_a_revert_sign_nothing(three):
+    assert three.revert(2)["ok"]
+    (three.run / "out" / "thumbnail_1.jpg").write_bytes(b"x")
+    assert history.record(three.run, three.take)["n"] == 5
+    assert three.signed_by()[-1] == "stale" and not keep_style.accepted(
+        Ctx(take=three.take, outdir=three.run, profile=load("talking-head"))
+    )
+
+
+def test_a_version_is_signed_with_its_vertical_cuts(three, monkeypatch):
+    """The signed video with a vertical cut of an unsigned edit: neither back from the versions nor from the trash."""
+    short = three.run / "out" / "short_1.mp4"
+    short.write_text("of another edit")
+    (three.run / "out" / "shorts.json").write_text('{"items": [{"file": "short_1.mp4", "dur": 5.0}]}')
+    state = json.loads((three.run / "state.json").read_text())
+    state["stages"]["shorts"]["status"] = "failed"
+    (three.run / "state.json").write_text(json.dumps(state))
+    assert history.record(three.run, three.take)["cut_keys"] == {}
+    three.revert(3)
+    _as_agent(monkeypatch)
+    assert not three.revert(4)["ok"] and three.revert(3)["ok"]
+    _as_agent(monkeypatch, False)
+    assert three.revert(4)["ok"]
+    (three.run / "out" / "master.mp4").unlink()
+    _as_agent(monkeypatch)
+    away = three.cli("project", "delete", str(three.take), "-p", "talking-head")["data"]["projects"][0]["trash_id"]
+    assert not three.cli("project", "restore", str(three.take), "--id", away)["ok"]
+
+
+def test_a_damaged_record_hides_no_version(three):
+    (three.run / "signoff.json").write_text("{")
+    rows = three.cli("version", "list", str(three.take))["data"]["versions"]
+    assert len(rows) == 3 and not any(v["signed"] for v in rows)
 
 
 def test_signing_takes_nothing_out_of_the_record(desk, monkeypatch):
     """What does not count for an agent session stays there for the person."""
     desk.sign()
     doc = signoff.load(desk.run)
-    del doc["signoffs"]["package"]["stages"]["sfx"]
+    del doc["signoffs"]["package"]["beside"]
     signoff.save(desk.run, doc)
     state = json.loads((desk.run / "state.json").read_text())
     state["stages"]["cut"]["key"] = "another cut"

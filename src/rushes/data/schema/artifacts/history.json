@@ -146,6 +146,13 @@
               "type": "string"
             }
           },
+          "cut_keys": {
+            "type": "object",
+            "description": "the same for the vertical cuts: the steps they were made from, each with its key: which sign-offs cover this version. Empty: not known.",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
           "reverted_to": {
             "type": "integer",
             "minimum": 1,

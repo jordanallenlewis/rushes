@@ -45,10 +45,12 @@ GROUPS: dict[str, tuple[str, ...]] = {
     # look and sound: grade/picture plan, the mix (audio; its key holds the qa loudness thresholds it checks), matte,
     # skin, bokeh, camera overlay
     "look": ("picture", "audio", "matte", "skin", "bokeh", "camoverlay"),
-    # what is packaged before the master: graphics, the chapter strip, captions and the sound effects on them
-    "package": ("graphics", "chapterstrip", "scenes", "spokentype", "captions", "sfx"),
+    # what is packaged before the master: graphics, the chapter strip and captions
+    "package": ("graphics", "chapterstrip", "scenes", "spokentype", "captions"),
 }
-ADDED = frozenset({"sfx"})  # covered since later: a sign-off of before that does not name it still counts for a person
+# What else makes the video. It is noted with the last sign-off (``beside``) and holds only an agent session, which has to
+# make exactly what was signed: the other steps, the sound effects, the settings and the blurred areas (``agent_rights.steps``).
+BESIDE: tuple[str, ...] = ("broll", "cards", "layout", "moves", "effects", "settings", "redactions")
 DRAFTS: dict[str, tuple[str, ...]] = {"package": ("package", "thumbnails")}  # after the master: recorded, not gating
 GATED_STAGE = "render"
 VIDEOS = ("render", "shorts")  # what an agent session makes only when it is signed; a person's sign-off holds the first
@@ -103,22 +105,23 @@ def fingerprints(stages: dict) -> dict[str, str | None]:
     return out
 
 
-def _differs(rec: dict, group: str, fps: dict) -> list[str]:
-    signed = rec.get("stages") or {}
-    return [n for n in GROUPS[group] if signed.get(n) != fps.get(n) and (n in signed or n not in ADDED)]
+def _differs(rec: dict, group: str, fps: dict, strict: bool = False) -> list[str]:
+    signed, beside = rec.get("stages") or {}, rec.get("beside") or {}
+    more = [n for n in BESIDE if beside.get(n) != fps.get(n)] if strict and group == ORDER[-1] else []
+    return [*(n for n in GROUPS[group] if signed.get(n) != fps.get(n)), *more]
 
 
 def _one(doc: dict, group: str, fps: dict) -> dict:
     """The sign-off that is for these keys, else the newest one with what changed since."""
-    stages, rec = GROUPS[group], (doc.get("signoffs") or {}).get(group)
-    if not rec or _differs(rec, group, fps):
+    stages, rec, strict = GROUPS[group], (doc.get("signoffs") or {}).get(group), bool(doc.get("strict"))
+    if not rec or _differs(rec, group, fps, strict):
         before = [r for r in doc.get("earlier") or [] if r.get("group") == group]
-        rec = next((r for r in reversed(before) if not _differs(r, group, fps)), rec)
+        rec = next((r for r in reversed(before) if not _differs(r, group, fps, strict)), rec)
     missing = [n for n in stages if fps.get(n) is None]
     row: dict[str, Any] = {"group": group, "stages": list(stages), "missing": missing}
     if not rec:
         return {**row, "state": "unsigned", "changed": [], "drafts_changed": [], "at": None, "by": None, "note": "", "sample": ""}
-    changed = _differs(rec, group, fps)
+    changed = _differs(rec, group, fps, strict)
     drafts = rec.get("drafts") or {}
     drafts_changed = [n for n in DRAFTS.get(group, ()) if n in drafts and drafts[n] != fps.get(n)]
     return {
@@ -192,19 +195,19 @@ def sign(
         "sample": sample,
         "rushes": __version__,
     }
+    if group == ORDER[-1] and (beside := {n: fps[n] for n in BESIDE if fps.get(n)}):
+        rec["beside"] = beside
     if leave:
         rec["leave"] = True  # an agent, with the person's leave to sign for them
     if review_pack:
         rec["review_pack"] = review_pack
     doc = doc if record is None else record  # what does not count for this session is not taken away
     old = (doc.get("signoffs") or {}).get(group)
+    same = lambda a, b: all(a.get(k) == b.get(k) for k in ("group", "stages", "beside"))  # noqa: E731
     out = {**doc, "signoffs": {**(doc.get("signoffs") or {}), group: rec}}
-    if old and old.get("stages") != rec["stages"]:  # it stays good for the video it was given for
-        kept = [
-            r
-            for r in doc.get("earlier") or []
-            if (r.get("group"), r.get("stages")) not in ((group, s["stages"]) for s in (old, rec))
-        ]
+    out.pop("strict", None)
+    if old and not same({**old, "group": group}, {**rec, "group": group}):  # it stays good for the video it was given for
+        kept = [r for r in doc.get("earlier") or [] if not any(same(r, {**s, "group": group}) for s in (old, rec))]
         out["earlier"] = [*kept, {**old, "group": group}][-EARLIER_MAX:]
     out["history"] = [*(doc.get("history") or []), {"at": at, "group": group, "action": "sign", "by": by}][-HISTORY_MAX:]
     return out
@@ -362,15 +365,10 @@ def count(doc: dict, *, agents: bool) -> dict:
 
     if agents:
         return doc
-    session = agent_rights.origin.guarded()
-
-    def good(group: str, r: dict) -> bool:
-        if session and any(n not in (r.get("stages") or {}) for n in ADDED.intersection(GROUPS[group])):
-            return False  # nobody can say whether the person signed what this session would make now
-        return r.get("by") != agent_rights.origin.AGENT or bool(r.get("leave"))
-
-    out = {**doc, "signoffs": {g: r for g, r in (doc.get("signoffs") or {}).items() if good(g, r)}}
-    return out | ({"earlier": [r for r in doc["earlier"] if good(r["group"], r)]} if doc.get("earlier") else {})
+    good = lambda r: r.get("by") != agent_rights.origin.AGENT or bool(r.get("leave"))  # noqa: E731
+    out = {**doc, "signoffs": {g: r for g, r in (doc.get("signoffs") or {}).items() if good(r)}}
+    out["earlier"] = [r for r in doc.get("earlier") or [] if good(r)]
+    return out | ({"strict": True} if agent_rights.origin.guarded() else {})  # it makes exactly what was signed (``BESIDE``)
 
 
 def counted(ctx: Ctx, doc: dict) -> dict:
@@ -385,22 +383,22 @@ def standing(ctx: Ctx, doc: dict | None = None) -> tuple[dict, list[dict]]:
     """``(keys, rows)`` of what there is to sign now: the edit as the last run made it, or after somebody went back to an
     earlier version the steps of that one. What was signed for another version is never shown beside it."""
     from . import agent_rights  # noqa: PLC0415
-    from .pipeline import load_state  # noqa: PLC0415
 
     back = agent_rights.put_back_steps(ctx.outdir)
     doc = counted(ctx, load(ctx.outdir)) if doc is None else doc
     if back is None:
-        fps = fingerprints(load_state(ctx)["stages"])
+        fps = agent_rights.steps(ctx.outdir, ctx.take)
         return fps, group_status(doc, fps)
-    fps = {n: back.get(n) for g in ORDER for n in (*GROUPS[g], *DRAFTS.get(g, ()))}
+    fps = {**fingerprints({}), **back}
     return fps, group_status(doc if back else {}, fps)
 
 
 def holding(ctx: Ctx) -> list[dict]:
     """The sign-offs that are not signed for the current stage keys (enforcement and ``--no-signoff`` aside)."""
-    from .pipeline import load_state  # noqa: PLC0415
+    from . import agent_rights  # noqa: PLC0415
 
-    rows = group_status(counted(ctx, load(ctx.outdir)), fingerprints(load_state(ctx)["stages"]))
+    now = agent_rights.steps(ctx.outdir, ctx.take, ctx.profile.values)
+    rows = group_status(counted(ctx, load(ctx.outdir)), now)
     return [r for r in rows if r["state"] != "signed"]
 
 

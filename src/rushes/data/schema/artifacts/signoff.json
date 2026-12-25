@@ -71,6 +71,13 @@
           },
           "rushes": {
             "type": "string"
+          },
+          "beside": {
+            "type": "object",
+            "description": "package only: what else the video was made from when it was signed (other steps, sound effects, settings, blurred areas). An agent session makes only exactly that; it never holds a person.",
+            "additionalProperties": {
+              "type": "string"
+            }
           }
         },
         "additionalProperties": false
@@ -138,6 +145,13 @@
           },
           "rushes": {
             "type": "string"
+          },
+          "beside": {
+            "type": "object",
+            "description": "package only: what else the video was made from when it was signed (other steps, sound effects, settings, blurred areas). An agent session makes only exactly that; it never holds a person.",
+            "additionalProperties": {
+              "type": "string"
+            }
           }
         },
         "additionalProperties": false

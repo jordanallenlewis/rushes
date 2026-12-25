@@ -209,7 +209,8 @@ def record(run: Path, take: Path | None = None, *, prune: bool = True) -> dict |
     n = (last["n"] + 1) if last else 1
     turn = {"n": n, "run": run_id, "at": now(), "stages": ran, "decisions": decisions}
     turn |= {"outputs": cards, "log_n": len(applied)}
-    turn["keys"] = agent_rights.video_steps(run)  # what a sign-off of this video covers
+    turn["keys"] = agent_rights.video_steps(run, take) or {}  # what a sign-off of this video covers
+    turn["cut_keys"] = agent_rights.video_steps(run, take, "vertical") or {}
     turn["summary"] = summary(turn, first=last is None)
     if take is not None:
         turn["version"] = keep(run, Path(take), n)
@@ -223,7 +224,7 @@ def public(turn: dict) -> dict:
     """A turn as shown outside the record (run result, ``rushes status``, compare): each output's ``stamp``
     ([size, mtime_ns]) is the record's own change check, not a result, and its long digit runs read as personal data
     to the agent gate, which would withhold the whole result. ``keys`` say which sign-offs cover it (``rushes version``)."""
-    return {k: v for k, v in turn.items() if k != "keys"} | {
+    return {k: v for k, v in turn.items() if k not in ("keys", "cut_keys")} | {
         "outputs": [{k: v for k, v in c.items() if k != "stamp"} for c in turn.get("outputs") or []]
     }
 
@@ -341,7 +342,7 @@ def revert(run: Path, take: Path, n: int, prof: Any = None) -> dict:
     edit_log.settle(take)
     with RunLock(run), EditsLock(take, shared=False):
         target = _turn(run, n)
-        agent_rights.check_video(run, take, prof or run.name, target.get("keys") or {}, f"go back to version {n}")
+        agent_rights.check_video(run, take, prof or run.name, agent_rights.version_steps(target), f"go back to version {n}")
         record(run, take, prune=False)  # protect the target until the restore commits
         turns = list(load(run)["turns"])
         last = turns[-1]
@@ -370,7 +371,7 @@ def revert(run: Path, take: Path, n: int, prof: Any = None) -> dict:
             ep.unlink(missing_ok=True)
         turn = {"n": last["n"] + 1, "run": None, "at": now(), "stages": [], "decisions": [], "outputs": outputs(run)}
         turn |= {"log_n": last.get("log_n", 0), "version": target["version"], "reverted_to": n}
-        turn["keys"] = target.get("keys") or {}
+        turn |= {k: target.get(k) or {} for k in ("keys", "cut_keys")}
         turn["summary"] = (
             f"Went back to version {n}. Restored its edits and its {_counted(len(turn['outputs']), 'output', 'outputs')}."
         )
