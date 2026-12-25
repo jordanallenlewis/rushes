@@ -1452,11 +1452,14 @@ def word_trims(
             previous = []
     refs = [str(x) for x in ed.get("keep_trims", [])]
     unmatched = trimlib.annotate(found, "main", keep=refs, kinds=kinds, previous=previous)
+    nots = trimlib.lost_negations(
+        words, {t["w1"] for t in found}, str(ctx.p("transcribe.language", "en")), ctx.p("cut.filler_words") or []
+    )
     for t in found if approved is not None else []:
         shown = not approved.isdisjoint(range(t["w0"], t["w1"] + 1))
         if t["action"] == "cut" and shown:
             t["action"], t["why"] = "keep", "approved"
-        elif t.get("broken") and t["why"] == "profile" and not shown and t["w1"] not in back:
+        elif t.get("broken") and t["why"] == "profile" and not shown and t["w1"] not in back and t["w1"] not in nots:
             t["action"], t["why"] = "cut", None
     if kinds and timing not in ("aligned", "sidecar"):
         # also when nothing was found: an unaligned recogniser gets no verbatim prompt and drops most fillers, so "no

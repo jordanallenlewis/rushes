@@ -434,12 +434,25 @@ def test_a_negation_before_a_new_sentence_is_heard_and_written(tmp_path):
 
 
 @pytest.mark.parametrize("trims", ["keep", "remove"])
-@pytest.mark.parametrize("negation", ["not-", "never-", "no-", "cannot-", "nicht-", "pas-", "kein-"])
+@pytest.mark.parametrize("negation", ["not-", "never-", "no-", "cannot-", "dont-", "hardly-", "ej-", "nicht-", "pas-", "kein-"])
 def test_a_negation_the_quick_read_missed_is_heard_and_written(tmp_path, negation, trims):
     """ "I do not- eat meat" never becomes "I do eat meat", whatever the storyboard shows."""
     lines = ["Hello there everyone.", f"I do {negation} eat meat.", "And then it worked."]
     _, said, captions = _heard_again(tmp_path, {5}, trims=trims, lines=lines)
     assert said == captions == " ".join(lines) and _warned(tmp_path) == []
+
+
+@pytest.mark.parametrize("line", ["That is not- nothing at all.", "I do not- uh, eat meat.", "It is not- notable at all."])
+def test_a_style_that_keeps_false_starts_keeps_the_negation(tmp_path, line):
+    """The storyboard is no reason to cut it: only a style that removes false starts does, and says so."""
+    for trims, voice in (("keep", True), ("keep", False), ("remove", True)):
+        (folder := tmp_path / f"{trims}{voice}").mkdir()
+        lines = ["Hello there everyone.", line, "And then it worked."]
+        _, said, captions = _heard_again(folder, {5}, trims=trims, voice=voice, lines=lines)
+        if trims == "keep":
+            assert said == captions == " ".join(lines) and _warned(folder) == []
+        else:
+            assert "not-" not in said and len(_warned(folder)) == 1
 
 
 def test_a_negation_that_is_still_heard_is_in_the_captions(tmp_path):

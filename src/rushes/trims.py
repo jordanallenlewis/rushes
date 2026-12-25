@@ -113,11 +113,12 @@ _DOUBLED = {
 }  # fmt: skip
 # Without one of these a sentence can say the opposite. They hold in every language, like the lists above.
 _NEGATIONS = frozenset(
-    """not no never none nobody nothing nowhere neither nor without cannot
-    nicht nichts nie niemals niemand kein keine keinen keinem keiner keines ohne weder
-    pas jamais rien sans aucun aucune nunca nada nadie sin tampoco ningún ninguno ninguna non mai niente nulla nessuno nessuna senza
-    não nem ninguém nenhum nenhuma sem niet niets nooit niemand geen zonder inte aldrig ingen inget inga utan""".split()
+    """not no never none nobody nothing nowhere neither nor without cannot hardly barely dont cant wont
+    nicht nichts nie niemals niemand kein keine keinen keinem keiner keines nirgends ohne weder
+    pas jamais rien sans aucun aucune nunca jamás nada nadie sin tampoco ningún ninguno ninguna non mai niente nulla nessuno nessuna senza
+    não nem ninguém nenhum nenhuma sem niet niets nooit niemand geen zonder inte ej icke aldrig ingen inget inga utan""".split()
 )
+_ENGLISH_STARTS = frozenset("inte pas sin mai".split())  # ... but in English half of "interesting", "passing", "single", "mainly"
 _BEFORE_A_LETTER = frozenset("a an the my his her got get gets getting and or with of".split())  # "got an A- at school"
 _UNITS = frozenset("h hr min sec s ms m km cm mm kg g mg l ml kb mb gb tb w kw kwh v hz khz mhz ghz mph kmh ft lb oz".split())
 # Without the ones that are articles as well ("un", "een").
@@ -792,12 +793,14 @@ def broken_words(
 
 
 def lost_negations(words: list[dict], gone: Set[int], lang: str = "en", extra: tuple[str, ...] | list[str] = ()) -> set[int]:
-    """The broken-off words in ``gone`` that are a negation ("not-"), unless the speaker went on with it ("no- not")."""
+    """The broken-off words in ``gone`` that are a negation ("not-"), unless the next word shows that it is half of one
+    ("no- not", "inte- interesting"). "not- nothing" says the opposite of "nothing", so that one counts."""
     out = set()
     for k in gone:
-        if norm(_piece(words[k]["w"])) in _NEGATIONS:
+        if (piece := norm(_piece(words[k]["w"]))) in _NEGATIONS:
             after = next((norm(w["w"]) for w in words[k + 1 :] if not is_filler(w["w"], lang, extra)), "")
-            if not (after in _NEGATIONS and after.startswith(norm(words[k]["w"]))):
+            half = after in _NEGATIONS if piece == "no" else lang.startswith("en") and piece in _ENGLISH_STARTS
+            if not (half and after.startswith(piece)):
                 out.add(k)
     return out
 

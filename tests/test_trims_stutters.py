@@ -351,7 +351,10 @@ def test_a_piece_that_could_be_a_word_goes_only_with_a_second_witness():
         assert found_in(said, unsure=True) == [("false_start", gone)]
 
 
-@pytest.mark.parametrize(("said", "gone"), [("I do not- uh, eat meat.", '"not-"'), ("It is not- it is notable.", '"not-"')])
+@pytest.mark.parametrize(
+    ("said", "gone"),
+    [("I do not- uh, eat meat.", '"not-"'), ("It is not- it is notable.", '"not-"'), ("It is not- nothing.", '"not-"')],
+)
 def test_a_negation_that_is_cut_is_reported(tmp_path, said, gone):
     """The cut of a piece the speaker went on from stays as it was, but nobody has to find out by listening."""
     edl, heard, _, _ = edit(tmp_path, said)
@@ -360,7 +363,9 @@ def test_a_negation_that_is_cut_is_reported(tmp_path, said, gone):
     assert gone in note and "keep_trims" in note
 
 
-@pytest.mark.parametrize("said", ["I did no- not see it.", "No- Nobody knew.", "The cli- climate is not warm."])
+@pytest.mark.parametrize(
+    "said", ["I did no- not see it.", "No- Nobody knew.", "The cli- climate is not warm.", "It is inte- interesting."]
+)
 def test_a_stutter_in_front_of_the_negation_is_no_news(tmp_path, said):
     edl, heard, _, _ = edit(tmp_path, said)
     assert "- " not in heard and not [w for w in edl["warnings"] if "opposite" in w]
