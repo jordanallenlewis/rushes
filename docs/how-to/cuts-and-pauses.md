@@ -23,7 +23,8 @@ reason ("you said it again later", "only filler words"). To see and hear it, use
 
 ## Make the pauses shorter or longer
 
-`cut.max_pause` is the longest wait that stays as you spoke it. The default is 0.9 seconds. A longer wait is shortened:
+`cut.max_pause` is the longest wait that stays as you spoke it. In `talking-head` it is 0.9 seconds; `vlog` leaves
+1.1, `short-vertical` 0.45. A longer wait is shortened:
 a little stays after the last word (`post_roll`) and before the next one (`pre_roll`).
 
 ```toml

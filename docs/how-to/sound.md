@@ -9,7 +9,7 @@ the sound, the last render and the check, not the picture work.
 
 ## Set the loudness
 
-The finished sound goes to -14 LUFS, YouTube's level, in most built-in profiles. For a quieter video with more room for
+Loudness is measured in LUFS; a number closer to 0 is louder. The finished sound goes to -14 LUFS, YouTube's level, in most built-in profiles. For a quieter video with more room for
 loud moments:
 
 ```bash
@@ -45,7 +45,7 @@ When your recording has several sound tracks, the raw microphone is the better s
 
 ## Choose the music
 
-`talking-head` and `screen-tutorial` play quiet music by default: four beds come with Rushes. Name one, or turn it off:
+`talking-head`, `screen-tutorial`, `short-vertical`, `vlog` and `voiceover-essay` play quiet music by default: four beds come with Rushes. Name one, or turn it off:
 
 ```bash
 rushes run my-take --profile talking-head --set sound.music=warm-keys

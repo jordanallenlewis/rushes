@@ -1,6 +1,6 @@
 # Reference
 
-Exact, complete and mostly generated: look things up here. For learning use the [tutorials](../tutorials/README.md),
+Look things up here. Some pages are written by the code itself, the others by hand. For learning use the [tutorials](../tutorials/README.md),
 for a task the [how-to guides](../how-to/README.md), for the reasons behind a design the
 [explanations](../explanation/README.md).
 

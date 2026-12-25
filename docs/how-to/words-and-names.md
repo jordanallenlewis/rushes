@@ -8,11 +8,13 @@ spell the names right, and correct what was heard wrong.
 A plain install has none. This adds it, with the parts that place each word exactly and find faces:
 
 ```bash
-pipx install "rushes[asr,align,face]"
+pipx install --force "rushes[asr,align,face,serve]"
 rushes models fetch --core
 ```
 
-The second command downloads about 400 MB once. The speech model itself is downloaded by the first run that needs it.
+Name every extra you use: the new list replaces the old one ([extras](install.md#extras)).
+
+`models fetch --core` downloads about 400 MB once. The speech model itself is downloaded by the first run that needs it.
 After that everything is read on your own computer. Then make the words:
 
 ```bash

@@ -47,5 +47,6 @@ All four are listed in [use cases](use-cases/README.md).
 | [Glossary](design/GLOSSARY.md) | The project's words |
 | [Design records](design/README.md) | What was planned and decided. They tell the history; the pages above tell how it is today |
 
-These pages are checked against the code: `scripts/docs_check.py` compares every command, option, setting, default,
-file and link with what is there, and the checks of every pull request run it.
+These pages are checked against the code: `scripts/docs_check.py` compares the commands, options, names of
+settings, stated defaults, files and links with what is there, and every pull request runs it. It cannot read a sentence:
+tell us when one is wrong.

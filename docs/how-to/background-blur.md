@@ -8,7 +8,7 @@ their skin tone is evened a little. Three stages do it, in this order: **matte**
 ## 1. Install the extras and the models
 
 ```bash
-pip install "rushes[matte,face]"
+pipx install --force "rushes[asr,align,face,serve,matte]"   # name every extra you use
 rushes models fetch birefnet-general-lite        # the matte model "auto" picks on CPU or a GPU under 10 GB
 rushes models fetch birefnet-portrait            # GPUs with 10 GB up to 24 GB
 rushes models fetch birefnet-hr-matting          # GPUs with 24 GB or more

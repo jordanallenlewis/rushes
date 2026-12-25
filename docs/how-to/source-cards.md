@@ -14,10 +14,11 @@ rushes tools install hyperframes
 With a picture of the page, that is all. To let Rushes open a web page or an HTML file, it also needs a browser:
 
 ```bash
-pipx install --force --include-deps "rushes[asr,align,face,cards]"
+pipx install --force --include-deps "rushes[asr,align,face,serve,cards]"
 playwright install chromium
 ```
 
+Name every extra you use: the new list replaces the old one ([extras](install.md#extras)).
 The second option there puts the `playwright` command on your path.
 
 ## Show a screenshot

@@ -6,7 +6,8 @@ is the only platform with an uploader; for others, upload the files in `out/` by
 
 ## Set it up once
 
-1. Add the `publish` extra to the ones you use: `pipx install --force "rushes[asr,align,face,publish]"`.
+1. Add the `publish` extra: `pipx install --force "rushes[asr,align,face,serve,publish]"`. Name every extra you use: the
+   new list replaces the old one ([extras](install.md#extras)).
 2. Make a project in the Google Cloud console and enable the YouTube Data API v3 in it. Rushes has no shared one.
 3. In that project, create an OAuth client of type "Desktop app" and download its JSON file.
 4. Tell Rushes where the file is:

@@ -6,9 +6,11 @@ when its text is too small. You choose how much, and you can take back a single 
 Moves on a speaker need to know where the face is. Install the `face` extra and fetch its model once:
 
 ```bash
-pipx install --force "rushes[asr,align,face]"
+pipx install --force "rushes[asr,align,face,serve]"
 rushes models fetch yunet
 ```
+
+Name every extra you use: the new list replaces the old one ([extras](install.md#extras)).
 
 Without them the video has no moves on the speaker, and the last check says
 `no face track (no face engine): decorative subject moves were skipped`.

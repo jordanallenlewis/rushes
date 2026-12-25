@@ -108,7 +108,8 @@ The second step looks at the picture. Its line gives the share of the video with
 analyze: main 255 samples, face 0% (raw 0%), frontal 0%, 0 cut(s)
 ```
 
-- **Faces** need an extra and a model: `pipx install "rushes[asr,align,face]"`, then `rushes models fetch --core`.
+- **Faces** need an extra and a model: `pipx install --force "rushes[asr,align,face,serve]"`
+  ([extras](install.md#extras)), then `rushes models fetch --core`.
   Without them the run goes on, warns once, and nothing is placed by the face.
 - **Black or broken pictures** are listed as damaged frames. The cut leaves them out or covers them.
 - **No sound track, or one with nothing on it:** the video is edited as a silent one.

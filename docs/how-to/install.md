@@ -12,16 +12,13 @@ Two installs cover almost everything. The extras are explained once, in [Extras]
 
 | You want to | Install |
 |---|---|
-| Try the sample take, no GPU, no model download | `pipx install rushes`, then download the take (below) |
+| Try the sample take, no GPU, no model download | `pipx install rushes`, then get the take (below) |
 | Edit your own footage | `pipx install "rushes[asr,align,face]"`, then `rushes models fetch --core` (about 400 MB, once). The speech model downloads by itself at the first transcription |
 
-The studio can open the sample take from the installed package. For the command line, download it:
+The sample take is in the package. The studio can open it, and this puts a copy into a folder of its own:
 
 ```bash
-mkdir my-take && cd my-take
-curl -fLO https://github.com/jordanallenlewis/rushes/raw/main/examples/sample-take/take.mp4
-curl -fLO https://github.com/jordanallenlewis/rushes/raw/main/examples/sample-take/transcript.json
-cd ..
+rushes project example my-take
 ```
 
 Other ways to run it: `uvx rushes --help` (no install, needs [uv](https://docs.astral.sh/uv/)), or the CPU container

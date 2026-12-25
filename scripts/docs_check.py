@@ -488,9 +488,30 @@ def check_rushes(argv: list[str], mention: bool, page: Page) -> str | None:
         real = tuple(p for p in map(str, pairs) if "=" in p and not _placeholder(p.partition("=")[0]))
         if bad := next(filter(None, (wrong_setting(p.partition("=")[0]) for p in real)), None) or _refused_values(real):
             return bad
+    if bad := _unknown_value(ns):
+        return bad
     name = getattr(ns, "profile", None)
     if isinstance(name, str) and not _placeholder(name) and name not in _profile_names() and not _own_profile(name, page):
         return f"no profile is called {name}, and the page does not make one"
+    return None
+
+
+def _unknown_value(ns: argparse.Namespace) -> str | None:
+    """Names the parser takes as any text and the command then refuses: stages, models, parts."""
+    from rushes import deps, models
+    from rushes.pipeline import STAGE_NAMES
+
+    command, action, name = (getattr(ns, k, None) for k in ("cmd", "action", "id"))
+    asked: list[tuple[str, object, list[str]]] = []
+    if command == "run":
+        asked = [("stage", v, STAGE_NAMES) for v in (*(ns.only or []), ns.from_, ns.to)]
+    elif command == "models" and action in ("fetch", "path"):
+        asked = [("model", name, [m["id"] for m in models.load()])]
+    elif command == "deps" and action in ("check", "bump"):
+        asked = [("part", name, [c["id"] for c in deps.load()])]
+    for kind, v, known in asked:
+        if isinstance(v, str) and not _placeholder(v) and v not in known:
+            return f"no {kind} is called {v}"
     return None
 
 
@@ -528,6 +549,9 @@ def check_program(argv: list[str]) -> str | None:
             if flag in ("--extra", "--group") and value not in table:
                 return f"uv sync {flag} {value}: no such {flag[2:]}"
         return None
+    if argv[:2] == ["npm", "run"] and len(argv) > 2:
+        scripts = [json.loads((ROOT / d / "package.json").read_text("utf-8")).get("scripts", {}) for d in ("ui", "desktop")]
+        return None if any(argv[2] in x for x in scripts) else f"npm run {argv[2]}: no such script"
     script = next((a for a in argv[:2] if re.match(r"^(\./)?scripts/", a)), None)
     if script:
         path = ROOT / script.removeprefix("./")
@@ -557,7 +581,7 @@ def check_commands(page: Page, root: Path) -> Iterator[Finding]:
         for bad in check_extras(line):
             if not DENIED.search(lines.get(no, "")):
                 yield Finding(page.name, no, "command", bad)
-        if not re.search(r"\brushes\b|scripts/|uv sync", line):
+        if not re.search(r"\brushes\b|scripts/|uv sync|npm run", line):
             continue
         for command in _variants(line):
             for argv in map(_bare, words(command)):
@@ -649,6 +673,10 @@ def check_settings(page: Page, root: Path) -> Iterator[Finding]:
                 yield Finding(page.name, b.line, "block", bad)
 
 
+# Tables of files that are no profile: a corpus for `rushes eval`, another program's settings, the source of a template.
+OTHER_TABLES = {"clip", "mcp_servers", "attribution"}
+
+
 def _wrong_toml(text: str) -> Iterator[str]:
     from rushes import profiles, schema
 
@@ -660,7 +688,10 @@ def _wrong_toml(text: str) -> Iterator[str]:
     if isinstance(data.get("brand"), dict):  # a brand file
         yield from (f"brand.{k} is no key of a brand file" for k in data["brand"] if k not in schema.BRAND)
         return
-    if isinstance(data.get("share"), dict) or not data or not set(data) <= _known()[1]:  # a shared style; another program's file
+    if isinstance(data.get("share"), dict) or not data or set(data) & OTHER_TABLES:  # a shared style; another file
+        return
+    if unknown := sorted(set(data) - _known()[1]):
+        yield from (f"{k} is no section of a profile" for k in unknown)
         return
     keys = [k for k in profiles.flatten({k: v for k, v in data.items() if k != "extends"}) if k not in _known()[0]]
     yield from (f"{k} is no profile key" for k in keys if not _inside_table(k))
@@ -710,9 +741,10 @@ def check_defaults(page: Page, root: Path) -> Iterator[Finding]:
         if not cols:
             cols = [c.lower() for c in cells]
             continue
-        if "key" not in cols[0] or len(cols) < 2 or not cols[1].startswith("default") or set(line) <= set("|-: "):
+        at = next((i for i, c in enumerate(cols) if i and c.startswith("default")), 0)
+        if not at or len(cells) <= at or set(line) <= set("|-: "):
             continue
-        names, stated = re.findall(r"`([^`]+)`", cells[0]), re.findall(r"`([^`]+)`", cells[1])
+        names, stated = re.findall(r"`([^`]+)`", cells[0]), re.findall(r"`([^`]+)`", cells[at])
         prefix = ""
         for i, key in enumerate(names):
             sec = key.partition(".")[0]
@@ -728,15 +760,38 @@ def check_defaults(page: Page, root: Path) -> Iterator[Finding]:
             if bad := wrong_setting(key):
                 yield Finding(page.name, no, "setting", bad)
                 continue
-            if key not in flat or not cells[1] or "](" in cells[1]:
+            if key not in flat or not cells[at] or "](" in cells[at]:
                 continue
-            if not stated and "," not in cells[1] and not re.fullmatch(r"[\w.-]+", cells[1]):
+            if not stated and "," not in cells[at] and not re.fullmatch(r"[\w.-]+", cells[at]):
                 continue  # told in words
-            said = stated[i] if len(stated) == len(names) else ", ".join(stated) or cells[1]
+            said = stated[i] if len(stated) == len(names) else ", ".join(stated) or cells[at]
             if not _same(said, flat[key]):
                 yield Finding(
                     page.name, no, "default", f"{key} is {json.dumps(flat[key], ensure_ascii=False)}, the page says {said}"
                 )
+
+
+_VALUE = r"`?(-?\d+(?:\.\d+)?|true|false)`?(?!\d| and| to|\.\d| LUFS /)"
+_STATED = re.compile(rf"`([a-z_]+\.[a-z0-9_.]+)`[^`|]{{0,160}}?(?:\((?:the )?default(?: is)? {_VALUE}|[Dd]efault is {_VALUE})")
+
+
+@functools.lru_cache(maxsize=1)
+def _styles() -> dict[str, dict]:
+    from rushes import profiles
+
+    return {f.stem: profiles.load(str(f)).values for f in sorted(profiles.BUILTIN.glob("*.toml"))}
+
+
+def check_told_defaults(page: Page, root: Path) -> Iterator[Finding]:
+    """`cut.max_pause` ... The default is 0.9: a value told in a sentence is the one of base, or of a built-in style."""
+    if not page.held:
+        return
+    text = "\n".join(line for _, line in page.prose)
+    for m in _STATED.finditer(text):
+        key, said = m[1], m[2] or m[3]
+        if key in _known()[0] and "\n\n" not in m[0] and not any(_same(said, v.get(key)) for v in _styles().values()):
+            no = page.prose[text.count("\n", 0, m.start())][0]
+            yield Finding(page.name, no, "default", f"{key} is {json.dumps(_styles()['base'].get(key))}, the page says {said}")
 
 
 def _same(said: str, value: object) -> bool:
@@ -782,6 +837,10 @@ def check_names(page: Page, root: Path) -> Iterator[Finding]:
                 yield Finding(page.name, no, "name", f"{var}: nothing reads this variable")
     lines = dict(page.prose)
     for no, c in code:
+        if re.fullmatch(r"[a-z][a-z0-9]*(_[a-z0-9]+)+", c) and not _in_code(c):
+            yield Finding(page.name, no, "name", f"{c}: the code has no such name")
+        if (m := re.fullmatch(r"(?:.*/)?(?:work|out)/([\w./{}*<>-]+)", c)) and not _run_file(m[1]):
+            yield Finding(page.name, no, "path", f"{c}: no step writes a file of this name")
         if m := re.match(r"^(?:\./)?((?:" + "|".join(ROOT_DIRS) + r")[\w./{},*<>@+-]*)(?::(\w+))?$", c):
             if (
                 not _on_disk(root, m[1])
@@ -808,6 +867,9 @@ def check_names(page: Page, root: Path) -> Iterator[Finding]:
             if "plugin" not in lines.get(no, "").lower() and c not in _code_text():
                 yield Finding(page.name, no, "name", f"{c}: no engine of that name")
     for b in page.blocks:
+        if b.lang == "json":
+            for bad in _wrong_record(b.text):
+                yield Finding(page.name, b.line, "block", bad)
         if b.lang == "json" and b.text.lstrip()[:1] in "[{" and not re.search(r"\.\.\.|…|//|<[a-z ]+>", b.text):
             try:
                 for part in [b.text] if not _json_lines(b.text) else b.text.splitlines():
@@ -815,6 +877,38 @@ def check_names(page: Page, root: Path) -> Iterator[Finding]:
                         json.loads(part)
             except json.JSONDecodeError as e:
                 yield Finding(page.name, b.line, "block", f"this JSON does not parse: {e}")
+
+
+@functools.lru_cache(maxsize=None)
+def _in_code(name: str) -> bool:
+    """A name the code or a description of the API has; `platform_shorts` is made from `platform_{name}`."""
+    texts = [_code_text(), *((ROOT / "docs/reference" / f).read_text("utf-8") for f in ("serve-api.yaml", "hub-api.yaml"))]
+    return name.startswith(("platform_", "npm_config_")) or any(re.search(rf"\b{name}\b", t) for t in texts)
+
+
+def _run_file(name: str) -> bool:
+    """`thumbnail_1.jpg`, `brief_N.json`, `<key>.mkv`: the part of the name that does not change is in the code."""
+    last = [p for p in name.split("/") if p][-1]
+    if last.startswith("local-"):  # a provider's folder: its id with "-" for ":"
+        last = last.replace("-", ":", 1)
+    fixed = [p for p in re.split(r"<[^>]*>|\{[^}]*\}|\*|\d+|(?<=_)[NM](?=\.)", last) if len(p) > 2]
+    return all(p in _code_text() for p in fixed)
+
+
+def _wrong_record(text: str) -> Iterator[str]:
+    """A shown edits.json or feedback.json is one the code takes."""
+    import jsonschema
+
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        return
+    files = {"rushes.edits/2": "edits", "rushes.feedback/1": "feedback"}
+    kind = files.get(data.get("schema")) if isinstance(data, dict) else None
+    if kind:
+        schema = json.loads((ROOT / f"src/rushes/data/schema/artifacts/{kind}.json").read_text("utf-8"))
+        for e in jsonschema.Draft202012Validator(schema).iter_errors(data):
+            yield f"{kind}.json: {e.message[:200]}"
 
 
 def _json_lines(text: str) -> bool:
@@ -1070,6 +1164,7 @@ PAGE_CHECKS: dict[str, Callable[[Page, Path], Iterable[Finding]]] = {
     "flags": check_flags,
     "settings": check_settings,
     "defaults": check_defaults,
+    "told": check_told_defaults,
     "names": check_names,
 }
 

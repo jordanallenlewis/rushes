@@ -18,8 +18,8 @@ rushes run my-take --profile talking-head
 The clip is `out/short_1.mp4` in the run folder (`my-take/_rushes/talking-head/`). `out/shorts.json` lists each clip
 with its words, its start and end in the edit, and its score. In the studio, open **Outputs** to watch it.
 
-These profiles ask for another number: `gameplay` 2, `podcast-2cam` 3, `short-vertical` 0 (there the whole video is
-upright already).
+These profiles ask for another number: `gameplay` 2, `podcast-2cam` and `voiceover-essay` 3, `short-vertical` 0
+(there the whole video is upright already).
 
 ## Set how many and how long
 
@@ -75,8 +75,8 @@ that pass the rules.
 | `crop` | the middle of the picture |
 
 Only `reframe` keeps retouched skin, a blurred background and your graphics. The others are made from the recording.
-Following a face needs the `face` extra and its models: `pipx install "rushes[asr,align,face]"`, then
-`rushes models fetch --core`.
+Following a face needs the `face` extra and its models: `pipx install --force "rushes[asr,align,face,serve]"`
+([extras](install.md#extras)), then `rushes models fetch --core`.
 
 When a camera was recorded beside the screen and its face was found, the clip shows the camera. For the screen, set
 `shorts.base = "main"`, best with `shorts.fit = "blur"`, because a 9:16 crop shows only a part of a screen.

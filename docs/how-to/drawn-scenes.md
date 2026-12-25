@@ -86,8 +86,8 @@ You are moved to one side and the other side gets darker. Each word appears as y
 be much larger. The captions leave out these words meanwhile; the caption files keep them. No sentence is shown large
 during a card, a drawn scene or a screen recording.
 
-Rushes looks for a place that is free of people. For that it needs the models that find faces and people: install
-`pipx install "rushes[asr,align,face]"` and run `rushes models fetch --core`. Without them it works from what moves in
+Rushes looks for a place that is free of people. For that it needs the models that find faces and people: run
+`pipx install --force "rushes[asr,align,face,serve]"` ([extras](install.md#extras)) and `rushes models fetch --core`. Without them it works from what moves in
 the picture, and the check cannot look for faces under the words.
 
 ## Change or drop a block of large words

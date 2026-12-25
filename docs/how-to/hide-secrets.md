@@ -84,12 +84,11 @@ A single word is never beeped or muted. The sentence goes, or it stays.
 This needs an extra:
 
 ```bash
-pipx install "rushes[ocr]"
+pipx install --force "rushes[asr,align,face,serve,ocr]"
 rushes run my-take --profile screen-tutorial --set scan.ocr=true --to scan
 ```
 
-Add the extras you already use to the same brackets, such as `"rushes[asr,align,face,ocr]"`. An existing install needs
-`pipx install --force`.
+Name every extra you use: the new list replaces the old one ([extras](install.md#extras)).
 
 A hit on screen is blurred, and the run goes on. Rushes reads the first and last picture of each piece, one every three
 seconds, and one after each change of the picture. Text that shows for less than that can be missed. `ocr_step = 1.0`

@@ -48,6 +48,7 @@ end_card = { template = "end-card/clean", title = "Thanks for watching", subtitl
   one line in a bar across the lower edge, under a thin accent rule):
 
   ```toml
+  [graphics]
   lower_third = { template = "lower-third/bar", at = "first_sentence", title = "A name", subtitle = "A role" }
   ```
 - **Link cards**: when a phrase in `graphics.links` is spoken, a card shows the label and the address (without
@@ -68,6 +69,7 @@ end_card = { template = "end-card/clean", title = "Thanks for watching", subtitl
   them. `end_screen` draws the background for them and keeps their areas clear:
 
   ```toml
+  [graphics]
   end_screen = { layout = "video+subscribe", side = "auto", hold = 12.0, title = "", subtitle = "", background = "auto" }
   ```
 

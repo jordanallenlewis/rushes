@@ -112,7 +112,8 @@ check, and the transcript with each sentence marked as kept or cut.
 
 ## 5. Change one decision
 
-The goodbye was fine. Take it back. A file called `edits.json` in the take holds your own decisions:
+The goodbye was fine. Take it back. A file called `edits.json` in the take holds your own decisions.
+On Windows, make the file in a text editor instead of with `echo`:
 
 ```bash
 echo '{"keep": [11]}' > first-video/edits.json
