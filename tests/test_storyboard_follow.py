@@ -75,6 +75,15 @@ def test_pictures_lie_where_the_storyboard_shows_them():
     assert not odd and spans[0]["join_out"] == spans[1]["id"]
 
 
+def test_the_speaker_never_flashes_between_two_pictures():
+    clk, asks = clock((0.0, 9.0)), [ask(shows("a.mp4", at=1.0), shows("b.mp4", at=3.7), spans=((0.0, 9.0),))]
+    at = lambda frames, gaps=(): [(s["f0"], s["f1"]) for s in lay(asks, clk, frames, gaps=gaps)[0]]  # noqa: E731
+    assert at({"a.mp4": 300, "b.mp4": 300}) == [(30, 111), (111, 171)], "the first runs on"
+    assert at({"a.mp4": 70, "b.mp4": 300}) == [(30, 100), (100, 171)], "its clip ends: the next one starts early"
+    asks = [ask(shows("a.mp4", at=1.0), shows("b.mp4", at=4.0), spans=((0.0, 9.0),))]
+    assert at({"a.mp4": 300, "b.mp4": 300}) == [(30, 90), (120, 180)], "a second of the speaker is a shot of its own"
+
+
 def test_every_reason_is_said_once():
     clk = clock((0.0, 5.0))
     short = lay([ask(shows("a.mp4", at=1.0, hold=4.0))], clk, {"a.mp4": 60})[1]
