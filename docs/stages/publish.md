@@ -18,7 +18,9 @@ Uploads the passed master (or one of the shorts) to YouTube, then sets the thumb
 - Scheduled publishing (`publish.publish_at`) only works with `private`.
 - Titles and descriptions containing `<` or `>` are refused, as is an empty title.
 - It refuses to run unless `out/qa.json` passed and `out/meta.json` exists; a failed gate is refused with `kind: gate_failed`.
-- A Short (`--short N`) is sent only when it belongs to the edit as it is now. When the Shorts step is not finished, or the edit, the captions or a setting they are made from changed since (a run that ended with `--to qa` or `--only`, or a change with no run after it, also in the storyboard), publish and its dry run refuse with `kind: gate_failed` and name the command that makes them again. Up to date means what `rushes run` means by it: a run would leave the Shorts, and every step they are made from, alone. So after an update of Rushes that changes one of these steps, the Shorts are made again first. Two things differ: a clip file that is not the one the step wrote is refused, and a step that ran on another device than planned is accepted. After `rushes version revert`, run once before you publish a Short: the earlier results are brought back when they are still kept. A Short that is still right stays right when only the main video is made again. The main video must have passed its checks too.
+- A Short (`--short N`) is sent only when it is current: `rushes run`, given the `--set` and `--hardware` of the newest run again, would leave it alone. The newest run counts also when it stopped or ended before the Shorts (`--to qa`, `--only`). So a Short is refused when its step is not finished, when the edit, the storyboard, the captions or a setting it is made from changed since, and after an update of Rushes that changes one of these steps. A Short that is still right stays right when only the main video is made again.
+- The refusal is `kind: gate_failed`, the same in a dry run, and names the command that makes the Shorts again. When Rushes cannot tell (a broken `edit-log.ndjson`, for example), publish refuses too, while `rushes run` and `rushes status` only say so.
+- Two things differ from what a run looks at: a clip that is not the file the step wrote is refused, and a step that ran on another device than planned is accepted. After `rushes version revert`, run once before you publish a Short.
 
 Not available through the API, so they stay manual: end screens, cards, and Test and Compare thumbnails.
 
@@ -76,7 +78,7 @@ rushes publish <take> --profile talking-head --privacy public --confirm-public
 rushes publish <take> --profile talking-head --short 1
 ```
 
-The profile you pass must match the one used for `rushes run`, because it decides which output folder is read. With `--short`, publish goes by the `--set` and `--hardware` of the run that made the Shorts, with your own after them: other settings count as a change.
+The profile you pass must match the one used for `rushes run`, because it decides which output folder is read. With `--short`, publish knows the `--set` and `--hardware` of the newest run. Your own come after them: a setting the Shorts were not made with counts as a change.
 
 ## How to update the tool
 

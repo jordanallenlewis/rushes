@@ -1,10 +1,14 @@
 """What publish may ship (ADR 0007, DESIGN 10.15): only a master whose gates ran after it was rendered, and passed; and
-only a Short of the edit as it is now (``shorts_outdated``)."""
+only a Short of the edit as it is now (``Shorts``)."""
 
 from __future__ import annotations
 
+import os
 import re
-import time
+import shlex
+import subprocess
+from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -54,78 +58,147 @@ def clip_name(item: dict) -> str:
     return re.split(r"[\\/]", str(item.get("file") or ""))[-1]
 
 
-def given(outdir: Path) -> dict:
-    """The ``set`` and ``hardware`` of the command that made the Shorts (``rushes run --set ... --hardware ...``)."""
-    try:
-        got = jload(Path(outdir) / "state.json")["stages"]["shorts"]["given"]
-        return {"set": [str(v) for v in got.get("set") or []], "hardware": got.get("hardware") or None}
-    except (OSError, ValueError, LookupError, AttributeError, TypeError):
-        return {"set": [], "hardware": None}
+@dataclass
+class Shorts:
+    """The Shorts of one run folder. They are current when ``rushes run``, given again what the newest run was given (its
+    --set and --hardware, ``state.json`` ``newest_run``; this command's own after them), would leave the step that makes
+    them alone, and every step it is made from. Publish, status, the Outputs page and the agent tools all ask here.
 
+    Times say nothing (ADR 0020): a Short that is still right keeps its older time, and Shorts are made beside the
+    master."""
 
-def as_run(ctx: Ctx, paths: list[str]) -> Ctx:
-    """``ctx`` with the settings the Shorts' run was given on its command line, which a page or a listing cannot know. A change
-    of the profile since is still seen."""
-    from ..pipeline import Ctx  # noqa: PLC0415
-    from ..profiles import ProfileError, load  # noqa: PLC0415
+    take: Path | str
+    run: Path
+    profile: str
+    paths: Sequence[str] = ()
+    sets: Sequence[str] = ()
+    hardware: str | None = None
+    out: str | None = None
 
-    said = given(ctx.outdir)
-    if not said["set"] and not said["hardware"]:
-        return ctx
-    try:
-        prof = load(str(ctx.profile.path or ctx.profile.name), paths, said["hardware"], said["set"])
-    except ProfileError:  # a setting that this version of Rushes no longer has
-        return ctx
-    return Ctx(ctx.take, ctx.outdir, prof)
+    def __post_init__(self) -> None:
+        sets, hardware = newest_run(self.run)
+        self.sets = list(dict.fromkeys(reversed([*sets, *self.sets])))[::-1]  # the last of two equal ones: the last one wins
+        self.hardware = self.hardware or hardware
 
+    @property
+    def command(self) -> str:
+        """The `rushes run` that makes them again, ready to paste."""
+        words = ["rushes", "run", str(self.take), "--profile", self.profile]
+        words += [w for d in self.paths for w in ("--profile-path", d)]
+        words += ["--hardware", self.hardware] if self.hardware else []
+        words += [w for v in self.sets for w in ("--set", v)]
+        words += ["--out", self.out] if self.out else []
+        return subprocess.list2cmdline(words) if os.name == "nt" else shlex.join(words)
 
-def shorts_outdated(ctx: Ctx, command: str = "") -> dict[str, str] | None:
-    """Why the Shorts in out/ are not the ones of the edit as it is now: ``why`` (one plain sentence) and ``fix`` (the
-    command that makes them again). None when they are, and when the finished step made none.
+    def outdated(self) -> dict[str, str] | None:
+        """Why they are not the ones of the edit as it is now: ``why`` (one plain sentence) and ``fix``. None when they
+        are, and when the finished step made none. Never fails: what cannot be read is an answer too."""
+        from ..pipeline import Ctx  # noqa: PLC0415
+        from ..profiles import ProfileError, load  # noqa: PLC0415
 
-    Up to date means what the runner means by it: ``rushes run`` would leave the Shorts step alone, and every step it
-    is made from. Times say nothing (ADR 0020): a Short that is still right keeps its older time, and Shorts are made
-    beside the master."""
-    from ..pipeline import load_state  # noqa: PLC0415
+        try:
+            prof = load(self.profile, list(self.paths), self.hardware, list(self.sets))
+            return self._outdated(Ctx(Path(self.take).resolve(), self.run, prof))
+        except Exception as e:  # noqa: BLE001 - run and status end as they would without this check
+            why = " ".join(str(getattr(e, "message", e)).split()).rstrip(".") or type(e).__name__
+            fix = getattr(e, "fix", "") or self.command
+            if isinstance(e, ProfileError) and (self.sets or self.hardware):
+                self.sets, self.hardware = [], None  # a setting that this Rushes no longer has: a run without it helps
+                fix = self.command
+            return {"why": f"Rushes cannot tell whether the Shorts are of this edit: {why}", "fix": fix}
 
-    command = command or f"rushes run <take> --profile {ctx.profile.name}"
-    out = ctx.outdir / "out"
-    again = {"why": "the files of the Shorts are not the ones the last run made", "fix": f"{command} --only shorts --force"}
-    state = load_state(ctx)
-    done = (state["stages"].get("shorts") or {}).get("status") == "done"
-    try:
-        names = [clip_name(item) for item in read_artifact(out / "shorts.json", "shorts")]
-    except (OSError, ValueError, RushesError):
-        names = None if done else []
-    if done and names == []:
-        return None
-    if "shorts" in (ctx.p("stages.skip") or []) or ctx.p("shorts.enabled", True) is False or int(ctx.p("shorts.count") or 0) <= 0:
-        if not any(out.glob("short_*.mp4")):
-            return None
-        fix = f"switch them on (shorts.enabled, shorts.count, stages.skip), then {command}"
-        return {"why": "Shorts are switched off in the settings, and these are from an earlier run", "fix": fix}
-    if not done:
-        return {"why": "the Shorts are not finished", "fix": command}
-    if not _stands(ctx, "shorts"):
+    def _outdated(self, ctx: Ctx) -> dict[str, str] | None:
+        from ..pipeline import load_state  # noqa: PLC0415
         from ..project_desk import sources  # noqa: PLC0415
+        from ..storyboard import approve  # noqa: PLC0415
 
-        if not sources(ctx.take):
-            why = "the recording is no longer in the project, so Rushes cannot tell whether the Shorts are of this edit"
-            return {"why": why, "fix": f"put the recording back into {ctx.take}, then try again"}
-        why = "the Shorts are not up to date: the edit, the captions, the settings or Rushes itself changed since they were made"
-        if _board_waits(ctx):
-            command = f"look at the storyboard and approve it, then {command}"  # a run stops there
-        return {"why": why, "fix": command}
-    if names is None or not all(_as_made(ctx, state, f"out/{name}") for name in ["shorts.json", *names]):
-        return again  # the runner looks at the step's key only, so it is told to make them
-    return None
+        out, state = ctx.outdir / "out", load_state(ctx)
+        done = (state["stages"].get("shorts") or {}).get("status") == "done"
+        try:
+            names = [clip_name(item) for item in read_artifact(out / "shorts.json", "shorts")]
+        except (OSError, ValueError, TypeError, AttributeError, RushesError):
+            names = None
+        if done and names == []:
+            return None
+        if (
+            "shorts" in (ctx.p("stages.skip") or [])
+            or ctx.p("shorts.enabled", True) is False
+            or int(ctx.p("shorts.count") or 0) <= 0
+        ):
+            if not any(out.glob("short_*.mp4")):
+                return None
+            fix = f"switch them on (shorts.enabled, shorts.count, stages.skip), then {self.command}"
+            return {"why": "Shorts are switched off in the settings, and these are from an earlier run", "fix": fix}
+        if not done:
+            return {"why": "the Shorts are not finished", "fix": self.command}
+        entries = _entries(ctx)
+        asks, waits = approve.wanted(ctx, entries)
+        if not _stands(ctx, state["stages"], asks):
+            if not sources(ctx.take):
+                why = "the recording is no longer in the project, so Rushes cannot tell whether the Shorts are of this edit"
+                return {"why": why, "fix": f"put the recording back into {ctx.take}, then try again"}
+            why = "the Shorts are not up to date: the edit, the captions, the settings or Rushes itself changed since they were made"
+            first = "look at the storyboard and approve it, then " if waits else ""  # a run stops there
+            return {"why": why, "fix": first + self.command}
+        if names is None or not all(_as_made(ctx, state, f"out/{name}") for name in ["shorts.json", *names]):
+            why = "the files of the Shorts are not the ones the last run made"
+            return {"why": why, "fix": f"{self.command} --only shorts --force"}  # the runner looks at the step's key only
+        return None
+
+    def outdated_files(self, names: list[str]) -> dict[str, str]:
+        """``file name -> why`` for the Shorts among ``names`` (files in out/) that are not current, and for the ones left
+        over from a run that made more."""
+        clips = [n for n in names if re.fullmatch(r"short_\d+\.mp4", n)]
+        if not clips:
+            return {}
+        if said := self.outdated():
+            do = "Run again to make them new" if said["fix"] == self.command else f"To make it right: {said['fix']}"
+            return dict.fromkeys(clips, said["why"] if _working(self.run) else f"{said['why']}. {do}")
+        try:
+            made = {clip_name(item) for item in read_artifact(self.run / "out" / "shorts.json", "shorts")}
+        except (OSError, ValueError, TypeError, AttributeError, RushesError):  # a run writes it at this moment
+            return dict.fromkeys(clips, "the list of the Shorts cannot be read")
+        return {
+            n: "this Short is left over from an earlier run, and the last one did not make it" for n in clips if n not in made
+        }
+
+    def pick(self, n: int) -> dict:
+        """Short ``n`` (from 1), its ``file`` in this run's own out/. ``gate_failed`` when the Shorts are not current,
+        ``usage`` when there is no such number."""
+        if said := self.outdated():
+            raise RushesError(
+                "gate_failed",
+                f"publish refused: {said['why']}. To make it right: {said['fix']}",  # the terminal shows the message only
+                stage="shorts",
+                file="out/shorts.json",
+                fix=said["fix"],
+            )
+        p = self.run / "out" / "shorts.json"
+        items = read_artifact(p, "shorts") if p.is_file() else []
+        if not items:
+            fix = f"drop --short, or switch them on (shorts.enabled, shorts.count), then {self.command}"
+            raise RushesError("usage", "there are no Shorts in this run", fix=fix)
+        if not 1 <= n <= len(items):
+            have = "only --short 1" if len(items) == 1 else f"--short 1 to {len(items)}"
+            raise RushesError("usage", f"there is no Short {n} in this run", fix=f"this run has {have}")
+        return {**items[n - 1], "file": str(self.run / "out" / clip_name(items[n - 1]))}
 
 
-def _board_waits(ctx: Ctx) -> bool:
-    """Whether a person has to approve the storyboard before a run goes on."""
-    from ..storyboard import approve  # noqa: PLC0415
+def newest_run(run: Path) -> tuple[list[str], str | None]:
+    """The --set and --hardware of the newest run, also one that stopped (``pipeline.run`` writes them down)."""
+    try:
+        got = jload(Path(run) / "state.json")["newest_run"]
+        sets, hardware = got["set"], got["hardware"]
+    except (OSError, ValueError, LookupError, TypeError):  # no run yet, or one of an older Rushes
+        return [], None
+    return [str(v) for v in sets] if isinstance(sets, list) else [], hardware if isinstance(hardware, str) else None
 
-    return approve.wanted(ctx, _entries(ctx))[1]
+
+def _working(run: Path) -> bool:
+    try:
+        return any(s.get("status") == "running" for s in jload(run / "state.json")["stages"].values())
+    except (OSError, ValueError, LookupError, TypeError, AttributeError):
+        return False
 
 
 def _entries(ctx: Ctx) -> dict:
@@ -136,17 +209,17 @@ def _entries(ctx: Ctx) -> dict:
     return edit_log.snapshot(ctx.take) if there else {}
 
 
-def _stands(ctx: Ctx, name: str) -> bool:
-    """Whether a run would leave the step ``name`` alone, and every step it is made from: their keys are still right,
-    no edit waits (one made while a run reads edits.json), and the storyboard asks of them what it asked then."""
+def _stands(ctx: Ctx, records: dict, asks: dict) -> bool:
+    """Whether a run would leave the Shorts alone, and every step they are made from: their keys are still right, no edit
+    waits (one made while a run reads edits.json), and the storyboard asks of them (``asks``) what it asked then."""
     from .. import edit_log  # noqa: PLC0415
-    from ..pipeline import load_stages, load_state, stage_graph  # noqa: PLC0415
+    from ..pipeline import load_stages, stage_graph  # noqa: PLC0415
     from ..storyboard import approve  # noqa: PLC0415
 
     if not edit_log.settle(ctx.take):
         return False
-    stages, records, skip = load_stages(), load_state(ctx)["stages"], ctx.p("stages.skip") or []
-    deps, todo, seen = stage_graph(ctx.profile, stages), [name], set(skip)
+    stages = load_stages()
+    deps, todo, seen = stage_graph(ctx.profile, stages), ["shorts"], set(ctx.p("stages.skip") or [])
     while todo:
         n = todo.pop()
         if n not in seen:
@@ -154,7 +227,7 @@ def _stands(ctx: Ctx, name: str) -> bool:
             if not _finished(ctx, stages[n], records.get(n) or {}):
                 return False
             todo += deps[n]
-    was, asks = approve.asked(ctx), approve.wanted(ctx, _entries(ctx))[0]
+    was = approve.asked(ctx)
     return all((was.get(n) or []) == (asks.get(n) or []) for n in seen)
 
 
@@ -164,13 +237,8 @@ def _finished(ctx: Ctx, st: Stage, record: dict) -> bool:
     from .. import kept  # noqa: PLC0415
     from ..pipeline import cache_key  # noqa: PLC0415
 
-    if kept.finished(ctx, st):
-        return True
     planned = record.get("planned_key")
-    try:
-        return bool(planned) and record.get("status") == "done" and cache_key(ctx, st) == planned
-    except (OSError, RushesError):
-        return False
+    return kept.finished(ctx, st) or bool(planned and record.get("status") == "done" and cache_key(ctx, st) == planned)
 
 
 def _as_made(ctx: Ctx, state: dict, rel: str) -> bool:
@@ -179,79 +247,3 @@ def _as_made(ctx: Ctx, state: dict, rel: str) -> bool:
 
     now, made = _file_id(ctx.outdir / rel), (state.get("files") or {}).get(rel)
     return now is not None and (not made or made.get("id") == now)
-
-
-# run folder -> when it was looked at, what it looked like, and the answer for it
-_TOLD: dict[str, tuple[float, str, dict[str, str]]] = {}
-_TOLD_S = 30.0  # not longer: a file outside the project (an intro clip) is not among the ones looked at
-
-
-def _look(ctx: Ctx, names: list[str]) -> str | None:
-    """What the answer depends on, by the sizes and times of the files. For a page that asks again and again; publish
-    never goes by it."""
-    from ..pipeline import qa_inputs  # noqa: PLC0415
-
-    if (take := qa_inputs(ctx.take, ctx.profile)) is None:
-        return None
-    run = ctx.outdir
-    files = [run / "state.json", run / "storyboard.json", run.parent / "storyboard-modes.json", run / "out/shorts.json"]
-    files += sorted((run / "work/storyboard").glob("*.json")) + [run / "out" / n for n in names]
-    stats = [(str(f), s.st_size, s.st_mtime_ns) for f in files if f.is_file() and (s := f.stat())]
-    return repr((take, names, stats))
-
-
-def outdated_files(ctx: Ctx, names: list[str], paths: list[str] | None = None) -> dict[str, str]:
-    """``file name -> why`` for the Shorts among ``names`` (files in out/) that are not of the edit as it is now, and
-    for the ones left over from a run that made more. Never fails: a listing shows what is there."""
-    clips = [n for n in names if re.fullmatch(r"short_\d+\.mp4", n)]
-    if not clips:
-        return {}
-    try:
-        ctx = as_run(ctx, paths or [])
-        look = _look(ctx, clips)
-        at, seen, answer = _TOLD.get(str(ctx.outdir), (0.0, "", {}))
-        if look is None or seen != look or time.monotonic() - at > _TOLD_S:
-            answer = _outdated(ctx, clips)
-            _TOLD[str(ctx.outdir)] = (time.monotonic(), look or "", answer)
-        return dict(answer)
-    except (OSError, ValueError, RushesError):
-        return dict.fromkeys(clips, "Rushes cannot read what this Short was made from")
-
-
-def _outdated(ctx: Ctx, clips: list[str]) -> dict[str, str]:
-    from ..pipeline import load_state  # noqa: PLC0415
-
-    try:
-        if said := shorts_outdated(ctx, "run again"):
-            working = any(s.get("status") == "running" for s in load_state(ctx)["stages"].values())
-            do = "Run again to make them new" if said["fix"] == "run again" else f"To make it right: {said['fix']}"
-            return dict.fromkeys(clips, said["why"] if working else f"{said['why']}. {do}")
-        made = {clip_name(item) for item in read_artifact(ctx.outdir / "out" / "shorts.json", "shorts")}
-    except (OSError, ValueError, RushesError):
-        return dict.fromkeys(clips, "the list of the Shorts cannot be read")
-    return {n: "this Short is left over from an earlier run, and the last one did not make it" for n in clips if n not in made}
-
-
-def check_short(ctx: Ctx, n: int, command: str) -> dict:
-    """Short ``n`` (from 1) of the run, its ``file`` in this run's own out/. ``gate_failed`` when the Shorts are not of
-    the edit as it is now, ``usage`` when there is no such number."""
-    if said := shorts_outdated(ctx, command):
-        raise RushesError(
-            "gate_failed",
-            f"publish refused: {said['why']}. To make it right: {said['fix']}",  # the terminal shows the message only
-            stage="shorts",
-            file="out/shorts.json",
-            fix=said["fix"],
-        )
-    p = ctx.outdir / "out" / "shorts.json"
-    items = read_artifact(p, "shorts") if p.is_file() else []
-    if not items:
-        raise RushesError(
-            "usage",
-            "there are no Shorts in this run",
-            fix=f"drop --short, or switch them on (shorts.enabled, shorts.count), then {command}",
-        )
-    if not 1 <= n <= len(items):
-        have = "only --short 1" if len(items) == 1 else f"--short 1 to {len(items)}"
-        raise RushesError("usage", f"there is no Short {n} in this run", fix=f"this run has {have}")
-    return {**items[n - 1], "file": str(ctx.outdir / "out" / clip_name(items[n - 1]))}

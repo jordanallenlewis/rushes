@@ -1061,8 +1061,6 @@ def mark(ctx: Ctx, name: str, status: str, **info: Any) -> None:
             for attr in ("error", "kind", "fix"):
                 s.pop(attr, None)
         s.update(status=status, at=now(), **info)
-        if name == "shorts" and status == "done":
-            s["given"] = ctx._shared.get("given") or {}  # the run's --set and --hardware, for publish (publish.gate.given)
         st["history"].append(
             {"at": now(), "stage": name, "status": status, **{k: v for k, v in info.items() if k in ("note", "error")}}
         )
@@ -1371,6 +1369,7 @@ def run(ctx: Ctx, start: str | None = None, stop: str | None = None, force: bool
             ctx._shared.pop("ai_jobs", None)
             ctx._shared.pop("qa_heal", None)
             ran = ctx._shared["ran"] = set()
+            _write_down(ctx)
             ok = _run(ctx, start, stop, force, only)
             if ok:
                 first, last = STAGE_NAMES.index(start or STAGE_NAMES[0]), STAGE_NAMES.index(stop or STAGE_NAMES[-1])
@@ -1399,6 +1398,15 @@ def run(ctx: Ctx, start: str | None = None, stop: str | None = None, force: bool
         _release_when_done(lock, [ctx])
         with contextlib.suppress(OSError, RushesError):  # an edit made meanwhile reaches edits.json now, or with the next
             importlib.import_module(".edit_log", __package__).settle(ctx.take)  # reader when another run still holds it
+
+
+def _write_down(ctx: Ctx) -> None:
+    """What this run was given on its command line, before it changes anything: whether a Short is current is judged by the
+    newest run, also by one that stops (``publish.gate.Shorts``)."""
+    with STATE_LOCK:
+        st = load_state(ctx)
+        st["newest_run"] = ctx._shared.get("given") or {"set": [], "hardware": None}
+        write_artifact(state_path(ctx), "state", st)
 
 
 def _repair_changes_the_edit(ctx: Ctx, heal: dict, restart: str) -> bool:

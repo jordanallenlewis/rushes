@@ -24,6 +24,11 @@
       "description": "Effective dotted profile values for reproducible commands derived from this run.",
       "additionalProperties": true
     },
+    "newest_run": {
+      "type": "object",
+      "description": "The --set and --hardware of the newest run, written before its first step, so also of one that stopped: {set, hardware}. Whether a Short is current is judged by them.",
+      "additionalProperties": true
+    },
     "shared_styles": {
       "type": "array",
       "items": { "type": "string" },

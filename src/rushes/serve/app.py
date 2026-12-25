@@ -960,19 +960,9 @@ def build_app(cfg: Config) -> Starlette:
         found = [(n, st) for n, st in await anyio.to_thread.run_sync(guard.files_beneath, run, "out") if safe_name(n)]
 
         def outdated() -> dict[str, str]:
-            from ..pipeline import Ctx  # noqa: PLC0415
-            from ..profiles import ProfileError, load  # noqa: PLC0415
-            from ..publish.gate import outdated_files  # noqa: PLC0415
+            from ..publish.gate import Shorts  # noqa: PLC0415
 
-            if not any(n.startswith("short_") for n, _ in found):
-                return {}
-            try:
-                return outdated_files(Ctx(take_dir(take), run, load(prof, profile_dirs())), [n for n, _ in found], profile_dirs())
-            except (
-                RushesError,
-                ProfileError,
-            ):  # a style that is not on this computer, or an edits.json that cannot be read: list the files
-                return {}
+            return Shorts(take_dir(take), run, prof, profile_dirs()).outdated_files([n for n, _ in found])
 
         old = await anyio.to_thread.run_sync(outdated)
         files = [  # regular files only: a link (even one inside the run), a folder or an odd name is not listed

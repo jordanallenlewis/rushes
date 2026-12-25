@@ -143,34 +143,16 @@ def _ran_where(ctx: Any, prof: Any, summary: dict) -> str:
     return "".join(f"\n  {x}" for x in devices.ran_lines(ran))
 
 
-def _shorts_asked(args: argparse.Namespace, outdir: Path) -> argparse.Namespace:
-    """``args`` with the --set and --hardware the Shorts were made with, this command's own after them: the Shorts of
-    such a run are right, and the command that makes them again needs the same ones."""
-    from .profiles import ProfileError  # noqa: PLC0415
-    from .publish.gate import given  # noqa: PLC0415
+def _shorts(args: argparse.Namespace, outdir: Path):  # noqa: ANN202
+    from .publish.gate import Shorts  # noqa: PLC0415
 
-    made = given(outdir)
-    new = [v for v in args.set if v not in made["set"]]
-    asked = argparse.Namespace(**{**vars(args), "set": made["set"] + new, "hardware": args.hardware or made["hardware"]})
-    try:
-        _load(asked)
-    except ProfileError:  # a setting that this version of Rushes no longer has
-        return args
-    return asked
+    return Shorts(args.take, outdir, args.profile, args.profile_path, args.set, args.hardware, args.out)
 
 
-def _old_shorts(args: argparse.Namespace, ctx: Any, data: dict) -> str:
+def _old_shorts(args: argparse.Namespace, outdir: Path, data: dict) -> str:
     """``data["shorts_outdated"]`` and a line of text, when the Shorts in out/ are not of the edit as it is now (a run
-    that ended before them, a change since)."""
-    from .pipeline import Ctx  # noqa: PLC0415
-    from .publish.gate import shorts_outdated  # noqa: PLC0415
-
-    if not any((ctx.outdir / "out").glob("short_*.mp4")):
-        return ""
-    asked = _shorts_asked(args, ctx.outdir)
-    ctx = Ctx(take=ctx.take, outdir=ctx.outdir, profile=_load(asked))
-    old = shorts_outdated(ctx, _run_again(asked))
-    if old is None:
+    that ended before them, a change since) or Rushes cannot tell. Never fails the command."""
+    if not any((outdir / "out").glob("short_*.mp4")) or not (old := _shorts(args, outdir).outdated()):
         return ""
     data["shorts_outdated"] = old
     return f"\nNot ready to publish: {old['why']}. To make it right: {old['fix']}"
@@ -274,7 +256,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     util = ctx._shared.get("utilization")
     if util is not None:
         summary["utilization"] = util
-    ran_text = _ran_where(ctx, prof, summary) + _old_shorts(args, ctx, summary)
+    ran_text = _ran_where(ctx, prof, summary) + _old_shorts(args, ctx.outdir, summary)
     if ok:
         from . import history  # noqa: PLC0415
 
@@ -636,7 +618,7 @@ def cmd_status(args: argparse.Namespace) -> int:
         st["turns"], st["versions"] = [], []
         log(f"history: {e.message}")
     running = any(s.get("status") == "running" for s in st["stages"].values())
-    shorts_line = "" if missing or running else _old_shorts(args, ctx, st)
+    shorts_line = "" if running else _old_shorts(args, outdir, st)
     rows = [(k, st["stages"].get(k, {})) for k in STAGE_NAMES]
     _out(
         args,
@@ -2062,23 +2044,9 @@ def cmd_bench(args: argparse.Namespace) -> int:
     return 0
 
 
-def _run_again(args: argparse.Namespace) -> str:
-    """The `rushes run` of the same take, profile, settings and folder as this command, ready to paste."""
-    import shlex  # noqa: PLC0415
-    import subprocess  # noqa: PLC0415
-
-    words = ["rushes", "run", args.take, "--profile", args.profile]
-    words += [w for d in args.profile_path for w in ("--profile-path", d)]
-    words += ["--hardware", args.hardware] if args.hardware else []
-    words += [w for v in args.set for w in ("--set", v)]
-    words += ["--out", args.out] if args.out else []
-    return subprocess.list2cmdline(words) if os.name == "nt" else shlex.join(words)
-
-
 def cmd_publish(args: argparse.Namespace) -> int:
     from .endscreen_place import checklist  # noqa: PLC0415
-    from .pipeline import Ctx  # noqa: PLC0415
-    from .publish.gate import check_publishable, check_short  # noqa: PLC0415
+    from .publish.gate import check_publishable  # noqa: PLC0415
     from .publish.youtube import PublishError, build_body, upload  # noqa: PLC0415
     from .util import jload  # noqa: PLC0415
 
@@ -2098,8 +2066,7 @@ def cmd_publish(args: argparse.Namespace) -> int:
         )
     meta = jload(meta_p)
     if short:
-        asked = _shorts_asked(args, outdir)
-        s = check_short(Ctx(take=take, outdir=outdir, profile=_load(asked)), args.short, _run_again(asked))
+        s = _shorts(args, outdir).pick(args.short)
         meta = dict(
             meta,
             video=s["file"],
@@ -2693,8 +2660,8 @@ def cmd_review_pack(args: argparse.Namespace) -> int:
     if missing:
         p["profile_missing"] = missing
     counts = ", ".join(f"{v} {k}" for k, v in p["counts"].items())
-    old = "" if missing else _old_shorts(args, ctx, p)  # the pack knows the last run only, not a change since
-    _out(args, p, f"review pack: {p['path']} ({counts}){old}", warnings=p["warnings"])
+    text = f"review pack: {p['path']} ({counts})" + _old_shorts(args, ctx.outdir, p)
+    _out(args, p, text, warnings=p["warnings"])
     return 0
 
 
