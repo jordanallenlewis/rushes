@@ -1,7 +1,6 @@
 """Gate optional MediaPipe imports before the native usage logger can start (INV-54)."""
 
 import ctypes
-import functools
 import importlib
 import importlib.metadata
 import importlib.util
@@ -37,16 +36,19 @@ def mediapipe_problem() -> str:
     return crashed.fix(OSError(error), "install rushes[face] again: MediaPipe cannot start") if error else ""
 
 
-@functools.lru_cache(maxsize=4)
+_OPENED: set[tuple[str, ...]] = set()  # only a success is remembered: a missing library can be installed any time
+
+
 def _unloadable(folders: tuple[str, ...]) -> str:
     """Why MediaPipe's own library does not open on this Linux, "" when it does. Opening it starts nothing."""
-    if not sys.platform.startswith("linux"):
+    if folders in _OPENED or not sys.platform.startswith("linux"):
         return ""
     for file in (f for folder in folders for f in Path(folder).glob("tasks/c/libmediapipe.so")):
         try:
             ctypes.CDLL(str(file))
         except OSError as error:
             return str(error)
+    _OPENED.add(folders)
     return ""
 
 

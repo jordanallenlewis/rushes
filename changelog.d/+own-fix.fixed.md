@@ -1,0 +1,1 @@
+The notice at the start of an edit shows what to do for each tool that `rushes tools install best` does not install, such as a music service or a cut-out model you chose yourself; a missing system library for MediaPipe is noticed as soon as it is installed.

@@ -308,7 +308,20 @@ def test_a_mediapipe_that_cannot_start_is_not_ready_and_says_why(tmp_path, monke
     monkeypatch.setattr(ctypes, "CDLL", broken)
     assert not m.mediapipe_available()
     assert m.mediapipe_problem() == "install the system library libEGL.so.1, then run again"
-    m._unloadable.cache_clear()
-    monkeypatch.setattr(ctypes, "CDLL", lambda _path: object())
-    assert m.mediapipe_available() and m.mediapipe_problem() == ""
-    m._unloadable.cache_clear()
+    opened = []  # the library was installed meanwhile: no restart, and it is opened once
+    monkeypatch.setattr(ctypes, "CDLL", opened.append)
+    assert m.mediapipe_available() and m.mediapipe_problem() == "" and len(opened) == 1
+
+
+def test_a_model_of_the_profile_is_not_promised_by_the_one_step(monkeypatch):
+    """The one step gets the model for this computer. Another one, named in the profile, has a command of its own."""
+    from rushes import toolreport, tools
+
+    monkeypatch.setattr(toolreport.importlib.util, "find_spec", lambda _name, *_a: object())
+    for model, one_step in (("auto", True), ("hr-matting", False)):
+        cfg = {"matte.params.model": model, "matte.enabled": True, "face.engine": "none", "audio.denoise": "off"}
+        ready = {t: (t != "BiRefNet cut-out", how) for t, (_, how) in toolreport.machine(cfg.get).items()}
+        said = toolreport.missing_tools(cfg.get, ready, ["matte"])
+        assert [j["job"] for j in said["jobs"]] == ["speaker cut-out"]
+        assert tools.birefnet_model("auto", model) in said["jobs"][0]["fix"]
+        assert (said["fix"] == toolreport.INSTALL) is one_step

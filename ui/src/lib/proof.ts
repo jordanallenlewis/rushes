@@ -12,7 +12,8 @@ export interface SkillJob { job: string; by: string; form: string; skills: { nam
 // ``missing``: a press on Install gets it. ``needs``: it asks for a look; a tool this computer cannot run does not.
 /** ``INSTALL`` of rushes.toolreport: the step that installs every first choice this computer can run. */
 export const INSTALL = 'rushes tools install best';
-const byInstaller = (fix: string) => /^rushes (tools install|models fetch)(?!.*\(requires)/.test(fix);
+/** One press on Install gets it; any other fix is the person's own to do. */
+export const byInstaller = (fix: string) => /^rushes (tools install|models fetch)(?!.*\(requires)/.test(fix);
 
 const JOB_NAMES: Record<string, string> = {
   plan: 'Content plan', retakes: 'Best takes', package: 'Titles and description', shorts: 'Shorts picks',

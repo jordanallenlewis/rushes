@@ -95,3 +95,16 @@ it('a run says at its start which jobs have no first choice', () => {
   render(MissingToolsNotice, { missing });
   expect(screen.getByText('1 job does without the best tool in this edit')).toBeVisible();
 });
+
+it('the notice at the start keeps the fix of a job that the installer does not get', () => {
+  const best = 'rushes tools install best';
+  const missing = { jobs: [
+    { job: 'face finding', tool: 'YuNet', fix: best },
+    { job: 'generated music', tool: 'a music generator', fix: 'set up a service that makes music (docs/generate.md)' },
+    { job: 'speaker cut-out', tool: 'BiRefNet cut-out', fix: 'rushes models fetch birefnet-hr-matting (requires a download of its own)' },
+  ], fix: best };
+  render(MissingToolsNotice, { missing });
+  expect(screen.getByText('set up a service that makes music (docs/generate.md)')).toBeInTheDocument();
+  expect(screen.getByText(/birefnet-hr-matting/)).toBeInTheDocument();
+  expect(screen.queryByText(best)).toBeNull();
+});
