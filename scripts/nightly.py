@@ -4,7 +4,8 @@
   nightly.py version [YYYYMMDD] [--sha S]   the nightly's PEP 440 version, from the version in pyproject.toml
   nightly.py patch VERSION            write VERSION into pyproject.toml and src/rushes/__init__.py (build jobs only; never committed)
   nightly.py ci-green < check-runs    exit 0 when every required CI job has a successful run (one check-run JSON object per line on stdin)
-  nightly.py legs                     the test jobs (JSON for the workflow's matrix): every system x Python x part of the suite
+  nightly.py legs [--macos]           the test jobs (JSON for the workflow's matrix): every system x Python x part of the suite;
+                                      macOS apart, because only two of its machines may be taken at once
   nightly.py notes --version V --sha S --date D --repo O/R [--since-tag T]   the release notes (markdown) on stdout
   nightly.py prune [--days N] [--today YYYYMMDD]   container versions (one JSON object per line on stdin) to delete: their ids
 
@@ -74,11 +75,12 @@ def patch_version(version: str, root: Path = ROOT) -> None:
         path.write_text(new, encoding="utf-8")
 
 
-def legs() -> list[dict[str, str]]:
-    """One test job per system, Python and part. All of them must pass before anything is published."""
+def legs(macos: bool) -> list[dict[str, str]]:
+    """One test job per system, Python and part: those of macOS, or all others. All must pass before anything is published."""
     return [
         {"os": system, "python": python, "part": f"{part}/{parts}"}
         for system, parts in PARTS.items()
+        if system.startswith("macos") == macos
         for python in PYTHONS
         for part in range(1, parts + 1)
     ]
@@ -173,7 +175,8 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("patch")
     p.add_argument("version")
     sub.add_parser("ci-green")
-    sub.add_parser("legs")
+    p = sub.add_parser("legs")
+    p.add_argument("--macos", action="store_true")
     p = sub.add_parser("notes")
     for a in ("version", "sha", "date", "repo"):
         p.add_argument(f"--{a}", required=True)
@@ -188,7 +191,7 @@ def main(argv: list[str] | None = None) -> int:
         elif a.cmd == "patch":
             patch_version(a.version)
         elif a.cmd == "legs":
-            print(json.dumps(legs()))
+            print(json.dumps(legs(a.macos)))
         elif a.cmd == "ci-green":
             runs = [json.loads(line) for line in sys.stdin if line.strip()]
             ok, problems = ci_green(runs)

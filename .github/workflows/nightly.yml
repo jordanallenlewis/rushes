@@ -5,7 +5,8 @@ name: Nightly
 #     that is not the commit the `nightly` tag already points at (a main that keeps moving cannot starve it; a manual
 #     run may name the commit with the `sha` input);
 #   - the full test suite on Linux, macOS and Windows x Python 3.11 and 3.13 first (GitHub-hosted runners, free for a
-#     public repository), each in parts that run side by side (scripts/nightly.py legs); publishing needs every one to pass;
+#     public repository), each in parts that run side by side (scripts/nightly.py legs); publishing needs every one to pass.
+#     At most 6 of them at once and 2 on macOS: GitHub gives the project about 20 machines, and pull requests wait for them;
 #   - the sdist and wheel carry the NEXT version as a PEP 440 development release, rushes-0.3.0rc2.dev20261211: the
 #     version is patched in the build job's checkout only (scripts/nightly.py), never committed. Each file has build
 #     provenance (actions/attest-build-provenance), plus SHA256SUMS and a CycloneDX SBOM of the locked dependencies;
@@ -48,6 +49,7 @@ jobs:
       build: ${{ steps.gate.outputs.build }}
       test: ${{ steps.gate.outputs.test }}
       legs: ${{ steps.gate.outputs.legs }}
+      legs_macos: ${{ steps.gate.outputs.legs_macos }}
       sha: ${{ steps.gate.outputs.sha }}
       date: ${{ steps.gate.outputs.date }}
       version: ${{ steps.gate.outputs.version }}
@@ -64,6 +66,7 @@ jobs:
         run: |
           set -euo pipefail
           echo "legs=$(python3 scripts/nightly.py legs)" >> "$GITHUB_OUTPUT"
+          echo "legs_macos=$(python3 scripts/nightly.py legs --macos)" >> "$GITHUB_OUTPUT"
           if [ "$TESTS_ONLY" = true ]; then
             { echo "build=false"; echo "test=true"; echo "sha=$GITHUB_SHA"; } >> "$GITHUB_OUTPUT"
             echo "Tests only, on ${GITHUB_SHA:0:12} ($REF): nothing is built or published." | tee -a "$GITHUB_STEP_SUMMARY"
@@ -124,10 +127,11 @@ jobs:
     defaults: {run: {shell: bash}}
     strategy:
       fail-fast: false
+      max-parallel: 6
       matrix:
         include: ${{ fromJSON(needs.check.outputs.legs) }}
     env: {RUSHES_TEST_SHARD: "${{ matrix.part }}"}
-    steps:
+    steps: &test-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {persist-credentials: false, fetch-depth: 0, ref: "${{ needs.check.outputs.sha }}"}
       # No dependency caches: this workflow publishes, so nothing is restored from a cache another run could have written.
@@ -149,6 +153,24 @@ jobs:
       - name: Tests (units and the edits of the CC0 sample take, CPU)
         timeout-minutes: 45
         run: uv run pytest -q -n auto --dist worksteal -m "not budget" -rfE --tb=short --durations=0 --durations-min=0.5
+
+  test-macos:
+    # The same on macOS, two at a time. More would queue behind the few machines there are, and GitHub cancels a job that
+    # got none for about 15 minutes (#355): a good night would count as a failed one.
+    name: test (${{ matrix.os }}, ${{ matrix.python }}, ${{ matrix.part }})
+    needs: check
+    if: needs.check.outputs.test == 'true'
+    runs-on: ${{ matrix.os }}
+    permissions: {contents: read}
+    timeout-minutes: 60
+    defaults: {run: {shell: bash}}
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include: ${{ fromJSON(needs.check.outputs.legs_macos) }}
+    env: {RUSHES_TEST_SHARD: "${{ matrix.part }}"}
+    steps: *test-steps
 
   build:
     name: Build the sdist, wheel, checksums and SBOM
@@ -205,7 +227,7 @@ jobs:
 
   image:
     name: Container image (:nightly and :nightly-YYYYMMDD)
-    needs: [check, test, build, release]
+    needs: [check, test, test-macos, build, release]
     runs-on: ubuntu-latest
     permissions: {contents: read, packages: write}
     timeout-minutes: 60
@@ -285,7 +307,7 @@ jobs:
 
   release:
     name: Publish the rolling GitHub release
-    needs: [check, test, build]
+    needs: [check, test, test-macos, build]
     runs-on: ubuntu-latest
     permissions: {contents: write}
     timeout-minutes: 15
@@ -328,9 +350,10 @@ jobs:
 
   report-failure:
     name: Open or update the "Nightly build failing" issue
-    needs: [check, test, build, image, release]
-    # cancelled: a job past its limit, or one that never got a runner; nothing was published then either
-    if: always() && !inputs.tests_only && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
+    needs: [check, test, test-macos, build, image, release]
+    # A cancelled job is one past its limit, or one that never got a runner; nothing was published then either. Not so when a
+    # person cancels the run (cancelled()): that is no failure to report.
+    if: ${{ !cancelled() && !inputs.tests_only && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
     runs-on: ubuntu-latest
     permissions: {issues: write, actions: read}
     timeout-minutes: 10

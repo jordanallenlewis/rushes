@@ -1,1 +1,1 @@
-Installing from git works on a computer without Node.js: the command line is there, and `rushes serve` shows one page that says how to get the studio. `RUSHES_UI_BUILD=require` makes a missing Node.js an error, `skip` leaves the studio out.
+Installing from git works on a computer without Node.js, or with one older than 22.12: the command line is there, and `rushes serve` shows one page that says how to get the studio. `RUSHES_UI_BUILD=require` makes a missing Node.js an error, `skip` leaves the studio out.

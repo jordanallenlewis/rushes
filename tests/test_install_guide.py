@@ -19,6 +19,7 @@ HEADINGS = {re.sub(r"[^\w\- ]", "", h).strip().lower().replace(" ", "-") for h i
 KNOWN = {
     "rushes-command-not-found": ("ensurepath", "is not recognized"),
     "pipx-command-not-found": ("py -m pipx",),
+    "pipx-cannot-trust-the-python-interpreter": ("pipx reinstall --python", "chmod -R go-w", "python.org"),
     "python-opens-the-microsoft-store": ("winget install Python.Python.3.13",),
     "python-is-too-old": ("requires a different Python", "Could not find a version", "uv tool install --python 3.13 rushes"),
     "externally-managed-environment": ("pipx",),

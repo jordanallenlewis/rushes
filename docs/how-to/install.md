@@ -314,6 +314,19 @@ Then open a new terminal.
 On Windows, write `py -m pipx` instead of `pipx`, or open a new PowerShell after `py -m pipx ensurepath`. On Linux and macOS
 install it again with the first step for your system above.
 
+### pipx cannot trust the Python interpreter
+
+pipx 1.22 and newer install Rushes, but then refuse to update it or to add a part, when other users of this computer may write
+to the folder of its Python. Python from python.org on macOS is such a case. Give Rushes a Python from Homebrew, uv or your
+system instead:
+
+```bash
+pipx reinstall --python python3.13 rushes
+```
+
+Or, on a computer of your own, take that right away from the folder that pipx names, on macOS usually:
+`sudo chmod -R go-w /Library/Frameworks/Python.framework/Versions`.
+
 ### Python opens the Microsoft Store
 
 On Windows, `python` without Python installed opens the Store. Run `winget install Python.Python.3.13`, open a new
@@ -387,7 +400,8 @@ or `UV_HTTP_TIMEOUT=600 uv tool install rushes`.
 
 ### The certificate is not trusted
 
-`does not trust the certificate`, or `CERTIFICATE_VERIFY_FAILED`:
+`does not trust the certificate`, or `CERTIFICATE_VERIFY_FAILED`. (When it says that a certificate `has expired`, look at the
+date and the time of your computer first.)
 
 - **macOS** with Python from python.org: open the folder Python 3.x in Applications and run `Install Certificates.command`.
 - **Behind a company network:** ask for its certificate file and set `SSL_CERT_FILE` to it.

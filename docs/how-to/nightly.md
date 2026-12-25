@@ -64,6 +64,8 @@ The build is the newest of the last 20 commits on `main` whose required CI is gr
 keeps moving does not starve it. A night is skipped (not failed) when that commit is the one the `nightly` tag already
 points at, or when none of the 20 qualifies.
 
+The tests are 28 jobs, at most 8 at once and 2 of them on macOS, so that pull requests still find a machine.
+
 To run only the tests, on any branch and without publishing: Actions, Nightly, Run workflow, choose the branch and tick
 *tests_only*.
 

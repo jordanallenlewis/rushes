@@ -8,9 +8,11 @@ name: Fresh install
 #   README's first run on the CC0 sample take, CPU only. One Python per system also takes the whole walk of a stranger
 #   (scripts/ci/install_walk.py): pip, pipx, uv tool, uvx and git without Node.js, each installed twice, given a missing part
 #   with the command Rushes prints, and removed; then no ffmpeg, no network, a download that breaks, a full disk, an old Python.
+#   The walk is left out when a pull request or a push changes nothing of the packaging or the installation (build, scope).
 # - published: nightly and on demand, what is on PyPI and ghcr.io right now, on the same three systems.
 # Where: GitHub-hosted runners only (see ci.yml). macOS and Windows are the separate job wheel-macos-windows, behind ONE
-# switch, the repository variable FRESH_INSTALL_MACOS_WINDOWS ("off" skips them). Not a required check.
+# switch, the repository variable FRESH_INSTALL_MACOS_WINDOWS ("off" skips them). Not a required check. A run never has more
+# than two jobs on macOS at once.
 # Kept cheap: nightly, on tags, on pull requests / main pushes that touch packaging, and once per merge-queue group
 # (the full tier, CONTRIBUTING.md "How a PR gets merged"; path filters do not apply there). Not required, so a
 # broken upstream release shows up in the queue without blocking it.
@@ -112,9 +114,24 @@ jobs:
   build:
     runs-on: ubuntu-latest
     permissions: {contents: read}
+    outputs:
+      walk: ${{ steps.scope.outputs.walk }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: {persist-credentials: false}
+        with: {persist-credentials: false, fetch-depth: 2}
+      - name: Does this change touch the packaging or the installation?
+        id: scope
+        # HEAD^1: what a pull request is merged into, and the main before a push (one commit each, squash-merged)
+        run: |
+          walk=true
+          case "$GITHUB_EVENT_NAME $GITHUB_REF" in
+            pull_request\ *|"push refs/heads/main")
+              if git diff --quiet HEAD^1 HEAD -- pyproject.toml uv.lock hatch_build.py scripts/build-constraints.txt \
+                components/registry.yaml ui/package.json ui/package-lock.json Dockerfile .dockerignore \
+                .github/workflows/fresh-install.yml .github/workflows/release.yml scripts/ci/install_walk.py \
+                src/rushes/firstaid.py; then walk=false; fi ;;
+          esac
+          echo "walk=$walk" | tee -a "$GITHUB_OUTPUT"
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with: {enable-cache: false}
       # setup-node v5+ caches the package manager by default; off here (no cache in a release or install check).
@@ -222,12 +239,20 @@ jobs:
           echo "$failures of $RUNS Quickstarts failed" >> "$GITHUB_STEP_SUMMARY"
           test "$failures" -eq 0
       - name: The walk of a stranger (every way to install, twice, removed again; the usual faults)
-        if: matrix.python == '3.13'
+        if: needs.build.outputs.walk == 'true' && matrix.python == '3.13'
         timeout-minutes: 30
         env:
           PY: ${{ steps.py.outputs.python-path }}
+          PYTHON: ${{ matrix.python }}
           GIT_REF: git+https://github.com/${{ github.repository }}@${{ github.sha }}
-        run: python scripts/ci/install_walk.py --python "$PY" --wheel "$WHEEL" --git "$GIT_REF" --work "$RUNNER_TEMP/walk"
+        # Not the runner's own Python on Linux and macOS: others may write to its folder, and pipx then refuses every later
+        # command (docs/how-to/install.md, "pipx cannot trust the Python interpreter").
+        run: |
+          if [ "$RUNNER_OS" != Windows ]; then
+            uv python install "$PYTHON"
+            PY="$(uv python find --managed-python "$PYTHON")"
+          fi
+          python scripts/ci/install_walk.py --python "$PY" --wheel "$WHEEL" --git "$GIT_REF" --work "$RUNNER_TEMP/walk"
       - name: Upload the run's reports on failure
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -248,6 +273,8 @@ jobs:
     permissions: {contents: read}
     strategy:
       fail-fast: false
+      # Two at a time where the matrix has more than two for macOS (below): more would wait too long for a machine.
+      max-parallel: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')) && 2 || 4 }}
       matrix:
         os: [macos-latest, windows-latest]  # macos-latest is arm64
         # Every released minor nightly, on tags and on demand; the lowest and highest on push / PR / merge queue. Linux
@@ -322,12 +349,20 @@ jobs:
           "$VENV_BIN/rushes" run "$RUNNER_TEMP/my-take" --profile talking-head
           test -s "$RUNNER_TEMP/my-take/_rushes/talking-head/out/master.mp4"
       - name: The walk of a stranger (every way to install, twice, removed again; the usual faults)
-        if: matrix.python == '3.11'
+        if: needs.build.outputs.walk == 'true' && matrix.python == '3.11'
         timeout-minutes: 30
         env:
           PY: ${{ steps.py.outputs.python-path }}
+          PYTHON: ${{ matrix.python }}
           GIT_REF: git+https://github.com/${{ github.repository }}@${{ github.sha }}
-        run: python scripts/ci/install_walk.py --python "$PY" --wheel "$WHEEL" --git "$GIT_REF" --work "$RUNNER_TEMP/walk"
+        # Not the runner's own Python on Linux and macOS: others may write to its folder, and pipx then refuses every later
+        # command (docs/how-to/install.md, "pipx cannot trust the Python interpreter").
+        run: |
+          if [ "$RUNNER_OS" != Windows ]; then
+            uv python install "$PYTHON"
+            PY="$(uv python find --managed-python "$PYTHON")"
+          fi
+          python scripts/ci/install_walk.py --python "$PY" --wheel "$WHEEL" --git "$GIT_REF" --work "$RUNNER_TEMP/walk"
       - name: Upload the run's reports on failure
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -339,7 +374,8 @@ jobs:
   published:
     # What someone gets who follows docs/how-to/install.md today: the newest release on PyPI, not this commit.
     name: published (${{ matrix.os }})
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    needs: wheel-macos-windows  # not beside it: both have jobs on macOS. It runs whatever came of them
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     permissions: {contents: read}
