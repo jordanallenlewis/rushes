@@ -21,6 +21,8 @@ from .exposure_match import clock
 
 OVER_S = 0.3  # s of a stretch that may still play under a sentence that stays, before it is worth saying
 SHORTEST_S = 0.008  # less than a frame at any rate: nothing would leave the video
+# What text programs and phones make of a "-": a hyphen that does not break, the dashes and the minus sign.
+_DASHES = re.compile("[\u2010-\u2015\u2212\ufe58\ufe63\uff0d]")
 _TIME = re.compile(r"(?:(?:(\d{1,3}):)?(\d{1,5}):)?(\d{1,7}(?:\.\d{1,9})?)")  # no recording runs for years
 
 
@@ -30,8 +32,8 @@ def _seconds(text: str) -> float | None:
 
 
 def stretch(text: str) -> tuple[float, float]:
-    """``0:05-0:12.5`` (or plain seconds, or with hours) as two times of the recording."""
-    first, dash, last = text.partition("-")
+    """``0:05-0:12.5`` (or plain seconds, or with hours, or with a long dash) as two times of the recording."""
+    first, dash, last = _DASHES.sub("-", text).partition("-")
     a, b = _seconds(first), _seconds(last) if dash else None
     if a is None or b is None or b - a < SHORTEST_S:
         raise RushesError(

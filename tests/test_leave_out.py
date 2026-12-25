@@ -29,6 +29,13 @@ def test_anything_else_is_refused_with_an_example(text):
     assert "0:05-0:12" in e.value.fix
 
 
+@pytest.mark.parametrize("dash", "\u2010\u2011\u2012\u2013\u2014\u2015\u2212\ufe58\ufe63\uff0d")
+def test_a_dash_from_a_text_program_or_a_phone_is_a_dash(dash):
+    assert stretch(f"0:05{dash}0:12") == stretch(f"0:05 {dash} 0:12") == (5, 12)
+    with pytest.raises(RushesError):
+        stretch(f"0:05{dash}{dash}0:12")
+
+
 def test_only_what_lies_in_the_stretch_goes(tmp_path):
     (tmp_path / "edits.json").write_text(json.dumps({"keep": [1, 3], "cut": [3]}))
     got = leave_out(tmp_path, SAID, "0:00-0:06", "person")
