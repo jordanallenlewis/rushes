@@ -928,6 +928,7 @@ def test_a_form_to_sign_in_is_no_page(tmp_path, body):
     [
         "<h1>Tides of the bay</h1><form><input type=text><input type=password></form><p>{law}</p>",
         "<h1>How to sign in without a password</h1><p>{law}</p><form><input type=email><button>Get our letter</button></form>",
+        "<h1>How to sign in without a password</h1><p>{law}</p><form><input type=email autocomplete=email></form>",
         "<h1>Sign in sheets for the harbour</h1><p>{law}</p><form><input type=email><button>Get our letter</button></form>",
         "<h1>Connexion des bateaux</h1><p>{law}</p><form><input type=email></form>",
     ],
@@ -1071,3 +1072,89 @@ def test_a_search_box_makes_no_sign_in(tmp_path):
     law = f"<h1>Bay Notes</h1><h2>Sign in</h2><form><input type=email><input type=password></form><p>{LAW}</p>"
     with pytest.raises(P.PageError, match="sign-in"):
         _look(tmp_path, law, fresh=True)
+
+
+# ----------------------------------------------------------------------------- what a second look at the repair found
+@browser
+def test_a_line_with_a_mark_for_its_direction_can_be_shown(tmp_path):
+    doc = _look(tmp_path, "<h1>Tide</h1><p>Low \u2066water\u2069 at four</p>")
+    assert P.take_shot(tmp_path, doc["id"], (1280, 720), line=1)["line"]["text"] == "Low water at four"
+
+
+@browser
+def test_a_line_that_sticks_out_a_little_is_found_again(tmp_path):
+    doc = _look(tmp_path, "<h1>Tide</h1><p style='position:absolute;margin:0;right:-0.9px;top:90px'>Low water at four</p>")
+    x, _, w, _ = doc["lines"][1]["box"]
+    assert x + w > doc["width"]
+    shot = P.take_shot(tmp_path, doc["id"], (3840, 2160), line=1)
+    assert list(P.shots(tmp_path)) == [shot["file"]]
+
+
+@browser
+def test_a_page_that_is_drawn_another_way_than_before_is_no_shot(tmp_path):
+    doc = _look(tmp_path, "<h1>Tide</h1><p>Low water at four</p>")
+    body = tmp_path / P.KEPT / doc["id"] / "000.body"
+    body.write_bytes(body.read_bytes().replace(b"<h1>", b"<h1 style='height:300px'>"))
+    with pytest.raises(P.PageError):
+        P.take_shot(tmp_path, doc["id"], (1280, 720), line=1)
+    assert P.shots(tmp_path) == {}
+
+
+def test_the_browser_goes_to_one_page_only(monkeypatch, tmp_path):
+    """Whenever a page sends its reader on, later than ``_forwards`` looks: the second page is not asked for."""
+    from types import SimpleNamespace
+
+    from rushes import cards_browser as B
+
+    (tmp_path / "x").write_bytes(b"x")
+    asked, routes = [], []
+    monkeypatch.setattr(
+        B, "_send_fetch", lambda r: asked.append(r.url) or {"ok": True, "status": 200, "headers": {}, "body": str(tmp_path / "x")}
+    )
+    page = SimpleNamespace(main_frame="main", route=lambda _, guard: routes.append(guard), route_web_socket=lambda *a: None)
+
+    def go(url):
+        request = SimpleNamespace(url=url, frame="main", is_navigation_request=lambda: True)
+        done = []
+        routes[0](SimpleNamespace(abort=lambda why: done.append(why), fulfill=lambda **k: done.append("shown")), request)
+        return done
+
+    page.goto = lambda target, **k: go(target)
+    B._guarded_goto(page, ARTICLE, 1000, page_only=True)
+    assert go("https://notes.example.org/other") == ["aborted"] and asked == [ARTICLE]
+
+
+@browser
+def test_a_later_refresh_of_the_header_is_not_kept(tmp_path):
+    site = _site(body=b"<h1>Harbour lamps</h1>", refresh="9;url=/other")
+    doc = P.look(tmp_path, ARTICLE, fetcher=site, resolver=resolver)
+    assert "/other" not in (tmp_path / P.KEPT / doc["id"] / "sent.json").read_text()
+
+
+def test_every_link_in_place_of_a_page_is_refused(tmp_path, monkeypatch):
+    doc = P.own(tmp_path, _screenshot())
+    shot = P.take_shot(tmp_path, doc["id"], (1280, 720))
+
+    def linked(path):
+        aside = path.with_name(path.name + ".aside")
+        path.rename(aside)
+        path.symlink_to(aside)
+        return lambda: (path.unlink(), aside.rename(path))
+
+    for name in (shot["file"], shot["file"] + ".json"):
+        back = linked(tmp_path / P.FOLDER / name)
+        assert P.shots(tmp_path) == {}
+        back()
+    for path in (tmp_path / P.KEPT / doc["id"], tmp_path / P.KEPT / doc["id"] / "look.json"):
+        back = linked(path)
+        assert P.kept(tmp_path, doc["id"]) is None
+        back()
+    assert P.kept(tmp_path, doc["id"]) and P.shots(tmp_path)
+    monkeypatch.setattr(P, "reachable", lambda: {"ok": True})
+    for folder in (P.KEPT, P.FOLDER):
+        back = linked(tmp_path / folder)
+        with pytest.raises(P.PageError, match="link"):
+            P.take_shot(tmp_path, doc["id"], (1280, 720))
+        with pytest.raises(P.PageError, match="link"):
+            P.look(tmp_path, ARTICLE, fetcher=Site(), resolver=resolver)
+        back()

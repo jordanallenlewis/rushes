@@ -430,8 +430,7 @@ def kept(take: Path, key: str) -> dict | None:
             and _numbers(doc["window"], 2, above=0)
         )
         whole = whole and all(
-            _inside(x["box"], doc["width"] + 2, doc["height"] + 2) and isinstance(x["text"], str) and x["text"]
-            for x in doc["lines"]
+            _inside(x["box"], doc["width"], doc["height"]) and isinstance(x["text"], str) and x["text"] for x in doc["lines"]
         )
         there = ["page.jpg", "own.png"] if doc["kind"] == "screenshot" else ["page.jpg", "sent.json"]
         whole = whole and min(doc["notices"], doc["missing"]) >= 0
@@ -463,8 +462,9 @@ def _numbers(row: Any, many: int, *, above: float = -math.inf) -> bool:
 
 
 def _inside(box: Any, width: float, height: float) -> bool:
-    """Whether this is a box with a size, on a picture of this size."""
-    return _numbers(box, 4, above=-2) and min(box[2:]) > 0 and box[0] + box[2] <= width + 2 and box[1] + box[3] <= height + 2
+    """Whether this is a box with a size, on a picture of this size. A line may stick out a pixel of its page, which is up to
+    eight of a picture."""
+    return _numbers(box, 4, above=-10) and min(box[2:]) > 0 and box[0] + box[2] <= width + 10 and box[1] + box[3] <= height + 10
 
 
 def need(take: Path, key: str) -> dict:

@@ -200,8 +200,8 @@ In the video the page comes up on that word, moves calmly to the part you chose 
 
 **Pages you name** suggests a page where you say a name whose address your style or the project knows: from
 `cards.sources` or `graphics.links` in the style, from what you wrote about the video, or from a page you showed before. For the last
-two Rushes knows only the name in the address, and says so. It suggests nothing where many people can share that name:
-`ann.example.org`, `example.org/@ann` or a page further in, such as `example.org/ann/boats`. An address you say aloud is suggested
+two Rushes knows only the name in the address, and says so. It suggests nothing for an address that looks like
+one person's place on a shared site: `ann.example.org`, `example.org/@ann`, or a page further in, such as `example.org/ann/boats`. An address you say aloud is suggested
 too, with a note that it was only heard. Nothing is opened until you ask for it.
 
 Most cookie notices are taken off the picture; nothing in them is accepted. Rushes leaves a box in the picture when it could be the

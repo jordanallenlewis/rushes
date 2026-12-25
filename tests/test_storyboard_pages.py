@@ -383,3 +383,13 @@ def test_the_command_line_prints_no_codes_of_a_page():
     said_ = named.text_of(doc)
     assert not any(c in said_ for c in "\x1b\x9b\x07\u202e") and "Low" in said_
     assert "may still be in the picture" in said_ and "longer than Rushes keeps" in said_
+
+
+def test_a_change_says_that_a_notice_may_remain(it, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(
+        pages,
+        "look",
+        lambda folder, address, **k: pages.own(folder, _screenshot((3000, 2000)), address=address) | {"notice_left": True},
+    )
+    (said_,) = it.do({"do": "page", "part": 1, "address": BOAT})["changed"]
+    assert "cookie notice may still be in the picture" in said_

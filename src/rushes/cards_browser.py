@@ -505,8 +505,10 @@ def _page(request: dict) -> dict:
         shot = context.new_cdp_session(page).send("Page.captureScreenshot", ask)
         Path(request["image"]).write_bytes(base64.b64decode(shot["data"]))
         if line := request.get("line"):
+            from .pages import plain  # noqa: PLC0415
+
             now = page.evaluate(_LINES_JS, {"most": 2000, "height": full})
-            if not any(x["text"].split() and " ".join(x["text"].split()) == line["text"] and abs(x["x"] - line["box"][0]) < 3
+            if not any(plain(x["text"]) == line["text"] and abs(x["x"] - line["box"][0]) < 3
                        and abs(x["y"] - line["box"][1]) < 3 for x in now):  # fmt: skip
                 raise RuntimeError("the page is drawn another way than before")
         out = {"notices": notices["gone"], "notice_left": notices["left"], "height": full, "cut_off": int(whole) > full}
