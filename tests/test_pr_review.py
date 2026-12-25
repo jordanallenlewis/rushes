@@ -350,7 +350,7 @@ def test_the_author_line_of_a_font_licence_keeps_its_address():
         r = run(files=GOOD_FILES + [f(name, patch="@@ -0,0 +1 @@\n+" + line + "\n")])
         return "an email address" in joined(r.must)
 
-    notice = 'Copyright (c) 2010-2012, A Foundry (someone@' + 'foundry.dev www.foundry.dev), with Reserved Font Name "Some"'
+    notice = "Copyright (c) 2010-2012, A Foundry (someone@" + 'foundry.dev www.foundry.dev), with Reserved Font Name "Some"'
     assert not says(notice)
     assert says("Write to someone@" + "foundry.dev")  # another line of the same file
     for name in ("docs/x.md", "src/rushes/data/fonts/README.md", "docs/OFL-some-font.txt"):
