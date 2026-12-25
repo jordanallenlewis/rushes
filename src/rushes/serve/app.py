@@ -3392,7 +3392,9 @@ def _placeholder() -> str:
     """The page of an installation without the studio's pages (made from git without Node.js, or a fresh checkout)."""
     why = "" if firstaid.method() == "source" else "Releases have the studio inside, but can be older than this copy."
     if firstaid.method() == "uvx":  # it starts the studio itself, and uv keeps the old build beside it
-        why = "Use this command every time: without <code>--no-cache</code>, uv starts the copy it kept, without the studio. " + why
+        why = (
+            "Use this command every time: without <code>--no-cache</code>, uv starts the copy it kept, without the studio. " + why
+        )
     page = _PLACEHOLDER.replace("%STEP%", html.escape(firstaid.studio_step())).replace("%WHY%", why)
     then = "" if firstaid.method() == "uvx" else "<li>Start <code>rushes serve --open</code> again.</li>\n"
     page = page.replace("%NODE%", firstaid.NODE).replace("%THEN%", then)
