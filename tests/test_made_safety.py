@@ -158,7 +158,7 @@ def test_a_picture_that_starts_a_program_is_not_opened(hostile, tmp_path, kind, 
     [
         "http://127.0.0.1:{port}/admin",
         "http://localhost:{port}/admin",
-        "https://192.168.1.1/admin",
+        "https://198.51.100.1/admin",
         "https://127.1/x",
         "https://0x7f.1/x",
         "https://localhost./x",
@@ -180,9 +180,9 @@ def test_a_service_outside_sends_nobody_into_the_house(inside, monkeypatch):
             builtin._download_image(url, 5, "https://pictures.example.com/v1")
         with pytest.raises(RuntimeError, match="your own network"):  # nor by a detour
             builtin._SafeRedirect("https://pictures.example.com/v1").redirect_request(None, None, 302, "", {}, url)
-        if "192.168" not in url:  # and one in the house not to a program on this computer
+        if "198.51.100" not in url:  # and one in the house not to a program on this computer
             with pytest.raises(RuntimeError, match="your own network"):
-                builtin._download_image(url, 5, "http://192.168.1.9:8000")
+                builtin._download_image(url, 5, "http://198.51.100.9:8000")
         assert door.seen == []
         if url.startswith("http:"):  # a server of one's own keeps its pictures where it is
             assert builtin._download_image(url, 5, "http://127.0.0.1:4000/v1") == b"{}"
@@ -433,10 +433,10 @@ def test_a_paired_computer_by_its_name(monkeypatch):
     from rushes.engines import remote
     from rushes.generate.places import place_of
 
-    at = {"studio-pc.local": "192.168.7.20", "other.local": "192.168.7.21", "evil.example.com": "192.168.7.20"}
+    at = {"studio-pc.local": "198.51.100.20", "other.local": "198.51.100.21", "evil.example.com": "198.51.100.20"}
     monkeypatch.setattr(remote, "_addresses", lambda host: frozenset({at[host]} if host in at else ()))
-    monkeypatch.setattr(workers, "entries", lambda: [{"id": "w", "url": "https://192.168.7.20:8792", "name": "Studio PC"}])
-    assert place_of("http://studio-pc.local:8000") == ("paired", "Studio PC") == place_of("http://192.168.7.20:8000")
+    monkeypatch.setattr(workers, "entries", lambda: [{"id": "w", "url": "https://198.51.100.20:8792", "name": "Studio PC"}])
+    assert place_of("http://studio-pc.local:8000") == ("paired", "Studio PC") == place_of("http://198.51.100.20:8000")
     assert place_of("http://other.local:8000")[0] == "network"
     assert place_of("http://evil.example.com:8000")[0] == "online"  # a public name is not trusted for where it leads now
     shared = f"100.{64 + 36}.1.2"  # an address of an overlay network of one's own

@@ -147,11 +147,11 @@ def test_a_paid_or_outside_service_is_never_for_an_agent(house, monkeypatch, pla
     """Even one whose name stands in the settings file: somebody may have written it there by hand."""
     at = {
         "here": "http://127.0.0.1:9",
-        "paired": "http://10.0.0.7:9",
-        "network": "http://10.0.0.8:9",
+        "paired": "http://192.0.2.7:9",
+        "network": "http://192.0.2.8:9",
         "online": "https://p.example.com",
     }
-    monkeypatch.setattr(workers, "entries", lambda: [{"id": "w", "url": "https://10.0.0.7:8792", "name": "PC"}])
+    monkeypatch.setattr(workers, "entries", lambda: [{"id": "w", "url": "https://192.0.2.7:8792", "name": "PC"}])
     table = {"url": at[place], "base_url_env": "AT", **own}
     monkeypatch.setenv("AT", at[place])
     provider = generate.providers.get(kind)

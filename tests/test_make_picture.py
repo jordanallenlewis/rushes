@@ -316,7 +316,7 @@ def test_a_paired_computer_counts_as_local(monkeypatch):
     assert make_picture.place_of("http://studio-pc.local:8000") == ("paired", "Studio PC")
     assert make_picture.place_of("http://127.0.0.1:8000")[0] == "here"
     assert make_picture.place_of("")[0] == "here"
-    assert make_picture.place_of("http://10.0.0.9:8000") == ("network", "10.0.0.9")
+    assert make_picture.place_of("http://192.0.2.9:8000") == ("network", "192.0.2.9")
     assert make_picture.place_of("https://pictures.example.com/v1") == ("online", "pictures.example.com")
 
 
