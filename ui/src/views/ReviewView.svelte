@@ -202,7 +202,14 @@
     if (source === to) return;
     video?.pause();
     playing = false;
+    resume = t; // every version of the edit opens at the moment the last one was on
     source = to;
+  }
+  let resume = 0;
+  function opened() {
+    videoAspect = element && element.videoHeight ? element.videoWidth / element.videoHeight : undefined;
+    if (element && resume > 0) element.currentTime = resume + off;
+    resume = 0;
   }
   $effect(() => { if (source === 'live' && plan) videoAspect = plan.width / plan.height; });
   const rows = $derived(app.caps.live_edit ? TRACKS.filter((name) => list.some((d) => trackOf(d) === name)) : []);
@@ -956,7 +963,7 @@
             <div class="content" style="transform: translate({view.x * 100}%, {view.y * 100}%) scale({view.z})">
               <!-- svelte-ignore a11y_media_has_caption -->
               {#if source === 'live' && plan && planNow}
-              <LivePlayer {plan} now={planNow} {urls} bind:player ontimeupdate={ontime} onplay={() => (playing = true)} onpause={() => (playing = false)} onclick={videoClick} />
+              <LivePlayer {plan} now={planNow} {urls} start={t} bind:player ontimeupdate={ontime} onplay={() => (playing = true)} onpause={() => (playing = false)} onclick={videoClick} />
               {:else}
               <video
                 bind:this={element}
@@ -969,7 +976,7 @@
                 onplay={() => (playing = true)}
                 onpause={() => (playing = false)}
                 onclick={videoClick}
-                onloadedmetadata={() => (videoAspect = element && element.videoHeight ? element.videoWidth / element.videoHeight : undefined)}
+                onloadedmetadata={opened}
               ></video>
               <FirstPicture {src} from={off} shown={untouched} />
               {/if}

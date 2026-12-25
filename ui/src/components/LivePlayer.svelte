@@ -10,9 +10,11 @@
   import { createBoardPlayer, type BoardPlayer } from '../lib/boardPlayer';
   import { clock, liveBoard, rate, type LivePlan, type LiveUrls } from '../lib/livePlan';
 
-  let { plan, now, urls, player = $bindable(null), ontimeupdate, onplay, onpause, onclick }: {
+  let { plan, now, urls, start = 0, player = $bindable(null), ontimeupdate, onplay, onpause, onclick }: {
     /** The edit as planned, and with the person's changes on top. */
     plan: LivePlan; now: LivePlan; urls: LiveUrls;
+    /** Seconds of the plan it opens at. */
+    start?: number;
     player?: Playable | null;
     ontimeupdate?: () => void; onplay?: () => void; onpause?: () => void; onclick?: () => void;
   } = $props();
@@ -21,7 +23,8 @@
   let waits = $state(false);
   let time = untrack(() => clock(plan, now));
   /** The time that was asked for: a place a change took out plays as the cut that closed over it, and stays asked for. */
-  let asked: { plan: number; play: number } | null = null;
+  let asked: { plan: number; play: number } | null = untrack(() => ({ plan: start, play: time.toPlay(start) }));
+  let shown: LivePlan | null = null;
 
   const handle: Playable = {
     get paused() { return !p?.playing; },
@@ -37,6 +40,7 @@
     pause: () => p?.pause(),
   };
   function at(): number {
+    if (!shown) return asked?.plan ?? 0;
     const t = p?.time ?? 0;
     return asked && Math.abs(asked.play - t) < 1e-6 ? asked.plan : time.toPlan(t);
   }
@@ -53,11 +57,10 @@
     });
     return () => { off(); made.destroy(); player = null; };
   });
-  let shown: LivePlan | null = null;
   $effect(() => {
     const [made, next, from] = [p, now, plan];
     if (!made || shown === next) return;
-    const t = shown ? at() : asked?.plan ?? 0; // the first load goes where somebody already asked to be
+    const t = at(); // the first load goes where somebody already asked to be
     shown = next;
     time = clock(from, next);
     made.load(liveBoard(next, urls));

@@ -150,3 +150,14 @@ test('on a phone the planned edit fits and plays', async ({ page }) => {
   const box = (await page.getByTestId('live-player').boundingBox())!;
   expect(box.width).toBeGreaterThan(300);
 });
+
+test('the finished video and the live edit open at the same moment', async ({ page }) => {
+  await live(page);
+  await open(page);
+  await mark(page, pack.captions[4].id).click();
+  const time = page.getByTestId('timecode');
+  const at = (await time.innerText()).split(' ')[0];
+  await page.getByRole('tab', { name: 'Master' }).click();
+  await page.getByRole('tab', { name: 'Live' }).click();
+  await expect(time).toHaveText(new RegExp(`^${at.replace('.', '\\.')}`));
+});
