@@ -124,13 +124,17 @@ def _zip(ctx, kind: str) -> str:  # noqa: ANN001
         return z.read("credits.txt").decode()
 
 
-def _reel(ctx, monkeypatch) -> str:  # noqa: ANN001
+def _reel(ctx, capsys, monkeypatch) -> str:  # noqa: ANN001
     from rushes import showcase
 
     monkeypatch.setattr(showcase, "pick_windows", lambda run, layers, length: [showcase.Window(x.id, 0.0, 4.0) for x in layers])
     monkeypatch.setattr(showcase, "render_layer", lambda run, layer, window, out: Path(out).write_bytes(b"x") and Path(out))
     monkeypatch.setattr(showcase, "assemble", lambda clips, labels, out: Path(out).write_bytes(b"x"))
     got = showcase.build_showcase(ctx.outdir, out=ctx.take.parent / "reel.mp4")
+    _names_all(owed.block(owed.of_file(ctx.take.parent / "reel.mp4")))  # as the opener of another video
+    capsys.readouterr()
+    assert main(["showcase", str(ctx.outdir), "--out", str(ctx.take.parent / "reel.mp4")]) == 0
+    assert "publish it with the text of" in capsys.readouterr().out
     return Path(got["credits_file"]).read_text(encoding="utf-8")
 
 
@@ -150,7 +154,7 @@ WAYS = {
     "a Short, by rushes publish": lambda ctx, capsys, mp: _published(ctx, capsys, "--short", 1),
     "a Short, by hand": lambda ctx, capsys, mp: ctx.o("short_1.txt").read_text(encoding="utf-8"),
     **{f"a timeline for {k}": (lambda ctx, capsys, mp, k=k: _zip(ctx, k)) for k in nle.FORMATS},
-    "a reel of the layers": lambda ctx, capsys, mp: _reel(ctx, mp),
+    "a reel of the layers": lambda ctx, capsys, mp: _reel(ctx, capsys, mp),
     "a wall of the video": lambda ctx, capsys, mp: _wall(ctx, "master.mp4"),
     "a wall of a Short": lambda ctx, capsys, mp: _wall(ctx, "short_1.mp4"),
 }
@@ -508,7 +512,7 @@ def test_a_short_cut_from_the_recording_alone_owes_nothing(tmp_path):
 @needs_ffmpeg
 def test_the_credits_leave_room_for_the_text_of_the_video(tmp_path):
     ctx = _finished(tmp_path)
-    ctx.profile.values["package.description"] = "{lead} " + "word " * 700
+    ctx.profile.values["package.description"] = "{lead} " + "word " * 760
     broll = read_artifact(ctx.w("broll.json"), "broll")
     many = {f"f{n}": {**_doc("walk.mkv"), "maker": f"Person {n}", "page": f"{WIKI}Walk_{n}.webm"} for n in range(9)}
     write_artifact(ctx.w("broll.json"), "broll", {**broll, "sources": many})
