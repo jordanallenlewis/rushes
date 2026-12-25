@@ -825,7 +825,11 @@ def test_propose_schema_reuses_the_feedback_decision_schema():
 
     item = json.loads((SCHEMA_DIR / "feedback.json").read_text())["properties"]["decisions"]["items"]
     got = fb.proposal_schema()["properties"]["decisions"]["items"]
-    assert {k: v for k, v in got["properties"].items() if k != "why"} == item["properties"]
+    assert {k: v for k, v in got["properties"].items() if k != "why"} == {
+        k: v
+        for k, v in item["properties"].items()
+        if k != "words"  # a model is not shown the words' refs
+    }
     assert "proposal_schema" in inspect.getsource(fb.propose)
 
 

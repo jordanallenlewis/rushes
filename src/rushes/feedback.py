@@ -1149,10 +1149,12 @@ def apply(
 def proposal_schema() -> dict:
     """The reply the LLM port must give: ``{"decisions": [...], "profile": {...}}``, each decision item the feedback
     file's own decision schema plus an optional ``why`` (a proposal is checked like a feedback entry), and an optional
-    ``profile``: per-take values for whole-video style notes, the feedback file's own ``profile`` object."""
+    ``profile``: per-take values for whole-video style notes, the feedback file's own ``profile`` object. Without
+    ``words``: a model is not shown the words' refs, and "take out the uh at 1:44" is read without one."""
     from .artifacts import _schema  # noqa: PLC0415
 
     item = copy.deepcopy(_schema("feedback")["properties"]["decisions"]["items"])
+    del item["properties"]["words"]
     item["properties"]["why"] = {"type": "string"}
     return {
         "type": "object",
