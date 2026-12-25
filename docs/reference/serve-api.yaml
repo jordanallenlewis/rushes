@@ -278,6 +278,36 @@ paths:
         "400": {$ref: "#/components/responses/Error"}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "415": {$ref: "#/components/responses/Error"}
+  /api/ai/agents:
+    get:
+      tags: [serve]
+      summary: "The services on the person's own computers that make pictures, and which of them an agent may use: {services} (capability agent_services)"
+      description: |
+        services: [{key, id, name, computer, address, styles: [names of the person's styles that use it], allowed}]. Nothing
+        is asked over the network. A service that may cost money or is not on the person's own computers is not listed: no
+        agent may use it.
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+    post:
+      tags: [serve]
+      summary: "Allow one of them for agents, or take that back: writes [agents] pictures to settings.toml; answers like GET"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [key, allowed]
+              additionalProperties: false
+              properties:
+                key: {type: string, description: "key of a service from GET"}
+                allowed: {type: boolean}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "415": {$ref: "#/components/responses/Error"}
   /api/studio/shown:
     get:
       tags: [serve]
@@ -1890,7 +1920,8 @@ paths:
       description: |
         pictures: [{file, kind: clip|still|drawing, part, job, request, look, like, seed, name, model, computer, place,
         at, by, seconds, width, height, key (its light copy under /media/{take}/@light), doubts: [{kind, say}], looked:
-        {model, letters, why}}], oldest first. jobs: [{id, part, state: waiting|running|done|failed|stopped, now,
+        {model, letters, why, jumps?: false when it was stopped before anything looked}}], oldest first. seed: null where the
+        service takes none. jobs: [{id, part, state: waiting|running|done|failed|stopped, now,
         versions, share: 0..1 or null, each_s, made, problems, error, ...}], whoever started them (this server, a terminal,
         an agent). With ?part= also plan: {part, request, seconds, like, versions, kinds: {clip|still|drawing: {look,
         services: [{id, name, model, place: here|paired|network|online, computer, local, ready, why, each_s, most_s,
@@ -1906,11 +1937,12 @@ paths:
         "404": {$ref: "#/components/responses/Error"}
     post:
       tags: [serve]
-      summary: "Make versions of a clip or a picture for a part in the background, stop that, delete a version, or ask for a first request in words"
+      summary: "Make versions of a clip or a picture for a part in the background, stop that, delete a version or bring it back, or ask for a first request in words"
       description: |
         do make: part, and kind, request, like, versions (1 to 4), seconds, service; a part that is being made is not made
-        twice. A service that is not on the person's own computers is used only when service names it. stop: job, or all.
-        delete: file; one that shows in the video is refused, one the history needs keeps its file. These answer
+        twice. A service that may cost money, or is not on the person's own computers, is used only when service names it.
+        What cannot work is refused with the reason before anything starts. stop: job, or all. delete: file; one that shows
+        in the video is refused, one the history needs keeps its file. restore: file, one whose file was kept. These answer
         {pictures, jobs}. suggest: part; answers {request, by: model|rules}.
       parameters: [{$ref: "#/components/parameters/take"}]
       requestBody:
@@ -1921,7 +1953,7 @@ paths:
               type: object
               required: [do]
               properties:
-                do: {enum: [make, stop, delete, suggest]}
+                do: {enum: [make, stop, delete, restore, suggest]}
                 profile: {type: string}
                 part: {type: string}
                 kind: {enum: [clip, still, drawing]}

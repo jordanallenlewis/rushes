@@ -1958,6 +1958,25 @@ def build_app(cfg: Config) -> Starlette:
         await anyio.to_thread.run_sync(ai.choose, service, (model or "").strip() or None)
         return _ok("serve ai choose", {"service": service})
 
+    @handle("serve ai agents")
+    async def ai_agents_ep(request: Request) -> Response:
+        """The services that make pictures on the person's own computers, and which of them an agent may use."""
+        from .. import agent_services, origin  # noqa: PLC0415
+
+        extra = profile_flags()[1::2]
+        if request.method == "GET":
+            return _ok("serve ai agents", {"services": await anyio.to_thread.run_sync(agent_services.rows, extra)})
+        body = await _small_body(request)
+        key, on = body.get("key"), body.get("allowed")
+        if set(body) != {"key", "allowed"} or not isinstance(key, str) or not isinstance(on, bool):
+            raise RushesError("usage", "This choice is not complete.", fix='send "key" and "allowed": true or false')
+
+        def allow() -> list[dict]:
+            with origin.acting(origin.at_page()):
+                return agent_services.allow(key, on, extra)
+
+        return _ok("serve ai agents", {"services": await anyio.to_thread.run_sync(allow)})
+
     signing_in = threading.Lock()
 
     @handle("serve ai signin")
@@ -2670,6 +2689,7 @@ def build_app(cfg: Config) -> Starlette:
         Route("/api/ai/signin", ai_signin_ep, methods=["POST"]),
         Route("/api/ai/test", ai_test_ep, methods=["POST"]),
         Route("/api/ai/choose", ai_choose_ep, methods=["POST"]),
+        Route("/api/ai/agents", ai_agents_ep, methods=["GET", "POST"]),
         Route("/api/studio/shown", studio_shown_ep, methods=["GET", "POST"]),
         Route("/api/studio/choices", studio_choices, methods=["POST"]),
         Route("/api/setup", setup_ep, methods=["GET"]),

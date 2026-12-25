@@ -5,6 +5,7 @@
 import type { LiveAnswer, LiveUrls } from './livePlan';
 import type { Going, VersionState } from './updateModel';
 import type {
+  AgentService,
   Capabilities,
   Readiness,
   CopilotDecision,
@@ -228,6 +229,7 @@ export class Client {
       storyboard: caps.storyboard === true,
       storyboard_approval: caps.storyboard_approval === true,
       storyboard_pictures: caps.storyboard_pictures === true,
+      agent_services: caps.agent_services === true,
       live_edit: caps.live_edit === true,
       hub: caps.hub === true,
     };
@@ -369,6 +371,13 @@ export class Client {
   /** Use "none", "local" or a provider (with a model name) from now on; a key is never sent. */
   aiChoose(service: string, model?: string, jobs?: JobChoice): Promise<{ service: string }> {
     return this.post('api/ai/choose', jobs ? {service, jobs} : model ? { service, model } : { service });
+  }
+  /** The services on the person's own computers that make pictures, and which of them an agent may use. */
+  async agentServices(): Promise<AgentService[]> {
+    return (await this.get<{ services: AgentService[] }>('api/ai/agents')).services;
+  }
+  async allowAgentService(key: string, allowed: boolean): Promise<AgentService[]> {
+    return (await this.post<{ services: AgentService[] }>('api/ai/agents', { key, allowed })).services;
   }
   hardware(): Promise<Hardware> {
     return this.get<Hardware>('api/hardware');

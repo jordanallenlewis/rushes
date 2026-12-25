@@ -151,20 +151,47 @@ def _settings_layer() -> tuple[dict[str, Any], str]:
     return unflatten(values), str(settings.path())
 
 
-def _agent_guard(layers: list[Path]) -> None:
+def _services() -> Any:
+    return importlib.import_module("rushes.agent_services")  # kept out of the static stage-code graph
+
+
+def _agent_guard(layers: list[Path], *, services: bool = False) -> None:
+    """Refuse a layer that is not built in and sets what an agent session does not take. ``services``: its ``[generate]``
+    may stay where it holds a service the person allowed for agents; ``_agent_narrow`` then takes out the others."""
     if os.environ.get("RUSHES_AGENT_GUARD") != "1":
         return
-    for f in layers:
+    mine: dict[Path, dict[str, Any]] = {}
+    together: dict[str, Any] = {}
+    for f in reversed(layers):
         if f.resolve().is_relative_to(BUILTIN.resolve()):
             continue
-        flat: dict[str, Any] = {}
-        _layer(flat, {}, _read(f), str(f))
-        bad = _agent_refused(flat)
+        _layer(mine.setdefault(f, {}), {}, _read(f), str(f))
+        together.update(mine[f])
+    makes = any(k.startswith("generate.") for k in together)
+    allowed = services and makes and bool(_services().usable(together))
+    for f in layers:
+        bad = [k for k in _agent_refused(mine.get(f, {})) if not (allowed and k.startswith("generate."))]
         if bad:
+            hint = "; the person can allow a picture service for agents in Settings, AI services" if services and makes else ""
             raise ProfileError(
                 f"agent session: profile layer {f} sets {', '.join(bad)}; agent sessions refuse network and credential "
-                "keys from profiles that are not built in (run it yourself without the agent)"
+                f"keys from profiles that are not built in (run it yourself without the agent{hint})"
             )
+
+
+def _agent_narrow(flat: dict[str, Any], source: dict[str, str]) -> None:
+    """In an agent session ``[generate]`` keeps only the services the person allowed for agents."""
+    if os.environ.get("RUSHES_AGENT_GUARD") != "1" or not any(k.startswith("generate.providers.") for k in flat):
+        return
+    base = flatten(_read(BUILTIN / "base.toml"))
+    gone = _services().narrow(flat, base)
+    for k in gone:
+        if k in base:
+            source[k] = str((BUILTIN / "base.toml").resolve())
+        elif k not in flat:
+            source.pop(k, None)
+    if gone:
+        log(f"agent session: {', '.join(gone)} not used")
 
 
 def _share() -> Any:
@@ -445,7 +472,7 @@ def load(
             p = (BUILTIN / "base.toml").resolve()
         else:
             p = None
-    _agent_guard(chain)
+    _agent_guard(chain, services=True)
     flat: dict[str, Any] = {}
     source: dict[str, str] = {}
     entries: dict[str, dict[str, str]] = {}
@@ -513,6 +540,7 @@ def load(
             f"blocked_by_lock: {', '.join(blocked)} locked in profile '{name_of(path)}' (locks); an agent may not change it"
         )
     _merge_values(flat, source, cli_values, "--set")
+    _agent_narrow(flat, source)
     if (
         flat.get("llm.provider") == "openai-compatible"
         and flat.get("llm.api_key_env")

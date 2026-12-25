@@ -33,6 +33,9 @@ Add these to `args` in the entries below. The agent cannot change them.
 | `--sign-off none` | You approve and sign everything. The final video waits for you. |
 | `--pictures` | The agent sees frames of your video (`rushes_look`). Its model is usually hosted. Rushes first reads the text in each frame and keeps back every frame with private text, or all of them if `rushes[ocr]` is not installed. Without this option the agent only learns where the pictures are. |
 
+Which services an agent may make clips and pictures with is a setting of its own: none until you allow one, under
+**Settings**, **AI services** or with `rushes mcp --allow` ([make pictures](make-pictures.md#in-a-terminal-and-with-an-agent)).
+
 What an agent approved or signed says so, in the project files and in the studio. Signing in to an AI service, pairing or sharing a
 device, publishing, installing somebody's style, emptying the trash and changing how Rushes runs stay with you: there is
 no tool for them.
@@ -132,7 +135,7 @@ The envelope itself is unchanged.
 | `rushes_storyboard_make` | Read the recordings and make a storyboard. |
 | `rushes_storyboard` | Read it, with its open questions and notices, such as a style that changed since. |
 | `rushes_storyboard_edit` | Change order, opening, start and end of a part, pictures, title and music. Answer its questions. |
-| `rushes_storyboard_picture` | Make a clip, a photo or a drawing for a part, a few versions to choose from. It says the time and cost first. |
+| `rushes_storyboard_picture` | Make a clip, a photo or a drawing for a part, a few versions to choose from. Only with the services you allowed for agents. |
 | `rushes_storyboard_approve` | Approve the version you read, or take that back. |
 | **Runs** | |
 | `rushes_run` | Run a take, reusing cached results where possible. |

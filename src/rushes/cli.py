@@ -2344,16 +2344,26 @@ def _storyboard_pictures(args: argparse.Namespace, take: Path, outdir: Path, pro
             )  # fmt: skip
         if got["state"] == "failed":
             raise RushesError("stage_failed", got["error"], fix="see `rushes storyboard picture <take> --part N --plan`")
-        lines = [f"{r['file']}  seed {r['seed']}" + "".join(f"  ! {d['say']}" for d in r["doubts"]) for r in got["pictures"]]
-        said = [*lines, *got["problems"], *(["Stopped."] if got["state"] == "stopped" else [])]
+        lines = [
+            r["file"] + (f"  seed {r['seed']}" if r["seed"] is not None else "") + "".join(f"  ! {d['say']}" for d in r["doubts"])
+            for r in got["pictures"]
+        ]
+        unseen = [t for t in dict.fromkeys(make_picture.looked_text(r) for r in got["pictures"]) if t]  # what nobody looked for
+        said = [*lines, *unseen, *got["problems"], *(["Stopped."] if got["state"] == "stopped" else [])]
         if lines:
             how = json.dumps([{"do": "picture", "part": args.part, "file": got["pictures"][0]["file"]}])
             said.append(f"Show one: rushes storyboard edit {args.take} --do '{how}'")
         _out(args, got, "\n".join(said), warnings=got["problems"])
         return 0
+    if args.restore:
+        d: dict = {"restored": [made.restore(take, name) for name in args.restore]}
+        _out(args, d, f"Back: {', '.join(args.restore)}")
+        return 0
     if args.delete:
-        d: dict = {"deleted": [made.delete(take, name) for name in args.delete]}
-        _out(args, d, f"Deleted: {', '.join(args.delete)}")
+        d = {"deleted": [made.delete(take, name) for name in args.delete]}
+        kept = [r["file"] for r in d["deleted"] if r["kept"]]
+        back = f"\nBack again: rushes storyboard pictures {args.take} --restore {kept[0]}" if kept else ""
+        _out(args, d, f"Deleted: {', '.join(args.delete)}{back}")
         return 0
     if args.stop:
         d = {"stopping": made.stop(take)}
@@ -2451,9 +2461,20 @@ def cmd_mcp(args: argparse.Namespace) -> int:
         tools = tool_table()
         _out(args, {"tools": tools}, "\n".join(f"{t['name']:<24} {t['description']}" for t in tools))
         return 0
+    if args.services or args.allow or args.forbid:
+        from . import agent_services  # noqa: PLC0415
+
+        for keys, on in ((args.forbid, False), (args.allow, True)):
+            for key in keys or []:
+                agent_services.allow(key, on)
+        rows = agent_services.rows()
+        _out(args, {"services": rows}, agent_services.text_of(rows))
+        return 0
     if args.json:
         raise RushesError(
-            "usage", "rushes mcp serves MCP on stdout; --json only goes with --list", fix="rushes mcp --list --json"
+            "usage",
+            "rushes mcp serves MCP on stdout; --json only goes with --list and --services",
+            fix="rushes mcp --list --json",
         )
     from . import agent_rights  # noqa: PLC0415
     from .agent.gate import PICTURES_ENV  # noqa: PLC0415
@@ -3640,6 +3661,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--seconds", type=float, metavar="S", help="picture: the length of a clip, 2 to 10 (default: the part's)")
     p.add_argument("--service", metavar="ID", help="picture: who makes it; needed for one that is not on your own computers")
     p.add_argument("--delete", metavar="FILE", action="append", help="pictures: delete this one (repeat for more)")
+    p.add_argument(
+        "--restore", metavar="FILE", action="append", help="pictures: bring back one whose file was kept (repeat for more)"
+    )
     p.add_argument("--stop", action="store_true", help="pictures: stop what is being made")
     p.set_defaults(fn=cmd_storyboard)
 
@@ -3659,6 +3683,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="let the agent program see frames (rushes_look); its model is usually hosted. Each frame is read for private "
         "text first, which needs rushes[ocr]",
     )
+    p.add_argument(
+        "--services",
+        action="store_true",
+        help="instead of serving, list the services on your own computers that can make pictures, and which an agent may use",
+    )
+    p.add_argument(
+        "--allow", metavar="SERVICE", action="append", help="let agents make pictures with this one, as --services names it"
+    )
+    p.add_argument("--forbid", metavar="SERVICE", action="append", help="take that back")
     p.add_argument("--json", action="store_true")
     p.set_defaults(fn=cmd_mcp)
 
