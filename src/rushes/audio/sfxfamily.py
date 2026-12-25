@@ -72,10 +72,12 @@ CARD = {"link-card": "contact", "phrase-card": "answer"}  # every other card is 
 
 # ------------------------------------------------------------------------------------------------ the moments
 def graphic(cue: dict) -> tuple[str, float]:
-    """A card's role and weight: the larger it is, the more it matters."""
+    """A card's role and weight: the larger it is, the more it matters; a new chapter matters whatever its size."""
     box = cue.get("box") or {}
     area = float(box.get("w", 1)) * float(box.get("h", 1))
-    return CARD.get(str(cue.get("kind")), "sweep"), round(float(np.clip((area - 0.05) / 0.55, 0.1, 1.0)), 2)
+    kind = str(cue.get("kind"))
+    least = 0.5 if kind in ("chapter-card", "title-card") else 0.1
+    return CARD.get(kind, "sweep"), round(float(np.clip((area - 0.05) / 0.55, least, 1.0)), 2)
 
 
 def scene_events(scenes: list[dict], fps: float) -> list[dict]:

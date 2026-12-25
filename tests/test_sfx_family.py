@@ -218,3 +218,10 @@ def test_every_sound_is_a_file_for_the_timeline_export(ctx_factory):
     clips = _sfx(ctx, FPS, 0, {})
     assert len(clips) == len(doc["events"])
     assert all(c.media and sf.info(c.media).duration > 0.02 for c in clips)
+
+
+def test_a_larger_card_and_a_new_chapter_matter_more():
+    def weight(kind, w, h):
+        return fam.graphic({"kind": kind, "box": {"w": w, "h": h}})[1]
+
+    assert weight("stat-card", 0.3, 0.24) < weight("chapter-card", 0.3, 0.24) < weight("end-card", 1, 1) == 1.0
