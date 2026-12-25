@@ -32,6 +32,7 @@ SITES = {
     "shorts": "shorts",
     "ideas": "ideas",
     "scenes": "ideas",
+    "numbers": "ideas",
     "concept": "concept",
     "creative": "concept",
     "codex": "concept",
@@ -55,6 +56,8 @@ def _ready(site, tmp_path, monkeypatch):
     """The call of ``site`` as a function, and the run it belongs to. ``MARKER`` is in the footage or the request."""
     from rushes import conversation, copilot, directions, draft_review, feedback, skill_guides, style_notes, thread
     from rushes.scenes import write
+    from rushes.scenes.numbers import table
+    from rushes.scenes.numbers import write as numbers
     from rushes.scenes.say import Word
     from rushes.stages.package import package
     from rushes.stages.plan import plan
@@ -89,6 +92,9 @@ def _ready(site, tmp_path, monkeypatch):
         "package": lambda: package(ctx),
         "shorts": lambda: roles.pick(cfg, [{"text": MARKER}] * 2),
         "ideas": lambda: roles.ideas(cfg, [{"id": 0, "text": MARKER}]),
+        "numbers": lambda: numbers.write(
+            {**cfg, "job": "ideas"}, "bars, source me", table.parse("a.csv", b"year,v\n1,2\n2,3\n"), [Word(0.0, 1.0, MARKER)]
+        ),
         "scenes": lambda: write.scene({**cfg, "job": "ideas"}, [Word(0.0, 1.0, MARKER)], {"objects": {}, "steps": []}),
         "storyboard": lambda: Story(ctx, {"files": []}, [], lambda *a, **k: None).ask("story", MARKER, schema),
         "review": lambda: draft_review.review(cfg, take, 5, [], [], {"note": MARKER}),
@@ -234,6 +240,7 @@ copilot:ask ask_tiers copilot | copilot
 draft_review:ask ask_tiers {**cfg, 'images': request[1]} | review critic
 storyboard/propose:ask ask_tiers cfg | storyboard
 scenes/write:scene ask_tiers cfg | scenes
+scenes/numbers/write:write ask_tiers cfg | numbers
 thumbs/concept:write_concepts ask_tiers _llm_settings(cfg, remaining) | concept
 thumbs/creative:write_creative ask_tiers _llm_settings(cfg, timeout_s) | creative
 thumbs/creative:_ask_codex Provider concept | codex
