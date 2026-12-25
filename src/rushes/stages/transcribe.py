@@ -121,6 +121,7 @@ def align_mode(ctx: Ctx, engine: str, exact: bool = False) -> tuple[str, str]:
         return "none", "off"
     if mode == "auto" and ((engine == "sidecar" and exact) or not trims_wanted(ctx)):
         return "none", "not needed"
+    what = SPREAD_WHAT if engine == "sidecar" and not exact else ALIGN_WHAT
     lang = _lang(ctx)
     note = align.language_note(lang)
     if note:
@@ -132,12 +133,12 @@ def align_mode(ctx: Ctx, engine: str, exact: bool = False) -> tuple[str, str]:
                 "or give exact word times in a transcript.json sidecar",
                 detail="Word timing is unavailable. Choose automatic timing.",
             )
-        _unaligned_notice(ctx, "notice", f"{ALIGN_WHAT} ({note[0]})", note[1], None)
+        _unaligned_notice(ctx, "notice", f"{what} ({note[0]})", note[1], None)
         log(f"transcribe: {note[0]}; word-level trims stay in")
         return "none", note[0]
     auto_fetch = bool(ctx.p("models.auto_fetch_core", False))
     if auto_fetch and align.model_missing():  # checked on its own: onnxruntime missing too must not stop the fetch
-        if not degraded(ctx, [align.MODEL_ID], ALIGN_WHAT):
+        if not degraded(ctx, [align.MODEL_ID], what):
             # The failed fetch already emitted this run's warning and notice. readiness() may also find a missing
             # runtime, but that is still the same degraded alignment outcome rather than a second user action here.
             ctx.model_notices.add(UNALIGNED_TOLD)
@@ -154,17 +155,22 @@ def align_mode(ctx: Ctx, engine: str, exact: bool = False) -> tuple[str, str]:
             )
         if problem == "model not fetched":  # only the model: degraded's notice (dedup on subject and fix)
             if not auto_fetch:
-                degraded(ctx, [align.MODEL_ID], ALIGN_WHAT)
+                degraded(ctx, [align.MODEL_ID], what)
             ctx.model_notices.add(UNALIGNED_TOLD)
         else:
             missing = [align.MODEL_ID] if align.model_missing() else None
-            _unaligned_notice(ctx, "warning", f"{ALIGN_WHAT} ({problem})", fix, missing)
+            _unaligned_notice(ctx, "warning", f"{what} ({problem})", fix, missing)
         log(f"transcribe: word-level trims want aligned word times, but {problem}; trims stay in")
         return "none", problem
     return "ctc", "ok"
 
 
 ALIGN_WHAT = "transcribe: no word alignment, so filler, repeat and false-start cuts stay in"
+# the same for a generated voice or subtitles: the words are known, their times are only spread over each cue
+SPREAD_WHAT = (
+    "transcribe: word times are only estimated from the lines of the script or subtitles, so captions and pictures can "
+    "miss their word by a few tenths of a second"
+)
 # ctx.model_notices entries: what align_mode found in this run, so the post-run key is what ran (not a model fetched
 # by hand while transcribe ran, which must re-run it next time)
 ALIGN_RAN_BLOCKED = "align-ran:blocked"
