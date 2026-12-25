@@ -195,7 +195,7 @@ def skin_piece(req: SkinReq, ctx: EngineCtx) -> PieceRes:
     backends=(*GPU_BACKENDS, "cpu"),
     params={},
     mem_gb=3.0,
-    version=_version("rushes.stages.bokeh", "rushes.picture.bokeh", "rushes.picture.bokeh_torch"),
+    version=_version("rushes.stages.bokeh", "rushes.picture.bokeh", "rushes.picture.bokeh_torch", "rushes.picture.plate_torch"),
 )
 def bokeh_piece(req: BokehReq, ctx: EngineCtx) -> PieceRes:
     from ..picture import bokeh_torch  # noqa: PLC0415
