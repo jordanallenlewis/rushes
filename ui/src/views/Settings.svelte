@@ -11,6 +11,7 @@
   import { estimateText } from '../lib/setup';
   import { shell } from '../lib/shell.svelte';
   import { appearance } from '../lib/theme.svelte';
+  import { updates } from '../lib/updates.svelte';
   import type { AiServices, Hardware, SetupCheck } from '../lib/types';
   import Account from '../components/Account.svelte';
   import AgentServices from '../components/AgentServices.svelte';
@@ -28,8 +29,8 @@
   const STATE = { ok: { icon: 'check', text: 'Worked' }, failed: { icon: 'warn', text: 'Did not work' }, skipped: { icon: 'dot-lg', text: 'Not tested' } } as const;
   // before the server has said what it can do, the parts are listed as it said last time: the list does not grow under the pointer
   const parts = $derived({ ai_services: app.has('ai_services'), setup: app.has('setup'), hub: app.has('hub') });
-  const section = $derived(sectionOf(app.route.section, parts));
-  const listed = $derived(SETTINGS_SECTIONS.filter((x) => sectionShown(x.id, parts)));
+  const section = $derived(sectionOf(app.route.section, parts, updates.shown));
+  const listed = $derived(SETTINGS_SECTIONS.filter((x) => sectionShown(x.id, parts, updates.shown)));
   const here = $derived(SETTINGS_SECTIONS.find((x) => x.id === section) ?? SETTINGS_SECTIONS[0]);
   $effect(() => { document.title = `${here.label} · Settings · Rushes`; });
 
