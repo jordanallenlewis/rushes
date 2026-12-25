@@ -33,6 +33,7 @@ from typing import Any
 
 from .. import exposure_match, holds, overlays
 from ..artifacts import read_artifact
+from ..compute import affinity_cpus
 from ..contract import RushesError
 from ..decision_id import rev_of
 from ..media import fps_rational, probe, video_stream
@@ -96,7 +97,7 @@ class Copies:
 
 
 def _threads() -> int:
-    return max(2, (os.cpu_count() or 4) // 2)
+    return max(2, len(affinity_cpus()) // 2)
 
 
 def clip_key(path: Path) -> str:
@@ -127,7 +128,7 @@ def make_clip(src: Path, what: dict) -> None:
         enc += ["-movflags", "+faststart", "-f", "mp4"]
     with atomic_write(dst) as tmp:
         cmd = ["ffmpeg", "-v", "error", "-nostdin", "-y", "-i", str(src), "-map", "0:v:0", "-an", "-vf", fit]
-        r = subprocess.run([*cmd, "-threads", str(_threads()), *enc, str(tmp)], capture_output=True, check=False)
+        r = read.in_the_background([*cmd, "-threads", str(_threads()), *enc, str(tmp)])
         if r.returncode or not tmp.is_file() or not tmp.stat().st_size:
             raise OSError(r.stderr.decode(errors="replace")[-200:])
 
@@ -366,6 +367,7 @@ class Plans:
     def __init__(self) -> None:
         self.copies = Copies()
         self.letters = Copies()  # the early captions, beside the pictures: a long edit has minutes of them to lay out
+        self.voices = Copies()  # and the voice: the whole recording's sound is read once, the first picture is not kept for it
         self.fonts: dict[str, Path] = {}  # the address of a font -> the file libass draws with
         self._lock = threading.Lock()
 
@@ -391,7 +393,7 @@ class Plans:
             return
         jobs = _jobs(row, read.pieces_of(row)) if row["kind"] == "video" else []
         if voice["file"] is not None and not voice["file"].is_file():
-            jobs.insert(0, (voice["file"], lambda: read.voice_files(voice["row"])))
+            self.voices.want(str(run), [(voice["file"], lambda: read.voice_files(voice["row"]))])
         self.copies.want(f"{run}|plan", jobs)  # the plan takes its place, with what the edit shows first
 
     def build(self, ctx: Ctx) -> dict:
@@ -568,8 +570,9 @@ class Plans:
             sound = "mix_sfx"
         voice = _voice(ing, take)
         spoken = voice["file"] is None or voice["file"].is_file()
+        speaking = 0 if spoken or self.voices.failed(voice["file"]) else 1  # it is being made
         if not spoken:
-            jobs.insert(0, (voice["file"], lambda: read.voice_files(voice["row"])))
+            self.voices.want(str(run), [(voice["file"], lambda: read.voice_files(voice["row"]))])
         if not looks["sound"]:
             stand_ins.append({"id": "sound", "say": "You hear the voice as recorded; the mix is on its way.", "ready": False})
 
@@ -620,7 +623,7 @@ class Plans:
                 "layout": _stamp(run, ("work/layout.json",)),
             },
             "ready": looks, "stand_ins": stand_ins,
-            "making": lettering + len([j for j in missing if not self.copies.failed(j[0])]),
+            "making": lettering + speaking + len([j for j in missing if not self.copies.failed(j[0])]),
         }  # fmt: skip
         return doc | {"rev": rev_of(doc)}
 
@@ -666,7 +669,12 @@ def _voice(ing: dict, take: Path) -> dict:
 
 def _jobs(row: dict, pieces: list) -> list[tuple[Path, Callable[[], Any]]]:
     light = Path(row["dir"]) / "light"
-    return [(light / f"{p[0]:03d}.json", lambda p=p: read.light_copy(row, p, _threads())) for p in pieces]
+
+    def make(piece: tuple[int, float, float]) -> dict:
+        first = not any(light.glob("*.json"))  # nothing plays yet: this one gets the whole processor
+        return read.light_copy(row, piece, len(affinity_cpus()) if first else _threads(), first)
+
+    return [(light / f"{p[0]:03d}.json", functools.partial(make, p)) for p in pieces]
 
 
 def _in_order(pieces: list, spans: list[tuple[float, float]]) -> list:

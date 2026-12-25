@@ -3,6 +3,8 @@
 import json
 import os
 import subprocess
+import sys
+import threading
 import time
 from pathlib import Path
 
@@ -234,3 +236,41 @@ def test_the_routes(sample_run, tmp_path):
     font = next(iter(doc["captions"]["styles"].values()))["font"]
     assert c.get(f"/media/{take}/@font/{font}").headers["content-type"].startswith("font/")
     assert c.get(f"/media/{take}/@font/{'0' * 20}").status_code == 404
+
+
+def test_the_first_picture_never_waits_for_the_voice_of_the_whole_recording(tmp_path, monkeypatch):
+    run, go, pictured = tmp_path / "run", threading.Event(), threading.Event()
+    voice = tmp_path / "voice24.wav"
+    monkeypatch.setattr(live_plan, "read_artifact", lambda *_a: {"main": str(tmp_path / "clip.mp4")})
+    monkeypatch.setattr(live_plan, "_row", lambda *_a: {"kind": "video"})
+    monkeypatch.setattr(live_plan, "_voice", lambda *_a: {"file": voice, "row": {}})
+    monkeypatch.setattr(live_plan.read, "pieces_of", lambda _row: [])
+    monkeypatch.setattr(live_plan, "_jobs", lambda *_a: [(tmp_path / "000.json", pictured.set)])
+    monkeypatch.setattr(live_plan.read, "voice_files", lambda _row: go.wait(20))
+    try:
+        live_plan.Plans().prepare(tmp_path, run)
+        assert pictured.wait(10)  # while the voice is still being read
+    finally:
+        go.set()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows has no nice values")
+def test_copies_are_made_behind_everything_else():
+    was = os.nice(0)
+    r = live_plan.read.in_the_background([sys.executable, "-c", "import os; print(os.nice(0))"])
+    assert int(r.stdout) == min(19, was + 10)
+
+
+def test_only_the_first_copy_hurries(tmp_path, monkeypatch):
+    made = []
+
+    def light_copy(_row, piece, threads, hurry):
+        made.append((piece[0], threads, hurry))
+        (tmp_path / "light").mkdir(exist_ok=True)
+        (tmp_path / f"light/{piece[0]:03d}.json").write_text("{}")
+
+    monkeypatch.setattr(live_plan, "affinity_cpus", lambda: set(range(8)))
+    monkeypatch.setattr(live_plan.read, "light_copy", light_copy)
+    for _dst, job in live_plan._jobs({"dir": str(tmp_path)}, [(4, 120.0, 150.0), (0, 0.0, 30.0)]):
+        job()
+    assert made == [(4, 8, True), (0, 4, False)]

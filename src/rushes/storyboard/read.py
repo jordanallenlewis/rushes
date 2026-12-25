@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import threading
 import time
@@ -320,7 +321,18 @@ def copy_args(row: dict, start: float, end: float, dst: Path, threads: int) -> l
     ]
 
 
-def light_copy(row: dict, piece: tuple[int, float, float], threads: int) -> dict:
+def in_the_background(cmd: list[str], hurry: bool = False) -> subprocess.CompletedProcess:
+    """Run ``cmd`` after everything else that wants the processor: the picture being watched must not stutter for a copy.
+    ``hurry``: nothing is there to watch yet, so it goes first."""
+    if hurry:
+        return subprocess.run(cmd, capture_output=True, check=False)
+    if os.name == "nt":
+        low = getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
+        return subprocess.run(cmd, capture_output=True, check=False, creationflags=low)
+    return subprocess.run([*(["nice", "-n", "10"] if shutil.which("nice") else []), *cmd], capture_output=True, check=False)
+
+
+def light_copy(row: dict, piece: tuple[int, float, float], threads: int, hurry: bool = False) -> dict:
     """One light copy file: ``{file, from, to, bad}``. ``bad``: the seconds of it that could not be decoded."""
     k, a, b = piece
     dst = Path(row["dir"]) / "light" / f"{k:03d}.mp4"
@@ -330,7 +342,7 @@ def light_copy(row: dict, piece: tuple[int, float, float], threads: int) -> dict
     dst.parent.mkdir(parents=True, exist_ok=True)
     got = 0.0
     with atomic_write(dst) as tmp:
-        r = subprocess.run(copy_args(row, a, b, tmp, threads), capture_output=True, check=False)
+        r = in_the_background(copy_args(row, a, b, tmp, threads), hurry)
         if tmp.is_file() and tmp.stat().st_size:
             try:
                 got = format_duration(probe(tmp), tmp)
