@@ -102,6 +102,11 @@ def test_names_are_never_blurred(routed):
     assert least < 2.0
 
 
+def test_north_is_up_in_a_wide_picture(routed):
+    t = routed.trip
+    assert t.high > t.wide or t.head == 0
+
+
 def test_a_place_is_in_the_picture_when_it_is_named(routed):
     t = routed.trip
     for n in t.names:

@@ -450,9 +450,10 @@ class Planner:
                 return
 
     def _last(self) -> None:
-        """The last view. The map is turned when the way then fills the picture much better, and never upside down."""
+        """The last view. In an upright picture the map is turned when the way then fills it much better, and never upside
+        down; in a wide one north stays up."""
         best = 0.0
-        for turn in (0, 10, -10, 20, -20, 30, -30):
+        for turn in (0, 10, -10, 20, -20, 30, -30) if self.h > self.w else (0,):
             got = self._all(math.radians(turn))
             if (worth := got[2] * (1 - 0.002 * abs(turn)) * (1 if turn == 0 else 0.95)) > best:
                 best, self.trip.last, self.trip.head = worth, got, math.radians(turn)
