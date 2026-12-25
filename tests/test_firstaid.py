@@ -331,7 +331,7 @@ def test_the_studio_step_of_pip_names_where_it_came_from(installed, monkeypatch)
     monkeypatch.setattr(firstaid.importlib.util, "find_spec", lambda name: object())
     git = {"url": "https://example.org/r", "vcs_info": {"vcs": "git", "requested_revision": "b", "commit_id": "a" * 40}}
     monkeypatch.setattr(newest, "_direct", lambda: git)
-    step = '/env/bin/python -m pip install --force-reinstall --no-deps --no-cache-dir "rushes @ git+https://example.org/r@b"'
+    step = '/env/bin/python -m pip install --force-reinstall --no-deps --no-cache-dir "git+https://example.org/r@b"'
     assert firstaid.studio_step() == step
 
 

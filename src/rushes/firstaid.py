@@ -286,5 +286,5 @@ def studio_step() -> str:
     vcs, url = newest._direct().get("vcs_info") or {}, newest._direct().get("url")  # noqa: SLF001
     if how == "pip" and url and vcs.get("vcs") == "git":
         ref = vcs.get("requested_revision") or vcs.get("commit_id")
-        return fit(f'pip install --force-reinstall --no-deps --no-cache-dir "rushes @ git+{url}@{ref}"')
+        return fit(f'pip install --force-reinstall --no-deps --no-cache-dir "git+{url}@{ref}"')
     return "install Rushes again the way you did"
