@@ -1,0 +1,1 @@
+Studio: with the keyboard, the focus ring is drawn whole in the sidebar, on the filters of the project list, on the steps of a run and on its main button. Before, the list around them cut it off on two or three sides.

@@ -470,6 +470,7 @@
   .checks { flex: none; max-height: 40%; overflow: auto; border-top: 1px solid var(--c-line); font-size: var(--fs-sm); }
   .checks summary { display: flex; align-items: center; gap: var(--s-3); min-height: var(--h-md); padding: 0 var(--s-6); color: var(--c-muted); list-style: none; }
   .checks summary::-webkit-details-marker { display: none; }
+  .checks summary:focus-visible { outline-offset: -2px; }
   .checks summary :global(svg) { color: var(--c-success); }
   .checks.bad summary { color: var(--c-danger); }
   .checks.bad summary :global(svg) { color: var(--c-danger); }
