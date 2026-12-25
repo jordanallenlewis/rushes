@@ -209,7 +209,7 @@ def check_short(ctx: Ctx, n: int, command: str) -> dict:
     if said := shorts_outdated(ctx, command):
         raise RushesError(
             "gate_failed",
-            f"publish refused: {said['why']}",
+            f"publish refused: {said['why']}. To make it right: {said['fix']}",  # the terminal shows the message only
             stage="shorts",
             file="out/shorts.json",
             fix=said["fix"],

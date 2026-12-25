@@ -18,7 +18,7 @@ Uploads the passed master (or one of the shorts) to YouTube, then sets the thumb
 - Scheduled publishing (`publish.publish_at`) only works with `private`.
 - Titles and descriptions containing `<` or `>` are refused, as is an empty title.
 - It refuses to run unless `out/qa.json` passed and `out/meta.json` exists; a failed gate is refused with `kind: gate_failed`.
-- A Short (`--short N`) is sent only when it belongs to the edit as it is now. When the Shorts step is not finished, or the edit, the captions or a setting changed since the Shorts were made (a run that ended with `--to qa` or `--only`, or a change with no run after it, also in the storyboard), publish and its dry run refuse with `kind: gate_failed` and name the command that makes them again. Up to date means what `rushes run` means by it: a run would leave the Shorts, and every step they are made from, alone. So after an update of Rushes that changes one of these steps, the Shorts are made again first. A Short that is still right stays right when only the main video is made again. The main video must have passed its checks too.
+- A Short (`--short N`) is sent only when it belongs to the edit as it is now. When the Shorts step is not finished, or the edit, the captions or a setting they are made from changed since (a run that ended with `--to qa` or `--only`, or a change with no run after it, also in the storyboard), publish and its dry run refuse with `kind: gate_failed` and name the command that makes them again. Up to date means what `rushes run` means by it: a run would leave the Shorts, and every step they are made from, alone. So after an update of Rushes that changes one of these steps, the Shorts are made again first. Two things differ: a clip file that is not the one the step wrote is refused, and a step that ran on another device than planned is accepted. After `rushes version revert`, run once before you publish a Short: the earlier results are brought back when they are still kept. A Short that is still right stays right when only the main video is made again. The main video must have passed its checks too.
 
 Not available through the API, so they stay manual: end screens, cards, and Test and Compare thumbnails.
 
@@ -76,7 +76,7 @@ rushes publish <take> --profile talking-head --privacy public --confirm-public
 rushes publish <take> --profile talking-head --short 1
 ```
 
-The profile you pass must match the one used for `rushes run`, because it decides which output folder is read. With `--short`, publish goes by the `--set` and `--hardware` of the last run, unless you pass your own: other settings count as a change.
+The profile you pass must match the one used for `rushes run`, because it decides which output folder is read. With `--short`, publish goes by the `--set` and `--hardware` of the last run that made something, unless you pass your own: other settings count as a change.
 
 ## How to update the tool
 

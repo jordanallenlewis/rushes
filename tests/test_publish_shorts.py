@@ -170,6 +170,8 @@ def test_still_right_when_a_step_ran_on_the_device_that_was_free(publish, projec
     project.finish(but=("matte",))
     assert publish("--short", "1") is None
     refused(publish("--short", "1", "--set", "matte.enabled=true"))
+    project.state(lambda d: d["stages"]["matte"].update(planned_key="of-older-settings"))
+    refused(publish("--short", "1"))
 
 
 def test_the_clip_of_this_folder_is_sent(publish, sent, project, tmp_path):
@@ -295,10 +297,41 @@ def test_files_that_are_not_the_ones_the_step_made(publish, project, what):
     assert "--only shorts --force" in refused(publish("--short", "1"))["fix"]
 
 
+def test_the_command_is_shown_without_json(project, capsys):
+    project.edits(cut=[3])
+    capsys.readouterr()
+    assert main(["publish", str(project.take), "-p", P, "--short", "1", "--dry-run"]) == 1
+    said = capsys.readouterr()
+    assert "not up to date" in said.err + said.out and "rushes run" in said.err + said.out
+
+
+def test_a_step_that_is_skipped_is_not_waited_for(publish, project):
+    skip = {"stages.skip": '["broll"]'}
+    project.finish(but=("broll",), **skip)
+    project.state(lambda d: d["stages"]["broll"].update(status="skipped", key=None))
+    project.finish(but=("broll",), **skip)
+    assert publish("--short", "1", "--set", 'stages.skip=["broll"]') is None
+
+
+def test_a_run_keeps_the_settings_it_was_given(project, monkeypatch, capsys):
+    from rushes.publish.gate import given
+
+    def run(ctx, *_):
+        pipeline.mark(ctx, "qa", "done", key="k")
+        return True
+
+    monkeypatch.setattr(pipeline, "run", run)
+    main(["run", str(project.take), "-p", P, "--set", "captions.max_chars=21", "--hardware", "cpu", "--no-report"])
+    assert given(project.run) == {"set": ["captions.max_chars=21"], "hardware": "cpu"}
+    main(["run", str(project.take), "-p", P, "--no-report"])
+    assert given(project.run) == {"set": [], "hardware": None}
+
+
 def test_the_command_is_the_one_that_makes_them_again(publish, project):
     """Same folder, profile, hardware and settings as the publish, ready to paste."""
     project.edits(cut=[3])
     argv = ["--set", "captions.max_chars=21", "--out", str(project.run), "--hardware", "cpu"]
+    argv += ["--profile-path", str(project.take)]
     fix = refused(publish("--short", "1", *argv))["fix"]
     if os.name == "nt":
         return
@@ -307,6 +340,7 @@ def test_the_command_is_the_one_that_makes_them_again(publish, project):
 
     args = build_parser().parse_args(words[1:])
     assert words[:2] == ["rushes", "run"] and args.take == str(project.take)
+    assert args.profile_path == [str(project.take)]
     assert (args.profile, args.set, args.out, args.hardware) == (P, ["captions.max_chars=21"], str(project.run), "cpu")
 
 
@@ -417,7 +451,10 @@ def test_a_real_run_to_the_check_leaves_the_shorts_behind(sample_run, capsys):
     from .conftest import SAMPLE_ARGS
 
     args = [str(sample_run.take), *SAMPLE_ARGS, "--out", str(sample_run.out)]
-    dry = ["publish", *args, "--short", "1", "--dry-run", "--json"]
+    # without the --set and --hardware of the run: publish and the pack know them from it
+    same = [args[0], "--out", str(sample_run.out)]
+    dry = ["publish", *same, "--short", "1", "--dry-run", "--json"]
+    pack = ["review-pack", *same, "--json"]
 
     def answer(argv):
         capsys.readouterr()
@@ -427,8 +464,13 @@ def test_a_real_run_to_the_check_leaves_the_shorts_behind(sample_run, capsys):
     assert answer(dry)[0] == 0
     assert answer(["run", *args, "--only", "render", "qa", "--force", "--json"])[0] == 0
     assert answer(dry)[0] == 0, "only the main video was made again"
+    got = answer(pack)[1]["data"]
+    assert got["shorts"] and not got["shorts"][0].get("stale") and "shorts_outdated" not in got
     (sample_run.take / "edits.json").write_text(json.dumps({"schema": "rushes.edits/2", "cut": [3]}))
+    assert "not up to date" in answer(pack)[1]["data"]["shorts_outdated"]["why"]
     rc, env = answer(["run", *args, "--to", "qa", "--json"])
+    got = answer(pack)[1]
+    assert got["data"]["shorts"][0]["stale"] is True and any("marked stale" in w for w in got["warnings"])
     assert rc == 0 and "not up to date" in env["data"]["shorts_outdated"]["why"]
     rc, env = answer(dry)
     assert rc == 1 and env["error"]["stage"] == "shorts"
