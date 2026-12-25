@@ -1438,6 +1438,14 @@ def build_app(cfg: Config) -> Starlette:
         t, run = run_dir(take, prof)
         want = thumbnails_mod.asked(body)
 
+        def check() -> None:
+            from ..pipeline import Ctx  # noqa: PLC0415
+            from ..profiles import load  # noqa: PLC0415
+
+            thumbnails_mod.check(Ctx(t, run, load(prof, profile_dirs())), want)
+
+        await anyio.to_thread.run_sync(check)
+
         def write() -> dict:
             return {"next": thumbnails_mod.write(t, want)}
 

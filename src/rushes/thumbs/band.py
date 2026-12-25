@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import colorsys
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -32,8 +33,9 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageEnhance, ImageFont
 
 from ..phrases import FUNCTION_WORDS, half_phrase, shorten
+from .own import ANTON, balanced, capitals, font_for, plain_letters, whole
 
-FONT = Path(__file__).parents[1] / "data" / "fonts" / "Anton-Regular.ttf"
+FONT = ANTON
 BAND_OPACITY = 0.85
 BAND_HEIGHT = 0.245  # of the canvas height (the style's 22-27 %)
 BAND_INSET = 0.07  # of the canvas height between the band and the top or bottom edge
@@ -62,8 +64,13 @@ class BandResult:
     gates: dict[str, bool] = field(default_factory=dict)
 
 
+_SIGNS = frozenset("%°+-'/&?!.,:€$£¥")
+
+
 def _clean(word: str) -> str:
-    return re.sub(r"[^0-9A-Za-z%°+\-'/&?!.,:]", "", word).upper()
+    """A word that Rushes sets, in capitals: the letters and digits of every alphabet, and the signs a headline needs."""
+    word = unicodedata.normalize("NFC", word).replace("’", "'")
+    return capitals("".join(c for c in word if c.isalnum() or c in _SIGNS or unicodedata.category(c)[0] == "M"))
 
 
 def fit_words(words: list[str], accent: set[int], max_words: int) -> tuple[list[str], set[int]]:
@@ -82,7 +89,8 @@ def headline_words(
     lines: list[dict[str, Any]] | None, series_text: str = "", fallback: str = "", max_words: int = MAX_WORDS
 ) -> tuple[list[str], set[int]]:
     """The band's words (upper case, at most ``max_words``) and the indexes of its accent words (at most ``MAX_ACCENT``).
-    A longer line gives a complete phrase out of it (`fit_words`) or no words; the user's own text is then kept whole.
+    A longer line gives a complete phrase out of it (`fit_words`) or no words. A text from the profile keeps every word
+    and every sign.
 
     ``series_text`` wins when set; its accent words are wrapped in asterisks (``"THIS WEEK IN *RUSHES*"``). Otherwise
     the creative lines are joined in order and the emphasized line's words are the accent; a headline longer than
@@ -91,14 +99,13 @@ def headline_words(
         words, accent = [], set()
         for raw in _WORD.findall(series_text):
             marked = raw.startswith("*") or raw.endswith("*")
-            word = _clean(raw.strip("*"))
+            word = capitals(raw.strip("*"))
             if not word:
                 continue
             if marked:
                 accent.add(len(words))
             words.append(word)
-        short, marks = fit_words(words, accent, max_words)
-        return (short, marks) if short else (words, accent)
+        return words, accent
     rows = [line for line in lines or [] if str(line.get("text") or "").strip()]
     if not rows:
         return fit_words([word for word in map(_clean, _WORD.findall(fallback)) if word], set(), max_words)
@@ -186,7 +193,7 @@ _DANGLING = {
 
 def _usable_headline(words: list[str]) -> bool:
     """A headline from an edit's own text needs a content word, no repeated word and no split contraction ("WE RE")."""
-    bare = [re.sub(r"[^0-9A-Z]", "", word.upper()) for word in words]
+    bare = [re.sub(r"[\W_]", "", word.upper()) for word in words]
     bare = [word for word in bare if word]
     if any(word in _SPLIT_CONTRACTION or word.startswith("'") for word in bare):
         return False
@@ -341,31 +348,49 @@ def choose_position(
     return min(costs, key=lambda side: (costs[side], side != "bottom")), costs
 
 
-def _fit_font(words: list[str], width: int, band_h: int) -> tuple[ImageFont.FreeTypeFont, int]:
-    """The largest font whose line is at most ``TEXT_WIDTH`` of ``width`` and whose ink height is at most
-    ``CAP_SHARE`` of the band."""
-    text = " ".join(words)
-    low, high = 4, max(8, band_h * 2)
+def _fit_font(lines: list[str], width: int, height: float, path: Path) -> tuple[ImageFont.FreeTypeFont, int]:
+    """The largest font whose every line is at most ``TEXT_WIDTH`` of ``width`` and whose ink is at most ``height`` tall."""
+    low, high = 4, max(8, round(height / CAP_SHARE) * 2)
     while low < high:
         size = (low + high + 1) // 2
-        font = ImageFont.truetype(str(FONT), size)
-        left, top, right, bottom = font.getbbox(text)
-        if right - left <= width * TEXT_WIDTH and bottom - top <= band_h * CAP_SHARE:
+        font = ImageFont.truetype(str(path), size)
+        boxes = [font.getbbox(text) for text in lines]
+        if all(right - left <= width * TEXT_WIDTH and bottom - top <= height for left, top, right, bottom in boxes):
             low = size
         else:
             high = size - 1
-    return ImageFont.truetype(str(FONT), low), low
+    return ImageFont.truetype(str(path), low), low
+
+
+TWO_LINES = 0.42  # of the band's height: the letters of each of two lines
+CLEARLY_BIGGER = 1.15  # two lines are worth it when the letters grow by this much
+
+
+def _rows(
+    words: list[str], width: int, band_h: int, path: Path, two: bool
+) -> tuple[list[list[int]], ImageFont.FreeTypeFont, int]:
+    """The word indexes of each line, and the font: one line, or ``two`` for a person's long words."""
+    one = [list(range(len(words)))]
+    font, size = _fit_font([" ".join(words)], width, band_h * CAP_SHARE, path)
+    if two and len(words) > 1:
+        rows = balanced(words, 2)
+        font2, size2 = _fit_font([" ".join(words[i] for i in row) for row in rows], width, band_h * TWO_LINES, path)
+        if size2 > size * CLEARLY_BIGGER:
+            return rows, font2, size2
+    return one, font, size
 
 
 def _ocr_reads(image: Image.Image, words: list[str]) -> bool | None:
     """Whether OCR at feed size reads at least 80 % of the headline's letters; None when no OCR engine is installed."""
     from .assemble import _ocr_rows  # noqa: PLC0415 - the one OCR wrapper; optional engine
 
+    wanted = plain_letters(" ".join(words))
+    if wanted is None:  # a text reader knows only the Latin letters: the size of the letters decides
+        return None
     rows = _ocr_rows(image.resize((FEED_SIZE[0] * 3, FEED_SIZE[1] * 3), Image.Resampling.LANCZOS))
     if rows is None:
         return None
-    seen = re.sub(r"[^0-9A-Z]", "", " ".join(text for text, _score, _area in rows).upper())
-    wanted = re.sub(r"[^0-9A-Z]", "", "".join(words))
+    seen = plain_letters(" ".join(text for text, _score, _area in rows)) or ""
     if not wanted:
         return True
     from difflib import SequenceMatcher  # noqa: PLC0415
@@ -409,11 +434,12 @@ def render_band(
     ocr: bool = True,
     box: tuple[int, int, int, int] | None = None,
     text_boxes: list[tuple[float, float, float, float]] | None = None,
+    exact: bool = False,
 ) -> BandResult:
     """Render one band thumbnail from a real ``frame`` (HxWx3 uint8). ``faces``: face boxes ``[x, y, w, h]`` in frame
     pixels. ``position``: auto, top or bottom. ``accent``: auto (the frame's hue) or ``#RRGGBB``.
     ``box``: the part of the frame to show, when the frame was chosen for it. ``text_boxes``: text burned into the
-    footage, in frame pixels: the band stays off it."""
+    footage, in frame pixels: the band stays off it. ``exact``: words a person typed, on two lines when they are long."""
     frame = np.asarray(frame, np.uint8)
     if frame.ndim != 3 or frame.shape[2] != 3:
         raise ValueError("frame must be an HxWx3 uint8 array")
@@ -443,20 +469,26 @@ def render_band(
     accent_rgb = lift_for_contrast(picked or DEFAULT_ACCENT, worst_background)
 
     band_h = rect[3] - rect[1]
-    font, size = _fit_font(words, width, band_h)
-    text = " ".join(words)
-    left, top, right, bottom = font.getbbox(text)
-    line_w, ink_h = right - left, bottom - top
-    start_x = (width - line_w) / 2 - left
-    baseline_y = rect[1] + (band_h - ink_h) / 2 - top
+    font_path = font_for(" ".join(words), FONT)
+    rows, font, size = _rows(words, width, band_h, font_path, exact)
     out = Image.fromarray(pixels)
     draw = ImageDraw.Draw(out)
     space = font.getlength(" ")
-    x = start_x
-    for index, word in enumerate(words):
-        colour = accent_rgb if index in accent_index else WHITE
-        draw.text((x, baseline_y), word, font=font, fill=colour)
-        x += font.getlength(word) + space
+    texts = [" ".join(words[i] for i in row) for row in rows]
+    boxes = [font.getbbox(text) for text in texts]
+    line_w = max(right - left for left, _top, right, _bottom in boxes)
+    ink_h = max(bottom - top for _left, top, _right, bottom in boxes)
+    gap = band_h * (1 - 2 * TWO_LINES) / 3 if len(rows) > 1 else 0
+    top_y = rect[1] + (band_h - sum(b - t for _l, t, _r, b in boxes) - gap * (len(rows) - 1)) / 2
+    for row, text, (left, top, right, bottom) in zip(rows, texts, boxes, strict=True):
+        x, y = (width - (right - left)) / 2 - left, top_y - top
+        if whole(text):
+            draw.text((x, y), text, font=font, fill=WHITE)
+        else:
+            for index in row:
+                draw.text((x, y), words[index], font=font, fill=accent_rgb if index in accent_index else WHITE)
+                x += font.getlength(words[index]) + space
+        top_y += bottom - top + gap
 
     cap_168 = ink_h * FEED_SIZE[0] / width
     reads = _ocr_reads(out, words) if ocr else None
@@ -470,7 +502,7 @@ def render_band(
         "band_height_fraction": round(band_h / height, 4),
         "text_width_fraction": round(line_w / width, 4),
         "font_size": size,
-        "lines": 1,
+        "lines": len(rows),
         "words": len(words),
         "accent_words": len(accent_index),
         "accent": "#{:02x}{:02x}{:02x}".format(*accent_rgb),
@@ -483,7 +515,7 @@ def render_band(
         "crop": [x0, y0, crop_w, crop_h],
     }
     gates = {
-        "one_line": True,
+        "one_line": len(rows) == 1 or exact,
         "accent_words_max_2": len(accent_index) <= MAX_ACCENT,
         "band_clear_of_faces": metrics["faces_under_band"] == 0,
         "clear_of_burned_in_text": metrics["burned_in_under_text"] == 0,
@@ -500,7 +532,7 @@ def render_band(
             "words": words,
             "accent_words": sorted(accent_index),
             "accent": metrics["accent"],
-            "font": FONT.name,
+            "font": font_path.name,
             "size": size,
         },
     }

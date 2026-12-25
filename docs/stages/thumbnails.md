@@ -94,8 +94,8 @@ without one falls back to its title card or title.
 
 **Words that say something.** Words from a model or from the talk must make sense to somebody who has seen neither the
 video nor its title (`rushes.thumbs.promise.says_nothing`): a question (`WHY ICE MELTS`), a claim in which something happens
-(`MISSION WORKS`), or a number with its meaning (`ONLY 10 DEGREES`). Two words cut out of a sentence (`OTHER DIRECTION`,
-`HIGHER BASELINE`) are refused with the reason; the writer tries again, and without a good line there are no words. The
+(`MISSION WORKS`), an order (`CUT YOUR BILLS`), or a number with its meaning (`ONLY 10 DEGREES`). Words cut out of a sentence
+(`OTHER DIRECTION`, `HIGHER BASELINE`, `TWO DIFFERENT DIRECTIONS`) are refused with the reason; the writer tries again, and without a good line there are no words. The
 rules know common English verbs and refuse in doubt. The video's title, the edit's own cards and words a person wrote are
 not judged by this rule.
 
@@ -124,8 +124,9 @@ or optional OCR support also degrades without aborting the stage; the item expla
   `thumbnails.json` has its moment `t`, a small `picture` and `why`, and the studio offers it.
 - **Clean** (`rushes.thumbs.clean`). Each frame is held against the 1.2 seconds before and after it and refused when it is
   two pictures at once (a cross-fade, a wipe, blocks that froze), the middle of an effect between two steady scenes, has
-  black blocks or full-width edges that neither side has, or shows a face cut into strips. A frame beside a cut, a moving
-  camera and a dark scene pass. A frame that a person chose is used all the same and says what is wrong with it.
+  black blocks or full-width edges that neither side has, or shows a face cut into strips. A frame that gives reason for
+  doubt is held against the 4 seconds on each side too: a broken picture can stand still for a second, and a cross-fade
+  can take five. A frame beside a cut, a moving camera, somebody who walks past and a dark scene pass. A frame that a person chose is used all the same and says what is wrong with it.
 - **Looked at again when finished.** The cut-out needs the whole head in one part, with no straight cut, before it is used
   and again on the finished thumbnail (`head_whole`), and its edge must be free of a halo. If not, the next best frame
   takes its place; when none is left the picture goes without a cut-out. `notices` says so.
@@ -143,12 +144,23 @@ history, and only the thumbnails are made again. In `edits.json`:
 `candidate` counts from 1, `frame` is a moment of the recording in seconds. The older single form still works:
 `thumbnail.text` goes on every thumbnail and `thumbnail.frame` is the picture of the first; `candidates` go over it.
 
-- **The others stay as they are**, byte for byte. The set that Rushes made is kept in `work/thumbs/set`; a change is made on
-  top of it with the same background and place, no model is asked, and taking the change back brings the first picture back.
+- **The others stay as they are**, byte for byte, also after a stopped run or an undo. The set that Rushes made is kept in
+  `work/thumbs/set/<key>` with a copy of every picture it was made of (the last three sets are kept); a change is made on
+  top of it with the same background, cut-out and place, no model is asked, and taking the change back brings the first
+  picture back. A scene model or a matte engine that comes or goes in between makes nothing again; only a run without
+  such a change does.
+- **Your words are drawn as you typed them**: your capitals, every letter and sign, all of them, in every style. Long words
+  go on more lines or are set smaller. When the font of the style lacks a letter, the whole text takes the bundled Inter
+  (Latin, Greek, Cyrillic) or a font on this computer. They stay even when they cover a face or text in the footage, and
+  the thumbnail says that they do.
+- **What cannot be done is refused before it is saved**, with the reason: more than 80 letters, a letter that no font here
+  has, words that look private (`scan`), a moment that is not in the recording or shows something private, a thumbnail that
+  does not exist. When `edits.json` is written by hand, the thumbnail stays as it was and its `needs_a_look_reasons` say
+  why.
 - **Nothing is measured again.** Which frames were found, their measurements and which are clean are kept in
   `work/thumbs/measured` for as long as the recording, the cut and the search settings are the same. Words that a person
   gives never change which frames are good.
-- A thumbnail that was changed has `own` (`text`, `frame`). A private moment is not used, and the thumbnail says so.
+- A thumbnail that was changed has `own` (`text`, `frame`).
 - `rushes run --only thumbnails --force` makes a new set, with new words from the model.
 
 ## Staged scenes
@@ -292,13 +304,15 @@ which takes the band when nobody presents the video; `auto` also takes it when n
 - **Accent:** up to two words (the creative headline's emphasized line, numbers first) in one accent colour: the
   frame's dominant saturated hue, or `thumbnails.band.accent = "#RRGGBB"`, lifted towards white until it reaches 7:1
   on the band. The rest is white.
-- **Series:** `thumbnails.band.series_text = "THIS WEEK IN *CODE*"` fixes the headline; asterisks mark accent words.
+- **Series:** `thumbnails.band.series_text = "THIS WEEK IN *CODE*"` fixes the headline, with all of its words; asterisks mark
+  accent words. Words of your own for a video ([above](#change-one-thumbnail)) keep your capitals, and go on two lines when
+  that makes them clearly bigger.
 
 Band gates: one line, at most two accent words, no face box and no burned-in text under the band, text contrast at least 7:1, and the
 headline readable at 168x94 (an OCR round trip when an OCR engine is installed, else at least 9 px glyph height).
 A failed gate makes the card `needs_a_look`. The brief is `rushes.thumb-band/1`.
 
-Words never ship over a face, in this style or the poster's. When the band or the words would cover one, the stage tries,
+Words that Rushes chose, or that the profile gives, never ship over a face, in this style or the poster's. When the band or the words would cover one, the stage tries,
 in this order: the other edge, the words stacked beside the face, the same on the next ranked frames nobody shows, and at
 last the picture without words. `notices` says what changed and why.
 
@@ -315,8 +329,8 @@ three looks (`thumbnails.poster.look`), so channels of different kinds get diffe
 | `thin` | dimmed to 62 %, a little desaturated, a vignette | light, widely spaced type (Inter regular) under a thin accent rule |
 
 - **Words:** at most `max_words` (default 3), upper case. `thumbnails.poster.text = "OUTSIDE THE *STATION*"` fixes
-  the headline (asterisks mark accent words); otherwise the creative headline, else the edit's own cards or title. A
-  longer headline gives a complete phrase around its accent words, or no words.
+  the headline, with all of its words (asterisks mark accent words); otherwise the creative headline, else the edit's own
+  cards or title. A longer one of those gives a complete phrase around its accent words, or no words.
 - **Font:** `thumbnails.poster.font` takes `anton` or `inter` (bundled), a font file relative to the profile, or an
   installed family (looked up with fontconfig's `fc-match`). Empty: the brand font (`brand.toml` `font`) when one is
   set, so the thumbnail and the captions share a face; else the look's own. A font that cannot be found falls back

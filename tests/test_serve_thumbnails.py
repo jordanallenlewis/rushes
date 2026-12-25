@@ -1,5 +1,7 @@
 """rushes serve: the words and the frame of one thumbnail, changed in Outputs (rushes.serve.thumbnails, #1075)."""
 
+import json
+
 import pytest
 
 pytest.importorskip("starlette")
@@ -10,6 +12,7 @@ from rushes.serve.thumbnails import changed
 
 from .test_serve_api import AUTH
 from .test_serve_pickup import Box, root  # noqa: F401 - the take these tests change
+from .test_thumbs import ffmpeg_only
 
 URL = "/api/takes/take1/thumbnails"
 
@@ -81,6 +84,43 @@ def test_anything_else_is_refused_and_writes_nothing(root, body):  # noqa: F811
     before = box.edits()
     assert box.c.post(URL, json=body, headers=AUTH).status_code == 400
     assert box.edits() == before and box.starts() == []
+
+
+def _recorded(box: Box, tmp_path) -> None:  # noqa: ANN001
+    """The run knows its recording (4 s long) and has made two thumbnails."""
+    import subprocess
+
+    from rushes.artifacts import write_artifact
+
+    film = ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=10:duration=4", "-pix_fmt", "yuv420p"]
+    subprocess.run([*film, str(box.take / "take.mp4")], check=True)
+    run = box.take / "_rushes" / "talking-head"
+    ingest = {"main": str(box.take / "take.mp4"), "cam": None, "audio_file": None, "duration": 4.0, "width": 320, "height": 180}
+    more = {"fps": 10.0, "codec": "h264", "rotation": 0, "audio_streams": 0, "offsets": {}, "warnings": []}
+    write_artifact(run / "work" / "ingest.json", "ingest", ingest | more)
+    items = [{"file": f"thumbnail_{n}.jpg"} for n in (1, 2)]
+    (run / "out").mkdir(exist_ok=True)
+    (run / "out" / "thumbnails.json").write_text(json.dumps({"items": items}))
+
+
+@ffmpeg_only
+def test_what_cannot_be_made_is_refused_before_it_is_saved(root, tmp_path, monkeypatch):  # noqa: F811
+    monkeypatch.setattr("rushes.fonts._candidates", lambda *_a: ())
+    box = _box(root, [[]])
+    _recorded(box, tmp_path)
+    before = box.edits()
+    for body, said in (
+        ({"candidate": 1, "frame": 5999}, "ends at 0:04.0"),
+        ({"candidate": 1, "text": "Why 氷 melts"}, "氷"),
+        ({"candidate": 1, "text": "mail me@example.org"}, "private"),
+        ({"candidate": 1, "text": "\u200b"}, "no letter"),
+        ({"candidate": 3, "text": "Ice melts"}, "2 thumbnails"),
+    ):
+        r = box.c.post(URL, json=body, headers=AUTH)
+        assert r.status_code == 400 and said in r.json()["error"]["message"], r.text
+    assert box.edits() == before and box.starts() == []
+    assert _post(box, candidate=2, text="Почему тает лёд?", frame=4).status_code == 202
+    assert box.edits()["thumbnail"]["candidates"] == [{"candidate": 2, "text": "Почему тает лёд?", "frame": 4.0}]
 
 
 def test_while_a_run_works_the_change_waits_for_it(root):  # noqa: F811

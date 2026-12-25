@@ -282,6 +282,7 @@ BRIEF_SCHEMA: dict[str, Any] = {
             "oneOf": [{"required": ["x"]}, {"required": ["align"]}],
             "properties": {
                 "text": {"type": "string", "minLength": 1},
+                "font": {"type": "string", "description": "a font file, for letters the headline font lacks"},
                 "x": {"type": "number"},
                 "align": {"enum": ["left", "center", "right"]},
                 "y": {"type": "number"},
@@ -1052,13 +1053,13 @@ _STYLES = {
 
 def _text_layer(size: tuple[int, int], spec: dict[str, Any]) -> tuple[Image.Image, np.ndarray, dict[str, Any]]:
     width, height = size
-    font_size = spec["start_size"]
+    font_size, path = spec["start_size"], spec.get("font") or FONT
     while font_size > 40:
-        font = ImageFont.truetype(FONT, font_size)
+        font = ImageFont.truetype(path, font_size)
         if font.getlength(spec["text"]) <= spec["max_width"]:
             break
         font_size -= 4
-    font = ImageFont.truetype(FONT, font_size)
+    font = ImageFont.truetype(path, font_size)
     length = font.getlength(spec["text"])
     if "x" in spec:
         x = spec["x"]

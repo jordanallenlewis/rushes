@@ -14,6 +14,7 @@ from PIL import Image, ImageFont
 
 from ..mediapipe_runtime import mediapipe_available, model_option
 from .compositor import FONT
+from .own import font_for
 
 
 @dataclass(frozen=True)
@@ -337,10 +338,10 @@ def _shift_region(region: dict[str, float], x: int, y: int) -> dict[str, float]:
     return {**region, "cx": region["cx"] - x, "cy": region["cy"] - y}
 
 
-def _font_size_for_width(text: str, target_width: float) -> int:
-    sample = ImageFont.truetype(FONT, 100)
+def _font_size_for_width(text: str, target_width: float, path: Path = FONT) -> int:
+    sample = ImageFont.truetype(path, 100)
     size = max(8, round(100 * target_width / max(float(sample.getlength(text)), 1)))
-    while size > 8 and ImageFont.truetype(FONT, size).getlength(text) > target_width:
+    while size > 8 and ImageFont.truetype(path, size).getlength(text) > target_width:
         size -= 1
     return size
 
@@ -383,7 +384,8 @@ def _headline(
     column_width = width * 0.47
     x = margin if subject_side == "right" else width - margin - column_width
     main = next((i for i, line in enumerate(lines) if line.get("emphasis")), 0)
-    limits = [_font_size_for_width(line["text"], column_width) for line in lines]
+    font_path = font_for(" ".join(line["text"] for line in lines), FONT)
+    limits = [_font_size_for_width(line["text"], column_width, font_path) for line in lines]
     top = height * 0.03
     bottom = height * (0.37 if panel else 0.94)
 
@@ -394,7 +396,7 @@ def _headline(
         y = 0.0
         for line, limit in zip(lines, limits, strict=True):
             size = min(cap, limit)
-            bbox = ImageFont.truetype(FONT, size).getbbox(line["text"])
+            bbox = ImageFont.truetype(font_path, size).getbbox(line["text"])
             stroke = max(3, round(size * 0.03))
             depth = max(4, round(size * 0.045))
             if specs:
@@ -408,6 +410,7 @@ def _headline(
                     "start_size": size,
                     "depth": depth,
                     "stroke": stroke,
+                    **({} if font_path == FONT else {"font": str(font_path)}),
                 }
             )
             y += bbox[3] - bbox[1] + 2 * stroke + depth

@@ -1868,6 +1868,9 @@ route('POST', '/api/takes/{take}/thumbnails', async (req, res, { take }, url) =>
   if (!takeOk(res, take, prof(url))) return;
   const { candidate, ...given } = await body(req);
   if (!Number.isInteger(candidate) || candidate < 1) return fail(res, 400, 'thumbnails change', 'usage', 'candidate is the number of a thumbnail.', '{"candidate": 2, "text": "WHY ICE MELTS"}');
+  // what cannot be made is refused before it is saved, with the server's own words
+  if (given.frame > 5000) return fail(res, 400, 'thumbnails change', 'usage', 'The moment you chose, 99:59.0, is not in the recording: it ends at 0:51.0.', 'Choose another moment.');
+  if (/\p{Script=Han}/u.test(given.text ?? '')) return fail(res, 400, 'thumbnails change', 'usage', 'Your words cannot be drawn: no font on this computer has 氷.', 'Change these words.');
   const mine = new Map(thumbsOf(take, prof(url)));
   mine.set(candidate, { ...mine.get(candidate), ...given, at: Date.now() });
   thumbEdits.set(`${take}/${prof(url)}`, mine);

@@ -180,7 +180,7 @@ def test_a_staged_scene_keeps_its_picture_and_asks_nobody(ctx_factory, tmp_path,
         monkeypatch.setattr(stage, name, lambda *_a, **_k: pytest.fail("asked again"))
     engine = fake_engine("disc", id="matte/fake-staged")
     MATTE.register(engine)
-    monkeypatch.setattr(stage, "_set_key", lambda *_a: json.loads((ctx.w("thumbs") / "set" / "set.json").read_text())["key"])
+    # the scene model is gone by now: no reason to make the others again
     try:
         _edit(ctx, {"candidates": [{"candidate": 1, "text": "SNOW FELL"}]})
         stage.thumbnails(ctx)

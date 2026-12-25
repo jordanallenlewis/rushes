@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -32,6 +33,7 @@ from PIL import Image
 
 from .compositor import render_brief
 from .creative import allows_fifth_word
+from .own import plain_letters
 
 SCHEME = "rushes.thumb-score/1"
 FEED_WIDTHS = (168, 320)
@@ -191,7 +193,8 @@ def saliency_share(tile: np.ndarray, focus: np.ndarray | None) -> float | None:
 
 
 def _words(text: str) -> set[str]:
-    return {word for word in re.findall(r"[A-Z0-9]+", text.upper()) if word}
+    """The words in plain capitals: a text reader often misses an accent."""
+    return {plain for word in re.findall(r"[^\W_]+", unicodedata.normalize("NFC", text)) if (plain := plain_letters(word))}
 
 
 def ocr_recall(tile: np.ndarray, headline: str, read: OcrRead, text: np.ndarray | None = None) -> float | None:
@@ -200,7 +203,7 @@ def ocr_recall(tile: np.ndarray, headline: str, read: OcrRead, text: np.ndarray 
     With a ``text`` mask only the headline's own box (plus a margin) is read, so the face and plate cannot confuse the
     engine; the box is still the tile's pixels, enlarged without adding detail."""
     wanted = _words(headline)
-    if not wanted:
+    if not wanted or plain_letters(headline) is None:  # another alphabet: the engine reads Latin letters
         return None
     if text is not None and (text > 0.05).any():
         ys, xs = np.where(text > 0.05)
@@ -271,8 +274,10 @@ def score(
     limits: Mapping[str, Any] | None = None,
     *,
     expression: float | None = None,
+    wordless: bool = False,
 ) -> dict[str, Any]:
-    """Measure one rendered candidate at feed sizes; see the module docstring for what each number means.
+    """Measure one rendered candidate at feed sizes; see the module docstring for what each number means. ``wordless``: a
+    picture that has no words by choice: nothing about words is measured, or counted against it.
     ``expression`` (``expression_value`` of the source frame) adds the expression term when the face was measured."""
     lim = limits_from(limits)
     rgb = np.asarray(image.convert("RGB") if isinstance(image, Image.Image) else image, np.uint8)
@@ -333,8 +338,10 @@ def score(
         _part(metrics["subject_contrast"], float(lim["min_subject_contrast"])),
         _part(metrics["face_share"], float(lim["min_face_share"])),
         _part(metrics["saliency_share"], float(lim["min_saliency_share"])),
-        min(1.0, max_words / metrics["headline_words"]) if metrics["headline_words"] else 0.0,
+        min(1.0, max_words / metrics["headline_words"]) if metrics["headline_words"] else None if wordless else 0.0,
     ]
+    if wordless:
+        gates.update(readable_at_168=True, readable_at_320=True, headline_words=True)
     metrics["expression"] = _round(expression)
     parts.append(_part(expression, EXPRESSION_LIMIT))
     counted = [part for part in parts if part is not None]

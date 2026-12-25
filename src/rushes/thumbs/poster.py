@@ -32,9 +32,9 @@ Invariants:
 from __future__ import annotations
 
 import itertools
-import re
 import shutil
 import subprocess
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -56,6 +56,7 @@ from .band import (
     parse_hex,
     picture_alone,
 )
+from .own import balanced, capitals, font_for, whole
 
 FONTS = Path(__file__).parents[1] / "data" / "fonts"
 BUNDLED = {"anton": FONTS / "Anton-Regular.ttf", "inter": FONTS / "Inter-700.woff2", "inter-regular": FONTS / "Inter-400.woff2"}
@@ -70,7 +71,7 @@ EDGE_INSET = 0.07  # of the canvas height between the text block and the top or 
 DETAIL_ZOOM = 0.6  # crop = detail: the crop's height, of the frame's
 MIN_CONTRAST = 4.5
 WHITE = (255, 255, 255)
-_WORD = re.compile(r"[^\s]+")
+MOST_TRIED = 8  # words of a column whose every line break is tried
 
 
 def resolve_font(name: str, base: Path | None = None, look: str = "bold") -> tuple[Path, str | None]:
@@ -135,10 +136,18 @@ def side_crop(crop: tuple[int, int, int, int], frame_w: int, faces: list[list[fl
 def _stack(words: list[str], font_path: Path, room: tuple[float, float], look: str) -> tuple[list[list[int]], Any]:
     """Word indexes per line and the font for a column: the line breaks that give the biggest letters."""
     best: tuple[list[list[int]], Any] | None = None
-    for breaks in itertools.product((False, True), repeat=len(words) - 1):
-        rows: list[list[int]] = [[0]]
-        for i, split in enumerate(breaks, 1):
-            rows.append([i]) if split else rows[-1].append(i)
+
+    def ways() -> Iterator[list[list[int]]]:
+        if len(words) > MOST_TRIED:  # the breaks double with every word: only the even ones
+            yield from (balanced(words, lines) for lines in range(1, min(len(words), 12) + 1))
+            return
+        for breaks in itertools.product((False, True), repeat=len(words) - 1):
+            rows: list[list[int]] = [[0]]
+            for i, split in enumerate(breaks, 1):
+                rows.append([i]) if split else rows[-1].append(i)
+            yield rows
+
+    for rows in ways():
         texts = [" ".join(words[i] for i in row) for row in rows]
         tallest = min(room[1] * TEXT_HEIGHT[look], room[1] * 0.8 / (1.15 * len(rows)))
         font = _fit(font_path, texts, room[0], tallest, TRACKING[look])
@@ -172,7 +181,7 @@ def detail_crop(frame: np.ndarray, canvas: tuple[int, int], faces: list[list[flo
 def _line_size(font: ImageFont.FreeTypeFont, text: str, tracking: float) -> tuple[float, int, int]:
     """Width (with tracking), top and bottom of a line's ink."""
     left, top, right, bottom = font.getbbox(text)
-    extra = tracking * font.size * max(0, len(text) - 1)
+    extra = 0.0 if whole(text) else tracking * font.size * max(0, len(text) - 1)
     return right - left + extra, top, bottom
 
 
@@ -214,7 +223,7 @@ def _layout(
 
 def _draw_word(draw: ImageDraw.ImageDraw, xy: tuple[float, float], word: str, font, fill, tracking: float, **kw) -> float:  # noqa: ANN001
     """Draw ``word`` letter by letter when it is tracked; returns its advance."""
-    if not tracking:
+    if not tracking or whole(word):
         draw.text(xy, word, font=font, fill=fill, **kw)
         return font.getlength(word)
     x, y = xy
@@ -226,10 +235,10 @@ def _draw_word(draw: ImageDraw.ImageDraw, xy: tuple[float, float], word: str, fo
 
 def words_reach(words: list[str], font_path: Path, canvas: tuple[int, int], look: str, max_words: int) -> float:
     """How far a block of ``words`` at the top or bottom edge reaches into the canvas, half its fade included."""
-    words, _accent = trim_words([word.upper() for word in words], set(), max(1, max_words))
+    words, _accent = trim_words([capitals(word) for word in words], set(), max(1, max_words))
     if not words:
         return 0.0
-    rows, font = _layout(words, font_path, canvas, look)
+    rows, font = _layout(words, font_for(" ".join(words), font_path), canvas, look)
     sizes = [_line_size(font, " ".join(words[i] for i in row), TRACKING[look]) for row in rows]
     block = sum(b - t for _w, t, b in sizes) + round(font.size * 0.12) * (len(rows) - 1)
     rule = round(font.size * 0.5) if look == "thin" else 0
@@ -266,17 +275,20 @@ def render_poster(
     ocr: bool = True,
     box: tuple[int, int, int, int] | None = None,
     text_boxes: list[tuple[float, float, float, float]] | None = None,
+    exact: bool = False,
 ) -> BandResult:
     """Render one poster thumbnail from a real ``frame`` (HxWx3 uint8). ``faces``: face boxes ``[x, y, w, h]`` in frame
     pixels. ``position``: where the words sit: auto, top, bottom, side (beside the faces), or left or right (that half). ``box``: the part of the
     frame to show, when the frame was chosen for it. ``text_boxes``: text burned into the footage, in frame pixels: the
-    words stay off it. ``accent``: auto (the frame's hue) or ``#RRGGBB``."""
+    words stay off it. ``accent``: auto (the frame's hue) or ``#RRGGBB``. ``exact``: words a person typed, all of them as
+    they are."""
     frame = np.asarray(frame, np.uint8)
     if frame.ndim != 3 or frame.shape[2] != 3:
         raise ValueError("frame must be an HxWx3 uint8 array")
     look = look if look in LOOKS else "bold"
-    words, accent_index = trim_words([w.upper() for w in words], set(accent_index), max(1, int(max_words)))
-    font_path = font or resolve_font("", look=look)[0]
+    if not exact:
+        words, accent_index = trim_words([capitals(w) for w in words], set(accent_index), max(1, int(max_words)))
+    font_path = font_for(" ".join(words), font or resolve_font("", look=look)[0])
     width, height = canvas
     faces = [list(map(float, box[:4])) for box in faces or []]
     x0, y0, crop_w, crop_h = (detail_crop if crop == "detail" else lambda f, c, fa: cover_crop(f.shape[1], f.shape[0], c, fa))(
@@ -354,7 +366,7 @@ def render_poster(
         if position == "auto" and costs[side] >= 100.0 and side_room_fits(frame, canvas, faces, canvas_faces):
             return render_poster(
                 frame, canvas, words, accent_index, faces=faces, look=look, position="side", accent=accent, font=font,
-                number=number, crop=crop, max_words=max_words, ocr=ocr, box=box, text_boxes=text_boxes,
+                number=number, crop=crop, max_words=max_words, ocr=ocr, box=box, text_boxes=text_boxes, exact=exact,
             )  # fmt: skip
         block_top = spots[side]
     block = (int(column[0]), int(block_top), int(column[1]), int(block_top + block_h))
@@ -389,19 +401,22 @@ def render_poster(
     space = fnt.getlength(" ") + tracking * fnt.size
     for row, (line_w, top, bottom) in zip(rows, sizes):
         x = (column[0] + column[1] - line_w) / 2
-        for i in row:
-            colour = accent_rgb if i in accent_index else WHITE
-            if look == "outline" and (i in accent_index or not accent_index):
+        parts = [(words[i], i in accent_index) for i in row]
+        if whole(said := " ".join(word for word, _marked in parts)):
+            parts = [(said, any(marked for _word, marked in parts))]
+        for word, marked in parts:
+            colour = accent_rgb if marked else WHITE
+            if look == "outline" and (marked or not accent_index):
                 ring = Image.new("RGBA", canvas, (0, 0, 0, 0))
                 ImageDraw.Draw(ring).text(
-                    (x, y - top), words[i], font=fnt, fill=(0, 0, 0, 0), stroke_width=stroke, stroke_fill=(*accent_rgb, 255)
+                    (x, y - top), word, font=fnt, fill=(0, 0, 0, 0), stroke_width=stroke, stroke_fill=(*accent_rgb, 255)
                 )
                 glow = ring.filter(ImageFilter.GaussianBlur(stroke * 2.5))
                 layer = Image.alpha_composite(Image.alpha_composite(Image.alpha_composite(layer, glow), glow), ring)
                 draw = ImageDraw.Draw(layer)
-                advance = fnt.getlength(words[i])
+                advance = fnt.getlength(word)
             else:
-                advance = _draw_word(draw, (x, y - top), words[i], fnt, (*colour, 255), tracking)
+                advance = _draw_word(draw, (x, y - top), word, fnt, (*colour, 255), tracking)
             x += advance + space
         y += bottom - top + gap
     if look == "thin":  # a thin rule over the words

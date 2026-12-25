@@ -97,6 +97,23 @@ test('outputs: new words and another picture for the second thumbnail leave the 
   await expect(edit.getByRole('button', { name: 'Put the picture back' })).toHaveCount(0);
 });
 
+test('outputs: words or a moment that cannot be used are refused, with the reason, and stay in the field', async ({ page }) => {
+  await page.goto('#/take/sample-take/talking-head/outputs');
+  await page.getByRole('navigation', { name: 'Outputs' }).getByRole('button', { name: /^Thumbnails/ }).click();
+  await page.getByRole('button', { name: 'Thumbnail 3' }).click();
+  const edit = page.getByRole('region', { name: 'Change thumbnail 3' });
+  const notices = page.getByRole('region', { name: 'Notices' });
+  await edit.getByLabel('Other moment').fill('99:59');
+  await edit.getByRole('button', { name: 'Use this moment' }).click();
+  await expect(notices.getByText(/it ends at 0:51/)).toBeVisible();
+  await expect(edit.getByLabel('Other moment')).toHaveValue('99:59');
+  await edit.getByLabel('Words').fill('氷');
+  await edit.getByRole('button', { name: 'Save words' }).click();
+  await expect(notices.getByText(/no font on this computer has 氷/)).toBeVisible();
+  await expect(edit.getByLabel('Words')).toHaveValue('氷');
+  await expect(page.getByText('Making it again')).toHaveCount(0);
+});
+
 test('run switcher: every run of the take with its profile, status and time, newest first (#16)', async ({ page }) => {
   // The fixture runs are dated 2026-12-08/09; past 7 days the label turns into a date. Pin the clock so it reads "ago".
   await page.clock.install({ time: new Date('2026-12-10T12:00:00Z') });

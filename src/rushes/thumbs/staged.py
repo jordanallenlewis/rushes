@@ -31,6 +31,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 from .compositor import edge_halo
 from .concept import MAX_WORDS, word_count
+from .own import balanced, font_for, whole
 from .score import spectral_residual, text_contrast
 
 FONT = Path(__file__).parents[1] / "data" / "fonts" / "Inter-700.woff2"
@@ -200,32 +201,41 @@ def match_light(
     return out, {"lift_l": round(lift, 2), "shift_a": round(float(shift_ab[0]), 2), "shift_b": round(float(shift_ab[1]), 2)}
 
 
-def _font(size: int) -> ImageFont.FreeTypeFont:
-    return ImageFont.truetype(str(FONT), size)
+def _font(size: int, words: str = "") -> ImageFont.FreeTypeFont:
+    return ImageFont.truetype(str(font_for(words, FONT)), size)
 
 
 def _line_width(text: str, font: ImageFont.FreeTypeFont) -> float:
-    return font.getlength(text) + TRACKING * font.size * max(0, len(text) - 1)
+    return font.getlength(text) + (0.0 if whole(text) else TRACKING * font.size * max(0, len(text) - 1))
 
 
 def _draw_line(draw: ImageDraw.ImageDraw, xy: tuple[float, float], text: str, font: ImageFont.FreeTypeFont, fill: Any) -> None:
     """One line with tight tracking: each glyph at its kerned advance plus the tracking."""
     x, y = xy
+    if whole(text):  # letters that join or carry marks: in one go
+        draw.text(xy, text, font=font, fill=fill)
+        return
     for index, char in enumerate(text):
         draw.text((x + font.getlength(text[:index]) + TRACKING * font.size * index, y), char, font=font, fill=fill)
 
 
 def _lines(words: str, font_size: int, width: float) -> list[str] | None:
-    """The words on one line, else split once at the best place; None when they do not fit ``width``."""
-    font = _font(font_size)
+    """The words on one line, else split once at the best place, and more often when they are more than the ``MAX_WORDS`` a
+    concept has; None when they do not fit ``width``."""
+    font = _font(font_size, words)
     parts = words.split()
     options = [[words]] + [[" ".join(parts[:i]), " ".join(parts[i:])] for i in range(1, len(parts))]
+    if len(parts) > MAX_WORDS:
+        options += [[" ".join(parts[i] for i in row) for row in balanced(parts, rows)] for rows in range(3, MOST_LINES + 1)]
     fitting = [lines for lines in options if all(_line_width(line, font) <= width for line in lines)]
     return min(fitting, key=len) if fitting else None
 
 
+MOST_LINES = 5
+
+
 def _set_type(words: str, box: tuple[float, float, float, float]) -> tuple[int, list[str]]:
-    """The largest size (and line breaks) at which ``words`` fit ``box`` = (x, y, width, height), at most two lines."""
+    """The largest size (and line breaks) at which ``words`` fit ``box`` = (x, y, width, height)."""
     _x, _y, width, height = box
     size = int(height)
     while size > 24:
@@ -233,6 +243,10 @@ def _set_type(words: str, box: tuple[float, float, float, float]) -> tuple[int, 
         if lines is not None and len(lines) * size * 0.95 <= height:
             return size, lines
         size -= 4
+    for small in range(size, 3, -1):  # long words of a person: small, and still all of them
+        lines = _lines(words, small, width)
+        if lines is not None and len(lines) * small * 0.95 <= height:
+            return small, lines
     return size, _lines(words, size, width) or [words]
 
 
@@ -251,7 +265,7 @@ def type_layer(
     reaches 4.5:1 at 320 px wide."""
     height, width = canvas.shape[:2]
     size, lines = _set_type(words, box)
-    font = _font(size)
+    font = _font(size, words)
     x0, y0, box_width, _box_height = box
     leading = size * 0.95
     positions = []

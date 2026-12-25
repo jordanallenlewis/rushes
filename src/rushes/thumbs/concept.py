@@ -222,7 +222,7 @@ _SCENE_STYLE = set(
 
 
 def word_key(text: str) -> set[str]:
-    tokens = {_stem(w) for w in _words(text)}
+    tokens = {_stem(w) for w in _words(text)} or set(text.casefold().split())  # another alphabet: the words as they are
     return tokens - _FILLER or tokens
 
 

@@ -3,20 +3,28 @@ change in the history, and only the thumbnails are made again.
 
 Invariants:
 - A change to one thumbnail leaves what is set for the others. Test: tests/test_serve_thumbnails.py::test_one_thumbnail_is_changed_and_the_others_keep_theirs
+- What cannot be made is refused before it is saved. Test: tests/test_serve_thumbnails.py::test_what_cannot_be_made_is_refused_before_it_is_saved
 - It can be undone like any other change. Test: tests/test_serve_thumbnails.py::test_a_change_is_one_step_in_the_history
 """
 
 from __future__ import annotations
 
+import contextlib
+import json
 import math
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .. import edit_history, edit_log, origin
+from ..cache import read_text_shared
 from ..contract import RushesError
+from ..thumbs import own
+
+if TYPE_CHECKING:
+    from ..pipeline import Ctx
 
 MOST = 20  # thumbnails of one video
-MOST_TEXT = 80
+MOST_TEXT = own.MOST_LETTERS
 FIELDS = ("text", "frame")
 
 
@@ -37,7 +45,9 @@ def asked(body: dict) -> dict[str, Any]:
         text = body["text"]
         if text is not None and not isinstance(text, str):
             raise _refused("The words are text.", example)
-        text = " ".join((text or "").split())
+        if (text or "").strip() and not own.clean(text):
+            raise _refused("These words have no letter that can be seen.", example)
+        text = own.clean(text)
         if len(text) > MOST_TEXT:
             raise _refused(f"These words are too long for a thumbnail: at most {MOST_TEXT} letters.", example)
         out["text"] = text or None
@@ -47,6 +57,28 @@ def asked(body: dict) -> dict[str, Any]:
             raise _refused("The frame is a moment of the recording in seconds.", '{"candidate": 2, "frame": 12.4}')
         out["frame"] = None if at is None else round(float(at), 3)
     return out
+
+
+def check(ctx: Ctx, want: dict) -> None:
+    """Refuse what cannot be made for this video, before it is saved: a thumbnail there is none of, words that cannot be
+    drawn or look private, a moment that is not in the recording."""
+    from ..stages import thumbnails as step  # noqa: PLC0415 - loads the picture libraries
+
+    there = 0  # while a run makes them, or when they cannot be read, nobody knows how many there will be
+    with contextlib.suppress(OSError, ValueError, KeyError, TypeError):
+        there = len(json.loads(read_text_shared(ctx.o("thumbnails.json")))["items"])
+    if 0 < there < want["candidate"]:
+        have = "1 thumbnail" if there == 1 else f"{there} thumbnails"
+        raise _refused(f"There is no thumbnail {want['candidate']}: this video has {have}.", "Choose one of them.")
+    if want.get("text") and (why := step.words_fault(ctx, want["text"])):
+        raise _refused(_sentence(why), "Change these words.")
+    if want.get("frame") is not None and ctx.w("ingest.json").exists():
+        if why := step.moment_fault(ctx, want["frame"]):
+            raise _refused(_sentence(why), "Choose another moment.")
+
+
+def _sentence(why: str) -> str:
+    return f"{why[0].upper()}{why[1:]}."
 
 
 def changed(now: dict, want: dict) -> dict:

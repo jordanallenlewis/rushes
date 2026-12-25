@@ -2016,7 +2016,7 @@ paths:
   /api/takes/{take}/thumbnails:
     post:
       tags: [serve]
-      summary: "Other words or another frame for one thumbnail (capability thumbnail_edits): recorded as one change, and only the thumbnails are made again. {say, changed (false: it was like that already), run (the run that makes it, or null), waiting (a run that works now takes the change up, or null)}"
+      summary: "Other words or another frame for one thumbnail (capability thumbnail_edits): recorded as one change, and only the thumbnails are made again. {say, changed (false: it was like that already), run (the run that makes it, or null), waiting (a run that works now takes the change up, or null)}. 400 with the reason, and nothing is saved: a letter that no font there draws, words that look private, a moment that is not in the recording, a thumbnail that does not exist"
       parameters: [{$ref: "#/components/parameters/take"}, {$ref: "#/components/parameters/profile"}]
       requestBody:
         content:
