@@ -157,7 +157,7 @@ def _whose_project(take: Path, outdir: Path, prof: Any) -> None:
 
 
 def cmd_run(args: argparse.Namespace) -> int:
-    from .pipeline import STAGE_NAMES, Ctx, burns_captions, load_stages, load_state, run  # noqa: PLC0415
+    from .pipeline import STAGE_NAMES, Ctx, load_state, run, wants_captions, words_given  # noqa: PLC0415
 
     mode = getattr(args, "copilot", "off")
     if mode != "off" and (args.tier != "full" or args.only or args.from_ or args.to or args.replay):
@@ -184,17 +184,14 @@ def cmd_run(args: argparse.Namespace) -> int:
     for s in (args.from_, args.to, *(args.only or [])):
         if s and s not in STAGE_NAMES:
             raise RushesError("usage", f"unknown stage {s}; stages: {' '.join(STAGE_NAMES)}", fix="use one of `rushes stages`")
-    first, last = STAGE_NAMES.index(args.from_ or STAGE_NAMES[0]), STAGE_NAMES.index(args.to or STAGE_NAMES[-1])
-    if any(load_stages()[n].tool == "ffmpeg" for n in args.only or STAGE_NAMES[first : last + 1]):
-        firstaid.need_ffmpeg()  # not for one step that works on text
     whole = not (args.from_ or args.to or args.only)
+    if whole:
+        firstaid.need_ffmpeg()  # a single step may do without: one that cannot says so itself
     outdir = _outdir(take, prof.name, args.out)
     ctx = Ctx(take=take, outdir=outdir, profile=prof, no_signoff=args.no_signoff, serial=args.serial)
-    no_filter = whole and not firstaid.ffmpeg_can("ass")
-    burned = no_filter and burns_captions(ctx, args.force)
-    if burned:
-        raise firstaid.no_captions()  # now, not when everything else is done
-    ctx._shared["no_caption_filter"] = no_filter and burned is None
+    ctx._shared["no_caption_filter"] = no_filter = whole and wants_captions(ctx) and not firstaid.ffmpeg_can("ass")
+    if no_filter and not (outdir / "work").is_dir() and words_given(ctx):
+        raise firstaid.no_captions()  # now, not when everything else is done; an older project: pipeline._caption_filter
     _whose_project(take, outdir, prof)
     ctx.retry_model = args.retry_model
     # Status loads the saved profile without one-run flags (including the studio's sign-off mode).
@@ -216,7 +213,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         log(f"WARNING: {w}")
     if ctx._shared["no_caption_filter"]:
         none = firstaid.no_captions()
-        log(f"WARNING: {none.message} If words are found in the recording, this run stops there. fix: {none.fix}")
+        log(f"WARNING: {none.message} This run stops when it finds words to draw. fix: {none.fix}")
     _sigterm_interrupts()  # a cancelled run (rushes serve, a process manager) still gets its error + run_end events
     human = not args.json
     if args.events == "-":
@@ -3737,7 +3734,8 @@ def main(argv: list[str] | None = None) -> int:
     except (Exception, KeyboardInterrupt) as e:  # noqa: BLE001
         err = _as_error(e)
     if _Parser.json_mode:
-        return emit(envelope(_command(args) if args else _argv_command(raw), False, {}, err), compact=_events_on_stdout(raw))
+        with contextlib.suppress(OSError):  # nobody can read it there (a full disk): the lines below say it
+            return emit(envelope(_command(args) if args else _argv_command(raw), False, {}, err), compact=_events_on_stdout(raw))
     prefix = {"profile_invalid": "profile error: ", "publish_refused": "publish refused: "}.get(err.kind, "")
     print(fit(prefix + err.message + (f"\nfix: {err.fix}" if err.fix and err.fix not in err.message else "")), file=sys.stderr)
     return EXIT[err.envelope_kind]

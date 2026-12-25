@@ -99,8 +99,9 @@ def emit(env: dict, compact: bool = False) -> int:
     if sink is not None:
         sink.append(json.loads(json.dumps(env, default=str)))  # exactly what stdout would carry
         return EXIT["ok"] if env["ok"] else EXIT[(env.get("error") or {}).get("kind") or "stage_failed"]
-    sys.stdout.write(json.dumps(env, indent=None if compact else 1, default=str) + "\n")
-    sys.stdout.flush()
+    if sys.stdout is not None:  # rushes ... --json >&-
+        sys.stdout.write(json.dumps(env, indent=None if compact else 1, default=str) + "\n")
+        sys.stdout.flush()
     if env["ok"]:
         return EXIT["ok"]
     err = env.get("error")

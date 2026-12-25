@@ -35,6 +35,7 @@ FULL = OSError(errno.ENOSPC, "No space left on device", "/x/master.mp4")
         (RuntimeError("its clip could not be written: There is not enough space on the disk."), "disk is full", "free some"),
         (PermissionError(errno.EACCES, "Permission denied", "/x"), "no permission to use /x", "a folder of your own"),
         (OSError(errno.EROFS, "Read-only file system", "/x"), "no permission to use /x", "a folder of your own"),
+        (NotADirectoryError(errno.ENOTDIR, "Not a directory", "/x/file/models"), "/x/file/models cannot be made", "another folder"),
         (urllib.error.URLError(socket.gaierror(-2, "Name or service not known")), "could not be reached", "internet connection"),
         (urllib.error.HTTPError("https://example.org/a", 403, "no", None, None), "example.org refused the download (HTTP 403)", "firewall"),
         (urllib.error.HTTPError("https://example.org/a", 429, "no", None, None), "HTTP 429", "wait five minutes"),
@@ -133,7 +134,7 @@ def test_without_ffmpeg_a_run_says_so_and_leaves_nothing_behind(tmp_path, monkey
 
 @pytest.mark.parametrize(
     ("steps", "needs"),
-    [(["--only", "plan"], False), (["--from", "package", "--to", "package"], False), (["--only", "cut"], True), (["--from", "render"], True)],
+    [(["--only", "plan"], False), (["--from", "package", "--to", "package"], False), (["--only", "scan"], False), ([], True)],
 )  # fmt: skip
 def test_a_step_that_works_on_text_needs_no_ffmpeg(steps, needs, tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("PATH", str(tmp_path / "nothing"))
@@ -527,14 +528,52 @@ def test_a_short_asks_for_the_caption_filter_only_when_it_draws_one(burn, events
     assert shorts._burned(ctx, subs, ass) == (ass if burned else None) and ass.is_file()
 
 
-def test_a_finished_video_is_not_refused(tmp_path, no_libass, monkeypatch):
-    monkeypatch.setattr(pipeline, "_standing", lambda ctx, stages, names, deps, of=None: {"render"})
-    work = _spoken(tmp_path) / "_rushes" / "talking-head" / "work"
-    work.mkdir(parents=True)
-    write_artifact(work / "words.json", "words", [{"w": "hello", "t0": 0.0, "t1": 1.0, "i": 0}])
-    main(["run", str(tmp_path)])
-    assert len(no_libass) == 1
-    assert main(["run", str(tmp_path), "--force"]) == 127 and len(no_libass) == 1
+@pytest.mark.parametrize("said", [True, False])
+def test_a_run_stops_at_the_first_words_it_cannot_draw(said, ctx_factory, monkeypatch):
+    """The whole way through the pipeline: the transcript is made and kept, and `cut` does not start."""
+    ran = []
+
+    def transcribe(ctx):
+        ran.append("transcribe")
+        write_artifact(ctx.w("words.json"), "words", [{"w": "hello", "t0": 0.0, "t1": 1.0, "i": 0}] if said else [])
+
+    stages = {
+        "transcribe": pipeline.Stage("transcribe", transcribe, [], [], ["work/words.json"], "words"),
+        "cut": pipeline.Stage("cut", lambda ctx: ran.append("cut"), [], ["work/words.json"], [], "cut"),
+        "render": pipeline.Stage("render", lambda ctx: ran.append("render"), [], ["work/words.json"], [], "render"),
+    }
+    monkeypatch.setattr(pipeline, "load_stages", lambda: stages)
+    ctx = ctx_factory()
+    ctx._shared["no_caption_filter"] = True
+    assert pipeline.run(ctx, only=list(stages)) is not said
+    state = pipeline.load_state(ctx)["stages"]
+    assert state["transcribe"]["status"] == "done" and ("cut" in ran) is not said
+    if said:
+        assert "cannot draw captions" in state["cut"]["error"]
+
+
+def test_a_project_that_is_there_is_judged_by_what_would_be_made(ctx_factory, tmp_path, monkeypatch):
+    """The steps that stand decide, not files of an earlier transcript."""
+    ctx = ctx_factory()
+    stands: set[str] = set()
+    monkeypatch.setattr(pipeline, "_standing", lambda c, s, n, d, of: {x for x in stands if of(x)})
+
+    def judge(force=False):
+        ctx._shared["no_caption_filter"] = True
+        pipeline._caption_filter(ctx, {}, ["transcribe", "cut", "render"], {}, force)
+        return ctx._shared["no_caption_filter"]
+
+    write_artifact(ctx.w("words.json"), "words", [{"w": "hello", "t0": 0.0, "t1": 1.0, "i": 0}])
+    _spoken(ctx.take, ())
+    assert judge() is True  # the words are of an older transcript, and the new one has none: `cut` looks again
+    stands.add("transcribe")
+    with pytest.raises(RushesError, match="cannot draw captions"):
+        judge()
+    stands.add("render")
+    assert judge() is False  # the video is finished
+    _spoken(ctx.take)
+    with pytest.raises(RushesError, match="cannot draw captions"):
+        judge(force=True)
 
 
 @pytest.mark.parametrize(
@@ -587,6 +626,19 @@ def test_a_reader_that_goes_away_is_known_on_windows_too(monkeypatch):
 def test_a_command_without_any_output_open_still_does_its_work(monkeypatch):
     monkeypatch.setattr(sys, "stdout", None)
     assert main(["stages"]) == 0
+
+
+@pytest.mark.skipif(not os.path.exists("/dev/full"), reason="needs a file that is always full")
+@pytest.mark.parametrize("to", ["/dev/full", None])
+def test_an_answer_for_programs_that_nobody_can_read_is_no_traceback(to, monkeypatch, capsys):
+    out = open(to, "w", encoding="utf-8") if to else None  # noqa: SIM115
+    monkeypatch.setattr(sys, "stdout", out)
+    assert main(["stages", "--json"]) == (1 if to else 0)
+    err = capsys.readouterr().err
+    assert "Traceback" not in err and ("disk is full" in err) == bool(to)
+    if out:
+        with pytest.raises(OSError):
+            out.close()
 
 
 def test_doctor_without_ffprobe_fails_as_it_says(monkeypatch, capsys):

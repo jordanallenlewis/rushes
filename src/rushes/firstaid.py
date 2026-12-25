@@ -76,13 +76,13 @@ def ffmpeg_can(name: str) -> bool:
     return b"Unknown filter" not in r.stdout + r.stderr
 
 
-def no_captions() -> RushesError:
+def no_captions(stage: str | None = None) -> RushesError:
     """This ffmpeg was built without libass."""
     fix = ffmpeg_step()
     if sys.platform not in ("darwin", "win32"):  # a build of one's own comes before the good one of the system
         fix = f"use the ffmpeg of your system instead of {shutil.which('ffmpeg') or 'this one'} ({ffmpeg_step()})"
     fix += "; or run without them: --set captions.mode=off"
-    return RushesError("missing_tool", "This ffmpeg cannot draw captions (it has no libass).", fix=fix)
+    return RushesError("missing_tool", "This ffmpeg cannot draw captions (it has no libass).", stage=stage, fix=fix)
 
 
 def ffmpeg_warnings(ffmpeg: dict[str, Any]) -> list[str]:
@@ -238,6 +238,12 @@ def explain(e: BaseException, url: str = "") -> RushesError | None:
                 if shutil.which(name) is None:
                     return missing_ffmpeg(name)
         return None
+    if isinstance(e, NotADirectoryError) and e.filename:
+        return RushesError(
+            "stage_failed",
+            f"{e.filename} cannot be made: a part of that path is a file, not a folder.",
+            fix="name another folder",
+        )
     if isinstance(e, PermissionError) or (isinstance(e, OSError) and e.errno == errno.EROFS):
         if getattr(e, "winerror", None) in _IN_USE_WINDOWS:
             what = f"{e.filename} is" if e.filename else "a file is"

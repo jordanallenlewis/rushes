@@ -409,6 +409,16 @@ def test_a_request_answered_without_its_body_leaves_nothing_of_it_unread(worker_
         s.close()
 
 
+@pytest.mark.parametrize("length", ["10", "\u00b2", "99999999"])
+def test_a_body_that_never_comes_holds_no_answer_back(length, worker_factory):  # noqa: F811
+    w = worker_factory()
+    u = urllib.parse.urlsplit(w.url)
+    with socket.create_connection((u.hostname, u.port), 10) as s:
+        head = f"POST /v1/nothing HTTP/1.1\r\nAuthorization: Bearer test-token-0123456789\r\nContent-Length: {length}\r\n\r\n"
+        s.sendall(head.encode("latin-1"))
+        assert b" 404 " in s.recv(100)
+
+
 def test_the_command_shows_and_clears(tmp_path, capsys):
     from rushes.util import user_cache_dir
 

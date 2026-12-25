@@ -253,9 +253,33 @@ def test_two_commands_at_once_fetch_it_once(server, monkeypatch, tmp_path):
     assert len(got) == 4 and asked == [""] and got[0].read_bytes() == BLOB
 
 
+def test_a_firewall_that_refuses_parts_of_a_file_costs_no_model(server, store, waits, monkeypatch):
+    real = models.urllib.request.Request
+    ranges = []
+
+    def request(url, headers):
+        ranges.append(headers.get("range"))
+        if "range" in headers:
+            fails.append(403)
+        return real(url, headers=headers)
+
+    monkeypatch.setattr(models.urllib.request, "Request", request)
+    breaks.append(5000)
+    assert models.fetch("toy", registry=_reg(server)).read_bytes() == BLOB
+    assert ranges == [None, "bytes=5000-", None]
+
+
+def test_a_small_model_needs_no_large_reserve(server, store, monkeypatch):
+    monkeypatch.setattr(models.shutil, "disk_usage", lambda p: type("U", (), {"free": 3 * len(BLOB)})())
+    assert models.fetch("toy", registry=_reg(server)).read_bytes() == BLOB
+
+
 def test_a_full_disk_is_said_before_the_download(server, store, monkeypatch):
     monkeypatch.setattr(models.shutil, "disk_usage", lambda p: type("U", (), {"free": 10 * 10**6})())
-    for ask in (lambda: models.fetch("toy", registry=_reg(server)), lambda: models.fetch_core(registry=_core_reg(server))):
+    for ask in (
+        lambda: models.fetch("toy", registry=_reg(server, size=400 * 10**6)),
+        lambda: models.fetch_core(registry=_core_reg(server, size=400 * 10**6)),
+    ):
         with pytest.raises(RushesError) as e:
             ask()
         assert "not enough free space" in e.value.message and "has 10 MB" in e.value.message

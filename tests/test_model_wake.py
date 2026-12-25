@@ -31,6 +31,7 @@ TEXTS = [
     "So by looking at the anomalies at all those different points, you can average those.",
     "It turns out that you can fill out the gaps in the temperature record much more effectively.",
 ]
+QUIET_S = wake.QUIET_S  # before `detection` shortens it
 ONE = {"type": "object", "required": ["topic"], "properties": {"topic": {"type": "string"}}}
 
 
@@ -222,7 +223,7 @@ def test_when_the_wait_ends_the_rules_are_named_and_only_they_are_repeated(sleep
 
 def test_nothing_answers_is_said_at_once(project, monkeypatch):
     looks = record_looks(monkeypatch)
-    monkeypatch.setattr(wake, "QUIET_S", 20.0)  # Windows takes 2 s to refuse a connection: that is no model that loads
+    monkeypatch.setattr(wake, "QUIET_S", QUIET_S)  # the real one: Windows refuses only after the 0.5 s of a look
     ctx, plan, events = project(closed_port_url(), **{"llm.detect_timeout": 0.5, "llm.timeout": 300})()
     assert looks and len(looks) <= 6 and max(looks) <= 0.5, "a few brief looks, never the 300 s of a question"
     assert "endpoint down" in plan["text_tier"]["why"] and _model(events) == []

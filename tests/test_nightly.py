@@ -129,6 +129,8 @@ def test_every_system_and_python_gates_the_nightly():
         for name in ("release", "image", "report-failure"):
             assert job in WF["jobs"][name]["needs"], name
     assert WF["jobs"]["test"]["steps"] == WF["jobs"]["test-macos"]["steps"]
+    for name in ("release", "image"):  # a condition such as always() would publish after a red leg
+        assert "if" not in WF["jobs"][name], name
     for name, j in WF["jobs"].items():  # a leg that fails is never passed over
         assert "continue-on-error" not in j and not any("continue-on-error" in s for s in j["steps"]), name
 

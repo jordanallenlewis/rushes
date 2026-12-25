@@ -46,7 +46,7 @@ if TYPE_CHECKING:
 
 CHUNK = 1 << 20
 TIMEOUT_S = 60
-SPARE_BYTES = 50 * 10**6  # left free on the disk beside a download
+SPARE_BYTES = 50 * 10**6  # left free on the disk beside a download, or as much again as a smaller one takes
 CORE_CMD = "rushes models fetch --core"
 # progress(model id, file name, bytes so far, file size): called per chunk while a file downloads
 Progress = Callable[[str, str, int, int], None]
@@ -161,11 +161,12 @@ def _room(need: int, what: str, root: Path) -> None:
     """Refuse a download the disk of ``root`` has no room for before it starts, not after half an hour."""
     there = next(p for p in (root, *root.absolute().parents) if p.exists())
     free = shutil.disk_usage(there).free
-    if free < need + SPARE_BYTES:
+    need += min(need, SPARE_BYTES)
+    if free < need:
         other = ", or set RUSHES_MODELS to a folder on another disk" if models_dir() in (root, *root.parents) else ""
         raise RushesError(
             "stage_failed",
-            f"There is not enough free space for {what}: it needs {(need + SPARE_BYTES) / 1e6:.0f} MB, and {there} has {free / 1e6:.0f} MB.",
+            f"There is not enough free space for {what}: it needs {need / 1e6:.0f} MB, and {there} has {free / 1e6:.0f} MB.",
             fix=f"free some space{other}, then run the same command again",
         ) from OSError(errno.ENOSPC, "not enough free space")  # the studio goes by the number
 
@@ -190,7 +191,8 @@ def _changed_upstream(f: dict, mid: str, size: str) -> RushesError:
     )
 
 
-def _download(f: dict, dest: Path, mid: str, progress: Progress | None = None) -> None:
+def _download(f: dict, dest: Path, mid: str, progress: Progress | None = None, *, resume: bool = True) -> None:
+    """One try. Without ``resume`` the whole file is asked for, and what is here stays until it comes."""
     _check_url(f["url"])
     part, have = _part(dest), _arrived(dest)
     try:
@@ -199,6 +201,7 @@ def _download(f: dict, dest: Path, mid: str, progress: Progress | None = None) -
             part.unlink()
             have = 0
         if have < f["size"]:
+            have = have if resume else 0
             _room(f["size"] - have, mid, dest.parent)
             headers = {"user-agent": "rushes-models"} | ({"range": f"bytes={have}-"} if have else {})
             req = urllib.request.Request(f["url"], headers=headers)
@@ -249,6 +252,8 @@ def _download(f: dict, dest: Path, mid: str, progress: Progress | None = None) -
         if e.code == 416 and have:  # the server does not know this place in the file
             part.unlink(missing_ok=True)
             return _download(f, dest, mid, progress)
+        if e.code in (400, 403) and have:  # a firewall may refuse every request for a part of a file
+            return _download(f, dest, mid, progress, resume=False)
         if e.code in (404, 410):
             raise RushesError(
                 "engine_unavailable",

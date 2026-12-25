@@ -1109,32 +1109,38 @@ def _stage_done(ctx: Ctx, st: Stage, cache: str, note: str | None = None) -> Non
     ctx.events.done(cache, note=note, nothing_to_do=report.nothing_to_do(ctx, st.name))
 
 
-def burns_captions(ctx: Ctx, force: bool = False) -> bool | None:
-    """Whether a whole run draws captions into the master, asked before it starts, by the rule of the `render` stage.
-    None: the settings want them, but nobody knows yet whether a word is said in the recording."""
-    if not ctx.p("captions.burn", True) or ctx.p("captions.mode", "running") == "off":
-        return False
-    if {"captions", "render"} & set(ctx.p("stages.skip") or []):
-        return False
+def wants_captions(ctx: Ctx) -> bool:
+    """Whether the settings want captions drawn into the master, by the rule of the `render` stage."""
+    burn = ctx.p("captions.burn", True) and ctx.p("captions.mode", "running") != "off"
+    return bool(burn) and not {"captions", "render"} & set(ctx.p("stages.skip") or [])
+
+
+def words_given(ctx: Ctx) -> bool:
+    """The recording comes with its words. False also when they cannot be read: the stage that reads them says why."""
     from .stages.transcribe import _sidecar, read_sidecar  # noqa: PLC0415
 
-    words = ctx.outdir / "work" / "words.json"  # not ``ctx.w``: a refused run leaves no folder behind
-    given = words if words.is_file() else _sidecar(ctx.take)
+    given = _sidecar(ctx.take)
     try:
-        if given is None or not read_sidecar(given):
-            return None
-    except (OSError, ValueError, KeyError, TypeError):  # the stage that reads it says what is wrong with it
-        return None
-    if force or not words.is_file():
-        return True
-    stages = load_stages()
-    deps = run_graph(ctx, stages, STAGE_NAMES)
-    return "render" not in _standing(ctx, stages, STAGE_NAMES, deps, lambda n: n == "render")
+        return given is not None and bool(read_sidecar(given))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return False
+
+
+def _caption_filter(ctx: Ctx, stages: dict[str, Stage], names: list[str], deps: dict[str, set[str]], force: bool) -> None:
+    """The run began with an ffmpeg that cannot draw captions (``no_caption_filter``, set by the CLI). Stop now when it
+    would draw some for sure. A finished video needs no filter, and neither does a recording in which nothing is said:
+    that is known only after `transcribe`, so then `cut` looks again."""
+    if not ctx._shared.get("no_caption_filter") or "render" not in names:
+        return
+    stand = set() if force else _standing(ctx, stages, names, deps, {"render", "transcribe"}.__contains__)
+    if "render" in stand:
+        ctx._shared["no_caption_filter"] = False
+    elif read_artifact(ctx.w("words.json"), "words") if "transcribe" in stand else words_given(ctx):
+        raise no_captions(stage="render")
 
 
 def _stop_without_caption_filter(ctx: Ctx, stage: str) -> None:
-    """The run began with an ffmpeg that cannot draw captions and without knowing whether there will be any (the CLI
-    said so). Now the words are there: stop before the long steps, with the transcript kept."""
+    """Now the words are there: stop before the long steps, with the transcript kept."""
     if stage == "cut" and ctx._shared.get("no_caption_filter") and read_artifact(ctx.w("words.json"), "words"):
         raise no_captions()
 
@@ -2063,6 +2069,7 @@ def _run(
         if not force:
             _bring_back(ctx, stages, names, deps)
         done = set() if force else _standing(ctx, stages, names, deps)
+        _caption_filter(ctx, stages, names, deps, force)
         plans = preflight_plan(ctx, stages, [n for n in now_names if n not in done])
         if gate is not None:
             gate.preflight = lambda: preflight_plan(ctx, stages, [n for n in names if n not in done and n not in now_names])

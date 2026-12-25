@@ -382,7 +382,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: ${{ fromJSON(vars.FRESH_INSTALL_MACOS_WINDOWS == 'off' && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest", "windows-latest"]') }}
     defaults: {run: {shell: bash}}
     env: {PIP_DISABLE_PIP_VERSION_CHECK: "1"}
     steps:

@@ -1866,10 +1866,17 @@ def make_server(worker: Worker, host: str, port: int, tls: ssl.SSLContext | None
             """Take the small body of a request that is answered without it: with some of it left, Windows ends the
             connection before the other side has read the answer."""
             n = self.headers.get("Content-Length") or "0"
-            if n.isdigit() and int(n) <= 4096:
-                self.rfile.read(int(n))
-            else:
+            if not (n.isascii() and n.isdigit() and int(n) <= 4096):
                 self.close_connection = True
+            elif int(n):
+                before = self.connection.gettimeout()
+                try:
+                    self.connection.settimeout(2)  # announced but never sent: answered all the same
+                    self.rfile.read(int(n))
+                except OSError:
+                    self.close_connection = True
+                finally:
+                    self.connection.settimeout(before)
 
         def _err(self, code: int, e: EngineError) -> None:
             self._json(code, {"ok": False, "error": {"kind": e.kind, "message": fit(e.message), "fix": fit(e.fix)}})
