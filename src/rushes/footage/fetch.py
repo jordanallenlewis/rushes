@@ -26,6 +26,7 @@ from uuid import uuid4
 from ..cache import file_lock, replace_shared
 from ..contract import RushesError
 from ..media import MEDIA_INPUT, format_duration, fps_of, probe, probe_media, video_stream
+from ..source_tags import DROP
 from ..util import now
 from . import sources
 from . import terms as T
@@ -75,7 +76,7 @@ def clean_video(src: Path, dst: Path, form: str = "matroska") -> dict[str, Any]:
     if vs is None or not 16 <= int(vs.get("width") or 0) <= SIDE_MOST or not 16 <= int(vs.get("height") or 0) <= SIDE_MOST:
         raise bad
     n = int(vs["index"])
-    head = ["-fflags", "+genpts", *MEDIA_INPUT, "-i", str(src), "-map", f"0:{n}", "-map_metadata", "-1", "-map_chapters", "-1"]
+    head = ["-fflags", "+genpts", *MEDIA_INPUT, "-i", str(src), "-map", f"0:{n}", *DROP]
     tail = [*(["-movflags", "+faststart"] if form == "mp4" else []), "-f", form, str(dst)]
     upright = _upright(vs)
     same = not upright and _ffmpeg([*head, "-c", "copy", *tail]) and _opens(dst)
