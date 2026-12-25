@@ -293,7 +293,7 @@ def by_water(way: np.ndarray, middle: float) -> np.ndarray | None:
     cv2.polylines(near, [np.int32((way - lo) * FINE * 16)], False, 1, round(2 * ASIDE * FINE), cv2.LINE_8, 4)
     room = cv2.distanceTransform(wet.astype(np.uint8), cv2.DIST_L2, 5) / FINE
     free = (wet | (dug > 0)) & (near > 0)
-    dear = 1 + 2.2 * np.exp(-room / 0.30) + 3.0 * ~wet
+    dear = 1 + 2.2 * np.exp(-room / 0.30) + 0.5 * np.exp(-room / 1.2) + 3.0 * ~wet
     ids = np.full((h, w), -1)
     ys, xs = np.nonzero(free)
     if not len(ys):
@@ -344,7 +344,7 @@ def by_water(way: np.ndarray, middle: float) -> np.ndarray | None:
     def open_sea(q: np.ndarray) -> np.ndarray:
         i = np.clip(np.floor(q).astype(int), 0, (w - 1, h - 1))
         port = np.minimum(np.hypot(*(q - at[0]).T), np.hypot(*(q - at[-1]).T)) / FINE
-        return free[i[:, 1], i[:, 0]] & (room[i[:, 1], i[:, 0]] >= np.minimum(0.35, 0.3 * port))
+        return free[i[:, 1], i[:, 0]] & (room[i[:, 1], i[:, 0]] >= np.minimum(0.7, 0.3 * port))
 
     at = sea.straight(at, open_sea, 0.5)
     for far in [s for s in (64, 24, 8, 3) if 4 * s < len(at) for _ in range(40)] + [1] * 120:

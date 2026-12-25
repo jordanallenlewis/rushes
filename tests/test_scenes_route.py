@@ -297,3 +297,39 @@ def test_far_land_does_not_come_in_a_straight_line(tmp_path, text):
 def test_a_name_that_can_stay_never_moves(routed):
     still = [len({tuple(q) for q in np.round(n.track[:, 1:], 1).tolist()}) == 1 for n in routed.trip.names]
     assert sum(still) >= len(still) - 1
+
+
+def test_a_ship_has_room_in_the_waters_it_goes_through(tmp_path):
+    narrow = trip(SHIP, tmp_path / "a", size=(1280, 720))[0].film.trip
+    broad = trip(ROUTES["over the date line"], tmp_path / "b", size=(1280, 720))[0].film.trip
+    assert narrow.long[1] < 0.9 * broad.long[1]  # the Red Sea and the Channel, and an ocean
+
+
+def test_a_coast_has_a_sharp_edge_from_its_first_picture(tmp_path):
+    film = trip(SHIP, tmp_path, size=(1280, 720))[0].film
+    a, b = film.trip.rises
+    for u in (0.16, 0.18, 0.2, 0.22, 0.25, 0.3, 0.4):
+        f = a + u * (b - a)
+        v = film.trip.view(f)
+        plain = np.zeros((film.h, film.w, 3), np.uint8)
+        film._plain(plain, film.stage.set.camera(f), v, f)
+        img = plain.copy()
+        film._grows(img, v, f)
+        new = film._land(v).astype(int)
+        low = int((max(0.0, v.horizon) + 60) * film.k)
+        far = np.abs(new - plain).max(-1)[low:]
+        come = np.abs(img.astype(int) - plain).max(-1)[low:]
+        on = far > 60  # there the land differs clearly from the water
+        if on.sum() < 50:
+            continue
+        part = come[on] / far[on]
+        seen = (part > 0.25).mean()
+        assert ((part > 0.25) & (part < 0.75)).mean() < 0.06 + 0.12 * seen, u  # it is there or not, and never half
+
+
+def test_the_number_lies_in_the_open_sea_when_there_is_room(tmp_path):
+    t = trip(SHIP, tmp_path)[0].film.trip
+    big = next(w for w in t.said if w.role == "number")
+    v = t.view(t.frames - 1)
+    x, y = np.meshgrid(big.x + np.linspace(0, big.box[2], 9), big.y - np.linspace(0, big.size, 9))
+    assert relief.dry(v.back(x.ravel(), y.ravel()), t.middle).mean() < 0.42

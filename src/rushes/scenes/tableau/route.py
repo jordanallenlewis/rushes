@@ -51,7 +51,7 @@ LEAST = 11.0  # degrees across the picture at the end: the land is not known fin
 CLOSE = 0.40  # of the width at the end is seen at the start
 AFTER_S = 0.47  # it may come to a place so long after its name
 LAST_S = 1.55  # and to the last one, but it is there before a number is said
-COMES = 130.0  # so far it still goes on its stage
+COMES = 210.0  # so far it still goes on its stage
 RIM = 3.0  # of light paper round it on the map, to be found at once
 GROWS = (0.12, 0.82)  # from when to when in the rise the map comes out of the ground
 SHUT = 0.30  # of the usual exposure: the map goes by fast, and its coasts have to be seen
@@ -380,6 +380,7 @@ class Planner:
             self._go(words, min(says, default=1e9))
         self._last()
         if legs and t.rider is not None:
+            self._fits()
             self._ends()
         if legs:
             self._open()
@@ -419,6 +420,21 @@ class Planner:
             xs.append(max(xs[-1] + 2.0, soon, min(even, late)))
         t.comes, t.wide_at = xs[-1], min(xs[-1], words[-1] + 0.12 * fps) + 0.35 * fps
         t._goes = PchipInterpolator([xs[0] - 20 * fps, *xs, xs[-1] + 20 * fps], [0.0, *map(float, ports), 1.0])
+
+    def _fits(self) -> None:
+        """How large a ship is in the last view: as large as the waters it goes through there have room for."""
+        t = self.trip
+        if not t.ship or t.solid is None:
+            return
+        at = t.at(np.linspace(0.5, 1.0, 40))
+        ahead = np.gradient(at, axis=0)
+        ahead /= np.maximum(np.hypot(*ahead.T), 1e-9)[:, None]
+        for much in (1.0, 0.86, 0.74, 0.64):
+            half = 0.5 * much * t.long[1] / t.last[2]
+            hull = at[:, None] + ahead[:, None] * np.linspace(-half, half, 9)[None, :, None]
+            if relief.dry(hull.reshape(-1, 2), t.middle).mean() < 0.12:
+                break
+        t.long = (t.long[0], t.long[1] * much)
 
     def _ends(self) -> None:
         """It stands clear of the first and the last place: half its length, and a little."""
@@ -606,6 +622,7 @@ class Planner:
         tags = [_strip(n, v, g) for n in t.names for v, g in zip(views, fs) if g >= n.f]
         inner = np.stack(np.meshgrid(np.linspace(0.05, 0.95, 7), np.linspace(0.05, 0.95, 7)), -1).reshape(-1, 2)
         whole = np.vstack([v(t.way[::FLOW])[:, :2] for v in views[:: max(1, len(views) // 6)]])
+        spots = []
         for size in (NUMBER, 160.0, 130.0, 104.0):
             small = 74.0 if big else 70.0
             b = self._measure(big, size, "number") if big else (0.0, 0.0, 0.0, 0.0)
@@ -630,13 +647,15 @@ class Planner:
                         0.35 * abs((r[0] + r[2]) / 2 - self.w / 2) + 0.25 * abs((r[1] + r[3]) / 2 - self.h / 2) - min(gap, 90.0)
                     )
                     q = views[-1].back(*(r[:2] + inner * (r[2:] - r[:2])).T)
-                    cost += 260 * relief.dry(q, t.middle).mean()  # in the open sea if there is any, and not off the map
+                    cost += 900 * relief.dry(q, t.middle).mean()  # in the open sea if there is any, and not off the map
                     cost += 600 * (q[:, 1] > relief.SOUTH - 16).mean()
                     if best is None or cost < best[0]:
                         best = (cost, x, y)
             if best is None:
                 continue
-            _, x, y = best
+            spots.append((best[0] + 1.6 * (NUMBER - size), size, small, b, c, hw, bw, below, *best[1:]))
+        if spots:  # a little smaller if it then lies in the open sea, and not on the land it is about
+            _, size, small, b, c, hw, bw, below, x, y = min(spots)
             if big:
                 t.said.append(Said(big, size, x + bw - (b[0] + b[2]) / 2, y, f, "number", 1e9, b))
             if words:
@@ -849,6 +868,26 @@ class Film(film.Film):
                 cv2.polylines(box, [p], False, round(255 * ((i + 1) / 59) ** 1.3), wide(1.0, 3.0 * i / 59), cv2.LINE_AA, 4)
             film._over(img, cv2.merge([*(cv2.convertScaleAbs(box, alpha=float(c)) for c in rgb(self.look.cloud)), box]))
 
+    def _wake(self, img: np.ndarray, p: Ride, t: float) -> None:
+        """The water a ship leaves behind it: two light lines that part, as long as it is fast."""
+        trip, k = self.trip, self.k
+        if not trip.ship or trip._goes is None:
+            return
+        gone = float(np.hypot(*np.diff([trip.view(t)(trip.at([trip.mid(q)]))[0, :2] for q in (t - 1.5, t)], axis=0)[0]))
+        fast = min(1.0, gone / 5.0) * p.lies
+        if fast < 0.05:
+            return
+        c, s, flat = math.cos(p.head), math.sin(p.head), math.sin(p.pitch)
+        box = np.zeros((self.h, self.w), np.uint8)
+        back, away = np.linspace(0, 1, 14), np.linspace(0, 1, 14) ** 0.8
+        for side in (-1, 1):
+            x, y = -(0.30 + 0.75 * fast * back) * p.long, side * (0.10 + 0.17 * away) * p.long
+            q = np.stack([p.x + x * c - y * s, p.y + (x * s + y * c) * flat], 1) * k
+            for i in range(13):
+                cv2.line(box, *(tuple(int(v) for v in np.round(q[j] * 16)) for j in (i, i + 1)), round(215 * fast * (1 - back[i])),
+                         max(1, round((3.4 - 2.0 * back[i]) * k)), cv2.LINE_AA, 4)  # fmt: skip
+        film._over(img, cv2.merge([*(cv2.convertScaleAbs(box, alpha=float(c)) for c in rgb(self.look.cloud)), box]))
+
     def _comes(self, img: np.ndarray, v: View, t: float) -> None:
         """A ring goes out from the place where it has arrived."""
         trip, u = self.trip, (t - self.trip.comes) / (0.55 * self.trip.fps)
@@ -912,11 +951,13 @@ class Film(film.Film):
             self._thread(img, n, self.trip.view(t), t)
         if (p := self.trip.pose(t)) is None:
             return
+        self._wake(img, p, t)
         self._ride(img, p)
         a, b = self.trip.rises
-        fade = 1 - glide((t - a) / (0.16 * max(1.0, b - a)))
+        u = (t - a) / (0.24 * max(1.0, b - a))
+        fade = 1 - glide((u - 0.6) / 0.4)
         if self.stage is not None and self.stage.waves and fade > 0.01:  # it still lies in the water
-            low = p.y - self.trip.pose(a).y  # type: ignore[union-attr]
+            low = p.y - self.trip.pose(a).y + 46 * glide(u / 0.6)  # type: ignore[union-attr]
             self._put(img, self.stage.waves[-1].rgba, self._wave_at(self.stage.waves[-1], t, low), fade)
 
     def _words(self, img: np.ndarray, t: float) -> None:
@@ -1073,12 +1114,17 @@ class Film(film.Film):
         z = 1 - y * math.cos(v.pitch) / np.maximum(LONG * math.sin(v.pitch) + y * math.cos(v.pitch), 1.0)
         away = (0.05 * wide * np.clip(z - 1, 0, 8))[:, None] * (1 - w)  # what is near comes first
         away = away - 0.13 * wide * rough * (1 - w) * np.clip(z - 1, 0, 1)[:, None]
-        far = np.clip(here, -0.6 * cap, cap) - cap + 2.0 * cap * w - away  # over 0 where the map is there already
+        # far inland it goes on, only slower: an edge is always somewhere, and never a land that fades in
+        inner = np.minimum(here, cap) + 0.30 * np.clip(here - cap, 0, 3 * cap) + 0.25 * cap * rough
+        far = np.maximum(inner, -0.6 * cap) - 1.9 * cap + 3.0 * cap * w - away  # over 0 where the map is there already
         px = np.maximum(z, 0.3)[:, None] / (v.per * k) / max(0.25, math.sin(v.pitch))  # a pixel, in degrees
-        sharp = np.clip(far / (1.6 * px) + 0.5, 0, 1)
+        far = far.astype(np.float32)
+        steep = np.hypot(cv2.Sobel(far, cv2.CV_32F, 1, 0), cv2.Sobel(far, cv2.CV_32F, 0, 1)) / 8
+        sharp = np.clip(far / np.maximum(1.4 * steep, 1e-5) + 0.5, 0, 1)
         water = np.clip(-here / (0.02 * wide), 0, 1)  # over the sea it comes softly
         soft = np.clip(far / (0.30 * cap) + 0.2, 0, 1)
-        there = (sharp * (1 - water) + soft * water)[..., None]
+        # a coast has its shallows round it from the first: they are a sheet as the land is. Only over land it is soft
+        there = (sharp if self._wet else sharp * (1 - water) + soft * water)[..., None]
         near = np.clip(2 - z, 0, 1)[:, None]  # far away its shadow would be a cloud
         shade = np.clip(1 + far / (5 * k * px), 0, 1) * (1 - there[..., 0]) * (1 - water) * near * 0.35 * self.look.depth
         ground = self._land(v, img, 0.05)[first:]
