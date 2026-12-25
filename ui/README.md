@@ -31,9 +31,10 @@ node ../scripts/licence_check_js.mjs --lock package-lock.json   # production lic
 ```
 
 Accessibility (`tests/e2e/a11y*.ts`): `a11y-states.ts` lists every page and state. `a11y.spec.ts` scans each one with axe,
-in dark and light, on a desk and on a phone, and fails on any fault with the rule, the element and the reason.
+in dark and light, on a desk and on a phone, and fails on a fault of any impact with the rule, the element and the reason; it
+measures the icons too. (A button that an open menu covers for the moment does not count as too small.)
 `a11y-people.spec.ts` does what a scan cannot: it goes from a new project to the finished video by keyboard alone, tabs
-through every state (a ring that is seen, a name, the order), and sets the text and the page to 200 %. A new page, dialog
+through every state (a ring that stands out, a name, every control reached, in the order the eye goes), and sets the text and the page to 200 %. A new page, dialog
 or menu gets a line in `a11y-states.ts`. In components: `use:focusTrap` for a dialog, `use:closeOnLeave` for a popover,
 `use:roving` for tabs and choices; sizes of text and controls are in rem (`var(--fs-…)`, `var(--h-…)`), widths in media
 queries in em, and a name that may be cut uses `white-space: var(--one-line)`.

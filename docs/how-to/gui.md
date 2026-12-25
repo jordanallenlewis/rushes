@@ -131,8 +131,12 @@ Everything in the studio works without a mouse, from a new project to the finish
 - In Review, the up and down arrows go from decision to decision, **A** keeps and **R** rejects. With **Edit cuts** on, the
   arrow keys carry the edge of a piece by a tenth of a second (with Shift by half a second); **Enter** puts it down and
   **Escape** takes it back.
+- A graphic or a clip that lies over the picture is carried the same way: Tab to it on the timeline, left
+  and right move it, up and down change how long it stays.
+- To mark a part of the picture, choose a shape and press Shift+Tab until the picture has the ring. **Enter** puts the shape
+  down, the arrow keys move it, Shift with the arrows changes its size, **Delete** takes it away.
 
-The studio follows what you set in your browser and your system: larger text (up to 200 % is tested on every page), more
+The studio follows what you set in your browser and your system: larger text (up to 200 %), more
 contrast, less motion, light or dark. The last three also have a switch under **Settings**, **Appearance**.
 
 ## Play and change the edit before it is made
