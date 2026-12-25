@@ -233,6 +233,97 @@ def test_scan_words_are_neither_shown_nor_named(tmp_path, monkeypatch):
     assert "RUSHES_AGENT_GUARD" not in os.environ
 
 
+STYLE_TOOLS = {  # every call about a style that reads one
+    "rushes_profile_show": [{}],
+    "rushes_profile_validate": [{}],
+    "rushes_styles": [{"action": "explain"}, {"action": "explain", "keys": ["scan"]}, {"action": "history"}, {"action": "list"}],
+    "rushes_style_new": [{"extends": "HIDES"}],
+    "rushes_style_change": [
+        {"text": "tight cuts, hide the word bluebird no more"},
+        {"text": "tight cuts", "save": True},
+        {"settings": {"scan.words": "x"}},
+        {"settings": {"cut.max_pause": 0.5}},
+        {"restore": 1},
+        {"restore": 99},
+    ],
+}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '[scan]\nwords = ["bluebird"]\n',
+        '[scan]\nwords = "bluebird"\n',
+        "[scan]\nwords = bluebird\n",
+        '[scan]\nwords = [["bluebird"]]\n',
+        '[scan.words]\na = "bluebird"\n',
+        'scan = "bluebird"\n',
+        'locks = ["scan.words", "cut.max_pause"]\n[scan]\nwords = ["bluebird"]\n',
+    ],
+)
+def test_no_style_tool_says_a_hidden_word(tmp_path, monkeypatch, text):
+    from .test_signoff import _styles
+
+    folder = _styles(tmp_path, monkeypatch, HIDES=text, child=text)
+    (folder / "child.toml").write_text('extends = "HIDES"\n')
+    said = {}
+    for tool, calls in STYLE_TOOLS.items():
+        for n, args in enumerate(calls):
+            for name in ("HIDES", "child"):
+                own = {**args, "name": f"new{n}{name}" if tool == "rushes_style_new" else name}
+                env = tools.call_tool(tool, own, root=tmp_path)
+                text_ = json.dumps({**env, "data": _without(env["data"], args.get("text"))}).lower()
+                assert "bluebird" not in text_, (tool, own, env)
+                said[tool, n, name] = env
+    if 'words = ["bluebird"]' in text:  # it is said that there are some
+        rows = {r["key"]: r["value"] for r in said["rushes_styles", 0, "child"]["data"]}
+        assert rows["scan.words"] == gate.HIDDEN and rows["scan.secrets"] is True
+
+
+def _without(data, sent: str | None):
+    """An answer without what the agent itself wrote in this call."""
+    return (
+        json.loads(json.dumps(data).replace(json.dumps(sent)[1:-1], "").replace("hide the word bluebird no more", ""))
+        if sent
+        else data
+    )
+
+
+def test_every_tool_about_styles_is_looked_at_for_hidden_words():
+    about = {n for n in tools.TOOLS if n.startswith(("rushes_style", "rushes_profile"))}
+    # what people share holds no such setting, and a comparison is about one video, which the check reads
+    assert about - set(STYLE_TOOLS) == {"rushes_style_get", "rushes_style_match"}
+
+
+def test_a_word_hidden_in_one_style_of_a_recording_is_hidden_in_all(tmp_path, monkeypatch):
+    """The agent uses a style of its own on a recording the person made a video of with their style."""
+    from .test_signoff import _styles
+
+    # an agent may not run this one, for its model; its words are private all the same
+    _styles(tmp_path, monkeypatch, mine='[scan]\nwords = ["bluebird"]\n[llm]\nprovider = "openai"\nmodel = "m"\n')
+    take = _take(tmp_path, "we named it project Bluebird")
+    assert _call(tmp_path, "rushes_status")["ok"]
+    (take / "_rushes" / "mine").mkdir()
+    env = _call(tmp_path, "rushes_status")
+    assert _withheld(env, "sentence 0 (scan.words)") and "bluebird" not in json.dumps(env).lower()
+
+
+def test_a_project_whose_name_is_hidden_is_not_listed(tmp_path, monkeypatch):
+    from .test_signoff import _styles
+
+    _styles(tmp_path, monkeypatch, mine='[scan]\nwords = ["bluebird"]\n')
+    for name in ("harbour", "blue-day", "Bluebird_2"):
+        (tmp_path / name / "_rushes" / "talking-head").mkdir(parents=True)
+    listed = lambda: tools.call_tool("rushes_projects", {}, root=tmp_path)  # noqa: E731
+    assert len(listed()["data"]["takes"]) == 3
+    (tmp_path / "harbour" / "_rushes" / "mine").mkdir()
+    env = listed()
+    assert [t["take"] for t in env["data"]["takes"]] == ["blue-day", "harbour"] and "1 project" in env["warnings"][0]
+    assert "bluebird" not in json.dumps(env).lower()
+    monkeypatch.setattr(gate, "hidden_words", lambda *a: 1 / 0)
+    assert _withheld(listed(), "could not run (ZeroDivisionError)")
+
+
 def test_run_ids_are_not_read_as_phone_or_card_numbers_but_numbers_are():
     """A run id's time and a hex part that starts with digits read as a phone or card number (about 7.6% of random run
     ids): the gate withheld rushes_run results at random once a turn carried its run id (#747). A string that is

@@ -21,7 +21,8 @@ anything is returned. The rule, by what the result can hold:
 The state looked at is the one after the command, so the run that writes the transcript is judged by that transcript.
 A withheld result is an error envelope with the reason (sentence ids and rule names, never the text found); the
 command has run, its files are in the run folder and the session goes on. ``scan.words`` entries are themselves words
-the user wants kept private, so they are blanked in every result.
+the user wants kept private, so they are blanked in every result (``hide_words``), and the words hidden in one style of a
+recording count for every style an agent uses it with (``hidden_words``).
 
 Pictures (``pictures_refusal``) need the person's leave (``rushes mcp --pictures``), a transcript that passed, and the
 text in each picture read and found clean, which takes the OCR extra: without it no picture leaves.
@@ -36,7 +37,7 @@ import json
 import os
 import re
 import threading
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -155,14 +156,61 @@ def outgoing_text(env: dict, paths: tuple[str, ...] = ()) -> str:
     return text
 
 
+_ABOUT_A_KEY = frozenset({"key", "label", "about", "from"})  # what a row about a setting says beside its values
+
+
+def _holds_words(key: Any) -> bool:
+    return isinstance(key, str) and (key == "scan.words" or key.startswith("scan.words."))
+
+
 def hide_words(value: Any) -> Any:
-    """``value`` with the entries of ``scan.words`` blanked (flat as in state.json, or nested as in profile show)."""
+    """``value`` with the entries of ``scan.words`` blanked, in every form a setting is written: flat as in state.json,
+    nested as in profile show, and as a row ``{"key": ..., "value": ...}`` as in profile explain."""
     if isinstance(value, dict):
-        out = {k: HIDDEN if k == "scan.words" and v else hide_words(v) for k, v in value.items()}
+        if _holds_words(value.get("key")):
+            return {k: v if k in _ABOUT_A_KEY or not v else HIDDEN for k, v in value.items()}
+        out = {k: HIDDEN if _holds_words(k) and v else hide_words(v) for k, v in value.items()}
         if isinstance(out.get("scan"), dict) and out["scan"].get("words"):
             out["scan"] = out["scan"] | {"words": HIDDEN}
         return out
-    return [hide_words(v) for v in value] if isinstance(value, list) else value
+    if isinstance(value, (list, tuple)):
+        return [hide_words(v) for v in value]
+    return value
+
+
+def hidden_words(takes: list[Path], styles: Iterable[str] = ()) -> list[str]:
+    """The words the person hid in the styles these recordings were used with, and in ``styles``: what is private in one
+    project of a recording is private in the next one. A style that cannot be read raises ``ProfileError``."""
+    from .. import profiles  # noqa: PLC0415
+
+    names = set(styles)
+    for take in takes:
+        with contextlib.suppress(OSError):
+            names |= {p.name for p in (take / "_rushes").iterdir() if p.is_dir() and not p.name.startswith((".", "_"))}
+    out: list[str] = []
+    with _agent_env():
+        os.environ.pop("RUSHES_AGENT_GUARD", None)  # only read here: a style an agent may not run hides its words too
+        for name in sorted(n for n in names if profiles.is_bare(n)):
+            with contextlib.suppress(profiles.ProfileNotFound):  # no style of that name, or one that is gone
+                words = profiles.load(name, validate_it=False).get("scan.words")
+                out += [words] if isinstance(words, str) else [w for w in words or [] if isinstance(w, str)]
+    return list(dict.fromkeys(w for w in out if w.strip()))
+
+
+def hide_names(env: dict, root: Path) -> dict:
+    """The list of projects without those whose name holds a word the person hid in a style used here."""
+    from ..detect import scan_text  # noqa: PLC0415
+
+    data = env.get("data")
+    if not isinstance(data, dict) or not isinstance(data.get("takes"), list):
+        return env
+    words = hidden_words([root / t["take"] for t in data["takes"]])
+    said = lambda name: scan_text(f"{name}\n{re.sub(r'[^0-9A-Za-z]+|_', ' ', name)}", False, False, words)  # noqa: E731
+    kept = [t for t in data["takes"] if not words or not said(t["take"])]
+    if len(kept) == len(data["takes"]):
+        return env
+    note = f"{len(data['takes']) - len(kept)} project(s) are left out: their names hold words the person hid. Ask them which to work on."
+    return {**env, "data": {**data, "takes": kept}, "warnings": [*(env.get("warnings") or []), note]}
 
 
 def refusal(tool: str, args: dict, env: dict) -> str | None:
@@ -219,13 +267,17 @@ def _pictures_refusal(args: dict, pictures: list[Path]) -> str | None:
 
 
 def _ctx(args: dict) -> Any:
-    from .. import profiles  # noqa: PLC0415
+    from .. import agent_rights, profiles  # noqa: PLC0415
     from ..pipeline import Ctx  # noqa: PLC0415
 
     with _agent_env():
         prof = profiles.load(args.get("profile", "talking-head"), None, args.get("hardware"), args.get("set"))
     take = Path(args["take"])
     outdir = Path(args["out"]) if "out" in args else take / "_rushes" / prof.name
+    made_in = agent_rights.recorded(outdir, "state.json").get("profile")
+    if more := hidden_words([take], {outdir.name, *([made_in] if isinstance(made_in, str) else [])}):
+        own = prof.get("scan.words")
+        prof.values["scan.words"] = list(dict.fromkeys([*(own if isinstance(own, list) else []), *more]))
     return Ctx(take=take, outdir=outdir, profile=prof, apply_take_profile=False)
 
 
