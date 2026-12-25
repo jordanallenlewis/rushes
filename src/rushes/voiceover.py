@@ -242,7 +242,11 @@ def build(
         # what the recording under the voice was itself, where it was generated
         "under": [k for k in KINDS if k in under.found.values()] + (["unknown"] if under.unsure else []),
         # to know both again under another name: the upload details name a generated voice (rushes.generated_media)
-        "files": {n: {"bytes": (out / n).stat().st_size, "sha256": sha256_of(out / n)} for n in (TAKE_VIDEO, "narration.wav")},
+        "files": {
+            n: {"bytes": (out / n).stat().st_size, "sha256": sha256_of(out / n)}
+            for n in (TAKE_VIDEO, "narration.wav")
+            if (out / n).is_file()
+        },
     }
     (out / "voiceover.json").write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
     return doc
