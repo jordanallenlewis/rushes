@@ -347,10 +347,13 @@ def by_water(way: np.ndarray, middle: float) -> np.ndarray | None:
         return free[i[:, 1], i[:, 0]] & (room[i[:, 1], i[:, 0]] >= np.minimum(0.35, 0.3 * port))
 
     at = sea.straight(at, open_sea, 0.5)
-    for _ in range(120):  # smooth, but never onto land, nor from one side of a cape to the other
+    for far in [s for s in (64, 24, 8, 3) if 4 * s < len(at) for _ in range(40)] + [1] * 120:
+        # smooth, but never onto land, nor from one side of a cape to the other; its long bends only on the open sea
         mid = at.copy()
-        mid[1:-1] = (at[:-2] + 2 * at[1:-1] + at[2:]) / 4
-        ok = clear(mid)
+        mid[far:-far] = (at[: -2 * far] + 2 * at[far:-far] + at[2 * far :]) / 4
+        ok = clear(mid) if far == 1 else open_sea(mid) & open_sea(at) & open_sea((mid + at) / 2)
+        if far > 1:
+            ok = cv2.erode(ok.astype(np.uint8)[:, None], np.ones((2 * far + 1, 1), np.uint8)).ravel() > 0
         ok[1:-1] &= clear((mid[1:-1] + at[:-2]) / 2) & clear((mid[1:-1] + at[2:]) / 2)
         at[ok] = mid[ok]
     return np.vstack([p[:1], at, p[-1:]]) / FINE + lo

@@ -40,8 +40,8 @@ describes. Rushes asks for one plain thing per picture, in the words of the spea
 sends the first picture along as the style of the others where the service takes one. A crowd is made from a sheet with
 four different ones: up to 100 are that many separate pictures, more than that is a heap beside the number.
 
-**Maps.** The ground of the scene becomes the map: a ship starts on water, a plane in the air, and the camera rises with it
-and follows its way from place to place. The coasts are real, so are the heights that shade the land. Borders are drawn
+**Maps.** The ground of the scene becomes the map: a ship starts on water, a plane in the air, and the camera rises with it,
+the ground slides away in sheets and uncovers the map. The camera follows its way from place to place. The coasts are real, so are the heights that shade the land. Borders are drawn
 very faintly, and only when a country was named. Rushes makes
 ships, planes, trains and road vehicles itself, as small solid models: the same vehicle is seen from its side on the stage and
 from above on the map, and bow and stern both stay on the line, so it turns as the way turns. Anything else that travels

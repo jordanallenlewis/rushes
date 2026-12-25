@@ -107,7 +107,9 @@ def test_names_are_never_blurred(routed):
     x0, y0, x1, y1 = max(0, x0 + 8), max(0, y0 + 5), x1 - 8, y1 - 5
     assert y1 - y0 > 6 and x1 - x0 > 12
     least = 1e9
-    for g in np.linspace(0, 1, 41):  # painted once more over itself at the right moment nothing changes: it was sharp and opaque
+    for g in np.linspace(
+        0, 0.4, 121
+    ):  # painted once more over itself at the right moment nothing changes: it was sharp and opaque
         again = once.copy()
         routed._words(again, f + g)
         least = min(least, float(cv2.absdiff(again, once)[y0:y1, x0:x1].mean()))
@@ -225,3 +227,35 @@ def test_the_number_can_be_read_over_any_ground(tmp_path, look):
         light = (np.where(img <= 0.04045, img / 12.92, ((img + 0.055) / 1.055) ** 2.4) @ (0.2126, 0.7152, 0.0722))[y0:y1, x0:x1]
         dark, pale = np.percentile(light, (4, 80))
         assert (pale + 0.05) / (dark + 0.05) >= 4.5, w.text
+
+
+def test_a_name_keeps_its_place_and_never_covers_its_own(routed):
+    t = routed.trip
+    for n in t.names:
+        fs = np.arange(n.f, t.frames)
+        off = n.off(fs)
+        assert (np.abs(off) - n.half).max(1).min() > 15, n.text  # the place itself stays free
+        moved = np.hypot(*np.ptp(off, axis=0))
+        assert moved < 100, (n.text, moved)  # beside it all the time, not from one side to the other
+
+
+def test_the_light_has_run_before_the_scene_ends(routed):
+    t = routed.trip
+    assert t.comes <= t.said[0].f + 1  # it has arrived when the number is said
+    assert t.comes < t.flash and t.flash + 1.25 * t.runs <= t.frames - 0.5 * t.fps
+
+
+def test_the_stage_slides_off_the_map_and_nothing_shows_through(tmp_path):
+    film = trip(SHIP, tmp_path)[0].film
+    a, b = film.trip.rises
+    sheets = [film._falls(a + u * (b - a), 0.5) for u in np.linspace(0, 0.6, 13)]
+    there = [s for s in sheets if s is not None]
+    assert there[0] == 0 and all(x <= y for x, y in zip(there, there[1:])) and there[-1] > 100
+    f = a + 0.3 * (b - a)
+    v = film.trip.view(f)
+    img, land = film._rise(v, f).astype(int), film._land(v).astype(int)
+    far = int((v.horizon + 0.42 * film._new(f) * route.LONG * np.tan(v.pitch) + 12) * film.k)  # nearer than the hills
+    off = np.abs(img - land).mean(-1)[far:]
+    top = np.argmax(off > 12, 0)  # in each column the map ends at the edge of a sheet
+    assert np.percentile(top, 5) > 20
+    assert np.mean([off[:y, x].mean() for x, y in enumerate(top)]) < 3  # above it is the map, and nothing else

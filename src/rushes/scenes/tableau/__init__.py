@@ -113,6 +113,12 @@ def _trip(
         else:
             th, stands = next((t, t.pose) for t in stage.things if t.art == rider[0])
             th.pose = lambda f: replace(p, sx=-p.sx) if (p := stands(f)) else None
+    if stage is not None and rider is not None and trip.rider:  # it is under way from the first picture on
+        th, there = next((t, t.pose) for t in stage.things if t.art == rider[0])
+        until, side = trip.rises[0], trip.side
+        th.pose = lambda f: (
+            replace(p, x=p.x - side * route.COMES * (1 - min(1.0, (f + 6) / (until + 6))) ** 1.6) if (p := there(f)) else None
+        )
     trip.facts = [*(stage.facts if stage else []), *trip.facts]
     begins = film.Film(stage, cuts, look, size) if stage else None
     smallest = min([route.NAME, *(w.size for w in trip.said)])

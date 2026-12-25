@@ -339,16 +339,18 @@ class Model:
         )
         return cv2.convexHull(_seen(p, head, pitch).astype(np.float32))[:, 0]
 
-    def paint(self, long: float, head: float, pitch: float, k: float) -> tuple[np.ndarray, tuple[float, float]]:
+    def paint(
+        self, long: float, head: float, pitch: float, k: float, paper: float = 0.0
+    ) -> tuple[np.ndarray, tuple[float, float]]:
         """The vehicle ``long`` pixels long, its front ``head`` radians clockwise from the right, seen ``pitch`` radians
         from above, in a picture of ``k`` pixels a unit: premultiplied RGBA (uint8), and where in it the middle of its
-        foot is."""
-        key = (round(long, 2), round(head, 5), round(pitch, 5), k)
+        foot is. ``paper``: how many units of light paper are left round it."""
+        key = (round(long, 2), round(head, 5), round(pitch, 5), k, round(paper, 2))
         if self._last is not None and self._last[0] == key:
             return self._last[1]
         s = long * FINE
         x0, y0, x1, y1 = self.spread(head, pitch) * s
-        pad = 4 * FINE
+        pad = 4 * FINE + math.ceil(paper * k * FINE)
         w, h = (FINE * math.ceil((v + 2 * pad) / FINE) for v in (x1 - x0, y1 - y0))
         mid = np.array([pad - x0, pad - y0])
         img, dark, cover = np.zeros((h, w, 3), np.float32), np.zeros((h, w), np.float32), np.zeros((h, w), np.uint8)
@@ -396,6 +398,11 @@ class Model:
             stroke = np.sin(2 * math.pi * (xx + 0.6 * yy - mid[0] - 0.6 * mid[1]) / (5.6 * unit) + 0.5 * grain)
             m = np.clip((stroke - 1 + 1.7 * np.clip(dark - 0.25, 0, 1)) * 1.8, 0, 1) * (0.12 + 0.30 * near)
             img = img * (1 - m[..., None]) + edge * m[..., None]
+        if (r := round(paper * unit)) > 0:
+            round_ = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))
+            inside = (cover.astype(np.float32) / 255)[..., None]
+            img = img * inside + rgb(self.look.cloud) * (1 - inside)
+            cover = cv2.dilate(cover, round_)
         a = cover.astype(np.float32) / 255
         rgba = np.concatenate([np.clip(img, 0, 1) * a[..., None], a[..., None]], -1)
         rgba = cv2.resize(rgba, (w // FINE, h // FINE), interpolation=cv2.INTER_AREA)
