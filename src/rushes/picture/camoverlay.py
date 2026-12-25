@@ -850,7 +850,7 @@ def _decode(src: dict, crop: Sequence[int], size: tuple[int, int], fps: float, p
         return
 
     from ..engines.matte import PREROLL_S, TAIL_CLONE  # noqa: PLC0415
-    from ..media import cfr_filter  # noqa: PLC0415
+    from ..media import NOT_FULL, cfr_filter  # noqa: PLC0415
     from .skin import SWS_FLAGS  # noqa: PLC0415
 
     f0, n = int(src["f0"]), int(src["frames"])
@@ -865,9 +865,7 @@ def _decode(src: dict, crop: Sequence[int], size: tuple[int, int], fps: float, p
     vf += f"crop={cw}:{chh}:{cx}:{cy},"
     if pix == "rgb24":
         m, r = src.get("matrix") or "bt709", src.get("range") or "tv"
-        correction = exposure_match.source_filter(
-            src.get("exposure") or "", (src.get("grade_offset", 0) + f0) / fps, n, fps, "yuv420p"
-        )
+        correction = exposure_match.source_filter(src.get("exposure") or "", (src.get("grade_offset", 0) + f0) / fps, n, fps)
         # Unlike the render graph this filter is passed on the command line.
         # Keep long ramps below argument limits, preserving the file frame origin.
         if len(correction) > 24000 and n > 1:
@@ -877,7 +875,7 @@ def _decode(src: dict, crop: Sequence[int], size: tuple[int, int], fps: float, p
             return
         if correction:
             vf += f"scale={w}:{h}:in_color_matrix={m}:in_range={r}:out_color_matrix={m}:out_range=tv:flags=area+{SWS_FLAGS},"
-            vf += f"setparams=range=tv,{correction},format=rgb24"
+            vf += f"{NOT_FULL},setparams=range=tv,{correction},scale=in_color_matrix={m}:in_range=tv,format=rgb24"
         else:
             vf += f"scale={w}:{h}:in_color_matrix={m}:in_range={r}:flags=area+{SWS_FLAGS},format=rgb24"
         nbytes, dt, shape = w * h * 3, np.uint8, (h, w, 3)

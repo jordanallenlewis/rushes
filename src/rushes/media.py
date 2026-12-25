@@ -209,6 +209,11 @@ _SPACES = {
 }
 
 
+# After a conversion to limited range: a frame left in a full-range pixel format is taken for a full-range one by every scale
+# after it, which stretches it a second time, and by every table, which then looks for grey in the wrong place.
+NOT_FULL = "noformat=yuvj420p|yuvj422p|yuvj444p|yuvj440p|yuvj411p"
+
+
 @dataclass(frozen=True)
 class Colour:
     """The master's colour, decided once per render: every picture run is tagged with it, every RGB(A) overlay is
@@ -230,7 +235,7 @@ class Colour:
     def tag(self) -> str:
         """Filter fragment for a picture run: tag the frames, convert full range to limited when needed."""
         f = self.setparams(self.src_range)
-        return f + (",scale=out_range=tv,setparams=range=tv" if self.src_range == "pc" else "")
+        return f + (f",scale=out_range=tv,{NOT_FULL},setparams=range=tv" if self.src_range == "pc" else "")
 
     def to_rgb_overlay(self) -> str:
         """Options for the ``scale`` that brings an overlay clip into this colour (RGB -> YUV with the right matrix)."""
