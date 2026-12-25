@@ -85,5 +85,5 @@
   .tip { fill: var(--c-accent); }
   .draft { stroke-dasharray: 6 4; }
   .tip.draft { stroke-dasharray: none; }
-  .say { position: absolute; max-width: 40%; margin-top: 4px; padding: 1px 6px; border-radius: var(--r-xs); background: var(--c-media-scrim); color: var(--c-on-media); font-size: var(--fs-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
+  .say { position: absolute; max-width: 40%; margin-top: 4px; padding: 1px 6px; border-radius: var(--r-xs); background: var(--c-media-scrim); color: var(--c-on-media); font-size: var(--fs-sm); overflow: hidden; text-overflow: ellipsis; white-space: var(--one-line); pointer-events: none; }
 </style>

@@ -57,7 +57,7 @@
     <ul class="list">
       {#each style.ratings as r (r.id)}
         <li><div class="who"><b>{r.handle}</b><span class="given num"><Icon name="star" size={12} />{r.stars}<span class="sr-only"> of 5</span></span><span>{when(r.rated_at)}{r.version !== style.version ? `, version ${r.version}` : ''}</span>
-            {#if r.handle === hub.handle}<button class="btn sm ghost" onclick={remove}>Remove</button>{:else if !offline}<button class="btn sm ghost" onclick={() => onreport({ type: 'rating', id: r.id, name: `the rating of ${r.handle}` })}>Report</button>{/if}</div>
+            {#if r.handle === hub.handle}<button class="btn sm ghost" onclick={remove}>Remove</button>{:else if !offline}<button class="btn sm ghost" aria-label="Report the rating of {r.handle}" onclick={() => onreport({ type: 'rating', id: r.id, name: `the rating of ${r.handle}` })}>Report</button>{/if}</div>
           {#if r.good}<p>{r.good}</p>{/if}{#if r.better}<p><span class="quiet">Could be better:</span>{' '}{r.better}</p>{/if}</li>
       {/each}
     </ul>

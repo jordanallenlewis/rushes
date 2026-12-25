@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { tabInside } from '../lib/focusTrap';
 
   let { title, message, confirmLabel, cancelLabel = 'Keep running', destructive = false, onconfirm, oncancel }: {
     title: string; message: string; confirmLabel: string; cancelLabel?: string; destructive?: boolean;
@@ -19,12 +20,7 @@
   });
   function key(e: KeyboardEvent) {
     if (e.key === 'Escape') { e.preventDefault(); oncancel(); return; }
-    if (e.key !== 'Tab') return;
-    const items = [...dialog.querySelectorAll<HTMLElement>('button:not([disabled])')];
-    const i = items.indexOf(document.activeElement as HTMLElement);
-    const next = e.shiftKey ? (i <= 0 ? items.length - 1 : i - 1) : (i === items.length - 1 ? 0 : i + 1);
-    items[next]?.focus();
-    e.preventDefault();
+    tabInside(dialog, e);
   }
 </script>
 
@@ -41,8 +37,10 @@
 
 <style>
   .backdrop { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; padding: var(--s-6); background: color-mix(in srgb, var(--c-bg) 78%, transparent); }
-  .confirm { width: min(460px, 100%); padding: var(--s-8); box-shadow: var(--e-dialog); }
+  .confirm { width: min(28.75rem, 100%); padding: var(--s-8); box-shadow: var(--e-dialog); }
   h2 { font-size: var(--fs-xl); line-height: var(--lh-xl); }
   p { margin-top: var(--s-4); color: var(--c-muted); }
   .actions { display: flex; justify-content: flex-end; gap: var(--s-4); margin-top: var(--s-8); }
+  :global(html[data-text='large']) .actions { flex-wrap: wrap; }
+  .backdrop { grid-template-columns: minmax(0, 1fr); overflow: auto; }
 </style>

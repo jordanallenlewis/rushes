@@ -24,7 +24,7 @@
   <div class="phases" role="group" aria-label="Edit phases">
     {#each groups as p (p.id)}
       {@const here = p === current && p.state !== 'done'}
-      <button aria-label={p.name + (p.state === 'done' ? ', finished' : '')} aria-current={here ? 'step' : undefined}
+      <button aria-label="{short[p.id]}: {p.name}{p.state === 'done' ? ', finished' : ''}" aria-current={here ? 'step' : undefined}
         aria-expanded={active === p} onclick={() => { detailsOpen = active !== p; opened = p.id; }}>
         {#if p.state === 'done'}<Icon name="check" size={13} />{:else if here}<i></i>{/if}
         <span>{p.name}</span><small>{short[p.id]}</small>
@@ -44,7 +44,7 @@
         {/if}
       </div>
     {/each}
-    <div class="step where">{compute ?? ''}<button bind:this={whereButton} class="btn sm ghost" aria-label="Where steps run" onclick={() => (whereOpen = true)}><Icon name="chip" size={14} />Devices</button></div>
+    <div class="step where">{compute ?? ''}<button bind:this={whereButton} class="btn sm ghost" aria-label="Devices: where steps run" onclick={() => (whereOpen = true)}><Icon name="chip" size={14} />Devices</button></div>
   </section>
 {/if}
 
@@ -62,14 +62,15 @@
   .num { margin-left: auto; }
   .where button { margin-left: auto; }
   @media (pointer: coarse) { .phases { margin-top: var(--s-4); } .step + .step { margin-top: var(--s-4); } .where button { min-height: var(--h-touch); } }
-  @container (max-width: 840px) {
+  @container (max-width: 52.5rem) {
     .phases button span { display: none; }
     small { display: inline; }
     .phases { gap: var(--s-1); }
     .phases button { gap: var(--s-2); }
   }
-  @container (max-width: 420px) {
+  @container (max-width: 26.25rem) {
     .phases button { min-height: var(--h-touch); }
     .phases button :global(svg:last-child) { display: none; }
   }
+  :global(html[data-text='large']) .phases { flex-wrap: wrap; justify-content: flex-start; column-gap: var(--s-6); }
 </style>

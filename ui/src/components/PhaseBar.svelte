@@ -57,7 +57,7 @@
   .phases { display: grid; gap: var(--s-2); list-style: none; margin: var(--s-6) 0 0; padding: 0; }
   li { position: relative; min-width: 0; container-type: inline-size; }
   /* a narrow column keeps its name and count; the time it took is in its list of steps */
-  @container (max-width: 180px) { .took { display: none; } }
+  @container (max-width: 11.25rem) { .took { display: none; } }
   .col { display: flex; flex-direction: column; justify-content: space-between; width: 100%; height: var(--h-sm); padding: 0; border: 0; border-radius: var(--r-xs); background: transparent; font: inherit; text-align: left; cursor: default; }
   .bar { flex: none; display: block; height: 4px; overflow: hidden; background: var(--c-line); }
   .bar i { display: block; height: 100%; background: var(--c-text); transition: width var(--m-panel) var(--ease); }
@@ -73,7 +73,7 @@
   .steps { position: absolute; z-index: 20; top: calc(100% + var(--s-2)); left: 0; width: max-content; min-width: 220px; max-width: 320px; padding: var(--s-3) var(--s-2); animation: none; }
   li:last-child:not(:first-child) .steps { left: auto; right: 0; }
   .step { display: flex; align-items: center; gap: var(--s-4); height: var(--h-xs); padding: 0 var(--s-4); color: var(--c-muted); font-size: var(--fs-sm); }
-  .step .what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .step .what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: var(--one-line); }
   .step .how { flex: none; color: var(--c-faint); }
   .step.done .what, .step.running .what { color: var(--c-text); }
   .mark { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--c-line-strong); }
@@ -83,7 +83,7 @@
   .step.failed .how { color: var(--c-danger); }
   @media (prefers-reduced-motion: reduce) { .bar i { transition: none; } .running .bar i, .step.running .mark { animation: none; } }
   .now-label { display: none; }
-  @media (max-width: 600px) {
+  @media (max-width: 37.5em) {
     .lbl { display: none; }
     .col { justify-content: center; }
     .now-label { display: block; margin-top: var(--s-4); color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); }

@@ -36,7 +36,7 @@
   .toolbar { flex: none; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr); align-items: center; gap: var(--s-6); height: var(--w-toolbar); padding: 0 var(--s-5); border-bottom: 1px solid var(--c-line); background: var(--c-surface); }
   .lead { display: flex; align-items: center; gap: var(--s-4); min-width: 0; }
   .crumb { display: flex; align-items: center; gap: var(--s-3); min-width: 0; color: var(--c-faint); }
-  .c { flex: 0 1 auto; min-width: 0; overflow: hidden; color: var(--c-muted); text-decoration: none; text-overflow: ellipsis; white-space: nowrap; }
+  .c { flex: 0 1 auto; min-width: 0; overflow: hidden; color: var(--c-muted); text-decoration: none; text-overflow: ellipsis; white-space: var(--one-line); }
   a.c { flex: none; }
   a.c:hover { color: var(--c-text); }
   .c.here { min-width: 4ch; color: var(--c-text); font-weight: 600; }
@@ -57,13 +57,13 @@
   :global(html[data-material='mica']) .toolbar { background: transparent; }
   :global(html[data-inactive]) .c, :global(html[data-inactive]) .c.here { color: var(--c-faint); }
   @media (pointer: coarse) { .toolbar { height: auto; min-height: var(--w-toolbar); padding-top: var(--s-2); padding-bottom: var(--s-2); } }
-  @media (max-width: 1099px) {
+  @media (max-width: 68.6875em) {
     .toolbar { grid-template-columns: minmax(0, 1fr) auto; row-gap: 0; height: auto; min-height: var(--w-toolbar); }
     .centre { grid-row: 2; grid-column: 1 / -1; padding-bottom: var(--s-4); }
     .centre > :global(*) { width: 100%; }
     .trail { grid-column: 2; grid-row: 1; }
   }
-  @media (max-width: 600px) {
+  @media (max-width: 37.5em) {
     .toolbar { padding: max(var(--s-2), env(safe-area-inset-top)) max(var(--s-5), env(safe-area-inset-right)) 0 max(var(--s-5), env(safe-area-inset-left)); }
     /* where you are takes the lines it needs, and larger text sends the buttons under it */
     .toolbar { display: flex; flex-wrap: wrap; justify-content: space-between; column-gap: var(--s-4); }
@@ -75,4 +75,7 @@
     .nav-open { display: inline-flex; }
     :global(html[data-titlebar='overlay'][data-os='mac']:not([data-fullscreen])) .toolbar { padding-left: 84px; }
   }
+  /* large text: where you are has a line of its own when the buttons need the rest */
+  :global(html[data-text='large']) .toolbar { height: auto; min-height: var(--w-toolbar); }
+  @media (max-width: 37.5em) { :global(html[data-text='large']) .lead { flex-basis: 14em; } :global(html[data-text='large']) .trail { flex-wrap: wrap; } }
 </style>

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { app } from '../lib/app.svelte';
   import { autonomy, type Autonomy } from '../lib/autonomy.svelte';
+  import { roving } from '../lib/roving';
   const opts: { v: Autonomy; label: string; hint: string }[] = [
     { v: 'hands-off', label: 'Hands-off', hint: 'The agent runs everything to the end; you can still watch and review every choice.' },
     { v: 'guided', label: 'Guided', hint: 'The profile decides where the run stops for you.' },
@@ -13,7 +14,7 @@
   const idx = $derived(opts.findIndex((o) => o.v === shown));
 </script>
 
-<div class="dial" role="radiogroup" aria-label="Autonomy for the next run" style="--i:{idx}">
+<div class="dial" role="radiogroup" aria-label="Autonomy for the next run" use:roving={true} style="--i:{idx}">
   <span class="thumb" aria-hidden="true"></span>
   {#each opts as o (o.v)}
     <button role="radio" aria-checked={shown === o.v} aria-disabled={off(o.v)} title={off(o.v) ? NEEDS : o.hint} class:on={shown === o.v} class:off={off(o.v)} onclick={() => (off(o.v) ? app.toast('info', NEEDS) : autonomy.set(o.v))}>{o.label}</button>

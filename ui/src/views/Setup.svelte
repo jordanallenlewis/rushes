@@ -274,7 +274,7 @@
   .reason { color: var(--c-muted); font-size: var(--fs-sm); overflow-wrap: anywhere; }
   .pairing { position: relative; z-index: 72; }
   .scrim { z-index: 70; }
-  .sheet { position: fixed; z-index: 71; top: 50%; left: 50%; translate: -50% -50%; display: grid; grid-template-columns: 240px minmax(0, 1fr); width: min(720px, calc(100vw - 2 * var(--s-6))); height: min(520px, calc(100dvh - 2 * var(--s-6))); overflow: hidden; border-radius: var(--r-lg); outline: none; }
+  .sheet { position: fixed; z-index: 71; top: 50%; left: 50%; translate: -50% -50%; display: grid; grid-template-columns: 240px minmax(0, 1fr); width: min(45rem, calc(100vw - 2 * var(--s-6))); height: min(32.5rem, calc(100dvh - 2 * var(--s-6))); overflow: hidden; border-radius: var(--r-lg); outline: none; }
   .side { display: flex; flex-direction: column; min-height: 0; padding: var(--s-7) var(--s-5) var(--s-5); border-right: 1px solid var(--c-line); background: var(--c-surface); }
   h1 { padding: 0 var(--s-4); font-size: var(--fs-lg); line-height: var(--lh-lg); font-weight: var(--fw-lg); }
   ol { list-style: none; margin: var(--s-7) 0 0; padding: 0; display: grid; gap: var(--s-1); }
@@ -325,14 +325,14 @@
   /* the one drop zone */
   .zone { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s-2); width: 100%; height: 160px; border: 1px dashed var(--c-line-strong); border-radius: var(--r-md); background: transparent; color: var(--c-muted); transition: background-color var(--m-fast) var(--ease); }
   .zone:hover, .zone.over { background: var(--c-hover); }
-  .zone .big { max-width: 90%; overflow: hidden; color: var(--c-text); font-weight: 550; text-overflow: ellipsis; white-space: nowrap; }
+  .zone .big { max-width: 90%; overflow: hidden; color: var(--c-text); font-weight: 550; text-overflow: ellipsis; white-space: var(--one-line); }
   .zone .dim { font-size: var(--fs-sm); }
   .or { margin-top: var(--s-2); text-align: center; }
   .or .btn { color: var(--c-muted); }
   .or .btn:hover { color: var(--c-text); }
 
   @media (pointer: coarse) { ol button, .fold summary { min-height: var(--h-touch); } }
-  @media (max-width: 600px) {
+  @media (max-width: 37.5em) {
     .sheet { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); width: 100vw; height: 100dvh; border-radius: 0; }
     .side { flex-direction: row; align-items: center; gap: var(--s-4); padding: var(--s-4) var(--s-5); border-right: 0; border-bottom: 1px solid var(--c-line); }
     h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
@@ -346,4 +346,7 @@
     .body { padding: var(--s-6); }
     footer { padding: var(--s-5) var(--s-6); }
   }
+  :global(html[data-text='large']) .side { flex-wrap: wrap; overflow: auto; }
+  :global(html[data-text='large']) ol { grid-auto-flow: row; }
+  :global(html[data-text='large']) ol .mark { width: 1.5rem; height: 1.5rem; }
 </style>

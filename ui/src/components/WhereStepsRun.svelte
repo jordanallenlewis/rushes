@@ -4,6 +4,7 @@
   import { computeRows, type ComputerNames } from '../lib/runState';
   import { DEVICE_CHOICES, DEVICE_STAGES, stageDevices, type DeviceChoice } from '../lib/stageDevices.svelte';
   import Icon from './Icon.svelte';
+  import { tabInside } from '../lib/focusTrap';
 
   let { names, run, lastSecs, onclose, returnTo, live = false }: { names?: ComputerNames; run: RunView; lastSecs: Record<string, number>; onclose: () => void; returnTo?: HTMLElement; live?: boolean } = $props();
   const rows = $derived(computeRows(run, lastSecs, names));
@@ -27,13 +28,7 @@
       onclose();
       return;
     }
-    if (event.key !== 'Tab') return;
-    const items = [...dialog.querySelectorAll<HTMLElement>('button:not([disabled]), [href], select:not([disabled]), [tabindex]:not([tabindex="-1"])')];
-    if (!items.length) return;
-    const at = items.indexOf(document.activeElement as HTMLElement);
-    const next = event.shiftKey ? (at <= 0 ? items.length - 1 : at - 1) : (at === items.length - 1 ? 0 : at + 1);
-    items[next]?.focus();
-    event.preventDefault();
+    tabInside(dialog, event);
   }
 </script>
 
@@ -64,7 +59,7 @@
 
 <style>
   .scrim { position: fixed; z-index: 90; inset: 0; display: grid; place-items: center; padding: var(--s-6); background: rgba(0, 0, 0, .55); }
-  .where-panel { width: min(600px, 100%); max-height: min(720px, calc(100vh - 32px)); overflow: auto; padding: var(--s-8); box-shadow: var(--e-dialog); }
+  .where-panel { width: min(37.5rem, 100%); max-height: min(45rem, calc(100vh - 32px)); overflow: auto; padding: var(--s-8); box-shadow: var(--e-dialog); }
   header { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--s-6); }
   h2 { font-size: var(--fs-xl); }
   header p, .explain { color: var(--c-muted); font-size: var(--fs-sm); }
@@ -75,7 +70,7 @@
   label { display: flex; align-items: center; gap: var(--s-4); color: var(--c-muted); font-size: var(--fs-sm); }
   select { max-width: min(46vw, 240px); min-width: 0; min-height: 36px; padding: 0 var(--s-4); border: 1px solid var(--c-line); border-radius: var(--r-sm); background: var(--c-raised); color: var(--c-muted); }
   select:not([disabled]) { color: var(--c-text); border-color: var(--c-line-strong); }
-  @media (max-width: 600px) {
+  @media (max-width: 37.5em) {
     .scrim { place-items: end stretch; padding: 0; }
     .where-panel { width: auto; max-height: 82vh; padding: var(--s-6); border-radius: var(--r-md) var(--r-md) 0 0; }
     li { grid-template-columns: 1fr; gap: var(--s-2); padding-block: var(--s-3); }

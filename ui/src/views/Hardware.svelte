@@ -429,7 +429,7 @@
   <main class="pane">
     <h1 class="sr-only">Hardware</h1>
     {#if !app.caps.setup && app.capsLoaded}
-      <EmptyState icon="chip" title="This Rushes server does not list its hardware"><p>Update Rushes to choose the devices from the studio.</p></EmptyState>
+      <EmptyState icon="chip" title="This Rushes server does not list its hardware" level={2}><p>Update Rushes to choose the devices from the studio.</p></EmptyState>
     {:else if hw}
       {#if chrome === 'native' && hw.graphics_mb}
         <button class="btn" onclick={requestGraphicsInstall}>Install NVIDIA support ({hw.graphics_mb} MB)</button>
@@ -592,7 +592,7 @@
       {#if misses >= 3}<p class="foot">Live readings are unavailable. Retrying…</p>{/if}
       {#if !app.caps.hardware_live && app.capsLoaded}<p class="foot">This version of Rushes does not report live memory and load. The states are checked every few seconds.</p>{/if}
     {:else if failed}
-      <EmptyState icon="warn" title="Could not look at the hardware"><button class="btn" onclick={() => load()}>Try again</button></EmptyState>
+      <EmptyState icon="warn" title="Could not look at the hardware" level={2}><button class="btn" onclick={() => load()}>Try again</button></EmptyState>
     {:else}
       <div class="skeleton tall" aria-busy="true"></div>
     {/if}
@@ -709,19 +709,19 @@
   .jobs { container-type: inline-size; list-style: none; margin: 0; padding: 0; }
   .jobs li { display: grid; grid-template-columns: 1fr auto; column-gap: var(--s-4); align-items: baseline; min-height: var(--h-touch); padding: var(--s-2) 0; }
   .jobs li + li { border-top: 1px solid var(--c-line); }
-  .jobs .where { grid-area: 2 / 1; overflow: hidden; font-size: var(--fs-sm); line-height: var(--lh-sm); text-overflow: ellipsis; white-space: nowrap; }
+  .jobs .where { grid-area: 2 / 1; overflow: hidden; font-size: var(--fs-sm); line-height: var(--lh-sm); text-overflow: ellipsis; white-space: var(--one-line); }
   @container (max-width: 16em) { .jobs .where { overflow-wrap: anywhere; white-space: normal; } }
   .jobs .num { grid-area: 1 / 2 / 3 / 3; align-self: center; font-size: var(--fs-sm); }
 
   /* a narrow window: the inspector goes under the rows, and a row keeps its name, its state and its switch */
-  @media (max-width: 1099px) {
+  @media (max-width: 68.6875em) {
     .hardware { flex-direction: column; overflow: auto; }
     .pane { flex: none; overflow: visible; }
     .side { border-top: 1px solid var(--c-line); }
     .side :global(.inspector) { width: 100%; border-left: 0; }
     .side :global(.edge) { display: none; }
   }
-  @media (max-width: 859px) {
+  @media (max-width: 53.6875em) {
     .cols { display: none; }
     .drow { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 28px; }
     .meter, .temp { display: none; }
@@ -733,7 +733,7 @@
     .cap { position: static; width: auto; height: auto; clip: auto; white-space: normal; }
     .cap::first-letter { text-transform: uppercase; }
   }
-  @media (max-width: 600px) {
+  @media (max-width: 37.5em) {
     .pane { padding-inline: var(--s-2); }
     .computer { padding-inline: var(--s-3); }
     .computer input { flex-basis: 100%; }

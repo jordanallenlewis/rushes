@@ -85,12 +85,12 @@
   <div class="head" {...dragRegion()}>
     <a href="#/" class="brand" aria-label="Rushes, all projects"><Logo size={16} /><span class="txt">Rushes</span></a>
   </div>
-  <button class="row find" data-command="palette.toggle" aria-label="Search or run a command" title={shell.rail ? `Search or run a command (${paletteKeys})` : undefined} onclick={() => commands.toggle()}><Icon name="search" /><span class="txt">Search</span><kbd class="kbd txt">{paletteKeys}</kbd></button>
+  <button class="row find" data-command="palette.toggle" aria-label={shell.rail ? 'Search or run a command' : undefined} title={shell.rail ? `Search or run a command (${paletteKeys})` : undefined} onclick={() => commands.toggle()}><Icon name="search" /><span class="txt">Search</span><kbd class="kbd txt">{paletteKeys}</kbd></button>
   {@render nav(false)}
   <div class="foot">
     {@render account(false)}
     <button class="row tasks" data-command="tasks.open" aria-haspopup="dialog" aria-expanded={shell.tasksOpen} aria-label="Tasks: {going ? `${going} running` : 'nothing running'}" title="Background tasks ({tasksKeys})" onclick={() => (shell.tasksOpen = !shell.tasksOpen)}>
-      <Icon name="tasks" /><span class="txt">Tasks</span>{#if going}<span class="count num">{going}</span>{/if}
+      <Icon name="tasks" /><span class="txt">Tasks</span>{#if going}{' '}<span class="count num">{going}</span>{/if}
     </button>
     <VersionSpot rail={shell.rail} />
   </div>
@@ -116,7 +116,7 @@
   .row[aria-current='page'], .row[aria-expanded='true'] { background: var(--c-hover); color: var(--c-text); }
   /* words wrap when the text is large; a project's name stays on one line until less than 12 letters fit */
   .row .txt { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-  .recent .row .txt, .row .txt.one { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .recent .row .txt, .row .txt.one { overflow: hidden; text-overflow: ellipsis; white-space: var(--one-line); }
   .row .kbd { flex: none; }
   .find { margin-bottom: var(--s-4); color: var(--c-faint); }
   .label { flex: none; margin: var(--s-6) 0 var(--s-2); padding: 0 var(--s-4); }
@@ -130,7 +130,7 @@
   @keyframes pulse { 50% { opacity: .35; } }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .foot { position: relative; flex: none; display: flex; flex-direction: column; gap: var(--s-1); margin-top: var(--s-2); padding-top: var(--s-4); border-top: 1px solid var(--c-line); }
-  .count { flex: none; min-width: 18px; padding: 0 var(--s-2); border-radius: var(--r-xs); background: var(--c-hover); color: var(--c-text); font-size: var(--fs-micro); line-height: 18px; text-align: center; }
+  .count { flex: none; min-width: 18px; padding: 0 var(--s-2); border-radius: var(--r-xs); background: var(--c-hover); color: var(--c-text); font-size: var(--fs-micro); line-height: 1.125rem; text-align: center; }
   /* the rail: icons only, centred in 52 px */
   .rail { padding-right: var(--s-3); padding-left: var(--s-3); }
   .rail .txt, .rail .label, .rail .recent { display: none; }
@@ -141,13 +141,13 @@
   .sheet-nav nav { gap: var(--s-4); overflow: visible; }
   /* the version stays in sight while the list scrolls under it */
   .sheet-foot { position: sticky; z-index: 1; bottom: calc(-1 * var(--s-6)); margin: var(--s-4) calc(-1 * var(--s-6)) calc(-1 * var(--s-6)); padding: var(--s-2) var(--s-6); border-top: 1px solid var(--c-line); background: var(--c-surface); }
-  .sheet-nav .row { height: var(--h-touch); }
+  .sheet-nav .row { height: var(--h-touch); scroll-margin-bottom: calc(var(--h-touch) + var(--s-6)); }
   @media (pointer: coarse) {
     nav, .recent, .foot { gap: var(--s-4); }
     .row { height: var(--h-touch); }
     .find { margin-bottom: var(--s-4); }
   }
-  @media (max-width: 600px) { .sidebar { display: none; } }
+  @media (max-width: 37.5em) { .sidebar { display: none; } }
   /* the native macOS window draws its three window buttons over this row */
   :global(html[data-titlebar='overlay'][data-os='mac']) .brand { display: none; }
   /* vibrancy (macOS) or Mica (Windows) shows through the sidebar; a window without the focus gets it flat from the system */

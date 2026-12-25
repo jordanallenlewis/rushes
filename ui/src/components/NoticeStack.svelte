@@ -58,7 +58,10 @@
     const pane = shell.phone ? undefined : document.querySelector('.inspector')?.getBoundingClientRect();
     // beside a right-hand pane there are two more: the free part of the pane, and next to it
     if (pane?.width) strips.splice(0, 1, { ...wide, corner: true }, strip(pane.left + GAP, right), strip(Math.max(EDGE, pane.left - EDGE - 360), pane.left - EDGE), wide);
-    const next = choose(strips, boxes(HARD), boxes(SOFT), need, GAP, stands && !afresh ? place : null);
+    // nor on what the keyboard is on: a card over it would hide where somebody is
+    const here = document.activeElement;
+    const on = here && !here.matches('body, main') && !here.closest('.notices, .toolbar, [role="dialog"], [role="menu"]') && document.documentElement.dataset.focus !== 'pointer' ? seen(here) : null;
+    const next = choose(strips, on ? [...boxes(HARD), on] : boxes(HARD), boxes(SOFT), need, GAP, stands && !afresh ? place : null);
     stands = true;
     if (next && (next.left !== place.left || next.top !== place.top || next.width !== place.width || next.room !== place.room)) place = next;
   }
@@ -126,6 +129,7 @@
 </script>
 
 <svelte:window onresize={() => measure(true)} />
+<svelte:document onfocusin={() => { if (up && !over && !inside) measure(); }} />
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <section

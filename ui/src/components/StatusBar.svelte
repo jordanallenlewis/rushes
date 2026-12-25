@@ -36,8 +36,8 @@
   .note { overflow: hidden; color: var(--c-faint); text-overflow: ellipsis; }
   .hints { flex: none; display: flex; gap: var(--s-6); list-style: none; margin: 0; padding: 0; white-space: nowrap; }
   .hints li { display: inline-flex; align-items: center; gap: var(--s-3); }
-  @media (max-width: 899px) { .hints { display: none; } }
-  @media (max-width: 600px) { .statusbar { display: none; } }
+  @media (max-width: 56.1875em) { .hints { display: none; } }
+  @media (max-width: 37.5em) { .statusbar { display: none; } }
   /* a tablet on its side is short of height, and has no keyboard for the hints: the toolbar carries the state there */
-  @media (pointer: coarse) and (max-height: 900px) { .statusbar { display: none; } }
+  @media (pointer: coarse) and (max-height: 56.25em) { .statusbar { display: none; } }
 </style>

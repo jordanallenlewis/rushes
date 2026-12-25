@@ -64,7 +64,7 @@ it('offers what is with the server already, and says when that failed', async ()
   const imports = vi.spyOn(app.client, 'imports').mockResolvedValue({ sources: [], files: [], here: [{ id: 'h', name: 'walk.mp4', bytes: 2 ** 21, until: null }] });
   const onarrived = vi.fn();
   render(ImportFrom, { take: 'p', onannounce: () => {}, onarrived });
-  const use = await screen.findByRole('button', { name: 'Use walk.mp4' });
+  const use = await screen.findByRole('button', { name: 'Use this: walk.mp4' });
   expect(screen.getByText('2.0 MB')).toBeVisible();
   const told = vi.spyOn(app, 'error').mockImplementation(() => {});
   const put = vi.spyOn(app.client, 'useImport').mockRejectedValueOnce(new Error('gone')).mockResolvedValue({});

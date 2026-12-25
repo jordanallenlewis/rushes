@@ -28,5 +28,5 @@
   ol { display: grid; gap: var(--s-4); margin: 0; padding-left: var(--s-6); } li { padding-left: var(--s-2); }
   li::marker { color: var(--c-text); font-variant-numeric: tabular-nums; }
   .acts { display: flex; flex-wrap: wrap; gap: var(--s-4); margin-top: var(--s-3); }
-  @media (max-width: 760px) { .first { grid-template-columns: minmax(0, 1fr); gap: var(--s-7); margin-top: 0; } }
+  @media (max-width: 47.5em) { .first { grid-template-columns: minmax(0, 1fr); gap: var(--s-7); margin-top: 0; } }
 </style>

@@ -99,5 +99,5 @@
   .rec { flex: none; border-color: var(--c-accent); }
   .clash { flex: none; color: var(--c-warning); font-size: var(--fs-sm); }
   .none { padding: var(--s-6) 0; }
-  @media (max-width: 600px) { .srow { flex-wrap: wrap; padding: var(--s-3) 0; } .title { flex-basis: 100%; } }
+  @media (max-width: 37.5em) { .srow { flex-wrap: wrap; padding: var(--s-3) 0; } .title { flex-basis: 100%; } }
 </style>

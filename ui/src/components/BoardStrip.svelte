@@ -4,6 +4,7 @@
   import Icon from './Icon.svelte';
   import type { BoardSession } from '../lib/boardSession.svelte';
   import { nameOf, seconds, snap, type Part } from '../lib/storyboard';
+  import { reducedMotion } from '../lib/motion';
 
   let { b, selected, time, onselect, onmove, ontrim, onseek, onout }: {
     b: BoardSession; selected: string | null; time: number;
@@ -66,8 +67,8 @@
     const box = selected ? laid.at.get(selected) : null;
     if (!box || !scroller || drag) return;
     const { scrollLeft, clientWidth } = scroller;
-    if (box.x < scrollLeft) scroller.scrollTo({ left: Math.max(0, box.x - 40), behavior: 'smooth' });
-    else if (box.x + box.w > scrollLeft + clientWidth) scroller.scrollTo({ left: box.x + box.w - clientWidth + 40, behavior: 'smooth' });
+    if (box.x < scrollLeft) scroller.scrollTo({ left: Math.max(0, box.x - 40), behavior: reducedMotion() ? 'auto' : 'smooth' });
+    else if (box.x + box.w > scrollLeft + clientWidth) scroller.scrollTo({ left: box.x + box.w - clientWidth + 40, behavior: reducedMotion() ? 'auto' : 'smooth' });
   });
 
   // ---- dragging ----
@@ -180,7 +181,8 @@
   .on .pic { outline: 2px solid var(--c-you); outline-offset: -2px; }
   .on .pic img { outline: 0; opacity: 1; }
   .part:focus-visible { outline: none; }
-  .part:focus-visible .pic { outline: 2px solid var(--c-focus); outline-offset: 2px; }
+  .part:focus-visible .pic { outline: 2px solid var(--c-focus); outline-offset: -2px; }
+  .out:focus-visible { outline-offset: -2px; }
   .need { position: absolute; top: var(--s-3); right: var(--s-3); display: grid; place-items: center; width: 22px; height: 22px; border-radius: var(--r-sm); background: var(--c-media-scrim); color: var(--c-on-media); }
   .lifted { z-index: 5; opacity: 0.85; cursor: grabbing; }
   .lifted .pic { box-shadow: var(--e-pop); }

@@ -58,7 +58,7 @@
 <style>
   .back { justify-self: start; }
   section { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-5); }
-  .head { display: flex; align-items: center; gap: var(--s-4); min-height: var(--h-md); }
+  .head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-4); min-height: var(--h-md); }
   .head .btn { margin-left: auto; }
   .quiet, .who { color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); }
   form { display: grid; gap: var(--s-4); }

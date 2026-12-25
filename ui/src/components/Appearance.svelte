@@ -71,5 +71,5 @@
   [data-mini='system'] .half + .half .side { display: none; }
   [data-mini='system'] .half + .half .top { left: 0; }
   [data-mini='system'] .half + .half .l1, [data-mini='system'] .half + .half .l2 { left: 12%; }
-  @media (max-width: 600px) { .themes { gap: var(--s-2); } }
+  @media (max-width: 37.5em) { .themes { gap: var(--s-2); } }
 </style>

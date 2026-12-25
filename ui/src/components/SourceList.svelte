@@ -25,7 +25,7 @@
   .compact li { font-size: var(--fs-sm); gap: 6px; }
   .role { flex: none; font-size: var(--fs-sm); font-weight: 600; padding: 1px 7px; border-radius: var(--r-xs); color: var(--c-muted); background: var(--c-raised); }
   .role.cam, .role.screen, .role.program, .role.audio { color: var(--c-muted); background: var(--c-raised); }
-  .file { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--c-text); }
+  .file { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: var(--one-line); color: var(--c-text); }
   /* large text: the name goes on as many lines as it needs */
   @container (max-width: 16em) { li { flex-wrap: wrap; } .file { flex: 1 0 100%; overflow-wrap: anywhere; white-space: normal; } }
   .meta { flex: none; color: var(--c-faint); }

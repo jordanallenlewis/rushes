@@ -30,7 +30,7 @@
 
 <style>
   .scrim { z-index: 60; }
-  .get { position: fixed; z-index: 61; top: 50%; left: 50%; translate: -50% -50%; width: min(480px, calc(100vw - var(--s-8))); padding: var(--s-7); }
+  .get { position: fixed; z-index: 61; top: 50%; left: 50%; translate: -50% -50%; width: min(30rem, calc(100vw - var(--s-8))); padding: var(--s-7); }
   h2 { overflow-wrap: anywhere; }
   .about { margin-top: var(--s-3); color: var(--c-muted); }
   label { display: grid; gap: var(--s-3); margin-top: var(--s-7); }

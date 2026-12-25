@@ -117,14 +117,14 @@
   .invite .pic { display: grid; place-items: center; margin-bottom: var(--s-3); border: 1px dashed var(--c-line-strong); transition: background-color var(--m-fast) var(--ease), color var(--m-fast) var(--ease); }
   .invite a:hover .pic { background: var(--c-hover); color: var(--c-text); }
   .invite b { color: var(--c-text); font-size: var(--fs-lg); line-height: var(--lh-lg); font-weight: var(--fw-lg); }
-  @media (max-width: 600px) { .invite .pic { aspect-ratio: 5 / 1; } }
+  @media (max-width: 37.5em) { .invite .pic { aspect-ratio: 5 / 1; } }
   .invite a:focus-visible { outline-offset: 4px; border-radius: var(--r-md); }
   .ghost { display: grid; gap: var(--s-4); }
   .pic { aspect-ratio: 16 / 9; border-radius: var(--r-md); }
   .l1 { width: 45%; height: 16px; } .l2 { width: 75%; height: 12px; }
   .next, .acts { display: flex; justify-content: center; }
   .acts { margin-top: var(--s-6); }
-  @media (max-width: 600px) {
+  @media (max-width: 37.5em) {
     .find { padding: var(--s-7) var(--s-6) var(--s-10); }
     form { flex: 1 0 100%; }
     fieldset { flex-wrap: nowrap; overflow-x: auto; margin: 0 calc(var(--s-6) * -1); padding: var(--s-2) var(--s-6); scrollbar-width: none; }

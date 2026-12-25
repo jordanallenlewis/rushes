@@ -18,7 +18,7 @@ describe('DecisionList', () => {
     const onvote = vi.fn();
     const onseek = vi.fn();
     render(DecisionList, { list, current: 1, fb: emptyFeedback(), onseek, onvote });
-    await fireEvent.click(screen.getByRole('button', { name: 'Keep Piece 1' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Keep Piece 1 0:00' }));
     expect(onvote).toHaveBeenCalledWith(list[0], 'approve');
     await fireEvent.click(screen.getByText('Hello there'));
     expect(onseek).toHaveBeenCalledWith(list[0]);
@@ -39,7 +39,7 @@ describe('DecisionList', () => {
     const states = [...document.querySelectorAll<HTMLElement>('li.dec')].map((li) => li.dataset.state);
     expect(states).toEqual(['kept', 'rejected', 'open']);
     expect(screen.getByText('1 kept · 1 rejected · 1 open')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Keep Piece 1' }).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByRole('button', { name: 'Keep Piece 1 0:00' }).getAttribute('aria-pressed')).toBe('true');
   });
 
   it('filters: Unsure and Worth a look list what the agent flagged, with their counts', async () => {

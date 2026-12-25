@@ -10,6 +10,7 @@
   import type { NewPair, PairedWorker, Sharing } from '../lib/types';
   import FirewallStep from './FirewallStep.svelte';
   import Icon from './Icon.svelte';
+  import { giveBack, tabInside } from '../lib/focusTrap';
 
   let { onclose, onadded, ownAddress }: { ownAddress?: string | null; onclose: () => void; onadded: (worker: PairedWorker, all: PairedWorker[], sharing?: Sharing) => void } = $props();
   let paired = $state<PairedWorker>();
@@ -52,7 +53,7 @@
     input?.focus();
     // suggested to who never chose; an owner who switched it off is not asked again
     if (app.caps.sharing) app.client.sharing().then((s) => { sharing = s; share = s.on || !!s.waiting || !s.declined; }).catch(() => {});
-    return () => requestAnimationFrame(() => opener?.isConnected && opener.focus());
+    return () => requestAnimationFrame(() => giveBack(opener));
   });
 
   /** The code is opened on the other device (Show a code there); this one only types it. `allow`: the person has read
@@ -85,14 +86,7 @@
   }
   function keys(e: KeyboardEvent) {
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onclose(); return; }
-    if (e.key === 'Tab') {
-      const items = [...dialog.querySelectorAll<HTMLElement>('a[href], summary, button:not([disabled]), input:not([disabled])')].filter(item => item.getClientRects().length);
-      const at = items.indexOf(document.activeElement as HTMLElement);
-      const next = e.shiftKey ? (at <= 0 ? items.length - 1 : at - 1) : at === items.length - 1 ? 0 : at + 1;
-      items[next]?.focus();
-      e.preventDefault();
-      return;
-    }
+    if (e.key === 'Tab') { tabInside(dialog, e); return; }
     // a key typed here is for this dialog, never a shortcut of the screen under it
     if (!e.ctrlKey && !e.metaKey) e.stopPropagation();
   }
@@ -191,7 +185,7 @@
 <style>
   .scrim { z-index: 60; }
   .found { white-space: normal; height: auto; min-height: var(--h-md); overflow-wrap: anywhere; }
-  .add { max-height: 95dvh; overflow: auto; position: fixed; z-index: 61; top: 50%; left: 50%; translate: -50% -50%; width: min(480px, calc(100vw - var(--s-8))); padding: var(--s-7); }
+  .add { max-height: 95dvh; overflow: auto; position: fixed; z-index: 61; top: 50%; left: 50%; translate: -50% -50%; width: min(30rem, calc(100vw - var(--s-8))); padding: var(--s-7); }
   h2 { font-size: var(--fs-lg); line-height: var(--lh-lg); font-weight: var(--fw-lg); }
   .about { margin-top: var(--s-2); color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); }
   .field { display: grid; gap: var(--s-2); margin-top: var(--s-6); }
@@ -210,6 +204,6 @@
   .gap { margin-top: var(--s-5); }
   .actions a { margin-right: auto; color: var(--c-muted); font-size: var(--fs-sm); }
   .actions a:hover { color: var(--c-text); }
-  @media (max-width: 600px) { .actions { flex-wrap: wrap; } .actions a { flex-basis: 100%; } }
+  @media (max-width: 37.5em) { .actions { flex-wrap: wrap; } .actions a { flex-basis: 100%; } }
   @media (pointer: coarse) { .actions a { display: flex; align-items: center; min-height: var(--h-touch); } }
 </style>

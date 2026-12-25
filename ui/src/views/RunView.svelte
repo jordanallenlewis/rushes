@@ -16,6 +16,7 @@
   import ModelNotice from '../components/ModelNotice.svelte';
   import ResultCards from '../components/ResultCards.svelte';
   import VersionHistory from '../components/VersionHistory.svelte';
+  import { reducedMotion } from '../lib/motion';
 
   let { oncontrol, controlling, s, summary, startRun, master, readOnly = false }: { oncontrol: () => void; controlling: boolean; master: boolean; readOnly?: boolean; s: Session; summary: RunSummary; startRun: (opts?: { from?: string; set?: string[]; retryModel?: boolean }) => Promise<void> } = $props();
   let names = $state<ComputerNames>();
@@ -26,8 +27,7 @@
   const lastTurn = $derived(s.status?.turns?.at(-1) ?? null);
   let selected = $state<string | null>(null);
   let detailsOpen = $state(false);
-  const reducedMotion = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
-  let following = $state(!reducedMotion);
+  let following = $state(!reducedMotion()); // less motion, by the system or by the setting: one picture, not a stream
   let pinned = $state<KeptFrame | null>(null);
   let holdStage = $state<string | null>(null);
   let busy = $state(false);
@@ -36,7 +36,7 @@
   let failureOpen = $state(false);
   $effect(() => {
     void runId;
-    following = !reducedMotion;
+    following = !reducedMotion();
     failureOpen = false;
     pinned = null;
     holdStage = null;
@@ -56,7 +56,7 @@
   }
   const scrubStage = $derived(!following && holdStage ? holdStage : autoStage);
   const kept = $derived(scrubStage ? (s.frames.byStage[scrubStage] ?? []) : []);
-  $effect(() => { const first = reducedMotion && !following && !pinned ? kept[0] : null; if (first) untrack(() => (pinned = first)); });
+  $effect(() => { const first = reducedMotion() && !following && !pinned ? kept[0] : null; if (first) untrack(() => (pinned = first)); });
   $effect(() => {
     if (!app.caps.frame_history) return;
     const names = r.order.filter((name) => name === r.current || !!r.stages[name]?.frame);
@@ -166,7 +166,7 @@
   .run-view { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; gap: var(--s-5); min-height: 0; flex: 1; container-type: size; }
   .top { min-width: 0; max-height: min(38dvh, 48cqh); overflow: auto; }
   /* it scrolls, so it clips what is outside it: the focus ring of a button at its edge is drawn inside the button */
-  .top :global(.btn:focus-visible) { outline-offset: -2px; }
+  .top :global(:is(.btn, summary):focus-visible) { outline-offset: -2px; }
   .top :global(.btn.primary:focus-visible) { outline-offset: -4px; outline-color: var(--c-accent-text); }
   /* what went wrong comes before the picture: it gets the room it needs */
   .top.open { max-height: 72cqh; }

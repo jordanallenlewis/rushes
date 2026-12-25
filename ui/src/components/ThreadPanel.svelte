@@ -373,15 +373,15 @@
   </div>
 {/if}
 {#if enabled || target}
-  <form onsubmit={e => { e.preventDefault(); submit(); }}>
+  <form class="field-box" onsubmit={e => { e.preventDefault(); submit(); }}>
     {#if readOnly}<small>Choose an installed profile to send messages.</small>{/if}
     {#if noService && !target}<small>Choose a service in Settings for questions.</small>{/if}
     {#if enabled && active && !during}<small>Changes wait until this run ends</small>{/if}
     {#if point}
       {@const label = point.label && point.id && !point.part ? point.label + ', ' + fmtTime(point.at) : point.label ?? fmtTime(point.at)}
-      <button class="chip" type="button" aria-label="Remove reference to {label}" onclick={() => { if (s) s.point = null; box?.focus(); }}><span>About {label}</span><Icon name="x" size={12} /></button>
+      <button class="chip" type="button" aria-label="About {label}. Remove reference to {label}" onclick={() => { if (s) s.point = null; box?.focus(); }}><span>About {label}</span><Icon name="x" size={12} /></button>
     {:else if target}
-      <button class="chip" type="button" aria-label="Cancel reply" onclick={() => { replyId = ''; box?.focus(); }}><span>Answering: {target.label}</span><Icon name="x" size={12} /></button>
+      <button class="chip" type="button" aria-label="Answering: {target.label}. Cancel reply" onclick={() => { replyId = ''; box?.focus(); }}><span>Answering: {target.label}</span><Icon name="x" size={12} /></button>
     {/if}
     <textarea bind:this={box} bind:value={text} rows="2" maxlength="2000" data-agent-box aria-label="Message to Rushes"
       placeholder="Ask or request a change" onkeydown={e => {
@@ -424,7 +424,7 @@
   textarea::placeholder { color: var(--c-faint); }
   .send { display: flex; align-items: center; gap: var(--s-3); margin-top: var(--s-3); }
   .chip { min-width: 0; max-width: 100%; border: 0; background: var(--c-hover); cursor: pointer; }
-  .chip span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .chip span { white-space: var(--one-line); overflow: hidden; text-overflow: ellipsis; }
   .chip:hover { color: var(--c-text); }
   /* Send stands out only once there is something to send; the screen's one primary button stays the view's own */
   .go { margin-left: auto; font-weight: 600; }

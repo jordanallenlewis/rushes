@@ -7,6 +7,7 @@
   import { notices } from '../lib/notices.svelte';
   import { ago } from '../lib/runs';
   import Icon from './Icon.svelte';
+  import { closeOnLeave } from '../lib/focusTrap';
 
   let bell = $state<HTMLButtonElement>();
   let list = $state<HTMLElement>();
@@ -33,7 +34,7 @@
 
 <svelte:window onpointerdown={outside} onkeydowncapture={key} />
 
-<div class="wrap">
+<div class="wrap" use:closeOnLeave={() => close(false)}>
   <button
     class="btn icon ghost bell" bind:this={bell} data-command="notices.open" aria-haspopup="dialog" aria-expanded={notices.open}
     aria-label="Notices{unread ? `, ${unread} new` : ''}" title="Notices ({keys})" onclick={() => notices.show()}
@@ -76,7 +77,7 @@
   .bell { position: relative; }
   .new { position: absolute; top: calc(50% - 12px); right: calc(50% - 12px); width: 8px; height: 8px; border: 2px solid var(--c-surface); border-radius: 50%; background: var(--c-text); box-sizing: content-box; opacity: 0; transform: scale(0.9); transition: opacity var(--m-base) var(--ease), transform var(--m-base) var(--ease); }
   .new.on { opacity: 1; transform: none; }
-  .list { position: absolute; z-index: 45; top: calc(100% + var(--s-3)); right: 0; display: flex; flex-direction: column; width: 360px; max-height: min(70vh, 560px); transform-origin: top right; animation: none; outline: none; }
+  .list { position: absolute; z-index: 45; top: calc(100% + var(--s-3)); right: 0; display: flex; flex-direction: column; width: min(22.5rem, calc(100vw - 2 * var(--s-4))); max-height: min(70vh, 35rem); transform-origin: top right; animation: none; outline: none; }
   .head { flex: none; display: flex; align-items: center; justify-content: space-between; min-height: var(--h-touch); padding: 0 var(--s-4) 0 var(--s-6); }
   h2 { font-size: var(--fs-md); line-height: var(--lh-md); font-weight: 600; }
   ul { flex: 1; min-height: 0; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
@@ -97,5 +98,5 @@
   .foot { flex: none; display: flex; align-items: center; min-height: var(--h-touch); padding: 0 var(--s-6); border-top: 1px solid var(--c-line); font-size: var(--fs-sm); }
   .foot a { display: inline-flex; align-items: center; min-height: var(--h-touch); color: var(--c-muted); text-underline-offset: 3px; }
   .foot a:hover { color: var(--c-text); }
-  @media (max-width: 600px) { .list { position: fixed; top: calc(var(--h-touch) + var(--s-6) + env(safe-area-inset-top)); right: var(--s-4); left: var(--s-4); width: auto; } }
+  @media (max-width: 37.5em) { .list { position: fixed; top: calc(var(--h-touch) + var(--s-6) + env(safe-area-inset-top)); right: var(--s-4); left: var(--s-4); width: auto; } }
 </style>

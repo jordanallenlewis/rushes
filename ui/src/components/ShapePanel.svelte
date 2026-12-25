@@ -101,7 +101,7 @@
 </script>
 
 <section class="shape" class:bare={folded && !s.changes.length && !s.fb.notes.length} aria-label="Shape the video">
-  <form class="bar" hidden={folded} onsubmit={(e) => (e.preventDefault(), submit())}>
+  <form class="bar field-box" hidden={folded} onsubmit={(e) => (e.preventDefault(), submit())}>
     {#if !editing}
       <button type="button" class="btn sm" data-command="review.note" onclick={focus}><Icon name="note" size={14} />Add note <span class="kbd" aria-hidden="true">N</span></button>
     {:else}
@@ -204,8 +204,8 @@
     .proposed { gap: var(--s-4); }
     .proposed li { gap: var(--s-4); }
   }
-  @media (max-width: 1099px) { .pending { max-height: none; } }
-  @media (max-width: 600px) {
+  @media (max-width: 68.6875em) { .pending { max-height: none; } }
+  @media (max-width: 37.5em) {
     .bar { flex-wrap: wrap; height: auto; padding: var(--s-3); }
     .bar input { flex-basis: 160px; }
     .bar .kbd { display: none; }

@@ -47,6 +47,8 @@
   import { whileVisible } from '../lib/whileVisible';
   import SourcePicture from '../components/SourcePicture.svelte';
   import MarkLayer from '../components/MarkLayer.svelte';
+  import { roving } from '../lib/roving';
+  import { focusIsNowhere } from '../lib/focusTrap';
 
   let { s }: { s: Session } = $props();
 
@@ -417,8 +419,7 @@
   // somewhere on purpose (a field, the timeline) is left alone.
   async function focusRow(id: string) {
     await tick();
-    const active = document.activeElement;
-    if (active && active !== document.body && !active.closest('.dl')) return;
+    if (!focusIsNowhere() && !document.activeElement?.closest('.dl')) return;
     document.querySelector<HTMLElement>(`.dl li[data-id="${CSS.escape(id)}"] .body`)?.focus({ preventScroll: true });
   }
   // A or R on the selected row: once it has an answer the selection moves to the next open row, keeping your place.
@@ -668,6 +669,15 @@
     const from = placeOf(b)!;
     const to = step(from, b.ar.places as readonly string[], d[0], d[1], placed(b), marginFor(b.ar));
     if (to !== from) settle(b, to, placed(b));
+  }
+  /** The arrow keys on the grip of the camera: up and right make it larger, down and left smaller. */
+  function sizeKey(e: KeyboardEvent, b: Arr) {
+    const d = { ArrowUp: 1, ArrowRight: 1, '+': 1, '=': 1, ArrowDown: -1, ArrowLeft: -1, '-': -1 }[e.key];
+    if (!d || !b.ar) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const from = placed(b);
+    settle(b, placeOf(b)!, anchored(from, resized(from, from.w + d * (e.shiftKey ? 0.05 : 0.02))));
   }
   /** Snap to the place and record it, once per decision (a later move replaces the earlier one). */
   function settle(b: Arr, place: string, box: Box) {
@@ -925,7 +935,7 @@
   {#if source === 'ba'}
     <StagePick stages={baStages} stage={baStage} onstage={(n) => (baStage = n)} onrerun={keepStages} busy={keeping || !!s.active} />
   {/if}
-  <div class="seg" role="tablist" aria-label="Picture">
+  <div class="seg" role="tablist" aria-label="Picture" use:roving>
     {#if app.caps.live_edit}<button role="tab" aria-selected={source === 'live'} disabled={!plan} title={plan ? 'The planned edit, with your changes. It plays before the video is made' : 'There is no edit yet'} onclick={() => show('live', true)}>Live</button>{/if}
     <button role="tab" aria-selected={source === 'draft'} disabled={!draftOk} title={app.caps.draft ? (draftOk ? 'The draft render' : 'No draft yet') : 'Draft renders: coming soon (R1)'} onclick={() => show('draft', true)}>Draft{#if !app.caps.draft}<small>soon</small>{/if}</button>
     <button role="tab" aria-selected={source === 'master'} onclick={() => show('master', true)}>Master</button>
@@ -934,11 +944,12 @@
 {/snippet}
 
 <div class="review">
+  <h1 class="sr-only">Review</h1>
   {#if shell.phone && !(packError && !pack)}<div class="phone-actions">{@render actions()}</div>{/if}
   {#if remakes}<p class="effect" role="status" title={remakes.stages.map((n) => headline(n)).join(', ')}>Apply: {remakes.say.charAt(0).toLowerCase()}{remakes.say.slice(1)}</p>{/if}
   {#if !pack && packError}
     <div class="fill">
-      <EmptyState icon="film" title={packError.title}><p>{packError.text}</p></EmptyState>
+      <EmptyState icon="film" title={packError.title} level={2}><p>{packError.text}</p></EmptyState>
     </div>
   {:else}
     <StoryboardMatch load={() => app.client.qa(s.take, s.profile)} run="{runId}:{ended}" onboard={() => app.go({ view: 'storyboard' })} />
@@ -1043,7 +1054,7 @@
                     <button class="move" aria-label="Place {b.label}: {placeLabel(placeOf(b) ?? '')}; drag, or arrow keys" onpointerdown={(e) => boxDown(e, b, 'move')} onkeydown={(e) => boxKey(e, b)}></button>
                     {#if b.ar.kind === 'camera'}
                       <!-- the grip sits at the camera's inner corner, outside its box, so it never covers the move target -->
-                      <button class="size" class:l={placeOf(b)?.endsWith('right')} class:b={placeOf(b)?.startsWith('top')} aria-label="Resize {b.label}" onpointerdown={(e) => boxDown(e, b, 'size')}><i></i></button>
+                      <button class="size" class:l={placeOf(b)?.endsWith('right')} class:b={placeOf(b)?.startsWith('top')} aria-label="Resize {b.label}: {Math.round(bx.w * 100)}% of the width; drag, or arrow keys" onkeydown={(e) => sizeKey(e, b)} onpointerdown={(e) => boxDown(e, b, 'size')}><i></i></button>
                     {/if}
                   {/if}
                 </div>
@@ -1054,7 +1065,7 @@
             </div>
             {/if}
             {#if marking && source !== 'ba'}
-              <div class="seg markshape" role="radiogroup" aria-label="Shape to draw">
+              <div class="seg markshape" role="radiogroup" aria-label="Shape to draw" use:roving={true}>
                 {#each ['circle', 'box', 'arrow'] as const as k (k)}
                   <button type="button" role="radio" aria-checked={markShape === k} onclick={() => { markShape = k; if (markDraft) markDraft = { ...markDraft, shape: k }; }}>{k}</button>
                 {/each}
@@ -1140,7 +1151,7 @@
   .srcchip.right { left: auto; right: var(--s-4); }
   .box { position: absolute; border: 1.5px dashed transparent; border-radius: var(--r-sm); pointer-events: none; transition: border-color var(--m-fast) var(--ease); }
   .stage:hover .box, .stage.arranging .box { border-color: var(--edge); }
-  .box span { position: absolute; top: 4px; left: 4px; max-width: calc(100% - 8px); overflow: hidden; text-overflow: ellipsis; font-size: var(--fs-sm); background: var(--c-media-scrim); color: var(--c-on-media); padding: 1px 6px; border-radius: var(--r-xs); font-weight: 600; pointer-events: none; white-space: nowrap; }
+  .box span { position: absolute; top: 4px; left: 4px; max-width: calc(100% - 8px); overflow: hidden; text-overflow: ellipsis; font-size: var(--fs-sm); background: var(--c-media-scrim); color: var(--c-on-media); padding: 1px 6px; border-radius: var(--r-xs); font-weight: 600; pointer-events: none; white-space: var(--one-line); }
   /* a rejected item, until the re-render takes it out: struck through and dimmed, its label always shown */
   .box.rejected, .stage:hover .box.rejected { border: 1.5px solid var(--c-on-media); background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--c-media-scrim) 70%, transparent) 0 6px, transparent 6px 12px); }
   .stage .box.rejected span { opacity: 1; text-decoration: line-through; }
@@ -1183,7 +1194,7 @@
   .zlabel { min-width: 52px; }
   .seg small { color: var(--c-warning); font-size: var(--fs-micro); }
   .phone-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-4); padding: var(--s-4); border-bottom: 1px solid var(--c-line); }
-  @media (max-width: 1399px) {
+  @media (max-width: 87.4375em) {
     .top { grid-template-columns: 320px minmax(0, 1fr); }
     /* the toolbar is short of room: "Save" says enough (its full name stays for assistive technology) */
     .save .rest { display: none; }
@@ -1192,7 +1203,7 @@
     .zoom { gap: var(--s-4); }
     .zoomer .btn { min-width: 44px; min-height: 44px; }
   }
-  @media (max-width: 1099px) {
+  @media (max-width: 68.6875em) {
     /* one column: the picture, its transport and the bar, then the decisions, then the timelines */
     .review { flex: none; }
     .top { display: flex; flex-direction: column; }
@@ -1201,12 +1212,12 @@
     .stagewrap { flex: none; container-type: normal; }
     .stage { width: 100%; }
   }
-  @media (min-width: 860px) and (max-width: 1099px) {
+  @media (min-width: 53.75em) and (max-width: 68.6875em) {
     /* a small window: the decisions stay beside the picture, as tall as the picture and its bars; the timelines follow */
     .top { display: grid; grid-template-columns: 300px minmax(0, 1fr); }
     .top > :global(.dl) { order: 0; height: 0; min-height: 100%; max-height: none; border-top: 0; border-right: 1px solid var(--c-line); }
   }
-  @media (max-width: 600px) {
+  @media (max-width: 37.5em) {
     .sp { display: none; }
     .skim { display: none; }
     .open-tools { margin-left: auto; }

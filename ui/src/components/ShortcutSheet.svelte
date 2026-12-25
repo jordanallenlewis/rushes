@@ -2,6 +2,7 @@
   // Every shortcut that works on this screen, read from the command registry (nothing is listed by hand).
   import { commands, showKeys } from '../lib/commands.svelte';
   import { popIn, popOut } from '../lib/motion';
+  import { focusTrap } from '../lib/focusTrap';
   let { onclose }: { onclose: () => void } = $props();
   const groups = $derived.by(() => {
     const m = new Map<string, { id: string; keys: string; what: string }[]>();
@@ -9,16 +10,14 @@
     for (const c of [...commands.available].reverse()) if (c.keys) m.set(c.group, [{ id: c.id, keys: c.keys, what: c.title }, ...(m.get(c.group) ?? [])]);
     return [...m.entries()].reverse();
   });
-  let sheet = $state<HTMLDivElement>();
-  $effect(() => sheet?.focus());
 </script>
 
 <div class="smoke scrim" role="presentation" onclick={onclose}></div>
-<div class="sheet dialog" bind:this={sheet} tabindex="-1" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts" in:popIn out:popOut>
-  <header>
+<div class="sheet dialog" data-first tabindex="-1" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts" use:focusTrap={onclose} in:popIn out:popOut>
+  <div class="head">
     <h2>Keyboard shortcuts</h2>
     <button class="btn ghost icon" aria-label="Close" onclick={onclose}>&#x2715;</button>
-  </header>
+  </div>
   <div class="cols">
     {#each groups as [group, list] (group)}
       <section>
@@ -36,8 +35,8 @@
 
 <style>
   .scrim { z-index: 50; }
-  .sheet { position: fixed; z-index: 51; left: 50%; top: 50%; translate: -50% -50%; width: min(860px, 92vw); max-height: 80vh; overflow: auto; padding: var(--s-7) var(--s-8); animation: none; outline: none; }
-  header { display: flex; align-items: center; justify-content: space-between; margin-bottom: var(--s-5); }
+  .sheet { position: fixed; z-index: 51; left: 50%; top: 50%; translate: -50% -50%; width: min(53.75rem, 92vw); max-height: 80vh; overflow: auto; padding: var(--s-7) var(--s-8); animation: none; outline: none; }
+  .head { display: flex; align-items: center; justify-content: space-between; margin-bottom: var(--s-5); }
   h2 { font-size: var(--fs-xl); line-height: var(--lh-xl); font-weight: var(--fw-xl); }
   /* newspaper columns: a short group sits under a long one instead of leaving a hole beside it */
   .cols { columns: 2 360px; column-gap: var(--s-9); }

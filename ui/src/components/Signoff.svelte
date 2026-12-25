@@ -7,6 +7,7 @@
   import { signoffView } from '../lib/reviewModel';
   import { stepInSentence, stepLower } from '../lib/stepNames';
   import Icon from './Icon.svelte';
+  import { closeOnLeave } from '../lib/focusTrap';
 
   let { take, profile, status, onchange, readOnly = false }: { take: string; profile: string; status: SignoffStatus | null; onchange: (s: SignoffStatus) => void; readOnly?: boolean } = $props();
   let open = $state(false);
@@ -54,7 +55,7 @@
 
 <svelte:window onpointerdown={outside} onkeydowncapture={escape} />
 
-<div class="so" bind:this={wrap}>
+<div class="so" bind:this={wrap} use:closeOnLeave={() => close(false)}>
   <button class="btn ghost" bind:this={button} disabled={!status} aria-haspopup="dialog" aria-expanded={open} title="Sign off the cut, the look and the package" onclick={() => (open = !open)}>
     {#if status}{#if stale}<i class="dot stale"></i>{/if}Signed <span class="num">{signed}/{status.groups.length}</span>{:else}Sign-off{/if}<Icon name="chevron-down" size={12} />
   </button>
@@ -75,11 +76,11 @@
 
 <style>
   .so { position: relative; }
-  .pop { position: absolute; z-index: 50; top: calc(100% + var(--s-3)); right: 0; width: 440px; max-width: calc(100vw - var(--s-6)); padding: var(--s-3); animation: none; }
+  .pop { position: absolute; z-index: 50; top: calc(100% + var(--s-3)); right: 0; width: 27.5rem; max-width: calc(100vw - var(--s-6)); padding: var(--s-3); animation: none; }
   .row { display: grid; grid-template-columns: 8px 132px minmax(0, 1fr) auto; align-items: center; gap: var(--s-4); min-height: 44px; padding: 0 var(--s-3); border-radius: var(--r-sm); }
   .copy { display: flex; flex-direction: column; min-width: 0; }
   .copy b { font-weight: 550; }
-  .copy small { overflow: hidden; color: var(--c-muted); font-size: var(--fs-sm); text-overflow: ellipsis; white-space: nowrap; }
+  .copy small { overflow: hidden; color: var(--c-muted); font-size: var(--fs-sm); text-overflow: ellipsis; white-space: var(--one-line); }
   .row[data-state='stale'] small { color: var(--c-warning); }
   .dot.signed { background: var(--c-success); }
   .dot.stale { background: transparent; box-shadow: inset 0 0 0 2px var(--c-warning); }
@@ -89,7 +90,7 @@
     .row { gap: var(--s-4); padding: var(--s-2) var(--s-3); }
     .input { height: var(--h-touch); }
   }
-  @media (max-width: 600px) {
+  @media (max-width: 37.5em) {
     .pop { position: fixed; top: calc(var(--w-toolbar) + var(--s-3)); right: var(--s-4); left: var(--s-4); width: auto; max-width: none; }
     .row { grid-template-columns: 8px minmax(0, 1fr) auto; }
     .row .input { grid-column: 2 / -1; grid-row: 2; }

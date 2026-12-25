@@ -33,7 +33,7 @@
 
 <style>
   .scrim { z-index: 60; }
-  .report { position: fixed; z-index: 61; top: 50%; left: 50%; translate: -50% -50%; display: grid; gap: var(--s-6); width: min(480px, calc(100vw - var(--s-8))); max-height: calc(100dvh - var(--s-8)); overflow: auto; padding: var(--s-7); }
+  .report { position: fixed; z-index: 61; top: 50%; left: 50%; translate: -50% -50%; display: grid; gap: var(--s-6); width: min(30rem, calc(100vw - var(--s-8))); max-height: calc(100dvh - var(--s-8)); overflow: auto; padding: var(--s-7); }
   form { display: grid; gap: var(--s-6); }
   label { display: grid; gap: var(--s-3); }
   .input { width: 100%; border-color: var(--c-line-strong); }

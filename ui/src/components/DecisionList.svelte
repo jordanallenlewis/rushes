@@ -10,6 +10,7 @@
   import { outdated, tally } from '../lib/reviewModel';
   import { fmtTime } from '../lib/runModel';
   import Icon from './Icon.svelte';
+  import { tabStops } from '../lib/focusTrap';
 
   let {
     list,
@@ -42,6 +43,11 @@
   const badge = $derived<Partial<Record<FilterId, number>>>({ worth: worth.size, unsure: list.filter((d) => isUnsure(agent.get(d.id))).length });
   const currentId = $derived(current >= 0 ? list[current]?.id : undefined);
 
+  let root = $state<HTMLElement>();
+  function past() {
+    const page = root?.closest('main') ?? document.body;
+    tabStops(page).find((el) => root && root.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING && !root.contains(el))?.focus();
+  }
   let box = $state<HTMLOListElement | null>(null);
   $effect(() => {
     const id = currentId;
@@ -63,7 +69,9 @@
   }
 </script>
 
-<section class="dl" aria-label="Decisions">
+<section class="dl" aria-label="Decisions" bind:this={root}>
+  <!-- the list has two or three stops a row: a way on to the video for whoever goes by Tab -->
+  {#if visible.length > 3}<button class="btn sm skip-link" onclick={past}>Skip the decisions</button>{/if}
   <header>
     <h2 class="label">Decisions</h2>
     <span class="tally num">{counts.approved} kept · {counts.rejected} rejected · {counts.open} open</span>
@@ -87,7 +95,7 @@
         <li class="dec" class:current={d.id === currentId} data-id={d.id} data-state={state} aria-current={d.id === currentId ? 'true' : undefined} animate:flip={{ duration: reducedMotion() ? 0 : 200 }}>
           {#if still}<img class="still" src={still} alt="" loading="lazy" />{/if}
           <!-- Space plays (a key of the view): it must not also press the row -->
-          <button class="body" title={d.text} onclick={() => onseek(d)} onkeyup={(e) => { if (e.key === ' ') e.preventDefault(); }}>
+          <button class="body" data-space="view" title={d.text} onclick={() => onseek(d)} onkeyup={(e) => { if (e.key === ' ') e.preventDefault(); }}>
             <span class="top">
               <span class="kind">{d.label}</span>
               <span class="tc mono num">{fmtTime(d.t0)}</span>
@@ -100,8 +108,8 @@
           </button>
           <span class="acts">
             {#if !d.votable}<span class="ro" title="Shown for context: single words are cut or kept by the rules, not one by one">info</span>{:else}
-              <button class="yn" class:yes={v?.action === 'approve'} aria-pressed={v?.action === 'approve'} aria-label="Keep {d.label}" title="Keep (A)" onclick={() => onvote(d, 'approve')}><Icon name="check" size={14} /></button>
-              <button class="yn" class:no={v?.action === 'reject'} aria-pressed={v?.action === 'reject'} aria-label="Reject {d.label}" title="Reject (R)" onclick={() => onvote(d, 'reject')}><Icon name="x" size={14} /></button>
+              <button class="yn" class:yes={v?.action === 'approve'} aria-pressed={v?.action === 'approve'} aria-label="Keep {d.label} {fmtTime(d.t0)}" title="Keep (A)" onclick={() => onvote(d, 'approve')}><Icon name="check" size={14} /></button>
+              <button class="yn" class:no={v?.action === 'reject'} aria-pressed={v?.action === 'reject'} aria-label="Reject {d.label} {fmtTime(d.t0)}" title="Reject (R)" onclick={() => onvote(d, 'reject')}><Icon name="x" size={14} /></button>
             {/if}
           </span>
         </li>
@@ -111,13 +119,14 @@
 </section>
 
 <style>
-  .dl { container-type: inline-size; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; background: var(--c-surface); }
+  .dl { position: relative; container-type: inline-size; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; background: var(--c-surface); }
   header { flex: none; display: flex; align-items: center; justify-content: space-between; gap: var(--s-4); min-height: var(--h-md); padding: var(--s-2) var(--s-5) 0; }
   /* larger text: the counts go under the heading instead of out of the pane */
   header { flex-wrap: wrap; column-gap: var(--s-4); row-gap: 0; }
   .tally { color: var(--c-muted); font-size: var(--fs-sm); }
   .filters { flex: none; display: flex; flex-wrap: wrap; padding: var(--s-2) var(--s-2) var(--s-4); border-bottom: 1px solid var(--c-line); }
   .filters button { display: inline-flex; align-items: center; gap: var(--s-1); height: var(--h-xs); padding: 0 var(--s-3); border: 0; border-radius: var(--r-xs); background: transparent; color: var(--c-muted); font-size: var(--fs-sm); font-weight: 500; white-space: nowrap; transition: background-color var(--m-fast) var(--ease), color var(--m-fast) var(--ease); }
+  .filters button:focus-visible { outline-offset: -2px; }
   .filters button:hover { color: var(--c-text); }
   .filters button[aria-selected='true'] { background: var(--c-hover); color: var(--c-text); }
   .n { color: var(--c-faint); }
@@ -139,7 +148,7 @@
   .unsure { display: inline-grid; color: var(--c-warning); }
   .tag { padding: 0 var(--s-2); border-radius: var(--r-xs); background: var(--c-raised); color: var(--c-muted); font-size: var(--fs-micro); font-weight: 600; }
   .tag.stale { background: var(--c-warning-tint); color: var(--c-warning); }
-  .text { overflow: hidden; color: var(--c-text); font-size: var(--fs-md); font-weight: 450; line-height: var(--lh-md); text-overflow: ellipsis; white-space: nowrap; }
+  .text { overflow: hidden; color: var(--c-text); font-size: var(--fs-md); font-weight: 450; line-height: var(--lh-md); text-overflow: ellipsis; white-space: var(--one-line); }
   /* large text: what is decided wraps instead of being cut */
   @container (max-width: 16em) { .body { padding-block: var(--s-3); } .top { flex-wrap: wrap; white-space: normal; } .text { overflow-wrap: anywhere; white-space: normal; } }
   .dec[data-state='rejected'] .text { color: var(--c-faint); text-decoration: line-through; }
@@ -173,7 +182,7 @@
     .yn { width: var(--h-touch); height: var(--h-touch); }
   }
   /* a phone: one row of kinds that slides sideways, so the first decision is in view under the picture */
-  @media (max-width: 600px) {
+  @media (max-width: 37.5em) {
     .filters { flex-wrap: nowrap; gap: var(--s-1); padding-block: 0; overflow-x: auto; scrollbar-width: none; }
     .filters button { flex: none; }
   }

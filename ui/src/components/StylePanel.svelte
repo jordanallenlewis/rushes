@@ -395,6 +395,6 @@
   .all summary { color: var(--c-muted); cursor: pointer; }
   .all .input { width: 100%; margin: var(--s-3) 0; }
   .skeleton.row { height: var(--h-sm); }
-  @media (max-width: 719px) { .style { padding: var(--s-5); } }
+  @media (max-width: 44.9375em) { .style { padding: var(--s-5); } }
   @media (pointer: coarse) { .diff label { min-height: var(--h-touch); } .acts .btn { min-height: var(--h-touch); } }
 </style>
