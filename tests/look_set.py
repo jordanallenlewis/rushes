@@ -550,7 +550,7 @@ SAYS_FRESH = (
     "My bike has a flat tyre|and the pump is at work|You can patch it by hand|if the glue is not too old|"
     "First find the tiny hole|under water it shows itself|Dry it, rub it, wait a minute|then ride home before 8"
 ).split("|")
-# Read once, after the last change to the reader: its table is the one in docs/design/look-copy.md. Its texts, two of its fonts,
+# New to the reader when it was read: its table is the one in docs/design/look-copy.md. Its texts, two of its fonts,
 # its highlight colours, flat grounds and drawings are new; its footage is the same few files, for there is no other here.
 FRESH = _half(
     "fresh", 7, FONTS_FRESH, ["#ffffff", "#ffffff", "#ffeedd", "#d6fff6", "#1c2b12"], ["#ffbe0b", "#fb5607", "#06d6a0", "#8ecae6"],

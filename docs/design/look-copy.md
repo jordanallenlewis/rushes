@@ -47,8 +47,8 @@ HDR video are always asked, because its brightness is coded in another way.
 ffmpeg), two make the scenes, and the sounds come from two voices and two makers of music. The grounds are flat colours from black to
 white, busy drawings and public-domain footage; some copies are small or blurred; wide and upright. Captions stand in the middle or
 flush left, in one line or two, word by word or one word at a time, with an edge, a shadow, a dark or a coloured box, or as large type.
-The reader was made with four sets and corrected after a fifth and a sixth, which are no longer kept. The table is of a seventh, read
-once after the last change to how anything is read. Its texts, two of its fonts, its highlight colours, flat grounds and drawings are new; its footage is the
+The reader was made with four sets and corrected after a fifth and a sixth, which are no longer kept. The table is of a seventh, new when
+it was read. After one more repair it was read again, and no value had changed. Its texts, two of its fonts, its highlight colours, flat grounds and drawings are new; its footage is the
 same few files, for there is no other in this repository.
 
 | Reading | Clips | Right | Said to be sure | Right when sure |
