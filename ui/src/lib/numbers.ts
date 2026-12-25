@@ -43,10 +43,16 @@ export async function bytes(file: Blob): Promise<string> {
   return btoa(out);
 }
 
+/** The column rows are drawn from when nobody names one, as the server takes it: never the place on a map. */
+export function firstOf(table?: TableInfo, x = table?.found?.x ?? table?.columns?.[0]?.name): string | undefined {
+  const { lat, lon } = table?.found ?? {};
+  return table?.columns?.find((c) => c.kind === 'number' && ![x, lat, lon].includes(c.name))?.name;
+}
+
 /** A first document for somebody who fills in the fields instead of asking in words. */
 export function blank(table: TableInfo): NumbersDoc {
   const { x, y: first } = table.found ?? {};
-  const y = first ?? (table.columns ?? []).slice(1).find((c) => c.kind === 'number' && c.name !== x)?.name;
+  const y = first ?? firstOf(table);
   return { kind: 'bars', file: table.file, title: y ?? 'Numbers', source: '', ...(x && { x }), ...(y && { y: [y] }) };
 }
 
@@ -57,10 +63,13 @@ export function orderedBy(doc: NumbersDoc, x: string, numbers: string[]): Number
   return drawing({ ...doc, x }, y.length || onMap(doc.kind) || !next ? y : [next]);
 }
 
+/** Whether the title is only the name of a column: it goes with it. */
+const named = (doc: NumbersDoc, column?: string) => !!column && doc.title.toLowerCase() === column.toLowerCase();
 /** Other columns are drawn, and each keeps the unit it had. */
 export function drawing(doc: NumbersDoc, y: string[]): NumbersDoc {
+  const title = y[0] && named(doc, doc.y?.[0]) ? y[0] : doc.title;
   const units = y.map((c) => { const n = doc.y?.indexOf(c) ?? -1; return n < 0 ? '' : unitOf(doc, n); });
-  return { ...doc, y: y.length ? y : undefined, unit: y.length > 1 ? units : units[0] };
+  return { ...doc, title, y: y.length ? y : undefined, unit: y.length > 1 ? units : units[0] };
 }
 export const unitOf = (doc: NumbersDoc, n: number): string => (Array.isArray(doc.unit) ? doc.unit[n] : n === 0 || (doc.y?.length ?? 0) > 1 ? doc.unit : '') ?? '';
 export function withUnit(doc: NumbersDoc, n: number, unit: string): NumbersDoc {
@@ -68,9 +77,16 @@ export function withUnit(doc: NumbersDoc, n: number, unit: string): NumbersDoc {
   return { ...doc, unit: many > 1 ? doc.y!.map((_, k) => (k === n ? unit : unitOf(doc, k))) : unit };
 }
 
-/** What a kind has no use for goes when another one is chosen: the server refuses it. */
-export function ofKind(doc: NumbersDoc, kind: string): NumbersDoc {
+/** What a kind has no use for goes when another one is chosen: the server refuses it. After a map, rows draw what they drew
+ * `before` it again. */
+export function ofKind(doc: NumbersDoc, kind: string, table?: TableInfo, before?: NumbersDoc | null): NumbersDoc {
   const out: NumbersDoc = { ...doc, kind };
+  if (!onMap(kind)) {
+    const first = firstOf(table, out.x);
+    if (!out.y?.length && before?.y?.length && !before.y.includes(out.x ?? '')) { out.y = before.y; out.unit = before.unit; }
+    else if (!out.y?.length && first) out.y = [first];
+    if (out.y?.length && named(out, before?.y?.[0])) out.title = out.y[0];
+  }
   if (kind !== 'averages') delete out.groups;
   else {
     delete out.marks;

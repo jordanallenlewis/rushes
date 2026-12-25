@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/sv
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import NumbersPanel from '../../../src/components/NumbersPanel.svelte';
 import { BoardSession } from '../../../src/lib/boardSession.svelte';
-import { blank, bytes, drawing, ofKind, orderedBy, readIn, tidy, withUnit, type NumbersDoc } from '../../../src/lib/numbers';
+import { blank, bytes, drawing, firstOf, ofKind, orderedBy, readIn, tidy, withUnit, type NumbersDoc } from '../../../src/lib/numbers';
 import type { BoardAnswer } from '../../../src/lib/storyboard';
 
 const ENTRY = 'scenes/{"file":"a.mp4","t":2.0}';
@@ -12,11 +12,11 @@ const row = { file: 'a.mp4', t: 2, until: 3, scene: { data: doc } };
 const score = { w: 1920, h: 1080, fps: 30, frames: 60, palette: {}, camera: {}, shapes: {}, nodes: [] };
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
-function open(shown: boolean, answer: (body: Record<string, unknown>) => unknown, problem = '', tables: object[] = [table]) {
+function open(shown: boolean, answer: (body: Record<string, unknown>) => unknown, problem = '', tables: object[] = [table], data: NumbersDoc = doc) {
   const asked: Record<string, unknown>[] = [];
   const client = { storyboardNumbers: async (_t: string, _p: string, body: Record<string, unknown>) => { asked.push(body); return answer(body); } };
   const b = new BoardSession(client as never, 'take', 'profile');
-  const parts = shown ? { b1: [{ entry: ENTRY, t: 2, until: 3, data: doc, problem }] } : {};
+  const parts = shown ? { b1: [{ entry: ENTRY, t: 2, until: 3, data, problem }] } : {};
   b.answer = {
     state: 'ready', log: { start: shown ? { [ENTRY]: row } : {}, operations: [] }, numbers: { tables, parts },
     words: { b1: { words: [['High', 2, 2.3], ['water.', 2.3, 2.6]] } },
@@ -65,6 +65,26 @@ describe('numbers on a part', () => {
     await fireEvent.change(screen.getByLabelText('On the word'), { target: { value: '1' } });
     await waitFor(() => expect(asked).toHaveLength(2), { timeout: 2000 });
     expect((asked[1].data as NumbersDoc).marks).toEqual([{ x: '2', word: 'water', t: 2.3 }]);
+  });
+  it('takes the word away when none is chosen', async () => {
+    const { asked } = open(true, () => ({ tables: [table], entry: ENTRY, row, drop: [], scene: { score } }));
+    await fireEvent.click(screen.getByText('Change'));
+    await fireEvent.click(screen.getByText('Add a row'));
+    await fireEvent.input(screen.getByLabelText('Which row'), { target: { value: '2' } });
+    await fireEvent.change(screen.getByLabelText('On the word'), { target: { value: '1' } });
+    await fireEvent.change(screen.getByLabelText('On the word'), { target: { value: '' } });
+    await waitFor(() => expect(asked).toHaveLength(2), { timeout: 2000 });
+    expect((asked[1].data as NumbersDoc).marks).toEqual([{ x: '2' }]);
+  });
+  it('does not lose a request that is made right after a change', async () => {
+    const { asked } = open(true, () => new Promise(() => {}));
+    await fireEvent.click(screen.getByText('Change'));
+    await fireEvent.input(screen.getByLabelText('What should it show?'), { target: { value: 'bars, source me' } });
+    await fireEvent.input(screen.getByLabelText('Title'), { target: { value: 'Another title' } });
+    await fireEvent.click(screen.getByText('Make the picture'));
+    await new Promise((r) => setTimeout(r, 600));
+    expect(asked).toHaveLength(2);
+    expect(asked[1]).toMatchObject({ text: 'bars, source me' });
   });
   it('asks how a number is written before it draws one', async () => {
     const asks = { line: 2, text: '2001;1.234', cell: '1.234', point: '1.234', comma: '1234' };
@@ -137,6 +157,40 @@ describe('numbers on a part', () => {
     await fireEvent.input(screen.getByLabelText('Which place'), { target: { value: 'Chile' } });
     await waitFor(() => expect(asked).toHaveLength(1), { timeout: 2000 });
     expect(asked[0].data).toMatchObject({ kind: 'map', x: 'year', lat: 'north', lon: 'east', name: 'place', marks: [{ x: '1960', name: 'Chile' }] });
+  });
+  const storm = {
+    file: 'tide.csv', rows: 3, found: { x: 'time', y: 'wind (knots)', lat: 'latitude', lon: 'longitude' },
+    columns: [{ name: 'time', kind: 'date' }, ...['latitude', 'longitude', 'wind (knots)', 'reach (km)'].map((name) => ({ name, kind: 'number' }))],
+  };
+  const chosen = (label: string) => (screen.getByLabelText(label) as HTMLSelectElement).value;
+  it('draws the same column again when a map is left, and never a latitude', async () => {
+    const { asked } = open(false, () => ({ tables: [storm], entry: ENTRY, row, drop: [], scene: { score } }), '', [storm]);
+    await fireEvent.click(screen.getByText('Show numbers here'));
+    await fireEvent.click(screen.getByText('Fill in the fields'));
+    await fireEvent.input(screen.getByLabelText('Source'), { target: { value: 'The survey' } });
+    const picture = (kind: string) => fireEvent.change(screen.getByLabelText('Picture'), { target: { value: kind } });
+    for (const kind of ['bars', 'map', 'globe', 'bars']) await picture(kind);
+    expect(chosen('Column')).toBe('wind (knots)');
+    await waitFor(() => expect(asked).toHaveLength(1), { timeout: 2000 });
+    expect(asked[0].data).toMatchObject({ kind: 'bars', y: ['wind (knots)'], title: 'wind (knots)' });
+    await fireEvent.change(screen.getByLabelText('Column'), { target: { value: 'reach (km)' } });
+    await fireEvent.input(screen.getByLabelText('Unit'), { target: { value: ' km' } });
+    for (const kind of ['map', 'lines']) await picture(kind);
+    await waitFor(() => expect(asked).toHaveLength(2), { timeout: 2000 });
+    expect(asked[1].data).toMatchObject({ kind: 'lines', y: ['reach (km)'], title: 'reach (km)', unit: ' km' });
+    await picture('map');
+    await fireEvent.change(screen.getByLabelText('Size of a dot'), { target: { value: 'wind (knots)' } });
+    await picture('bars');
+    await waitFor(() => expect(asked).toHaveLength(3), { timeout: 2000 });
+    expect(asked[2].data).toMatchObject({ kind: 'bars', y: ['wind (knots)'], title: 'wind (knots)' });
+  });
+  it('shows the column of a picture that names none', async () => {
+    const { y: _, ...none } = doc;
+    const { asked } = open(true, () => ({ tables: [storm], entry: ENTRY, row, drop: [], scene: { score } }), '', [storm], none);
+    await fireEvent.click(screen.getByText('Change'));
+    expect(chosen('Column')).toBe('wind (knots)');
+    await waitFor(() => expect(asked).toHaveLength(1));
+    expect(asked[0].data).toMatchObject({ y: ['wind (knots)'], title: 'High water' });
   });
   it('never keeps a picture of a table that is not chosen any more', async () => {
     const other = { ...table, file: 'b.csv' };
@@ -218,6 +272,18 @@ describe('the document', () => {
     expect(drawing(two, ['wind']).unit).toBe(' km/h');
     expect(ofKind(two, 'bars')).toMatchObject({ y: ['metres'], unit: ' m' });
     expect(tidy({ ...two, unit: ['', ''] })).not.toHaveProperty('unit');
+  });
+  it('never begins with a place', () => {
+    const places = { file: 'a.csv', found: { x: 'time', lat: 'lat', lon: 'lon' }, columns: ['time', 'lat', 'lon'].map((name) => ({ name, kind: 'number' as const })) };
+    expect(blank(places)).not.toHaveProperty('y');
+    expect(ofKind({ ...doc, y: undefined, kind: 'map' }, 'bars', places).y).toBeUndefined();
+    expect(firstOf({ ...places, columns: [...places.columns, { name: 'wind', kind: 'number' }] })).toBe('wind');
+    expect(ofKind({ ...doc, kind: 'map', y: undefined, x: 'wind' }, 'bars', table as never, { ...doc, y: ['wind'] }).y).toEqual(['hour']);
+  });
+  it('keeps the title of a column with its column', () => {
+    expect(orderedBy({ ...doc, x: 'hour', title: 'metres' }, 'metres', ['hour', 'metres', 'wind'])).toMatchObject({ y: ['hour'], title: 'hour' });
+    expect(drawing({ ...doc, title: 'Metres' }, ['wind']).title).toBe('wind');
+    expect(drawing(doc, ['wind']).title).toBe('High water');
   });
   it('does not draw the column that orders the rows', () => {
     expect(orderedBy(doc, 'metres', ['hour', 'metres', 'wind'])).toMatchObject({ x: 'metres', y: ['hour'] });

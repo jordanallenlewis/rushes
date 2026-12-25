@@ -11,7 +11,8 @@
   let { b, id, now, onclose }: { b: BoardSession; id: string; now: { entry: string; data: NumbersDoc } | null; onclose: () => void } = $props();
   const WAIT = 450, REST_S = 1.6;
   let tables = $state.raw(untrack(() => b.answer?.numbers?.tables ?? []));
-  let doc = $state<NumbersDoc | null>(untrack(() => (now ? JSON.parse(JSON.stringify(now.data)) : null)));
+  let doc = $state<NumbersDoc | null>(untrack(() => (now ? ofKind(JSON.parse(JSON.stringify(now.data)), now.data.kind, tables.find((t) => t.file === now.data.file)) : null)));
+  let before: NumbersDoc | null = null; // the last picture of rows, for when a map is left again
   let file = $state(untrack(() => now?.data.file ?? b.answer?.numbers?.tables.find((t) => !t.problem)?.file ?? ''));
   let text = $state('');
   let decimal = $state(untrack(() => now?.data.decimal ?? ''));
@@ -55,6 +56,7 @@
     decimal = letters = '';
   }
   async function send(body: Record<string, unknown>): Promise<NumbersTry | null> {
+    clearTimeout(timer); // a change that still waits would drop this answer
     const mine = ++asked;
     busy = true;
     problem = '';
@@ -89,7 +91,7 @@
   }
   async function ask(): Promise<void> {
     const answer = await send({ part: id, file, text, ...same, ...told });
-    if (answer?.row) { got = answer; doc = JSON.parse(JSON.stringify(answer.row.scene.data)); }
+    if (answer?.row) { got = answer; doc = JSON.parse(JSON.stringify(answer.row.scene.data)); before = null; }
   }
   async function attempt(): Promise<void> {
     if (!doc) return;
@@ -118,7 +120,7 @@
     if (!at) change({ start: undefined });
   }
   function setWord(row: { word?: string; t?: number }, at: string): void {
-    const w = words[Number(at)];
+    const w = at ? words[Number(at)] : undefined;
     [row.word, row.t] = w ? [w[0].replace(/[.,;:!?]+$/, ''), w[1]] : [undefined, undefined];
     change();
   }
@@ -207,20 +209,20 @@
             <textarea rows="2" maxlength="2000" bind:value={text} placeholder="The yearly change as bars, mark 2024, source NASA"></textarea></label>
           <div class="row">
             <button class="btn" class:primary={!doc} disabled={!text.trim() || busy || open} onclick={() => void ask()}>Make the picture</button>
-            {#if !doc}<button class="btn" disabled={open} onclick={() => { doc = { ...blank(table), ...told }; void attempt(); }}>Fill in the fields</button>{/if}
+            {#if !doc}<button class="btn" disabled={open} onclick={() => { doc = { ...blank(table), ...told }; before = null; void attempt(); }}>Fill in the fields</button>{/if}
           </div>
         {/if}
         {#if doc}
           <hr />
           <div class="field"><span class="label" id="numbers-kind">Picture</span>
-            <Select aria-labelledby="numbers-kind" value={doc.kind} onchange={(e) => { doc = ofKind(doc!, e.currentTarget.value); change(); }}>
+            <Select aria-labelledby="numbers-kind" value={doc.kind} onchange={(e) => { const old = $state.snapshot(doc) as NumbersDoc; if (!onMap(old.kind)) before = old; doc = ofKind(old, e.currentTarget.value, table, before); change(); }}>
               {#each KINDS as [kind, name] (kind)}<option value={kind}>{name}</option>{/each}
             </Select></div>
           <label class="field"><span class="label">Title</span><input class="input" maxlength="60" bind:value={doc.title} oninput={() => change()} /></label>
           <label class="field"><span class="label">What is measured</span><input class="input" maxlength="90" bind:value={doc.note} oninput={() => change()} /></label>
           <label class="field"><span class="label">Source</span><input class="input" maxlength="80" bind:value={doc.source} oninput={() => change()} placeholder="Who measured it" /></label>
           <div class="field"><span class="label" id="numbers-x">{onMap(doc.kind) ? 'Runs through' : 'One row for each'}</span>
-            <Select aria-labelledby="numbers-x" value={x} onchange={(e) => change(orderedBy(doc!, e.currentTarget.value, numberNames))}>
+            <Select aria-labelledby="numbers-x" value={x} onchange={(e) => change(orderedBy(doc!, e.currentTarget.value, numberNames.filter((c) => c !== found.lat && c !== found.lon)))}>
               {#each columns as c (c.name)}<option value={c.name}>{c.name}</option>{/each}
             </Select></div>
           {#if onMap(doc.kind)}
