@@ -14,6 +14,7 @@ import numpy as np
 
 from .. import check as C
 from .. import play
+from .. import shapes as S
 from .base import TEXT_CONTRAST, contrast
 from .doc import Series
 
@@ -35,6 +36,7 @@ def problems(score: dict, s: Series, again: Series, text_px: float = 30.0) -> li
     found += [f"the picture is empty on frame {f}" for f in C.empty(score)]
     found += C.frames(score, text_px)
     found += _texts(score, text_px)
+    found += _covered(score)
     starts = sorted(
         {float(v) for n in score["nodes"] for v in C._starts(n)} | {float(v) for n in score["nodes"] for v in _mixed(n)}
     )  # noqa: SLF001
@@ -64,6 +66,18 @@ def last_change(score: dict) -> float:
 def _there(score: dict, f: int) -> bool:
     n = next((n for n in score["nodes"] if n["id"] == score["_source"]), None)
     return n is not None and n["on"][0] <= f < n["on"][1] and "cover" not in n and n["_text"].startswith("Source: ")
+
+
+def _covered(score: dict) -> list[str]:
+    """No single dot lies on a text once everything is there."""
+    rows = C.boxes(score, score["frames"] - 1)
+    texts = [(n.get("_text") or "the number", r) for n, _, r in rows if n["kind"] == "number" or "_text" in n]
+    found = []
+    for n, op, _ in rows:
+        if n.get("_loose"):
+            for x, y, size, _ in op["at"]:
+                found += [f"a dot lies on {t!r}" for t, r in texts if size > 0 and S.gap(r, (x, y)) < size / 2]
+    return found
 
 
 def _texts(score: dict, text_px: float) -> list[str]:
@@ -115,4 +129,48 @@ def _text(score: dict, n: dict, d: dict, want: float | None, last: int, s: Serie
     return None if want is not None and n["_text"] == play.digits({"format": fmt}, want) else repr(n["_text"])
 
 
-_MEASURE = {"bar": _bar, "text": _text}
+def _dot(score: dict, n: dict, d: dict, want: float | None, last: int, s: Series) -> str | None:
+    x, y, size, _ = play.formation(n, last)[d["copy"]]
+    ax = score["_scale"]
+    if size <= 0 or want is None:
+        return "no dot"
+    left = ax["x0"] + (s.at[s.rows.index(d["row"])] - ax["first"]) / (ax["last"] - ax["first"]) * (ax["x1"] - ax["x0"])
+    if abs(x - left) > OFF:
+        return "a dot in another place"
+    got = (ax["zero"] - y) / ax["one"]
+    return None if abs(got - want) * ax["one"] <= OFF else f"{got:.{s.decimals + 1}f}"
+
+
+def _highest(s: Series) -> list[float]:
+    """The highest value up to each row, from the file."""
+    out: list[float] = []
+    for k in range(len(s.rows)):
+        out.append(max([*out[-1:], s.value(k) or 0.0]))
+    return out
+
+
+def _stairs(score: dict, n: dict, d: dict, want: float | None, last: int, s: Series) -> str | None:
+    """The line stands on the highest value so far at every row."""
+    points, ax = play.way(n, last), score["_scale"]
+    if play.value(n["b"], last) < 1:
+        return "stairs that do not end"
+    for a, high in zip(s.at, _highest(s)):
+        x = ax["x0"] + (a - ax["first"]) / (ax["last"] - ax["first"]) * (ax["x1"] - ax["x0"])
+        there = points[np.abs(points[:, 0] - x) < OFF, 1]
+        if not len(there) or abs((ax["zero"] - there.min()) / ax["one"] - high) * ax["one"] > OFF:
+            return "another step of the stairs"
+    return None
+
+
+def _counter(score: dict, n: dict, d: dict, want: float | None, last: int, s: Series) -> str | None:
+    """The counter stands on every value that was the highest, in their order, and on nothing else on any frame."""
+    high = _highest(s)
+    steps = [v for k, v in enumerate(high) if k == 0 or v > high[k - 1]]
+    seen = [play.value(n["value"], f) for f in range(int(n["on"][0]), last + 1)]
+    shown = [v for k, v in enumerate(seen) if k == 0 or v != seen[k - 1]]
+    if shown[-1] != steps[-1] or not set(shown) <= set(steps) or shown != sorted(shown):
+        return f"a counter that ends on {shown[-1]:g}"
+    return None
+
+
+_MEASURE = {"bar": _bar, "text": _text, "dot": _dot, "stairs": _stairs, "counter": _counter}

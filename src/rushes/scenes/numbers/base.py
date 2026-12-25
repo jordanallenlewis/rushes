@@ -179,16 +179,15 @@ class Page:
         ]
 
     def number(self, track: list, fmt: dict, size: float, x: float, y: float, values: Sequence[float], f: float = 0.0) -> dict:
-        """A running number that starts at ``x``. ``values``: every value it stands on, for its letters."""
+        """A number that starts at ``x`` and steps from value to value: ``values`` are all it stands on. It never runs, so its
+        figures stand as in a text, not on one width."""
         from ..play import digits  # noqa: PLC0415
 
         face, letters = self.style.big, {}
-        figure = max(S.advance(face, c) for c in "0123456789")
         for ch in sorted({c for v in values for c in digits({"format": fmt}, v)}):
             name, wide = f"glyph-{ord(ch)}", S.advance(face, ch)
-            fixed = figure if ch.isdigit() else wide
             self.shapes.setdefault(name, [["ink", S.glyph(face, ch) if ch.strip() else []]])
-            letters[ch] = [name if ch.strip() else "", round(fixed, 4), round((fixed - wide) / 2, 4)]
+            letters[ch] = [name if ch.strip() else "", round(wide, 4), 0.0]
         node = {
             "id": self.id("number"), "kind": "number", "format": fmt, "letters": letters, "tracking": self.style.tracking, "align": 0.0,
             "value": track, "on": [int(max(0, f)), self.when.frames],
@@ -222,6 +221,23 @@ class Page:
                 break
             best = got
         return best
+
+    def ticker(self, names: list[str], frames: Sequence[float], size: float, x: float, y: float, f: float) -> dict[str, Any]:
+        """The name of the row that is reached (a year, a day): ``names[k]`` from ``frames[k]`` on."""
+        if all(n.isdigit() for n in names):
+            fmt = {"before": "", "after": "", "decimals": 0, "group": False}
+            return self.number([[a, int(n), "hold"] for a, n in zip(frames, names)], fmt, size, x, y, [int(n) for n in names], f)
+        runs: list[tuple[str, float]] = []
+        for n, a in zip(names, frames):
+            if not runs or runs[-1][0] != n:
+                runs.append((n, a))
+        box, before = (x, y - 0.80 * size, x + max(self.wide(n, size, True) for n, _ in runs), y + 0.24 * size), len(self.texts)
+        node: dict[str, Any] = {}
+        for k, (n, a) in enumerate(runs):
+            node = self.text(n, size, x, y, bold=True, f=f if k == 0 else 0.0)
+            node["on"] = [int(a), int(runs[k + 1][1]) if k + 1 < len(runs) else self.when.frames]
+        self.texts[before:] = [box]
+        return node
 
     def head(self, room: float) -> Box:
         """The title, the note under it and the source at the foot; the box of the first two."""

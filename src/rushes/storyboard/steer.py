@@ -31,7 +31,7 @@ ABOUT_ONE_PART = (
     "numbers", "no_numbers",
 )  # fmt: skip
 CHANGES = (*ABOUT_ONE_PART, "title", "brief", "music", "place", "answer", "decide_rest", "use_newest")
-NUMBERS = ("bars",)  # the kinds of `rushes.scenes.numbers`, which this module loads only when it draws one
+NUMBERS = ("bars", "record")  # the kinds of `rushes.scenes.numbers`, which this module loads only when it draws one
 MUSIC = ("none", "calm", "warm", "upbeat", "focus")
 CHANGES_MOST = 40
 PICTURE_MIN_S = 0.5

@@ -268,9 +268,10 @@
                   "properties": {
                     "kind": {
                       "enum": [
-                        "bars"
+                        "bars",
+                        "record"
                       ],
-                      "description": "bars: one bar a row, above and below zero"
+                      "description": "bars: one bar a row, above and below zero; record: the highest value so far, with a counter"
                     },
                     "file": {
                       "type": "string",

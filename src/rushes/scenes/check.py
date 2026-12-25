@@ -218,7 +218,8 @@ def frames(score: dict, text_px: float) -> list[str]:
             for m, op, b in rows[f - 1]:
                 if m["kind"] == "line" and _runs_through(op["points"], a):
                     found.append(f"a line ({m['id']}) runs through {n.get('_text') or 'the number'!r} on frame {f - 1}")
-                if m["kind"] in ("many", "turn") and m.get("shape") != "dot" and _hits(a, b) > 0.04:
+                loose = m.get("shape") == "dot" or m.get("_loose")  # dots here and there: a box round all of them says nothing
+                if m["kind"] in ("many", "turn") and not loose and _hits(a, b) > 0.04:
                     found.append(f"a picture ({m['id']}) stands on {n.get('_text') or 'the number'!r} on frame {f - 1}")
     # what is suddenly there or gone
     seen = [{n["id"]: r for n, _, r in row} for row in rows]

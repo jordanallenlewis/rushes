@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import itertools
+import math
 
 import numpy as np
 
-from .base import AXIS, NOTE, SETTLE_S, Box, Page, column_shape, paced
+from ..build import disc
+from .base import AXIS, NAME, NOTE, SETTLE_S, Box, Page, column_shape, paced
 
 GROW_S = 0.55  # how long one bar takes
 BACK = 0.62  # how far what is not talked about goes towards the paper
@@ -126,3 +128,119 @@ def _mark(p: Page, b: Bars, m: dict, f: float) -> int:
     )
     p.stands_for(made[0], "text", k, format=p.format())
     return k
+
+
+# ------------------------------------------------------------------------------------------------- the highest so far
+class Plane:
+    """Rows from left to right at their values, between ``box``'s sides; the scale need not begin at zero."""
+
+    def __init__(self, p: Page, box: Box, columns: list[str]):
+        self.p, self.box, s = p, box, p.s
+        have = [v for c in columns for k in range(len(s.rows)) if (v := s.value(k, c)) is not None]
+        lo, hi = min(have), max(have)
+        if hi == lo:
+            raise ValueError("every value is the same")
+        self.one = (box[3] - box[1]) / (hi - lo)
+        self.zero = box[3] + lo * self.one
+        first, last = s.at[0], s.at[-1]
+        self.x = [box[0] + (a - first) / (last - first) * (box[2] - box[0]) for a in s.at]
+        p.scale = {"zero": self.zero, "one": self.one, "x0": box[0], "x1": box[2], "first": first, "last": last}
+
+    def y(self, value: float) -> float:
+        return self.zero - value * self.one
+
+    def names(self) -> None:
+        p, s = self.p, self.p.s
+        y = self.box[3] + 1.9 * AXIS
+        p.text(s.names[0], AXIS, self.box[0], y, "quiet")
+        p.text(s.names[-1], AXIS, self.box[2], y, "quiet", align=1.0)
+
+    def dots(self, rows: list[int], frames: np.ndarray, size: float, role: str, column: str = "") -> None:
+        """A dot for each row, there from its frame on."""
+        p = self.p
+        p.shapes[name := f"dot-{role}"] = [[role, [disc(28)]]]
+        at = [[self.x[k], self.y(p.s.value(k, column) or 0.0)] for k in rows]
+        d = p.when.fr(0.3)
+        node = p.add({
+            "id": p.id("dots"), "kind": "many", "shape": name, "crisp": True, "_loose": True, "on": [int(frames.min()), p.when.frames],
+            "forms": [
+                {"at": 0, "dur": 1, "ease": "lin", "p": [round(v, 2) for x, y in at for v in (x, y, 0, 0)]},
+                {"at": float(frames.min()), "dur": d, "ease": "out", "p": [round(v, 2) for x, y in at for v in (x, y, size, 0)],
+                 "wait": [round(float(f - frames.min()), 1) for f in frames]},
+            ],
+        })  # fmt: skip
+        for n, k in enumerate(rows):
+            p.stands_for(node, "dot", k, column, copy=n)
+
+
+def beside(p: Page) -> tuple[Box, Box]:
+    """A column of words on the left and the picture on the right; on an upright frame the picture is below."""
+    x0, y0, x1, y1 = p.area
+    if p.tall:
+        head = p.head(x1 - x0)
+        return (x0, head[3] + 30, x1, head[3] + 420), (x0, head[3] + 470, x1, p.foot - 2.2 * AXIS)
+    col = 0.355 * (x1 - x0)
+    head = p.head(col)
+    return (x0, head[3] + 40, x0 + col, p.foot), (x0 + col + 0.055 * (x1 - x0), y0 + 12, x1, y1 - 2.2 * AXIS - 12)
+
+
+def record(p: Page) -> None:
+    s = p.s
+    values = [float(s.value(k) or 0.0) for k in range(len(s.rows))]
+    words, box = beside(p)
+    plane = Plane(p, box, s.y)
+    f0, f1 = p.when.sweep(most=8.0)
+    at = paced(len(values), f0, f1)
+    tops = [k for k, v in enumerate(values) if k == 0 or v > max(values[:k])]
+    rest = [k for k in range(len(values)) if k not in tops]
+    if rest:
+        plane.dots(rest, at[rest], 9.0, "rest")
+    # the stairs: level until a row goes higher, then up
+    points, shares, high = [(plane.x[0], plane.y(values[0]))], [0.0], values[0]
+    for k in range(1, len(values)):
+        points.append((plane.x[k], plane.y(high)))
+        if values[k] > high:
+            high = values[k]
+            points.append((plane.x[k], plane.y(high)))
+        shares.append(float(np.hypot(*np.diff(np.array(points), axis=0).T).sum()))
+    keys = [[round(float(f), 1), round(v / shares[-1], 5), "lin"] for f, v in zip(at, shares)]
+    line = p.add({
+        "id": p.id("line"), "kind": "line", "points": [round(v, 2) for q in points for v in q], "width": 8.0, "colour": "mark",
+        "a": [[0, 0.0, "lin"]], "b": keys, "on": [int(f0), p.when.frames],
+    })  # fmt: skip
+    p.stands_for(line, "stairs", 0)
+    plane.dots(tops, at[tops], 15.0, "mark")
+    plane.names()
+    # the counter: only ever on a value that was the highest
+    steps = [float(math.floor(at[k])) for k in tops]
+    fmt = p.format()
+    em = max(p.wide(p.write(values[k]), 1.0, True) for k in tops)
+    size = min(200.0, (words[2] - words[0]) / em)
+    low = words[3] - 104.0
+    said = p.text("Highest so far", NAME, words[0], low - 0.74 * size - 0.75 * NAME, "quiet", f=f0)
+    number = p.number(
+        [[f, values[k], "hold"] for f, k in zip(steps, tops)], fmt, size, words[0], low, [values[k] for k in tops], f0
+    )
+    p.stands_for(number, "counter", 0, rows=[s.rows[k] for k in tops], frames=steps)
+    p.ticker([s.names[k] for k in tops], steps, 56.0, words[0] + 4, low + 84.0, f0)
+    if said["y"][0][1] - NAME < words[1]:
+        raise ValueError("the title and the note leave no room for the counter. Make them shorter")
+    p.happens("start", f0)
+    for m, f in zip(s.marks, p.when.marks):
+        k = m["k"]
+        near = [(x - 14, y - 14, x + 14, y + 14) for x, y in ((plane.x[i], plane.y(v)) for i, v in enumerate(values))]
+        name = f"{s.names[k]}, {m['label']}" if m.get("label") else s.names[k]
+        made = p.callout(p.write(values[k]), name, (plane.x[k], plane.y(values[k])), box, [*near, *_along(points)], f)
+        p.stands_for(made[0], "text", k, format=fmt)
+        p.happens("mark", f)
+
+
+def _along(points: list[tuple[float, float]]) -> list[Box]:
+    """Boxes over a line, for a text that must not cross it."""
+    out = []
+    for (ax, ay), (bx, by) in zip(points, points[1:]):
+        n = max(1, int(max(abs(bx - ax), abs(by - ay)) // 24))
+        for i in range(n):
+            (x0, y0), (x1, y1) = ((ax + (bx - ax) * u, ay + (by - ay) * u) for u in (i / n, (i + 1) / n))
+            out.append((min(x0, x1) - 6, min(y0, y1) - 6, max(x0, x1) + 6, max(y0, y1) + 6))
+    return out

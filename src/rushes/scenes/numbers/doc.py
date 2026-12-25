@@ -19,7 +19,7 @@ from typing import Any
 from .. import say as Y
 from .table import Table, day_of, gap, moment
 
-KINDS = ("bars",)
+KINDS = ("bars", "record")
 PLACES = ("map", "globe")
 MARKS = 3
 LINES = 4
@@ -41,7 +41,7 @@ SCHEMA: dict[str, Any] = {
     "additionalProperties": False,
     "required": ["kind", "file", "title", "source"],
     "properties": {
-        "kind": {"enum": list(KINDS), "description": "bars: one bar a row, above and below zero"},
+        "kind": {"enum": list(KINDS), "description": "bars: one bar a row, above and below zero; record: the highest value so far, with a counter"},
         "file": _text(125, "a table in the project's data folder"),
         "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "its checksum when the picture was made"},
         "x": {**_COLUMN, "description": "the column that orders the rows, such as the year (default: the first that fits)"},

@@ -10,6 +10,7 @@ style, on the word that says it. It needs no other program, no AI service and no
 | Kind | The picture |
 |---|---|
 | `bars` | a bar for each row, above and below a zero line |
+| `record` | the highest value so far: stairs that climb when a row is higher than all before it, with a large counter |
 
 ## Give Rushes the file
 

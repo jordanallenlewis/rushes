@@ -21,7 +21,7 @@ from . import base, check, series
 from . import doc as D
 from . import table as T
 
-BUILD: dict[str, base.Builder] = {"bars": series.bars}
+BUILD: dict[str, base.Builder] = {"bars": series.bars, "record": series.record}
 NEAR_S = 0.25
 AFTER_S = 0.1  # the picture stays this long after its last word
 

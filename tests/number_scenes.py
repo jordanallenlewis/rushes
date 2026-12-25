@@ -18,6 +18,14 @@ CASES = {
             "marks": [{"x": 2024, "label": "the warmest year", "word": "2024"}],
         },
     },
+    "record": {
+        "text": "Whenever a year was hotter than every year before it, the record climbs one step. It took more than a hundred years to "
+        "get here, and then the steps came faster and faster.",
+        "data": {
+            "kind": "record", "file": "temperature.csv", "title": "The record keeps climbing", "unit": " °C",
+            "note": "Yearly temperature against the 1951 to 1980 average", "source": "NASA GISTEMP v4",
+        },
+    },
 }  # fmt: skip
 
 

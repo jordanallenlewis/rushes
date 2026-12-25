@@ -65,3 +65,23 @@ def test_a_late_change_is_found(faulty):
         score["facts"][-1]["f"] -= 9
 
     assert "nothing changes within" in faulty(late)
+
+
+def test_a_counter_that_says_another_value_is_found(faulty):
+    def between(nodes, score):
+        nodes[_of(score, "counter")]["value"][-1][1] = 1.21
+
+    def running(nodes, score):  # a counter that runs shows values nobody measured
+        for key in nodes[_of(score, "counter")]["value"]:
+            key[2] = "lin"
+
+    def lower(nodes, score):
+        points = nodes[_of(score, "stairs")]["points"]
+        points[-1] += 5
+
+    def moved(nodes, score):
+        form = nodes[_of(score, "dot")]["forms"][-1]
+        form["_p"][0, 1] += 5  # what is painted: the list was read already
+
+    for fault in (between, running, lower, moved):
+        assert "the file says" in faulty(fault, "record")
