@@ -169,6 +169,19 @@ def test_a_repaired_cut_never_brings_back_a_word_taken_out_by_hand(tmp_path, sha
         assert len(again(ctx, [ref_of(ctx, um["i"])])[0]["moved_cuts"]) == 1
 
 
+@pytest.mark.parametrize(("n", "side", "to"), [(0, "start", 0.95), (2, "end", 2.15)])
+def test_a_repaired_cut_never_brings_back_the_first_or_last_word(tmp_path, n, side, to):
+    ctx, _, _ = cut_of(tmp_path, [{"line": 0}])
+    out = [ref_of(ctx, n)]
+    plain, said = again(ctx, out)
+    at = plain["pieces"][0]["src0"] if side == "start" else plain["pieces"][-1]["src1"]
+    fix = {"kind": "cut_off", "t": 0.5, "words": "x", "side": side, "move": [at, to]}
+    ctx.w("qa-heal.json").write_text(json.dumps({"speech": [fix]}))
+    after, said_then = again(ctx, out)
+    assert said_then == said and "moved_cuts" not in after
+    assert [(p["src0"], p["src1"]) for p in after["pieces"]] == [(p["src0"], p["src1"]) for p in plain["pieces"]]
+
+
 def test_a_repaired_cut_stays_out_of_a_stretch_left_out_by_hand(tmp_path):
     ctx, before, _ = cut_of(tmp_path, [{"line": 0}, {"line": 1}, {"line": 2}])
     cut = before["pieces"][-1]["src1"]
