@@ -219,6 +219,25 @@ def test_the_captions_stay_at_the_bottom_when_no_slot_is_clear():
         assert "no clear baseline" in cues[0]["warning"]
 
 
+@pytest.mark.parametrize(
+    ("text", "large", "slot"),
+    [
+        ([*LOW, *MIDDLE], (0.07, 0.09, 0.86, 0.46), "bottom"),  # over the top slot
+        (LOW, (0.2, 0.5, 0.6, 0.33), "top"),  # over the place just above the text
+        (LOW, (0.07, 0.09, 0.86, 0.74), "bottom"),  # over both
+        ([*LOW, *MIDDLE], (0.07, 0.18, 0.86, 0.2), "bottom"),  # its letters reach a little out of the box, up to the top slot
+        ([*LOW, *MIDDLE], (0.07, 0.4, 0.86, 0.2), "top"),  # over neither
+    ],
+)
+def test_no_caption_is_raised_onto_the_large_spoken_words(text, large, slot):
+    """Large type is part of the picture, not a floating card: ``large`` on a cue says where it stands meanwhile."""
+    during, after = placed(10.0, 11.0) | {"large": [large]}, placed(11.1, 12.0)
+    choose([during], text)
+    assert during["slot"] == slot and intersection(during["box"], large) == 0
+    choose([after], text)
+    assert after["slot"] != "bottom"
+
+
 def test_the_first_clear_slot_wins_and_the_rest_of_the_frame_is_not_read():
     def never(k):
         raise AssertionError("the whole clip was read although a lower slot is clear")

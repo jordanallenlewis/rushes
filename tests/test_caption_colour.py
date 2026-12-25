@@ -304,9 +304,20 @@ def clip_of(path: Path, img: Image.Image, title: str = "") -> Path:
     return path
 
 
-def run_stage(tmp_path, chart: Image.Image, title="", kind="data", **values):
+def type_doc(large, said) -> dict:
+    """work/type.json with these blocks of large type."""
+    groups = [
+        {"id": f"type:{w0}", "scene": "s", "sentence": 0, "w0": w0, "w1": w1, "f0": f0, "f1": f1, "box": list(box), "clear": 0.0}
+        | {"t0": f0 / 30, "t1": said[w1][1], "at": f0 / 30}
+        | {"words": [{"w": w0, "text": "x", "f": f0, "level": "big", "line": 0, "x": 0.1, "y": 0.5, "width": 0.5, "size": 0.2}]}
+        for w0, w1, f0, f1, box in large
+    ]
+    return {"where": "key", "reason": None, "scenes": [], "groups": groups, "skipped": []}
+
+
+def run_stage(tmp_path, chart: Image.Image, title="", kind="data", large=(), **values):
     """The captions stage over 14 s of a gray speaker picture with a B-roll clip of ``chart`` at 10-14 s, and the qa
-    families on what it wrote -> (captions.json, the picture with the captions burned in at 11 s, the qa run)."""
+    families on what it wrote (``large``: blocks of large type as (first word, last word, first frame, end, box)) -> (captions.json, the picture with the captions burned in at 11 s, the qa run)."""
     import soundfile as sf
 
     from rushes.artifacts import read_artifact, write_artifact
@@ -365,6 +376,9 @@ def run_stage(tmp_path, chart: Image.Image, title="", kind="data", **values):
         "clip": str(clip),
     }
     write_artifact(ctx.w("broll.json"), "broll", {"spans": [span]})
+    if large:
+        prof.values["graphics.type"] = {"where": "key"}
+        write_artifact(ctx.w("type.json"), "type", type_doc(large, said))
     sf.write(ctx.w("voice.wav"), np.zeros(16000 * 14, np.float32), 16000)
     captions(ctx)
     ass = ctx.w("captions.ass")
@@ -445,6 +459,42 @@ def test_over_a_chart_the_caption_moves_to_a_free_place_and_keeps_its_highlight(
     assert cj["placement"]["data_lifted"] == 1
     assert ink(shot, over["box"], cc.rgb_of(GOLD)) > 1000  # one gold word on the dark ground
     assert {g: r.gates[g] for g in GATES} == dict.fromkeys(GATES, True), r.info
+
+
+@needs_ocr
+@pytest.mark.parametrize(
+    ("words", "until", "slot"),
+    [((0, 1), 330, "bottom"), ((0, 1), 311, "top"), ((2, 3), 345, "top")],
+    ids=["still up", "gone before the caption", "the caption's own words"],
+)
+def test_no_caption_is_printed_across_the_large_spoken_words(tmp_path, words, until, slot):
+    """The sentence before stands there as large type while the next caption begins. The caption's own large words are no
+    obstacle: its line shows only when they are gone."""
+    box = [0.07, 0.09, 0.86, 0.46]
+    chart = bars([0.42, 0.5, 0.4, 0.45, 0.55, 0.4])
+    cj, _shot, r = run_stage(tmp_path, chart, large=[(*words, 300, until, box)])
+    over = cj["placement"]["cues"][1]
+    assert over["slot"] == slot, over
+    assert ("large spoken words" in over["slot_why"]) == (slot == "bottom")
+    assert (over["box"][1] < box[1] + box[3]) == (slot == "top")
+    if words == (2, 3):  # no line while its words are shown large
+        assert [10.0, 11.5] == pytest.approx([min(a for a, _ in cj["aside"]), max(b for _, b in cj["aside"])], abs=0.5)
+    assert r.gates["caption_band"] is True and r.gates["caption_broll_text"] is True, r.info
+
+
+def test_the_large_words_that_a_line_meets_are_found():
+    from rushes.stages.captions import large_boxes
+
+    spans, frames = [(0, 1), (2, 4), None], [(0, 30, []), (40, 80, []), (82, 120, [])]
+    group = lambda w0, w1, f0, f1: {"w0": w0, "w1": w1, "f0": f0, "f1": f1, "box": [w0]}  # noqa: E731
+    meets = lambda k, g, tails=(): bool(large_boxes(k, spans, frames, dict(tails), [g], 2))  # noqa: E731
+    before = group(0, 1, 5, 45)
+    assert not meets(0, before) and meets(1, before) and not meets(2, before)
+    assert not meets(1, group(0, 1, 5, 40)) and not meets(1, group(4, 9, 50, 60))  # gone in time; its own words
+    assert meets(1, group(9, 9, 81, 90)) and not meets(1, group(9, 9, 82, 90))  # it may last until the next one starts
+    assert meets(2, group(5, 6, 82, 90))  # a line changed by hand has no words of its own: it does not step aside
+    ends = group(0, 1, 5, 36)  # the end of the first line, over the next picture, stands where the second one goes
+    assert not meets(1, ends) and meets(1, ends, {0: (30, 38)}) and not meets(1, ends, {0: (36, 38)})
 
 
 @needs_ocr

@@ -8,7 +8,7 @@ still covers the clip's text.
 So the captions stage reads the text in the lower part of each B-roll clip (OCR of a few frames, ``span_text``) and,
 for every B-roll span whose text meets the captions' columns, raises the baseline of every cue over that span just
 enough to clear it (``lift_for_text``). One baseline per span, so the captions do not jump while the clip plays; never
-higher than ``MAX_LIFT`` above the default and never into an overlay. When something else of the clip is under the cues
+higher than ``MAX_LIFT`` above the default and never into an overlay or large spoken words. When something else of the clip is under the cues
 there (a headline, a drawing, a face), they go to the first place, higher up or at the top of the frame
 (``TOP_BASELINE``, #433), where the clip surely shows nothing (``rushes.broll_room``); with no such place they stay on
 that baseline, or at the bottom, and carry a warning. Without an OCR engine nothing moves and
@@ -180,7 +180,8 @@ def lift_for_text(
 
     The *usual* place comes first: where they are, or one baseline per span just above the text ``usual_text`` in their
     columns (small type in the lower part of the clip, ``text`` when not given), at most ``MAX_LIFT`` up and clear of
-    every ``overlays(t0, t1)`` box. A cue over two spans takes the higher one. When something is known to be under a cue
+    every ``overlays(t0, t1)`` box and of the spoken words that stand there as large type meanwhile (a cue's ``large``:
+    their boxes). A cue over two spans takes the higher one. When something is known to be under a cue
     there (any ``text``, headlines included; what a data clip draws, ``drawn(k)``: the mask of
     ``caption_colour.drawn_part``, None for any other clip; for raised cues a figure
     on a plain ground or a face too, ``clips``), the span's
@@ -202,9 +203,13 @@ def lift_for_text(
     def at(p: dict, base: float) -> Box:
         return cue_box(p, base, cfg, W, H, float(p.get("cx", 0.5)))
 
-    def blocked(p: dict, base: float) -> bool:  # by an overlay or the edge of the frame (where ``cue_box`` cuts a box)
+    def on_large(p: dict, base: float) -> bool:  # with the room all text gets: letters reach out of their box
+        return covers_text(at(p, base), p.get("large") or ())
+
+    def blocked(p: dict, base: float) -> bool:  # by an overlay, large type or the edge of the frame (``cue_box`` cuts there)
         above = 0.5 - at(p, 0.5)[1]
-        return base - above < EDGE_ROOM or any(intersection(at(p, base), o) > EPS for o in overlays(*times(p)))
+        on_card = any(intersection(at(p, base), o) > EPS for o in overlays(*times(p)))
+        return base - above < EDGE_ROOM or on_card or on_large(p, base)
 
     def lifts(boxes: dict[int, list[Box]]) -> dict[int, float]:  # span -> the baseline its text asks for
         got = {k: _lift_over([p for p, ks in zip(placed, shown) if k in ks], boxes.get(k, []), default) for k in text}
@@ -239,6 +244,8 @@ def lift_for_text(
     def closed(i: int, base: float, known: Callable[[int], list[Box]]) -> str:
         """Why a place above the usual one is not surely clear for cue ``i``, in words for the top; "" when it is."""
         p, ks, box = placed[i], shown[i], at(placed[i], base)
+        if on_large(p, base):
+            return "the large spoken words are there"
         if base >= float(p["baseline"]) - EPS or blocked(p, base):
             return "there is no room at the top"
         if any(covers_text(box, known(k)) for k in ks):

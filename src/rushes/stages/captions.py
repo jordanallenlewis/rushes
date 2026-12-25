@@ -2312,6 +2312,25 @@ def _large_words(ctx: Ctx) -> list[dict]:
     return list((load(ctx) or {}).get("groups") or [])
 
 
+def _shown_large(own: Sequence[int] | None, group: dict) -> bool:
+    """Whether the large type ``group`` shows words of the cue with the source words ``own`` (first, last): the burned line
+    steps aside for it (`step_aside`), so the two never stand there together."""
+    return own is not None and own[0] <= group["w1"] and group["w0"] <= own[1]
+
+
+def large_boxes(
+    k: int, spans: Sequence, frames: Sequence[Sequence], tails: dict[int, tuple[int, int]], groups: list[dict], gap: int
+) -> list[list[float]]:
+    """Where large type stands while the line of cue ``k`` shows, or the end of the line before, which runs on over the next
+    picture in the place of cue ``k`` (``tails``: `picture_tails`). A line may last until the next one starts (``gap``)."""
+    f0, f1 = frames[k][:2]
+    if k + 1 < len(frames) and frames[k + 1][0] - f1 <= gap:
+        f1 = frames[k + 1][0]
+    a, b = tails.get(k - 1, (0, 0))
+    seen = lambda g, x, y: g["f0"] < y and x < g["f1"]  # noqa: E731
+    return [g["box"] for g in groups if seen(g, f0, f1) and not _shown_large(spans[k], g) or seen(g, a, b)]
+
+
 def step_aside(
     subs: pysubs2.SSAFile, spans: Sequence, frames: Sequence[Sequence], groups: list[dict], fps: float
 ) -> list[list[float]]:
@@ -2321,7 +2340,7 @@ def step_aside(
     without a line ([t0, t1] in seconds), for the record and qa."""
     gone: list[list[float]] = []
     for own, (f0, f1, *_) in zip(spans, frames):
-        mine = [g for g in groups if own is not None and own[0] <= g["w1"] and g["w0"] <= own[1]]
+        mine = [g for g in groups if _shown_large(own, g)]
         if not mine:
             continue
         start, end = frame_ms(f0, fps), frame_ms(f1, fps)
@@ -3014,6 +3033,11 @@ def captions(ctx: Ctx) -> None:
         if auto
         else None
     )
+    groups = _large_words(ctx)
+    if groups:
+        tails = picture_tails(chunks, rules, runtime, pictures, frs)
+        for k, p in enumerate(placed or []):
+            p["large"] = large_boxes(k, spans, frs, tails, groups, rules.gap_frames)
     # what the platforms draw over the top of an upright video (stated at 1080x1920)
     buttons = max((float(p.get("safe_top_px") or 0) for p in ctx.profile.platforms.values()), default=0.0) / 1920
     text_probe = _lift_for_broll_text(
@@ -3041,7 +3065,7 @@ def captions(ctx: Ctx) -> None:
     if n_plain := sum(p.get("highlight") == "plain" for p in placed or []):
         log(f"captions: {n_plain} cues keep the plain colour, their highlight is too close to the picture under it")
     subs = build_subs(chunks, cfg, W, H, placed, rules, runtime, pictures=pictures)
-    aside = step_aside(subs, spans, frs, _large_words(ctx), fps)
+    aside = step_aside(subs, spans, frs, groups, fps)
     subs.save(str(ctx.w("captions.ass")))
     plain = pysubs2.SSAFile()
     for ci, c in enumerate(chunks):
