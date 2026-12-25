@@ -995,6 +995,21 @@ def test_fit_short_inside_hold_clones_original_donor(tmp_path, monkeypatch):
     assert "trim=start_pts=44:end_pts=45,setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop=29" in graphs[0]
 
 
+@ffmpeg_only
+@pytest.mark.parametrize("mode", ["running", "off"])
+def test_a_short_without_captions_asks_ffmpeg_for_no_caption_filter(mode, tmp_path, monkeypatch):
+    """`captions.mode = "off"` is the way out that Rushes names for an ffmpeg without libass."""
+    from rushes.stages import shorts as shorts_mod
+
+    ctx = _take_ctx(tmp_path, fit="pad")
+    ctx.profile.values["captions.mode"] = mode
+    graphs = []
+    monkeypatch.setattr(shorts_mod, "encode", lambda _, graph, *args: graphs.append(graph))
+    monkeypatch.setattr(shorts_mod, "_check", lambda *_: None)
+    shorts_mod.render_fit(ctx, 1, 0.0, 6.0, ctx.w("mix.wav"))
+    assert ("ass=" in graphs[0]) == (mode == "running") and graphs[0].endswith("format=yuv420p[v]")
+
+
 # ---- screen + camera takes (#385): the speaker layer is the Short's base, not a crop of the screen ---------------------
 
 SCREEN = (20, 40, 200)  # the screen recording: flat blue, no face

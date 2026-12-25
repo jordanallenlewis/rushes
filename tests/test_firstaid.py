@@ -537,10 +537,14 @@ def test_a_run_stops_at_the_first_words_it_cannot_draw(said, ctx_factory, monkey
         ran.append("transcribe")
         write_artifact(ctx.w("words.json"), "words", [{"w": "hello", "t0": 0.0, "t1": 1.0, "i": 0}] if said else [])
 
+    def cut(ctx):
+        ran.append("cut")
+        ctx.w("cut.txt").write_text("x")
+
     stages = {
         "transcribe": pipeline.Stage("transcribe", transcribe, [], [], ["work/words.json"], "words"),
-        "cut": pipeline.Stage("cut", lambda ctx: ran.append("cut"), [], ["work/words.json"], [], "cut"),
-        "render": pipeline.Stage("render", lambda ctx: ran.append("render"), [], ["work/words.json"], [], "render"),
+        "cut": pipeline.Stage("cut", cut, [], ["work/words.json"], ["work/cut.txt"], "cut"),
+        "render": pipeline.Stage("render", lambda ctx: ran.append("render"), [], ["work/cut.txt"], [], "render"),
     }
     monkeypatch.setattr(pipeline, "load_stages", lambda: stages)
     ctx = ctx_factory()
@@ -550,6 +554,11 @@ def test_a_run_stops_at_the_first_words_it_cannot_draw(said, ctx_factory, monkey
     assert state["transcribe"]["status"] == "done" and ("cut" in ran) is not said
     if said:
         assert "cannot draw captions" in state["cut"]["error"]
+        ran.clear()
+        ctx._shared["no_caption_filter"] = True
+        assert not pipeline.run(ctx, only=list(stages)) and ran == []  # known from the start now: no step begins
+        again = pipeline.load_state(ctx)["stages"]["render"]
+        assert again["phase"] == "preflight" and "cannot draw captions" in again["error"]
 
 
 def test_a_project_that_is_there_is_judged_by_what_would_be_made(ctx_factory, tmp_path, monkeypatch):
