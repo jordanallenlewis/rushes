@@ -464,3 +464,28 @@ def test_a_few_corrections_and_a_ramp_of_many_agree_frame_by_frame():
         return subprocess.run(cmd, input=frame * n, capture_output=True, check=True).stdout
 
     assert run(0, 6) == run(0, 3) + run(3, 1) + run(4, 2)
+
+
+@pytest.mark.parametrize("skin", [(0.42, 0.25, 0.18), (0.22, 0.12, 0.075), (0.08, 0.04, 0.025)])
+@pytest.mark.parametrize("much", [1.6, 2.0])
+def test_a_blown_out_wall_is_told_for_every_skin(skin, much):
+    """A person with dark skin is never "too bright": the clothes tell it as well."""
+
+    def look(exposure):
+        light = dict(wall=(0.05, 0.045, 0.04), window=(0.74, 0.74, 0.74), skin=skin)
+
+        def of(name):
+            return 255 * np.clip(1.099 * np.power(np.array(light.get(name, LIGHT[name])) * exposure, 0.45) - 0.099, 0, 1)
+
+        return of
+
+    rec, _ = planned(film(look(1.0), look(much), (80, 120)), scenes=({"t": 8.0},))
+    assert "less clipping" in rec["reference_reason"]
+
+
+def test_a_rise_out_of_black_that_ends_in_a_cut_is_named():
+    rgb = cooler_window((130, 150, 170))
+    rgb = np.concatenate([np.repeat(rgb[:1], 80, axis=0), rgb[60:]]).astype(float)
+    rgb[:80] *= np.linspace(0, 1, 80)[:, None, None, None]
+    rec, _ = planned(np.rint(rgb).astype(np.uint8), scenes=({"t": 8.0},))
+    assert any(s["src1"] == 8.0 and "window" in s["differs"] for s in rec["steps"])

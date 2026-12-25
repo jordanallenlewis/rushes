@@ -32,8 +32,9 @@ from .artifacts import read_artifact, write_artifact
 from .caption_band import reserved
 from .contract import ERROR_KINDS, RushesError
 from .draft_held import DIR, HELD, draft_dir
+from .exposure_match import PLAIN
 from .fonts import BOLD, REGULAR, covering_font
-from .hardware import EncoderChoice, mezzanine_pix_fmt
+from .hardware import EncoderChoice
 from .media import audio_streams, count_frames, output_colour, probe, video_stream
 from .pipeline import Ctx, StageFailed, _edits_lock, _file_id, _run, load_state, run_lock, state_path
 from .profiles import Profile
@@ -305,7 +306,7 @@ def render_draft(dctx: Ctx) -> dict:
                 main_tail_clone=video_tail_clone_frames(ing, "main", fps),
                 cam_tail_clone=video_tail_clone_frames(ing, "cam", fps),
                 mark=watermark.chain(mark, plan["width"], plan["height"]) if (mark := watermark.from_ctx(dctx)) else None,
-                eight_bit=mezzanine_pix_fmt((video_stream(probe(ing["main"])) or {}).get("pix_fmt")) == "yuv420p",
+                eight_bit=(video_stream(probe(ing["main"])) or {}).get("pix_fmt") in PLAIN,
             )
             inputs = [["-i", ing["main"]]] + ([["-i", ing["cam"]]] if cam else [])
             edit_frames = sum(p.frames for p in pieces if p.frames > 0)

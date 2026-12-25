@@ -365,6 +365,7 @@ def window_path(
         cam_pre=list(plan.get("cam_pre") or []),
         match=exposure_match.timeline(plan, "main", pieces, fps),
         cam_match=exposure_match.timeline(plan, "cam", pieces, fps),
+        eight_bit=src_pix in exposure_match.PLAIN,
         fit=plan.get("fit", "pad"),
         cam=cam,
         pip=plan.get("pip") if cam else None,
@@ -664,7 +665,7 @@ def fast_path(ctx: Ctx, ing: dict, edl: dict, plan: dict, ass: Path | None, colo
         main_tail_clone=video_tail_clone_frames(ing, "main", fps),
         cam_tail_clone=video_tail_clone_frames(ing, "cam", fps),
         mark=watermark.chain(mark, plan["width"], plan["height"]) if (mark := watermark.from_ctx(ctx)) else None,
-        eight_bit=mezzanine_pix_fmt((video_stream(probe(ing["main"])) or {}).get("pix_fmt")) == "yuv420p",
+        eight_bit=(video_stream(probe(ing["main"])) or {}).get("pix_fmt") in exposure_match.PLAIN,
     )
     frames = sum(p.frames for p in pieces if p.frames > 0)
     with ctx.events.piece(piece=None, pieces=None, before=0, frames=frames, total=frames):  # one long encode

@@ -71,6 +71,7 @@ class WindowSources:
     cam_pre: list[str] = field(default_factory=list)  # the measured grade for the semantic camera role
     match: list[tuple] = field(default_factory=list)
     cam_match: list[tuple] = field(default_factory=list)
+    eight_bit: bool = False  # the main recording is plain 8-bit 4:2:0 (``exposure_match.PLAIN``)
     fit: str = "pad"
     cam: list[tuple[int, Source]] | None = None
     pip: dict | None = None
@@ -375,7 +376,7 @@ def compose_window(w: Window, sources: WindowSources, ass: Path | None, enc: Enc
             ";".join(
                 [
                     *head,
-                    f"[{last}]null{pre}{exposure_match.filters(S.match, at, frames, S.pix_fmt, eight_bit=S.pix_fmt == 'yuv420p')}{',' + mv if mv else ''}[pre]",
+                    f"[{last}]null{pre}{exposure_match.filters(S.match, at, frames, S.pix_fmt, eight_bit=S.eight_bit)}{',' + mv if mv else ''}[pre]",
                 ]
             )
             + ";"

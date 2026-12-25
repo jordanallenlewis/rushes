@@ -56,8 +56,11 @@ FADE = (0.95, 0.99)  # of the range: colour goes from whole to none between thes
 # yellow can be that bright by itself. A strong blue cannot: there it is a sky whose blue outran the range.
 PALE = (14, 28)
 COOL = (1, -1)  # the side of grey on which U (blue) and V (green and cyan) are cool
+PLAIN = ("yuv420p", "yuvj420p", "nv12")  # what a recording must be for that: nothing is lost before the table
 ONE_TABLE = 4  # corrections in one graph that get a table of their own; more of them (a ramp) share the fade
 FULL = 0.25  # stops: a smaller correction takes less colour, in quarters, so a ramp ends without a jump
+TOP = 238  # brightest channel (8 bit) of the brightest twentieth beside the white areas: above it the clothes are lost too,
+# whatever the skin
 LIT = 155  # a person brighter than this (face and chest, video-range codes) says that a white area was lost to the exposure
 DIMMED = 1.08  # a smaller even gain is inside the dead band of the planner; the curve handles it
 EVEN = 0.08  # how far the subject, the room and the spread may differ from one common gain
@@ -155,7 +158,8 @@ def _beside(
     row: list, cells: np.ndarray, lost: np.ndarray, window: np.ndarray, without: np.ndarray, box: list | None, face_room: float
 ) -> float | None:
     """Measure the room of ``row`` again on the places that are the same in every part, and the places that are
-    blown out in one of them by themselves. Returns the clipped share without the windows, if there are any."""
+    blown out in one of them by themselves. Returns the clipped share without the windows, if there are any
+    and nothing beside them is too bright."""
     y = _luma(cells)
     extra = [0.0, 0.0, 0.0, row[1 + FIELDS.index("headroom")], 0.0]
     side = np.zeros_like(window)
@@ -176,7 +180,9 @@ def _beside(
         rest[window] = 255  # already white: no lift takes anything from it
         extra[3] = min(face_room, headroom(rest, y, None, _table()))
     row[1 + LEVELS :] = [round(v, 3) for v in extra]
-    return round(float(((y >= 253) & ~window).mean()), 3) if window.any() else None
+    if not window.any() or np.percentile(cells.max(axis=2)[~lost], 95) >= TOP:
+        return None
+    return round(float(((y >= 253) & ~window).mean()), 3)
 
 
 def _structure(y: np.ndarray) -> np.ndarray:
@@ -321,7 +327,15 @@ def _reference(values: np.ndarray, weights: np.ndarray) -> tuple[np.ndarray, str
         candidates.append((seconds, i, float(np.average(clip[near], weights=duration[near]))))
     best = max(candidates)
     reason = "most recorded seconds"
-    alternatives = [c for c in candidates if c[2] + 0.05 < best[2] and c[0] >= min(1, weights.sum() * 0.1)]
+
+    def steady(i: int) -> bool:
+        """A light on its way only passes through this look; nothing can be matched to that."""
+        own = values[(np.max(abs(bins - bins[i]), axis=1) <= 2)[inverse.ravel()]][:, :2]
+        part = max(1, len(own) // 4)
+        return bool(np.max(abs(np.median(own[-part:], axis=0) - np.median(own[:part], axis=0)) / TOLERANCE[:2]) <= 0.8)
+
+    enough = min(1, weights.sum() * 0.1)
+    alternatives = [c for c in candidates if c[2] + 0.05 < best[2] and c[0] >= enough and steady(c[1])]
     if alternatives:
         best = max(alternatives)
         reason = "less clipping than the dominant look"
@@ -606,9 +620,9 @@ def plan_match(
 
 
 def _fades(levels: list[np.ndarray], seconds: list[float]) -> list[bool]:
-    """Which of these neighbouring stretches (person and room per sample) belong to a fade from or to black: it is not
+    """Which of these neighbouring stretches (person, room and window per sample) belong to a fade from or to black: it is not
     always one straight line, so what goes on changing beside such a stretch belongs to it."""
-    ends = [(x[0].max(), x[-1].max()) for x in levels]
+    ends = [(x[0, :2].max(), x[-1, :2].max()) for x in levels]
     # The last bit of one can be too short to change. A part that stays dark for longer is no fade.
     out = [min(e) < BLACK and (abs(e[0] - e[1]) > MOVING or t < 1) for e, t in zip(ends, seconds, strict=True)]
     dark = [max(e) < BLACK and not fade for e, fade in zip(ends, out, strict=True)]
@@ -617,6 +631,19 @@ def _fades(levels: list[np.ndarray], seconds: list[float]) -> list[bool]:
         out[k] |= out[k - 1] and ends[k - 1][0] <= ends[k - 1][1] < ends[k][1] - TOLERANCE[0]
     for k in range(len(out) - 2, -1, -1):  # into black
         out[k] |= out[k + 1] and ends[k][0] - TOLERANCE[0] > ends[k + 1][0] >= ends[k + 1][1]
+    # Where it meets another light at a cut it is a step after all, with everything that leads up to it.
+    every, at = np.concatenate(levels), np.cumsum([len(x) for x in levels])
+    change = abs(np.diff(every, axis=0)).max(axis=1)  # change[i]: from sample i to the next
+    for k in range(1, len(levels)):
+        if out[k - 1] == out[k]:
+            continue
+        i = at[k - 1]
+        near = np.sort(change[max(0, i - 3) : i + 2])  # a cut is one change alone, a sample or so beside the end of the line
+        if near.size > 2 and near[-1] > 2 * near[-2] + TOLERANCE[1]:
+            for j in range(k - 1, -1, -1) if out[k - 1] else range(k, len(out)):
+                if not out[j]:
+                    break
+                out[j] = False
     return [bool(x) for x in out]
 
 
@@ -735,7 +762,7 @@ def _plan_setup(
                     after={key: round(float(np.median([s[key] for s in corrected if key in s])), 3) for key in corrected[0]},
                 )
             )
-        parts = [raw[a:b, :2] for a, b in zip(boundaries, boundaries[1:])]
+        parts = [raw[a:b][:, [0, 1, LEVELS]] for a, b in zip(boundaries, boundaries[1:])]
         for stretch, moving in zip(stretches, _fades(parts, [s["src1"] - s["src0"] for s in stretches]), strict=True):
             stretch["moving"] = moving
         results.append(stretches)
@@ -776,7 +803,7 @@ def _steps(stretches: list[dict], setups: list[dict]) -> list[dict]:
             last = named[-1] if named else None
             if not what or span["src1"] <= 0:  # a camera that ran before the recording
                 continue
-            if last and abs(last["src1"] - span["src0"]) < 1e-3 and set(last["differs"]) == set(what):
+            if last and abs(last["src1"] - span["src0"]) < 1e-3 and set(last["differs"]) & set(what):
                 last["src1"] = float(span["src1"])
                 last["differs"] = max(last["differs"], what, key=lambda d: max(np.max(np.abs(x)) for x in d.values()))
             else:
@@ -1036,8 +1063,8 @@ def filters(
     spans: list[tuple], at: int, frames: int, pix: str | None = None, name: str = "light", eight_bit: bool = False
 ) -> str:
     """Filter suffix for a local frame counter, including the leading comma. ``pix`` is the format the graph works in;
-    ``name`` keeps the labels of two corrections in one graph apart. ``eight_bit``: the frames that arrive have no more,
-    so a few corrections take one table each instead of two."""
+    ``name`` keeps the labels of two corrections in one graph apart. ``eight_bit``: the recording is one of
+    ``PLAIN``, so a few corrections take one table each instead of two."""
     enabled: dict[tuple, list[str]] = {}
     for a, b, params in spans:
         lo, hi = max(0, a - at), min(frames, b - at)
@@ -1053,7 +1080,7 @@ def filters(
     def when(ranges: list[str]) -> str:
         return f":enable='{any_of(ranges)}'" if ranges else ""
 
-    if eight_bit and pix in ("yuv420p", "yuv422p", "yuv444p") and len(enabled) <= ONE_TABLE:
+    if eight_bit and pix == "yuv420p" and len(enabled) <= ONE_TABLE:
         return _fade(pix, name, [(_amount(params), when(ranges), params) for params, ranges in enabled.items()])
     faded: dict[float, list[str]] = {}
     for params, ranges in enabled.items():
