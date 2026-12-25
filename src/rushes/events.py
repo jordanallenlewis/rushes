@@ -2,8 +2,8 @@
 
 A run is ``run_start``, then per stage ``start``, any number of ``progress`` / ``preview`` / ``gate`` (and the agent-mind
 ``considering`` / ``decided`` pairs a stage reports about its choices), exactly one
-terminal event (``done`` with the cache outcome, or ``error`` with the kind and fix), and finally ``run_end``. The
-schema is ``data/schema/event.schema.json``, also served by ``rushes contract --json`` under ``events``.
+terminal event (``done`` with the cache outcome, ``error`` with the kind and fix, or ``held``: it waits for a person,
+nothing failed), and finally ``run_end``. The schema is ``data/schema/event.schema.json``, also served by ``rushes contract --json`` under ``events``.
 
 Stages run concurrently in a ``dag`` run (ADR 0020): their events interleave, each stage's events still lie between
 its ``start`` and its terminal event, and a stage may announce ``waiting`` (``waits_on``: the missing inputs, or the
@@ -77,7 +77,7 @@ def keep_previous(work: Path) -> Path | None:
         return None
 
 
-TERMINAL = ("done", "error")
+TERMINAL = ("done", "error", "held")
 IN_STAGE = ("progress", "preview", "gate", "frame", "device", "notice", "considering", "decided")
 NOTICE_KINDS = ("warning", "notice")
 MODES = ("serial", "dag")
@@ -264,6 +264,8 @@ class Events:
         self._kept: dict[str, int] = {}  # frames kept so far per stage in this run (the frame history)
         self._devices: set[tuple] = set()
         self._ended: set[str] = set()  # stages whose last message no longer holds (`end_message`)
+        self._errored: list[str] = []  # stages that failed in this run, in order
+        self._held: dict[str, dict] = {}  # stages that wait for a person -> what the ``held`` event said
 
     # ------------------------------------------------------------------------------------------------ transport
 
@@ -400,6 +402,7 @@ class Events:
             self._open, self._lane, self._last_progress, self._high = {}, {}, {}, {}
             self._last_event, self._last_fraction, self._last_message = {}, {}, {}
             self._last_frame, self._devices, self._kept, self._ended = {}, set(), {}, set()
+            self._errored, self._held = [], {}
             self._mode = mode
             self._unneeded = dict(unneeded or {})
             graph = {k: list(v) for k, v in deps.items()} if deps is not None else None
@@ -511,6 +514,7 @@ class Events:
                 return
             kind = kind if kind in ERROR_KINDS else "internal"
             lane = self._lane.get(s)
+            self._errored.append(s)
             self.emit(
                 "error",
                 s,
@@ -524,6 +528,29 @@ class Events:
                 reportable=reportable or None,
                 failed_checks=failed_checks,
             )
+
+    def held(self, waits_for: str, message: str, fix: str = "", *, group: str | None = None, stage: str | None = None) -> None:
+        """The stage's terminal ``held``: it did not start because a person decides first. ``waits_for`` is ``signoff``
+        (``group``: the sign-off that comes next) or ``storyboard``; nothing failed."""
+        with self._lock:
+            s = self._current(stage)
+            if s is None:
+                return
+            said = {"waits_for": waits_for, "group": group, "message": message, "fix": fix}
+            self._held[s] = said
+            lane = self._lane.get(s)
+            self.emit("held", s, **said, secs=self._close(s), lane=lane)
+
+    def really_failed(self, stage: str | None) -> str | None:
+        """``stage`` ended a run early. When it only waits for a person and another stage failed, that other one."""
+        with self._lock:
+            return self._errored[0] if stage in self._held and self._errored else stage
+
+    def waits_for(self, stage: str | None) -> dict | None:
+        """What a person has to do before ``stage`` starts (``waits_for``, and ``group`` for a sign-off), or None."""
+        with self._lock:
+            said = self._held.get(stage or "")
+            return {k: said[k] for k in ("waits_for", "group") if said[k]} if said else None
 
     def abort(self, exc: BaseException) -> None:
         """An exception left the runner while stages were open: give every open stage its ``error`` event."""
@@ -543,6 +570,8 @@ class Events:
                 return
             for s in list(self._open):
                 self.error("internal", f"{s} never finished", stage=s)
+            if not ok and failed in self._held and not self._errored:  # it waits for a person: nothing failed
+                fields, failed = {**self._held[failed], **fields}, None
             self.emit("run_end", None, ok=ok, failed=None if ok else failed, secs=self._secs(self._t_run), **fields)
             self._run = None
             if self._work:
@@ -979,7 +1008,8 @@ def check_sequence(events: list[dict]) -> list[str]:
     """Problems with one run's events (empty: well formed). Every event validates; ``run_start`` first, ``run_end``
     last, one run id, ``seq`` 0, 1, 2 ...; each stage starts at most once and has exactly one terminal event;
     ``progress`` / ``preview`` / ``gate`` only inside their open stage, ``waiting`` only before it starts; ``run_end.ok``
-    is false exactly when a stage errored, and then names one that did.
+    is false exactly when a stage errored or was held. It names one that errored in ``failed``, else what the run waits
+    for in ``waits_for``.
 
     Serial runs (``mode`` absent or ``serial``): stages never overlap and start in ``run_start.stages`` order. ``dag``
     runs (ADR 0020): stages may overlap, and a stage starts only after every stage ``run_start.deps`` lists for it has
@@ -1006,6 +1036,7 @@ def check_sequence(events: list[dict]) -> list[str]:
     started: list[str] = []
     ended: set[str] = set()
     errored: list[str] = []
+    held: list[str] = []
     for i, e in enumerate(events[1:-1], 1):
         t, s = e.get("type"), e.get("stage")
         if t in ("run_start", "run_end"):
@@ -1029,6 +1060,8 @@ def check_sequence(events: list[dict]) -> list[str]:
             if t in TERMINAL and s in open_:
                 if t == "error":
                     errored.append(s)
+                elif t == "held":
+                    held.append(s)
                 open_.remove(s)
                 ended.add(s)
     for s in open_:
@@ -1041,10 +1074,14 @@ def check_sequence(events: list[dict]) -> list[str]:
     end = events[-1]
     if end.get("type") == "run_end":
         all_ran = sorted(started) == sorted(planned) if dag else started == planned
-        if end.get("ok") and (errored or not all_ran):
+        if end.get("ok") and (errored or held or not all_ran):
             out.append("run_end ok although a stage errored or did not run")
         if errored and (end.get("ok") or end.get("failed") not in (errored if dag else errored[-1:])):
             out.append(f"run_end does not report the failed stage {errored[-1]}")
+        if held and not errored and (end.get("failed") or not end.get("waits_for")):
+            out.append(f"run_end does not say what {held[-1]} waits for")
+        if end.get("waits_for") and (errored or not held):
+            out.append("run_end waits for a person although no stage was held, or one failed")
     return out
 
 

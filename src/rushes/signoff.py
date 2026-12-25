@@ -2,7 +2,8 @@
 
 Each sign-off records the stage keys (``state.json``) of the stages it approves. A later change re-keys the stages it
 touches (keys cascade through the files a stage reads), so a sign-off goes stale exactly when one of its own stages'
-keys changed; the others stay signed. With ``review.signoff = true`` the runner refuses to start the render (the
+keys changed; the others stay signed. A change in ``edits.json`` that no run has made yet comes first (``waiting``): the
+steps it touches run, then the sign-off asks about their result. With ``review.signoff = true`` the runner refuses to start the render (the
 final, expensive pass) until all three are signed for the current keys; ``rushes run --no-signoff`` overrides it.
 Each sign-off says who signed: a ``person`` or an ``agent``, which may only where ``agent_rights`` lets it.
 
@@ -14,6 +15,7 @@ when they exist and reports a change, but they never hold the render that produc
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Collection
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -83,10 +85,36 @@ def fingerprints(stages: dict) -> dict[str, str | None]:
     return out
 
 
-def _one(rec: dict | None, group: str, fps: dict) -> dict:
+def waiting(ctx: Ctx) -> set[str]:
+    """The grouped stages that the next run makes again because ``edits.json`` changed since they ran: the ones that read
+    the change, and every one after them. A stage finished by an older Rushes says nothing about its edits: not known, so
+    it is not among them."""
+    from .pipeline import STAGE_NAMES, edits_asked, load_stages, load_state, stage_graph  # noqa: PLC0415
+
+    stages, records = load_stages(), load_state(ctx)["stages"]
+    direct = {
+        n
+        for n, r in records.items()
+        if n in stages and r.get("status") == "done" and r.get("edits") and r["edits"] != edits_asked(ctx, stages[n])
+    }
+    if not direct:
+        return set()
+    graph, again = stage_graph(ctx.profile, stages), set(direct)
+    for n in STAGE_NAMES:  # in this order every stage comes after what it uses
+        if graph[n] & again:
+            again.add(n)
+    return (again & {n for g in ORDER for n in GROUPS[g]}) - set(ctx.p("stages.skip") or [])
+
+
+def _one(rec: dict | None, group: str, fps: dict, waits: Collection[str]) -> dict:
     stages = GROUPS[group]
     missing = [n for n in stages if fps.get(n) is None]
-    row: dict[str, Any] = {"group": group, "stages": list(stages), "missing": missing}
+    row: dict[str, Any] = {
+        "group": group,
+        "stages": list(stages),
+        "missing": missing,
+        "waiting": [n for n in stages if n in waits],
+    }
     if not rec:
         return {**row, "state": "unsigned", "changed": [], "drafts_changed": [], "at": None, "by": None, "note": "", "sample": ""}
     signed = rec.get("stages") or {}
@@ -105,14 +133,15 @@ def _one(rec: dict | None, group: str, fps: dict) -> dict:
     }
 
 
-def group_status(doc: dict, fps: dict) -> list[dict]:
+def group_status(doc: dict, fps: dict, waits: Collection[str] = ()) -> list[dict]:
     """Per group, in order: ``state`` unsigned | signed | stale, the ``changed`` stages, ``missing`` (no fingerprint
-    yet), ``drafts_changed`` and ``can_sign`` (members all have fingerprints and every earlier group is signed)."""
+    yet), ``waiting`` (made again by the next run, of ``waits``), ``drafts_changed`` and ``can_sign`` (members all have
+    fingerprints, nothing waits here or in an earlier group, and every earlier group is signed)."""
     rows, earlier_ok = [], True
     for g in ORDER:
-        r = _one((doc.get("signoffs") or {}).get(g), g, fps)
-        r["can_sign"] = earlier_ok and not r["missing"]
-        earlier_ok = earlier_ok and r["state"] == "signed"
+        r = _one((doc.get("signoffs") or {}).get(g), g, fps, waits)
+        r["can_sign"] = earlier_ok and not r["missing"] and not r["waiting"]
+        earlier_ok = earlier_ok and r["state"] == "signed" and not r["waiting"]
         rows.append(r)
     return rows
 
@@ -128,14 +157,22 @@ def sign(
     review_pack: str | None = None,
     run_args: str = "<take>",
     by: str = "person",
+    waits: Collection[str] = (),
 ) -> dict:
     """Record ``group`` as signed for the current fingerprints (pure: returns the new record). Usage errors: an unknown
-    group, an earlier group not signed for the current fingerprints, a member stage that has not run."""
+    group, an earlier group not signed for the current fingerprints, a member stage that has not run, and a stage up to
+    this group that a change makes again (``waits``)."""
     if group not in GROUPS:
         raise RushesError(
             "usage", f"unknown sign-off {group!r}; sign-offs: {', '.join(ORDER)}", fix="rushes signoff cut|look|package"
         )
-    rows = {r["group"]: r for r in group_status(doc, fps)}
+    rows = {r["group"]: r for r in group_status(doc, fps, waits)}
+    if again := [n for g in ORDER[: ORDER.index(group) + 1] for n in rows[g]["waiting"]]:
+        raise RushesError(
+            "usage",
+            f"your changes are not in the edit yet: {', '.join(again)} will be made again, so {group} cannot be signed yet",
+            fix=f"rushes run {run_args} --to {again[-1]}, review it, then sign",
+        )
     for g in ORDER[: ORDER.index(group)]:
         if rows[g]["state"] != "signed":
             why = "not signed" if rows[g]["state"] == "unsigned" else f"stale ({', '.join(rows[g]['changed'])} changed)"

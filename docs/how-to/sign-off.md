@@ -27,8 +27,9 @@ rushes signoff package my-take --profile talking-head
 rushes run my-take --profile talking-head                  # the render starts
 ```
 
-Run `rushes run` straight away instead and it stops at the render with `gate_failed` (exit 1); the message names
-each sign-off that is missing or stale and the fix names the next command. The render is then `held` in
+Run `rushes run` straight away instead and it stops at the render with `gate_failed` (exit 1). That is no failure: its
+events end with `held` and `waits_for: "signoff"` ([events](../reference/events.md#a-run-that-waits-for-a-person)), and the
+studio says what it waits for. The message names each sign-off that is missing or stale and the fix names the next command. The render is then `held` in
 `rushes status`: it keeps the stage key of the master already on disk (if any), so nothing about that master is
 forgotten, but `rushes publish` refuses while the render is held, because the current inputs no longer match it.
 `rushes run --no-signoff` renders anyway and writes a note in `state.json` saying whether the gate would have held the
@@ -46,7 +47,7 @@ render gate: on (review.signoff)
 
 Every command takes `--json` and answers with the v1 envelope; `data` holds `path`, `enforced`, `signed` (the
 group just signed, or null) and `groups`, one entry per sign-off with `state` (`unsigned`, `signed`, `stale`),
-`changed`, `missing`, `drafts_changed`, `can_sign`, `at`, `note` and `sample`.
+`changed`, `missing`, `waiting`, `drafts_changed`, `can_sign`, `at`, `note` and `sample`.
 
 ## What each sign-off covers
 
@@ -80,9 +81,13 @@ later follow-up, and whether any built-in profile turns sign-off on is decided a
   through the files stages read, so a changed cut also re-keys the picture and caption stages that read the EDL, and
   all three re-open: the pieces themselves changed.
 - **The gate checks a render that would run.** A cached master is not re-checked; a render whose inputs changed is.
-- **You approve the last run, not pending edits.** Signing records the keys in `state.json`: the stages as they last
-  ran. A profile change (`--set`, an edited profile file) or an edited `edits.json` that has not been run yet is not
-  part of what you sign; the next run re-keys the stages it touches and those sign-offs go stale then.
+- **Your changes come first.** When `edits.json` changed since the stages of a sign-off ran, those stages are listed as
+  `waiting` and the sign-off (and every later one) is refused: run first, then sign the result. The studio offers the
+  build instead of the sign-off. Stages finished by an older Rushes do not say which edits they were made with, so
+  nothing waits for them until they run again.
+- **Style changes are not looked for.** Signing records the keys in `state.json`: the stages as they last ran. A profile
+  change (`--set`, an edited profile file) that has not been run yet is not part of what you sign; the next run re-keys
+  the stages it touches and those sign-offs go stale then.
 
 ## After the last sign-off
 

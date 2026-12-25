@@ -238,3 +238,68 @@ def test_two_pages_never_replace_each_others_review_choices(tmp_path):
     assert now["rev"] == mine.json()["data"]["rev"] and now["notes"][0]["text"] == "mine"
     assert note("theirs", now["rev"]).status_code == 200
     assert note("a page of an older studio", None).status_code == 200  # it sends no rev: as before
+
+
+# ------------------------------------------------------------------------------------------------- the Shorts (#1074)
+SHORTS = "/api/takes/harbour/shorts"
+
+
+def _cut(take):
+    """A cut of three sentences: 2 opens the video, 1 was left out."""
+    from rushes.artifacts import write_artifact
+    from rushes.stages.cut import timeline
+
+    work = take / "_rushes/talking-head/work"
+    write_artifact(
+        work / "sentences.json",
+        "sentences",
+        [{"id": i, "t0": 5.0 * i, "t1": 5.0 * i + 4, "text": f"Line {i}."} for i in range(3)],
+    )
+    pieces = [{"src0": 10.0, "src1": 14.0, "sids": [2]}, {"src0": 0.0, "src1": 4.0, "sids": [0]}]
+    edl = {"engine": "words", "fps": 30.0, "out_fps": 30.0, "source": "harbour.mov", "runtime": timeline(pieces, 30.0)}
+    edl |= {"pieces": pieces, "source_duration": 15.0, "cut_sentences": [1], "kept_sentences": [0, 2]}
+    write_artifact(work / "edl.json", "edl", edl | {"chapters": [], "reject": [], "warnings": []})
+
+
+def test_shorts_are_chosen_from_the_sentences_of_the_finished_video(client, take):
+    got = client.get(SHORTS).json()["data"]
+    assert got["sentences"] == got["chosen"] == [] and not got["changed"] and not got["off"], "nothing is cut yet"
+    _cut(take)
+    assert [p["id"] for p in client.get(SHORTS).json()["data"]["sentences"]] == [2, 0]
+    r = client.post(SHORTS, json={"shorts": [{"from": 2, "to": 0}, {"from": 1, "to": 1}]})
+    got = r.json()["data"]
+    assert r.status_code == 200 and got["changed"] and got["written"]
+    assert got["chosen"][0]["text"] == "Line 2. Line 0." and "is not in the finished video" in got["chosen"][1]["message"]
+    assert on_disk(take)["shorts"] == [{"from": 2, "to": 0}, {"from": 1, "to": 1}] and on_disk(take)["cut"] == [1]
+    assert show(client)["changes"][-1]["say"] == "Chose 2 Shorts"
+    step(client, "undo")
+    assert client.get(SHORTS).json()["data"]["chosen"] == []
+
+
+def test_shorts_are_chosen_while_a_run_is_working(client, take):
+    _cut(take)
+    with EditsLock(take, shared=True):
+        got = client.post(SHORTS, json={"shorts": [{"from": 0, "to": 0}]}).json()["data"]
+        assert not got["written"] and got["chosen"][0]["text"] == "Line 0." and "shorts" not in on_disk(take)
+    assert show(client)["written"] and on_disk(take)["shorts"] == [{"from": 0, "to": 0}]
+
+
+@pytest.mark.parametrize("body", [{}, {"shorts": {}}, {"shorts": [{"from": 1}]}, {"shorts": [{"from": -1, "to": 2}]}, {"shorts": [{"from": True, "to": 2}]}, {"shorts": [], "run": True}])  # fmt: skip
+def test_a_choice_of_another_shape_is_refused(client, take, body):
+    assert client.post(SHORTS, json=body).status_code == 400
+    assert "shorts" not in on_disk(take)
+
+
+def test_shorts_from_the_command_line(client, take, capsys):
+    from rushes.cli import main
+
+    _cut(take)
+    assert main(["edits", "shorts", str(take), "2-0", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["data"]["chosen"][0]["text"] == "Line 2. Line 0."
+    assert main(["edits", "shorts", str(take)]) == 0
+    out = capsys.readouterr().out
+    assert "Line 2." in out and "Short 2-0: 8.0 s" in out and "The next run makes them." in out
+    assert main(["edits", "shorts", str(take), "two", "--json"]) == 2
+    capsys.readouterr()
+    assert main(["edits", "shorts", str(take), "auto", "--json"]) == 0
+    assert not on_disk(take).get("shorts")

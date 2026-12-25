@@ -755,3 +755,34 @@ def test_internal_error_keeps_the_innermost_traceback_frames(tmp_path, monkeypat
     tb = err["message"]
     assert "Traceback" in tb and "line" in tb and "in deep" in tb
     assert tb.index("raise IndexError") > tb.index("in deep")  # the raising line is there, after its frames
+
+
+# ------------------------------------------------------------------------------------------------ waiting for a person
+def test_a_real_failure_beside_a_held_stage_is_the_failure(tmp_path):
+    """The render waits for a sign-off while a stage beside it fails: the run failed, and it says at which one."""
+    ev, buf = _run_events(tmp_path)
+    ev.stage_start("ingest")
+    ev.held("signoff", "cut (not signed)", "rushes signoff cut", group="cut")
+    ev.stage_start("render")
+    ev.error("stage_failed", "no space left", stage="render")
+    assert ev.really_failed("ingest") == "render" and ev.waits_for("ingest") == {"waits_for": "signoff", "group": "cut"}
+    ev.end_run(False, "render")
+    got = _lines(buf)
+    assert got[-1]["failed"] == "render" and "waits_for" not in got[-1]
+    assert check_sequence(got) == []
+
+
+def test_check_sequence_knows_a_held_run(tmp_path):
+    ev, buf = _run_events(tmp_path)
+    ev.stage_start("ingest")
+    ev.held("storyboard", "The storyboard is waiting for your approval.", "rushes storyboard approve")
+    ev.end_run(False, "ingest")
+    got = _lines(buf)
+    assert check_sequence(got) == [] and got[-1]["waits_for"] == "storyboard" and "group" not in got[-1]
+    silent = [*got[:-1], {k: v for k, v in got[-1].items() if k != "waits_for"}]
+    assert any("does not say what ingest waits for" in p for p in check_sequence(silent))
+    assert any("ok although" in p for p in check_sequence([*got[:-1], {**got[-1], "ok": True}]))
+    with pytest.raises(RushesError):
+        validate({k: v for k, v in got[-2].items() if k != "waits_for"})
+    with pytest.raises(RushesError):  # a sign-off names its group
+        validate({**got[-2], "waits_for": "signoff"})

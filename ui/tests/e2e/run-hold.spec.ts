@@ -25,3 +25,28 @@ test('a held render signs the requested group before continuing', async ({ page 
   await sign;
   await run;
 });
+
+// #1076: the page never shows the end of the build that waited as a failure.
+test('after the last sign-off the page says that the build starts', async ({ page }) => {
+  let groups = ['signed', 'signed', 'unsigned'];
+  const status = () => ({ rushes_json: 1, command: 'signoff status', ok: true, error: null, warnings: [], data: { path: 'signoff.json', enforced: true, signed: null, groups: ['cut', 'look', 'package'].map((group, i) => ({ group, stages: ['captions'], missing: [], waiting: [], state: groups[i], changed: [], drafts_changed: [], at: null, note: '', sample: '', can_sign: true })) } });
+  await page.route(/\/signoff(\/package)?(\?|$)/, (route) => {
+    if (route.request().method() === 'POST') groups = ['signed', 'signed', 'signed'];
+    return route.fulfill({ json: status() });
+  });
+  await page.goto('#/take/sample-take/talking-head/run');
+  await page.getByRole('button', { name: 'More: cancel run, output folder, shortcuts' }).click();
+  await page.getByRole('menuitem', { name: /Run again|Run from the start/ }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Run again' }).click();
+  const title = page.locator('.status-strip h1');
+  await expect(title).toHaveText('Waiting for you to sign off the package', { timeout: 40_000 });
+  let go = () => {};
+  const asked = new Promise<void>((resolve) => (go = resolve));
+  await page.route(/\/api\/takes\/sample-take\/run/, async (route) => { await asked; await route.abort(); });
+  await page.getByRole('button', { name: 'Sign off the package' }).click();
+  await expect(title).toHaveText('Starting the run');
+  await expect(page.getByRole('button', { name: 'Try again' })).toHaveCount(0);
+  go(); // the build could not start: it can be started again, and nothing says that the video failed
+  await expect(title).toHaveText('Everything is signed off');
+  await expect(page.locator('.status-strip').getByRole('button', { name: 'Build' })).toBeVisible();
+});

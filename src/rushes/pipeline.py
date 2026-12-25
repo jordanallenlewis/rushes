@@ -43,7 +43,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 
 from . import lease, overlays, procs
-from .artifacts import read_artifact, stale_reason, validation_on, write_artifact
+from .artifacts import chosen_shorts, read_artifact, stale_reason, validation_on, write_artifact
 from .cache import RunLock, hashes_memo, read_text_shared, rush_hashes, stage_key
 from .contract import RushesError
 from .events import Events
@@ -604,8 +604,9 @@ def tool_fingerprint(tool: str | None) -> str | None:
 
 
 def stage_enabled(ctx: Ctx, st: Stage) -> bool:
-    """False when the profile switches the stage off (``<stage>.enabled = false``); stages without the key are on."""
-    return ctx.p(f"{st.name}.enabled", True) is not False
+    """False when the profile switches the stage off (``<stage>.enabled = false``); stages without the key are on, and so
+    are Shorts that somebody chose."""
+    return ctx.p(f"{st.name}.enabled", True) is not False or (st.name == "shorts" and bool(chosen_shorts(ctx.take)))
 
 
 def engine_in_use(ctx: Ctx, st: Stage) -> bool:
@@ -791,6 +792,20 @@ def edits_fp(p: Path, sections: tuple[str, ...] | None = None) -> str:
     if not view:
         return fhash([p.with_name(".none") / p.name])
     return "edits.json:" + hashlib.sha256(json.dumps(view, sort_keys=True).encode()).hexdigest()[:16]
+
+
+def edits_asked(ctx: Ctx, st: Stage) -> str:
+    """A digest of what the take's edits.json asks of ``st``: the sections it reads, and this video's own values of the
+    settings it reads. Recorded with a finished stage as ``edits``, so a reader can tell that a change is still waiting
+    (``rushes.signoff.waiting``) without computing a key."""
+    f = Path(ctx.take) / "edits.json"
+    try:
+        own = json.loads(read_text_shared(f)).get("profile") or {}
+        read = {k: v for k, v in own.items() if any(k == r or k.startswith(r + ".") for r in st.reads)}
+    except (OSError, ValueError, AttributeError):
+        read = {}
+    said = json.dumps([edits_fp(f, tuple(st.edits or ())), read], sort_keys=True)
+    return hashlib.sha256(said.encode()).hexdigest()[:16]
 
 
 _SOURCE = re.compile(rb'"source": "(?:[^"\\]|\\.)*"')
@@ -1054,6 +1069,8 @@ def mark(ctx: Ctx, name: str, status: str, **info: Any) -> None:
         if status == "done":
             for attr in ("error", "kind", "fix"):
                 s.pop(attr, None)
+            if name in REGISTRY:
+                s["edits"] = edits_asked(ctx, REGISTRY[name])
         s.update(status=status, at=now(), **info)
         st["history"].append(
             {"at": now(), "stage": name, "status": status, **{k: v for k, v in info.items() if k in ("note", "error")}}
@@ -1313,7 +1330,7 @@ def _storyboard_gate(ctx: Ctx, name: str) -> bool:
         before = old if old.get("status") == "done" else old.get("before")
         mark(ctx, name, "held", error=err.message, kind=err.kind, fix=err.fix, before=before)
         log(f"{name}: held: {err.message}")
-        ctx.events.error(err.kind, err.message, err.fix, title="The storyboard comes first", detail=err.message)
+        ctx.events.held("storyboard", err.message, err.fix)
         return False
     _unhold(ctx, name)
     return True
@@ -1342,6 +1359,7 @@ def _signoff_gate(ctx: Ctx) -> bool:
         return True
     mark(ctx, "render", "held", error=err.message, kind=err.kind, fix=err.fix)
     log(f"render: held: {err.message}")
+    ctx.events.held("signoff", err.message, err.fix, group=signoff.holding(ctx)[0]["group"])
     return False
 
 
@@ -2147,7 +2165,7 @@ def _run(
         plan.watch(back.extend)
     try:
         out = ex.run()
-        ctx.failed = out.failed
+        ctx.failed = ctx.events.really_failed(out.failed)
         ok = out.ok
         from . import job_report  # noqa: PLC0415
 

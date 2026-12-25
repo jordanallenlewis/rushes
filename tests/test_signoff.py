@@ -192,6 +192,26 @@ def test_gate_refuses_render_with_fix(tmp_path, monkeypatch):
     assert "rushes signoff look" in r["fix"] and "--no-signoff" in r["fix"]
 
 
+def _events(out) -> list[dict]:
+    return [json.loads(line) for line in (out / "work" / "events.ndjson").read_text().splitlines()]
+
+
+def test_a_build_that_waits_for_a_sign_off_is_no_error(tmp_path, monkeypatch):
+    """#1076: the events name the group the build waits for, and nothing in them reads as a failure."""
+    from rushes.events import check_sequence
+
+    ok, _, _ = _gated_run(tmp_path, monkeypatch, "review.signoff=true", sign=("cut",))
+    evs = _events(tmp_path / "run")
+    assert not ok and check_sequence(evs) == []
+    assert not [e for e in evs if e["type"] == "error"]
+    held, end = evs[-2:]
+    assert held["type"] == "held" and held["stage"] == "render"
+    assert end["type"] == "run_end" and end["ok"] is False and end["failed"] is None and "kind" not in end
+    for e in (held, end):
+        assert (e["waits_for"], e["group"]) == ("signoff", "look")
+        assert "look (not signed)" in e["message"] and "rushes signoff look" in e["fix"]
+
+
 def test_gate_passes_when_all_signed(tmp_path, monkeypatch):
     ok, calls, st = _gated_run(tmp_path, monkeypatch, "review.signoff=true", sign=signoff.ORDER)
     assert ok and calls == ["render"] and st["stages"]["render"]["status"] == "done"
@@ -299,6 +319,7 @@ def test_run_cli_refuses_then_renders_once_signed(tmp_path, monkeypatch, capsys)
     assert env["ok"] is False and env["error"]["kind"] == "gate_failed" and env["error"]["stage"] == "render"
     assert f"rushes signoff cut {take} --profile talking-head --out {out}" in env["error"]["fix"]
     assert env["data"]["stages"]["render"] == "held"
+    assert (env["data"]["waits_for"], env["data"]["group"]) == ("signoff", "cut")
     assert main(["status", str(take), "--out", str(out)]) == 0
     assert any(line.split()[:2] == ["render", "held"] for line in capsys.readouterr().out.splitlines())
     assert main([*run, "--no-signoff"]) == 0
@@ -347,6 +368,41 @@ def test_cut_change_stales_look_through_real_key_cascade(sample_run, capsys):
     assert rows["look"]["state"] == "stale" and "audio" in rows["look"]["changed"]
     assert "picture" not in rows["look"]["changed"]  # picture never reads the EDL: untouched by the cut
     assert rows["package"]["state"] == "signed"
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+def test_a_change_runs_before_the_sign_off_that_covers_it(sample_run, capsys):
+    """#1076: captions changed in edits.json and not made again yet: package waits for them, cut and look do not."""
+    from rushes.cli import main
+
+    from .conftest import SAMPLE_ARGS
+
+    loc = [str(sample_run.take), *SAMPLE_ARGS, "--out", str(sample_run.out), "--json"]
+
+    def rows() -> dict:
+        assert main(["signoff", "status", *loc]) == 0
+        return {r["group"]: r for r in _env(capsys)["data"]["groups"]}
+
+    capsys.readouterr()
+    assert not any(r["waiting"] for r in rows().values())
+    first = json.loads((sample_run.out / "work" / "words.json").read_text())["words"][0]
+    (sample_run.take / "edits.json").write_text(
+        json.dumps({"schema": "rushes.edits/2", "captions": [{"t": first["t0"], "text": "Something else"}]})
+    )
+    got = rows()
+    assert [got[g]["waiting"] for g in signoff.ORDER] == [[], [], ["captions"]]
+    for g in ("cut", "look"):
+        assert main(["signoff", g, *loc]) == 0
+        capsys.readouterr()
+    assert main(["signoff", "package", *loc]) == 2
+    err = _env(capsys)["error"]
+    assert "captions will be made again" in err["message"] and "--to captions" in err["fix"]
+    assert main(["run", *loc, "--to", "captions"]) == 0
+    capsys.readouterr()
+    got = rows()
+    assert got["package"]["waiting"] == [] and got["package"]["can_sign"] and got["look"]["state"] == "signed"
+    assert main(["signoff", "package", *loc]) == 0
+    capsys.readouterr()
 
 
 # ------------------------------------------------------------------------------------------------- the file

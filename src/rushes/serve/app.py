@@ -1422,6 +1422,16 @@ def build_app(cfg: Config) -> Starlette:
         t, run = run_dir(request.path_params["take"], prof)
         return _ok("edits step", await anyio.to_thread.run_sync(history_mod.step, t, run, prof, profile_dirs(), body, boards))
 
+    @handle("edits shorts")
+    async def shorts_ep(request: Request) -> Response:
+        """The Shorts a person chooses by their first and last sentence. No ``runs.hold``, as for a step."""
+        body = await _small_body(request) if request.method == "POST" else None
+        prof = profile_of(request.query_params.get("profile") or (body or {}).get("profile"))
+        t, run = run_dir(request.path_params["take"], prof)
+        for name in ("work/edl.json", "work/sentences.json", "out/shorts.json"):
+            in_run(run, name)
+        return _ok("edits shorts", await anyio.to_thread.run_sync(history_mod.shorts, t, run, prof, profile_dirs(), body))
+
     @handle("edits compare")
     async def edits_compare_ep(request: Request) -> Response:
         t, q = take_dir(request.path_params["take"]), request.query_params
@@ -2721,6 +2731,7 @@ def build_app(cfg: Config) -> Starlette:
         Route("/api/takes/{take}/edits", edits_step_ep, methods=["POST"]),
         Route("/api/takes/{take}/live", live_plan_ep, methods=["GET"]),
         Route("/api/takes/{take}/edits/compare", edits_compare_ep, methods=["GET"]),
+        Route("/api/takes/{take}/shorts", shorts_ep, methods=["GET", "POST"]),
         Route("/api/takes/{take}/storyboard/make", storyboard_make_ep, methods=["POST"]),
         Route("/api/takes/{take}/storyboard/approve", storyboard_approve_ep, methods=["POST"]),
         Route("/api/takes/{take}/data/{name}", data_ep),

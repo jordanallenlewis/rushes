@@ -146,6 +146,30 @@ describe('run summaries', () => {
     expect(stale.needsYou?.steps[0].state).toBe('stale');
   });
 
+  it('a build that waits for a sign-off is no failure, also once everything is signed (#1076)', () => {
+    seq = 0;
+    const said = { waits_for: 'signoff', group: 'look', message: 'look (not signed)', fix: 'sign off the look' };
+    const held = fold([start(['captions', 'render']), begin('render'), event('held', 'render', { ...said, secs: 0 }), end(false, null, said)]);
+    expect(held.stages.render).toMatchObject({ status: 'waiting', error: null });
+    const input = { ...baseInput(held), signoff: signoff(['signed', 'unsigned', 'unsigned']) };
+    expect(summarize(input)).toMatchObject({ kind: 'needs-you', failure: null, headline: 'Waiting for you to sign off the look', needsYou: { group: 'look', next: 'sign' } });
+    expect(summarize({ ...input, signoff: null }).needsYou).toMatchObject({ group: 'look', next: 'sign' });
+    const all = { ...input, signoff: signoff(['signed', 'signed', 'signed']) };
+    expect(summarize(all)).toMatchObject({ kind: 'needs-you', failure: null, headline: 'Everything is signed off', needsYou: { next: 'build' } });
+    expect(summarize({ ...all, starting: true })).toMatchObject({ kind: 'starting', failure: null, needsYou: null, headline: 'Starting the run' });
+  });
+
+  it('what a change makes again comes before the sign-off that covers it', () => {
+    seq = 0;
+    const said = { waits_for: 'signoff', group: 'package', message: '', fix: '' };
+    const held = fold([start(['render']), begin('render'), event('held', 'render', { ...said, secs: 0 }), end(false, null, said)]);
+    const status = signoff(['signed', 'signed', 'unsigned']);
+    status.groups[2].waiting = ['captions'];
+    expect(summarize({ ...baseInput(held), signoff: status })).toMatchObject({ kind: 'needs-you', headline: 'Your changes come first', needsYou: { group: null, next: 'build' } });
+    status.groups[2].waiting = [];
+    expect(summarize({ ...baseInput(held), signoff: status }).needsYou).toMatchObject({ group: 'package', next: 'sign' });
+  });
+
   it('a failure in this run outranks an older interruption, and a sign-off failure without status is still a failure', () => {
     seq = 0;
     const failed = fold([start(['qa']), begin('qa'), event('gate', 'qa', { gate: 'bokeh_halo_p90', ok: false, warn_only: false }), event('error', 'qa', { kind: 'quality', message: 'QA: The halo is too strong.', fix: 'lower' }), end(false, 'qa')]);
