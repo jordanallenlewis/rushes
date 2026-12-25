@@ -37,6 +37,21 @@ milestone ([ROADMAP.md](../ROADMAP.md)), then issue number.
 - [#850](https://github.com/jordanallenlewis/rushes/issues/850) edits: undo anything, in any order, and remake only what changed  
   _0.4.5: Shared styles; enhancement_  
   Every change in Rushes can be undone, at any time and in any order, and only the part it touches is made again.
+- [#1034](https://github.com/jordanallenlewis/rushes/issues/1034) Storyboard: a request in words changes the board (today: "There is no cut to edit")  
+  _0.4: Steer the edit; enhancement; area:ui_  
+  On the storyboard the agent's box says "Ask or request a change".
+- [#1045](https://github.com/jordanallenlewis/rushes/issues/1045) An update during a sign-off makes a Hands-on edit start over  
+  _0.4.5: Shared styles_  
+  In Hands-on mode an edit stops for the storyboard and three sign-offs, often for hours.
+- [#1047](https://github.com/jordanallenlewis/rushes/issues/1047) Spoken words as large type beside the speaker  
+  _0.4.5: Shared styles; enhancement_  
+  The words themselves carry the picture: the speaker on one side, the sentence building up beside them as it is spoken, with the word that m…
+- [#1048](https://github.com/jordanallenlewis/rushes/issues/1048) Explainer scenes drawn for the video, each picture growing out of the last  
+  _0.4.5: Shared styles; enhancement_  
+  When someone explains something, Rushes draws it: one continuous scene made for these words, where each new thing grows out of the last one.
+- [#1049](https://github.com/jordanallenlewis/rushes/issues/1049) Copy the look of a video you like, not only its rhythm  
+  _0.4.5: Shared styles; enhancement_  
+  Give Rushes one finished video whose look you want, and it edits your recording that way.
 - [#702](https://github.com/jordanallenlewis/rushes/issues/702) perf: skin, bokeh and thumbnail picture work on the GPU (local or remote), render on the fastest encoder  
   _0.5: Short-form action reels_  
   In the full-length interview run (8:19 master, 4K), the stages that use a GPU were fast and the stages on the CPU took most of the 6.5 hour…
@@ -52,6 +67,15 @@ milestone ([ROADMAP.md](../ROADMAP.md)), then issue number.
 - [#828](https://github.com/jordanallenlewis/rushes/issues/828) feat(profiles): a signed list of shared styles that works when the site is down  
   _0.4.5: Shared styles; enhancement; area:profiles_  
   Work package P12.
+- [#864](https://github.com/jordanallenlewis/rushes/issues/864) studio: the right bar is one conversation with the agent  
+  _0.4.5: Shared styles_  
+  The right bar of the studio is one conversation with the agent.
+- [#866](https://github.com/jordanallenlewis/rushes/issues/866) perf: use a paired computer's processor and GPU for every heavy stage  
+  _0.4.5: Shared styles_  
+  With a second computer paired, only its GPU is used, only for transcription, matting, skin and background blur, and it often waits for the…
+- [#870](https://github.com/jordanallenlewis/rushes/issues/870) feat(ai): prove every AI step keeps its editing skills for the whole run  
+  _0.4.5: Shared styles_  
+  Every AI step must work with the editing skills meant for it, all the way through a run.
 - [#895](https://github.com/jordanallenlewis/rushes/issues/895) Pairing: say what a computer is missing, and download it with one approval  
   _0.4.5: Shared styles; enhancement; area:workers_  
   After pairing, a computer can look ready while it lacks a model, a library or its graphics card support.
@@ -70,6 +94,63 @@ milestone ([ROADMAP.md](../ROADMAP.md)), then issue number.
 - [#910](https://github.com/jordanallenlewis/rushes/issues/910) Device mesh: pairing works in both directions  
   _0.4.5: Shared styles; enhancement_  
   Pairing two devices joins them.
+- [#987](https://github.com/jordanallenlewis/rushes/issues/987) studio: agent messages that only say "I found something worth checking"  
+  _0.4.5: Shared styles; bug; area:ui; area:agents_  
+  After a failed final check, the agent panel can list several entries that all say only "I found something worth checking.
+- [#993](https://github.com/jordanallenlewis/rushes/issues/993) Storyboard: an opening line without quiet before it is only noticed by the final check  
+  _0.4.5: Shared styles; bug_  
+  The storyboard accepts an opening line that follows the sentence before it almost without a pause (0.12 s in the case seen), and says nothi…
+- [#997](https://github.com/jordanallenlewis/rushes/issues/997) A broken-off sentence start stays in the video although the storyboard shows it clean  
+  _0.4.5: Shared styles; bug_  
+  The speaker starts a sentence, breaks off and starts again.
+- [#1016](https://github.com/jordanallenlewis/rushes/issues/1016) Storyboard: speech is missed, and the same recording gives different words each time  
+  _0.4.5: Shared styles; bug; area:tools_  
+  Making the storyboard of the same 64 s recording several times gives a different number of heard words each time: 111, 136 and 159.
+- [#1019](https://github.com/jordanallenlewis/rushes/issues/1019) Storyboard: the loud moment nobody talks over is left out and cannot be brought back  
+  _0.4.5: Shared styles; bug_  
+  A recording with a short spoken countdown and then 36 s of something loud that nobody comments on (a launch, a goal, a jump) gets a storybo…
+- [#1025](https://github.com/jordanallenlewis/rushes/issues/1025) Review: let people correct the words of a caption  
+  _0.4: Steer the edit; enhancement; area:captions; area:ui_  
+  What happens
+- [#1030](https://github.com/jordanallenlewis/rushes/issues/1030) Profiles: choosing how much it asks at first shows an error although it is saved  
+  _0.4: Steer the edit; bug; area:ui_  
+  Profiles, a profile of your own, Style, "How much it asks at first": choosing Hands-on saves the level (the profile's file gets [review] le…
+- [#1031](https://github.com/jordanallenlewis/rushes/issues/1031) Profiles: allow an AI service for one profile only, from the studio  
+  _0.4: Steer the edit; enhancement; area:ui_  
+  In a profile, the button AI services for this profile opens Settings, AI services.
+- [#1032](https://github.com/jordanallenlewis/rushes/issues/1032) Desktop app: offer the graphics filters, so skin and blur run on the computer's own card  
+  _0.4: Steer the edit; enhancement; area:tools_  
+  The desktop app installs without PyTorch, so "Smooth skin" and "Blur the background" cannot run on that computer's graphics card.
+- [#1033](https://github.com/jordanallenlewis/rushes/issues/1033) MCP: an agent can do the whole edit, from a new project to a signed-off result  
+  _0.4: Steer the edit; enhancement_  
+  An agent connected through rushes mcp should be able to take a video from raw footage to a finished edit the way a person does in the studi…
+- [#1061](https://github.com/jordanallenlewis/rushes/issues/1061) Review: cut a single word by clicking it  
+  _0.4.5: Shared styles_  
+  In Review a sentence can be rejected and the edge of a piece can be dragged, but a drag inside a sentence does nothing, and there is no way…
+- [#1062](https://github.com/jordanallenlewis/rushes/issues/1062) Hands-on: ask for the cut before the slow steps, with a picture to judge it  
+  _0.4.5: Shared styles_  
+  With the cut, picture and package sign-offs on, a run does the cut-out and the background blur first and asks for the cut afterwards.
+- [#1063](https://github.com/jordanallenlewis/rushes/issues/1063) Mark a video as containing generated pictures by itself  
+  _0.4.5: Shared styles_  
+  A film with pictures or clips made by Rushes still gets containsSyntheticMedia: false in its upload details, unless publish.synthetic_media…
+- [#1069](https://github.com/jordanallenlewis/rushes/issues/1069) Live player: chat changes, camera moves, captions, and edits planned outside the studio  
+  _0.4.5: Shared styles; enhancement_  
+  1066 plays the planned edit before the render and shows most changes at once.
+- [#1070](https://github.com/jordanallenlewis/rushes/issues/1070) The bundled sample fails two final checks with the default settings  
+  _0.4.5: Shared styles; bug_  
+  The bundled sample recording fails two final checks when it is edited with no changes at all: frozen_under_speech and edges_clean.
+- [#1073](https://github.com/jordanallenlewis/rushes/issues/1073) Thumbnails: never build one on a broken frame or on a moment the edit left out  
+  _0.4.5: Shared styles; bug_  
+  In a real edit one of the three thumbnails was built on a broken frame: the source recording has a short glitch effect between two of its s…
+- [#1074](https://github.com/jordanallenlewis/rushes/issues/1074) The Short you choose in edits.json is ignored  
+  _0.4.5: Shared styles; bug_  
+  What happens
+- [#1077](https://github.com/jordanallenlewis/rushes/issues/1077) A small change waits for all thumbnails before the video renders  
+  _0.4.5: Shared styles; bug_  
+  What happens
+- [#1080](https://github.com/jordanallenlewis/rushes/issues/1080) Generated music with long silent parts is used as it is, so the music stops before the end  
+  _0.4.5: Shared styles; bug_  
+  What happens
 - [#147](https://github.com/jordanallenlewis/rushes/issues/147) Skin and background blur should use a free GPU worker instead of only the local CPU  
   _0.5: Short-form action reels; enhancement_  
   What happens
@@ -115,12 +196,6 @@ milestone ([ROADMAP.md](../ROADMAP.md)), then issue number.
 - [#784](https://github.com/jordanallenlewis/rushes/issues/784) copilot: a connected AI service directs the edit and sends helpers  
   _0.5: Short-form action reels; enhancement_  
   Rushes makes a finished video with local models alone, and that stays the default.
-- [#831](https://github.com/jordanallenlewis/rushes/issues/831) feat(publish): connect YouTube in the studio, publish and schedule from there  
-  _0.5: Short-form action reels; enhancement; area:ui_  
-  Uploading to YouTube works today (rushes publish), but it needs a Google Cloud project of your own and the command line.
-- [#890](https://github.com/jordanallenlewis/rushes/issues/890) feat(publish): test titles and thumbnails against each other on YouTube  
-  _0.5: Short-form action reels; enhancement; area:ui_  
-  YouTube can show viewers up to three titles and thumbnails of one video and keep the one with the most watch time ([Test & compare](https:/…
 - [#86](https://github.com/jordanallenlewis/rushes/issues/86) feat(generate): vendor-neutral media generation (local models first, any API or subscription CLI opt-in)  
   _0.6: Edit anything; enhancement_  
   Context.
@@ -148,9 +223,6 @@ milestone ([ROADMAP.md](../ROADMAP.md)), then issue number.
 - [#414](https://github.com/jordanallenlewis/rushes/issues/414) parity: layered timeline export with every decision on its own track (Premiere, Resolve, Final Cut)  
   _0.8: Publish and accessible outputs; enhancement_  
   The exported timeline (timeline.otio / timeline.edl) carries the cuts.
-- [#832](https://github.com/jordanallenlewis/rushes/issues/832) feat(publish): publish to Instagram, TikTok and other platforms from the studio  
-  _0.8: Publish and accessible outputs; enhancement; area:ui_  
-  The same panel as for YouTube, one platform at a time, behind the existing Publisher interface.
 - [#101](https://github.com/jordanallenlewis/rushes/issues/101) macOS and Windows test suites must pass (nightly gate)  
   _0.9: Stable contract and trust; tests; platform:windows; platform:macos; ci_  
   The nightly build (#85, .github/workflows/nightly.yml) runs the full suite on ubuntu, macOS and Windows x Python 3.11 and 3.13.
@@ -169,9 +241,69 @@ milestone ([ROADMAP.md](../ROADMAP.md)), then issue number.
 - [#462](https://github.com/jordanallenlewis/rushes/issues/462) feat(llm): release a local model's memory after the run's last LLM stage  
   _no milestone; enhancement_  
   The plan stage (and thumbnails' creative step) call a local LLM server.
+- [#1020](https://github.com/jordanallenlewis/rushes/issues/1020) matte: a dark gap between arm and body stays half see-through for a few frames and fails the final check  
+  _no milestone; bug_  
+  With a blurred background, an edit of a one-minute 1080p interview (one speaker, moving hands, a dark chair behind the arm) fails the final…
+- [#1027](https://github.com/jordanallenlewis/rushes/issues/1027) perf(render): put the pieces of a long video together several at a time  
+  _no milestone; enhancement_  
+  A finished video is put together one piece after another, so a long 4K recording keeps most of the machine idle.
+- [#1029](https://github.com/jordanallenlewis/rushes/issues/1029) cut: a recording that stops inside its last word keeps that word and fails the final check  
+  _no milestone; bug_  
+  A recording that stops inside its last word is not ended at an earlier sentence.
+- [#1046](https://github.com/jordanallenlewis/rushes/issues/1046) Thumbnail words are scraps of the transcript that mean nothing alone  
+  _no milestone_  
+  The words on two of three thumbnails of a finished interview edit were scraps of the transcript: "other direction" and "higher baseline".
+- [#1056](https://github.com/jordanallenlewis/rushes/issues/1056) Sound effects that belong together: one family per style, louder for big moments, silence on purpose  
+  _no milestone_  
+  The sounds of an edit feel designed, not sprinkled on: the same kind of moment has the same sound, a big moment sounds bigger than a small…
 
 ## P2: Planned for an upcoming milestone.
 
+- [#979](https://github.com/jordanallenlewis/rushes/issues/979) A run that waits for its storyboard is shown as failed  
+  _0.4.5: Shared styles; bug_  
+  A run whose style has review.storyboard = "ask" stops, as it should, before anything heavy starts: plan: held: There is no storyboard yet.
+- [#988](https://github.com/jordanallenlewis/rushes/issues/988) studio: a failed final check is called "failed" and "ready" on the same page  
+  _0.4.5: Shared styles; bug; area:ui_  
+  When the final check fails, the Run page says "6 checks failed" in the headline, "Failed · 6 checks" in the status bar, and "The video is r…
+- [#991](https://github.com/jordanallenlewis/rushes/issues/991) Background blur: bokeh_band_range fails on near-black pixels nobody can see  
+  _0.4.5: Shared styles; bug_  
+  On a recording with very dark objects (a black chair, dark clothes), bokeh_band_range fails although nothing is visible.
+- [#992](https://github.com/jordanallenlewis/rushes/issues/992) A piece that starts one frame inside a title card gets its cut-out from the card  
+  _0.4.5: Shared styles; bug_  
+  When a kept part begins a frame before the camera picture starts (a title card or another shot is still on screen), the first frame of the…
+- [#994](https://github.com/jordanallenlewis/rushes/issues/994) Storyboard: two clips close together leave a flash of the speaker between them  
+  _0.4.5: Shared styles; bug_  
+  Two of the profile's own clips whose phrases are said shortly after each other are placed with a very short piece of the speaker between th…
+- [#995](https://github.com/jordanallenlewis/rushes/issues/995) A word that sounds on over a scene cut in the recording loses its end  
+  _0.4.5: Shared styles; bug_  
+  A recording that is itself edited has a scene cut right at the end of a spoken word.
+- [#996](https://github.com/jordanallenlewis/rushes/issues/996) Light matching leaves a visible step between two differently graded stretches and does not say so  
+  _0.4.5: Shared styles; bug_  
+  A recording in which one stretch is darker than the rest (another grade, other window light) keeps a visible step where the two meet, even…
+- [#998](https://github.com/jordanallenlewis/rushes/issues/998) Captions: the highlighted word can be unreadable over a chart of the same colour  
+  _0.4.5: Shared styles; bug_  
+  The highlighted word of a caption is hard to read when it lies on a chart or map of a similar colour (a gold word on yellow and orange), an…
+- [#999](https://github.com/jordanallenlewis/rushes/issues/999) Clips that run through years start at the beginning, so the dates contradict the words  
+  _0.4.5: Shared styles; bug_  
+  A clip that runs through years (a map from 1880 to 2023) starts at its beginning.
+- [#1000](https://github.com/jordanallenlewis/rushes/issues/1000) A blended cut shows moving hands twice  
+  _0.4.5: Shared styles; bug_  
+  At a small jump inside one shot the two pictures are blended over a few frames.
+- [#1003](https://github.com/jordanallenlewis/rushes/issues/1003) A clip's own layout in the profile is ignored once a storyboard is approved  
+  _0.4.5: Shared styles; bug_  
+  A profile says for a clip layout = "screen": the clip alone.
+- [#1018](https://github.com/jordanallenlewis/rushes/issues/1018) Phone: a long project name breaks into one word per line and runs under the status label  
+  _0.4.5: Shared styles; bug_  
+  On a phone (393 px wide) a project with a longer name, such as "The countdown the camera watches", shows that name one word per line, five…
+- [#1064](https://github.com/jordanallenlewis/rushes/issues/1064) A misheard "false start" is written into the captions  
+  _0.4.5: Shared styles_  
+  The transcript heard "a fi- Fifth of an ice age" where the recording only says "a fifth of an ice age".
+- [#1075](https://github.com/jordanallenlewis/rushes/issues/1075) Thumbnails: change the words and the frame of each one in the studio  
+  _0.4.5: Shared styles; bug_  
+  What happens
+- [#1076](https://github.com/jordanallenlewis/rushes/issues/1076) A build that waits for a sign-off reports an internal error  
+  _0.4.5: Shared styles; bug_  
+  What happens
 - [#219](https://github.com/jordanallenlewis/rushes/issues/219) Action-footage ingest and telemetry extraction  
   _0.5: Short-form action reels; enhancement; help wanted; area:reels_  
   Part of the 0.5: Short-form action reels milestone: action footage (riding, sports, POV cameras) in, a vertical reel out.
@@ -295,6 +427,9 @@ milestone ([ROADMAP.md](../ROADMAP.md)), then issue number.
 - [#705](https://github.com/jordanallenlewis/rushes/issues/705) cut: hold the last good picture over a short flash of damage in a separate camera file  
   _no milestone; bug_  
   Follow-up to #696.
+- [#961](https://github.com/jordanallenlewis/rushes/issues/961) Trimming one cut can regroup captions elsewhere by a rounding of 1 ms  
+  _no milestone; bug_  
+  tests/test_review_pack.py::test_trimming_a_cut_regroups_captions_only_at_that_cut can find a take in which trimming one cut by a frame also…
 
 ## P3: Later, or nice to have.
 
@@ -418,30 +553,21 @@ milestone ([ROADMAP.md](../ROADMAP.md)), then issue number.
 - [#643](https://github.com/jordanallenlewis/rushes/issues/643) Layout: two text overlays that ask for the same place can stay on top of each other  
   _no milestone; bug_  
   Found by the randomised test test_laid_out_overlays_pass_the_layout_gates_and_the_text_floor (tests/test_shorts.py), on main.
+- [#803](https://github.com/jordanallenlewis/rushes/issues/803) test(ui): style-offer browser test sometimes clicks Apply without effect  
+  _no milestone_  
+  The browser test ui/tests/e2e/style-offer.spec.ts ("Apply offers the repeated corrections as the style") fails now and then on CI and passe…
 
 ## Not yet prioritised
 
-- [#864](https://github.com/jordanallenlewis/rushes/issues/864) studio: the right bar is one conversation with the agent  
-  _0.4.5: Shared styles; P1_  
-  The right bar of the studio is one conversation with the agent.
-- [#866](https://github.com/jordanallenlewis/rushes/issues/866) perf: use a paired computer's processor and GPU for every heavy stage  
-  _0.4.5: Shared styles; P1_  
-  With a second computer paired, only its GPU is used, only for transcription, matting, skin and background blur, and it often waits for the…
-- [#870](https://github.com/jordanallenlewis/rushes/issues/870) feat(ai): prove every AI step keeps its editing skills for the whole run  
-  _0.4.5: Shared styles; P1_  
-  Every AI step must work with the editing skills meant for it, all the way through a run.
-- [#348](https://github.com/jordanallenlewis/rushes/issues/348) Flaky test: test_cancel_kills_children_that_outlive_the_leader  
-  _no milestone; bug; P2_  
-  tests/test_serve_runs.py::test_cancel_kills_children_that_outlive_the_leader failed on a docs-only PR (#347, Python 3.11 job, run 501259911…
+- [#969](https://github.com/jordanallenlewis/rushes/issues/969) Device mesh: every device sees the same devices and projects  
+  _0.4.5: Shared styles; enhancement_  
+  Joining a device mesh works like connecting to a server.
+- [#972](https://github.com/jordanallenlewis/rushes/issues/972) Upright crop: follow the body when no face is visible  
+  _0.5: Short-form action reels_  
+  The upright crop (shorts_reframe.crop_path) follows faces only.
 - [#401](https://github.com/jordanallenlewis/rushes/issues/401) serve: a profile whose name contains a dot validates and lists, but runs started from the web API refuse it  
   _no milestone; bug_  
   A profile file named like promo-0.3-x.toml in the profile path:
-- [#727](https://github.com/jordanallenlewis/rushes/issues/727) ci: the wheel job's Quickstart model fetch does not wait when the model hub refuses (429)  
-  _no milestone_  
-  710 added .github/scripts/fetch-asr-test-models.py (waits 30/60/120/180/240 s on a hub refusal) to the fresh job only.
-- [#803](https://github.com/jordanallenlewis/rushes/issues/803) test(ui): style-offer browser test sometimes clicks Apply without effect  
-  _no milestone; P3_  
-  The browser test ui/tests/e2e/style-offer.spec.ts ("Apply offers the repeated corrections as the style") fails now and then on CI and passe…
 - [#950](https://github.com/jordanallenlewis/rushes/issues/950) Storyboard player: after a jump the picture sometimes does not arrive  
   _no milestone; bug_  
   In about 1 of 12 tries, a paused player that jumps to a time where two videos overlap keeps saying that the picture is on its way, and the…
@@ -457,9 +583,39 @@ milestone ([ROADMAP.md](../ROADMAP.md)), then issue number.
 - [#956](https://github.com/jordanallenlewis/rushes/issues/956) Desktop app: writing its files should wait when Windows has one in use  
   _no milestone; bug_  
   The Rust part of the desktop app replaces its own files directly.
-- [#961](https://github.com/jordanallenlewis/rushes/issues/961) Trimming one cut can regroup captions elsewhere by a rounding of 1 ms  
-  _no milestone; bug; P2_  
-  tests/test_review_pack.py::test_trimming_a_cut_regroups_captions_only_at_that_cut can find a take in which trimming one cut by a frame also…
+- [#1005](https://github.com/jordanallenlewis/rushes/issues/1005) matte: on a card with 24 GB or more the run stops because the automatic model is not downloaded, although a smaller one is  
+  _no milestone; bug_  
+  matte.params.model = "auto" picks the model from the card's total memory (src/rushes/engines/matte_birefnet.py:962-982): 24 GB or more mean…
+- [#1006](https://github.com/jordanallenlewis/rushes/issues/1006) HDR recordings: the video is 8-bit but still marked HDR, thumbnails are not converted  
+  _no milestone_  
+  rushes run (talking-head, CPU) on a 10 s HEVC recording as a phone makes it: 10-bit, BT.2020, HLG.
+- [#1007](https://github.com/jordanallenlewis/rushes/issues/1007) A clean recording with one short sentence fails the final check for harshness  
+  _no milestone_  
+  rushes run (talking-head, CPU) on the first 6 s of examples/sample-take with its transcript, so that one spoken sentence is left.
+- [#1008](https://github.com/jordanallenlewis/rushes/issues/1008) H.264 in AVI: double frame rate, picture late, and a cut-off file is refused  
+  _no milestone_  
+  copied the picture of an H.264 MP4 with B-frames (30 fps) into an AVI with PCM sound and ran rushes run on it.
+- [#1009](https://github.com/jordanallenlewis/rushes/issues/1009) An upright, square or very wide recording is cropped to 16:9 without a word  
+  _no milestone_  
+  rushes run with the default style (talking-head, 16:9, picture.fit = "crop") on an upright recording (640x360 with a rotation flag, so show…
+- [#1010](https://github.com/jordanallenlewis/rushes/issues/1010) run: the time plan stops with KeyError 'graphics' when graphics are left out  
+  _no milestone_  
+  rushes run (talking-head, --hardware cpu, matte, skin and bokeh off) on a machine without HyperFrames or another graphics engine.
+- [#1022](https://github.com/jordanallenlewis/rushes/issues/1022) Agent gate: a hash in state.json can read as a phone number  
+  _no milestone; bug_  
+  The gate that keeps personal data away from an agent sometimes withholds a clean run, because a hash looks like a phone number.
+- [#1024](https://github.com/jordanallenlewis/rushes/issues/1024) Transcript: words made up over loud sound are played as speech  
+  _no milestone_  
+  The recogniser writes words over loud sound without speech.
+- [#1038](https://github.com/jordanallenlewis/rushes/issues/1038) Windows suite fails now and then on slow runners: three tests depend on wall-clock time  
+  _no milestone_  
+  The Windows suite failed on main at 53dbf6f2 (run 51707593916) in three shards, none of them related to that commit.
+- [#1054](https://github.com/jordanallenlewis/rushes/issues/1054) A cut next to a source card can jump by 8 to 10 %  
+  _no milestone; bug_  
+  With close framings off, about 5 % of random edits in a stress check still fail moves_cut_step: the picture jumps by 8 to 10 % at a cut, wh…
+- [#1055](https://github.com/jordanallenlewis/rushes/issues/1055) Six small faults an agent meets when it makes a video over MCP  
+  _no milestone; bug_  
+  Found while an agent made two versions of the example over MCP (#1033).
 
 ## Open pull requests
 
