@@ -966,11 +966,12 @@ liveRoute('POST', '/api/sharing/pairs/{pair}/answer', 'sharing', 'serve sharing 
 CAPS.readiness = CAPS.workers;
 const prepared = new Set();
 // What this device misses (POST /mock/readiness {missing: [{task, parts}]}); a download then takes a few looks.
-let lacking = null; let fetching = null;
-route('POST', '/mock/readiness', async (req, res) => { const b = await body(req); lacking = b.missing ?? null; fetching = null; if (b.fails) lacking.fails = b.fails; send(res, 200, env('mock readiness', {})); });
+let lacking = null; let fetching = null; let added = [];
+route('POST', '/mock/readiness', async (req, res) => { const b = await body(req); lacking = b.missing ?? null; fetching = null; added = b.added ?? []; if (b.fails) lacking.fails = b.fails; send(res, 200, env('mock readiness', {})); });
+const lackingParts = () => [...new Map(lacking.flatMap((t) => t.parts).map((p) => [p.id, p])).values()]; // two tasks may miss the same part
 function lackingReport() {
-  const parts = lacking.flatMap((t) => t.parts);
-  const report = { tasks: lacking.map((t) => ({ id: t.task, name: t.task, state: 'missing', missing: t.parts.map((p) => p.id) })), parts };
+  const parts = lackingParts();
+  const report = { ...(added.length ? { added } : {}), tasks: lacking.map((t) => ({ id: t.task, name: t.task, state: 'missing', missing: t.parts.map((p) => p.id) })), parts };
   if (!fetching) return report;
   fetching.done = Math.min(fetching.total, fetching.done + fetching.total * 0.35);
   if (lacking.fails) return { ...report, job: { ...fetching, state: 'failed', message: lacking.fails } };
@@ -985,8 +986,10 @@ const readiness = (id) => {
 };
 liveRoute('GET', '/api/workers/{worker}/readiness', 'readiness', 'serve readiness', (_, p) => readiness(p.worker));
 liveRoute('POST', '/api/workers/{worker}/readiness', 'readiness', 'serve readiness', (b, p) => {
+  if (p.worker === 'local' && lacking && b.stop) { fetching = null; return lackingReport(); }
+  if (p.worker === 'local' && lacking && b.remove) { added = added.filter((a) => a.id !== b.remove); return lackingReport(); }
   if (p.worker === 'local' && lacking) {
-    fetching = { done: 0, total: lacking.flatMap((t) => t.parts).filter((x) => b.ids.includes(x.id)).reduce((n, x) => n + x.size, 0) };
+    fetching = { done: 0, total: lackingParts().filter((x) => b.ids.includes(x.id)).reduce((n, x) => n + x.size, 0) };
     return lackingReport();
   }
   if (b.ids?.[0] !== 'birefnet-general-lite') return { refused: 'Unknown part' };
