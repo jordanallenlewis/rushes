@@ -391,3 +391,33 @@ def test_an_approved_dissolve_nobody_could_look_at_says_so():
     assert p.dissolves == [] and "could not be compared" in p.odd["beat:1/join"][1]
     p = plan(pieces, boxes, join_motion={1: 0.0, 2: 0.0}, join_hands={1: 0.6}, headroom=0.9, **ask)
     assert "a hand" in p.odd["beat:1/join"][1]
+
+
+@needs_ffmpeg
+def test_a_part_that_mostly_shows_the_speaker_but_ends_on_a_view_is_blended_as_approved(tmp_path):
+    p, plan_ok, bad = approved(tmp_path, SCENERY, person(), seen([(0, 2.5), (3.5, 8)]))
+    assert len(p.dissolves) == 1 and "beat:1/join" not in p.odd and plan_ok and bad == []
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("source", ["screen", "camera"])
+def test_the_final_check_knows_which_parts_are_screens(tmp_path, source):
+    """The presenter in the corner of two slides is no speaker shot: the slides may change."""
+    from pathlib import Path
+
+    from rushes.pipeline import Ctx
+    from rushes.profiles import load
+    from rushes.stages.qa import QARun, blended_hands
+
+    film(tmp_path / "a.mp4", waving)
+    arts = {
+        "work/edl.json": {"fps": 30.0, "out_fps": 30.0, "pieces": CUT},
+        "work/ingest.json": {"main": str(tmp_path / "a.mp4"), "width": W, "height": H},
+        "work/moves.json": {"dissolves": [{"piece": 1, "f": 24, "frames": 8, "approved": True}]},
+        "work/analysis.json": {"rushes": {"main": {"face_engine": "yunet", "faces": FACES}}},
+        "work/screen.json": {"decisions": [{"piece": k, "source": source} for k in (0, 1)]},
+    }
+    ctx = Ctx(take=tmp_path, outdir=tmp_path / "o", profile=load("talking-head", hardware="cpu"))
+    r = QARun(ctx=ctx, Q={}, master=Path("unused.mp4"), probe={}, gates={"moves_soft_pose": True}, _arts=arts)
+    blended_hands(r)
+    assert r.gates["moves_soft_pose"] is (source == "screen")

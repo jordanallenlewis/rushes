@@ -720,8 +720,10 @@ def plan(
     for k in range(1, len(pieces)):
         f = int(pieces[k]["f0"])
         a, b = info[k - 1]["edge1"], info[k]["edge0"]
+        if k not in twice:
+            continue
         if info[k - 1]["kind"] != "face" or info[k]["kind"] != "face":
-            if k in twice and _moved(info, k):  # the speaker shows only near the cut, on both sides of it
+            if _moved(info, k):  # the speaker shows only near the cut, on both sides of it
                 clean.add(f)
             continue
         if pieces[k - 1].get("rush", "main") != pieces[k].get("rush", "main"):
@@ -1476,17 +1478,19 @@ def _body(info: list[dict], k: int) -> float | None:
 
 
 def person_on_both_sides(pieces: list[dict], faces: list[dict] | None, k: int, screens: Collection[int] = ()) -> bool:
-    """Whether the cut into piece ``k`` lies between two views of the speaker, in the main rush: both pieces show a face, or
-    both do right at the cut. Only there can a dissolve show one person twice, so only there are the hands and the body
+    """Whether the cut into piece ``k`` lies between two views of the speaker, in the main rush: both sides show a face
+    right at the cut, or in most of their piece where nobody looked that close to the cut. Only there can a dissolve show one person twice, so only there are the hands and the body
     judged, by the planner and by qa alike. Between a speaker and a landscape or a screen everything changes, and that is
     what such a dissolve is for."""
     pair = pieces[k - 1 : k + 1]
     if not faces or {k - 1, k} & set(screens) or any(str(p.get("rush", "main")) != "main" for p in pair):
         return False
     spans = [(float(p["src0"]), float(p["src1"])) for p in pair]
-    if all(_face(faces, a, b)[0] for a, b in spans):
-        return True
-    return all(_near_box(faces, a, b, at) for (a, b), at in zip(spans, (spans[0][1], spans[1][0])))
+    for (a, b), at in zip(spans, (spans[0][1], spans[1][0])):
+        looked = any(a <= float(s["t"]) < b and abs(float(s["t"]) - at) <= SOFT_EDGE_S + 1e-9 for s in faces)
+        if not (_near_box(faces, a, b, at) if looked else _face(faces, a, b)[0]):
+            return False
+    return True
 
 
 def _moved(info: list[dict], k: int) -> str | None:
