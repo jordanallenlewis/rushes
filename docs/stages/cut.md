@@ -347,6 +347,32 @@ item it named in the last `trims.json` (the item with that anchor or id, or the 
 `vetoed_by`). Without that item nothing says which words or kind the entry meant, so there is no fallback. An entry
 that still names nothing is logged and listed in `trims.json` `unmatched_vetoes`; it is never silently dropped.
 
+### One word at a time
+
+Take single words out with `cut_words`, by their place in the recording (`word:<rush>:<ms0>-<ms1>`, the word's times in
+milliseconds; the review pack lists them under `words` of each cut):
+
+```json
+{"schema": "rushes.edits/2", "cut_words": ["word:main:264300-264340"]}
+```
+
+What a person takes out comes before everything the cut decides by itself: an approved storyboard, the reasons that keep
+a filler in (`unaligned`, `tight`, `min_piece`) and `cut.max_cuts_per_min`. It is taken out of the finished pieces, so
+nothing else in the edit moves. The cut points come from the sound, because the aligned times mark letters and not
+where a sound begins: the quiet beside the word, else the place where the level falls or the sound changes most, never
+inside the word next to it. Three things can happen, and `trims.json` `hand` says which (`join`):
+
+| `join` | Meaning |
+|---|---|
+| `quiet` | the cut is in the quiet between the words |
+| `close` | the word runs into its neighbour without a gap. It is cut at the best place, and a warning asks you to listen there |
+| `silent` | no sound belongs to the word: the recogniser wrote one word twice. It leaves the captions, the sound stays, and a warning says so |
+
+A piece left too short to be seen joins its neighbour or grows into the quiet beside it. A sentence that loses all its
+words leaves the edit. After a new transcription an entry finds its word again as a trim does (up to 150 ms); one that
+finds none is warned about and listed in `unmatched_words`. In Review and by feedback a word is either taken out or held
+in, whichever was chosen last. If a file written by hand names it in both `cut_words` and `keep_trims`, it goes out.
+
 When `cut.fillers`, `cut.false_starts` or `cut.repeats` is `remove` only because a built-in profile says so (no profile of yours,
 and no `--set`, set it), the cut logs one line naming the profile and the keys that opt out.
 

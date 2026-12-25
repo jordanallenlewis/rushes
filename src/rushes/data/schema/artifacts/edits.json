@@ -31,6 +31,14 @@
       },
       "description": "word-level trims to keep (veto), by anchor (trim:<rush>:<ms0>-<ms1>) or review-pack id (trim:<hex>) from work/trims.json"
     },
+    "cut_words": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^word:[A-Za-z0-9_-]+:[0-9]+-[0-9]+$"
+      },
+      "description": "words to take out one by one, whatever the storyboard or the cut decided: word:<rush>:<start>-<end> in milliseconds of the recording, the word's times in work/words.json (a longer stretch names every word whose middle lies in it). work/trims.json hand says how each was cut"
+    },
     "cut_spans": {
       "type": "array",
       "items": {

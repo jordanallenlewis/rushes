@@ -20,6 +20,7 @@ EXAMPLES = {
     "cut": ({}, {"cut": [1]}),
     "keep": ({}, {"keep": [1]}),
     "keep_trims": ({}, {"keep_trims": ["trim:main:1000-1200"]}),
+    "cut_words": ({}, {"cut_words": ["word:main:1000-1200"]}),
     "cut_spans": ({}, {"cut_spans": ["main:5000-8000"]}),
     "keep_spans": ({}, {"keep_spans": ["main:5000-8000"]}),
     "cold_open": ({}, {"cold_open": 2}),
