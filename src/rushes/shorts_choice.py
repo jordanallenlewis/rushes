@@ -75,7 +75,8 @@ def _without(inside: list[dict], there: set[int], sentences: list[dict]) -> str 
         text = _quoted(sentences, gone[0])
         return f"S{text[1:]} is not in the finished video. The Short goes on without it."
     named = [str(i) for i in gone] if len(gone) <= NAMED else [*map(str, gone[: NAMED - 1]), f"{len(gone) - NAMED + 1} more"]
-    return f"Sentences {', '.join(named[:-1])} and {named[-1]} are not in the finished video. The Short goes on without them."
+    which = f"{len(gone)} sentences in between ({', '.join(named[:-1])} and {named[-1]})"
+    return f"{which} are not in the finished video. The Short goes on without them."
 
 
 def windows(choices: list[dict], where: list[dict], sentences: list[dict]) -> list[dict]:

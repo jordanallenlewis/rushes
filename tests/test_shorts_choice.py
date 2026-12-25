@@ -123,12 +123,12 @@ def test_a_cut_sentence_in_the_middle_is_named():
     ]
     assert one["note"] == "Sentence 1 (“Sentence one.”) is not in the finished video. The Short goes on without it."
     assert (one["t0"], one["t1"]) == (0.0, 24.0) and one["text"] == "Sentence nought. Sentence two. Sentence three."
-    assert many["note"].startswith("Sentences 1, 2 and 3 are not in the finished video.")
+    assert many["note"].startswith("3 sentences in between (1, 2 and 3) are not in the finished video.")
     assert "note" not in clean and "note" not in front, "a jump out of the opening leaves nothing out"
     long = [{**SENTS[0], "id": i, "t0": 10.0 * i, "t1": 10.0 * i + 8} for i in range(9)]
     where = [{"id": i, "t0": float(i), "t1": i + 0.5, "text": "x", "opening": False} for i in (0, 8)]
     [w] = shorts_choice.windows([{"from": 0, "to": 8}], where, long)
-    assert w["note"].startswith("Sentences 1, 2, 3 and 4 more are")
+    assert w["note"].startswith("7 sentences in between (1, 2, 3 and 4 more) are")
 
 
 @pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
