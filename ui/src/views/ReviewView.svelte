@@ -155,7 +155,12 @@
   // #459: the take in source time, for the overview's toggle (null when it cannot be drawn on one line)
   let srcView = $state(false);
   const srcLayout = $derived(pack && s.edl ? sourceLayout(s.edl.pieces, pack.removed, pack.trims ?? [], pack.source_duration) : null);
-  const activeBoxes = $derived(boxes.filter((b) => (arrange ? !!b.ar : t >= b.t0 && t < b.t1)));
+  // the live picture shows a change already: a box is where its layer is now, and one that was turned off has none
+  const activeBoxes = $derived(boxes.filter((b) => {
+    if (source === 'live' && s.fb.votes[b.id]?.action === 'reject') return false;
+    const at = placeNow(b, s.changes);
+    return arrange ? !!b.ar : t >= at.t0 && t < at.t1;
+  }));
 
   const runId = $derived(s.run.run);
   const ended = $derived(s.run.ended);
