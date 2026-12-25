@@ -232,3 +232,17 @@ def test_a_left_over_word_and_a_trimmed_one_are_not_quoted(tmp_path, capsys, mon
     text = told.text(build_edl(ctx))
     assert "it is left over" in text and "too short to stand alone" in text
     assert ("Hello there everyone." in text) is not private and ("['second']" in text) is not private, text
+
+
+def test_a_private_sentence_that_plays_is_not_quoted_in_the_review_text(tmp_path):
+    ctx = _cut_ctx(tmp_path, TAKE, VOICE, 12.0)
+    ctx.profile.values.update({**ALL, "scan.words": ["second"], "scan.on_hit": "warn"})
+    edl = build_edl(ctx)
+    assert 1 in edl["kept_sentences"] and edl["private"] == [1]
+    pack = review_pack.build(ctx.outdir, take=Path(tmp_path))
+    assert any("second" in c["text"] for c in pack["cuts"])  # the studio edits what plays by its words
+    text = ctx.w("draft/review.md").read_text(encoding="utf-8")
+    assert "second" not in text and "Hello there everyone." in text
+    cue = {"t0": pack["cuts"][-1]["out0"] + 0.5, "t1": pack["cuts"][-1]["out0"] + 1.0, "text": "second"}
+    sents = json.loads(ctx.w("sentences.json").read_text(encoding="utf-8"))["sentences"]
+    assert "second" not in str(review_pack.without_private(pack | {"captions": [cue]}, edl, sents)["captions"])

@@ -485,10 +485,10 @@ def private_sentences(ctx: Ctx, sentences: list[dict]) -> set[int]:
     them first: it is started once, not once per sentence, on a take with nothing private in it."""
     if not ctx.p("scan.enabled", True):
         return set()
-    known = [bool(ctx.p("scan.secrets")), bool(ctx.p("scan.pii")), ctx.p("scan.words")]
-    if known[0] and gitleaks("\n".join(s["text"] for s in sentences)):
+    secrets, pii, words = bool(ctx.p("scan.secrets")), bool(ctx.p("scan.pii")), ctx.p("scan.words")
+    if secrets and gitleaks("\n".join(s["text"] for s in sentences)):
         return set(transcript_hits(ctx, sentences))
-    return {s["id"] for s in sentences if scan_text(s["text"], *known)}
+    return {s["id"] for s in sentences if scan_text(s["text"], secrets, pii, words)}
 
 
 @stage(

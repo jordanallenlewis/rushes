@@ -247,6 +247,7 @@ const reasons: [RegExp, string][] = [
   [/^\d+-frame (morph cut|soft cut|crossfade)/, 'to make the change between shots less noticeable'],
   [/^(push-in toward|punch-in on|close-up on|ken-burns on|region punch-in|reaction punch-in)/, 'to draw attention to this part'],
   [/^no voice can be heard there, only something loud/, 'because no voice can be heard there, only something loud, and I am not sure'],
+  [/^no voice can be heard in the whole recording/, 'but no voice can be heard in the whole recording'],
   [/^they are the hint Rushes gives/, 'although they are the hint I give the speech recogniser'],
   [/^transcript phrase from kept sentence/, 'using your own words'],
 ];

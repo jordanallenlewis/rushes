@@ -1160,7 +1160,7 @@ def build(
         }
     dest.mkdir(parents=True, exist_ok=True)
     write_artifact(dest / "review.json", "review_pack", p)
-    (dest / "review.md").write_text(markdown(p), encoding="utf-8")
+    (dest / "review.md").write_text(markdown(without_private(p, edl, sentences or [])), encoding="utf-8")
     return {**p, "path": str(dest / "review.json"), "summary": str(dest / "review.md")}
 
 
@@ -1209,6 +1209,26 @@ def _cell(s: object, n: int = 70) -> str:
 
 def _idc(e: dict) -> str:
     return f"`{e['id']}`" + (" (stale)" if e.get("stale") else "")
+
+
+def without_private(p: dict, edl: dict, sentences: list[dict]) -> dict:
+    """The pack as ``review.md`` shows it: a piece, a caption or a trim of a private sentence that plays is not quoted. The
+    pack itself keeps the words of what plays, since the studio takes single words out by them."""
+    ids = {int(x) for x in edl.get("private") or []}
+    if not ids:
+        return p
+    spans = [(float(s["t0"]), float(s["t1"])) for s in sentences if int(s["id"]) in ids]
+    in_it = lambda a, b: any(a < y and b > x for x, y in spans)  # noqa: E731
+    plays = [
+        (float(c["out0"]) + max(x, c["src0"]) - c["src0"], float(c["out0"]) + min(y, c["src1"]) - c["src0"])
+        for c in p["cuts"]
+        for x, y in spans
+        if x < c["src1"] and y > c["src0"]
+    ]
+    cuts = [c | {"text": PRIVATE} if ids & set(c["sids"]) else c for c in p["cuts"]]
+    trims = [t | {"text": PRIVATE} if in_it(t["src0"], t["src1"]) else t for t in p["trims"]]
+    captions = [c | {"text": PRIVATE} if any(c["t0"] < y and c["t1"] > x for x, y in plays) else c for c in p["captions"]]
+    return {**p, "cuts": cuts, "trims": trims, "captions": captions}
 
 
 def markdown(p: dict) -> str:

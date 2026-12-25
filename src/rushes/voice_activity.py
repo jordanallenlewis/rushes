@@ -95,6 +95,7 @@ def over_noise(path: Path, words: list[dict], sents: list[dict]) -> set[int]:
 AS_LOUD_DB = 10.0
 NEAR_S = 1.0  # a recogniser puts made-up words a little beside the sound it made them of
 DOUBTED = "no voice can be heard there, only something loud"
+NOBODY = "no voice can be heard in the whole recording"
 FROM_THE_HINT = "they are the hint Rushes gives the speech recogniser, so perhaps nobody said them"
 
 

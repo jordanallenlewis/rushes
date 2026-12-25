@@ -652,3 +652,19 @@ def test_half_a_second_of_voice_in_the_whole_take_counts(tmp_path, monkeypatch):
     """The only voice there is lies under the sentence: it stays."""
     _, edl = _with_made_up(tmp_path, monkeypatch, MADE_UP["no length"], heard=[("", 21.0, 21.5)])
     assert edl["cut_sentences"] == [] and 3 in [u["sid"] for u in edl["unsure"]]
+
+
+def test_a_countdown_stays_when_a_broken_off_line_follows_the_made_up_words(tmp_path, monkeypatch):
+    count = [*_said("Here we go now.", 6.0, 0.5, 0.4), *_said("Five, four, three, two, one,", 9.0, 0.5, 0.4)]
+    after = _said("And now we", 20.0, 0.5, 0.4)
+    _, edl = _with_made_up(
+        tmp_path, monkeypatch, [*_said("we use the data. " * 4, 14.6, 0.25, 0.2), *after],
+        count=count, heard=[*count, *after], loud=((14.0, 19.4),), **{"cut.end_complete_within_s": 15.0},
+    )  # fmt: skip
+    assert edl["kept_sentences"] == [0, 1] and edl["cut_sentences"] == [2, 3, 4, 5, 6]
+    assert any(p.get("loud") for p in edl["pieces"])
+
+
+def test_words_of_a_take_with_no_voice_in_it_are_all_listed(tmp_path, monkeypatch):
+    _, edl = _with_made_up(tmp_path, monkeypatch, REAL["a chant"], count=[], heard=[])
+    assert edl["cut_sentences"] == [] and [u["sid"] for u in edl["unsure"]] == [0, 1, 2]

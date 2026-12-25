@@ -76,7 +76,7 @@ from ..timeline import (
     words_in_pieces,
 )
 from ..util import jload, jsave, log, mmss, run, stderr_of, which
-from ..voice_activity import hinted, made_up, over_noise, speech_spans, voice_envelope, voiced
+from ..voice_activity import NOBODY, hinted, made_up, over_noise, speech_spans, voice_envelope, voiced
 
 CUT_REPAIR = "Cut repair: "
 WORD_CUT = "word taken out: "
@@ -2005,6 +2005,7 @@ def build_edl(
     lang = str(ctx.p("transcribe.language", "en"))
     hear_loud = eng == "words" and ctx.w("voice.wav").exists() and bool(ctx.p("cut.loud_moments", True))
     heard_words: list[dict] = []
+    no_voice_at_all: set[int] = set()  # all sentences of a take that is loud under each of them, with nobody heard
     nobody: set[int] = set()  # the sentences of a take in which every word is made up
     if hear_loud:
         heard_words = voiced(words, speech_spans(ctx.w("voice.wav")), least=0.0)
@@ -2012,6 +2013,7 @@ def build_edl(
             over = set() if own_transcript(ctx) else over_noise(ctx.w("voice.wav"), words, sents)
             hint = over & hinted(words, sents, lang)
             apart = over if any(s["id"] not in over for s in sents) else hint
+            no_voice_at_all = over if apart is hint else set()
             heard_words = [w for s in sents if s["id"] not in apart for w in words[s["w0"] : s["w1"] + 1]]
             if not heard_words and not pins.asks(ctx, "cut"):
                 log(
@@ -2048,6 +2050,7 @@ def build_edl(
     doubted: dict[int, str] = {}
     if hear_loud and not own_transcript(ctx):
         unsaid, doubted = made_up(words, sents, heard_words, loud_at, lang)
+        doubted |= {sid: NOBODY for sid in sorted(no_voice_at_all - unsaid - doubted.keys())}
     quotes = Quotes(ctx, sents, prohibit, words)
 
     english = str(ctx.p("transcribe.language", "en")).split("-")[0] == "en"
@@ -2094,9 +2097,7 @@ def build_edl(
             )
         cut |= unsaid
         out = cut | prohibit
-        last = next((s["id"] for s in reversed(sents) if s["id"] not in out - unsaid), None)
-        # made-up words after the last real sentence: it was no ending, the noise came over it
-        if eng == "words" and last not in unsaid - keep_ids:  # never end mid-sentence when a complete sentence is in reach
+        if eng == "words":  # never end mid-sentence when a complete sentence is in reach
             trimmed = edgelib.incomplete_ending(
                 sents,
                 words,
@@ -2107,6 +2108,9 @@ def build_edl(
                 falls=falls,
                 pause=(lambda w: edgelib.pause_follows(env, w["t1"], floor)) if env is not None else None,
             )
+            # a sentence with made-up words after it was no ending: the noise came over it
+            noise = max((k for k, s in enumerate(sents) if s["id"] in unsaid - keep_ids), default=-1)
+            trimmed = [s["id"] for s in sents[noise + 1 :] if s["id"] in set(trimmed)]
             if trimmed:
                 ending = quotes.sentence(trimmed[-1], last=40)
                 warn_edges.append(
