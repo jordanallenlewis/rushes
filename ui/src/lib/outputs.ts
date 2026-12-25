@@ -182,10 +182,24 @@ export function thumbnailSummary(text: string | undefined): string {
   }
 }
 
+/** What the run wrote about one thumbnail (an item of thumbnails.json). */
+export interface ThumbnailInfo { file?: string; pass?: boolean; fails?: string[]; gates?: Record<string, boolean>; needs_a_look?: boolean; needs_a_look_reasons?: string[] }
+/** The items of thumbnails.json by the path the listing uses. The run writes full paths, of any system. */
+export function thumbnailInfo(text: string | undefined): Record<string, ThumbnailInfo> {
+  try {
+    const items = (JSON.parse(text ?? '{}').items ?? []) as ThumbnailInfo[];
+    return Object.fromEntries(items.map((x, i) => [`out/${x.file?.split(/[\\/]/).pop() ?? `thumbnail_${i + 1}.jpg`}`, x]));
+  } catch {
+    return {};
+  }
+}
+
 /** A thumbnail's check result as one line. */
-export function gateLine(info: { pass?: boolean; fails?: string[] } | undefined): { text: string; bad: boolean } | null {
+export function gateLine(info: ThumbnailInfo | undefined): { text: string; bad: boolean } | null {
   if (!info) return null;
-  if (info.pass === false) return { text: `Fails ${(info.fails ?? []).join(', ') || 'a check'}`, bad: true };
+  if (info.needs_a_look) return { text: 'Needs a look', bad: true };
+  const fails = info.fails ?? Object.entries(info.gates ?? {}).filter(([, ok]) => !ok).map(([name]) => name.replaceAll('_', ' '));
+  if (info.pass === false) return { text: `Fails ${fails.join(', ') || 'a check'}`, bad: true };
   return { text: 'Passes checks', bad: false };
 }
 

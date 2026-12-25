@@ -51,6 +51,14 @@ class ProviderUnavailable(LLMError):
     """The request could not be sent."""
 
 
+class NoAnswer(LLMError):
+    """The server took the request and gave no answer within ``llm.timeout``."""
+
+
+class ModelLoading(LLMError):
+    """The local model was still being loaded when the wait for it was over."""
+
+
 class NoRoom(LLMError):
     """The job's editing skills do not fit beside this request, so there is no reply to use. ``rows``: the skills with
     form "none" and why; ``need``: the context in tokens that would hold them (0: unknown)."""
@@ -98,6 +106,12 @@ def _strict_ok(schema: Any) -> bool:
     if isinstance(schema, list):
         return all(_strict_ok(v) for v in schema)
     return True
+
+
+def api_key(cfg: dict[str, Any]) -> str | None:
+    """The key of the server ``cfg`` names, from the environment variable it points to."""
+    env = cfg.get("api_key_env") or ""
+    return os.environ.get(env) if env else None
 
 
 class Provider:
@@ -230,8 +244,7 @@ class Provider:
         return parts
 
     def _key(self) -> str | None:
-        env = self.cfg.get("api_key_env") or ""
-        return os.environ.get(env) if env else None
+        return api_key(self.cfg)
 
     def _openai(self, system: str, user: str, p: str, schema: dict | None = None, mode: str = "none") -> str:
         base = (self.cfg.get("base_url") or "").rstrip("/") if p == "openai-compatible" else "https://api.openai.com/v1"
@@ -282,10 +295,15 @@ class Provider:
             self._whole(doc.get("usage"), system, user)
             return doc["choices"][0]
 
+        from . import wake  # noqa: PLC0415
+
         try:
-            choice = post(req_body, schema is not None)
+            with wake.asking(base):
+                choice = post(req_body, schema is not None)
         except NoRoom:
             raise
+        except TimeoutError as e:
+            raise NoAnswer(f"{p} model at {base} gave no answer within {float(self.cfg.get('timeout', 300)):.0f} s") from e
         except Exception as e:  # noqa: BLE001
             raise LLMError(f"{p} request to {base} failed: {e}") from e
         msg = choice.get("message") or {}
@@ -419,11 +437,44 @@ def ask_json(
         provider.skills = answer.skills
         return answer.data
     try:
+        if isinstance(provider, Provider):
+            _awake(provider)
         return ask_json_detail(provider, system, user, schema, check, retries).data
+    except (ModelLoading, NoAnswer) as e:
+        _missed(provider.cfg, e)
+        raise
     except NoRoom as e:
         if not splits:
             e.notice = _stopped(provider.cfg, e)
         raise
+
+
+def _awake(provider: Provider) -> None:
+    """A question asked without the tiers waits for a model that is loading, too."""
+    url = local_endpoint(provider.cfg) if provider.cfg.get("provider") in ("auto", "openai-compatible") else None
+    if url:
+        _wait_awake(url, provider.cfg, float(provider.cfg.get("timeout", 300)))
+
+
+def _wait_awake(url: str, cfg: dict[str, Any], wait_s: float) -> None:
+    from . import wake  # noqa: PLC0415
+    from .disclosure import current  # noqa: PLC0415
+
+    ctx = current()
+    state = wake.settle(url, wait_s, ctx.stage if ctx else None, ctx)
+    if state is None and probe(url, detect_timeout(cfg), strict=False) == (True, None) and is_loading(url):
+        wake.start({**cfg, "provider": "openai-compatible", "base_url": url})  # nobody asked it before this question
+        state = wake.settle(url, wait_s, ctx.stage if ctx else None, ctx)
+    if state == "loading":
+        raise ModelLoading(f"the local model at {url} was still loading when the wait for it was over")
+
+
+def _missed(cfg: dict[str, Any], error: Exception | None) -> None:
+    from . import wake  # noqa: PLC0415
+    from .disclosure import current  # noqa: PLC0415
+
+    reason = "loading" if isinstance(error, ModelLoading) else "slow" if isinstance(error, NoAnswer) else "down"
+    wake.missed(current(), cfg.get("job"), reason)
 
 
 def _stopped(cfg: dict[str, Any], error: NoRoom) -> str:
@@ -495,6 +546,7 @@ class _LoopbackRedirect(urllib.request.HTTPRedirectHandler):
 
 _DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}), _LoopbackRedirect())  # loopback never goes through a proxy
 PROBE_TTL_S = 300.0  # a cached answer is reused for this long: one run sees one answer, a long-lived server re-checks
+_LOADING: set[str] = set()  # servers whose last answer was that their model is being loaded
 _WAITED: set[str] = set()  # servers that did not finish loading within the full wait: only looked at briefly from then on
 _PROBES: dict[tuple[str, bool], tuple[float, bool, str | None, bool]] = {}  # last: connected, but no answer in time
 _MODEL_WINDOWS: dict[str, dict[str, int]] = {}
@@ -510,6 +562,10 @@ def reset_probes() -> None:
         _ANNOUNCED.clear()
         _REFUSED.clear()
         _WAITED.clear()
+        _LOADING.clear()
+    from . import wake  # noqa: PLC0415
+
+    wake.reset()
 
 
 def probe(base_url: str, timeout: float, *, strict: bool, wake: float = 0) -> tuple[bool, str | None]:
@@ -551,8 +607,12 @@ def probe(base_url: str, timeout: float, *, strict: bool, wake: float = 0) -> tu
             up, model = (well_formed or not strict), (ids[0] if ids else None)
         except ValueError:
             up = not strict
-    except urllib.error.HTTPError:
+    except urllib.error.HTTPError as e:
         up = not strict
+        if e.code == 503 and _says_loading(e):  # an LLM server for sure; asked again, for the name of its model
+            with _PROBE_LOCK:
+                _LOADING.add(base)
+            return True, None
     except TimeoutError:  # connected, no answer yet (a connection that cannot be made is a URLError)
         with _PROBE_LOCK:
             wait = wake > timeout and base not in _WAITED
@@ -571,10 +631,40 @@ def probe(base_url: str, timeout: float, *, strict: bool, wake: float = 0) -> tu
         up = False
     with _PROBE_LOCK:
         _PROBES[key] = (time.monotonic(), up, model, silent)
+        _LOADING.discard(base)
         if up:  # it may sleep and wake again later
             _WAITED.discard(base)
         _MODEL_WINDOWS[base] = windows
     return up, model
+
+
+def _says_loading(error: urllib.error.HTTPError) -> bool:
+    """llama.cpp answers HTTP 503 ``{"error": {"message": "Loading model"}}`` until its model is there."""
+    try:
+        doc = json.loads(error.read(4096))
+        return "loading model" in str(doc["error"]["message"]).lower()
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+def is_loading(base_url: str) -> bool:
+    """The last look at this server found it loading its model."""
+    with _PROBE_LOCK:
+        return base_url.rstrip("/") in _LOADING
+
+
+def is_silent(base_url: str) -> bool:
+    """The last look at this server found it taking the connection without an answer."""
+    with _PROBE_LOCK:
+        hit = _PROBES.get((base_url.rstrip("/"), False))
+        return bool(hit and hit[3])
+
+
+def forget(base_url: str) -> None:
+    """Ask this server anew the next time."""
+    with _PROBE_LOCK:
+        for strict in (True, False):
+            _PROBES.pop((base_url.rstrip("/"), strict), None)
 
 
 def model_window(cfg: dict) -> int:
@@ -771,6 +861,7 @@ def ask_tiers(
         ts.sort(key=lambda t: t.name != "hosted")
     attempts: list[dict] = []
     full: NoRoom | None = None
+    gone: Exception | None = None  # the local model was there to be asked and did not answer
     if not ts:
         record(cfg, "rules", "fallback")
         return TierAnswer(None, None, f"no model tier ({note})", attempts)
@@ -778,14 +869,27 @@ def ask_tiers(
         if budget and (budget.remaining <= 0 or time.monotonic() >= budget.deadline):
             break
         if t.url:
-            wake = budget.deadline - time.monotonic() if budget else float(cfg.get("timeout", 300))
+            before = time.monotonic()
+            wake = budget.deadline - before if budget else float(cfg.get("timeout", 300))
+            try:
+                _wait_awake(t.url, t.provider.cfg, wake)
+            except ModelLoading as e:
+                gone = e
+                attempts.append({"tier": t.name, "why": t.why, "ok": False, "error": str(e)})
+                record(cfg, t.why, "unavailable")
+                log(f"{label}: {t.name} tier skipped ({e})")
+                continue
+            finally:
+                if budget:  # loading is not the time to think: the question keeps its own
+                    budget.deadline += time.monotonic() - before
             up, model = probe(t.url, detect_timeout(cfg), strict=False, wake=wake)
             if not up:
+                gone = gone or ConnectionError()
                 attempts.append({"tier": t.name, "why": t.why, "ok": False, "error": f"endpoint down at {t.url}"})
                 record(cfg, t.why, "unavailable")
                 log(f"{label}: {t.name} tier skipped (endpoint down at {t.url})")
                 continue
-            if model and not t.provider.cfg.get("model"):
+            if model and t.provider.cfg.get("model") in (None, "", "local"):
                 t.provider.cfg = {**t.provider.cfg, "model": model}
         if budget:
             remaining = budget.deadline - time.monotonic()
@@ -816,6 +920,8 @@ def ask_tiers(
                 t.provider.skills,
                 model,
             )
+            if t.url and isinstance(e, NoAnswer):
+                gone = e
             msg = str(e)[:300] if isinstance(e, LLMError) else type(e).__name__
             attempts.append(
                 {
@@ -861,6 +967,8 @@ def ask_tiers(
         )
     fails = "; ".join(f"{a['tier']}: {a['error']}" for a in attempts)
     why = f"no valid model proposal ({fails})" + (f"; {note}" if note else "")
+    if gone is not None:
+        _missed(cfg, gone)
     if full is None:
         record(cfg, "rules", "fallback")
     elif not splits:

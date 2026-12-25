@@ -236,7 +236,7 @@ def words_reach(words: list[str], font_path: Path, canvas: tuple[int, int], look
     return min(0.6, EDGE_INSET * 1.5 + (block + rule) / canvas[1])
 
 
-POSTER_GATES = ("clear_of_faces", "text_contrast", "legible_at_168")
+POSTER_GATES = ("clear_of_faces", "clear_of_burned_in_text", "text_contrast", "legible_at_168")
 MIN_SHRINK = 0.55  # smaller than this, the words go beside the face instead
 MIN_SIDE_ROOM = 0.2  # of the canvas width a column of words beside a face needs
 
@@ -265,10 +265,12 @@ def render_poster(
     max_words: int = 3,
     ocr: bool = True,
     box: tuple[int, int, int, int] | None = None,
+    text_boxes: list[tuple[float, float, float, float]] | None = None,
 ) -> BandResult:
     """Render one poster thumbnail from a real ``frame`` (HxWx3 uint8). ``faces``: face boxes ``[x, y, w, h]`` in frame
     pixels. ``position``: where the words sit: auto, top, bottom, side (beside the faces), or left or right (that half). ``box``: the part of the
-    frame to show, when the frame was chosen for it. ``accent``: auto (the frame's hue) or ``#RRGGBB``."""
+    frame to show, when the frame was chosen for it. ``text_boxes``: text burned into the footage, in frame pixels: the
+    words stay off it. ``accent``: auto (the frame's hue) or ``#RRGGBB``."""
     frame = np.asarray(frame, np.uint8)
     if frame.ndim != 3 or frame.shape[2] != 3:
         raise ValueError("frame must be an HxWx3 uint8 array")
@@ -295,6 +297,7 @@ def render_poster(
         image = ImageEnhance.Color(ImageEnhance.Contrast(image).enhance(1.1)).enhance(1.15)
     scale = width / crop_w
     canvas_faces = [[(b[0] - x0) * scale, (b[1] - y0) * scale, b[2] * scale, b[3] * scale] for b in faces]
+    canvas_text = [[(b[0] - x0) * scale, (b[1] - y0) * scale, b[2] * scale, b[3] * scale] for b in text_boxes or []]
 
     if not words:
         return picture_alone(image, canvas, [x0, y0, crop_w, crop_h], "rushes.thumb-poster/1", POSTER_GATES)
@@ -325,6 +328,7 @@ def render_poster(
         rect = (0, int(top), width, int(top + block_h))
         costs[side] = round(
             100.0 * sum(_overlaps(rect, b) for b in canvas_faces)
+            + 20.0 * any(_overlaps(rect, b) for b in canvas_text)
             + float(energy[rect[1] : rect[3]].mean()) / max(float(energy.mean()), 1e-6),
             4,
         )
@@ -350,7 +354,7 @@ def render_poster(
         if position == "auto" and costs[side] >= 100.0 and side_room_fits(frame, canvas, faces, canvas_faces):
             return render_poster(
                 frame, canvas, words, accent_index, faces=faces, look=look, position="side", accent=accent, font=font,
-                number=number, crop=crop, max_words=max_words, ocr=ocr, box=box,
+                number=number, crop=crop, max_words=max_words, ocr=ocr, box=box, text_boxes=text_boxes,
             )  # fmt: skip
         block_top = spots[side]
     block = (int(column[0]), int(block_top), int(column[1]), int(block_top + block_h))
@@ -435,6 +439,9 @@ def render_poster(
     result = composed.convert("RGB")
 
     ink_h = max(b - t for _w, t, b in sizes)
+    longest = max(w for w, _t, _b in sizes)
+    middle = sum(column) / 2
+    inked = (int(middle - longest / 2), block[1], int(middle + longest / 2), block[3])
     cap_168 = ink_h * FEED_SIZE[0] / width
     reads = _ocr_reads(result, words) if ocr else None
     text_rgb = [accent_rgb if i in accent_index else WHITE for i in range(len(words))]
@@ -453,11 +460,13 @@ def render_poster(
         "glyph_height_px_at_168": round(float(cap_168), 2),
         "ocr_at_168": reads,
         "faces_under_text": sum(_overlaps(block, b) for b in canvas_faces),
+        "burned_in_under_text": sum(_overlaps(inked, b) for b in canvas_text),
         "crop": [x0, y0, crop_w, crop_h],
         "number": number or None,
     }
     gates = {
         "clear_of_faces": metrics["faces_under_text"] == 0,
+        "clear_of_burned_in_text": metrics["burned_in_under_text"] == 0,
         "text_contrast": contrast >= MIN_CONTRAST,
         "legible_at_168": bool(reads) if reads is not None else cap_168 >= MIN_GLYPH_PX_168,
     }

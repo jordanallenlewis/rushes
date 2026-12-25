@@ -30,6 +30,7 @@
         "device",
         "notice",
         "waiting",
+        "model",
         "run_end"
       ]
     },
@@ -200,7 +201,15 @@
     "secs": {
       "type": "number",
       "minimum": 0,
-      "description": "done / error: the stage's wall time; run_end: the run's."
+      "description": "done / error: the stage's wall time; run_end: the run's; model: since the model was asked."
+    },
+    "state": {
+      "enum": [
+        "loading",
+        "ready",
+        "down"
+      ],
+      "description": "model: the local model is being loaded by its server, is ready, or did not come."
     },
     "cache": {
       "enum": [

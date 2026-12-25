@@ -102,7 +102,8 @@ _OMIT = {
         "reason",
         "note",
     },
-    "run": {"events", "no_signoff", "copilot"},
+    # retry_model is the person's button after a fallback; an agent repeats a step with rushes_run_stage and force
+    "run": {"events", "no_signoff", "copilot", "retry_model"},
     "feedback": {"action", "file", "text", "at", "id", "propose"},  # propose asks a second model; the agent is one
 }
 

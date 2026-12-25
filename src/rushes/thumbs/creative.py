@@ -8,6 +8,7 @@ import re
 import secrets
 import time
 import unicodedata
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import Any
@@ -16,7 +17,7 @@ from jsonschema import Draft202012Validator
 
 from ..disclosure import FRAMES_KEY
 from ..llm import LLMError, Provider, ask_tiers
-from ..phrases import half_phrase, is_adverb, is_function, shorten, whole_spans
+from ..phrases import half_phrase, is_adverb, is_function, needs_context, shorten, whole_spans
 from ..util import extract_json, log
 
 SCHEMA_ID = "rushes.thumb-creative/2"
@@ -251,6 +252,7 @@ class CreativeRequest:
     frames: list[bytes] = field(default_factory=list)
     earlier_candidates: list[dict[str, Any]] = field(default_factory=list)
     frame_repeated: bool = False
+    person: bool = True  # False: a whole picture of the footage, which nobody presents
     stat_cards: list[str] = field(default_factory=list)  # the edit's own stat-card text: options built from it rank first
 
 
@@ -294,6 +296,32 @@ def extract_concrete_facts(request: CreativeRequest) -> list[str]:
     return list(dict.fromkeys(" ".join(fact.split())[:120] for fact in facts if fact.strip()))[:24]
 
 
+PICTURE_PROMPT = """
+
+This thumbnail shows a whole picture of the footage and nobody presents it: the picture draws the eye, and the headline tells what is at stake. Someone who has never heard of this video must understand the headline at once. Read the whole transcript to find out what the video is about, then name that thing or what happens to it. Never use an abbreviation or a code word that the title does not explain, a line of radio talk, a countdown number, or a word that points at something said before (it, this, they). The claim is the fact behind the headline in the transcript's own words, never a description of the scene. Every option must differ in idea from the others and from every headline in earlier_candidates, not only in wording."""
+
+
+def written_as(line: str, request: CreativeRequest) -> str:
+    """``line`` with each word spelled as the video's own text has it, most often: headlines are all capitals, and only the
+    text tells an abbreviation from a word."""
+    seen: dict[str, Counter[str]] = {}
+    for word in _words(" ".join([request.title, request.transcript_excerpt, *request.onscreen_text])):
+        seen.setdefault(word.upper(), Counter())[word] += 1
+    return " ".join(seen[w.upper()].most_common(1)[0][0] if w.upper() in seen else w.lower() for w in _words(line))
+
+
+def _picture_errors(words: list[str], request: CreativeRequest) -> list[str]:
+    """What is wrong with a headline on a picture that nobody presents: it must be clear on its own, and new."""
+    line = written_as(" ".join(words), request)
+    errors = [f"nobody understands {line!r} without the video: {why}"] if (why := needs_context(line)) else []
+    content = {_stem(w) for w in words if not is_function(w)}
+    for earlier in request.earlier_candidates:
+        before = {_stem(w) for w in _words(str(earlier.get("headline") or "")) if not is_function(w)}
+        if before and content and (content <= before or before <= content):
+            errors.append(f"says the same as an earlier candidate: {earlier['headline']!r}")
+    return errors
+
+
 def build_prompt(request: CreativeRequest, *, include_frames: bool = False) -> tuple[str, str]:
     """Build the fixed instruction and a randomly delimited, bounded data message."""
     # letters only: random digits can read as a phone or card number, and the disclosure check then refuses the prompt
@@ -326,7 +354,7 @@ def build_prompt(request: CreativeRequest, *, include_frames: bool = False) -> t
         f"{delimiter}_BEGIN\n{json.dumps(data, ensure_ascii=False, separators=(',', ':'))}\n{delimiter}_END\n"
         "Write the creative brief as JSON only."
     )
-    return SYSTEM_PROMPT, user
+    return SYSTEM_PROMPT + ("" if request.person else PICTURE_PROMPT), user
 
 
 def _words(value: str) -> list[str]:
@@ -527,6 +555,8 @@ def _option_errors(option: Any, request: CreativeRequest) -> list[str]:
         errors.append("headline merely repeats the title as a topic label; add a number, contrast, or claim")
     if words and (fragment := headline_fragment(words)):
         errors.append(fragment)
+    if words and not request.person:
+        errors.extend(_picture_errors(words, request))
 
     grounded, _ = _source_words(request)
     exact = _source_exact_words(request)

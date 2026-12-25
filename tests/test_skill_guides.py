@@ -686,7 +686,7 @@ def test_a_job_without_room_for_its_skills_says_so_once(tmp_path, monkeypatch):
     from rushes import skill_guides
 
     told = []
-    ctx = SimpleNamespace(_shared={}, events=SimpleNamespace(notice=lambda kind, text: told.append((kind, text))))
+    ctx = SimpleNamespace(_shared={}, stage=None, events=SimpleNamespace(notice=lambda kind, text: told.append((kind, text))))
     monkeypatch.setattr(disclosure, "current", lambda: ctx)
     monkeypatch.setattr(skill_guides, "context", lambda cfg: 2048)
     monkeypatch.setattr(skill_guides, "_tokens", lambda cfg, text: len(text) // 4)

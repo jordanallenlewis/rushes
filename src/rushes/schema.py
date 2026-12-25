@@ -2421,8 +2421,8 @@ SPEC: dict[str, dict[str, tuple]] = {
         "count": (I, "Number of thumbnail candidates.", {"minimum": 0, "maximum": 12}),
         "style": (
             S,
-            "Thumbnail style: face is the face-led design (the presenter cut out over a plate with a headline); band "
-            "is the headline band (one full-bleed real frame, one solid band, one line of condensed type with up to "
+            "Thumbnail style: face is the face-led design (the presenter cut out over a plate with a headline; when "
+            "nobody presents the video: band); band is the headline band (one full-bleed real frame, one solid band, one line of condensed type with up to "
             "two accent words), for commentary, news, reviews, tips lists and series; poster is one full-bleed real "
             "frame with one to three big words straight on the picture (thumbnails.poster: a bold, outline or thin "
             "look, its own font, a close-up crop, a step number), for footage that carries the video; auto takes band "
