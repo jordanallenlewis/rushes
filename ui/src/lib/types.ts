@@ -614,6 +614,26 @@ export interface CutEntry extends EntryBase {
   /** Each sentence's whole take time (a split sentence runs past the piece): a dragged edge keeps a sentence when it
    * passes the middle of the part inside the piece. `reasons`: the cut flags that drop it unless edits.json keeps it. */
   sentences?: { sid: number; src0: number; src1: number; reasons?: string[] }[];
+  /** The words of its sentences: what it plays and, at their place, what is out of it. */
+  words?: PackWord[];
+}
+export interface PackWord {
+  /** word:<rush>:<start>-<end>, milliseconds of the recording. */
+  ref: string;
+  text: string;
+  src0: number;
+  src1: number;
+  /** Why it does not play: taken out by a person, by the cut itself, or left out by the approved storyboard. */
+  out?: 'hand' | 'trim' | 'left';
+  /** trim, left: a piece ends right beside it, so a part of its sound can still be heard. */
+  rest?: true;
+  /** It plays and runs into the word beside it: taken out, the cut may be heard. */
+  tight?: true;
+  /** hand: it ran into its neighbour, or had no sound of its own. */
+  join?: 'close' | 'silent';
+  entry?: string;
+  trim?: string;
+  sid?: number;
 }
 export interface RemovedEntry extends EntryBase {
   /** Absent for a stretch without words that a person left out. */
@@ -754,6 +774,8 @@ export interface ChangeFields {
   place?: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right' | 'top-center' | 'bottom-center' | 'center';
   /** A kept piece's dragged start and/or end, take seconds (cut: ids). */
   edges?: { src0?: number; src1?: number };
+  /** Words of a kept piece to take out or to put back, by their `ref` (cut: ids). */
+  words?: { out?: string[]; back?: string[] };
   /** A graphic's or a B-roll span's start, output seconds. */
   time?: number;
 }

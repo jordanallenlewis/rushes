@@ -3,6 +3,7 @@ import type { Autonomy } from './autonomy.svelte';
 import { fmtTime, type RunView } from './runModel';
 import type { DirectionAnswer, ReviewPack, ThreadMessage } from './types';
 import { edgeEffect } from './cutEdges';
+import { stretches } from './words';
 import { isUnsure as unsure } from './reviewFilters';
 import { groupDecisions, type DecisionGroup } from './decisionGroups';
 import type { Decided, Uncertain } from './agentModel';
@@ -83,10 +84,12 @@ function longerBy(c: Read, pack: ReviewPack | null): number | null {
   const piece = pack?.cuts.find((x) => x.id === d.id);
   if (!pack || !piece) return null;
   if (d.action === 'reject') return piece.out0 - piece.out1;
-  if (!d.edges) return null;
+  const spans = (list: [number, number][]) => list.reduce((n, [a, b]) => n + b - a, 0);
+  const w = d.words ? stretches(piece, d.words) : { out: [], back: [] };
+  if (!d.edges) return d.words ? spans(w.back) - spans(w.out) : null;
+  if (d.words) return null; // an edge and words at once: the run can tell
   const e = edgeEffect(pack, piece, d.edges.src0 ?? piece.src0, d.edges.src1 ?? piece.src1);
   if (e.refuse) return null;
-  const spans = (list: [number, number][]) => list.reduce((n, [a, b]) => n + b - a, 0);
   const out = (piece.sentences ?? []).filter((x) => e.gone.includes(x.sid)).map((x): [number, number] => [Math.max(x.src0, piece.src0), Math.min(x.src1, piece.src1)]);
   return spans(e.back.map((r) => [r.src0, r.src1])) + spans(e.longer) - spans(e.shorter) - spans(out);
 }

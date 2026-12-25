@@ -368,6 +368,9 @@ inside the word next to it. Three things can happen, and `trims.json` `hand` say
 | `close` | the word runs into its neighbour without a gap. It is cut at the best place, and a warning asks you to listen there |
 | `silent` | no sound belongs to the word: the recogniser wrote one word twice. It leaves the captions, the sound stays, and a warning says so |
 
+`trims.json` `tight_words` lists the words that play and run into a neighbour, so Review can warn before one is taken out.
+It is read from the level of the sound alone, which is quick; the cut itself looks closer.
+
 A piece left too short to be seen joins its neighbour or grows into the quiet beside it. A sentence that loses all its
 words leaves the edit. After a new transcription an entry finds its word again as a trim does (up to 150 ms); one that
 finds none is warned about and listed in `unmatched_words`. In Review and by feedback a word is either taken out or held

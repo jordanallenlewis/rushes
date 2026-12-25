@@ -3,6 +3,7 @@
   import { plainError } from '../lib/plainError';
   import { sentence } from '../lib/conversation';
   import { applies, draftCorrection } from '../lib/changes';
+  import { saidOf, withCut } from '../lib/words';
   import { onMount, tick, untrack } from 'svelte';
   import { openRequest } from '../lib/openRequest.svelte';
   import { app } from '../lib/app.svelte';
@@ -335,6 +336,11 @@
     return () => off.forEach((f) => f());
   });
 
+  /** Play from just before a moment, to hear a cut. */
+  function hear(at: number) {
+    seek(at - 1);
+    if (video?.paused && source !== 'ba') void video.play();
+  }
   function toggle() {
     if (!video || source === 'ba') return;
     unskim();
@@ -559,14 +565,13 @@
     const d = dragEdge(pack, piece, edge, take, prev?.fb?.edges ?? {});
     if (d.refuse === 'every') return app.toast('info', 'That would leave out every sentence of the piece: reject the piece instead.');
     if (d.refuse === 'nothing') {
-      if (prev) s.edit((fb, changes) => ({ fb, changes: changes.filter((c) => c.id !== piece.id) })); // dragged back: no change
-      return app.toast('info', prev ? 'The piece is back where it was: its drag is gone.' : !piece.sids.length ? 'That edge stays where it is: the piece is as long as before.' : 'That edge stays where it is: the cut keeps or leaves out whole sentences. Drag past the middle of a sentence.');
+      if (prev?.fb?.edges) s.edit((fb, changes) => ({ fb, changes: withCut(changes, piece, { ...prev.fb, edges: undefined }, { words: saidOf(prev).words }, prev.t ?? piece.out0) })); // dragged back: no change
+      return app.toast('info', prev?.fb?.edges ? 'The piece is back where it was: its drag is gone.' : !piece.sids.length ? 'That edge stays where it is: the piece is as long as before.' : 'That edge stays where it is: the cut keeps or leaves out whole sentences. Drag past the middle of a sentence.');
     }
     if (d.clamped) app.toast('info', `The ${edge === 'in' ? 'start' : 'end'} ${d.clamped}.`);
     s.edit((fb, changes) => {
-      const said = { ...((prev?.value as Record<string, string> | undefined) ?? {}), [edge]: d.label }; // one line per edge
-      const label = [said.in, said.out].filter(Boolean).join('; ');
-      return { fb, changes: [...changes.filter((c) => c.id !== piece.id), { id: piece.id, rev: piece.rev, fb: { edges: d.edges }, t: edge === 'in' ? piece.out0 : piece.out1, stage: 'cut', label, value: said }] };
+      const said = { ...saidOf(prev), [edge]: d.label }; // one line per edge
+      return { fb, changes: withCut(changes, piece, { ...prev?.fb, edges: d.edges }, said, edge === 'in' ? piece.out0 : piece.out1) };
     });
     const now = edge === 'in' ? d.edges.src0! : d.edges.src1! - 1 / fps; // the last picture that is in, at an end
     showMoment(now, `Recording ${fmtTime(now, true)}, the new ${edge === 'in' ? 'start' : 'end'}`, piece.id);
@@ -902,7 +907,7 @@
 {/snippet}
 
 {#snippet item()}
-  <DecisionItem {s} d={curD} a={curD ? joined.get(curD.id) ?? null : null} {fps} open={openCount} {onvote} />
+  <DecisionItem {s} {pack} onhear={hear} d={curD} a={curD ? joined.get(curD.id) ?? null : null} {fps} open={openCount} {onvote} />
 {/snippet}
 
 {#snippet tools()}
