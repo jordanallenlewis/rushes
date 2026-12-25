@@ -573,6 +573,7 @@ def test_an_agent_cannot_drop_a_level_that_the_base_of_the_project_does_not_give
     agent()
     for argv in (
         ["profile", "restore", "mine@1"],
+        ["profile", "restore", "mine@1", "--profile-path", str(home)],  # the agent's option is not the person's
         _style_import(tmp_path, "mine", "talking-head", "--out", str(home), "--force"),
     ):
         assert main(argv) == 2, argv

@@ -111,11 +111,11 @@ def changes_what_is_asked(texts: dict[Path, Any], extra: list[str] | None = None
     where = [*dict.fromkeys(str(f.parent) for f in texts), *(extra or [])]
     own = {f.resolve() for f in texts} | {f.stem for f in texts}
     read: dict = {}
-    # what the person's commands find with this folder first and what this session finds; then as they are run here, and in
-    # a folder without profiles, where one that does not load is not used
+    # what the person's commands find with this folder first and what this session finds; then as they are run here (also
+    # without the folders this session names), and in a folder without profiles, where one that does not load is not used
     everything = set(P.SEARCH_KINDS)
     looks = ((everything, where, True), (P._search_kinds(), where, True))
-    looks += ((everything, extra or [], False), ({"user", "builtin"}, where, False))
+    looks += ((everything, extra or [], False), ({"cwd", "user", "builtin"}, [], False), ({"user", "builtin"}, where, False))
     for kinds, order, must_load in looks:
         now, then = _all_ask({}, kinds, order, read), _all_ask(texts, kinds, order, read)
         for key, (asked, broken) in now.items():
