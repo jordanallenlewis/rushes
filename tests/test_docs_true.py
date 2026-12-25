@@ -211,7 +211,7 @@ def test_a_wrong_page_is_found(text, kind):
         "| Key | Default |\n|---|---|\n| `plan.min_chapters` | 3 minimum |\n| `cut.max_pause` | about 1000 ms |",
         "| Key | Default (vlog) |\n|---|---|\n| `audio.target_lufs` | `platform` |\n| `cut.max_pause` | 1100 msec |",
         "| Key | Default (vlog) | Default (my own) |\n|---|---|---|\n| `cut.max_pause` | `1.1` | `7` |",
-        "| Key | Default (voiceover-essay) |\n|---|---|\n| `cut.fillers` | `remove` |",  # from talking-head
+        "| Key | Default (short-vertical) |\n|---|---|\n| `skin.strength` | 0.21 |\n| `audio.target_lufs` | -14 LUFS |",  # from talking-head
         "| Key | What |\n|---|---|\n| `cut.max_pause` | the longest wait |\n| other | tries (default 5) |",
         "| Key | Default |\n|---|---|\n| `cut.max_pause` | about 1 s |\n| `audio.crossfade_ms` | 10 ms |",
         "| Key | Default |\n|---|---|\n| `cut.max_pause` | 900 ms |\n| `cut.pre_roll` | 1 or 2 |",

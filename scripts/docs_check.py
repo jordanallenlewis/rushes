@@ -909,8 +909,9 @@ def check_defaults(page: Page, root: Path) -> Iterator[Finding]:
                     continue
                 if number := _NUMBER_CELL.fullmatch(cells[at].replace("**", "")):  # "about 5 s"
                     said = number["number"]
-                    same = any(_same(f, flat[key]) for f in _forms(key, said, number["unit"] or "")) or (
-                        bool(number["about"]) and _rounds_to(said, number["unit"] or "", flat[key])
+                    value = _styles()[style][key] if flat[key] == "platform" else flat[key]  # a number the platform sets
+                    same = any(_same(f, value) for f in _forms(key, said, number["unit"] or "")) or (
+                        bool(number["about"]) and _rounds_to(said, number["unit"] or "", value)
                     )
                 elif not stated and "," not in cells[at] and not re.fullmatch(r"[\w.-]+", cells[at]):
                     continue  # told in words
