@@ -242,7 +242,7 @@ def test_no_reason_names_an_internal_key():
 
 
 def test_the_large_words_of_a_part_have_a_name():
-    assert edit_log.plain("beats/a/type@11415", {"a": "Records"}) == "the large words in \u201cRecords\u201d"
+    assert edit_log.plain("beats/a/type@11415", {"a": "Records"}) == "the large type in \u201cRecords\u201d"
     for bad in ({}, "x", None):
         with pytest.raises(RushesError):
             edit_log.add_up({}, [OPS["words"] | {"set": [{"entry": "beats/a/type@1", "to": {"type": bad}}]}])

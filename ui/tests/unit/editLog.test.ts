@@ -55,7 +55,7 @@ describe('leanedOn', () => {
 });
 
 it('names the large words of a part, and refuses an empty change to them', () => {
-  expect(plain('beats/a/type@11415', { a: 'Records' })).toBe('the large words in \u201cRecords\u201d');
+  expect(plain('beats/a/type@11415', { a: 'Records' })).toBe('the large type in \u201cRecords\u201d');
   const bad = { ...operations.words, set: [{ entry: 'beats/a/type@1', to: { type: {} } }] };
   expect(() => addUp({}, [bad])).toThrow();
 });

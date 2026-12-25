@@ -251,7 +251,7 @@ def plain(entry: str, names: dict[str, str] | None = None) -> str:
     name = (names or {}).get(rest.partition("/")[0])
     if name and section in ("beats", "order"):
         leads = {"start": "the start of ", "end": "the end of ", "camera": "the camera in ", "seen": "the picture on "}
-        what = (leads | {"type": "the large words in "}).get(rest.rpartition("/")[2].partition("@")[0], "")
+        what = (leads | {"type": "the large type in "}).get(rest.rpartition("/")[2].partition("@")[0], "")
         return f"{'the place of ' if section == 'order' else what}\u201c{name}\u201d"
     return _PLAIN.get(section, "something else")
 

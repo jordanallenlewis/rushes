@@ -57,7 +57,7 @@ def state_of(doc: dict, said: dict, entries: dict, files: dict) -> tuple[str, li
     parts = [p for p in edits.resolve(doc, said, entries)["parts"] if p["keep"]]
     seen = {b["id"]: b for b in [*doc["beats"], *doc["left_out"]]}
     rows = [[p["id"], p["spans"], edits_of(entries, p["id"]), seen[p["id"]].get("seen")] for p in parts]
-    return rev_of([rows, doc.get("spelling"), {n: [f["key"], f["light"]] for n, f in files.items()}]), parts
+    return rev_of([rows, doc.get("spelling"), {n: [f["key"], f.get("light")] for n, f in files.items()}]), parts
 
 
 def kept(run: Path, state: str, look: str | None = None) -> dict | None:
@@ -123,7 +123,7 @@ class Maker:
         if got is not None:
             return {**got["style"], "making": False}, attach(said, got)
         used = {b["at"]["file"] for b in doc["beats"]} & set(files)
-        if not all(all(files[n]["light"]) for n in used):
+        if not all(all(files[n].get("light") or [False]) for n in used):
             return {"making": True}, said  # the light copies come first
         spot = (str(run), rev_of([state, look]))
         making = spot not in self._failed
@@ -206,13 +206,13 @@ def plan(  # noqa: PLR0913
         rows = [s for s in told[p["id"]] if id(s) in pick or any(abs(w.t0 - t) < 0.05 for w in s.words for t in on)]
         file = files.get(beats[p["id"]]["at"]["file"])
         told_ = [[w.i, w.t0, w.t1, w.text] for s in rows for w in s.words]
-        key = rev_of([told_, p["spans"], mine, beats[p["id"]].get("seen"), file and [file["key"], file["light"]]])
+        key = rev_of([told_, p["spans"], mine, beats[p["id"]].get("seen"), file and [file["key"], file.get("light")]])
         keys[p["id"]] = key
         if key in before:
             out[p["id"]] = before[key]
         else:
             there = rows and file
-            if there and not all(file["light"]):
+            if there and not all(file.get("light") or [False]):
                 raise NotSeen("the light copies are still being made; the finished video places the large words itself")
             out[p["id"]] = part(ctx, cfg, size, p, beats[p["id"]], rows, mine, file) if there else []
     return out, keys

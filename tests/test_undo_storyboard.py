@@ -348,5 +348,5 @@ def test_the_table_of_the_storyboard_is_what_it_asks(sample_run, capsys):
         assert set(rows[name]["after"]) == fx.after(ctx.profile, load_stages(), set(rows[name]["direct"])) - set(
             rows[name]["direct"]
         )
-    assert fx.pinned(load_stages(), {}, was) <= set(rows["approval"]["direct"]) == {*bind.STEPS, "scan", "qa"}
+    assert fx.pinned(load_stages(), {}, was) <= set(rows["approval"]["direct"]) == {*bind.STEPS, "matte", "scan", "qa"}
     assert approve.wanted(ctx_of(run, "review.storyboard=off"), entries(run)) == ({}, False)

@@ -164,7 +164,7 @@ export type Names = Record<string, string>;
 export function plain(k: string, names: Names = {}): string {
   const [section, id = '', what = ''] = k.split('/');
   if (names[id] && (section === 'beats' || section === 'order')) {
-    const leads: Names = { start: 'the start of ', end: 'the end of ', camera: 'the camera in ', seen: 'the picture on ', type: 'the large words in ' };
+    const leads: Names = { start: 'the start of ', end: 'the end of ', camera: 'the camera in ', seen: 'the picture on ', type: 'the large type in ' };
     const lead = section === 'order' ? 'the place of ' : leads[what.split('@')[0]] ?? '';
     return `${lead}\u201c${names[id]}\u201d`;
   }
