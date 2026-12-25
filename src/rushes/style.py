@@ -18,6 +18,8 @@ from collections import Counter
 from pathlib import Path
 
 from .contract import RushesError
+from .profile_edit import comment, one_line
+from .profile_edit import toml_value as _toml
 from .profile_history import snapshot
 
 FONT_EXT = {".ttf", ".otf"}
@@ -160,15 +162,12 @@ def scan(folder: Path) -> dict:
     }
 
 
-def _toml(v: object) -> str:
-    return json.dumps(v)  # TOML basic strings are JSON strings for these values (paths, names, hex colours)
-
-
 def import_kit(folder: Path, out: Path, *, name: str, extends: str, force: bool = False) -> dict:
     """Write ``brand-<name>.toml``, ``<name>.toml`` and ``<name>.tokens.json`` into ``out``. Returns the tokens and the
     warnings. A name whose files exist is refused before anything is written; with ``force`` each existing file is
     first copied to ``<file>.bak-<UTC time>`` (listed under ``backups``)."""
     folder, out = folder.resolve(), out.resolve()
+    one_line(name)
     targets = [out / f"brand-{name}.toml", out / f"{name}.toml", out / f"{name}.tokens.json"]
     there = [t for t in targets if t.exists()]
     if there and not force:
@@ -179,11 +178,9 @@ def import_kit(folder: Path, out: Path, *, name: str, extends: str, force: bool 
         )
     if not folder.is_dir():
         raise RushesError("usage", f"brand kit folder not found: {folder}", fix="pass the folder that holds the kit")
-    from . import profiles  # noqa: PLC0415
-    from .profile_proposal import keep_what_a_name_asks  # noqa: PLC0415
+    from .profile_proposal import keep_what_is_asked  # noqa: PLC0415
+    from .profiles import check_base  # noqa: PLC0415
 
-    where = [str(out)]
-    keep_what_a_name_asks(name, out / f"{name}.toml", lambda: profiles.load(extends, where, validate_it=False), where)
     kit = scan(folder)
     warnings: list[str] = []
     brand: dict[str, str] = {}
@@ -206,6 +203,22 @@ def import_kit(folder: Path, out: Path, *, name: str, extends: str, force: bool 
     if kit["logo"]:
         brand["logo"], prov["logo"] = kit["logo"], rel(kit["logo"])
     warnings += [f"{rel(p)}: only one LUT is used ({rel(kit['lut'])})" for p in kit["skipped_luts"]]
+    came = f"# written by rushes style import from {comment(str(folder))}"
+    lines = [came, "[brand]"]
+    lines += [f"{k} = {_toml(v)}" for k, v in brand.items()]
+    lines += ["", "[provenance]"] + [f"{k} = {_toml(v)}" for k, v in prov.items()]
+    brand_file = out / f"brand-{name}.toml"  # list_profiles skips brand* files
+    prof = [
+        came,
+        f"description = {_toml(f'{extends} with the {folder.name} brand kit')}",
+        f"extends = {_toml(extends)}",
+        f"brand = {_toml(brand_file.name)}",
+    ]
+    if kit["lut"]:
+        prof += ["", "[picture]", f"lut = {_toml(kit['lut'])}", "", "[provenance]", f'"picture.lut" = {_toml(rel(kit["lut"]))}']
+    texts = {brand_file: "\n".join(lines) + "\n", out / f"{name}.toml": "\n".join(prof) + "\n"}
+    check_base(out / f"{name}.toml", texts[out / f"{name}.toml"], [str(out)])  # before anything is written
+    keep_what_is_asked(texts)
     out.mkdir(parents=True, exist_ok=True)
     stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     backups = []
@@ -214,20 +227,8 @@ def import_kit(folder: Path, out: Path, *, name: str, extends: str, force: bool 
         shutil.copy2(t, bak)
         backups.append(str(bak))
     snapshot(out / f"{name}.toml", "before rushes style import --force")  # nothing to keep when the profile is new
-    lines = [f"# written by rushes style import from {folder}", "[brand]"]
-    lines += [f"{k} = {_toml(v)}" for k, v in brand.items()]
-    lines += ["", "[provenance]"] + [f"{k} = {_toml(v)}" for k, v in prov.items()]
-    brand_file = out / f"brand-{name}.toml"  # list_profiles skips brand* files
-    brand_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    prof = [
-        f"# written by rushes style import from {folder}",
-        f"description = {_toml(f'{extends} with the {folder.name} brand kit')}",
-        f"extends = {_toml(extends)}",
-        f"brand = {_toml(brand_file.name)}",
-    ]
-    if kit["lut"]:
-        prof += ["", "[picture]", f"lut = {_toml(kit['lut'])}", "", "[provenance]", f'"picture.lut" = {_toml(rel(kit["lut"]))}']
-    (out / f"{name}.toml").write_text("\n".join(prof) + "\n", encoding="utf-8")
+    for file, text in texts.items():
+        file.write_text(text, encoding="utf-8")
     tokens = {
         "source": str(folder),
         "palette": kit["palette"]["roles"] if kit["palette"] else {},

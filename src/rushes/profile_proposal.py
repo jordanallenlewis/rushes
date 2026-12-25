@@ -9,7 +9,6 @@ written. Nothing here decides a value: the callers propose, the schema checks (`
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -63,34 +62,70 @@ def not_an_agent(fix: str = "answer it yourself") -> None:
         raise RushesError("usage", "an agent session cannot decide what you are asked", fix=fix)
 
 
-def keep_what_is_asked(now: Callable[[], Any], then: Callable[[], Any], fix: str) -> None:
-    """An agent session puts no profile (``then``) in the place of another (``now``) that asks the person something else:
-    their level, the storyboard or the sign-off (``[review]``, what it inherits included). A person may."""
+def _asks(file: Path, extra: list[str]) -> tuple[dict[str, Any], str]:
+    """What a profile asks the person (``[review]``, with what it inherits), and why it does not load, if it does not: then
+    as far as its files say."""
+    from . import profiles as P  # noqa: PLC0415
+
+    layers, why = [], ""
+    try:
+        for f in P.links(file, extra):
+            layers.append({k: v for k, v in P.flatten(P._read(f)).items() if k.partition(".")[0] == "review"})
+    except (P.ProfileError, RushesError, OSError, ValueError) as e:
+        why = str(e)
+        layers.append(P.flatten({"review": P._read(P.BUILTIN / "base.toml")["review"]}))
+    asks: dict[str, Any] = {}
+    for layer in reversed(layers):
+        asks |= layer
+    return asks, why
+
+
+def _all_ask(texts: dict[Path, Any], kinds: set[str], extra: list[str], read: dict) -> dict[Path | str, tuple[dict, str]]:
+    """`_asks` for each profile file on the search path, and for each name: the file it means."""
+    from . import profiles as P  # noqa: PLC0415
+
+    with P.as_if(texts, kinds, read):
+        files = {q.resolve() for d in P.search_path(extra) for q in d.glob("*.toml")} | {f.resolve() for f in texts}
+        rows: dict[Path | str, tuple[dict, str]] = {f: _asks(f, extra) for f in files}
+        for name in {f.stem for f in files}:
+            try:
+                rows[name] = rows[P.find(name, extra)]
+            except (P.ProfileError, KeyError):  # a file outside the search path has no name
+                continue
+        return rows
+
+
+def changes_what_is_asked(texts: dict[Path, Any], extra: list[str] | None = None) -> str:
+    """Why an agent session may not write ``texts`` (file -> what it would hold), "" when it may. No profile may ask the
+    person something else afterwards: not the file itself, not one whose name it takes (a built-in style's too), and not one
+    that builds on either. What asks is ``[review]``: the level, the storyboard and the sign-off."""
     from . import origin  # noqa: PLC0415
-    from .profiles import ProfileError  # noqa: PLC0415
+    from . import profiles as P  # noqa: PLC0415
 
     if not origin.guarded():
-        return
-    try:
-        same = now().section("review") == then().section("review")
-    except ProfileError as e:  # it does not load, so nothing says what the person is asked
-        raise RushesError("usage", f"an agent session cannot tell what you are asked: {e}", fix=fix) from None
-    if not same:
-        not_an_agent(fix)
+        return ""
+    # the folder of the file first: the person's runs may look there first, whatever this session does
+    where = [*dict.fromkeys(str(f.parent) for f in texts), *(extra or [])]
+    own = {f.resolve() for f in texts} | {f.stem for f in texts}
+    read: dict = {}
+    for kinds in (set(P.SEARCH_KINDS), P._search_kinds()):  # what the person's commands find, and what this session finds
+        now, then = _all_ask({}, kinds, where, read), _all_ask(texts, kinds, where, read)
+        for key, (asked, broken) in now.items():
+            if key in own and broken:
+                return f"an agent session cannot tell what you are asked: {broken}"
+            if then[key][0] != asked:
+                return "an agent session cannot decide what you are asked"
+            if then[key][1] and not broken:
+                return f"an agent session cannot leave you a profile that does not load: {then[key][1]}"
+    return ""
 
 
-def keep_what_a_name_asks(name: str, target: Path, then: Callable[[], Any], extra: list[str] | None = None) -> None:
-    """`keep_what_is_asked` for a profile that is written as ``name`` into the file ``target``. It stands in the place of the
-    file that is there, and of the one the name means now (a built-in style's too): what other profiles build on."""
-    from .profiles import ProfileNotFound, find, load  # noqa: PLC0415
-
-    taken = {target.resolve()} if target.exists() else set()
-    try:
-        taken.add(find(name, extra))
-    except ProfileNotFound:
-        pass
-    for file in sorted(taken):
-        keep_what_is_asked(lambda f=file: load(str(f), extra, validate_it=False), then, "do it yourself, or choose another name")
+def keep_what_is_asked(
+    texts: dict[Path, Any], extra: list[str] | None = None, fix: str = "do it yourself, or choose another name"
+) -> None:
+    """Refuse a write `changes_what_is_asked` names. A person may do it."""
+    if why := changes_what_is_asked(texts, extra):
+        raise RushesError("usage", why, fix=fix)
 
 
 def write(

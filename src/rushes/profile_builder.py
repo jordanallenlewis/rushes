@@ -515,15 +515,24 @@ def _publish_no_replace_by_dir_fd(temporary: str, filename: str, slug: str, dire
 
 
 def save_profile(
-    given: dict[str, Any], *, overwrite: bool = False, directory: Path | None = None, keys: dict[str, Any] | None = None
+    given: dict[str, Any],
+    *,
+    overwrite: bool = False,
+    directory: Path | None = None,
+    keys: dict[str, Any] | None = None,
+    search: list[str] | None = None,
 ) -> Path:
-    """Atomically publish a validated draft (``build_profile``) with mode 0644 in the profiles directory."""
+    """Atomically publish a validated draft (``build_profile``) with mode 0644 in the profiles directory. An agent session,
+    and a studio started in one, changes nothing the person is asked (``search``: more folders with profiles)."""
+    from .profile_proposal import keep_what_is_asked  # noqa: PLC0415
+
     text = build_profile(given, keys)
     slug = profile_slug(given.get("name"))
     root = (directory or user_profiles_dir()).expanduser()
+    filename = f"{slug}.toml"
+    keep_what_is_asked({root / filename: text}, search)
     root.mkdir(parents=True, exist_ok=True)
     root = root.resolve()
-    filename = f"{slug}.toml"
     candidate = root / filename
     if overwrite and candidate.is_file() and not candidate.is_symlink():
         from .profile_history import snapshot  # noqa: PLC0415

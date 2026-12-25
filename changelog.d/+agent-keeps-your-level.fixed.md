@@ -1,1 +1,1 @@
-An agent can no longer change how much you are asked by restoring an earlier version of a profile, importing over it, or making a new profile with a name that is in use. You still can.
+An agent can no longer change how much you are asked by restoring an earlier version of a profile, importing over it, making a brand kit or a new profile with its name, or saving it in a studio the agent started. The same holds for the profiles that build on it. You still can.

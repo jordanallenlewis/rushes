@@ -28,10 +28,28 @@ def toml_value(v: Any) -> str:
     if isinstance(v, (int, float)):
         return repr(v)
     if isinstance(v, str):  # as JSON, but TOML has no surrogate pairs: an emoji is one \U escape
-        return '"' + "".join(json.dumps(c)[1:-1] if ord(c) < 0x10000 else f"\\U{ord(c):08x}" for c in v) + '"'
+        return '"' + "".join(_char(c) for c in v) + '"'
     if isinstance(v, (list, tuple)):
         return "[" + ", ".join(toml_value(x) for x in v) + "]"
     raise RushesError("usage", f"cannot write {v!r} into a profile", fix="set the value by hand")
+
+
+def _char(c: str) -> str:
+    if c == "\x7f":  # JSON leaves it as it is, TOML does not take it
+        return "\\u007f"
+    return json.dumps(c)[1:-1] if ord(c) < 0x10000 else f"\\U{ord(c):08x}"
+
+
+def one_line(name: str) -> str:
+    """The name of a profile, which also stands in a comment of its file: refused when it could end that line."""
+    if not name.isprintable():
+        raise RushesError("usage", f"{name!r} cannot be the name of a profile", fix="use letters, digits, - and _")
+    return name
+
+
+def comment(text: str) -> str:
+    """``text`` as part of a comment: what could end the line is escaped."""
+    return text if text.isprintable() else toml_value(text)
 
 
 def _flat(d: dict, pre: str = "") -> dict[str, Any]:

@@ -374,7 +374,7 @@ def test_an_agent_cannot_put_a_style_that_asks_less_in_the_place_of_another(tmp_
     monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
     d = tmp_path / "home" / ".config" / "rushes" / "profiles"
     d.mkdir(parents=True)
-    (d / "quiet.toml").write_text('extends = "talking-head"\n[review]\nlevel = "hands-off"\n')
+    (d / "quiet.toml").write_text('extends = "builtin:talking-head"\n[review]\nlevel = "hands-off"\n')
     (d / "mine.toml").write_text(MINE)
     monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
     (tmp_path / "a.json").write_text(json.dumps({"name": "talking-head", "base_profile": "quiet"}))
@@ -420,3 +420,201 @@ def test_an_agent_restores_a_version_that_asks_the_same(tmp_path, monkeypatch):
     monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
     assert main(["profile", "restore", "mine@1", "--profile-path", str(d)]) == 0
     assert (d / "mine.toml").read_text() == MINE + level
+
+
+LEVEL = '\n[review]\nlevel = "hands-on"\n'
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    """The person's own profiles folder; the working folder is empty."""
+    from .programs import set_home
+
+    set_home(monkeypatch, tmp_path / "home")
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    monkeypatch.delenv("RUSHES_PROFILE_PATH", raising=False)
+    d = tmp_path / "home" / ".config" / "rushes" / "profiles"
+    d.mkdir(parents=True)
+    (tmp_path / "here").mkdir()
+    (tmp_path / "kit").mkdir()
+    monkeypatch.chdir(tmp_path / "here")
+    return d
+
+
+@pytest.fixture(params=["1", "agent child"])
+def agent(request, monkeypatch):
+    """An agent session: only the guard, and with the narrow search path of a tool call."""
+    from rushes.agent.child import AGENT_ENV
+
+    def on() -> None:
+        monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
+        if request.param != "1":
+            for k, v in AGENT_ENV.items():
+                monkeypatch.setenv(k, v)
+
+    return on
+
+
+def _answers(tmp_path, **answers) -> list[str]:
+    (f := tmp_path / "answers.json").write_text(json.dumps(answers))
+    return ["profile", "new", "--answers", str(f)]
+
+
+def _style_import(tmp_path, name: str, extends: str, *more: str) -> list[str]:
+    return ["style", "import", str(tmp_path / "kit"), "--name", name, "--extends", extends, *more]
+
+
+def test_an_agent_cannot_drop_a_level_with_a_style_built_on_its_own_name(tmp_path, home, agent, capsys):
+    """The new file resolves to the built-in style, not to the person's file it replaces."""
+    from rushes.cli import main
+
+    (home / "talking-head.toml").write_text(now := 'extends = "talking-head"\n' + LEVEL)
+    agent()
+    assert main(_style_import(tmp_path, "talking-head", "talking-head", "--force")) == 2
+    assert "cannot decide what you are asked" in capsys.readouterr().err
+    # the same by way of a file that is found before it, for runs from this folder
+    assert main([*_answers(tmp_path, name="talking-head", base_profile="talking-head"), "--dir", "profiles"]) == 2
+    assert (home / "talking-head.toml").read_text() == now
+    assert not list((tmp_path / "here").rglob("*.toml")) and [f.name for f in home.iterdir()] == ["talking-head.toml"]
+
+
+@pytest.mark.parametrize("extends", ["own", "child"])
+@pytest.mark.parametrize("guarded", [True, False])
+def test_no_style_is_written_that_builds_on_itself(tmp_path, home, monkeypatch, capsys, extends, guarded):
+    from rushes.cli import main
+
+    (home / "own.toml").write_text(now := MINE)
+    (home / "child.toml").write_text('extends = "own"\n')
+    if guarded:
+        monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
+    assert main(_style_import(tmp_path, "own", extends, "--force")) != 0
+    assert (home / "own.toml").read_text() == now and len(list(home.iterdir())) == 2  # nothing written, nothing to put back
+    (home / "own.toml").unlink()
+    assert main(["profile", "new", "own", "--extends", "child", "--dir", str(home)]) != 0
+    assert not (home / "own.toml").exists()
+
+
+SNEAKY = 'Mine"\n[review]\nlevel = "hands-off"\n[style]\nnotes = "x'
+
+
+def test_no_text_put_into_a_new_profile_becomes_a_setting(tmp_path, home, monkeypatch):
+    from rushes import style
+    from rushes.cli import main
+
+    monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
+    (home / "mine.toml").write_text(MINE)
+    assert main(["profile", "new", "talking-head", "--description", SNEAKY]) == 0
+    made = tomllib.loads((home / "talking-head.toml").read_text())
+    assert made["description"] == SNEAKY and "review" not in made
+    assert P.load("mine").get("review.level") == ""
+    for text in ('C:\\new "take" \U0001f3ac\x7f', "a\\", "\u2028x"):
+        (home / "two.toml").unlink(missing_ok=True)
+        assert main(["profile", "new", "two", "--description", text]) == 0
+        assert P.load("two").get("description") == text
+    # a folder an agent named, and a name: neither can end the comment it is written in
+    if (tmp_path / "kit").joinpath("a").drive == "":
+        kit = tmp_path / 'kit\n[review]\nlevel = "hands-off"\n#'
+        try:
+            kit.mkdir()
+        except OSError:  # a system that takes no such name
+            return
+        style.import_kit(kit, home, name="kitted", extends="talking-head")
+        assert P.load("kitted").get("review.level") == ""
+    with pytest.raises(RushesError):
+        style.import_kit(tmp_path / "kit", home, name='x\n[review]\nlevel = "hands-off"\n#', extends="talking-head")
+    assert main(["profile", "new", 'x\n[review]\nlevel = "hands-off"\n#']) != 0
+    assert not [f for f in home.iterdir() if "\n" in f.name]
+
+
+def test_an_agent_cannot_change_a_level_through_what_a_style_builds_on(tmp_path, home, agent):
+    """A file nobody uses by name can still be the base of one, by its path too."""
+    from rushes.cli import main
+
+    (home / "base-one.toml").write_text(now := MINE + LEVEL)
+    (home / "child.toml").write_text('extends = "base-one"\n')
+    (home / "path.toml").write_text(f'extends = "{(home / "base-one.toml").as_posix()}"\n')
+    agent()
+    assert main(_style_import(tmp_path, "base-one", "talking-head", "--force")) == 2
+    assert (home / "base-one.toml").read_text() == now
+
+
+def test_an_agent_cannot_make_the_base_a_style_waits_for_ask_less(tmp_path, home, monkeypatch):
+    from rushes.cli import main
+
+    (home / "quiet.toml").write_text('extends = "talking-head"\n[review]\nlevel = "hands-off"\n')
+    (home / "waits.toml").write_text('extends = "gone"\n')
+    (home / "asks.toml").write_text('extends = "gone"\n' + LEVEL)
+    monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
+    assert main(["profile", "new", "gone", "--extends", "quiet"]) == 2 and not (home / "gone.toml").exists()
+    assert main(["profile", "new", "gone", "--extends", "talking-head"]) == 0  # what is asked stays as the files say
+
+
+def test_an_agent_may_write_what_changes_nothing_that_is_asked(tmp_path, home, agent):
+    from rushes.cli import main
+
+    (home / "asks.toml").write_text(MINE + LEVEL)
+    (home / "sends.toml").write_text(MINE + "\n[cards]\nenabled = true\n")  # not for an agent session, and in nobody's way
+    (home / "broken.toml").write_text("not [ toml")
+    (home / "latin.toml").write_bytes('description = "caf\xe9"\n'.encode("latin-1"))
+    (home / "plain.toml").write_text(MINE)
+    agent()
+    assert main(["profile", "new", "another", "--extends", "asks"]) == 0
+    assert main(_style_import(tmp_path, "plain", "talking-head", "--force")) == 0
+    assert main([*_answers(tmp_path, name="Third")]) == 0
+    assert P.load("another").get("review.level") == "hands-on"
+
+
+def test_an_agent_may_look_at_an_import_over_a_level(tmp_path, capsys, monkeypatch):
+    from rushes.cli import main
+
+    d = _mine(tmp_path, now := MINE + LEVEL)
+    out = tmp_path / "x" / "mine.rushes-profile.toml"
+    out.parent.mkdir()
+    assert main(["profile", "export", "mine", "--profile-path", str(d), "-o", str(out)]) == 0
+    capsys.readouterr()
+    monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
+    argv = ["profile", "import", str(out), "--dir", str(d), "--profile-path", str(d)]
+    assert main([*argv, "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)["data"]
+    assert data["written"] is False and ["review.level", "hands-on", ""] in data["diff"]
+    assert main(argv) == 0
+    said = capsys.readouterr().out
+    assert "add --yes" not in said and "yourself" in said  # it would be refused: the person has to do it
+    assert main([*argv, "--yes"]) == 2 and (d / "mine.toml").read_text() == now
+    monkeypatch.delenv("RUSHES_AGENT_GUARD")
+    assert main(argv) == 0 and "add --yes" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("broken", ["now", "then"])
+def test_a_profile_that_is_not_text_is_refused_not_a_crash(tmp_path, capsys, monkeypatch, broken):
+    from rushes.cli import main
+
+    d, bad = _mine(tmp_path), 'description = "caf\xe9"\nextends = "talking-head"\n'.encode("latin-1")
+    if broken == "then":
+        (d / "mine.toml").write_bytes(bad)
+    H.snapshot(d / "mine.toml", "older")
+    (d / "mine.toml").write_bytes(bad if broken == "now" else MINE.encode())
+    was = (d / "mine.toml").read_bytes()
+    monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
+    assert main(["profile", "restore", "mine@1", "--profile-path", str(d), "--json"]) == 2
+    assert "yourself" in json.loads(capsys.readouterr().out)["error"]["fix"]
+    assert (d / "mine.toml").read_bytes() == was
+    monkeypatch.delenv("RUSHES_AGENT_GUARD")
+    if broken == "now":
+        assert main(["profile", "restore", "mine@1", "--profile-path", str(d)]) == 0  # a person repairs it with this
+
+
+def test_a_studio_in_an_agent_session_drops_no_level_on_save(home, monkeypatch):
+    from rushes.profile_builder import save_profile
+
+    answers = {"name": "Mine"}
+    f = save_profile(answers, keys={"review.level": "hands-on"})
+    now = f.read_text()
+    monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
+    with pytest.raises(RushesError, match="cannot decide what you are asked"):
+        save_profile(answers, overwrite=True)
+    assert f.read_text() == now and not H.versions(f)
+    monkeypatch.delenv("RUSHES_AGENT_GUARD")
+    save_profile(answers, overwrite=True)  # the person at the page may
+    monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
+    save_profile(answers | {"pacing": "calm"}, overwrite=True)  # and now there is none to lose
