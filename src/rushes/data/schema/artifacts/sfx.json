@@ -20,7 +20,7 @@
         "required": ["id", "kind", "t", "ref", "key", "asset", "gain_db"],
         "properties": {
           "id": {"type": "string", "pattern": "^sfx:[0-9a-f]{10,64}(-[0-9]+)?$"},
-          "kind": {"enum": ["graphic", "transition", "punch-in", "push-in", "ken-burns", "punchline", "impact", "hit", "fail", "win", "reveal", "scene-change", "laughter"]},
+          "kind": {"enum": ["graphic", "transition", "punch-in", "push-in", "ken-burns", "punchline", "impact", "hit", "fail", "win", "reveal", "scene-change", "laughter", "scene", "type"]},
           "frame": {"type": "integer", "minimum": 0, "description": "Peak frame in edit time for content marks and non-sparse presets"},
           "reason": {"type": "string", "description": "why a sound is on a content event (a punchline: the line)"},
           "t": {"type": "number", "minimum": 0, "description": "output time of the event (s)"},
@@ -28,13 +28,23 @@
           "key": {"type": "array"},
           "asset": {"type": "string"},
           "gain_db": {"type": "number"},
-          "M_max": {"type": "number"}
+          "M_max": {"type": "number"},
+          "role": {"enum": ["contact", "answer", "sweep", "grow"], "description": "with a family: the kind of moment, which has one sound"},
+          "weight": {"type": "number", "minimum": 0, "maximum": 1, "description": "with a family: how much the moment matters; 0 is 10 dB quieter than 1"},
+          "at": {"type": "number", "description": "with a family: the output time of the picture event (s); t is where the sound peaks"},
+          "semis": {"type": "number", "description": "with a family: semitones from the sound's own pitch"},
+          "step": {"type": "integer", "minimum": 0, "description": "with a family: the place in a list of like changes"},
+          "quiet": {"type": "array", "items": {"type": "number"}, "description": "with a family: the quiet kept before it (output s)"},
+          "file": {"type": "string", "description": "with a family: the sound in work/sfx/"}
         },
         "additionalProperties": true
       }
     },
     "skipped": {"type": "array", "items": {"type": "object", "required": ["kind", "t", "reason"], "additionalProperties": true}},
     "assets": {"type": "array", "items": {"type": "object", "required": ["id", "licence", "source", "licensed"], "additionalProperties": true}},
+    "family": {"type": "string", "description": "sound.sfx_family"},
+    "main": {"type": ["array", "null"], "items": {"type": "number"}, "description": "with a family: when the main message is said (output s)"},
+    "hushes": {"type": "array", "items": {"type": "array", "items": {"type": "number"}}, "description": "with a family: where the music goes down for the quiet before an important sound (output s)"},
     "limiter_max_db": {"type": "number"},
     "ref_m": {"type": "number"},
     "under_db": {"type": "number"}
