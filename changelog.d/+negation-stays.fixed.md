@@ -1,1 +1,1 @@
-A "not-" or "never-" that only the full transcript heard is no longer cut as a broken-off word, so a sentence never turns into its opposite. Where a word of negation is cut as a broken-off word all the same, the edit has a warning with the word and its time.
+A "not-" or "never-" that the storyboard did not show is no longer cut as a broken-off word: "I do not- eat meat" stays as it was said. Where a style that removes false starts still cuts one ("I do not- uh, eat meat"), the edit has a warning with the word and its time.

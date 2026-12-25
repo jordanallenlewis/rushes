@@ -254,7 +254,7 @@ Rules first and deterministic (`src/rushes/trims.py`):
   Another one ("scho-"), a single letter ("the radius is r- It's really simple") and a form such as "t- test" go only when
   there is an approved storyboard that did not show them, so that what it shows is what is said. The same holds for a piece
   before any other word ("the vehi- car"). In doubt the words stay.
-  A word of negation ("not-", "never-", "nicht-") is no such piece: before any other word, or a new sentence, it stays, also when the
+  A common word of negation ("not-", "never-", "nicht-") is no such piece: before any other word, or a new sentence, it stays, also when the
   storyboard did not show it. Only `cut.false_starts = "remove"` still cuts one: when the speaker went on after an "uh" ("I do not- uh,
   eat meat"), went back or said a longer word ("not- notable"). The edit then has a warning with the word and its time. "no- not" needs none.
   A start that only the full transcript heard, and the approved storyboard never showed, is cut whatever

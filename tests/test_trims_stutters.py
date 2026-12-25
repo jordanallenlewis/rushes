@@ -364,7 +364,14 @@ def test_a_negation_that_is_cut_is_reported(tmp_path, said, gone):
 
 
 @pytest.mark.parametrize(
-    "said", ["I did no- not see it.", "No- Nobody knew.", "The cli- climate is not warm.", "It is inte- interesting."]
+    "said",
+    [
+        "I did no- not see it.",
+        "No- Nobody knew.",
+        "The cli- climate is not warm.",
+        "It is inte- interesting.",
+        "I do not- not see it.",
+    ],
 )
 def test_a_stutter_in_front_of_the_negation_is_no_news(tmp_path, said):
     edl, heard, _, _ = edit(tmp_path, said)

@@ -405,7 +405,7 @@ def _runs_in(by_n: dict[int, dict], first: int) -> list[int]:
 
 def clean_edges(plan: Plan, by_n: dict[int, dict]) -> None:
     """Start on the first sentence the final check accepts and end on the last one that sounds finished
-    (``edges.unclean_words``; the check itself lets every approved ending pass). What lies outside goes, unless that is half of the video or something loud: then the part stays and the page says so."""
+    (``edges.unclean_words``; the check itself lets every approved ending pass). What lies outside goes, unless that is over half of the video or something loud: then the part stays and the page says so."""
     row = [n for n in plan.order if n not in plan.drop]
     # what an earlier look at the same plan left out here counts too: half of what is left, again and again, is no limit
     least = 0.5 * sum(by_n[n]["s"] for n in plan.order if plan.drop.get(n) in (None, NO_START, NO_END))

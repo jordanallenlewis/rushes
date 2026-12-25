@@ -434,12 +434,20 @@ def test_a_negation_before_a_new_sentence_is_heard_and_written(tmp_path):
 
 
 @pytest.mark.parametrize("trims", ["keep", "remove"])
-@pytest.mark.parametrize("negation", ["not-", "never-", "no-", "cannot-", "dont-", "hardly-", "ej-", "nicht-", "pas-", "kein-"])
+@pytest.mark.parametrize(
+    "negation", ["not-", "never-", "no-", "cannot-", "dont-", "hardly-", "ej-", "nul-", "ni-", "nicht-", "pas-", "kein-"]
+)
 def test_a_negation_the_quick_read_missed_is_heard_and_written(tmp_path, negation, trims):
     """ "I do not- eat meat" never becomes "I do eat meat", whatever the storyboard shows."""
     lines = ["Hello there everyone.", f"I do {negation} eat meat.", "And then it worked."]
     _, said, captions = _heard_again(tmp_path, {5}, trims=trims, lines=lines)
     assert said == captions == " ".join(lines) and _warned(tmp_path) == []
+
+
+def test_the_words_in_front_of_a_negation_that_is_heard_are_in_the_captions_too(tmp_path):
+    lines = ["Hello there everyone.", "It is not- it is notable.", "And then it worked."]
+    _, said, captions = _heard_again(tmp_path, {3, 4, 5}, voice=False, lines=lines)
+    assert said == captions == " ".join(lines)
 
 
 @pytest.mark.parametrize("line", ["That is not- nothing at all.", "I do not- uh, eat meat.", "It is not- notable at all."])
