@@ -706,3 +706,37 @@ def test_only_a_reach_is_drawn_as_one(column, kind):
     doc = wish.read("show me this, source USGS", t).doc
     assert doc["kind"] == kind and doc.get("reach") == (column if kind == "globe" else None)
     assert wish.read("on a globe, source USGS", t).doc.get("reach") == (column if kind == "globe" else None)
+
+
+def test_rows_can_be_ordered_by_a_place_that_is_named():
+    t = T.parse("a.csv", b"latitude,temp\n10,27\n30,20\n50,9\n")
+    assert {k: wish.read("bars of temp by latitude, source NASA", t).doc[k] for k in ("x", "y")} == {
+        "x": "latitude",
+        "y": ["temp"],
+    }
+    t = T.parse("a.csv", b"city,lat,lon,temp\nRome,41,12,16\nOslo,59,10,6\nCairo,30,31,22\n")
+    for text in ("temp by lat", "show the temp by lat as bars"):
+        doc = wish.read(f"{text}, source NASA", t).doc
+        assert (doc["kind"], doc["x"], doc["y"]) == ("bars", "lat", ["temp"])
+    doc = wish.read("temp by city as bars, source NASA", t).doc
+    assert (doc["x"], doc["y"]) == ("city", ["temp"])
+    for text in ("temp by lat and lon", "on a map by lat and lon", "on a map by lat", "bars of temp"):
+        try:
+            doc = wish.read(f"{text}, source NASA", t).doc
+        except ValueError:
+            continue
+        assert doc["x"] == "city" and doc.get("y", ["temp"]) == ["temp"], text
+    t = T.parse("a.csv", b"lat,lon,temp\n41,12,16\n59,10,6\n")
+    with pytest.raises(ValueError, match="orders the rows"):
+        wish.read("bars of temp, source NASA", t)
+
+
+def test_words_draw_long_and_not_short():
+    t = T.parse("a.csv", b"date,Long,Short\n2024-01-01,500,100\n2024-01-02,600,110\n2024-01-03,650,90\n")
+    assert wish.read("bars of long, source NASA", t).doc["y"] == ["Long"]
+    assert wish.read("long and short as lines, source NASA", t).doc["y"] == ["Long", "Short"]
+    with pytest.raises(ValueError, match="Long, Short"):
+        wish.read("show this as bars, source NASA", t)
+    t = T.parse("a.csv", b"city,latitude,temp\nRome,41,16\nOslo,59,6\n")
+    assert wish.read("show this as bars, source NASA", t).doc["y"] == ["temp"]
+    assert wish.read("the latitude as bars, source NASA", t).doc["y"] == ["latitude"]

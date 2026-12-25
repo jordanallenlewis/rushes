@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from . import doc as D
-from .table import MONTHS, Table
+from .table import MONTHS, Table, is_place
 
 # what a piece that was used leaves behind, one sign for each of its letters
 COLUMN, ROW, STRETCH, KIND, X, SOURCE, DONE = (chr(0xE000 + k) for k in range(7))
@@ -966,6 +966,20 @@ def _said(whole: str, at: int) -> str:
     return " ".join(re.split(r"[,;\n]|\.\s", whole[at:])[0].split()[:4]).strip(" .") or whole[at : at + 1]
 
 
+def _take_place(rest: Rest, table: Table) -> str:
+    """The latitude or longitude that orders the rows, when the request says so: "by latitude". On a map it does not."""
+    if re.search(r"\b(?:maps?|globe|where|places)\b", rest.text, re.IGNORECASE):
+        return ""
+    able = [c for c in table.columns if table.kind(c) == "number" and is_place(c)]
+    for c in sorted(able, key=len, reverse=True):
+        short = re.escape(re.sub(r"\s*[(\[][^()\[\]]*[)\]]\s*$", "", c) or c)
+        rx = rf"\bby\s+(?:the\s+)?(?:{re.escape(c)}|{short})(?![\w(])(?!\s*(?:and|or|,|&|/)\s*(?:by\s+)?(?:the\s+)?\w*l(?:at|on|ng))"
+        if m := re.search(rx, rest.text, re.IGNORECASE):
+            rest.used(*m.span(), X)
+            return c
+    return ""
+
+
 def _nothing_left(text: str, whole: str, table: Table, x: str, pointed: list[tuple[int, int]]) -> None:
     """A wish that was not understood is said: a picture of something else would look like an answer."""
     if not (left := _left(text, pointed)):
@@ -1028,7 +1042,13 @@ def read(text: str, table: Table, raw: str = "") -> Wish:
     kinds = {c: table.kind(c) for c in table.columns}
     lat, lon = D._whereabouts({}, table)  # noqa: SLF001
     x, first = D._columns({"kind": "bars"}, table)  # noqa: SLF001
-    by = next((c for c, k in kinds.items() if k == "text" and c != x), "") if lat and lon else ""
+    sure = D.places_of(table)[0]
+    ordered = _take_place(rest, table)
+    if ordered:  # "the temperature by latitude"
+        x, first = ordered, [c for c, k in kinds.items() if k == "number" and c != ordered and c not in sure][:1]
+    # the two columns of a map: "long" beside "short" is none of them, nor is a place that orders the rows
+    spot = bool(lat and lon) and {lat, lon} <= sure and not ordered
+    by = next((c for c, k in kinds.items() if k == "text" and c != x), "") if spot else ""
     far = next(
         (c for c in table.columns if kinds[c] == "number" and re.search(r"^km$|(?<![^\W\d_])(?:reach|radius)", c, re.IGNORECASE)),
         "",
@@ -1057,7 +1077,7 @@ def read(text: str, table: Table, raw: str = "") -> Wish:
         named.append(Named(m.start(), m[1], end=m.end()))
 
     excluded = _take_not(rest, table)
-    spots = _take_columns(rest, table, {x, lat, lon}, pointed)
+    spots = _take_columns(rest, table, {x, lat, lon} if spot else {x}, pointed)
     columns = list(dict.fromkeys(c for *_, c in spots))
     if excluded:
         at, c = excluded
@@ -1099,7 +1119,7 @@ def read(text: str, table: Table, raw: str = "") -> Wish:
         asked.add("kind")
     if kind in D.PLACES and not (lat and lon):
         raise ValueError(f"{table.name} has no columns of latitude and longitude, and a {kind} needs them")
-    if not kind and lat and lon:
+    if not kind and spot:
         kind = "globe" if far else "map"
     if not kind:
         have = [v for r in range(len(table.rows)) if first and (v := table.number(r, first[0])) is not None]
@@ -1107,7 +1127,7 @@ def read(text: str, table: Table, raw: str = "") -> Wish:
         asked |= {"kind"} if len(columns) > 1 else set()
     doc["kind"] = kind
 
-    others = [c for c, k in kinds.items() if k == "number" and c not in (x, lat, lon)]
+    others = [c for c, k in kinds.items() if k == "number" and c != x and c not in sure]
     if kind in D.PLACES:
         doc |= {"lat": lat, "lon": lon}
         if by:
@@ -1132,8 +1152,8 @@ def read(text: str, table: Table, raw: str = "") -> Wish:
             raise ValueError(f"lines shows at most {D.LINES} columns, not {len(columns)}")
         doc["y"] = columns or others
         asked.add("y")
-    if D._unordered(table, x):  # noqa: SLF001
-        raise ValueError(f"{table.name} has no year, date or name that orders the rows. Choose the column in the form")
+    if not ordered and (ask := D.unordered(doc, table)):
+        raise ValueError(ask + ("" if kind in D.PLACES else f", or say it: by {x}"))
     doc["x"] = x
     if ask := next((q for c in dict.fromkeys((x, *(doc.get("y") or []))) if (q := D.question(table, c))), ""):
         raise ValueError(f'{ask}. In words: "with a decimal comma" or "with a decimal point"')

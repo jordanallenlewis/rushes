@@ -331,3 +331,28 @@ def test_the_form_begins_with_the_columns_a_picture_takes(board):
     found = {t["file"]: t["found"] for t in board.view()["tables"]}
     assert found["earthquakes.csv"] == {"x": "year", "y": "magnitude", "lat": "latitude", "lon": "longitude"}
     assert found["temperature.csv"] == {"x": "year", "y": "change"}
+
+
+def test_a_picture_keeps_the_columns_it_was_drawn_from(board):
+    raw = "date,Long,Short\n2024-01-01,500,100\n2024-01-02,600,110\n2024-01-03,650,90\n"
+    (board.take / "data" / "positions.csv").write_text(raw)
+    data = {"kind": "bars", "file": "positions.csv", "title": "Long positions", "source": "The desk"}
+    board.do({**CHANGE, "data": data})
+    ((entry, row),) = rows(board.take).items()
+    assert row["scene"]["data"]["x"] == "date" and row["scene"]["data"]["y"] == ["Long"]
+    with pytest.raises(RushesError, match="names the column 'Short'"):
+        board.do({**CHANGE, "data": {**data, "title": "Short positions"}})
+    # as an earlier version kept it: no names of columns. It draws what it drew, and says which column that is
+    old = {k: v for k, v in row["scene"]["data"].items() if k not in ("x", "y")} | {"title": "Positions"}
+    shown = numbers_view(board.take, {entry: {**row, "scene": {"data": old}}})
+    assert shown["data"] == {**old, "x": "date", "y": ["Long"]}
+    found = {t["file"]: t["found"] for t in board.view()["tables"]}["positions.csv"]
+    assert found == {"x": "date", "unsure": ["Long"]}
+
+
+def numbers_view(take_, entries):
+    from rushes.storyboard import numbers as board_numbers
+
+    ((_, row),) = entries.items()
+    doc = {"beats": [{"id": "b", "at": {"file": row["file"], "t0": row["t"], "t1": row["until"] + 1}}], "left_out": []}
+    return board_numbers.view(doc, entries, {}, take_)["b"][0]

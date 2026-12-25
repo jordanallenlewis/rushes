@@ -293,7 +293,7 @@ def view(
         **({"type": large} if large else {}),
         "captions": edits.captions_of(doc, said, tall=_tall(doc, files)) if captions else {},
         "scenes": drawn.scenes_of(doc, said, entries, p, _first(doc, files), captions, boards.films.on(take, p), take, why),
-        "numbers": {"tables": numbers.tables(take), "parts": numbers.view(doc, entries, why)},
+        "numbers": {"tables": numbers.tables(take), "parts": numbers.view(doc, entries, why, take)},
         "files": files,
         "pictures": have,
         "offers": offered,

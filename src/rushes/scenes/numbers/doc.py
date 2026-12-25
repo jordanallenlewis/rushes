@@ -8,6 +8,10 @@ Invariants:
 - A number in a title, a note or a label is in the file or was said. Test: tests/test_numbers_doc.py::test_no_number_of_its_own
 - A file that is not the one the document was made for is refused. Test: tests/test_numbers_doc.py::test_a_changed_file_is_refused
 - The source is always named. Test: tests/test_numbers_doc.py::test_the_source_is_required
+- A column nobody named is drawn only when it is sure which one is meant, and never one the title does not name while it names
+  another. Test: tests/test_numbers_doc.py::test_long_beside_short_is_no_longitude, ::test_a_title_that_names_another_column_is_asked
+- A picture that was kept without the names of its columns draws what it drew. Test:
+  tests/test_numbers_doc.py::test_a_saved_picture_of_a_place_is_drawn_or_asked_and_never_another
 """
 
 from __future__ import annotations
@@ -20,7 +24,7 @@ from fractions import Fraction
 from typing import Any
 
 from .. import say as Y
-from .table import MONTHS, MOST_DECIMALS, WHERE, Table, cell, gap, is_place, month_of, turns
+from .table import MONTHS, MOST_DECIMALS, SIDES, WHERE, Table, axis, cell, gap, is_place, listed, month_of, turns, whole_place
 
 KINDS = ("bars", "record", "averages", "lines", "map", "globe")
 PLACES = ("map", "globe")
@@ -128,7 +132,38 @@ class Series:
         return have if self.most is None else min(have, self.most)
 
 
-def _columns(doc: dict, table: Table) -> tuple[str, list[str]]:
+def places_of(table: Table) -> tuple[set[str], set[str]]:
+    """(the columns that surely hold a latitude or a longitude, the ones that are called so and can be something else).
+    A short name ("long", "lat") is a place only beside its partner, and every value has to lie on the globe."""
+    if "places" not in table._kept:
+        called = {c: axis(c) for c in table.columns if table.kind(c) == "number" and is_place(c) and not _is_measured(c)}
+        fit = {c for c, (way, _) in called.items() if way and _on_globe(table, c, way)}
+        paired = {c for c in fit for d in fit if called[c][1] == called[d][1] and called[c][0] != called[d][0]}
+        sure = {c for c in fit if c in paired or whole_place(c)}
+        table._kept["places"] = (sure, set(called) - sure)
+    return table._kept["places"]
+
+
+def _is_measured(column: str) -> bool:
+    """Whether a name says that it is no place: how long, or a unit that no place has: long (min), lat (ms)."""
+    if re.search(r"\bhow\b", column.replace("_", " "), re.IGNORECASE):
+        return True
+    m = re.search(r"[(\[]([^()\[\]]*)[)\]]\s*$", column)
+    return bool(m) and is_unit(m[1])
+
+
+def _on_globe(table: Table, c: str, way: str) -> bool:
+    col, most = table.column(c), SIDES[way][1]
+    if col.before or col.unit.strip(" \u00b0"):
+        return False
+    if col.ask:  # 41.902 is no 41902 there
+        got = [v for r in range(len(table.rows)) if (v := cell(table.text(r, c)))]
+        return all(abs(v.point) <= most for v in got) or all(abs(v.comma) <= most for v in got)
+    return all(v is None or abs(v) <= most for v in col.values)
+
+
+def _default(doc: dict, table: Table, skip: Iterable[str]) -> tuple[str, list[str]]:
+    """The columns of a document, and the first that fit where it names none; one of ``skip`` never does by itself."""
     kinds = {c: table.kind(c) for c in table.columns}
     first, texts = table.columns[0], [c for c, k in kinds.items() if k == "text"]
     ranks = first.strip().lower().strip("#.") in ("", "rank", "no", "nr", "id", "pos", "position", "place", "platz", "index")
@@ -136,17 +171,97 @@ def _columns(doc: dict, table: Table) -> tuple[str, list[str]]:
         doc = {**doc, "x": texts[0]}  # who is on a rank is what a bar is called
     x = doc.get("x") or next(
         (c for c in table.columns if c.strip().lower() in ("year", "date", "time", "month", "day")),
-        next((c for c, k in kinds.items() if k == "date"), next(iter(texts), first) if _unordered(table, first) else first),
+        next((c for c, k in kinds.items() if k == "date"), next(iter(texts), first) if first in skip else first),
     )
     if doc["kind"] in PLACES:
         return x, list(doc.get("y") or [])
-    y = doc.get("y") or [c for c, k in kinds.items() if k == "number" and c != x and not is_place(c)][:1]
-    return x, list(y)
+    return x, list(doc.get("y") or [c for c, k in kinds.items() if k == "number" and c != x and c not in skip][:1])
 
 
-def _unordered(table: Table, x: str) -> bool:
-    """Whether a column says where, and so orders no rows by itself."""
-    return table.kind(x) == "number" and is_place(x)
+def _columns(doc: dict, table: Table) -> tuple[str, list[str]]:
+    """The columns that order the rows and that are drawn. `unsure` says when somebody has to name them."""
+    if "sha256" in doc:  # a picture that was kept draws what it drew
+        first, later = _drew(doc, table)
+        told = _named(doc, table, later[0]) & {*first[1], *later[1]}
+        return later if later[1] != first[1] and told and told == set(later[1]) else first
+    return _default(doc, table, places_of(table)[0])
+
+
+def _drew(doc: dict, table: Table) -> tuple[tuple[str, list[str]], tuple[str, list[str]]]:
+    """What a kept document without names of columns was drawn from. Versions differed in whether a column that is called after
+    a place could be the first that fits."""
+    called = [c for c in table.columns if table.kind(c) == "number" and is_place(c)]
+    return _default(doc, table, ()), _default(doc, table, called)
+
+
+def _named(doc: dict, table: Table, x: str) -> set[str]:
+    """The columns of numbers a title names in full, without the unit behind them: "wind" for "wind (knots)"."""
+    title, out = " ".join(str(doc.get("title", "")).replace("_", " ").split()), set()
+    able = {c: " ".join(re.sub(r"[(\[][^()\[\]]*[)\]]\s*$", "", c).replace("_", " ").split()) or c for c in table.columns}
+    for c, name in sorted(able.items(), key=lambda q: -len(q[1])):  # "births in towns" is no "births"
+        if c == x or table.kind(c) != "number" or len(name) < 2:
+            continue
+        rx = re.compile(rf"(?<!\w){re.escape(name)}(?!\w)", re.IGNORECASE if len(name) > 2 else 0)
+        if rx.search(title):
+            out.add(c)
+            title = rx.sub("\n", title)
+    return out
+
+
+def _can_be(table: Table, c: str) -> str:
+    return f"the column {c!r} of {table.name} can be a {axis(c)[0]} or something else"
+
+
+def unordered(doc: dict, table: Table) -> str:
+    """Why nobody can tell which column orders the rows; empty when one is named, or sure."""
+    x, _ = _columns(doc, table)
+    sure, unsure_ = places_of(table)
+    if "x" in doc or x not in sure | unsure_:
+        return ""
+    if x in sure:
+        return f"{table.name} has no year, date or name that orders the rows. Name it as x"
+    return f"{_can_be(table, x)}. Name the column that orders the rows as x"
+
+
+def unsure(doc: dict, table: Table) -> str:
+    """What has to be answered before a column that nobody named is taken; empty when it is sure."""
+    if "sha256" in doc:
+        (x, y), (x2, y2) = _drew(doc, table)
+        told = y != y2 and len(_named(doc, table, x2) & {*y, *y2}) == 1  # by the title
+        if (x, y) != (x2, y2) and not told and {x, *y} & places_of(table)[0]:
+            both = (x, x2) if y == y2 else (y[0] if y else "nothing", y2[0] if y2 else "nothing")
+            return (
+                f"this picture was kept without the names of its columns, and can have shown {both[0]!r} or {both[1]!r}. "
+                f"Name the column that {'orders the rows as x' if y == y2 else 'is drawn as y'}"
+            )
+        return ""
+    if ask := unordered(doc, table):
+        return ask
+    x, y = _columns(doc, table)
+    if "y" in doc or doc["kind"] in PLACES or not y:
+        return ""
+    if (named := _named(doc, table, x)) and y[0] not in named:
+        return _other(table, named, y[0])
+    others = [c for c in table.columns if table.kind(c) == "number" and c not in (x, y[0]) and c not in places_of(table)[0]]
+    if y[0] in places_of(table)[1] and others and not named:
+        return f"{_can_be(table, y[0])}. Name the one to draw as y: {', '.join([y[0], *others][:8])}"
+    return ""
+
+
+def _other(table: Table, named: set[str], drawn: str) -> str:
+    one = next(c for c in table.columns if c in named)
+    return f"the title names the column {one!r}, and without a name {drawn!r} would be drawn. Name the column to draw as y"
+
+
+def settled(doc: dict, table: Table) -> dict:
+    """A document that can be drawn, with the names of the columns it is drawn from: another version of Rushes, which may
+    choose otherwise, draws the same ones."""
+    table = table.told(doc.get("decimal"), doc.get("letters"))
+    x, y = _columns(doc, table)
+    out = {**doc, "x": x, **({"y": y} if y else {})}
+    if doc["kind"] in PLACES:
+        out |= {k: c for k, c in zip(("lat", "lon"), _whereabouts(doc, table)) if c}
+    return out
 
 
 def _whereabouts(doc: dict, table: Table) -> tuple[str, str]:
@@ -442,8 +557,8 @@ def problems(doc: Any, table: Table | None, words: Sequence[Y.Word] = ()) -> lis
     x, y = _columns(doc, table)
     if missing := [c for c in (x, *y) if c not in table.columns]:
         return [f"{table.name} has no column {c!r}. It has {', '.join(table.columns[:12])}" for c in missing]
-    if "x" not in doc and _unordered(table, x):
-        return [f"{table.name} has no year, date or name that orders the rows. Name it as x"]
+    if ask := unsure(doc, table):
+        return [ask]
     used = [
         c
         for c in dict.fromkeys((x, *y, *(_whereabouts(doc, table) if doc["kind"] in PLACES else ()), doc.get("reach", "")))
@@ -458,8 +573,10 @@ def problems(doc: Any, table: Table | None, words: Sequence[Y.Word] = ()) -> lis
     if not y and doc["kind"] not in PLACES:
         return [
             f"{table.name} has no column of numbers to draw"
-            + (" besides its places. Name one as y" if any(map(is_place, table.columns)) else "")
+            + (" besides its places. Name one as y" if places_of(table)[0] else "")
         ]
+    if side := next((q for c in (x, *y) if (q := _side_or_unit(table, c))), ""):
+        return [side]
     found = [
         f"the column {c!r} holds no numbers" + "".join(f" ({w})" for w in list(table.column(c).bad.values())[:1])
         for c in y if table.kind(c) != "number"
@@ -502,6 +619,19 @@ def problems(doc: Any, table: Table | None, words: Sequence[Y.Word] = ()) -> lis
         if strange := [v for v in figures(text) if not v & known]:
             found.append(f"the {name} says {min(strange[0]):g}, which is neither in the file nor said here")
     return found[:8]
+
+
+def _side_or_unit(table: Table, c: str) -> str:
+    """The question whether a letter beside the numbers of a place is its side (78w) or a unit (30 s)."""
+    col, called = table.column(c), c.strip().lower()
+    unit = col.unit.strip(" \u00b0")
+    for key, (sides, most) in SIDES.items():
+        if called in WHERE[key] and unit.upper() in sides and all(v is None or abs(v) <= most for v in col.values):
+            return (
+                f"the column {c!r} has {unit!r} beside its numbers, which can be a side of the globe or a unit. Write places south "
+                "and west of zero with a minus, or give the column a name that says what it counts"
+            )
+    return ""
 
 
 def spelling(doc: dict, table: Table, x: str, y: list[str]) -> str:
@@ -557,23 +687,29 @@ def resolve(doc: dict, table: Table) -> Series:
         raise ValueError(f"{doc['from']} comes after {doc['to']}")
     if wrong := next((w for _, r in rows[first : last + 1] for c in needed if (w := table.column(c).bad.get(r))), ""):
         raise ValueError(wrong)
-    if lost := next((w for _, r in rows[first : last + 1] if (w := _left_out(doc, table, r, x, needed, (lat, lon)))), ""):
+    if spots and (lost := _left_out(table, [r for _, r in rows[first : last + 1]], x, (*dict.fromkeys((lat, lon, *needed)),))):
         raise ValueError(lost)
     full = [(all if spots else any)(table.number(r, c) is not None for c in needed) for _, r in rows]
     kept = [k for k in range(first, last + 1) if full[k]]
     if kind == "text" and kept:  # a line stays open above a name; anywhere else the name would only be missing
-        for k in range(first, last + 1):
-            if not full[k] and not (doc["kind"] == "lines" and kept[0] < k < kept[-1]):
-                raise ValueError(
-                    f"{_nothing(table, rows[k][1], y[0])} {table.text(rows[k][1], x)!r}. Write it there, or take the line out"
-                )
+        empty = [
+            rows[k][1] for k in range(first, last + 1)
+            if not full[k] and not (doc["kind"] == "lines" and kept[0] < k < kept[-1])
+        ]  # fmt: skip
+        if empty:
+            raise ValueError(
+                f"{_nothing(table, empty, y[0])} {listed([repr(table.text(r, x)) for r in empty])}. "
+                f"Write it there, or take the line{'s' * (len(empty) > 1)} out"
+            )
     if spots and y and (most := max((table.number(rows[k][1], y[0]) or 0.0 for k in kept), default=0.0)):
-        for k in kept:
-            if 0 <= (v := table.number(rows[k][1], y[0]) or 0.0) < most / 1200:  # less than a unit of the page wide
-                raise ValueError(
-                    f"{table.line(rows[k][1])} has {v:g} in the column {y[0]!r}, and a dot of that size cannot be seen beside the largest. "
-                    f"Take the line out, or leave {y[0]!r} out of the picture"
-                )
+        size = {rows[k][1]: table.number(rows[k][1], y[0]) or 0.0 for k in kept}
+        if small := [r for r, v in size.items() if 0 <= v < most / 1200]:  # less than a unit of the page wide
+            has = "has" if len(small) == 1 else "have"
+            what = listed(sorted({f"{size[r]:g}" for r in small}, key=float), 6)
+            raise ValueError(
+                f"{table.line(*sorted(small))} {has} {what} in the column {y[0]!r}, and a dot of that size cannot be seen beside the "
+                f"largest. Take the line{'s' * (len(small) > 1)} out, or leave {y[0]!r} out of the picture"
+            )
     if kind == "text" and doc["kind"] in ("record", "lines") and backwards([table.text(rows[k][1], x) for k in kept]):
         raise ValueError(f"the rows of {table.name} run from new to old. Sort them, or write dates as 2012-10-29")
     if (
@@ -629,8 +765,9 @@ def resolve(doc: dict, table: Table) -> Series:
     return s
 
 
-def _nothing(table: Table, r: int, column: str) -> str:
-    return f"{table.line(r)} has nothing in the column {column!r}, and the picture would leave out"
+def _nothing(table: Table, rows: Sequence[int], column: str) -> str:
+    has = "has" if len(rows) == 1 else "have"
+    return f"{table.line(*rows)} {has} nothing in the column {column!r}, and the picture would leave out"
 
 
 def _says(table: Table, r: int, x: str) -> bool:
@@ -638,13 +775,17 @@ def _says(table: Table, r: int, x: str) -> bool:
     return not all(gap(table.text(r, c)) for c in table.columns if c != x)
 
 
-def _left_out(doc: dict, table: Table, r: int, x: str, needed: Sequence[str], place: tuple[str, str]) -> str:
-    """Why a row of a map would not be seen on it. One that has nothing beside its year says nothing."""
-    c = next((c for c in (*place, *needed) if table.number(r, c) is None), "") if doc["kind"] in PLACES else ""
-    if not c or not _says(table, r, x):
-        return ""
-    fix = "or take the line out" if c in place else f"take the line out, or leave {c!r} out of the picture"
-    return f"{_nothing(table, r, c)} this place. Write it there, {fix}"
+def _left_out(table: Table, rows: Sequence[int], x: str, needed: Sequence[str]) -> str:
+    """Why rows of a map would not be seen on it, first for want of a place (``needed``: its two columns come first). One that
+    has nothing beside its year says nothing."""
+    said = sorted(r for r in rows if _says(table, r, x))
+    for n, c in enumerate(needed):
+        if lost := [r for r in said if table.number(r, c) is None]:
+            some = len(lost) > 1
+            line = f"take the line{'s' * some} out"
+            fix = f"or {line}" if n < 2 else f"{line}, or leave {c!r} out of the picture"
+            return f"{_nothing(table, lost, c)} {'these places' if some else 'this place'}. Write it there, {fix}"
+    return ""
 
 
 _YEAR = re.compile(r"(?<!\d)(1[5-9]\d\d|20\d\d)(?!\d)")

@@ -159,10 +159,10 @@ class Table:
                         return self._kept[key]
         return self._kept[key]
 
-    def line(self, row: int) -> str:
-        """A row as it stands in the file, for a message."""
-        n = self.lines[row] if self.lines else row + 2
-        return f"Line {n} of {self.name}"
+    def line(self, *rows: int) -> str:
+        """Rows as they stand in the file, for a message: "Line 3 of a.csv", "Lines 3, 5 and 9 of a.csv"."""
+        at = [str(self.lines[r] if self.lines else r + 2) for r in rows]
+        return f"Line{'s' if len(at) > 1 else ''} {listed(at)} of {self.name}"
 
     def about(self) -> dict[str, Any]:
         """What a person or a model needs to choose: the columns with what was read in them, and the first rows."""
@@ -186,6 +186,13 @@ class Table:
             "first": [list(r) for r in self.rows[:5]],
         }  # fmt: skip
         return self._kept["about"]
+
+
+def listed(names: Sequence[str], most: int = 12) -> str:
+    """Names in a row, for a message: "a, b and c"; a long list ends in how many more there are."""
+    if len(names) > most:
+        return f"{', '.join(names[:most])} and {len(names) - most} more"
+    return " and ".join([*([", ".join(names[:-1])] if len(names) > 1 else []), names[-1]])
 
 
 def gap(cell: str) -> bool:
@@ -285,7 +292,7 @@ def _column(t: Table, name: str) -> Column:
         month_of(u) or u in ("AM", "PM") for c in got.values() if (u := c.unit.strip(" .\u00a0")) and len(u) < 10 and u != "mag"
     ):
         got = {}  # 30 Jan and 10 AM are no numbers of anything
-    if _sides(name, list(got.values())):  # 78.6W lies west of Greenwich
+    if _sides(t, name, list(got.values())):  # 78.6W lies west of Greenwich
         got = {r: _side(c) for r, c in got.items()}
     round_it = Counter((c.before, c.unit.strip()) for c in got.values())
     usual, many = round_it.most_common(1)[0] if round_it else (("", ""), 0)
@@ -308,20 +315,62 @@ _PLACE = re.compile(
 )
 
 
+_AXIS = re.compile(
+    r"(lat|breiten|bredde|[\u7eac\u7def])(?:itude?)?|(lon|lng|l\u00e4ngen|lengde|[\u7ecf\u7d93])g?(?:itude?)?", re.IGNORECASE
+)
+_WHOLE = re.compile(r"latitud|longitud|grad|\u5ea6", re.IGNORECASE)  # a name that can mean nothing else
+
+
+def _spaced(name: str) -> str:
+    return re.sub(r"(?<=[a-z])(?=[A-Z])|_", " ", name.strip())
+
+
 def is_place(name: str) -> bool:
-    """Whether a column of numbers holds latitudes or longitudes, by any name: such a one is only drawn when somebody names it."""
-    words = re.sub(r"(?<=[a-z])(?=[A-Z])|_", " ", name.strip())
+    """Whether a column of numbers can hold latitudes or longitudes, by its name. A short one ("long") can be something else."""
+    words = _spaced(name)
     return bool(_PLACE.search(words)) and not re.search(r"(?i)\bms\b|\bp\d\d", words)  # the latency of a server
 
 
-def _sides(name: str, cells: list[Cell]) -> bool:
+def axis(name: str) -> tuple[str, str]:
+    """(latitude or longitude, the rest of the name) of a column that is called after a place: ``start_lat`` and ``start_lng`` have
+    the same rest."""
+    words = re.sub(r"\(.*?\)|\[.*?\]|\.", " ", _spaced(name))
+    found = _PLACE.search(words)
+    m = _AXIS.search(words, found.start() if found else 0)
+    if m is None:
+        return "", ""
+    rest = re.sub(r"(?i)\s+[nsew]$", "", f"{words[: m.start()]}@{words[m.end() :]}".strip())
+    return "latitude" if m[1] else "longitude", "".join(rest.lower().split()).rstrip("s")
+
+
+def whole_place(name: str) -> bool:
+    """Whether a name says latitude or longitude in full."""
+    return is_place(name) and bool(_WHOLE.search(name))
+
+
+SIDES = {"latitude": ({"N", "S"}, 90), "longitude": ({"E", "W"}, 180)}
+
+
+def _sides(t: Table, name: str, cells: list[Cell]) -> bool:
     """Whether letters behind the numbers of a column of places are sides of the globe. 120 s are seconds."""
     called, units = name.strip().lower(), {_points(c) for c in cells}
-    for key, sides, most in (("latitude", {"N", "S"}, 90), ("longitude", {"E", "W"}, 180)):
+    for key, (sides, most) in SIDES.items():
         if units and units <= sides and all(abs(c.point) <= most for c in cells):
             return (is_place(name) or called in ("breite", "l\u00e4nge")) and (
-                len(units) == 2 or (called in WHERE[key] and all(c.unit.isupper() for c in cells))
+                len(units) == 2 or (called in WHERE[key] and (all(c.unit.isupper() for c in cells) or _other_side(t, key)))
             )
+    return False
+
+
+def _other_side(t: Table, key: str) -> bool:
+    """Whether the other half of a place stands beside it with its side: 25.1n and 78.6w. Alone, 30 s can be seconds."""
+    other = "longitude" if key == "latitude" else "latitude"
+    sides, most = SIDES[other]
+    for k, name in enumerate(t.columns):
+        if name.strip().lower() in WHERE[other]:
+            got = [cell(r[k]) for r in t.rows if not gap(r[k])]
+            if got and all(c is not None and _points(c) in sides and abs(c.point) <= most for c in got):
+                return True
     return False
 
 
@@ -438,13 +487,23 @@ _AGAIN = (  # what begins again and again
     + "|"
     + _MONTHLY.pattern
     + r"|(?<![^\W\d_])(?:fw|woy|doy|mo|mths?|mon|(?:kalender)?monat|m\u00e5ned|m\u00e5nad|miesi\u0105c|days?|hours?|hrs?|hh|minutes?|quarters?|qtrs?|"
-    r"tage?|stunden?|uhrzeit|quartale?|jours?|heures?|d\u00edas?|horas?|giorn[oi]|or[ae]|dag|time|period|when|date|zeit|datum)(?![^\W\d_])|[\u6708\u5468\u9031\u65e5\u6642\u65f6]"
+    r"(?:week|month|day|hour|minute)of(?:the)?(?:year|month|week|day|hour)|tage?|stunden?|uhrzeit|quartale?|jours?|heures?|d\u00edas?|horas?|giorn[oi]|or[ae]|dag|time|period|when|date|zeit|datum)(?![^\W\d_])|[\u6708\u5468\u9031\u65e5\u6642\u65f6]"
 )
-_BESIDE = r"(?<![^\W\d_])(?:iso|calendar|epi|local|utc|gmt|start|end|ending|no|n\u00ba|nr|num|number|index|id|h|of|the|in|year|a|im|du|de|del|a\u00f1o)(?![^\W\d_])"
+_BESIDE = r"(?<![^\W\d_])(?:iso|calendar|epi|local|utc|gmt|start|starting|starts|begin|begins|beginning|commencing|end|ending|ends|no|n\u00ba|nr|num|number|index|id|h|of|the|in|year|a|im|du|de|del|a\u00f1o)(?![^\W\d_])"
 _ALONE = re.compile(rf"(?:(?:{_AGAIN}|{_BESIDE})|[\W\d_])+", re.IGNORECASE)
 # the fiscal week and the trading day, but not the day rate, wet days or sales per day
 _LAST = re.compile(
     r"(?<!per )(?<![^\W\d_])(?:week|month|day|hour|minute|quarter)(?:\W+(?:no|n\u00ba|nr|number|index|id|ending))?\W*",
+    re.IGNORECASE,
+)
+
+_WEEK_OF = re.compile(r"(?:the )?(?:week|month|day|hour|quarter) of \w.*", re.IGNORECASE)  # the month of sale
+_YEARS_CALLED = re.compile(
+    r"(?<!per )(?<![^\W\d_])(?:years?|yrs?|jahre?|ann[\u00e9e]es?|a\u00f1os?|anos?|ann[oi]|rok|\u00e5r|jaar|fy)(?![^\W\d_])",
+    re.IGNORECASE,
+)
+_CLOCKS = re.compile(
+    r"(?<![^\W\d_])(?:time|hours?|hrs?|hh(?:mm)?|when|uhrzeit|zeit|stunden?|heures?|horas?|or[ae])(?![^\W\d_])|[\u6642\u65f6]",
     re.IGNORECASE,
 )
 
@@ -456,7 +515,9 @@ def _comes_again(name: str) -> bool:
     words = " ".join(re.sub(r"(?<=[a-z])(?=[A-Z])|[_.,\d-]|\(.*?\)", " ", name).split())
     last = re.search(r"(?i)(?:week|month|day|hour|minute|quarter)\b", words)
     return bool(
-        (re.search(_AGAIN, words, re.IGNORECASE) and _ALONE.fullmatch(words)) or (last and _LAST.fullmatch(words, last.start()))
+        (re.search(_AGAIN, words, re.IGNORECASE) and _ALONE.fullmatch(words))
+        or _WEEK_OF.fullmatch(words)
+        or (last and _LAST.fullmatch(words, last.start()))
     )
 
 
@@ -466,20 +527,28 @@ def _called(name: str, what: re.Pattern[str]) -> bool:
     return bool(what.search(re.sub(r"(?<=[a-z])(?=[A-Z])|_", " ", name)))
 
 
+def _clock(name: str, at: Sequence[float]) -> bool:
+    """Whether the numbers of a column of hours can be times of a clock: 2345, then 15."""
+    return bool(_CLOCKS.search(_spaced(name))) and all(v == int(v) and 0 <= v <= 2400 and v % 100 < 60 for v in at)
+
+
 def turns(name: str, at: Sequence[float]) -> tuple[float, float] | None:
-    """Where the rows of a week, a month, a day or an hour begin again (52, then 1): their numbers alone do not say which came
-    first. Hours of sleep are an amount and no hour. In another column only a run that is cut once counts as that."""
+    """Where rows do not stand in the order of their numbers, and it is not sure which came first: 52, then 1. In a column of
+    weeks, months, days or hours that is so wherever they fall. In any other one, when they look like one run that was cut in
+    two: they rise (or fall) all the time, but for one place, and go on beyond where they began. Years are sure."""
     steps = [b - a for a, b in zip(at, at[1:])]
-    if not steps or min(steps) >= 0 or max(at) > 366:
+    falls, rises = ([k for k, d in enumerate(steps) if d * way > 0] for way in (-1, 1))
+    if not falls:
         return None
     back = steps.index(min(steps))
-    if _comes_again(name):
-        if max(steps) <= 0 and (len(steps) > 1 or steps[0] == -1):
+    if len(rises) == 1 and 0 < rises[0] < len(steps) - 1 and min(at[rises[0] + 1 :]) > at[0]:
+        back = rises[0]  # from new to old over the turn of the year: 2, 1, 52, 51
+    elif _comes_again(name) and (max(at) <= 366 or _clock(name, at)):
+        if not rises and (len(steps) > 1 or steps[0] == -1):
             return None  # from new to old
-        back = max(range(len(steps)), key=lambda k: abs(steps[k]))
-    elif not (len(steps) > 1 and min([d for k, d in enumerate(steps) if k != back]) >= 0 and max(at[back + 1 :]) < at[0]):
-        return None  # no run that is cut once and put together the other way round
-    elif at[back + 1] not in (0, 1) or len({d for k, d in enumerate(steps) if k != back and d}) != 1:
+    elif not (len(falls) == 1 and rises and max(at[back + 1 :]) < at[0]):
+        return None
+    if _YEARS_CALLED.search(_spaced(name)) and all(v == int(v) and 1000 <= v <= 2500 for v in at):
         return None
     return at[back], at[back + 1]
 

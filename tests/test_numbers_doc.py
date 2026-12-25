@@ -457,7 +457,13 @@ def numbers_of(raw, **doc):
         ("week", "1 2 50 51", ""), ("week", "5 4 3 2", ""), ("month", "2 1", ""), ("hour", "0 6 12 18", ""), ("day", "9 8 6 1", ""),
         ("time", "20 23 2 5", "23, then 2"), ("Period", "50 52 1 2", "52, then 1"), ("Qtr", "3 4 1 2", "4, then 1"), ("mo", "9 11 2 4", "11, then 2"), ("DOY", "350 360 5 20", "360, then 5"),
         ("Kalendermonat", "9 11 2 4", "11, then 2"), ("day of the year", "350 360 5 20", "360, then 5"), ("ISO week no", "50 52 2 4", "52, then 2"),
-        ("hours of sleep", "8 6 7 5", ""), ("days since sowing", "9 3 6 1", ""), ("hours studied", "10 40 2 5", ""), ("year", "2001 2002 1990 1991", ""), ("size", "10 40 2 5", ""), ("day", "1 2 3 4", ""), ("day", "1000 2000 500 700", ""),
+        ("hours of sleep", "8 6 7 5", ""), ("days since sowing", "9 3 6 1", ""), ("hours studied", "10 40 2 5", "40, then 2"), ("year", "2001 2002 1990 1991", ""), ("size", "10 40 2 5", "40, then 2"), ("day", "1 2 3 4", ""), ("date", "2001 2010 2005", ""), ("time", "2001 2010 2005", "2010, then 2005"), ("hours per year", "1200 1300 1000 1100", "1300, then 1000"), ("day", "1000 2000 500 700", "2000, then 500"),
+        ("time", "2200 2300 0 100", "2300, then 0"), ("hour", "2200 2300 0 100", "2300, then 0"), ("time", "2300 100", "2300, then 100"), ("time", "2330 2345 0 15 30", "2345, then 0"),
+        ("clock", "2200 2300 100 200", "2300, then 100"), ("time", "2300 2400 100", "2400, then 100"), ("hour", "2100 0 2300 100 2200", "2300, then 100"), ("hhmmss", "220000 230000 0 10000", "230000, then 0"),
+        ("time", "22.5 23.5 0.5 1.5", "23.5, then 0.5"), ("time", "0 600 1200 2359", ""), ("hour", "2200 1200 600 0", ""),
+        ("Week starting", "51 52 2 3", "52, then 2"), ("weekofyear", "50 51 52 2 3", "52, then 2"), ("Month of sale", "10 12 2 3", "12, then 2"), ("Month of sale", "10 2 12 3", "12, then 3"),
+        ("hour", "18 12 19 13", "18, then 12"), ("hour", "22 0 23 1", "22, then 0"), ("step", "4 3 9 8", "3, then 9"), ("step", "3 1 2", "3, then 1"),
+        ("step", "1 2 3 9", ""), ("step", "9 5 3 1", ""), ("step", "5 1 7 2", ""), ("step", "2 1", ""), ("year", "98 99 0 1", "99, then 0"),
     ],
 )  # fmt: skip
 def test_rows_that_begin_again_are_asked(name, cells, says):
@@ -471,15 +477,15 @@ def test_rows_that_begin_again_are_asked(name, cells, says):
     assert says in wrong_ and bool(wrong_) == bool(says), wrong_
 
 
-ORDERED = "Week #|Month #|Week N\u00ba|Week:|Fiscal week|Work week|Trading day|Hour (EST)|Hour ending|Month index|Week ID|Tag im Monat|Jour du mois|obs hour|time|weeks|hours|local time|Time (h)|time_h|Time (24h)|Time (EST)|Start time|Time of day|KW|Mes del a\u00f1o|week_no|ISO week"
+ORDERED = "Week #|Month #|Week N\u00ba|Week:|Fiscal week|Work week|Trading day|Hour (EST)|Hour ending|Month index|Week ID|Tag im Monat|Jour du mois|obs hour|time|weeks|hours|local time|Time (h)|time_h|Time (24h)|Time (EST)|Start time|Time of day|KW|Mes del a\u00f1o|week_no|ISO week|Week starting|weekofyear|dayofyear|hour_beginning|Month of sale|Week of the season"
 AMOUNTS = "hours of sleep|days since sowing|minutes played|weeks on air|candidate|Candidate No|update|sentiment|Lifetime|reaction time (ms)|Time to failure|sales per day|price|Power (kW)|Engine kW|kW|Power (W)|Dia (mm)|Day length (h)|Day rate|Month salary|30 day mortality|Quarter mile time|day trips|Jours de pluie|Horas de sol|wet days|Time (ms)"
 
 
 @pytest.mark.parametrize("name", ORDERED.split("|") + AMOUNTS.split("|"))
 def test_an_hour_is_a_time_and_hours_of_sleep_are_an_amount(name):
-    for cells in ("50 52 2 4", "12 18 0 6 13 19"):
+    for cells, any_name in (("50 52 2 4", True), ("12 18 0 6 13 19", False)):  # a run that is cut once is asked about everywhere
         raw = f'"{name}",v\n' + "".join(f"{c},{k + 1}\n" for k, c in enumerate(cells.split()))
-        assert bool(numbers_of(raw, x=name)[0]) == (name in ORDERED.split("|")), cells
+        assert bool(numbers_of(raw, x=name)[0]) == (any_name or name in ORDERED.split("|")), cells
 
 
 def test_a_stretch_of_rows_that_begin_again_is_asked_too():
@@ -555,8 +561,106 @@ def test_a_place_without_its_year_is_named(row):
     ],
 )
 def test_a_place_by_another_name_is_no_default(name):
-    _, s = numbers_of(f"year,{name},mag\n2001,1,5\n2002,2,6\n")
-    assert s.y == ["mag"]
+    found, s = numbers_of(f"year,{name},mag\n2001,1,5\n2002,2,6\n")
+    whole = any(w in name.lower() for w in ("latitud", "grad", "\u5ea6"))  # a short name alone can be something else
+    assert s.y == ["mag"] if whole else f"{name!r} of a.csv can be a" in found
+    other = re.sub("(?i)lat", "lon", name) if "lat" in name.lower() else re.sub("(?i)long", "lat", name)
+    if not whole:  # beside its partner it is a place
+        assert numbers_of(f"year,{name},{other},mag\n2001,1,3,5\n2002,2,4,6\n")[1].y == ["mag"]
+
+
+LONG = "date,Long,Short\n2024-01-01,500,100\n2024-01-02,600,110\n2024-01-03,650,90\n"
+
+
+def saved(raw, title, **more):
+    """A picture as an earlier version kept it: with the checksum of its file, and without the names of its columns."""
+    return numbers_of(raw, title=title, sha256=T.parse("a.csv", raw.encode()).sha256, **more)
+
+
+def test_long_beside_short_is_no_longitude():
+    for of in (saved, lambda raw, title: numbers_of(raw, title=title)):
+        assert of(LONG, "Long positions")[1].y == ["Long"]
+        assert "Short" not in of(LONG, "Long positions")[0]
+    assert saved(LONG, "Positions")[1].y == ["Long"]  # as it was drawn before
+    found, _ = numbers_of(LONG, title="Positions")
+    assert "'Long' of a.csv can be a longitude" in found and "Short" in found and "y" in found
+    assert "names the column 'Short'" in numbers_of(LONG, title="Short positions")[0]
+    assert numbers_of(LONG, title="Positions", y=["Short"])[1].y == ["Short"]
+    assert numbers_of("date,Long\n2024-01-01,500\n2024-01-02,600\n")[1].y == ["Long"]  # there is no other one
+    found, _ = numbers_of("Long,Short\n5,1\n6,2\n")
+    assert "'Long' of a.csv can be a longitude" in found and "as x" in found
+
+
+def test_how_long_is_a_time():
+    raw = "name,How long (min),Rating\nAnna,30,4\nBert,45,5\n"
+    assert numbers_of(raw)[1].y == ["How long (min)"] and saved(raw, "Ratings of films")[1].y == ["How long (min)"]
+    assert saved(raw, "The rating")[1].y == ["Rating"]  # as the title says, and as one version drew it
+    assert "names the column 'Rating'" in numbers_of(raw, title="The rating")[0]
+    for name in ("Long (EUR)", "Lat (ms)", "Lon (m)"):
+        assert numbers_of(f"name,{name},Rating\nAnna,30,4\nBert,45,5\n")[1].y == [name]
+
+
+def test_a_place_has_its_partner_and_lies_on_the_globe():
+    assert numbers_of("city,lat,long,v\nRome,41,12,5\nOslo,59,10,6\n")[1].y == ["v"]
+    for raw in (
+        "city,lat,long,v\nRome,4100000,1200000,5\nOslo,5900000,1000000,6\n",
+        "city,lat,end_long,v\nRome,41,12,5\nOslo,59,10,6\n",
+    ):
+        assert "'lat' of a.csv can be a latitude" in numbers_of(raw)[0]
+    assert numbers_of("city,lat,long,v\nRome,41.902,12.496,5\nOslo,59.911,10.757,6\n")[1].y == ["v"]
+    assert numbers_of("city,start_lat,start_lng,v\nRome,41,12,5\nOslo,59,10,6\n")[1].y == ["v"]
+
+
+def test_a_title_that_names_another_column_is_asked():
+    raw = "year,births,deaths,births in towns\n2001,5,3,1\n2002,6,4,2\n"
+    assert "names the column 'deaths'" in numbers_of(raw, title="Fewer Deaths")[0]
+    assert "names the column 'births in towns'" in numbers_of(raw, title="Births in towns")[0]
+    for title in ("Births and deaths", "People"):
+        assert numbers_of(raw, title=title)[1].y == ["births"]
+    for title in ("Fewer Deaths", "People"):  # it was kept, and every version drew this
+        assert saved(raw, title)[1].y == ["births"]
+
+
+def test_a_saved_picture_of_a_place_is_drawn_or_asked_and_never_another():
+    raw = "city,latitude,longitude,wind (knots)\nRome,41,12,5\nOslo,59,10,6\n"
+    assert saved(raw, "Latitude of two cities")[1].y == ["latitude"]
+    assert saved(raw, "Wind in two cities")[1].y == ["wind (knots)"]
+    for title in ("Two cities", "Wind by latitude"):  # one version drew this, and another that
+        found, _ = saved(raw, title)
+        assert "'latitude'" in found and "'wind (knots)'" in found, title
+    found, _ = saved("lat,lon,mag,city\n1,3,5,Rome\n2,4,6,Oslo\n", "Two cities", y=["mag"])
+    assert "'lat'" in found and "'city'" in found and "as x" in found
+
+
+def test_the_columns_that_were_chosen_are_written_down():
+    t = T.parse("a.csv", LONG.encode())
+    doc = {"kind": "bars", "file": "a.csv", "title": "Long positions", "source": "nobody"}
+    assert D.settled(doc, t) == {**doc, "x": "date", "y": ["Long"]}
+    t = T.parse("a.csv", b"year,lat,long,v\n2001,1,2,3\n2002,2,3,4\n")
+    assert D.settled({**doc, "kind": "map"}, t) == {**doc, "kind": "map", "x": "year", "lat": "lat", "lon": "long"}
+
+
+def test_a_small_letter_beside_a_place_is_its_side_or_asked():
+    _, s = numbers_of("time,lat,lon\n2001,25.1n,78.6w\n2002,26n,79w\n", kind="map")
+    assert s.table.column("lon").values == (-78.6, -79.0) and s.table.column("lat").values == (25.1, 26.0)
+    for name, cell in (("lon", "78w"), ("lat", "30 s"), ("Longitude", "78w")):
+        found, _ = numbers_of(f"time,{name}\n2001,{cell}\n2002,{cell}\n", y=[name])
+        assert "can be a side of the globe" in found
+    assert numbers_of("time,latency\n2001,30 s\n2002,40 s\n")[0] == ""
+
+
+def test_every_line_is_named_at_once():
+    raw = "year,lat,lon,cases\n" + "".join(f"{2000 + k},{k},1,{0 if k % 3 == 0 else 50}\n" for k in range(1, 10))
+    assert "Lines 4, 7 and 10 of a.csv have 0 in the column 'cases'" in numbers_of(raw, kind="map", y=["cases"])[0]
+    assert (
+        "Lines 4, 7 and 10 of a.csv have nothing in the column 'cases'"
+        in numbers_of(raw.replace(",0\n", ",\n"), kind="map", y=["cases"])[0]
+    )
+    raw = "country,v\nPeru,\nChad,4\nMali,\n"
+    assert (
+        "Lines 2 and 4 of a.csv have nothing in the column 'v', and the picture would leave out 'Peru' and 'Mali'"
+        in numbers_of(raw)[0]
+    )
 
 
 def test_a_word_that_only_looks_like_a_place_is_a_column_like_others():
@@ -586,7 +690,7 @@ def test_a_name_without_a_value_is_not_left_out_without_a_word(last):
     assert f"Line {line} of a.csv has nothing in the column 'v'" in numbers_of(raw)[0]
     assert "Line 3 of a.csv" in numbers_of("team,v\nTeam 1,4\nTeam 2,\nTeam 3,5\nTeam 4,6\n")[0]
     assert "Line 5 of a.csv" in numbers_of("month,v\nJan,1\nFeb,2\nMar,3\nApr,\n", kind="record")[0]
-    assert "Line 2 of a.csv" in numbers_of("country,v\nPeru,\nChad,4\nMali,6\nKenya,\n", kind="lines")[0]
+    assert "Lines 2 and 5 of a.csv" in numbers_of("country,v\nPeru,\nChad,4\nMali,6\nKenya,\n", kind="lines")[0]
     assert "Line 5 of a.csv" in numbers_of("country,v\nPeru,3\nChad,4\nMali,6\nKenya,\n", kind="lines")[0]
     assert numbers_of("country,v\nPeru,3\nChad,\nMali,6\nKenya,5\n", kind="lines")[0] == ""  # an open line under its name
     assert numbers_of("year,v\n2001,1\n2002,\n2003,3\n")[0] == ""

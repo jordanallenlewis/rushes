@@ -41,12 +41,19 @@ def tables(take: Path) -> list[dict]:
 
 
 def _as_found(table: T.Table) -> dict:
-    """What a table holds, and which of its columns a picture takes when nobody names them: the form shows these."""
-    x, _ = D._columns({"kind": "bars"}, table)  # noqa: SLF001
-    lat, lon = D._whereabouts({}, table)  # noqa: SLF001
-    x, places = "" if D._unordered(table, x) else x, [c for c in table.columns if T.is_place(c)]  # noqa: SLF001
-    y = next((c for c in table.columns if table.kind(c) == "number" and c not in (x, *places)), "")
-    found = {"x": x, "y": y, "lat": lat, "lon": lon, "places": [c for c in places if c not in (lat, lon)]}
+    """What a table holds, and which of its columns a picture takes when nobody names them: the form shows these. One that is
+    called like a place and can be something else (``unsure``) is taken only when there is no other."""
+    doc = {"kind": "bars"}
+    x, y = D._columns(doc, table)  # noqa: SLF001
+    sure, unsure = D.places_of(table)
+    if D.unordered(doc, table):
+        x, y = "", [c for c in table.columns if table.kind(c) == "number" and c not in sure][:1]
+    if y and D.unsure({**doc, "x": x}, table):
+        y = []
+    lat, lon = (c if c in sure else "" for c in D._whereabouts({}, table))  # noqa: SLF001
+    found = {"x": x, "y": y[0] if y else "", "lat": lat, "lon": lon}
+    found |= {"places": [c for c in table.columns if c in sure and c not in (lat, lon)]}
+    found |= {"unsure": [c for c in table.columns if c in unsure]}
     return {**table.about(), "found": {k: v for k, v in found.items() if v}}
 
 
@@ -88,10 +95,12 @@ def compose(take: Path, file: str, words: Sequence[Sequence[Any]], data: dict) -
     except T.BadTable as e:
         have = ", ".join(T.names(take)) or "none yet"
         raise _no(f"{e}.", f"the tables here: {have}. Add one with `rushes project add <take> --file numbers.csv`") from None
-    data = {**data, "sha256": table.sha256}
+    if "sha256" in data:  # one that was kept before, as it is now looked at again
+        data = {**data, "sha256": table.sha256}
     first, last = words[0][1], words[-1][1]
     if wrong := [w for w in D.problems(data, table, _words(words))]:
         raise _no("; ".join(wrong) + ".", "correct the document")
+    data = {**D.settled(data, table), "sha256": table.sha256}
     if outside := [m for m in numbers.moments(data) if not first - NEAR_S <= m.get("t", first) <= last + NEAR_S]:
         raise _no(f"{outside[0].get('word') or 'A moment'!r} is not said while the picture is shown.", "choose a word of these")
     row = {"file": file, "t": first, "until": last, "scene": {"data": data}}
@@ -148,13 +157,30 @@ def drawn(
     return found
 
 
-def view(doc: dict, entries: dict[str, Any], why: dict[str, str]) -> dict[str, list[dict]]:
+def _with_columns(take: Path, data: dict) -> dict:
+    """A kept document with the names of the columns it is drawn from, when an earlier version left them out and that is sure."""
+    try:
+        table = T.read(take, data["file"])
+        if data.get("sha256") != table.sha256:
+            return data
+        return data if D.unsure(data, table.told(data.get("decimal"), data.get("letters"))) else D.settled(data, table)
+    except (T.BadTable, OSError):
+        return data
+
+
+def view(doc: dict, entries: dict[str, Any], why: dict[str, str], take: Path) -> dict[str, list[dict]]:
     """Part -> its data pictures, for the page and for ``rushes storyboard view``."""
     out = {}
     for b in [*doc["beats"], *doc["left_out"]]:
         if rows := of_part(entries, b):
             out[b["id"]] = [
-                {"entry": k, "t": v["t"], "until": v.get("until"), "data": v["scene"]["data"], "problem": why.get(k, "")}
+                {
+                    "entry": k,
+                    "t": v["t"],
+                    "until": v.get("until"),
+                    "data": _with_columns(take, v["scene"]["data"]),
+                    "problem": why.get(k, ""),
+                }
                 for k, v in rows
             ]
     return out

@@ -199,7 +199,7 @@ class Table:
         got = scenes_of(
             self.doc, self.said, self.entries, self.prof, _first(self.doc, self.files), captions, take=self.take, why=why
         )
-        self.tabled = numbers.view(self.doc, self.entries, why)
+        self.tabled = numbers.view(self.doc, self.entries, why, self.take)
         return [s for s in got if "entry" in s]
 
     def pictures(self) -> list[dict]:
