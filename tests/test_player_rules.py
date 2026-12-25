@@ -150,7 +150,7 @@ def beside_cases() -> dict[str, tuple]:
             *then(
                 lambda s: [ask(c(s, "nothing worked"), text="and nobody worked at all.")],
                 lambda s: [ask(c(s, "We fixed"), time=snapped(c(s, "We fixed")["t0"] + 0.4))],
-                lambda s: [ask(c(s, "nobody worked"), text="and really nobody in the whole wide company worked much at all any more after that.")],
+                lambda s: [ask(c(s, "nobody worked"), text="and nobody in that company worked much at all.")],
             ), every, 0, beside_a_late_picture,
         ),
         "beside words in large type": (

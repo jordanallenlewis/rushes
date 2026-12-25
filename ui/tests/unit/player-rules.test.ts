@@ -91,7 +91,9 @@ describe('the player shows what the step then makes, over several rounds of chan
           const bad = differs(onScreen(now.captions!, now.frames), r.after as Seen[], Math.max(now.frames, r.frames));
           const said = !!now.later?.length;
           if (kind === 'back') expect(now.later, c.name).toBeUndefined(); // a whole sentence: nothing is left to the update
-          note(kind, n, said, bad.length && !said ? `${c.name} round ${n + 1} ${JSON.stringify(r.asked)}\n${bad.slice(0, 4).join('\n')}` : null);
+          // the kept cases have to be right to the frame, but where the update breaks a sentence into captions anew
+          const free = said && (!kept || now.later!.some((x) => x.startsWith('The captions around this change')));
+          note(kind, n, said, bad.length && !free ? `${c.name} round ${n + 1} ${JSON.stringify(r.asked)}\n${bad.slice(0, 4).join('\n')}` : null);
         });
       report(kind);
     });
