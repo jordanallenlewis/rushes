@@ -1,0 +1,210 @@
+"""rushes serve: a change made while a run works is kept, picked up, or answered with why not (rushes.serve.pickup, #1050)."""
+
+import json
+import sys
+import time
+
+import pytest
+
+pytest.importorskip("starlette")
+pytest.importorskip("httpx")
+
+from rushes.contract import RushesError
+from rushes.serve import pickup
+
+from .test_feedback import _fixed_edit
+from .test_review_pack import _write_run
+from .test_serve_api import AUTH, make_client
+
+# each start takes the next line of plan.json: the step it does, and whether it ends by itself
+FAKE = r"""
+import json, os, pathlib, sys, time
+argv = sys.argv[1:]
+here = pathlib.Path(sys.argv[0]).parent
+kind, _, fd = argv[argv.index("--events") + 1].partition(":")
+if kind == "handle":
+    import msvcrt
+    fd = msvcrt.open_osfhandle(int(fd), 0)
+fd = int(fd)
+say = lambda **k: os.write(fd, (json.dumps({"schema": "rushes.event/1", "seq": 0, "t": 0, "run": "fake", **k}) + "\n").encode())
+starts = json.loads((here / "starts.json").read_text())
+starts.append(argv)
+(here / "starts.json").write_text(json.dumps(starts))
+steps = json.loads((here / "plan.json").read_text())[len(starts) - 1]
+say(type="run_start", stage=None)
+for stage in steps:
+    say(type="start", stage=stage)
+    while not (here / f"finish-{stage}").exists():
+        time.sleep(0.02)
+    say(type="done", stage=stage)
+print(json.dumps({"rushes_json": 1, "command": "run", "ok": True, "data": {}, "error": None, "warnings": []}))
+"""
+
+
+@pytest.fixture
+def root(tmp_path):
+    from rushes.review_pack import build
+
+    take = tmp_path / "root" / "take1"
+    take.mkdir(parents=True)
+    (take / "take.mp4").write_bytes(b"\x00")
+    run = take / "_rushes" / "talking-head"
+    _write_run(run, _fixed_edit(), [(0, 1, 30, "link-card", "docs", False)], [0])
+    build(run, take=take)
+    return tmp_path / "root"
+
+
+class Box:
+    """A server whose runs do the steps they are told to, until they are told to finish."""
+
+    def __init__(self, root, plan):
+        self.dir = root.parent
+        self.take = root / "take1"
+        (self.dir / "fake.py").write_text(FAKE)
+        (self.dir / "plan.json").write_text(json.dumps(plan))
+        (self.dir / "starts.json").write_text("[]")
+        self.c = make_client(root)
+        self.c.headers.update(AUTH)
+        self.c.app.state.runs.prefix = [sys.executable, str(self.dir / "fake.py")]
+
+    def start(self, **body):
+        r = self.c.post("/api/takes/take1/run", json=body, headers=AUTH)
+        assert r.status_code == 202, r.text
+        run = self.c.app.state.runs.live_for_take("take1")
+        self.until(lambda: run.going)
+        return run
+
+    def finish(self, *stages):
+        for s in stages:
+            (self.dir / f"finish-{s}").write_text("")
+
+    def starts(self):
+        return json.loads((self.dir / "starts.json").read_text())
+
+    def graphic(self):
+        return self.c.get("/api/takes/take1/review-pack").json()["data"]["graphics"][0]
+
+    def remove_the_graphic(self):
+        g = self.graphic()
+        fb = {"schema": "rushes.feedback/1", "decisions": [{"id": g["id"], "rev": g["rev"], "action": "reject"}]}
+        assert self.c.post("/api/takes/take1/feedback", json=fb).status_code == 200
+        return self.c.post("/api/takes/take1/feedback/apply", json={"during": True})
+
+    def waiting(self):
+        return self.c.get("/api/takes/take1/live").json()["data"]["waiting"]
+
+    def edits(self):
+        f = self.take / "edits.json"
+        return json.loads(f.read_text()) if f.exists() else {}
+
+    def until(self, ok, secs=20.0):
+        end = time.time() + secs
+        while not ok():
+            assert time.time() < end, self.waiting()
+            time.sleep(0.02)
+
+
+def test_a_change_stops_only_the_step_that_would_be_made_again(root):
+    box = Box(root, [["render"], []])
+    first = box.start()
+    r = box.remove_the_graphic()
+    assert r.status_code == 202, r.text
+    assert r.json()["data"]["waiting"]["state"] == "waiting"
+    box.until(lambda: box.waiting()[0]["state"] == "applied")
+    box.until(lambda: len(box.starts()) == 2)
+    assert first.cancelled and box.edits()["graphics"]
+    assert "--force" not in box.starts()[1] and "--from" not in box.starts()[1]
+
+
+def test_a_long_step_the_change_does_not_touch_is_finished_first(root):
+    box = Box(root, [["matte", "render"], []])
+    run = box.start()
+    assert box.remove_the_graphic().status_code == 202
+    time.sleep(3 * pickup.LOOK_S)
+    assert not run.cancelled and box.waiting()[0]["state"] == "waiting" and not box.edits().get("graphics")
+    box.finish("matte")  # now it renders, and only that is made again
+    box.until(lambda: box.waiting()[0]["state"] == "applied")
+    box.until(lambda: len(box.starts()) == 2)
+    assert box.edits()["graphics"]
+
+
+def test_a_cancelled_run_stays_cancelled_and_the_change_is_kept(root):
+    box = Box(root, [["matte"], []])
+    run = box.start()
+    assert box.remove_the_graphic().status_code == 202
+    assert box.c.post(f"/api/runs/{run.run_id}/cancel", json={}).status_code == 200
+    box.until(lambda: box.waiting()[0]["state"] == "applied")
+    time.sleep(3 * pickup.LOOK_S)
+    assert box.edits()["graphics"] and len(box.starts()) == 1
+
+
+def test_a_run_that_ends_by_itself_is_followed_by_one_that_shows_the_change(root):
+    box = Box(root, [["matte"], []])
+    box.start()
+    assert box.remove_the_graphic().status_code == 202
+    box.finish("matte")
+    box.until(lambda: len(box.starts()) == 2)
+    assert box.waiting()[0]["state"] == "applied"
+
+
+def test_a_step_somebody_forced_is_not_stopped(root):
+    box = Box(root, [["render"], []])
+    r = box.c.post("/api/takes/take1/rerun", json={"profile": "talking-head", "stage": "render"})
+    run = box.c.app.state.runs.get(r.json()["data"]["run_id"])
+    box.until(lambda: run.going)
+    assert box.remove_the_graphic().status_code == 202
+    time.sleep(3 * pickup.LOOK_S)
+    assert not run.cancelled
+    box.finish("render")
+    box.until(lambda: len(box.starts()) == 2)
+    assert "--force" not in box.starts()[1] and "--only" not in box.starts()[1]
+
+
+def test_a_change_that_cannot_be_applied_says_why(root):
+    box = Box(root, [["matte"], []])
+    run = box.start()
+
+    def refuse():
+        raise RushesError("usage", "that part is gone")
+
+    box.c.app.state.pickup.add(run, "review", "1", {"render"}, refuse)
+    box.finish("matte")
+    box.until(lambda: box.waiting()[0]["state"] == "refused")
+    assert box.waiting()[0]["why"] == "that part is gone"
+    time.sleep(3 * pickup.LOOK_S)
+    assert len(box.starts()) == 1  # nothing changed, nothing runs
+
+
+def test_decisions_that_change_nothing_do_not_wait(root):
+    box = Box(root, [["matte"]])
+    box.start()
+    g = box.graphic()
+    fb = {"schema": "rushes.feedback/1", "decisions": [{"id": g["id"], "rev": g["rev"], "action": "approve"}]}
+    box.c.post("/api/takes/take1/feedback", json=fb)
+    r = box.c.post("/api/takes/take1/feedback/apply", json={"during": True})
+    assert r.status_code == 200 and r.json()["data"]["waiting"] is None and not box.waiting()
+    box.finish("matte")
+
+
+def test_a_message_during_a_run_is_picked_up(root):
+    box = Box(root, [["render"], []])
+    box.start()
+    body = {"mode": "change", "text": "remove this", "id": box.graphic()["id"], "during": True}
+    r = box.c.post("/api/takes/take1/thread", json=body)
+    assert r.status_code == 202, r.text
+    box.until(lambda: len(box.starts()) == 2)
+    said = box.c.get("/api/takes/take1/thread").json()["data"]
+    assert [m["from"] for m in said["messages"]] == ["you", "rushes"] and said["messages"][1]["status"] == "applied"
+    assert said["waiting"][0]["state"] == "applied"
+
+
+@pytest.mark.parametrize(
+    ("argv", "to"),
+    [
+        (["run", "x", "--from", "cut", "--set=a.b=1"], ["run", "x", "--set=a.b=1"]),
+        (["run", "x", "--only", "render", "qa", "--force"], ["run", "x"]),
+        (["run", "x", "--only", "render", "--no-signoff"], ["run", "x", "--no-signoff"]),
+    ],
+)
+def test_a_run_goes_on_over_all_steps(argv, to):
+    assert pickup.go_on(argv) == to
