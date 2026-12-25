@@ -33,10 +33,9 @@ from typing import TYPE_CHECKING, Any
 
 from .. import mezzanine
 from ..cache import code_fingerprint, hashes_memo, rush_hash
-from ..contract import RushesError
 from ..hardware import EncoderChoice
 from ..media import conformed_frame_count, fps_rational, probe, video_stream
-from ..pipeline import StageFailed, tool_fingerprint
+from ..pipeline import tool_fingerprint
 from ..util import log, out, put_in_place, vhash
 from . import ff, sound_peaks, watermark
 from .compose import STILL_SUFFIXES, compose_window, concat_windows, hold_frame, join_audio, output_pts, window_graph
@@ -51,6 +50,7 @@ FORMAT = 1
 MOST = 0.8  # of the video: past this a whole render is as quick, and gives one unbroken encode
 CLIPS = ("clip", "inside")
 JOIN_S = 3.0  # about what looking at the old master and joining costs
+LEANS = ("libx265",)  # its later key frames are no clean start: a join does not play
 CHECK_S = 1.0  # decoded around every join before the file counts
 
 
@@ -244,7 +244,10 @@ class Made:
         inputs, graph = window_graph(w, self.sources, Path("captions.ass") if captioned else None, self.w.scene.enc)
         fps = self.w.scene.fps
         said = self.captions.seen((w.f0 - 1) / fps, (w.f1 + 1) / fps) if captioned else []
-        return [w.f0, w.f1, [[*i[:-1], (self.clip if i[-1] in over else self.file)(i[-1])] for i in inputs], graph, said]
+        read = [[*i[:-1], (self.clip if i[-1] in over else self.file)(i[-1])] for i in inputs]
+        # a hidden area may be painted from a still, which the graph itself opens
+        stills = [self.sources.redact[i]["box"].get("patch") for i in w.overlays if i in self.sources.redact]
+        return [w.f0, w.f1, read, [self.file(p["file"]) for p in stills if p], graph, said]
 
     def stretch(self, a: int, b: int) -> str:
         """Master frames ``[a, b)``."""
@@ -350,10 +353,11 @@ def note(ctx: Ctx, whole: Whole, info: dict, seconds: float) -> None:
             "report": {k: v for k, v in info.items() if k not in ("encoder", "made_again")},
             "parts": [[a, b, made.stretch(a, b)] for a, b in parts],
             "clips": made.clips,
+            "rate": str(whole.rate),
             "whole_s": whole.whole_s if "made_again" in info else round(seconds, 1),
         }
         path.write_text(json.dumps(doc), encoding="utf-8")
-    except (OSError, ValueError, KeyError, RushesError, StageFailed) as e:
+    except Exception as e:  # noqa: BLE001 - this render is finished and right
         log(f"render: the next change makes the whole video again ({e})")
 
 
@@ -370,21 +374,24 @@ def again(ctx: Ctx, whole: Whole, choice: EncoderChoice) -> dict | None:
     except _No as e:
         if str(e):
             log(f"render: makes the whole video ({e})")
-    except (OSError, ValueError, KeyError, TypeError, RushesError, StageFailed) as e:
+    except Exception as e:  # noqa: BLE001 - whatever it is, a whole render does not need any of this
         log(f"render: could not make only what changed, so it makes the whole video ({e})")
+    finally:
+        shutil.rmtree(ctx.w("render") / "splice", ignore_errors=True)
     return None
 
 
-def expected(ctx: Ctx, changes: int | None) -> float | None:
+def expected(ctx: Ctx, changes: int | None, lasting: float = 0.0) -> float | None:
     """How long the next render takes, from the last one of the whole video here: its share for ``changes`` changes at
-    one moment each, or all of it (None). None: no whole render was measured."""
+    one moment each that take ``lasting`` seconds together, or all of it (None). None: no whole render was measured."""
     try:
         old = json.loads(ctx.w(NOTE).read_text(encoding="utf-8"))
         whole, parts = float(old["whole_s"]), old["parts"]
+        rate = float(Fraction(old.get("rate") or "30"))
         longest, frames = max(b - a for a, b, _ in parts), parts[-1][1]
     except (OSError, ValueError, KeyError, TypeError, IndexError):
         return None
-    share = 1.0 if changes is None else 2 * changes * longest / frames  # a moment meets two stretches at most
+    share = 1.0 if changes is None else (2 * changes * longest + lasting * rate) / frames  # a moment meets two stretches at most
     return whole if share > MOST else min(whole, whole * share + JOIN_S)
 
 
@@ -402,6 +409,8 @@ def _again(ctx: Ctx, whole: Whole, choice: EncoderChoice) -> dict:
         raise _No("another encoder made the last one")
     if old["file"] != _file_id(master, made.memo):
         raise _No("the finished video was changed by something else")
+    if choice.encoder in LEANS:
+        raise _No(f"{choice.encoder} lets seconds lean on the ones before them")
     clips = any(s.kind in CLIPS for s in whole.spans)
     if clips and old["layout"] != [[s.m0, s.m1, s.kind] for s in whole.spans]:
         raise _No("the length changed around an intro or outro")
@@ -455,6 +464,8 @@ def _report(whole: Whole, old: dict) -> dict:
 def _runs(parts: list[tuple[int, int]], keep: list[bool], had: int, frames: int) -> list[tuple[int, int, bool]]:
     """Neighbouring stretches with the same fate as one: ``(a, b, kept)`` over ``[0, frames)``."""
     runs: list[tuple[int, int, bool]] = []
+    if had < frames:  # longer than it was: the new end is made with the stretch before it, never as a few frames alone
+        keep = [*keep[:-1], False]
     for (a, b), kept in zip(parts, keep, strict=True):
         b = min(b, frames) if b < had else frames  # the last one ends where the video ends now
         if a >= frames or b <= a:
@@ -463,9 +474,6 @@ def _runs(parts: list[tuple[int, int]], keep: list[bool], had: int, frames: int)
             runs[-1] = (runs[-1][0], b, kept)
         else:
             runs.append((a, b, kept))
-    if had < frames and runs and runs[-1][2]:  # longer than it was
-        a, _b, _ = runs[-1]
-        runs[-1:] = [(a, had, True), (had, frames, False)]
     return runs
 
 

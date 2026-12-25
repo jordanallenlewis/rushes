@@ -55,7 +55,7 @@ So another word in a caption, a moved clip or a softened join on a ten-minute vi
 The whole video is rendered when anything is uncertain: other settings, another encoder, another version of Rushes or
 of ffmpeg, a master that something else changed, a change beside an intro or outro clip, or more than 80 % changed. It
 is also rendered when a joined file does not have every frame exactly in its place. A cut moves everything after it, so
-the video is made again from there on. HEVC from `libx265` has no such stretches and is always rendered whole.
+the video is made again from there on. HEVC from `libx265` is always rendered whole: its key frames are no clean start.
 Shorts are short files of their own and are made whole.
 
 **Render gates:** the master has exactly the planned frames (edit plus bumpers) and A/V durations within one frame.

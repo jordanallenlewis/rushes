@@ -795,7 +795,7 @@ def render(ctx: Ctx) -> None:
         scene, whole = scene_of(ctx, ing, edl, plan, ass, writer, colour), None
         try:
             whole = splice.whole_of(ctx, scene, writer)
-        except (OSError, ValueError, KeyError, RushesError, StageFailed) as e:  # the render itself says what is wrong
+        except Exception as e:  # noqa: BLE001 - the render itself says what is wrong
             log(f"render: not compared with the last one ({e})")
         info = splice.again(ctx, whole, _delivery_choices(ctx)[0]) if whole else None
         if info is None:

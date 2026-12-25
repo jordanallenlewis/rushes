@@ -11,9 +11,11 @@ then the camera picture-in-picture, then the overlays bottom to top, each PTS-sh
 from __future__ import annotations
 
 import re
+import subprocess
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from fractions import Fraction
+from functools import lru_cache
 from pathlib import Path
 
 from .. import exposure_match
@@ -34,7 +36,7 @@ from ..media import (
 from ..pipeline import StageFailed
 from ..stages.picture import fit_chain
 from ..timeline import TAIL_CLONE
-from ..util import filter_script_flag, put_in_place
+from ..util import filter_script_flag, out, put_in_place
 from . import ff, sound_peaks
 from .aside import Framing, framing_filter
 from .camera import Seg, move_filter
@@ -296,8 +298,37 @@ def _is_still(path: str) -> bool:
     return Path(path).suffix.lower() in STILL_SUFFIXES
 
 
+def seek_margin(path: str) -> float:
+    """How far before the first needed frame a read of ``path`` starts, so that the picture shown there was stored after
+    that point. A recording that stores nothing while nothing moves (a screen) needs more than its longest such pause."""
+    try:
+        st = Path(path).stat()
+    except OSError:
+        return SEEK_MARGIN_S
+    return SEEK_MARGIN_S + _longest_pause(path, (st.st_size, st.st_mtime_ns))
+
+
+@lru_cache(maxsize=4096)
+def _longest_pause(path: str, _ident: tuple) -> float:
+    """Seconds between two stored pictures at most; 0.0 when the file's own frame count says that none is missing."""
+    try:
+        v = video_stream(probe(path)) or {}
+        rate, count = Fraction(v.get("r_frame_rate") or "0/1"), int(v.get("nb_frames") or 0)
+        if rate and count and float(v.get("duration") or 0) - count / rate < SEEK_MARGIN_S / 2:
+            return 0.0
+        show = ("-select_streams", "v:0", "-show_entries", "packet=pts_time", "-of", "csv=p=0")
+        said = out(["ffprobe", "-v", "error", *show, path])
+        times = sorted(float(x) for x in (line.strip(",") for line in said.split()) if x and x != "N/A")
+    except (OSError, ValueError, ZeroDivisionError, subprocess.CalledProcessError):
+        return 0.0  # the read itself says what is wrong with the file
+    pause = max((b - a for a, b in zip(times, times[1:])), default=0.0)
+    return pause if pause > SEEK_MARGIN_S / 2 else 0.0
+
+
 def _input(path: str, start: int, fps: float) -> list[str]:
     t = start / fps - SEEK_MARGIN_S
+    if t > 1.0:
+        t = start / fps - seek_margin(path)
     return (["-ss", f"{t:.6f}"] if t > 1.0 else []) + ["-i", path]
 
 

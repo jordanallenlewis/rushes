@@ -21,6 +21,7 @@ from rushes.stages.render import render
 from .conftest import has_ffmpeg
 
 pytestmark = pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+whole_suite = pytest.mark.e2e  # many renders: a pull request runs one of each kind, main runs all
 SECONDS = 48
 W, H = 160, 90
 STYLE = (
@@ -109,12 +110,22 @@ class Project:
         rows = [{"id": f"g{a}", "kind": "graphic", "out0": a, "out1": b, "box": box, "clip": str(clip), "z": 0} for a, b in spans]
         write_artifact(self.ctx.w("overlays") / "graphics.json", "overlays", {"owner": "graphics", "overlays": rows})
 
-    def dissolves(self, *cuts: int) -> None:
+    def hide(self, *spans, **more) -> None:
+        box = more | {"rush": "main", "x": 0.6, "y": 0.6, "w": 0.3, "h": 0.3}
+        boxes = [box | {"t0": a, "t1": b} for a, b in spans]
+        write_artifact(self.ctx.w("redact.json"), "redact", {"boxes": boxes})
+
+    def dissolves(self, *cuts: int, push: tuple[float, float] | None = None) -> None:
         at = {k: self.edl["pieces"][k]["f0"] for k in cuts}
         same = {"kind": "dissolve", "frames": 8, "reason": "a test"}
         rows = [same | {"id": f"cover:{k:010x}", "piece": k, "f": f} for k, f in at.items()]
-        doc = {"style": "subtle", "over_headroom": "cap", "max_upscale": 1.0, "headroom": 1.0, "fps": self.fps}
+        doc = {"style": "subtle", "over_headroom": "cap", "max_upscale": 1.2, "headroom": 1.0, "fps": self.fps}
         doc |= {"frames": self.edl["pieces"][-1]["f1"], "moves": [], "cuts": [], "warnings": [], "dissolves": rows}
+        if push:
+            a, b = push
+            m = {"id": "move:0123456789", "kind": "push-in", "out0": a, "out1": b, "scale0": 1.0, "scale1": 1.2}
+            m |= {"f0": round(a * self.fps), "f1": round(b * self.fps), "centre": [[0.5, 0.5], [0.6, 0.5]]}
+            doc["moves"] = [m | {"ease": "ease-in-out", "reason": "a test"}]
         write_artifact(self.ctx.w("moves.json"), "moves", doc)
 
     @property
@@ -198,6 +209,8 @@ CHANGES = {
     "clip put in": (lambda p: p.clips((5, 8), (25, 28), (36, 37)), (36, 37)),
     "clip of the same name, other picture": (lambda p: _repaint(p, 0), (5, 28)),
     "join": (lambda p: p.dissolves(1, 2), (29, 30)),
+    "camera move": (lambda p: p.dissolves(1, push=(20.0, 23.0)), (20, 23)),
+    "hidden area": (lambda p: p.hide((20.0, 23.0)), (20, 23)),
 }
 
 
@@ -208,7 +221,11 @@ def _repaint(p: Project, _):
     )
 
 
-@pytest.mark.parametrize(("name", "pads"), [*((n, True) for n in CHANGES), ("caption", False), ("last caption", False)])
+QUICK = {"caption", "clip moved", "hidden area"}
+CASES = [(n, True) for n in CHANGES] + [("caption", False), ("last caption", False)]
+
+
+@pytest.mark.parametrize(("name", "pads"), [pytest.param(n, p, marks=[] if p and n in QUICK else whole_suite) for n, p in CASES])
 def test_one_change_makes_only_its_seconds_again(project, name, pads):
     p = project()
     if pads:  # a held first picture and a held last one, with a fade at both ends
@@ -247,6 +264,7 @@ def test_one_change_makes_only_its_seconds_again(project, name, pads):
     assert {k: v for k, v in info.items() if k not in skip} == {k: v for k, v in told.items() if k not in skip}
 
 
+@whole_suite
 def test_the_joined_master_looks_like_a_whole_render(project):
     """Change upon change on the same master, each joined into the one before."""
     p = project()
@@ -274,6 +292,98 @@ def test_the_joined_master_looks_like_a_whole_render(project):
     assert [{k: s.get(k) for k in say} for s in a] == [{k: s.get(k) for k in say} for s in b]
 
 
+def _changed_only(p: Project, t0: float, t1: float) -> None:
+    """The next render makes the stretches round ``[t0, t1)`` and shows what a whole one does."""
+    made = p.render()["made_again"]
+    (a, _), (_, b) = made["ranges"][0], made["ranges"][-1]
+    assert a <= t0 + 0.05 and t1 <= b + 0.05 and made["frames"] / p.fps <= t1 - t0 + 2 * 250 / p.fps + 0.1, made
+    looks_alike(p.master, p.whole()[0])
+
+
+def test_another_picture_under_the_same_name_is_seen(project):
+    """A hidden area is painted from a still, which the filter opens by its name."""
+    p = project()
+    still = p.folder / "still.png"
+    for color in ("red", "white"):
+        _ff("-f", "lavfi", "-i", f"color=c={color}:s=48x27", "-frames:v", "1", still)
+        p.hide((20.0, 23.0), patch={"file": str(still), "src_t": 1.0})
+        if color == "red":
+            p.render()
+    _changed_only(p, 20, 23)
+
+
+@pytest.mark.parametrize("end", ["fade_in_s", "fade_out_s"])
+def test_a_fade_alone(project, end):
+    p = project()
+    p.first("plain")
+    p.cut([(0.0, 12.0), (12.5, 30.0), (30.5, float(SECONDS))], **{end: 1.0})
+    last = p.edl["runtime"]
+    _changed_only(p, *((0, 1) if end == "fade_in_s" else (last - 1, last)))
+
+
+def test_a_piece_an_earlier_step_made_again(project, monkeypatch, tmp_path):
+    """The speaker's pieces (skin, blur) come as files of their own, named in work/mezz.json by what made them."""
+    from rushes import mezzanine
+
+    monkeypatch.setenv("RUSHES_CACHE", str(tmp_path / "cache"))
+    p = project(**{"skin.enabled": True})
+    p.cut([(0.0, 12.0), (12.5, 40.0), (40.5, float(SECONDS))])
+
+    def write(look: str) -> None:
+        p.ctx.stage = "skin"
+        rows = {}
+        for k, piece in enumerate(p.edl["pieces"]):
+            n, a = piece["f1"] - piece["f0"], round(piece["src0"] * p.fps)
+            if k < 2:
+                rows[f"{k:04d}"] = mezzanine.skip_piece(n, "no face")
+                continue
+            made = tmp_path / f"{look}.mkv"
+            _ff(
+                "-i",
+                p.recording,
+                "-vf",
+                f"trim=start_frame={a}:end_frame={a + n},setpts=PTS-STARTPTS,{look}",
+                "-c:v",
+                "ffv1",
+                made,
+            )
+            rows[f"{k:04d}"] = mezzanine.write_piece(p.ctx, k, made, n, p.fps, {"look": look})
+        mezzanine.write_manifest(p.ctx, p.fps, rows)
+        p.ctx.stage = None
+
+    write("negate")
+    p.render()
+    write("hflip")
+    last = p.edl["pieces"][-1]
+    _changed_only(p, last["out0"], last["out1"])
+
+
+@pytest.mark.parametrize("clip", [False, True], ids=["fast", "windows"])
+def test_a_recording_that_stores_nothing_while_nothing_moves(project, tmp_path, recording, clip):
+    """A screen recording: no picture is stored for many seconds, so the one shown is an old one."""
+    screen = tmp_path / "screen.mp4"
+    still = "select='not(between(t,10,20)+between(t,24,40))'"
+    _ff("-i", recording, "-vf", still, "-fps_mode", "vfr", "-c:v", "libx264", "-preset", "ultrafast", screen)
+    p = Project(tmp_path / "s", screen)
+    p.cut([(0.0, 46.0)])
+    if clip:  # a window of its own starts where nothing is stored
+        p.clips((35, 37))
+    p.render()
+    whole = pictures(p.master)
+    assert np.abs(whole[round(25 * p.fps), :30, :80] - whole[round(36 * p.fps), :30, :80]).max() < 40, "it stands still"
+    p.captions(c7=100)
+    _changed_only(p, 28, 30)
+
+
+def test_a_clip_that_cannot_be_read_is_said_by_the_render(project):
+    p = project()
+    p.clips((5, 8), (20, 22))
+    p.render()
+    p.ctx.w("blue.mkv").write_bytes(b"no video")
+    with pytest.raises(StageFailed, match="window"):
+        p.render()
+
+
 def test_only_the_sound_changed(project):
     p = project()
     p.first("plain")
@@ -284,6 +394,7 @@ def test_only_the_sound_changed(project):
     assert frames(p.master) == was[0] and sound_md5(p.master) != was[1]
 
 
+@whole_suite
 def test_a_cut_near_the_end_keeps_what_comes_before(project):
     p = project()
     p.first("plain")
@@ -294,11 +405,15 @@ def test_a_cut_near_the_end_keeps_what_comes_before(project):
     assert info["frames"] == p.edl["pieces"][-1]["f1"] == count_frames(p.master) and first > 1000
     assert frames(p.master)[:first] == was[:first]
     looks_alike(p.master, p.whole()[0])
+    p.cut([(0.0, 12.0), (12.5, 30.0), (30.5, 44.0 + 1 / p.fps)])  # one frame longer: never a stretch of one frame
+    info = p.render()
+    assert info["made_again"]["frames"] > 1
     p.cut([(0.0, 12.0), (12.5, 30.0), (30.5, float(SECONDS))])  # and longer again
     assert p.render()["made_again"]["sound"]
     looks_alike(p.master, p.whole()[0])
 
 
+@whole_suite
 def test_an_intro_and_an_outro_are_never_touched(project, tmp_path):
     sting = tmp_path / "sting.mp4"
     _ff("-f", "lavfi", "-i", "testsrc=size=160x120:rate=25:d=1", "-c:v", "libx264", "-pix_fmt", "yuv420p", sting)
@@ -325,7 +440,11 @@ UNCERTAIN = {
     "most of it changed": lambda p: p.captions(**{f"c{k}": 100 for k in range(12)}),
     "the look of every caption": lambda p: _replace(p.ctx.w("captions.ass"), "Arial,20", "Arial,21"),
     "a mark on the picture": lambda p: p.ctx.profile.values.update({"render.watermark": True, "render.watermark_image": str(_dot(p))}),
+    "the camera in a corner": lambda p: _corner(p),
     "the note is damaged": lambda p: p.ctx.w(splice.NOTE).write_text('{"format": 1, "every'),
+    "the note is no note": lambda p: p.ctx.w(splice.NOTE).write_text("[]"),
+    "the note lost its stretches": lambda p: _replace_all(p.ctx.w(splice.NOTE), parts=[], encoder=None),
+    "an encoder without clean starts": lambda p: p.ctx.profile.values.update({"hardware.codec": "hevc"}),
     "the note is of an older form": lambda p: p.ctx.w(splice.NOTE).write_text('{"format": 0}'),
 }  # fmt: skip
 
@@ -339,12 +458,23 @@ def _replace(f: Path, a: str, b: str) -> None:
     f.write_text(f.read_text().replace(a, b))
 
 
+def _replace_all(f: Path, **values) -> None:
+    f.write_text(json.dumps(json.loads(f.read_text()) | values))
+
+
+def _corner(p: Project) -> None:
+    ing, plan = (json.loads(p.ctx.w(f"{n}.json").read_text()) for n in ("ingest", "picture"))
+    pip = {"size": 0.3, "margin": 0.02, "corner": "bottom-right", "offset": 0.0}
+    write_artifact(p.ctx.w("ingest.json"), "ingest", ing | {"cam": ing["main"]})
+    write_artifact(p.ctx.w("picture.json"), "picture", plan | {"pip": pip})
+
+
 def _dot(p: Project) -> Path:
     _ff("-f", "lavfi", "-i", "color=c=red:s=16x16", "-frames:v", "1", p.folder / "dot.png")
     return p.folder / "dot.png"
 
 
-@pytest.mark.parametrize("why", UNCERTAIN)
+@pytest.mark.parametrize("why", [pytest.param(w, marks=[] if "note" in w else whole_suite) for w in UNCERTAIN])
 def test_uncertain_means_a_whole_render(project, why):
     p = project()
     p.first("plain")
@@ -353,8 +483,8 @@ def test_uncertain_means_a_whole_render(project, why):
     info = p.render()
     assert "made_again" not in info and count_frames(p.master) == info["frames"]
     p.captions(c2=100)
-    if why != "most of it changed":
-        assert "made_again" in p.render() or why == "the look of every caption", "and the next one is quick again"
+    if why not in ("most of it changed", "the look of every caption", "an encoder without clean starts"):
+        assert "made_again" in p.render(), "and the next one is quick again"
 
 
 @pytest.mark.parametrize("breaks", ["_make", "_join"])
@@ -378,7 +508,7 @@ def test_the_time_said_before_a_change_is_its_share_of_a_whole_render(ctx_factor
     parts = [[n, n + 250, "x"] for n in range(0, 17500, 250)]
     ctx.w(splice.NOTE).write_text(json.dumps({"whole_s": 300.0, "parts": parts}))
     assert 8 < splice.expected(ctx, 1) < splice.expected(ctx, 5) < 60
-    assert splice.expected(ctx, None) == splice.expected(ctx, 40) == 300.0
+    assert splice.expected(ctx, None) == splice.expected(ctx, 40) == splice.expected(ctx, 1, 550.0) == 300.0
 
 
 def test_the_time_of_a_caption_and_of_a_cut_after_a_quick_render(ctx_factory):
@@ -395,4 +525,5 @@ def test_the_time_of_a_caption_and_of_a_cut_after_a_quick_render(ctx_factory):
     ctx.w(splice.NOTE).write_text(json.dumps({"whole_s": 300.0, "parts": parts}))
     caption = fx.effect(ctx, {}, {"captions": [{"t": 1.0, "text": "Hi"}]})
     cut = fx.effect(ctx, {}, {"cut": [1]})
-    assert caption["seconds"] < 15 and cut["seconds"] >= 300
+    long, short = (fx.effect(ctx, {}, {"layout": [{"t0": 0.0, "t1": t, "kind": "camera"}]}) for t in (550.0, 5.0))
+    assert caption["seconds"] < 15 and short["seconds"] < 20 and cut["seconds"] >= 300 and long["seconds"] >= 300

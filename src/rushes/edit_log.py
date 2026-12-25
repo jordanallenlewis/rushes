@@ -260,7 +260,11 @@ def plain(entry: str, names: dict[str, str] | None = None) -> str:
 
 def reasons(state: dict, op: str, names: dict[str, str] | None = None, say: dict[str, str] | None = None) -> list[str]:
     """Why an edit is not in force, in plain words. ``say``: operation id -> what History calls it."""
-    result = [f"Waiting: {plain(key, names)} is not in the video now." for key in state["waiting"].get(op, [])]
+    lost = "Waiting: the change it was made on is undone. Put that one back to see it."
+    result = [
+        lost if key in state["entries"] else f"Waiting: {plain(key, names)} is not in the video now."
+        for key in state["waiting"].get(op, [])
+    ]  # there again by another, later change: this one still belongs to the one before
     for key, winner in state["changed"].get(op, {}).items():
         later = (say or {}).get(winner)
         name = plain(key, names)

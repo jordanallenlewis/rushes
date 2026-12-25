@@ -1,7 +1,7 @@
 """Any changes and undos, in any order, give the edit the changes that remain would give (#850).
 
-The truth here is worked out without the code under test: which changes remain by the plain meaning of an undo, and the
-edit by recording only those in a fresh project."""
+The truth here is worked out without the code under test: which changes remain by the plain meaning of an undo, and what
+they make by a plain dictionary. Recording only those in a fresh project gives the same files as well."""
 
 import functools
 import json
@@ -22,12 +22,12 @@ from rushes.storyboard.edits import SECTIONS
 DOC = {"schema": "rushes.edits/2"}
 SLOW = [HealthCheck.too_slow, HealthCheck.function_scoped_fixture, HealthCheck.data_too_large]
 N = st.integers(0, 2)
-HIDE = st.just(True)
 BOX = {"rush": "main", "t1": 9.0, "x": 0.1, "y": 0.1, "w": 0.2, "h": 0.2}
 
 
-def row_of(**fields):
-    return st.fixed_dictionaries(fields)
+def listed(section, value):
+    """A row of a list in edits.json, with the name the log gives it."""
+    return next(iter(edit_log._entries({section: [value]}).items()))
 
 
 # one strategy for each kind of edit: (entry, value). A small space, so that changes meet each other
@@ -39,23 +39,26 @@ EDITS = {
     "cut_spans": N.map(lambda n: (f"cut_spans/main:{n}000-{n + 1}500", f"main:{n}000-{n + 1}500")),
     "keep_spans": N.map(lambda n: (f"keep_spans/main:{n}000-{n + 1}500", f"main:{n}000-{n + 1}500")),
     "chapters": st.builds(lambda n, s: (f"chapters/{n}", {"id": n, "title": s}), N, st.sampled_from("AB")),
-    "redact": N.map(lambda n: (f"redact/area{n}", BOX | {"t0": float(n)})),
-    "overlays": st.builds(lambda n, s: (f"overlays/{n}", {"sid": n, "kind": s}), N, st.sampled_from(["callout", "lower-third"])),
+    "redact": N.map(lambda n: listed("redact", BOX | {"t0": float(n)})),
+    "overlays": st.builds(lambda n, s: listed("overlays", {"sid": n, "kind": s}), N, st.sampled_from(["callout", "lower-third"])),
     "thumbnail": st.sampled_from("xy").map(lambda s: ("thumbnail", {"text": s})),
     "shorts": st.builds(lambda n, k: (f"shorts/{n}", {"from": n, "to": n + k}), N, st.integers(1, 2)),
     "captions": st.builds(lambda n, s: (f"captions/{n}", {"t": n, "text": s}), N, st.sampled_from("ab")),
     "scenes": N.map(lambda n: (f"scenes/{n}", {"t": n, "hide": True})),
     "type": N.map(lambda n: (f"type/{n}", {"t": n, "off": True})),
-    "moves": N.map(lambda n: (f"moves/m{n}", {"kind": "push-in", "t": n, "hide": True})),
-    "graphics": N.map(lambda n: (f"graphics/g{n}", {"kind": "callout", "t": n, "hide": True})),
-    "profile": st.builds(lambda k, v: (f"profile/{k}", v), st.sampled_from(["sound.enabled", "captions.burn"]), st.booleans()),
-    "broll": N.map(lambda n: (f"broll/b{n}", {"insert": "map", "t": n, "hide": True})),
-    "cards": N.map(lambda n: (f"cards/c{n}", {"url": "https://example.com/a", "t": n, "hide": True})),
-    "layout": N.map(lambda n: (f"layout/{n}", {"t": n, "hide": True})),
+    "moves": N.map(lambda n: listed("moves", {"kind": "push-in", "t": n, "hide": True})),
+    "graphics": N.map(lambda n: listed("graphics", {"kind": "callout", "t": n, "hide": True})),
+    "profile": st.builds(lambda k, v: (f"profile/{k}", v), st.sampled_from(["captions.srt", "captions.burn"]), st.booleans()),
+    "broll": N.map(lambda n: listed("broll", {"insert": "map", "t": n, "hide": True})),
+    "cards": N.map(lambda n: listed("cards", {"url": "https://example.com/a", "t": n, "hide": True})),
+    "layout": N.map(lambda n: listed("layout", {"t": n, "hide": True})),
     "cold_open": N.map(lambda n: ("cold_open", n)),
     "takes": N.map(lambda n: (f"takes/{n + 1}", {"line": n + 1, "t": 2.0})),
     # the storyboard's own, which edits.json does not hold
-    "beats": st.builds(lambda n, k: (f"beats/p{n}/keep", {"keep": k}), N, st.booleans()),
+    "beats": st.builds(lambda n, v: (f"beats/p{n}/{v[0]}", v[1]), N, st.sampled_from([
+        ("keep", {"keep": False}), ("keep", {"keep": True}), ("start", {"t0": 1.5}), ("end", {"t1": 3.0}),
+        ("camera", {"camera": "push-in"}), ("seen", {"seen": {"kind": "filmed"}}), ("type@1500", {"type": {"size": 0.9}}),
+    ])),
     "order": st.builds(lambda n, r: (f"order/p{n}", {"rank": r}), N, N),
     "title": st.sampled_from("AB").map(lambda s: ("title", s)),
     "storyboard": st.sampled_from("12").map(lambda s: ("storyboard/p", {"rev": s})),
@@ -81,7 +84,9 @@ def test_every_kind_of_edit_is_recorded_and_undone(tmp_path_factory, section, da
     assert eh.act(take, "redo", by="person")["after"] == {entry: value}
 
 
-ONE = st.sampled_from(sorted(EDITS)).flatmap(EDITS.__getitem__)
+ANY = st.sampled_from(sorted(EDITS)).flatmap(EDITS.__getitem__)
+FEW = st.one_of(EDITS["captions"], EDITS["keep"], EDITS["thumbnail"], EDITS["beats"])  # these meet each other often
+ONE = st.one_of(FEW, FEW, ANY)
 CHANGE = st.fixed_dictionaries(
     {
         "set": st.lists(st.tuples(ONE, st.booleans()), min_size=1, max_size=3, unique_by=lambda c: c[0][0]),
@@ -89,7 +94,9 @@ CHANGE = st.fixed_dictionaries(
         "by": st.sampled_from(["person", "agent"]),
     }
 )
-START = st.lists(ONE, max_size=4, unique_by=lambda c: c[0]).map(dict)
+START = st.lists(ONE, max_size=4, unique_by=lambda c: c[0]).map(
+    lambda c: edit_log.file_part(dict(c))
+)  # what a project has before the first change
 STEP = st.one_of(
     st.tuples(st.just("change"), CHANGE),
     st.tuples(st.just("change"), CHANGE),
@@ -125,6 +132,19 @@ def remaining(rows: list[dict]) -> list[dict]:
     return [r for n, r in enumerate(rows) if "set" in r and in_force(rows, n)]
 
 
+def made_by(start: dict, changes: list[dict]) -> dict:
+    """The entries, by a plain dictionary: each change that has what it needs, in order."""
+    entries = dict(start)
+    for r in changes:
+        if all(k in entries for k in r.get("needs", [])):
+            for c in r["set"]:
+                if "drop" in c:
+                    entries.pop(c["entry"], None)
+                else:
+                    entries[c["entry"]] = c["to"]
+    return entries
+
+
 def play(take: Path, moves: list) -> None:
     """Take the steps a person or an agent takes, by the same calls the studio and the commands make."""
     for kind, what, *more in moves:
@@ -156,13 +176,19 @@ def alone_or_with_it(take: Path, op: str | None, alone: bool) -> None:
         assert before - after == {op}, "exactly this change went, every later one is still there"
 
 
-@settings(max_examples=120, deadline=None, suppress_health_check=SLOW)
-@given(start=START, moves=st.lists(STEP, max_size=12))
-def test_the_edit_is_what_the_remaining_changes_make(tmp_path_factory, start, moves):
+CHANGES = st.lists(st.tuples(st.just("change"), CHANGE), min_size=2, max_size=6)
+
+
+@settings(max_examples=150, deadline=None, suppress_health_check=SLOW)
+@given(start=START, first=CHANGES, then=st.lists(STEP, min_size=2, max_size=10))
+def test_the_edit_is_what_the_remaining_changes_make(tmp_path_factory, start, first, then):
     folder = tmp_path_factory.mktemp("both")
     take = project(folder / "played", start)
-    play(take, moves)
+    play(take, [*first, *then])
     rows = edit_log.load(take)["operations"]
+    want = made_by(start, remaining(rows))
+    assert edit_log.snapshot(take) == want
+    assert edit_log._entries(read(take)) == edit_log.file_part(want)
     left = [r | {"by": "person"} if r["by"] == "file" else r for r in remaining(rows)]
     fresh = project(folder / "fresh", start)
     for r in left:
@@ -199,9 +225,21 @@ def one_code(monkeypatch):
     monkeypatch.setattr(cache, "code_fingerprint", functools.cache(cache.code_fingerprint))
 
 
-@settings(max_examples=25, deadline=None, suppress_health_check=SLOW)
-@given(moves=st.lists(STEP, min_size=1, max_size=5))
-def test_only_the_steps_a_change_touches_are_made_again(ctx_factory, one_code, moves):
+# one kind of edit at a time, each read by other steps, then steps back and forth over them
+READ = st.sampled_from(sorted({"cut", "captions", "thumbnail", "moves", "broll", "shorts", "redact", "graphics", "scenes", "type", "profile"})).flatmap(EDITS.__getitem__).map(lambda c: {"set": [(c, False)], "needs": [], "by": "person"})  # fmt: skip
+BACK = st.one_of(
+    st.tuples(st.just("undo"), st.integers(0, 5), st.booleans()),
+    st.tuples(st.just("redo"), st.integers(0, 5), st.just(None)),
+    st.tuples(st.just("last"), st.just(None), st.just(None)),
+)
+
+
+@settings(max_examples=20, deadline=None, suppress_health_check=SLOW)
+@given(
+    first=st.lists(st.tuples(st.just("change"), READ), min_size=2, max_size=3),
+    moves=st.lists(st.one_of(st.tuples(st.just("change"), READ), BACK, BACK), min_size=2, max_size=4),
+)
+def test_only_the_steps_a_change_touches_are_made_again(ctx_factory, one_code, first, moves):
     """After each step the stages whose own key moved are those that read what is different, no more and no fewer. A
     setting set to what it was moves no key, so for a setting the readers are the most there can be."""
     ctx = ctx_factory(
@@ -212,6 +250,7 @@ def test_only_the_steps_a_change_touches_are_made_again(ctx_factory, one_code, m
     (ctx.take / "script.txt").write_text("One line.\n")
     seen = {"{}": keys(ctx)}
     stages = load_stages()
+    play(ctx.take, first)
     for move in moves:
         was, had = read(ctx.take), keys(ctx)
         play(ctx.take, [move])

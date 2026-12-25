@@ -175,7 +175,9 @@ export function plain(k: string, names: Names = {}): string {
 
 /** Why an edit is not in force, in plain words. `say`: operation id to what History calls it. */
 export function reasons(state: EditState, op: string, names: Names = {}, say: Names = {}): string[] {
-  const result = (state.waiting[op] ?? []).map((k) => `Waiting: ${plain(k, names)} is not in the video now.`);
+  const result = (state.waiting[op] ?? []).map((k) => Object.hasOwn(state.entries, k)
+    ? 'Waiting: the change it was made on is undone. Put that one back to see it.' // there again by a later change
+    : `Waiting: ${plain(k, names)} is not in the video now.`);
   for (const [k, winner] of Object.entries(state.changed[op] ?? {})) {
     const what = plain(k, names);
     result.push(`${what[0].toUpperCase()}${what.slice(1)} was changed again later${say[winner] ? `: ${say[winner]}` : ''}.`);

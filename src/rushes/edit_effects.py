@@ -130,9 +130,18 @@ def effect(ctx: Ctx, before: dict, now: dict, *, was: dict | None = None, asks: 
             "say": "Nothing has to be made again: the earlier result is still here." + then,
         }
     everywhere = "cut" in names or values or was != asks or sections - MOMENTS
-    out["seconds"] = seconds(ctx, names, None if everywhere else len(changed))
+    lasting = sum(_lasts(before, k) + _lasts(now, k) for k in changed)
+    out["seconds"] = seconds(ctx, names, None if everywhere else len(changed), lasting)
     steps = "1 step" if len(names) == 1 else f"{len(names)} steps"
     return out | {"say": f"Makes {steps} again. Time: {spoken(out['seconds'])}.{then}"}
+
+
+def _lasts(doc: dict, entry: str) -> float:
+    """The seconds an entry says it is about; 0 for one that names a moment only."""
+    value = _entries(doc).get(entry)
+    if not isinstance(value, dict) or not isinstance(value.get("t1"), (int, float)):
+        return 0.0
+    return max(0.0, float(value["t1"]) - float(value.get("t0", value.get("t", 0.0)) or 0.0))
 
 
 def step(ctx: Ctx, before: dict, now: dict) -> dict:
@@ -181,9 +190,10 @@ def _shared(ctx: Ctx, key: str) -> Any:
     return load(str(ctx.profile.path or ctx.profile.name)).get(key)
 
 
-def seconds(ctx: Ctx, names: list[str], moments: int | None = None) -> float | None:
+def seconds(ctx: Ctx, names: list[str], moments: int | None = None, lasting: float = 0.0) -> float | None:
     """How long these stages take together, played with the lanes a run has, or None when one was never measured here.
-    ``moments``: the change is about so many moments of the video, and the render makes only those (None: all of it)."""
+    ``moments``: the change is about so many moments of the video, and the render makes only those (None: all of it),
+    ``lasting`` seconds together."""
     from . import runplan  # noqa: PLC0415
     from .render import splice  # noqa: PLC0415
 
@@ -191,7 +201,7 @@ def seconds(ctx: Ctx, names: list[str], moments: int | None = None) -> float | N
     took = {n: r["secs"] for n in names if (r := finished_record(records.get(n))).get("secs") is not None}
     if len(took) < len(names) or any(finished_record(records[n]).get("note") == "take store" for n in names):
         return None
-    if "render" in took and (expected := splice.expected(ctx, moments)) is not None:
+    if "render" in took and (expected := splice.expected(ctx, moments, lasting)) is not None:
         took["render"] = expected
     graph = stage_graph(ctx.profile)
     steps = {n: runplan.Step(n, float(s), "measured") for n, s in took.items()}
@@ -224,8 +234,10 @@ def table(profile: Profile) -> list[dict]:
     def add(edit: str, say: str, direct: set[str]) -> None:
         every = after(profile, stages, direct)
         order = [n for n in STAGE_NAMES if n in every]
+        # a setting the render reads itself is about every second: it has nothing to copy then
+        whole = {"render"} if edit.startswith("profile.") and "render" in direct else set()
         rows.append({"edit": edit, "say": say, "direct": [n for n in order if n in direct],
-                     "after": [n for n in order if n not in direct], "pieces": [n for n in order if piecewise(stages[n])]})  # fmt: skip
+                     "after": [n for n in order if n not in direct], "pieces": [n for n in order if n not in whole and piecewise(stages[n])]})  # fmt: skip
 
     for section in KINDS:
         add(section, KINDS[section], readers(stages, {section}, {section}, set()))

@@ -92,6 +92,20 @@ def test_a_caption_makes_its_seconds_of_the_video_and_its_undo_none(project):
 
 
 @pytest.mark.e2e
+def test_a_graphic_put_in_makes_its_seconds_of_the_video(project):
+    """The step that draws graphics runs, and of the finished video only the seconds the new one is seen in."""
+    whole = json.loads((project.out / "out/master.json").read_text())
+    project.edits(overlays=[{"sid": 2, "kind": "lower-third", "params": {"title": "New", "subtitle": "Here"}}])
+    assert {"graphics", "render"} <= project.run()
+    info = json.loads((project.out / "out/master.json").read_text())
+    rows = json.loads((project.out / "work/overlays/graphics.json").read_text())["overlays"]
+    new = next(o for o in rows if o["id"] not in whole["overlay_ids"])
+    (a, _), (_, b) = info["made_again"]["ranges"][0], info["made_again"]["ranges"][-1]
+    assert new["id"] in info["overlay_ids"] and a <= new["out0"] and new["out1"] <= b
+    assert info["frames"] == whole["frames"] and info["made_again"]["frames"] < 0.8 * whole["frames"]
+
+
+@pytest.mark.e2e
 def test_an_undone_style_setting_is_known_to_be_kept(project):
     """The settings with and without this video's own value are told apart the way a run reads them."""
     from rushes import edit_effects

@@ -128,6 +128,18 @@ def test_only_this_one_says_what_waits_for_it(tmp_path):
     assert undo(tmp_path, words, alone=True)["say"] == "Undone: Changed its caption."
 
 
+def test_a_change_whose_ground_came_back_another_way_says_what_to_do(tmp_path):
+    back = change(tmp_path, "Put a sentence back", keep__7=7)
+    change(tmp_path, "Changed its caption", needs=["keep/7"], captions__4={"t": 4, "text": "Hi"})
+    undo(tmp_path, back, alone=True)
+    change(tmp_path, "Put it back again", keep__7=7)
+    row = eh.view(edit_log.load(tmp_path))["changes"][1]
+    assert row["state"] == "waiting"
+    assert row["why"] == ["Waiting: the change it was made on is undone. Put that one back to see it."]
+    eh.act(tmp_path, "redo", op=back, by="person")
+    assert read(tmp_path)["captions"][0]["text"] == "Hi"
+
+
 def test_back_to_a_point_and_forward_again(tmp_path):
     change(tmp_path, "Cut one", cut__1=1)
     two = change(tmp_path, "Cut two", cut__2=2)
