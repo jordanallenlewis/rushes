@@ -86,6 +86,14 @@ def test_what_the_edit_opens_on_is_finished_and_the_rest_is_stopped(monkeypatch,
     assert not any(t.is_alive() for t in copies._threads)
 
 
+def test_a_run_that_starts_with_the_cut_makes_them_too(monkeypatch, tmp_path):
+    made = []
+    copies = fake(monkeypatch, tmp_path, lambda dst: (dst.write_text("{}"), made.append(dst.stem)))
+    copies.on_done("cut")  # rushes run --from cut: ingest was done in an earlier run
+    copies.close(True)
+    assert "002" in made  # the one the edit opens on
+
+
 def test_an_interrupted_run_stops_its_copies_at_once(monkeypatch, tmp_path):
     from rushes.storyboard import read
 

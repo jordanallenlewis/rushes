@@ -39,11 +39,12 @@ class PlayCopies:
         self._over = False
 
     def on_done(self, stage: str) -> None:
-        """A step of the run is done: the recording is known (``ingest``), or what the edit shows of it (``cut``)."""
+        """A step of the run is done: the recording is known (``ingest``), or what the edit shows of it (``cut``). A run that
+        starts with the cut has the recording from before."""
         try:
-            if stage == "ingest" and self._row is None:
+            if stage in ("ingest", "cut") and self._row is None:
                 self._begin()
-            elif stage == "cut" and self._row is not None:
+            if stage == "cut" and self._row is not None:
                 self._order()
         except Exception as e:  # noqa: BLE001 - they are a help for later, never a reason to stop
             log(f"play copies: {type(e).__name__}: {e}")
