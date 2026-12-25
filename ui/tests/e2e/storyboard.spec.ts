@@ -445,7 +445,8 @@ test('hands-on decides one thing at a time, and the storyboard changes beside it
   // and one undo takes back one answer
   await page.keyboard.press('ControlOrMeta+z');
   await expect.poll(() => names(page)).toEqual([TITLES[2], TITLES[0], TITLES[1], TITLES[3]]);
-  expect(s.ops.filter((o) => o.say || o.undo)).toHaveLength(7);
+  // the page shows a step before the server has it
+  await expect.poll(() => s.ops.filter((o) => o.say || o.undo).length).toBe(7);
 });
 
 test('guided asks only what it cannot know; hands-off asks nothing and says why', async ({ page }) => {
@@ -517,7 +518,7 @@ test('the music can be heard before it is chosen, and the storyboard plays the c
   await expect(page.getByTestId('agent-decided')).toContainText('Calm music');
   await page.getByRole('button', { name: 'Play', exact: true }).first().click();
   await expect.poll(() => page.evaluate(() => [...performance.getEntriesByType('resource')].some((r) => r.name.includes('/@music/calm')))).toBe(true);
-  expect(s.ops.at(-1)?.set?.map((c) => c.entry)).toEqual(expect.arrayContaining(['sound', 'strategy/sound']));
+  await expect.poll(() => s.ops.at(-1)?.set?.map((c) => c.entry)).toEqual(expect.arrayContaining(['sound', 'strategy/sound']));
 });
 
 const offer = { what: 'sound', times: 3, keys: ['sound.music'], own: false, name: 'my-talking-head' };
