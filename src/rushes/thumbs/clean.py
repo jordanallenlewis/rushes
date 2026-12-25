@@ -8,6 +8,10 @@ second after it, small and grey (`frame_fault`):
 - **An effect between two scenes:** the picture is steady before and after, and this frame looks like neither.
 - **Broken:** black blocks or full-width edges that neither side has; the same on the face alone.
 
+A broken picture can stand still for a second or two, and a cross-fade can take five: then the second around the frame
+looks like a scene. Where a frame gives reason for doubt (`_doubtful`), it is held against the scenes further away as well
+(`_far_fault`).
+
 A cut is no fault: the frame looks like the pictures on its own side of it. A moving camera is none either, because then
 nothing around the frame is steady.
 
@@ -16,6 +20,8 @@ nothing around the frame is steady.
 Invariants:
 - No frame of a glitch or a cross-fade passes. Test: tests/test_thumbs_clean.py::test_a_made_glitch_is_refused_all_the_way_through
 - A cut, a moving camera and a dark scene pass. Test: tests/test_thumbs_clean.py::test_clean_frames_pass_also_right_beside_a_cut
+- A broken picture that stands still for a while never passes for a scene. Test: tests/test_thumbs_clean.py::test_a_broken_picture_that_stands_still_is_refused
+- Somebody who walks past is no effect, and a short dark shot is no broken one. Test: tests/test_thumbs_clean.py::test_somebody_who_walks_past_and_a_short_dark_shot_are_clean
 - A head that misses a part is refused. Test: tests/test_thumbs_clean.py::test_a_cut_out_needs_the_whole_head_with_a_clean_edge
 """
 
@@ -38,6 +44,9 @@ BLEND_LEFT = 0.45  # what a blend may leave unexplained, of the distance to the 
 APART = 12.0  # mean grey levels between two pictures, or two blocks, that show different things
 SAME = 5.0  # and between two that show the same
 MIXED, EXPLAINED = 0.15, 0.75  # of the blocks that changed: from each side, and from both together
+FAR_S, FAR_STEP_S = 4.0, 0.16  # the second look: how far, and between two pictures
+DRIFT = 3.0  # mean grey levels between a second before and a second after, from which a picture may be slowly fading
+CUT_OUT, CUT_RUN = 25.0, 15  # grey levels between a black block and what is beside it, and rows or columns of such an edge
 BLACK, FLAT = 14.0, 3.0  # a block this dark without any grain
 BLOCKS = 0.08  # of the picture: black blocks that neither side has
 FACE_COVER, CROWN_COVER = 0.93, 0.75  # how much of the face and of the hair above it a cut-out holds
@@ -53,10 +62,11 @@ HEAD_AT_EDGE = "the edge of the picture cuts through the head"
 HEAD_STRAIGHT = "the head is cut off in a straight line"
 
 
-def _read(src: Path | str, start: float, seconds: float) -> np.ndarray:
-    """Grey pictures (N, 4 * HEIGHT, 4 * WIDTH), one every ``STEP_S`` from ``start`` on: the first is the frame at ``start``."""
-    width, height = 4 * WIDTH, 4 * HEIGHT
-    picture = f"fps={1 / STEP_S:g},scale={width}:{height}:flags=area:in_range=auto:out_range=full,format=gray"
+def _read(src: Path | str, start: float, seconds: float, step: float = STEP_S, times: int = 4) -> np.ndarray:
+    """Grey pictures (N, ``times`` * HEIGHT, ``times`` * WIDTH), one every ``step`` from ``start`` on: the first is the frame
+    at ``start``."""
+    width, height = times * WIDTH, times * HEIGHT
+    picture = f"fps={1 / step:g},scale={width}:{height}:flags=area:in_range=auto:out_range=full,format=gray"
     cmd = ["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{max(0.0, start):.3f}", "-t", f"{seconds:.3f}", "-i", str(src)]
     raw = subprocess.run([*cmd, "-an", "-vf", picture, "-f", "rawvideo", "-"], capture_output=True).stdout
     return np.frombuffer(raw[: len(raw) // (width * height) * width * height], np.uint8).reshape(-1, height, width)
@@ -153,9 +163,66 @@ def fault(frame: np.ndarray, before: np.ndarray, after: np.ndarray) -> str | Non
         return BLACK_BLOCKS
     if _strips(frame, refs):
         return BROKEN
-    if not own and scenes[0] is not None and scenes[1] is not None:
-        return EFFECT
+    if not own and None not in scenes:
+        near = [side[at] for side, at in zip(views, scenes, strict=True)]
+        ends = [side[-1] for side in views]
+        if not any(damage._same_view(one[None], other)[0] for one, other in (near, ends)):  # else it passed through one shot
+            return EFFECT
     return None
+
+
+def _hard_black(frame: np.ndarray) -> bool:
+    """Whether black in the frame ends in a long straight edge, as a missing block does and a dark room does not. A bar
+    along the whole picture is no block."""
+    grey = frame.astype(np.float32)
+    for picture in (grey, grey.T):
+        step = picture[:, 2:] - picture[:, :-2]
+        edge = ((picture[:, :-2] < BLACK) & (step > CUT_OUT)) | ((picture[:, 2:] < BLACK) & (step < -CUT_OUT))
+        long = cv2.erode(edge.astype(np.uint8), np.ones((CUT_RUN, 1), np.uint8), borderValue=0)
+        for column in np.flatnonzero(long.any(axis=0)):
+            if edge[:, column].mean() < 0.95:
+                return True
+    return False
+
+
+def _doubtful(frame: np.ndarray, before: np.ndarray, after: np.ndarray) -> bool:
+    """Whether a frame that looks clean beside the second around it needs a look further away: it has black blocks or
+    strips of its own, or the picture changes evenly through it."""
+    if _black(frame) >= BLOCKS and _hard_black(frame):
+        return True
+    if _strips(frame, [np.full_like(frame, int(frame.mean()))]):
+        return True
+    reach = min(len(before), len(after)) - 1
+    if reach < 0:
+        return False
+    f, a, b = (cv2.GaussianBlur(x.astype(np.float32), (0, 0), 2) for x in (frame, before[reach], after[reach]))
+    size = float(((b - a) ** 2).mean()) ** 0.5
+    return size > DRIFT and float(((f - (a + b) / 2) ** 2).mean()) ** 0.5 < BLEND_LEFT * size / 2
+
+
+def _far_fault(frame: np.ndarray, before: np.ndarray, after: np.ndarray) -> str | None:
+    """`fault` of a doubtful frame beside the scenes further away: the first one on each side that shows something else."""
+    ends = [side[-1] for side in (before, after) if len(side)]
+    for reach in (1.6, 2.4, FAR_S):  # a slow fade: each picture of it looks like the ones before and after it
+        pair = [side[min(round(reach / FAR_STEP_S), len(side)) - 1] for side in (before, after) if len(side)]
+        if len(pair) == 2 and not damage._same_view(_views(ends[0][None]), _views(ends[1][None])[0])[0] and _is_mix(frame, *pair):
+            return TWO_PICTURES
+    need = round(HOLD_S / FAR_STEP_S) + 1
+    view = _views(frame[None])[0]
+    refs = []
+    for side in (before, after):
+        views = _views(side) if len(side) else np.zeros((0, 96), np.float32)
+        gone = _held(view, views)
+        at = _steady(views[gone:], need) if gone < len(views) else None
+        if at is not None:
+            refs.append(side[gone + at])
+    if len(refs) < 2:  # nothing else on one side: a long shot, or the start or the end of the recording
+        return None
+    if _is_mix(frame, *refs):
+        return TWO_PICTURES
+    if _black(frame) >= max(_black(ref) for ref in refs) + BLOCKS and _hard_black(frame):
+        return BLACK_BLOCKS
+    return BROKEN if _strips(frame, refs) else None
 
 
 def frame_fault(src: Path | str, t: float, face: list[float] | None = None) -> str | None:
@@ -166,8 +233,14 @@ def frame_fault(src: Path | str, t: float, face: list[float] | None = None) -> s
         return None
     start = max(0.0, t - AROUND_S)
     before = _read(src, start, t - start - STEP_S / 2)[::-1] if t - start > STEP_S else frames[:0]
-    if why := fault(_small(frames[:1])[0], _small(before), _small(frames[1:])):
+    small, back, on = _small(frames[:1])[0], _small(before), _small(frames[1:])
+    if why := fault(small, back, on):
         return why
+    if _doubtful(small, back, on):
+        start = max(0.0, t - FAR_S)
+        far = _read(src, start, t - start - FAR_STEP_S / 2, FAR_STEP_S, 1)[::-1] if t - start > FAR_STEP_S else frames[:0]
+        if why := _far_fault(small, far, _read(src, t, FAR_S + FAR_STEP_S, FAR_STEP_S, 1)[1:]):
+            return why
     if face and min(face[2:]) > 0.02:
         beside = [_small(side[:1], face)[0] for side in (before, frames[1:]) if len(side)]
         if _strips(_small(frames[:1], face)[0], beside):

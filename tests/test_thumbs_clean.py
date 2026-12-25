@@ -110,6 +110,55 @@ def test_blocks_that_froze_or_went_black_in_one_shot_are_refused(tmp_path):
     assert frame_fault(_film(tmp_path / "frozen.mp4", frames), 42 / FPS)
 
 
+@ffmpeg_only
+@pytest.mark.parametrize("held", [0.6, 1.0, 1.6, 2.4])
+@pytest.mark.parametrize("kind", ["glitch", "blocks"])
+def test_a_broken_picture_that_stands_still_is_refused(tmp_path, held, kind):
+    """After a quarter of a second it counted as a scene of its own, and was compared with itself."""
+    from rushes.thumbs.clean import frame_fault
+
+    a, b = _moving(boat(), 60), _moving(machine(), 60)
+    if kind == "glitch":
+        broken = _broken(a[-1], b[0], 3)
+    else:
+        broken = a[-1].copy()
+        broken[120:420, 200:640] = 0
+    n = round(held * FPS)
+    path = _film(tmp_path / "held.mp4", [*a, *[broken] * n, *b])
+    passed = [t for t in np.linspace(2.44, 2.4 + held - 0.08, 5) if not frame_fault(path, float(t))]
+    assert passed == []
+    assert [frame_fault(path, t) for t in (1.0, 2.2, 2.4 + held + 0.1, 2.4 + held + 1.2)] == [None] * 4
+
+
+@ffmpeg_only
+@pytest.mark.parametrize("seconds", [2.0, 5.0])
+def test_a_slow_cross_fade_is_refused_too(tmp_path, seconds):
+    from rushes.thumbs.clean import frame_fault
+
+    a, b = _moving(boat(), 60), _moving(mountains(), 60)
+    fade = [np.uint8(a[-1] * (1 - x) + b[0] * x) for x in np.linspace(0, 1, round(seconds * FPS) + 2)[1:-1]]
+    path = _film(tmp_path / "fade.mp4", [*a, *fade, *b])
+    passed = [share for share in (0.2, 0.3, 0.5, 0.7, 0.8) if not frame_fault(path, 60 / FPS + share * seconds)]
+    assert passed == []
+
+
+@ffmpeg_only
+def test_somebody_who_walks_past_and_a_short_dark_shot_are_clean(tmp_path):
+    from rushes.thumbs.clean import frame_fault
+
+    walk = _moving(mountains(), 100)
+    for i in range(35, 60):  # somebody close to the camera crosses it in one second
+        x = round((i - 35) / 25 * (W + 400)) - 400
+        walk[i][100:, max(0, x) : max(0, x + 400)] = (96, 70, 60)
+    path = _film(tmp_path / "walk.mp4", walk)
+    assert [frame_fault(path, t / FPS) for t in (38, 47, 55)] == [None] * 3
+    y, x = np.mgrid[0:H, 0:W]
+    glow = np.clip(1.15 - np.hypot((x - W / 2) / (W / 2.2), (y - H / 2) / (H / 1.7)), 0, 1)[..., None]
+    night = Image.fromarray((np.asarray(person(), np.float32) * glow).astype(np.uint8))
+    path = _film(tmp_path / "night.mp4", [*_moving(boat(), 50), *_moving(night, 38), *_moving(machine(), 50)])
+    assert [frame_fault(path, 2 + t) for t in (0.2, 0.75, 1.3)] == [None] * 3, "a lamp in the dark between two bright shots"
+
+
 def _head(cut: str = "") -> tuple[np.ndarray, list[float]]:
     """The matte of a head and shoulders, and the face box in it."""
     y, x = np.mgrid[0:720, 0:1280]
