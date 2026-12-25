@@ -128,3 +128,19 @@ def test_the_gaps_in_figures_do_not_push_them_out():
         ImageDraw.Draw(im).text((29, 16), text, font=ImageFont.truetype(str(C.SANS), 24), fill=(235, 235, 235))
         got = [r for r in L.rows(np.asarray(im)) if r.base < 60 and r.x0 < 60]
         assert [(r.light, len(r.letters)) for r in got] == [(True, 6)], text
+
+
+def test_a_blur_does_not_make_the_letters_larger():
+    import cv2
+
+    for font in (C.SANS_BOLD, C.SERIF):
+        f = ImageFont.truetype(str(font), 60)
+        true = f.getbbox("H", anchor="ls")
+        pic = _picture(font, 60, text="Hardly Half The Lights Held")
+        for blur in (0.0, 2.0, 3.5):
+            soft = cv2.GaussianBlur(pic, (0, 0), blur) if blur else pic
+            row = max(L.rows(soft), key=L.worth)
+            assert abs(L.height(soft, row) / (true[3] - true[1]) - 1) < 0.08, (font.stem, blur)
+    edged = _outlined("#c0c0c0")
+    true = ImageFont.truetype(str(C.SANS_BOLD), 60).getbbox("d", anchor="ls")
+    assert abs(L.height(edged, max(L.rows(edged), key=L.worth)) / (true[3] - true[1]) - 1) < 0.08

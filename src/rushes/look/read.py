@@ -686,7 +686,7 @@ def _text(out: dict, v: Video, found: list[Phrase], size: tuple[int, int], looks
                 ):
                     continue
                 big = r.cap / up >= 0.8 * top and len(p.rows) > 1 and top >= 1.45 * min(o.cap for o in p.rows)
-                p.caps.append(r.cap / close[1])
+                p.caps.append(L.height(pic, r) / close[1])
                 p.colours += [(c.rgb, big) for c in r.letters]
                 p.bare += [
                     any(apart(c.rgb, _rgb(g)) <= NEAR for g in near) for c, near in zip(r.letters, L.grounds(pic, r.letters))

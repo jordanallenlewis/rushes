@@ -440,6 +440,32 @@ def _sharp(gray: np.ndarray, r: Row) -> tuple[np.ndarray, float]:
     return out, (r.base - y0) * k
 
 
+def height(rgb: np.ndarray, r: Row) -> float:
+    """A capital's height where its edges have half their strength, between the pixels: a blur makes the shapes that were cut out
+    larger, but not this."""
+    level = (rgb.max(axis=2) if r.light else 255 - rgb.min(axis=2)).astype(np.float32)
+    room, got = max(3, round(0.32 * r.cap)), []
+    for c in r.letters:
+        if abs(c.y + c.h - r.base) > 0.1 * r.cap + 1 or abs(r.base - c.y - r.cap) > 0.12 * r.cap + 1 or c.y < room:
+            continue
+        line = level[c.y - room : c.y + c.h + room, c.x : c.x + c.w].max(axis=1)
+        if len(line) < c.h + 2 * room:
+            continue
+        top = float(np.median(line[room : room + c.h]))
+        ends = []
+        for side in (line, line[::-1]):
+            half = (top + float(side[: room + 1].min())) / 2
+            under = np.nonzero(side[: room + c.h // 3] <= half)[
+                0
+            ]  # from the letter outwards: over its edge the wall may be bright
+            if len(under):
+                k = int(under[-1])
+                ends.append(k + (half - side[k]) / max(1e-3, side[k + 1] - side[k]))
+        if len(ends) == 2:
+            got.append(len(line) - 1 - sum(ends))
+    return float(np.median(got)) if got and abs(np.median(got) / r.cap - 1) < 0.35 else r.cap
+
+
 def _runs(lines: np.ndarray) -> np.ndarray:
     """Lengths of the runs of ink along every line of a mask."""
     e = np.diff(np.pad(lines.astype(np.int8), ((0, 0), (1, 1))), axis=1)
