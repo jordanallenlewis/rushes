@@ -49,7 +49,7 @@ about 8 seconds, with the default encoder). `work/master-parts.json` says for ea
 its windows, what is in the files they read, the captions seen in it, the fades. The next render works out the same for
 the edit as it is now. It draws and encodes only the stretches that say something else, with the same encoder settings,
 and copies all others out of the old master, bit for bit. The sound is copied too when the finished mix is the same.
-So another word in a caption, a moved clip or a softened join on a ten-minute video makes 8 to 25 seconds again.
+So another word in a caption, a moved clip or a softened join on a ten-minute video makes about 5 to 30 seconds again.
 `out/master.json` says which (`made_again`), and the log does too.
 
 The whole video is rendered when anything is uncertain: other settings, another encoder, another version of Rushes or

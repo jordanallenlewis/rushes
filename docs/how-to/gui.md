@@ -215,7 +215,8 @@ board. An edit of the storyboard reaches the video once the storyboard is approv
   or go back to it later. A name holds the decisions, not a copy of the video. The order of a list, such as the shorts,
   counts as well: it is compared, and going back brings it back.
 - An undo changes the edit, not the finished video. **Update the video** runs what is out of date. The line above it says
-  how many steps that is and about how long, from times measured in this project, or "not known yet". Results from before
+  how many steps that is and about how long, from times measured in this project, or "not known yet". A change beside an intro or
+  outro takes longer than it says: the whole video is rendered then. Results from before
   are used again when they are still kept.
 
 You can undo while a run is working. The run finishes with the edit it started with, and your change reaches the edit when it ends.

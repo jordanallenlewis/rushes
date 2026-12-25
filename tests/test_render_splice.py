@@ -324,6 +324,16 @@ def test_av1_makes_only_what_changed(project, monkeypatch):
     looks_alike(p.master, p.whole()[0])
 
 
+def test_hevc_is_always_made_whole_and_the_time_says_so(project):
+    p = project(**{"hardware.codec": "hevc"})
+    p.render()
+    p.captions(c5=100)
+    note = p.ctx.w(splice.NOTE)
+    note.write_text(json.dumps(json.loads(note.read_text()) | {"whole_s": 300.0}))
+    assert splice.expected(p.ctx, 1) == 300.0
+    assert "made_again" not in p.render()
+
+
 def test_a_mark_that_moves_is_drawn_by_a_whole_render(project):
     """Remade seconds would show another picture of it than the copied ones beside them."""
     p = project()

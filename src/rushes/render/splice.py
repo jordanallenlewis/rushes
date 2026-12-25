@@ -392,6 +392,8 @@ def expected(ctx: Ctx, changes: int | None, lasting: float = 0.0) -> float | Non
         whole, parts = float(old["whole_s"]), old["parts"]
         rate = float(Fraction(old.get("rate") or "30"))
         longest, frames = max(b - a for a, b, _ in parts), parts[-1][1]
+        if (old.get("encoder") or {}).get("encoder") in LEANS:
+            return whole
     except (OSError, ValueError, KeyError, TypeError, IndexError):
         return None
     share = 1.0 if changes is None else (2 * changes * longest + lasting * rate) / frames  # a moment meets two stretches at most
