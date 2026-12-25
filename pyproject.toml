@@ -192,7 +192,7 @@ desktop-cuda = [
   "nvidia-curand; sys_platform == 'linux'",
   "nvidia-nvjitlink; sys_platform == 'linux' or sys_platform == 'win32'",
 ]
-dev = ["pytest>=8", "ruff>=0.17.7", "hypothesis>=6.173.2", "ty", "pytest-xdist>=3.9.0", "mcp>=2.3,<3", "httpx>=0.27"]  # pytest-xdist, execnet, mcp: MIT; httpx (BSD-3): the serve test client
+dev = ["pytest>=8", "ruff>=0.17.7", "hypothesis>=6.173.2", "ty", "pytest-xdist>=3.9.0", "mcp>=2.3,<3", "httpx>=0.27", "markdown-it-py>=4", "pygments>=2.18"]  # pytest-xdist, execnet, mcp: MIT; httpx (BSD-3): the serve test client; markdown-it-py (MIT), pygments (BSD-2): scripts/docs_site.py
 # The optional earshot sound-effect provider (MIT, docs/generate.md), installed from its upstream repository at the
 # v1.0.0 commit: `uv sync --group earshot`. A dependency group, not an extra: PyPI rejects a published package whose
 # metadata names a git URL, and the PyPI project called "earshot" is an unrelated library. Nothing of it is vendored.

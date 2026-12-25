@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}} · Rushes documentation</title>
+<meta name="description" content="{{about}}">
+<meta name="color-scheme" content="dark light">
+{{canonical}}
+<link rel="icon" href="{{up}}/brand/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="{{up}}/site.css">
+<script src="{{up}}/site.js" defer></script>
+</head>
+<body data-up="{{up}}">
+<a class="skip" href="#main">Skip to the page</a>
+<header>
+  <a class="home" href="{{up}}/index.html" aria-label="Rushes documentation, start page"><picture><source media="(prefers-color-scheme: light)" srcset="{{up}}/brand/rushes-lockup-horizontal.svg"><img src="{{up}}/brand/rushes-lockup-horizontal-white.svg" alt="Rushes" width="117" height="25"></picture></a>
+  <div class="find">
+    <input id="find" type="search" placeholder="Search" aria-label="Search the documentation" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="found">
+    <ul id="found" role="listbox" aria-label="Results" hidden></ul>
+  </div>
+  <button type="button" id="menu-button" aria-expanded="false" aria-controls="menu">Menu</button>
+</header>
+<div class="columns">
+<nav id="menu" aria-label="Pages">
+{{menu}}
+</nav>
+<main id="main">
+<article>
+{{body}}
+</article>
+<footer><a href="{{source}}">This page on GitHub</a></footer>
+</main>
+<aside aria-label="On this page">{{toc}}</aside>
+</div>
+</body>
+</html>

@@ -1,0 +1,43 @@
+name: Docs site
+# The pages under docs/ as a website (scripts/docs_site.py). Every pull request builds it in tests/test_docs_site.py;
+# this workflow builds it from main and publishes it on GitHub Pages.
+# To switch publishing on, once: Settings > Pages > Source "GitHub Actions", then add the repository variable
+# DOCS_SITE with the value "on" (Settings > Secrets and variables > Actions > Variables). Until then it only builds.
+on:
+  push:
+    branches: [main]
+    paths: ["docs/**", "scripts/docs_site.py", "scripts/docs_site/**", "scripts/docs_check.py", ".github/workflows/docs-site.yml"]
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: docs-site
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions: {contents: read}
+    timeout-minutes: 10
+    env:
+      URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with: {python-version: "3.13", enable-cache: false}
+      - name: Build
+        run: uv run --only-group dev python scripts/docs_site.py --out build/docs-site --url "$URL"
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        if: ${{ vars.DOCS_SITE == 'on' }}
+        with: {path: build/docs-site}
+  publish:
+    needs: build
+    if: ${{ vars.DOCS_SITE == 'on' }}
+    runs-on: ubuntu-latest
+    permissions: {pages: write, id-token: write}
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.publish.outputs.page_url }}
+    steps:
+      - id: publish
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
