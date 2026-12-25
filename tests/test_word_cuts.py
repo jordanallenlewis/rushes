@@ -155,3 +155,26 @@ def test_a_hand_entry_that_finds_no_word_is_said(tmp_path):
     assert said == SAID[0] and any("39000" in w for w in edl["warnings"])
     tr = read_artifact(ctx.w("trims.json"), "trims")
     assert tr["unmatched_words"] == ["word:main:39000-39100"]
+
+
+def test_a_word_that_runs_into_its_neighbour_is_known_before_it_is_taken_out():
+    from rushes.trims import envelope
+
+    env = envelope(voice(SOUND), RATE, 0.01)
+    assert wc.run_together(env, 0.01, words_of(SOUND), range(4)) == [1, 2], "the two that touch, not the ones with a gap"
+    pieces = [{"src0": 0.4, "src1": 2.0, "sids": [0]}]
+    (row,) = wc.listed(pieces, lambda i: 0, words_of(SOUND), set(), [], [], {1, 2})
+    assert [w.get("tight") for w in row] == [None, True, True, None]
+
+
+def test_words_the_recogniser_gave_one_time_are_listed_and_cut_as_one():
+    words = [{"w": "Today", "t0": 1.0, "t1": 1.0}, {"w": "I", "t0": 1.0, "t1": 1.0}, {"w": "want", "t0": 1.0, "t1": 1.3}]
+    pieces = [{"src0": 0.5, "src1": 2.0, "sids": [1]}]
+    rows = wc.listed(pieces, lambda i: 1, words, set(), [], [], tight={1})[0]
+    assert [(r["ref"], r["text"], r.get("tight")) for r in rows] == [
+        ("word:main:1000-1000", "Today I", True),
+        ("word:main:1000-1300", "want", None),
+    ]
+    assert wc.resolve(["word:main:1000-1000"], words)[0] == {"word:main:1000-1000": [0, 1]}
+    rows = wc.listed(pieces, lambda i: 1, words, {0}, [], [])[0]
+    assert "out" not in rows[0]  # a part of it plays, so it can be taken out

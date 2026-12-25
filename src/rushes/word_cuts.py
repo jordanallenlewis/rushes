@@ -122,12 +122,13 @@ def edit(edits: dict, out: Collection[str] = (), back: Collection[str] = (), hol
 
 
 def listed(pieces: Sequence[dict], sids: Callable[[int], int | None], words: Sequence[dict], trimmed: Collection[int],
-           trims: Iterable[dict], hand: Iterable[dict], rush: str = "main") -> list[list[dict]]:  # fmt: skip
+           trims: Iterable[dict], hand: Iterable[dict], tight: Collection[int] = (), rush: str = "main") -> list[list[dict]]:  # fmt: skip
     """Per piece the words of its sentences as a person reads them, for the review pack: the ones it plays, and at their
     place the ones that are ``out`` (``hand``: taken out by a person, ``trim``: by the cut itself, with the ``trim`` to
     keep away to have it back, ``left``: the approved storyboard or the cut left it out). A word that is out stands with
     the piece before it. ``rest``: a piece ends or starts right beside it, so that a part of its sound can still be heard
-    (the aligner marks letters, not sounds); a person can take it out by hand as well."""
+    (the aligner marks letters, not sounds); a person can take it out by hand as well. ``tight`` (``run_together``): it runs
+    into a word beside it. Words the recogniser gave one and the same time are one row."""
     by_hand = {k: h for h in hand for k in range(h["w0"], h["w1"] + 1)}
     by_trim = {k: t for t in trims if t.get("action") == "cut" and "w0" in t for k in range(t["w0"], t["w1"] + 1)}
     out: list[list[dict]] = [[] for _ in pieces]
@@ -146,6 +147,8 @@ def listed(pieces: Sequence[dict], sids: Callable[[int], int | None], words: Seq
                 row["join"] = by_hand[i]["join"]
         elif plays is None or i in trimmed:
             row |= {"out": "trim", "trim": by_trim[i]["anchor"]} if i in by_trim else {"out": "left", "sid": sid}
+        elif i in tight:
+            row["tight"] = True
         if plays is None:
             before = [k for k in mine if pieces[k]["src0"] <= mid]
             pick = max(before, key=lambda k: pieces[k]["src0"]) if before else min(mine, key=lambda k: pieces[k]["src0"])
@@ -154,7 +157,12 @@ def listed(pieces: Sequence[dict], sids: Callable[[int], int | None], words: Seq
                 row["rest"] = True
         else:
             pick = plays
-        out[pick].append(row)
+        last = out[pick][-1] if out[pick] else {}
+        if last.get("ref") == row["ref"]:  # one time for both: an entry cannot tell them apart, so they go together
+            text = f"{last['text']} {row['text']}"
+            out[pick][-1] = {**(last if "out" in row and "out" not in last else row), "text": text}
+        else:
+            out[pick].append(row)
     return out
 
 
@@ -342,6 +350,35 @@ def place(
     if c1 <= c0:
         return None
     return {"cut0": c0, "cut1": c1, "join": "quiet" if near else "close"}
+
+
+def run_together(env: np.ndarray, hop: float, words: Sequence[dict], playing: Iterable[int]) -> list[int]:
+    """The words of ``playing`` that run into a neighbour: taken out, their cut may be heard (``place`` would most likely
+    say ``close``). Read from the level alone, so that a long recording is looked through at once; for a word the aligner
+    did not place there is nothing to look between, so it counts as one."""
+    quiet = levels(env)[0] + edges.VOICED_DB
+
+    def part(a: float, b: float) -> np.ndarray:
+        i = max(0, int(min(a, b) / hop))
+        return env[i : max(i + 1, math.ceil(max(a, b) / hop))]
+
+    def close(a: dict, b: dict, before: float, after: float) -> bool:
+        gap, tops = part(float(a["t1"]) - before, float(b["t0"]) + after), [part(x["t0"], x["t1"]) for x in (a, b)]
+        if not len(gap) or not all(map(len, tops)):
+            return False
+        low = float(gap.min())
+        return low > quiet and low > min(float(t.max()) for t in tops) - DIP_DB
+
+    out = []
+    for i in playing:
+        w = words[i]
+        if (
+            not _sure(w)
+            or (i > 0 and close(words[i - 1], w, 0.02, 0.03))
+            or (i + 1 < len(words) and close(w, words[i + 1], 0.02, 0.02))
+        ):
+            out.append(i)
+    return out
 
 
 def _before_attack(y: np.ndarray, rate: int, t: float, lo: float, fps: float) -> float:

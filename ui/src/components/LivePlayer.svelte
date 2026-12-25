@@ -26,13 +26,18 @@
   let asked: { plan: number; play: number } | null = untrack(() => ({ plan: start, play: time.toPlay(start) }));
   let shown: LivePlan | null = null;
 
+  /** Where a time of the plan plays: the first frame that is not before it, so a caption is on screen when its own start
+   * is asked for, also after a change laid the edit out again. */
+  function frameOf(t: number): number {
+    const fps = rate(now);
+    return Math.ceil(time.toPlay(t) * fps - 0.05) / fps;
+  }
+
   const handle: Playable = {
     get paused() { return !p?.playing; },
     get currentTime() { return at(); },
     set currentTime(t) {
-      // the first frame that is not before it: a caption is on screen when its own start is asked for
-      const fps = rate(now);
-      const play = Math.ceil(time.toPlay(t) * fps - 0.05) / fps;
+      const play = frameOf(t);
       asked = { plan: t, play };
       p?.seek(play);
     },
@@ -64,7 +69,7 @@
     shown = next;
     time = clock(from, next);
     made.load(liveBoard(next, urls));
-    const play = time.toPlay(t);
+    const play = made.playing ? time.toPlay(t) : frameOf(t); // a running video is not put on a frame
     if (Math.abs(play - made.time) > 1e-3) { asked = { plan: t, play }; made.seek(play); }
   });
 </script>

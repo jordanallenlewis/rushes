@@ -290,6 +290,7 @@ def pack(
     plan_source: str | None = None,
     model_flags: dict | None = None,
     hand: list[dict] | None = None,
+    tight: list[int] | None = None,
 ) -> dict:
     """The review pack of one edit (pure: no file access). ``master``: ``master.json`` (what the render joined in front of
     the edit; every time in the pack is edit time, ``master_offset_s`` is what a player adds).
@@ -301,7 +302,7 @@ def pack(
     ``flags``: ``flags.json`` (sid -> flags; ``model_flags``: its ``model``, the flags a model added, which mark a removed
     sentence ``chosen_by: "model"`` when one of its reasons is among them); ``trims``: ``trims.json`` items (word-level trims); ``edits_cut``: sentence ids ``edits.json`` cuts,
     ``cut_out``: the stretches it leaves out (``cut_spans``);
-    ``hand``: what became of the words a person took out (``trims.json`` ``hand``);
+    ``hand``: what became of the words a person took out (``trims.json`` ``hand``); ``tight``: the ones that run into a neighbour (``tight_words``);
     ``shortened``: the sentences ``selection.json`` left out to keep the video short; ``scanned``: the ones the
     privacy scan dropped; ``board``: ``board_reasons`` of an approved storyboard, which decided instead of the flags; ``stale``: the sections whose source file is older than the EDL (``captions``, ``graphics``, ``overlays:<owner>``)."""
     from .stages.cut import CUT_FLAGS, CUT_REPAIR, WORD_CUT, plan_sentence  # noqa: PLC0415
@@ -329,7 +330,11 @@ def pack(
     cuts = []
     sid_of = {i: sid for sid, s in S.items() if "w0" in s for i in range(int(s["w0"]), int(s["w1"]) + 1)}
     gone = set(edl.get("trimmed_words") or [])
-    said = word_cuts.listed(edl["pieces"], sid_of.get, words, gone, trims or [], hand or []) if words and sid_of else []
+    said = (
+        word_cuts.listed(edl["pieces"], sid_of.get, words, gone, trims or [], hand or [], set(tight or []))
+        if words and sid_of
+        else []
+    )
     for n, (p, raw) in enumerate(zip(pieces, edl["pieces"])):
         sids = [int(x) for x in raw.get("sids") or []]
         e = entry(
@@ -1075,6 +1080,7 @@ def build(
         sound=sound or None,
         trims=(trims or {}).get("items") if trims else None,
         hand=(trims or {}).get("hand"),
+        tight=(trims or {}).get("tight_words"),
         moves=(mvs or {}).get("moves") or None,
         broll=(brs or {}).get("spans") or None,
         cards=(cards_doc or {}).get("cards") or None,

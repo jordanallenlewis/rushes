@@ -161,3 +161,115 @@ test('the finished video and the live edit open at the same moment', async ({ pa
   await page.getByRole('tab', { name: 'Live' }).click();
   await expect(time).toHaveText(new RegExp(`^${at.replace('.', '\\.')}`));
 });
+
+// #1061: one word out of the edit, or back. #1025: the words of a caption.
+const words = (page: Page) => page.getByRole('group', { name: 'Words' }).getByRole('button');
+const wordOf = (page: Page, text: string) => page.getByRole('group', { name: 'Words' }).getByRole('button', { name: text, exact: true });
+
+test('a word is taken out with the mouse, by dragging and with the keys; undo, redo and a reload keep it right', async ({ page }) => {
+  await live(page);
+  await open(page);
+  const cut = pack.cuts[1];
+  await mark(page, cut.id).click();
+  await expect(words(page)).toHaveText(cut.words.map((w: { text: string }) => w.text));
+  await expect(wordOf(page, 'uh,')).toHaveAttribute('aria-pressed', 'false'); // the cut left it out
+  await wordOf(page, 'finished').click();
+  await expect(wordOf(page, 'finished')).toHaveAttribute('aria-pressed', 'false');
+  await expect(wordOf(page, 'finished')).toHaveCSS('text-decoration-line', 'line-through');
+  await expect(applyButton(page)).toHaveText('Apply 1 change');
+  await page.keyboard.press('Control+z');
+  await expect(wordOf(page, 'finished')).toHaveAttribute('aria-pressed', 'true');
+  await page.keyboard.press('Control+Shift+z');
+  await expect(wordOf(page, 'finished')).toHaveAttribute('aria-pressed', 'false');
+
+  await wordOf(page, 'want').hover();
+  await page.mouse.down();
+  await wordOf(page, 'to').hover();
+  await wordOf(page, 'show').hover();
+  await page.mouse.up();
+  for (const w of ['want', 'to', 'show']) await expect(wordOf(page, w)).toHaveAttribute('aria-pressed', 'false');
+  await wordOf(page, 'want').focus();
+  for (let i = 0; i < 2; i++) await page.keyboard.press('Shift+ArrowRight');
+  await expect(wordOf(page, 'show')).toBeFocused();
+  await page.keyboard.press('Space');
+  for (const w of ['want', 'to', 'show']) await expect(wordOf(page, w)).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeVisible(); // the space bar did not start the video
+
+  await wordOf(page, 'a').first().click();
+  await wordOf(page, 'recording').click({ modifiers: ['Shift'] });
+  await expect(applyButton(page)).toHaveText('Apply 1 change'); // one piece, one change
+  await expect(page.getByText('runs into the word beside it, so you may hear the cut')).toBeVisible();
+  const saved = page.waitForResponse((r) => r.request().method() === 'POST' && r.url().includes('/feedback'));
+  await page.getByRole('button', { name: /^Save feedback/ }).click();
+  const doc = (await saved).request().postDataJSON() as { decisions: { id: string; words: { out: string[] } }[] };
+  expect(doc.decisions).toHaveLength(1);
+  expect(doc.decisions[0]).toMatchObject({ id: cut.id, action: 'change' });
+  expect(doc.decisions[0].words.out).toHaveLength(4);
+  await page.reload();
+  await mark(page, cut.id).click();
+  await expect(wordOf(page, 'recording')).toHaveAttribute('aria-pressed', 'false');
+  await expect(applyButton(page)).toHaveText('Apply 1 change');
+});
+
+test('a tight word can leave the captions only, and what the cut left of a word can go too', async ({ page }) => {
+  await live(page);
+  await open(page);
+  await mark(page, pack.cuts[1].id).click();
+  await wordOf(page, 'raw').click();
+  await page.getByRole('button', { name: 'Only out of the captions' }).click();
+  await expect(wordOf(page, 'raw')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByText('Caption “a recording becomes”').first()).toBeVisible();
+  await wordOf(page, 'uh,').click();
+  await expect(wordOf(page, 'uh,')).toHaveAttribute('aria-pressed', 'true');
+  await wordOf(page, 'uh,').click();
+  await expect(page.getByText('The cut left “uh” out. A part of it may still be heard.')).toBeVisible();
+  await page.getByRole('button', { name: 'Cut it closer' }).click();
+  await expect(applyButton(page)).toHaveText('Apply 2 changes');
+});
+
+test('a caption is corrected in its own field, an empty one is refused, and the picture shows it at once', async ({ page }) => {
+  await live(page);
+  await open(page);
+  await mark(page, pack.captions[0].id).click();
+  const field = page.getByRole('textbox', { name: 'Caption' });
+  await expect(field).toHaveValue(pack.captions[0].text);
+  await field.fill('Welcome to this tiny sample take.');
+  await field.press('Enter');
+  await expect(page.locator('[data-letters]')).toHaveText('Welcome to this tiny sample take.');
+  await expect(applyButton(page)).toHaveText('Apply 1 change');
+  await field.fill('  ');
+  await field.press('Enter');
+  await expect(page.getByRole('alert').filter({ hasText: 'A caption needs words. You can hide it instead.' })).toBeVisible();
+  await page.getByRole('button', { name: 'Hide caption' }).click();
+  await expect(page.locator('[data-letters]')).toHaveText('');
+  await page.keyboard.press('Control+z');
+  await expect(field).toHaveValue('Welcome to this tiny sample take.');
+});
+
+test.describe('on a phone', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  test('a tap takes a word out, and the words and the caption are big enough to hit', async ({ page }) => {
+    await live(page);
+    await open(page);
+    await page.getByRole('button', { name: 'Piece 1 0:00 Welcome' }).tap();
+    await expect(words(page).first()).toBeVisible();
+    const first = words(page).first();
+    const box = (await first.boundingBox())!;
+    expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
+    await first.tap();
+    await expect(first).toHaveAttribute('aria-pressed', 'false');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    await page.getByRole('button', { name: 'Caption 0:00 Welcome' }).tap();
+    const field = page.getByRole('textbox', { name: 'Caption' });
+    expect((await field.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await field.tap();
+    await field.fill('Welcome to this tiny sample take.');
+    await field.blur(); // a tap beside it keeps the text too
+    const saved = page.waitForResponse((r) => r.request().method() === 'POST' && r.url().includes('/feedback'));
+    await page.getByRole('button', { name: /^Save/ }).first().tap();
+    expect(((await saved).request().postDataJSON() as { decisions: unknown[] }).decisions).toContainEqual(expect.objectContaining({ id: pack.captions[0].id, action: 'change', text: 'Welcome to this tiny sample take.' }));
+    await page.reload();
+    await page.getByRole('button', { name: 'Caption 0:00 Welcome' }).tap();
+    await expect(field).toHaveValue('Welcome to this tiny sample take.');
+  });
+});
