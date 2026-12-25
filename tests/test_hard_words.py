@@ -144,6 +144,22 @@ def test_a_removed_filler_right_before_the_first_word_does_not_come_back(tmp_pat
     assert pieces[0]["src0"] == pytest.approx(1.27)
 
 
+def test_a_film_in_another_order_still_starts_before_its_first_word(tmp_path):
+    """There the pieces themselves may not be grown into, the first one too: that took the beat before its word away."""
+    from rushes import edges
+    from rushes.voice_activity import voice_envelope
+
+    ctx = _cut_ctx(tmp_path, [("Hello.", 1.0, 1.6), ("Bye.", 3.0, 3.6)], [(1.0, 1.6), (3.0, 3.6)], 5.0)
+    words, sents = (read_artifact(ctx.w(f"{k}.json"), k) for k in ("words", "sentences"))
+    env = voice_envelope(ctx.w("voice.wav"))
+    pieces = [{"src0": 2.9, "src1": 3.7, "sids": [1]}, {"src0": 0.9, "src1": 1.7, "sids": [0]}]
+    edges.fit_edges(
+        pieces, words, {0, 1}, sents, env, edges.speech_relative_floor(env), duration=5.0, scene_starts=[], lead_in=0.25,
+        tail=0.7, post_roll=0.45, forbidden=[(p["src0"], p["src1"]) for p in pieces],
+    )  # fmt: skip
+    assert pieces[0]["src0"] == pytest.approx(2.75, abs=0.03)
+
+
 def _ends(tail: list[float], word_t1: float) -> bool:
     """Whether the final check takes a finished sentence for whole when the recording ends on ``tail`` (dB, 10 ms each)."""
     import numpy as np

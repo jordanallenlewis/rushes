@@ -39,6 +39,7 @@ DIP_FRAMES = 3  # a dip this short (30 ms) inside a word does not end the voiced
 SENTENCE_END = re.compile(r"[.?!。！？؟۔।॥][\"')”’」』]*$")
 MIN_START_LEAD = 0.1  # gate: the first piece starts at least this long before the onset
 MIN_SOURCE_END = 0.15  # gate: the last kept word ends at least this long before the source end
+INSIDE_S = 0.05  # a trim that runs up to a word can end this far inside it
 DIED_AWAY_S = 0.08  # ... or its voice is over: the recording's last frames, this long, hold room sound only
 BUS_HEAD_S = 0.15
 BUS_TAIL_S = 0.1
@@ -619,8 +620,9 @@ def fit_edges(
     scene = max((x for x in scene_starts if x <= w0["t0"] + 0.01), default=0.0)
     # cut speech before the first word ends where its voice does (its word time can run early), but never later than
     # the first word itself (a trim's cut ends right at the next word)
-    # (a trim that runs right up to it can end a few milliseconds inside it)
-    before = [min(b, w0["t0"]) for a, b in forbidden if b <= w0["t0"] or a < w0["t0"]]
+    # (a trim that runs right up to it can end a few milliseconds inside it; in a film put in another order the pieces
+    # themselves are ``forbidden``, this one too)
+    before = [min(b, w0["t0"]) for a, b in forbidden if b <= w0["t0"] or (a < w0["t0"] and b <= w0["t0"] + INSIDE_S)]
     lo = max([scene, 0.0] + [voice_end(env, b, floor, hi=w0["t0"], hop=hop) + 0.03 for b in before])
     lo = min(lo, w0["t0"])
     onset = onset_back(env, w0["t0"], floor, lo=lo, hop=hop)
