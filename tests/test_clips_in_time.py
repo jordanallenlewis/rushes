@@ -214,6 +214,20 @@ MEANS = [
     ("Today we use more coal.", 2023),
     ("Today we find less ice.", 2023),
     ("In the late 1900s it rose.", 1999), ("In the mid-1900s it was cool.", 1959), ("In the early 1900s it was cool.", 1909),
+    # a stretch of years that ends now
+    ("The ice halved between 1950 and now.", 2023), ("Between 1979 and now, the Arctic lost half its summer ice.", 2023),
+    ("Between 1950 and the present it warmed.", 2023), ("Between 1950 and the present day it warmed.", 2023),
+    ("Between 1950 and now you can see the ice shrink.", 2023), ("From 1950 to now you can see the ice shrink.", 2023),
+    ("Between 1950 and today we look at a warmer world.", 2023), ("From 1950 until today you will see the ice shrink.", 2023),
+    ("Between the 1950s and now it warmed.", 2023), ("Between nineteen fifty and now it warmed.", 2023),
+    ("From nineteen fifty three to today it warmed.", 2023), ("Between the early 20th century and now it warmed.", 2023),
+    ("Between forty years ago and now the ice halved.", 2023), ("Between about 1950 and right now it warmed.", 2023),
+    ("Somewhere between July 1950 and the present the ice went.", 2023), ("Between 1950 and this decade it warmed.", 2023),
+    ("Between now and 2100 it will rise.", 2023), ("In 1950 it was cool and now the map.", 1950),
+    ("Between 1950 and 1980 it cooled and now the next map.", 1980), ("Between 1950 and 1980 it cooled, and now you see how.", 1980),
+    # a round year before a word that ends in "s" and is no number of things
+    ("La carte de 1900 dans les Alpes.", 1900), ("The map of 1900 shows less ice.", 1900), ("The winter of 1900 was cold.", 1900),
+    ("The heat of 2000 stands alone.", 2000), ("Un mapa de 1900 pues hacía frío.", 1900), ("A herd of 2000 cows.", None), ("A total of 2000 homes burned.", None),
 ]  # fmt: skip
 
 

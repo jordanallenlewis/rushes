@@ -51,6 +51,13 @@ _MEASURED = {
 _COUNTED = _MEASURED | {
     "people", "stations", "rows", "lines", "files", "frames", "items", "islands", "species", "homes", "houses", "families",
 }  # fmt: skip
+_UP_TO = {
+    "to",
+    "until",
+    "till",
+    "through",
+    "and",
+}  # between the two ends of a stretch: "from 1950 to now", "between 1950 and now"
 _MONTHS = {
     "january",
     "february",
@@ -106,6 +113,13 @@ _VIDEO = ("upload", "subscri", "video", "episode", "channel", "tutorial", "vlog"
 _WARMER = set(
     "more less fewer warmer hotter cooler colder higher lower larger bigger smaller thinner thicker drier wetter faster slower "
     "stronger weaker worse better deeper older younger longer shorter gone almost nearly hot cold warm cool dry wet melting".split()
+)
+# after "1900" and the like: words that end in "s" and are no things to count, in English and where French, Spanish and
+# German put a year in front of them
+_NO_THINGS = set(
+    "shows looks marks stands sees seems remains stays begins starts ends brings makes gives comes goes becomes feels means says tells "
+    "lies lets takes keeps turns proves appears always perhaps besides across towards nevertheless versus unless thus less does "
+    "dans sans sous vers mais puis plus après depuis alors pues antes después entonces menos eines dieses bereits damals als".split()
 )
 # "today we are at 1.5 degrees", "today we have less ice": what we are and have is about the world where one of these is said
 _WORLD = _WARMER | set(
@@ -165,6 +179,31 @@ def _spelled(toks: list[str]) -> tuple[int, int, bool] | None:
         return head + _TENS[toks[1][:-3] + "y"] * 10, 2, True
     n = _under_100(toks[1:])
     return (head + n[0], 1 + n[1], False) if n and n[0] >= 10 else None
+
+
+def _in_a_year(tok: str) -> bool:
+    """Whether a word can be part of a time that is written out: "fifty", "1950s", "20th", "century"."""
+    known = _under_100([tok]) is not None or tok in ("hundred", "thousand", "hundreds", "oh")
+    return (
+        known or bool(_YEAR.match(tok) or _CENTURY.match(tok)) or tok in _ORDINALS or tok[:-3] + "y" in _TENS or tok in _TIME_OF
+    )
+
+
+def _ends_a_stretch(toks: list[str], i: int) -> bool:
+    """Whether a word about now at ``i`` is where a stretch of years ends: "between 1950 and now", "from the 1950s to the
+    present". Then it says when, whatever comes after it ("between 1950 and now you see how it rose")."""
+    k = i - 1
+    while k >= 0 and toks[k] in ("the", "right", "just"):
+        k -= 1
+    if k < 1 or toks[k] not in _UP_TO:
+        return False
+    j = k - 1
+    while j >= 0 and (
+        _in_a_year(toks[j]) or toks[j] in _MONTHS or toks[j] in _BETWEEN - {"it", "is", "was", "were"} or toks[j] == "ago"
+    ):
+        j -= 1
+    begins = toks[j] if j >= 0 else ""
+    return any(_in_a_year(w) for w in toks[j + 1 : k]) and (begins == ("between" if toks[k] == "and" else "from"))
 
 
 def _doing(verb: str, rest: Sequence[str]) -> bool:
@@ -372,7 +411,7 @@ def _counts(raw: list[str], toks: list[str], i: int, n: int, year: int) -> bool:
         return after in _MEASURED and round_
     if after in _COUNTED:
         return round_ or before not in _WHEN
-    several = round_ and len(after) > 3 and after.endswith("s") and after not in ("this", "was", "has", "its")
+    several = round_ and len(after) > 3 and after.endswith("s") and after not in {"this", *_NO_THINGS}
     return after == "of" or (several and before not in _WHEN and then not in ("a", "an", "the", "its"))
 
 
@@ -426,19 +465,8 @@ def _compared(raw: list[str], toks: list[str], found: list[tuple[int, int, int]]
         return f[2] + AFTER_Y if at(k) == "after" and not near and _count(at(k - 2)) is None else None
 
     def joined(year: tuple[int, int, int], now: tuple[int, int, int]) -> bool:
-        k, between = now[0], toks[year[0] + 1 : now[0]]
-        ranged = bool({"to", "until", "till", "through", "and"} & set(between)) and set(between) <= {
-            "to",
-            "until",
-            "till",
-            "up",
-            "through",
-            "and",
-            "right",
-            "all",
-            "the",
-            "way",
-        }
+        k, between = now[0], [w for w in toks[year[0] + 1 : now[0]] if not _in_a_year(w)]
+        ranged = bool(_UP_TO & set(between)) and set(between) <= _UP_TO | {"up", "right", "just", "all", "the", "way"}
         opens = at(k - 1) in ("but", "while", "whereas", "yet", "and") or raw[k - 1][-1:] in tuple(",;:")
         return k > year[0] and (ranged or (opens and at(k) in ("now", "today", "nowadays", "currently", "this", "these")))
 
@@ -476,6 +504,8 @@ def _present(raw: list[str], toks: list[str], i: int, dated: bool = False) -> tu
     at = lambda k: toks[k] if 0 <= k < len(toks) else ""  # noqa: E731
     t, a, two, now = toks[i], at(i + 1).removesuffix("'s"), (at(i), at(i + 1)), (NOW, NOW)
     ours = lambda: _about_us(raw, toks, i)  # noqa: E731
+    if dated and t in ("now", "today", "nowadays", "present") and _ends_a_stretch(toks, i):
+        return now
     if t == "today":
         shows = _to_us(toks[i + 1 :]) or two == ("today", "about")
         shows = (
