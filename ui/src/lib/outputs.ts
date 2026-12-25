@@ -10,7 +10,7 @@ export interface OutputFile {
   size: number | null;
   mtime: number | null;
   kind: OutputKind;
-  /** Only on a Short that is not of the edit as it is now: why, as part of a sentence. */
+  /** Only on a Short that is not of the edit as it is now: why, and what helps. */
   outdated?: string;
 }
 /** GET /api/takes/{take}/outputs. */

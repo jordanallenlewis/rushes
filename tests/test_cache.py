@@ -1,4 +1,7 @@
 import json
+import shutil
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from hypothesis import given, settings
@@ -81,6 +84,29 @@ def test_imported_helper_change_changes_key(tmp_path, monkeypatch):
     assert code_fingerprint("fakepkg.stage") == before
     (pkg / "helper.py").write_text("X = 2\n")
     assert code_fingerprint("fakepkg.stage") != before
+
+
+def test_own_fingerprints_are_kept_until_a_source_file_changes(tmp_path, monkeypatch):
+    """They are in every stage key: a stale one would reuse the results of an older Rushes."""
+    pkg = tmp_path / "rushes"
+    shutil.copytree(Path(cache.__file__).parent, pkg, ignore=shutil.ignore_patterns("data", "__pycache__"))
+    monkeypatch.setattr(cache, "__file__", str(pkg / "cache.py"))
+    monkeypatch.setattr("importlib.util.find_spec", lambda name: SimpleNamespace(origin=str(pkg / "__init__.py")))
+    monkeypatch.setattr(cache, "_FINGERPRINTS", {})
+    read, fresh = [], cache._code_fingerprint
+    monkeypatch.setattr(cache, "_code_fingerprint", lambda m: read.append(m) or fresh(m))
+    stages = ("rushes.stages.cut", "rushes.stages.audio")
+    before = {m: code_fingerprint(m) for m in stages}
+    assert before == {m: fresh(m) for m in stages} and len(set(before.values())) == 2
+    cache._FINGERPRINTS.clear()  # another process
+    assert {m: code_fingerprint(m) for m in stages} == before and len(read) == 2
+    with open(pkg / "stages/cut.py", "a", encoding="utf-8") as f:
+        f.write("# changed\n")
+    assert code_fingerprint(stages[0]) == fresh(stages[0]) != before[stages[0]]
+    for damaged in ("{", "[]", "null", '{"files": 5}'):
+        cache._FINGERPRINTS.clear()
+        (cache.user_cache_dir() / "code-fingerprints.json").write_text(damaged)
+        assert code_fingerprint(stages[1]) == before[stages[1]]
 
 
 def test_same_size_midfile_change_detected(tmp_path):

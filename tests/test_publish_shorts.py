@@ -204,7 +204,7 @@ def test_older_edit(publish, project, told, run):
     fix = refused(publish("--short", "1"))
     said, files = told()
     assert "not up to date" in said["why"] and said["fix"] == fix and fix.startswith("rushes run")
-    assert files["out/short_1.mp4"].endswith("Run again to make them new") and files["out/master.mp4"] is None
+    assert files["out/short_1.mp4"].endswith("Run again to make them new.") and files["out/master.mp4"] is None
     assert publish() is None
     project.state(lambda d: d["stages"]["cut"].update(status="running"))
     assert "Run again" not in told()[1]["out/short_1.mp4"]
@@ -223,13 +223,18 @@ def test_older_edit_made_while_a_run_works(publish, project):
     refused(publish("--short", "1"))
 
 
-def test_older_storyboard(publish, monkeypatch):
-    """What the storyboard asks reaches the steps with the next run only."""
+def test_older_storyboard(publish, project, monkeypatch):
+    """What the storyboard asks reaches the steps with the next run only. It is asked with the edits in force."""
 
     def wanted(asks, waits):
         monkeypatch.setattr("rushes.storyboard.approve.wanted", lambda ctx, entries: (asks, waits))
         return publish("--short", "1")
 
+    assert wanted({}, False) is None
+    project.edits(thumbnail={"text": "Other words"})
+    asked = []
+    monkeypatch.setattr("rushes.storyboard.approve.wanted", lambda ctx, entries: asked.append(entries) or ({}, False))
+    assert publish("--short", "1") is None and "thumbnail" in str(asked[0])
     assert "approve" not in refused(wanted({"cut": [["leave_out", 3]]}, False))
     assert "approve it, then rushes run" in refused(wanted({"cut": [["leave_out", 3]]}, True))  # a run alone stops there
     assert wanted({"qa": ["x"]}, False) is None, "the check of the main video is no part of a Short"
@@ -348,6 +353,14 @@ def test_the_last_of_two_settings_wins(project):
     project.finish("qa", **{"shorts.max_s": 31})
     got = Shorts(project.take, project.run, P, sets=["shorts.max_s=40", "shorts.max_s=31"])
     assert got.sets == ["shorts.max_s=40", "shorts.max_s=31"]
+    got = Shorts(project.take, project.run, P, sets=["shorts.max_s=40"], hardware="cpu")
+    assert (got.sets, got.hardware) == (["shorts.max_s=31", "shorts.max_s=40"], "cpu"), "this command's own come last"
+
+
+def test_the_profile_folder_counts(project, tmp_path):
+    (tmp_path / "mine.toml").write_text('extends = "talking-head"\n[shorts]\nmax_s = 31\n')
+    assert "cannot tell" in Shorts(project.take, project.run, "mine").outdated()["why"]
+    assert "not up to date" in Shorts(project.take, project.run, "mine", [str(tmp_path)]).outdated()["why"]
 
 
 @pytest.mark.skipif(os.name == "nt", reason="quoted for another shell there")

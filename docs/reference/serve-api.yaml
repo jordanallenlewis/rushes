@@ -1912,7 +1912,7 @@ paths:
       summary: "Files directly under the run's out/: {take, profile, running, files: [{path, size, mtime, kind, outdated?}]}"
       description: >-
         kind is video | image | audio | text | json | other. Links and folders are left out. outdated is only on a Short
-        that is not of the edit as it is now (the Shorts step did not finish, or something changed since) and says why.
+        that publish would refuse, or that the last run did not make, and says why and what helps.
       parameters: [{$ref: "#/components/parameters/take"}, {$ref: "#/components/parameters/profile"}]
       responses:
         "200": {$ref: "#/components/responses/Envelope"}

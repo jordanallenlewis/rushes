@@ -83,10 +83,13 @@ class Shorts:
     @property
     def command(self) -> str:
         """The `rushes run` that makes them again, ready to paste."""
+        return self._command(self.sets, self.hardware)
+
+    def _command(self, sets: Sequence[str] = (), hardware: str | None = None) -> str:
         words = ["rushes", "run", str(self.take), "--profile", self.profile]
         words += [w for d in self.paths for w in ("--profile-path", d)]
-        words += ["--hardware", self.hardware] if self.hardware else []
-        words += [w for v in self.sets for w in ("--set", v)]
+        words += ["--hardware", hardware] if hardware else []
+        words += [w for v in sets for w in ("--set", v)]
         words += ["--out", self.out] if self.out else []
         return subprocess.list2cmdline(words) if os.name == "nt" else shlex.join(words)
 
@@ -103,8 +106,7 @@ class Shorts:
             why = " ".join(str(getattr(e, "message", e)).split()).rstrip(".") or type(e).__name__
             fix = getattr(e, "fix", "") or self.command
             if isinstance(e, ProfileError) and (self.sets or self.hardware):
-                self.sets, self.hardware = [], None  # a setting that this Rushes no longer has: a run without it helps
-                fix = self.command
+                fix = self._command()  # a setting that this Rushes no longer has: a run without it helps
             return {"why": f"Rushes cannot tell whether the Shorts are of this edit: {why}", "fix": fix}
 
     def _outdated(self, ctx: Ctx) -> dict[str, str] | None:
@@ -152,14 +154,14 @@ class Shorts:
         if not clips:
             return {}
         if said := self.outdated():
-            do = "Run again to make them new" if said["fix"] == self.command else f"To make it right: {said['fix']}"
-            return dict.fromkeys(clips, said["why"] if _working(self.run) else f"{said['why']}. {do}")
+            do = "Run again to make them new." if said["fix"] == self.command else f"To make it right: {said['fix']}"
+            return dict.fromkeys(clips, f"{said['why']}." if _working(self.run) else f"{said['why']}. {do}")
         try:
             made = {clip_name(item) for item in read_artifact(self.run / "out" / "shorts.json", "shorts")}
         except (OSError, ValueError, TypeError, AttributeError, RushesError):  # a run writes it at this moment
-            return dict.fromkeys(clips, "the list of the Shorts cannot be read")
+            return dict.fromkeys(clips, "the list of the Shorts cannot be read.")
         return {
-            n: "this Short is left over from an earlier run, and the last one did not make it" for n in clips if n not in made
+            n: "this Short is left over from an earlier run, and the last one did not make it." for n in clips if n not in made
         }
 
     def pick(self, n: int) -> dict:

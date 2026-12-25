@@ -617,8 +617,7 @@ def cmd_status(args: argparse.Namespace) -> int:
     except RushesError as e:  # a broken history.json hides the cards, never the status
         st["turns"], st["versions"] = [], []
         log(f"history: {e.message}")
-    running = any(s.get("status") == "running" for s in st["stages"].values())
-    shorts_line = "" if running else _old_shorts(args, outdir, st)
+    shorts_line = _old_shorts(args, outdir, st)
     rows = [(k, st["stages"].get(k, {})) for k in STAGE_NAMES]
     _out(
         args,
