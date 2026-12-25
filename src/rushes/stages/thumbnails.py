@@ -43,6 +43,7 @@ from ..exposure_match import grade, source_filter
 from ..generate import image as generate_image
 from ..generate import image_ready
 from ..hardware import decoder_args, max_memory_gb
+from ..media import LIMITED_FORMATS
 from ..models import degraded
 from ..phrases import NEUTRAL_TITLE, needs_context
 from ..pipeline import TAKE_EDITS, Ctx, StageFailed, stage
@@ -370,7 +371,7 @@ def _grab(src: str, at: float, dst: Path, exposure: str | dict = "", work_height
     """The frame at ``at`` as a PNG; with ``work_height`` at most that many lines tall (aspect kept)."""
     cmd = ["ffmpeg", "-v", "error", "-nostdin", "-y", "-ss", f"{max(0.0, at):.3f}", "-i", src, "-frames:v", "1"]
     exposure = source_filter(exposure, at)
-    filters = [f"scale=out_range=tv,setparams=range=tv,{exposure}"] if exposure else []
+    filters = [f"scale=out_range=tv,format={LIMITED_FORMATS},setparams=range=tv,{exposure}"] if exposure else []
     if work_height > 0:
         filters.append(f"scale=-2:'min({int(work_height)},ih)'")
     if filters:
@@ -1960,7 +1961,11 @@ def thumbnails(ctx: Ctx) -> None:
     manual = edit.get("frame")
     if asked:
         idea = asked["at"]
-        own = {rush.name, *(c["file"] for c in (ingest.get("clips") or []) if role == "main")}  # joined from clips
+        own = {
+            rush.name,
+            (ingest.get("originals") or {}).get(role, rush.name),
+            *(c["file"] for c in (ingest.get("clips") or []) if role == "main"),
+        }  # joined from clips
         if manual is not None:
             why_not = "you chose another moment in Review"
         elif idea is None or asked["file"] not in own:

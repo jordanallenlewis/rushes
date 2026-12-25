@@ -7,8 +7,12 @@ flags, generated from the argparse parsers, so docs and agents never depend on a
 from __future__ import annotations
 
 import argparse
+import contextlib
 import contextvars
+import errno
 import json
+import os
+import shutil
 import sys
 from typing import Any
 
@@ -68,6 +72,36 @@ class RushesError(Exception):
 
     def as_dict(self) -> dict[str, Any]:
         return {"kind": self.envelope_kind, "message": self.message, "stage": self.stage, "file": self.file, "fix": self.fix}
+
+
+FULL_DISK_B = 1 << 20  # less free space than this on the run folder's disk: a step that failed there ran out of it
+
+
+def storage_error(e: BaseException, folder: str | os.PathLike | None = None) -> RushesError | None:
+    """The plain error for a full disk or a folder that cannot be written; None for any other failure. ``folder``: where
+    the work was written. A program such as ffmpeg only says that it failed, so there the free space tells."""
+    if isinstance(e, RushesError) and e.kind != "stage_failed" or hasattr(e, "said"):  # it has its own plain words
+        return None
+    code = e.errno if isinstance(e, OSError) else None
+    where = str(getattr(e, "filename", None) or "")
+    if code not in (errno.EROFS, errno.EACCES, errno.EPERM) and folder is not None and code != errno.ENOSPC:
+        with contextlib.suppress(OSError):
+            code = errno.ENOSPC if shutil.disk_usage(folder).free < FULL_DISK_B else code
+    if code in (errno.ENOSPC, errno.EDQUOT):
+        return RushesError(
+            "stage_failed",
+            f"the disk is full ({folder or where})" if folder or where else "the disk is full",
+            fix="free some space, or put the output on another disk with --out, then run again: finished steps are kept",
+            file=where or None,
+        )
+    if code in (errno.EROFS, errno.EACCES, errno.EPERM) and where:
+        return RushesError(
+            "usage",
+            f"no permission to use {where}" if code != errno.EROFS else f"{where} cannot be written: it is on a read-only disk",
+            fix="copy the recordings to a folder you can write in, or choose an output folder with --out",
+            file=where,
+        )
+    return None
 
 
 def envelope(

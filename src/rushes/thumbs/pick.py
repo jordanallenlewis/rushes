@@ -248,7 +248,7 @@ def scale_filter(w: int, work_height: int = 0) -> str:
 def grab_rgb(src: Path | str, t: float, w: int = MEASURE_W, work_height: int = 0) -> np.ndarray | None:
     """The frame at rush time ``t`` as RGB, ``w`` px wide (never upscaled; at most ``work_height`` tall when set)."""
     cmd = ["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{max(0.0, t):.3f}", "-i", str(src), "-frames:v", "1"]
-    cmd += ["-vf", scale_filter(w, work_height), "-f", "image2pipe", "-c:v", "png", "-"]
+    cmd += ["-vf", scale_filter(w, work_height), "-pix_fmt", "rgb24", "-f", "image2pipe", "-c:v", "png", "-"]
     raw = subprocess.run(cmd, capture_output=True).stdout
     if not raw:
         return None
@@ -436,7 +436,7 @@ def _grab_run(
         "-fps_mode",
         "passthrough",
     ]
-    cmd += ["-frames:v", str(len(order)), "-f", "image2pipe", "-c:v", "ppm", "-"]
+    cmd += ["-frames:v", str(len(order)), "-pix_fmt", "rgb24", "-f", "image2pipe", "-c:v", "ppm", "-"]
     done = 0
     import tempfile  # noqa: PLC0415
 

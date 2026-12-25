@@ -52,7 +52,7 @@ from typing import Any
 
 from . import __version__
 from .cache import read_text_shared
-from .contract import EXIT, RushesError, contract, emit, envelope
+from .contract import EXIT, RushesError, contract, emit, envelope, storage_error
 from .folders import FolderInUse
 from .profiles import ProfileError
 
@@ -3708,6 +3708,8 @@ def _as_error(e: BaseException) -> RushesError:
         return RushesError("interrupted", "interrupted (Ctrl-C)", fix="re-run the command")
     if isinstance(e, FolderInUse):
         return RushesError("locked", e.said, fix=e.fix)
+    if (storage := storage_error(e)) is not None:
+        return storage
     traceback.print_exception(e, file=sys.stderr)
     return RushesError("internal", str(e), fix="re-run without --json to see the traceback, or report a bug")
 

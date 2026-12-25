@@ -31,6 +31,7 @@ from ..cache import atomic_write, read_text_shared, rush_hash
 from ..contract import RushesError
 from ..media import (
     AUDIO_EXT,
+    ON_FILE_CLOCK,
     VIDEO_EXT,
     audio_streams,
     format_duration,
@@ -38,6 +39,7 @@ from ..media import (
     fps_rational,
     picture_end,
     probe,
+    real_duration,
     video_stream,
 )
 from ..pipeline import Ctx
@@ -46,7 +48,7 @@ from ..util import log, run
 from ..voice_activity import SPEECH_MIN_S, voiced
 
 LOOK_DIR = ".look"
-RECIPE = 3  # raise it when anything below changes what a stored part holds
+RECIPE = 4  # raise it when anything below changes what a stored part holds
 STILL_EXT = {".jpg", ".jpeg", ".png", ".webp"}
 PIECE_S = 30.0  # one light copy file; playback can start before the rest is ready
 COPY_SIDE = 960  # longest side of a light copy (never upscaled)
@@ -97,23 +99,8 @@ def _store(path: Path, doc: Any) -> Any:
 
 # ------------------------------------------------------------------------------------------------------------- files
 def length_of(pr: dict, path: Path) -> float:
-    """Seconds of a recording. A recorder that was cut off writes no length: then the time of the last packet."""
-    try:
-        return format_duration(pr, path)
-    except RushesError:
-        cmd = ["ffprobe", "-v", "error", "-show_entries", "packet=pts_time", "-of", "csv=p=0", str(path)]
-        last = 0.0
-        with subprocess.Popen(
-            cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace"
-        ) as p:
-            for line in p.stdout or ():
-                try:
-                    last = max(last, float(line.strip().strip(",")))
-                except ValueError:
-                    continue
-        if last <= 0:
-            raise
-        return last
+    """Seconds of a recording, as `media.real_duration` finds them: also where a recorder was cut off."""
+    return real_duration(pr, path)[0]
 
 
 def look_at_file(path: Path, take: Path, memo: Path, root: Path) -> dict:
@@ -160,7 +147,7 @@ def voice_files(row: dict) -> tuple[Path, Path]:
     if not play.is_file() or not hear.is_file():
         folder.mkdir(parents=True, exist_ok=True)
         with atomic_write(play) as a, atomic_write(hear) as b:
-            one = ["-map", "0:a:0", "-ac", "1", "-c:a", "pcm_s16le", "-f", "wav"]
+            one = ["-map", "0:a:0", "-af", ON_FILE_CLOCK, "-ac", "1", "-c:a", "pcm_s16le", "-f", "wav"]
             # a broken stream still gives its good part; -xerror would throw that away
             r = subprocess.run(
                 ["ffmpeg", "-v", "error", "-nostdin", "-y", "-i", row["path"], *one, "-ar", "24000", str(a)]

@@ -26,7 +26,7 @@ def test_ingest_raises_a_rushes_error_not_a_key_error(tmp_path, monkeypatch, ctx
     ctx = ctx_factory(**{"ingest.main": "cam*"})
     (ctx.take / "cam.mp4").write_bytes(b"\0" * 64)
     monkeypatch.setattr(
-        ingest_mod, "probe", lambda p: {"streams": [{"codec_type": "video", "width": 8, "height": 8}], "format": {}}
+        ingest_mod, "open_recording", lambda p: {"streams": [{"codec_type": "video", "width": 8, "height": 8}], "format": {}}
     )
     with pytest.raises(RushesError, match=r"cam\.mp4"):
         ingest_mod.ingest(ctx)
