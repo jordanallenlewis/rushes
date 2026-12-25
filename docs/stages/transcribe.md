@@ -48,11 +48,10 @@ Whisper models tend to drop fillers and repeats, so filler handling does not rel
 ## One transcript for the storyboard and the edit
 
 The storyboard and this stage listen with the same function (`rushes.stages.transcribe.hear`): the same sound, recogniser,
-model, prompt, alignment and checks. Before that, the storyboard used a smaller model and one guess per window; its random
-second tries gave other words each time, and whole lines were missing. The storyboard keeps what it heard in
+model, prompt, alignment and checks. The storyboard keeps what it heard in
 `<take>/_rushes/.look/<file>/words-<key>.json`. This stage takes that transcript when the sound and the settings are the
 same (`transcribe.json` `from: "storyboard"`). Otherwise it listens itself. Either way it names the words the storyboard
-does not have, in a notice and in `transcribe.json` `heard_more`.
+does not have, apart from an "uh" or a word heard as another one, in a notice and in `transcribe.json` `heard_more`.
 
 - **What counts as the same sound.** Mono, stereo and 5.1, at any sample rate; the level does not matter. A clip of a joined
   take is looked for to a hundredth of a sample, up to 0.2 s from its place after the clips before it, or from the end of
@@ -73,7 +72,7 @@ Random second tries start from a fixed seed, and the number of processor threads
 
 A recogniser makes words up over an engine or music. Lines where the voice detector hears nobody are left out, in the
 storyboard and here, unless the aligner found their letters; one or two words of a spoken sentence always stay. A notice and
-`no_voice` in `transcribe.json` name what was left out: a voice far below the noise can be among it. Without the detector
+`no_voice` in `transcribe.json` name what the first listening left out for this: a voice far below the noise can be among it. Without the detector
 (it comes with faster-whisper) everything stays.
 
 Speech without words is listened to again, in short pieces and with the clean prompt: first with a few seconds of sound
