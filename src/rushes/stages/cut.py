@@ -365,7 +365,7 @@ def add_loud_moments(
         if not any(w is not None and kept_word(w) for w in (before, after)):
             rows.append({"src0": round(a, 3), "src1": round(b, 3), "why": loud_moments.AROUND_OUT})
             continue
-        taken = sorted((round(p["src0"] * fps), round(p["src1"] * fps)) for p in out)
+        taken = sorted((lo_f(p["src0"]), hi_f(p["src1"])) for p in out)  # a piece may end inside a frame, at its last word
         for f0, f1 in spanlib.minus([(lo_f(start), min(last, hi_f(end)))], [*taken, *shut]):
             ends, starts = (
                 max((t for _, t in taken if t <= f0), default=None),
@@ -797,8 +797,10 @@ def protect_joins(
     scenes: list[float] | None = None,
     notes: list[dict] | None = None,
     releases: dict[int, float] | None = None,
+    aside: Collection[int] = (),
 ) -> None:
-    """Choose quiet source frames after the release. Never borrow time from discarded speech.
+    """Choose quiet source frames after the release. Never borrow time from discarded speech. ``aside``: words nobody said or
+    a person took out; where the time of one runs into the kept word before it, the kept word is still played whole.
 
     The breath between two sentences (``gap``) is a preference: where discarded speech or a scene cut leaves less room
     before the next phrase, the breath shrinks to what fits and a note goes to ``notes`` (#358); QA judges the join.
@@ -890,6 +892,8 @@ def protect_joins(
                 limit = min(q["src0"], ceiling)
             elif between:
                 ceiling = _sound_start(env, between[0], end + trimlib.TAIL, floor + edgelib.VOICED_DB)
+                if between[0]["i"] in aside:  # its time runs into the kept word before it: that word stays whole
+                    ceiling = max(ceiling, end)
                 limit = min(q["src0"], ceiling - 0.005)
             else:
                 limit = q["src0"]
@@ -2219,7 +2223,9 @@ def build_edl(
                     continue
                 tokens = {trimlib.norm(w["w"]) for w in words[s["w0"] : s["w1"] + 1]}
                 if tokens and tokens <= {"uh", "um", "er", "and", "so"} and tokens != {"and"}:
-                    if s["id"] not in cut | keep_ids and any(other["id"] in turned_down for other in adjacent):
+                    if s["id"] not in cut | keep_ids | (prohibit or set()) and any(
+                        other["id"] in turned_down for other in adjacent
+                    ):
                         warn_edges.append(
                             f"dropped sentence {s['id']} ({quotes.sentence(s['id'])}): it is left over from a removed "
                             f"sentence; keep it with edits.json keep: [{s['id']}]"
@@ -2321,6 +2327,7 @@ def build_edl(
     elif eng == "silence":
         pieces = silence_pieces(ctx.w("voice.wav"), ing["duration"], E, db)
         held: list[tuple[float, float]] = []
+        never = [*avoid, *spanlib.seconds(ed, "cut_spans")]  # damage, and what they left out for itself
         emptied = False
         if not_said:  # as in an edit by words, nothing loud beside a private sentence plays
             shy = [(float(s["t0"]), float(s["t1"])) for s in every if s["id"] in prohibit]
@@ -2331,7 +2338,7 @@ def build_edl(
             ]
             if held and not pieces:  # the quiet around it is all that may play
                 pieces = privacy.without_spans([{"src0": 0.0, "src1": ing["duration"], "sids": []}], held)
-            if not prohibit and seconds(privacy.without_spans(pieces, drops)) < loud_moments.LEAST_S:
+            if not prohibit and seconds(privacy.without_spans(pieces, [*drops, *never])) < loud_moments.LEAST_S:
                 pieces, emptied = [], bool(pieces)  # the lines that are out hold all the sound there is
         if not pieces and not held:  # a quiet take with no words: everything reads as silence; keep it rather than end empty
             pieces = [{"src0": 0.0, "src1": ing["duration"], "sids": [s["id"] for s in sents]}]
@@ -2345,7 +2352,8 @@ def build_edl(
         # sound stays. Never under a line with something private in it.
         sound_only = not_said & (by_person | said_out.keys())
         sound_only -= quotes.all_private() if sound_only else set()
-        if sound_only and seconds(privacy.without_spans(pieces, drops)) < LITTLE_LEFT * seconds(pieces):
+        could_play = privacy.without_spans(pieces, never)
+        if sound_only and seconds(privacy.without_spans(could_play, drops)) < LITTLE_LEFT * seconds(could_play):
             nobody |= sound_only
             asked_out -= {i for i in asked_out if quotes.of_word.get(i) in sound_only}
             drops = gone_spans(every, words, lambda i: quotes.of_word.get(i) not in nobody or i in asked_out)
@@ -2426,7 +2434,8 @@ def build_edl(
         gap = min(0.15, float(ctx.p("cut.min_gap", 0.2)))
         short_breaths: list[dict] = []
         over = {t["w0"]: t["release"] for t in found if t["action"] == "cut" and "release" in t}
-        protect_joins(pieces, words, kept, sent_of, removed, protected, env, ing["fps"], gap, scenes, short_breaths, over)
+        aside = hand_words | {i for i, sid in quotes.of_word.items() if sid in unsaid}
+        protect_joins(pieces, words, kept, sent_of, removed, protected, env, ing["fps"], gap, scenes, short_breaths, over, aside)
         tighten_joins(pieces, words, kept, sent_of, removed, env, ing["fps"], E)
         playing = {i for i, sid in sent_of.items() if sid in kept and i not in removed}
         single_words.hold_min_piece(pieces, words, playing, env, ing["fps"], E["min_piece"], scenes)

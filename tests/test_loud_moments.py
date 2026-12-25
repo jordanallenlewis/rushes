@@ -1147,3 +1147,68 @@ def test_a_doubted_hesitation_that_does_not_play_is_not_asked_about(tmp_path, mo
     ctx, edl = _with_made_up(tmp_path, monkeypatch, words)
     assert _sentences(ctx)[4]["text"] == "Uh." and edl["trimmed_words"] == [6]  # its one word
     assert [u["sid"] for u in edl["unsure"]] == [3, 5] and not any("3, 4" in w for w in edl["warnings"])
+
+
+@pytest.mark.parametrize("start", [5.0, 5.0125, 5.025])  # in and between frames
+@pytest.mark.parametrize("over", [0.0, 0.01, 0.06], ids=["right after it", "a little early", "earlier"])
+@pytest.mark.parametrize("who", ["the hint", "a person"])
+def test_a_line_that_is_out_and_starts_in_the_last_word_leaves_the_line_before_it(tmp_path, monkeypatch, who, over, start):
+    """The recogniser's times overlap by some hundredths: the sentence before was dropped whole, or the run stopped."""
+    line = _said("Now we go up the stairs.", start, 0.4, 0.35)
+    end = round(line[-1][2] - over, 4)
+    out = _said(HINT if who == "the hint" else "Thanks for watching this one.", end, 0.4, 0.35)
+    words = [*line, *out, *_said("That is all we have.", out[-1][2] + 1.5, 0.4, 0.35)]
+    ends = [("", 1.0, 2.0), ("", words[-5][1], words[-1][2])]
+    edits = {"schema": "rushes.edits/2", "cut": [2] if who == "a person" else []}
+    count = _said("We are ready.", 1.0, 0.4, 0.35)
+    loud = ((start - 1.0, out[-1][2] + 0.5),)
+    _, edl = _with_made_up(tmp_path, monkeypatch, words, count=count, heard=ends, loud=loud, edits=edits)
+    assert edl["kept_sentences"] == [0, 1, 3] and edl["cut_sentences"] == [2]
+    assert _played(edl, start, line[-1][2]) == pytest.approx(line[-1][2] - start, abs=0.001)
+    if who == "a person":  # the hint leaves the loud moment it lies on
+        assert _played(edl, line[-1][2] + 1 / 30, out[-1][2]) < 0.001  # a piece ends on a frame
+
+
+@pytest.mark.parametrize("over", [0.03, 0.1, 0.3])
+def test_a_no_to_a_word_that_runs_into_the_line_before_it_leaves_that_line(tmp_path, over):
+    line = _line("Now we go up the stairs.", 1.0, 0.4, 0.35)
+    yes = round(line[-1][2] - over, 3)
+    spec = [*line, ("Yes.", yes, yes + 0.35), *_line("That is all we have today.", yes + 0.44, 0.4, 0.35)]
+    _, edl = _cut(tmp_path, [], spec=spec, duration=12.0, edits={"schema": "rushes.edits/2", "cut": [1]})
+    assert edl["kept_sentences"] == [0, 2]
+
+
+def test_a_short_word_the_scan_dropped_is_not_offered_back(tmp_path, monkeypatch):
+    _heard_everywhere(monkeypatch, [])
+    words = [
+        *_line("We are ready now.", 1.0),
+        *_line("Thanks for watching.", 6.0),
+        ("So.", 8.0, 8.3),
+        *_line("That is all.", 10.0),
+    ]
+    ctx, _ = _with_made_up(tmp_path, monkeypatch, [], count=words, heard=[], loud=())
+    (tmp_path / "edits.json").write_text(json.dumps({"schema": "rushes.edits/2", "cut": [1]}), encoding="utf-8")
+    assert any("sentence 2" in w for w in build_edl(ctx)["warnings"])
+    assert not any("keep: [2]" in w for w in build_edl(ctx, prohibit={2})["warnings"])
+
+
+@pytest.mark.parametrize("what", ["left out by hand", "damaged"])
+def test_the_sound_stays_too_when_the_rest_was_out_already(tmp_path, monkeypatch, what):
+    """Only what else could play counts as left: not a stretch they took out, nor a picture that is broken."""
+    import soundfile as sf
+
+    from rushes.stages import cut
+
+    line = _said("Thanks for watching this one with us today.", 2.0, 1.0, 0.95)
+    monkeypatch.setattr("rushes.stages.cut.speech_spans", lambda _path: [])
+    edits = {"schema": "rushes.edits/2", "cut": [0]}
+    if what == "damaged":
+        monkeypatch.setattr(cut, "damage_to_avoid", lambda *_: [(0.0, 1.8), (10.1, 29.9)])
+    else:
+        edits["cut_spans"] = ["main:0-1800", "main:10100-29900"]
+    ctx = _cut_ctx(tmp_path, line, [], 30.0, edits=edits)
+    sf.write(ctx.w("voice.wav"), _noise([(0.0, 30.0)], 30.0), RATE)
+    edl = build_edl(ctx)
+    assert _played(edl, 2.0, 9.95) == pytest.approx(7.95, abs=0.1)
+    assert _played(edl, 0.0, 1.8) + _played(edl, 10.1, 29.9) < 0.1
+    assert any("the sound under them stays" in w for w in edl["warnings"])

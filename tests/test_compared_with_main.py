@@ -50,7 +50,7 @@ def take(seed: int) -> dict:
             spec.append((w, round(t, 3), round(t + length, 3)))
             t += step
         spans.append((a, spec[-1][2]))
-        t = spec[-1][2] + r.choice([0.05, 0.1, 0.1, 0.25, 0.45, 0.6, 1.0, 2.0, 5.0])
+        t = spec[-1][2] + r.choice([-0.06, -0.02, 0.0, 0.05, 0.1, 0.1, 0.25, 0.45, 0.6, 1.0, 2.0, 5.0])
     duration = round(spec[-1][2] + r.choice([0.02, 0.1, 0.5, 1.5, 3.0, 8.0]), 2)
     loud = {
         "none": [],
