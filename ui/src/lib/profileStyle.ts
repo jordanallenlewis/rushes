@@ -140,16 +140,20 @@ const ANSWER_OF: Record<string, string> = Object.fromEntries([
   ...Object.entries(FIELDS).filter(([, key]) => key !== 'description').map(([id, key]) => [key, id]), ['render.fps', 'render_fps'], ['brand_values.accent_color', 'accent_colour'],
 ]);
 
+/** Whether the builder takes the value as that answer; the other corners are a key of their own. */
+const takes = (id: string, value: KeyValue): boolean => id !== 'camoverlay_corner' || ['auto', 'left', 'right'].includes(String(value));
+
 /** The draft with values that were written into the saved profile beside it (style notes, a learned correction), so the
  *  sliders show them and saving the profile again keeps them. A value one of the builder's answers gives goes there. */
 export function withWritten(draft: ProfileDraft, saved: Record<string, unknown>): ProfileDraft {
   let next: ProfileDraft = { answers: { ...draft.answers }, set: { ...draft.set } };
   for (const [key, value] of Object.entries(saved)) {
     if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean') continue;
-    const answer = ANSWER_OF[key];
+    const answer = ANSWER_OF[key] && takes(ANSWER_OF[key], value) ? ANSWER_OF[key] : undefined;
     if (answer || (key === 'sound.ambience' && (value === 'auto' || value === 'none'))) {
       next = setKey(next, key, null);
       next.answers[answer ?? 'ambience'] = answer ? value : value === 'auto';
+      if (answer === 'render_fps' && !value) delete next.answers.render_fps; // zero follows the source: no answer
     } else next = setKey(next, key, value);
   }
   return next;
@@ -234,7 +238,7 @@ export function duplicateOf(base: string, label: string, questions: ProfileQuest
   }
   // A blank accent inherits the brand. The builder's yellow would override it.
   answers.accent_colour = values['brand_values.accent_color'] ?? '';
-  for (const [id, key] of Object.entries(FIELDS)) if (key in values) answers[id] = values[key];
+  for (const [id, key] of Object.entries(FIELDS)) if (key in values) { if (takes(id, values[key])) answers[id] = values[key]; else set[key] = values[key]; }
   if (values['render.fps']) answers.render_fps = values['render.fps']; // zero follows the source
   if ('sound.ambience' in values) answers.ambience = values['sound.ambience'] !== 'none';
   const position = values['captions.position'];

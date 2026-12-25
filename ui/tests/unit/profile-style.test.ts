@@ -196,6 +196,11 @@ describe('a draft beside its saved rules', () => {
     const copied: ProfileDraft = { answers: { ...draft.answers, camoverlay_corner: 'left', render_height: 720 }, set: {} };
     const off = synced(copied, built, { ...built, 'camoverlay.corner': 'auto', 'render.height': 1080 });
     expect([off.answers.camoverlay_corner, off.answers.render_height, off.set]).toEqual(['auto', 1080, {}]);
+    // a corner only a rule can name stays a key of its own, and a frame rate that follows the source is no answer
+    const corner = synced(copied, { ...built, 'camoverlay.corner': 'top-left', 'render.height': 720 }, built);
+    expect([corner.set, corner.answers.camoverlay_corner]).toEqual([{ 'camoverlay.corner': 'top-left' }, 'left']);
+    const rate = synced({ answers: { ...draft.answers, render_fps: 25 }, set: {} }, built, { ...built, 'render.fps': 0 });
+    expect([rate.answers.render_fps, rate.set]).toEqual([undefined, {}]);
     // the pause was taken out: what holds now is the base's, not the answer's
     const { 'cut.max_pause': _gone, ...rest } = built;
     expect(synced(draft, rest, { ...built, 'cut.max_pause': 0.9 }).set).toEqual({ 'cut.max_pause': 0.9 });
