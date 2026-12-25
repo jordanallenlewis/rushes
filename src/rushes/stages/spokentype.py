@@ -923,10 +923,15 @@ def _inputs(ctx: Ctx) -> list[Path]:
     if not is_on(ctx.profile):
         return []
     names = ("ingest", "edl", "words", "sentences", "trims", "salience", "analysis", "picture", "moves", "screen", "broll")
-    paths = [ctx.take / "edits.json", *(ctx.w(f"{n}.json") for n in (*names, "layout", "matte"))]
+    paths = [*(ctx.w(f"{n}.json") for n in (*names, "layout", "matte"))]
     others = [p for p in overlays.files(ctx) if p.stem in ("broll", "cards", "camoverlay", "graphics", "chapterstrip")]
     pair = D.PAIRS.get(settings(ctx)["fonts"])
-    return [p for p in paths if p.exists()] + others + ([D.FONTS / pair.small, D.FONTS / pair.big] if pair else [])
+    # listed also while it is missing: its own key tells nothing in force from a change, by section
+    return (
+        [ctx.take / "edits.json", *(p for p in paths if p.exists())]
+        + others
+        + ([D.FONTS / pair.small, D.FONTS / pair.big] if pair else [])
+    )
 
 
 def _empty(ctx: Ctx, reason: str, where: str, skipped: list[dict] | None = None) -> None:
