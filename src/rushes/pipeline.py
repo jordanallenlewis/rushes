@@ -1313,7 +1313,7 @@ def _storyboard_gate(ctx: Ctx, name: str) -> bool:
         before = old if old.get("status") == "done" else old.get("before")
         mark(ctx, name, "held", error=err.message, kind=err.kind, fix=err.fix, before=before)
         log(f"{name}: held: {err.message}")
-        ctx.events.error(err.kind, err.message, err.fix, title="The storyboard comes first", detail=err.message)
+        ctx.events.error(err.kind, err.message, err.fix, title="Waiting for your storyboard", detail=err.message)
         return False
     _unhold(ctx, name)
     return True

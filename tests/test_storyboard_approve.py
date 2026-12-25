@@ -84,7 +84,7 @@ def test_only_light_steps_run_before_approval(sample_run, capsys, started, args)
     rc, doc = go(sample_run, capsys, *args)
     assert rc != 0 and set(started) <= set(approve.LIGHT)
     err = doc["error"]
-    assert err["kind"] == "gate_failed" and "waiting for your approval" in err["message"]
+    assert err["kind"] == "needs_answer" and "waiting for your approval" in err["message"]
     assert "rushes storyboard approve" in err["fix"]
     assert approve_cli(sample_run) == 0
     rc, doc = go(sample_run, capsys, "--only", "cut")
@@ -223,3 +223,27 @@ def test_steps_wait_for_all_light_ones(sample_run, capsys):
     assert all(set(approve.LIGHT) <= set(deps[n]) for n in HEAVY)
     assert not any(set(deps[n]) & set(HEAVY) for n in approve.LIGHT)
     assert Path(sample_run.out / "work/schedule.json").is_file()
+
+
+def test_a_run_that_waits_did_not_fail(sample_run, capsys, started, monkeypatch):
+    from rushes import telemetry
+    from rushes.project_desk import stopped, waits_for
+
+    sent = []
+    monkeypatch.setattr(telemetry, "after_run", lambda *a, **k: sent.append(a))
+    board(sample_run, capsys)
+    rc, doc = go(sample_run, capsys)
+    assert rc == 6 and doc["error"]["kind"] == "needs_answer" and doc["ok"] is False
+    events = [json.loads(x) for x in (sample_run.out / "work/events.ndjson").read_text().splitlines()]
+    errors = [e for e in events if e["type"] == "error"]
+    assert errors and {e["kind"] for e in errors} == {"needs_answer"}
+    assert {e["title"] for e in errors} == {"Waiting for your storyboard"}
+    assert sent == [], "no report says that it failed"
+    stages = load_state(ctx_of(sample_run))["stages"]
+    assert waits_for(stages, sample_run.out) == "storyboard" and stopped(stages)["state"] == "held"
+    args = ["--set", "review.storyboard=ask", "--out", str(sample_run.out)]
+    assert main(["run", str(sample_run.take), *SAMPLE_ARGS, *args]) == 6
+    err = capsys.readouterr().err
+    assert "WAITING:" in err and "FAILED" not in err and "waiting for your approval" in err
+    assert main(["run", str(sample_run.take), *SAMPLE_ARGS, *args, "--tier", "draft", "--json"]) == 6
+    assert "failed" not in json.loads(capsys.readouterr().out)["error"]["message"]

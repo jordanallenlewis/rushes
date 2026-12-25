@@ -31,7 +31,9 @@ if fd is not None:
     os.write(fd, (json.dumps({"schema": "rushes.event/1", "type": "run_start", "seq": 0, "t": 0, "run": "fake-1", "stage": None}) + "\n").encode())
 open(os.environ["FAKE_ARGV"], "w").write(json.dumps(argv))
 time.sleep(float(os.environ.get("FAKE_SLEEP", "30")))
-print(json.dumps({"rushes_json": 1, "command": "run", "ok": True, "data": {}, "error": None, "warnings": []}))
+end = json.loads(os.environ.get("FAKE_END", "{}"))
+print(json.dumps({"rushes_json": 1, "command": "run", "ok": True, "data": {}, "error": None, "warnings": [], **end.get("env", {})}))
+sys.exit(end.get("rc", 0))
 """
 
 
@@ -539,3 +541,57 @@ def test_signoff_field_turns_the_render_gate_on(root, fake, monkeypatch):
         r = c.post("/api/takes/take1/run", json=body, headers=AUTH)
         assert r.status_code == 400, body
     assert c.post("/api/takes/take1/run", json={"set": ["review.signoff=true"]}, headers=AUTH).status_code == 400
+
+
+@pytest.mark.parametrize(
+    ("rc", "kind", "stage", "status", "state"),
+    [
+        (6, "needs_answer", "plan", "held", "waiting"),
+        (1, "gate_failed", "render", "held", "waiting"),  # a sign-off
+        (1, "gate_failed", "qa", "failed", "failed"),
+        (1, "stage_failed", "cut", "failed", "failed"),
+    ],
+)
+def test_a_run_that_waits_for_a_person_is_waiting_not_failed(root, fake, monkeypatch, rc, kind, stage, status, state):
+    monkeypatch.setenv("FAKE_SLEEP", "0")
+    error = {"kind": kind, "message": "look", "stage": stage, "file": None, "fix": ""}
+    monkeypatch.setenv(
+        "FAKE_END", json.dumps({"rc": rc, "env": {"ok": False, "data": {"stages": {stage: status}}, "error": error}})
+    )
+    c = make_client(root)
+    fake(c)
+    run = c.post("/api/takes/take1/run", json={}, headers=AUTH).json()["data"]
+    v = _wait(c, run["run_id"], lambda v: v["ended"] is not None)
+    assert v["state"] == state and v["exit_code"] == rc
+
+
+def test_the_project_list_says_what_a_project_waits_for(root):
+    run = root / "take1" / "_rushes" / "talking-head"
+    (run / "out").mkdir(parents=True)
+    (run / "out" / "master.mp4").write_bytes(b"x")
+    c = make_client(root)
+
+    def row(**stages):
+        doc = {n: {"at": f"2026-01-01T10:00:0{i}Z", **s} for i, (n, s) in enumerate(stages.items())}
+        (run / "state.json").write_text(json.dumps({"stages": doc}))
+        got = c.get("/api/takes", headers=AUTH).json()["data"][0]["runs"][0]
+        return {k: got.get(k) for k in ("status", "waits_for", "checks_failed")}
+
+    board = {"status": "held", "error": "The storyboard is waiting for your approval."}
+    sign = {"status": "held", "error": "review.signoff is on and the final render needs cut signed"}
+    qa = {"status": "failed", "failed_checks": [{"id": "a"}, {"id": "b"}]}
+    nothing = {"waits_for": None, "checks_failed": None}
+    assert row(plan=board) == {"status": "waiting", "waits_for": "storyboard", "checks_failed": None}
+    assert row(qa=qa, plan=board)["status"] == "waiting"  # the check failed in the build before
+    assert row(render=sign) == {"status": "waiting", "waits_for": "signoff", "checks_failed": None}
+    assert row(cut={"status": "done"}, qa=qa) == {"status": "failed", "waits_for": None, "checks_failed": 2}
+    assert row(cut={"status": "failed"}, qa=qa) == {"status": "failed", **nothing}
+    assert row(cut={"status": "done"}) == {"status": "done", **nothing}
+
+    def cut_short(**stages):
+        row(**stages)
+        return c.get("/api/takes", headers=AUTH).json()["data"][0]["runs"][0].get("interrupted")
+
+    assert cut_short(cut={"status": "failed", "kind": "interrupted"}) is True
+    assert cut_short(cut={"status": "failed", "kind": "internal"}) is False
+    assert cut_short(cut={"status": "done"}) is None

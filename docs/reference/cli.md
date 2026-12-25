@@ -76,6 +76,7 @@ After a failed check, `status` reports `qa_inputs_changed` when a comparison is 
 | `licence_blocked` | 1 | an engine's licence needs `plugins.allow` |
 | `locked` | 5 | another run holds the take's lock |
 | `missing_tool` | 127 | an external program is not installed (ffmpeg, Node for HyperFrames ...) |
+| `needs_answer` | 6 | nothing failed: the run waits for a person, such as for the approval of the storyboard |
 | `profile_invalid` | 2 | a profile key or value is wrong (the message names it, with a did-you-mean) |
 | `publish_refused` | 4 | publishing was refused (public without `--confirm-public`, qa not passed ...) |
 | `stage_failed` | 1 | a stage could not finish |

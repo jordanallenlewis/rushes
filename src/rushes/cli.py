@@ -269,6 +269,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     if f.get("failed_checks"):
         summary["failed_checks"] = f["failed_checks"]
     err = RushesError(f.get("kind") or "stage_failed", f.get("error") or "", fix=f.get("fix") or "", stage=name)
+    waits = err.kind == "needs_answer"  # nothing failed: a person has to look first
     if human:
         for field in ("title", "detail"):
             if f.get(field):
@@ -280,11 +281,13 @@ def cmd_run(args: argparse.Namespace) -> int:
                 print(f"Next step: {fix}", file=sys.stderr)
             print(f"Full report: {ctx.outdir / 'out' / 'qa.json'}", file=sys.stderr)
         else:
-            print(f"FAILED: {ctx.outdir}\n{name}: {err.message}" + (f"\nfix: {err.fix}" if err.fix else ""), file=sys.stderr)
+            head = f"WAITING: {ctx.outdir}\n" if waits else f"FAILED: {ctx.outdir}\n{name}: "
+            print(head + err.message + (f"\nfix: {err.fix}" if err.fix else ""), file=sys.stderr)
     rc = EXIT[err.kind]
     if args.json:
         rc = emit(envelope("run", False, summary, err, warnings=warns), compact=args.events == "-")
-    _report_usage(args, ctx, human)
+    if not waits:  # neither finished nor failed: the report after the build says how it went
+        _report_usage(args, ctx, human)
     return rc
 
 

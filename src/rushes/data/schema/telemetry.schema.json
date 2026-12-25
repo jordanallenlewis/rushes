@@ -153,7 +153,7 @@
       "description": "Which step fails most often?"
     },
     "error": {
-      "enum": ["none", "bad_input", "engine_unavailable", "gate_failed", "internal", "interrupted", "licence_blocked", "locked", "missing_tool", "profile_invalid", "publish_refused", "stage_failed", "usage"],
+      "enum": ["none", "bad_input", "engine_unavailable", "gate_failed", "internal", "interrupted", "licence_blocked", "locked", "missing_tool", "needs_answer", "profile_invalid", "publish_refused", "stage_failed", "usage"],
       "description": "What kind of failure was it? Only the kind of error, never its message."
     }
   }

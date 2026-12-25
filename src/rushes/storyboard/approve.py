@@ -370,7 +370,7 @@ class Gate:
         fix = f"look at it in the studio and press Approve and build, or `rushes storyboard approve {where}`"
         if make:
             fix = f"make it in the studio, or `rushes storyboard make {where}`, then approve it"
-        return RushesError("gate_failed", message, fix=fix)
+        return RushesError("needs_answer", message, fix=fix)
 
     def _by_profile(self, ctx: Ctx) -> None:
         """``auto``: the profile approves, once everything it is checked against is there."""

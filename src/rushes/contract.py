@@ -24,6 +24,7 @@ ERROR_KINDS: frozenset[str] = frozenset(
         "missing_tool",
         "stage_failed",
         "gate_failed",
+        "needs_answer",
         "engine_unavailable",
         "licence_blocked",
         "publish_refused",
@@ -47,6 +48,7 @@ EXIT: dict[str, int] = {
     "outdated": 3,
     "publish_refused": 4,
     "locked": 5,
+    "needs_answer": 6,
     "missing_tool": 127,
     "interrupted": 130,
 }
@@ -240,6 +242,7 @@ _KIND_MEANING = {
     "locked": "another run holds the take's lock",
     "internal": "a bug: please report it",
     "interrupted": "stopped by Ctrl-C",
+    "needs_answer": "nothing failed: the run waits for a person, such as for the approval of the storyboard",
 }
 
 

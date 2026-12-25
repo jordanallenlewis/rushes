@@ -12,7 +12,9 @@ Invariants:
 
 from __future__ import annotations
 
+import contextlib
 import shutil
+import time
 from pathlib import Path
 from typing import Any
 
@@ -104,9 +106,35 @@ def _state(run: Path) -> dict[str, Any]:
     return got if isinstance(got, dict) else {}
 
 
+def waits_for(stages: dict[str, Any], run: Path | None = None) -> str | None:
+    """What the last build waits for from a person: ``storyboard``, ``signoff``, or None. A step that failed later than
+    it was held says more than the wait; with ``run``, a storyboard approved since then is no wait any more."""
+    rows = [
+        (str(s.get("at") or ""), s.get("status") == "held", n) for n, s in stages.items() if s.get("status") in ("failed", "held")
+    ]
+    if not rows:
+        return None
+    at, held, name = max(rows)
+    if not held:
+        return None
+    if name == "render" and "review.signoff" in str(stages[name].get("error") or ""):
+        return "signoff"
+    if run is not None:
+        with contextlib.suppress(OSError):
+            when = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime((run / "storyboard.json").stat().st_mtime))
+            if when > at:
+                return None
+    return "storyboard"
+
+
 def stopped(stages: dict[str, Any]) -> dict | None:
     """Why the last build stopped: the step, what it said and what to do."""
-    failed = [(str(s.get("at") or ""), n, s) for n, s in stages.items() if s.get("status") in ("failed", "held")]
+    waits = waits_for(stages)
+    failed = [
+        (str(s.get("at") or ""), n, s)
+        for n, s in stages.items()
+        if s.get("status") in (("held",) if waits else ("failed", "held"))
+    ]
     if not failed:
         return None
     order = [n for _, n, s in sorted(failed, key=lambda r: r[0]) if s.get("status") == "failed"]
@@ -210,7 +238,10 @@ def _next(d: dict) -> str:
 def text_of(d: dict) -> str:
     lines = [f"{d['take']} ({d['profile']}): {len(d['sources'])} recordings, storyboard {d['storyboard']['state']}"]
     if s := d["stopped"]:
-        lines.append(f"stopped at {s['stage']}: {s['why']}" + (f"\n  fix: {s['fix']}" if s["fix"] else ""))
+        lines.append(
+            f"{'waits' if s['state'] == 'held' else 'stopped'} at {s['stage']}: {s['why']}"
+            + (f"\n  fix: {s['fix']}" if s["fix"] else "")
+        )
     lines += [f"  {r['group']:<8} {r['state']}" for r in d["signoff"]]
     lines += [f"  {o['path']}  {o['bytes'] / 1e6:.1f} MB" for o in d["outputs"]]
     return "\n".join([*lines, d["next"]])

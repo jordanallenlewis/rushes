@@ -9,7 +9,7 @@
 #  2. Take ids are ONE path segment: a folder directly under --root. Profile, stage and media names are single safe
 #     segments too (^[A-Za-z0-9][A-Za-z0-9._-]*$). Anything else is 404 (confinement; nothing is revealed).
 #  3. Run control grew: GET /api/runs, POST /api/runs/{id}/cancel|pause|resume, POST /api/takes/{take}/rerun.
-#     Run state is running | paused | done | failed | cancelled (sketch: running | done | failed).
+#     Run state is running | paused | done | waiting | failed | cancelled (sketch: running | done | failed).
 #  4. POST /run answers 202 (not 200) with {run_id, state, pid}.
 #  5. GET /qa reads out/qa.json: there is no `rushes qa` command (`rushes review` writes files), so it is serve-only.
 #  6. New read-only data for the waveform, words and cut points: /api/takes/{take}/data/{words|edl|peaks}.
@@ -2473,7 +2473,10 @@ components:
             properties:
               profile: {type: string}
               outdir: {type: string}
-              status: {type: string, description: "done | failed | partial | none: from state.json"}
+              status: {type: string, description: "done | failed | waiting | partial | none: from state.json"}
+              waits_for: {enum: [storyboard, signoff], description: "with status waiting: what a person has to look at first"}
+              interrupted: {type: boolean, description: "with status failed: the run was cancelled or cut short; no step failed on its own"}
+              checks_failed: {type: integer, description: "with status failed: how many checks the finished video did not pass, when nothing else failed"}
               master: {type: boolean}
               draft: {type: boolean}
               running: {type: [string, "null"], description: the run_id of this server's live run}
@@ -2534,7 +2537,7 @@ components:
       required: [run_id, state, take, profile]
       properties:
         run_id: {type: string}
-        state: {enum: [running, paused, done, failed, cancelled]}
+        state: {enum: [running, paused, done, waiting, failed, cancelled], description: "waiting: it ended because a person has to look first (the storyboard, a sign-off); nothing failed"}
         take: {type: string}
         profile: {type: string}
         argv: {type: array, items: {type: string}, description: "the rushes argv (after `rushes`)"}

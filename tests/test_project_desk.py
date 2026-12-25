@@ -78,3 +78,27 @@ def test_show_says_why_a_build_stopped(tmp_path, capsys):
     assert "cut failed" in got["next"]
     assert main(["project", "show", str(take), "-p", "talking-head"]) == 0
     assert "no words were heard" in capsys.readouterr().out
+
+
+def test_what_a_stopped_build_waits_for(tmp_path):
+    import os
+
+    from rushes.project_desk import stopped, waits_for
+
+    held = {"status": "held", "at": "2026-01-01T10:00:00Z", "error": "The storyboard is waiting for your approval."}
+    late = {"status": "failed", "at": "2026-01-01T11:00:00Z", "error": "no space"}
+    early = {**late, "at": "2026-01-01T09:00:00Z"}
+    assert waits_for({}) is None and waits_for({"cut": {"status": "done"}}) is None
+    assert waits_for({"plan": held}) == "storyboard"
+    # a check that failed in the build before does not hide what this one waits for, and the other way round
+    assert waits_for({"plan": held, "qa": early}) == "storyboard" and stopped({"plan": held, "qa": early})["stage"] == "plan"
+    assert waits_for({"plan": held, "cut": late}) is None and stopped({"plan": held, "cut": late})["stage"] == "cut"
+    # a storyboard can hold the render too, when only that was asked for
+    assert waits_for({"render": held}) == "storyboard"
+    assert waits_for({"render": {**held, "error": "review.signoff is on and the final render needs cut signed"}}) == "signoff"
+    board = tmp_path / "storyboard.json"
+    board.write_text("{}")
+    os.utime(board, (0, 0))  # approved long before: the storyboard changed since
+    assert waits_for({"plan": held}, tmp_path) == "storyboard"
+    os.utime(board)
+    assert waits_for({"plan": held}, tmp_path) is None

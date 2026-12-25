@@ -35,7 +35,7 @@ from starlette.staticfiles import StaticFiles
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from .. import hidden as hidden_mod
-from .. import projects
+from .. import project_desk, projects
 from ..bigtype import draw as type_draw
 from ..contract import RushesError, envelope
 from ..profiles import ProfileError, ProfileNotFound
@@ -3127,11 +3127,12 @@ def _takes(root: Path, runs: Runs) -> list[dict]:
         rows = []
         for prof, od in runs_dirs.items():
             live = runs.live_for(od)
+            standing = _standing(od)
             rows.append(
                 {
                     "profile": prof,
                     "outdir": str(od),
-                    "status": _state(od),
+                    **standing,
                     "master": bool((f := _inside(od, "out/master.mp4")) and f.is_file()),
                     "draft": bool((f := _inside(od, "work/draft/draft.mp4")) and f.is_file()),
                     "running": live.run_id if live else None,
@@ -3246,17 +3247,25 @@ def _updated(od: Path) -> float | None:
         return None
 
 
-def _state(od: Path) -> str:
+def _standing(od: Path) -> dict:
+    """How a run folder stands: ``status``; ``waits_for`` while it waits for a person (``storyboard`` or ``signoff``);
+    with ``failed``, whether it was ``interrupted`` (a cancel, a restart), and ``checks_failed``, how many checks the
+    finished video did not pass, when nothing else failed."""
     p = _inside(od, "state.json")
     if p is None or not p.is_file():
-        return "none"
+        return {"status": "none"}
     try:
         stages = jload(p).get("stages", {})
     except (OSError, ValueError):
-        return "none"
-    if any(v.get("status") == "failed" for v in stages.values()):
-        return "failed"
-    return "done" if (f := _inside(od, "out/master.mp4")) and f.is_file() else "partial"
+        return {"status": "none"}
+    if waits := project_desk.waits_for(stages, od):
+        return {"status": "waiting", "waits_for": waits}
+    if failed := [n for n, v in stages.items() if v.get("status") == "failed"]:
+        checks = stages["qa"].get("failed_checks") if failed == ["qa"] else None
+        last = max(failed, key=lambda n: str(stages[n].get("at") or ""))
+        cut_short = stages[last].get("kind") == "interrupted"
+        return {"status": "failed", "interrupted": cut_short} | ({"checks_failed": len(checks)} if checks else {})
+    return {"status": "done" if (f := _inside(od, "out/master.mp4")) and f.is_file() else "partial"}
 
 
 async def _bounded_body(request: Request, limit: int, what: str, status: int = 400) -> bytes:

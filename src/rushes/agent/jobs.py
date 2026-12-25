@@ -38,7 +38,7 @@ class Job:
     events: Path
     started: float = field(default_factory=time.monotonic)
     ended: float | None = None
-    state: str = "running"  # running | paused | done | waits for sign-off | failed | stopped
+    state: str = "running"  # running | paused | done | waits for sign-off | waits for the storyboard | failed | stopped
     proc: Any = None
     result: tuple[dict, str] | None = None  # the envelope and the text beside it
     lock: threading.Lock = field(default_factory=threading.Lock)
@@ -111,7 +111,9 @@ class Jobs:
             job.result, job.ended = (env, text), time.monotonic()
             if job.state != "stopped":
                 held = "held" in ((env.get("data") or {}).get("stages") or {}).values()
-                job.state = "done" if env.get("ok") else "waits for sign-off" if held else "failed"
+                board = (env.get("error") or {}).get("kind") == "needs_answer"
+                waits = "waits for the storyboard" if board else "waits for sign-off" if held else "failed"
+                job.state = "done" if env.get("ok") else waits
 
     def view(self, job: Job) -> dict:
         return {
