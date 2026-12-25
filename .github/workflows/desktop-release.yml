@@ -91,6 +91,7 @@ jobs:
         with: {node-version: "22.24.0", package-manager-cache: false}
       - name: This branch's wheel
         if: github.ref_type != 'tag'
+        env: {RUSHES_UI_BUILD: require}  # never a wheel without the studio
         run: uv build --wheel -o dist --build-constraint scripts/build-constraints.txt --require-hashes
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: {name: engine-wheel, path: dist/*.whl, if-no-files-found: error, retention-days: 7}

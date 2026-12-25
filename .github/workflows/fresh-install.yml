@@ -114,6 +114,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0  # zizmor: ignore[cache-poisoning]
         with: {node-version: "22.24.0", package-manager-cache: false}
       - name: Build the sdist and the wheel from it (with the web UI); check both
+        env: {RUSHES_UI_BUILD: require}  # never a wheel without the studio
         run: |
           uv build -o dist --build-constraint scripts/build-constraints.txt --require-hashes
           grep -q 'rushes/data/ui/index.html' <<< "$(unzip -l ./dist/*.whl)"

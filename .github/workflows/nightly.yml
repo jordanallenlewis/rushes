@@ -204,6 +204,7 @@ jobs:
         run: python3 scripts/nightly.py patch "$VERSION"
       # Built exactly as release.yml builds it: hash-pinned build backend, and the wheel's build hook builds the web UI.
       - name: Build the sdist, then the wheel from it (the wheel's build hook builds and ships the web UI)
+        env: {RUSHES_UI_BUILD: require}  # never a wheel without the studio
         run: |
           SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
           export SOURCE_DATE_EPOCH

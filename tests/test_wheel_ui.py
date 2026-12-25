@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import sys
 import zipfile
 from pathlib import Path
 
@@ -37,8 +38,9 @@ def _tree(tmp_path: Path) -> Path:
 def _build(tree: Path, tmp_path: Path, **env: str) -> tuple[subprocess.CompletedProcess, list[str]]:
     bin_ = tmp_path / "bin"
     bin_.mkdir(exist_ok=True)
-    (bin_ / "npm").write_text(FAKE_NPM)
-    (bin_ / "npm").chmod(0o755)
+    for name, script in (("npm", FAKE_NPM), ("node", "#!/bin/sh\necho v22.24.0\n")):
+        (bin_ / name).write_text(script)
+        (bin_ / name).chmod(0o755)
     log = tmp_path / "npm.log"
     e = os.environ | {"PATH": f"{bin_}:{os.environ['PATH']}", "NPM_LOG": str(log)} | env
     out = tmp_path / "wheel"
@@ -86,7 +88,6 @@ exit 243
 def _hook(monkeypatch):  # noqa: ANN202
     """hatch_build.py as a module, with a stand-in for hatchling (not installed in the test environment)."""
     import importlib.util
-    import sys
     import types
 
     iface = types.ModuleType("hatchling.builders.hooks.plugin.interface")
@@ -153,3 +154,101 @@ def test_ui_build_eacces_names_the_fix(tmp_path, monkeypatch):
     assert "npm ci" in msg and "EACCES" in msg and "exit 243" in msg
     assert "npm_config_cache=" in msg and "uv build" in msg
     assert "sudo chown -R $USER ~/.npm" in msg
+
+
+# ------------------------------------------------------------------------------- an install from git without Node (#368)
+def test_without_node_the_wheel_is_built_without_the_studio_and_says_so(tmp_path, monkeypatch, capsys):
+    hb = _hook(monkeypatch)
+    monkeypatch.delenv("RUSHES_UI_BUILD", raising=False)
+    assert hb.ui_dist(_ui(tmp_path), prebuilt=False, npm=None) is None
+    said = capsys.readouterr().err
+    assert "WARNING" in said and "without the studio" in said and "Node.js 22 or newer" in said
+    assert "everything else works" in said
+
+
+def test_without_node_pages_that_are_already_built_are_shipped(tmp_path, monkeypatch, capsys):
+    hb = _hook(monkeypatch)
+    monkeypatch.delenv("RUSHES_UI_BUILD", raising=False)
+    root = _ui(tmp_path)
+    (root / "ui" / "dist").mkdir()
+    (root / "ui" / "dist" / "index.html").write_text("<!doctype html>")
+    assert hb.ui_dist(root, prebuilt=False, npm=None) == root / "ui" / "dist"
+    assert "already built" in capsys.readouterr().err
+
+
+def test_a_release_never_goes_out_without_the_studio(tmp_path, monkeypatch):
+    hb = _hook(monkeypatch)
+    root = _ui(tmp_path)
+    (root / "ui" / "dist").mkdir()
+    (root / "ui" / "dist" / "index.html").write_text("<!doctype html>")  # an old build does not count
+    monkeypatch.setenv("RUSHES_UI_BUILD", "require")
+    with pytest.raises(RuntimeError, match="Node.js 22 or newer"):
+        hb.ui_dist(root, prebuilt=False, npm=None)
+
+
+def test_the_studio_can_be_left_out_and_a_wrong_word_is_refused(tmp_path, monkeypatch):
+    hb = _hook(monkeypatch)
+    monkeypatch.setenv("RUSHES_UI_BUILD", "skip")
+    assert hb.ui_dist(_ui(tmp_path), prebuilt=False, npm="/no/such/npm") is None  # npm is not even started
+    monkeypatch.setenv("RUSHES_UI_BUILD", "maybe")
+    with pytest.raises(RuntimeError, match="auto, require or skip"):
+        hb.ui_dist(tmp_path / "tree", prebuilt=False, npm=None)
+
+
+@pytest.mark.parametrize(
+    ("said", "good"), [("v22.0.0", True), ("v24.1.0\n", True), ("v18.19.1", False), ("", False), ("what", False)]
+)
+def test_an_old_node_counts_as_none(said, good, monkeypatch):
+    hb = _hook(monkeypatch)
+    monkeypatch.setattr(hb.shutil, "which", lambda name: f"/bin/{name}")
+    monkeypatch.setattr(hb.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 0, said, ""))
+    assert hb.find_npm() == ("/bin/npm" if good else None)
+
+
+def test_every_workflow_that_builds_a_wheel_demands_the_studio():
+    """`uv build` without Node makes a wheel without the studio; what is published, or tested as if it was, must not be one."""
+    yaml = pytest.importorskip("yaml")
+    seen = 0
+    for wf in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
+        doc = yaml.safe_load(wf.read_text(encoding="utf-8"))
+        for name, job in doc["jobs"].items():
+            for step in job.get("steps", []):
+                if "uv build" in step.get("run", ""):
+                    env = {**(doc.get("env") or {}), **(job.get("env") or {}), **(step.get("env") or {})}
+                    assert env.get("RUSHES_UI_BUILD") == "require", f"{wf.name}: {name}"
+                    seen += 1
+    assert seen >= 6
+
+
+@uv_only
+@pytest.mark.slow
+def test_an_install_from_git_works_without_node(tmp_path):
+    """The whole way of #368: `pip install git+...` on a computer that has no Node."""
+    tree = _tree(tmp_path)
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-C", str(tree)]
+    subprocess.run([*git, "init", "-q"], check=True)
+    subprocess.run([*git, "add", "-A", "-f"], check=True)
+    subprocess.run([*git, "commit", "-qm", "x"], check=True)
+    few = tmp_path / "few"
+    few.mkdir()
+    for tool in ("git", "uv"):
+        if os.name != "nt":
+            (few / tool).symlink_to(Path(shutil.which(tool)).resolve())
+    env = {k: v for k, v in os.environ.items() if not k.startswith("RUSHES_UI")}
+    if os.name != "nt":
+        env["PATH"] = f"{few}:/usr/bin:/bin"
+        if shutil.which("node", path=env["PATH"]):
+            pytest.skip("Node is part of the system here")
+    else:
+        node = shutil.which("node")
+        gone = str(Path(node).parent).lower() if node else ""
+        env["PATH"] = os.pathsep.join(p for p in env["PATH"].split(os.pathsep) if p.rstrip("\\/").lower() != gone)
+    venv = tmp_path / "venv"
+    subprocess.run(["uv", "venv", "-q", "--python", sys.executable, str(venv)], env=env, check=True)
+    r = subprocess.run(
+        ["uv", "pip", "install", "--no-deps", "--python", str(venv), f"rushes @ git+{tree.as_uri()}"],
+        env=env, capture_output=True, text=True, encoding="utf-8",
+    )  # fmt: skip
+    assert r.returncode == 0, r.stderr
+    (cli,) = venv.rglob("rushes/cli.py")
+    assert (cli.parent / "data" / "registry.yaml").is_file() and not (cli.parent / "data" / "ui").exists()
