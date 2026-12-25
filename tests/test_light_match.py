@@ -565,7 +565,7 @@ def test_a_blue_sky_that_is_not_all_white_is_a_window_too(sky, monkeypatch):
     monkeypatch.setitem(LIGHT, "window", sky)
     rgb = darker(0.55)
     rgb[:, :60, :40] = rgb[:, 20:21, 10:11]  # a large window, with a cloud in it
-    rgb[:, :16, :40] = np.where(np.arange(len(rgb))[:, None, None, None] < 60, 236, 255)
+    rgb[:, :24, :40] = np.where(np.arange(len(rgb))[:, None, None, None] < 60, 236, 255)
     assert "most recorded" in planned(rgb)[0]["reference_reason"]
 
 
