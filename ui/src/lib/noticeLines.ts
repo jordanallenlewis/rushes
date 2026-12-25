@@ -86,6 +86,7 @@ const RULES: Rule[] = [
   { on: /^The light in this recording was measured by an older Rushes/, say: 'I didn’t even out dark and bright parts, because the light was measured by an older version.' },
   { on: /^matte: piece \S+ had a dropout on frame/, say: null }, // put back already
   { on: /^matte.*: fp16 /, say: null }, // done again more exactly: the picture is right
+  { on: /^Running the matte locally on \S+ Estimated CPU time for 0 frames /, say: null }, // no part needs a cut-out
   // the time in the text is the processor's, whatever does the work
   { on: /^Running the matte locally on cpu\. .+? is ([\d.]+) (min|hours)\./, say: (m) => `This computer cuts you out of the background itself. That takes about ${m[2] === 'min' ? many(m[1], 'minute') : many(m[1], 'hour')}.` },
   { on: /^Running the matte locally on /, say: 'This computer cuts you out of the background itself.' },
@@ -132,6 +133,11 @@ const RULES: Rule[] = [
 
   // the storyboard and the checks
   { on: /^storyboard: part (\d+) does not fit the recording/, say: (m) => `Part ${m[1]} of the storyboard doesn’t fit the recording.` },
+  { on: /^(\d+) pictures? of your style (is|are) not in the approved storyboard: (.*)$/s, say: (m) => {
+    const parts = [...new Set([...m[3].matchAll(/ \(part (\d+)\)(?=, | and \d+ more$|$)/g)].map((x) => x[1]))];
+    if (/ and \d+ more$/.test(m[3])) parts.push('the rest');
+    return `${many(m[1], 'picture')} of your style ${m[2]} not in the storyboard you approved.${parts.length ? ` Look at ${parts.length === 1 ? 'part' : 'parts'} ${and(parts)}.` : ''}`;
+  } },
   { on: /^Storyboard: (\d+) of (\d+) parts as approved\.(.*)$/s, check: 'storyboard_match', say: (m) => {
     const text = m[3].replace(/"[^"]*"/g, '""'); // a card's title may read like a line of its own
     const parts: string[] = [...new Set([...text.matchAll(/(?:^|\.) Part (\d+): /g)].map((x) => x[1]))];

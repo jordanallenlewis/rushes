@@ -651,6 +651,11 @@
    {
     "message": "Running the matte locally on cuda. Estimated CPU time for 9000 frames at 0.17 frames/s is 14.7 hours. The worker was not used: it did not answer",
     "say": "This computer cuts you out of the background itself."
+   },
+   {
+    "message": "Running the matte locally on cpu. Estimated CPU time for 0 frames at 0.17 frames/s is 0 min.",
+    "say": null,
+    "why": "no part of the video needs a cut-out, so nothing is done"
    }
   ],
   "stages/matte.py::matte.report_dropouts": [
@@ -777,6 +782,16 @@
     "say": "The recording is silent, so there are no words to read."
    }
   ],
+  "storyboard/offers.py::say": [
+   {
+    "message": "1 picture of your style is not in the approved storyboard: logo.png (part 2)",
+    "say": "1 picture of your style is not in the storyboard you approved. Look at part 2."
+   },
+   {
+    "message": "8 pictures of your style are not in the approved storyboard: a.png (part 2), b.png (part 2), c.png (part 4), d.png (part 5), e.png (part 6), f.png (part 7) and 2 more",
+    "say": "8 pictures of your style are not in the storyboard you approved. Look at parts 2, 4, 5, 6, 7 and the rest."
+   }
+  ],
   "storyboard/approve.py::Gate._bind": [
    {
     "message": "storyboard: part 3 does not fit the recording: it lies after the end of the recording",
@@ -831,6 +846,9 @@
   ],
   "stages/qa.py::features_family": [
    "features.py::message"
+  ],
+  "storyboard/approve.py::Gate._name_left_out": [
+   "storyboard/offers.py::say"
   ],
   "stages/qa.py::storyboard_family": [
    "storyboard/check.py::match"
