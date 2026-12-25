@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+from fractions import Fraction
 
 import numpy as np
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+from rushes import media
 from rushes.artifacts import read_artifact
 from rushes.pipeline import Ctx, StageFailed
 from rushes.profiles import load
@@ -80,6 +82,17 @@ def test_damage_anywhere_is_used_or_refused_in_plain_words(tmp_path_factory, who
         assert e.fix and e.detail
 
 
+@given(rate=st.floats(0.05, 300))
+def test_the_editing_rate_is_the_own_rate_or_a_whole_multiple_that_is_smooth(rate):
+    fps = media.edit_fps({"avg_frame_rate": str(Fraction(rate).limit_denominator(100_000))})
+    own = float(Fraction(rate).limit_denominator(100_000))
+    assert fps >= media.SLOWEST_FPS
+    if own >= media.SLOWEST_FPS:
+        assert fps == own
+    else:
+        assert 24 - 1e-3 <= fps < 2 * 24 and abs(fps / own - round(fps / own)) < 1e-6
+
+
 def _shots(tmp_path, first: str, rate: str) -> bytes:
     """Twelve seconds of one picture and then twelve of another; ``first`` picks the frames, ``rate`` they are made at."""
     f = tmp_path / "shots.mp4"
@@ -96,6 +109,7 @@ def _shots(tmp_path, first: str, rate: str) -> bytes:
         ("1", "30", 12.0),
         ("if(lt(t,10),1,not(mod(n,3)))", "30", 12.0),  # a phone that slows down in the dark
         ("lt(t,5)+gte(t,12.034)", "30", 12.0667),  # a screen recorder that writes nothing while nothing changes
+        ("1", "5", 12.0),
     ],
 )
 def test_a_cut_is_found_on_its_frame_whatever_the_frame_rate_does(tmp_path, first, rate, at):
@@ -103,3 +117,11 @@ def test_a_cut_is_found_on_its_frame_whatever_the_frame_rate_does(tmp_path, firs
     main = _analysed(ctx)
     fps = read_artifact(ctx.w("ingest.json"), "ingest")["fps"]
     assert [s["frame"] for s in main["scenes"]] == [int(at * fps + 0.5)]
+
+
+def test_a_very_slow_recording_is_cut_and_shown_at_a_smooth_rate(tmp_path):
+    ctx = _ctx(tmp_path, "slow.mp4", _shots(tmp_path, "1", "2"))
+    _analysed(ctx)
+    ing = read_artifact(ctx.w("ingest.json"), "ingest")
+    assert ing["fps"] == 24
+    assert any("only 2 pictures a second" in w for w in ing["warnings"])

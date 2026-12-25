@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
@@ -124,6 +125,18 @@ def fps_of(stream: dict) -> float:
     except (ZeroDivisionError, ValueError):
         f = 0.0
     return f if f > 0 else 30.0
+
+
+SLOWEST_FPS = 14.5  # a slower picture cannot carry captions, cuts and moves: one frame is longer than a word is off
+SMOOTH_FPS = 24.0
+
+
+def edit_fps(stream: dict) -> float:
+    """The constant rate a recording is edited at: its own, or, for a very slow one (a time-lapse, a screen recorder that
+    only writes changes, a webcam in the dark), the first whole multiple of it that reaches ``SMOOTH_FPS``. Its pictures
+    are then shown several frames long and nothing else changes; cuts and captions stay exact."""
+    fps = fps_of(stream)
+    return fps if fps >= SLOWEST_FPS else fps * math.ceil(SMOOTH_FPS / fps - 1e-6)
 
 
 def _rate(r: str | None) -> float:

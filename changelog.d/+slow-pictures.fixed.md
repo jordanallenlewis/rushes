@@ -1,0 +1,1 @@
+A recording with fewer than 15 pictures a second (a time-lapse, many screen recorders, a webcam in the dark) finishes: the video runs at a smooth rate of 24 or more, with each picture shown longer. It used to fail the final check with late captions and an abrupt end.

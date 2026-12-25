@@ -5,6 +5,7 @@ Invariants:
 - Record an explicit picture delay without looking up a probe model. Test: tests/test_ingest_tracks.py::test_picture_delay_override_wins_and_is_recorded_without_a_probe
 - Clips of different formats are joined on the first clip's size, rate and sound, each on whole frames. Test: tests/test_script_takes.py::test_clips_of_different_formats_are_conformed_to_the_first
 - Two sound channels that cancel each other out are never mixed: one of them is the voice. Test: tests/test_hard_sound.py::test_a_microphone_with_one_channel_upside_down_is_heard
+- A recording with very few pictures a second is edited at a whole multiple of its rate. Test: tests/test_hard_pictures.py::test_a_very_slow_recording_is_cut_and_shown_at_a_smooth_rate
 - Record where each picture ends and warn when the sound runs past it (the render holds the last frame). Test: tests/test_render_timing.py::test_last_picture_held_while_the_sound_runs_past_the_video
 """
 
@@ -30,6 +31,7 @@ from ..media import (
     VIDEO_EXT,
     audio_streams,
     detect_vfr,
+    edit_fps,
     format_duration,
     fps_of,
     holds_nothing,
@@ -501,11 +503,11 @@ def conform_clips(clips: list[Path], probes: list[dict], dst: Path) -> list[floa
     its own duration rounded to whole frames (its last frame held, its sound padded or cut to that length), so clips
     meet on frame boundaries and sound and picture stay in step. Returns each clip's length in seconds."""
     from ..hardware import mezzanine_encoder, mezzanine_pix_fmt  # noqa: PLC0415
-    from ..media import cfr_filter, fps_rational, output_colour  # noqa: PLC0415
+    from ..media import cfr_filter, edit_fps, fps_rational, output_colour  # noqa: PLC0415
 
     v0 = video_stream(probes[0]) or {}
     w, h = _shown_size(v0)
-    rate = fps_rational(fps_of(v0))
+    rate = fps_rational(edit_fps(v0))
     colour = output_colour(v0)
     enc = mezzanine_encoder("ffv1", mezzanine_pix_fmt(v0.get("pix_fmt")))
     tracks = max(len(audio_streams(pr)) for pr in probes)
@@ -761,7 +763,7 @@ def ingest(ctx: Ctx) -> None:
         "duration": format_duration(pr, main),
         "width": vs.get("width"),
         "height": vs.get("height"),
-        "fps": fps_of(vs),
+        "fps": edit_fps(vs),
         "codec": vs.get("codec_name"),
         "rotation": int((vs.get("tags") or {}).get("rotate", 0) or 0),
         "audio_streams": len(aud),
@@ -804,6 +806,12 @@ def ingest(ctx: Ctx) -> None:
         msg = (
             f"{main.name} has a variable frame rate (container {ev['r_frame_rate']} fps, average {ev['avg_frame_rate']} fps,"
             f" frame duration spread {ev['duration_spread']:.0%}); conformed to constant {info['fps']:.3f} fps"
+        )
+        info["warnings"].append(msg)
+        log("ingest: WARNING: " + msg)
+    if (own := fps_of(vs)) != info["fps"]:
+        msg = (
+            f"{main.name} shows only {own:.3g} pictures a second; the video runs at {info['fps']:.3g}, each picture shown longer"
         )
         info["warnings"].append(msg)
         log("ingest: WARNING: " + msg)

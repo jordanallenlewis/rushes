@@ -51,7 +51,7 @@ from ..engines.face import FaceReq, decode, display_size, missing_models, proxy_
 from ..events import relay
 from ..exposure_match import samples
 from ..hardware import max_memory_gb, workers_for
-from ..media import cfr_filter, detect_vfr, fps_of, fps_rational, probe, video_stream
+from ..media import cfr_filter, detect_vfr, edit_fps, fps_of, fps_rational, probe, video_stream
 from ..models import degraded
 from ..pipeline import Ctx, StageFailed, stage, tool_fingerprint
 from ..timeline import video_offset_s
@@ -310,7 +310,7 @@ def refine_cut(
 
     Times count from the rush's first frame (ffmpeg's input seek adds the stream start). Decodes only that stretch (an
     accurate input seek to one frame before ``t0``) at 160 px, grey. ``size`` is the rush's display size. ``even`` False:
-    the file's own frames do not lie on the grid of ``src_fps`` (a rate that varies), so they are put
+    the file's own frames do not lie on the grid of ``src_fps`` (a rate that varies, or a very slow one), so they are put
     on it as every later step does, from the picture that is on screen at ``t0``."""
     f0 = max(0, int(np.floor(t0 * src_fps)) - 1)
     f1 = int(np.ceil(t1 * src_fps)) + 1
@@ -636,7 +636,7 @@ def _decode_rush(
         raise StageFailed(f"{rush.name} has no video stream", detail="Check that the main recording plays and shows a picture.")
     disp = display_size(rush)
     size = proxy_size(disp, width)
-    src_fps = fps_of(vs)
+    src_fps = edit_fps(vs)
     used: list[str] = []
     with prog.step(role, "decode"):
         proxy = _proxy(ctx, rush, role, fps, size, used, slots, ffmpeg_threads, cancel, src_fps)
@@ -645,7 +645,7 @@ def _decode_rush(
         "rush": rush,
         "proxy": proxy,
         "src_fps": src_fps,
-        "even": not detect_vfr(rush, vs)[0],
+        "even": src_fps == fps_of(vs) and not detect_vfr(rush, vs)[0],
         "disp": disp,
         "size": size,
         "decoder": used[0],

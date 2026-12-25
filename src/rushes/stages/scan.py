@@ -158,7 +158,8 @@ def ocr_frames(ctx: Ctx, edl: dict) -> tuple[list[dict], dict[str, str]]:
     coverage = {role: "sampled" for role, _, _ in rushes}
     for role, src, video_offset in rushes:  # the frame shown at Take time t is the rush's VIDEO time t + offset
         tag = "" if role == "main" else f"{role}-"
-        frame = main_frame if role == "main" else 1.0 / fps_of(video_stream(probe(src)) or {})
+        frame = 1.0 / fps_of(video_stream(probe(src)) or {})  # its own pictures: an edit can show a slow one several frames
+        frame = max(frame, main_frame) if role == "main" else frame
         samples = []  # (frame file, take time, window, seek)
         for i, p in enumerate(edl["pieces"]):
             s0, s1 = float(p["src0"]), float(p["src1"])
