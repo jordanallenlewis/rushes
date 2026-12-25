@@ -428,6 +428,7 @@ SERVER_TOOLS: dict[str, dict] = {
 # ------------------------------------------------------------------------------- the actions of the studio, one by one
 _SIGN_IN = "only the person signs in to, chooses or allows an AI service"
 _PAIR = "only the person pairs, shares or removes a device; rushes_devices reads them"
+_MESH = "a project of another device is opened by the person in the studio; an agent works on the projects of this one"
 _ACCOUNT = "only the person acts in their own name on the internet: account, publishing, ratings, comments and reports"
 _HOUSE = "how Rushes itself runs on this computer is the person's: setup, updates, usage reports and what to stop"
 _PAGE = "only for the page: files it plays or draws. rushes_look gives the pictures"
@@ -443,6 +444,7 @@ COVERS: dict[str, str] = {
     "POST /api/takes/{take}/delete": "rushes_project",
     "POST /api/takes/{take}/restore": "rushes_project",
     "POST /api/takes/{take}/hide": "rushes_project",
+    "POST /api/takes/{take}/mesh": "only the person says whether their paired devices may see a project",
     "GET /api/trash": "rushes_project",
     "GET /api/takes/{take}/room": _PAGE,
     "PUT /api/takes/{take}/upload/{name}": _FILES,
@@ -526,6 +528,8 @@ _REASONS = (
     ("/api/workers", _PAIR),
     ("/api/going", _HOUSE),
     ("/api/hardware", _HOUSE),
+    ("/api/mesh", _MESH),
+    ("/mesh", _MESH),
     ("/api/setup", _HOUSE),
     ("/api/telemetry", _HOUSE),
     ("/api/updates", _HOUSE),
