@@ -154,7 +154,7 @@ class Boards:
 
     def said(self, take: Path, doc: dict, rev: str, files: dict[str, dict]) -> dict[str, dict]:
         key, tag = f"said:{take}:{rev}", doc["made"].get("edges")
-        ident = [sorted((n, r["key"], r["voice"]) for n, r in files.items()), self.edges_ident(take, doc, files)]
+        ident = (sorted((n, r["key"], r["voice"]) for n, r in files.items()), self.edges_ident(take, doc, files))
         if (hit := self._docs.get(key)) and hit[0] == ident:
             return hit[1]
         heard = self.words(take, files)

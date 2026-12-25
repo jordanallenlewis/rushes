@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import math
 import re
+from collections.abc import Set
 from functools import partial
 
 import numpy as np
@@ -700,7 +701,7 @@ def _new_sentence(word: str, lang: str) -> bool:
     return word[:1].isupper() and norm(word.replace("’", "'")).split("'")[0] in _words(_STARTERS, lang)
 
 
-def _goes_back(words: list[dict], nw: list[str], k: int, between: list[str], light: set[str], small: set[str]) -> int | None:
+def _goes_back(words: list[dict], nw: list[str], k: int, between: list[str], light: set[str], small: Set[str]) -> int | None:
     """The word before the broken-off word ``k`` that the speaker starts again from, None when that would lose a word:
     each word from there on is said again in ``between`` (all up to the whole word) or is a ``light`` one."""
     for p in range(k - 1, max(-1, k - 1 - _AGAIN_REACH), -1):
