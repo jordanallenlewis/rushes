@@ -17,13 +17,13 @@ from __future__ import annotations
 
 from bisect import bisect_left
 from difflib import SequenceMatcher
-from pathlib import Path
 from typing import Any
 
 from ..broll import norm
 from ..decision_id import rev_of
 from ..trims import is_filler
 from .edits import taken_out
+from .pins import places
 
 NEAR_S = 1.0  # a word may be heard this much earlier or later
 SAME_PLACE_S = 0.35  # another word at the same moment is the same sound, heard differently
@@ -81,15 +81,6 @@ def match(light: list[list], full: list[list]) -> dict[int, tuple[int, bool]]:
     while at >= 0:
         i, j, like, at = pairs[at]
         out[j] = (i, like)
-    return out
-
-
-def places(ingest: dict) -> dict[str, float]:
-    """Recording name -> what to add to its own time to get take time, for every recording the take is made of."""
-    offsets = ingest.get("offsets") or {}
-    out = {Path(ingest[r]).name: -float(offsets.get(r) or 0.0) for r in ("audio_file", "cam", "main") if ingest.get(r)}
-    if ingest.get("clips"):
-        out |= {c["file"]: float(c["t0"]) + out[Path(ingest["main"]).name] for c in ingest["clips"]}
     return out
 
 

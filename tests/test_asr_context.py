@@ -101,7 +101,7 @@ def _stage_context(ctx, monkeypatch, tmp_path):
         seen.append(context)
         return [{"w": "Hi.", "t0": 0.1, "t1": 0.3}]
 
-    def second_look(words, _speech, _duration, decode):
+    def second_look(words, _speech, _duration, decode, timing):
         decode(0.0, 0.5)
         return words, []
 

@@ -60,7 +60,6 @@ from ..lint import chapters as lint_chapters
 from ..media import black_runs, conformed_frame_count, probe, video_stream
 from ..pipeline import Ctx, StageFailed, stage
 from ..storyboard import pins
-from ..storyboard.bind import places
 from ..storyboard.follow_cut import HAND, NEAR_S, Board
 from ..templates import load_spec
 from ..templates import resolve as resolve_template
@@ -2370,7 +2369,7 @@ def build_edl(
                 )
         if ctx.w("transcribe.json").exists():
             record = read_artifact(ctx.w("transcribe.json"), "transcribe")
-            seen = pins.shown_without_words(ctx, places(ing)) if board is not None else []
+            seen = pins.shown_without_words(ctx, pins.places(ing)) if board is not None else []
             check_missing_speech(record.get("speech_gaps", []), pieces, words, seen)
     else:
         rej, warn = [], []

@@ -38,10 +38,19 @@ def approved_by_somebody(ctx: Ctx) -> bool:
     return p.is_file() and read_artifact(p, "storyboard_approved").get("by") not in (None, "profile")
 
 
+def places(ingest: dict) -> dict[str, float]:
+    """Recording name -> what to add to its own time to get take time, for every recording the take is made of."""
+    offsets = ingest.get("offsets") or {}
+    out = {Path(ingest[r]).name: -float(offsets.get(r) or 0.0) for r in ("audio_file", "cam", "main") if ingest.get(r)}
+    if ingest.get("clips"):
+        out |= {c["file"]: float(c["t0"]) + out[Path(ingest["main"]).name] for c in ingest["clips"]}
+    return out
+
+
 def shown_without_words(ctx: Ctx, add: dict[str, float]) -> list[tuple[float, float]]:
     """The stretches without words that somebody saw in the storyboard they approved, on the take's clock: a loud moment, or
     speech nobody understood. Those that are not in it were left out knowingly. ``add``: recording -> its place in the take
-    (``bind.places``)."""
+    (``places``)."""
     if not approved_by_somebody(ctx):
         return []
     rows = read_artifact(run_folder(ctx) / FILE, "storyboard_approved").get("without_words") or {}

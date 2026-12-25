@@ -897,6 +897,8 @@ def _hear(
     words, gaps = said, []
     if wav16.is_file():
         words, gaps = _check_transcript(ctx, wav16, words, engine, amode == "ctc", vocabulary, TRIES, local, spans, letters)
+        near = {(norm(w["w"]), round(w["t0"] + d)) for w in words for d in (-0.5, 0.5)}
+        left = [w for w in left if not {(norm(w["w"]), round(w["t0"] + d)) for d in (-0.5, 0.5)} & near]  # a retry heard it
     return {"words": words, "gaps": gaps, "left": left, "record": record, "ran": ran}
 
 
