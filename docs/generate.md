@@ -170,7 +170,7 @@ timeout_s = 600
   detected local device. A `model` named by its address on Hugging Face is downloaded the first time.
 - `local:flux2-klein`: the thumbnail scene model, [FLUX.2 \[klein\] 4B](https://huggingface.co/black-forest-labs/FLUX.2-klein-4B)
   (Apache-2.0 weights) through Diffusers' `Flux2KleinPipeline`, 4 steps, guidance 1. It needs the `generate-local`
-  extra, a CUDA or ROCm GPU with at least 10 GB, 3 GB of free system memory (the two halves of the model go from the
+  extra, a CUDA or ROCm GPU with at least 10 GB, 8 GB of system memory with 3 GB free (the two halves of the model go from the
   files to the card one after the other) and the weights on disk. A run never downloads them: fetch them once with
   `hf download black-forest-labs/FLUX.2-klein-4B` (the `hf` command comes with Diffusers), or let
   `rushes tools install best` offer them (about 20 GB) on such a GPU. Until all of these are there it is unavailable and
