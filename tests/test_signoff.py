@@ -443,11 +443,7 @@ def desk(sample_run, capsys) -> Desk:
 
 
 def _default(key: str):
-    from rushes.profiles import load
-
-    from .conftest import SAMPLE_SET
-
-    return load("talking-head", None, "cpu", SAMPLE_SET).get(key)
+    return _profile().get(key)
 
 
 # Every way a change can be asked for and turn out to change nothing. ``build`` holds the rule: a sign-off is never
@@ -509,7 +505,70 @@ def test_a_run_of_an_older_rushes_learns_its_edits_from_the_next_build(desk):
     assert "captions" in desk.waits()
 
 
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+def test_a_change_no_file_shows_yet_comes_before_the_sign_off(desk):
+    """An edit made while another project of the take builds stands in the history only, and edits.json follows by
+    itself; and a frame size that the size of the recording caps is a change of this video as well."""
+    from rushes import edit_history
+    from rushes.cache import EditsLock
+    from rushes.cli import main
+    from rushes.pipeline import Ctx
+
+    with EditsLock(desk.run.take, shared=True):
+        assert not edit_history.choose_shorts(desk.run.take, [{"from": 0, "to": 0}], "person")
+        assert desk.waits() == [], "no sign-off covers the Shorts"
+        row = edit_history.row("person", say="cut", **_put({"cut": [3], "shorts": [{"from": 0, "to": 0}]}))
+        assert not edit_history.edit_log.write(desk.run.take, [row])[2]
+        assert desk.waits()[:2] == ["cut", "scan"] and main(["signoff", "cut", *desk.loc]) == 2
+        off = edit_history.row("person", say="louder", **_put({"profile": {"captions.position": 0.5}}))
+        edit_history.edit_log.write(desk.run.take, [off])
+        assert "captions" in desk.waits()
+    assert "cut" in desk.waits() and "cut" in desk.build()
+    # the size: 640x360 is the recording's
+    desk.write(profile={"render.width": 720, "render.height": 720})
+    assert "picture" in desk.waits() and "picture" in desk.build()
+    desk.edits.unlink()
+    assert "picture" in desk.waits()
+    assert Ctx(take=desk.run.take, outdir=desk.run.out, profile=_profile()).own == {}
+
+
+def _put(doc: dict) -> dict:
+    from rushes import edit_log
+
+    return edit_log.difference({}, edit_log._entries({"schema": "rushes.edits/2", **doc}))
+
+
+def _profile():
+    from rushes.profiles import load
+
+    from .conftest import SAMPLE_SET
+
+    return load("talking-head", None, "cpu", SAMPLE_SET)
+
+
 # ------------------------------------------------------------------------------------------------- the file
+def test_a_message_about_a_short_belongs_to_the_choice_the_run_made(tmp_path, monkeypatch, capsys):
+    """A run that ends before the Shorts are made says nothing about the ones an earlier run could not make."""
+    from rushes import pipeline
+    from rushes.artifacts import write_artifact
+    from rushes.cli import main
+
+    take, out = _cli_run_folder(tmp_path, monkeypatch)
+    lost = {"from": 5, "to": 5, "message": "The Short cannot be made.", "fix": "choose another"}
+    monkeypatch.setattr(
+        pipeline.REGISTRY["shorts"],
+        "fn",
+        lambda ctx: write_artifact(
+            ctx.o("shorts.json"), "shorts", {"items": [], "chosen": [{"from": 5, "to": 5}], "not_made": [lost]}
+        ),
+    )
+    run = ["run", str(take), "--out", str(out), "--force", "--json", "--only"]
+    assert main([*run, "shorts"]) == 0
+    assert any("cannot be made" in w for w in _env(capsys)["warnings"])
+    assert main([*run, "render"]) == 0
+    assert not any("cannot be made" in w for w in _env(capsys)["warnings"])
+
+
 def test_schema_closes_history_and_caps_it():
     schema = json.loads((SCHEMA_DIR / "signoff.json").read_text())
     ok = {"schema": "rushes.signoff/1", "signoffs": {}, "history": [{"at": "t", "group": "cut", "action": "sign"}]}

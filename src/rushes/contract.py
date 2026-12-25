@@ -234,7 +234,7 @@ _KIND_MEANING = {
     "profile_invalid": "a profile key or value is wrong (the message names it, with a did-you-mean)",
     "missing_tool": "an external program is not installed (ffmpeg, Node for HyperFrames ...)",
     "stage_failed": "a stage could not finish",
-    "gate_failed": "a quality gate failed; nothing is derived from the master",
+    "gate_failed": "a quality gate failed; nothing is derived from the master. With `waits_for` in `data` nothing failed: a person signs off, or approves the storyboard",
     "engine_unavailable": "no backend of the chosen engine can run here",
     "licence_blocked": "an engine's licence needs `plugins.allow`",
     "publish_refused": "publishing was refused (public without `--confirm-public`, qa not passed ...)",

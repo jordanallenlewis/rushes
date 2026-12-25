@@ -244,7 +244,8 @@ def cmd_run(args: argparse.Namespace) -> int:
     ran_text = _ran_where(ctx, prof, summary)
     from .shorts_choice import to_say  # noqa: PLC0415
 
-    warns += to_say(ctx.o("shorts.json"))  # a chosen Short that could not be made as asked, also when the step is reused
+    if ctx.events.made("shorts"):  # not of an earlier choice: this run ended before the step
+        warns += to_say(ctx.o("shorts.json"))  # a chosen Short that could not be made as asked
     if ok:
         from . import history  # noqa: PLC0415
 

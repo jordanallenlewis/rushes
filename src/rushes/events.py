@@ -265,6 +265,7 @@ class Events:
         self._devices: set[tuple] = set()
         self._ended: set[str] = set()  # stages whose last message no longer holds (`end_message`)
         self._errored: list[str] = []  # stages that failed in this run, in order
+        self._made: set[str] = set()  # stages whose result this run made or reused
         self._held: dict[str, dict] = {}  # stages that wait for a person -> what the ``held`` event said
 
     # ------------------------------------------------------------------------------------------------ transport
@@ -402,7 +403,7 @@ class Events:
             self._open, self._lane, self._last_progress, self._high = {}, {}, {}, {}
             self._last_event, self._last_fraction, self._last_message = {}, {}, {}
             self._last_frame, self._devices, self._kept, self._ended = {}, set(), {}, set()
-            self._errored, self._held = [], {}
+            self._errored, self._held, self._made = [], {}, set()
             self._mode = mode
             self._unneeded = dict(unneeded or {})
             graph = {k: list(v) for k, v in deps.items()} if deps is not None else None
@@ -482,6 +483,8 @@ class Events:
             if s is None:
                 return
             lane = self._lane.get(s)
+            if cache != "skip":
+                self._made.add(s)
             nothing_to_do = {
                 n: reason for n, reason in (nothing_to_do or {}).items() if n in self._stages and n not in self._unneeded
             }
@@ -540,6 +543,11 @@ class Events:
             self._held[s] = said
             lane = self._lane.get(s)
             self.emit("held", s, **said, secs=self._close(s), lane=lane)
+
+    def made(self, stage: str) -> bool:
+        """Whether what ``stage`` left is the answer to this run: it ran, or its result was reused."""
+        with self._lock:
+            return stage in self._made
 
     def really_failed(self, stage: str | None) -> str | None:
         """``stage`` ended a run early. When it only waits for a person and another stage failed, that other one."""

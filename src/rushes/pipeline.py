@@ -454,6 +454,7 @@ class Ctx:
     park: Callable[[str], contextlib.AbstractContextManager] | None = field(default=None, repr=False)
     # set while ``finished_key`` checks a finished stage's record: the engine that record names, for ``key_values``
     chosen_engine: str | None = field(default=None, repr=False)
+    own: dict = field(default_factory=dict, repr=False)  # this video's own settings in force, as edits.json has them
 
     def __post_init__(self) -> None:
         """Per-take profile values (edits.json ``profile``, written by ``rushes feedback apply`` or by hand) are
@@ -473,6 +474,7 @@ class Ctx:
                 from .profiles import with_take_values  # noqa: PLC0415
 
                 self.profile = with_take_values(self.profile, values, "edits.json")
+                self.own = {k: v for k, v in values.items() if self.profile.source.get(k) == "edits.json"}
         # no upscaling past the source (render.upscale). It only changes profile values, which the stage keys hold
         # already, so its code stays out of every stage's code fingerprint (imported by name, not statement).
         self.profile = importlib.import_module(".canvas", __package__).with_source_cap(self)
@@ -774,13 +776,13 @@ def _maker(ctx: Ctx, produced: dict, p: Path, consumer: str | None) -> str | Non
     return None
 
 
-def edits_fp(p: Path, sections: tuple[str, ...] | None = None) -> str:
+def edits_fp(p: Path, sections: tuple[str, ...] | None = None, data: Any = None) -> str:
     """The key of the take's edits.json for a stage that reads ``sections`` of it (None: all). With nothing in force
     there it is the key of no file at all, so undoing the last edit finds the results from before it; two orders of a
     list whose order means nothing are the same. A file that does not parse is keyed whole, so the stage that reads it
-    reports the error."""
+    reports the error. ``data``: what the file will hold, in place of what it holds."""
     try:
-        data = json.loads(read_text_shared(p))
+        data = json.loads(read_text_shared(p)) if data is None else data
     except (OSError, ValueError):
         return fhash([p])
     if not isinstance(data, dict):
@@ -800,25 +802,29 @@ def edits_fp(p: Path, sections: tuple[str, ...] | None = None) -> str:
     return "edits.json:" + hashlib.sha256(json.dumps(view, sort_keys=True).encode()).hexdigest()[:16]
 
 
-def edits_asked(ctx: Ctx, st: Stage) -> str:
+def edits_asked(ctx: Ctx, st: Stage, coming: dict | None = None) -> str:
     """What the take's edits.json asks of ``st``, as two digests ``<said>:<meant>``. *Said*: the sections it reads, and
-    this video's own values of the settings it reads, as ``ctx`` has them (a value a lock refuses is not among them, and
-    one written while a run works is not in that run). *Meant*: the same sections with every setting it reads, wherever
-    it comes from. Recorded with a finished stage as ``edits``, also when its result is reused, so a reader can tell that
-    a change still waits (``still_asks``) without computing a key, which reads all the code."""
-    sections = edits_fp(Path(ctx.take) / "edits.json", tuple(st.edits or ()))
+    this video's own values of the settings it reads (``ctx.own``: as they are written, and as they were when the run
+    began). *Meant*: the same sections with every setting it reads, wherever it comes from. Recorded with a finished
+    stage as ``edits``, also when its result is reused, so a reader can tell that a change still waits (``still_asks``)
+    without computing a key, which reads all the code. ``coming``: the edits that the file will have, when it is behind."""
+    sections = edits_fp(Path(ctx.take) / "edits.json", tuple(st.edits or ()), coming)
+    own, values = ctx.own, ctx.profile.subset(st.reads)
+    if coming is not None:
+        own = {k: v for k, v in (coming.get("profile") or {}).items() if k not in (ctx.p("locks") or [])}
+        values |= {k: own.get(k, "as the style has it") for k in {*ctx.own, *own} if ctx.own.get(k) != own.get(k)}
+    own = {k: v for k, v in own.items() if any(k == r or k.startswith(r + ".") for r in st.reads)}
     # who is asked before the render changes no result, and a sign-off is not given with the flags of the build
-    values = {k: v for k, v in ctx.profile.subset(st.reads).items() if not k.startswith("review.")}
-    own = {k: v for k, v in values.items() if ctx.profile.source.get(k) == "edits.json"}
+    values = {k: v for k, v in values.items() if not k.startswith("review.")}
     said = (json.dumps([sections, v], sort_keys=True, default=str) for v in (own, values))
     return ":".join(hashlib.sha256(x.encode()).hexdigest()[:16] for x in said)
 
 
-def still_asks(ctx: Ctx, st: Stage, record: dict) -> bool:
-    """Whether edits.json asks something of a finished stage that its result does not have. Not when it says the same as
-    then, and not when what it says now comes to the same (a default repeated, a value the style has too)."""
+def still_asks(ctx: Ctx, st: Stage, record: dict, coming: dict | None = None) -> bool:
+    """Whether the edits ask something of a finished stage that its result does not have. Not when they say the same as
+    then, and not when what they say now comes to the same (a default repeated, a value the style has too)."""
     then = str(record.get("edits") or "")
-    return bool(then) and all(a != b for a, b in zip(then.split(":"), edits_asked(ctx, st).split(":")))
+    return bool(then) and all(a != b for a, b in zip(then.split(":"), edits_asked(ctx, st, coming).split(":")))
 
 
 _SOURCE = re.compile(rb'"source": "(?:[^"\\]|\\.)*"')
