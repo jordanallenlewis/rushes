@@ -38,7 +38,8 @@ has only an id.
 | `use_newest` | | Goes on with the newest storyboard. |
 
 When a part gets shorter or longer, or a picture beside a clip changes, the clip shows the years that fit the words again. One
-whose `from` you gave stays.
+whose `from` you gave stays. Undoing the last change puts back what was there before it. Undoing an older one leaves the
+clips as the changes after it set them, so look at their years again.
 
 A word that is said more than once in a part has to be given with the words next to it.
 

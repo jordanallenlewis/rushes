@@ -20,7 +20,6 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -406,14 +405,12 @@ def playable(boards: Boards, take: Path, run: Path, prof: str) -> Any:
     return check
 
 
-def _and_so(
-    doc: dict, history: dict, row: dict, said: dict[str, dict], clips: Callable[[], dict[str, dict]] | None
-) -> list[dict]:
+def _and_so(doc: dict, history: dict, row: dict, said: dict[str, dict], clips: dict[str, dict] | None) -> list[dict]:
     """What an edit asks for besides itself: the clips of a part it shortens or lays pictures on fit the words again
     (``in_time.follow``), and a picture it takes off is remembered (``offers.taken_off``)."""
     n = history["operations"].index(row)
     was, now_ = (edit_log.add_up(history["start"], history["operations"][:k])["entries"] for k in (n, n + 1))
-    more = in_time.follow(doc, was, now_, said, clips) if clips is not None else []
+    more = in_time.follow(doc, was, now_, said, lambda: clips) if clips is not None else []
     left = {"left": True}
     return [*more, *({"entry": e, "to": left} for e in offers.taken_off(doc, was, now_))]
 
@@ -427,14 +424,11 @@ def edit(boards: Boards, take: Path, run: Path, prof: str, body: dict, dirs: lis
     rows = [_operation(x) for x in given]
     about = re.compile(r"beats/[^/]+/(?:start|end|seen)")
     touch = [r for r in rows if any(about.fullmatch(str(c.get("entry"))) for c in r.get("set") or [] if isinstance(c, dict))]
-    files: dict[str, dict] = {}
-
-    def clips() -> dict[str, dict]:
-        if not files:
-            p = _profile(prof, dirs or [])
-            boards.recall(take, run, p)
-            files.update({r["file"]: r for r in boards.pictures(take, run, p, boards.files(take, prof))})
-        return files
+    clips: dict[str, dict] | None = None
+    if touch and dirs is not None:  # before the log is locked: looking for the style's clips reads the log as well
+        p = _profile(prof, dirs)
+        boards.recall(take, run, p)
+        clips = {r["file"]: r for r in boards.pictures(take, run, p, boards.files(take, prof))}
 
     def check(state: dict, history: dict) -> None:
         entries = state["entries"]
@@ -455,7 +449,7 @@ def edit(boards: Boards, take: Path, run: Path, prof: str, body: dict, dirs: lis
                 if want and not (REV.fullmatch(want) and (run / "work/storyboard/boards" / f"{want}.json").is_file()):
                     raise RushesError("usage", "This version of the storyboard is not kept any more.", fix="Reload the page.")
         for row in touch:
-            more = {c["entry"]: c for c in _and_so(doc, history, row, said, clips if dirs is not None else None)}
+            more = {c["entry"]: c for c in _and_so(doc, history, row, said, clips)}
             row["set"] = [*(c for c in row["set"] if c["entry"] not in more), *more.values()]
         entries = edit_log.add_up(**history)["entries"] if touch else entries
         edits.check_result(doc, said, entries)

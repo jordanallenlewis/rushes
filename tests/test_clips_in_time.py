@@ -223,6 +223,10 @@ MEANS = [
     ("From nineteen fifty three to today it warmed.", 2023), ("Between the early 20th century and now it warmed.", 2023),
     ("Between forty years ago and now the ice halved.", 2023), ("Between about 1950 and right now it warmed.", 2023),
     ("Somewhere between July 1950 and the present the ice went.", 2023), ("Between 1950 and this decade it warmed.", 2023),
+    ("From 1950 up to now you can see how it rose.", 2023), ("From 1950 up until now, you see how it rose.", 2023),
+    ("From 1950 all the way to now you see how it rose.", 2023), ("From 1950 right up to now, we see how it rose.", 2023),
+    ("From the cool 1950s to now you see it rise.", 2023), ("Between 1945, the end of the war, and now, you see it rise.", 2023),
+    ("They played 2000 shows.", None), ("It cost 2000 marks.", None), ("It costs 2000 less.", None), ("The film has 2000 takes.", None),
     ("Between now and 2100 it will rise.", 2023), ("In 1950 it was cool and now the map.", 1950),
     ("Between 1950 and 1980 it cooled and now the next map.", 1980), ("Between 1950 and 1980 it cooled, and now you see how.", 1980),
     # a round year before a word that ends in "s" and is no number of things
@@ -414,6 +418,14 @@ def test_the_least_time_of_a_clip_leaves_the_picture_before_it_its_own(tmp_path)
     assert a2["s"] >= 3.0 and b2["s"] >= b["s"], "the first keeps its own"
     (a3, _), _, _ = both(tmp_path / "3", one={"max_s": 1.0}, two={"min_s": 3.0})
     assert a3["s"] == pytest.approx(1.0), "one that shows shorter by itself needs no more"
+
+
+def test_a_clip_whose_neighbour_comes_in_earlier_still_shows_the_years_that_fit(tmp_path, monkeypatch):
+    """Where each picture comes in is settled first: "today" is said over a clip that now ends sooner."""
+    real = spoken
+    monkeypatch.setitem(globals(), "spoken", lambda t, c: real([t[0], t[1].replace("up here", "up here today"), t[2]], c))
+    (a, _), _, (_, _, b) = both(tmp_path, one={"years": [1880, 2023]}, two={"min_s": 4.0})
+    assert b["seen"]["from"] + a["s"] == pytest.approx(20.0, abs=0.02)
 
 
 def test_the_least_time_of_a_clip_is_no_longer_than_the_clip(tmp_path):
@@ -896,6 +908,15 @@ def test_a_picture_beside_it_leaves_the_years_that_fit(dated):
     dated.do({"do": "picture", "part": 1, "file": "wall.mp4", "word": said[1], "also": True, "seconds": 0.5})
     dated.do({"do": "picture", "part": 1, "which": 1, "file": "map.mp4"})
     assert ends_at(dated) == 2023 == ends_at(dated, 1), "one put in the place of another counts its neighbour too"
+
+
+def test_a_clip_that_nothing_chose_follows_the_words_it_is_moved_to(dated, monkeypatch):
+    """Over words that name no time it plays from its start; that is no choice by hand."""
+    monkeypatch.setattr(in_time.CT, "SENTENCE_S", 0.0)
+    proposed(dated, **{"from": 0.0, "hold": 0.5, "start": {"word": "The", "t": 2.0}})
+    assert ends_at(dated) < 1900
+    dated.do({"do": "picture", "part": 1, "which": 1, "word": "harbour", "seconds": 1.0})
+    assert ends_at(dated) == 2023
 
 
 def test_a_part_of_a_clip_that_was_chosen_by_hand_stays_when_the_words_change(dated):

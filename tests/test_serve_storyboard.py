@@ -3,6 +3,7 @@
 import json
 import os
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -109,6 +110,26 @@ def test_an_edit_and_its_undo(client, take):
     assert [x["op"] for x in r.json()["data"]["operations"]] == ["a", "b", "c"]
     assert not (take / "edits.json").exists()
     assert [x["op"] for x in show(client)["log"]["operations"]] == ["a", "b", "c"]
+
+
+def test_edits_sent_one_after_the_other_never_wait_for_each_other(client, take):
+    """The clips an edit looks at are read before the log is locked: reading them settles the log, which waits for that lock."""
+    path = take / "_rushes/talking-head/work/storyboard/proposal.json"
+    doc = json.loads(path.read_text())
+    pic = {"kind": "clip", "file": "harbour.mov", "from": 0.0, "hold": 1.0, "start": {"word": "harbour", "t": 4.0}}
+    doc["beats"][0]["seen"] = {**pic, "otherwise": {"kind": "speaker"}}
+    path.write_text(json.dumps(doc))
+    show(client)
+    done = []
+
+    def both():
+        done.append(send(client, change("a", "title", "First")).status_code)
+        done.append(send(client, change("b", f"beats/{A}/end", {"t1": 5.1})).status_code)
+
+    worker = threading.Thread(target=both, daemon=True)
+    worker.start()
+    worker.join(20)
+    assert done == [200, 200]
 
 
 @pytest.mark.parametrize(

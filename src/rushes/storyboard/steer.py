@@ -412,13 +412,11 @@ def _picture(t: Table, c: dict, row: dict) -> list[dict]:
     asked = c
     old: dict[str, Any] = {}
     there, k = _which(t, c, row) if "which" in c else (offers.pictures(t.beats[row["id"]]) if c.get("also") else [], None)
-    marks, by_itself = t.said[row["id"]].get("times") or [], False
+    marks, free = t.said[row["id"]].get("times") or [], False
     if k is None:
         _need(c, "file")
     else:  # what is not said stays as it is
-        by_itself = in_time.by_itself(
-            row, there, k, next((p for p in t.pictures() if p["file"] == there[k]["file"]), None), marks
-        )
+        free = in_time.is_free(row, there, k, next((p for p in t.pictures() if p["file"] == there[k]["file"]), None), marks)
         old = there.pop(k)
         same = c.get("file", old["file"]) == old["file"]
         c = {"file": old["file"], **({"from": old["from"], "seconds": old["hold"]} if same else {}), **c}
@@ -444,7 +442,7 @@ def _picture(t: Table, c: dict, row: dict) -> list[dict]:
     if clip["kind"] == "clip":
         seen["from"] = float(c.get("from", 0.0))
         secs = min(left, clip["seconds"], float(c.get("seconds", left)))
-        if "from" not in asked and (not old or old["file"] != clip["file"] or by_itself):
+        if "from" not in asked and (not old or old["file"] != clip["file"] or free):
             new = {**seen, "hold": secs}
             row_ = sorted([*there, new], key=lambda s: in_time.begins(row, s))
             fits = in_time.fits(

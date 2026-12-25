@@ -471,10 +471,13 @@ const byItself = (b: Beat, p: Part, said: Said | undefined, files: PictureFile[]
   const to = fits(b, p, said, files, i);
   return to !== null && Math.abs(to - (laidOver(b, p)[i].seen.from ?? 0)) < 0.06;
 };
+/** Whether the words may choose another part of the clip: they chose this one, or none and it plays from its start. */
+const isFree = (b: Beat, p: Part, said: Said | undefined, files: PictureFile[], i: number) =>
+  Math.abs((fits(b, p, said, files, i) ?? 0) - (laidOver(b, p)[i].seen.from ?? 0)) < 0.06;
 /** `rows` after picture `i` was added or changed, with the part of its clip that fits the words now. A part somebody chose by
  *  hand stays (`was`: which picture of `b` it was before). */
 export function inTime(b: Beat, p: Part, said: Said | undefined, files: PictureFile[], rows: Seen[], i: number, was?: number): Seen[] {
-  if (was !== undefined && laidOver(b, p)[was]?.seen.file === rows[i].file && !byItself(b, p, said, files, was)) return rows;
+  if (was !== undefined && laidOver(b, p)[was]?.seen.file === rows[i].file && !isFree(b, p, said, files, was)) return rows;
   const order = [...rows].sort((x, y) => (x.start?.t ?? -1) - (y.start?.t ?? -1));
   const [first, ...more] = order;
   const to = fits({ ...b, seen: { ...first, more, otherwise: b.seen?.otherwise ?? b.seen } }, p, said, files, order.indexOf(rows[i]));
@@ -500,7 +503,7 @@ export function follow(doc: BoardDoc, words: Words, files: PictureFile[], was: E
     const got = rows.map((s, i) => {
       const alike = had.flatMap((x, k) => (x.file === s.file && x.from === s.from ? [k] : []));
       const k = alike.find((x) => same(had[x].start, s.start)) ?? alike[0];
-      const to = k !== undefined && byItself(ob, op, said, files, k) ? fits(b, p, said, files, i) : null;
+      const to = k !== undefined && isFree(ob, op, said, files, k) ? fits(b, p, said, files, i) : null;
       return to === null || to === s.from ? s : { ...s, from: to };
     });
     if (same(got, rows)) continue;

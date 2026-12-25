@@ -202,6 +202,21 @@ def test_a_part_that_was_emptied_before_this_was_remembered_stays_empty(it):
     assert it.page()["offers"] == [] and left_out(it) == []
 
 
+def test_a_new_picture_is_offered_on_a_part_somebody_emptied(it):
+    old_board(it, style=None)
+    it.do({"do": "no_picture", "part": 1})
+    it.style(boat=BOAT, map={"file": "map.mp4", "phrases": ["harbour"], "max_s": 1.0})
+    assert [o["file"] for o in it.page()["offers"]] == ["map.mp4"]
+
+
+def test_a_picture_that_was_replaced_before_this_was_remembered_stays_away(it):
+    old_board(it, style=None)
+    it.style(boat=BOAT)
+    wall = {"kind": "clip", "file": "wall.mp4", "from": 0.0, "hold": 2.0, "start": {"word": "The boat", "t": 2.0}}
+    by_hand(it, set=[{"entry": f"beats/{A}/seen", "to": {"seen": wall}}])
+    assert it.page()["offers"] == [] and left_out(it) == []
+
+
 def test_a_new_file_that_was_removed_or_replaced_is_not_offered_again(it):
     for n, change in enumerate(({"do": "no_picture", "part": 1}, {"do": "picture", "part": 1, "which": 1, "file": "wall.mp4"})):
         (it.folder / f"gulls{n}.mp4").write_bytes(b"z")
@@ -233,7 +248,7 @@ def test_an_offer_keeps_the_least_time_of_the_style(it):
 @pytest.mark.parametrize(("file", "words", "found"), [
     ("VID_20240501_120000.mp4", "this video is long", False), ("clip.mp4", "the clip is long", False),
     ("Größe.mp4", "die Größe zählt", True), ("cat.mp4", "a new category of boats", False), ("cat.mp4", "two cats sleep", True),
-    ("low-water_02.mp4", "then low water came", True), ("море.mp4", "вот море здесь", True),
+    ("low-water_02.mp4", "then low water came", True), ("map of ice.mp4", "the map of ice melts", True), ("sea.mp4", "take a seat please", False), ("море.mp4", "вот море здесь", True),
 ])  # fmt: skip
 def test_a_new_file_is_offered_where_its_name_is_said(it, monkeypatch, file, words, found):
     (it.folder / file).write_bytes(b"z")

@@ -138,6 +138,12 @@ def by_itself(row: dict, pics: list[dict], i: int, clip: dict | None, marks: lis
     return to is not None and abs(to - float(pics[i].get("from") or 0.0)) < SAME_S
 
 
+def is_free(row: dict, pics: list[dict], i: int, clip: dict | None, marks: list) -> bool:
+    """Whether the words may choose another part of the clip: they chose this one, or none and it plays from its start."""
+    to = fits(row, pics, i, clip, marks)
+    return abs((to or 0.0) - float(pics[i].get("from") or 0.0)) < SAME_S
+
+
 def refit(row: dict, pics: list[dict], was: tuple[dict, list[dict]], clips: dict[str, dict], marks: list) -> list[dict]:
     """``pics`` of a part as it is now, each with the part of its clip that fits now, where it was the one that fitted before
     (``was``: the part and its pictures then). One that is new or was placed by hand stays."""
@@ -147,7 +153,7 @@ def refit(row: dict, pics: list[dict], was: tuple[dict, list[dict]], clips: dict
         same = [k for k, x in enumerate(old) if x["file"] == s["file"] and x.get("from") == s.get("from")]
         k = next((k for k in same if old[k].get("start") == s.get("start")), next(iter(same), None))
         clip = clips.get(s["file"])
-        to = fits(row, pics, i, clip, marks) if k is not None and by_itself(old_row, old, k, clip, marks) else None
+        to = fits(row, pics, i, clip, marks) if k is not None and is_free(old_row, old, k, clip, marks) else None
         out.append(s if to is None or to == s.get("from") else {**s, "from": to})
     return out
 
@@ -211,17 +217,21 @@ def settle(beats: list[dict], look: dict, prof: Any) -> None:
     seen = look.get("counter") or (lambda name: None)
     for b in beats:
         row, shown = parts[b["id"]], _shown(b)
-        for k, s in enumerate(shown):
-            clip, word = rows.get(s["file"]), (s.get("start") or {}).get("word", "")
-            if s["kind"] != "clip" or clip is None or not clip.get("duration"):
-                continue
-            raw = insert_for(_profiles(prof), s["file"], word, s.get("insert", ""))
+        clips = [
+            (k, s, c) for k, s in enumerate(shown) if s["kind"] == "clip" and (c := rows.get(s["file"])) and c.get("duration")
+        ]
+        of = lambda s: insert_for(_profiles(prof), s["file"], (s.get("start") or {}).get("word", ""), s.get("insert", ""))  # noqa: E731
+        raws = {k: of(s) for k, s, _ in clips}
+        for k, s, clip in clips:  # first where each comes in: how long one shows depends on the next
+            raw = raws[k]
             if raw and raw.get("min_s"):
                 before = shown[k - 1] if k else None
                 floor = least_of(before, prof, (rows.get(before["file"]) or {}).get("duration")) if before else 0.0
                 heard = [w for w in said[b["id"]]["words"] if not taken_out(w[1], w[2], b["heard"]["trims"])]
                 after = next(iter(shown[k + 1 : k + 2]), None)
                 earlier(s, float(raw["min_s"]), row, heard, before, floor, after, clip["duration"])
+        for k, s, clip in clips:
+            raw, word = raws[k], (s.get("start") or {}).get("word", "")
             t0, t1, secs = over(row, shown, k, clip["duration"])
             if secs < 0.5:
                 continue

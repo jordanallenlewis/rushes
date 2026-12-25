@@ -60,7 +60,9 @@ def laid(rows: list[dict]) -> dict:
 def _named(file: str) -> str:
     """The words in a file's name: "low-water_02.mp4" is "low water", "VID_2024.mp4" has none."""
     words = re.findall(r"[^\W\d_]+", unicodedata.normalize("NFC", file.rpartition(".")[0]))
-    return " ".join(w for w in words if len(w) > 2 and w.lower() not in _CAMERA)
+    words = [w for w in words if w.lower() not in _CAMERA]
+    long = [k for k, w in enumerate(words) if len(w) > 2]
+    return " ".join(words[long[0] : long[-1] + 1]) if long else ""
 
 
 def _off(file: str, part: str) -> str:
@@ -108,7 +110,11 @@ class _Finder:
         return any(a["from"] != b["from"] and not fits(i, a) for i, (a, b) in enumerate(zip(now, first)))
 
     def was_taken_off(self, file: str, parts: Iterable[str]) -> bool:
-        return any(_off(file, key) in self.entries for key in parts)
+        """Remembered (``taken_off``), or written down by an earlier version: it was proposed there and is not there now."""
+        chosen = [self.beats[k] for k in parts if f"beats/{k}/seen" in self.entries]
+        has = lambda b: file in {s["file"] for s in pictures(b)}  # noqa: E731
+        gone = any(has({"seen": b.get("proposed")}) and not has(b) for b in chosen)
+        return gone or any(_off(file, key) in self.entries for key in parts)
 
     def spots(self, phrases: list[str]) -> list[tuple[dict, str, float]]:
         """Every place in the video where one of these is said: ``(part, the words, their time)``."""
@@ -190,7 +196,6 @@ class _Finder:
             if clip is None or not spots:
                 continue
             start, hold = insert_window(cfg, clip["seconds"])
-            known = "style" in self.made
             same = {k: cfg.get(k) for k in ("file", "phrases")} == {k: was.get(k) for k in ("file", "phrases")}
             mine = [(r, p) for r in self.rows for p in self.shown[r["id"]] if p["file"] == clip["file"]]
             on = next(((r, p, w, t) for r, p in mine for s, w, t in spots if s is r and self.covers(r, p, t)), None)
@@ -204,8 +209,6 @@ class _Finder:
                 continue  # somebody moved it, or took it off
             if self.was_taken_off(clip["file"], [r["id"] for r, _, _ in spots]):
                 continue
-            if not known and any(self.entries.get(f"beats/{r['id']}/seen") == {"seen": {"kind": "filmed"}} for r, _, _ in spots):
-                continue  # an old storyboard does not say what its style was: a part somebody emptied stays empty
             r, w, t = next((s for s in spots if s[2] + edits.PART_MIN_S < s[0]["t1"]), spots[0])
             home, gone = mine[0] if mine and was and not same else (None, None)
             self.offer("style", clip, r, w, t, start=start, hold=hold, home=home, gone=gone, insert=name)
@@ -222,7 +225,8 @@ class _Finder:
             _, hold = insert_window({}, clip["seconds"])
             name = _named(clip["file"])
             last = norm(name.rpartition(" ")[2])  # "cat.mp4" is what "cats" says, not what "category" says
-            spot = next((s for s in (self.spots([name]) if name else []) if len(norm(s[1].split()[-1])) <= len(last) + 2), None)
+            ends = {last + x for x in ("", "s", "es", "'s", "e", "n", "en")} | {norm(name.replace(" ", ""))}
+            spot = next((s for s in (self.spots([name]) if name else []) if norm(s[1].split()[-1]) in ends), None)
             self.offer("folder", clip, *(spot or (None,)), hold=hold)
 
 
