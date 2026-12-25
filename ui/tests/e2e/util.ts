@@ -81,10 +81,12 @@ export async function resetFeedback(page: Page): Promise<void> {
 // A mock server of its own for each test, on a free port, ended with the test. What Apply wrote stays applied on a
 // server (as edits.json does), and the same reject then changes nothing: a test that needs an Apply to count cannot
 // share one, neither with an earlier run nor with a copy of itself running beside it (--repeat-each).
-export const ownServer = base.extend({
-  baseURL: async ({}, use) => {
+// `serverFlags` says what kind of server it is (mock/server.mjs), such as `--empty`.
+export const ownServer = base.extend<{ serverFlags: string[] }>({
+  serverFlags: [['--speed', '6', '--signoff', '--cam-corner'], { option: true }],
+  baseURL: async ({ serverFlags }, use) => {
     const ui = process.env.RUSHES_UI_DIST ?? 'dist';
-    const server = spawn(process.execPath, ['mock/server.mjs', '--port', '0', '--token', 'e2e', '--speed', '6', '--signoff', '--cam-corner', '--ui', ui], { stdio: ['ignore', 'pipe', 'inherit'] });
+    const server = spawn(process.execPath, ['mock/server.mjs', '--port', '0', '--token', 'e2e', ...serverFlags, '--ui', ui], { stdio: ['ignore', 'pipe', 'inherit'] });
     try {
       const line = await new Promise<string>((done, fail) => { // its first line says where it listens
         server.once('error', fail).once('exit', (code) => fail(new Error(`the mock server ended before it was ready (${code})`)));

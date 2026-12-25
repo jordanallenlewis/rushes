@@ -16,6 +16,7 @@ test('take list shows single and multi-file takes', async ({ page }) => {
 
 test('shortcut sheet opens with ? and closes with Escape', async ({ page }) => {
   await page.goto('');
+  await expect(page.locator('.toolbar')).toBeVisible(); // the page is drawn once the server has answered; a key before that is nobody's
   await page.keyboard.press('Shift+?');
   const sheet = page.getByRole('dialog', { name: 'Keyboard shortcuts' });
   await expect(sheet).toBeVisible();

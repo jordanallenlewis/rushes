@@ -23,6 +23,7 @@
     "svelte": "5.61.0"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
     "@playwright/test": "1.66.0",
     "@sveltejs/vite-plugin-svelte": "7.3.3",
     "@testing-library/jest-dom": "8.0.0",
