@@ -192,22 +192,22 @@ def ready(stages: dict[str, Any], run: Path, take: Path | None = None) -> str | 
 def stopped(stages: dict[str, Any], run: Path | None = None, take: Path | None = None) -> dict | None:
     """Why the last build stopped: the step that waits or, when nothing waits, the first that failed; what it said and
     what to do. None once what it waited for is done (``run``: approved and signed since then count)."""
+    from .pipeline import STAGE_NAMES  # noqa: PLC0415
+
     what, over = hold(stages, run, take)
-    rows = [(str(s.get("at") or ""), n) for n, s in stages.items() if s.get("status") in ("failed", "held")]
-    standing = failed_steps(stages)
-    failed = sorted(r for r in rows if r[1] in standing)
     if over:  # it can go on; what failed before the hold was a build before this one
         return None
     if what and (held := _held(stages)):
         name = held[1]
-    elif failed:
-        name = failed[0][1]  # the ones after it only follow
+    elif failed := failed_steps(stages):
+        # the first of the video's steps: one after it only follows, or failed in a build before that came further
+        name = min(failed, key=lambda n: STAGE_NAMES.index(n) if n in STAGE_NAMES else len(STAGE_NAMES))
     else:
         return None
     s = stages[name]
     return {
         "stage": name, "state": "held" if what else "failed", "why": str(s.get("error") or s.get("note") or ""), "fix": str(s.get("fix") or ""),
-        "others": sorted(n for _, n in rows if n != name),
+        "others": sorted(n for n, s in stages.items() if s.get("status") in ("failed", "held") and n != name),
     }  # fmt: skip
 
 

@@ -1322,6 +1322,8 @@ def _storyboard_gate(ctx: Ctx, name: str) -> bool:
         said = {"title": "Waiting for your storyboard", "detail": err.message}
         if err.kind != "needs_answer":  # the storyboard could not be made or read: a fault, and no person is asked
             said = failure_fields(name, err.envelope_kind, err)
+            if err.kind != "internal":
+                said["detail"] = err.message
         ctx.events.error(err.kind, err.message, err.fix, **said)
         return False
     _unhold(ctx, name)

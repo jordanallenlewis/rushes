@@ -49,6 +49,7 @@ const ENDED: Record<string, string> = { done: 'Finished', failed: 'Stopped', can
 function ending(r: Run, row: RunRow | undefined): Pick<TaskRow, 'phase' | 'waits'> {
   const news = endKind(r);
   if (news.waits && row && !row.running && row.status !== 'waiting') return { phase: runStatusText(row), waits: null };
+  if (news.waits && row?.status === 'waiting' && row.waits_for) news.waits = row.waits_for; // a later run waits for something else
   return { phase: news.waits ? waitText(news.waits) : news.checks?.short ?? ENDED[r.state] ?? 'Ended', waits: news.waits };
 }
 

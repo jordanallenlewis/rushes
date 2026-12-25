@@ -298,5 +298,6 @@ def test_a_storyboard_the_profile_cannot_make_is_a_failure_not_a_question(sample
     assert rc == 2 and doc["error"]["kind"] == "bad_input"
     events = [json.loads(x) for x in (sample_run.out / "work/events.ndjson").read_text().splitlines()]
     assert not [e for e in events if "Waiting for your storyboard" in str(e.get("title"))]
+    assert "nothing to build from" in next(e["detail"] for e in events if e["type"] == "error"), "the page says why"
     stages = load_state(ctx_of(sample_run))["stages"]
     assert waits_for(stages, sample_run.out) is None and "nothing to build from" in stopped(stages, sample_run.out)["why"]

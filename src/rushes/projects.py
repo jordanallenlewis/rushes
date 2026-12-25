@@ -48,7 +48,7 @@ def _read_json(p: Path) -> dict:
         if p.is_symlink() or not p.is_file():
             return {}
         d = json.loads(p.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return {}
     return d if isinstance(d, dict) else {}
 

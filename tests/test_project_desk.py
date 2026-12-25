@@ -220,7 +220,16 @@ def test_what_stopped_the_newest_build_is_named_not_an_older_check(tmp_path):
     qa = {"status": "failed", "at": "2026-01-01T10:00:00Z", "error": "pauses"}
     full = {"status": "failed", "at": "2026-01-01T11:00:00Z", "error": "no space"}
     assert stopped({"qa": qa, "render": full})["why"] == "no space"
+    assert stopped({"qa": qa, "audio": full})["why"] == "no space", "the new build did not come as far as the check"
+    assert stopped({"thumbnails": qa, "cut": full})["stage"] == "cut"
     # the hold is over, so nothing stops the project: not the failures of the builds before it either
     (tmp_path / "storyboard.json").write_text(APPROVED)
     stages = {"thumbnails": qa, "plan": {"status": "held", "at": "2026-01-01T12:00:00Z", "error": "waiting for your approval"}}
     assert ready(stages, tmp_path) == "storyboard" and stopped(stages, tmp_path) is None
+
+
+def test_a_state_file_nested_without_end_is_no_state(tmp_path):
+    from rushes.project_desk import _state
+
+    (tmp_path / "state.json").write_text("[" * 200_000)
+    assert _state(tmp_path) == {}
