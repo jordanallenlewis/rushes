@@ -63,6 +63,8 @@ _DIGEST = re.compile(r"(?=[0-9]*[a-f])(?:[0-9a-f]{64}|[0-9a-f]{16})")
 _RUN_ID = re.compile(r"\d{8}T\d{6}-(?:[0-9a-f]{8}|unknown)")
 # A decision id such as "cut:8ab4769d9f": about one in a hundred has only digits, which reads as a phone number.
 _DECISION_ID = re.compile(r"([a-z][a-z_-]*):[0-9a-f]{10}")
+# What the storyboard and its history call a change of one part: "beats/beat:8437217701/keep". Only this exact form.
+_PART_ENTRY = re.compile(r"(?:(?:beats|order)/)?beat:[0-9a-f]{10}(?:/(?:keep|start|end|camera|seen))?")
 _ENV_LOCK = threading.Lock()
 
 
@@ -88,7 +90,7 @@ def _strings(value: Any, field: str = "") -> Iterator[str]:
             # Thumbnail cache paths in state.files use a SHA-256 filename.
             if field == "files" and isinstance(v, dict) and v.get("stage") == "thumbnails":
                 yield re.sub(r"^(work/thumbs/candidate-\d+/generated/[\w-]+/)[a-f0-9]{64}(?=\.png(?:\.json)?$)", r"\1", str(k))
-            else:
+            elif not _PART_ENTRY.fullmatch(str(k)):
                 yield str(k)
             if isinstance(v, str):
                 if _RUN_ID.fullmatch(v):
@@ -109,7 +111,7 @@ def _strings(value: Any, field: str = "") -> Iterator[str]:
     elif isinstance(value, (list, tuple)):
         for v in value:
             yield from _strings(v)
-    elif isinstance(value, str) and not _RUN_ID.fullmatch(value):
+    elif isinstance(value, str) and not _RUN_ID.fullmatch(value) and not _PART_ENTRY.fullmatch(value):
         yield value
 
 
