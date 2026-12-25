@@ -1,0 +1,712 @@
+{
+ "airplane-landing": [
+  "landing"
+ ],
+ "airplane-tilt": [
+  "plane",
+  "airplane",
+  "aircraft",
+  "jet",
+  "flight",
+  "airliner"
+ ],
+ "ambulance": [
+  "ambulance"
+ ],
+ "bank": [
+  "bank",
+  "government",
+  "museum",
+  "court"
+ ],
+ "bathtub": [
+  "bath",
+  "bathtub"
+ ],
+ "battery-full": [
+  "battery"
+ ],
+ "bed": [
+  "bed",
+  "sleep"
+ ],
+ "beer-stein": [
+  "beer"
+ ],
+ "bicycle": [
+  "bike",
+  "bicycle",
+  "cyclist"
+ ],
+ "bird": [
+  "bird",
+  "chicken"
+ ],
+ "boat": [
+  "ship",
+  "vessel",
+  "ferry",
+  "tanker",
+  "boat"
+ ],
+ "bone": [
+  "bone",
+  "skeleton",
+  "fossil"
+ ],
+ "book": [
+  "book",
+  "novel"
+ ],
+ "book-open": [
+  "page",
+  "chapter"
+ ],
+ "bowl-food": [
+  "meal",
+  "food",
+  "dinner",
+  "lunch"
+ ],
+ "brain": [
+  "brain"
+ ],
+ "bread": [
+  "bread",
+  "loaf",
+  "bakery"
+ ],
+ "broadcast": [
+  "satellite"
+ ],
+ "bug": [
+  "insect",
+  "ant",
+  "bee",
+  "beetle",
+  "mosquito",
+  "honey bee"
+ ],
+ "building-apartment": [
+  "apartment"
+ ],
+ "building-office": [
+  "office",
+  "headquarters"
+ ],
+ "buildings": [
+  "city",
+  "town"
+ ],
+ "bus": [
+  "bus",
+  "coach"
+ ],
+ "butterfly": [
+  "butterfly"
+ ],
+ "calendar": [
+  "calendar",
+  "month",
+  "week"
+ ],
+ "camera": [
+  "photo",
+  "photograph"
+ ],
+ "campfire": [
+  "campfire"
+ ],
+ "car": [
+  "car",
+  "vehicle",
+  "automobile"
+ ],
+ "carrot": [
+  "carrot",
+  "vegetable"
+ ],
+ "chalkboard-teacher": [
+  "teacher",
+  "lesson",
+  "class"
+ ],
+ "cherries": [
+  "cherry"
+ ],
+ "church": [
+  "church"
+ ],
+ "clock": [
+  "clock",
+  "hour",
+  "minute"
+ ],
+ "cloud": [
+  "cloud",
+  "carbon",
+  "emission"
+ ],
+ "cloud-rain": [
+  "storm",
+  "rainfall"
+ ],
+ "coffee": [
+  "coffee",
+  "cup",
+  "espresso"
+ ],
+ "coffee-bean": [
+  "coffee bean",
+  "bean"
+ ],
+ "coin": [
+  "coin",
+  "penny",
+  "cent"
+ ],
+ "coins": [
+  "money",
+  "cash",
+  "savings",
+  "income",
+  "budget",
+  "salary",
+  "profit",
+  "revenue",
+  "wage"
+ ],
+ "cooking-pot": [
+  "soup",
+  "stew"
+ ],
+ "cow": [
+  "cow",
+  "cattle",
+  "beef"
+ ],
+ "cpu": [
+  "chip",
+  "processor",
+  "transistor"
+ ],
+ "crown": [
+  "king",
+  "queen",
+  "crown"
+ ],
+ "currency-dollar": [
+  "dollar"
+ ],
+ "database": [
+  "database",
+  "data"
+ ],
+ "desktop": [
+  "desktop",
+  "screen"
+ ],
+ "device-mobile": [
+  "phone",
+  "smartphone",
+  "mobile"
+ ],
+ "dna": [
+  "dna",
+  "gene"
+ ],
+ "drop": [
+  "water",
+  "rain",
+  "liquid",
+  "oil",
+  "blood",
+  "litre",
+  "liter",
+  "gallon"
+ ],
+ "ear": [
+  "ear"
+ ],
+ "egg": [
+  "egg"
+ ],
+ "envelope": [
+  "email",
+  "mail",
+  "message"
+ ],
+ "eye": [
+  "eye"
+ ],
+ "factory": [
+  "factory",
+  "plant",
+  "mill",
+  "refinery",
+  "industry"
+ ],
+ "farm": [
+  "farm",
+  "farmer"
+ ],
+ "file-text": [
+  "document",
+  "letter",
+  "contract"
+ ],
+ "fire": [
+  "fire",
+  "heat",
+  "flame",
+  "wildfire"
+ ],
+ "fish": [
+  "fish",
+  "salmon",
+  "tuna"
+ ],
+ "flask": [
+  "experiment",
+  "chemical",
+  "lab"
+ ],
+ "flower": [
+  "flower",
+  "blossom"
+ ],
+ "footprints": [
+  "footprint",
+  "footstep"
+ ],
+ "game-controller": [
+  "game",
+  "gamer"
+ ],
+ "gas-pump": [
+  "fuel",
+  "petrol",
+  "gasoline"
+ ],
+ "gear": [
+  "machine",
+  "engine"
+ ],
+ "gift": [
+  "gift",
+  "present"
+ ],
+ "globe-hemisphere-west": [
+  "world",
+  "earth",
+  "planet",
+  "globe"
+ ],
+ "graduation-cap": [
+  "school",
+  "university",
+  "college",
+  "degree"
+ ],
+ "grains": [
+  "wheat",
+  "grain",
+  "rice",
+  "corn",
+  "flour"
+ ],
+ "guitar": [
+  "guitar",
+  "band"
+ ],
+ "hamburger": [
+  "burger",
+  "hamburger"
+ ],
+ "hammer": [
+  "tool"
+ ],
+ "handshake": [
+  "agreement"
+ ],
+ "hard-drive": [
+  "hard drive",
+  "disk",
+  "storage"
+ ],
+ "hard-drives": [
+  "server",
+  "data center",
+  "datacentre"
+ ],
+ "hard-hat": [
+  "builder",
+  "engineer"
+ ],
+ "headphones": [
+  "headphones",
+  "headphone"
+ ],
+ "heart": [
+  "heart"
+ ],
+ "hospital": [
+  "hospital",
+  "clinic"
+ ],
+ "hourglass": [
+  "hourglass"
+ ],
+ "house": [
+  "house",
+  "home"
+ ],
+ "hurricane": [
+  "hurricane",
+  "cyclone"
+ ],
+ "jar": [
+  "jar"
+ ],
+ "key": [
+  "key",
+  "password"
+ ],
+ "laptop": [
+  "laptop",
+  "computer"
+ ],
+ "leaf": [
+  "leaf"
+ ],
+ "lightbulb": [
+  "idea",
+  "bulb",
+  "lamp",
+  "light"
+ ],
+ "lightning": [
+  "electricity",
+  "energy",
+  "voltage"
+ ],
+ "lock": [
+  "lock",
+  "security"
+ ],
+ "microphone": [
+  "podcast",
+  "recording",
+  "interview"
+ ],
+ "microscope": [
+  "scientist",
+  "research"
+ ],
+ "moon": [
+  "moon",
+  "night"
+ ],
+ "mountains": [
+  "mountain",
+  "rock",
+  "stone",
+  "hill"
+ ],
+ "music-notes": [
+  "song",
+  "music"
+ ],
+ "needle": [
+  "needle"
+ ],
+ "newspaper": [
+  "newspaper",
+  "article",
+  "news"
+ ],
+ "nuclear-plant": [
+  "nuclear plant",
+  "reactor"
+ ],
+ "onigiri": [
+  "sushi"
+ ],
+ "orange": [
+  "orange"
+ ],
+ "package": [
+  "package",
+  "parcel",
+  "box",
+  "product"
+ ],
+ "paw-print": [
+  "animal",
+  "pet",
+  "wolf",
+  "bear"
+ ],
+ "pepper": [
+  "pepper"
+ ],
+ "person": [
+  "person",
+  "human",
+  "man",
+  "woman",
+  "adult",
+  "guy",
+  "girl",
+  "boy",
+  "kid",
+  "child"
+ ],
+ "piano-keys": [
+  "piano",
+  "keyboard"
+ ],
+ "piggy-bank": [
+  "piggy bank",
+  "pension"
+ ],
+ "pill": [
+  "pill",
+  "drug",
+  "medicine",
+  "tablet"
+ ],
+ "pizza": [
+  "pizza"
+ ],
+ "planet": [
+  "saturn",
+  "jupiter"
+ ],
+ "plant": [
+  "seedling",
+  "crop",
+  "sprout",
+  "herb"
+ ],
+ "play-circle": [
+  "movie",
+  "film",
+  "episode"
+ ],
+ "police-car": [
+  "police"
+ ],
+ "receipt": [
+  "receipt",
+  "invoice",
+  "bill"
+ ],
+ "robot": [
+  "robot",
+  "bot",
+  "ai"
+ ],
+ "rocket": [
+  "rocket",
+  "spacecraft"
+ ],
+ "scales": [
+  "law",
+  "justice"
+ ],
+ "shipping-container": [
+  "container",
+  "cargo",
+  "freight"
+ ],
+ "shopping-cart": [
+  "shopper",
+  "purchase",
+  "groceries"
+ ],
+ "shower": [
+  "shower"
+ ],
+ "skull": [
+  "skull"
+ ],
+ "sneaker": [
+  "shoe",
+  "sneaker"
+ ],
+ "snowflake": [
+  "snow",
+  "ice",
+  "winter",
+  "glacier"
+ ],
+ "soccer-ball": [
+  "soccer"
+ ],
+ "solar-panel": [
+  "solar panel",
+  "panel"
+ ],
+ "stethoscope": [
+  "doctor",
+  "nurse"
+ ],
+ "storefront": [
+  "shop",
+  "store",
+  "restaurant",
+  "business",
+  "company",
+  "startup",
+  "cafe",
+  "retailer"
+ ],
+ "student": [
+  "student",
+  "pupil",
+  "graduate"
+ ],
+ "sun": [
+  "sun",
+  "summer",
+  "day"
+ ],
+ "swimming-pool": [
+  "swimming pool",
+  "pool"
+ ],
+ "syringe": [
+  "vaccine",
+  "injection"
+ ],
+ "t-shirt": [
+  "shirt",
+  "clothes",
+  "clothing"
+ ],
+ "television": [
+  "television",
+  "tv"
+ ],
+ "tent": [
+  "tent"
+ ],
+ "thermometer-hot": [
+  "temperature",
+  "fever"
+ ],
+ "tooth": [
+  "tooth"
+ ],
+ "tornado": [
+  "tornado"
+ ],
+ "tractor": [
+  "tractor"
+ ],
+ "train": [
+  "train",
+  "railway"
+ ],
+ "trash": [
+  "waste",
+  "garbage",
+  "rubbish",
+  "plastic",
+  "landfill"
+ ],
+ "tree": [
+  "tree",
+  "forest",
+  "wood"
+ ],
+ "trophy": [
+  "trophy",
+  "championship",
+  "award",
+  "prize"
+ ],
+ "truck": [
+  "truck",
+  "lorry",
+  "delivery"
+ ],
+ "umbrella": [
+  "umbrella"
+ ],
+ "user": [
+  "user",
+  "member",
+  "customer",
+  "client",
+  "reader",
+  "viewer",
+  "subscriber",
+  "follower",
+  "employee",
+  "worker",
+  "patient",
+  "citizen",
+  "voter",
+  "guest",
+  "visitor",
+  "buyer",
+  "tourist",
+  "passenger"
+ ],
+ "users-three": [
+  "people",
+  "crowd",
+  "team",
+  "family",
+  "community",
+  "population",
+  "staff",
+  "audience",
+  "group",
+  "households"
+ ],
+ "video-camera": [
+  "video camera",
+  "camera",
+  "footage",
+  "video"
+ ],
+ "virus": [
+  "virus",
+  "germ",
+  "infection",
+  "disease",
+  "bacteria"
+ ],
+ "wallet": [
+  "wallet"
+ ],
+ "warehouse": [
+  "warehouse"
+ ],
+ "waves": [
+  "ocean",
+  "sea",
+  "river",
+  "lake",
+  "wave",
+  "tide"
+ ],
+ "wind": [
+  "wind",
+  "breeze"
+ ],
+ "windmill": [
+  "windmill"
+ ],
+ "wine": [
+  "wine",
+  "grape"
+ ],
+ "wrench": [
+  "repair",
+  "mechanic"
+ ]
+}
