@@ -38,7 +38,7 @@ from typing import Any, Callable, Iterable, Iterator, TextIO
 import jsonschema
 
 from .contract import ERROR_KINDS, RushesError
-from .firstaid import explain
+from .firstaid import explain, why
 from .util import log
 
 SCHEMA_ID = "rushes.event/1"
@@ -309,7 +309,7 @@ class Events:
                 s.write(line)
                 s.flush()
             except (OSError, ValueError) as e:  # closed pipe or file: drop the sink, keep the run going
-                log(f"events: dropping a sink ({type(e).__name__}: {e})")
+                log(f"events: dropping a sink ({why(e)})")
                 if s is self._work:
                     self._work = None
                 else:
@@ -795,7 +795,7 @@ class Events:
             data = buf.getvalue()
             live = _live_fd(outdir)
         except Exception as e:  # noqa: BLE001 (a live frame is a convenience)
-            log(f"events: no live frame for {stage} ({type(e).__name__}: {e})")
+            log(f"events: no live frame for {stage} ({why(e)})")
             return
         try:
             try:

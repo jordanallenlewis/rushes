@@ -167,6 +167,17 @@ def ffmpeg_major(version_line: str) -> int | None:
     return int(m.group(1)) if m else None
 
 
+def ffmpeg_version() -> str:
+    """The first line of ``ffmpeg -version``; empty when it does not run."""
+    try:
+        said = subprocess.run(
+            ["ffmpeg", "-version"], capture_output=True, text=True, timeout=30, encoding="utf-8", errors="replace"
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return said.splitlines()[0] if said else ""
+
+
 @lru_cache(maxsize=1)
 def filter_script_flag() -> str:
     """The ffmpeg option that reads a ``-filter_complex`` graph from a file.
@@ -174,13 +185,7 @@ def filter_script_flag() -> str:
     FFmpeg 7 added ``-/filter_complex <file>`` and FFmpeg 8 removed ``-filter_complex_script``; 6.x (Ubuntu 24.04)
     only has the old one. Git snapshots and unparsable versions are new builds, so they get the new form.
     """
-    try:
-        first = subprocess.run(
-            ["ffmpeg", "-version"], capture_output=True, text=True, timeout=30, encoding="utf-8", errors="replace"
-        ).stdout
-    except (OSError, subprocess.SubprocessError):
-        return "-/filter_complex"
-    major = ffmpeg_major(first.splitlines()[0] if first else "")
+    major = ffmpeg_major(ffmpeg_version())
     return "-filter_complex_script" if major is not None and major < 7 else "-/filter_complex"
 
 

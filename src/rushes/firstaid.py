@@ -12,6 +12,7 @@ import errno
 import importlib.util
 import re
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -58,6 +59,24 @@ def need_ffmpeg() -> None:
             raise missing_ffmpeg(name)
 
 
+def ffmpeg_can(name: str) -> bool:
+    """Whether ffmpeg has the filter ``name``. True when it does not say."""
+    try:
+        r = subprocess.run(["ffmpeg", "-hide_banner", "-h", f"filter={name}"], capture_output=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return True
+    return b"Unknown filter" not in r.stdout + r.stderr
+
+
+def no_captions() -> RushesError:
+    """This ffmpeg was built without libass."""
+    fix = ffmpeg_step()
+    if sys.platform not in ("darwin", "win32"):  # a build of one's own comes before the good one of the system
+        fix = f"use the ffmpeg of your system instead of {shutil.which('ffmpeg') or 'this one'} ({ffmpeg_step()})"
+    fix += "; or run without them: --set captions.burn=false"
+    return RushesError("missing_tool", "This ffmpeg cannot draw captions (it has no libass).", fix=fix)
+
+
 def ffmpeg_warnings(ffmpeg: dict[str, Any]) -> list[str]:
     """What is wrong with the ffmpeg that ``hardware.detect`` found: too old, or without the caption filter."""
     from .util import ffmpeg_major  # noqa: PLC0415
@@ -70,7 +89,7 @@ def ffmpeg_warnings(ffmpeg: dict[str, Any]) -> list[str]:
         version = str(ffmpeg["version"]).split()[2]
         out.append(f"ffmpeg {version} is too old: install ffmpeg {FFMPEG_MIN} or newer ({INSTALL_PAGE}#ffmpeg-is-too-old)")
     if (ffmpeg.get("filters") or {}).get("ass") is False:
-        out.append(f"this ffmpeg cannot draw captions (it has no libass): {ffmpeg_step()}")
+        out.append(f"this ffmpeg cannot draw captions (it has no libass): {no_captions().fix}")
     return out
 
 
@@ -100,6 +119,12 @@ def disk_full(e: BaseException) -> bool:
         if any(_FULL.search(s.decode(errors="replace") if isinstance(s, bytes) else str(s)) for s in said if s):
             return True
     return False
+
+
+def why(e: BaseException) -> str:
+    """One error in a line of the log: the plain sentence when there is one."""
+    plain = explain(e)
+    return plain.message if plain else f"{type(e).__name__}: {e}"
 
 
 def full_disk_error(where: Any = None) -> RushesError:

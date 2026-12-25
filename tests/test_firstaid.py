@@ -17,6 +17,8 @@ from rushes import firstaid, hardware, pipeline
 from rushes.cli import main
 from rushes.contract import RushesError, envelope
 
+from .conftest import has_ffmpeg
+
 FULL = OSError(errno.ENOSPC, "No space left on device", "/x/master.mp4")
 
 
@@ -352,3 +354,28 @@ def test_doctor_without_ffprobe_fails_as_it_says(monkeypatch, capsys):
     assert "Not ready: ffprobe not found" in capsys.readouterr().out
     assert main(["doctor", "--json"]) == 127
     assert "ffprobe" in json.loads(capsys.readouterr().out)["error"]["message"]
+
+
+def test_an_ffmpeg_without_captions_is_said_before_the_work(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(firstaid, "need_ffmpeg", lambda: None)
+    monkeypatch.setattr(firstaid, "ffmpeg_can", lambda name: False)
+    assert main(["run", str(tmp_path)]) == 127
+    err = capsys.readouterr().err
+    assert "cannot draw captions" in err and "\nfix: " in err and "captions.burn=false" in err
+    assert not (tmp_path / "_rushes").exists()
+
+
+def test_a_step_that_misses_the_caption_filter_says_so(ctx_factory, monkeypatch):
+    def fail(ctx):
+        raise pipeline.StageFailed("render: window 0-918 failed: No such filter: 'ass'")
+
+    monkeypatch.setattr(pipeline, "load_stages", lambda: {"render": pipeline.Stage("render", fail, [], [], [], "render")})
+    ctx = ctx_factory()
+    assert not pipeline.run(ctx, only=["render"])
+    state = pipeline.load_state(ctx)["stages"]["render"]
+    assert "cannot draw captions" in state["error"] and "captions.burn=false" in state["fix"]
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+def test_ffmpeg_is_asked_for_a_filter():
+    assert firstaid.ffmpeg_can("scale") and not firstaid.ffmpeg_can("no-such-filter")

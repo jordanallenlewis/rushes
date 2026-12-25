@@ -37,6 +37,7 @@ from typing import Any
 
 from .engines import lanes
 from .engines.budgets import BUDGETS
+from .firstaid import why
 from .util import log
 
 HERE = lanes.HERE
@@ -568,7 +569,7 @@ class RunPlan:
                     if n % ASK_EVERY == 0 and (came := self.look_around()):
                         joined(came)
                 except Exception as e:  # noqa: BLE001 - the plan is a help, never a reason to stop
-                    log(f"schedule: {type(e).__name__}: {e}")
+                    log(f"schedule: {why(e)}")
                     return
 
         threading.Thread(target=go, daemon=True, name="rushes-plan").start()
@@ -663,7 +664,7 @@ class Inventory:
                 self.rows = [here(ctx)]
                 self.rows += paired() if away else []
             except Exception as e:  # noqa: BLE001 - planned without it
-                log(f"schedule: this device's hardware could not be read ({type(e).__name__}: {e})")
+                log(f"schedule: this device's hardware could not be read ({why(e)})")
 
         self.thread = threading.Thread(target=go, daemon=True, name="rushes-inventory")
         self.thread.start()
@@ -707,7 +708,7 @@ def begin(
         )
         plan.write(plan.doc)
     except Exception as e:  # noqa: BLE001 - a plan is a help: the run goes on in the order it always had
-        log(f"schedule: this run goes on without one ({type(e).__name__}: {e})")
+        log(f"schedule: this run goes on without one ({why(e)})")
         return None
     if any(s.seconds >= 1 for s in steps.values()):
         for line in lines(plan.doc):
@@ -738,7 +739,7 @@ def close(ctx: Any, plan: RunPlan, ok: bool) -> None:
             log(f"schedule: {lines(plan.doc)[-1]}")
     except Exception as e:  # noqa: BLE001 - finished work never fails over its times
         plan.stop.set()
-        log(f"schedule: {type(e).__name__}: {e}")
+        log(f"schedule: {why(e)}")
 
 
 def welcome(computers: Iterable[str]) -> None:

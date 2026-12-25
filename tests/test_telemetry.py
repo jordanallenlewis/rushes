@@ -673,9 +673,14 @@ def test_a_bad_server_costs_the_run_nothing_and_the_report_is_dropped(tmp_path, 
     if how == "refuses":
         server.close()
     telemetry.seen()
+    monkeypatch.setattr(telemetry, "_SENDERS", [])
     t0 = time.monotonic()
     telemetry.after_run(a_run(tmp_path / "run"), CAPS)
     assert time.monotonic() - t0 <= telemetry.WAIT_S + 1
+    end = time.monotonic() + 30  # a slow computer hands the report over after the run went on: there is no sender before
+    while not telemetry._SENDERS and time.monotonic() < end:
+        time.sleep(0.02)
+    assert telemetry._SENDERS, "the report was never handed over"
     assert senders_end(telemetry.DEADLINE_S + 15), "the sender must end by itself"
     assert telemetry.waiting() == []
 

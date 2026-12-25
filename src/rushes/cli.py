@@ -185,6 +185,10 @@ def cmd_run(args: argparse.Namespace) -> int:
     for s in (args.from_, args.to, *(args.only or [])):
         if s and s not in STAGE_NAMES:
             raise RushesError("usage", f"unknown stage {s}; stages: {' '.join(STAGE_NAMES)}", fix="use one of `rushes stages`")
+    whole = not (args.from_ or args.to or args.only)
+    burned = prof.get("captions.burn", True) and prof.get("captions.mode", "running") != "off"
+    if whole and burned and not firstaid.ffmpeg_can("ass"):
+        raise firstaid.no_captions()  # now, not when everything else is done
     outdir = _outdir(take, prof.name, args.out)
     _whose_project(take, outdir, prof)
     ctx = Ctx(take=take, outdir=outdir, profile=prof, no_signoff=args.no_signoff, serial=args.serial)
@@ -199,11 +203,13 @@ def cmd_run(args: argparse.Namespace) -> int:
     ctx._shared["reply_cache"] = store = ReplyStore(ctx.work / "reply-cache", replay)
     from .hub_styles import warnings as style_warnings  # noqa: PLC0415
     from .profiles import warnings as profile_warnings  # noqa: PLC0415
-    from .util import log  # noqa: PLC0415
+    from .util import ffmpeg_version, log  # noqa: PLC0415
 
     warns = [*profile_warnings(prof), *style_warnings(prof)]
     for w in warns:
         log(f"profile warning: {w}")
+    for w in firstaid.ffmpeg_warnings({"present": True, "version": ffmpeg_version()}):
+        log(f"WARNING: {w}")
     _sigterm_interrupts()  # a cancelled run (rushes serve, a process manager) still gets its error + run_end events
     human = not args.json
     if args.events == "-":
