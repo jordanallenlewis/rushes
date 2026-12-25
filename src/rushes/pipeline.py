@@ -5,7 +5,7 @@ Stages are listed in layers, most fundamental first (the display order, and the 
   1 source   ingest -> analyze (face track, screen activity)
   2 words    transcribe -> retakes -> plan -> cut (EDL, validated)
   3 safety   scan (secrets / personal data on what is kept) before any pixels are finished
-  4 picture  picture -> broll -> cards -> layout -> audio -> moves -> matte -> skin -> bokeh -> camoverlay -> graphics -> chapterstrip -> captions -> sfx -> render (the master)
+  4 picture  picture -> broll -> cards -> layout -> audio -> moves -> matte -> skin -> bokeh -> camoverlay -> graphics -> chapterstrip -> scenes -> captions -> sfx -> render (the master)
   5 gate     qa (deterministic gates on the master)
   6 derived  package -> thumbnails -> shorts        (publish is a separate, explicit command)
 
@@ -75,6 +75,7 @@ STAGE_NAMES = [
     "camoverlay",
     "graphics",
     "chapterstrip",
+    "scenes",
     "captions",
     "sfx",
     "render",
@@ -103,6 +104,7 @@ LAYERS = {
     "camoverlay": "picture",
     "graphics": "picture",
     "chapterstrip": "picture",
+    "scenes": "picture",
     "captions": "picture",
     "sfx": "picture",
     "render": "picture",
@@ -131,6 +133,7 @@ MODULES = {
     "camoverlay": "camoverlay",
     "graphics": "graphics",
     "chapterstrip": "chapterstrip",
+    "scenes": "scenes",
     "captions": "captions",
     "sfx": "sfx",
     "render": "render",
@@ -273,6 +276,7 @@ _FAILURE_TASKS = {
     "camoverlay": "add the camera view",
     "graphics": "add the graphics",
     "chapterstrip": "add the chapter bar",
+    "scenes": "draw the explainer scenes",
     "captions": "add the captions",
     "sfx": "add sound effects",
     "render": "create the finished video",

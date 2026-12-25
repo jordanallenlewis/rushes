@@ -711,7 +711,7 @@ def render_reframe(ctx: Ctx, k: int, win: dict, S0: int, S1: int, spans: list[di
     master = (int(plan["width"]), int(plan["height"]))
     shown = []
     for o in overlays_mod.composited(overlays_mod.load(ctx)):
-        if o.get("owner") == "chapterstrip":  # the long-form current-chapter label is never carried into a Short
+        if o.get("owner") in ("chapterstrip", "scenes"):  # made for the long form's frame: never carried into a Short
             continue
         if role == "cam" and o.get("kind") == "face":  # layout's full-frame camera beats: the camera is the base
             continue

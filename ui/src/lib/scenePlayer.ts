@@ -1,0 +1,237 @@
+// Plays a drawn scene (#1048) in the storyboard: the same score `rushes.scenes.draw` renders, painted on a canvas with
+// the same formulas as `rushes.scenes.play`, one moment a picture (no motion blur here).
+//
+// Invariants:
+// - `moment` gives the places `play.moment` gives. Test: ui/tests/unit/scene-player.test.ts (numbers written by Python)
+// - A score that cannot be painted never stops the player. Test: ui/tests/unit/scene-player.test.ts
+
+type Key = [number, number, string?];
+export type Track = Key[];
+interface Format { decimals: number; group: boolean; before: string; after: string }
+interface Form { p: number[]; at?: number; dur?: number; ease?: string; wait?: number[]; swing?: number }
+interface Node {
+  id: string; kind: 'shape' | 'many' | 'turn' | 'line' | 'number'; on: [number, number];
+  mix?: [string, Track][]; clip?: Track[]; cover?: [Track, Track, number, number];
+  x: Track; y: Track; s: Track; shape: string; forms: Form[]; live?: number; beat?: number;
+  points: number[]; moves?: { at: number; dur: number; p: number[] }[]; a: Track; b: Track; head?: Track; width: number; colour: string;
+  pairs: [number[], number[]][]; u: Track; fill: string; line: string;
+  value: Track; format: Format; letters: Record<string, [string, number, number]>; tracking: number; align: number;
+}
+export interface Score {
+  w: number; h: number; fps: number; frames: number; palette: Record<string, string>;
+  camera: { x: Track; y: Track; z: Track }; shapes: Record<string, [string, number[][]][]>; nodes: Node[];
+}
+export interface Op {
+  id: string; kind: Node['kind']; mix: [string, number][]; clip?: number[]; x: number; y: number; s: number; node: Node;
+  /** many: x, y, size and how far it steps back, of every copy, one after the other. */
+  at: number[];
+  points: number[]; head: number; u: number; text: string;
+}
+
+const PALE = 0.8;
+const FINE = [150, 60];
+const unit = (u: number) => Math.min(1, Math.max(0, u));
+
+export function ease(name: string | undefined, v: number): number {
+  const u = unit(v);
+  if (name === 'out') return 1 - (1 - u) ** 4;
+  if (name === 'in') return u ** 3;
+  if (name === 'io') return u < 0.5 ? 8 * u ** 4 : 1 - 8 * (1 - u) ** 4;
+  if (name === 'back') return 1 + 2.2 * (u - 1) ** 3 + 1.2 * (u - 1) ** 2;
+  if (name === 'hold') return u < 1 ? 0 : 1;
+  return u;
+}
+
+export function value(track: Track, f: number): number {
+  if (f <= track[0][0]) return track[0][1];
+  for (let i = 1; i < track.length; i++) {
+    const [a, b] = [track[i - 1], track[i]];
+    if (f < b[0]) return a[1] + (b[1] - a[1]) * ease(b[2], (f - a[0]) / (b[0] - a[0]));
+  }
+  return track[track.length - 1][1];
+}
+
+function formation(n: Node, f: number): number[] {
+  const p = n.forms[0].p.slice();
+  for (const g of n.forms.slice(1)) {
+    if (f <= g.at!) break;
+    for (let i = 0; i < p.length; i += 4) {
+      const u = ease(g.ease, (f - g.at! - (g.wait?.[i / 4] ?? 0)) / g.dur!);
+      if (g.swing) {
+        const [dx, dy] = [g.p[i] - p[i], g.p[i + 1] - p[i + 1]];
+        const bend = g.swing * 4 * u * (1 - u);
+        p[i] -= bend * dy;
+        p[i + 1] += bend * dx;
+      }
+      for (let k = i; k < i + 4; k++) p[k] += (g.p[k] - p[k]) * u;
+    }
+  }
+  if (n.live) for (let i = 0; i < p.length; i += 4) p[i + 2] *= 1 + n.live * Math.sin(f * n.beat! - p[i] / 260 - p[i + 1] / 520);
+  return p;
+}
+
+export function digits({ decimals, group, before, after }: Format, v: number): string {
+  let s = v.toFixed(decimals);
+  if (group) s = s.replace(/^(-?)(\d+)/, (_, sign: string, whole: string) => sign + whole.replace(/\B(?=(\d{3})+$)/g, ','));
+  return before + s + after;
+}
+
+function way(n: Node, f: number): number[] {
+  let p = n.points;
+  for (const m of n.moves ?? []) if (f > m.at) p = p.map((v, i) => v + (m.p[i] - v) * ease('out', (f - m.at) / m.dur));
+  return p;
+}
+
+/** The part of a line between two shares of its length. */
+function cut(p: number[], a: number, b: number): number[] {
+  if (b <= a) return [];
+  const d = [0];
+  for (let i = 2; i < p.length; i += 2) d.push(d[d.length - 1] + Math.hypot(p[i] - p[i - 2], p[i + 1] - p[i - 1]));
+  const [lo, hi] = [a * d[d.length - 1], b * d[d.length - 1]];
+  const on = (v: number) => {
+    let i = 1;
+    while (i < d.length - 1 && d[i] < v) i++;
+    const u = d[i] > d[i - 1] ? unit((v - d[i - 1]) / (d[i] - d[i - 1])) : 0;
+    return [p[2 * i - 2] + (p[2 * i] - p[2 * i - 2]) * u, p[2 * i - 1] + (p[2 * i + 1] - p[2 * i - 1]) * u];
+  };
+  const out = on(lo);
+  d.forEach((v, i) => v > lo && v < hi && out.push(p[2 * i], p[2 * i + 1]));
+  return [...out, ...on(hi)];
+}
+
+/** What is painted at frame `f`, back to front. */
+export function moment(score: Score, f: number): Op[] {
+  const out: Op[] = [];
+  for (const n of score.nodes) {
+    if (f < n.on[0] || f >= n.on[1]) continue;
+    const op: Op = { id: n.id, kind: n.kind, node: n, mix: (n.mix ?? []).map(([role, t]) => [role, value(t, f)]), x: 0, y: 0, s: 0, at: [], points: [], head: 0, u: 0, text: '' };
+    if (n.clip) op.clip = n.clip.map((t) => value(t, f));
+    if (n.kind === 'many') op.at = formation(n, f);
+    else if (n.kind === 'line') {
+      op.points = cut(way(n, f), value(n.a, f), value(n.b, f));
+      op.head = n.head ? value(n.head, f) : 0;
+    } else {
+      [op.x, op.y, op.s] = [value(n.x, f), value(n.y, f), value(n.s, f)];
+      if (n.kind === 'turn') op.u = value(n.u, f);
+      if (n.kind === 'number') op.text = digits(n.format, value(n.value, f));
+    }
+    if (n.cover) {
+      const [left, right, up, down] = n.cover;
+      op.clip = [op.x + value(left, f) * op.s, op.y + up * op.s, op.x + value(right, f) * op.s, op.y + down * op.s];
+    }
+    out.push(op);
+  }
+  return out;
+}
+
+const channels = (c: string) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
+
+function trace(to: CanvasRenderingContext2D | Path2D, p: number[], close: boolean, s = 1, x = 0, y = 0): void {
+  for (let i = 0; i < p.length; i += 2) to[i ? 'lineTo' : 'moveTo'](p[i] * s + x, p[i + 1] * s + y);
+  if (close) to.closePath();
+}
+
+const drawn = new WeakMap<Score, Map<string, [string, Path2D][]>>();
+function shape(score: Score, key: string): [string, Path2D][] {
+  let all = drawn.get(score);
+  if (!all) drawn.set(score, (all = new Map()));
+  let got = all.get(key);
+  if (!got) {
+    got = score.shapes[key].map(([role, polys]) => {
+      const path = new Path2D();
+      for (const p of polys) trace(path, p, true);
+      return [role, path];
+    });
+    all.set(key, got);
+  }
+  return got;
+}
+
+/** Paint frame `f` over the whole canvas. */
+export function paintScene(canvas: HTMLCanvasElement, score: Score, f: number): void {
+  const c = canvas.getContext('2d');
+  if (!c) return;
+  const palette = Object.fromEntries(Object.entries(score.palette).map(([k, v]) => [k, channels(v)]));
+  const colour = (role: string, mix: [string, number][]) => {
+    let v = palette[role];
+    for (const [to, k] of mix) if (k > 0) v = v.map((a, i) => a + (palette[to][i] - a) * Math.min(1, k));
+    return `rgb(${v.map(Math.round).join(' ')})`;
+  };
+  const scale = canvas.width / score.w;
+  const { x, y, z } = score.camera;
+  const k = scale * value(z, f);
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  c.fillStyle = colour('paper', []);
+  c.fillRect(0, 0, canvas.width, canvas.height);
+  c.setTransform(k, 0, 0, k, canvas.width / 2 - (score.w / 2 + value(x, f)) * k, canvas.height / 2 - (score.h / 2 + value(y, f)) * k);
+  c.lineCap = c.lineJoin = 'round';
+  const put = (key: string, px: number, py: number, s: number, mix: [string, number][]) => {
+    if (s <= 0) return;
+    c.save();
+    c.transform(s, 0, 0, s, px, py);
+    for (const [role, path] of shape(score, key)) {
+      c.fillStyle = colour(role, mix);
+      c.fill(path, 'evenodd');
+    }
+    c.restore();
+  };
+  for (const op of moment(score, f)) {
+    const n = op.node;
+    c.save();
+    if (op.clip) {
+      const [x0, y0, x1, y1] = op.clip;
+      c.beginPath();
+      c.rect(x0, y0, Math.max(0, x1 - x0), Math.max(0, y1 - y0));
+      c.clip();
+    }
+    if (n.kind === 'shape') put(n.shape, op.x, op.y, op.s, op.mix);
+    else if (n.kind === 'many') {
+      for (let i = 0; i < op.at.length; i += 4) {
+        const [px, py, s, back] = op.at.slice(i, i + 4);
+        if (s <= 0 || px < -s || py < -s || px > score.w + s || py > score.h + s) continue;
+        const mix: [string, number][] = [...op.mix, ['deep', unit((FINE[0] - s) / (FINE[0] - FINE[1]))]];
+        if (back > 0) mix.push(['paper', back * PALE]);
+        put(n.shape, px, py, s, mix);
+      }
+    } else if (n.kind === 'turn') {
+      const rings = n.pairs.map(([a, b]) => a.map((v, i) => v * (1 - op.u) + b[i] * op.u));
+      if (n.fill) {
+        c.fillStyle = colour(n.fill, op.mix);
+        for (const p of rings) { c.beginPath(); trace(c, p, true, op.s, op.x, op.y); c.fill('evenodd'); }
+      }
+      c.strokeStyle = colour(n.line, op.mix);
+      for (const p of rings) {
+        let size = 0;
+        for (const o of [0, 1]) { const v = p.filter((_, i) => i % 2 === o); size = Math.max(size, Math.max(...v) - Math.min(...v)); }
+        c.lineWidth = n.width * op.s * (size > 1.5 ? 1 : Math.min(1, size / 0.15));
+        if (c.lineWidth * k < 0.3 || size === 0) continue;
+        c.beginPath(); trace(c, p, true, op.s, op.x, op.y); c.stroke();
+      }
+    } else if (n.kind === 'line') {
+      if (op.points.length >= 4) {
+        c.strokeStyle = colour(n.colour, op.mix);
+        c.lineWidth = n.width;
+        c.beginPath(); trace(c, op.points, false); c.stroke();
+        if (op.head > 0) {
+          const [tx, ty] = op.points.slice(-2);
+          const at = Math.max(0, op.points.length - 12);
+          const [bx, by] = [op.points[at] - tx, op.points[at + 1] - ty];
+          const far = (n.width * 4.2 * op.head) / (Math.hypot(bx, by) || 1);
+          for (const turn of [0.62, -0.62]) {
+            const [co, si] = [Math.cos(turn), Math.sin(turn)];
+            c.beginPath(); c.moveTo(tx, ty); c.lineTo(tx + (bx * co - by * si) * far, ty + (bx * si + by * co) * far); c.stroke();
+          }
+        }
+      }
+    } else {
+      const letters = [...op.text].map((ch) => n.letters[ch]);
+      const wide = letters.reduce((w, l) => w + l[1] + n.tracking, 0) - n.tracking;
+      let px = op.x - wide * op.s * n.align;
+      for (const [key, width, lead] of letters) {
+        if (key) put(key, px + lead * op.s, op.y, op.s, op.mix);
+        px += (width + n.tracking) * op.s;
+      }
+    }
+    c.restore();
+  }
+}

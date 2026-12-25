@@ -48,8 +48,8 @@ const REMOVED_WHY: Record<string, string> = {
 };
 export const plainReasons = (reasons: string[]): string => [...new Set(reasons.map((r) => REMOVED_WHY[r] ?? (/^not wholly inside/.test(r) ? REMOVED_WHY.unknown : r.replace(/_/g, ' '))))].join(', ');
 
-const OVERLAY: Record<string, string> = { chapterstrip: 'The name of the chapter, for a few seconds', camoverlay: 'Your camera in a corner', graphics: 'A graphics card', captions: 'Words on the picture', broll: 'Extra picture over the speech' };
+const OVERLAY: Record<string, string> = { chapterstrip: 'The name of the chapter, for a few seconds', scenes: 'A drawing of what is explained', camoverlay: 'Your camera in a corner', graphics: 'A graphics card', captions: 'Words on the picture', broll: 'Extra picture over the speech' };
 export const plainOverlay = (owner: string): string => OVERLAY[owner] ?? `Added by the ${owner.replace(/_/g, ' ')} step`;
 
-const OVERLAY_NAME: Record<string, string> = { chapterstrip: 'Chapter name', camoverlay: 'Camera picture' };
+const OVERLAY_NAME: Record<string, string> = { chapterstrip: 'Chapter name', scenes: 'Drawn scene', camoverlay: 'Camera picture' };
 export const overlayName = (kind: string): string => OVERLAY_NAME[kind] ?? `${kind.charAt(0).toUpperCase()}${kind.slice(1).replace(/[-_]+/g, ' ')} overlay`;

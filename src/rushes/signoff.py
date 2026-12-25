@@ -31,7 +31,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
     # skin, bokeh, camera overlay
     "look": ("picture", "audio", "matte", "skin", "bokeh", "camoverlay"),
     # what is packaged before the master: graphics, the chapter strip and captions
-    "package": ("graphics", "chapterstrip", "captions"),
+    "package": ("graphics", "chapterstrip", "scenes", "captions"),
 }
 DRAFTS: dict[str, tuple[str, ...]] = {"package": ("package", "thumbnails")}  # after the master: recorded, not gating
 GATED_STAGE = "render"

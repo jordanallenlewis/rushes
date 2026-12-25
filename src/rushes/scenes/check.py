@@ -38,7 +38,8 @@ def boxes(score: dict, f: float) -> list[tuple[dict, dict, Rect]]:
         if "clip" in op:
             c = op["clip"]
             r = (max(r[0], c[0]), max(r[1], c[1]), min(r[2], c[2]), min(r[3], c[3]))
-        r = (max(r[0], 0.0), max(r[1], 0.0), min(r[2], score["w"]), min(r[3], score["h"]))
+        if not _is_text(nodes[op["id"]]):  # a picture may run off the frame, a text must be found there
+            r = (max(r[0], 0.0), max(r[1], 0.0), min(r[2], score["w"]), min(r[3], score["h"]))
         if r[2] - r[0] > 0.5 and r[3] - r[1] > 0.5:
             out.append((nodes[op["id"]], op, r))
     return out
@@ -126,6 +127,11 @@ def problems(score: dict, doc: dict, on: list[int], text_px: float = 30.0) -> li
         found.append(f"the text's contrast is {c:.1f}, less than {CONTRAST}")
     found += _frames(score, text_px)
     return list(dict.fromkeys(found))[:8]
+
+
+def smallest(score: dict) -> float:
+    """The size of the smallest text of the drawing (a source line apart), in the score's units."""
+    return min((n["s"][-1][1] for n in score["nodes"] if _is_text(n) and "Source:" not in n.get("_text", "")), default=99.0)
 
 
 def _frames(score: dict, text_px: float) -> list[str]:

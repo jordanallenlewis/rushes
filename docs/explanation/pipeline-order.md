@@ -52,7 +52,7 @@ flowchart TD
     layout --> moves
     moves --> matte --> skin
     skin --> bokeh
-    skin --> camoverlay --> graphics --> chapterstrip --> captions
+    skin --> camoverlay --> graphics --> chapterstrip --> scenes --> captions
     audio --> sfx
     graphics --> sfx
   end
@@ -80,7 +80,7 @@ In words:
   alpha. `skin` and `bokeh` change camera pixels, and the last one enabled writes the **mezzanine**
   (`work/mezz/<piece>.mkv`, lossless FFV1 by default,
   [ADR 0006](../design/adr/0006-words-before-pixels-mezzanine-captions-last.md)). `broll`, `cards`, `layout`,
-  `camoverlay`, `graphics` and `chapterstrip` each write overlay clips and register them. `captions` writes the
+  `camoverlay`, `graphics`, `chapterstrip` and `scenes` each write overlay clips and register them. `captions` writes the
   subtitle file, placed around the overlays and the face.
 - **Composite.** `render` reads the mezzanine (or the source pieces through the picture plan), lays the overlays over it
   in z-order, burns the captions in last, and encodes `out/master.mp4` once.
@@ -104,7 +104,7 @@ for measuring only) and the **composite** (everything burned in).
 | matte | source, full size | alpha (`work/matte/`, FFV1 16-bit grey) |
 | skin, bokeh | source (bokeh: skin's piece) and the alpha | the mezzanine (FFV1) |
 | camoverlay | source or skin's camera piece, the alpha | the camera card clip (ProRes 4444 with alpha) |
-| broll, cards, graphics, chapterstrip | their own media and templates, no take pixels | overlay clips with alpha |
+| broll, cards, graphics, chapterstrip, scenes | their own media and templates, no take pixels | overlay clips with alpha |
 | captions | none: the face track and the overlay boxes | `captions.ass`, placed clear of both |
 | render | mezzanine or source, every overlay, captions | `out/master.mp4`, the only lossy encode of camera pixels |
 | qa | the composite (it is the gate) | `qa.json`, a contact sheet for people |
