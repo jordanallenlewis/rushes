@@ -94,8 +94,12 @@ def test_a_caption_makes_its_seconds_of_the_video_and_its_undo_none(project):
 @pytest.mark.e2e
 def test_a_graphic_put_in_makes_its_seconds_of_the_video(project):
     """The step that draws graphics runs, and of the finished video only the seconds the new one is seen in."""
+    on = {"profile": {"graphics.enabled": True}}
+    project.edits(**on)
+    project.run()
     whole = json.loads((project.out / "out/master.json").read_text())
-    project.edits(overlays=[{"sid": 2, "kind": "lower-third", "params": {"title": "New", "subtitle": "Here"}}])
+    said = json.loads((project.out / "work/edl.json").read_text())["pieces"][2]["sids"][0]
+    project.edits(**on, overlays=[{"sid": said, "kind": "lower-third", "params": {"title": "New", "subtitle": "Here"}}])
     assert {"graphics", "render"} <= project.run()
     info = json.loads((project.out / "out/master.json").read_text())
     rows = json.loads((project.out / "work/overlays/graphics.json").read_text())["overlays"]
