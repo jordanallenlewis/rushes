@@ -541,6 +541,8 @@ def test_context_selection(tmp_path, monkeypatch):
     calls = []
 
     def reply(req, **kw):
+        if req.data is None:
+            return BytesIO(b'{"data": []}')  # GET /models: it is there
         calls.append(json.loads(req.data)["messages"][0]["content"])
         return BytesIO(b'{"choices":[{"message":{"content":"{}"}}]}')
 

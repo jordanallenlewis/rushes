@@ -228,6 +228,15 @@ def test_nothing_answers_is_said_at_once(project):
     assert pipeline.load_state(ctx)["stages"]["plan"]["without_model"]["reason"] == "down"
 
 
+def test_a_server_that_is_not_there_is_not_asked_again_and_again(project, monkeypatch):
+    """Windows takes 2 s to say that nobody listens: five questions in one step made it 9 s."""
+    asked = []
+    real = llm._DIRECT.open
+    monkeypatch.setattr(llm._DIRECT, "open", lambda r, *a, **k: asked.append(r.full_url) or real(r, *a, **k))
+    project(closed_port_url())()
+    assert 1 <= len(asked) <= 2, asked
+
+
 def test_without_any_server_nothing_is_missing(project):
     """The default looks for a local server. Someone who has none is not told about one."""
     ctx, plan, _ = project("", **{"llm.provider": "auto"})()

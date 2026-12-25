@@ -199,6 +199,8 @@ def context(cfg: dict) -> int | None:
     base = cfg.get("base_url") or ""
     if cfg.get("provider") != "openai-compatible" or not llm.is_loopback(base):
         return None
+    if not llm.probe(base, llm.detect_timeout(cfg), strict=False)[0]:
+        return 0  # nothing answers there: known from the last look. On Windows every new question to it takes 2 s
     props = reply_cache._props(base, llm.detect_timeout(cfg)) or {}
     for data in (props.get("default_generation_settings"), props):
         if isinstance(data, dict):
