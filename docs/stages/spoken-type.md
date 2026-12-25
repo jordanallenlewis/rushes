@@ -13,18 +13,22 @@ other side falls into shade, and every word sharpens into its final place as it 
   thought, a word the speaker stretches. At most one large word in a block. Lines never break inside a name or between a
   number and its unit. False starts and a closing "right?" are left out.
 - **Where.** The place is searched over every frame the block shows: clear of the cut-out (without one: a head and
-  shoulders round every face, and whatever moves in a still shot), and only where the shaded picture leaves enough
-  contrast. Where all words together have no place they are tried as two blocks; where that fails the sentence stays with
+  shoulders round every face, and whatever moves in a still shot), clear of text the footage
+  itself shows (a clock, a counter, a sign), and only where the shaded picture leaves enough contrast. Where all words together have no place they are tried as two blocks; where that fails the sentence stays with
   the captions and `work/type.json` says why.
 - **The shade** follows the soft cut-out when `matte.enabled` is on: it starts behind the head and falls partly on the
   dark side of the person. Without one it is a long gradient that stays clear of the face. Over footage, or with several
   people in the shot, it comes in from the side the words stand at and is only as deep as the words need.
+- **Pauses.** With no block for more than 1.2 s the light slowly comes back, all of it in a pause of 3 s, and goes again
+  before the next word. In shorter pauses it stays, so it never pumps. In a wide frame the speaker keeps their place for
+  up to 4 s; after that, and in an upright one after 1.4 s, the whole picture glides back.
 - **Cuts.** Shots of the same framing in a row share a side, a size and a place for the face. A scene starts and ends on a
-  cut when one is near, else it glides over in about half a second.
+  cut when one is near, else it glides over in less than a second.
 
 `work/type.json` (`rushes.type/1`) is the one record of words, sizes, lines, places and frames. The render reads the framing
 from it, the captions leave out the lines it shows (the SRT and VTT files stay complete), and qa's `large_type` gate
-measures the finished picture: 4.5:1 behind every word on every frame, no word on a face, readable on a phone.
+measures the finished picture: 4.5:1 behind every word on every frame, no word on a face or on text in the
+footage, readable on a phone.
 
 It is left out of Shorts, and stays away from cards, full camera beats and screen recordings.
 
@@ -37,7 +41,7 @@ fonts = "editorial"    # editorial, contrast, clean, poster
 size = 1.0             # times the usual size
 colour = ""            # "#rrggbb"; empty: warm white
 side = "auto"          # auto, left, right: where the words stand
-dark = 0.96            # how deep the shade is
+dark = 0.88            # how deep the shade is, at least; deeper only where the words need it
 max_zoom = 1.45        # the closest the speaker is framed
 entrance = "words"     # words: as they are said; line, none: a block at once
 ```

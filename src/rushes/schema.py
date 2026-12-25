@@ -1233,7 +1233,7 @@ SPEC: dict[str, dict[str, tuple]] = {
                         "type": F,
                         "minimum": 0.4,
                         "maximum": 0.97,
-                        "description": "How deep the shade behind the words is.",
+                        "description": "How deep the shade behind the words is, at least: it gets deeper where they need it.",
                     },
                     "max_zoom": {"type": F, "minimum": 1, "maximum": 2, "description": "The closest the speaker is framed."},
                     "entrance": {"type": S, "enum": ["words", "line", "none"]},

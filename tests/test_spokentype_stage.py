@@ -26,7 +26,7 @@ ONE = [[0.43, 0.2, 0.14, 0.32]]
 def run(ctx_factory, monkeypatch):
     """The stage on a grey 4 s take with the given faces: (ctx, work/type.json)."""
 
-    def go(faces=ONE, size=(640, 360), source=(640, 360), cuts=(), edits=None, **keys):  # noqa: ANN001
+    def go(faces=ONE, size=(640, 360), source=(640, 360), cuts=(), edits=None, vf="null", **keys):  # noqa: ANN001
         ctx = ctx_factory(
             **{
                 "render.width": size[0],
@@ -38,7 +38,18 @@ def run(ctx_factory, monkeypatch):
         )
         cam = ctx.take / "cam.mp4"
         subprocess.run(
-            ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"color=0x8090a0:s={source[0]}x{source[1]}:r=30:d=4.2"]
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                f"color=0x8090a0:s={source[0]}x{source[1]}:r=30:d=4.2",
+                "-vf",
+                vf,
+            ]
             + ["-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", str(cam)],
             check=True,
         )
@@ -210,6 +221,44 @@ def test_a_lit_line_comes_back_with_a_word_and_qa_agrees():
     assert [e.start for e in subs.events] == [2500, 3000, 3500]
     assert caption_alignment_errors(subs, said, "#FFD34D", True, aside) == []
     assert caption_alignment_errors(subs, said, "#FFD34D", True) != []
+
+
+COUNTER = "drawtext=text='0014933':fontcolor=white:fontsize=30:x=250:y=130"  # a camera's own numbers
+
+
+def word_box(w: dict) -> tuple[float, float, float, float]:
+    return w["x"], w["y"] - 0.74 * w["size"], w["width"], 0.79 * w["size"]
+
+
+def test_words_keep_clear_of_text_in_the_footage(run):
+    from rushes.bigtype import check
+
+    ctx, doc = run(faces=(), vf=COUNTER)
+    found = st.text_under(ctx, doc)
+    assert found and all(crosses(b, (0.4, 0.37, 0.18, 0.05)) for _, b in found)
+    assert doc["groups"] and not check.covered(found, doc["groups"])
+    # the check sees it when a block is put there by hand
+    ctx, doc = run(faces=(), vf=COUNTER, edits=[{"t": 0.5, "place": [0.5, 0.4]}])
+    assert check.covered(st.text_under(ctx, doc), doc["groups"])
+
+
+def test_the_light_comes_back_in_a_long_pause_and_never_pumps():
+    fps = 30.0
+    rows = [{"f0": 60, "f1": 120}, {"f0": 145, "f1": 200}, {"f0": 320, "f1": 380}]
+    sc = st.Scene(0, 500, [])
+    deep = np.array([st.depth_at(sc, rows, f, fps) for f in range(500)])
+    for r in rows:
+        assert (deep[r["f0"] : r["f1"]] == 1).all()  # all of it behind the words
+    assert (deep[120:145] == 1).all()  # a short pause: nothing moves
+    assert deep[250:270].min() < 0.05 and deep[0] < 0.05 and deep[-1] < 0.05
+    assert np.abs(np.diff(deep)).max() < 0.07  # slowly, both ways
+    near = [{"f0": 0, "f1": 60}, {"f0": 60 + 38, "f1": 150}]  # just over the shortest pause: it hardly moves
+    assert min(st.depth_at(st.Scene(0, 150, []), near, f, fps) for f in range(150)) > 0.9
+
+
+def test_the_room_stays_visible_in_the_shade(run):
+    _, doc = run()
+    assert doc["scenes"][0]["dark"] < 0.95 and doc["scenes"][0]["contrast"] >= st.CONTRAST
 
 
 @pytest.mark.e2e

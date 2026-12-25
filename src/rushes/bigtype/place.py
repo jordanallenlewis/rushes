@@ -84,12 +84,17 @@ def frame_for(face: Sequence[float], side: int, tall: bool, aspect: float, max_z
 
 
 def falloff(w: int, h: int, face: Sequence[float] | None, side: int, tall: bool, view: View, soft: bool) -> np.ndarray:
+    """The slope of light beside a speaker and the picture's own border, together (`slope`, `border`)."""
+    if face is None:
+        return np.zeros((h, w), np.float32)
+    return np.maximum(slope(w, h, face, side, tall, view, soft), border(w, h, face, view))
+
+
+def slope(w: int, h: int, face: Sequence[float], side: int, tall: bool, view: View, soft: bool) -> np.ndarray:
     """How dark each pixel becomes, 0..1 (times the style's darkness), before the cut-out is taken out of it. ``face``
     is where it stands in the frame. ``soft``: there is a cut-out, so the dark may start right behind the head."""
     x = (np.arange(w, dtype=np.float32) + 0.5) / w
     y = (np.arange(h, dtype=np.float32) + 0.5) / h
-    if face is None:
-        return np.zeros((h, w), np.float32)
     fx, fy, fw, fh = face
     if tall:
         # behind the head the slope may start as low as the mouth; without a cut-out it ends above the hair
@@ -103,7 +108,15 @@ def falloff(w: int, h: int, face: Sequence[float] | None, side: int, tall: bool,
         # the light reaches a little further at shoulder height: a straight edge reads as a panel
         bend = 0.07 * np.sin(np.clip(y, 0, 1) * math.pi * 0.9 + 0.25)
         out = fall((far[None, :] + 0.035 - bend[:, None]) / 0.36)
-    # past the picture's edge there is nothing to show: dark before it is reached, but never on the face
+    return out.astype(np.float32)
+
+
+def border(w: int, h: int, face: Sequence[float], view: View) -> np.ndarray:
+    """Past the picture's edge there is nothing to show: dark before it is reached, but never on the face."""
+    x = (np.arange(w, dtype=np.float32) + 0.5) / w
+    y = (np.arange(h, dtype=np.float32) + 0.5) / h
+    fx, fy, fw, fh = face
+    out = np.zeros((h, w), np.float32)
     px, py = view.x + x / view.s, view.y + y / view.s
     x0, x1, y0, y1 = view.x + fx / view.s, view.x + (fx + fw) / view.s, view.y + fy / view.s, view.y + (fy + fh) / view.s
     for past, room, axis in ((px, x0, 1), (1 - px, 1 - x1, 1), (py, y0, 0), (1 - py, 1 - y1, 0)):

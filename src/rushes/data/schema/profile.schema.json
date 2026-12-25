@@ -2013,7 +2013,7 @@
        "type": "number",
        "minimum": 0.4,
        "maximum": 0.97,
-       "description": "How deep the shade behind the words is."
+       "description": "How deep the shade behind the words is, at least: it gets deeper where they need it."
       },
       "max_zoom": {
        "type": "number",
