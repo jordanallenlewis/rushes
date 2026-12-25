@@ -121,6 +121,14 @@ def disk_full(e: BaseException) -> bool:
     return False
 
 
+_FULL_RAW = re.compile(rf"\[(?:Errno|WinError) \d+\] (?:{_FULL.pattern})\.?(?:: '[^']*')?", re.I)
+
+
+def in_log(text: str) -> str:
+    """A line of the log as a person reads it: the system's words for a full disk in plain ones, and `fit`."""
+    return fit(_FULL_RAW.sub("the disk is full", text) if "Err" in text else text)
+
+
 def why(e: BaseException) -> str:
     """One error in a line of the log: the plain sentence when there is one."""
     plain = explain(e)

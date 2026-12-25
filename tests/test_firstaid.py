@@ -428,3 +428,12 @@ def test_a_log_file_that_no_longer_fits_is_given_up_quietly(monkeypatch):
     events._write("one line\n")
     gc.collect()
     assert events._work is None and ignored == []
+
+
+@pytest.mark.parametrize("error", [FULL, OSError("[WinError 112] There is not enough space on the disk: 'C:\\\\x'")])
+def test_a_line_of_the_log_has_no_system_code_for_a_full_disk(error, monkeypatch, capsys):
+    from rushes import util
+
+    monkeypatch.setattr(util, "QUIET", False)
+    util.log(f"ingest: not kept in the take store ({error})")
+    assert capsys.readouterr().err.rstrip().endswith("ingest: not kept in the take store (the disk is full)")

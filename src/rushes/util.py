@@ -94,9 +94,9 @@ def find_deep_filter() -> str | None:
 
 def log(*a: Any) -> None:
     if not QUIET:
-        from .firstaid import fit  # noqa: PLC0415 - it needs this module
+        from .firstaid import in_log  # noqa: PLC0415 - it needs this module
 
-        a = tuple(fit(x) if isinstance(x, str) else x for x in a)
+        a = tuple(in_log(x) if isinstance(x, str) else x for x in a)
         print(f"[{time.strftime('%H:%M:%S')}]", *a, file=sys.stderr, flush=True)
 
 
