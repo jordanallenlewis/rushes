@@ -373,10 +373,11 @@ def test_a_row_is_marked_under_its_whole_name():
 def test_the_small_words_are_these_and_no_others():
     """A word more in this list is a word that is left out in silence: ask what it could mean before you add one."""
     assert " ".join(sorted(wish.SMALL)) == (
-        "a also an and are as at be can chart charts could create diagram display draw drawing drawn draws for from give graph graphs here "
-        "i in is it its let make makes me my of on our picture please plot see show showing shown shows thanks that the them then there these they this those us use using was we were will with you your"
+        "a also an and are as at be can chart charts could create diagram display draw drawing drawn draws for from give graph graphs here i in is it its "
+        "let make makes me my of on our picture please plot see show showing shown shows thanks that the them there these they this those us use using was "
+        "we were with you your"
     )
-    assert " ".join(sorted(wish.SMALL_IN_MARK)) == "a also an and at for in of on please that the then with"
+    assert " ".join(sorted(wish.SMALL_IN_MARK)) == "a also an and at for in of on please that the with"
 
 
 MORE = {
@@ -502,3 +503,58 @@ def test_a_mark_and_a_stretch_side_by_side():
     assert doc["from"] == "2000" and len(marks) == 1
     assert read("weeks_by_number", "cases, mark week 20, source NASA")[1] == [{"x": "20"}]
     assert read("people", "births only, source NASA")[0]["y"] == ["births"]
+
+
+LAST = {
+    "climate": "month,rain (mm),temperature (\u00b0C)\nJan,80,2\nApr,40,9\nJul,10,23\nNov,90,6\n",
+    "names": "month,rain\nJan,80\nFeb,40\nMar,10\nApr,90\n",
+    "floors": "floor,people\n1,30\n2,12\n3,44\n4,21\n",
+    "lakes": "lake,area,depth\nBaikal,31722,1642\nSuperior,82100,406\nVictoria,68870,81\n",
+    "strong": "year,latitude,longitude,magnitude,depth,place\n1960,1,1,9.5,10,Chile\n2004,2,2,9.1,30,Sumatra\n2013,3,3,8.3,600,Okhotsk\n",
+    "letters": "year,a,b\n2001,1,2\n2002,2,5\n2003,3,4\n",
+    "shop": "product,sales\nBars,3\nLines,4\nCards,5\n",
+}  # fmt: skip
+TABLES |= LAST
+
+
+@pytest.mark.parametrize(
+    "name, text",
+    [
+        ("climate", "rain as bars, mark the hottest"), ("climate", "rain as bars, mark the coldest month"), ("floors", "people by floor, mark the highest floor"),
+        ("floors", "people per floor, mark 3 floors"), ("lakes", "depth by lake, mark the largest lake"), ("lakes", "depth by lake, mark the smallest lake"),
+        ("people", "births since 1995 and deaths until 2010"), ("people", "births (since 2000), deaths (until 2010)"), ("people", "births before 2005 and deaths after 1995"),
+        ("people", "births since 2000; deaths"), ("strong", "depth on a map, mark the strongest"), ("letters", "b, as a line"), ("shop", "sales of lines"), ("shop", "sales of Bars"),
+        ("people", "show births, then deaths"), ("years", "rain as it will be"),
+    ],
+)  # fmt: skip
+def test_what_the_last_reader_found_is_asked_about(name, text):
+    assert read(name, f"{text}, source NASA") is None
+
+
+@pytest.mark.parametrize(
+    "file, column, text",
+    [
+        ("sales", "cost", "sales as bars"),
+        ("temperature", "rain", "temperature"),
+        ("growth", "sales", "show growth"),
+        ("weekly", "visitors", "weekly visitors"),
+    ],
+)
+def test_the_name_of_the_file_is_no_other_column(file, column, text):
+    days = "".join(f"2021-01-{d:02d},{d}\n" for d in range(1, 20))
+    with pytest.raises(ValueError):
+        wish.read(f"{text}, source NASA", T.parse(f"{file}.csv", f"date,{column}\n{days}".encode()))
+
+
+def test_plain_requests_are_drawn():
+    for text, marks in (
+        ("rain by month as bars", []), ("rain per month, mark the highest month", ["Apr"]), ("monthly rain as bars, mark Feb", ["Feb"]), ("rain as bars, then mark the first month", ["Jan"]),
+    ):  # fmt: skip
+        got = read("names", f"{text}, source NASA")
+        assert got and [m["x"] for m in got[1]] == marks, text
+    assert [m["x"] for m in read("climate", "temperature as bars, mark the hottest and the coldest month, source NASA")[1]] == [
+        "Jul",
+        "Jan",
+    ]
+    assert [m["x"] for m in read("floors", "people by floor, mark floor 3 and the lowest value, source NASA")[1]] == ["3", "2"]
+    assert [m["name"] for m in read("strong", "a map of the magnitude, mark the strongest, source USGS")[1]] == ["Chile"]
