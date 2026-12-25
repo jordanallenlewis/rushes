@@ -1,8 +1,10 @@
 """What the terms of a found picture allow (#1100)."""
 
+import time
+
 import pytest
 
-from rushes.footage import terms
+from rushes.footage import stretch, terms
 
 CC = "https://creativecommons.org/licenses/"
 
@@ -118,6 +120,14 @@ def test_terms_come_back_from_their_id_alone():
     assert named["credit"] and terms.whole({"id": named["id"], "note": "Say thanks."}) == named
     for bad in ("CC-BY-NC-4.0", "CC-BY-SA-3.0-DE", "CC-BY-9.0", "CC-BY-4.0-DE", "", None, 7, ["CC0-1.0"]):
         assert terms.whole({"id": bad}) is None
+
+
+def test_text_of_many_open_brackets_is_read_at_once():
+    """Once this took a time that grew with the square of the length, and held every other thread up."""
+    began = time.process_time()
+    assert terms.plain("<" * 100_000 + "Jane") == "Jane"
+    assert stretch.captions("00:01.000 --> 00:02.000\n" + "<" * 100_000 + "<i>Jane</i>")[0][2].endswith("Jane")
+    assert time.process_time() - began < 1
 
 
 def test_text_that_cannot_be_written_is_cleaned():

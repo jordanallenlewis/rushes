@@ -53,7 +53,7 @@ def plain(value: Any, most: int = 200) -> str:
     """Text of a library as one line without markup: it is shown, written into files and into a description."""
     if isinstance(value, (list, tuple)):
         value = ", ".join(str(v) for v in value if v)
-    text = html.unescape(re.sub(r"<[^>]*>", " ", str(value or "")))
+    text = html.unescape(re.sub(r"<[^<>]*>", " ", str(value or "")))
     text = re.sub(r"[<>\x00-\x1f\x7f-\x9f\u061c\u200b-\u200f\u2028-\u202e\u2066-\u2069\ud800-\udfff\ufeff]", " ", text)
     text = " ".join(text.split())
     return text if len(text) <= most else text[: most - 1].rsplit(" ", 1)[0] + "…"

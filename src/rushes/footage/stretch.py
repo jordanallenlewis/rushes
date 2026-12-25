@@ -57,7 +57,7 @@ def captions(text: str) -> list[tuple[float, float, str]]:
         m = re.search(rf"{clock}\s*-->\s*{clock}[^\n]*\n(.*)", block, re.S)
         if m:
             a, b = (int(m[i] or 0) * 3600 + int(m[i + 1]) * 60 + int(m[i + 2]) + int(m[i + 3]) / 1000 for i in (1, 5))
-            rows.append((a, b, re.sub(r"<[^>]*>", "", m[9])))
+            rows.append((a, b, re.sub(r"<[^<>]*>", "", m[9])))
     return rows
 
 
