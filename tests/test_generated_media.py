@@ -923,12 +923,15 @@ def test_a_copy_of_generated_media_keeps_its_mark(tmp_path, capability):
         assert (said.found, said.unsure) == want[capability]
 
 
+@ffmpeg_only
 def test_signed_content_credentials_of_a_generated_clip_are_kept(tmp_path):
     from rushes import generate as G
+    from tests.test_generate_wangp import _ff
 
     source = tmp_path / "in.mp4"
     box = lambda kind, data: (8 + len(data)).to_bytes(4, "big") + kind + data  # noqa: E731
-    source.write_bytes(box(b"ftyp", b"isom") + box(b"mdat", b"x" * 40) + box(b"uuid", G.C2PA + b"signed"))
+    _ff("-f", "lavfi", "-i", "testsrc=s=64x64:r=10:d=1", source)
+    source.write_bytes(source.read_bytes() + box(b"uuid", G.C2PA + b"signed"))
     assert G._signed(source)
     G._normalise_media(source, tmp_path / "out.mp4", G.Capability.VIDEO_CLIP)
     assert (tmp_path / "out.mp4").read_bytes() == source.read_bytes()
