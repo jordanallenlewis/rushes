@@ -679,7 +679,7 @@ def test_edge_heal_only_changes_failed_bounds(ctx_factory, start, end, expected)
     assert _edge_heal(r) == expected
 
 
-@pytest.mark.parametrize("restart", ["cut", "audio"])
+@pytest.mark.parametrize("restart", ["cut", "audio", "speech"])
 def test_hands_off_qa_retries_its_edge_repair_once(ctx_factory, monkeypatch, restart):
     from rushes import pipeline
 
@@ -689,18 +689,21 @@ def test_hands_off_qa_retries_its_edge_repair_once(ctx_factory, monkeypatch, res
     def fake_run(c, start, stop, force, only, *, force_audio=False):  # noqa: ANN001
         calls.append((start, stop, force, only))
         if len(calls) == 1:
-            c._shared["qa_heal"] = {"edges": {"min_lead_s": 0.14}} if restart == "cut" else {"audio": True}
+            speech = {"speech": [{"move": [2.5, 2.9], "side": "end"}]}  # a cut the finished video was heard to clip
+            c._shared["qa_heal"] = {"cut": {"edges": {"min_lead_s": 0.14}}, "audio": {"audio": True}, "speech": speech}[restart]
             return False
         assert force_audio == (restart == "audio")
         if restart == "cut":
             assert json.loads(c.w("qa-heal.json").read_text())["edges"]["min_lead_s"] == 0.14
+        elif restart == "speech":
+            assert json.loads(c.w("qa-heal.json").read_text())["speech"][0]["move"] == [2.5, 2.9]
         else:
             assert not c.w("qa-heal.json").exists()
         return True
 
     monkeypatch.setattr(pipeline, "_run", fake_run)
     assert pipeline.run(ctx, only=["qa"])
-    assert calls == [(None, None, False, ["qa"]), (restart, "qa", False, None)]
+    assert calls == [(None, None, False, ["qa"]), ("audio" if restart == "audio" else "cut", "qa", False, None)]
 
 
 def _silent_dup_ctx(tmp_path):

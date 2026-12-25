@@ -250,6 +250,85 @@ def test_a_word_whose_sound_is_gone_is_found_although_the_recogniser_guesses_it(
     assert c.judge(found, c.said(), alone=[(alone[0], [[1.1, 1.4, "whole"]])]) == []
 
 
+@pytest.mark.parametrize("off", [100.0, 45.0])
+@pytest.mark.parametrize(("a", "b"), [(230, 450), (0, 230), (0, 375)])
+def test_a_whole_part_without_its_voice_is_one_finding(a, b, off):
+    """An evenly silent part looks normal beside itself: it is held against the rest of the video."""
+    heard = cut_of(level([(a, b) for _, a, b in TAKE]), CLEAN) + 6.0  # the master is louder than the recording
+    heard[a:b] -= off
+    c = Case(CLEAN, heard=heard)
+    found = c.screen()
+    assert found and {f["kind"] for f in found} == {"lost"} and L.slipped(c.sound, 0.1) == []
+    mute = [w["w"] for w in c.planned if a <= w["t0"] * 100 and w["t1"] * 100 <= b]
+    _, alone, _ = L.doubts(found, c.sound, c.planned, [((0.0, c.end), c.said())])
+    rows = c.judge(found, c.said(drop=mute), alone=[(span, []) for span in alone])
+    assert " ".join(r["words"] for r in rows) == " ".join(mute)
+    assert len(rows) == 1  # one line, not one for each word
+
+
+def test_a_removed_word_that_the_video_does_not_play_is_no_finding():
+    ps = pieces((0.8, 4.2), (4.8, 7.0))
+    heard = cut_of(level([(a, b) for _, a, b in TAKE]), ps)
+    assert {f["kind"] for f in Case(ps, left_out={5}, heard=heard).screen()} == {"extra"}
+    heard[275:315] = -120.0  # "um" is in the recording, and silent in the video
+    assert Case(ps, left_out={5}, heard=heard).screen() == []
+
+
+def test_a_silent_part_under_music_is_one_finding():
+    rng = np.random.default_rng(2)
+    heard = cut_of(level([(a, b) for _, a, b in TAKE]), CLEAN)
+    heard[230:] = -120.0
+    music = np.repeat(rng.uniform(-60.0, -36.0, 90), 5)  # now and then nearly as loud as a quiet voice
+    c = Case(CLEAN, heard=np.maximum(heard, music))
+    found = c.screen()
+    _, alone, _ = L.doubts(found, c.sound, c.planned, [((0.0, c.end), c.said())])
+    (row,) = c.judge(found, c.said(drop=("after", "then", "we", "go", "home")), alone=[(s, []) for s in alone])
+    assert row["words"] == "after then we go home"
+
+
+def test_sound_that_stops_before_the_video_ends_is_found():
+    c = Case(CLEAN, heard=cut_of(level([(a, b) for _, a, b in TAKE]), CLEAN)[:300])
+    (f,) = c.screen()
+    assert f["kind"] == "lost" and [c.planned[k]["w"] for k in f["ks"]] == ["then", "we", "go", "home"]
+    assert L.windows([f], c.sound)[-1][1] == pytest.approx(4.5)
+
+
+def test_a_part_at_another_level_is_no_finding():
+    heard = cut_of(level([(a, b) for _, a, b in TAKE]), CLEAN)
+    heard[230:] -= 12.0  # a second speaker, or the levelling
+    assert Case(CLEAN, heard=heard).screen() == []
+
+
+def test_a_silent_part_beside_speech_is_not_called_late():
+    # half a second of speech right beside a short silent part would fit it, shifted
+    rng = np.random.default_rng(5)
+    src = np.repeat(rng.choice([LOUD, -26.0, -35.0, QUIET], 160), 5)
+    src[400:500] = src[300:400]  # the same words again
+    ps = pieces((0.0, 4.0), (4.0, 5.0), (6.0, 8.0))
+    heard = cut_of(src, ps)
+    heard[400:500] = -120.0
+    sound = L.Sound(src, heard, ps)
+    assert L.slipped(sound, 0.1) == []
+
+
+@pytest.mark.parametrize("short", [0, 1, 3])
+@pytest.mark.parametrize("frames", range(60, 90, 3))
+def test_the_last_word_cut_off_is_reported_for_every_length(frames, short):
+    """The end of the video lies between two steps of 10 ms, and its sound may be a moment shorter than its picture."""
+    end = 0.8 + frames / 30  # 2.8 .. 3.77: always inside the last word
+    rows = [*TAKE[:4], ("sentence", 2.3, end - 0.02)]
+    src = level([(a, b) for _, a, b in TAKE[:4]] + [(2.3, 4.5)])
+    ps = pieces((0.8, end))
+    c = Case(ps, rows, src=src, heard=cut_of(src, ps)[: round((end - 0.8) * 100) - short])
+    found = [f for f in c.screen() if f["kind"] == "cut"]
+    assert [f["side"] for f in found] == ["end"]
+    (span,) = L.windows(found, c.sound)
+    said = [w for w in c.said() if w[2] != "sentence"]
+    take = [((0.0, 8.0), [[1.9, 2.2, "whole"], [2.3, 4.4, "sentence"]])]
+    rows = L.judge(found, c.sound, c.planned, [], [(span, said)], take)
+    assert [r["words"] for r in rows if r["kind"] == "cut_off"] == ["sentence"]
+
+
 def test_a_caption_with_other_words_is_found_and_a_spelling_is_not():
     c = Case(CLEAN)
     cue = lambda text: [{"t0": 0.2, "t1": 2.1, "text": text}]  # noqa: E731
@@ -259,6 +338,16 @@ def test_a_caption_with_other_words_is_found_and_a_spelling_is_not():
     assert c.judge(wrong, c.said(put={3: "yellow banana"}, drop=("whole", "sentence"))) == []  # the voice does say it
     for fine in ("We keep the whole sentence.", "keep the sentence", "We keep the hole sentence"):
         assert c.screen(cue(fine)) == [], fine
+
+
+def test_captions_without_spaces_are_compared_too():
+    # a caption line has no spaces, the transcript has them between its words
+    rows = [("今天", 1.0, 1.4), ("我们", 1.5, 1.9), ("学习", 2.0, 2.4), ("做饭。", 2.5, 2.9)]
+    c = Case(pieces((0.8, 3.1)), rows, src=level([(a, b) for _, a, b in rows]))
+    cue = lambda text: [{"t0": 0.1, "t1": 2.2, "text": text}]  # noqa: E731
+    assert c.screen(cue("今天我们学习做饭")) == []
+    (row,) = c.judge(c.screen(cue("今天我们学习游泳")), c.said())
+    assert L.line(row).endswith('the caption says "游泳", the voice says "做饭".')
 
 
 def test_sound_that_slips_is_named_once_from_where_it_starts():
@@ -331,6 +420,22 @@ def test_a_fault_fails_the_check_in_plain_words_and_asks_for_the_repair(ctx_fact
     assert check["sentence"] in explain("master_speech", qa.speech_facts(r.info))[0]
 
 
+@pytest.mark.parametrize("kind", ["twice", "removed"])
+def test_words_a_person_put_back_are_no_fault(ctx_factory, monkeypatch, kind):
+    """The check found "home" said twice and took it out; the person wants it in. The run does not fail over that."""
+    from rushes.pipeline import load_stages
+
+    row = {"kind": kind, "t": 4.0, "t1": 4.4, "words": "home", "src": (6.5, 6.9)}
+    fix = {"kind": kind, "t": 4.0, "words": "home", "out": [6.46, 6.94]}
+    ctx = ctx_factory()
+    for spans, passes in (["main:6400-7000"], True), (["main:6400-6600"], False), ([], False):
+        (ctx.take / "edits.json").write_text(json.dumps({"schema": "rushes.edits/2", "keep_spans": spans}))
+        r = _qa(lambda: ctx, monkeypatch, findings=[row], repairs=[fix])
+        assert r.gates["master_speech"] is passes and ("speech_heal" in r.info) is not passes
+        assert len(r.info["master_speech"]["put_back"]) == (1 if passes else 0)
+    assert "keep_spans" in load_stages()["qa"].edits  # else the last verdict stays when the person decides
+
+
 def test_a_wrong_caption_is_a_warning(ctx_factory, monkeypatch):
     row = {"kind": "caption", "t": 0.2, "t1": 2.0, "words": "yellow banana", "voice": "whole sentence"}
     r = _qa(ctx_factory, monkeypatch, findings=[row])
@@ -380,6 +485,33 @@ def test_a_later_repair_keeps_the_cuts_moved_before(ctx_factory):
     other = FIX | {"words": "home"}
     assert pipeline._with_moved_cuts(ctx, {"speech": [other]}) == {"edges": {"min_lead_s": 0.2}, "speech": [FIX, other]}
     assert pipeline._with_moved_cuts(ctx, {"edges": {"min_tail_s": 0.4}}) == {"edges": {"min_tail_s": 0.4}, "speech": [FIX]}
+    card = {"overlays": {"card-1": {"tail_frames": 3}}}
+    assert pipeline._with_moved_cuts(ctx, card) == {"edges": {"min_lead_s": 0.2}, "speech": [FIX], **card}
+    ctx.w("qa-heal.json").write_text(json.dumps(card))
+    assert pipeline._with_moved_cuts(ctx, {"speech": [FIX]}) == {"speech": [FIX], **card}
+    two = {"overlays": {"card-2": {"tail_frames": 1}}}
+    assert pipeline._with_moved_cuts(ctx, two) == {"overlays": {**card["overlays"], **two["overlays"]}}
+
+
+@pytest.mark.parametrize("signoff", [False, True])
+def test_the_check_hands_its_repair_to_the_run(ctx_factory, monkeypatch, signoff):
+    from rushes.pipeline import StageFailed
+
+    ctx = ctx_factory(**{"review.signoff": signoff, "qa.contact_sheet": False, "render.width": 640, "render.height": 360})
+
+    def heard(r):
+        r.gates["master_speech"] = False
+        r._arts |= {"work/edl.json": {"fps": 30.0, "pieces": CLEAN}, "out/master.json": {}}
+        r.info |= {"speech_heal": [FIX], "master_speech": {"lines": ["x"], "found": []}}
+
+    monkeypatch.setattr(qa, "GATE_FAMILIES", [heard])
+    monkeypatch.setattr(qa, "probe", lambda f: {"format": {"duration": 4.5}})
+    monkeypatch.setattr(qa, "_engines", lambda r: {})
+    monkeypatch.setattr(qa, "write_artifact", lambda *a: None)
+    ctx.o("x").parent.mkdir(parents=True, exist_ok=True)
+    with pytest.raises(StageFailed):
+        qa.qa(ctx)
+    assert ctx._shared.get("qa_heal") == (None if signoff else {"speech": [FIX]})  # with a sign-off nothing is changed
 
 
 def test_a_model_that_is_not_here_is_not_fetched_for_the_check(ctx_factory, monkeypatch, tmp_path):
@@ -389,6 +521,74 @@ def test_a_model_that_is_not_here_is_not_fetched_for_the_check(ctx_factory, monk
     ctx = ctx_factory()
     assert SC.reader(ctx, fetch=False)[0] is None
     assert SC.reader(ctx, fetch=True)[0] == "faster-whisper"
+
+
+def _stub_engine(ctx, monkeypatch, tmp_path, code):
+    """whisper.cpp picked by the profile, as a program that ends with ``code``."""
+    stub, model = tmp_path / "whisper-cli", tmp_path / "ggml-small.en.bin"
+    stub.write_text(f"#!/bin/sh\n{code}\n")
+    stub.chmod(0o755)
+    model.write_bytes(b"x")
+    monkeypatch.setenv("RUSHES_WHISPER_BIN", str(stub))
+    monkeypatch.setenv("RUSHES_WHISPER_MODEL", str(model))
+
+
+def _broken_edit(ctx):
+    """A recording and a finished video on disk, with a cut through "sentence"."""
+    import soundfile as sf
+
+    c = clipped()
+    ctx.work.mkdir(parents=True, exist_ok=True)
+    rng = np.random.default_rng(1)
+    tone = lambda env: np.repeat(10 ** (env / 20), 480) * rng.standard_normal(480 * len(env))  # noqa: E731
+    sf.write(str(ctx.w("voice.wav")), tone(c.src), 48000)
+    master = ctx.w("heard.wav")
+    sf.write(str(master), tone(c.sound.heard), 48000)
+    rows = words()
+    rows[4]["t1"] = 2.5
+    return master, {"fps": 30.0, "out_fps": 30.0, "pieces": c.ps}, rows
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the stub is a shell script")
+@pytest.mark.parametrize("Q", [{"listen": True}, {"listen": True, "retranscribe": True}])
+@pytest.mark.parametrize("own_sound", [True, False])
+@pytest.mark.parametrize("code", ["exit 3", "exit 0"])  # it fails, or ends well and writes nothing
+def test_a_failing_speech_engine_is_a_note_and_not_the_end_of_the_run(ctx_factory, monkeypatch, tmp_path, Q, own_sound, code):
+    ctx = ctx_factory(**{"transcribe.engine": "whisper.cpp"})
+    _stub_engine(ctx, monkeypatch, tmp_path, code)
+    master, edl, rows = _broken_edit(ctx)
+    if not own_sound:
+        ctx.w("voice.wav").unlink()
+    r = qa.QARun(ctx=ctx, Q=Q, master=master, probe={})
+    r._arts.update({"work/edl.json": edl, "work/words.json": rows, "out/master.json": {}, "work/captions.json": {}})
+    qa.master_speech_family(r)
+    assert r.gates == ({"sound_in_place": True} if own_sound else {})  # what the sound says stays; no word is judged
+    assert r.info["master_speech"]["state"] == "skipped"
+    (note,) = r.notices
+    if own_sound or "retranscribe" in Q:
+        assert note == "master_speech: skipped, the speech engine whisper.cpp failed" + (" (exit code 3)" if "3" in code else "")
+    else:
+        assert note == "master_speech: skipped, the recording's own sound (work/voice.wav) is not there to compare with"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="signals")
+def test_a_run_that_is_stopped_is_not_taken_for_a_failing_engine(ctx_factory):
+    import subprocess
+
+    ctx = ctx_factory()
+
+    def ends(code):
+        with SC.engine_guard(ctx, "whisper.cpp"):
+            raise subprocess.CalledProcessError(code, ["whisper-cli"])
+
+    for code in (-2, -15):
+        with pytest.raises(subprocess.CalledProcessError):
+            ends(code)
+    with pytest.raises(SC.EngineFailed, match="exit code -9"):  # out of memory
+        ends(-9)
+    ctx._shared["cancelled"] = True  # Rushes ends the programs of a stopped run the same way
+    with pytest.raises(subprocess.CalledProcessError):
+        ends(-9)
 
 
 # ------------------------------------------------------------------------------------------------ a real voice

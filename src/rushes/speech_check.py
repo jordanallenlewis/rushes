@@ -10,6 +10,8 @@ is pure: words in edit (output) time on both sides, lined up token by token (``d
 Invariants:
 - Both edges of one join share a line. Test: tests/test_master_speech.py::test_both_clipped_edges_share_one_line
 - A planned word right at a join that is not heard fails. Test: tests/test_master_speech.py::test_a_clipped_first_word_after_a_join_is_flagged
+- A speech engine that fails is a note, and what the sound says stays.
+  Test: tests/test_listen.py::test_a_failing_speech_engine_is_a_note_and_not_the_end_of_the_run
 - Heard words that match words the plan removed fail. Test: tests/test_master_speech.py::test_a_kept_false_start_is_flagged
 """
 
@@ -20,8 +22,10 @@ import itertools
 import math
 import os
 import re
+import subprocess
 import time
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +33,7 @@ import numpy as np
 
 from . import listen
 from .timeline import from_dicts, words_in_pieces
+from .util import log
 
 JOIN_WINDOW_S = 0.6  # a planned word this close to a join is "at" it (a clipped word sits right on the cut)
 
@@ -162,6 +167,28 @@ def speech_engine(ctx) -> str | None:  # noqa: ANN001
     return eng if eng in ("whisper.cpp", "faster-whisper") else None
 
 
+class EngineFailed(Exception):
+    """The speech engine did not give a reading. The text says so in plain words."""
+
+
+@contextmanager
+def engine_guard(ctx, eng: str) -> Iterator[None]:  # noqa: ANN001
+    """A failing speech engine is a check that was not made, never the end of a run. A run that is being stopped
+    (Ctrl+C reaches the engine too, or Rushes ends it) stays stopped."""
+    from .pipeline import cancelled  # noqa: PLC0415
+
+    try:
+        yield
+    except Exception as e:  # noqa: BLE001 - whatever an engine, its model or its driver may raise
+        code = e.returncode if isinstance(e, subprocess.CalledProcessError) else None
+        if cancelled(ctx) or code in (-2, -15, 0xC000013A):  # SIGINT, SIGTERM, Ctrl+C on Windows
+            raise
+        said = e.stderr if code is not None else str(e)
+        said = said.decode("utf-8", "replace") if isinstance(said, bytes) else str(said or "")
+        log(f"qa: the speech engine {eng} failed: {type(e).__name__}: {' '.join(said.split())[-300:]}")
+        raise EngineFailed(f"the speech engine {eng} failed" + (f" (exit code {code})" if code is not None else "")) from e
+
+
 def transcribe_master(ctx, master: Path, eng: str, span: tuple[float, float] | None = None) -> list[list]:  # noqa: ANN001
     """The master's speech as ``[[t0, t1, w]]`` in master time, from its own audio (16 kHz mono). ``span``: only these
     seconds of it."""
@@ -174,10 +201,12 @@ def transcribe_master(ctx, master: Path, eng: str, span: tuple[float, float] | N
     try:
         prompt = T.verbatim_prompt(ctx)
         context = prompt or T.style_prompt(ctx)  # as the take was read
-        if eng == "whisper.cpp":
-            words = T.whisper_cpp(ctx, wav, prompt, context=context, dtw=True, stem="qa_whisper")
-        else:
-            words = T.join_words(T.faster_whisper(ctx, wav, prompt, context=context))
+        with engine_guard(ctx, eng):
+            if eng == "whisper.cpp":
+                ctx.w("qa_whisper.json").unlink(missing_ok=True)  # never an earlier reading for this one
+                words = T.whisper_cpp(ctx, wav, prompt, context=context, dtw=True, stem="qa_whisper")
+            else:
+                words = T.join_words(T.faster_whisper(ctx, wav, prompt, context=context))
     finally:
         wav.unlink(missing_ok=True)
     return [[float(w["t0"]) + start, float(w["t1"]) + start, str(w["w"])] for w in sorted(words, key=lambda w: w["t0"])]
@@ -244,20 +273,24 @@ def _read(ctx, eng: str, wav: Path, spans: list[tuple[float, float]]) -> list[tu
 
     if not spans:
         return []
-    rate = sf.info(str(wav)).samplerate
-    parts = []
+    have = sf.info(str(wav))
+    rate, parts = have.samplerate, []
     for a, b in spans:
-        x, _ = sf.read(str(wav), start=max(0, round(a * rate)), frames=round((b - a) * rate), dtype="float32", always_2d=True)
-        parts.append((resample_poly(x.mean(axis=1), 16000, rate).astype(np.float32), [(0.0, b - a)]))
+        at, n = min(have.frames, max(0, round(a * rate))), max(1, round((b - a) * rate))
+        x, _ = sf.read(str(wav), start=at, frames=n, dtype="float32", always_2d=True)
+        x = np.pad(x.mean(axis=1), (0, n - len(x)))  # the sound may end before the picture
+        parts.append((resample_poly(x, 16000, rate).astype(np.float32), [(0.0, b - a)]))
     pcm, rows = pack(parts)
     out = ctx.w("qa_speech16.wav")
     sf.write(str(out), pcm, 16000, subtype="PCM_16")
     try:
         context = T.verbatim_prompt(ctx) or T.style_prompt(ctx)  # as the take was read
-        if eng == "whisper.cpp":
-            words = T.whisper_cpp(ctx, out, None, context=context, dtw=True, stem="qa_whisper")
-        else:
-            words = T.join_words(T.faster_whisper(ctx, out, None, context=context, quick=True))
+        with engine_guard(ctx, eng):
+            if eng == "whisper.cpp":
+                ctx.w("qa_whisper.json").unlink(missing_ok=True)  # never an earlier reading for this one
+                words = T.whisper_cpp(ctx, out, None, context=context, dtw=True, stem="qa_whisper")
+            else:
+                words = T.join_words(T.faster_whisper(ctx, out, None, context=context, quick=True))
     finally:
         out.unlink(missing_ok=True)
     at = [(row[0][0], span) for row, span in zip(rows, spans, strict=True)]
@@ -323,11 +356,19 @@ def listen_again(
         out["slipped"] = listen.slipped(sound, limit_s)
         eng, why = reader(ctx, fetch=everything) if found or everything else (None, "")
         if eng:
-            spans = [(0.0, end * listen.HOP)] if everything else listen.windows(found, sound)
-            video = _read(ctx, eng, wav, spans)
-            again = listen.doubts(found, sound, planned, video)
-            # one reading each: heard together, a recogniser fills a gap in one with the words of the other
-            second = [_read(ctx, eng, path, part) for path, part in zip((voice, wav, voice), again, strict=True)]
+            spans = [(0.0, sound.end)] if everything else listen.windows(found, sound)
+            try:
+                video = _read(ctx, eng, wav, spans)
+                again = listen.doubts(found, sound, planned, video)
+                # one reading each: heard together, a recogniser fills a gap in one with the words of the other
+                second = [_read(ctx, eng, path, part) for path, part in zip((voice, wav, voice), again, strict=True)]
+            except EngineFailed as e:  # what the sound says stays
+                return out | {
+                    "state": "skipped",
+                    "why": str(e),
+                    "seconds": round(time.monotonic() - began, 2),
+                    "planned": planned,
+                }
             out["findings"] = listen.judge(found, sound, planned, removed, video, *second)
             out["repairs"] = listen.repairs(out["findings"], sound, planned, removed)
             out |= {"state": "read", "engine": eng, "read_s": round(sum(b - a for part in (spans, *again) for a, b in part), 1)}

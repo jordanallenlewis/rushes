@@ -106,7 +106,7 @@ from typing import Any
 import numpy as np
 from PIL import Image
 
-from .. import cold_open, damage
+from .. import cold_open, cut_spans, damage
 from .. import edges as edgelib
 from .. import holds as holdslib
 from .. import pauses as pauselib
@@ -2586,6 +2586,8 @@ def master_speech_family(r: QARun) -> None:
     if got is None:
         if everything:
             _master_speech_by_words(r, words, cues)
+        elif words:
+            _not_heard(r, "the recording's own sound (work/voice.wav) is not there to compare with")
         return
     planned, heard = got.pop("planned"), got.pop("heard", None)
     slipped, rows = got.pop("slipped"), got.pop("findings")
@@ -2598,9 +2600,15 @@ def master_speech_family(r: QARun) -> None:
     if got["state"] == "skipped":
         r.notices.append(f"master_speech: skipped, {got['why']}")
         return
-    said = {(f["kind"], f["t"], f["words"]) for f in fixes}
     for x in rows:
         x["line"] = listen.line(x, offset)
+    back = [x for x in rows if x["kind"] in ("twice", "removed") and _put_back(r, x.get("src"))]
+    rows = [x for x in rows if x not in back]
+    fixes = [
+        f for f in fixes if not any((f["kind"], f["t"], f["words"]) == (x["kind"], round(x["t"], 3), x["words"]) for x in back)
+    ]
+    said = {(f["kind"], f["t"], f["words"]) for f in fixes}
+    for x in rows:
         x["repair"] = (x["kind"], round(x["t"], 3), x["words"]) in said
     wrong = [x for x in rows if x["kind"] in listen.FAULTS]
     shown = [x for x in rows if x["kind"] not in listen.FAULTS]
@@ -2610,6 +2618,7 @@ def master_speech_family(r: QARun) -> None:
     info |= {
         "found": wrong,
         "caption_mismatch": shown,
+        "put_back": [x["line"] for x in back],
         "repairs": fixes,
         "sheets": _join_sheets(r, [x["t"] for x in wrong], offset),
     }
@@ -2620,6 +2629,11 @@ def master_speech_family(r: QARun) -> None:
         r.info["speech_heal"] = fixes
     if heard is not None:
         words_audible_gate(r, got["engine"], planned, heard)
+
+
+def _not_heard(r: QARun, why: str) -> None:
+    r.info["master_speech"] = {"state": "skipped", "why": why}
+    r.notices.append(f"master_speech: skipped, {why}")
 
 
 def _speech_fixes(r: QARun, fixes: list[dict], rows: list[dict]) -> list[dict]:
@@ -2634,6 +2648,14 @@ def _speech_fixes(r: QARun, fixes: list[dict], rows: list[dict]) -> list[dict]:
             r.notices.append(listen.line(m, offset, done=True))
     done = [m.get("move") or m.get("out") for m in made]
     return [f for f in fixes if (f.get("move") or f.get("out")) not in done]
+
+
+def _put_back(r: QARun, src: tuple[float, float] | None) -> bool:
+    """Most of this stretch of the recording was put into the edit by a person in Review: they want to hear it."""
+    if not src or not (r.ctx.take / "edits.json").exists():
+        return False
+    held = sum(max(0.0, min(b, src[1]) - max(a, src[0])) for a, b in cut_spans.seconds(r.ctx.edits(), "keep_spans"))
+    return held >= 0.5 * (src[1] - src[0])
 
 
 def _join_sheets(r: QARun, times: list[float], offset: float) -> list[str]:
@@ -2653,14 +2675,15 @@ def _master_speech_by_words(r: QARun, words: list[dict], captions_cues: list[dic
 
     eng = SC.speech_engine(r.ctx)
     if eng is None:
-        why = 'no speech engine is installed (pip install "rushes[asr]" or whisper.cpp)'
-        r.info["master_speech"] = {"state": "skipped", "why": why}
-        r.notices.append(f"master_speech: skipped, {why}")
-        return
+        return _not_heard(r, 'no speech engine is installed (pip install "rushes[asr]" or whisper.cpp)')
     edl = r.edl
     planned = SC.planned_words(words, edl["pieces"], set(edl.get("trimmed_words") or []))
     offset = master_offset_s(edl, r.master_json)
-    heard = [[t0 - offset, t1 - offset, w] for t0, t1, w in SC.transcribe_master(r.ctx, r.master, eng) if t1 > offset]
+    try:
+        read = SC.transcribe_master(r.ctx, r.master, eng)
+    except SC.EngineFailed as e:
+        return _not_heard(r, str(e))
+    heard = [[t0 - offset, t1 - offset, w] for t0, t1, w in read if t1 > offset]
     # Emphasis cards have exact word times. Running cues carry the displayed text, including overrides.
     captions = []
     for cue in captions_cues:
@@ -2727,7 +2750,10 @@ def words_audible_gate(r: QARun, eng: str, planned: list[dict], heard: list[list
             return SC.transcribe_master(r.ctx, bus, eng, span) if bus.exists() else None
         return SC.transcribe_master(r.ctx, r.master, eng, (span[0] + offset, span[1] + offset))
 
-    ok, info = practice.words_audible(planned, practice.unheard(planned, heard), sounds, read)
+    try:
+        ok, info = practice.words_audible(planned, practice.unheard(planned, heard), sounds, read)
+    except SC.EngineFailed as e:
+        ok, info = None, {"note": str(e)}
     r.info["words_audible"] = info
     if ok is None:
         r.notices.append(f"words_audible: not checked, {info['note']}")
@@ -4952,7 +4978,7 @@ def _uses_asr(ctx: Ctx) -> bool:
 
 @stage(
     "qa",
-    edits=("overlays", "graphics"),
+    edits=("overlays", "graphics", "keep_spans"),
     version=16,
     reads=[
         *("qa", "audio.target_lufs", "render.width", "render.height", "lint", "platforms"),

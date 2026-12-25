@@ -9,12 +9,14 @@ second time (``doubts``): the same words from the uncut recording, or that voice
 a recogniser fills a gap with words it hears a few seconds later. ``judge`` reports what both witnesses agree on, and
 ``repairs`` says where the cut has to go instead (``rushes.moved_cuts`` moves it).
 
-A clean edit has no such place, so it costs no recogniser at all. Everything here is pure: levels are dBFS per 10 ms
+An edit without such a place costs no recogniser at all. Everything here is pure: levels are dBFS per 10 ms
 (``trims.envelope``), times are seconds, in edit time unless a name says ``src``.
 
 Invariants:
 - A finding needs both witnesses. Tests: tests/test_listen.py::test_a_word_the_recogniser_skips_is_no_finding,
   tests/test_listen.py::test_a_cut_through_the_voice_that_is_still_understood_is_no_finding
+- A part without its voice is held against the rest of the video, never against itself.
+  Test: tests/test_listen.py::test_a_whole_part_without_its_voice_is_one_finding
 - A word the recogniser cannot read in the uncut recording either is never called cut off.
   Test: tests/test_listen.py::test_a_word_not_understood_in_the_recording_either_is_no_finding
 """
@@ -61,10 +63,14 @@ Span = tuple[float, float]
 Heard = tuple[Span, list[list]]  # a stretch and the words ``[t0, t1, word]`` read in it
 
 
+_SIGN = "[\u3040-\u30ff\u3400-\u9fff]"  # kana and Chinese characters: written without spaces
+
+
 def tokens(text: str) -> list[str]:
-    """The words of ``text`` as they sound: lower case, no punctuation, numbers in words."""
+    """The words of ``text`` as they sound: lower case, no punctuation, numbers in words. Where a script has no spaces
+    between words, each character stands for itself."""
     out = []
-    for w in str(text).split():
+    for w in re.sub(f"({_SIGN})", r" \1 ", str(text)).split():
         out += [t for t in (re.sub(r"[^\w']", "", x).strip("'") for x in spell_number(w).lower().split()) if t]
     return out
 
@@ -90,6 +96,9 @@ class Sound:
 
     def __init__(self, src: np.ndarray, heard: np.ndarray, pieces: Sequence[dict]):
         self.src, self.heard, self.pieces = np.asarray(src, float), np.asarray(heard, float), list(pieces)
+        last = max((float(p["out1"]) for p in self.pieces), default=0.0)
+        self.heard = np.pad(self.heard, (0, max(0, _i(last) - len(self.heard))), constant_values=-120.0)  # sound that ends early
+        self.end = max(len(self.heard) * HOP, last)  # the video may end between two steps
         self.floor = speech_relative_floor(self.src)
         kept = [self.src[_i(p["src0"]) : _i(p["src1"])] for p in self.pieces]
         kept_all = np.concatenate(kept) if kept else self.src
@@ -99,6 +108,22 @@ class Sound:
             a = _i(p["out0"])
             n = max(0, min(len(x), len(self.want) - a))
             self.want[a : a + n] = x[:n]
+        self._lags: dict[float, float | None] = {}
+        self.full = self.want > max(self.level - LOUD_DB, self.floor + VOICE_DB)  # where a full voice must sound
+        self.usual = 0.0  # how much louder the finished video is than the recording, silent parts left out
+        if self.full.any():
+            there = self.full & (self.heard > self.heard.max() - 2 * LOUD_DB)
+            self.usual = float(np.median((self.heard - self.want)[there if there.any() else self.full]))
+
+    def gain(self, p: dict) -> tuple[float, bool]:
+        """How much louder piece ``p`` is in the finished video, and whether its voice is there at all. A piece may be
+        levelled on its own; one far under the rest of the video is silent, and is held against the rest."""
+        a, b = _i(p["out0"]), min(_i(p["out1"]), len(self.want))
+        full = self.full[a:b]
+        if not full.any():
+            return self.usual, True
+        own = float(np.median((self.heard[a:b] - self.want[a:b])[full]))
+        return (own, True) if own > self.usual - LOST_DB else (self.usual, False)
 
     def limit(self, t_src: float) -> float:
         """The level over which there is a voice at ``t_src`` of the recording."""
@@ -134,8 +159,14 @@ class Sound:
 
     def lag(self, p: dict) -> float | None:
         """How late the sound of piece ``p`` is (s), or None when it cannot be told: too short, or no clear match."""
+        at = float(p["out0"])
+        if at not in self._lags:
+            self._lags[at] = self._lag(p)
+        return self._lags[at]
+
+    def _lag(self, p: dict) -> float | None:
         a, b = _i(p["out0"]), min(_i(p["out1"]), len(self.want))
-        if (b - a) * HOP < MIN_LAG_PIECE_S:
+        if (b - a) * HOP < MIN_LAG_PIECE_S or not self.gain(p)[1]:  # a silent part would fit the speech beside it
             return None
         n = _i(MAX_LAG_S)
         half = (a + b) // 2
@@ -175,6 +206,11 @@ def screen(
     than the plan. ``quiet``: stretches that carry sounds of their own (effects, a sting), never judged by level."""
     ps, found = sound.pieces, []
     over = lambda a, b: any(a < y and x < b for x, y in quiet)  # noqa: E731
+    middle = [(w["t0"] + w["t1"]) / 2 for w in planned]
+    order = sorted(range(len(planned)), key=middle.__getitem__)
+    middle.sort()
+    removed = sorted(removed, key=lambda r: r["t0"])
+    starts, ends = [r["t0"] for r in removed], list(np.maximum.accumulate([r["t1"] for r in removed] or [0.0]))
     for i, p in enumerate(ps):
         for side in ("start", "end"):
             other = ps[i - 1] if side == "start" and i else ps[i + 1] if side == "end" and i + 1 < len(ps) else None
@@ -184,7 +220,7 @@ def screen(
             if p.get("loud") or not sound.runs_through(here):
                 continue
             t = float(p["out0"] if side == "start" else p["out1"])
-            mine = [k for k, w in enumerate(planned) if p["out0"] - 1e-6 <= (w["t0"] + w["t1"]) / 2 <= p["out1"] + 1e-6]
+            mine = sorted(order[bisect_left(middle, p["out0"] - 1e-6) : bisect_right(middle, p["out1"] + 1e-6)])
             if mine:
                 k = mine[0] if side == "start" else mine[-1]
                 w = planned[k]
@@ -192,12 +228,11 @@ def screen(
                 if len("".join(tokens(w["w"]))) < LONG_WORD:
                     continue
                 sure = bool(w.get("aligned"))
-                if sure and not inside and sound.unnamed(here, side, removed) < UNNAMED_S:
+                near = removed[bisect_left(ends, here - 5) : bisect_right(starts, here + 5)]
+                if sure and not inside and sound.unnamed(here, side, near) < UNNAMED_S:
                     continue  # the word is whole: the voice past the cut is of a word that was taken out
                 row = {"kind": "cut", "t0": t, "t1": t, "piece": i, "side": side, "src": here, "ks": [k]}
                 found.append(row | {"open": sure})
-    removed = sorted(removed, key=lambda r: r["t0"])
-    starts, ends = [r["t0"] for r in removed], list(np.maximum.accumulate([r["t1"] for r in removed] or [0.0]))
     covered = np.zeros(len(sound.want), bool)
     for w in planned:
         covered[_i(w["t0"] - COVER_S) : _i(w["t1"] + COVER_S)] = True
@@ -207,13 +242,16 @@ def screen(
         x = sound.src[_i(p["src0"]) : _i(p["src1"])]
         n = max(0, min(len(x), len(said) - a))
         thr = max(sound.level - LOUD_DB, sound.floor + VOICE_DB)
-        said[a : a + n] = x[:n] > thr
+        there = np.ones(n, bool)  # what the finished video does not play is no voice too many
+        if not sound.lag(p):
+            there = sound.heard[a : a + n] - sound.want[a : a + n] >= sound.gain(p)[0] - LOST_DB
+        said[a : a + n] = (x[:n] > thr) & there
         for r in removed[
             bisect_left(ends, p["src0"]) : bisect_right(starts, p["src1"])
         ]:  # a removed word that sounds inside the piece, also right beside a kept one
             lo, hi = max(r["t0"], p["src0"]), min(r["t1"], p["src1"])
-            if hi - lo >= 0.06 and not p.get("loud") and (sound.src[_i(lo) : _i(hi)] > thr).sum() * HOP >= 0.06:
-                off = float(p["out0"]) - float(p["src0"])
+            off = float(p["out0"]) - float(p["src0"])
+            if hi - lo >= 0.06 and not p.get("loud") and said[_i(lo + off) : _i(hi + off)].sum() * HOP >= 0.06:
                 found.append({"kind": "extra", "t0": lo + off, "t1": hi + off, "src": (lo, hi)})
         if p.get("loud"):
             covered[a : a + n] = True
@@ -225,14 +263,23 @@ def screen(
         lag = sound.lag(p)
         if lag:
             continue  # the sound is elsewhere: that is its own finding
-        full = said[a:b]
+        full = sound.full[a:b]
         if not full.any():
             continue
         diff = sound.heard[a:b] - sound.want[a:b]
-        gain = float(np.median(diff[full]))
-        for x, y in _runs(full & (diff < gain - LOST_DB), 0.03):
+        gain, _ = sound.gain(p)
+        low = full & (diff < gain - LOST_DB)
+        silent: list[tuple[int, int]] = []
+        for x, y in _runs(low, 0.03):
+            if (y - x) * HOP < LOST_S or over((a + x) * HOP, (a + y) * HOP):
+                continue
+            if silent and not (full & ~low)[silent[-1][1] : x].any() and not over((a + silent[-1][0]) * HOP, (a + y) * HOP):
+                silent[-1] = (silent[-1][0], y)  # nothing was heard between the two: one silence, one finding
+            else:
+                silent.append((x, y))
+        for x, y in silent:
             ks = [k for k, w in enumerate(planned) if w["t0"] < (a + y) * HOP and (a + x) * HOP < w["t1"]]
-            if (y - x) * HOP >= LOST_S and ks and not over((a + x) * HOP, (a + y) * HOP):
+            if ks:
                 found.append({"kind": "lost", "t0": (a + x) * HOP, "t1": (a + y) * HOP, "ks": ks})
         loud = (sound.heard[a:b] > sound.level + gain - LOUD_DB) & (diff > gain + LOST_DB)
         for x, y in _runs(loud, 0.15):
@@ -290,7 +337,7 @@ def slipped(sound: Sound, limit_s: float) -> list[dict]:
 def windows(found: list[dict], sound: Sound) -> list[Span]:
     """What the recogniser reads of the finished video: a stretch around each marked place. The ends lie in the
     quietest moment near them."""
-    end = len(sound.heard) * HOP
+    end = sound.end
     video = _join([(f["t0"] - AROUND_S, f["t1"] + AROUND_S) for f in found], end)
     video = _join([(_quiet(sound.heard, a), _quiet(sound.heard, b)) for a, b in video], end)
     return [(0.0, end)] if sum(b - a for a, b in video) >= READ_ALL * end else video
@@ -305,7 +352,8 @@ def doubts(found: list[dict], sound: Sound, planned: list[dict], video: list[Hea
     for f in found:
         if f["kind"] == "lost":
             words += f["ks"]
-            alone.append((max(0.0, planned[f["ks"][0]]["t0"] - 0.1), planned[f["ks"][-1]]["t1"] + 0.1))
+            t0, t1 = min(f["t0"], planned[f["ks"][0]]["t0"]), max(f["t1"], planned[f["ks"][-1]]["t1"])
+            alone.append((max(0.0, t0 - 0.1), t1 + 0.1))
     for span, heard in video:
         ks, hit, _ = _read(planned, span, heard)
         gone = {k for k, h in zip(ks, hit, strict=True) if not h}
@@ -376,7 +424,7 @@ def _weakest(env: np.ndarray) -> int:
 def _quiet(env: np.ndarray, t: float, reach: float = 0.8) -> float:
     a, b = _i(t - reach), min(len(env), _i(t + reach))
     if t <= 0 or t >= len(env) * HOP or b - a < 8:
-        return max(0.0, min(t, len(env) * HOP))
+        return max(0.0, t)
     return (a + int(np.argmin(np.convolve(env[a:b], np.ones(7) / 7, "same")[3:-3])) + 3) * HOP
 
 
@@ -421,6 +469,7 @@ def judge(
     ``lost``, ``twice``, ``removed``, ``unwritten`` (said, but not in the transcript) or ``caption``. ``video``: the
     stretches of the finished video (edit time); ``take``, ``whole`` (recording time) and ``alone``: the second readings (``doubts``)."""
     out: list[dict] = []
+    lost: dict[int, tuple[float, float]] = {}  # planned word -> where its sound is gone
     marks = [f for f in found if f["kind"] == "extra"]
     silent = set()
     for span, heard in alone:
@@ -443,10 +492,11 @@ def judge(
                     and _only_whole(f, sound, planned, alone, whole)
                 ):
                     off = f["ks"]
-                if off:
-                    kind = "cut_off" if f["kind"] == "cut" else "lost"
-                    row = {"kind": kind, "t": f["t0"], "t1": f["t1"], "words": " ".join(planned[k]["w"] for k in off)}
-                    out.append(row | {x: f[x] for x in ("piece", "side", "src") if x in f})
+                if f["kind"] == "lost":
+                    lost |= {k: (min(f["t0"], lost.get(k, (f["t0"],))[0]), max(f["t1"], lost.get(k, (0, 0))[1])) for k in off}
+                elif off:
+                    row = {"kind": "cut_off", "t": f["t0"], "t1": f["t1"], "words": " ".join(planned[k]["w"] for k in off)}
+                    out.append(row | {x: f[x] for x in ("piece", "side", "src")})
             elif f["kind"] == "caption":
                 near = [h for h in heard if f["t0"] - 1.0 <= h[0] <= f["t1"] + 1.0]
                 text = [t for h in near for t in tokens(h[2])]
@@ -467,6 +517,12 @@ def judge(
             row = _extra(text, voice, sound, planned, removed, instead)
             if row:
                 out.append(row)
+    for k in sorted(lost):  # words one after the other are one silence
+        t0, t1 = lost[k]
+        if k - 1 in lost:
+            out[-1] |= {"t1": max(t1, out[-1]["t1"]), "words": f"{out[-1]['words']} {planned[k]['w']}"}
+        else:
+            out.append({"kind": "lost", "t": t0, "t1": t1, "words": planned[k]["w"]})
     for span, heard in alone:
         text = [t for h in heard for t in tokens(h[2])]
         voice = [m for m in marks if span[0] <= m["t0"] and m["t1"] <= span[1]]
@@ -604,6 +660,7 @@ def line(row: dict, offset: float = 0.0, done: bool = False) -> str:
         "caption": f'the caption says "{words}", the voice ' + (f'says "{row["voice"]}"' if row.get("voice") else "does not"),
         "late": f"the sound is {abs(ms)} ms {'late' if ms > 0 else 'early'}",
     }[row["kind"]]
+    said = re.sub(f"(?<={_SIGN}) (?={_SIGN})", "", said)
     if done:
         said += ". Rushes heard it and " + ("moved the cut" if "move" in row else "took it out")
     return f"At {mmss(row['t'] + offset)} {said}."

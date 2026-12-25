@@ -203,14 +203,22 @@ and gives times that are off by half a second. So a fault needs two witnesses (`
    asked about again: the same word in the uncut recording (it must understand it there), and a lost word or a voice
    without a word on its own, without the neighbours it could guess from.
 
-Only what both agree on is reported. A clean edit has no marked place, so no speech model is loaded at all. The model is the
-one of `transcribe.engine` and `transcribe.model`; when it is not on this computer yet, it is not downloaded for this
-check and only the sound is measured (`info.master_speech.state`: `clear`, `read` or `skipped`).
+Only what both agree on is reported. With no marked place no speech model is loaded. That is the usual case for a clean edit
+whose words are aligned on the sound; with a transcript that is not aligned a few places are marked in a clean edit too (8 in
+the public sample). The model is the one of `transcribe.engine` and `transcribe.model`; when it is not on this computer yet,
+it is not downloaded for this check. Then, and when the engine fails, only the sound is measured
+(`info.master_speech.state`: `clear`, `read` or `skipped`) and a notice says why. Another notice says so when the recording's
+own sound (`work/voice.wav`) is missing.
+
+How loud the voice must be follows from the piece itself, since a piece may be levelled on its own. A piece 18 dB or more
+under the rest of the video counts as silent, and words one after the other without a sound are one finding.
 
 **Repair.** A cut through a word moves to the end (or start) of the voice, at most 0.6 s and never over a word that was taken
 out; there it goes to the quietest moment between the two. Words said twice or left in are taken out. The cut's own rules
 must accept the change, nothing that must not play comes back, and the video is made and checked once more
-(`work/edl.json` `moved_cuts`). With `review.signoff` nothing is changed; the check names the place. A lost word, sound
+(`work/edl.json` `moved_cuts`). A stretch you put back in Review stays in: no repair touches it, and words said twice or left
+in there are no fault (`info.master_speech.put_back`). With `review.signoff` nothing is changed; the check names the place.
+With `qa.listen` and `qa.retranscribe` both off, earlier repairs no longer count. A lost word, sound
 out of place and captions are only reported.
 
 Measured on the public sample and three public-domain NASA interviews (52 to 100 s each, small.en on a CPU), each cut by
@@ -231,11 +239,12 @@ places reported in unbroken edits were real: a cut 27 ms inside "that's" (then r
 transcribed as "It's a planet". Missed words are mostly ones the recogniser still understands, so it does not agree.
 
 With a transcript whose words are not aligned on the sound (`transcribe.align`, or a subtitle file), a sentence said twice
-is not found (0 of 4) and 20 of 28 faults were. A word of up to three letters is never called cut off: recognisers drop
-"and" and "the" at random.
+is not found (0 of 4) and 20 of 28 faults were. A word of up to three letters ("not", "no") is never called cut off, also with
+`qa.retranscribe`: recognisers drop "and" and "the" at random. A slip is measured for whole pieces of at least one second, not
+for single words.
 
 Time added: 0.2 to 0.5 s when nothing is marked (0.7 s of measuring for an hour of video), 3 to 5 s when places are read,
-up to 18 s when words have to be read again on their own. No GPU needed.
+up to 18 s when words have to be read again on their own; a video with much of its voice gone takes longer. No GPU needed.
 
 How often the four practice warnings above (`rushes.practice`) were wrong, measured on finished runs before any of them may
 fail a run (they never do today):
