@@ -477,6 +477,24 @@ def test_the_pages_name_what_a_hosted_ai_gets():
     assert "goes without **Allow frames**" in cut_out((ROOT / "docs/models.md").read_text("utf-8"), "Choosing services by job")
 
 
+def test_the_pages_name_what_a_question_about_the_edit_takes_along():
+    """`conversation._answer` sends what Rushes chose, with the reasons, and the title and the parts of the storyboard."""
+    row = next(x for x in (ROOT / "docs/models.md").read_text("utf-8").splitlines() if x.startswith("| `notes` |"))
+    for part in ("what Rushes chose and why", "title", "point", "reasons of the storyboard"):
+        assert part in row, part
+    for name in ("SECURITY.md", "docs/how-to/gui.md", "docs/agents.md"):
+        text = " ".join((ROOT / name).read_text("utf-8").split())
+        assert "what Rushes chose and why" in text, name
+
+
+def test_the_pages_say_that_a_source_card_loads_what_its_page_loads():
+    """`cards._guarded_goto` fetches every request of the page, from any public address."""
+    row = next(x for x in (ROOT / "SECURITY.md").read_text("utf-8").splitlines() if x.startswith("| Source cards"))
+    guide = " ".join((ROOT / "docs/how-to/source-cards.md").read_text("utf-8").split())
+    for text in (row, guide):
+        assert "what that page loads" in text and "other public addresses" in text
+
+
 def test_the_table_of_the_jobs_has_every_job():
     from rushes import roles
 

@@ -58,7 +58,8 @@ sources = [
 ```
 
 - With `html`, Rushes opens the saved file. It does not go online.
-- With only a `url`, Rushes fetches the page. That works on Linux only. On other systems the card is left out.
+- With only a `url`, Rushes fetches the page and what that page loads, also from other public addresses.
+  That works on Linux only. On other systems the card is left out.
 - The words of `phrase` have to be on the page. If they are not, there is no card, because the marker would point at the
   wrong place.
 
