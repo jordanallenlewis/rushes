@@ -1,7 +1,11 @@
 """The drawn scenes (#1048) of a storyboard, for its player: the parts' words in output time go through the same planner,
 drawing and checks as the ``scenes`` stage, so a scene can be watched before anything is rendered.
 
+A picture of numbers is drawn at the size of the film, above the strip of its captions and with its smallest text: what plays
+here is what the build draws, and what the build would leave out is refused here with the same reason.
+
 Invariants:
+- The storyboard and the build draw, or refuse, the same picture of numbers. Test: tests/test_numbers_preview.py::test_the_storyboard_and_the_build_agree
 - A scene follows its words when parts are cut or moved. Test: tests/test_scenes_storyboard.py::test_a_scene_follows_its_words
 - No scene, and no trouble, where the style asks for none. Test: tests/test_scenes_storyboard.py::test_none_unless_asked_for
 """
@@ -14,6 +18,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from ..caption_band import band_of
 from ..scenes import make as M
 from ..scenes import numbers, plan
 from ..scenes import say as Y
@@ -21,7 +26,7 @@ from ..util import log
 from .board import spell
 from .edits import resolve
 
-FLOOR = 0.80  # the player's captions stand below this share of the height (upright: TALL_FLOOR)
+FLOOR = 0.80  # a sketch of another shape than the film: its captions stand below this share of the height (upright: TALL_FLOOR)
 TALL_FLOOR = 0.65
 APART_S = 1e6
 
@@ -53,7 +58,11 @@ def scenes_of(
     size = (int(first.get("width") or 1920), int(first.get("height") or 1080))
     tall, fps = size[1] > size[0], float(first.get("fps") or 30.0)
     look = json.dumps([profile.section("scenes"), profile.get("brand_values.accent_color") or ""], sort_keys=True)
-    floor = (TALL_FLOOR if tall else FLOOR) if captions else None
+    film = (int(profile.get("render.width") or size[0]), int(profile.get("render.height") or size[1]))
+    band = band_of(profile, *film) if captions else None
+    strip, text_px = band.y if band else None, float(profile.get("qa.min_text_px") or 30.0)
+    alike = abs(film[0] / film[1] - size[0] / size[1]) < 0.01
+    floor = strip if alike else (TALL_FLOOR if tall else FLOOR) if captions else None
     out: list[dict] = []
     busy = _busy(beats, parts)
     try:
@@ -71,8 +80,16 @@ def scenes_of(
             continue
         now = tuple((round(w.t0 - s.t0, 3), round(w.t1 - s.t0, 3), w.text) for w in words[s.i0 : s.i1 + 1])
         data = s.doc.get("data")
+        frame = (size, floor) if data is None else (film, strip)
         score = _score(
-            json.dumps(s.doc, sort_keys=True), now, round(min(s.t1, end) - s.t0, 3), look, size, fps, floor, *_table(take, data)
+            json.dumps(s.doc, sort_keys=True),
+            now,
+            round(min(s.t1, end) - s.t0, 3),
+            look,
+            *frame,
+            text_px,
+            fps,
+            *_table(take, data),
         )
         if isinstance(score, str):
             if s.entry:
@@ -85,15 +102,18 @@ def scenes_of(
         elif films is not None:
             last = min([end, *(t for t in [*(b for b, _ in busy), *(o.t0 for o in found)] if t > s.t0 + 0.1)])
             mine = [Y.Word(a, b, t) for a, b, t in now]
-            if film := films.of(s.doc, mine, size, t1=round(s.t1 - s.t0, 3), last=round(last - s.t0, 3), fps=fps, floor=floor):
-                row["film"] = {"key": film["key"], "at": round(at + film["at"], 3), "dur": round(film["dur"], 3)}
+            if got := films.of(
+                s.doc, mine, size, t1=round(s.t1 - s.t0, 3), last=round(last - s.t0, 3), fps=fps, floor=floor, text_px=text_px
+            ):  # fmt: skip
+                row["film"] = {"key": got["key"], "at": round(at + got["at"], 3), "dur": round(got["dur"], 3)}
         out.append(row)
     return out
 
 
 @lru_cache(maxsize=64)
 def _score(
-    doc: str, now: tuple, end: float, look: str, size: tuple[int, int], fps: float, floor: float | None, take: str = "", stamp: str = ""
+    doc: str, now: tuple, end: float, look: str, size: tuple[int, int], floor: float | None, text_px: float, fps: float,
+    take: str = "", stamp: str = "",
 ) -> dict | str:  # fmt: skip
     """The score of one scene that starts at 0, or why there is none; kept while its words and its table (``stamp``) stay
     as they are."""
@@ -101,7 +121,9 @@ def _score(
     scene = plan.Scene(0.0, end, 0, len(words) - 1, json.loads(doc), 0.0, "")
     cfg, accent = json.loads(look)
     try:
-        score = M.make(scene, words, fps, end, M.style_of(cfg, accent), size, floor, take=Path(take) if take else None).score
+        score = M.make(
+            scene, words, fps, end, M.style_of(cfg, accent), size, floor, text_px, take=Path(take) if take else None
+        ).score
     except Exception as e:  # noqa: BLE001 - left out here as in the video
         log(f"storyboard: a drawn scene was left out ({e})")
         return str(e)[:400] or type(e).__name__

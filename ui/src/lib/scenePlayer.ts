@@ -241,7 +241,8 @@ export function paintScene(canvas: HTMLCanvasElement, score: Score, f: number): 
     for (const [to, k] of mix) if (k > 0) v = v.map((a, i) => a + (palette[to][i] - a) * Math.min(1, k));
     return `rgb(${v.map(Math.round).join(' ')})`;
   };
-  const scale = canvas.width / score.w;
+  const wide = canvas.width / score.w, high = canvas.height / score.h;
+  const scale = high < 0.98 * wide ? high : wide; // a picture of the film's shape stands whole in a sketch of another one
   const { x, y, z } = score.camera;
   const k = scale * value(z, f);
   c.setTransform(1, 0, 0, 1, 0, 0);

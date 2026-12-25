@@ -92,7 +92,16 @@ class _Shelf:
         self.films, self.take, self.look = films, take, look
 
     def of(
-        self, doc: dict, part: Sequence[Y.Word], size: tuple[int, int], *, t1: float, last: float, fps: float, floor: float | None
+        self,
+        doc: dict,
+        part: Sequence[Y.Word],
+        size: tuple[int, int],
+        *,
+        t1: float,
+        last: float,
+        fps: float,
+        floor: float | None,
+        text_px: float = 30.0,
     ) -> dict | None:
         """``{key, at, dur}`` of the film for a scene whose words begin at 0; None while there is none."""
         if self.look is None:
@@ -120,6 +129,7 @@ class _Shelf:
             round(last, 3),
             round(fps, 3),
             floor,
+            *([text_px] if text_px != 30.0 else []),
             [p.sha256 for p in got],
         ]
         key = hashlib.sha256(json.dumps(what, sort_keys=True).encode()).hexdigest()[:20] + f"-r{RECIPE}"
@@ -130,18 +140,18 @@ class _Shelf:
                 return {"key": key, "at": float(note["from"]), "dur": float(note["to"]) - float(note["from"])}
         except (OSError, ValueError, KeyError, TypeError):
             pass
-        self.films.begin(key, folder, doc, list(part), t1, last, fps, self.look, root, needs, got, floor)
+        self.films.begin(key, folder, doc, list(part), t1, last, fps, self.look, root, needs, got, floor, text_px)
         return None
 
 
 def paint(
     folder: Path, doc: dict, part: list[Y.Word], t1: float, last: float, fps: float, look: Any, root: Path, needs: list, got: list,
-    floor: float | None,
+    floor: float | None, text_px: float = 30.0,
 ) -> None:  # fmt: skip
     """The film as a light copy (``light/000.mp4`` with its note beside it), small and quick to jump about in."""
     from ..scenes import tableau  # noqa: PLC0415
 
-    made = tableau.make(doc, part, t1, last, fps, look, SIZE, root, needs, got, floor)
+    made = tableau.make(doc, part, t1, last, fps, look, SIZE, root, needs, got, floor, text_px)
     rate = fps_rational(fps)
     folder.mkdir(parents=True, exist_ok=True)
     with atomic_write(folder / "000.mp4") as tmp:
