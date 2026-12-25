@@ -136,7 +136,7 @@ def test_a_text_under_the_globe_is_found(tmp_path):
     score = made(tmp_path, "globe").score
     assert check._covered(check.play.ready(score)) == []
     globe = score["nodes"].pop(0)
-    globe["x"][0][1] -= 500  # over the words, and painted after them
+    globe["x"] = [[0, 400, "lin"]]  # over the words, and painted after them
     score["nodes"].append(globe)
     assert "lies under the globe" in check._covered(score)[0]
 

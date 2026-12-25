@@ -328,34 +328,25 @@ def turning(lon: np.ndarray, lat: np.ndarray, end: tuple[float, float]) -> tuple
     return (end[0] - (way if way > 60 else way + 360), tilt(float(lat[0]))), (end[0], tilt(end[1]))
 
 
-def _lift(p: Page) -> float:
-    """Upright, the place is seen a little above the middle of the ball, which can be larger then."""
-    return 34.0 if p.tall else 0.0
-
-
 def closer(
     p: Page, words: Box, box: Box, r: float, lon: np.ndarray, lat: np.ndarray, k: int
-) -> tuple[float, float, float] | None:  # fmt: skip
-    """Places that lie together are seen from nearer: the ball runs out of the frame, with the place it ends on in the middle of
-    what can be seen and every other one in sight. Its middle and radius; None when they lie too far apart for that."""
+) -> tuple[float, float, float] | None:
+    """Places that lie together are seen from nearer in the end: the ball runs out of the picture, with every place still in
+    sight. Its middle and radius then; None when they lie too far apart for that. ``k``: the place it ends on."""
     from ..play import seen_from  # noqa: PLC0415
 
-    at = seen_from(lon, lat, float(lon[k]), float(lat[k]) - _lift(p))
+    at = seen_from(lon, lat, float(lon[k]), float(lat[k]))
     if (at[:, 2] < 0.5).any():
         return None
     low = p.foot if p.tall else p.area[3]
-    top, right = (words[3] + 50, p.w) if p.tall else (0.0, p.w)
-    best = None
-    for big in np.linspace(2.8 if p.tall else 1.9, 1.15, 24) * r:
-        if p.tall:  # its upper edge under the words, and as large as it can be above the source
-            x, y = p.w / 2, top + big
-        else:  # its left edge beside the words
-            x, y = max(box[0] + big, (box[0] + p.w) / 2), 0.46 * low
+    top = words[3] + 50 if p.tall else 0.0
+    y = top + (0.38 if p.tall else 0.46) * (low - top)
+    for big in np.linspace(3.2 if p.tall else 2.0, 1.15, 32) * r:
+        x = p.w / 2 if p.tall else max(box[0] + big, (box[0] + p.w) / 2)  # its left edge stays beside the words
         spots = at[:, :2] * big + (x, y)
-        if (spots > (box[0] + 40, top + 40)).all() and (spots < (right - 60, low - (24 if p.tall else 50))).all():
-            best = (x, y, float(big))
-            break
-    return best
+        if x <= 0.81 * p.w and (spots > (box[0] + 40, top + 40)).all() and (spots < (p.w - 60, low - 24)).all():
+            return x, y, float(big)
+    return None
 
 
 def _beside_the_date(p: Page, value: str, name: str, words: Box, date: Box, f: float, size: float) -> list[dict]:
@@ -393,14 +384,18 @@ def globe(p: Page) -> None:
     told_ = {m["k"] for m in s.marks}
     (lon0, lat0), (lon1, lat1) = turning(lon, lat, (float(lon[k]), float(lat[k])))
     if near := closer(p, words, box, r, lon, lat, k):
-        x, y, r = near
-        lat0, lat1 = float(lat[0]) - _lift(p), float(lat[k]) - _lift(p)
+        lon0, lat0, lon1, lat1 = float(lon[0]), float(lat[0]), float(lon[k]), float(lat[k])
     order = sorted(range(len(s.rows)), key=lambda n: n in told_)  # what is pointed out lies on top
     lon, lat, reach, size, come, gone = ([v[n] for n in order] for v in (lon.tolist(), lat.tolist(), reach, size, come, gone))
     f0, f1 = p.spans[0]
     u, frames = paced(24, 0.0, 1.0), np.linspace(f0, f1, 24).round(1)
     if f0 > p.when.fr(0.5):  # it turns a little already while the numbers wait for their word
         u, frames = np.concatenate([[0.0], 0.12 + 0.88 * u]), np.concatenate([[0.0], frames])
+    if near and p.tall:  # upright it fills its window from the start, and comes nearer
+        y = near[1]
+        r = min(near[2], math.hypot(p.w / 2 + 20, p.foot - y))
+    way = [(x, y, r) if near is None else tuple(a + (b - a) * float(v) for a, b in zip((x, y, r), near)) for v in u]
+    x, y, r = near or (x, y, r)
     p.shapes["place"] = [["paper", [[1.25 * v for v in disc(28)]]], ["mark", [disc(28)]]]
     dim = [[0, 0.0, "lin"]]
     if s.marks:
@@ -408,7 +403,7 @@ def globe(p: Page) -> None:
     world = S.world()
     node = p.add({
         "id": p.id("globe"), "kind": "globe", "shape": "place", "dim": dim,
-        "x": [[0, round(x, 2), "lin"]], "y": [[0, round(y, 2), "lin"]], "s": [[0, round(r, 2), "lin"]],
+        **{name: [[float(f), round(v[i], 2), "lin"] for f, v in zip(frames, way)] for i, name in enumerate("xys")},
         "lon": [[float(f), round(lon0 + (lon1 - lon0) * v, 3), "lin"] for f, v in zip(frames, u)],
         "lat": [[float(f), round(lat0 + (lat1 - lat0) * v, 3), "lin"] for f, v in zip(frames, u)],
         "land": [ring for land in world["lands"] for ring in land["rings"]] + world["south"],
@@ -418,8 +413,8 @@ def globe(p: Page) -> None:
             "told": [int(n in told_) for n in order], "dur": p.when.fr(GROW_S), "small": (1 if s.y else SMALL) if p.doc.get("trail") else 0,
         },
     })  # fmt: skip
-    if near and p.tall:  # it ends above the source, like a map of a part of the world
-        node["clip"] = [[[0, v, "lin"]] for v in (-50.0, -50.0, p.w + 50, p.foot - 4)]
+    if near and p.tall:  # it stays between the words and the source, like a map of a part of the world
+        node["clip"] = [[[0, v, "lin"]] for v in (-50.0, words[3] + 50, p.w + 50, p.foot - 4)]
     p.nodes.insert(0, p.nodes.pop())  # everything that is written lies on it
     for n, row in enumerate(order):
         p.stands_for(node, "ball", row, s.lat, copy=n)
@@ -435,10 +430,12 @@ def globe(p: Page) -> None:
     dots = [(a - z / 2 - 6, b - z / 2 - 6, a + z / 2 + 6, b + z / 2 + 6) for a, b, z, *_ in spots.tolist() if z > 0]
     value, name, cell = told(p, k, s.marks[0])
     big = VALUE if cell else 64.0
+    far = r * math.sin(min(math.pi / 2, reach[-1] / EARTH_KM))
+    a, b = float(spots[-1, 0]), float(spots[-1, 1])
+    if far > 40:  # the way the number stands for
+        p.hair([a + 18, b, a + far, b], f, SETTLE_S, "ink", 4.0)
     made = _beside_the_date(p, value, name, words, date, f, big) or _beside_the_date(p, value, name, words, date, f, 0.75 * big)
     if not made:  # on the globe then, and clear of the area that is reached
-        far = r * math.sin(min(math.pi / 2, reach[-1] / EARTH_KM))
-        a, b = float(spots[-1, 0]), float(spots[-1, 1])
         dots.append((a - far - 8, b - far - 8, a + far + 8, b + far + 8))
         room = (box[0], p.area[1], p.area[2], p.foot + NAME)
         made = p.callout(value, name, (float(spots[-1, 0]), float(spots[-1, 1])), room, dots, f, VALUE if cell else 64.0)
