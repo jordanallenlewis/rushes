@@ -33,7 +33,7 @@ if TYPE_CHECKING:
 
 LOOK_WIDTH = 320  # clips are looked at this wide, as the captions' other picture measures are
 MOST_LOOKS = 400  # a clip with more pictures (over 100 s) is not looked at: captions take their usual place there
-KEPT = 3  # and the pictures of so many clips are held at a time
+KEPT = 2  # and the pictures of so many clips are held at a time
 SEEN = 6  # a step of this many levels (of 255) between neighbouring pixels is something drawn, not light or coding noise
 SPECKS = 8  # up to this many such pixels are noise: one odd pixel alone counts for nine, a thin small letter for twenty
 INSET = 0.006  # a raised place is looked at this much smaller (share of the height): the text it clears is soft-edged

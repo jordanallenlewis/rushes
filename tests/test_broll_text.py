@@ -233,6 +233,8 @@ def test_a_cue_that_runs_on_over_the_speaker_does_not_go_to_the_top():
     cues = [placed(10.0, 12.0), placed(13.5, 15.0)]
     assert choose(cues, [*LOW, *MIDDLE])[1] == ["top", "bottom"]
     assert "warning" in cues[1]
+    a_frame_early = [placed(9.96, 12.0)]
+    assert choose(a_frame_early, [*LOW, *MIDDLE])[1] == ["bottom"]
 
 
 def test_a_caption_over_two_clips_takes_a_place_clear_in_both():
