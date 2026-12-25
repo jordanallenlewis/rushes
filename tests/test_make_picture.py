@@ -262,6 +262,34 @@ def test_the_name_a_service_gives_itself_is_one_short_line(it, service):
     assert row["name"].startswith("Free") and row["name"].isprintable() and len(row["name"]) <= 61
 
 
+def test_a_terminal_says_what_nobody_looked_for(it, service, capsys, monkeypatch, tmp_path):
+    from rushes.cli import main
+
+    monkeypatch.setattr(make_picture, "_letters", lambda frames: ("", False))
+    folder = tmp_path / "styles"
+    folder.mkdir()
+    (folder / "talking-head.toml").write_text(
+        f'extends = "talking-head"\n[generate.providers."local:wangp"]\nurl = "{service.url}"\n'
+    )
+    argv = [
+        "storyboard",
+        "picture",
+        str(it.take),
+        "--profile-path",
+        str(folder),
+        "--part",
+        "1",
+        "--kind",
+        "still",
+        "--versions",
+        "1",
+    ]
+    monkeypatch.setenv(make_picture.JOB_ENV, "0123456789ab")  # the variable alone makes nobody a person
+    assert main(argv) == 0
+    assert "Checked for jumps only. No AI model that sees pictures answered." in capsys.readouterr().out
+    assert made.records(it.take)[0]["by"] == "agent"
+
+
 def test_a_clip_plays_evenly_in_this_video(it, service):
     """The recording has 30 pictures per second and the service makes 24: the clip gets enough of them and plays at 30."""
     from rushes.media import fps_of
@@ -272,7 +300,7 @@ def test_a_clip_plays_evenly_in_this_video(it, service):
 
 
 def test_what_cannot_be_asked_is_said_before_anything_starts(it, service):
-    for wrong in ({"versions": 0}, {"versions": 9}, {"seconds": 1.0}, {"seconds": 99.0}, {"seconds": float("nan")}, {"kind": "song"},
+    for wrong in ({"versions": 0}, {"versions": 9}, {"seconds": 1.0}, {"seconds": 99.0}, {"seconds": 99.0, "kind": "still"}, {"seconds": float("nan")}, {"kind": "song"},
                   {"like": "made-999.mp4"}, {"request": "x" * 601}, {"part": "nobody"}, {"service": "api:nobody"}):  # fmt: skip
         with pytest.raises(RushesError):
             it.make(**wrong)
@@ -519,6 +547,9 @@ def test_a_killed_one_leaves_nothing_half_done(it, service):
     for d in (gone, busy):
         d.mkdir(parents=True)
         (d / "half.mp4").write_bytes(b"x")
+    killed = {"id": "0123456789ab", "part": B, "state": "running", "started": 1.0, "made": []}
+    made.save_job(it.take, killed)  # its file is six seconds old: twice a second somebody would have touched it
+    os.utime(made.job_path(it.take, "0123456789ab"), (time.time() - 6,) * 2)
     made.save_job(it.take, {"id": "ba9876543210", "part": B, "state": "running", "started": 1.0, "made": []})
     it.make(request="A hill")
     assert not gone.exists() and busy.exists()

@@ -36,7 +36,9 @@
   let box = $state<HTMLTextAreaElement>();
 
   const services = $derived(plan?.kinds[kind].services ?? []);
-  const chosen = $derived(services.find((s) => s.id === service) ?? services.find((s) => s.ready && s.local && s.cost.kind === 'free') ?? services[0]);
+  /** One that may cost money, or is elsewhere, is never chosen for a person: they pick it, and see what it costs. */
+  const own = $derived(services.filter((s) => s.local && s.cost.kind === 'free'));
+  const chosen = $derived(services.find((s) => s.id === service) ?? own.find((s) => s.ready) ?? own[0]);
   const styles = $derived(m.pictures.filter((r) => (r.kind === 'drawing') === (kind === 'drawing')).slice(-6).reverse());
   /** The chosen look, where it fits what is made: a photo does not take the look of a drawing. */
   const same = $derived(styles.some((r) => r.file === like) ? like : null);
@@ -125,13 +127,14 @@
           {#if same && chosen && !chosen.style}<small>{chosen.name} takes the look in words, not as a picture.</small>{/if}
         </div>
       {/if}
-      {#if chosen}
+      {#if services.length}
         <div class="row"><span>Versions</span>
           <div class="seg" role="group" aria-label="Versions">{#each [2, 3, 4] as n (n)}<button aria-pressed={versions === n} onclick={() => (versions = n)}>{n}</button>{/each}</div></div>
         <div class="row"><span>Made by</span>
-          {#if services.length > 1}<Select aria-label="Made by" value={chosen.id} onchange={(e) => (service = e.currentTarget.value)}>{#each services as s (s.id)}<option value={s.id}>{s.name} {placeOf(s)}</option>{/each}</Select>
+          {#if services.length > 1 || !chosen || chosen.id === service}<Select aria-label="Made by" value={chosen?.id ?? ''} onchange={(e) => (service = e.currentTarget.value)}>{#if !chosen}<option value="" disabled>Choose who makes it</option>{/if}{#each services as s (s.id)}<option value={s.id}>{s.name} {placeOf(s)}</option>{/each}</Select>
           {:else}<span class="who">{chosen.name} {placeOf(chosen)}</span>{/if}</div>
-        {#if chosen.ready}<p class="facts num">{timeText(chosen, versions)}. {costText(chosen.cost, versions)}.</p>
+        {#if !chosen}<p class="facts">None of these is free and on your own computers. Choose one to see what it costs.</p>
+        {:else if chosen.ready}<p class="facts num">{timeText(chosen, versions)}. {costText(chosen.cost, versions)}.</p>
         {:else}<p class="trouble"><Icon name="warn" size={14} /><span>{chosen.why}</span></p>{/if}
       {:else}
         <p class="trouble"><Icon name="warn" size={14} /><span>No service that makes {kind === 'clip' ? 'clips' : 'pictures'} is set up yet. Rushes can use one on this computer or on a paired one. <a href={GUIDE} target="_blank" rel="noreferrer">How to set one up</a></span></p>

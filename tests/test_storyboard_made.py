@@ -146,6 +146,16 @@ def test_the_decisions_name_what_shows_now(take, monkeypatch):  # noqa: F811
     assert [r.get("asset") for r in rows] == [None, b]
 
 
+def test_the_broll_step_says_it_at_the_end(take, monkeypatch):  # noqa: F811
+    said = []
+    monkeypatch.setattr(broll.pins, "asks", lambda *a: [])
+    monkeypatch.setattr(broll.pins, "record", lambda *a: said.append("record"))
+    monkeypatch.setattr(broll, "_broll", lambda *a: {})
+    monkeypatch.setattr(broll, "_say_generated", lambda ctx: said.append("generated"))
+    broll.broll(SimpleNamespace(take=take))
+    assert said == ["generated", "record"]
+
+
 def test_the_package_page_and_the_upload_details_name_them(take, monkeypatch):  # noqa: F811
     monkeypatch.setattr(broll, "read_artifact", lambda p, kind: json.loads(p.read_text()))
     a, b = one(take), one(take, suffix=".png", kind="still")

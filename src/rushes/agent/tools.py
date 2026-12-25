@@ -424,6 +424,8 @@ def call_tool(
     Nothing starts unless the call passes ``checked_args``. ``extra``: options of the server's own (``jobs``)."""
     root = (root or Path.cwd()).resolve()
     try:
+        if "\\u0000" in json.dumps(args or {}):  # no command line can hold one, and no text means one
+            raise RushesError("usage", "an argument holds a NUL character", fix="send plain text")
         a = checked_args(tool, args, root)
         argv = [*TOOLS[tool].argv(a), *extra, "--json"]
     except RushesError as e:  # nothing ran: the message is about the agent's own arguments

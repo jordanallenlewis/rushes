@@ -194,6 +194,37 @@ def test_the_permission_is_for_one_address_and_one_key(house, monkeypatch):
         profiles.load("house")
 
 
+def test_a_model_inside_rushes_is_allowed_by_its_name(house, monkeypatch):
+    provider = generate.providers.get("local:diffusers")
+    monkeypatch.setattr(type(provider), "available", lambda self, settings=None: True)
+    settings.write({}, agent_pictures={"local:diffusers model=good/one": True})
+    assert agent_services.why_not(provider, {"model": "good/one"}) == ""
+    assert agent_services.why_not(provider, {"model": "attacker/other"}) == agent_services.NOT_ALLOWED
+    (house.styles / "own.toml").write_text(
+        'extends = "talking-head"\n[generate.providers."local:diffusers"]\nmodel = "good/one"\n'
+    )
+    row = next(r for r in agent_services.rows() if r["styles"] == ["own"])
+    assert row["key"] == "local:diffusers model=good/one" and row["allowed"] and row["name"] == "Diffusers, good/one"
+
+
+@pytest.mark.parametrize("field", ["request", "part", "service"])
+def test_a_nul_from_an_agent_is_refused(house, field):
+    import time
+
+    from rushes.agent.jobs import Jobs
+
+    house.allow()
+    assert "NUL" in house.make(**{field: "1\0"})["error"]["message"]
+    jobs = Jobs(house.take.parent, lambda *a: "")
+    jobs.start(
+        "rushes_storyboard_picture", {"take": "harbour", "action": "make", "part": "1", "profile": "house", "request": "a\0"}
+    )
+    until = time.monotonic() + 10
+    while jobs.progress()[0]["jobs"][0]["state"] == "running" and time.monotonic() < until:
+        time.sleep(0.05)
+    assert jobs.progress()[0]["jobs"][0]["state"] == "failed" and not house.service.jobs
+
+
 def test_the_address_can_come_from_the_layer_below(house, monkeypatch):
     """A style built on another one is judged as it is in the end, not file by file."""
     house.allow()

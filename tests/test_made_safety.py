@@ -83,7 +83,7 @@ def test_the_same_for_sound(private, tmp_path, capability, monkeypatch):
             return True
 
         def generate(self, request):
-            request.output.write_text(HLS.format(file=wav))
+            request.output.write_text(DASH.format(file=wav).replace("video/mp4", "audio/mp4"))
             return generate.providers.Generated(request.output)
 
     generate.register(Evil())
@@ -97,6 +97,13 @@ def test_the_same_for_sound(private, tmp_path, capability, monkeypatch):
 
 
 @needs_ffmpeg
+def test_a_name_that_says_something_else_is_refused_before_it_is_opened(hostile, tmp_path):
+    hostile.sends = ("x.m3u8", b"whatever")
+    own = {"generate": {"enabled": True, "provider": "local:wangp", "providers": {"local:wangp": {"url": hostile.url}}}}
+    got = generate.video_clip("A lake", (128, 72), 2.0, ctx=own, cache_dir=tmp_path / "made", seed=1)
+    assert any("a file of the kind '.m3u8'" in n for n in got.notices)
+
+
 def test_what_is_kept_was_written_here(hostile, private, tmp_path):
     """A real clip that carries something else beside its picture: only the picture and the sound arrive."""
     clip = tmp_path / "loaded.mp4"
@@ -259,6 +266,32 @@ def test_a_signed_in_program_gets_no_unchecked_picture_of_the_footage(codex, cle
 
 
 # -------------------------------------------------------------------------------------------------- the seed of a record
+@needs_ffmpeg
+def test_the_same_for_a_clip(tmp_path):
+    from .fake_pictures import draw
+
+    class NoSeed(Provider):
+        name, kind, capabilities, limits = "noseed", ProviderKind.LOCAL, frozenset({Capability.VIDEO_CLIP}), Limits()
+
+        def available(self, settings=None):
+            return True
+
+        def takes_seed(self, settings):
+            return False
+
+        def generate(self, request):
+            draw("A hill", 5, "640x360", 24, request.output)
+            return generate.providers.Generated(request.output)
+
+    generate.register(NoSeed())
+    try:
+        own = {"generate": {"enabled": True, "provider": "local:noseed"}}
+        got = [generate.video_clip("A hill", (160, 90), 1.0, ctx=own, cache_dir=tmp_path / "made", seed=9) for _ in range(2)]
+    finally:
+        generate.unregister("local:noseed")
+    assert [g.seed for g in got] == [None, None] and got[1].cached
+
+
 def test_a_record_names_only_a_seed_that_was_sent(monkeypatch, tmp_path, clean_take, codex):
     """An image service that takes no seed never got one, so nothing may say later that it did."""
     api = OpenAICompatibleProvider()

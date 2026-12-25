@@ -34,6 +34,7 @@ NAME = re.compile(r"made-(\d{3,6})(?:-[a-z0-9-]{1,40})?\.(?:mp4|png)")
 JOB = re.compile(r"[0-9a-f]{12}")
 KINDS = ("clip", "still", "drawing")
 LOST_S = 20.0  # a job whose file was not touched for this long has no process any more
+ALIVE_S = 5.0  # one that works touches its file twice a second
 KEEP_JOBS = 30
 GOING = ("waiting", "running")
 
@@ -202,7 +203,8 @@ def jobs(take: Path) -> list[dict]:
 
 def tidy(take: Path) -> None:
     """Old requests go; what they made stays. So does what a killed one left half done."""
-    going = {d["id"] for d in jobs(take) if d["state"] in GOING}
+    now = time.time()
+    going = {p.stem for p in folder(take).glob(f"{JOBS}/*.json") if now - p.stat().st_mtime < ALIVE_S}
     for p in folder(take).glob(f"{NEW}*"):
         if p.is_dir() and not p.is_symlink() and p.name.removeprefix(NEW).partition("-")[0] not in going:
             shutil.rmtree(p, ignore_errors=True)

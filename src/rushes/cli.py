@@ -2336,7 +2336,11 @@ def _storyboard_pictures(args: argparse.Namespace, take: Path, outdir: Path, pro
             return 0
         _sigterm_interrupts()
         job = os.environ.get(make_picture.JOB_ENV)  # the studio starts this for the person at the page, and names the work
-        by = origin.AGENT if origin.guarded() else origin.PERSON if job else origin.who()
+        # only a job that a studio has just written down is a person's click: the name of a variable alone is none
+        waits = bool(job and made.JOB.fullmatch(job)) and any(
+            d["id"] == job and d["state"] in made.GOING for d in made.jobs(take)
+        )
+        by = origin.AGENT if origin.guarded() else origin.PERSON if waits else origin.who()
         with origin.acting(by):
             got = make_picture.make(
                 take, outdir, prof, args.part, kind=args.kind, request=args.request or "", like=args.like,

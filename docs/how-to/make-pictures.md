@@ -72,8 +72,8 @@ Rushes looks at each version before it offers it. A doubt stands under the pictu
 A model on this computer may always look, because these are no pictures of your footage. An AI service elsewhere looks only
 with `llm.frames = true`. When no model looked, the page and the terminal say so.
 
-Every request asks the service for no real person, no recognisable face, no writing and no logos. That is a request, not a
-guarantee: Rushes does not know every name, so do not ask for a real person. Your footage is never sent. The request is, and
+Every request asks the service for no real person, no writing and no logos. That is a request, not a guarantee, and Rushes
+does not look for names in what you write: do not ask for a real person. Your footage is never sent. The request is, and
 for a service on another computer, or a program such as Codex that is signed in to one, it goes through the same check for
 private information as everything else that leaves this one.
 
@@ -112,7 +112,7 @@ An agent uses `rushes_storyboard_picture` for the same, with the services you al
    `--forbid` takes it back.
 3. Tell the agent to use that style.
 
-This is for exactly that service, address and key. If the style names another address later, you are asked again. Everything
+This is for exactly that service, address and key, or model for one that runs inside Rushes. If the style names another address later, you are asked again. Everything
 else in the style's `[generate]` stays closed to the agent. A paid service, or one outside your own computers, always needs
 your click in the studio. No agent can change these choices with a Rushes tool.
 See [what an agent may pass](../explanation/agent-sessions.md#what-an-agent-may-pass).

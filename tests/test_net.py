@@ -243,6 +243,55 @@ def test_every_place_that_sends_a_key_is_known():
     assert found == set(SENDERS)
 
 
+def test_a_sign_in_follows_no_redirect(monkeypatch, tmp_path):
+    """Signing in and renewing send their secrets in the body, over sessions of another library: both are told to stay."""
+    from rushes.publish import youtube
+
+    told = []
+
+    class Session:
+        max_redirects = 30
+
+    class Creds:
+        expired, refresh_token, valid = True, "r", False
+
+        @staticmethod
+        def from_authorized_user_file(*a):
+            return Creds()
+
+        def refresh(self, request):
+            told.append(request.max_redirects)
+
+        def to_json(self):
+            return "{}"
+
+    class Flow:
+        oauth2session = Session()
+
+        def run_local_server(self, **kw):
+            told.append(self.oauth2session.max_redirects)
+            return Creds()
+
+    def module(name, **what):
+        monkeypatch.setitem(sys.modules, name, types.SimpleNamespace(**what))
+
+    for name in ("google", "google.auth", "google.auth.transport", "google.oauth2", "googleapiclient"):
+        module(name)
+    module("google.auth.transport.requests", Request=lambda session: session)
+    module("google.oauth2.credentials", Credentials=Creds)
+    module("google_auth_oauthlib.flow", InstalledAppFlow=types.SimpleNamespace(from_client_secrets_file=lambda *a: Flow()))
+    module("google_auth_oauthlib")
+    module("google_auth_httplib2", AuthorizedHttp=lambda creds, http: http)
+    line = types.SimpleNamespace(follow_redirects=True)
+    module("googleapiclient.discovery", build=lambda *a, http, **kw: http)
+    module("googleapiclient.http", build_http=lambda: line)
+    module("requests", Session=Session)
+    for env, name in (("RUSHES_YOUTUBE_TOKEN", "token.json"), ("RUSHES_YOUTUBE_CLIENT_SECRETS", "client.json")):
+        (tmp_path / name).write_text("{}")
+        monkeypatch.setenv(env, str(tmp_path / name))
+    assert youtube._service().follow_redirects is False and told == [0, 0]
+
+
 def test_the_upload_client_follows_no_redirect(monkeypatch, tmp_path):
     pytest.importorskip("googleapiclient")
     import datetime

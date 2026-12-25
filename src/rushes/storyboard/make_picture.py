@@ -439,7 +439,8 @@ def ask(
     model_of = made.record_of(take, like) if like else {}
     if like and not model_of:
         raise _no(f"There is no made picture {like!r}.", "use a name from `rushes storyboard pictures`")
-    length = _length(row, seconds) if kind == "clip" else None
+    length = _length(row, seconds)  # a wrong one is said, also where it plays no part
+    length = length if kind == "clip" else None
     look = model_of.get("look") if model_of and (model_of["kind"] == "drawing") == (kind == "drawing") else look_of(prof, kind)
     s = choose(services_for(take, run, prof, kind), service)
     size, fps = _size(t), float(prof.get("render.fps") or _first(t).get("fps") or 0.0)
@@ -502,6 +503,7 @@ def make(
         raise
     finally:
         made.job_path(take, doc["id"]).with_suffix(".stop").unlink(missing_ok=True)
+        made.tidy(take)  # again: one that was killed just before this one began is known to be gone by now
     return {**doc, "pictures": [made.record_of(take, f) for f in doc["made"]]}
 
 
@@ -587,7 +589,6 @@ def why_not(notices: list[str], s: dict) -> str:
     if "refused before any outbound call" in text:
         return f"Nothing was sent: {text.rpartition('refused before any outbound call: ')[2]}."
     for sign, say in (
-        ("known person", "The request asks for a real person. Rushes makes no pictures of real people."),
         ("out of memory", "The graphics card has too little memory for this. Try a still, or close other programs."),
         ("another origin", f"{s['name']} points to another address. Rushes never follows that."),
         ("not reachable", f"{s['name']} stopped answering."),

@@ -32,7 +32,10 @@ def key_of(provider: Any, own: dict[str, Any]) -> str:
     from .generate import _endpoint_identity  # noqa: PLC0415
 
     env = str(own.get("api_key_env") or "")
-    return " ".join(x for x in (provider.id, _endpoint_identity(own, provider), f"key={env}" if env else "") if x)
+    address = _endpoint_identity(own, provider)
+    # one that runs inside Rushes loads what its model names, from anywhere: there the model takes the place of the address
+    model = "" if address else str(own.get("model") or "")
+    return " ".join(x for x in (provider.id, address, f"key={env}" if env else "", f"model={model}" if model else "") if x)
 
 
 def _never(provider: Any, own: dict[str, Any]) -> str:
@@ -113,7 +116,7 @@ def rows(extra: list[str] | None = None) -> list[dict[str, Any]]:
         key = key_of(p, own)
         row = found.setdefault(
             key,
-            {"key": key, "id": p.id, "name": p.title or p.name, "computer": places.place_of(address)[1], "address": address, "styles": [],
+            {"key": key, "id": p.id, "name": (p.title or p.name) + (f", {own['model']}" if own.get("model") and not address else ""), "computer": places.place_of(address)[1], "address": address, "styles": [],
              "allowed": key in allowed},
         )  # fmt: skip
         if style and style not in row["styles"]:
@@ -130,14 +133,15 @@ def rows(extra: list[str] | None = None) -> list[dict[str, Any]]:
             continue  # a style that does not load makes nothing
         for p in able:
             own = _own(flat, p.id)
-            if generate._endpoint_identity(own, p) and not _never(p, own):  # noqa: SLF001
+            named = any(k.startswith(f"generate.providers.{p.id}.") for k in flat)
+            if named and not _never(p, own) and (generate._endpoint_identity(own, p) or p.available(own)):  # noqa: SLF001
                 note(p, own, name)
     for p in able:  # those that run inside Rushes and need no style
         if p.kind == ProviderKind.LOCAL and p.id != "local:wangp" and p.available({}):
             note(p, {}, "")
     for key in allowed:  # its style is gone or changed: the permission is still there, and can be taken back
         service, _, rest = key.partition(" ")
-        address = rest if rest and not rest.startswith("key=") else ""
+        address = rest if rest and not rest.startswith(("key=", "model=")) else ""
         found.setdefault(
             key,
             {"key": key, "id": service, "name": service.partition(":")[2], "computer": places.place_of(address.split(" ")[0])[1],

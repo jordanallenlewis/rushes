@@ -10,6 +10,7 @@ Invariants:
 from __future__ import annotations
 
 import fnmatch
+import importlib
 import os
 import re
 import subprocess
@@ -285,7 +286,9 @@ def generate_insert(
     if not prompt:
         return None, None
     from .. import generate  # noqa: PLC0415 - only runs that ask for generated media load the generation layer
-    from ..disclosure import words_of_the_style  # noqa: PLC0415
+
+    # what may leave this computer changes no byte of a clip: kept out of the static stage-code graph
+    words_of_the_style = importlib.import_module("rushes.disclosure").words_of_the_style
 
     seconds = float((ins or {}).get("generate_s") or 5.0)
     if str((ins or {}).get("generate_as") or "clip") == "still":

@@ -702,7 +702,10 @@ test('a clip is made for a part: asked for, compared, chosen, undone', async ({ 
   await expect(form).toContainText('Test pictures on Studio PC');
   await expect(form).toContainText('About 2 min for 3. Free.');
   await form.getByRole('button', { name: 'Photo' }).click();
-  await expect(form).toContainText('Paid pictures on the internet');
+  await expect(form.getByRole('button', { name: /^Make 3/ })).toBeDisabled(); // nothing paid is chosen for a person
+  await expect(form).toContainText('Choose one to see what it costs.');
+  await form.getByLabel('Made by').selectOption({ label: 'Paid pictures on the internet' });
+  await expect(form.getByRole('button', { name: /^Make 3/ })).toBeEnabled();
   await expect(form).toContainText('Costs 0.12 EUR.');
   await form.getByRole('button', { name: 'Drawing' }).click();
   await expect(form).toContainText('No service that makes pictures is set up yet.');
