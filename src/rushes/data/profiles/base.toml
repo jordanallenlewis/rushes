@@ -111,7 +111,7 @@ llm = false
 paper = "#f4efe4"
 ink = "#1b1813"
 accent = ""
-fonts = "contrast"
+fonts = "clean"
 
 [chapters]
 strip = false

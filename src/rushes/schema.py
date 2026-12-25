@@ -440,7 +440,7 @@ SPEC: dict[str, dict[str, tuple]] = {
         "enabled": (
             B,
             "Draw what is explained: where the words name things, numbers or places, a picture of them is drawn over the whole "
-            "frame, each part growing out of the last and landing on its word (docs/stages/scenes.md). Works with no AI service.",
+            "frame, each change on its word (docs/stages/scenes.md). Works with no AI service.",
             {},
         ),
         "most": (I, "The most scenes of one video.", {"minimum": 0, "maximum": 20}),
@@ -460,9 +460,8 @@ SPEC: dict[str, dict[str, tuple]] = {
         ),
         "fonts": (
             S,
-            "The fonts of the words and the figures: editorial (a serif for both), contrast (sans words, serif figures), "
-            "clean (sans) or poster (sans words, narrow heavy figures).",
-            {"enum": ["editorial", "contrast", "clean", "poster"]},
+            "The fonts of the words and the figures: clean (sans) or poster (sans words, narrow heavy figures).",
+            {"enum": ["clean", "poster"]},
         ),
     },
     "cut": {
