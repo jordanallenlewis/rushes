@@ -29,15 +29,15 @@ _TENS = "twenty thirty forty fifty sixty seventy eighty ninety"
 NUMBERS = {w: n for n, w in enumerate(_ONES.split(), 1)} | {w: 10 * n for n, w in enumerate(_TENS.split(), 2)}
 PLACES = {w: n for n, w in enumerate("first second third fourth fifth sixth seventh eighth ninth tenth".split(), 1)}
 _WORD = "|".join(sorted(NUMBERS, key=len, reverse=True))
-_COUNT = rf"(?:\d+(?:[.,]\d+)?|(?:{'|'.join(_TENS.split())})[- ](?:{'|'.join(_ONES.split()[:9])})|{_WORD})"
+_COUNT = rf"(?:\d{{1,6}}(?:[.,]\d{{1,3}})?|(?:{'|'.join(_TENS.split())})[- ](?:{'|'.join(_ONES.split()[:9])})|{_WORD})"
 _N = rf"(?:{_COUNT}|an?|half an?)"
-_MIN, _SEC, _HOUR = r"(?:minutes?|mins?|m)\b", r"(?:seconds?|secs?|s)\b", r"(?:hours?|hrs?|h)\b"
+_MIN, _SEC, _HOUR = r"(?:(?:minutes?|mins?|m)(?=\d|\b))", r"(?:seconds?|secs?|s)\b", r"(?:hours?|hrs?|h)\b"
 _GAP = r"(?:(?<=\d)\s*-?|[\s-]+)"  # "3min", but "half as long" is no "half a s"
 _HALF = r"(?:\s+and\s+a\s+half)"
 LENGTH = re.compile(
     rf"\b(?:(?P<clock>\d{{1,3}}:[0-5]\d)(?:\s*(?:{_MIN}))?"
     rf"|(?P<hour>{_N})(?P<hh>{_HALF})?{_GAP}{_HOUR}(?P<hh2>{_HALF})?"
-    rf"|(?P<min>{_N})(?P<h1>{_HALF})?{_GAP}{_MIN}(?P<h2>{_HALF})?(?:\s+(?:and\s+)?(?P<more>{_N}){_GAP}{_SEC})?"
+    rf"|(?P<min>{_N})(?P<h1>{_HALF})?{_GAP}{_MIN}(?P<h2>{_HALF})?(?:\s*(?:and\s+)?(?P<more>{_N}){_GAP}{_SEC}|\s*(?P<bare>[0-5]\d)(?![\w:.,%]|\s+{_MIN}))?"
     rf"|(?P<sec>{_N}){_GAP}{_SEC})",
     re.I,
 )
@@ -64,7 +64,7 @@ def _seconds(m: re.Match) -> float:
         return 3600 * ((number(m["hour"]) or 0) + 0.5 * bool(m["hh"] or m["hh2"]))
     if m["min"]:
         total = 60 * ((number(m["min"]) or 0) + 0.5 * bool(m["h1"] or m["h2"]))
-        return total + (number(m["more"]) or 0 if m["more"] else 0)
+        return total + (number(m["more"]) or 0 if m["more"] else 0) + int(m["bare"] or 0)
     return number(m["sec"]) or 0.0
 
 
@@ -123,7 +123,7 @@ _LOT = r"(?:(much|a lot|far|way|considerably|significantly|a bit|a little|a litt
 _SHARES: list[tuple[str, Callable[[re.Match], float | None]]] = [
     (rf"{_LESS}(?: {_ALL})?(?: down)? by {_F}|{_LESS} {_F}(?: (?:off|(?:off|out) of|of|from) {_ALL})?|take {_F} off(?: {_ALL})?|{_OFF} {_F} (?:of|off|from) {_ALL}", lambda m: 1 - _part_of(m)),
     (rf"(?:make {_ALL} |{_ALL} )?(?:{_BE} )?(?:by )?{_F} shorter{_NOW}", lambda m: 1 - _part_of(m)),
-    (rf"{_LESS}(?: {_ALL})?(?: down)? to {_F}(?: (?:of )?{_ALL}| of what it is(?: now)?)?", lambda m: _part_of(m)),
+    (rf"{_LESS}(?: {_ALL})?(?: down)? to {_F}(?: (?:of )?{_ALL}| of what it is(?: now)?)?", lambda m: _part_of(m) if _part_of(m) < 1 else None),
     (rf"{_MORE}(?: {_ALL})? by {_F}|(?:make {_ALL} |{_ALL} )?(?:{_BE} )?(?:by )?{_F} longer{_NOW}", lambda m: 1 + _part_of(m)),
     (rf"{_LESS} {_ALL} in (?:half|two)|halve {_ALL}|(?:make {_ALL} |{_ALL} )?(?:{_BE} )?half (?:as long|(?:of )?the length|its length|as long as (?:now|it is(?: now)?))", lambda m: 0.5),
     (rf"double {_ALL}|(?:make {_ALL} |{_ALL} )?(?:{_BE} )?(?:twice|double) (?:as long|the length|its length|as long as (?:now|it is(?: now)?))", lambda m: 2.0),
@@ -203,9 +203,15 @@ _SMALL = re.compile(
     r"(?:at|for|in|to|until|near) the (?:very )?(?:end|start|beginning|middle|front))$",
     re.I,
 )
-_WHERE = re.compile(
-    r"\b(?:before|after|between|until|since|following|preceding|next to|behind|in front of)\b", re.I
-)  # beside something, not the thing
+# "everything after the city", "all that has nothing to do with it": beside the thing, or its opposite
+_WHERE = re.compile(r"\b(?:before|after|between|until|till|since|following|preceding|next to|behind|in front of|without|nothing|nobody|hardly|outside|up to)\b", re.I)  # fmt: skip
+_CLAUSE = re.compile(r"\b(?:where|who|whom|which|what|when|about|how)\b|(?<=\w )that\b", re.I)
+# little words that say more than which topic it is: "right to the city", "the city too much", "this without the city"
+_MORE_SAID = re.compile(
+    r"\b(?:to|from|up|down|around|too|much|so|yet|just|even|almost|nearly|right|straight|now|still|also|than|as|onwards?|again|rather|well|everything|all of|sorry|wait|actually|mean|if|because|please|definitely|always|keep|leave|bring|remove|cut|skip|delete|touch)\b|"
+    r"\b(?:in|on|off|over|at|for|with|of|there|here|later|sooner)$",
+    re.I,
+)
 _SHARE_OF = re.compile(rf"^(?:the\s+)?{_F}(?:\s|$)", re.I)
 _MANY = re.compile(rf"^(?:the\s+)?{_COUNT}\s+(?:\w+\s+)?(?:parts?|bits?|sections?|scenes?|pieces?|things?|sentences?|lines?|minutes?|seconds?)\b", re.I)  # fmt: skip
 _DOES = re.compile(
@@ -243,7 +249,12 @@ def _thing(what: str) -> bool:
         or _MANY.search(what)
         or _SHARE_OF.search(what)
         or _DOES.search(head)
-        or _WHERE.search(head or what)
+        or _WHERE.search(what)
+        or _MORE_SAID.search(
+            _CLAUSE.split(
+                re.sub(r"^(?:everything|anything|all)\s+(?=about|on|with|that|where)", "", what, flags=re.I), maxsplit=1
+            )[0].strip()
+        )
         or _NO_PART.search(head)
         or LENGTH.search(head)
         or re.fullmatch(r"[-\d\s.,:]+", what)
@@ -357,12 +368,20 @@ def _title(m: re.Match) -> dict | None:
     title = m[1].strip(" ,;:")
     if _MASK.fullmatch(title):
         return {"do": "title", "title": title}
+    if not re.search(r"\w", title):
+        return None
     says = re.search(r"\b(?:should be|must be|is)\s+$", m[0][: m.start(1) - m.start()], re.I)
-    if (says and not title[:1].isupper()) or re.search(r"\bnot\b|\binstead of\b|\brather than\b|\ue000", title, re.I):
+    if (says and not title[:1].isupper()) or re.search(
+        r"\bnot\b|\binstead of\b|\brather than\b|\bif\b|\bunless\b| or |\ue000", title, re.I
+    ):
         return None
-    if re.match(r"(?:something|anything|whatever|what|be|a better|better|different|another|more|less|after|like|the same|upper ?case|lower ?case|capitals|bold|an? \w+er)\b", title, re.I):  # fmt: skip
+    if re.match(r"(?:something|anything|whatever|what|be|a better|better|different|another|more|less|after|like|the same|upper ?case|lower ?case|capitals|bold|an? \w+er|part \w+|to|by|say|match|an? (?:question|name|line|word|quote)|the (?:first|last|same|name|line|sentence|question))\b", title, re.I):  # fmt: skip
         return None
-    return None if re.fullmatch(r"(?:it )?(?:quits|(?:a |one )?(?:day|night)|\w+er)", title) else {"do": "title", "title": title}
+    return (
+        None
+        if re.fullmatch(r"(?:it )?(?:quits|none|nothing|done|off|good|out|(?:a |one )?(?:day|night)|\w+er)", title)
+        else {"do": "title", "title": title}
+    )
 
 
 def _edge(side: str) -> Callable[[re.Match], dict]:
@@ -381,11 +400,12 @@ _START = (
     r"set\s|take\s|hold\s|give\s|have\s|replace\s|at (?:least|most)\s|the (?:title|ending|opening|last line|first line|music)\s|"
     rf"(?:{_ACTS})\s+(?:it|this|that|them|the|a|an|my|our|parts?|everything|more|some)\b)"
 )
-_JOIN = re.compile(rf"(\s*,\s*(?:(?:and|but|then|also|plus|just|so)\s+)*(?={_START})|\s+(?:and then|and also|and|then|but|plus)\s+(?={_START}))", re.I)  # fmt: skip
+_STRESS = r"(?:please|definitely|absolutely|certainly|always|also|just|really|instead|then)"
+_JOIN = re.compile(rf"(\s*,\s*(?:(?:and|but|then|also|plus|just|so|{_STRESS})\s+)*(?={_START})|\s+(?:and then|and also|and|then|but|plus)\s+(?:{_STRESS}\s+)*(?={_START}))", re.I)  # fmt: skip
 _QUOTED = re.compile(r"[“”„\"«]([^“”„\"«»]+)[“”\"»]|(?<!\w)['‘](.+?)['’](?!\w)")
 _POLITE = re.compile(
     r"^(?:please|(?:can|could|would|will) (?:you|we)(?: please)?|i want you to|i want to|i want|i need you to|i need|i would like you to|i would like to|i would like|"
-    r"i['’]d like you to|i['’]d like to|i['’]d like|i think we should|i (?:think|guess)|we should|we need to|you should|let['’]?s|let us|make sure to|go ahead and|try to|maybe|perhaps|kindly|"
+    r"i['’]d like you to|i['’]d like to|i['’]d like|i think we should|i (?:think|guess)|we should|we need to|you should|let['’]?s|let us|make sure (?:to|that)|make sure(?= the| my| part)|go ahead and|try to|maybe|perhaps|kindly|"
     r"and|but|then|also|now|just|so|(?:first|finally|actually|ok(?:ay)?|hi|hello|well|yes|no)(?=,))\b[\s,]*",
     re.I,
 )
@@ -402,7 +422,8 @@ _ASKS = re.compile(
     re.I,
 )
 _TAKEN_BACK = re.compile(
-    r"^(?:(?:actually|no|oh|hm+|sorry),? (?:wait|no|keep|leave|do not|don['’]t)|(?:no,? )?wait|on second thoughts?|never ?mind|forget (?:it|that|this)|scrap that|or (?:maybe|rather)|maybe not|actually,? (?:keep|leave|no))\b",
+    r"^(?:(?:actually|no|oh|hm+|sorry),? (?:wait|no|keep|leave|do not|don['’]t)|no$|(?:no,? )?wait|on second thoughts?|never ?mind|forget (?:it|that|this)|scrap that|undo (?:it|that|this)|or (?:maybe|rather|better)|"
+    r"maybe not|better not|(?:just |only )?(?:kidding|joking)|(?:sorry,? )?i mean|(?:but )?(?:only if|unless)|sorry|actually,? (?:keep|leave|no))\b|^no,",
     re.I,
 )
 
@@ -416,11 +437,11 @@ _RULES: list[tuple[re.Pattern[str], Callable[[re.Match], dict | None]]] = [
     (re.compile(p, re.I), make)
     for p, make in [
         # the sound and the camera first: "no music" is no topic to leave out
-        (rf"(?:no|without|{_GO}|turn off|mute)\s+{_ANY}|(?:music|sound):? (?:none|off)|{_NO} (?:add|use|play|want|need|have|put in|include)\s+{_ANY}|i {_NO} (?:want|need)\s+{_ANY}",
+        (rf"(?:no|without|{_GO}|turn off|mute)\s+{_ANY}|(?:music|sound):? (?:none|off)|(?:turn|switch|leave|take) {_ANY} (?:off|out)|{_NO} (?:add|use|play|want|need|have|put in|include)\s+{_ANY}|i {_NO} (?:want|need)\s+{_ANY}",
          lambda m: {"do": "music", "to": "none"}),
         (rf"(?:(?:add|use|play|put|with|make|have|want)\s+)?(?:some |the |a )?({'|'.join(_MOODS)})\s+(?:background )?music",
          lambda m: {"do": "music", "to": _MOODS[m[1].lower()]}),
-        (rf"(?:make |set )?(?:the )?music(?:\s*:|\s+should be|\s+to be|\s+to)?\s+({'|'.join(_MOODS)})", lambda m: {"do": "music", "to": _MOODS[m[1].lower()]}),
+        (rf"(?:make |set |change |switch )?(?:the )?music(?:\s*:|\s+should be|\s+to be|\s+to)?\s+({'|'.join(_MOODS)})", lambda m: {"do": "music", "to": _MOODS[m[1].lower()]}),
         (rf"(?:no|without)\s+(?:any )?(?:zoom(?:s|ing)?|camera mov(?:es?|ements?))|(?:hold|keep)\s+the (?:camera|picture)\s+still|{_NO} (?:zoom(?: in)?|move the camera|let the camera move)|the camera (?:should|must) (?:stay|be|hold) still|the camera {_NO} move",
          lambda m: {"do": "camera", "to": "still"}),
         (r"(?:let|have|make) the camera move(?: in)?|move the camera|the camera (?:should|must|can) move", lambda m: {"do": "camera", "to": "push-in"}),
@@ -433,9 +454,9 @@ _RULES: list[tuple[re.Pattern[str], Callable[[re.Match], dict | None]]] = [
          lambda m: {"do": "order"}),
         (r"(?:swap|switch)\s+(.+?)\s+(?:and|with)\s+(.+)", _swap),
         (rf"{_PUT}\s+(.+?)\s+(?:right |just |directly |straight )?(before|after|behind|in front of)\s+(.+)", _move),
-        (rf"{_PUT}\s+(.+?)\s+(?:(?:to|at|as|in)\s+(?:the\s+)?)?(?:very\s+)?(?:first|start|beginning|front|opening)",
+        (rf"(?:{_PUT}|make|want)\s+(.+?)\s+(?:(?:to|at|as|in)\s+(?:the\s+)?)?(?:very\s+)?(?:first|start|beginning|front|opening)",
          lambda m: _end_of("open", m[1]) if _thing(m[1]) else None),
-        (rf"{_PUT}\s+(.+?)\s+(?:(?:to|at|as)\s+(?:the\s+)?)?(?:very\s+)?(?:last|end|ending)",
+        (rf"(?:{_PUT}|make|want)\s+(.+?)\s+(?:(?:to|at|as)\s+(?:the\s+)?)?(?:very\s+)?(?:last|end|ending)",
          lambda m: _end_of("end", m[1]) if _thing(m[1]) else None),
         (r"(?:move|put|bring)\s+(.+?)\s+(earlier|later|up|down|forward|back)", _step),
         # the ends
@@ -446,7 +467,7 @@ _RULES: list[tuple[re.Pattern[str], Callable[[re.Match], dict | None]]] = [
         (rf"(.+?)\s+(?:{_MODAL} )?(?:comes?|goes?|be)\s+first", lambda m: _end_of("open", m[1]) if _thing(m[1]) else None),
         (rf"(.+?)\s+(?:{_MODAL} )?(?:comes?|goes?|be)\s+last", lambda m: _end_of("end", m[1]) if _thing(m[1]) else None),
         # what it is called
-        (r"(?:(?:change|set|make)\s+)?(?:the\s+)?title\s*(?:to|should be|must be|is|:)\s*(.+)", _title),
+        (r"(?:(?:change|set|make)\s+(?:the\s+)?title\s+to|(?:the\s+)?title\s*(?:should be|must be|is|:))\s*(.+)", _title),
         (rf"(?:call|name|title)\s+{_IT}\s*:?\s+(.+)", _title),
         # what it is about: it opens where that is said
         (r"(?:the |a )?(?:one|main|only|single|key|central|big)?\s*(?:question|thing|idea|point|message|sentence|line)\s+(?:that\s+)?(?:carries|holds|leads|drives)\s+(?:it|this|everything|the (?:video|film|story))(?:\s+is)?\s*[:,]?\s*(.+)",
@@ -458,7 +479,7 @@ _RULES: list[tuple[re.Pattern[str], Callable[[re.Match], dict | None]]] = [
         (rf"{_NO}\s+(?:leave|take|cut|throw)\s+(.+?)\s+(?:out|away)", lambda m: _about("keep", m[1], choice=True)),
         (rf"{_NO}\s+(?:{_GO})\s+(.+)", lambda m: _about("keep", m[1], choice=True)),
         (rf"(?:i\s+|we\s+)?{_NO}\s+(?:want|need|include|show|mention|talk about|use|keep)\s+(.+)", lambda m: _about("leave_out", m[1], choice=True)),
-        (rf"(.+?)\s+{_NO}\s+(?:go|(?:be )?(?:cut|removed|dropped|left out|taken out))|(.+?)\s+(?:{_MODAL}\s+)(?:stay|be kept)(?: in)?", lambda m: _about("keep", m[1] or m[2])),
+        (rf"(.+?)\s+{_NO}\s+(?:go|(?:be )?(?:cut|removed|dropped|left out|taken out))|(.+?)\s+(?:{_MODAL}\s+)?(?:stays?|be kept)(?: in)?", lambda m: _about("keep", m[1] or m[2])),
         (rf"(.+?)\s+{_MODAL}\s+(?:go|be (?:cut|removed|dropped|left out|taken out))|(?!{_PUT}|take|keep|leave)(.+?)\s+(?:gone|removed)", lambda m: _about("leave_out", m[1] or m[2])),
         (rf"(?:bring|put|add)\s+(.+?)\s+back(?:\s+in(?:to (?:it|the video))?)?|(?!{_PUT}|take|go|do)(.+?)\s+(?:{_MODAL}\s+come\s+)?back(?: in)?", lambda m: _about("bring_back", m[1] or m[2])),
         (r"(?:bring back|put back|add back|restore|include|add|put in)\s+(.+?)(?:\s+again)?", lambda m: _about("bring_back", m[1])),
@@ -466,10 +487,13 @@ _RULES: list[tuple[re.Pattern[str], Callable[[re.Match], dict | None]]] = [
         (rf"(?:{_GO})\s+(.+)", lambda m: _about("leave_out", m[1])),
         (r"(?:without|no|nothing (?:about|on))\s+(?!\w+ing\b)(.+)", lambda m: _about("leave_out", m[1], choice=True)),
         (r"keep\s+(?!out\b)(.+?)\s+out(?:\s+of\s+(?:it|this|the (?:video|film|story)))?", lambda m: _about("leave_out", m[1])),
+        (rf"{_NO}\s+(?:touch|change)\s+(.+)", lambda m: _about("keep", m[1], choice=True)),
+        (r"leave\s+(.+?)\s+(?:alone|as (?:it is|they are))", lambda m: _about("keep", m[1])),
         (r"leave\s+(.+?)\s+in(?:\s+(?:it|the video))?", lambda m: _about("keep", m[1])),
         (r"keep\s+(.+?)(?:\s+in(?:\s+(?:it|the video))?)?", lambda m: _about("keep", m[1])),
     ]
 ]  # fmt: skip
+LIMITS = re.compile(r"^(?:keep|do not|don['’]t|never|without|nothing|leave\b.*\balone)\b", re.I)  # says what must not happen
 A_PART = "I can only set the length of the whole video. For one part, say at which words it should start or end"
 _HANGS = "I cannot tell whether this holds. Say it without the condition"
 _TWO_WAYS = "“don't” can count for one of these or for both. Say them as two sentences"
@@ -508,6 +532,16 @@ def _pieces(sentence: str) -> list[tuple[str, str]]:
 
 
 _TURNED = [  # the same said the other way round
+    (re.compile(r"^(?:let['’]?s|can (?:you|we)|could (?:you|we)|would you|please) not\s+", re.I), "don't "),
+    (
+        re.compile(
+            r"^(?:i['’]d|i would|we (?:can|could)|you (?:can|could)) (?=(?:cut|remove|drop|leave|take|keep)\s)(?!leave it to)",
+            re.I,
+        ),
+        "",
+    ),
+    (re.compile(r"^dont\b", re.I), "don't"),
+    (re.compile(rf"^(?={_LOT}too (?:long|short)$)", re.I), "it is "),
     (re.compile(r"^(?:i|we) (?:do not|don['’]t) want (?:you )?to\s+", re.I), "don't "),
     (re.compile(rf"^(?:i|we) (?:do not|don['’]t) want ({_IT}) to\s+", re.I), r"\1 should not "),
     (re.compile(rf"^(?:can|could) ({_IT}) (?=(?:be|end|open|start|begin|last|run)\b)", re.I), r"\1 should "),
@@ -515,7 +549,7 @@ _TURNED = [  # the same said the other way round
 
 
 def _bare_start(c: str) -> str:
-    c = c.strip(" ,;:-–.!?")
+    c = c.strip(" ,;:-–.!?•*")
     for shape, plain in _TURNED:
         c = shape.sub(plain, c)
     while (short := _POLITE.sub("", c)) != c:
@@ -590,10 +624,12 @@ def read(text: str) -> list[dict]:
     rows: list[dict] = []
     back = False
     for sentence in re.split(r"(?<=[^\d\s])[.!?;]+(?=\s|$)|(?<=\d)[.!?;]+(?=\s|$)", masked):
-        start = sentence.strip(" ,;:-–.!?")
+        start = sentence.strip(" ,;:-–.!?•*")
         back |= bool(rows and _TAKEN_BACK.match(start))
         first = _bare_start(sentence)
         why = _HANGS if _DEPENDS.match(first) else ""
+        if _TURNS.search(sentence):
+            why = _CHANGED_MIND
         whole = why or back or _ASKS.match(first) and not _LEADS.match(start)
         for piece, unsure in [(sentence, why)] if whole else _pieces(sentence):
             c = _bare_start(piece)
@@ -605,6 +641,10 @@ def read(text: str) -> list[dict]:
     return _limits(rows)
 
 
+_TURNS = re.compile(
+    r",\s*(?:(?:oh|no),?\s+)?(?:actually|wait|sorry|i mean|or better|or rather|on second thoughts?|never ?mind|no (?:wait|sorry|keep|leave|not)|no$|no,)(?=[\s,]|$)",
+    re.I,
+)
 _LEADS = re.compile(r"^(?:can|could|would|will) (?:you|we)\b", re.I)
 
 

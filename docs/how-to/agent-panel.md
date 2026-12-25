@@ -102,7 +102,8 @@ Nothing is rendered: you still approve the storyboard.
   request you undid is not followed, and for each part the latest word counts: a part you brought back yourself, or asked to
   keep later, is not left out again.
 
-When you answer the first question with a line that is said in the recording, the video opens there.
+When you answer the first question with a line that is said in the recording, the video opens there. An opening you chose
+yourself stays.
 
 ## Decide together what the video should be
 

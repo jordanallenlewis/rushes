@@ -103,7 +103,7 @@ def requests(ctx: Any) -> list[dict]:
 
 
 def _said_by(asked: list[dict]) -> str:
-    return ". ".join(w["text"] for w in asked)
+    return ". ".join(w.get("plain", w["text"]) for w in asked)
 
 
 def length_asked(asked: list[dict], usual: float, there: float) -> float:
@@ -446,7 +446,7 @@ class Story:
         rows.append(f"The maker says about these recordings: {self.maker_words}" if self.maker_words else "")
         if self.asked:
             rows.append("The maker asked for this, a later wish wins over an earlier one:")
-            rows += [f"- {w['text']}" for w in self.asked]
+            rows += [f"- {w.get('plain', w['text'])}" for w in self.asked]
         target = self.target()
         rows.append(f"Wanted length: about {target:.0f} s" if target else "")
         return "\n".join(r for r in rows if r)
