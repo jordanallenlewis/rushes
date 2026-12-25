@@ -729,11 +729,22 @@ _BARE_END = re.compile(_TERMINAL + "$")
 _SENTENCE_END = re.compile(
     _TERMINAL + r"""["'\N{RIGHT SINGLE QUOTATION MARK}\N{RIGHT DOUBLE QUOTATION MARK}»›)\]}>」』】〕〉》]*$"""
 )
-# Output word times are stored to the microsecond, so a piece shifted by a frame moves its words' differences by up to
-# 2 us. Every grouping decision in seconds compares with this tolerance, always in the same direction, so a time that
-# sits exactly on a threshold (a 0.5 s pause, a 1.2 s gap) is decided the same way before and after the shift.
-EPS_T = 1e-5
+# Word times sit on whole milliseconds, and a piece shifted by a frame can round each of them again: the time between
+# two words then changes by up to 1 ms (#961). Every grouping limit allows for that, always in the same direction, so a
+# time that meets a limit exactly (a 0.5 s pause, a 1.2 s gap, half a frame) is decided the same way before and after.
+EPS_T = 0.0015
 SOFT_PAUSE_S = 0.15  # a breath this long is a weak phrase boundary (below a hard pause, above jitter)
+
+
+def frame_of(t: float, fps: float) -> int:
+    """The output frame nearest ``t``. Half way between two frames it is always the earlier one: ``round`` takes the even
+    one, so moving everything by one frame could move a cue by none or by two (#961)."""
+    return math.ceil((t - 1e-5) * fps - 0.5)
+
+
+def _first_near(rows: Sequence[tuple[float, int]], best: float) -> int:
+    """The first index in ``(seconds, index)`` rows whose time equals ``best`` to within ``EPS_T``."""
+    return next(j for s, j in rows if abs(s - best) <= EPS_T)
 
 
 def flash_frames(fps: float) -> int:
@@ -807,7 +818,9 @@ def _split_point(c: list[list]) -> int:
     ok = [j for j in range(1, len(c)) if _clean_break(c, j)]
     if not ok:
         return len(c) // 2
-    return max(ok, key=lambda j: (bool(re.search(r"[.?!,;:]$", c[j - 1][2])), round(c[j][0] - c[j - 1][1], 3), -j))
+    ok = [j for j in ok if re.search(r"[.?!,;:]$", c[j - 1][2])] or ok
+    pauses = [(c[j][0] - c[j - 1][1], j) for j in ok]
+    return _first_near(pauses, max(pauses)[0])
 
 
 FRACTION_WORDS = frozenset(
@@ -982,7 +995,7 @@ def _readable(part: list[list], until: float | None, r: Reading) -> bool:
     """Round the available duration once. Rounding absolute endpoints separately can gain or lose a
     frame when a trim shifts both words and their timestamps are stored to the millisecond (#732)."""
     frames = _need_f(len(_txt(part)), r) + r.gap_frames
-    return until is None or round((until - part[0][0]) * r.fps) >= frames
+    return until is None or (until - part[0][0] + EPS_T) * r.fps >= frames - 0.5
 
 
 def _speech_split(c: list[list], r: Reading, end: float | None) -> int | None:
@@ -997,11 +1010,13 @@ def _speech_split(c: list[list], r: Reading, end: float | None) -> int | None:
         return bool(_opener_rank(c[j])) and any(bare(w[2]) == bare(c[j][2]) for w in c[:j])
 
     def rank(j: int) -> tuple:
-        lead = max(c[j - 1][0] - c[0][0], c[-1][0] - c[j][0])
-        return (pause(j) > r.pause_s + EPS_T, list_part(j), _tier(c[j - 1]), -round(lead, 4))
+        return (pause(j) > r.pause_s + EPS_T, list_part(j), _tier(c[j - 1]))
+
+    def lead(j: int) -> float:
+        return max(c[j - 1][0] - c[0][0], c[-1][0] - c[j][0])
 
     # Keep a trailing word attached unless it follows a pause.
-    choices = (
+    choices = [
         j
         for j in range(1, len(c))
         if ((early and list_part(j)) or pause(j) > r.pause_s + EPS_T)  # never inside a phrase said in one go
@@ -1009,8 +1024,12 @@ def _speech_split(c: list[list], r: Reading, end: float | None) -> int | None:
         and (j < len(c) - 1 or pause(j) > SOFT_PAUSE_S + EPS_T)
         and _readable(c[:j], c[j][0], r)
         and _readable(c[j:], end, r)
-    )
-    return max(choices, key=rank, default=None)
+    ]
+    if not choices:
+        return None
+    top = max(map(rank, choices))
+    leads = [(lead(j), j) for j in choices if rank(j) == top]
+    return _first_near(leads, min(leads)[0])
 
 
 def fit_reading(
@@ -1089,10 +1108,10 @@ def fit_reading(
     i = 0
     while i < len(out):
         if short(i):
-            pause = lambda a: round(out[a + 1][0][0] - out[a][-1][1], 4)  # noqa: E731  (us jitter never flips the pick)
+            pause = lambda a: out[a + 1][0][0] - out[a][-1][1]  # noqa: E731
             cands = [(pause(a), a) for a in (i - 1, i) if 0 <= a < len(out) - 1 and can_merge(a)]
             if cands:
-                a = min(cands)[1]
+                a = _first_near(cands, min(cands)[0])
                 out[a : a + 2] = [out[a] + out[a + 1]]
                 i = max(a - 1, 0)  # the merged cue (and the one before it) are re-checked
                 continue
@@ -1144,7 +1163,7 @@ def _violation(out: list[list[list]], r: Reading, runtime: float | None) -> int 
     cue the walk-back squeezed to a flash, where the crowding at the end starts."""
     flash_f = flash_frames(r.fps)
     for k, (f0, f1, _) in enumerate(cue_frames(out, r)):
-        start = round(out[k][0][0] * r.fps)
+        start = frame_of(out[k][0][0], r.fps)
         if (k and f0 > start + r.allowed_delay(start)) or f1 - f0 < flash_f:
             return k
     if runtime is None:
@@ -1203,7 +1222,7 @@ def cue_frames(
     - Flags: ``fast`` (the shown reading speed still exceeds ``max_cps``: the speech outruns the limit), ``late`` (starts
       more than a frame after its first word), ``short`` (under ``min_s``: it gave way to the next cue or the end)."""
     fps, g = r.fps, r.gap_frames
-    fr = lambda t: round(t * fps)  # noqa: E731
+    fr = lambda t: frame_of(t, fps)  # noqa: E731
     min_f, max_f = math.ceil(r.min_s * fps - 1e-6), math.floor(r.max_s * fps + 1e-6)
     chain_f = round(r.chain_s * fps)
     rt = math.floor(runtime * fps + 1e-6) if runtime is not None else None
@@ -1234,7 +1253,7 @@ def cue_frames(
             p[1] = max(p[1], p[0] + 1)
             nxt = p[0]
     if pictures and r.max_late_s > 0:
-        align_to_pictures(fs, [fr(c[0][0]) for c in chunks], [fr(t) for t in pictures], r)
+        align_to_pictures(fs, [fr(c[0][0]) for c in chunks], [round(t * fps) for t in pictures], r)
     out = []
     for (f0, f1), c in zip(fs, chunks):
         chars, w0 = len(_txt(c)), fr(c[0][0])
@@ -1326,7 +1345,7 @@ def picture_tails(
     out: dict[int, tuple[int, int]] = {}
     for k, (c, (_f0, f1, _fl)) in enumerate(zip(chunks, frs)):
         b = f1
-        if b not in changes or round(c[-1][1] * fps) <= b:
+        if b not in changes or frame_of(c[-1][1], fps) <= b:
             continue
         end = free[k][1]
         if k + 1 < len(frs):
@@ -1588,7 +1607,7 @@ def chunk_words(
             and not _ends_sentence(c[-1][2])
             and k + 1 < len(chunks)
             and not opener(chunks[k + 1][0])
-            and chunks[k + 1][0][0] - c[-1][1] < MERGE_GAP
+            and chunks[k + 1][0][0] - c[-1][1] <= MERGE_GAP + EPS_T
         )
         if joins_next and ok(c + chunks[k + 1]):
             chunks[k + 1] = c + chunks[k + 1]
@@ -1641,7 +1660,12 @@ def chunk_words(
                 if k < 0 or k + 1 >= len(out):
                     continue
                 a, b = out[k : k + 2]
-                if _ends_sentence(a[-1][2]) or opener(b[0]) or cut_between(a[-1], b[0]) or b[0][0] - a[-1][1] >= rules.pause_s:
+                if (
+                    _ends_sentence(a[-1][2])
+                    or opener(b[0])
+                    or cut_between(a[-1], b[0])
+                    or b[0][0] - a[-1][1] > rules.pause_s + EPS_T
+                ):
                     continue
                 pair = a + b
                 for j in range(2, len(pair) - 1):
@@ -2115,7 +2139,7 @@ def build_subs(
         change = f1
         if ci in tails:
             f1 = tails[ci][1]
-        at_f = lambda t: min(max(round(t * rules.fps), f0), f1)  # noqa: E731,B023  (word edges inside the cue's frames)
+        at_f = lambda t: min(max(frame_of(t, rules.fps), f0), f1)  # noqa: E731,B023  (word edges inside the cue's frames)
         edges = [f0, *(at_f(w[0]) for w in flat[1:]), f1]
         if word_mode:
             # Reserve a frame per word within the cue. Share the final frame if the cue is shorter.
@@ -2767,7 +2791,7 @@ def captions(ctx: Ctx) -> None:
     ing_ok = ctx.w("ingest.json").exists()
     ing = read_artifact(ctx.w("ingest.json"), "ingest") if ing_ok else None
     fps = output_fps(edl, ing)
-    rules = replace(reading_rules(C, fps), restart_frames=frozenset(round(t * fps) for t in starts))
+    rules = replace(reading_rules(C, fps), restart_frames=frozenset(frame_of(t, fps) for t in starts))
     pieces = from_dicts(edl["pieces"], fps)
     runtime = float(edl.get("runtime") or (pieces[-1].out1 if pieces else 0.0)) or None
     mode = str(C.get("mode", "running"))

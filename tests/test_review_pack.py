@@ -16,7 +16,7 @@ from hypothesis import strategies as st
 from rushes import review_pack as rp
 from rushes.artifacts import SCHEMA_DIR
 from rushes.review_pack import Anchors, caption_cues, decision_key, ms, pack
-from rushes.stages.captions import Reading, chunk_words, cue_records, output_words, source_indices
+from rushes.stages.captions import Reading, _split_point, chunk_words, cue_frames, cue_records, output_words, source_indices
 from rushes.stages.cut import place, snap
 from rushes.timeline import from_dicts, to_output, to_take
 
@@ -1164,6 +1164,36 @@ _TRIM_WORDS_732 = [
 ]
 
 
+# #961: a limit met exactly before the trim was missed by the rounding after it (1 ms between two words, or a frame
+# where a time lies exactly half way). The first is the gap of 1.2 s, the others the room a cue has to be read.
+_PAUSE_961 = [
+    [4.291, 4.794, "it", 0],
+    [22.992, 23.587, "so.", 1],
+    [24.279, 24.853, "works", 2],
+    [25.415, 25.923, "save", 3],
+]
+_ROOM_961 = [
+    [4.906, 5.03, "then", 0],
+    [21.747, 22.199, "save", 1],
+    [22.808, 23.158, "then", 2],
+    [23.697, 24.205, "really", 3],
+]
+_HALF_961 = [
+    [3.675, 4.175, "so", 0],
+    [17.775, 17.895, "now", 1],
+    [20.11, 20.61, "watch", 2],
+    [21.41, 21.61, "really", 3],
+    [21.71, 21.96, "click", 4],
+]
+_HALF_TWO_CUTS_961 = [
+    [3.108, 3.233, "so", 0],
+    [18.113, 18.313, "works.", 1],
+    [18.413, 18.538, "click", 2],
+    [19.338, 19.538, "it", 3],
+    [19.638, 19.888, "then.", 4],
+]
+
+
 @settings(max_examples=300, deadline=None)
 @given(
     cut_takes(),
@@ -1172,6 +1202,10 @@ _TRIM_WORDS_732 = [
     st.sampled_from([1, 2]),
 )
 @example(e=(_TRIM_WORDS_732, [0], 0), fps=24000 / 1001, shape=(32, 1), frames=1)
+@example(e=(_PAUSE_961, [0], 0), fps=60.0, shape=(32, 1), frames=1)
+@example(e=(_ROOM_961, [0], 0), fps=60.0, shape=(18, 2), frames=1)
+@example(e=(_HALF_961, [0], 0), fps=25.0, shape=(32, 1), frames=2)
+@example(e=(_HALF_TWO_CUTS_961, [0, 1], 0), fps=25.0, shape=(18, 2), frames=1)
 def test_trimming_a_cut_regroups_captions_only_at_that_cut(e, fps, shape, frames):
     """Trim the piece before one cut by 1-2 frames (every later word moves; output words are re-rounded to the
     millisecond): only the cues at that cut can change their first word (their review-pack id): the cue holding the
@@ -1198,6 +1232,55 @@ def test_trimming_a_cut_regroups_captions_only_at_that_cut(e, fps, shape, frames
         [[c[0][3], c[-1][3]] for c in a],
         [[c[0][3], c[-1][3]] for c in b],
     )
+
+
+@settings(max_examples=200, deadline=None)
+@given(
+    cut_takes(),
+    st.sampled_from([24000 / 1001, 25.0, 30000 / 1001, 30.0, 50.0, 60.0]),
+    st.sampled_from([(32, 1), (18, 2)]),
+    st.integers(1, 9),
+)
+@example(e=([[0.1, 0.2, "so.", 0], [1.05, 1.1, "save", 1], [1.25, 1.75, "click", 2]], [0], 0), fps=30.0, shape=(18, 2), frames=1)
+def test_moving_the_whole_edit_by_frames_moves_every_caption_with_it(e, fps, shape, frames):
+    """#961: times as the edit stores them (to the microsecond). The same words a few frames later make the same cues,
+    each exactly that many frames later, also where a time lies half way between two frames."""
+    ws, cuts, _ = e
+    rules = Reading(fps=fps)
+    cut_t = [(ws[i][1] + ws[i + 1][0]) / 2 for i in cuts]
+    d = frames / fps
+    moved = [[round(w[0] + d, 6), round(w[1] + d, 6), *w[2:]] for w in ws]
+    a = chunk_words(ws, *shape, rules=rules, cuts=cut_t)
+    b = chunk_words(moved, *shape, rules=rules, cuts=[c + d for c in cut_t])
+    assert [[w[3] for w in c] for c in a] == [[w[3] for w in c] for c in b]
+    assert [(f0 + frames, f1 + frames) for f0, f1, _ in cue_frames(a, rules)] == [(f0, f1) for f0, f1, _ in cue_frames(b, rules)]
+
+
+def test_a_limit_met_exactly_holds_when_a_time_is_rounded_the_other_way():
+    """#961: a pause on the limit, and two pauses of one length, decide alike when one word lies 1 ms to either side."""
+    rules = Reading(pause_s=0.5)
+
+    def groups(words):
+        return [[w[2] for w in c] for c in chunk_words(words, 18, 1, rules=rules)]
+
+    pause = [[0.0, 0.5, "save", 0], [1.0, 1.4, "the", 1], [1.4, 1.9, "work", 2]]
+    merge = [[0.0, 0.4, "okay", 0], [1.6, 2.0, "absolutely", 1]]  # a tiny cue joins the next one up to 1.2 s away
+    long = [[0.0, 0.6, "okay", 0], [0.7, 1.3, "absolutely", 1], [1.4, 2.0, "nothing", 2], [2.1, 2.7, "changes", 3]]
+    for words, k in ((pause, 1), (merge, 1), (long, 1), (long, 2), (long, 3)):
+        seen = []
+        for off in (-0.001, 0.0, 0.001):
+            shifted = [list(w) for w in words]
+            shifted[k][0] = round(shifted[k][0] + off, 3)
+            seen.append(groups(shifted))
+        assert seen[0] == seen[1] == seen[2], (k, seen)
+    # the same two limits where a caption never starts late: a tiny cue up to 1.2 s before the next, a lone word at 0.5 s
+    strict = lambda ws, fps: [len(c) for c in chunk_words(ws, 18, 1, rules=Reading(fps=fps, max_late_s=0))]  # noqa: E731
+    assert strict([[0.252, 0.752, "this", 0], [1.952, 2.452, "absolutely", 1]], 30.0) == [2]
+    lone = [[0.016, 0.316, "this", 0], [0.816, 1.266, "okay", 1], [1.766, 2.016, "absolutely", 2]]
+    assert strict(lone, 60.0) == [3]
+    # of two pauses of one length the first is taken, also when the other became 1 ms longer
+    even = [[0.0, 2.0, "okay", 0], [2.4, 4.0, "absolutely", 1], [4.4, 6.0, "nothing", 2]]
+    assert {_split_point([even[0], [2.4 + a, *even[1][1:]], [4.4 + b, *even[2][1:]]]) for a, b in ((0, 0), (0, 0.001))} == {1}
 
 
 def test_pack_lists_static_stretches_only_for_the_checked_edit(tmp_path):
