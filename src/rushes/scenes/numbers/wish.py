@@ -105,7 +105,7 @@ _LABEL = re.compile(rf"\b(?:as|with|saying|with\s+the\s+(?:label|words?))\s+{_QU
 _SOURCE = re.compile(
     r"\b(?:the\s+)?(?:source\b(?!\s+of\b)|sources?\b(?=\s*[:=]|\s+(?:is|are)\b))\s*(?:[:=]|\b(?:is|are)\b)?\s*", re.IGNORECASE
 )
-_JOINS = set("of the and for in on & / de la le les des du der die das und f\u00fcr van von y e et i".split())
+_JOINS = set("of the and in on & / de la le les des du der die das und f\u00fcr van von y e et i".split())
 _WHOSE = {"the", "a", "an", "my", "our", "your", "their"}
 _SHORT = re.compile(r"(?:[^\W\d_]\.)+|St\.|Dr\.|Inc\.|Univ\.|Inst\.|Dept\.|Nat\.", re.IGNORECASE)
 # what may follow a source without a comma; every other word could be a part of its name
@@ -507,6 +507,12 @@ def _small_names(rest: Rest, table: Table, x: str, by: str) -> None:
     """A column or a row that is called US, It or Will: a small letter leaves open whether it is meant."""
     names = {c for c in table.columns if table.kind(c) == "number"}
     names |= {table.text(r, c) for c in (x, by) if c and table.kind(c) == "text" for r in range(len(table.rows))}
+    for c in (c for c in names if len(c.split()) > 1 and c.split()[0].lower() in ("us", "it")):  # "show us sales"
+        if m := re.search(rf"(?<!\w){re.escape(c)}(?!\w)", rest.text, re.IGNORECASE):
+            if m[0].split()[0].islower():
+                raise ValueError(f'"{m[0]}" can be the column {c!r} or a small word before another one. Write {c!r}')
+    if m := re.search(r"\b(?:in|for|of|from|with)\s+(?:us|it|them|me|you)\b", rest.text):
+        raise _not_understood(m[0])
     for name in (n for n in names if n.lower() in SMALL | _OTHERS):
         for m in re.finditer(rf"(?<![\w]){re.escape(name)}(?![\w])", rest.text, re.IGNORECASE):
             before, after = rest.text[: m.start()], rest.text[m.end() :]
@@ -555,7 +561,7 @@ def _take_columns(rest: Rest, table: Table, but: set[str], pointed: list[tuple[i
         *rank, column, hit = fits[0]
         if same := [c for *k, c, other in fits[1:] if k == rank and {m.start() for m in hit} & {m.start() for m in other}]:
             raise ValueError(f"several columns fit that. Say which one to show: {', '.join([column, *same])}")
-        if rank[2] < 0 and column not in have:
+        if rank[2] < 0:
             said = " ".join(m[0] for m in hit)
             raise ValueError(f'"{said}" is a part of the name of the column {column!r}. Say its whole name if you mean it')
         found += [(*m.span(), column) for m in hit]
@@ -582,6 +588,15 @@ def _take_columns(rest: Rest, table: Table, but: set[str], pointed: list[tuple[i
                 "",
             ):
                 raise ValueError(f"is {one!r} or {other!r} meant? Say the whole name of both columns")
+        first = _words(one)
+        if (
+            one != two
+            and len(first) > 1
+            and re.fullmatch(r"\s*(?:and|,|&|vs|versus|with|to)\s*(?:and\s+)?(?:the\s+)?", rest.text[b:c], re.IGNORECASE)
+        ):
+            whole = [w.lower() for w in (first[0], *_words(two))]  # "new cases and deaths" are new deaths too
+            if other := next((n for n in able if n not in (one, two) and [w.lower() for w in _words(n)] == whole), ""):
+                raise ValueError(f"is {two!r} or {other!r} meant? Say the whole name of both columns")
     return found
 
 
@@ -797,7 +812,7 @@ _KIND_OF = (
     ("globe", r"\b(?:(?:on|as)\s+)?(?:an?\s+|the\s+)?globe\b"),
     ("map", r"\b(?:(?:on|as)\s+)?(?:an?\s+|the\s+)?maps?\b"),
     ("where", r"\bwhere(?:\s+(?:they|it|these|those)\s+(?:were|was|are|is|happened|hit))?\b|(?<!decimal )\bplaces\b"),
-    ("record", rf"\b(?:the\s+)?(?:highest|largest|biggest|maximum)(?:\s+(?:values?|{COLUMN}+))?\s+so\s+far\b|\brecords?\s+so\s+far\b|\b(?:with\s+)?(?:a\s+|the\s+)?counter\b"),
+    ("record", rf"\b(?:the\s+)?(?:highest|largest|biggest|maximum)(?:\s+(?:values?|{COLUMN}+))?\s+so\s+far\b|\brecords?\s+so\s+far\b"),
     ("bars", rf"\b(?:as|in)\s+(?:a\s+|the\s+)?columns?{_FORM}(?!\s*{COLUMN})\b|\bbars{_FORM}\b|\bbar\s+(?:chart|graph|plot|diagram)s?\b"),
     ("lines", rf"\b(?:as\s+)?(?:an?\s+|the\s+)?(?:lines?|curves?){_FORM}\b"),
 )  # fmt: skip
@@ -1141,7 +1156,27 @@ def read(text: str, table: Table, raw: str = "") -> Wish:
         for p in at
     ):
         raise ValueError("a stretch holds for all the lines. Say it behind the last column: births and deaths since 2000")
-    if _take_x(rest, table, x, pointed) and kind in D.PLACES and "kind" not in asked:  # "quakes per year": a count, a chart?
+    said_each = _take_x(rest, table, x, pointed)
+    fresh = {"new", "daily", "weekly", "monthly", "yearly", "annual"}
+    if said_each and (
+        new := next(
+            (
+                n
+                for n in others
+                for c in columns
+                if len(_words(n)) > 1
+                and _words(n)[0].lower() in fresh
+                and [w.lower() for w in _words(n)[1:]] == [w.lower() for w in _words(c)]
+            ),
+            "",
+        )
+    ):
+        raise ValueError(f"is {new!r} meant? Say the name of the column")
+    if counts := re.search(rf"\bnumbers?\s+of\s+(?:the\s+)?{COLUMN}", rest.text, re.IGNORECASE):
+        c = next((c for _, b, c in spots if b >= counts.end()), columns[0])
+        if D.has_unit(table, c):
+            raise ValueError(f"{c!r} is no number of things: it has a unit. Say its name alone")
+    if said_each and kind in D.PLACES and "kind" not in asked:  # "quakes per year": a count, a chart?
         raise ValueError("this table holds places. Say what to draw: on a map, as bars, or as a line")
     if len(columns) > 1 and re.search(rf"{COLUMN}.*\b(?:only|just)\s+(?:the\s+)?{COLUMN}", rest.text, re.DOTALL):
         raise _not_understood("only", "Name the columns to show once")
@@ -1191,14 +1226,12 @@ def read(text: str, table: Table, raw: str = "") -> Wish:
         marks += [r for r in rows if r not in marks]
     if (
         len(order) == 2
-        and order[1].way
-        and not order[0].way
+        and bool(order[1].way) != bool(order[0].way)
         and len(marks) > 1
         and not re.search(r"\band\b|&", whole[order[0].end : order[1].at], re.IGNORECASE)
     ):
-        raise ValueError(
-            f'{marks[0]["x"]} is not {whole[order[1].at : order[1].end].strip()}. Mark one of them, or both with "and"'
-        )
+        one, way = sorted(order, key=lambda n: bool(n.way))
+        raise ValueError(f'{one.x} is not {whole[way.at : way.end].strip()}. Mark one of them, or both with "and"')
     most = 1 if kind == "globe" else D.MARKS
     if len(marks) > most:
         raise ValueError(f"{kind} points out at most {most} row{'s' if most > 1 else ''}, not {len(marks)}")

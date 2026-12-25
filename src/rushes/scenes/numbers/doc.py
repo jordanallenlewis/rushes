@@ -324,6 +324,10 @@ def _one_unit(own: str, given: str) -> bool:
     return a == b if a and b else re.sub(r"[\s.]", "", own) == re.sub(r"[\s.]", "", given)
 
 
+def has_unit(table: Table, column: str) -> bool:
+    return bool(_own_unit(table, column))
+
+
 def unit_said(table: Table, column: str, unit: str) -> bool:
     """Whether a unit is the one the file gives a column."""
     own = _own_unit(table, column)

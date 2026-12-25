@@ -622,3 +622,31 @@ def test_a_column_is_named_without_its_unit(column, said):
     twice = T.parse("a.csv", b"year,CO2 (ppm),CO2 (Mt)\n2001,1.5,3\n2002,2.5,4\n")
     with pytest.raises(ValueError):
         wish.read("CO2 as bars, source NASA", twice)
+
+
+TABLES |= {
+    "poor": "year,GDP per capita,population growth,births,infant deaths\n2001,1,2,3,4\n2002,2,3,4,6\n2003,3,5,6,5\n",
+    "ill": "date,cases,deaths,new cases,new deaths\n2021-01-01,1,2,3,4\n2021-01-02,2,3,4,6\n2021-01-03,3,5,6,5\n",
+    "trade": "year,sales (EUR),customers,US sales\n2001,1,2,3\n2002,2,3,4\n2003,3,5,6\n",
+}
+
+
+@pytest.mark.parametrize(
+    "name, text",
+    [
+        ("poor", "GDP per capita and GDP"), ("poor", "population and population growth"), ("poor", "births, infant deaths and deaths"), ("poor", "GDP per capita, mark the highest GDP"),
+        ("ill", "new cases and deaths"), ("ill", "new deaths and cases as lines"), ("ill", "daily cases"), ("ill", "cases per day"), ("trade", "number of sales"), ("trade", "show us sales"),
+        ("trade", "give us sales since 2002"), ("people", "births in us since 2000"), ("people", "births, source World Bank for Germany"), ("people", "births with a counter"),
+        ("years", "mark the highest, 2004"),
+    ],
+)  # fmt: skip
+def test_a_part_of_a_name_is_no_second_column(name, text):
+    assert read(name, text if "source" in text else f"{text}, source NASA") is None
+
+
+def test_whole_names_are_drawn():
+    for name, text, y in (
+        ("ill", "new cases and new deaths", ["new cases", "new deaths"]), ("ill", "cases and deaths", ["cases", "deaths"]), ("poor", "births and infant deaths", ["births", "infant deaths"]),
+        ("trade", "show US sales", ["US sales"]), ("trade", "number of customers", ["customers"]), ("poor", "GDP per capita, mark the highest GDP per capita", ["GDP per capita"]),
+    ):  # fmt: skip
+        assert read(name, f"{text}, source NASA")[0]["y"] == y, text
