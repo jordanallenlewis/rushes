@@ -307,6 +307,7 @@ def test_files_rushes_did_not_make_stay_wherever_a_run_writes(ctx_factory, dead,
     ctx = ctx_factory()
     names = ["scratch/notes.txt", "scratch/thesis/ch1.txt", f"scratch/foreground-{dead}.psd", f"scratch/my-{dead}-film.mkv"]
     names += ["scratch/matte-painting/layer.psd", "scratch/holiday-pictures/1.jpg", "scratch/foreground-12345678901234567890.mkv"]
+    names += [f"scratch/matte-pid{dead}-my-own-notes.txt", "scratch/matte-of-mountain.jpg", "scratch/matte-scene_01"]
     names += ["ranges/photos/a.raw", "ranges/e/mountains.mkv", f"ranges/e/.notes.{dead}.tmp"]
     mine = [put(ctx.w(n)) for n in names]
     now = time.time()
@@ -317,6 +318,10 @@ def test_files_rushes_did_not_make_stay_wherever_a_run_writes(ctx_factory, dead,
     also = [put(other / f"work/scratch/foreground-{dead}-0001.mkv"), put(other / f"work/ranges/e/{AA}.mkv")]
     assert main(["cache", "gc", str(ctx.take), "--out", str(other)]) == 0
     assert all(p.exists() for p in also) and not (other / ".lock").exists()
+    ctx.outdir = other
+    ctx.profile.values["cache.take_ranges_max_gb"] = 0
+    WF.before_run(ctx)  # the first run there: these files were not made by one before it
+    assert all(p.exists() for p in also)
 
 
 def test_ranges_of_a_step_that_is_left_out_are_not_in_use(ctx_factory):  # noqa: F811

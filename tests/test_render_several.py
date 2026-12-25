@@ -518,3 +518,42 @@ def test_the_runner_shares_the_memory_between_the_steps(tmp_path, monkeypatch):
     monkeypatch.setitem(REGISTRY, "retakes", Stage("retakes", two, [], [], ["two.txt"], "two", mem_gb=3.0))
     assert run_all(ctx, only=["retakes", "plan"])
     assert seen == {"one": 7.0, "two": 4.0}
+
+
+@ffmpeg_only
+def test_the_render_step_reckons_with_each_recording(ctx, tmp_path, monkeypatch):
+    """A 4K camera beside a small screen recording: its pictures, and the time between its keyframes, count."""
+    from rushes.artifacts import write_artifact
+    from rushes.media import output_colour
+    from rushes.stages import render
+
+    main, cam = tmp_path / "screen.mp4", tmp_path / "cam.mp4"
+    _ff("-f", "lavfi", "-i", "testsrc2=s=160x90:r=30:d=4", "-c:v", "libx264", "-g", 30, "-pix_fmt", "yuv420p", main)
+    _ff("-f", "lavfi", "-i", "color=s=640x360:r=30:d=4", "-c:v", "libx264", "-g", 9999, "-pix_fmt", "yuv420p", cam)
+    ing = {"main": str(main), "cam": str(cam), "duration": 4.0, "fps": 30.0, "width": 160, "height": 90}
+    write_artifact(ctx.w("redact.json"), "redact", {"boxes": []})
+    edl = {
+        "fps": 30.0,
+        "out_fps": 30.0,
+        "runtime": 3.0,
+        "pieces": [{"src0": 0.0, "src1": 3.0, "out0": 0.0, "out1": 3.0, "sids": []}],
+    }
+    pip = {"size": 0.3, "margin": 0.02, "corner": "bottom-right", "offset": 0.0}
+    plan = {"width": 160, "height": 90, "fit": "pad", "pre": [], "pip": pip}
+
+    class Stop(Exception):
+        pass
+
+    got = []
+
+    def stop(*a):
+        got.extend(a[3:])
+        raise Stop
+
+    monkeypatch.setattr(several, "plan", stop)
+    with pytest.raises(Stop):
+        render.window_path(ctx, ing, edl, plan, None, None, output_colour(None, 90))
+    read_mb, gap_s = got
+    assert read_mb[str(cam)] == pytest.approx(16 * read_mb[str(main)]) and gap_s == float("inf")
+    av1 = {"width": 160, "height": 90, "pix_fmt": "yuv420p", "codec_name": "av1"}
+    assert render._picture_mb(av1) == pytest.approx(1.5 * read_mb[str(main)])
