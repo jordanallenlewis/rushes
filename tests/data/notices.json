@@ -156,6 +156,10 @@
    {
     "message": "remote worker busy (another job runs); hardware.remote_busy = fallback; running matte/birefnet on cpu instead, 300 frames",
     "say": "The other computer was busy, so this one does the work. This can take longer."
+   },
+   {
+    "message": "remote worker busy (another job runs); hardware.remote_busy = fallback; running matte/birefnet on cpu instead, about 30 min for 300 frames at the DESIGN 13 budget (real CPU speed can be much slower)",
+    "say": "The other computer was busy, so this one does the work. This can take longer."
    }
   ],
   "engines/remote.py::unused_notice": [
@@ -193,6 +197,10 @@
   "lease.py::fallback_notice": [
    {
     "message": "the GPU is reserved by another Rushes run (take-2); hardware.remote_busy = fallback; running matte/birefnet on cpu instead, 300 frames",
+    "say": "Another video is using the graphics card, so this step runs without it. This can take longer."
+   },
+   {
+    "message": "the GPU is reserved by another Rushes run (take-2); hardware.remote_busy = fallback; running matte/birefnet on cpu instead, about 30 min for 300 frames at the DESIGN 13 budget (real CPU speed can be much slower)",
     "say": "Another video is using the graphics card, so this step runs without it. This can take longer."
    }
   ],

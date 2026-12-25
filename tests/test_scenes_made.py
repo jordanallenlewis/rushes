@@ -66,14 +66,15 @@ def test_without_a_service_icons_are_drawn_and_it_says_so(take, monkeypatch):  #
 def test_icons_that_fail_too_are_not_said_to_be_there(take, monkeypatch):  # noqa: F811
     ctx = take(**{"scenes.style": "ink"})
     told = []
-    monkeypatch.setattr(ctx.events, "notice", lambda kind, message, **kw: told.append(message))
+    monkeypatch.setattr(ctx.events, "notice", lambda kind, message, **kw: told.append((message, kw.get("video_t"))))
 
     def broken(*a, **k):
         raise OSError("no room")
 
     monkeypatch.setattr(stage, "_draw", broken)
     stage.scenes(ctx)
-    assert told == ["One drawn scene was left out."] and not result(ctx)["scenes"]
+    ((message, at),) = told
+    assert message == "One drawn scene was left out." and at is not None and not result(ctx)["scenes"]  # and where
 
 
 def test_icons_by_choice_say_nothing(take, service, monkeypatch):  # noqa: F811

@@ -136,7 +136,11 @@ def _read(key: str, x: ast.expr, depth: int = 0) -> list[str]:
                 and x.id in [_name(t) for t in (n.targets if isinstance(n, ast.Assign) else [n.target])]
             ]
             if held:
-                return [w for h in held for w in _read(key, h, depth + 1)]
+                more = [
+                    n.value for n in _scope(_functions()[scope], x.id) if isinstance(n, ast.AugAssign) and _name(n.target) == x.id
+                ]
+                words = [w for h in held for w in _read(key, h, depth + 1)]
+                return words + [w + _part(key, m, depth + 1) for w in words for m in more]
         return [w for h in _constants(rel, x.id) for w in _read(key, h, depth + 1)] or [UNREAD + ".*"]
     return [UNREAD + ".*"]
 
@@ -218,6 +222,10 @@ def test_every_reason_a_computer_is_left_out_is_on_the_list():
     assert len(found) >= 6
     new = sorted(k for k in found if k not in LIST["writers"])
     assert not new, f"say in tests/data/notices.json what the studio says about the reasons of {new}"
+    for key in found:
+        for x in [x for x in _own(_functions()[key]) if isinstance(x, ast.Dict) and has(x)]:
+            why = next(v for k, v in zip(x.keys, x.values) if isinstance(k, ast.Constant) and k.value == "why")
+            assert _wordings(key, why), f"{key}: word the reason in the function itself, not {ast.unparse(why)}"
 
 
 @pytest.mark.parametrize("key", LIST["writers"])

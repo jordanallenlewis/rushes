@@ -290,6 +290,12 @@ describe('notice events', () => {
     expect(s.log[0].text).toBe('notice: no headroom for punch-ins');
     expect(s.stages.moves.status).toBe('running');
   });
+  it('keeps the time in the video, and the same message at another time', () => {
+    seq = 0;
+    const n = (video_t?: unknown): RushesEvent => ({ ...base(), type: 'notice', stage: 'scenes', kind: 'warning', message: 'One drawn scene was left out.', video_t }) as RushesEvent;
+    const s = reduceAll([start(['scenes']), st('scenes', 0, 1), n(12.5), n(75), n(12.5), n(-1)]);
+    expect(s.notices.map((x) => x.video_t)).toEqual([75, 12.5, undefined]);
+  });
   it('is not emptied by notices that only the log needs', () => {
     seq = 0;
     const n = (message: string, more = {}): RushesEvent => ({ ...base(), type: 'notice', stage: 'matte', kind: 'notice', message, ...more }) as RushesEvent;

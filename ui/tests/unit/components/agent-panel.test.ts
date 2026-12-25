@@ -542,3 +542,14 @@ it('does not repeat what the final check lists', async () => {
   await panel.rerender({ s, summary: { kind: 'failed', failure: { gates: [{ name: 'first_choice', plain: 'first choice', kind: 'failed' }], checks: [{ id: 'first_choice', sentence: 'The first choice for motion graphics (Cinetic) did not deliver its result.' }] } } as unknown as RunSummary });
   await waitFor(() => expect(screen.queryByTestId('agent-notes')).toBeNull());
 });
+
+it('says two decisions that read the same once, with both inside', async () => {
+  const { s } = open();
+  const d = (id: string, t: number, confidence: number) => ({ id, decision: `cut:${id}`, choice: `word trim: ${id}`, why: 'a stumble', rejected: [], confidence, stage: 'cut', t });
+  s.agent = { ...s.agent, decisions: [d('a', 1, 0.9), d('b', 2, 0.9)] };
+  const line = await screen.findByRole('button', { name: /I cut a few words \(2 times\)/ });
+  expect(screen.queryAllByTestId('agent-decision')).toHaveLength(0);
+  await fireEvent.click(line);
+  expect(screen.getAllByTestId('agent-decision')).toHaveLength(2);
+  expect(screen.queryByRole('button', { name: 'Reject all' })).toBeNull();
+});
