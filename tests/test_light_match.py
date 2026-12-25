@@ -859,3 +859,67 @@ def test_a_rise_out_of_black_that_ends_in_a_cut_is_named():
     rgb[:80] *= np.linspace(0, 1, 80)[:, None, None, None]
     rec, _ = planned(np.rint(rgb).astype(np.uint8), scenes=({"t": 8.0},))
     assert any(s["src1"] == 8.0 and "window" in s["differs"] for s in rec["steps"])
+
+
+def test_a_tint_that_stays_is_named():
+    """The room turns much bluer than a correction may shift it back."""
+    rec, _ = planned(film(lambda s: seen(s) * (0.86, 1.0, 1.22) if s != "window" else seen(s), seen))
+    (step,) = rec["steps"]
+    assert step["src1"] == 6.0 and step["differs"]["room_tint"][0] > 6
+
+
+def test_the_room_is_not_measured_where_one_part_is_black():
+    """A dark curtain falls to black in the darker part: only what is seen in both parts counts, down to the darker walls."""
+    rgb = film(lambda s: seen(s, 0.45), seen)
+    for part, level in ((slice(0, 60), 4), (slice(60, None), 60)):
+        rgb[part, :30, :32] = rgb[part, :30, 128:] = level
+    rows = planned(rgb)[1]
+    for i, exposure in ((10, 0.45), (60, 1.0)):
+        wall = 16 + 219 * (seen("wall", exposure) @ [0.2126, 0.7152, 0.0722]) / 255
+        assert rows[i][21] == 1.0 and abs(rows[i][2] - wall) <= 2 and abs(rows[i][22] - wall) <= 8
+
+
+def test_only_the_three_longest_steps_are_said(ctx_factory, monkeypatch):
+    from rushes.stages.picture import _say_steps
+
+    ctx, said = ctx_factory(), []
+    monkeypatch.setattr(ctx.events, "notice", lambda kind, message, **k: said.append(message))
+    length = (2, 9, 3, 8, 7)
+    _say_steps(ctx, [dict(src0=20.0 * k, src1=20.0 * k + n, differs={"room": -20}) for k, n in enumerate(length)], 25)
+    assert ["From 0:20 to 0:29", "From 1:00 to 1:08", "From 1:20 to 1:27"] == [m.split(" of the")[0] for m in said]
+    assert "2 shorter parts of the recording also differ" in said[0]
+
+
+def test_a_look_that_only_passes_by_does_not_lead():
+    """The long part has lost a white wall; the only other light is one on its way, which nothing can be matched to."""
+    from rushes.exposure_match import _reference
+
+    values = np.zeros((100, 25))
+    values[:, :4], values[:, 4] = (200, 200, 0, 0), 0.4
+    values[:40, 0] = values[:40, 1] = np.linspace(100, 122, 40)
+    values[:40, 4] = 0
+    assert _reference(values, np.full(100, 0.2))[1] == "most recorded seconds"
+    values[:40, :2] = 110
+    assert "less clipping" in _reference(values, np.full(100, 0.2))[1]
+
+
+def test_the_plan_bends_into_white_like_the_filter():
+    from rushes.exposure_match import _level
+
+    params = (0.0, 1.0, 0, 0, 1.33, 1.05)
+    frame = bytes(range(256)) * 16 + bytes([128]) * (256 * 8)
+    cmd = [
+        *FF,
+        "-f",
+        "rawvideo",
+        "-pix_fmt",
+        "yuv420p",
+        "-s",
+        "256x16",
+        "-i",
+        "-",
+        "-vf",
+        filters([(0, 1, params)], 0, 1, "yuv420p")[1:],
+    ]
+    got = subprocess.run([*cmd, "-f", "rawvideo", "-"], input=frame, capture_output=True, check=True).stdout[:256]
+    assert max(abs(_level(float(y), params) - got[y]) for y in range(17, 235)) <= 1

@@ -375,7 +375,7 @@ def compose_window(w: Window, sources: WindowSources, ass: Path | None, enc: Enc
             ";".join(
                 [
                     *head,
-                    f"[{last}]null{pre}{exposure_match.filters(S.match, at, frames, S.pix_fmt)}{',' + mv if mv else ''}[pre]",
+                    f"[{last}]null{pre}{exposure_match.filters(S.match, at, frames, S.pix_fmt, fps=fps)}{',' + mv if mv else ''}[pre]",
                 ]
             )
             + ";"
@@ -398,7 +398,7 @@ def compose_window(w: Window, sources: WindowSources, ass: Path | None, enc: Enc
         cp = "".join("," + f for f in S.cam_pre)
 
         def camera_chain(at: int, frames: int) -> str:
-            correction = exposure_match.filters(S.cam_match, at, frames, S.pix_fmt)
+            correction = exposure_match.filters(S.cam_match, at, frames, S.pix_fmt, fps=fps)
             return ";".join([*cam_head, f"[{cam_last}]null{cp}{correction},scale={cw}:-2:flags=lanczos,setsar=1[out]"])
 
         cam = picture("cam", camera_chain)

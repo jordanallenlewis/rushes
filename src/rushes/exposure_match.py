@@ -5,13 +5,13 @@ file's CFR frames before slicing windows, even for a piece-local mezzanine.
 
 Invariants:
 - A view from a walking or handheld camera is no setup: sun and shade passing by are never matched. Test: tests/test_exposure_match.py::test_a_handheld_walk_keeps_its_light
-- A brighter correction never pushes skin or sky that still has detail to white. Test: tests/test_exposure_match.py::test_a_match_stops_where_highlights_would_clip
+- A brighter correction never pushes skin or sky that still has detail to white, except a window that is white in the reference. Test: tests/test_exposure_match.py::test_a_match_stops_where_highlights_would_clip
 - A part that is an evenly dimmed copy of the same view is lifted all the way back, and no brighter than that view already is. Test: tests/test_exposure_match.py::test_an_evenly_dimmed_part_comes_all_the_way_back
 - What a correction brings near white loses its colour on the way there; below that every colour is kept to the code. Test: tests/test_light_match.py::test_near_white_loses_its_colour_softly_and_the_middle_keeps_it
 - The room's light and tint come from the same places in every part: never from a window, nor from a place that is blown out in one of them. Test: tests/test_light_match.py::test_the_tint_of_the_room_is_measured_beside_the_window
 - The room says what the light did: another person in it is never matched to the one before. Test: tests/test_light_match.py::test_another_person_in_the_same_room_changes_nothing
 - How bright skin or a shirt is never decides which part leads, and a short part never overrules a much longer one. Test: tests/test_light_match.py::test_a_short_part_never_changes_a_much_longer_one
-- A difference that stays above ``STEP`` is named, with its time. Test: tests/test_light_match.py::test_a_step_that_stays_is_named_with_its_time
+- A difference of the light that stays above ``STEP`` is named, with its time; a fade and another person are none. Test: tests/test_light_match.py::test_a_step_that_stays_is_named_with_its_time
 """
 
 from __future__ import annotations
@@ -1320,7 +1320,8 @@ def filters(
 ) -> str:
     """Filter suffix for a local frame counter, including the leading comma. ``pix`` is the format the graph works in;
     ``name`` keeps the labels of two corrections in one graph apart. ``fps``: the rate of a graph whose frame N has the
-    time N / fps; then only the frames that are corrected go through the filters, and the rest costs nothing."""
+    time N / fps; then only the frames that are corrected go through the filters, and the rest costs nothing (over
+    ``BLOCKS`` separate stretches, the shortest gaps go through them as well)."""
     local = [(max(0, a - at), min(frames, b - at), params) for a, b, params in spans if a - at < frames and b > at]
     if not local:
         return ""
