@@ -1212,8 +1212,9 @@ def _idc(e: dict) -> str:
 
 
 def without_private(p: dict, edl: dict, sentences: list[dict]) -> dict:
-    """The pack as ``review.md`` shows it: a piece, a caption or a trim of a private sentence that plays is not quoted. The
-    pack itself keeps the words of what plays, since the studio takes single words out by them."""
+    """The pack as ``review.md`` shows it: a piece, a caption or a trim of a private sentence that plays is not quoted, nor
+    is what is drawn or made from it: a graphic, an insert, a source card, a Short, the title of its chapter. The pack itself
+    keeps the words of what plays, since the studio takes single words out by them."""
     ids = {int(x) for x in edl.get("private") or []}
     if not ids:
         return p
@@ -1228,7 +1229,33 @@ def without_private(p: dict, edl: dict, sentences: list[dict]) -> dict:
     cuts = [c | {"text": PRIVATE} if ids & set(c["sids"]) else c for c in p["cuts"]]
     trims = [t | {"text": PRIVATE} if in_it(t["src0"], t["src1"]) else t for t in p["trims"]]
     captions = [c | {"text": PRIVATE} if any(c["t0"] < y and c["t1"] > x for x, y in plays) else c for c in p["captions"]]
-    return {**p, "cuts": cuts, "trims": trims, "captions": captions}
+    planned = [c["sid"] if c["plan_sid"] is None else c["plan_sid"] for c in p["chapters"]]
+    chapters, titles = [], set()
+    for c, first in zip(p["chapters"], planned):  # the plan makes a title of any sentence of the chapter, also of one that is out
+        after = min((x for x in planned if None not in (x, first) and x > first), default=math.inf)
+        end = min((x["t"] for x in p["chapters"] if x["t"] > c["t"]), default=math.inf)
+        if first is None or any(first <= i < after for i in ids) or any(c["t"] < y and end > x for x, y in plays):
+            titles.add(c["title"])
+            c = c | {"title": PRIVATE}
+        chapters.append(c)
+
+    def made_of_it(e: dict) -> bool:
+        src, shown = e.get("src"), [str(v) for v in (e.get("params") or {}).values()]
+        return (
+            any(e["out0"] < y and e["out1"] > x for x, y in plays)
+            or (src is not None and any(x <= src < y for x, y in spans))
+            or any(t in v for t in titles for v in shown)
+        )
+
+    hide = lambda e: {"params": {"text": PRIVATE}} if e.get("params") else {}  # noqa: E731
+    made = {
+        kind: [e | {k: PRIVATE for k in keys if k in e} | hide(e) if made_of_it(e) else e for e in p[kind]]
+        for kind, keys in {
+            "broll": ("reason", "phrase"), "cards": ("reason", "phrase", "url"), "shorts": ("text",), "graphics": ("reason",),
+        }.items()
+        if p.get(kind)
+    }  # fmt: skip
+    return {**p, "cuts": cuts, "trims": trims, "captions": captions, "chapters": chapters, **made}
 
 
 def markdown(p: dict) -> str:

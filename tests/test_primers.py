@@ -73,3 +73,14 @@ def test_a_greeting_said_again_and_again_is_a_chant(lang, line):
 
 def test_pieces_out_of_order_with_no_length_are_no_proof():
     assert written_back(_sentences("I'll show you what we do.", "Today we're here.", length=0.02), "en") == set()
+
+
+def test_a_hint_that_breaks_off_in_the_middle_is_still_the_hint():
+    """The recogniser stops anywhere: what it began again and did not finish is no word of a person's."""
+    again = "we use the, uh, data, " * 4
+    for rest in ("we", "we use", "we use the"):
+        assert written_back(_sentences(again + rest), "en") == {0}, rest
+    for rest in ("we do", "hello", "use", "we use a", "the valve"):  # anything else may be said by somebody
+        assert written_back(_sentences(again + rest), "en") == set(), rest
+    assert written_back(_sentences("we use the, uh, data, " * 3 + "we use"), "en") == set()  # still four times
+    assert written_back(_sentences(*["We use the data."] * 4, "We use"), "en") == {0, 1, 2, 3}  # two words alone are anybody's

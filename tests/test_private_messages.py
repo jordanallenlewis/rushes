@@ -246,3 +246,69 @@ def test_a_private_sentence_that_plays_is_not_quoted_in_the_review_text(tmp_path
     cue = {"t0": pack["cuts"][-1]["out0"] + 0.5, "t1": pack["cuts"][-1]["out0"] + 1.0, "text": "second"}
     sents = json.loads(ctx.w("sentences.json").read_text(encoding="utf-8"))["sentences"]
     assert "second" not in str(review_pack.without_private(pack | {"captions": [cue]}, edl, sents)["captions"])
+
+
+def _chapters(ctx, chapters, **settings):
+    """The review texts of an edit with these planned chapters: ``[(sentence id, title)]``."""
+    plan = {"schema": "rushes.plan/1", "topic": "", "source": "llm", "chapters": [{"id": i, "title": t} for i, t in chapters]}
+    ctx.w("plan.json").write_text(json.dumps(plan), encoding="utf-8")
+    ctx.profile.values.update({"plan.min_chapters": 1, "plan.chapter_min_gap": 0.5, **settings})
+    edl = build_edl(ctx)
+    pack = review_pack.build(ctx.outdir, take=Path(ctx.take))
+    return edl, pack, ctx.w("draft/review.md").read_text(encoding="utf-8")
+
+
+WHOLE = [*TAKE[:8], ("Here", 8.0, 8.3), ("we", 8.4, 8.6), ("end.", 8.7, 9.4)]
+TITLE = "Call Zebulon about the merger"
+
+
+@pytest.mark.parametrize("cut", [[], [1]], ids=["it plays", "it is out"])
+@pytest.mark.parametrize("private", [True, False], ids=["private", "nothing private"])
+def test_a_chapter_title_made_of_a_private_sentence_is_not_quoted(tmp_path, private, cut):
+    ctx = _cut_ctx(tmp_path, WHOLE, [*VOICE[:2], (8.0, 9.4)], 12.0, edits={"cut": cut})
+    ctx.profile.values.update({**ALL, "scan.words": ["second"] if private else [], "scan.on_hit": "warn"})
+    edl, pack, text = _chapters(ctx, [(0, "Hello there"), (1, TITLE), (2, "The end of it")])
+    assert TITLE in [c["title"] for c in edl["chapters"]] == [c["title"] for c in pack["chapters"]]  # the video keeps it
+    assert (TITLE in text) is not private
+    assert "Hello there" in text and ("The end of it" in text or cut)  # its title moved on to the last sentence
+
+
+def test_a_title_is_hidden_when_the_private_sentence_comes_later_in_its_chapter(tmp_path):
+    ctx = _cut_ctx(tmp_path, WHOLE, [*VOICE[:2], (8.0, 9.4)], 12.0)
+    ctx.profile.values.update({**ALL, "scan.words": ["second"], "scan.on_hit": "warn"})
+    _, _, text = _chapters(ctx, [(0, TITLE), (2, "The end of it")])
+    assert TITLE not in text and "The end of it" in text
+
+
+@pytest.mark.parametrize("cut", [[], [1]], ids=["it plays", "it is out"])
+@pytest.mark.parametrize("private", [True, False], ids=["private", "nothing private"])
+def test_a_chapter_that_is_too_short_is_told_without_a_private_title(tmp_path, capsys, monkeypatch, private, cut):
+    ctx = _cut_ctx(tmp_path, WHOLE, [*VOICE[:2], (8.0, 9.4)], 12.0, edits={"cut": cut})
+    ctx.profile.values.update({**ALL, "scan.words": ["second"] if private else [], "scan.on_hit": "warn"})
+    monkeypatch.setattr("rushes.stages.cut.lint_chapters", lambda chs, *_: [f"chapter '{c['title']}' is short" for c in chs])
+    told = Told(ctx, capsys, monkeypatch)
+    edl, _, text = _chapters(ctx, [(0, "Hello there"), (1, TITLE), (2, "The end of it")])
+    all_of_it = told.text(edl) + text
+    assert "chapters dropped" in all_of_it and "'Hello there' is short" in all_of_it
+    assert (TITLE in all_of_it) is not private
+
+
+def test_what_is_drawn_from_a_private_sentence_is_not_quoted(tmp_path):
+    """A card, a quote, an insert and a Short made of its words stand in the same text."""
+    ctx = _cut_ctx(tmp_path, WHOLE, [*VOICE[:2], (8.0, 9.4)], 12.0)
+    ctx.profile.values.update({**ALL, "scan.words": ["second"], "scan.on_hit": "warn"})
+    edl = build_edl(ctx)
+    pack = review_pack.build(ctx.outdir, take=Path(tmp_path))
+    at = next(c for c in pack["cuts"] if 1 in c["sids"])
+    said = {"out0": at["out0"] + 1.0, "out1": at["out0"] + 2.0, "src": None}
+    clear = {"out0": 0.0, "out1": 0.2, "src": None}
+    more = lambda n, x, w: {"n": n, "id": f"x:{n}", "stale": False, **x, "reason": f"link '{w}'"}  # noqa: E731
+    rows = {
+        "graphics": [more(k, x, w) | {"template": "t", "params": {"title": w}} for k, (x, w) in enumerate([(said, "secret"), (clear, "open")])],
+        "broll": [more(k, x, w) | {"insert": "clip", "layout": "full", "phrase": w} for k, (x, w) in enumerate([(said, "secret"), (clear, "open")])],
+        "cards": [more(k, x, w) | {"phrase": w, "url": "https://example.org"} for k, (x, w) in enumerate([(said, "secret"), (clear, "open")])],
+        "shorts": [more(k, x, w) | {"fit": "blur", "text": w} for k, (x, w) in enumerate([(said, "secret"), (clear, "open")])],
+    }  # fmt: skip
+    sents = json.loads(ctx.w("sentences.json").read_text(encoding="utf-8"))["sentences"]
+    text = review_pack.markdown(review_pack.without_private(pack | rows, edl, sents))
+    assert "secret" not in text and text.count("open") == 6

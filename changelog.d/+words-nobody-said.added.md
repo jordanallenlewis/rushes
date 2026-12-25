@@ -1,1 +1,1 @@
-Review can ask "Did somebody say this?" about a sentence at a loud moment with no voice under it. It stays in the video, and one click takes it out.
+Review can ask "Did somebody say this?" about a sentence at a loud moment with no voice under it. It stays in the video, and one click takes it out with the sound under it. The rest of the loud moment stays. When you take out every sentence this way, the video is cut by its sound.

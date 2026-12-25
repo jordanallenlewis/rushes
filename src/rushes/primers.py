@@ -7,6 +7,7 @@ voices in noise get words of no length too, and people chant.
 
 Invariants:
 - A sentence is written back only when all of it is: every word lies in a run of the hint. Test: tests/test_primers.py::test_a_sentence_with_words_of_its_own_is_not_the_hint
+- It may break off while it begins its last phrase again. Test: tests/test_primers.py::test_a_hint_that_breaks_off_in_the_middle_is_still_the_hint
 - A few words of a hint can be said by anybody and prove nothing. Test: tests/test_primers.py::test_a_few_words_prove_nothing
 
 A leaf: ``rushes.trims`` only.
@@ -68,7 +69,8 @@ def _tokens(words: list[str], lang: str) -> list[str]:
 
 
 def _runs(said: list[str], hint: list[str]) -> list[Run] | None:
-    """``said`` as runs of ``hint``, the longest first at every place; None when a part of it is not from there."""
+    """``said`` as runs of ``hint``, the longest first at every place; None when a part of it is not from there.
+    It may break off while it says its last run again ("we use the data, we use")."""
     out: list[Run] = []
     i = 0
     while i < len(said):
@@ -78,7 +80,7 @@ def _runs(said: list[str], hint: list[str]) -> list[Run] | None:
             while i + n < len(said) and k + n < len(hint) and said[i + n] == hint[k + n]:
                 n += 1
             most = max(most, n)
-        if most < RUN_WORDS:
+        if most < RUN_WORDS and not (out and out[-1][: len(said) - i] == tuple(said[i:])):
             return None
         out.append(tuple(said[i : i + most]))
         i += most

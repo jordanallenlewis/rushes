@@ -2,7 +2,8 @@
 
 ``Board`` turns the asks (``work/pins/cut.json``) into what ``stages.cut.build_edl`` already works with: sentence rows, a
 playing order per word, and stretches without words. Every run of approved words is a row of its own, so a word that was
-taken out is cut speech like any other. Private or damaged words and later edits by the person come before the storyboard.
+taken out is cut speech like any other. Private or damaged words and later edits by the person come before the storyboard,
+also where a stretch without words was approved over a sentence they cut.
 
 Invariants:
 - The approved words play, in the approved order, and nothing else. Test: tests/test_storyboard_bind.py::test_the_cut_plays_the_approved_words_in_the_approved_order

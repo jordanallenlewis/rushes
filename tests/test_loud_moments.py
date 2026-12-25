@@ -668,3 +668,205 @@ def test_a_countdown_stays_when_a_broken_off_line_follows_the_made_up_words(tmp_
 def test_words_of_a_take_with_no_voice_in_it_are_all_listed(tmp_path, monkeypatch):
     _, edl = _with_made_up(tmp_path, monkeypatch, REAL["a chant"], count=[], heard=[])
     assert edl["cut_sentences"] == [] and [u["sid"] for u in edl["unsure"]] == [0, 1, 2]
+
+
+# ------------------------------------------------------------------------------------------------ what a person takes out
+def _played(edl, a, b):
+    """Seconds of ``a``..``b`` (take time) that the edit plays."""
+    return sum(max(0.0, min(b, p["src1"]) - max(a, p["src0"])) for p in edl["pieces"])
+
+
+def _sentences(ctx):
+    return json.loads(ctx.w("sentences.json").read_text(encoding="utf-8"))["sentences"]
+
+
+def _before_and_after(tmp_path, monkeypatch, extra, out, field="cut", **kw):
+    """The edit, and the one after a person took ``out`` of it."""
+    for name in ("before", "after"):
+        (tmp_path / name).mkdir()
+    edits = {"schema": "rushes.edits/2", field: out}
+    _, before = _with_made_up(tmp_path / "before", monkeypatch, extra, **kw)
+    ctx, after = _with_made_up(tmp_path / "after", monkeypatch, extra, edits=edits, **kw)
+    return ctx, before, after
+
+
+LINE = _said("Call the number on the door now.", 16.0, 0.33, 0.3)  # 16.0 to 18.28 s, over the engine
+LONG_COUNT = [("Three", 1.0, 1.9), ("two", 6.0, 6.9), ("one.", 11.0, 11.9)]
+
+
+@pytest.mark.parametrize("heard", ["all", "nobody", "no detector"])
+@pytest.mark.parametrize("count", [SHORT_COUNT, LONG_COUNT], ids=["a little voice", "more voice"])
+def test_a_sentence_a_person_takes_out_is_not_heard(tmp_path, monkeypatch, count, heard):
+    spans = {"all": count, "nobody": [], "no detector": None}[heard]
+    sid = len({w[0] for w in count if w[0].endswith(".")})
+    ctx, before, after = _before_and_after(tmp_path, monkeypatch, LINE, [sid], count=count, heard=spans)
+    assert _played(before, 16.0, 18.28) == pytest.approx(2.28, abs=0.05)
+    assert _played(after, 16.0, 18.28) == 0 and after["cut_sentences"] == [sid]
+    assert any(p.get("loud") for p in after["pieces"]) or heard == "no detector"
+    assert _played(after, 0.0, 12.0) == pytest.approx(_played(before, 0.0, 12.0), abs=0.3)
+    assert after["runtime"] < before["runtime"]
+
+
+def test_a_long_wait_inside_a_sentence_that_is_out_goes_with_it(tmp_path, monkeypatch):
+    line = [*_said("Call the number", 15.0, 0.33, 0.3), *_said("on the door.", 18.0, 0.33, 0.3)]
+    ctx, _, after = _before_and_after(tmp_path, monkeypatch, line, [3])
+    s = _sentences(ctx)[3]
+    assert (s["t0"], s["t1"]) == (15.0, pytest.approx(18.96))
+    assert _played(after, 15.0, 18.96) == 0
+
+
+def test_a_soft_line_in_a_quiet_room_does_not_bring_a_loud_one_back(tmp_path, monkeypatch):
+    """The detector hears nobody: against the soft line the louder ones look like loud moments without words."""
+    count = _said("So this is the soft line here.", 1.0, 0.5, 0.4)
+    loud = _said("My number is on the door outside.", 14.5, 0.5, 0.4)
+    ctx, before, after = _before_and_after(
+        tmp_path, monkeypatch, loud, [1], count=count, heard=[], loud=((14.0, 18.5), (25.0, 30.0))
+    )
+    assert _played(before, 14.5, 17.9) > 3.3
+    assert _played(after, 14.5, 17.9) == 0 and after["kept_sentences"] == [0]
+    assert _played(after, 26.0, 30.0) > 3.5
+
+
+@pytest.mark.parametrize("n", [1, 3])
+def test_words_a_person_takes_out_at_the_end_are_not_heard(tmp_path, monkeypatch, n):
+    """The last words of the video: the sentence then ends before them, and the engine under them is still loud."""
+    refs = [f"word:main:{round(a * 1000)}-{round(b * 1000)}" for _, a, b in LINE[-n:]]
+    _, before, after = _before_and_after(
+        tmp_path, monkeypatch, LINE, refs, field="cut_words", count=SHORT_COUNT, heard=SHORT_COUNT
+    )
+    a, b = LINE[-n][1], LINE[-1][2]
+    assert _played(before, a, b) > 0.25
+    assert _played(after, a, b) == 0
+    assert _played(after, 16.0, LINE[-n - 1][2]) > 0.9
+
+
+def test_a_whole_line_taken_out_by_its_words_is_not_heard(tmp_path, monkeypatch):
+    refs = [f"word:main:{round(a * 1000)}-{round(b * 1000)}" for _, a, b in LINE]
+    _, _, after = _before_and_after(tmp_path, monkeypatch, LINE, refs, field="cut_words")
+    assert _played(after, 16.0, 18.28) == 0
+
+
+def test_a_private_line_a_person_takes_out_ends_the_scan(tmp_path, monkeypatch):
+    """The scan stops the run and asks for the cut: after it nothing private may be left to find."""
+    from rushes.stages.scan import transcript_hits
+
+    private = {"scan.enabled": True, "scan.words": ["number"], "scan.on_hit": "fail"}
+    ctx, before, after = _before_and_after(tmp_path, monkeypatch, LINE, [3], count=SHORT_COUNT, heard=SHORT_COUNT, **private)
+    (hit,) = transcript_hits(ctx, _sentences(ctx))
+    assert hit in before["kept_sentences"] and _played(after, 16.0, 18.28) == 0
+
+
+def test_a_no_leaves_the_launch_and_everything_else_as_it_was(tmp_path, monkeypatch):
+    thanks = _said("Thanks for watching.", 12.6, 0.35, 0.3)
+    ctx, before, after = _before_and_after(tmp_path, monkeypatch, thanks, [3])
+    row = lambda e: [(p["src0"], p["src1"]) for p in e["pieces"] if not 12.0 < p["src0"] < 13.5]  # noqa: E731
+    assert [u["sid"] for u in before["unsure"]] == [3]
+    assert _played(after, 14.0, 21.0) == pytest.approx(_played(before, 14.0, 21.0)) == pytest.approx(7.0, abs=0.1)
+    assert _played(after, 12.6, 13.6) == 0 and "left_out" in after and after["left_out"] == before["left_out"]
+    assert len(row(after)) == len(row(before))
+    assert after["kept_sentences"] == [0, 1, 2]
+
+
+def test_a_no_does_not_make_the_countdown_an_unfinished_ending(tmp_path, monkeypatch):
+    count = [*_said("Here we go now.", 1.0, 0.5, 0.4), *_said("Five, four, three, two, one,", 5.0, 0.6, 0.4)]
+    line = _said("Thanks for watching.", 20.0, 0.35, 0.3)
+    _, before, after = _before_and_after(
+        tmp_path, monkeypatch, line, [2], count=count, heard=count, **{"cut.end_complete_within_s": 15.0}
+    )
+    assert before["kept_sentences"] == [0, 1, 2] and after["kept_sentences"] == [0, 1]
+    assert any(p.get("loud") for p in after["pieces"])
+
+
+def test_a_no_does_not_make_a_short_word_a_leftover(tmp_path, monkeypatch):
+    after_it = [("So.", 27.0, 27.4)]
+    line = [*_said("We are going up so", 20.0, 0.35, 0.3), *after_it]
+    _, before, after = _before_and_after(tmp_path, monkeypatch, line, [3], heard=[*COUNT[:3], *after_it], loud=((14.0, 26.0),))
+    if 4 in before["kept_sentences"]:
+        assert 4 in after["kept_sentences"]
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["Thanks for watching. Please subscribe now.", "Thanks for watching. Thanks for watching.", "Thanks for watching."],
+)
+@pytest.mark.parametrize("heard", [[], None], ids=["nobody", "no detector"])
+def test_no_to_every_question_does_not_stop_the_run(tmp_path, monkeypatch, line, heard):
+    words = _said(line if heard is not None else "we use the data. " * 4, 16.0, 0.4, 0.3)
+    ctx0, before = None, None
+    (tmp_path / "ask").mkdir()
+    ctx0, before = _with_made_up(tmp_path / "ask", monkeypatch, words, count=[], heard=heard)
+    asked = [u["sid"] for u in before["unsure"]]
+    assert asked == [s["id"] for s in _sentences(ctx0)]
+    (tmp_path / "no").mkdir()
+    ctx, edl = _with_made_up(
+        tmp_path / "no", monkeypatch, words, count=[], heard=heard, edits={"schema": "rushes.edits/2", "cut": asked}
+    )
+    assert edl["engine"] == "silence" and edl["kept_sentences"] == [] and "unsure" not in edl
+    assert _played(edl, 14.0, 33.0) > 12.0
+    assert all(_played(edl, s["t0"], s["t1"]) == 0 for s in _sentences(ctx))
+    rows = {r["sid"]: r["reasons"] for r in _pack(ctx, edl)["removed"] if "sid" in r}
+    assert sorted(rows) == asked
+
+
+def test_no_to_the_last_question_when_the_cut_took_the_other_line_itself(tmp_path, monkeypatch):
+    """A line that comes twice: the cut takes the first one, and only the other is asked about."""
+    from rushes.artifacts import write_artifact
+
+    words = _said("Thanks for watching. Thanks for watching.", 16.0, 0.4, 0.3)
+    edits = {"schema": "rushes.edits/2", "cut": [1]}
+    ctx, _ = _with_made_up(tmp_path, monkeypatch, words, count=[], heard=[])
+    write_artifact(ctx.w("flags.json"), "flags", {"flags": {"0": ["retake"]}})
+    assert [u["sid"] for u in build_edl(ctx)["unsure"]] == [1]
+    (tmp_path / "edits.json").write_text(json.dumps(edits), encoding="utf-8")
+    edl = build_edl(ctx)
+    assert edl["engine"] == "silence" and edl["kept_sentences"] == []
+    assert _played(edl, 16.0, 17.1) == _played(edl, 17.2, 18.3) == 0 and _played(edl, 19.0, 33.0) > 13
+
+
+def test_the_no_of_a_line_beside_one_the_cut_took_keeps_the_launch(tmp_path, monkeypatch):
+    from rushes.artifacts import write_artifact
+
+    words = _said("Thanks for watching. Thanks for watching.", 11.9, 0.3, 0.25)
+    ctx, _ = _with_made_up(tmp_path, monkeypatch, words)
+    write_artifact(ctx.w("flags.json"), "flags", {"flags": {"3": ["retake"]}})
+    before = build_edl(ctx)
+    (tmp_path / "edits.json").write_text(json.dumps({"schema": "rushes.edits/2", "cut": [4]}), encoding="utf-8")
+    after = build_edl(ctx)
+    assert _played(before, 14.0, 21.0) == pytest.approx(_played(after, 14.0, 21.0)) == pytest.approx(7.0, abs=0.1)
+
+
+def test_the_loud_lines_of_a_take_with_a_softer_one_are_played_once(tmp_path, monkeypatch):
+    """Nobody is heard, and one line is softer: it is the voice, and what is over the noise is asked about."""
+    soft = _said("So this is the soft line here.", 1.0, 0.5, 0.4)
+    _, edl = _with_made_up(tmp_path, monkeypatch, REAL["once"], count=soft, heard=[])
+    assert edl["kept_sentences"] == [0, 1] and [u["sid"] for u in edl["unsure"]] == [1]
+    assert any(p.get("loud") for p in edl["pieces"])  # the engine is a loud moment against that line
+    assert _played(edl, 14.0, 20.0) == pytest.approx(6.0, abs=0.2)
+
+
+def test_an_approved_loud_part_does_not_play_a_line_that_is_out(tmp_path, monkeypatch):
+    """The storyboard leaves words over an engine out of its text, and shows the stretch: a line a person cut stays out."""
+    import soundfile as sf
+
+    from rushes.artifacts import read_artifact
+    from rushes.storyboard import bind, pins
+
+    from .test_storyboard_bind import approved, part
+
+    spec = [*COUNT[:3], *LINE]
+    monkeypatch.setattr("rushes.stages.cut.speech_spans", lambda _path: [(a, b) for _, a, b in COUNT[:3]])
+    refs = [f"word:main:{round(a * 1000)}-{round(b * 1000)}" for _, a, b in LINE]
+    for name, edits in {"asked": {}, "line": {"cut": [3]}, "words": {"cut_words": refs}}.items():
+        (tmp_path / name).mkdir()
+        ctx = _cut_ctx(tmp_path / name, spec, [], 34.0, edits={"schema": "rushes.edits/2", **edits})
+        sf.write(ctx.w("voice.wav"), _noise([(14.0, 33.0)], 34.0, [(a, b) for _, a, b in COUNT[:3]]), RATE)
+        doc = approved([part(1, 1.0, 1.6), part(2, 11.0, 11.6), part(3, 13.7, 21.7)], COUNT[:3])
+        words, ing = read_artifact(ctx.w("words.json"), "words"), read_artifact(ctx.w("ingest.json"), "ingest")
+        pins.write(ctx.work, bind.pins_of(doc, bind.fit(doc, words, ing)))
+        edl = build_edl(ctx)
+        row = read_artifact(ctx.work / "followed" / "cut.json", "followed")["rows"][-1]
+        if name == "asked":
+            assert _played(edl, 16.0, 18.28) == pytest.approx(2.28, abs=0.05), name
+        else:
+            assert _played(edl, 16.0, 18.28) == 0 and _played(edl, 14.0, 21.7) > 5, name
+            assert row["state"] == "adjusted" and "changed by you" in row["why"], name
