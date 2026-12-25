@@ -29,6 +29,7 @@ STEP = 15  # grey levels from one second to the next
 SPOKEN = [w for w in json.loads((SAMPLE / "transcript.json").read_text(encoding="utf-8"))["words"] if w["t1"] < SECONDS]
 H264 = ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "12", "-pix_fmt", "yuv420p"]
 H265 = ["-c:v", "libx265", "-preset", "ultrafast", "-x265-params", "log-level=error", "-pix_fmt", "yuv420p10le", "-tag:v", "hvc1"]
+PQ = ["-colorspace", "bt2020nc", "-color_primaries", "bt2020", "-color_trc", "smpte2084"]
 HLG = ["-colorspace", "bt2020nc", "-color_primaries", "bt2020", "-color_trc", "arib-std-b67"]
 MUSIC = "aevalsrc='0.2*sin(2*PI*220*t)*exp(-3*mod(t,0.5))+0.15*sin(2*PI*330*t)*exp(-2*mod(t,1))':s=48000"
 # as many words as are spoken, with the sentences ending where the speaker's do
@@ -64,11 +65,16 @@ def _sound(source: str):
                                 *H264, "-c:a", "aac", dst)  # fmt: skip
 
 
-def _turned(film: Path, dst: Path) -> None:
-    lying = dst.with_name(".lying.mp4")
-    ff("-i", film, "-vf", "fps=30,transpose=1", *H264, "-c:a", "aac", lying)
-    ff("-display_rotation", 90, "-i", lying, "-c", "copy", dst)
-    lying.unlink()
+def _turned(back: int, undo: str = ""):
+    """A camera held another way: the pictures lie, and the file says by how many degrees to turn them ``back``."""
+
+    def make(film: Path, dst: Path) -> None:
+        lying = dst.with_name(".lying.mp4")
+        ff("-i", film, "-vf", f"fps=30{undo}", *H264, "-c:a", "aac", lying)
+        ff("-display_rotation", back, "-i", lying, "-c", "copy", dst)
+        lying.unlink()
+
+    return make
 
 
 def _short_sound(film: Path, dst: Path) -> None:
@@ -99,13 +105,16 @@ TAKES = {
     "upright": (_picture("fps=30,scale=180:320"), SPOKEN, ["render.width=1080", "render.height=1920"], 9 / 16),
     "an odd size": (_picture("fps=30,scale=322:182,crop=321:181", "-c:v", "ffv1", "-pix_fmt", "yuv444p"), SPOKEN, [], WIDE),
     "a tiny picture": (_picture("fps=30,scale=96:54"), SPOKEN, [], WIDE),
-    "a turned picture": (_turned, SPOKEN, [], WIDE),
+    "a picture on its side": (_turned(90, ",transpose=1"), SPOKEN, [], WIDE),
+    "a picture upside down": (_turned(180, ",hflip,vflip"), SPOKEN, [], WIDE),
+    "a picture turned by an odd angle": (_turned(45), SPOKEN, [], WIDE),
     "10 bits": (_picture("fps=30", *H265), SPOKEN, [], WIDE),
-    "HDR": (_picture("fps=30", *H265, *HLG), SPOKEN, [], WIDE),
+    "HDR of a phone": (_picture("fps=30", *H265, *HLG), SPOKEN, [], WIDE),
+    "HDR of a camera": (_picture("fps=30", *H265, *PQ), SPOKEN, [], WIDE),
     "sound that ends early": (_short_sound, SPOKEN, [], WIDE),
     "sound that runs on": (_long_sound, SPOKEN, [], WIDE),
 }
-EXT = {"an odd size": "mkv", "10 bits": "mov", "HDR": "mov"}
+EXT = {"an odd size": "mkv", "10 bits": "mov", "HDR of a phone": "mov", "HDR of a camera": "mov"}
 
 
 def _run(take: Path, out: Path, *settings: str) -> dict:
@@ -159,6 +168,25 @@ def _clock(master: Path) -> tuple[np.ndarray, float]:
     return grey, float(Fraction(subprocess.run(ask, capture_output=True, text=True, check=True).stdout.strip().strip(",")))
 
 
+def _looks(file: Path, at: float) -> np.ndarray:
+    """A small grey copy of the picture ``at`` seconds, as a player shows it."""
+    cmd = [
+        "ffmpeg",
+        "-v",
+        "error",
+        "-ss",
+        f"{at:.4f}",
+        "-i",
+        str(file),
+        "-vf",
+        "scale=64:36:flags=area,format=gray",
+        "-frames:v",
+        "1",
+    ]
+    out = subprocess.run([*cmd, "-f", "rawvideo", "-"], capture_output=True, check=True).stdout
+    return np.frombuffer(out, np.uint8).reshape(36, 64).astype(float)
+
+
 def _ticks(film: Path, edl: dict, seconds: float) -> list[float]:
     """Where in the recording (seconds) the picture of the film goes from one second to the next."""
     grey, fps = _clock(film)
@@ -184,7 +212,16 @@ def test_a_recording_is_finished_with_picture_and_sound_together(tmp_path, film,
     assert env["ok"], env["error"]
     edl = read_artifact(tmp_path / "out/work/edl.json", "edl")
     master = tmp_path / "out/out/master.mp4"
-    ask = ["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,width,height,duration", "-of", "json", str(master)]
+    ask = [
+        "ffprobe",
+        "-v",
+        "error",
+        "-show_entries",
+        "stream=codec_type,width,height,duration,color_transfer",
+        "-of",
+        "json",
+        str(master),
+    ]
     streams = {s["codec_type"]: s for s in json.loads(subprocess.run(ask, capture_output=True, text=True).stdout)["streams"]}
     v, a = streams["video"], streams["audio"]
     assert v["width"] / v["height"] == pytest.approx(shape, rel=0.03) and v["width"] % 2 == v["height"] % 2 == 0
@@ -194,9 +231,24 @@ def test_a_recording_is_finished_with_picture_and_sound_together(tmp_path, film,
     assert len(ticks) >= 3, ticks
     slack = 0.05 if name != "a changing rate" else 0.1
     assert [t for t in ticks if abs(t - round(t)) > slack] == []
-
-
-STOPS = ["ingest", "analyze", "transcribe", "cut", "audio", "matte", "bokeh", "graphics", "render", "qa"]
+    if shape == WIDE and "odd angle" not in name:  # the right way up, with nothing cut off
+        p, fps = edl["pieces"][0], _clock(master)[1]
+        lead = float(edl.get("lead_pad_s") or 0.0)
+        shown = _looks(master, lead + (p["f0"] + 0.6 * fps) / fps)
+        meant = _looks(film, p["src0"] + 0.6)
+        assert np.corrcoef(shown.ravel(), meant.ravel())[0, 1] > 0.8 > np.corrcoef(shown[::-1, ::-1].ravel(), meant.ravel())[0, 1]
+    if name in ("an ordinary recording", "10 bits"):  # the greys are what the camera saw
+        grey = _clock(master)[0]
+        assert min(abs(np.median(grey[len(grey) // 2 :]) - (30 + STEP * k)) for k in range(SECONDS)) <= 3
+    curve = streams["video"].get("color_transfer")  # a player reads the picture by it
+    if name.startswith("HDR"):
+        assert curve == {"HDR of a phone": "arib-std-b67", "HDR of a camera": "smpte2084"}[name]
+    else:
+        assert curve in ("bt709", "smpte170m", None)
+    if name == "two languages":
+        captions = "".join(f.read_text(encoding="utf-8") for f in (tmp_path / "out").rglob("*.srt"))
+        for word in ("größere", "Straßen", "English"):
+            assert word in captions
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="ends a whole process group, as a power cut would")
@@ -220,15 +272,24 @@ def test_a_run_killed_at_every_step_ends_with_the_same_film(tmp_path, film):
         "qa",
     ]
 
+    def started(events: Path) -> list[str]:
+        said = [json.loads(x) for x in events.read_text().splitlines() if x.endswith("}")] if events.exists() else []
+        return [e["stage"] for e in said if e.get("type") == "start" and e.get("stage")]
+
+    def finish(out: str) -> list[str]:
+        cmd = [*base, "--out", str(tmp_path / out), "--json", "--events", str(tmp_path / f"{out}.ndjson")]
+        done = subprocess.run(cmd, capture_output=True, text=True)
+        assert json.loads(done.stdout)["ok"], done.stdout
+        return started(tmp_path / f"{out}.ndjson")
+
     def killed_at(step: str) -> bool:
-        events = tmp_path / f"{step}.ndjson"
+        events = tmp_path / f"at-{step}.ndjson"
         run = subprocess.Popen([*base, "--out", str(tmp_path / "out"), "--events", str(events)], stdout=subprocess.DEVNULL,
                                stderr=subprocess.DEVNULL, start_new_session=True)  # fmt: skip
         until = time.monotonic() + 120
         while run.poll() is None and time.monotonic() < until:
-            said = [json.loads(x) for x in events.read_text().splitlines() if x.endswith("}")] if events.exists() else []
-            if any(e.get("type") == "start" and e.get("stage") == step for e in said):
-                time.sleep(0.15)
+            if step in started(events):
+                time.sleep(0.1)
                 os.killpg(run.pid, signal.SIGKILL)
                 run.wait()
                 return True
@@ -236,10 +297,12 @@ def test_a_run_killed_at_every_step_ends_with_the_same_film(tmp_path, film):
         run.wait()
         return False
 
-    assert all([killed_at(step) for step in STOPS])
-    for out in ("out", "whole"):
-        done = subprocess.run([*base, "--out", str(tmp_path / out), "--json"], capture_output=True, text=True)
-        assert json.loads(done.stdout)["ok"], done.stdout
+    steps = finish("whole")
+    assert len(steps) >= 15 and {"ingest", "cut", "render", "qa"} <= set(steps)
+    stopped = [step for step in steps if killed_at(step)]
+    # a step that needs no more time than the kill is done before it comes
+    assert len(stopped) >= len(steps) - 2, set(steps) - set(stopped)
+    finish("out")
     frames = lambda out: (
         subprocess.run(  # noqa: E731
             ["ffmpeg", "-v", "error", "-i", str(tmp_path / out / "out/master.mp4"), "-f", "framemd5", "-"], capture_output=True
