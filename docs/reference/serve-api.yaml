@@ -1814,7 +1814,7 @@ paths:
       description: |
         In process, also while a run holds the take. Entries: beats/<id>/keep {keep}, beats/<id>/start {t0},
         beats/<id>/end {t1} (inside the part's own times), order/<id> {rank}, title (text, at most 120 characters),
-        beats/<id>/camera {camera: push-in|still}, beats/<id>/seen {seen: {kind, file, from, hold, start, layout, more: [the
+        beats/<id>/camera {camera: push-in|still}, beats/<id>/seen {seen: {kind, file, from, hold, start, layout, insert, more: [the
         pictures after it]} or {kind: filmed}}, offers/<id> {left: true}, brief (text), strategy/<decision> {choice, by: person|rushes} and
         storyboard/<profile> {rev}. A change is {entry, to} or {entry, drop: true}. An operation has set, or undo naming an earlier operation; redo is an undo of the
         undo. Who and when are written by the server, and so are two things an edit asks for besides itself: beats/<id>/seen of a

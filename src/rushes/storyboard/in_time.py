@@ -2,8 +2,8 @@
 
 ``settle`` runs once a storyboard is laid out, when it is known how long every picture really shows: the last years of a
 map are its end only if the picture plays up to there. ``facts`` is what the page, the offers and ``rushes storyboard
-edit`` know of a clip to do the same for a picture somebody adds by hand. ``refit`` does it once more for the pictures of a
-part that was shortened, or whose picture beside them was changed; the page does the same (``refit`` in ui/src/lib/storyboard.ts).
+edit`` know of a clip to do the same for a picture somebody adds by hand. ``follow`` does it once more for a part
+that got shorter or longer, or got other pictures; the page does the same (``follow`` in ui/src/lib/storyboard.ts).
 
 Invariants:
 - After a part or a picture beside it changed, a clip still shows the years that fit; one placed by hand stays. Test: tests/test_clips_in_time.py::test_a_shortened_part_still_shows_the_years_that_fit

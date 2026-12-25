@@ -801,7 +801,7 @@ def plan(
             first, ylast = years
             stop = max(1, round(CT.share_at(run, ylast) * n))
             said = " to ".join(repr(w) for w in _said_then(kept, marks, x))
-            several = len({tuple(v) for v in named}) > 1  # "from 1990 to 2000": it starts at the first at the latest
+            several = len({tuple(v) for v in named}) > 1  # "from 1990 to 2000": it starts no earlier than the first
             p = max(round(CT.share_at(run, first) * n), stop - need) if several else max(0, stop - need)
             p = min(p, stop - 1)
             now = all(v[1] == CT.NOW for v in named)

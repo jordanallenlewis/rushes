@@ -806,6 +806,8 @@ def test_whether_the_speaker_stays_is_changed_on_the_storyboard(dated):
     assert dated.first()["speaker"] is False, "as the profile has it"
     dated.do({"do": "picture", "part": 1, "which": 1, "speaker": True})
     assert dated.first()["speaker"] is True and dated.first()["to"] == pytest.approx(9.0)
+    dated.do({"do": "picture", "part": 1, "which": 1, "seconds": 0.8})
+    assert dated.first()["speaker"] is True, "another change of the picture keeps it"
     part = approve.approve(dated.take, dated.run, "talking-head")["parts"][0]
     assert part["seen"]["layout"] == "screen+cam"
     dated.do({"do": "picture", "part": 1, "which": 1, "file": "boat.mp4"})
@@ -926,8 +928,13 @@ def test_a_part_of_a_clip_that_was_chosen_by_hand_stays_when_the_words_change(da
     assert dated.first()["from"] == 3.0
     dated.do({"do": "whole", "part": 1})
     assert dated.first()["from"] == 3.0
+
+
+def test_a_second_that_is_named_with_another_change_stands(dated):
+    """Also where it is the second the clip had, by the words."""
+    proposed(dated)
     dated.do({"do": "picture", "part": 1, "which": 1, "from": 7.5, "seconds": 0.6})
-    assert dated.first()["from"] == 7.5, "named in the same call, also where it is the second it had"
+    assert dated.first()["from"] == 7.5
 
 
 def test_one_call_that_shortens_and_changes_fits_too(dated):

@@ -3,7 +3,8 @@ decade", and the 1950s over "in the 1950s".
 
 ``times`` reads the words: every time somebody names, as the years it spans (``NOW`` for the present). ``running`` tells
 which years a clip runs through: from the profile (``years``), its file name ("warming_1880-2023.mp4") or the year
-counter in its picture. ``window`` puts the two together. One rule for the storyboard and for the ``broll`` step; the
+counter in its picture. ``fit`` puts the two together for the storyboard; the ``broll`` step reads the words the same way
+and lays its own window over the years (``meant``). The
 storyboard page does the same sum in ``ui/src/lib/clipTime.ts`` and ``tests/data/clip-time.json`` holds the examples both
 must agree on.
 
@@ -14,7 +15,7 @@ is better than years that contradict the words.
 Invariants:
 - The page and this module choose the same part. Test: tests/test_clips_in_time.py::test_the_page_and_the_build_choose_the_same_part
 - Words that only look like a time ("ocean current", "2000 people", "Now, let us start") move nothing. Test: tests/test_clips_in_time.py::test_words_that_name_no_time
-- No year that is seen contradicts the words. Test: tests/test_clips_in_time.py::test_common_sentences_show_no_year_that_contradicts_them
+- The last year that is seen is the last one the words mean, or as early as the clip can end. Test: tests/test_clips_in_time.py::test_common_sentences_show_no_year_that_contradicts_them
 """
 
 from __future__ import annotations
@@ -749,7 +750,7 @@ def fit(
 ) -> float | None:  # fmt: skip
     """The second of a clip of ``seconds`` it starts at so that the part of ``shown`` seconds fits. ``named``: ``heard``.
     None: nothing says which part, so it stays where it is. ``inside``: the stretch of the clip it may come from. The last
-    year that is meant is the last picture, so nobody sees a later one."""
+    year that is meant is the last picture; where it comes sooner than ``shown`` seconds into the clip, later ones follow it."""
     lo, hi = inside or (0.0, seconds)
     last = max(lo, hi - shown)
     if at_s is not None and at_s >= 0:

@@ -261,6 +261,15 @@ def test_a_new_file_is_offered_where_its_name_is_said(it, monkeypatch, file, wor
     assert (o["part"] is not None) == found
 
 
+def test_an_offer_with_a_least_time_leaves_the_picture_before_it_its_own(it):
+    late = {"file": "boat.mp4", "phrases": ["eleven"], "max_s": 2.0, "min_s": 3.0}
+    it.do({"do": "picture", "part": 1, "file": "wall.mp4", "word": "The boat"})
+    it.style(boat=late)
+    (o,) = it.page()["offers"]
+    wall, boat = (o["set"][0]["to"]["seen"], *o["set"][0]["to"]["seen"]["more"])
+    assert wall["file"] == "wall.mp4" and boat["start"]["t"] - wall["start"]["t"] >= 2.5
+
+
 def test_a_picture_that_was_replaced_moved_or_made_longer_is_offered(it):
     path = it.run / "work/storyboard/proposal.json"
     doc = json.loads(path.read_text())

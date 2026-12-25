@@ -122,7 +122,7 @@ footage shown `screen+cam` and labelled `generated`; with no provider that can m
      or the clip's end for words about now ("today", "this decade", "in recent years"). "Since 1950" and "from 1950 on"
      run to the clip's end too, and so does a year later than the clip's last ("by 2100"). "After 1950" shows the thirty
      years that came next. With two years
-     spoken ("from 1880 to 1950"), the earlier one is where it starts at the latest. An early year bounds the window: the
+     spoken ("from 1880 to 1950"), it starts no earlier than the first. An early year bounds the window: the
      clip plays up to it and then holds (or slows), never past it.
    - Words that are not clear choose nothing, and the clip plays as if no time were named: a number of things ("2000
      people", but "in 2012 people noticed" is a year), an age ("in her early thirties"), and "now", "today" or "so far"
@@ -154,10 +154,12 @@ A clip with `min_s` that would be too short after its own word comes in on an ea
 that one's own `min_s`, or else `broll.min_on_screen_s`, and `min_s` never asks for more than the clip's own length. Where
 there is no room it shows for as long as there is.
 
-The storyboard picks the part of a clip by the same rule as above. It knows the years a clip runs through from the
-insert (`years`), from a year counter in the picture (this needs the `ocr` extra) or from the file name
+The storyboard reads the words the same way. Its part of a clip always ends at the last year that is meant and is as long as the
+clip shows, so it can start before the first of two years, and a year right at the start of the clip is followed by later
+ones. It knows the years a clip runs through from the
+insert (`years`), from a year counter in the picture (this needs the `ocr` extra or Tesseract) or from the file name
 ("warming_1880-2023.mp4"). It does so again when you shorten or lengthen a part, or add, move or remove a picture beside the
-clip. A part of a clip you chose by hand stays.
+clip. A part of a clip you chose by hand stays, unless it is the one the words had chosen.
 
 Ids are R2 decision ids, `broll:<hash>`, hashed over the insert name and the take time of the anchor word (key
 `[insert, ms]`). The length and window choices never change the id, so a veto still finds its span after either

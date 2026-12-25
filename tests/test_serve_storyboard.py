@@ -132,6 +132,25 @@ def test_edits_sent_one_after_the_other_never_wait_for_each_other(client, take):
     assert done == [200, 200]
 
 
+def test_the_page_shortens_a_part_and_its_clip_still_shows_the_years_that_fit(client, take):
+    """Over HTTP, with nothing in the page's edit but the new end."""
+    from rushes.storyboard import in_time
+
+    (folder,) = (d for d in (take / "_rushes" / read.LOOK_DIR).iterdir() if d.is_dir())
+    (folder / in_time.COUNTER).write_text('{"run": [[0.0, 1880], [1.0, 2023]]}')
+    heard = json.loads((folder / "words-1.json").read_text())
+    next(w for w in heard["words"] if w["t0"] == 5.2)["w"] = "today."
+    (folder / "words-1.json").write_text(json.dumps(heard))
+    path = take / "_rushes/talking-head/work/storyboard/proposal.json"
+    doc = json.loads(path.read_text())
+    pic = {"kind": "clip", "file": "harbour.mov", "from": 19.5, "hold": 1.5, "start": {"word": "harbour", "t": 4.0}}
+    doc["beats"][0]["seen"] = {**pic, "otherwise": {"kind": "speaker"}}
+    path.write_text(json.dumps(doc))
+    assert send(client, change("a", f"beats/{A}/end", {"t1": 5.1})).status_code == 200
+    seen = show(client)["board"]["beats"][0]["seen"]
+    assert 19.7 < seen["from"] < 20.5 and seen["hold"] == 1.5
+
+
 @pytest.mark.parametrize(
     "operations",
     [

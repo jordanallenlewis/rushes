@@ -468,7 +468,12 @@ def _follow(t: Table, c: dict, rows: list[dict]) -> list[dict]:
     fixed = None
     if c["do"] == "picture" and "from" in c:
         before = offers.pictures(t.beats[rows[0]["entry"].split("/")[1]])
-        changed = [s for s in offers.pictures(rows[0]["to"]) if s not in before]
+        now = rows[0]["to"]["seen"]
+        changed = [
+            s
+            for s in ({**now, "more": None}, *now.get("more", []))
+            if {k: v for k, v in s.items() if v is not None} not in before
+        ]
         fixed = next(((s["file"], (s.get("start") or {}).get("t")) for s in changed), None)
     more = in_time.follow(t.doc, t.entries, entries, t.said, lambda: {p["file"]: p for p in t.pictures()}, fixed)
     more = [x for x in more if "to" in x or x["entry"] in t.entries]
