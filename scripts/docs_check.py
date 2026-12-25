@@ -1,0 +1,1025 @@
+#!/usr/bin/env python3
+"""Do the README and the pages under docs/ say what the code does? Prints every place where they do not.
+
+    uv run python scripts/docs_check.py                 every check on every page (what CI runs)
+    uv run python scripts/docs_check.py docs/review.md  the same checks, these pages only
+    uv run python scripts/docs_check.py --only link     one kind of check (repeat for more)
+    uv run python scripts/docs_check.py --urls          also ask every outside link (needs the network; not in CI)
+
+It reads the pages and asks the code itself, never a second list: the argument parser of the command line, the profile
+schema, the base profile, the engine registry, the stage registry, the API description and the files on disk. Nothing
+in a page is executed (the tutorial is, by tests/test_docs_tutorials.py).
+
+Design records (docs/design/) and generated lists tell what was planned or decided on a day: there only links count.
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import functools
+import importlib.util
+import io
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+import tempfile
+import tomllib
+import urllib.parse
+from collections.abc import Callable, Iterable, Iterator
+from concurrent.futures import ProcessPoolExecutor
+from dataclasses import dataclass, field
+from multiprocessing import get_context
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parent.parent
+
+# Pages that are held to the code in full. Everything else in PAGES has its links checked.
+HELD = ("README.md", "CONTRIBUTING.md", "AGENTS.md", "SECURITY.md", "SUPPORT.md", "docs/", "skills/rushes/", "ui/README.md")
+RECORDS = ("docs/design/", "docs/TODO.md", "docs/ROADMAP.md", "ROADMAP.md")
+# Texts that are not ours, or that a tool writes when it is needed.
+LEFT_OUT = re.compile(
+    r"(^|/)(node_modules|vendor|\.venv|_rushes|changelog\.d|tests/fixtures)/|^skills/(?!rushes/|README)|^CHANGELOG\.md$"
+)
+
+SHELLS = {"bash", "sh", "shell", "console", "powershell", "text", ""}
+ROOT_DIRS = ("src/", "tests/", "scripts/", "docs/", "ui/", "desktop/", "skills/", "components/", "examples/", "plugins/", "site/")
+FILE_ENDINGS = set(
+    "aac ass avi cfg css csv cube db edl exe flac gz html ico jpg js json jsonl log m4a md mjs mkv mov mp3 mp4 msi ndjson "
+    "onnx otio otioz pdf png po py sh so srt svelte svg toml ts tsv ttf txt vtt wav webm webp woff2 xml yaml yml zip".split()
+)
+DENIED = re.compile(r"\b(not an?|there is no|no) (`|[^`]*\(no `)", re.I)  # the page says that there is no such thing
+WORDS_OF_CHANGE = re.compile(r"\b(removed|renamed|replaced|formerly|deprecated|no longer|used to be|planned|not built)\b", re.I)
+
+
+@dataclass(frozen=True)
+class Finding:
+    page: str
+    line: int
+    kind: str
+    text: str
+
+    def __str__(self) -> str:
+        return f"{self.page}:{self.line}: {self.kind}: {self.text}"
+
+
+@dataclass
+class Block:
+    line: int  # of the first line inside the fence
+    lang: str
+    text: str
+
+
+@dataclass
+class Page:
+    name: str
+    text: str
+    blocks: list[Block] = field(default_factory=list)
+    prose: list[tuple[int, str]] = field(default_factory=list)  # (line number, line) outside fences and comments
+
+    @property
+    def held(self) -> bool:
+        return self.name.startswith(HELD) and not self.name.startswith(RECORDS)
+
+
+_FENCE = re.compile(r"^(\s*(?:>\s*)*(?:[-*]\s+|\d+\.\s+)?)(`{3,}|~{3,})\s*([\w+-]*)[^`]*$")
+
+
+def parse(name: str, text: str) -> Page:
+    """Split a Markdown page into fenced blocks and prose lines; HTML comments show nothing and are left out."""
+    text = re.sub(r"<!--.*?-->", lambda m: "\n" * m[0].count("\n"), text, flags=re.S)
+    page = Page(name, text)
+    fence = ""
+    block: Block | None = None
+    indent = 0
+    for no, line in enumerate(text.splitlines(), 1):
+        m = _FENCE.match(line)
+        if block is None and m:
+            fence, block, indent = m[2], Block(no + 1, m[3].lower(), ""), len(m[1])
+        elif block is not None and line.strip().startswith(fence) and not line.strip().strip(fence[0]):
+            page.blocks.append(block)
+            block = None
+        elif block is not None:
+            block.text += (line[indent:] if not line[:indent].strip() else line.lstrip()) + "\n"
+        else:
+            page.prose.append((no, line))
+    if block is not None:
+        page.blocks.append(block)
+    return page
+
+
+_CODE = re.compile(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)", re.S)
+
+
+def spans(page: Page) -> Iterator[tuple[int, str]]:
+    """Inline code, also where a paragraph breaks the line inside it."""
+    paragraph: list[tuple[int, str]] = []
+    for no, line in [*page.prose, (0, "")]:
+        if line.strip() and (not paragraph or paragraph[-1][0] == no - 1) and not line.lstrip().startswith("|"):
+            paragraph.append((no, line))
+            continue
+        for group in (paragraph, [(no, line)] if line.lstrip().startswith("|") else []):
+            joined = "\n".join(x for _, x in group)
+            for m in _CODE.finditer(joined):
+                yield group[0][0] + joined.count("\n", 0, m.start()), re.sub(r"\s*\n\s*(?:>\s*)?", " ", m[2]).strip()
+        paragraph = [(no, line)] if line.strip() and not line.lstrip().startswith("|") else []
+
+
+# ---------------------------------------------------------------- links
+
+
+def slug(heading: str) -> str:
+    """The anchor GitHub gives a heading."""
+    h = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", heading.strip().rstrip("#").strip())
+    h = re.sub(r"<[^>]+>", "", re.sub(r"[`*]", "", h)).lower()
+    return re.sub(r"[^\w\- ]", "", h).replace(" ", "-")
+
+
+def anchors(page: Page) -> set[str]:
+    seen: dict[str, int] = {}
+    out = set(re.findall(r"""(?:id|name)=["']([^"']+)["']""", page.text))
+    for _, line in page.prose:
+        if m := re.match(r"^\s{0,3}#{1,6}\s+(.*)$", line):
+            s = slug(m[1])
+            out.add(f"{s}-{seen[s]}" if s in seen else s)
+            seen[s] = seen.get(s, 0) + 1
+    return out
+
+
+def links(page: Page) -> Iterator[tuple[int, str]]:
+    prose = "\n".join(line for _, line in page.prose)
+    numbers = [no for no, _ in page.prose]
+    # Code shows a link's text, not a link: blank it, and keep the length so the line numbers stay right.
+    prose = _CODE.sub(lambda m: re.sub(r"[^\n]", " ", m[0]), prose)
+    for m in re.finditer(
+        r"""\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)|^\s{0,3}\[[^\]]+\]:\s+(\S+)|\b(?:src|href|srcset)=["']([^"']+)["']""",
+        prose,
+        re.M,
+    ):
+        yield numbers[prose.count("\n", 0, m.start())], next(g for g in m.groups() if g)
+
+
+OWN_FILE = re.compile(
+    r"^https://(?:github\.com/[^/]+/rushes/(?:blob|tree)|raw\.githubusercontent\.com/[^/]+/rushes)/main/([^?#]*)(#.*)?$"
+)
+
+
+@functools.lru_cache(maxsize=None)
+def _page(root: Path, name: str) -> Page:
+    return parse(name, (root / name).read_text("utf-8"))
+
+
+def check_links(page: Page, root: Path) -> Iterator[Finding]:
+    for no, target in links(page):
+        if m := OWN_FILE.match(target):
+            path, anchor, base = m[1], (m[2] or "#")[1:], root
+        elif re.match(r"^[a-z][a-z0-9+.-]*:|^//", target):
+            continue
+        else:
+            path, _, anchor = target.partition("#")
+            path, base = path.partition("?")[0], (root / page.name).parent
+        path = urllib.parse.unquote(path)
+        where = (base / path).resolve() if path else (root / page.name).resolve()
+        if not where.exists() or not where.is_relative_to(root):
+            yield Finding(page.name, no, "link", f"{target} does not exist")
+        elif anchor and where.suffix == ".md":
+            if urllib.parse.unquote(anchor) not in anchors(_page(root, where.relative_to(root).as_posix())):
+                yield Finding(page.name, no, "link", f"{target}: no such heading")
+        elif anchor and where.is_file() and re.fullmatch(r"L\d+(-L\d+)?", anchor):
+            if int(re.findall(r"\d+", anchor)[-1]) > len(where.read_text("utf-8").splitlines()):
+                yield Finding(page.name, no, "link", f"{target}: the file is shorter")
+
+
+def check_urls(pages: list[Page]) -> Iterator[Finding]:
+    """Outside links, asked once each. Only a clear 'gone' counts: a site that is busy or refuses robots proves nothing."""
+    import urllib.error
+    import urllib.request
+    from concurrent.futures import ThreadPoolExecutor
+
+    where: dict[str, tuple[Page, int]] = {}
+    for p in pages:
+        for no, t in links(p):
+            if t.startswith("http") and "example.com" not in t and "shieldcn" not in t:
+                where.setdefault(t.partition("#")[0], (p, no))
+
+    def ask(url: str) -> str | None:
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (docs link check)"})
+            with urllib.request.urlopen(req, timeout=20):
+                return None
+        except urllib.error.HTTPError as e:
+            return f"HTTP {e.code}" if e.code in (404, 410) else None
+        except (OSError, ValueError):
+            return None
+
+    with ThreadPoolExecutor(12) as pool:
+        for url, bad in zip(where, pool.map(ask, where), strict=True):
+            if bad:
+                yield Finding(where[url][0].name, where[url][1], "url", f"{url}: {bad}")
+
+
+# ---------------------------------------------------------------- commands
+
+
+class Refused(Exception):
+    pass
+
+
+def _placeholder(value: str) -> bool:
+    """A word the reader replaces: <take>, TAKE, $TOKEN, my-show, N, "..."."""
+    return bool(re.search(r"[<>$…]|\.\.\.", value) or re.fullmatch(r"[A-Z][A-Z0-9_:/.-]*", value))
+
+
+@contextlib.contextmanager
+def _reading(mention: bool) -> Iterator[None]:
+    """argparse that reports instead of exiting and takes placeholders for any value. ``mention``: the text names a
+    command without spelling it out, so arguments may be missing."""
+    P = argparse.ArgumentParser
+    old = P.error, P._get_value, P._check_value, P.exit, P.print_help  # noqa: SLF001
+
+    def error(self: argparse.ArgumentParser, message: str) -> None:
+        raise Refused(message)
+
+    def get_value(self: argparse.ArgumentParser, action: argparse.Action, value: str) -> object:
+        return value if _placeholder(value) else old[1](self, action, value)
+
+    def check_value(self: argparse.ArgumentParser, action: argparse.Action, value: object) -> None:
+        if isinstance(action, argparse._SubParsersAction) or not _placeholder(str(value)):  # noqa: SLF001
+            old[2](self, action, value)
+
+    P.error, P._get_value, P._check_value = error, get_value, check_value  # type: ignore[method-assign, assignment]  # noqa: SLF001
+    P.print_help = lambda self, file=None: None  # type: ignore[method-assign, assignment]
+    P.exit = lambda self, status=0, message=None: None  # type: ignore[method-assign, assignment]
+    try:
+        yield
+    finally:
+        P.error, P._get_value, P._check_value, P.exit, P.print_help = old  # type: ignore[method-assign]  # noqa: SLF001
+
+
+def _relax(parser: argparse.ArgumentParser) -> None:
+    for a in parser._actions:  # noqa: SLF001
+        if isinstance(a, argparse._SubParsersAction):  # noqa: SLF001
+            a.required = False
+            for child in set(a.choices.values()):
+                _relax(child)
+        elif not a.option_strings:
+            a.required = False
+            a.nargs = {None: "?", "+": "*"}.get(a.nargs, a.nargs)  # type: ignore[arg-type]
+        else:
+            a.required = False
+            if a.nargs is None and a.option_strings and not isinstance(a, (argparse._StoreTrueAction, argparse._HelpAction)):  # noqa: SLF001
+                a.nargs = "?"  # "`--profile` picks the style": a flag named without its value
+    for g in parser._mutually_exclusive_groups:  # noqa: SLF001
+        g.required = False
+
+
+@functools.lru_cache(maxsize=2)
+def _parser(mention: bool) -> argparse.ArgumentParser:
+    from rushes.cli import build_parser
+
+    p = build_parser()
+
+    def exact(q: argparse.ArgumentParser) -> None:  # a shortened flag works today and breaks when a second one starts alike
+        q.allow_abbrev = False
+        for a in q._actions:  # noqa: SLF001
+            if isinstance(a, argparse._SubParsersAction):  # noqa: SLF001
+                for child in a.choices.values():
+                    exact(child)
+
+    exact(p)
+    if mention:
+        _relax(p)
+    return p
+
+
+def commands(text: str) -> Iterator[tuple[int, str]]:
+    """The command lines of a shell block, with continued lines joined and comments left out."""
+    start, held = 0, ""
+    for i, line in enumerate(text.splitlines()):
+        if not held:
+            start = i
+        held += line.strip().removeprefix("$ ").removeprefix("PS> ")
+        if held.endswith("\\"):
+            held = held[:-1] + " "
+            continue
+        if held and not held.startswith("#"):
+            yield start, held
+        held = ""
+
+
+def _variants(command: str) -> Iterator[str]:
+    """``--tier draft|full`` is two commands; ``[--json]`` is one that may be left out: shown with it."""
+    command = re.sub(r"\s{2,}\(.*$", "", command.replace("\\|", "|"))  # a remark behind the command
+    command = re.sub(r"\s\[(?=[-<a-zA-Z.])([^\]=]*)\](?=\s|$)", r" \1", command)
+    while m := re.search(r"\s\[(-[^\[\]]*)\]", command):
+        command = command[: m.start()] + " " + m[1] + command[m.end() :]
+    m = re.search(r"(?<=\s)(--?[\w-]+(?: \| --?[\w-]+)+)(?=\s|$)", command) or re.search(
+        r"(?<=[\s=])([\w.:-]+(?:\\?\|[\w.:-]+)+)(?=\s|$)", command
+    )
+    if not m:
+        yield command
+        return
+    for one in re.split(r"\s*\\?\|\s*", m[1]):
+        yield from _variants(command[: m.start()] + one + command[m.end() :])
+
+
+def words(command: str) -> list[list[str]]:
+    """The simple commands of a line, as words: split at pipes and `&&`, comments and redirections left out."""
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=";&|")
+    lexer.whitespace_split = True
+    lexer.commenters = "#"
+    out: list[list[str]] = [[]]
+    try:
+        for w in lexer:
+            if set(w) <= set(";&|"):
+                out.append([])
+            else:
+                out[-1].append(w)
+    except ValueError:
+        return []  # not a command (an open quote): text
+    for c in out:
+        for i, w in enumerate(c):
+            if re.fullmatch(r"\d?>{1,2}|\d?>{1,2}[^<>]+|<", w):
+                del c[i:]
+                break
+    return [c for c in out if c]
+
+
+def _bare(argv: list[str]) -> list[str]:
+    """Without what stands before the program: VAR=x, uv run [flags], sudo, python -m."""
+    while argv and re.fullmatch(r"[A-Z_][A-Z0-9_]*=.*", argv[0]):
+        argv = argv[1:]
+    if argv[:2] == ["uv", "run"]:
+        argv = argv[2:]
+        while argv and argv[0].startswith("-"):
+            argv = argv[2:] if argv[0] in ("--extra", "--group", "--only-group", "--with") else argv[1:]
+    if re.fullmatch(r"(py|python3?|\S*/python3?)", argv[0] if argv else "") and argv[1:2] == ["-m"]:
+        argv = argv[2:]
+        if argv and argv[0] != "rushes":
+            argv = ["-m", *argv]
+    return argv
+
+
+@functools.lru_cache(maxsize=1)
+def _known() -> tuple[set[str], set[str], dict]:
+    """Profile keys, sections, and the base profile's values."""
+    from rushes import profiles, schema
+
+    keys = profiles.known_keys()
+    props = schema.json_schema()["properties"]
+    for sec, spec in props.items():
+        for k, v in (spec.get("properties") or {}).items():
+            keys.add(f"{sec}.{k}")
+            keys |= {f"{sec}.{k}.{c}" for c in (v.get("properties") or {})}
+    return keys, set(props), tomllib.loads((ROOT / "src/rushes/data/profiles/base.toml").read_text("utf-8"))
+
+
+@functools.lru_cache(maxsize=1)
+def _base() -> tuple[Any, set[str]]:
+    from rushes import profiles
+
+    base = profiles.load("base")
+    return base, set(profiles.validate(base))
+
+
+# What a page may show and base cannot hold: a plugin or a file of the reader's own.
+READERS_OWN = re.compile(r"plugins\.allow|not found|does not exist|no such|not installed|not on this computer|no profile named")
+
+
+@functools.lru_cache(maxsize=1)
+def _profile_names() -> set[str]:
+    from rushes import profiles
+
+    return {name for name, _, _ in profiles.list_profiles()}
+
+
+def _scalar(text: str) -> object:
+    try:
+        return tomllib.loads(f"v = {text}")["v"]
+    except tomllib.TOMLDecodeError:
+        return text
+
+
+@functools.lru_cache(maxsize=None)
+def _refused_value(pair: str) -> str | None:
+    """What the profile loader says about ``--set <pair>``."""
+    import copy
+
+    from rushes import profiles
+
+    key, _, value = pair.partition("=")
+    try:
+        if any(key.startswith(k + ".") for k in profiles._DICT_KEYS):
+            profile = profiles.load("base", overrides=[pair], validate_it=False)
+        else:  # the same without reading every file again
+            profile = copy.copy(_base()[0])
+            profile.values = {**profile.values, key: _scalar(value)}
+        errors = profiles.validate(profile)
+    except profiles.ProfileError as e:
+        errors = [str(e)]
+    if "#RRGGBB" in value or re.search(r"\bor\b|\.\.", value):  # a form, a range or a choice, not a value
+        return None
+    return next((e for e in errors if e not in _base()[1] and not READERS_OWN.search(e)), None)
+
+
+def wrong_setting(key: str, value: str | None = None) -> str | None:
+    """Why this key, or this value (as TOML text) of it, is no setting of a profile."""
+    keys, _, _ = _known()
+    if key not in keys and not _inside_table(key):
+        import difflib
+
+        near = difflib.get_close_matches(key, sorted(keys), n=1)
+        return f"{key} is no profile key" + (f"; did you mean {near[0]}?" if near else "")
+    if value is None or _placeholder(value.strip("\"'")):
+        return None
+    return _refused_value(f"{key}={value}")
+
+
+def _inside_table(key: str) -> bool:
+    """`graphics.type.entrance`, `generate.providers.<id>.model`: names inside a setting that is a table."""
+    from rushes import schema
+
+    parts = key.split(".")
+    spec = schema.json_schema()["properties"].get(parts[0], {})
+    for i, part in enumerate(parts[1:], 1):
+        inside = spec.get("properties")
+        if inside and part in inside:
+            spec = inside[part]
+        elif (
+            i > 1
+            and "object" in spec.get("type", "")
+            and spec.get("additionalProperties") is not False
+            and not (inside and part not in inside)
+        ):
+            return True
+        else:
+            return False
+    return True
+
+
+def check_rushes(argv: list[str], mention: bool, page: Page) -> str | None:
+    """Why ``rushes <argv>`` would be refused, or None."""
+    if argv[0] == "...":  # "rushes ... --json": any command
+        return None
+    argv = [a for a in argv if a not in ("...", "…")]
+    if argv == ["--version"]:
+        return None
+    try:
+        with _reading(mention), contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+            ns = _parser(mention).parse_args(argv)
+    except Refused as e:
+        return str(e)
+    except (SystemExit, TypeError, ValueError, KeyError, AttributeError) as e:
+        return f"{type(e).__name__}: {e}"
+    pairs = getattr(ns, "set", None) or []
+    for pair in pairs if isinstance(pairs, list) else [pairs]:
+        key, eq, value = str(pair).partition("=")
+        if not eq or "..." in key or _placeholder(key) or getattr(ns, "cmd", "") not in ("run", "draft", None, "storyboard"):
+            continue
+        if bad := wrong_setting(key, value):
+            return bad
+    name = getattr(ns, "profile", None)
+    if isinstance(name, str) and not _placeholder(name) and name not in _profile_names() and not _own_profile(name, page):
+        return f"no profile is called {name}, and the page does not make one"
+    return None
+
+
+def _own_profile(name: str, page: Page) -> bool:
+    """A profile the page itself makes or describes as the reader's."""
+    if name.startswith(("my-", "hub:")) or name.endswith(".toml"):
+        return True
+    return bool(re.search(rf"profile new {re.escape(name)}\b|\b{re.escape(name)}\.(rushes-profile\.)?toml", page.text))
+
+
+@functools.lru_cache(maxsize=1)
+def _pyproject() -> dict:
+    return tomllib.loads((ROOT / "pyproject.toml").read_text("utf-8"))
+
+
+def check_extras(text: str) -> Iterator[str]:
+    for m in re.finditer(
+        r"(?:install|exec|\b(?:the|needs|with|extra)) [\"'`]?rushes\[([\w,\s-]+)\]|^rushes\[([\w,\s-]+)\]$", text
+    ):
+        for extra in re.split(r"\s*,\s*", (m[1] or m[2]).strip()):
+            if extra not in _pyproject()["project"]["optional-dependencies"]:
+                yield f"rushes[{extra}]: no such extra"
+
+
+def check_program(argv: list[str]) -> str | None:
+    """Our own scripts, modules, npm scripts and dependency groups; other people's programs are theirs."""
+    if not argv:
+        return None
+    if argv[0] == "-m" and len(argv) > 1 and argv[1].startswith("rushes"):
+        spec = importlib.util.find_spec(argv[1])
+        return None if spec else f"python -m {argv[1]}: no such module"
+    if argv[:2] == ["uv", "sync"]:
+        for flag, value in zip(argv, argv[1:], strict=False):
+            table = _pyproject()["project"]["optional-dependencies"] if flag == "--extra" else _pyproject()["dependency-groups"]
+            if flag in ("--extra", "--group") and value not in table:
+                return f"uv sync {flag} {value}: no such {flag[2:]}"
+        return None
+    script = next((a for a in argv[:2] if re.match(r"^(\./)?scripts/", a)), None)
+    if script:
+        path = ROOT / script.removeprefix("./")
+        if not path.is_file():
+            return f"{script} does not exist"
+        code = path.read_text("utf-8")
+        for a in argv[argv.index(script) + 1 :]:
+            flag = a.partition("=")[0]
+            if a == "--":
+                break
+            if flag.startswith("--") and flag not in code:
+                return f"{script} has no {flag}"
+    return None
+
+
+def check_commands(page: Page, root: Path) -> Iterator[Finding]:
+    if not page.held:
+        return
+    lines = dict(page.prose)
+    found: list[tuple[int, str, bool]] = []
+    for b in page.blocks:
+        if b.lang in SHELLS:
+            found += [(b.line + i, c, False) for i, c in commands(b.text)]
+    for no, code in spans(page):
+        found.append((no, code, True))
+    for no, line, mention in found:
+        for bad in check_extras(line):
+            if not DENIED.search(lines.get(no, "")):
+                yield Finding(page.name, no, "command", bad)
+        if not re.search(r"\brushes\b|scripts/|uv sync", line):
+            continue
+        for command in _variants(line):
+            for argv in map(_bare, words(command)):
+                if argv[:1] == ["rushes"] and len(argv) > 1:
+                    # Prose like "rushes a file" in a text block is no command: the second word decides.
+                    if not re.match(r"^([a-z-]+|--version|\.\.\.)$", argv[1]):
+                        continue
+                    bad = check_rushes(argv[1:], mention, page)
+                else:
+                    bad = check_program(argv)
+                if bad:
+                    yield Finding(page.name, no, "command", f"`{line}`: {bad}")
+                    break
+
+
+def check_flags(page: Page, root: Path) -> Iterator[Finding]:
+    """A flag named alone (`--from`) has to exist in some command of ours, or in a program the page runs."""
+    if not page.held:
+        return
+    lines = dict(page.prose)
+    for no, code in spans(page):
+        if (
+            (m := re.match(r"^(--[a-z][a-z0-9-]+)(?=$|[ =])", code))
+            and m[1] not in _all_flags()
+            and not DENIED.search(lines.get(no, ""))
+        ):
+            yield Finding(page.name, no, "flag", f"`{m[1]}` is no option of any command")
+
+
+# Options of programs that are not ours, named alone in a page that says whose they are.
+FOREIGN_FLAGS = {"--gpus", "--user", "--mcp-host", "--sleep-idle-seconds"}
+
+
+FOREIGN_REQUESTS = {"/props"}  # the local model server's
+FOREIGN_PATHS = {"docs/AUTHENTICATION.md"}  # in the repository of the program the page is about
+
+
+@functools.lru_cache(maxsize=1)
+def _all_flags() -> set[str]:
+    out = set(FOREIGN_FLAGS)
+
+    def walk(p: argparse.ArgumentParser) -> None:
+        for a in p._actions:  # noqa: SLF001
+            out.update(a.option_strings)
+            if isinstance(a, argparse._SubParsersAction):  # noqa: SLF001
+                for c in a.choices.values():
+                    walk(c)
+
+    walk(_parser(False))
+    for folder, pattern in (("scripts", "*.*"), ("src/rushes", "*.py"), ("plugins", "*.py")):
+        for f in (ROOT / folder).rglob(pattern):
+            if f.suffix in (".py", ".sh", ".mjs"):
+                out.update(re.findall(r"""["'\s(|](--[a-z][a-z0-9-]+)""", f.read_text("utf-8", "replace")))
+    return out
+
+
+# ---------------------------------------------------------------- settings
+
+
+def _is_key(code: str) -> re.Match | None:
+    return re.match(r"^\[?([a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+)\]?(?:\s*=\s*(.+))?$", code)
+
+
+def check_settings(page: Page, root: Path) -> Iterator[Finding]:
+    """`section.key` in prose, and its value when one is given; TOML blocks that show a profile or a brand file."""
+    if not page.held:
+        return
+    keys, sections, _ = _known()
+    lines = dict(page.prose)
+    for no, code in spans(page):
+        m = _is_key(code)
+        if not m:
+            continue
+        key, value = m[1], m[2]
+        if (
+            key.partition(".")[0] not in sections
+            or key.rsplit(".", 1)[1] in FILE_ENDINGS
+            or key.partition(".")[0] == "brand"
+            or any(k.startswith(key + ".") for k in keys)
+        ):
+            continue
+        bad = wrong_setting(key, value)
+        if bad and (key in keys or not (_is_code(key) or _is_data(key, " ".join(lines.get(no + i, "") for i in range(-3, 4))))):
+            if not WORDS_OF_CHANGE.search(lines.get(no, "")):
+                yield Finding(page.name, no, "setting", f"`{code}`: {bad}")
+    for b in page.blocks:
+        if b.lang == "toml":
+            for bad in _wrong_toml(re.sub(r"(?m)(=\s*)<[^>\n]*>", r'\1"<value>"', b.text)):
+                yield Finding(page.name, b.line, "block", bad)
+
+
+def _wrong_toml(text: str) -> Iterator[str]:
+    from rushes import profiles, schema
+
+    try:
+        data = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as e:
+        yield f"this TOML does not parse: {e}"
+        return
+    if isinstance(data.get("brand"), dict):  # a brand file
+        yield from (f"brand.{k} is no key of a brand file" for k in data["brand"] if k not in schema.BRAND)
+        return
+    if isinstance(data.get("share"), dict) or not data or not set(data) <= _known()[1]:  # a shared style; another program's file
+        return
+    keys = [k for k in profiles.flatten({k: v for k, v in data.items() if k != "extends"}) if k not in _known()[0]]
+    yield from (f"{k} is no profile key" for k in keys if not _inside_table(k))
+    if any("<" in str(v) for v in profiles.flatten(data).values()):
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        f = Path(tmp) / "shown.toml"
+        f.write_text(text if "extends" in data else 'extends = "base"\n' + text, "utf-8")
+        try:
+            errors = profiles.validate(profiles.load(str(f), validate_it=False))
+        except profiles.ProfileError as e:
+            errors = [str(e)]
+    yield from (e for e in errors if e not in _base()[1] and not READERS_OWN.search(e) and "extends" not in e)
+
+
+@functools.lru_cache(maxsize=None)
+def _is_code(dotted: str) -> bool:
+    """`rushes.llm.ask_json`, `cut.keep_ranges`, `picture.refine`: a module of ours, or a name in one."""
+    if _python_name(dotted if dotted.startswith("rushes.") else f"rushes.{dotted}"):
+        return True
+    return any(
+        _python_name(f"rushes.{sub}.{dotted}") for sub in ("stages", "engines", "audio", "thumbs", "generate", "serve", "render")
+    )
+
+
+def _is_data(dotted: str, around: str) -> bool:
+    """A field of a file a run writes, where the page speaks of that file, or a name the code writes with its dots."""
+    if f'"{dotted}"' in _code_text():
+        return True
+    return ".json" in around and all(f'"{part}"' in _code_text() for part in dotted.split(".")[1:])
+
+
+def check_defaults(page: Page, root: Path) -> Iterator[Finding]:
+    """Tables with a Key and a Default column state what the base profile holds."""
+    if not page.held:
+        return
+    from rushes import profiles
+
+    _, sections, base = _known()
+    flat = profiles.flatten(base)
+    cols: list[str] = []
+    for no, line in page.prose:
+        if not line.lstrip().startswith("|"):
+            cols = []
+            continue
+        cells = [c.strip() for c in re.split(r"(?<!\\)\|", line.strip().strip("|"))]
+        if not cols:
+            cols = [c.lower() for c in cells]
+            continue
+        if "key" not in cols[0] or len(cols) < 2 or not cols[1].startswith("default") or set(line) <= set("|-: "):
+            continue
+        names, stated = re.findall(r"`([^`]+)`", cells[0]), re.findall(r"`([^`]+)`", cells[1])
+        prefix = ""
+        for i, key in enumerate(names):
+            sec = key.partition(".")[0]
+            if "." not in key and prefix:
+                key = f"{prefix}.{key}"
+            prefix = key.rpartition(".")[0]
+            if sec not in sections and prefix.partition(".")[0] not in sections:
+                continue
+            if key.endswith("*"):
+                if not any(k.startswith(key[:-1]) for k in _known()[0]):
+                    yield Finding(page.name, no, "setting", f"no profile key starts with {key[:-1]}")
+                continue
+            if bad := wrong_setting(key):
+                yield Finding(page.name, no, "setting", bad)
+                continue
+            if key not in flat or not cells[1] or "](" in cells[1]:
+                continue
+            if not stated and "," not in cells[1] and not re.fullmatch(r"[\w.-]+", cells[1]):
+                continue  # told in words
+            said = stated[i] if len(stated) == len(names) else ", ".join(stated) or cells[1]
+            if not _same(said, flat[key]):
+                yield Finding(
+                    page.name, no, "default", f"{key} is {json.dumps(flat[key], ensure_ascii=False)}, the page says {said}"
+                )
+
+
+def _same(said: str, value: object) -> bool:
+    shown = _scalar(said)
+    if isinstance(shown, bool) or isinstance(value, bool):
+        return shown is value or said == str(value).lower()
+    if isinstance(shown, (int, float)) and isinstance(value, (int, float)):
+        return float(shown) == float(value)
+    if value in ("", [], {}):
+        return shown == value or said.lower() in ("empty", "none", "unset", "not set")
+    if isinstance(value, list) and not isinstance(shown, list):  # a list told in words: some of what is in it
+        named = [x.strip().removeprefix("and ").strip() for x in said.split(",")]
+        return all(x in [str(v) for v in value] for x in named if x)
+    return shown == value
+
+
+# ---------------------------------------------------------------- names: files, variables, requests, engines, stages
+
+
+@functools.lru_cache(maxsize=1)
+def _code_text() -> str:
+    out = []
+    for folder in ("src", "scripts", "ui/src", "desktop", "plugins", "tests", ".github", "ui/tests"):
+        for f in (ROOT / folder).rglob("*"):
+            if f.suffix in (".py", ".sh", ".ts", ".svelte", ".rs", ".js", ".mjs", ".yml", ".toml") and not LEFT_OUT.search(
+                f.as_posix()
+            ):
+                out.append(f.read_text("utf-8", "replace"))
+    own = Path(__file__).resolve()
+    out += [f.read_text("utf-8") for f in (ROOT / "Dockerfile", ROOT / "hatch_build.py", *(ROOT / "ui").glob("*.ts")) if f != own]
+    return "\n".join(out)
+
+
+def check_names(page: Page, root: Path) -> Iterator[Finding]:
+    if not page.held:
+        return
+    code = [(no, c) for no, c in spans(page)]
+    everything = code + [(b.line + i, x) for b in page.blocks for i, x in enumerate(b.text.splitlines())]
+    for no, c in everything:
+        for var in re.findall(r"\bRUSHES_[A-Z0-9_]+\b", c):
+            if not (re.search(rf"\b{var}\b", _code_text()) or (var.endswith("_") and var in _code_text())):
+                yield Finding(page.name, no, "name", f"{var}: nothing reads this variable")
+    lines = dict(page.prose)
+    for no, c in code:
+        if m := re.match(r"^(?:\./)?((?:" + "|".join(ROOT_DIRS) + r")[\w./{},*<>@+-]*)(?::(\w+))?$", c):
+            if (
+                not _on_disk(root, m[1])
+                and not _on_disk((root / page.name).parent, m[1])
+                and "_rushes/" not in c
+                and m[1] not in FOREIGN_PATHS
+                and not WORDS_OF_CHANGE.search(lines.get(no, ""))
+            ):
+                yield Finding(page.name, no, "path", f"{m[1]} does not exist")
+        if (
+            (m := re.match(r"^(rushes(?:\.\w+)+)(\(.*\))?$", c))
+            and m[1] != "rushes.cloud"
+            and m[1] not in _known()[0]
+            and not _python_name(m[1])
+        ):
+            yield Finding(page.name, no, "name", f"{m[1]}: no such module or name")
+        if (
+            (m := re.match(r"^(GET|POST|PUT|PATCH|DELETE)\s+(/[^\s`]*)", c))
+            and m[2] not in FOREIGN_REQUESTS
+            and not _request(m[1], m[2])
+        ):
+            yield Finding(page.name, no, "name", f"{m[1]} {m[2]}: the API has no such request")
+        if (m := re.match(r"^([a-z]+)/([a-z][a-z0-9-]*)$", c)) and m[1] in _engines() and m[2] not in _engines()[m[1]]:
+            if "plugin" not in lines.get(no, "").lower() and c not in _code_text():
+                yield Finding(page.name, no, "name", f"{c}: no engine of that name")
+    for b in page.blocks:
+        if b.lang == "json" and b.text.lstrip()[:1] in "[{" and not re.search(r"\.\.\.|…|//|<[a-z ]+>", b.text):
+            try:
+                for part in [b.text] if not _json_lines(b.text) else b.text.splitlines():
+                    if part.strip():
+                        json.loads(part)
+            except json.JSONDecodeError as e:
+                yield Finding(page.name, b.line, "block", f"this JSON does not parse: {e}")
+
+
+def _json_lines(text: str) -> bool:
+    lines = [x for x in text.splitlines() if x.strip()]
+    return len(lines) > 1 and all(x.lstrip().startswith("{") and x.rstrip().endswith("}") for x in lines)
+
+
+@functools.lru_cache(maxsize=None)
+def _on_disk(root: Path, name: str) -> bool:
+    m = re.search(r"\{([^{}]*)\}", name)
+    if m:
+        return all(_on_disk(root, name[: m.start()] + part + name[m.end() :]) for part in m[1].split(","))
+    name = re.sub(r"<[^>]*>", "*", name).rstrip(".").removesuffix("...")
+    return any(root.glob(name.rstrip("/"))) if "*" in name else (root / name).exists()
+
+
+@functools.lru_cache(maxsize=None)
+def _python_name(dotted: str) -> bool:
+    parts = dotted.split(".")
+    for n in range(len(parts), 0, -1):
+        base = ROOT / "src" / Path(*parts[:n])
+        f = base.with_suffix(".py") if base.with_suffix(".py").is_file() else base / "__init__.py"
+        if f.is_file():
+            return n == len(parts) or bool(
+                re.search(
+                    rf"(?m)^\s*(?:async )?(?:def|class) {parts[n]}\b|^\s*{parts[n]}\b\s*[:=]|import .*\b{parts[n]}\b",
+                    f.read_text("utf-8"),
+                )
+            )
+        if base.is_dir() and n == len(parts):
+            return True
+    return bool(re.search(rf"""["']{re.escape(dotted)}(?:/\d+)?["']""", _code_text()))
+
+
+@functools.lru_cache(maxsize=1)
+def _paths() -> list[tuple[re.Pattern, set[str]]]:
+    import yaml
+
+    out = []
+    for name in ("serve-api.yaml", "hub-api.yaml"):
+        for path, ops in yaml.safe_load((ROOT / "docs/reference" / name).read_text("utf-8"))["paths"].items():
+            out.append((re.compile(re.sub(r"\\\{[^}]*\\\}", "[^/]+", re.escape(path)) + r"/?"), {k.upper() for k in ops}))
+    return out
+
+
+def _request(method: str, path: str) -> bool:
+    path = path.partition("?")[0].rstrip(",.")
+    if "*" in path or path.endswith(("…", "...")):
+        head = path.rstrip("*….")
+        return head in _code_text() or any(p.pattern.replace("\\", "").startswith(head) for p, _ in _paths())
+    path = re.sub(r"\{[^}]*\}|<[^>]*>", "x", path)
+    if any(p.fullmatch(path) and method in ops for p, ops in _paths()):
+        return True
+    return f'"{path}"' in _code_text()  # the worker's own small API
+
+
+@functools.lru_cache(maxsize=1)
+def _engines() -> dict[str, set[str]]:
+    from rushes.engines import builtin_ports
+
+    return {p.family: {e.rpartition("/")[2] for e in p.engines()} for p in builtin_ports()}  # noqa: SLF001
+
+
+# ---------------------------------------------------------------- the shape of the documentation
+
+SECTIONS = {
+    "tutorials": "docs/tutorials/README.md",
+    "how-to": "docs/how-to/README.md",
+    "reference": "docs/reference/README.md",
+    "explanation": "docs/explanation/README.md",
+}
+GUIDES = "docs/stages/README.md"  # the table that names a how-to guide for every stage
+
+
+def reached(root: Path, start: str) -> set[str]:
+    """The pages one page links to."""
+    out = set()
+    for _, target in links(_page(root, start)):
+        path = target.partition("#")[0]
+        if path and not re.match(r"^[a-z][a-z0-9+.-]*:", path):
+            p = ((root / start).parent / path).resolve()
+            p = p / "README.md" if p.is_dir() else p
+            if p.is_relative_to(root):
+                out.add(p.relative_to(root).as_posix())
+    return out
+
+
+def check_shape(root: Path) -> Iterator[Finding]:
+    """Every kind of page has an index that lists all of its pages, and every stage a reference page and a guide."""
+    from rushes.pipeline import STAGE_NAMES
+
+    front = reached(root, "docs/README.md")
+    for kind, index in SECTIONS.items():
+        if not (root / index).is_file():
+            yield Finding(index, 1, "index", f"there is no index of the {kind} pages")
+            continue
+        if index not in front:
+            yield Finding("docs/README.md", 1, "index", f"does not link {index}")
+        listed = reached(root, index)
+        for p in sorted((root / "docs" / kind).glob("*")):
+            name = p.relative_to(root).as_posix()
+            if p.suffix in (".md", ".yaml") and name != index and name not in listed:
+                yield Finding(index, 1, "index", f"does not list {name}")
+    every = {p.relative_to(root).as_posix() for p in (root / "docs").rglob("*.md")} - {"docs/TODO.md"}  # linked from CONTRIBUTING
+    seen, todo = set(), ["docs/README.md"]
+    while todo:
+        name = todo.pop()
+        if name in seen or not (root / name).is_file() or not name.endswith(".md"):
+            continue
+        seen.add(name)
+        todo += reached(root, name)
+    for name in sorted(every - seen):
+        yield Finding(name, 1, "index", "no page leads here from docs/README.md")
+
+    rows = {}
+    for no, line in _page(root, GUIDES).prose:
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if line.startswith("|") and cells and (m := re.match(r"^`?([a-z]+)`?$", cells[0])):
+            rows.setdefault(m[1], []).append((no, cells))
+    for stage in [*STAGE_NAMES, "publish"]:
+        text = " ".join(c for _, cells in rows.get(stage, []) for c in cells)
+        targets = re.findall(r"\]\(([^)#]+)", text)
+        if not any("/" not in t for t in targets):
+            yield Finding(GUIDES, 1, "stage", f"{stage} has no reference page in the index")
+        if not any(t.startswith("../how-to/") for t in targets):
+            yield Finding(GUIDES, 1, "stage", f"{stage} has no how-to guide in the index")
+    for stage in rows:
+        if stage not in [*STAGE_NAMES, "publish"]:
+            yield Finding(GUIDES, rows[stage][0][0], "stage", f"{stage} is no stage")
+
+
+def generated(root: Path) -> Iterator[tuple[str, str, Callable[[], str]]]:
+    """(page, the command that writes it, what it should hold) for every page the code writes."""
+    from rushes import contract, contracts, edit_effects, schema
+    from rushes.cli import build_parser
+
+    yield "docs/reference/cli.md", "rushes contract --markdown", lambda: contract.contract_markdown(build_parser())
+    yield "docs/profile-reference.md", "rushes profile schema --markdown", schema.reference_markdown
+    yield "docs/reference/edits.md", "rushes edits table --markdown", edit_effects.markdown
+    yield "docs/reference/contract-coverage.md", "python -m rushes.contracts", contracts.coverage_markdown
+
+
+def check_generated(root: Path) -> Iterator[Finding]:
+    from rushes import deps
+
+    for name, command, make in generated(root):
+        if (root / name).read_text("utf-8").rstrip() != make().rstrip():
+            yield Finding(name, 1, "stale", f"run: {command} > {name}")
+    pages = deps.docs_markdown(deps.load(root / "components/registry.yaml"))
+    folder = root / "docs/components"
+    for name in sorted({p.name for p in folder.iterdir()} | set(pages)):
+        if not (folder / name).is_file() or (folder / name).read_text("utf-8") != pages.get(name):
+            yield Finding(f"docs/components/{name}", 1, "stale", "run: rushes deps docs")
+
+
+# ---------------------------------------------------------------- all together
+
+PAGE_CHECKS: dict[str, Callable[[Page, Path], Iterable[Finding]]] = {
+    "links": check_links,
+    "commands": check_commands,
+    "flags": check_flags,
+    "settings": check_settings,
+    "defaults": check_defaults,
+    "names": check_names,
+}
+
+
+def page_names(root: Path) -> list[str]:
+    r = subprocess.run(
+        ["git", "ls-files", "-co", "--exclude-standard", "*.md"], cwd=root, capture_output=True, text=True, check=False
+    )
+    names = r.stdout.splitlines() if r.returncode == 0 else [p.relative_to(root).as_posix() for p in root.rglob("*.md")]
+    return sorted(n for n in names if not LEFT_OUT.search(n) and (root / n).is_file())
+
+
+def _pages(root: Path, names: list[str]) -> list[Finding]:
+    return [f for name in names for run in PAGE_CHECKS.values() for f in run(_page(root, name), root)]
+
+
+def _whole(root: Path) -> list[Finding]:
+    return [*check_shape(root), *check_generated(root)]
+
+
+def check(root: Path = ROOT, names: list[str] | None = None) -> list[Finding]:
+    """Every finding, sorted. All pages are read in a few processes at once (about 6 s on four cores instead of 18)."""
+    if names is not None:
+        out = _pages(root, names)
+    else:
+        every = page_names(root)
+        n = max(1, min(4, os.cpu_count() or 1) - 1)
+        with ProcessPoolExecutor(n + 1, mp_context=get_context("spawn")) as pool:
+            jobs = [pool.submit(_whole, root), *(pool.submit(_pages, root, every[i::n]) for i in range(n))]
+            out = [f for j in jobs for f in j.result()]
+    return sorted(set(out), key=lambda f: (f.page, f.line, f.kind, f.text))
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("pages", nargs="*", help="pages to check (default: all, with the indexes and the generated pages)")
+    ap.add_argument("--only", action="append", metavar="KIND", help="show only findings of this kind")
+    ap.add_argument("--urls", action="store_true", help="also ask every outside link")
+    a = ap.parse_args(argv)
+    names = [Path(p).resolve().relative_to(ROOT).as_posix() for p in a.pages] or None
+    found = check(ROOT, names)
+    if a.urls:
+        found += check_urls([_page(ROOT, n) for n in names or page_names(ROOT)])
+    found = [f for f in found if not a.only or f.kind in a.only]
+    for f in found:
+        print(f)
+    print(f"{len(found)} to repair" if found else "docs check passed")
+    return 1 if found else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
