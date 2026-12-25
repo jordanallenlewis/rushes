@@ -1720,6 +1720,18 @@ def cue_end(chunks: list[list[list]], i: int, rules: Reading = Reading()) -> flo
 UNMEASURED_W = 0.75  # a letter's width as a share of the font size when the font cannot be measured
 
 
+_TO_THE_LEFT = re.compile(r"[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]")  # Hebrew, Arabic, Persian, Urdu ...
+
+
+def read_both_ways(subs: pysubs2.SSAFile) -> pysubs2.SSAFile:
+    """Text that is read from right to left, in its order: libass draws the parts between two colour tags from left to
+    right unless a style's encoding is -1, and every word has such tags. Files without such text stay as they were."""
+    if any(_TO_THE_LEFT.search(e.plaintext) for e in subs):
+        for style in subs.styles.values():
+            style.encoding = -1
+    return subs
+
+
 def _color(hexs: str, alpha: int = 0) -> pysubs2.Color:
     h = hexs.lstrip("#")
     return pysubs2.Color(int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16), alpha)
@@ -1827,7 +1839,7 @@ def build_emphasis_subs(
                     + shown(card, i + 1),
                 )
             )
-    return subs
+    return read_both_ways(subs)
 
 
 NUMBER_WORDS = frozenset(
@@ -2179,7 +2191,7 @@ def build_subs(
             if s1 > change:
                 tpos, tsty = at(ci, True)
                 subs.append(pysubs2.SSAEvent(start=ms(max(change, s0)), end=ms(s1), style=tsty, layer=1, text=tpos + text))
-    return subs
+    return read_both_ways(subs)
 
 
 def caption_cfg(ctx: Ctx, W: int, H: int, overrides: dict | None = None) -> dict:

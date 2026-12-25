@@ -3,6 +3,7 @@ without a length."""
 
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 
 import pytest
@@ -14,6 +15,7 @@ from rushes.stages.captions import caption_skip, output_words
 from rushes.stages.cut import build_edl
 from rushes.stages.transcribe import in_order
 
+from .test_captions import _hl_cfg
 from .test_edges import _cut_ctx
 
 
@@ -135,3 +137,46 @@ def _ends(tail: list[float], word_t1: float) -> bool:
 )
 def test_a_recording_that_stops_right_after_a_finished_sentence_is_whole(tail, whole):
     assert _ends(tail, 3.0) is whole
+
+
+def _caption_strip(tmp_path, words: list[str], lit: int, name: str):
+    """The caption line of ``words`` as it is drawn, 90 px high, with word ``lit`` in the colour of the spoken one."""
+    import subprocess
+
+    import numpy as np
+
+    from rushes.render.compose import ass_filter
+    from rushes.stages.captions import build_subs
+
+    row = [[k * 0.5, k * 0.5 + 0.5, w] for k, w in enumerate(words)]
+    subs = build_subs([row], _hl_cfg(max_chars=40, size=0.08), 640, 360)
+    subs.save(str(tmp_path / name))
+    cmd = ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=black:s=640x360:r=25:d=4", "-ss", str(lit * 0.5 + 0.25)]
+    cmd += ["-vf", ass_filter(tmp_path / name, None), "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
+    return np.frombuffer(subprocess.run(cmd, capture_output=True, check=True).stdout, np.uint8).reshape(360, 640, 3).astype(int)
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
+@pytest.mark.parametrize(
+    ("words", "first_is"),
+    [
+        (["\u0645\u0631\u062d\u0628\u0627", "\u0628\u0643\u0645", "\u0641\u064a", "\u0647\u0630\u0627"], "right"),  # Arabic
+        (["\u05e9\u05dc\u05d5\u05dd", "\u05dc\u05db\u05d5\u05dc\u05dd", "\u05d4\u05d9\u05d5\u05dd."], "right"),  # Hebrew
+        (["Welcome", "to", "this", "take."], "left"),
+        (["Gr\u00f6\u00dfe", "\u4f60\u597d", "\u041f\u0440\u0438\u0432\u0435\u0442"], "left"),
+    ],
+)
+def test_captions_are_read_in_the_direction_of_their_language(tmp_path, words, first_is):
+    import numpy as np
+
+    picture = _caption_strip(tmp_path, words, 0, "line.ass")
+    lit = np.where((picture[..., 0] - picture[..., 2] > 80).any(axis=0))[0]  # the spoken word is yellow
+    ink = np.where((picture.max(axis=2) > 80).any(axis=0))[0]
+    assert lit.size and ink.size
+    assert (lit.mean() > ink.mean()) == (first_is == "right")
+    assert abs(lit.min() - ink.min() if first_is == "left" else lit.max() - ink.max()) <= 4  # px: the soft edge of a letter
+
+
+def test_a_caption_file_without_such_text_is_what_it_was(tmp_path):
+    _caption_strip(tmp_path, ["Welcome", "to", "this."], 0, "line.ass")
+    assert ",10,10,10,-1" not in (tmp_path / "line.ass").read_text() and "0,0,0,-1\n" not in (tmp_path / "line.ass").read_text()
