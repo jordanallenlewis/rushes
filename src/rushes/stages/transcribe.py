@@ -349,7 +349,7 @@ def sentences_from_words(words: list[dict], gap: float = 1.6, end_t: float | Non
     for i, w in enumerate(words):
         cur.append(w)
         nxt = words[i + 1] if i + 1 < len(words) else None
-        end = re.search(r"[.?!][\"')]*$", w["w"]) or nxt is None or (nxt["t0"] - w["t1"] > gap and len(cur) >= 4)
+        end = re.search(r"[.?!。！？؟۔।॥][\"')”’」』]*$", w["w"]) or nxt is None or (nxt["t0"] - w["t1"] > gap and len(cur) >= 4)
         if end and (nxt is None or not _resumes(words, i, lang)):
             sents.append(
                 {
@@ -377,6 +377,8 @@ def _sidecar(take: Path) -> Path | None:
 
 
 def _ts(s: str) -> float:
+    if s.startswith("-"):
+        return -_ts(s[1:])
     s = s.replace(",", ".")
     parts = [float(x) for x in s.split(":")]
     while len(parts) < 3:
@@ -384,7 +386,10 @@ def _ts(s: str) -> float:
     return parts[0] * 3600 + parts[1] * 60 + parts[2]
 
 
-_CUE = re.compile(r"\s*([\d:.,]+)\s*-->\s*([\d:.,]+)(?:\s|$)")
+_CUE = re.compile(r"(?<![\w:.,-])(-?[\d:.,]+)\s*-->\s*(-?[\d:.,]+)(?!\w)")  # a shifted file can start before zero
+
+
+_TIMES = re.compile(r"\d\S*\s*-->\s*\S*\d")
 
 
 def _unreadable(p: Path, why: str) -> RushesError:
@@ -438,11 +443,11 @@ def read_sidecar(p: Path) -> list[dict]:
         raise _unreadable(p, "it holds text but no times")
     for b in re.split(r"\n\s*\n", text):
         lines = b.splitlines()
-        at = next((i for i, ln in enumerate(lines) if "-->" in ln), None)
+        at = next((i for i, ln in enumerate(lines) if _TIMES.search(ln)), None)  # not an arrow somebody wrote in the text
         if at is None:
             continue
         try:
-            m = _CUE.match(lines[at])
+            m = _CUE.search(re.sub(r"(?<=\d[,.])\s+(?=\d{3}\b)", "", lines[at]))  # "00:00:01, 000"
             t0, t1 = (_ts(m.group(1)), _ts(m.group(2))) if m else (None, None)
         except ValueError:
             t0 = t1 = None
@@ -475,12 +480,20 @@ def within(words: list[dict], seconds: float | None) -> list[dict]:
     return kept
 
 
+LONGEST_WORD_S = 3.0
+
+
 def in_order(words: list[dict]) -> list[dict]:
     """The words by their start, none ending before the one in front of it. Where two people speak at once, a short word
     can lie inside a long one; every later step takes the last word of a piece for the last thing said in it, and would
-    cut the long one off. The short word then lasts as long."""
+    cut the long one off. The short word then lasts as long. An entry too long for a word ("[MUSIC]" over a whole song, a
+    wrong end) says nothing about the words inside it: it ends where the next one starts."""
+    rows = sorted(words, key=lambda w: w["t0"])
+    for k, (w, nxt) in enumerate(zip(rows, rows[1:])):
+        if w["t1"] - w["t0"] > LONGEST_WORD_S and nxt["t0"] < w["t1"]:
+            rows[k] = w | {"t1": nxt["t0"]}
     out: list[dict] = []
-    for w in sorted(words, key=lambda w: w["t0"]):
+    for w in rows:
         out.append(w if not out or w["t1"] >= out[-1]["t1"] else w | {"t1": out[-1]["t1"]})
     return out
 
@@ -757,7 +770,7 @@ def _check_transcript(
     speech = speech_spans(wav)
     duration = sf.info(wav).duration
 
-    def decode(start: float, end: float) -> list[dict]:
+    def decode(start: float, end: float) -> list[dict] | None:
         log(f"transcribe: checking speech again from {start:.2f}s to {end:.2f}s")
         # Fresh window, no disfluency primer. Preserve the written style, user vocabulary and the take's time base.
         context = asr_context(style_prompt(ctx), vocabulary)
@@ -774,7 +787,7 @@ def _check_transcript(
                     new = align_ctc(ctx, clip, new)
             except (StageFailed, subprocess.CalledProcessError) as exc:
                 log(f"transcribe: could not check this section again: {exc}")
-                return []
+                return None
         for word in new:
             for key in ("t0", "t1", "asr_t0", "asr_t1", "gap_t0", "gap_t1"):
                 if key in word:
@@ -959,6 +972,9 @@ def transcribe(ctx: Ctx) -> None:
     else:
         words = []
         log("transcribe: no ASR available; word-based stages fall back to silence detection (install rushes[asr] or whisper.cpp)")
+        if not holds_nothing(ctx.w("voice.wav")):
+            said = "Nothing here listens to speech, so the edit goes by the sound and has no captions."
+            ctx.events.notice("notice", said, fix='install a speech recogniser: pip install "rushes[asr]"')
     words = within(words, _voice_seconds(ctx))
     words.sort(key=lambda w: w["t0"])  # the recogniser's order; alignment keeps it (never re-sorted after)
     if eng != "whisper.cpp":  # whisper.cpp has already joined its raw tokens, including DTW times

@@ -69,7 +69,7 @@ Environment: `RUSHES_WHISPER_BIN` (path to `whisper-cli`), `RUSHES_WHISPER_MODEL
 
 ## Inputs and outputs
 
-- Input: `work/voice.wav`, and a sidecar file in the take folder if present. Sidecar names, in order: `transcript.json`, `words.json`, `transcript.srt`, `transcript.vtt`.
+- Input: `work/voice.wav`, and a sidecar file in the take folder if present. Sidecar names, in order: `transcript.json`, `words.json`, `transcript.srt`, `transcript.vtt`. UTF-8, or UTF-16 with its byte order mark. Words outside the recording are left out and counted in a warning; a file with no word inside it, or one that cannot be read, stops the step and is named.
 - `work/words.json`: `{schema, words: [{i, w, t0, t1}]}`.
 - `work/sentences.json`: `{schema, sentences: [{id, w0, w1, t0, t1, text}]}`.
 - `work/transcript.txt`: one line per sentence, `[id] start-end text`. Use this to read sentence ids for `edits.json`.

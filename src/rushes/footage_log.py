@@ -34,6 +34,7 @@ from .util import log, norm_words, run
 
 LOG_DIR = Path("_rushes") / "log"
 SCHEMA = "rushes.footage_log/1"
+RECIPE = 2  # raise it when a clip's sound or words are read in another way: old entries are then made again
 SIDECARS = (".json", ".srt", ".vtt")  # a transcript next to a clip: <stem><ext>
 PAUSE_S = 1.0  # a silence between two words at least this long is a pause
 LISTED = 3  # longest pauses, attempts and mishearings listed per clip on the page
@@ -69,11 +70,11 @@ def transcript(
     clip: Path, work: Path, prof, has_audio: bool, seconds: float | None = None
 ) -> tuple[list[dict], list[dict], dict]:  # noqa: ANN001
     """``(words, sentences, info)`` of one clip (``seconds`` long): its sidecar transcript, else the transcribe stage on its sound."""
-    from .stages.transcribe import join_words, read_sidecar, sentences_from_words, transcribe, within  # noqa: PLC0415
+    from .stages.transcribe import in_order, join_words, read_sidecar, sentences_from_words, transcribe, within  # noqa: PLC0415
 
     gap, lang = float(prof.get("transcribe.sentence_gap", 1.6)), str(prof.get("transcribe.language", "en"))
     if (side := sidecar_of(clip)) is not None:
-        words = join_words(sorted(within(read_sidecar(side), seconds), key=lambda w: w["t0"]))
+        words = join_words(in_order(within(read_sidecar(side), seconds)))
         for i, w in enumerate(words):
             w["i"] = i
         return words, sentences_from_words(words, gap, None, lang), {"engine": "sidecar", "file": side.name, "unheard": []}
@@ -275,7 +276,7 @@ def picture(clip: Path, pr: dict) -> dict:
 def _settings(prof) -> dict:  # noqa: ANN001
     """The profile values that shape an entry: a change makes every clip's entry be measured again."""
     keys = [k for k in prof.values if k.startswith(("transcribe.", "asr.", "retakes.", "lint.proper"))]
-    return {k: prof.values[k] for k in sorted(keys)} | {"schema": SCHEMA}
+    return {k: prof.values[k] for k in sorted(keys)} | {"schema": SCHEMA, "recipe": RECIPE}
 
 
 def entry(clip: Path, root: Path, prof) -> dict:  # noqa: ANN001

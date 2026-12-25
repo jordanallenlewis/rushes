@@ -74,6 +74,22 @@ def test_subtitles_open_in_every_encoding_that_says_what_it_is(tmp_path, encodin
 
 
 @pytest.mark.parametrize(
+    ("line", "at"),
+    [
+        ("-00:00:01,000 --> 00:00:01,000", 0.0),  # shifted to an earlier start
+        ("7 00:00:01,000 --> 00:00:02,000", 1.0),  # the number on the same line
+        ("00:01.000 --> 00:02.000 align:start position:0%", 1.0),
+        ("1:00:01,5 --> 1:00:02,5", None),
+    ],
+)
+def test_subtitle_times_as_programs_write_them(tmp_path, line, at):
+    side = tmp_path / "transcript.srt"
+    side.write_text(f"1\n{line}\nHello\n")
+    words = T.within(T.read_sidecar(side), SECONDS)
+    assert [w["t0"] for w in words] == ([at] if at is not None else [])
+
+
+@pytest.mark.parametrize(
     ("name", "content"),
     [
         ("transcript.json", "{not json"),
@@ -138,3 +154,41 @@ def test_ordinary_sentences_are_no_echo(said):
     from rushes.transcript_fit import echoes
 
     assert echoes(_spread(said, 0, 3), T.VERBATIM_PROMPTS["en"]) == []
+
+
+def test_an_entry_over_a_whole_song_leaves_the_words_inside_it_alone():
+    song = {"w": "[MUSIC]", "t0": 0.0, "t1": 10.0}
+    said = _spread("Welcome to this short sample take.", 0.5, 3.0)
+    out = T.in_order([song, *said])
+    assert out[1:] == said and out[0]["t1"] == said[0]["t0"]
+
+
+def test_an_arrow_in_the_text_is_no_time(tmp_path):
+    side = tmp_path / "transcript.srt"
+    side.write_text("1\n00:00:01, 000 --> 00:00:02,000\nPress\n\nFile --> Export\n\n2\n00:00:03,000 --> 00:00:04,000\nBye\n")
+    assert [(w["w"], w["t0"]) for w in T.read_sidecar(side)] == [("Press", 1.0), ("Bye", 3.0)]
+
+
+def test_sentences_that_sound_like_the_primer_take_no_try_from_lost_speech():
+    from rushes.transcript_fit import repair
+
+    line = "Every day we use the data here."
+    words = [w for k in range(5) for w in _spread(line, 10.0 + 40 * k, 12.2 + 40 * k)]
+    speech = [(10.0 + 40 * k, 12.2 + 40 * k) for k in range(5)] + [(200.0, 204.0)]
+
+    def decode(a: float, b: float) -> list[dict]:
+        lost = _spread("This was lost before now.", 200.0, 204.0)
+        return [w for w in [*words, *lost] if a <= w["t0"] and w["t1"] <= b]
+
+    out, issues = repair(words, speech, 207.0, decode, T.VERBATIM_PROMPTS["en"])
+    assert "lost" in [w["w"] for w in out] and not [p for p in issues if p.missing]
+
+
+@pytest.mark.parametrize(("second", "kept", "told"), [([], False, False), (None, True, True)])
+def test_an_echo_over_noise_goes_and_one_nobody_could_check_is_told(second, kept, told):
+    """[]: the second look hears nothing, and neither does the speech detector. None: the second look failed."""
+    from rushes.transcript_fit import repair
+
+    before = _spread("Long silences are tightened.", 0.5, 2.5)
+    out, issues = repair([*before, *_spread(ECHOED, 10, 14)], [(0.5, 2.5)], 20.0, lambda a, b: second, T.VERBATIM_PROMPTS["en"])
+    assert (len(out) > len(before)) is kept and any("primed" in p.reason for p in issues) is told

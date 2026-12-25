@@ -130,6 +130,10 @@ def windows(words: list[dict], speech: list[Span], issues: list[Problem], durati
     return result
 
 
+def _apart(p: Problem, speech: list[Span]) -> bool:
+    return sum(max(0.0, min(b, p.end) - max(a, p.start)) for a, b in speech) < 0.2
+
+
 def _keeps_neighbours(words: list[dict], new: list[dict], issues: list[Problem], a: float, b: float) -> bool:
     """Reliable words must still occur in order, allowing punctuation changes and insertions."""
     retry = (_token(w) for w in new if not w.get("unheard"))
@@ -144,20 +148,32 @@ def _keeps_neighbours(words: list[dict], new: list[dict], issues: list[Problem],
 
 
 def repair(
-    words: list[dict], speech: list[Span], duration: float, decode: Callable[[float, float], list[dict]], primer: str = ""
+    words: list[dict], speech: list[Span], duration: float, decode: Callable[[float, float], list[dict] | None], primer: str = ""
 ) -> tuple[list[dict], list[Problem]]:
     """One attempt per suspect region. Compare both versions on the same audio, retaining ties. ``primer``: the text the
-    recogniser was given before ``words``; ``decode`` listens without it, so words it finds again were said."""
+    recogniser was given before ``words``; ``decode`` listens without it, so words it finds again were said. It returns None when it
+    could not listen. Echoes have their own number of tries: they never take one from speech without words."""
     issues = problems(words, speech, primer)
     if not issues:
         return words, []
-    for a, b in windows(words, speech, issues, duration):
+    first = windows(words, speech, [p for p in issues if p.reason != ECHO], duration)
+    said_again: list[Span] = []
+    for a, b in first + windows(words, speech, [p for p in issues if p.reason == ECHO], duration):
         # Never split a word at a splice or silently lose the rest of a boundary word.
         a = min((w["t0"] for w in words if w["t0"] < a < w["t1"]), default=a)
         b = max((w["t1"] for w in words if w["t0"] < b < w["t1"]), default=b)
         if b - a > WINDOW_S + 1e-6 or b <= a:
             continue
         new = decode(a, b)
+        if new is None:
+            continue
+        if new:
+            said_again.append((a, b))
+        elif speech and any(p.reason == ECHO and _apart(p, speech) and a <= p.start and p.end <= b for p in issues):
+            # nothing is heard without the primer, and the speech detector hears nobody there either
+            gone = [p for p in issues if p.reason == ECHO and _apart(p, speech) and a <= p.start and p.end <= b]
+            words = [w for w in words if not any(p.start <= w["t0"] and w["t1"] <= p.end for p in gone)]
+            issues = problems(words, speech, primer)
         if not new or any(not a <= w["t0"] <= w["t1"] <= b for w in new):
             continue
         if any(x["t0"] > y["t0"] for x, y in zip(new, new[1:])):
@@ -173,4 +189,4 @@ def repair(
             continue
         if sum(p.seconds for p in remaining) < sum(p.seconds for p in issues):
             words, issues = candidate, remaining
-    return words, [p for p in issues if p.reason != ECHO]
+    return words, [p for p in issues if p.reason != ECHO or not any(a <= p.start and p.end <= b for a, b in said_again)]

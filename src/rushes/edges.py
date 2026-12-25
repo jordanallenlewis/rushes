@@ -36,7 +36,7 @@ FRAGMENT_DB = 10.0  # a fragment's voice is still this far over the floor at the
 EDGE_TOL = 0.15  # a word this close to the source's first/last instant touches it
 MAX_BACK = 1.0  # the longest walk back to an onset; a longer voiced run is noise, not a word
 DIP_FRAMES = 3  # a dip this short (30 ms) inside a word does not end the voiced run
-SENTENCE_END = re.compile(r"[.?!][\"')]*$")
+SENTENCE_END = re.compile(r"[.?!。！？؟۔।॥][\"')”’」』]*$")
 MIN_START_LEAD = 0.1  # gate: the first piece starts at least this long before the onset
 MIN_SOURCE_END = 0.15  # gate: the last kept word ends at least this long before the source end
 DIED_AWAY_S = 0.06  # ... or its voice is over: the recording's last frames, this long, hold room sound only
@@ -287,8 +287,8 @@ def edge_fragments(
 
 def _complete(word: str) -> bool:
     """A sentence ends complete on . ? ! (not an ellipsis: the recogniser writes "..." where the voice just stops)."""
-    w = word.rstrip().rstrip("\"')]”’")
-    return w.endswith((".", "?", "!")) and not w.endswith(("...", "…"))
+    w = word.rstrip().rstrip("\"')]”’」』")
+    return w.endswith((".", "?", "!", "。", "！", "？", "؟", "۔", "।", "॥")) and not w.endswith(("...", "…"))
 
 
 DANGLING = frozenset(

@@ -47,7 +47,7 @@ from ..util import log, run
 from ..voice_activity import SPEECH_MIN_S, voiced
 
 LOOK_DIR = ".look"
-RECIPE = 3  # raise it when anything below changes what a stored part holds
+RECIPE = 4  # raise it when anything below changes what a stored part holds
 STILL_EXT = {".jpg", ".jpeg", ".png", ".webp"}
 PIECE_S = 30.0  # one light copy file; playback can start before the rest is ready
 COPY_SIDE = 960  # longest side of a light copy (never upscaled)
@@ -237,13 +237,13 @@ def model_name(prof: Any, cores: int, duration: float) -> str:
 def hear_words(row: dict, ctx: Ctx, threads: int, cores: int = 0) -> dict:
     """``{words, timing, engine}`` of one file, from a transcript beside it or the recogniser, then the aligner."""
     from ..footage_log import sidecar_of  # noqa: PLC0415
-    from ..stages.transcribe import asr_context, asr_vocabulary, join_words, read_sidecar, verbatim_prompt, within  # noqa: PLC0415
+    from ..stages.transcribe import asr_context, asr_vocabulary, in_order, join_words, read_sidecar, verbatim_prompt, within  # noqa: PLC0415
     from ..util import vhash  # noqa: PLC0415
 
     side = sidecar_of(Path(row["path"])) or row.get("sidecar")
     lang = str(ctx.p("transcribe.language", "en"))
     if side is not None:
-        words = join_words(sorted(within(read_sidecar(Path(side)), row.get("duration")), key=lambda w: w["t0"]))
+        words = join_words(in_order(within(read_sidecar(Path(side)), row.get("duration"))))
         got = {"words": words, "timing": "sidecar", "engine": "sidecar", "language": lang}
         # kept like heard words are: the page and the approval read a part's words from there, the newest file counts
         return _store(Path(row["dir"]) / "words-sidecar.json", got) if row.get("dir") else got
