@@ -53,6 +53,7 @@ def _sample(pat: str) -> str:
     return pat.replace("**", "x/y").replace("*", "x").replace("?", "x")
 
 
+@functools.lru_cache(maxsize=None)  # the declarations are few and fixed, and every plan compares them all
 def overlap(a: str, b: str) -> bool:
     """True when the globs ``a`` and ``b`` can name the same file (exact for the literal and simple patterns the
     declarations use: one of them matches a sample of the other)."""
