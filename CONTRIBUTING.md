@@ -222,7 +222,7 @@ you verified yourself, and keep tool-generated trailers and session links out of
    ([below](#what-a-pull-request-leaves-out)). To run the full tier on a PR before that, a maintainer adds the label
    `full-ci`: a PR opened with it, and every later push, runs the full tier as its one CI run; on a PR whose CI ran the
    fast tier it starts the rest at once (the edits, the smoke tests, the budgets and the coverage limit), with checks named
-   `full-ci / <job>` beside the PR's own. No test runs twice on one commit. Other labels start and cancel nothing.
+   `full-ci / <job>` beside the PR's own. What the fast tier of the commit runs is not run again. Other labels start and cancel nothing.
 7. **A maintainer reviews it** (a code owner's approval is required). Answer or resolve every conversation; a new push
    after an approval needs a fresh approval.
 8. **A maintainer merges it** once every required check is green. Each PR lands as its own squash commit with the PR
@@ -259,11 +259,12 @@ GitHub runs about 20 jobs at once for all pull requests together, so a job nobod
   or the desktop app changed. A test that reads such a file and is not in that list fails, and the message says what to add;
 - the studio's own job (`ui`) when none of its inputs changed. The job checks out nothing but those inputs, so a test that
   starts to need another file fails until you add it to `UI_INPUTS` and to the job;
-- the Windows installer and the desktop core's tests when neither the desktop app nor its packaging changed, and the
-  second run of the suite with every dependency's newest release when the dependencies did not change.
+- the Windows installer and the desktop core's tests when neither the desktop app nor its packaging changed;
+- in `Fresh install`, which repeats the suite with every dependency's newest release, the unit tests while the dependencies
+  did not change. The real speech tests, the edits and the budgets always run there.
 
 A required check still starts, says why and ends green. On `main`, every night and whenever the script is in doubt,
-everything runs; a PR that runs the full tier leaves out none of the tests.
+nothing is left out; a PR that runs the full tier leaves out none of the tests.
 
 ### What the PR bot checks
 

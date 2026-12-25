@@ -40,7 +40,7 @@ def steps(workflow, job):
 )
 def test_in_doubt_and_outside_a_pull_request_everything_runs(part, files, env):
     line, _ = affected.decide(part, files, env)
-    assert line == ("only=all" if part == "tests" else "run=true")
+    assert line == ("only=all" if part in ("tests", "newest") else "run=true")
 
 
 @pytest.mark.parametrize(
@@ -187,9 +187,7 @@ def test_a_push_to_main_has_no_path_filter(trigger):
     assert on["push"] == {"branches": ["main"]} and "paths" not in on["pull_request"]
 
 
-@pytest.mark.parametrize(
-    ("workflow", "jobs", "part"), [("desktop-ci.yml", ["core", "msi"], "installer"), ("fresh-install.yml", ["fresh"], "newest")]
-)
+@pytest.mark.parametrize(("workflow", "jobs", "part"), [("desktop-ci.yml", ["core", "msi"], "installer")])
 def test_a_job_is_left_out_only_when_the_plan_says_so(workflow, jobs, part):
     doc = yaml.safe_load((WORKFLOWS / workflow).read_text())["jobs"]
     assert doc["plan"]["steps"][-1]["run"] == f"python3 scripts/ci/affected.py {part}"
@@ -197,8 +195,34 @@ def test_a_job_is_left_out_only_when_the_plan_says_so(workflow, jobs, part):
         assert doc[job]["if"].startswith("${{ !cancelled() && needs.plan.outputs.") and doc[job]["if"].endswith(" != 'false' }}")
 
 
+def test_the_newest_releases_keep_every_test_ci_leaves_out():
+    """The real speech tests run nowhere else before a merge: they ask for RUSHES_ASR_SMOKE, which only this job sets."""
+    job = yaml.safe_load((WORKFLOWS / "fresh-install.yml").read_text())["jobs"]["fresh"]
+    assert "if" not in job and "needs" not in job
+    named = {s.get("name", "").split(",")[0]: s for s in job["steps"]}
+    run = named["Tests"]
+    assert run["env"]["RUSHES_ASR_SMOKE"] == "1"
+    assert "'rest' && '(e2e or smoke or slow) and not budget' || 'not budget'" in run["env"]["MARKERS"]
+    assert named["Time and CPU budgets (alone"]["run"] == "uv run pytest -q -m budget"
+    for f in (ROOT / "tests").rglob("test_*.py"):
+        text = f.read_text(encoding="utf-8")
+        for gate in re.finditer(r"@pytest\.mark\.skipif\((?:(?!\ndef ).)*?RUSHES_ASR_SMOKE", text, re.S):
+            marks = text[: gate.start()].rsplit("\n\n\n", 1)[1]
+            assert re.search(r"mark\.(slow|e2e|smoke|budget)", marks), f"{f.name}: a speech test the rest leaves out"
+
+
 def test_every_reader_is_a_test_file_that_is_there():
     assert outside.READERS and not [f for f in outside.READERS if not (ROOT / f).is_file()]
+
+
+def test_no_other_test_file_names_a_place_outside():
+    """The second look, for what the watch cannot see."""
+    files = sorted(f.relative_to(ROOT).as_posix() for f in (ROOT / "tests").rglob("test_*.py"))
+    got = {f: outside.named((ROOT / f).read_text(encoding="utf-8")) for f in files if f not in outside.READERS}
+    assert not {f: places for f, places in got.items() if places}, "add them to READERS in tests/outside.py"
+    assert outside.named('cv2.imread(str(ROOT / "docs" / "a.png"))') == {"docs"}
+    assert outside.named('x = Path(__file__).resolve().parents[1] / f"ui/{name}"') == {"ui/"}
+    assert outside.named('(tmp_path / "ui").mkdir(); ROOT / "src" / "ui"') == set()
 
 
 def test_rushes_itself_names_no_folder_outside_the_package():
@@ -232,6 +256,7 @@ def watch(tmp_path, monkeypatch):
         (tmp_path / name).mkdir(parents=True)
     (tmp_path / "docs/a.md").write_text("x")
     (tmp_path / "src/a.py").write_text("x")
+    monkeypatch.chdir(tmp_path)
     w = outside.Watch(tmp_path)
     w.at = "tests/test_x.py"
     return w
@@ -262,6 +287,8 @@ def watch(tmp_path, monkeypatch):
             ("python", ["python", "-m", "rushesque"], "{root}", None),
             "(a program that may read any file): python",
         ),
+        ("os.system", ("cat docs/a.md",), "(a program that may read any file): sh"),
+        ("os.exec", ("/bin/cat", ["cat", "{root}/docs/a.md"], None), "(a program that may read any file): cat"),
         ("subprocess.Popen", ("node", ["node", "--version"], "{root}", None), None),
         ("subprocess.Popen", ("nice", ["nice", "-n", "10", "ffmpeg", "-i", "{root}/ui/a.mp4"], None, None), "ui/a.mp4"),
         (
@@ -338,6 +365,7 @@ def small_repo(tmp_path):
     [
         ("", "(ROOT / 'README.md').read_text()", True),
         ("", "assert (ROOT / 'docs' / 'gone.md').exists() is False", True),  # only looked up
+        ("import os", "assert not os.access(ROOT / 'docs/gone.md', os.R_OK)", True),
         ("", "try:\n        open(ROOT / 'docs/profiles.md')\n    except Exception:\n        pass", True),
         ("import pytest\nTEXT = (ROOT / 'README.md').read_text()", "pass", True),  # read while the tests are collected
         ("", "(ROOT / 'pyproject.toml').read_text()", False),

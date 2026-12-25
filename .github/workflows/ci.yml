@@ -163,10 +163,13 @@ jobs:
           RUSHES_TEST_SHARD: ""  # all budget tests, not one slice
           RUSHES_E2E_BUDGET_S: ${{ runner.environment == 'self-hosted' && '300' || '' }}
         run: uv run pytest -q -m budget
+      - name: Which files were measured
+        if: ${{ steps.affected.outputs.skip != 'true' && matrix.coverage }}
+        run: git ls-tree -r HEAD src > ".coverage.shard${{ matrix.shard }}.files"
       - name: Keep this slice's coverage data for the aggregator
         if: ${{ steps.affected.outputs.skip != 'true' && (matrix.coverage && (github.event_name == 'pull_request' || github.event_name == 'merge_group')) }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with: {name: "coverage-data-${{ matrix.shard }}", path: ".coverage.shard${{ matrix.shard }}", include-hidden-files: true, if-no-files-found: error, retention-days: 1}
+        with: {name: "coverage-data-${{ matrix.shard }}", path: ".coverage.shard${{ matrix.shard }}*", include-hidden-files: true, if-no-files-found: error, retention-days: 1}
       - name: Upload e2e artifacts on failure
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -275,10 +278,19 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with: {python-version: "3.13", enable-cache: false}
       - name: Combine the coverage data
-        env: {REST_OF: "${{ inputs.rest_of }}"}
+        env: {REST_OF: "${{ inputs.rest_of }}", BASE_SHA: "${{ github.event.pull_request.base.sha }}"}
         run: |
           ls -la .coverage.*
-          if [ -n "$REST_OF" ] && [ "$(ls .coverage.shard* | wc -l)" != 3 ]; then echo "::error::the fast tier's coverage data is not complete"; exit 1; fi
+          if [ -n "$REST_OF" ]; then
+            [ "$(find . -maxdepth 1 -name '.coverage.shard?' | wc -l)" = 3 ] || { echo "::error::the fast tier's coverage data is not complete"; exit 1; }
+            # main may have moved between the two runs: lines can only be counted together in files that are the same
+            for f in $(git diff --name-only --diff-filter=d "$BASE_SHA" -- src); do
+              if [ "$(cat .coverage.*.files | awk -v f="$f" -F '\t' '$2 == f {print $1}' | sort -u | wc -l)" -gt 1 ]; then
+                echo "::error::$f changed on main between the two runs: push once more, and the full tier runs as one"; exit 1
+              fi
+            done
+          fi
+          rm -f .coverage.*.files
           uvx --from 'coverage==7.18.0' coverage combine .coverage.*
           uvx --from 'coverage==7.18.0' coverage xml -o coverage.xml
       - name: Keep the coverage report

@@ -7,12 +7,17 @@ shell, another Python) counts as reading everything when it is started in the re
 ffmpeg, which reads the files in its arguments (they are looked at), a program that is only asked for its version, the
 few that say something about the computer, and Rushes itself: it also runs from an installed wheel, where there is no
 repository (tests/test_affected.py holds its sources to that).
+
+What a library reads in C (a picture opened by OpenCV) and what a process of ``multiprocessing`` reads is not seen. For
+those there is a second look, at the text: ``named`` finds the test files that build such a path from the repository's root.
 """
 
 from __future__ import annotations
 
+import ast
 import importlib.util
 import os
+import re
 import sys
 import threading
 from collections import defaultdict
@@ -61,6 +66,7 @@ READERS = frozenset(
         "tests/test_hub_contract.py",
         "tests/test_lease.py",
         "tests/test_library_telemetry.py",
+        "tests/test_live_plan.py",
         "tests/test_llm_cli.py",
         "tests/test_matte.py",
         "tests/test_montage.py",
@@ -126,7 +132,7 @@ class Watch:
 
     def start(self) -> None:
         sys.addaudithook(self._event)
-        for name in ("stat", "lstat"):  # pathlib and os.path look files up through these; no audit event says so
+        for name in ("stat", "lstat", "access"):  # pathlib and os.path look files up through these; no audit event says so
             real = getattr(os, name)
 
             def look(path, *args, _real=real, **kwargs):  # noqa: ANN001, ANN002, ANN003, ANN202
@@ -134,7 +140,7 @@ class Watch:
                     self._path(path)
                 return _real(path, *args, **kwargs)
 
-            for known in (os.supports_dir_fd, os.supports_fd, os.supports_follow_symlinks):
+            for known in (os.supports_dir_fd, os.supports_fd, os.supports_follow_symlinks, os.supports_effective_ids):
                 if real in known:
                     known.add(look)
             setattr(os, name, look)
@@ -167,6 +173,10 @@ class Watch:
             self._path(args[0])
         elif event == "subprocess.Popen":
             self._program(args[1], args[2])
+        elif event == "os.system":
+            self._program(["sh", os.fsdecode(args[0])], None)
+        elif event in ("os.exec", "os.posix_spawn"):
+            self._program(args[1], None)
 
     def _program(self, argv: object, cwd: object) -> None:
         words = [argv] if isinstance(argv, (str, bytes, os.PathLike)) else list(argv or ())
@@ -186,6 +196,22 @@ class Watch:
         """What ``file`` has read outside since the last question, unless it is a reader."""
         found = self.found.pop(file, set())
         return set() if file in READERS else found
+
+
+def named(source: str) -> set[str]:
+    """The places in OUTSIDE that a test file's text puts after the repository's root: ``ROOT / "docs" / "a.png"``."""
+    found = set()
+    for node in ast.walk(ast.parse(source)):
+        if not (isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div)):
+            continue
+        said = node.right.value if isinstance(node.right, ast.Constant) else None
+        if isinstance(node.right, ast.JoinedStr) and isinstance(node.right.values[0], ast.Constant):
+            said = node.right.values[0].value
+        left = ast.unparse(node.left)
+        at_root = re.search(r"\b(ROOT|REPO)$|\bparents\[\d\]$|\.parent\.parent$", left)
+        if isinstance(said, str) and at_root and said.split("/")[0] in TOP:
+            found.add(said)
+    return found
 
 
 def complaint(file: str, found: set[str]) -> str:

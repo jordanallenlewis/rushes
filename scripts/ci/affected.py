@@ -4,9 +4,9 @@
     python3 scripts/ci/affected.py tests      # the Python tests: only=all, or only=readers
     python3 scripts/ci/affected.py ui         # the browser studio's jobs: run=true or run=false
     python3 scripts/ci/affected.py installer  # the desktop core's tests and the Windows installer
-    python3 scripts/ci/affected.py newest     # the whole suite once more, with every dependency's newest release
+    python3 scripts/ci/affected.py newest     # the suite with every dependency's newest release: only=all, or only=rest
 
-The answer goes to $GITHUB_OUTPUT, the reason to the log and the job's summary. The first two are held up by something
+The answer goes to $GITHUB_OUTPUT, the reason to the log and the job's summary. ``tests`` and ``ui`` are held up by something
 that fails when it stops being true, not by a list somebody has to remember:
 
 - ``ui``: the job checks out UI_INPUTS and nothing else, on every run. A file it does not list is not there, so no
@@ -18,8 +18,10 @@ that fails when it stops being true, not by a list somebody has to remember:
 - ``installer``: the engine and the studio are one closed file in the installer (rushes-*.whl). What is tested there is
   that it is put in place, updated and removed; that this commit's engine starts and shows its studio is the job `app`,
   which every change to them runs.
-- ``newest``: ci.yml has just run the same tests on the same commit with the locked releases. What this adds is the
-  choice of newer ones, which pyproject.toml makes. Upstream's own changes come without a pull request: nightly.
+- ``newest``: the rest is every test ci.yml does not run on a pull request: the real speech tests, the edits, the smoke
+  tests and the budgets. Only the unit tests, which ci.yml runs on the same commit with the locked releases, are left
+  out, and only while the choice of releases (pyproject.toml, uv.lock) is what it was. This one is a judgement, not a
+  proof: a unit test that fails with a newer release and this very change is found on main or at night.
 
 Everything runs on main, by hand, at night, and whenever this is in doubt: no merge commit to compare, no changed file,
 git fails. A pull request that runs the full tier of ci.yml (the label ``full-ci``) leaves out nothing there.
@@ -107,7 +109,7 @@ def changed(root: Path = ROOT) -> list[str] | None:
 
 def decide(part: str, files: list[str] | None, env: dict[str, str]) -> tuple[str, str]:
     """``(output line, reason)`` for ``part``."""
-    everything = "only=all" if part == "tests" else "run=true"
+    everything = "only=all" if part in ("tests", "newest") else "run=true"
     if env.get("GITHUB_EVENT_NAME") != "pull_request":
         return everything, "everything runs outside a pull request"
     if env.get("FULL_CI") == "true":
@@ -117,7 +119,8 @@ def decide(part: str, files: list[str] | None, env: dict[str, str]) -> tuple[str
     if part in JOBS:
         places, name = JOBS[part]
         hit = next((f for f in files if within(f, places)), None)
-        return (everything, f"{hit} is an input of {name}") if hit else ("run=false", f"no input of {name} changed")
+        less = "only=rest" if part == "newest" else "run=false"
+        return (everything, f"{hit} is an input of {name}") if hit else (less, f"no input of {name} changed")
     hit = next((f for f in files if not within(f, OUTSIDE)), None)
     if hit:
         return everything, f"any test may read {hit}"
