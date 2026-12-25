@@ -343,6 +343,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", type=Path, required=True, help="an empty or new folder")
     ap.add_argument("--url", default="", help="the address the site will have")
     a = ap.parse_args(argv)
+    a.out = a.out.resolve()  # a link to a folder: the folder
+    if a.out == Path.cwd() or a.out in Path.cwd().parents:
+        ap.error("this is the folder you are in: name another one")
     if a.out.exists() and any(a.out.iterdir()) and not (a.out / MARK).is_file():
         ap.error(f"{a.out} holds other files")
     a.out.parent.mkdir(parents=True, exist_ok=True)

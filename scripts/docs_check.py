@@ -150,7 +150,9 @@ def spans(page: Page) -> Iterator[tuple[int, str]]:
 def slug(heading: str) -> str:
     """The anchor GitHub gives a heading."""
     h = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", heading.strip().rstrip("#").strip())
-    h = re.sub(r"<[^>]+>", "", re.sub(r"[`*]|(?<!\w)_|_(?!\w)", "", h)).lower()
+    h = re.sub(
+        r"<[^>]+>", "", "".join(p if i % 2 else re.sub(r"\*|(?<!\w)_|_(?!\w)", "", p) for i, p in enumerate(h.split("`")))
+    ).lower()
     return re.sub(r"[^\w\- ]", "", h).replace(" ", "-")
 
 
@@ -171,7 +173,7 @@ def links(page: Page) -> Iterator[tuple[int, str]]:
     # Code shows a link's text, not a link: blank it, and keep the length so the line numbers stay right.
     prose = _CODE.sub(lambda m: re.sub(r"[^\n]", " ", m[0]), prose)
     for m in re.finditer(
-        r"""\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)|^[ ]{0,3}\[[^\]]+\]:\s+(\S+)|\b(?i:src|href|srcset)=["']?([^"'\s>]+)["']?""",
+        r"""\]\(\s*<?([^)\s>]+)>?(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*\)|^[ ]{0,3}\[[^\]]+\]:\s+(\S+)|\b(?i:src|href|srcset)=["']?([^"'\s>]+)["']?""",
         prose,
         re.M,
     ):
@@ -206,7 +208,7 @@ def check_links(page: Page, root: Path) -> Iterator[Finding]:
         where = (base / path).resolve() if path else (root / page.name).resolve()
         if not where.exists() or not where.is_relative_to(root):
             yield Finding(page.name, no, "link", f"{target} does not exist")
-        elif anchor and where.suffix == ".md":
+        elif anchor and anchor != "top" and where.suffix == ".md":
             if urllib.parse.unquote(anchor) not in anchors(_page(root, where.relative_to(root).as_posix())):
                 yield Finding(page.name, no, "link", f"{target}: no such heading")
         elif anchor and where.is_file() and re.fullmatch(r"L\d+(-L\d+)?", anchor):
@@ -382,10 +384,13 @@ def words(command: str) -> list[list[str]]:
 def _bare(argv: list[str]) -> list[str]:
     """Without what stands before the program: VAR=x, sudo, `do`, uv run [flags], python -m, the folder it lies in."""
     while argv and (
-        re.fullmatch(r"[A-Z_][A-Z0-9_]*=.*", argv[0]) or argv[0] in ("sudo", "time", "nice", "do", "then", "uvx", "exec")
+        re.fullmatch(r"[A-Z_][A-Z0-9_]*=.*", argv[0])
+        or argv[0] in ("sudo", "time", "nice", "do", "then", "if", "env", "uvx", "exec")
     ):
         argv = argv[1:]
-    if argv and re.search(r"[/\\]rushes(\.exe)?$", argv[0]) and "bin" in argv[0].lower() + "scripts":
+    if argv[:1] == ["--from"]:  # uvx --from <package> <program>
+        argv = argv[2:]
+    if argv and re.search(r"(^|(bin|scripts)[/\\])rushes(\.exe)?$", argv[0].replace("Scripts", "scripts")):
         argv = ["rushes", *argv[1:]]
     if argv[:2] == ["uv", "run"]:
         argv = argv[2:]
@@ -447,6 +452,9 @@ def _refused_values(pairs: tuple[str, ...]) -> str | None:
         return "#RRGGBB" in value or _placeholder(value.strip("\"'")) or bool(re.search(r"\bor\b", value))
 
     pairs = tuple(p for p in pairs if not is_form(p.partition("=")[2]))
+    for key, _, value in (p.partition("=") for p in pairs):
+        if bad := _unknown_name(key, _scalar(value)):
+            return bad
     try:
         if any(p.startswith(k + ".") for p in pairs for k in profiles._DICT_KEYS):
             profile = profiles.load("base", overrides=list(pairs), validate_it=False)
@@ -457,6 +465,23 @@ def _refused_values(pairs: tuple[str, ...]) -> str | None:
     except profiles.ProfileError as e:
         errors = [str(e)]
     return next((e for e in errors if e not in _base()[1] and not READERS_OWN.search(e)), None)
+
+
+def _unknown_name(key: str, value: object) -> str | None:
+    """Values the schema takes as any text and a run refuses or ignores: the names of checks and of engines."""
+    if key == "qa.warn_only" and isinstance(value, list):
+        return next((f"no check is called {g}" for g in value if not re.search(rf"\b{g}\b", _qa_text())), None)
+    family, _, last = key.partition(".")
+    if last == "engine" and family in _engines() and isinstance(value, str):
+        name = value.rpartition("/")[2]
+        if name not in _engines()[family] | {"auto", "none"} and f"{family}/{name}" not in _code_text():
+            return f"no {family} engine is called {value}"
+    return None
+
+
+@functools.lru_cache(maxsize=1)
+def _qa_text() -> str:
+    return "".join(f.read_text("utf-8") for f in sorted((ROOT / "src/rushes").rglob("*.py")))
 
 
 def wrong_setting(key: str, value: str | None = None) -> str | None:
@@ -496,6 +521,7 @@ def check_rushes(argv: list[str], mention: bool, page: Page) -> str | None:
 
     if argv[0] == "...":  # "rushes ... --json": any command
         return None
+    form = "..." in argv or "…" in argv
     argv = [a for a in argv if a not in ("...", "…")]
     if argv == ["--version"]:
         return None
@@ -515,7 +541,7 @@ def check_rushes(argv: list[str], mention: bool, page: Page) -> str | None:
         real = tuple(p for p in map(str, pairs) if "=" in p and not _placeholder(p.partition("=")[0]))
         if bad := next(filter(None, (wrong_setting(p.partition("=")[0]) for p in real)), None) or _refused_values(real):
             return bad
-    if bad := _unknown_value(ns):
+    if not form and (bad := _unknown_value(ns, page)):
         return bad
     name = getattr(ns, "profile", None)
     if isinstance(name, str) and not _placeholder(name) and name not in _profile_names() and not _own_profile(name, page):
@@ -523,13 +549,13 @@ def check_rushes(argv: list[str], mention: bool, page: Page) -> str | None:
     return None
 
 
-def _unknown_value(ns: argparse.Namespace) -> str | None:
+def _unknown_value(ns: argparse.Namespace, page: Page) -> str | None:
     """Names the parser takes as any text and the command then refuses: stages, models, parts."""
     from rushes import deps, models
     from rushes.pipeline import STAGE_NAMES
 
     command, action, name = (getattr(ns, k, None) for k in ("cmd", "action", "id"))
-    asked: list[tuple[str, object, list[str]]] = []
+    asked: list[tuple[str, object, Iterable[str]]] = []
     if command == "run":
         asked = [("stage", v, STAGE_NAMES) for v in (*(ns.only or []), ns.from_, ns.to)]
     elif command == "models" and action in ("fetch", "path"):
@@ -539,6 +565,9 @@ def _unknown_value(ns: argparse.Namespace) -> str | None:
     elif command == "profile" and action == "explain":
         keys, sections, _ = _known()
         asked = [("setting or section", v, [*keys, *sections]) for v in ns.keys or []]
+    if command == "profile" and action in ("show", "explain", "diff", "validate", "new"):
+        given = [ns.extends] if action == "new" else [ns.name, *([ns.other] if action == "diff" else [])]
+        asked += [("profile", v, _profile_names()) for v in given if v and not _own_profile(v, page)]
     for kind, v, known in asked:
         if isinstance(v, str) and not _placeholder(v) and v not in known:
             return f"no {kind} is called {v}"
@@ -688,6 +717,7 @@ def _all_flags() -> set[str]:
 
 
 def _is_key(code: str) -> re.Match | None:
+    code = re.sub(r"^\[([a-z_.]+)\] ([a-z_]+)", r"\1.\2", code)  # `[cut] max_pause = 1`
     return re.match(r"^\[?([a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+)\]?(?:\s*=\s*(.+))?$", code)
 
 
@@ -725,7 +755,7 @@ def check_settings(page: Page, root: Path) -> Iterator[Finding]:
 
 
 # Tables of files that are no profile: a corpus for `rushes eval`, another program's settings, the source of a template.
-OTHER_TABLES = {"clip", "mcp_servers", "attribution"}
+OTHER_TABLES = {"project", "tool", "clip", "mcp_servers", "attribution"}
 
 
 def _wrong_toml(text: str) -> Iterator[str]:
@@ -792,7 +822,7 @@ def check_defaults(page: Page, root: Path) -> Iterator[Finding]:
         if not cols:
             cols = [c.lower() for c in cells]
             continue
-        at = next((i for i, c in enumerate(cols) if i and c.startswith("default")), 0)
+        at = next((i for i, c in enumerate(cols) if i and c in ("default", "default (base)")), 0)
         if not at or len(cells) <= at or set(line) <= set("|-: "):
             continue
         names, stated = re.findall(r"`([^`]+)`", cells[0]), re.findall(r"`([^`]+)`", cells[at])
@@ -819,8 +849,10 @@ def check_defaults(page: Page, root: Path) -> Iterator[Finding]:
                 continue
             if key not in flat or not cells[at] or "](" in cells[at]:
                 continue
-            if not stated and "," not in cells[at] and not re.fullmatch(r"[\w.-]+", cells[at]):
+            if not stated and "," not in cells[at] and not re.fullmatch(r"-?[\d.]+ ?[a-z%/]*|[\w.-]+", cells[at]):
                 continue  # told in words
+            if not stated and (number := re.match(r"^(-?\d+(?:\.\d+)?) ?[a-z%/]*$", cells[at])):
+                stated = [number[1]]
             said = stated[i] if len(stated) == len(names) else ", ".join(stated) or cells[at]
             if not _same(said, flat[key]):
                 yield Finding(
@@ -864,6 +896,8 @@ def check_told_defaults(page: Page, root: Path) -> Iterator[Finding]:
     text = "\n".join(line for _, line in page.prose)
     for m in _STATED.finditer(text):
         key, said = m[1], m[2] or m[3]
+        if text[m.end() - 1 : m.end() + 3].lstrip(said[-1]).lstrip().startswith("%") and re.fullmatch(r"[\d.]+", said):
+            said = said if any(_same(said, v.get(key)) for v in _styles().values()) else str(round(float(said) / 100, 6))
         if key in _known()[0] and "\n\n" not in m[0] and not any(_same(said, v.get(key)) for v in _styles().values()):
             no = page.prose[text.count("\n", 0, m.start())][0]
             yield Finding(page.name, no, "default", f"{key} is {json.dumps(_styles()['base'].get(key))}, the page says {said}")
@@ -916,9 +950,9 @@ def check_names(page: Page, root: Path) -> Iterator[Finding]:
             yield Finding(page.name, no, "name", f"{c}: the code writes no such schema")
         if re.fullmatch(r"/api/[\w/{}.-]+", c) and not any(_request(x, c) for x in ("GET", "POST", "PUT", "PATCH", "DELETE")):
             yield Finding(page.name, no, "name", f"{c}: the API has no such address")
-        if re.fullmatch(r"[a-z][a-z0-9]*(_[a-z0-9]+)+", c) and not _in_code(c):
+        if re.fullmatch(r"(?!my_)[a-z][a-z0-9]*(_[a-z0-9]+)+", c) and not _in_code(c):
             yield Finding(page.name, no, "name", f"{c}: the code has no such name")
-        if (m := re.fullmatch(r"(?:.*/)?(?:work|out)/([\w./{}*<>-]+)", c)) and not _run_file(m[1]):
+        if (m := re.fullmatch(r"(?:.*/)?(?:work|out)/([\w./{}*<>-]+)", c)) and "my-" not in c and not _run_file(m[1]):
             yield Finding(page.name, no, "path", f"{c}: no step writes a file of this name")
         if m := re.match(r"^(?:\./)?((?:" + "|".join(ROOT_DIRS) + r")[\w./{},*<>@+-]*)(?::(\w+))?$", c):
             if (
@@ -952,6 +986,13 @@ def check_names(page: Page, root: Path) -> Iterator[Finding]:
             if "plugin" not in lines.get(no, "").lower() and c not in _code_text():
                 yield Finding(page.name, no, "name", f"{c}: no engine of that name")
     for b in page.blocks:
+        for i, x in enumerate(b.text.splitlines()):
+            for m in re.finditer(r"(?:\b(GET|POST|PUT|PATCH|DELETE) )?(?:https?://[^/\s]+)?(/api/[\w/{}.<>-]+)", x):
+                if not any(_request(v, m[2]) for v in ([m[1]] if m[1] else ("GET", "POST", "PUT", "PATCH", "DELETE"))):
+                    yield Finding(page.name, b.line + i, "name", f"{m[0]}: the API has no such request")
+        for m in re.finditer(r"\"(rushes\.[a-z_-]+/\d+)\"", b.text) if b.lang == "json" else ():
+            if not _schema_id(m[1]):
+                yield Finding(page.name, b.line, "name", f"{m[1]}: the code writes no such schema")
         if b.lang == "json":
             for bad in _wrong_record(b.text):
                 yield Finding(page.name, b.line, "block", bad)
@@ -1224,6 +1265,7 @@ def check_on_in(root: Path) -> Iterator[Finding]:
 
 
 GATES = "docs/stages/qa.md"
+FAILED = "docs/how-to/failed-check.md"  # its table names checks, too
 
 
 def check_gates(root: Path) -> Iterator[Finding]:
@@ -1233,11 +1275,15 @@ def check_gates(root: Path) -> Iterator[Finding]:
     for gate in sorted(set(re.findall(r'\bgates\["(\w+)"\]\s*=', qa))):
         if f"`{gate}`" not in text:
             yield Finding(GATES, 1, "gate", f"{gate} is not on the page")
-    for no, line in _page(root, GATES).prose:
+    names = [(GATES, no, line) for no, line in _page(root, GATES).prose]
+    if (root / FAILED).is_file():
+        table = [(FAILED, no, line) for no, line in _page(root, FAILED).prose]
+        names += table[next((i for i, (_, _, x) in enumerate(table) if x.startswith("| Name |")), len(table)) :]
+    for where, no, line in names:
         if m := re.match(r"^\| ((?:`\w+`(?:, | / )?)+) \|", line):
             for gate in re.findall(r"`(\w+)`", m[1]):
-                if not re.search(rf"\b{gate}\b", _code_text()):
-                    yield Finding(GATES, no, "gate", f"{gate}: no check has this name")
+                if not re.search(rf"\b{gate}\b", _qa_text()) and not (gate[:9] == "platform_" and _has_platform(gate[9:])):
+                    yield Finding(where, no, "gate", f"{gate}: no check has this name")
 
 
 def generated(root: Path) -> Iterator[tuple[str, str, Callable[[], str]]]:

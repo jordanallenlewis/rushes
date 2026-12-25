@@ -110,7 +110,7 @@ the browser on the other machine can scrub without copying the take.
 
 ## Use it on a phone or tablet
 
-Open the same private LAN or tailnet URL. On **Run**, open **Agent** to talk about the edit below the timeline.
+Open the same private LAN URL. On **Run**, open **Agent** to talk about the edit below the timeline.
 On **Review**, the video and the first decision are on screen together. **Picture tools** opens arranging, cropping, notes
 on the picture, comparing and zoom; its label says so while one of them is on. The timeline accepts finger scrubbing,
 horizontal swipes and a two-finger pinch; a tap near a mark picks the nearest one. Buttons, sliders and editing grips

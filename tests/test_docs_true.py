@@ -62,6 +62,18 @@ def found(text: str, name: str = "docs/how-to/made-up.md") -> list[str]:
         ('```json\n{"keep": ["five"]}\n```', "2 block"),
         ("[a page][nowhere]", "1 link"),
         ("<a HREF=no-such-page.md>x</a>", "1 link"),
+        ("```bash\nuvx --from rushes rushes explode\n```", "2 command"),
+        ("```powershell\n.venv\\\\Scripts\\\\rushes.exe explode\n```", "2 command"),
+        ("```bash\nif rushes explode; then echo; fi\n```", "2 command"),
+        ("```bash\nrushes profile validate talking-heads\n```", "2 command"),
+        ("```bash\nrushes profile new x --extends talking-heads\n```", "2 command"),
+        ("```bash\ncurl http://127.0.0.1:8000/api/no-such-thing\n```", "2 name"),
+        ('```json\n{"schema": "rushes.edit/3"}\n```', "2 name"),
+        ("Set `[cut] max_pauze`.", "1 setting"),
+        ('Set `matte.engine = "no-such"`.', "1 setting"),
+        ('Set `qa.warn_only = ["pauzes"]`.', "1 setting"),
+        ("| Key | Default | What |\n|---|---|---|\n| `cut.max_pause` | 0.1 s | x |", "3 default"),
+        ("[a page](no-such-page.md 'Title')", "1 link"),
         ('```bash\npipx install "rushes[asr,sound]"\n```', "2 command"),
         ("```bash\nuv sync --group development\n```", "2 command"),
         ("```bash\nscripts/no-such-script.sh\n```", "2 command"),
@@ -110,6 +122,8 @@ def test_a_wrong_page_is_found(text, kind):
         "```text\nrushes found 3 clips\n```",
         "| Key | Default | Meaning |\n|---|---|---|\n| `bokeh.enabled` | `off` | x |",
         "Its schema is `rushes.edits/2`; push with `--force-with-lease`.",
+        "The screen stays (`layout.share`, default 50) in `my_first_video` or `out/my-clip.mp4`; [up](../README.md#top).",
+        '```toml\n[project]\nname = "x"\n```',
         "`cut.max_pause`, `cut.*`, `[cut] max_pause`, `graphics.type.entrance`, `brand.toml`, `rushes.llm.ask_json`",
         "```toml\n[cut]\nmax_pause = 0.6\n```",
         '```json\n{"a": 1}\n{"b": 2}\n```',
@@ -210,5 +224,7 @@ def test_a_stale_page_and_a_stale_diagram_are_found(tree):
 
 
 def test_anchors_are_those_of_github():
-    page = dc.parse("x.md", "# A `b.c` (d)!\n## Same\n## Same\n### [Link](x.md) & more\n<a id='own'></a>\n")
-    assert dc.anchors(page) == {"a-bc-d", "same", "same-1", "link--more", "own"}
+    page = dc.parse(
+        "x.md", "# A `b.c` (d)!\n## The `_rushes` _big_ one\n## Same\n## Same\n### [Link](x.md) & more\n<a id='own'></a>\n"
+    )
+    assert dc.anchors(page) == {"a-bc-d", "the-_rushes-big-one", "same", "same-1", "link--more", "own"}

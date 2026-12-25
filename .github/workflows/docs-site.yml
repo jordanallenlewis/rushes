@@ -1,7 +1,8 @@
 name: Docs site
 # The pages under docs/ as a website (scripts/docs_site.py), and the tutorials word for word. A pull request that touches
 # them runs both here; from main the site is also published on GitHub Pages. That the pages are true is a test
-# (tests/test_docs_true.py), which runs on every pull request.
+# (tests/test_docs_true.py), which runs on every pull request. Another change under src/ that breaks a tutorial shows after
+# the merge, in the full tier of ci.yml (or before it, with the label full-ci).
 # To switch publishing on, once: Settings > Pages > Source "GitHub Actions", then add the repository variable
 # DOCS_SITE with the value "on" (Settings > Secrets and variables > Actions > Variables). Until then it only builds.
 on:
@@ -9,11 +10,11 @@ on:
     branches: [main]
     paths: ["docs/**", "scripts/docs_site.py", "scripts/docs_site/**", "scripts/docs_check.py", "site/assets/fonts/**", ".github/workflows/docs-site.yml"]
   pull_request:
-    paths: ["docs/**", "examples/sample-take/**", "scripts/docs_site.py", "scripts/docs_site/**", "scripts/docs_check.py", "tests/test_docs_tutorials.py", ".github/workflows/docs-site.yml"]
+    paths: ["docs/**", "examples/sample-take/**", "src/rushes/cli.py", "src/rushes/data/profiles/**", "scripts/docs_site.py", "scripts/docs_site/**", "scripts/docs_check.py", "tests/test_docs_tutorials.py", ".github/workflows/docs-site.yml"]
   workflow_dispatch:
 permissions: {}
 concurrency:
-  group: docs-site-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
+  group: docs-site-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   build:
@@ -47,7 +48,7 @@ jobs:
       - name: Every command of docs/tutorials, in order
         run: uv run --group dev pytest -q -n 2 tests/test_docs_tutorials.py --durations=5
   publish:
-    needs: build
+    needs: [build, tutorials]
     if: ${{ vars.DOCS_SITE == 'on' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     permissions: {pages: write, id-token: write}

@@ -9,7 +9,7 @@
 {{canonical}}
 <link rel="icon" href="{{up}}/brand/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="{{up}}/site.css">
-<noscript><style>nav { display: block !important; position: static !important; height: auto !important; } #menu-button, .find, .copy { display: none; }</style></noscript>
+<noscript><style>@media (max-width: 800px) { nav { display: block !important; position: static !important; height: auto !important; } .columns { display: flex; flex-direction: column-reverse; } #menu-button, .find, .copy { display: none; } }</style></noscript>
 <script src="{{up}}/site.js" defer></script>
 </head>
 <body data-up="{{up}}">
@@ -18,7 +18,7 @@
   <a class="home" href="{{up}}/index.html" aria-label="Rushes documentation, start page"><picture><source media="(prefers-color-scheme: light)" srcset="{{up}}/brand/rushes-lockup-horizontal.svg"><img src="{{up}}/brand/rushes-lockup-horizontal-white.svg" alt="Rushes" width="117" height="25"></picture></a>
   <div class="find">
     <input id="find" type="search" placeholder="Search" aria-label="Search the documentation" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="found">
-    <ul id="found" role="listbox" aria-label="Results" hidden></ul>
+    <ul id="found" tabindex="-1" role="listbox" aria-label="Results" hidden></ul>
   </div>
   <button type="button" id="menu-button" aria-expanded="false" aria-controls="menu">Menu</button>
 </header>
