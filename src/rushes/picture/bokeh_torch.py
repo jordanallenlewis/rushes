@@ -1,11 +1,14 @@
-"""bokeh's full-resolution frame work on a GPU through PyTorch (issue #318): composite, grain and the QA proxies.
+"""bokeh's frame work on a GPU through PyTorch: a whole piece (issue #1086), and the composite, grain and QA proxies of
+one frame (issue #318).
+
+`TorchPiece` is what the stage uses: a frame is uploaded once, and everything between decoding and encoding happens on
+the device (the working-size picture, the clean plate or the frame's own fill, the lens blur, the composite, the gates'
+measurements), with `rushes.picture.plate_torch`. The CPU decodes, encodes and measures the grain.
 
 The numpy functions in `rushes.picture.bokeh` (`composite_yuv`, `consistent_alpha_yuv`, `subject_luma_range`) and
 the stage's grain and QA proxies stay the reference. `TorchFrames` runs the same equations on a torch device for the
 flat blur (``depth/flat``) without face sharpening, one frame per call: with the piece's shared clean plate, or with
-each frame's own filled background when the piece has none (its light steps, the camera moves). The bokeh stage calls
-it from its frame pool, so the CPU threads keep decoding, building the working-size background and measuring the QA
-gates while the GPU composites. Differences from the reference, all bounded by the equivalence tests:
+each frame's own filled background when the piece has none (its light steps, the camera moves). Differences from the reference, all bounded by the equivalence tests:
 
 - the local luma ranges (`_masked_range`) are taken over the whole frame instead of a crop around the band, so a range
   can see up to one block more of the frame at the crop's far edge (never less);
@@ -21,6 +24,7 @@ torch as ``cuda``), Apple ``mps`` or Intel ``xpu``). Without it, or without a GP
 Invariants:
 - Seeded grain must repeat exactly and leave opaque subject luma unchanged. Test: tests/test_bokeh_torch.py::test_torch_grain_is_seeded_and_spares_the_subject
 - A piece filled frame by frame composites on the device with the numpy path's gates and measurements. Test: tests/test_bokeh_torch.py::test_a_filled_piece_composites_on_the_torch_device_like_numpy
+- A piece on the device takes the numpy path's decisions and passes its gates, codes within two of its. Test: tests/test_bokeh_torch.py::test_a_whole_piece_on_the_device_is_the_numpy_piece
 - Automatic selection skips shared-memory CUDA devices unless the skip is disabled. Test: tests/test_bokeh_torch.py::test_auto_leaves_an_integrated_gpu_to_the_cpu_path
 """
 
@@ -31,10 +35,12 @@ from typing import Any
 
 import numpy as np
 
+from . import plate_torch
 from .bokeh import A_MAX, CLAMP_TOL, EDGE_HI, EDGE_LO, SUBJECT_ALPHA, SUBJECT_REACH
+from .plate import HOLE_ALPHA
 from .yuv import _K, Layout, _scale, plane_bounds
 
-__all__ = ["TorchFrames", "torch_device"]
+__all__ = ["TorchFrames", "TorchPiece", "torch_device"]
 
 # hardware.accel -> torch device types to try, in order. ROCm builds of torch expose the AMD GPU as "cuda".
 _DEVICES = {
@@ -209,6 +215,14 @@ class TorchFrames:
     def _expand(self, small: np.ndarray, plate: np.ndarray) -> tuple[tuple[Any, ...], tuple[Any, ...]]:
         """`composite_yuv_backgrounds` on the device: working-size RGB -> full-size stored planes (bilinear, as
         OpenCV's linear resize) for a frame whose background was rebuilt."""
+        from_numpy = self.torch.from_numpy
+        got = [from_numpy(np.ascontiguousarray(rgb, np.float32)).to(self.dev) for rgb in (small, plate)]
+        return self._full(got[0][..., 0], got[0][..., 1], got[0][..., 2]), self._full(
+            got[1][..., 0], got[1][..., 1], got[1][..., 2]
+        )
+
+    def _full(self, R: Any, G: Any, B: Any) -> tuple[Any, ...]:
+        """One working-size RGB picture's full-size stored planes."""
         F = self.torch.nn.functional
         torch = self.torch
         kr, kb = _K.get(self.matrix, _K["bt709"])
@@ -217,19 +231,14 @@ class TorchFrames:
         full = float((1 << self.lay.bits) - 1)
         w, h = self.size
         cw, ch = self.lay.chroma_size(w, h)
-        out = []
-        for rgb in (small, plate):
-            x = torch.from_numpy(np.ascontiguousarray(rgb, np.float32)).to(self.dev)
-            R, G, B = x[..., 0], x[..., 1], x[..., 2]
-            Y = kr * R + kg * G + kb * B
-            Cb = (B - Y) / (2.0 * (1.0 - kb))
-            Cr = (R - Y) / (2.0 * (1.0 - kr))
-            planes = []
-            for comp, (pw, ph), off, span in ((Y, (w, h), yo, yr), (Cb, (cw, ch), co, cr), (Cr, (cw, ch), co, cr)):
-                up = F.interpolate(comp[None, None], size=(ph, pw), mode="bilinear", align_corners=False)[0, 0]
-                planes.append(torch.round(off + span * up).clamp(0.0, full))
-            out.append(tuple(planes))
-        return out[0], out[1]
+        Y = kr * R + kg * G + kb * B
+        Cb = (B - Y) / (2.0 * (1.0 - kb))
+        Cr = (R - Y) / (2.0 * (1.0 - kr))
+        planes = []
+        for comp, (pw, ph), off, span in ((Y, (w, h), yo, yr), (Cb, (cw, ch), co, cr), (Cr, (cw, ch), co, cr)):
+            up = F.interpolate(comp[None, None], size=(ph, pw), mode="bilinear", align_corners=False)[0, 0]
+            planes.append(torch.round(off + span * up).clamp(0.0, full))
+        return tuple(planes)
 
     # ------------------------------------------------------------------------------------------- one frame
     def frame(
@@ -248,12 +257,18 @@ class TorchFrames:
             return self._frame(planes, alpha, seed, recovered)
 
     def _frame(self, planes, alpha, seed, recovered):  # noqa: ANN001, ANN202
-        torch, lay, rng = self.torch, self.lay, self.rng
+        torch = self.torch
         src = [self._up(p) for p in planes]
         a = torch.from_numpy(np.ascontiguousarray(alpha, np.float32)).to(self.dev, non_blocking=True)
         if recovered is None and self.static is None:
             raise ValueError("a piece without a shared clean plate passes every frame's own background")
         new, old = self._expand(*recovered) if recovered is not None else self.static
+        out, qa = self._composite(src, a, new, old, seed)
+        return tuple(_down(p, self.lay.dtype) for p in out), tuple(t.cpu().numpy() for t in qa)
+
+    def _composite(self, src, a, new, old, seed):  # noqa: ANN001, ANN202
+        """The stored planes and QA proxies of one uploaded frame, still on the device."""
+        torch, lay, rng = self.torch, self.lay, self.rng
         y_lo, y_hi = plane_bounds(lay, rng, 0)
         a = self._consistent_alpha(src[0], a, old[0], float(y_lo), float(y_hi))
         keep = a >= 1.0  # consistent alpha never raises a sample to 1 (A_MAX), so this is the matte's own alpha 1
@@ -312,10 +327,106 @@ class TorchFrames:
             return ((self._area(y, self.work) - off) / self.span).clamp(0.0, 1.0)
 
         qa = (proxy(out[0]), proxy(src[0]), proxy(new[0]), self._area(clipped_full.float(), self.work) > 0.0)
-        np_dtype = lay.dtype
-        res_planes = tuple(_down(p, np_dtype) for p in out)
-        res_qa = tuple(t.cpu().numpy() for t in qa)
-        return res_planes, res_qa
+        return out, qa
+
+
+class TorchPiece(TorchFrames):
+    """One piece of the flat blur with every frame's work on the device. The stage calls `look` for each frame of the
+    first pass, `settle` once with what it kept, and `blur` for each frame of the second."""
+
+    def __init__(self, device: Any, lay: Layout, matrix: str, rng: str, size: tuple[int, int], work: tuple[int, int], grow: int):
+        super().__init__(device, lay, matrix, rng, size, work, None, 0.0)
+        self.grow = grow
+        self.plate = self.unseen = self.blurred = None
+
+    def _codes(self, a: np.ndarray) -> Any:
+        """Stored codes as float32 on the device; 16-bit ones travel as they are, not as 32-bit."""
+        t = self.torch.from_numpy(np.array(a.view(np.int16) if a.dtype.itemsize == 2 else a)).to(self.dev)
+        return (t.to(self.torch.int32) & 0xFFFF).float() if a.dtype.itemsize == 2 else t.float()
+
+    def _small(self, src: list[Any]) -> Any:
+        """`rushes.picture.yuv.yuv_to_rgb_resized`, as (3, h, w)."""
+        torch, F = self.torch, self.torch.nn.functional
+        kr, kb = _K.get(self.matrix, _K["bt709"])
+        kg = 1.0 - kr - kb
+        yo, yr, co, cr = _scale(self.lay, self.rng)
+        w, h = self.work
+        Y = (self._area(src[0], self.work) - yo) / yr
+        Cb, Cr = (
+            (F.interpolate(c[None, None], size=(h, w), mode="bilinear", align_corners=False)[0, 0] - co) / cr for c in src[1:]
+        )
+        R = Y + 2.0 * (1.0 - kr) * Cr
+        B = Y + 2.0 * (1.0 - kb) * Cb
+        return torch.stack([R, (Y - kr * R - kb * B) / kg, B]).clamp(0.0, 1.0)
+
+    def _load(self, planes: tuple[np.ndarray, ...], raw: np.ndarray) -> tuple[list[Any], Any, Any, Any]:
+        src = [self._codes(p) for p in planes]
+        a = self._codes(raw) / 65535.0
+        return src, a, self._small(src), plate_torch.resize(a, self.work)
+
+    def look(self, planes: tuple[np.ndarray, ...], raw: np.ndarray) -> tuple[Any, Any, Any]:
+        """``(picture, alpha, background)`` of one frame at working size, on the device."""
+        with self.gate, self.torch.inference_mode():
+            _, _, small, a_s = self._load(planes, raw)
+            return small, a_s, ~plate_torch.hole_mask(a_s, self.grow)
+
+    def settle(self, samples: list[Any], alphas: list[Any], still: bool, radius: float, sigma: float) -> str:
+        """Decide between one clean plate for the piece and a fill per frame; what stood against the plate, or ``""``."""
+        self.radius, self.sigma = radius, float(sigma)
+        with self.torch.inference_mode():
+            if not still or not samples:
+                return ""
+            if not plate_torch.lighting_steady(samples, alphas, self.grow):
+                return "light"
+            plate, unseen = plate_torch.clean_plate(samples, alphas, self.grow)
+            if not all(plate_torch.frame_agrees(f, a, plate, self.grow) for f, a in zip(samples, alphas, strict=True)):
+                return "subject"
+            self.plate, self.unseen, self.blurred = plate, unseen, plate_torch.layered_blur(plate, radius)
+            self.static = self._full(*self.blurred), self._full(*plate)
+        return ""
+
+    def _background(self, small: Any, a_s: Any, sampled: bool) -> tuple[Any, bool]:
+        if self.plate is None or (not sampled and not plate_torch.frame_agrees(small, a_s, self.plate, self.grow)):
+            return plate_torch.fill_background(small, a_s, self.grow), True
+        return plate_torch.recover_unseen_background(small, a_s, self.plate, self.unseen, self.grow)
+
+    def blur(self, planes: tuple[np.ndarray, ...], raw: np.ndarray, seed: int, sampled: bool, halo: bool) -> dict:
+        """One finished frame: its ``planes``, the ``blurred`` background and the mask it is ``seen`` through (for the
+        flicker, on the device), the band's three ``counts``, the ``halo`` pair and ``changed`` subject samples."""
+        with self.gate, self.torch.inference_mode():
+            src, a, small, a_s = self._load(planes, raw)
+            bg, own = self._background(small, a_s, sampled)
+            blurred = plate_torch.layered_blur(bg, self.radius) if own else self.blurred
+            new, old = (self._full(*blurred), self._full(*bg)) if own else self.static
+            out, (qa_out, qa_src, qa_blur, qa_clipped) = self._composite(src, a, new, old, seed)
+            counts = plate_torch.band_range_luma(qa_out, a_s, qa_blur, qa_src, 1.0 / self.span, qa_clipped)
+            changed = self._changed(out, src, a)
+            pair = None
+            if halo and self.plate is None:  # a filled frame is measured at full size, as on the CPU
+                yo, yr, _, _ = _scale(self.lay, self.rng)
+                pair = plate_torch.halo_deviations(a, *(((y - yo) / yr).clamp(0.0, 1.0) for y in (out[0], src[0])))
+            elif halo:
+                pair = plate_torch.halo_deviations(a_s, qa_out, qa_src)
+            seen = ~plate_torch.hole_mask(a_s, self.grow) if self.plate is None else a_s < HOLE_ALPHA
+            *band, n = self.torch.cat([counts, changed[None]]).tolist()
+            return {
+                "planes": tuple(_down(p, self.lay.dtype) for p in out),
+                "blurred": blurred,
+                "seen": seen,
+                "counts": band,
+                "halo": pair,
+                "changed": n,
+            }
+
+    def _changed(self, out: list[Any], src: list[Any], a: Any) -> Any:
+        """Stored samples of alpha-1 pixels that differ from the base: luma per pixel, chroma per block holding one."""
+        F = self.torch.nn.functional
+        keep = a >= 1.0
+        by, bx = 1 << self.lay.sy, 1 << self.lay.sx
+        H, W = keep.shape
+        k = F.pad(keep[None, None].float(), (0, -W % bx, 0, -H % by), mode="replicate")
+        block = F.max_pool2d(k, (by, bx))[0, 0] > 0
+        return sum(((o != s) & m).sum() for o, s, m in zip(out, src, (keep, block, block)))
 
 
 def _down(t: Any, dtype: np.dtype) -> np.ndarray:

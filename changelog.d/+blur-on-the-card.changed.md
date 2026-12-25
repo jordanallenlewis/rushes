@@ -1,0 +1,1 @@
+**Background blur does its work on the graphics card.** Until now only the last part ran there, so the card brought little. Now the background's repair, the blur and the quality checks run on it too, with the same picture. Without a graphics card nothing changes (#1086).
