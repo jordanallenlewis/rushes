@@ -1,0 +1,123 @@
+# Bring in your recordings
+
+You put the files of one video in one folder and tell Rushes which file is which. It joins them, lines them up by their
+sound, and says what it found.
+
+## Use one folder per video
+
+Make a folder and copy the recording into it. Rushes reads the folder itself, not the folders inside it.
+
+```bash
+rushes run my-take --profile talking-head --only ingest
+```
+
+```text
+ingest: main=take.mp4 640x360@30.00 51.0s
+```
+
+Everything Rushes makes goes into `my-take/_rushes/`. Your recordings are never changed. Video files are `.mp4`, `.mov`,
+`.mkv`, `.webm`, `.avi`, `.m4v`, `.mts` and `.mxf`. Sound files are `.wav`, `.flac`, `.mp3`, `.m4a`, `.aac`, `.ogg` and
+`.opus`. Other files are left alone.
+
+The settings below work for one run with `--set`. To keep them, write them in [your own
+profile](first-run-profile.md#make-a-profile).
+
+## Choose the main file
+
+With one video in the folder there is nothing to choose. With more than one, Rushes takes the largest. Name the right
+one with a pattern:
+
+```bash
+rushes run my-take --profile talking-head --set 'ingest.main=screen*' --only ingest
+```
+
+A pattern is the start of a file name and a `*`, or `*word*` for a word anywhere in it. Capitals do not matter. When no
+file matches, Rushes takes the largest video again, so read the `main=` line. A video that no setting names is not used,
+and nothing is said about it.
+
+## Join several recordings
+
+Name the clips so that they sort in the right order. `line2` comes before `line10`.
+
+```bash
+rushes run my-take --profile talking-head --set 'ingest.clips=line*' --only ingest
+```
+
+```text
+ingest: joined 2 clips (line2.mp4, line10.mp4)
+```
+
+Clips from different devices are fitted to the first one: its size, its frame rate, its sound. Black fills what is left
+over. The joined file is then large, because it is stored without loss. A mix of HDR and standard clips is refused, and
+so are clips with different numbers of sound tracks. Joining does not work together with a separate camera or microphone
+file.
+
+## Add a camera beside the screen
+
+Put both files in the folder and use the `screen-tutorial` profile. It takes the file with `cam` in its name as the
+camera and the other one as the screen:
+
+```bash
+rushes run my-take --profile screen-tutorial --only ingest
+```
+
+```text
+ingest: main=screen.mp4 640x360@30.00 51.0s cam=webcam.mp4
+ingest: cam offset -1.500s (confidence 24.7)
+```
+
+The two do not have to start together. Rushes compares their sound, so both files need sound. It listens to the first
+three minutes and finds a difference of up to ten seconds. A confidence under 1.5 is marked `WARNING: weak peak`: check
+the lips yourself. If the files already start together, set `ingest.sync=none`.
+
+In another profile, name the camera with `ingest.cam`. How it is shown is in [the camera overlay
+guide](camera-overlay.md).
+
+## Use a separate microphone
+
+Name the sound file. Its sound replaces the sound of the video, and the video is lined up with it:
+
+```bash
+rushes run my-take --profile talking-head --set 'ingest.audio=recorder*' --only ingest
+```
+
+```text
+ingest: main=video.mp4 640x360@30.00 51.0s audio=recorder.wav
+ingest: main offset +0.800s (confidence 25.6)
+```
+
+A recording can also hold several sound tracks, such as a mix and a raw microphone. Rushes picks by the track names. To
+choose yourself, give the number of the track (`0` is the first) or a word from its name:
+
+```toml
+[ingest]
+audio_track = "mic"
+```
+
+When there is no such track, the run stops and lists the tracks there are.
+
+## See what was found and what was skipped
+
+```bash
+rushes run my-take --profile talking-head --to analyze
+```
+
+The second step looks at the picture. Its line gives the share of the video with a face, and the number of hard cuts:
+
+```text
+analyze: main 255 samples, face 0% (raw 0%), frontal 0%, 0 cut(s)
+```
+
+- **Faces** need an extra and a model: `pipx install "rushes[asr,align,face]"`, then `rushes models fetch --core`.
+  Without them the run goes on, warns once, and nothing is placed by the face.
+- **Black or broken pictures** are listed as damaged frames. The cut leaves them out or covers them.
+- **No sound track, or one with nothing on it:** the video is edited as a silent one.
+- **A phone video with a changing frame rate** is set to a steady one, with a warning.
+
+The full list is in `my-take/_rushes/talking-head/work/ingest.json` and `analysis.json` beside it.
+
+## Where next
+
+- [Get the words and names right](words-and-names.md), the next step for your own footage.
+- [Put B-roll over an interview](broll-interview.md): extra clips are named there, not here.
+- The stage pages: [ingest](../stages/ingest.md) and [analyze](../stages/analyze.md).
