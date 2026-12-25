@@ -883,7 +883,7 @@ def _profile_history(args: argparse.Namespace, a: str) -> int:
 def _agent_keeps_guards(now: dict[str, Any], then: dict[str, Any]) -> None:
     """An agent session brings back no version that asks for less: the sign-offs, the checks and the hidden words are the
     person's, as they are in every other change it makes. Both are the settings in force, with what the style extends."""
-    theirs = ("review.", "scan.", "qa.", "lint.", "stages.")
+    theirs = ("review.", "scan.", "qa.", "lint.", "stages.", "locks")
     if bad := sorted(k for k in {*now, *then} if k.startswith(theirs) and now.get(k) != then.get(k)):
         raise RushesError(
             "usage",

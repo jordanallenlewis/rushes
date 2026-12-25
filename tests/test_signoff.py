@@ -454,6 +454,31 @@ def test_the_request_stays_with_the_folder_of_a_finished_video(tmp_path):
     assert signoff.asked(tmp_path / "other", "vlog", home)
 
 
+def test_a_finished_video_of_a_style_that_asks_is_not_written_over(tmp_path, monkeypatch, capsys):
+    from rushes import pipeline
+    from rushes.cli import main
+
+    (tmp_path / "careful.toml").write_text('extends = "talking-head"\n[review]\nsignoff = true\n')
+    take, run = tmp_path / "take", tmp_path / "take" / "_rushes" / "careful"
+    pipeline.load_stages()
+    made = []
+    monkeypatch.setattr(pipeline.REGISTRY["render"], "fn", lambda ctx: made.append(ctx.outdir))
+    _folder(run)
+    only = ["--only", "render", "--force", "--json"]
+    style = ["--profile", "careful", "--profile-path", str(tmp_path)]
+    for g in signoff.ORDER:
+        assert main(["signoff", g, str(take), *style, "--json"]) == 0
+    assert main(["run", str(take), *style, *only]) == 0 and len(made) == 1  # the person's, signed and finished
+    state = json.loads((run / "state.json").read_text())
+    state["stages"]["captions"]["key"] = "other captions"  # what the agent's setting makes
+    (run / "state.json").write_text(json.dumps(state))
+    _as_agent(monkeypatch)
+    for _ in range(2):  # the refusal itself takes nothing away
+        assert main(["run", str(take), "--profile", "vlog", "--out", str(run), "--set", "captions.size=0.07", *only]) == 1
+    assert len(made) == 1
+    capsys.readouterr()
+
+
 def test_a_signature_of_the_agent_does_not_count_where_a_person_asked(tmp_path, monkeypatch, capsys):
     """Given before the request, or to its own project whose folder a run of the person's then used."""
     from rushes import agent_rights, pipeline

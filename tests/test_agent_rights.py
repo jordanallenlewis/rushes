@@ -76,6 +76,10 @@ def test_an_agent_brings_back_no_style_that_asks_for_less(monkeypatch, tmp_path,
     assert restore(second) == 0 and "max_pause" not in kid.read_text()
     monkeypatch.delenv("RUSHES_AGENT_GUARD")
     assert restore(first) == 0  # a person may
+    profile_history.snapshot(kid, "without locks")
+    kid.write_text('extends = "talking-head"\nlocks = ["cut.max_pause"]\n')
+    _agent(monkeypatch)
+    assert restore(max(v["n"] for v in profile_history.versions(kid))) == 2 and "locks" in kid.read_text()
 
 
 def test_a_style_that_asks_first_keeps_the_sign_off(project, monkeypatch, tmp_path):

@@ -225,16 +225,19 @@ def remember(take: Path, prof: str, asks: bool) -> None:
             log(f"sign-off: the request could not be kept for later runs ({type(e).__name__})")
 
 
-def _waits(run: Path) -> bool:
-    """Whether the render of a person's project waits for sign-offs, as an older Rushes left it without a note."""
+def _waits(run: Path, take: Path, prof: str) -> bool:
+    """Whether the last run of a person's project asked for the sign-offs, by its style or before requests were kept, and
+    nobody took that back for the style it was made in."""
     from .agent_rights import started_by_agent  # noqa: PLC0415
     from .projects import _read_json  # noqa: PLC0415
 
-    stages = _read_json(Path(run) / "state.json").get("stages")
+    state = _read_json(Path(run) / "state.json")
+    stages, values = state.get("stages"), state.get("profile_values")
     held = stages.get(GATED_STAGE) if isinstance(stages, dict) else None
-    if not isinstance(held, dict) or held.get("status") != "held":
+    waits = isinstance(held, dict) and held.get("status") == "held" and str(held.get("error") or "").startswith(SAYS)
+    if not waits and not (isinstance(values, dict) and values.get("review.signoff") is True):
         return False
-    return str(held.get("error") or "").startswith(SAYS) and not started_by_agent(run)
+    return (_modes(take) or {}).get(str(state.get("profile") or prof)) is not False and not started_by_agent(run)
 
 
 def asked(take: Path, prof: str, run: Path) -> bool:
@@ -249,7 +252,7 @@ def asked(take: Path, prof: str, run: Path) -> bool:
         owner = _modes(run.parent.parent)
         if owner is None or owner.get(run.name):
             return True
-    return prof not in own and any(_waits(r) for r in (run, Path(take) / "_rushes" / prof))
+    return any(_waits(r, take, prof) for r in (run, Path(take) / "_rushes" / prof))
 
 
 def settle_request(take: Path, run: Path, prof: Any, *, no_signoff: bool = False) -> None:
@@ -262,7 +265,7 @@ def settle_request(take: Path, run: Path, prof: Any, *, no_signoff: bool = False
     if origin.guarded():
         if not prof.get(key) and asked(take, prof.name, run):
             prof.values[key], prof.source[key] = True, MODES_FILE
-        if prof.name not in (_modes(take) or {}) and _waits(Path(take) / "_rushes" / prof.name):
+        if prof.name not in (_modes(take) or {}) and _waits(Path(take) / "_rushes" / prof.name, take, prof.name):
             remember(take, prof.name, True)  # so far only the held render says so
         return
     asks = False if no_signoff else bool(prof.get(key)) if prof.source.get(key) == "--set" else None
