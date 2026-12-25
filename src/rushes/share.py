@@ -562,7 +562,7 @@ _shared(
     duck_release=(0.01, 5),
 )
 _local("audio", "made for one voice and microphone", "eq")
-_local("audio", "a music file of yours", "music")
+_local("audio", "a music file of yours, and a place in it", "music music_start_s music_end")
 _never("audio", "starts a paid or remote generator", "music_generate music_generate_s")
 _local("sound", "a place in one music track", "music_start")
 _shared(

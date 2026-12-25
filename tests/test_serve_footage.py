@@ -175,3 +175,18 @@ def test_a_clip_that_is_missing_does_not_hold_up_a_found_one(client, take, tmp_p
             break
         time.sleep(0.05)
     assert files()[name]["source"]["maker"].startswith("NASA")
+
+
+@needs_ffmpeg
+def test_found_footage_can_be_chosen_again_and_is_no_news(client, take, tmp_path, monkeypatch):  # noqa: F811
+    """It is among the pictures of a part, by its title, and not offered like a new file of the folder."""
+    stand_in(monkeypatch, make_film(tmp_path / "film.mp4", 4))
+    row = search(client).json()["data"]["results"][0]
+    client.post(f"{URL}/footage/get", json={"id": row["id"], "part": B})
+    name = wait(client, "done")["file"]["file"]
+    board = client.get(f"{URL}/storyboard").json()["data"]
+    (got,) = [p for p in board["pictures"] if p["file"] == name]
+    assert got == {"file": name, "kind": "clip", "seconds": 4.0, "of": "found footage", "shows": row["title"]}
+    assert name not in [o["file"] for o in board["offers"]]
+    sources.beside(take / "found" / name).unlink()  # nobody knows it any more: nothing to choose
+    assert name not in [p["file"] for p in client.get(f"{URL}/storyboard").json()["data"]["pictures"]]

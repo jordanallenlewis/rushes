@@ -53,8 +53,20 @@ export interface BoardAnswer {
   files: Record<string, FileInfo>; log: { start: Entries; operations: Operation[] };
   approval?: Approval;
   strategy?: Strategy;
+  /** Every file that can be laid over a part, and the pictures to take or to leave (src/rushes/storyboard/offers.py). */
+  pictures?: PictureFile[]; offers?: Offer[];
   /** How the large words look; absent: the profile has none. `making`: their places are being worked out. */
   type?: TypeStyle;
+}
+export interface PictureFile { file: string; kind: 'clip' | 'still'; seconds: number; of: string }
+export interface Offer {
+  id: string; of: 'style' | 'folder'; file: string; kind: 'clip' | 'still';
+  /** null: a new file that has no place yet; it is shown on the part the person chooses. */
+  part: string | null; word: string; from: number; hold: number;
+  /** How long it can be seen there, and which picture it takes the place of. */
+  seconds: number; instead: string;
+  /** What taking it changes; empty: there is no time to show it, or no place yet. */
+  set: Change[];
 }
 /** What is decided before the parts (src/rushes/storyboard/strategy.py): the page shows it and sends an option's `set`. */
 export interface Strategy {
@@ -93,6 +105,8 @@ export function heard(entries: Entries): Heard | null {
   if (own?.music) return { music: own.music, level: 1 };
   return own?.place === 'up' ? { music: 'profile', level: 0.5 } : null;
 }
+/** Pictures of the style that the approved storyboard leaves out (qa.json `info.storyboard_left_out`). */
+export interface LeftOut { file: string; part: number | null; title: string; word: string }
 /** What the person approved, against what the page shows. */
 export interface Approval {
   state: 'none' | 'approved' | 'changed';
@@ -356,14 +370,79 @@ const JOINS: Record<string, Join> = {
 
 interface Shown { seen: Seen; at: number; end: number }
 /** The clips over the voice of a part, in seconds from its start. */
-function shownOver(b: Beat, p: Part): Shown[] {
+const shownOver = (b: Beat, p: Part): Shown[] => laidOver(b, p).filter((x) => x.end - x.at > 0.2);
+/** Every picture laid over a part, also one that has no time to be seen. */
+export function laidOver(b: Beat, p: Part): Shown[] {
   const s = b.seen;
   // a part of a recording nobody speaks in shows that recording itself: nothing lies over it
   if (!s || !['clip', 'still', 'screen'].includes(s.kind) || (s.file === b.at.file && !s.otherwise && !s.more)) return [];
   const all = [s, ...(s.more ?? [])].map((x) => ({ seen: x, at: x.start ? inPart(p, x.start.t) : 0 }));
-  return all
-    .map(({ seen, at }, i) => ({ seen, at, end: Math.min(p.s, at + (seen.hold ?? p.s), all[i + 1]?.at ?? Infinity) }))
-    .filter((x) => x.end - x.at > 0.2);
+  return all.map(({ seen, at }, i) => ({ seen, at, end: Math.min(p.s, at + (seen.hold ?? p.s), all[i + 1]?.at ?? Infinity) }));
+}
+
+// ---- the pictures of a part ----
+
+const PICTURE_MIN_S = 0.5;
+/** The storyboard with the pictures of the edits, so that a change shows before the server answers (`pictured` in edits.py). */
+export function pictured(doc: BoardDoc, entries: Entries): BoardDoc {
+  const part = (b: Beat): Beat => {
+    const seen = (entries[`beats/${b.id}/seen`] as { seen?: Seen | { kind: 'filmed' } } | undefined)?.seen;
+    if (!seen) return b;
+    const own = b.seen?.otherwise ?? b.seen?.until_then ?? b.seen ?? { kind: 'speaker' as const };
+    return { ...b, seen: seen.kind === 'filmed' ? own : { ...seen, otherwise: own } };
+  };
+  return { ...doc, beats: doc.beats.map(part), left_out: doc.left_out.map(part) };
+}
+/** A picture as an edit holds it. */
+function bare({ kind, file, from, hold, start, shows, why }: Seen): Seen {
+  return { kind, file, from: from ?? 0, hold: hold ?? 6, ...(start && { start }), ...(shows && { shows }), ...(why && { why }) };
+}
+/** The entry that lays these pictures over a part, in the order they start. */
+export function lay(id: string, rows: Seen[]): Record<string, unknown> {
+  const [first, ...more] = rows.map(bare).sort((a, b) => (a.start?.t ?? -1) - (b.start?.t ?? -1));
+  return { [`beats/${id}/seen`]: { seen: first ? { ...first, ...(more.length && { more }) } : { kind: 'filmed' } } };
+}
+const secondsOf = (files: PictureFile[], s: Seen) => (s.kind === 'still' ? Infinity : (files.find((f) => f.file === s.file)?.seconds || Infinity) - (s.from ?? 0));
+const put = (all: Shown[], i: number, to: Seen): Seen[] => all.map((x, k) => (k === i ? to : x.seen));
+
+/** The pictures with one of them started a word earlier or later; null when there is no such word. */
+export function startPicture(b: Beat, p: Part, said: Said | undefined, i: number, by: -1 | 1): Seen[] | null {
+  const all = laidOver(b, p), one = all[i], words = edges(b, said).starts.filter((t) => t >= p.t0 - EPS && t < p.t1 - EPS);
+  if (!one || !words.length) return null;
+  const now = one.seen.start?.t ?? p.t0;
+  const k = words.reduce((best, t, n) => (Math.abs(t - now) < Math.abs(words[best] - now) ? n : best), 0) + by;
+  const t = words[k];
+  if (t === undefined) return null;
+  const at = inPart(p, t), before = all[i - 1], after = all[i + 1];
+  if ((before && at - before.at < PICTURE_MIN_S) || (after?.at ?? p.s) - at < PICTURE_MIN_S) return null;
+  const word = said?.words.find((w) => Math.abs(w[1] - t) < 0.02)?.[0].replace(/[.,;:!?]+$/, '') ?? '';
+  return put(all, i, { ...one.seen, start: { word, t } });
+}
+/** The pictures with one of them shown longer or shorter; null when it cannot be. */
+export function holdPicture(b: Beat, p: Part, files: PictureFile[], i: number, by: number): Seen[] | null {
+  const all = laidOver(b, p), one = all[i];
+  if (!one) return null;
+  const room = Math.min((all[i + 1]?.at ?? p.s) - one.at, secondsOf(files, one.seen));
+  const now = one.end - one.at, to = r3(Math.min(room, Math.max(PICTURE_MIN_S, now + by)));
+  return Math.abs(to - now) < 0.05 || to < PICTURE_MIN_S ? null : put(all, i, { ...one.seen, hold: to });
+}
+/** The pictures with another file in place of one of them, at the same word. */
+export function swapPicture(b: Beat, p: Part, i: number, f: PictureFile): Seen[] {
+  const all = laidOver(b, p), { seen } = all[i];
+  const hold = Math.max(PICTURE_MIN_S, all[i].end - all[i].at);
+  return put(all, i, { kind: f.kind, file: f.file, from: 0, hold: r3(f.kind === 'still' ? hold : Math.min(hold, f.seconds || hold)), ...(seen.start && { start: seen.start }) });
+}
+/** The pictures with one more, on the first word from which there is a second to show it; null when the part is full. */
+export function addPicture(b: Beat, p: Part, said: Said | undefined, f: PictureFile, most = 6): Seen[] | null {
+  const all = laidOver(b, p);
+  const words = edges(b, said).starts.filter((t) => t >= p.t0 - EPS && t < p.t1 - EPS);
+  for (const t of words.length ? words : [p.t0]) {
+    const at = inPart(p, t), next = Math.min(p.s, ...all.filter((x) => x.at >= at - EPS).map((x) => x.at));
+    if (all.some((x) => at >= x.at - EPS && at < x.end - EPS) || next - at < 1) continue;
+    const word = said?.words.find((w) => Math.abs(w[1] - t) < 0.02)?.[0].replace(/[.,;:!?]+$/, '') ?? '';
+    return [...all.map((x) => x.seen), { kind: f.kind, file: f.file, from: 0, hold: r3(Math.min(next - at, most, f.kind === 'still' ? most : f.seconds || most)), start: { word, t } }];
+  }
+  return null;
 }
 
 /** The still that stands for a part on its card. */
@@ -485,7 +564,7 @@ export function partOf(row: Operation): string | null {
   return null;
 }
 /** An edit made here: not the note of which version the first edit was made on, and nothing another part of Rushes wrote. */
-export const listed = (row: Operation): boolean => 'set' in row && !!row.say && row.set.some((c) => c.entry === 'title' || /^storyboard\/|^order\/|^beats\/[^/]+\/(keep|start|end|camera|type@\d+)$|^strategy\//.test(c.entry));
+export const listed = (row: Operation): boolean => 'set' in row && !!row.say && row.set.some((c) => c.entry === 'title' || /^storyboard\/|^order\/|^beats\/[^/]+\/(keep|start|end|camera|seen|type@\d+)$|^offers\/|^strategy\//.test(c.entry));
 
 /** What the next Undo takes back and the next Redo brings back, as operation ids to undo. */
 export function nextSteps(rows: Operation[], undone: string[]): { undo: string | null; redo: string | null } {
