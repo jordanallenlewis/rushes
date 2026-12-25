@@ -172,7 +172,7 @@ def _doing(verb: str, rest: Sequence[str]) -> bool:
     ("we are at 1.5 degrees", "we have less ice"). Where nothing says that, it is taken for the video."""
     if verb in ("are", "were", "have", "use", "need", "find", "make", "we're", "you're", "we've", "you've"):
         return not _WORLD & set(rest)
-    return verb in _SHOWS or (verb == "see" and rest[:1] and rest[0] in ("how", "what", "why", "where", "that", "the"))
+    return verb in _SHOWS or (verb == "see" and bool(rest) and rest[0] in ("how", "what", "why", "where", "that", "the"))
 
 
 def _to_us(said: Sequence[str]) -> bool:
@@ -181,7 +181,7 @@ def _to_us(said: Sequence[str]) -> bool:
     if who in ("we're", "you're", "we've", "you've"):
         return _doing(who, said[1:])
     return who in ("let", "let's", "lets", "i", "i'm", "i'd", "i'll", "i've", "we'll", "you'll") or (
-        who in ("we", "you") and bool(_doing(does, rest))
+        who in ("we", "you") and _doing(does, rest)
     )
 
 
