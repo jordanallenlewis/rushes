@@ -31,7 +31,7 @@ OURS = REPO / "src/rushes/data/fonts"
 SYSTEM = Path("/usr/share/fonts/truetype")
 REAL = REPO / "tests/fixtures/real"
 FPS = 25
-VERSION = 6
+VERSION = 7
 SURE = 0.7
 
 
@@ -155,14 +155,14 @@ def _px(file: Path, cap: float) -> int:
 
 @lru_cache(maxsize=64)
 def _cell(file: Path) -> tuple[float, float]:
-    """How far a font reaches over and under its baseline, per em, as its own table says (Pillow reads another for some)."""
+    """How far a font reaches over and under its baseline, per em, in the table libass reads (Pillow reads another)."""
     b = file.read_bytes()
     tables = {
         b[k : k + 4]: struct.unpack(">I", b[k + 8 : k + 12])[0] for k in range(12, 12 + 16 * struct.unpack(">H", b[4:6])[0], 16)
     }
     em = struct.unpack(">H", b[tables[b"head"] + 18 : tables[b"head"] + 20])[0]
-    up, down = struct.unpack(">hh", b[tables[b"hhea"] + 4 : tables[b"hhea"] + 8])
-    return up / em, -down / em
+    up, down = struct.unpack(">HH", b[tables[b"OS/2"] + 74 : tables[b"OS/2"] + 78])
+    return up / em, down / em
 
 
 def phrases(c: Clip) -> list[tuple[float, float, list[str]]]:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import json
+import shutil
 import tomllib
 
 import pytest
@@ -216,3 +217,38 @@ def test_a_soft_change_and_a_frame_are_said_and_set():
     assert keys["moves.close_up"] == 1.28
     said = " ".join(c["what"] for c in doc["cannot"])
     assert "side by side" in said and "#efe9dc" in said and "drawn" in said
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
+@pytest.mark.parametrize("face", list(P.FACES))
+def test_the_size_that_is_set_is_the_size_that_is_drawn(face, tmp_path):
+    """libass takes a font's height from another table than Pillow does: the poster letters came out 13 % too small."""
+    import subprocess
+
+    import numpy as np
+
+    from rushes import fonts
+
+    family, bold = P.FACES[face][:2]
+    file = fonts.BUNDLED.get(family.casefold()) or (fonts.BOLD if bold else fonts.REGULAR)
+    size = P.caption_size(0.08, face, True) * 1000
+    (tmp_path / "a.ass").write_text(
+        "[Script Info]\nScriptType: v4.00+\nPlayResX: 1600\nPlayResY: 1000\n[V4+ Styles]\n"
+        "Format: Name, Fontname, Fontsize, PrimaryColour, Bold, BorderStyle, Outline, Shadow, Alignment\n"
+        f"Style: D,{family},{size:.1f},&H00FFFFFF,{-int(bold)},1,0,0,5\n[Events]\nFormat: Layer, Start, End, Style, Text\n"
+        "Dialogue: 0,0:00:00.00,0:00:02.00,D,HHH\n"
+    )
+    cmd = [
+        "ffmpeg",
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "color=black:s=1600x1000:d=1",
+        "-vf",
+        f"ass=a.ass:fontsdir={file.parent},format=gray",
+    ]
+    got = subprocess.run([*cmd, "-frames:v", "1", "-f", "rawvideo", "-"], capture_output=True, cwd=tmp_path, check=True).stdout
+    lines = np.nonzero(np.frombuffer(got, np.uint8).reshape(1000, 1600).max(axis=1) > 128)[0]
+    assert abs((lines[-1] - lines[0] + 1) / 80 - 1) < 0.04

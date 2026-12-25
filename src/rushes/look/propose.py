@@ -74,11 +74,8 @@ def tall(font: Path, upper: bool) -> float:
 
 def caption_size(height: float, face: str, upper: bool) -> float:
     """``captions.size`` for letters of ``height`` (share of the picture): libass counts a font's whole cell."""
-    from PIL import ImageFont  # noqa: PLC0415
-
     font = _file(*FACES[face][:2])
-    cell = sum(ImageFont.truetype(str(font), 1000).getmetrics()) / 1000
-    return round(min(0.2, max(0.02, height / tall(font, upper) * cell)), 4)
+    return round(min(0.2, max(0.02, height / tall(font, upper) * fonts.cell(font))), 4)
 
 
 class _Rows:

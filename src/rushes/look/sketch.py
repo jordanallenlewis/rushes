@@ -40,7 +40,7 @@ def _caption(image: Image.Image, get: Callable[[str], Any]) -> Image.Image:
     w, h = image.size
     family, bold = str(get("brand_values.font") or "Inter").casefold(), bool(get("captions.bold"))
     face = fonts.BUNDLED.get(family) or (fonts.BOLD if bold else fonts.REGULAR)
-    cell = sum(ImageFont.truetype(str(face), 1000).getmetrics()) / 1000
+    cell = fonts.cell(face)
     said = [WORDS[SAID]] if get("captions.show") == "word" else list(WORDS)
     case = get("captions.case")
     said = [t.upper() if case == "upper" else t.lower() if case == "lower" else t for t in said]
