@@ -200,6 +200,15 @@ def test_a_complete_recording_is_not_taken_to_end_early(tmp_path, name, rate, co
     assert not told
 
 
+def test_an_avi_whose_sound_runs_on_holds_its_last_picture(tmp_path):
+    rec, told = tmp_path / "a.avi", []
+    _ff("-f", "lavfi", "-i", f"testsrc2=s={W}x{H}:r=30:d=6", "-f", "lavfi", "-i", "sine=d=9", "-c:v", "libx264",
+        "-pix_fmt", "yuv420p", rec)  # fmt: skip
+    S = WindowSources(FPS, "30/1", W, H, "yuv420p", [(0, Source(str(rec), 150, 100))], warn=told.append)
+    compose_window(Window(0, 100 / FPS, 0, 100, ()), S, None, mezzanine_encoder("ffv1", "yuv420p"), tmp_path / "w.mkv")
+    assert len(told) == 1 and "a.avi" in told[0]
+
+
 def test_a_window_beside_a_dissolve_holds_the_picture_the_dissolve_needs(tmp_path):
     """The window ends at the cut, but it reads on to the end of the mix, where the next recording has no picture."""
     early = screen(tmp_path / "early.mkv", 14)

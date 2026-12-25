@@ -256,12 +256,12 @@ def _stretches(path: str) -> int:
             parts = {k: (x, y) for k, x, y in boxes(f, a, b)}
             media = {k: x for k, x, _y in boxes(f, *parts.get(b"mdia", (0, 0)))}
             edits = {k: (x, y) for k, x, y in boxes(f, *parts.get(b"edts", (0, 0)))}
-            if b"hdlr" not in media or b"elst" not in edits:
+            if b"hdlr" not in media:
                 continue
             f.seek(media[b"hdlr"] + 8)
             if f.read(4) != b"vide":
                 continue
-            x, y = edits[b"elst"]
+            x, y = edits.get(b"elst", (0, 0))
             f.seek(x)
             raw = f.read(y - x)
             if len(raw) < 8:

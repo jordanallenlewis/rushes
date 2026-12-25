@@ -434,13 +434,14 @@ def _held_to_the_end(w: Window, sources: WindowSources) -> tuple[WindowSources, 
 def _frames_in(path: str, size: int, mtime_ns: int, fps: float) -> tuple[int, int, int, float]:  # noqa: ARG001 - the same file still
     """``(frames before the last picture, frames to its end, frames a plan may ask for, the file's length in seconds)`` at
     ``fps``. FFmpeg gives the last picture its time on screen only where the file says how long it is. A file that does not
-    say when its pictures are shown (H.264 in AVI) is taken to show them to its end."""
+    say when its pictures are shown (H.264 in AVI) is taken to show them for as
+    long as it says its picture is."""
     pr = probe(path)
     fmt = pr.get("format") or {}
     length = float(fmt.get("duration") or 0.0)
     last = last_picture(path, pr)
     if last is None:
-        sure = pictures = round(length * fps) if length else sys.maxsize
+        sure = pictures = round((picture_end(pr) or length) * fps) or sys.maxsize
         return sure, pictures, max(pictures, ceil((length + PAST_END_S) * fps)), length
     sure = round(max(0.0, last - float(fmt.get("start_time") or 0.0)) * fps)
     pictures = max(sure, ceil((picture_end(pr, path) or 0.0) * fps - 0.01))
