@@ -111,6 +111,16 @@
         "additionalProperties": false
       }
     },
+    "unsure": {
+      "type": "array",
+      "description": "sentences the edit plays although perhaps nobody says them (words over a loud moment with no voice heard under them, or the recogniser's own hint written back), with why; a person decides in Review, edits.json cut takes one out and keep settles it",
+      "items": {
+        "type": "object",
+        "required": ["sid", "why"],
+        "properties": {"sid": {"type": "integer", "minimum": 0}, "why": {"type": "string", "minLength": 1}},
+        "additionalProperties": false
+      }
+    },
     "cut_reasons": {"type": "object", "propertyNames": {"pattern": "^[0-9]+$"}, "additionalProperties": {"type": "string"}, "description": "sentence id to why the cut itself left it out, in plain words (a single word left over from a removed sentence, rushes.single_words); edits.json keep brings it back"},
     "edges": {"type": "object", "description": "how the edit begins and ends (cut, words engine): onset, scene_start, scene_end (the next scene start after the last word: the tail stops before it), scene_follows, first_word_t0, voice_end, last_word_t1, sentence_end, lead_s, tail_s, source_end_s, override (an edge fragment kept by edits.json keep), and start_free / end_free (the edit starts or ends on a stretch without words that belongs there)"},
     "lead_s": {"type": "number", "minimum": 0, "description": "quiet before the first word in the edit (s)"},

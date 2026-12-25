@@ -50,6 +50,7 @@ Times are seconds. `src*` is take (source) time, `out*` and `t*` are output time
 |---|---|---|
 | `cuts` | a kept piece of the EDL | `rush`, `src0`, `src1`, `out0`, `out1`, `f0`, `f1`, `frames`, `sids` (its sentences), `text`, `sentences` (each sentence's `sid`, `src0`, `src1`: its whole take time, which a split sentence runs past the piece; a dragged edge must pass the middle of the part inside the piece. `reasons`, when there are any: the cut flags that drop it unless `edits.json` `keep` holds it), `words` (each word of its sentences: `ref`, `text`, `src0`, `src1`; one that does not play has `out`: `hand` a person took it out, `trim` the cut did, `left` the approved storyboard or the cut left it out; `rest` says that a piece ends right beside it, so a part of its sound can still be heard and `out` cuts it closer. `tight` on one that plays: it runs into the word beside it, so taking it out may be heard. Feedback `words` takes the `ref`); a piece without words has no `text` or `sentences` but a `reason`: why it is in the edit, in plain words |
 | `removed` | a sentence outside the edit, or a stretch without words a person left out | `sid`, `src0`, `src1`, `text`, `reasons` |
+| `unsure` | a sentence in the edit that perhaps nobody says (`edl.json` `unsure`), present when there is one | `sid`, `src0`, `src1`, `out0`, `out1`, `text`, `reason` |
 | `trims` | a word-level trim inside a kept sentence (`work/trims.json`: filler, repeat, false start), cut or kept | `rush`, `reason`, `text` (its words), `action` (`cut`/`keep`), `why`, `src0`, `src1` (the words), `cut0`, `cut1` (the span removed, cut only), `ref` (the `trim:<rush>:<ms0>-<ms1>` anchor) |
 | `chapters` | a chapter | `t`, `title`, `plan_sid` (the planned sentence, its anchor), `sid` (the kept sentence it opens on), `src` |
 | `captions` | a caption cue | `t0`, `t1`, `text` (one line per row), `src`, `placement` (`baseline`, `style`, `box`) when placed |
@@ -89,7 +90,7 @@ Where the entries come from:
   `no_voice`, `no_clean_cut` or `fragment` (the cut's own notes in `edl.json` `warnings`), `not_chosen` (the highlights
   engine took other moments), `quiet` (the silence and auto-editor engines heard no sound) and `partly` (they kept only a
   part of it). With an approved storyboard `storyboard` says that it is on
-  no part of it. `unknown` says that no record has a reason. The studio and `review.md` say each in plain words. A flagged
+  no part of it. `unknown` says that no record has a reason. A sentence the scan dropped has "(something private)" for its text. The studio and `review.md` say each in plain words. A flagged
   sentence the silence and auto-editor engines still keep is not listed.
 
 ## Decision ids
@@ -102,6 +103,7 @@ no spaces) of the entry's `key`. Graphics and overlays carry their kind, normali
 |---|---|
 | `cut:` | rush, source start and end in milliseconds |
 | `removed:` | the sentence's source start and end; for a stretch without words its rush too |
+| `unsure:` | the sentence's source start and end; feedback `reject` cuts that sentence and nothing else |
 | `trim:` | rush, and the removed words' source start and end (rev: action, why, cut points). `keep_trims` in `edits.json` takes this id or the `ref` anchor |
 | `chapter:` | the plan's sentence: the take-time start of its first word (`["sid", <id>]` without `sentences.json`) |
 | `caption:` | the take-time start of the source word the cue starts on |

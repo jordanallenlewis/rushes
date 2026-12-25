@@ -8,7 +8,7 @@ import type { ReviewPack, WordsOut } from './types';
 export const TRACKS = ['Cuts', 'Camera', 'Type', 'Scenes', 'Pictures', 'Sound'] as const;
 export type Track = (typeof TRACKS)[number];
 export function trackOf(d: Pick<Decision, 'kind'>): Track {
-  if (d.kind === 'cut' || d.kind === 'removed' || d.kind === 'trim') return 'Cuts';
+  if (d.kind === 'cut' || d.kind === 'removed' || d.kind === 'unsure' || d.kind === 'trim') return 'Cuts';
   if (d.kind === 'move') return 'Camera';
   if (d.kind === 'caption') return 'Type';
   if (d.kind === 'graphic' || d.kind === 'chapter') return 'Scenes';

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import fc from 'fast-check';
 import pack from '../../mock/fixtures/root/sample-take/_rushes/talking-head/work/draft/review.json';
 import { addNote, currentIndex, decisions, emptyFeedback, fromFeedback, nextToSign, outdated, removeNote, signoffView, tally, toFeedback, vote, openRejects } from '../../src/lib/reviewModel';
+import { filterDecisions } from '../../src/lib/reviewFilters';
 import type { ReviewPack, SignoffGroup } from '../../src/lib/types';
 
 const P = pack as unknown as ReviewPack;
@@ -26,6 +27,16 @@ describe('decision list', () => {
     expect(by(b.id).text).toBe('A piece without words');
     expect(by(gone.id)).toMatchObject({ text: 'A part without words · you cut it', votable: true, shot: { t0: 1, t1: 2 } });
     expect(list.every((d) => !d.shot)).toBe(true); // a piece with words needs no picture
+  });
+
+  it('lists a sentence that perhaps nobody says where it plays, with a yes and a no', () => {
+    const c = P.cuts[0];
+    const u = { id: 'unsure:00000000aa', rev: 'r1', n: 1, anchor: 'take', key: [1, 2], stale: false, sid: 3, src0: 1, src1: 2, out0: c.out0 + 0.2, out1: c.out0 + 1.2, text: 'we use the data.', reason: 'no voice can be heard there, only something loud' };
+    const got = decisions({ ...P, unsure: [u] } as unknown as ReviewPack);
+    const d = got.find((x) => x.id === u.id)!;
+    expect(d).toMatchObject({ kind: 'unsure', label: 'Did somebody say this?', text: 'we use the data.', reason: u.reason, votable: true, t0: u.out0, t1: u.out1 });
+    expect(toFeedback(vote(emptyFeedback(), d, 'reject')).decisions).toEqual([{ id: u.id, rev: 'r1', action: 'reject' }]);
+    expect(filterDecisions(got, 'cuts')).toContain(d);
   });
 
   it('places a removed sentence where it was cut out', () => {

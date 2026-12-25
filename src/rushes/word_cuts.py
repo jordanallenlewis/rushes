@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Callable, Collection, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 
 import numpy as np
 
@@ -517,7 +517,7 @@ def heard(words: Sequence[dict], done: Iterable[dict]) -> list[dict]:
     return got
 
 
-def note(item: dict, words: Sequence[dict]) -> str | None:
+def note(item: dict, words: Sequence[dict] | Mapping[int, dict]) -> str | None:
     """What a person has to know about a word they took out, in plain words. None when the cut is in the quiet."""
     said = " ".join(str(words[k]["w"]) for k in item["out"])
     t = float(words[item["out"][0]]["t0"])

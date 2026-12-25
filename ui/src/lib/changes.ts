@@ -15,7 +15,7 @@
 import type { ChangeFields, DirectionAnswer, DraftFinding, Feedback, FeedbackDecision, FeedbackNote } from './types';
 
 export const PROPOSED = '[proposed] ';
-export const DECISION_ID = /^(cut|removed|chapter|caption|move|cover|broll|card|layout|intro|cold_open|sfx|music|ambience|graphic:[a-z0-9-]+|overlay:[a-z0-9-]+):[0-9a-f]{7,}(-[0-9]+)?$/;
+export const DECISION_ID = /^(cut|removed|unsure|chapter|caption|move|cover|broll|card|layout|intro|cold_open|sfx|music|ambience|graphic:[a-z0-9-]+|overlay:[a-z0-9-]+):[0-9a-f]{7,}(-[0-9]+)?$/;
 
 export interface Change {
   id: string;

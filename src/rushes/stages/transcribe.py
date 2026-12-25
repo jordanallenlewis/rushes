@@ -30,35 +30,12 @@ from ..cache import hashes_memo, read_text_shared, rush_hash
 from ..contract import RushesError
 from ..media import holds_nothing
 from ..pipeline import Ctx, StageFailed, stage
+from ..primers import STYLE_PROMPTS, VERBATIM_PROMPTS
 from ..timeline import video_offset_s
 from ..trims import UNALIGNED_TOLD, is_filler, norm
 from ..util import jload, log, run, which
 from ..vocab import shown_names, unique
 
-# Disfluent initial prompts: a recogniser primed with fillers writes them down instead of dropping them and stretching
-# the neighbouring words over them (OpenAI's prompting guide; measured on whisper.cpp large-v3-turbo: 0 -> 11 fillers
-# on the README demo take). Sounds only; words with meaning are never primed.
-VERBATIM_PROMPTS = {
-    "en": "So, uh, we, um, we use the, uh, data, and, um, it's, uh, it's basically, uh, the same.",
-    "de": "Also, äh, wir, ähm, wir nehmen die, äh, Daten, und, ähm, das ist, äh, das ist eigentlich, äh, dasselbe.",
-    "fr": "Alors, euh, on, euh, on prend les, euh, données, et, euh, c'est, euh, c'est en fait, euh, pareil.",
-    "es": "Entonces, eh, nosotros, em, usamos los, eh, datos, y, em, es, eh, es básicamente, eh, lo mismo.",
-    "it": "Allora, ehm, noi, eh, usiamo i, ehm, dati, e, eh, è, ehm, è praticamente, eh, uguale.",
-    "pt": "Então, hum, a gente, é, usa os, hum, dados, e, ahn, é, hum, é basicamente, hum, o mesmo.",
-    "nl": "Dus, eh, we, ehm, we gebruiken de, eh, data, en, ehm, het is, eh, het is eigenlijk, eh, hetzelfde.",
-}
-# Clean initial prompts, for a run without a verbatim one. Whisper writes each 30 s window in the style of the text
-# before it; with none it picks one, so a window could come back without capitals and full stops beside one with them
-# (one endless sentence for the plan, the cut, the captions and Shorts). Greetings only: nothing a take is about.
-STYLE_PROMPTS = {
-    "en": "Hello, and welcome. Today we're here, and I'll show you what we do.",
-    "de": "Hallo und willkommen. Heute sind wir hier, und ich zeige euch, was wir machen.",
-    "fr": "Bonjour, et bienvenue. Aujourd'hui, nous sommes ici, et je vous montre ce que nous faisons.",
-    "es": "Hola, y bienvenidos. Hoy estamos aquí, y os enseño lo que hacemos.",
-    "it": "Ciao, e benvenuti. Oggi siamo qui, e vi mostro quello che facciamo.",
-    "pt": "Olá, e bem-vindos. Hoje estamos aqui, e vou mostrar o que fazemos.",
-    "nl": "Hallo, en welkom. Vandaag zijn we hier, en ik laat zien wat we doen.",
-}
 TRIM_KEYS = ("cut.fillers", "cut.repeats", "cut.false_starts")
 
 

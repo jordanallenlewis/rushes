@@ -1,1 +1,1 @@
-An edit without a storyboard no longer plays words the speech recogniser made up over an engine or a crowd. The same recording now keeps the same loud moment with and without a storyboard. What was left out is listed, and you can bring it back.
+An edit without a storyboard often no longer plays words the speech recogniser made up over an engine: when nobody is heard and the words are the hint Rushes gives the recogniser, they are left out, and you can bring them back. This also works after a very short countdown. Other made-up words, and most over a crowd, still play.

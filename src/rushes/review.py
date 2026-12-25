@@ -132,13 +132,13 @@ def _transcript_md(outdir: Path, edl: dict) -> str:
     sents = read_artifact(w / "sentences.json", "sentences") if (w / "sentences.json").exists() else []
     flags = read_artifact(w / "flags.json", "flags") if (w / "flags.json").exists() else {}
     cut = {int(i) for i in edl.get("cut_sentences") or []}
+    private = {int(i) for i in edl.get("scan_dropped") or []}  # what the scan dropped is not written out here either
     lines = ["# Transcript (source time)", ""]
     for s in sents:
         fl = flags.get(str(s["id"])) or []
         tag = "cut " if s["id"] in cut else "kept"
-        lines.append(
-            f"- [{s['id']}] {tag} {s['t0']:.1f}-{s['t1']:.1f} {s['text']}" + (f"  (flag: {'; '.join(fl)})" if fl else "")
-        )
+        text = "(something private)" if s["id"] in private else s["text"]
+        lines.append(f"- [{s['id']}] {tag} {s['t0']:.1f}-{s['t1']:.1f} {text}" + (f"  (flag: {'; '.join(fl)})" if fl else ""))
     return "\n".join(lines) + "\n"
 
 

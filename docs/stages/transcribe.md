@@ -96,7 +96,7 @@ The primer and the vocabulary reach **every** 30 s window, not only the first. f
 `condition_on_previous_text` off resets the prompt after each window, so an initial prompt alone primes only the
 first 30 s; Rushes sends both as `hotwords`, which go into every window's prompt. whisper.cpp gets them as `--prompt`
 with `--carry-initial-prompt`. Without the verbatim primer every window gets a short clean one instead
-(`STYLE_PROMPTS`): Whisper writes a window in the style of the text before it, and with none it may leave out capitals
+(`STYLE_PROMPTS` in `rushes.primers`): Whisper writes a window in the style of the text before it, and with none it may leave out capitals
 and full stops in one window and write them in the next, which turned the first half of a take into one endless
 sentence. A language without a primer, and `transcribe.language = auto`, get none. On a 5-minute public-domain NASA interview (faster-whisper `small`, CPU), the fillers
 written after 0:30 went from 0 of 44 with the initial prompt to 42 of 44; on a generated names-heavy clip the word

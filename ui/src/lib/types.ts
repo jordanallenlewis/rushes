@@ -647,6 +647,16 @@ export interface RemovedEntry extends EntryBase {
   text: string;
   reasons: string[];
 }
+/** A sentence in the edit that perhaps nobody says; a "no" takes it out. */
+export interface UnsureEntry extends EntryBase {
+  sid: number;
+  src0: number;
+  src1: number;
+  out0: number;
+  out1: number;
+  text: string;
+  reason: string;
+}
 /** trim: a word-level trim inside a kept sentence (W1): filler, repeat or false start, cut or kept. Take time. */
 export interface TrimEntry extends EntryBase {
   rush?: string;
@@ -729,6 +739,7 @@ export interface ReviewPack {
   counts: Record<string, number>;
   cuts: CutEntry[];
   removed: RemovedEntry[];
+  unsure?: UnsureEntry[];
   chapters: ChapterEntry[];
   captions: CaptionEntry[];
   graphics: GraphicEntry[];

@@ -159,13 +159,17 @@ export function changed(plan: LivePlan, pack: ReviewPack | null, changes: Change
 
   // -- the cut
   const cutOf = (p: LivePiece) => pack.cuts.find((c) => near(c.src0, p.src0, 1e-3) && c.f0 === p.at);
+  const unsaid = (pack.unsure ?? []).filter((u) => gone(u.id)); // sentences a person says nobody said
   let touched = false;
   let pieces: LivePiece[] = [];
   plan.pieces.forEach((p, i) => {
     const c = cutOf(p);
     const own = { ...p, was: i, off: 0, mixed: p.at, kept: p.frames };
     if (c && gone(c.id)) return void (touched = true);
-    const { edges, words } = (c && of(c.id)) ?? {};
+    const { edges, words: asked } = (c && of(c.id)) ?? {};
+    const doubted = c && !c.cold_open ? (c.words ?? []).filter((w) => unsaid.some((u) => u.src0 - 1e-3 <= w.src0 && w.src1 <= u.src1 + 1e-3)).map((w) => w.ref) : [];
+    if (doubted.length && c?.sentences?.every((x) => unsaid.some((u) => u.sid === x.sid))) return void (touched = true);
+    const words = doubted.length ? { ...asked, out: [...(asked?.out ?? []), ...doubted] } : asked;
     if (!c || !(edges || words)) return void pieces.push(own);
     touched = true;
     const long = edges ? stretch(own, ...settledEdges(pack, c, edges), fps) : own;
@@ -317,7 +321,7 @@ export function notShown(pack: ReviewPack | null, plan: LivePlan | null, changes
   const sound = pack.sound ?? [];
   if (some(sound.filter((x) => /^(music|ambience):/.test(x.id))) || some(sound.filter((x) => x.id.startsWith('sfx:')))) return 'You hear this change after the update.';
   if (changes.some((c) => c.id.startsWith('graphic:') && c.fb?.params)) return 'The new words of the card are drawn with the update.';
-  const cut = pack.cuts.some((c) => gone(c.id) || changes.some((x) => x.id === c.id && (x.fb?.edges || x.fb?.words))) || pack.removed.some((r) => gone(r.id));
+  const cut = pack.cuts.some((c) => gone(c.id) || changes.some((x) => x.id === c.id && (x.fb?.edges || x.fb?.words))) || pack.removed.some((r) => gone(r.id)) || !!pack.unsure?.some((u) => gone(u.id));
   if (changes.some((c) => c.fb?.words?.back)) return 'The word that comes back is in the captions after the update.';
   if (cut && plan.sound.mix) return 'The music is laid under the new cut with the update.';
   return null;

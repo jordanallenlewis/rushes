@@ -84,6 +84,17 @@ describe('a change on the planned edit', () => {
     expect(c.toPlay(3)).toBeCloseTo(2, 5); // inside what is gone: the cut that closed over it
   });
 
+  it('takes a sentence out that perhaps nobody says, at once and alone', () => {
+    const word = (ref: string, src0: number, src1: number) => ({ ref, text: ref, src0, src1 });
+    const two = { ...cut('cut:b', 60, 10), sentences: [{ sid: 5, src0: 10.1, src1: 10.8 }, { sid: 6, src0: 11.0, src1: 11.8 }], words: [word('w1', 10.1, 10.8), word('w2', 11.0, 11.4), word('w3', 11.4, 11.8)] };
+    const doubt = (id: string, sid: number, src0: number, src1: number) => ({ id, rev: '1', sid, src0, src1, out0: 0, out1: 0, text: '', reason: '' });
+    const asked = { ...pack, cuts: [pack.cuts[0], two, pack.cuts[2]], unsure: [doubt('unsure:a', 5, 10.1, 10.8), doubt('unsure:b', 6, 11.0, 11.8)] } as unknown as ReviewPack;
+    const now = changed(plan, asked, [], no('unsure:b'));
+    expect(now.pieces.some((p) => p.src0 <= 10.1 && p.src1 >= 10.8)).toBe(true); // the one beside it stays
+    expect(now.pieces.some((p) => p.src0 < 11.7 && p.src1 > 11.1)).toBe(false);
+    expect(changed(plan, asked, [], no('unsure:a', 'unsure:b')).pieces.map((p) => p.src0)).toEqual([0, 20]); // all of a piece
+    expect(changed(plan, asked, [], {}).pieces).toBe(plan.pieces);
+  });
   it('brings a removed sentence back where it was said', () => {
     const now = changed(plan, pack, [], no('removed:x'));
     expect(now.pieces.map((p) => [p.at, p.frames, p.start])).toEqual([[0, 60, 0], [60, 60, 300], [120, 30, 420], [150, 60, 600]]);

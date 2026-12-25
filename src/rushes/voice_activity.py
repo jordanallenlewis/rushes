@@ -11,8 +11,9 @@ Invariants:
 - What was taken out is quiet for every later reading of the envelope too, also when it is most of the take.
   Test: tests/test_voice_activity.py::test_a_few_words_beside_a_long_roar_leave_a_quiet_start
 - Without the detector, or when it hears no speech, the level alone decides, as before. Test: tests/test_voice_activity.py::test_without_a_detector_the_level_decides
-- Words over loud sound are made up only by two signs: no voice is heard, and they have no length or say one thing over and
-  over. Test: tests/test_loud_moments.py::test_words_over_loud_sound_stay_when_they_may_be_real
+- A sentence over loud sound is made up only when no voice is heard and it is the recogniser's own hint written back
+  (``rushes.primers``). Anything less is doubted, never taken out. Test: tests/test_loud_moments.py::test_real_words_over_loud_sound_stay_and_are_listed
+- No detector is not the same as nobody heard. Test: tests/test_loud_moments.py::test_without_a_detector_nothing_is_left_out
 """
 
 from __future__ import annotations
@@ -22,7 +23,8 @@ from pathlib import Path
 import numpy as np
 
 from . import edges
-from .trims import envelope_file, norm
+from .primers import written_back
+from .trims import envelope_file
 
 SPEECH_MIN_S = 1.5  # less voice than this in a file is no speech
 RATE = 16000  # the detector's own rate
@@ -31,9 +33,6 @@ RELEASE = 0.4  # Silero's usual 0.3 keeps a sentence going up to 0.2 s into a lo
 PAD_BEFORE_S, PAD_AFTER_S = 0.1, 0.05  # a word's soft first sound comes before the detector is sure
 QUIET_DB = -45.0  # at or under this `edges.floor_db` never takes an even level for a voice that goes on throughout
 LOUD_S = 0.3  # the sound outside the speech counts as a loud background from this much of it in all ...
-NO_LENGTH_S = 0.06  # nobody says a word in less (made-up ones: 0.02), but rough times give real words no length too ...
-NO_LENGTH_WORDS, NO_LENGTH_SHARE = 10, 0.8  # ... up to 6 of 10 in a row, measured: so it takes this many, most of them
-SAID_AGAIN, PHRASE_WORDS = 3, 3  # one phrase of so many words, this often in a row: "Go! Go! Go!" may be a real shout
 LOUD_SHARE = 0.25  # ... and this share: a quiet room's breaths and soft word ends stay under it (about 0.15 measured)
 
 
@@ -59,35 +58,61 @@ def speech_spans(path: Path) -> list[tuple[float, float]] | None:
     return [(s["start"] / RATE, s["end"] / RATE) for s in get_speech_timestamps(_samples(path), opts)]
 
 
-def voiced(words: list[dict], spans: list[tuple[float, float]] | None, pad: float = 0.4) -> list[dict]:
-    """The words that lie where a voice was heard: a recogniser invents text over engines, wind and music."""
+def voiced(
+    words: list[dict], spans: list[tuple[float, float]] | None, pad: float = 0.4, least: float = SPEECH_MIN_S
+) -> list[dict]:
+    """The words that lie where a voice was heard: a recogniser invents text over engines, wind and music. Without a
+    detector (``spans`` None) all of them. ``least``: with less voice than this in all, nobody speaks in the file."""
     if spans is None:
         return words
-    if sum(b - a for a, b in spans) < SPEECH_MIN_S:
+    if sum(b - a for a, b in spans) < least:
         return []
     return [w for w in words if any(w["t0"] < b + pad and w["t1"] > a - pad for a, b in spans)]
 
 
-def made_up(words: list[dict], sents: list[dict], heard: list[dict], loud: list[tuple[float, float]]) -> set[int]:
-    """The ids of sentences a recogniser made up over an engine or a crowd. ``heard``: the words with a voice under them
-    (``voiced``); ``loud``: the loud moments. That no voice is heard is not enough, since a real one far away can be missed:
-    the sentences in a row in one moment must also have words of almost no length, or say the same phrase again and again."""
+def hinted(words: list[dict], sents: list[dict], lang: str) -> set[int]:
+    """The ids of the sentences that are surely the recogniser's own hint written back (``rushes.primers``)."""
+    return {sents[k]["id"] for k in written_back([words[s["w0"] : s["w1"] + 1] for s in sents], lang)}
+
+
+NEAR_S = 1.0  # a recogniser puts made-up words a little beside the sound it made them of
+DOUBTED = "no voice can be heard there, only something loud"
+FROM_THE_HINT = "they are the hint Rushes gives the speech recogniser, so perhaps nobody said them"
+
+
+def made_up(
+    words: list[dict], sents: list[dict], heard: list[dict], loud: list[tuple[float, float]], lang: str
+) -> tuple[set[int], dict[int, str]]:
+    """``(made up, doubted)``: the ids of the sentences a recogniser surely made up over something loud, and the ones it
+    may have made up, each with why. ``heard``: the words with a voice under them (``voiced``); ``loud``: the loud moments.
+
+    That no voice is heard is no proof: the detector misses real ones about 10 dB under an engine that the recogniser
+    still writes down. Nor are words of no length (the aligner gives them to real words in noise) or a line that comes
+    again (a chant). Sentences are left out only when they are also the recogniser's own hint written back."""
     known = {w["i"] for w in heard}
+    said = [words[s["w0"] : s["w1"] + 1] for s in sents]
+
+    def unheard(ws: list[dict], near: bool = False) -> bool:
+        """No voice under it, and at least half of it inside a loud moment (``near``: it reaches to one)."""
+        if not ws or any(w["i"] in known for w in ws):
+            return False
+        t0, t1 = ws[0]["t0"], ws[-1]["t1"]
+        if near:
+            return any(t0 < b + NEAR_S and t1 > a - NEAR_S for a, b in loud)
+        return any(min(b, t1) - max(a, t0) >= (t1 - t0) / 2 for a, b in loud)
+
+    alone = [unheard(ws) for ws in said]
     out: set[int] = set()
-    for a, b in loud:
-        row = []
-        for s in sents:
-            said = words[s["w0"] : s["w1"] + 1]
-            inside = min(b, said[-1]["t1"]) - max(a, said[0]["t0"]) if said else 0.0
-            if said and inside >= (said[-1]["t1"] - said[0]["t0"]) / 2 and not any(w["i"] in known for w in said):
-                row.append((s["id"], said, tuple(norm(w["w"]) for w in said)))
-        short = [w["t1"] - w["t0"] <= NO_LENGTH_S for _, said, _ in row for w in said]
-        if len(short) >= NO_LENGTH_WORDS and sum(short) >= NO_LENGTH_SHARE * len(short):
-            out |= {sid for sid, _, _ in row}
-            continue
-        phrases = [text for _, _, text in row]
-        out |= {sid for sid, _, text in row if len(text) >= PHRASE_WORDS and phrases.count(text) >= SAID_AGAIN}
-    return out
+    k = 0
+    while k < len(sents):  # neighbours count together only while no voice is heard under any of them
+        end = k
+        while end < len(sents) and alone[end]:
+            end += 1
+        out |= {sents[k + j]["id"] for j in written_back(said[k:end], lang)}
+        k = end + 1
+    doubted = {sents[j]["id"]: FROM_THE_HINT for j in written_back(said, lang)}
+    doubted |= {s["id"]: DOUBTED for s, ws in zip(sents, said) if s["id"] not in doubted and unheard(ws, near=True)}
+    return out, {sid: why for sid, why in sorted(doubted.items()) if sid not in out}
 
 
 def without_background(env: np.ndarray, spans: list[tuple[float, float]] | None, hop: float = edges.HOP) -> np.ndarray:

@@ -87,3 +87,13 @@ def test_a_few_words_beside_a_long_roar_leave_a_quiet_start():
     sents = [{"id": k, "w0": k, "w1": k} for k in range(len(words))]
     said = [{"w": "ten.", "t0": a, "t1": b} for a, b in words]
     assert edges.edge_fragments(said, sents, clean, 60.0, floor) == {"start": None, "end": None}
+
+
+def test_a_voice_under_one_word_keeps_the_sentence():
+    text = "So, uh, we use the, uh, data, and, uh, it's basically, uh, the same."
+    words = [{"i": i, "w": w, "t0": 20 + 0.3 * i, "t1": 20.02 + 0.3 * i} for i, w in enumerate(text.split())]
+    sents, loud = [{"id": 7, "w0": 0, "w1": len(words) - 1}], [(15.0, 30.0)]
+    assert voice_activity.made_up(words, sents, [], loud, "en") == ({7}, {})
+    out, doubted = voice_activity.made_up(words, sents, words[4:5], loud, "en")
+    assert out == set() and doubted == {7: voice_activity.FROM_THE_HINT}
+    assert voice_activity.made_up(words, sents, [], [], "en")[0] == set()  # nothing loud there

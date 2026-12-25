@@ -201,6 +201,7 @@ function action(d: Choice) {
     'earned-value selection': 'I left out some sentences',
     'word trim': 'I cut a few words', 'kept trim': 'I kept the words together',
     'short breath': 'I left a short pause for breath', 'short release': 'I shortened the pause after a word',
+    'words that may be made up': 'I kept words that perhaps nobody said',
     'overlapping speech': 'I cut into the end of a word', 'end screen': 'I arranged the final screen',
   };
   const subject = choice.split(':')[0].toLowerCase();
@@ -245,6 +246,8 @@ const reasons: [RegExp, string][] = [
   [/^no .*: .*too short to (zoom|move)/, 'because there wasn’t enough time for a smooth change'],
   [/^\d+-frame (morph cut|soft cut|crossfade)/, 'to make the change between shots less noticeable'],
   [/^(push-in toward|punch-in on|close-up on|ken-burns on|region punch-in|reaction punch-in)/, 'to draw attention to this part'],
+  [/^no voice can be heard there, only something loud/, 'because no voice can be heard there, only something loud, and I am not sure'],
+  [/^they are the hint Rushes gives/, 'although they are the hint I give the speech recogniser'],
   [/^transcript phrase from kept sentence/, 'using your own words'],
 ];
 

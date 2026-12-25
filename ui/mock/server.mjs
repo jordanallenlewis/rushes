@@ -1456,7 +1456,7 @@ route('GET', '/api/takes/{take}/review-pack', (req, res, p, url) => {
 const fbKey = (p) => p.take; // like serve: one feedback file per take (<take>/feedback.json), whatever the profile
 const notYet = (res, cmd) => fail(res, 501, cmd, 'usage', 'feedback is not available yet (R3)', 'it comes with the R3 feedback step');
 // The rushes.feedback/1 shape (schema/artifacts/feedback.json), checked as strictly as the real file: no unknown keys.
-const FB_ID = /^(cut|removed|chapter|caption|move|cover|broll|card|layout|intro|music|ambience|sfx|graphic:[a-z0-9-]+|overlay:[a-z0-9-]+):[0-9a-f]{7,}(-[0-9]+)?$/;
+const FB_ID = /^(cut|removed|unsure|chapter|caption|move|cover|broll|card|layout|intro|music|ambience|sfx|graphic:[a-z0-9-]+|overlay:[a-z0-9-]+):[0-9a-f]{7,}(-[0-9]+)?$/;
 const FB_DEC_KEYS = new Set(['id', 'action', 'rev', 'key', 'text', 'title', 'params', 'hold', 'place', 'note', 'edges', 'time']);
 const FB_PLACES = new Set(['top-left', 'top-right', 'bottom-left', 'bottom-right', 'top-center', 'bottom-center', 'center']);
 const FB_CHANGE = { caption: ['text'], chapter: ['title'], graphic: ['params', 'hold', 'place', 'time'], overlay: ['params'], move: ['params'], cut: ['edges'], broll: ['hold', 'time'] };
@@ -1562,7 +1562,7 @@ route('POST', '/api/takes/{take}/feedback/apply', async (req, res, p, url) => {
     return send(res, 200, env('feedback apply', { edits_changed: changed, applied: active ? [item.decision] : [], conflicts: [], warnings: [] }));
   }
   if (request?.dry_run && request.feedback) {
-    const sections = [...(request.feedback.decisions ?? []).filter((d) => d.action !== 'approve').map((d) => ({ caption: 'captions', cut: 'cut', removed: 'cut' })[d.id.split(':')[0]] ?? 'profile'), ...Object.keys(request.feedback.profile ?? {}).map(() => 'profile')];
+    const sections = [...(request.feedback.decisions ?? []).filter((d) => d.action !== 'approve').map((d) => ({ caption: 'captions', cut: 'cut', removed: 'cut', unsure: 'cut' })[d.id.split(':')[0]] ?? 'profile'), ...Object.keys(request.feedback.profile ?? {}).map(() => 'profile')];
     return send(res, 200, env('feedback apply', { dry_run: true, applied: [], changes: [], conflicts: [], warnings: [], edits_changed: sections.length > 0, effect: pastEffect(sections) }));
   }
   const fb = feedback.get(fbKey(p));
@@ -1601,7 +1601,7 @@ route('POST', '/api/takes/{take}/feedback/apply', async (req, res, p, url) => {
   const changed = changes.length > 0;
   // like serve (feedback.rerun_from): the earliest stage what apply wrote touches, a reject included. An overlay's
   // reject sets <owner>.enabled, which picture reads for the camera overlay; captions.position is read by broll first.
-  const STAGE_OF = { cut: 'cut', removed: 'cut', chapter: 'plan', caption: 'captions', graphic: 'graphics', move: 'moves', broll: 'broll', card: 'cards', layout: 'layout', sfx: 'sfx', music: 'audio', ambience: 'audio' };
+  const STAGE_OF = { cut: 'cut', removed: 'cut', unsure: 'cut', chapter: 'plan', caption: 'captions', graphic: 'graphics', move: 'moves', broll: 'broll', card: 'cards', layout: 'layout', sfx: 'sfx', music: 'audio', ambience: 'audio' };
   const stageOf = (id) => (id.startsWith('overlay:') ? (ownerOf(id) === 'camoverlay' ? 'picture' : ownerOf(id)) : STAGE_OF[id.split(':')[0]]);
   const ORDER = ['ingest', 'analyze', 'transcribe', 'retakes', 'plan', 'cut', 'scan', 'picture', 'broll', 'cards', 'layout', 'audio', 'moves', 'matte', 'skin', 'bokeh', 'camoverlay', 'graphics', 'chapterstrip', 'captions', 'sfx', 'render'];
   const touched = [...applied.map((a) => stageOf(a.id)), ...(changes.some((c) => c.source === 'profile') ? ['broll'] : [])].filter(Boolean);

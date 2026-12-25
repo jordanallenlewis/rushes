@@ -60,6 +60,7 @@ KINDS = (
     "layout",
     "intro",
     "cold_open",
+    "unsure",
 )
 PREFIX = {
     "cuts": "cut",
@@ -69,6 +70,7 @@ PREFIX = {
     "captions": "caption",
     "intro": "intro",
     "cold_open": "cold_open",
+    "unsure": "unsure",
 }
 SNAP_TOL = 0.005  # a take time within 5 ms of a word start is that word
 DRAFT_DIR = "draft"  # work/draft/: where the draft tier (R1) writes, and the pack's default home
@@ -194,6 +196,7 @@ WHY_REMOVED = {
     "no_clean_cut": "it could not be cut without clipping a word",
     "unknown": "no reason was written down",
 }
+PRIVATE = "(something private)"  # stands for a sentence the scan dropped: people and programs read the pack
 PART_S = 0.25  # a piece that reaches this far into a sentence keeps a part of it; less is only the room around a cut
 FILLER_ONLY = {"uh", "um", "er", "and", "so"}  # a sentence of these alone goes with a cut neighbour (stages/cut.py)
 _DROPPED = re.compile(r"dropped sentence (\d+)\b(.*)", re.S)
@@ -390,15 +393,16 @@ def pack(
                 why = [board.get(sid, "unknown")]
             else:
                 why = [why_removed(s, edl, pieces, noted, shortened or set(), scanned or set())]
+        said = PRIVATE if sid in (scanned or set()) else str(s.get("text", ""))
         removed.append(
             entry(
                 [ms(float(s["t0"])), ms(float(s["t1"]))],
-                [str(s.get("text", "")), why],
+                [said, why],
                 "take",
                 sid=sid,
                 src0=_r(s["t0"]),
                 src1=_r(s["t1"]),
-                text=str(s.get("text", "")),
+                text=said,
                 reasons=why,
                 stale=False,
                 **({"chosen_by": "model"} if by_model.get(sid, set()) & set(why) else {}),
@@ -634,6 +638,31 @@ def pack(
                 stale=False,
             )
         ]
+    if edl.get("unsure"):  # sentences that play although perhaps nobody says them: a person decides
+        rows = []
+        for u in edl["unsure"]:
+            s = S.get(int(u["sid"]))
+            shown = next((p for p in pieces if s and not p.copy and p.src0 < float(s["t1"]) and p.src1 > float(s["t0"])), None)
+            if s is None or shown is None:
+                continue
+            a, b = max(shown.src0, float(s["t0"])), min(shown.src1, float(s["t1"]))
+            rows.append(
+                entry(
+                    [ms(float(s["t0"])), ms(float(s["t1"]))],
+                    [str(s.get("text", "")), str(u["why"])],
+                    "take",
+                    sid=int(u["sid"]),
+                    src0=_r(s["t0"]),
+                    src1=_r(s["t1"]),
+                    out0=_r(shown.out0 + a - shown.src0),
+                    out1=_r(shown.out0 + b - shown.src0),
+                    text=str(s.get("text", "")),
+                    reason=str(u["why"]),
+                    stale=False,
+                )
+            )
+        if rows:
+            out["unsure"] = sorted(rows, key=lambda e: (e["out0"], e["sid"]))
     if moves:  # camera moves (work/moves.json): the same ids the moves stage gave them
         mv = []
         for m in moves:
@@ -1237,6 +1266,11 @@ def markdown(p: dict) -> str:
             ]
             for e in p["removed"]
         ],
+    )
+    table(
+        "Words that may be made up (in the video; reject takes one out)",
+        ["n", "id", "output", "why", "text"],
+        [[e["n"], _idc(e), f"{_tc(e['out0'])}-{_tc(e['out1'])}", e["reason"], e["text"]] for e in p.get("unsure") or []],
     )
     table(
         "Word-level trims (fillers, repeats, false starts)",

@@ -828,6 +828,7 @@ def test_cut_fingerprint_leaves_out_the_review_pack():
         "rushes.audiolab",
         "rushes.damage",  # damaged source frames (#696): what counts as damage to avoid refingerprints cut
         "rushes.holds",  # picture holds over another shot in a kept piece (#400): a hold rule change refingerprints cut
+        "rushes.primers",  # the hints a recogniser may write back: they decide which sentences are made up
         "rushes.pauses",  # which pauses the edit keeps on purpose: a rule change refingerprints cut
         "rushes.single_words",  # which single words are left over from a removed sentence
         "rushes.decisions",  # the work/decisions.json writer the holds are logged with

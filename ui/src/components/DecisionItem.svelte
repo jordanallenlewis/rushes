@@ -2,7 +2,7 @@
   // The inspector's Item tab on Review: the selected decision, in order of importance. What it is and when, how sure
   // the agent was and why, what it turned down, then Keep and Reject. The edit plan's own terms sit under Details.
   import type { Decided } from '../lib/agentModel';
-  import { spoken } from '../lib/conversation';
+  import { sentence, spoken } from '../lib/conversation';
   import { confidenceWord } from '../lib/decisionGroups';
   import { proposeDirection } from '../lib/direct';
   import { stepName } from '../lib/stepNames';
@@ -56,6 +56,7 @@
     {#if caption}<CaptionText {s} {d} {caption} />{/if}
     {#if d.kind === 'cut' || d.kind === 'caption'}<WordRow {s} {pack} {d} {onhear} />{/if}
     {#if d.text && !caption && !worded}<p class="text">{d.text}</p>{/if}
+    {#if d.kind === 'unsure' && d.reason && !a}<p class="muted">{sentence(d.reason)}</p>{/if}
     {#if d.stale}<p class="warn"><Icon name="warn" size={12} />Its stage ran on an older cut; run it again.</p>{/if}
     {#if outdated(s.fb, d)}<p class="warn"><Icon name="warn" size={12} />It changed since you voted on it.</p>{/if}
 
@@ -84,7 +85,7 @@
     {#if d.votable}
       <div class="pair">
         <button class="btn primary" aria-pressed={voted === 'kept'} title="Keep (A)" onclick={() => onvote(d, 'approve')}><Icon name="check" size={14} />{voted === 'kept' ? 'Kept' : 'Keep'}</button>
-        <button class="btn" aria-pressed={voted === 'rejected'} title="Reject (R)" onclick={() => onvote(d, 'reject')}><Icon name="x" size={14} />{voted === 'rejected' ? 'Rejected' : 'Reject'}</button>
+        <button class="btn" aria-pressed={voted === 'rejected'} title="Reject (R)" onclick={() => onvote(d, 'reject')}><Icon name="x" size={14} />{voted === 'rejected' ? (d.kind === 'unsure' ? 'Taken out' : 'Rejected') : d.kind === 'unsure' ? 'Take it out' : 'Reject'}</button>
       </div>
     {:else}
       <p class="muted">Shown for context: single words are cut or kept by the rules, not one by one.</p>

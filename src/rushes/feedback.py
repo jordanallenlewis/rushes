@@ -14,6 +14,7 @@ decision            reject                                               change
                                                                          ``words`` ``{out, back}``: words of the piece
                                                                          out of it (``cut_words``) or back in
 ``removed:``        its sentence into ``keep`` (out of ``cut``)          (not supported)
+``unsure:``         its sentence into ``cut`` (out of ``keep``)          (not supported)
 ``chapter:``        the chapter list without it (none left: chapters     its title in the chapter list (``title``)
                     off, ``plan.chapters = false``)
 ``caption:``        ``captions`` ``{t, hide}``                           ``captions`` ``{t, text}`` (``text``)
@@ -94,6 +95,7 @@ SECTION["card"] = "cards"
 SECTION["intro"] = "intro"
 SECTION["layout"] = "layout"
 SECTION["cold_open"] = "cold_open"
+SECTION["unsure"] = "unsure"
 CHANGE_FIELDS = {
     "cuts": ("edges", "words"),
     "removed": (),
@@ -108,6 +110,7 @@ CHANGE_FIELDS = {
     "intro": (),
     "layout": ("move",),
     "cold_open": ("sid",),
+    "unsure": (),
 }
 ALL_CHANGE_FIELDS = ("text", "title", "params", "hold", "place", "time", "move", "edges", "words", "sid")
 COPY = "the piece is the cold open's copy of a line: reject or change the cold_open decision"
@@ -354,8 +357,8 @@ def _map(sec: str, e: dict, entry: dict, ed: dict, pack: dict, graphics_anchors:
         return [{"path": "cold_open", "op": "set", "value": ed["cold_open"]}], None
     if sec == "cuts" and e.get("cold_open"):
         return [], COPY
-    if sec == "cuts":
-        sids = {int(s) for s in e.get("sids") or []}
+    if sec in ("cuts", "unsure"):
+        sids = {int(e["sid"])} if sec == "unsure" else {int(s) for s in e.get("sids") or []}
         if not sids:
             return cut_spans.edit(ed, "cut_spans", str(e.get("rush", "main")), float(e["src0"]), float(e["src1"])), None
         _set(ed, "cut", add=sids)

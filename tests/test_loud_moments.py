@@ -133,33 +133,47 @@ def test_words_made_up_over_the_noise_do_not_hide_it(tmp_path, monkeypatch):
     assert first["src0"] == pytest.approx(13.7, abs=0.1)
 
 
+def _said(text, t0=20.0, step=0.5, length=0.4):
+    return [(w, t0 + step * k, t0 + step * k + length) for k, w in enumerate(text.split())]
+
+
+# What the recogniser really wrote over nothing but noise: its own primer (rushes.primers), again and again.
 MADE_UP = {
-    "no length": [
-        (w, 20.0 + 0.3 * k, 20.02 + 0.3 * k) for k, w in enumerate("So we use the data here and there again now.".split())
-    ],
-    "over and over": [(w, 20.0 + 0.5 * k, 20.4 + 0.5 * k) for k, w in enumerate(["we", "use", "the", "data."] * 4)],
+    "no length": _said("So, uh, we use the, uh, data, and, uh, it's basically, uh, the same.", step=0.3, length=0.02),
+    "over and over": _said("we use the data. " * 4),
+    "a long piece of it": _said("Today we're here, and I'll show you what we do."),
 }
+NO_VOICE = "no voice can be heard"
 
 
-def _with_made_up(tmp_path, monkeypatch, extra, *, heard=COUNT[:3], loud=((14.0, 33.0),), edits=None):
-    """The countdown and ``extra`` words over a loud stretch, with a detector that hears a voice only under ``heard``."""
+def _with_made_up(
+    tmp_path, monkeypatch, extra, *, heard=COUNT[:3], loud=((14.0, 33.0),), edits=None, count=COUNT[:3], **settings
+):
+    """The countdown and ``extra`` words over a loud stretch, with a detector that hears a voice only under ``heard``
+    (None: there is no detector)."""
     import soundfile as sf
 
-    spec = [*COUNT[:3], *extra]
-    monkeypatch.setattr("rushes.stages.cut.speech_spans", lambda _path: [(a, b) for _, a, b in heard])
+    spec = [*count, *extra]
+    spans = None if heard is None else [(a, b) for _, a, b in heard]
+    monkeypatch.setattr("rushes.stages.cut.speech_spans", lambda _path: spans)
     ctx = _cut_ctx(tmp_path, spec, [], 34.0, edits=edits)
     ctx.profile.values["cut.end_complete_within_s"] = 0.0  # the words are the last ones: how an edit ends is not asked here
-    sf.write(ctx.w("voice.wav"), _noise(list(loud), 34.0, [(a, b) for _, a, b in COUNT[:3]]), RATE)
+    ctx.profile.values.update(settings)
+    sf.write(ctx.w("voice.wav"), _noise(list(loud), 34.0, [(a, b) for _, a, b in count]), RATE)
     return ctx, build_edl(ctx)
 
 
+SHORT_COUNT = [("Three.", 1.0, 1.35), ("Two.", 6.0, 6.35), ("One.", 11.0, 11.35)]  # 1.05 s of voice in all
+
+
+@pytest.mark.parametrize("count", [COUNT[:3], SHORT_COUNT], ids=["countdown", "short countdown"])
 @pytest.mark.parametrize("kind", list(MADE_UP))
-def test_with_and_without_the_storyboard_the_same_loud_moment_plays(tmp_path, monkeypatch, kind):
+def test_with_and_without_the_storyboard_the_same_loud_moment_plays(tmp_path, monkeypatch, kind, count):
     """#1019: words made up over the engines were played as sentences, so the edit without a storyboard had more of it."""
     from rushes.stages.captions import caption_stream
 
-    ctx, edl = _with_made_up(tmp_path, monkeypatch, MADE_UP[kind])
-    doc = _storyboard(tmp_path, COUNT[:3], [(14.0, 33.0)])  # its own read leaves such words out (storyboard/read.py)
+    ctx, edl = _with_made_up(tmp_path, monkeypatch, MADE_UP[kind], count=count, heard=count)
+    doc = _storyboard(tmp_path, count, [(14.0, 33.0)])  # its own read leaves such words out (storyboard/read.py)
     (part,) = [b["at"] for b in doc["beats"] if not b["heard"]["text"]]
     after = [(p["src0"], p["src1"]) for p in edl["pieces"] if p["src1"] > 13.0]
     assert after == [pytest.approx((part["t0"], part["t1"]), abs=0.1)]
@@ -169,16 +183,76 @@ def test_with_and_without_the_storyboard_the_same_loud_moment_plays(tmp_path, mo
     assert rows and all(r["reasons"] == ["no_voice"] for r in rows)
 
 
-def test_words_over_loud_sound_stay_when_they_may_be_real(tmp_path, monkeypatch):
-    """No voice was heard under them, but they last as long as spoken words do and say one thing once."""
-    real = [(w, 20.0 + 0.5 * k, 20.35 + 0.5 * k) for k, w in enumerate("There it goes right over the tower now.".split())]
-    rough = [
-        (w, 20.0 + 0.5 * k, 20.0 + 0.5 * k + n) for k, (w, n) in enumerate([("That", 0), ("is", 0), ("the", 0), ("one.", 0.4)])
-    ]
-    for name, words in (("real", real), ("rough times", rough)):  # some recognisers give a few real words no length
-        (tmp_path / name).mkdir()
-        _, edl = _with_made_up(tmp_path / name, monkeypatch, words)
-        assert 3 in edl["kept_sentences"], name
+def test_action_with_made_up_words_only_is_cut_by_its_sound(tmp_path, monkeypatch):
+    """The detector ran and heard nobody at all: that is not the same as having no detector. It is a take without words."""
+    from rushes.stages.captions import caption_stream
+
+    for k, words in enumerate(MADE_UP.values()):
+        (tmp_path / str(k)).mkdir()
+        ctx, edl = _with_made_up(tmp_path / str(k), monkeypatch, words, count=[], heard=[])
+        assert edl["engine"] == "silence" and edl["kept_sentences"] == []
+        assert edl["pieces"][0]["src0"] == pytest.approx(14.0, abs=0.5) and all(not p["sids"] for p in edl["pieces"])
+        said = json.loads(ctx.w("words.json").read_text(encoding="utf-8"))["words"]
+        assert caption_stream(said, edl, [])[0] == []
+        assert {r for x in _pack(ctx, edl)["removed"] for r in x["reasons"]} == {"no_voice"}
+
+
+def test_a_countdown_the_detector_misses_too_is_still_the_voice(tmp_path, monkeypatch):
+    _, edl = _with_made_up(tmp_path, monkeypatch, MADE_UP["over and over"], heard=[])
+    assert edl["kept_sentences"] == [0, 1, 2] and edl["cut_sentences"] == [3, 4, 5, 6]
+
+
+def test_without_a_detector_nothing_is_left_out(tmp_path, monkeypatch):
+    """The hint written back is still listed: that needs no detector."""
+    _, edl = _with_made_up(tmp_path, monkeypatch, MADE_UP["over and over"], heard=None)
+    assert edl["cut_sentences"] == [] and [u["sid"] for u in edl["unsure"]] == [3, 4, 5, 6]
+    (tmp_path / "real").mkdir()
+    _, edl = _with_made_up(tmp_path / "real", monkeypatch, REAL["a chant"], heard=None)
+    assert edl["cut_sentences"] == [] and "unsure" not in edl
+
+
+def _refrain(*lines):
+    out, t = [], 15.0
+    for line in lines:
+        out += _said(line, t, 0.35, 0.3)
+        t = out[-1][2] + 0.4
+    return out
+
+
+REAL = {  # said by a person, and missed by the detector over the engine
+    "once": _said("There it goes right over the tower now."),
+    "a chant": _refrain(*["We want more music."] * 3),
+    "a long chant": _refrain(*["We want more music."] * 8),
+    "a German chant": _refrain(*["Wir wollen mehr Musik."] * 4),
+    "short shouts": _refrain("Go, go, go!", "Let's go team!", "Let's go team!", "Let's go team!"),
+    "a refrain with lines between": _refrain(
+        "Hold the line.", "Watch the pressure.", "Hold the line.", "Check the valve.", "Hold the line."
+    ),
+    "rough times": _said("The door on the left side has just come off completely.", step=0.3, length=0.02),
+    "a chant with rough times": _said("We want more music. " * 4, step=0.3, length=0.02),
+    "a few words of the primer": _refrain("Hello, and welcome.", "Today we're here at the launch."),
+    "a phrase of the primer said three times": _refrain(*["We use the data."] * 3),
+    "the primer with other lines between": _refrain(
+        "We use the data.", "Watch the valve.", "We use the data.", "Hold it.", "We use the data.", "Now.", "We use the data."
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(REAL))
+def test_real_words_over_loud_sound_stay_and_are_listed(tmp_path, monkeypatch, case):
+    ctx, edl = _with_made_up(tmp_path, monkeypatch, REAL[case])
+    assert edl["cut_sentences"] == []
+    sents = json.loads(ctx.w("sentences.json").read_text(encoding="utf-8"))["sentences"]
+    assert [u["sid"] for u in edl["unsure"]] == [s["id"] for s in sents if s["t0"] > 13.0]
+    (note,) = [w for w in edl["warnings"] if NO_VOICE in w]
+    assert note.startswith("review sentence") and "(kept" in note
+
+
+def test_a_real_sentence_beside_made_up_ones_stays(tmp_path, monkeypatch):
+    """It is judged by its own words: made-up ones around it say nothing about it."""
+    door = _said("The door is off.", 26.5, 0.4, 0.3)
+    _, edl = _with_made_up(tmp_path, monkeypatch, [*MADE_UP["no length"], *door])
+    assert 3 in edl["cut_sentences"] and 4 in edl["kept_sentences"] and [u["sid"] for u in edl["unsure"]] == [4]
 
 
 def test_quiet_speech_and_words_a_person_keeps_are_never_made_up(tmp_path, monkeypatch):
@@ -188,9 +262,51 @@ def test_quiet_speech_and_words_a_person_keeps_are_never_made_up(tmp_path, monke
     _, quiet = _with_made_up(tmp_path / "quiet", monkeypatch, short, loud=())  # nothing loud there: a voice far away
     assert 3 in quiet["kept_sentences"]
     _, kept = _with_made_up(tmp_path / "kept", monkeypatch, short, edits={"schema": "rushes.edits/2", "keep": [3]})
-    assert 3 in kept["kept_sentences"]
+    assert 3 in kept["kept_sentences"] and "unsure" not in kept  # they decided
     _, heard = _with_made_up(tmp_path / "heard", monkeypatch, short, heard=[*COUNT[:3], ("", 21.0, 21.5)])
     assert 3 in heard["kept_sentences"]
+
+
+def test_a_transcript_the_person_brought_is_never_doubted(tmp_path, monkeypatch):
+    import soundfile as sf
+
+    ctx, _ = _with_made_up(tmp_path, monkeypatch, MADE_UP["over and over"])
+    said = {"schema": "rushes.transcribe/1", "engine": "sidecar", "timing": "sidecar"}
+    ctx.w("transcribe.json").write_text(json.dumps(said), encoding="utf-8")
+    assert sf.info(ctx.w("voice.wav")).duration > 30
+    edl = build_edl(ctx)
+    assert edl["cut_sentences"] == [] and "unsure" not in edl
+
+
+def test_a_doubtful_sentence_goes_with_one_no(tmp_path, monkeypatch):
+    """Listed for the person to decide: a "no" in Review takes out that sentence and nothing else."""
+    ctx, edl = _with_made_up(tmp_path, monkeypatch, REAL["a chant"])
+    pack = _pack(ctx, edl)
+    rows = pack["unsure"]
+    assert [r["text"] for r in rows] == ["We want more music."] * 3 and pack["counts"]["unsure"] == 3
+    assert all(r["out1"] > r["out0"] and r["reason"] for r in rows)
+    no = {"schema": "rushes.feedback/1", "decisions": [{"id": rows[1]["id"], "action": "reject"}]}
+    assert fb.apply(pack, no, {})["edits"]["cut"] == [rows[1]["sid"]]
+    yes = {"schema": "rushes.feedback/1", "decisions": [{"id": rows[1]["id"], "action": "approve"}]}
+    assert not fb.apply(pack, yes, {})["edits"].get("cut")
+    edits = {"schema": "rushes.edits/2", "cut": [rows[1]["sid"]]}
+    (tmp_path / "again").mkdir()
+    _, after = _with_made_up(tmp_path / "again", monkeypatch, REAL["a chant"], edits=edits)
+    assert after["cut_sentences"] == [rows[1]["sid"]] and [u["sid"] for u in after["unsure"]] == [rows[0]["sid"], rows[2]["sid"]]
+
+
+def test_a_sentence_that_is_cut_is_not_listed_as_kept(tmp_path, monkeypatch):
+    """Its words were not aligned either: it was called "dropped" and "kept" at once."""
+    import soundfile as sf
+
+    monkeypatch.setattr("rushes.stages.cut.speech_spans", lambda _path: [(a, b) for _, a, b in COUNT[:3]])
+    ctx = _cut_ctx(tmp_path, [*COUNT[:3], *MADE_UP["over and over"]], [], 34.0, aligned=False)
+    ctx.profile.values["cut.end_complete_within_s"] = 0.0
+    sf.write(ctx.w("voice.wav"), _noise([(14.0, 33.0)], 34.0, [(a, b) for _, a, b in COUNT[:3]]), RATE)
+    monkeypatch.setattr("rushes.edges.silent_sentences", lambda *a, **k: ([], [3, 4, 5, 6]))
+    edl = build_edl(ctx)
+    assert {3, 4, 5, 6} <= set(edl["cut_sentences"])
+    assert not [w for w in edl["warnings"] if w.startswith("review sentence")]
 
 
 def test_the_setting_switches_it_off(tmp_path):

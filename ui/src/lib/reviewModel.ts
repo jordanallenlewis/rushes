@@ -3,7 +3,7 @@ import type { Feedback, FeedbackDecision, FeedbackNote, NoteMark, ReviewPack, Si
 import { DECISION_ID, PROPOSED } from './changes';
 import { overlayName, plainOverlay, plainReasons, plainTrim } from './decisionText';
 
-export type DecisionKind = 'chapter' | 'cut' | 'removed' | 'trim' | 'graphic' | 'overlay' | 'move' | 'caption' | 'picture' | 'sound';
+export type DecisionKind = 'chapter' | 'cut' | 'removed' | 'unsure' | 'trim' | 'graphic' | 'overlay' | 'move' | 'caption' | 'picture' | 'sound';
 
 export interface Decision {
   id: string;
@@ -23,11 +23,11 @@ export interface Decision {
 }
 
 export const KIND_COLOR: Record<DecisionKind, string> = {
-  cut: 'var(--c-muted)', removed: 'var(--c-faint)', chapter: 'var(--c-muted)', graphic: 'var(--c-muted)',
+  cut: 'var(--c-muted)', removed: 'var(--c-faint)', unsure: 'var(--c-muted)', chapter: 'var(--c-muted)', graphic: 'var(--c-muted)',
   overlay: 'var(--c-muted)', caption: 'var(--c-muted)', trim: 'var(--c-line-strong)', move: 'var(--c-muted)', picture: 'var(--c-muted)', sound: 'var(--c-muted)',
 };
 
-const ORDER: Record<DecisionKind, number> = { chapter: 0, cut: 1, removed: 2, trim: 3, graphic: 4, overlay: 5, move: 6, caption: 7, picture: 5, sound: 8 };
+const ORDER: Record<DecisionKind, number> = { chapter: 0, cut: 1, unsure: 1.5, removed: 2, trim: 3, graphic: 4, overlay: 5, move: 6, caption: 7, picture: 5, sound: 8 };
 
 const SOUND: Record<string, string> = { music: 'Music', ambience: 'Room sound', sfx: 'Sound effect' };
 
@@ -49,6 +49,8 @@ export function decisions(pack: ReviewPack): Decision[] {
     const t = after ? after.out0 : pack.runtime;
     out.push({ id: r.id, rev: r.rev, kind: 'removed', t0: t, t1: t, label: 'Removed', text: [trim(r.text) || 'A part without words', r.reasons.length ? plainReasons(r.reasons) : ''].filter(Boolean).join(' · '), ...silent(r, r.text ? [1] : []), stale: r.stale, votable: true });
   }
+  for (const u of pack.unsure ?? [])
+    out.push({ id: u.id, rev: u.rev, kind: 'unsure', t0: u.out0, t1: u.out1, label: 'Did somebody say this?', text: trim(u.text), reason: u.reason, stale: u.stale, votable: true });
   // Trims are in take time: placed where that source time plays in the output (a cut trim, at its junction).
   const outAt = (src: number): number => {
     const c = cuts.find((x) => x.src0 - 1e-6 <= src && src <= x.src1 + 1e-6) ?? cuts.find((x) => x.src0 >= src - 1e-6);

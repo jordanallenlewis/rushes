@@ -1,0 +1,58 @@
+"""The recogniser's own hint, written back over a noise nobody speaks in (``rushes.primers``)."""
+
+from __future__ import annotations
+
+import pytest
+
+from rushes.primers import STYLE_PROMPTS, VERBATIM_PROMPTS, primers, written_back
+
+
+def _sentences(*texts, length=0.4):
+    out, t = [], 0.0
+    for text in texts:
+        row = []
+        for w in text.split():
+            row.append({"w": w, "t0": t, "t1": t + length})
+            t += 0.5
+        out.append(row)
+    return out
+
+
+@pytest.mark.parametrize("table", [VERBATIM_PROMPTS, STYLE_PROMPTS], ids=["verbatim", "clean"])
+def test_every_hint_is_known_when_it_comes_back(table):
+    for lang, text in table.items():
+        assert written_back(_sentences(text), lang) == {0}, lang
+        assert written_back(_sentences(text), "auto") == set() and primers("auto") == []
+
+
+def test_a_sentence_with_words_of_its_own_is_not_the_hint():
+    rows = _sentences("we use the data. " * 3, "we use the data for the valve.", "we use the data. " * 4)
+    assert written_back(rows, "en") == {2}  # neighbours of real words count alone
+    assert written_back(_sentences("Hello, and welcome. Today we're here, and I'll show you the new engine."), "en") == set()
+
+
+@pytest.mark.parametrize("length", [0.4, 0.02])
+def test_a_few_words_prove_nothing(length):
+    for text in ("We use the data.", "Hello, and welcome.", "I'll show you what we do.", "Today we're here."):
+        assert written_back(_sentences(text, length=length), "en") == set(), text
+    assert written_back(_sentences("Hello, and welcome.", "Today we're here.", length=length), "en") == set()
+
+
+def test_each_sign_is_needed():
+    again = lambda n, **k: written_back(_sentences(*["We use the data."] * n, **k), "en")  # noqa: E731
+    assert again(3) == set() and again(4) == {0, 1, 2, 3}  # people say a thing three times
+    twice = ("I'll show you what we do,", "and I'll show you what we do.")  # heard over an engine
+    assert written_back(_sentences(*twice), "en") == set()  # with real lengths it may be real
+    assert written_back(_sentences(*twice, length=0.0), "en") == {0, 1}
+    assert written_back(_sentences(*["We use the data."] * 2, length=0.0), "en") == set()  # no long run in it
+
+
+def test_hesitations_do_not_count():
+    assert written_back(_sentences("Uh, um, uh, um, uh, um, uh, um, uh, um."), "en") == set()
+    assert written_back([], "en") == set() and written_back([[]], "en") == set()
+
+
+def test_words_of_the_hint_in_another_order_are_not_the_hint():
+    mixed = "Show me what you do today and we welcome you here, hello, I'll show what we do."
+    assert written_back(_sentences(mixed, length=0.0), "en") == set()
+    assert written_back(_sentences("I'll show you what we do, today, show, hello.", length=0.0), "en") == set()

@@ -99,8 +99,8 @@ def reasons(
     return {} if script else {sid: why for sid, why in leftovers(words, sents, cut, E, lang).items() if sid not in keep}
 
 
-def note(sid: int, text: str, why: str) -> str:
-    return f"dropped sentence {sid} ({text!r}): {why}; keep it with edits.json keep: [{sid}]"
+def note(sid: int, quoted: str, why: str) -> str:
+    return f"dropped sentence {sid} ({quoted}): {why}; keep it with edits.json keep: [{sid}]"
 
 
 # ------------------------------------------------------------------------------------------------ cut.min_piece
