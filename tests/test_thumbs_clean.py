@@ -131,6 +131,65 @@ def test_a_broken_picture_that_stands_still_is_refused(tmp_path, held, kind):
 
 
 @ffmpeg_only
+@pytest.mark.parametrize("held", [0.6, 1.0, 1.6])
+def test_a_broken_picture_at_the_start_and_the_end_is_refused(tmp_path, held):
+    from rushes.thumbs.clean import frame_fault
+
+    a, b, n = _moving(boat(), 60), _moving(machine(), 60), round(held * FPS)
+    blocks = a[-1].copy()
+    blocks[120:420, 200:640] = 0
+    path = _film(tmp_path / "ends.mp4", [*[_broken(a[-1], b[0], 3)] * n, *a, *b, *[blocks] * n])
+    end = 2 * held + 4.8
+    broken = [0.0, held / 2, held - 0.1, end - held + 0.06, end - held / 2, end - 0.12]
+    assert [t for t in broken if not frame_fault(path, t)] == []
+    assert [frame_fault(path, held + t) for t in (0.1, 1.2, 2.2, 3.6, 4.7)] == [None] * 5
+
+
+@ffmpeg_only
+def test_a_face_in_strips_is_refused_where_the_picture_around_it_is_whole(tmp_path):
+    from rushes.thumbs.clean import FACE_BROKEN, frame_fault
+
+    shot = _moving(person(), 50)
+    x, y, w, h = 0.45, 0.4, 0.1, 0.2
+    top, left, tall, wide = round(y * H), round(x * W), round(h * H), round(w * W)
+    for frame in shot[25:27]:
+        for at in range(top, top + tall, 24):
+            frame[at : at + 12, left : left + wide] = 255 - frame[at : at + 12, left : left + wide] // 2
+    path = _film(tmp_path / "face.mp4", shot)
+    assert frame_fault(path, 1.02) is None and frame_fault(path, 1.02, [x, y, w, h]) == FACE_BROKEN
+    assert frame_fault(path, 0.5, [x, y, w, h]) is None
+
+
+@pytest.mark.parametrize("gate", ["edge_halo", "no_cutout_halo", "subject_vertical_edge"])
+def test_a_finished_card_with_a_cut_head_or_a_halo_is_broken(gate):
+    card = {"cutout": {"face": 1}, "compositor": {"head_fault": None}, "gates": {gate: True}}
+    assert stage._broken(card) is None  # noqa: SLF001
+    assert "not clean" in (stage._broken({**card, "gates": {gate: False}}) or "")  # noqa: SLF001
+    assert stage._broken({**card, "compositor": {"head_fault": "a part is missing"}}) == "a part is missing"  # noqa: SLF001
+    assert stage._broken({**card, "cutout": None, "gates": {gate: False}}) is None  # noqa: SLF001
+
+
+@ffmpeg_only
+@pytest.mark.parametrize("kind", ["grey", "green", "shuffled"])
+def test_wrong_blocks_that_stand_in_a_shot_for_a_moment_are_refused(tmp_path, kind):
+    """They are neither black nor strips, and half a second made them a scene of their own."""
+    from rushes.thumbs.clean import frame_fault
+
+    shot, other = _moving(boat(), 125), np.asarray(machine())
+    rng = np.random.default_rng(5)
+    for frame in shot[60:73]:
+        if kind == "shuffled":
+            for _ in range(90):
+                y, x, v, u = (int(rng.integers(0, n)) * 64 for n in (H // 64, W // 64, H // 64, W // 64))
+                frame[y : y + 64, x : x + 64] = other[v : v + 64, u : u + 64]
+        else:
+            frame[H // 2 :] = 128 if kind == "grey" else (0, 135, 0)
+    path = _film(tmp_path / "blocks.mp4", shot)
+    assert [t for t in (2.44, 2.6, 2.76, 2.84) if not frame_fault(path, t)] == []
+    assert [frame_fault(path, t) for t in (1.0, 2.2, 3.1, 4.2)] == [None] * 4
+
+
+@ffmpeg_only
 @pytest.mark.parametrize("seconds", [2.0, 5.0])
 def test_a_slow_cross_fade_is_refused_too(tmp_path, seconds):
     from rushes.thumbs.clean import frame_fault
@@ -146,10 +205,17 @@ def test_a_slow_cross_fade_is_refused_too(tmp_path, seconds):
 def test_somebody_who_walks_past_and_a_short_dark_shot_are_clean(tmp_path):
     from rushes.thumbs.clean import frame_fault
 
-    walk = _moving(mountains(), 100)
+    walk, rng = _moving(mountains(), 100), np.random.default_rng(4)
     for i in range(35, 60):  # somebody close to the camera crosses it in one second
-        x = round((i - 35) / 25 * (W + 400)) - 400
-        walk[i][100:, max(0, x) : max(0, x + 400)] = (96, 70, 60)
+        ys, xs = np.mgrid[0:H, 0:W]
+        x = round((i - 35) / 25 * (W + 400)) - 200
+        folds = (80 + 40 * np.sin((xs - x) / 45 + ys / 90))[..., None] * np.array([1.2, 0.9, 0.8])  # a coat, in light and shade
+        body = ((xs - x) / 200) ** 2 + ((ys - H) / 500) ** 2 <= 1
+        walk[i][body | (((xs - x) / 90) ** 2 + ((ys - 170) / 120) ** 2 <= 1)] = (
+            (folds + rng.normal(0, 6, folds.shape))
+            .clip(0, 255)
+            .astype(np.uint8)[body | (((xs - x) / 90) ** 2 + ((ys - 170) / 120) ** 2 <= 1)]
+        )
     path = _film(tmp_path / "walk.mp4", walk)
     assert [frame_fault(path, t / FPS) for t in (38, 47, 55)] == [None] * 3
     y, x = np.mgrid[0:H, 0:W]

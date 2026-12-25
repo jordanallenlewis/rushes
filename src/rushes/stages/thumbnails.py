@@ -22,6 +22,7 @@ from __future__ import annotations
 import contextlib
 import contextvars
 import hashlib
+import io
 import itertools
 import json
 import shutil
@@ -1820,7 +1821,7 @@ def _staged_card(
         "needs_a_look_reasons": list(dict.fromkeys(reasons)),
         "score": feed,
         "staged": {"concept": concept, "scenes": record["scenes"], "side": composite.side},
-        RECIPE: {"candidate": candidate, "scenes": scenes},
+        RECIPE: {"candidate": candidate, "scenes": scenes, "repeat": repeat},
         "concept_key": {
             "frame": candidate.get("t") if person is not None else None,
             "plate": " | ".join(record["scenes"][panel]["prompt"] for panel in scenes),
@@ -2045,8 +2046,11 @@ def thumbnails(ctx: Ctx) -> None:
     key, machine = _set_key(ctx, edit, asked)
     kept = None if "thumbnails" in ctx._shared.get("forced", ()) else load_set(work, key)
     if kept is None or not still_stands(work, key, kept["machines"], machine, changes):
+        before = _finished_before(ctx, work, edit) if kept is None and changes else {}
         _clear(ctx, work)
-        save_set(work, ctx.outdir, key, machine, *_make(ctx, edit, asked))
+        doc, parts = _make(ctx, edit, asked)
+        _take_over(ctx, work, doc, parts, before)
+        save_set(work, ctx.outdir, key, machine, doc, parts)
         kept = load_set(work, key)
         still_stands(work, key, [machine], machine, changes)
     if kept is None:
@@ -2073,7 +2077,19 @@ def _clear(ctx: Ctx, work: Path) -> None:
         drop(old)
 
 
-MACHINE = ("scene_provider", "scene_ready")  # of `_key_values`: what this computer can do now
+# Of the values the stage reads: what this computer can do now, and which programs and models help. Another worker or
+# model is no reason to make the thumbnails again that nobody changed.
+MACHINE = (
+    "scene_",
+    "hardware.",
+    "llm.",
+    "generate.",
+    "matte.engine",
+    "matte.params",
+    "plugins.",
+    "models.",
+    "thumbnails.creative.",
+)
 
 
 def _set_key(ctx: Ctx, edit: dict, asked: dict | None) -> tuple[str, str]:
@@ -2084,7 +2100,8 @@ def _set_key(ctx: Ctx, edit: dict, asked: dict | None) -> tuple[str, str]:
     files = {path: hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None for path in _inputs(ctx)}
     ingest = read_artifact(ctx.w("ingest.json"), "ingest")
     footage = [file_id(ingest[role]) for role in ("main", "cam") if ingest.get(role)]
-    machine = [code_fingerprint(__name__), files.pop(matte, None), {name: values.pop(name, None) for name in MACHINE}]
+    of_machine = {name: values.pop(name) for name in sorted(values) if name.startswith(MACHINE)}
+    machine = [code_fingerprint(__name__), files.pop(matte, None), of_machine]
     inputs = [[path.name, content] for path, content in files.items() if path != edits]
     whole = {name: edit.get(name) for name in ("text", "frame")}
     return digest(VERSION, values, inputs, footage, whole, asked), digest(machine)
@@ -2131,10 +2148,21 @@ def moment_fault(ctx: Ctx, at: float) -> str | None:
     return None
 
 
-def _possible(ctx: Ctx, change: dict) -> tuple[dict, list[str]]:
+NO_PICTURE = "this thumbnail is a made scene and shows no picture of the recording: change its words, or choose another one"
+
+
+def shows_no_frame(card: dict | None) -> bool:
+    """Whether a thumbnail is a generated scene that was thought of without the speaker: no frame can be put into it."""
+    concept = ((card or {}).get("staged") or {}).get("concept") or {}
+    return concept.get("person") == "none" and (card or {}).get("source_t") is None
+
+
+def _possible(ctx: Ctx, change: dict, card: dict | None = None) -> tuple[dict, list[str]]:
     """The words and the frame of ``change`` that can be used, and why the others cannot."""
     text, at = typed.clean(change.get("text")), change.get("frame")
-    faults = [words_fault(ctx, text) if text else None, None if at is None else moment_fault(ctx, float(at))]
+    faults = [words_fault(ctx, text) if str(change.get("text") or "").strip() else None, None]
+    if at is not None:
+        faults[1] = NO_PICTURE if shows_no_frame(card) else moment_fault(ctx, float(at))
     use = {} if not text or faults[0] else {"text": text}
     use |= {} if at is None or faults[1] else {"frame": float(at)}
     return use, [why for why in faults if why]
@@ -2146,6 +2174,57 @@ def _say(card: dict, reasons: list[str]) -> None:
         card["needs_a_look_reasons"] = list(dict.fromkeys([*card["needs_a_look_reasons"], *reasons]))
 
 
+def _finished_before(ctx: Ctx, work: Path, edit: dict) -> dict[int, tuple[dict, bytes, bytes]]:
+    """The finished thumbnails, with their files, of a project that has no kept set (an older version made it, or the set
+    is damaged): the ones that nobody changed must not be made again because of a change to another one. None when they are
+    of an earlier recording, edit or profile, or when a person asked something of all of them."""
+    path = ctx.o("thumbnails.json")
+    if edit or "thumbnails" in ctx._shared.get("forced", ()) or not path.is_file():
+        return {}
+    ours = (ctx.take / TAKE_EDITS.removeprefix("<take>/"), ctx.w(MATTE_FP))
+    ingest = read_artifact(ctx.w("ingest.json"), "ingest")
+    asked = [*_inputs(ctx), *(Path(ingest[role]) for role in ("main", "cam") if ingest.get(role)), Path(ctx.profile.path)]
+    if any(p.is_file() and p.stat().st_mtime_ns > path.stat().st_mtime_ns for p in asked if p not in ours):
+        return {}
+    found = {}
+    try:
+        for number, card in enumerate(read_artifact(path, "thumbnails"), 1):
+            picture = Path(card["file"]).read_bytes()
+            Image.open(io.BytesIO(picture)).verify()
+            if not card.get("own"):
+                found[number] = card, picture, Path(card["brief"]).read_bytes()
+    except (RushesError, OSError, KeyError, TypeError, ValueError, SyntaxError):
+        return {}
+    return found
+
+
+def _take_over(ctx: Ctx, work: Path, doc: dict, parts: dict, before: dict[int, tuple[dict, bytes, bytes]]) -> None:
+    """Put the thumbnails that were there before into the new set. What was made for their place stays beside them: a
+    change to one is made from it, with the frame and the words the thumbnail had."""
+    cards, recipes = doc["items"], parts["recipes"]
+    made = len(cards)
+    for number, (card, picture, brief) in before.items():
+        if number > made + 1 and len(cards) < number - 1:
+            break
+        place = (number - 1) % made
+        stands = recipes[place].get("card") or cards[place]
+        recipe = {**recipes[place], "card": stands, "old_text": card.get("text") or ""}
+        if card.get("source_t") is not None and not shows_no_frame(stands):
+            recipe["source_t"] = card["source_t"]
+        output, note = ctx.o(f"thumbnail_{number}.jpg"), work / f"{Path(card['brief']).name.partition('_')[0]}_{number}.json"
+        output.write_bytes(picture)
+        note.write_bytes(brief)
+        card = {**card, "file": str(output), "brief": str(note)}
+        if number <= len(cards):
+            cards[number - 1], recipes[number - 1] = card, recipe
+        else:
+            cards.append(card)
+            recipes.append(recipe)
+    if len(cards) > made:  # there were more before: nothing is missing
+        doc["missing"] = [row for row in doc.get("missing") or [] if row["candidate"] > len(cards)]
+        doc["summary"] = doc.get("summary", "") if doc["missing"] else ""
+
+
 def _with_changes(ctx: Ctx, work: Path, key: str, kept: dict, changes: list[dict]) -> dict:
     """The set with the words and the frame a person gave to single thumbnails. All others are the kept files."""
     doc, cards = kept["doc"], kept["doc"]["items"]
@@ -2154,12 +2233,13 @@ def _with_changes(ctx: Ctx, work: Path, key: str, kept: dict, changes: list[dict
         wanted.setdefault(int(change["candidate"]), {}).update(change)
     redone = False
     for number, (card, recipe) in enumerate(zip(cards, kept["recipes"], strict=True), 1):
-        use, said = _possible(ctx, wanted.get(number, {}))
+        base = recipe.get("card") or card  # one that was here before the set: what stands in the set for it
+        use, said = _possible(ctx, wanted.get(number, {}), base)
         made = None
         if use:
-            only = SimpleNamespace(number=number, card=card, recipe=recipe, at=use.get("frame"), rows=kept["rows"])
+            only = SimpleNamespace(number=number, card=base, recipe=recipe, at=use.get("frame"), rows=kept["rows"])
             try:
-                made = _make(ctx, use, None, only)[0]["items"][0]
+                made = _make(ctx, {"text": use.get("text") or recipe.get("old_text", "")}, None, only)[0]["items"][0]
             except (RushesError, OSError, ValueError, subprocess.SubprocessError) as error:
                 said.append(f"your change could not be made: {getattr(error, 'message', error)}")
         for why in said:
@@ -2453,10 +2533,11 @@ def _make(ctx: Ctx, edit: dict, asked: dict | None, only: SimpleNamespace | None
     chosen: dict = {}  # the frame of the one thumbnail that is made again
     if only is not None:
         chosen = dict(only.recipe.get("item") or only.recipe["candidate"])
-        if only.at is not None:
-            at = _last_shown(rush, round(float(only.at) + offset, 3), work)
+        source = only.recipe.get("source_t") if only.at is None else float(only.at) + offset
+        if source is not None:
+            at = _last_shown(rush, round(float(source), 3), work)
             known = next((row for row in only.rows if abs(float(row["t"]) - at) < 0.02), {})
-            in_edit = any(start <= float(only.at) <= end for start, end in windows)
+            in_edit = any(start <= at - offset <= end for start, end in windows)
             row = {"limits": limits, "in_edit": in_edit, **known, "t": at, "manual": True}
             fault(row)
             path = _grab(str(rush), at, work / f"own-{only.number}-{at:.3f}.png", exposure, 0)
@@ -2655,7 +2736,9 @@ def _make(ctx: Ctx, edit: dict, asked: dict | None, only: SimpleNamespace | None
                 return found[0]
         return None
 
-    if only is None or only.at is not None:  # with other words only, the thumbnail keeps the cut-out it has
+    if (
+        only is None or only.at is not None or only.recipe.get("source_t") is not None
+    ):  # with other words only, the thumbnail keeps the cut-out it has
         cut_out(candidates)
     for position, candidate in enumerate(candidates[:distinct_count]):
         if not candidate.get("broken") or candidate["score"].get("manual") or candidate.get("subject_still"):
@@ -2680,7 +2763,8 @@ def _make(ctx: Ctx, edit: dict, asked: dict | None, only: SimpleNamespace | None
         def scene_again(frame: dict, why: list[str]) -> dict:
             place = only.number - 1
             return _staged_card(
-                ctx, frame, (width, height), work, place, concept, only.recipe["scenes"], only.card["creative"], why
+                ctx, frame, (width, height), work, place, concept, only.recipe["scenes"], only.card["creative"], why,
+                repeat=only.recipe.get("repeat", False),
             )  # fmt: skip
 
         card = scene_again(chosen, [])

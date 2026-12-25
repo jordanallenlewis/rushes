@@ -34,7 +34,7 @@ from ..cache import code_fingerprint
 from ..util import log
 
 KEPT = 8  # answers of one kind: a few cuts back and forth
-SET, SETS = "set", 3
+SET, SETS = "set", 5
 FILE = "$file"  # in a kept set: the name of a copied file
 
 
@@ -56,11 +56,25 @@ def key_of(*parts: Any) -> str:
     return digest(code_fingerprint("rushes.thumbs.pick"), code_fingerprint("rushes.thumbs.clean"), *parts)
 
 
+SAMPLE, SAMPLES = 65536, 16
+
+
 def file_id(path: Path | str) -> list:
-    """A recording by its name, size and time: reading gigabytes for a hash would take longer than the search."""
+    """A recording by its name, its size and parts of its content: reading gigabytes for a hash would take longer than the
+    search. Its time is no part of it: a copied or restored recording is the same one."""
     path = Path(path)
-    stat = path.stat() if path.exists() else None
-    return [path.name, stat.st_size, stat.st_mtime_ns] if stat else [path.name]
+    if not path.is_file():
+        return [path.name]
+    size, found = path.stat().st_size, hashlib.sha256()
+    with path.open("rb") as file:
+        for part in range(SAMPLES):
+            file.seek(max(0, size - SAMPLE) * part // (SAMPLES - 1))
+            found.update(file.read(SAMPLE))
+    return [path.name, size, found.hexdigest()[:16]]
+
+
+def _sha(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def drop(path: Path) -> None:
@@ -145,14 +159,18 @@ def save_set(work: Path, run: Path, key: str, machine: str, doc: dict, parts: di
     """Keep the finished set: its document, its files, and ``parts``, what a later change to one thumbnail needs. It is
     written beside the others and takes its name when it is whole, so a stop leaves no half of one."""
     folder, new = work / SET / key, work / SET / f"{key}.part"
-    drop(new)
+    for left in (work / SET).glob("*.part"):  # of a stopped run
+        drop(left)
     new.mkdir(parents=True, exist_ok=True)
     for card in doc["items"]:
         for name in (card["file"], card["brief"]):
             shutil.copyfile(name, new / Path(name).name)
     for name in shown(doc):
         shutil.copyfile(run / name, new / f"shown-{Path(name).name}")
-    _write(new / "set.json", {**_packed(parts, work, new, {}), "key": key, "machines": [machine], "doc": doc})
+    # as it will be read again, so that its sum can be compared
+    kept = json.loads(json.dumps({**_packed(parts, work, new, {}), "machines": [machine], "doc": doc}, default=_plain))
+    files = {path.name: _sha(path) for path in new.iterdir()}
+    _write(new / "set.json", {"key": key, "sum": digest(kept, files), "files": files, "kept": kept})
     drop(folder)
     if folder.exists():  # a file of it is held open: written over in place
         (folder / "set.json").unlink(missing_ok=True)
@@ -167,29 +185,19 @@ def save_set(work: Path, run: Path, key: str, machine: str, doc: dict, parts: di
 
 
 def load_set(work: Path, key: str) -> dict | None:
-    """The kept set for ``key`` (``doc`` and its parts), or None when there is none, or a part of it is gone."""
+    """The kept set for ``key`` (``doc`` and its parts), or None when there is none, or anything of it is not as it was
+    written: a damaged picture must never go over a good one."""
     folder = work / SET / key
-    found = _read(folder / "set.json")
-    if found is None or found.get("key") != key:
+    found = _read(folder / "set.json") or {}
+    kept, files = found.get("kept"), found.get("files")
+    if found.get("key") != key or not isinstance(kept, dict) or not isinstance(files, dict):
         return None
     try:
-        doc = found["doc"]
-        names = [Path(card[field]).name for card in doc["items"] for field in ("file", "brief")]
-        names += [f"shown-{Path(name).name}" for name in shown(doc)]
-        whole = len(found["recipes"]) == len(doc["items"]) and all((folder / name).is_file() for name in names)
-        recipes, rows = _unpacked(found["recipes"], folder), found["rows"]
-        machines = list(found["machines"])
-    except (KeyError, TypeError, AttributeError):
+        if found.get("sum") != digest(kept, files) or any(_sha(folder / name) != value for name, value in files.items()):
+            return None
+    except OSError:
         return None
-    if not whole or not all((folder / name).is_file() for name in _named(found["recipes"])):
-        return None
-    return {"doc": doc, "recipes": recipes, "rows": rows, "machines": machines}
-
-
-def _named(value: Any) -> list[str]:
-    if isinstance(value, dict):
-        return [value[FILE]] if value.keys() == {FILE} else [n for item in value.values() for n in _named(item)]
-    return [n for item in value for n in _named(item)] if isinstance(value, list) else []
+    return {**kept, "recipes": _unpacked(kept["recipes"], folder)}
 
 
 def still_stands(work: Path, key: str, machines: list[str], machine: str, changes: Any) -> bool:

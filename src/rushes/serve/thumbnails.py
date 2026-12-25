@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import contextlib
 import json
-import math
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -45,7 +44,7 @@ def asked(body: dict) -> dict[str, Any]:
         text = body["text"]
         if text is not None and not isinstance(text, str):
             raise _refused("The words are text.", example)
-        if (text or "").strip() and not own.clean(text):
+        if (text or "").strip() and not own.shows(text):
             raise _refused("These words have no letter that can be seen.", example)
         text = own.clean(text)
         if len(text) > MOST_TEXT:
@@ -53,7 +52,7 @@ def asked(body: dict) -> dict[str, Any]:
         out["text"] = text or None
     if "frame" in body:
         at = body["frame"]
-        if at is not None and (isinstance(at, bool) or not isinstance(at, (int, float)) or not math.isfinite(at) or at < 0):
+        if at is not None and (isinstance(at, bool) or not isinstance(at, (int, float)) or not 0 <= at < 1e9):
             raise _refused("The frame is a moment of the recording in seconds.", '{"candidate": 2, "frame": 12.4}')
         out["frame"] = None if at is None else round(float(at), 3)
     return out
@@ -64,14 +63,17 @@ def check(ctx: Ctx, want: dict) -> None:
     drawn or look private, a moment that is not in the recording."""
     from ..stages import thumbnails as step  # noqa: PLC0415 - loads the picture libraries
 
-    there = 0  # while a run makes them, or when they cannot be read, nobody knows how many there will be
+    items: list = []  # while a run makes them, or when they cannot be read, nobody knows how many there will be
     with contextlib.suppress(OSError, ValueError, KeyError, TypeError):
-        there = len(json.loads(read_text_shared(ctx.o("thumbnails.json")))["items"])
+        items = list(json.loads(read_text_shared(ctx.o("thumbnails.json")))["items"])
+    there = len(items)
     if 0 < there < want["candidate"]:
         have = "1 thumbnail" if there == 1 else f"{there} thumbnails"
         raise _refused(f"There is no thumbnail {want['candidate']}: this video has {have}.", "Choose one of them.")
     if want.get("text") and (why := step.words_fault(ctx, want["text"])):
         raise _refused(_sentence(why), "Change these words.")
+    if want.get("frame") is not None and items and step.shows_no_frame(items[want["candidate"] - 1]):
+        raise _refused(_sentence(step.NO_PICTURE), "Change its words instead.")
     if want.get("frame") is not None and ctx.w("ingest.json").exists():
         if why := step.moment_fault(ctx, want["frame"]):
             raise _refused(_sentence(why), "Choose another moment.")

@@ -43,6 +43,9 @@ from .test_thumbs import _stage_ctx, ffmpeg_only
         "two different directions",
         "baseline was higher",
         "cut flowers",
+        "because it rained",
+        "if it melts",
+        "the last 10",
         "work week",
         "",
     ],
@@ -73,6 +76,8 @@ def test_scraps_of_a_sentence_are_refused(scrap):
         "RIVER ROSE 2 METERS",
         "PRICES FELL",
         "IT NEVER STOPPED",
+        "Germany bans cars",
+        "Glaciers retreat",
         "Cut your bills",  # an order may start with any plain verb
         "Use less salt",
         "Lose weight",

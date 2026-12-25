@@ -20,13 +20,15 @@ nothing around the frame is steady.
 Invariants:
 - No frame of a glitch or a cross-fade passes. Test: tests/test_thumbs_clean.py::test_a_made_glitch_is_refused_all_the_way_through
 - A cut, a moving camera and a dark scene pass. Test: tests/test_thumbs_clean.py::test_clean_frames_pass_also_right_beside_a_cut
-- A broken picture that stands still for a while never passes for a scene. Test: tests/test_thumbs_clean.py::test_a_broken_picture_that_stands_still_is_refused
+- A broken picture that stands still for a while is no scene, also at the start and the end. Test: tests/test_thumbs_clean.py::test_a_broken_picture_that_stands_still_is_refused
+- Wrong blocks of any colour that stand in one shot for a moment are refused. Test: tests/test_thumbs_clean.py::test_wrong_blocks_that_stand_in_a_shot_for_a_moment_are_refused
 - Somebody who walks past is no effect, and a short dark shot is no broken one. Test: tests/test_thumbs_clean.py::test_somebody_who_walks_past_and_a_short_dark_shot_are_clean
 - A head that misses a part is refused. Test: tests/test_thumbs_clean.py::test_a_cut_out_needs_the_whole_head_with_a_clean_edge
 """
 
 from __future__ import annotations
 
+import itertools
 import subprocess
 from pathlib import Path
 
@@ -45,7 +47,13 @@ APART = 12.0  # mean grey levels between two pictures, or two blocks, that show 
 SAME = 5.0  # and between two that show the same
 MIXED, EXPLAINED = 0.15, 0.75  # of the blocks that changed: from each side, and from both together
 FAR_S, FAR_STEP_S = 4.0, 0.16  # the second look: how far, and between two pictures
+SHORT_S = 1.8  # a picture at the start or the end of a recording that stands no longer than this may be broken
 DRIFT = 3.0  # mean grey levels between a second before and a second after, from which a picture may be slowly fading
+LINE_STEP, LINES = 14.0, 400  # grey levels across a new straight edge, and how long all of them are in a picture with blocks
+RETURNS = (0.32, 0.64, 0.96, 1.6, 2.4)  # seconds away at which a shot is looked for that goes on after a broken picture
+STILL = 0.7  # of its blocks that must be the same before and after
+HOLE = 0.15  # of the picture: empty blocks where the shot has a picture
+EMPTY = 0.6  # grey levels within a block without any picture: even a plain wall has more grain
 CUT_OUT, CUT_RUN = 25.0, 15  # grey levels between a black block and what is beside it, and rows or columns of such an edge
 BLACK, FLAT = 14.0, 3.0  # a block this dark without any grain
 BLOCKS = 0.08  # of the picture: black blocks that neither side has
@@ -56,6 +64,7 @@ TWO_PICTURES = "two pictures at once: the middle of a transition"
 EFFECT = "the middle of an effect between two scenes"
 BLACK_BLOCKS = "large black blocks"
 BROKEN = "broken into strips"
+BLOCKS_WRONG = "blocks that do not belong to the picture"
 FACE_BROKEN = "the face is cut into pieces"
 HEAD_MISSING = "a part of the head is missing"
 HEAD_AT_EDGE = "the edge of the picture cuts through the head"
@@ -150,7 +159,9 @@ def fault(frame: np.ndarray, before: np.ndarray, after: np.ndarray) -> str | Non
     view = _views(frame[None])[0]
     held = [_held(view, side) for side in views]
     scenes = [_steady(side, need) for side in views]
-    for reach in (need, 2 * need, 3 * need, 5 * need):
+    # in one and the same shot something may pass: then the picture has parts of both sides as well
+    passing = len(before) > 0 and len(after) > 0 and bool(damage._same_view(views[0][-1:], views[1][-1])[0])
+    for reach in () if passing else (need, 2 * need, 3 * need, 5 * need):
         i, j = min(reach, len(before)) - 1, min(reach, len(after)) - 1
         if i < 0 or j < 0 or damage._same_view(views[1][j : j + 1], views[0][i])[0]:
             continue
@@ -185,6 +196,18 @@ def _hard_black(frame: np.ndarray) -> bool:
     return False
 
 
+def _new_lines(frame: np.ndarray, refs: list[np.ndarray]) -> int:
+    """How long all the straight edges of the frame are, in pixels, where none of ``refs`` has even half such an edge: the
+    borders of blocks that do not belong there."""
+    total, run = 0, np.ones((CUT_RUN, 1), np.uint8)
+    for turn in (np.asarray, np.transpose):
+        step, *old = (np.abs(np.diff(turn(x).astype(np.float32), axis=1)) for x in (frame, *refs))
+        known = np.logical_or.reduce([cv2.dilate(x, np.ones((5, 5), np.uint8)) > LINE_STEP / 2 for x in old])
+        new = ((step > LINE_STEP) & ~known).astype(np.uint8)
+        total += int(cv2.morphologyEx(new, cv2.MORPH_OPEN, run, borderType=cv2.BORDER_CONSTANT, borderValue=0).sum())
+    return total
+
+
 def _doubtful(frame: np.ndarray, before: np.ndarray, after: np.ndarray) -> bool:
     """Whether a frame that looks clean beside the second around it needs a look further away: it has black blocks or
     strips of its own, or the picture changes evenly through it."""
@@ -192,6 +215,10 @@ def _doubtful(frame: np.ndarray, before: np.ndarray, after: np.ndarray) -> bool:
         return True
     if _strips(frame, [np.full_like(frame, int(frame.mean()))]):
         return True
+    if any(
+        (_apart(frame, side[at]) > APART).mean() >= BLOCKS for side in (before, after) for at in {0, len(side) - 1} if len(side)
+    ):
+        return True  # something else is shown less than a second away
     reach = min(len(before), len(after)) - 1
     if reach < 0:
         return False
@@ -200,29 +227,63 @@ def _doubtful(frame: np.ndarray, before: np.ndarray, after: np.ndarray) -> bool:
     return size > DRIFT and float(((f - (a + b) / 2) ** 2).mean()) ** 0.5 < BLEND_LEFT * size / 2
 
 
+def _apart(one: np.ndarray, other: np.ndarray) -> np.ndarray:
+    """How far each block of two pictures is apart, in mean grey levels."""
+    return np.abs(_cells(one) - _cells(other)).mean(axis=(2, 3))
+
+
+def _wrong_blocks(frame: np.ndarray, before: np.ndarray, after: np.ndarray) -> str | None:
+    """What is wrong with a frame that stands in a shot which is the same before and after it: blocks that the shot does not
+    have, empty ones or ones with long straight borders. A moving camera has no such shot."""
+    steps = [round(reach / FAR_STEP_S) - 1 for reach in RETURNS]
+    differ = [[(side[i], _apart(frame, side[i]) > APART) for i in steps if i < len(side)] for side in (before, after)]
+    for (one, away), (other, too) in itertools.product(*differ):
+        changed = away & too
+        if changed.mean() < BLOCKS or (_apart(one, other) < APART).mean() < STILL:
+            continue
+        refs = [one, other]
+        if _black(frame) >= max(map(_black, refs)) + BLOCKS and _hard_black(frame):
+            return BLACK_BLOCKS
+        empty = _cells(frame).std(axis=(2, 3)) < EMPTY
+        gone = empty & np.logical_and.reduce([_cells(ref).std(axis=(2, 3)) > 2 * EMPTY for ref in refs])
+        if gone.mean() >= HOLE or _new_lines(frame, refs) >= LINES:
+            return BLOCKS_WRONG
+    return None
+
+
 def _far_fault(frame: np.ndarray, before: np.ndarray, after: np.ndarray) -> str | None:
     """`fault` of a doubtful frame beside the scenes further away: the first one on each side that shows something else."""
-    ends = [side[-1] for side in (before, after) if len(side)]
-    for reach in (1.6, 2.4, FAR_S):  # a slow fade: each picture of it looks like the ones before and after it
-        pair = [side[min(round(reach / FAR_STEP_S), len(side)) - 1] for side in (before, after) if len(side)]
-        if len(pair) == 2 and not damage._same_view(_views(ends[0][None]), _views(ends[1][None])[0])[0] and _is_mix(frame, *pair):
-            return TWO_PICTURES
-    need = round(HOLD_S / FAR_STEP_S) + 1
-    view = _views(frame[None])[0]
-    refs = []
-    for side in (before, after):
-        views = _views(side) if len(side) else np.zeros((0, 96), np.float32)
-        gone = _held(view, views)
-        at = _steady(views[gone:], need) if gone < len(views) else None
+    view, views = (
+        _views(frame[None])[0],
+        [_views(side) if len(side) else np.zeros((0, 96), np.float32) for side in (before, after)],
+    )
+    if len(before) and len(after):
+        if why := _wrong_blocks(frame, before, after):
+            return why
+        if damage._same_view(views[0][-1:], views[1][-1])[0]:  # the same shot goes on: only something passed through it
+            return None
+        for reach in (1.6, 2.4, FAR_S):  # a slow fade: each picture of it looks like the ones before and after it
+            if _is_mix(frame, *(side[min(round(reach / FAR_STEP_S), len(side)) - 1] for side in (before, after))):
+                return TWO_PICTURES
+    need, whole = round(HOLD_S / FAR_STEP_S) + 1, round(FAR_S / FAR_STEP_S) - 1
+    refs, held = [], 0
+    for side, seen in zip((before, after), views, strict=True):
+        gone = _held(view, seen)
+        held += gone
+        at = _steady(seen[gone:], need) if gone < len(seen) else None
         if at is not None:
             refs.append(side[gone + at])
-    if len(refs) < 2:  # nothing else on one side: a long shot, or the start or the end of the recording
+        elif len(side) >= whole:  # a long shot
+            return None
+    if not refs:
         return None
-    if _is_mix(frame, *refs):
+    if len(refs) == 2 and _is_mix(frame, *refs):
         return TWO_PICTURES
-    if _black(frame) >= max(_black(ref) for ref in refs) + BLOCKS and _hard_black(frame):
+    if _black(frame) >= max(map(_black, refs)) + BLOCKS and _hard_black(frame):
         return BLACK_BLOCKS
-    return BROKEN if _strips(frame, refs) else None
+    # at the start or the end of a recording one side tells less: a page of text there is no broken picture
+    short = len(refs) == 2 or held * FAR_STEP_S < SHORT_S
+    return BROKEN if short and _strips(frame, refs) else None
 
 
 def frame_fault(src: Path | str, t: float, face: list[float] | None = None) -> str | None:

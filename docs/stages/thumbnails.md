@@ -126,7 +126,9 @@ or optional OCR support also degrades without aborting the stage; the item expla
   two pictures at once (a cross-fade, a wipe, blocks that froze), the middle of an effect between two steady scenes, has
   black blocks or full-width edges that neither side has, or shows a face cut into strips. A frame that gives reason for
   doubt is held against the 4 seconds on each side too: a broken picture can stand still for a second, and a cross-fade
-  can take five. A frame beside a cut, a moving camera, somebody who walks past and a dark scene pass. A frame that a person chose is used all the same and says what is wrong with it.
+  can take five. That finds black blocks and strips, also at the start and the end of the recording, and blocks of any colour
+  in a shot that goes on afterwards. A glitch that only shifts the colours, or that runs into a cut without black blocks or
+  strips, can still pass. A frame beside a cut, a moving camera, somebody who walks past and a dark scene pass. A frame that a person chose is used all the same and says what is wrong with it.
 - **Looked at again when finished.** The cut-out needs the whole head in one part, with no straight cut, before it is used
   and again on the finished thumbnail (`head_whole`), and its edge must be free of a halo. If not, the next best frame
   takes its place; when none is left the picture goes without a cut-out. `notices` says so.
@@ -145,17 +147,18 @@ history, and only the thumbnails are made again. In `edits.json`:
 `thumbnail.text` goes on every thumbnail and `thumbnail.frame` is the picture of the first; `candidates` go over it.
 
 - **The others stay as they are**, byte for byte, also after a stopped run or an undo. The set that Rushes made is kept in
-  `work/thumbs/set/<key>` with a copy of every picture it was made of (the last three sets are kept); a change is made on
+  `work/thumbs/set/<key>` with a copy of every picture it was made of (the last five sets are kept); a change is made on
   top of it with the same background, cut-out and place, no model is asked, and taking the change back brings the first
-  picture back. A scene model or a matte engine that comes or goes in between makes nothing again; only a run without
-  such a change does.
+  picture back. A worker, a model or a scene generator that comes or goes in between, or a recording that was copied,
+  makes nothing again; only a run without such a change does. A project from before the sets were kept takes its finished
+  thumbnails over at its first change.
 - **Your words are drawn as you typed them**: your capitals, every letter and sign, all of them, in every style. Long words
   go on more lines or are set smaller. When the font of the style lacks a letter, the whole text takes the bundled Inter
   (Latin, Greek, Cyrillic) or a font on this computer. They stay even when they cover a face or text in the footage, and
   the thumbnail says that they do.
 - **What cannot be done is refused before it is saved**, with the reason: more than 80 letters, a letter that no font here
   has, words that look private (`scan`), a moment that is not in the recording or shows something private, a thumbnail that
-  does not exist. When `edits.json` is written by hand, the thumbnail stays as it was and its `needs_a_look_reasons` say
+  does not exist, another frame for a made scene that shows no picture of the recording. When `edits.json` is written by hand, the thumbnail stays as it was and its `needs_a_look_reasons` say
   why.
 - **Nothing is measured again.** Which frames were found, their measurements and which are clean are kept in
   `work/thumbs/measured` for as long as the recording, the cut and the search settings are the same. Words that a person

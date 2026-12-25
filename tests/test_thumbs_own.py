@@ -100,6 +100,9 @@ def test_a_rebuild_stopped_half_way_never_takes_a_file_a_later_change_needs(ctx_
     """The rebuild had written over or removed the pictures the kept set was made of."""
     ctx = _made(ctx_factory, tmp_path, monkeypatch, style)
     first = _files(ctx)
+    _edit(ctx, {"candidates": [{"candidate": 1, "text": "Ice melts"}]})
+    stage.thumbnails(ctx)
+    wanted = _files(ctx)[0][0]
     real = stage.Image.Image.save
     _edit(ctx, {"text": "Same words"})
     with monkeypatch.context() as stopped:
@@ -118,6 +121,7 @@ def test_a_rebuild_stopped_half_way_never_takes_a_file_a_later_change_needs(ctx_
     stage.thumbnails(ctx)
     now = _files(ctx)
     assert now[1:] == first[1:] and _doc(ctx)["items"][0]["text"] == "Ice melts"
+    assert now[0][0] == wanted, "the changed one is made of the kept pictures, not of the ones that were painted red"
 
 
 @ffmpeg_only
@@ -276,6 +280,7 @@ def test_no_letter_leaves_the_picture(look, size):
 
 
 def test_letters_no_font_here_draws_are_named(monkeypatch):
+    own._choice.cache_clear()  # noqa: SLF001
     monkeypatch.setattr("rushes.fonts._candidates", lambda *_a: ())
     assert own.letters_missing("Why 氷 melts 氷") == ["氷"]
     assert own.letters_missing("Почему Ł é e\u0301 ‘’ €") == []
@@ -381,3 +386,156 @@ def test_a_scene_without_words_is_not_weak_for_having_none(ctx_factory, tmp_path
     monkeypatch.setattr(stage, "_broken", lambda card: halo if card.get("cutout") and not card["text"] else real(card))
     cards, _, _, _ = _staged_run(ctx_factory, tmp_path, monkeypatch, _CONCEPTS, **{"scan.words": ["^thumbnail uses fallback$"]})
     assert [card["text"] for card in cards] == ["", "thumbnail uses frames", "thumbnail uses layouts"]
+
+
+@ffmpeg_only
+@pytest.mark.parametrize("style", STYLES)
+def test_a_project_without_a_kept_set_keeps_the_others(ctx_factory, tmp_path, monkeypatch, style):
+    """An older version made the thumbnails, or the kept set is damaged: the first change made all of them again."""
+    import shutil
+
+    ctx = _made(ctx_factory, tmp_path, monkeypatch, style)
+    first, texts = _files(ctx), [card["text"] for card in _doc(ctx)["items"]]
+    shutil.rmtree(ctx.w("thumbs") / "set")
+    _edit(ctx, {"candidates": [{"candidate": 2, "text": "Ice melts"}]})
+    stage.thumbnails(ctx)
+    now = _files(ctx)
+    assert len(now) == 3 and now[0] == first[0] and now[2] == first[2] and _doc(ctx)["items"][1]["text"] == "Ice melts"
+    _edit(ctx, {"candidates": [{"candidate": 3, "text": "Trees burn"}]})
+    stage.thumbnails(ctx)
+    assert _files(ctx)[:2] == first[:2] and _doc(ctx)["items"][2]["text"] == "Trees burn"
+    _edit(ctx, None)
+    stage.thumbnails(ctx)
+    assert _files(ctx) == first and [card["text"] for card in _doc(ctx)["items"]] == texts
+
+
+@ffmpeg_only
+@pytest.mark.parametrize("damage", ["empty", "half", "recipes"])
+def test_a_damaged_set_never_goes_over_good_files(ctx_factory, tmp_path, monkeypatch, damage):
+    ctx = _made(ctx_factory, tmp_path, monkeypatch, "poster")
+    first = _files(ctx)
+    (folder,) = (ctx.w("thumbs") / "set").iterdir()
+    if damage == "recipes":
+        text = json.loads((folder / "set.json").read_text())
+        text["kept"]["recipes"][1] = {}
+        (folder / "set.json").write_text(json.dumps(text))
+    else:
+        content = (folder / "thumbnail_1.jpg").read_bytes()
+        (folder / "thumbnail_1.jpg").write_bytes(content[: len(content) // 2 if damage == "half" else 0])
+    _edit(ctx, {"candidates": [{"candidate": 2, "text": "Ice melts"}]})
+    stage.thumbnails(ctx)
+    now = _files(ctx)
+    assert now[0] == first[0] and now[2] == first[2] and now[1] != first[1]
+
+
+@ffmpeg_only
+@pytest.mark.parametrize("changed", ["remote", "accel", "timeout", "copied"])
+def test_a_worker_a_model_or_a_copied_recording_makes_nothing_again(ctx_factory, tmp_path, monkeypatch, changed):
+    import os
+
+    ctx = _made(ctx_factory, tmp_path, monkeypatch, "band")
+    first = _files(ctx)
+    values = {
+        "remote": ("hardware.remote", "http://127.0.0.1:9"),
+        "accel": ("hardware.accel", "none"),
+        "timeout": ("llm.timeout_s", 7),
+    }
+    if changed == "copied":
+        os.utime(ctx.take / "take.mp4", (1, 1))
+    else:
+        ctx.profile.values[values[changed][0]] = values[changed][1]
+    monkeypatch.setattr(stage, "_finished_before", lambda *_a: {})
+    _edit(ctx, {"candidates": [{"candidate": 2, "text": "Ice melts"}]})
+    stage.thumbnails(ctx)
+    now = _files(ctx)
+    assert now[0] == first[0] and now[2] == first[2] and now[1] != first[1]
+
+
+def test_signs_nobody_can_see_or_draw_are_never_dropped_in_silence(monkeypatch):
+    from rushes import fonts
+
+    monkeypatch.setattr(fonts, "_candidates", lambda *_a: ())
+    own._choice.cache_clear()  # noqa: SLF001
+    fonts.covering_font.cache_clear()
+    for text, sign in (("Buy \uf8ff now", "U+F8FF"), ("ice \ud83d", "U+D83D"), ("سورة \u06dd", "U+06DD"), ("v\u20dd", "U+20DD")):
+        assert sign in (own.words_fault(text) or ""), text
+    for text in ("\u200d", "\u3164", "\u2800", "\u200b"):
+        assert "can be seen" in (own.words_fault(text) or "")
+    assert own.words_fault("Save ⅓ now") is None
+    inter = Path(own.__file__).parents[1] / "data" / "fonts" / "Inter-700.woff2"
+    assert own.font_for("Save ⅓ now", inter) == own.ANTON, "a scene is set in Inter, which lacks this sign"
+    assert own.moment_fault(1e308, 0, 12) and own.moment_fault(10**400, 0, 12)
+    own._choice.cache_clear()  # noqa: SLF001
+    fonts.covering_font.cache_clear()
+
+
+@ffmpeg_only
+def test_a_scene_without_a_speaker_says_that_it_shows_no_frame(ctx_factory, tmp_path, monkeypatch):
+    ctx = _made(ctx_factory, tmp_path, monkeypatch, "staged")
+    first = _files(ctx)
+    _edit(ctx, {"candidates": [{"candidate": 2, "frame": 6.1}]})
+    stage.thumbnails(ctx)
+    card = _doc(ctx)["items"][1]
+    assert _files(ctx) == first and "own" not in card and stage.NO_PICTURE in card["needs_a_look_reasons"]
+
+
+@ffmpeg_only
+def test_new_words_keep_the_speaker_of_a_repeated_scene(ctx_factory, tmp_path, monkeypatch):
+    def unavailable(*_a, **_k):  # noqa: ANN002, ANN003, ANN202
+        raise ValueError("plate unavailable")
+
+    monkeypatch.setattr(stage, "_offered_assets", unavailable)
+    cards, _, _, ctx = _staged_run(ctx_factory, tmp_path, monkeypatch, [{**_CONCEPTS[0], "person": "none"}])
+    assert cards[1]["cutout"] and cards[1]["source_t"] is not None
+    _edit(ctx, {"candidates": [{"candidate": 2, "text": "Ice melts"}]})
+    stage.thumbnails(ctx)
+    card = _doc(ctx)["items"][1]
+    assert card["text"] == "Ice melts" and card["cutout"] and card["source_t"] == cards[1]["source_t"]
+
+
+@pytest.mark.parametrize("style", ["band", "poster", "staged", "face"])
+def test_letters_of_another_alphabet_are_real_letters(style):
+    """Every letter looks different from the box that stands for a letter the font lacks."""
+    from rushes.thumbs import assemble, band, poster, staged
+
+    text = "Почему тает лёд"
+    if style == "band":
+        path = band.render_band(np.zeros((720, 1280, 3), np.uint8), (1280, 720), text.split(), set(), ocr=False, exact=True)
+        used = path.brief["text"]["font"]
+    elif style == "poster":
+        path = poster.render_poster(np.zeros((720, 1280, 3), np.uint8), (1280, 720), text.split(), set(), ocr=False, exact=True)
+        used = path.brief["text"]["font"]
+    elif style == "staged":
+        used = Path(staged._font(40, text).path).name  # noqa: SLF001
+    else:
+        lines = [{"text": text, "emphasis": True}]
+        used = Path(assemble._headline(lines, "left", (1280, 720))[0]["lines"][0]["font"]).name  # noqa: SLF001
+    from rushes import fonts
+
+    assert used == fonts.BOLD.name and all(fonts.supports(fonts.BOLD, c) for c in text if c != " ")
+    assert not any(fonts.supports(own.ANTON, c) for c in text if c != " ")
+
+
+def test_titles_and_fixed_profile_words_keep_their_letters():
+    from rushes.thumbs.band import fallback_headlines, headline_words
+
+    assert headline_words([], "Café *Olé* für Łódź: größer", max_words=3) == (["CAFÉ", "OLÉ", "FÜR", "ŁÓDŹ:", "GRÖßER"], {1})
+    assert headline_words([{"text": "L’été à Zürich", "emphasis": True}])[0] == ["L'ÉTÉ", "À", "ZÜRICH"]
+    assert fallback_headlines([], "Почему тает лёд?")[0][0] == ["ПОЧЕМУ", "ТАЕТ", "ЛЁД?"]
+
+
+@ffmpeg_only
+def test_a_set_put_in_another_order_keeps_every_brief_through_a_change(ctx_factory, tmp_path, monkeypatch):
+    real = stage._readable_first  # noqa: SLF001
+
+    def last_first(cards):  # noqa: ANN001, ANN202
+        real(cards)
+        for card, name in zip(cards, [Path(c["brief"]) for c in reversed(cards)], strict=True):
+            card["brief"] = str(name)
+
+    monkeypatch.setattr(stage, "_readable_first", last_first)
+    ctx = _made(ctx_factory, tmp_path, monkeypatch, "poster")
+    first = _files(ctx)
+    _edit(ctx, {"candidates": [{"candidate": 3, "text": "Ice melts"}]})
+    stage.thumbnails(ctx)
+    assert _files(ctx)[:2] == first[:2]

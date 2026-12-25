@@ -19,7 +19,8 @@ BOLD = INTER_DIR / "Inter-700.ttf"
 
 @lru_cache(maxsize=128)
 def _probe(path: Path) -> ImageFont.FreeTypeFont:
-    return ImageFont.truetype(str(path), 32)
+    # one glyph per character: a shaper moves a mark the font lacks, and its box then looks like a glyph of its own
+    return ImageFont.truetype(str(path), 32, layout_engine=ImageFont.Layout.BASIC)
 
 
 @lru_cache(maxsize=4096)

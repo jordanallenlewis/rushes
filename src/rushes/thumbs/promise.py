@@ -46,6 +46,7 @@ _OBJECT = frozenset(
     "your my our his her their its the a an this that these those it them him me us yourself every all both any some less more fewer "
     "better well now".split()
 )
+_HALF = frozenset("because if that although though while since without unless until".split())
 _COUNTED_NOTHING = frozenset("direction side thing way part kind type case point reason option step time one".split())  # of what?
 _COMPARED = frozenset(
     "higher lower bigger smaller larger greater warmer colder cooler hotter faster slower longer shorter better worse stronger weaker "
@@ -56,7 +57,7 @@ _ADJECTIVES = frozenset(
     "early late hard easy hot cold warm cool dry wet dark light main own few many several first last next".split()
 )
 _REGULAR = """
-add agree allow answer appear arrive ask attack bake beat begin belong believe boil bounce break breathe bring build burn buy call
+add agree ban retreat block save cancel hire launch allow answer appear arrive ask attack bake beat begin belong believe boil bounce break breathe bring build burn buy call
 carry catch cause change charge check choose claim clean climb close collapse come connect continue cook cool copy cost count cover
 crack crash create cross cry cut dance decide destroy die disappear discover divide double drain dream drink drive drop dry earn eat
 end enter escape expand explain explode face fail fall feed feel fight fill find finish fit fix float flow fly follow forget freeze
@@ -150,6 +151,8 @@ def says_nothing(line: str) -> str | None:
         return None
     if low[-1] in _COMPARED and len(low) > 1 and low[-2] in ("was", "were") and not re.search(r"\d", line):
         return f"'{low[-1]}' compares with something nobody named"
+    if low[0] in _HALF and not line.rstrip().endswith("?"):
+        return f"'{low[0]}' starts the second half of a sentence"
     if low[0] in _BARE and _is_object(low[1:]):
         return None
     for i, word in enumerate(low):
@@ -157,7 +160,7 @@ def says_nothing(line: str) -> str | None:
         counted = any(c.isdigit() for c in word) or word in _NUMBER
         if counted and not (word == "one" and not rest) and _counts(rest):
             return None
-        if counted and i and low[i - 1] in _VERBS and i >= 2:
+        if counted and i >= 2 and low[i - 1] in _VERBS and low[i - 1] not in _ADJECTIVES:
             return None  # "RIVER ROSE 2"
         if word in _DENIAL and len(low) >= 3:
             return None

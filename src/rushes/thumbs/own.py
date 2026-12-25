@@ -30,12 +30,30 @@ SHAPED = ("ARABIC", "SYRIAC", "THAANA", "NKO", "DEVANAGARI", "BENGALI", "GURMUKH
 SHAPED += ("KANNADA", "MALAYALAM", "SINHALA", "THAI", "LAO", "TIBETAN", "MYANMAR", "KHMER", "MONGOLIAN")  # letters join
 
 
+UNSEEN = frozenset(
+    "\u00ad\u200b\u200e\u200f\u2060\u2061\u2062\u2063\u2064\ufeff\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"
+)
+JOINERS = "\u200c\u200d"  # they never show, and some alphabets need them
+BLANK = frozenset("\u115f\u1160\u2800\u3164\uffa0")  # letters by their name, and empty
+
+
 def clean(text: object) -> str:
-    """The words as they are drawn and saved: single spaces, each accent one letter with what carries it, nothing invisible
-    but the joiners that some alphabets need."""
+    """The words as they are drawn and saved: single spaces, each accent one letter with what carries it, without the signs
+    that never show (`UNSEEN`). Everything else stays, also what no font draws: `words_fault` then names it."""
     said = unicodedata.normalize("NFC", " ".join(str(text or "").split()))
-    kept = "".join(c for c in said if unicodedata.category(c) not in ("Cc", "Cf", "Cs", "Co", "Cn") or c in "\u200c\u200d")
-    return " ".join(kept.split())
+    return " ".join("".join(c for c in said if unicodedata.category(c) != "Cc" and c not in UNSEEN).split())
+
+
+def shows(text: str) -> bool:
+    """Whether anything of ``text`` can be seen."""
+    return any(unicodedata.category(c)[0] in "LNPS" and c not in BLANK for c in clean(text)) or any(
+        unicodedata.category(c) in ("Co", "Cn", "Cs") for c in text
+    )
+
+
+def named(sign: str) -> str:
+    """A sign as a person can read it: one that no screen shows by its number."""
+    return f"U+{ord(sign):04X}" if unicodedata.category(sign)[0] in "CM" else sign
 
 
 def capitals(text: str) -> str:
@@ -57,7 +75,7 @@ def whole(text: str) -> bool:
     return any(
         unicodedata.bidirectional(c) in ("R", "AL")
         or unicodedata.category(c) in ("Mn", "Mc")
-        or c in "\u200c\u200d"
+        or c in JOINERS
         or unicodedata.name(c, "").startswith(SHAPED)
         for c in text
     )
@@ -65,15 +83,16 @@ def whole(text: str) -> bool:
 
 @lru_cache(maxsize=256)
 def _choice(text: str, first: Path) -> tuple[Path, tuple[str, ...]]:
-    """The font for ``text`` and the letters it lacks: ``first`` when it has all of them, else the one that lacks fewest."""
-    signs = sorted({c for c in text if not c.isspace() and unicodedata.category(c) != "Cf"})
+    """The font for ``text`` and the letters it lacks: ``first`` when it has all of them, else the one that lacks fewest.
+    Every style ends with the same fonts, so what one of them can draw, all can."""
+    signs = sorted({c for c in text if not c.isspace() and c not in JOINERS})
     best: tuple[Path, tuple[str, ...]] | None = None
     inter = fonts.REGULAR if "400" in first.stem else fonts.BOLD  # beside light letters, light ones
-    for find in (lambda: first, lambda: inter, lambda: fonts.covering_font(inter, text)):
+    for find in (lambda: first, lambda: inter, lambda: ANTON, lambda: fonts.covering_font(inter, text)):
         path = find()
         try:
-            lacks = tuple(c for c in signs if not fonts.supports(path, c))
-        except OSError:  # a font file that cannot be read
+            lacks = tuple(c for c in signs if unicodedata.category(c) == "Cs" or not fonts.supports(path, c))
+        except (OSError, UnicodeError):  # a font file that cannot be read
             continue
         if best is None or len(lacks) < len(best[1]):
             best = path, lacks
@@ -101,10 +120,12 @@ def words_fault(
     """Why ``text`` cannot go on a thumbnail as it is; None when it can. ``secrets``, ``pii``, ``words``: the profile's
     ``scan`` settings, which hold for every word of the video."""
     text = clean(text)
+    if not shows(text):
+        return "your words have no letter that can be seen"
     if len(text) > MOST_LETTERS:
         return f"your words are too long for a thumbnail: {len(text)} letters, and at most {MOST_LETTERS} can be read"
     if lacks := letters_missing(text, first):
-        return f"your words cannot be drawn: no font on this computer has {' '.join(lacks[:8])}"
+        return f"your words cannot be drawn: no font on this computer has {' '.join(map(named, lacks[:8]))}"
     if hits := scan_text(text, secrets, pii, words):
         return f"your words look private: the check for private words stops {hits[0]['match']!r}"
     return None
@@ -120,6 +141,8 @@ def moment_fault(at: float, start: float, end: float) -> str | None:
     """Why the moment ``at`` has no picture in a recording that runs from ``start`` to ``end`` (all in seconds of the take);
     None when it has one."""
     if at > end + 0.001:
+        if at >= 360_000:  # a hundred hours
+            return f"the moment you chose is not in the recording: it ends at {clock(end)}"
         return f"the moment you chose, {clock(at)}, is not in the recording: it ends at {clock(end)}"
     if at < start - 0.001:
         return f"the moment you chose, {clock(at)}, is not in the recording: its picture starts at {clock(start)}"
