@@ -6,6 +6,8 @@ takes mixed case, large type and two colours in one row. What the text says is n
 Invariants:
 - Strokes, contrast and feet are measured on letters brought to one height, so a small and a large copy of one text read the
   same. Test: tests/test_look_letters.py::test_the_size_of_the_text_does_not_change_its_face
+- What an outline shuts in, between and inside the letters, is the picture and no letter.
+  Test: tests/test_look_letters.py::test_the_ground_shut_in_by_an_outline_is_no_letter
 """
 
 from __future__ import annotations
@@ -18,8 +20,10 @@ import cv2
 import numpy as np
 
 SHORT, TALL = 0.012, 0.24  # height of a letter, share of the picture's shorter side
-STROKES = (0.012, 0.03, 0.075)  # the widest stroke looked for, share of the shorter side
-APART = 38  # grey levels between a letter and what is right beside it
+STROKES = (0.075, 0.02)  # the widest strokes looked for, share of the shorter side
+APART = 38  # levels between a letter and what is right beside it
+CUTS = (0.75, 0.5, 0.2)  # a letter ends where this much of its strength is left
+ALIKE = 14  # levels per colour: a patch this close to what is over or under the row is the same picture
 LEAST = 3  # letters in a row
 UNIT = 64  # a capital's height, px, when strokes are measured
 
@@ -32,12 +36,18 @@ class Letter:
     h: int
     mask: np.ndarray  # bool, h x w
     rgb: tuple[float, float, float]
+    cut: tuple | None = None  # where the mask and colour come from, until they are filled in
+    pen: float = 0.0  # its thickest stroke, px
+
+
+_NONE = np.zeros((0, 0), bool)
 
 
 @dataclass
 class Row:
     letters: list[Letter]
     light: bool  # lighter than what is around it
+    same: bool = False  # in the colour of the picture behind it: words with an edge on a wall of their colour, or mere gaps
     base: float = 0.0
     cap: float = 0.0  # from the baseline to the top of the tall letters
     rises: list[float] = field(default_factory=list)  # each letter's height over the baseline
@@ -60,77 +70,241 @@ class Row:
         return 1 + sum(1 for a, b in zip(self.letters, self.letters[1:]) if b.x - a.x - a.w > 0.27 * self.cap)
 
 
-def _letters(rgb: np.ndarray, gray: np.ndarray, light: bool) -> list[Letter]:
-    height, width = gray.shape
-    side = min(height, width)
-    found: list[Letter] = []
-    taken = np.zeros(gray.shape, bool)
-    for stroke in sorted(STROKES, reverse=True):  # a brush narrower than the pen sees only the letter's thin parts
-        k = 2 * int(side * stroke / 2) + 1
-        hat = cv2.morphologyEx(gray, cv2.MORPH_TOPHAT if light else cv2.MORPH_BLACKHAT, np.ones((k, k), np.uint8))
-        count, labels, stats, _ = cv2.connectedComponentsWithStats((hat > APART).astype(np.uint8), connectivity=8)
-        for i, (x, y, w, h, area) in enumerate(stats.tolist()):
-            if not i or x == 0 or y == 0 or x + w == width or y + h == height:
-                continue
-            if not (SHORT * side <= h <= TALL * side and 0.08 * h <= w <= 3.2 * h and area >= 0.16 * w * h):
-                continue
-            if taken[y : y + h, x : x + w].mean() > 0.2:
-                continue
-            m = labels[y : y + h, x : x + w] == i
-            deep = cv2.distanceTransform(np.pad(m, 1).astype(np.uint8), cv2.DIST_L2, 3)[1:-1, 1:-1]
-            core = rgb[y : y + h, x : x + w][deep >= 0.6 * deep.max()]
-            if deep.max() < 2.5:  # a stroke of a few pixels is mixed with what lies beside it: only its strongest pixels are ink
-                level = gray[y : y + h, x : x + w][m]
-                strong = level >= np.percentile(level, 88) if light else level <= np.percentile(level, 12)
-                core = rgb[y : y + h, x : x + w][m][strong]
-            found.append(Letter(x, y, w, h, m, tuple(float(v) for v in np.median(core, axis=0))))
-        for c in found:
-            taken[c.y : c.y + c.h, c.x : c.x + c.w] = True
+@dataclass
+class _Source:
+    rgb: np.ndarray
+    level: np.ndarray
+    light: bool
+    hats: dict = field(default_factory=dict)
+
+
+def _letters(rgb: np.ndarray, light: bool, side: int = 0) -> list[list[Letter]]:
+    """Shapes of a letter's size and stroke that are lighter (darker) than what is right beside them, once per way of cutting
+    them out: no one cut suits a thin edge, a soft copy and two colours at a time."""
+    height, width = rgb.shape[:2]
+    side = side or min(height, width)
+    # red, yellow and white words are alike in their strongest channel, and black and red ones in their weakest, whatever their grey
+    r, g, b = cv2.split(rgb)
+    strong = cv2.max(cv2.max(r, g), b) if light else cv2.min(cv2.min(r, g), b)
+    gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
+    coloured = cv2.countNonZero(cv2.compare(cv2.absdiff(strong, gray), 24, cv2.CMP_GT)) > 0.02 * gray.size
+    out = []
+    for level, cuts in [(strong, CUTS)] + ([(gray, CUTS[1:2])] if coloured else []):
+        source = _Source(rgb, level, light)
+        for cut in cuts:
+            mine: list[Letter] = []
+            taken = np.zeros((height, width), np.uint8)
+            for stroke in STROKES:  # a brush narrower than the pen sees only the letter's thin parts
+                hat, most = _hat(level, 2 * int(side * stroke / 2) + 1, light, source)
+                least = cv2.max(cv2.multiply(most, cut), APART)  # type: ignore[call-overload]
+                new = _shapes(cv2.compare(hat, least, cv2.CMP_GT), taken, source, side)
+                for c in new:
+                    taken[c.y : c.y + c.h, c.x : c.x + c.w] = 1
+                mine += new
+            if mine:
+                out.append(mine)
+    return out
+
+
+def _hat(level: np.ndarray, k: int, light: bool, source: _Source) -> tuple[np.ndarray, np.ndarray]:
+    """How far each point stands out from what is around a brush of ``k``, and the most of that nearby; kept per level."""
+    if k not in source.hats:
+        brush = np.ones((k, k), np.uint8)
+        hat = cv2.morphologyEx(level, cv2.MORPH_TOPHAT if light else cv2.MORPH_BLACKHAT, brush)
+        source.hats[k] = hat, cv2.dilate(hat, brush)
+    return source.hats[k]
+
+
+def _shapes(mask: np.ndarray, taken: np.ndarray, source: _Source, side: int) -> list[Letter]:
+    height, width = mask.shape
+    if not mask.any():
+        return []
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
+    x, y, w, h, area = stats.T
+    ok = (x > 0) & (y > 0) & (x + w < width) & (y + h < height) & (h >= SHORT * side) & (h <= TALL * side)
+    ok &= (w >= 0.08 * h) & (w <= 3.2 * h) & (area >= 0.16 * w * h)
+    ok[0] = False
+    found = []
+    for i in np.nonzero(ok)[0].tolist():
+        x, y, w, h, _ = stats[i].tolist()
+        if cv2.countNonZero(taken[y : y + h, x : x + w]) <= 0.2 * w * h:
+            found.append(Letter(x, y, w, h, _NONE, (0.0, 0.0, 0.0), (labels, i, source)))
     return found
 
 
-def rows(rgb: np.ndarray, least: int = LEAST) -> list[Row]:
-    """Every row of letters in a picture, top to bottom."""
-    gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
-    out = []
+def _drawn(c: Letter) -> None:
+    """Fill in a letter's mask and colour: only shapes that stand in a line are worth it."""
+    if c.cut is None:
+        return
+    labels, i, src = c.cut
+    c.cut = None  # and let go of the picture
+    here = (slice(c.y, c.y + c.h), slice(c.x, c.x + c.w))
+    m = labels[here] == i
+    deep = cv2.distanceTransform(cv2.copyMakeBorder(m.view(np.uint8), 1, 1, 1, 1, cv2.BORDER_CONSTANT), cv2.DIST_L2, 3)[
+        1:-1, 1:-1
+    ]
+    most = float(deep.max())
+    core = src.rgb[here][deep >= 0.6 * most]
+    if most < 2.5:  # a stroke of a few pixels is mixed with what lies beside it: only its strongest pixels are ink
+        ink = src.level[here][m]
+        strong = ink >= np.percentile(ink, 88) if src.light else ink <= np.percentile(ink, 12)
+        core = src.rgb[here][m][strong]
+    r, g, b = np.median(core, axis=0).tolist()
+    c.mask, c.pen, c.rgb = m, 2 * most, (r, g, b)
+
+
+def rows(rgb: np.ndarray, least: int = LEAST, side: int = 0) -> list[Row]:
+    """Every row of letters in a picture, top to bottom. ``side``: the shorter side of the whole, where this is a strip of it."""
+    out: list[Row] = []
     for light in (True, False):
-        lines: list[list[Letter]] = []
-        for c in sorted(_letters(rgb, gray, light), key=lambda c: c.x):
-            best = None
-            for ln in lines:
-                near = ln[-4:]
-                tall = max(o.h for o in near)
-                top, low = min(o.y for o in near), float(np.median([o.y + o.h for o in near]))
-                over = min(low, c.y + c.h) - max(top, c.y)
-                gap = c.x - max(o.x + o.w for o in near)
-                level = abs(c.y + c.h - low) <= 0.36 * max(tall, c.h)
-                if (
-                    over >= 0.55 * min(c.h, low - top)
-                    and level
-                    and 0.38 <= c.h / tall <= 2.6
-                    and -0.35 * tall <= gap <= 0.95 * tall
-                ):
-                    if best is None or gap < best[0]:
-                        best = (gap, ln)
-            if best:
-                best[1].append(c)
-            else:
-                lines.append([c])
-        for ln in lines:
-            if len(ln) >= least and (r := Row(ln, light)) and _is_text(r):
-                out.append(r)
-    # letters stand out from the picture around the row; the gaps in them, and a dark edge drawn round them, do not as much
-    clear = {id(r): _stands_out(gray, r) for r in out}
-    out = [r for r in out if not any(_same_place(r, o) and clear[id(o)] > clear[id(r)] for o in out)]
-    return sorted(out, key=lambda r: r.base)
+        some = [r for found in _letters(rgb, light, side) for r in _rows_of(rgb, found, light, least)]
+        some.sort(key=lambda r: -_fits(r))
+        mine: list[Row] = []
+        for r in some:  # of one text, cut out in several ways, the one that reads best
+            if not any(_over(r, o) for o in mine):
+                mine.append(r)
+        out += mine
+    # one text is found twice: as its letters, and as the edge drawn round them or the gaps in them
+    gone: set[int] = set()
+    for i, a in enumerate(out):
+        for b in out[i + 1 :]:
+            if a.light != b.light and _over(a, b):
+                x, y = _shut_in(rgb, a, b), _shut_in(rgb, b, a)
+                for r, edged in ((a, x), (b, y)):  # words in the colour of the wall need an edge round every one of them
+                    r.same = r.same and edged < 0.85
+                gone.add(id(b if _fits(a) * (0.25 + x) >= _fits(b) * (0.25 + y) else a))
+    return sorted((r for r in out if id(r) not in gone and not r.same), key=lambda r: r.base)
+
+
+def _shut_in(rgb: np.ndarray, a: Row, b: Row) -> float:
+    """How much of the rim of ``a``'s letters has ``b``'s colour: 1 for letters with an edge round them, about half for that edge."""
+    ink, edge = (np.median([c.rgb for c in r.letters], axis=0) for r in (a, b))
+    three, shares = np.ones((3, 3), np.uint8), []
+    for c in a.letters:
+        y0, x0 = max(0, c.y - 4), max(0, c.x - 4)
+        part = rgb[y0 : c.y + c.h + 4, x0 : c.x + c.w + 4].astype(np.float32)
+        on = np.zeros(part.shape[:2], np.uint8)
+        on[c.y - y0 : c.y - y0 + c.h, c.x - x0 : c.x - x0 + c.w] = c.mask
+        grown = cv2.dilate(on, three)
+        like = (np.abs(part - edge).sum(axis=2) < 0.8 * np.abs(part - ink).sum(axis=2)).view(np.uint8) & ~on & 1
+        rim = (cv2.dilate(grown, three) & ~on & 1) > 0
+        if rim.any():
+            shares.append(float(cv2.dilate(like, three)[rim].mean()))
+    return float(np.median(shares)) if shares else 0.0
+
+
+def _rows_of(rgb: np.ndarray, found: list[Letter], light: bool, least: int) -> list[Row]:
+    real, bare = [], []
+    for ln in _lines(found):
+        if len(ln) < least:
+            continue
+        for c in ln:
+            _drawn(c)
+        left = _without_ground(rgb, ln)
+        if len([c for c in left if _foots(c, ln)]) >= max(least, 0.2 * len(ln)):
+            real += left
+        else:
+            bare.append(ln)
+    return [r for lines, same in ((_lines(real), False), (bare, True)) for ln in lines
+            if len(ln) >= least and _is_text(r := Row(ln, light, same))]  # fmt: skip
+
+
+def _fits(r: Row) -> float:
+    """How well shapes make a line of writing: on one foot, at two heights, side by side, over a long way."""
+    low = np.array([c.y + c.h for c in r.letters]) - r.base
+    good = [abs(d) <= 0.1 * r.cap + 1 or (0.1 < d / r.cap < 0.4 and c.h > 0.6 * r.cap) for d, c in zip(low, r.letters)]
+    tall = [0.55 * r.cap <= c.h <= 1.45 * r.cap for c in r.letters]
+    share = sum(a and b for a, b in zip(good, tall)) / len(r.letters)
+    return share * share * sum(min(c.w, 0.9 * r.cap) for c, a, b in zip(r.letters, good, tall) if a and b)
+
+
+def worth(r: Row) -> float:
+    """About how many good letters a row holds: 15 and more for a caption, seldom over 4 for shapes in a picture."""
+    return _fits(r) / max(1.0, r.cap)
+
+
+def _over(a: Row, b: Row) -> bool:
+    """Whether two rows lie on one place."""
+    both = min(a.x1, b.x1) - max(a.x0, b.x0)
+    return abs(a.base - b.base) < 0.5 * max(a.cap, b.cap) and both > 0.4 * min(a.x1 - a.x0, b.x1 - b.x0)
+
+
+def _lines(found: list[Letter]) -> list[list[Letter]]:
+    """Letters one after the other at one height, from left to right."""
+    done: list[list[Letter]] = []
+    live: list[tuple[list[Letter], int, int, float, int]] = []  # a line, and of its last letters: height, top, foot, end
+    for c in sorted(found, key=lambda c: c.x):
+        best, foot = None, c.y + c.h
+        still = []
+        for k in live:
+            _, tall, top, low, end = k
+            gap = c.x - end
+            if gap > 0.95 * tall:
+                continue  # letters come from left to right: nothing can be joined to this line any more
+            still.append(k)
+            if gap < -0.35 * tall or not 0.38 <= c.h / tall <= 2.6 or abs(foot - low) > 0.36 * max(tall, c.h):
+                continue
+            if min(low, foot) - max(top, c.y) >= 0.55 * min(c.h, low - top) and (best is None or gap < best[0]):
+                best = (gap, len(still) - 1)
+        live = still
+        ln = live.pop(best[1])[0] if best else []
+        ln.append(c)
+        if not best:
+            done.append(ln)
+        near = ln[-4:]
+        feet = sorted(o.y + o.h for o in near)
+        m = len(feet) // 2
+        low = feet[m] if len(feet) % 2 else (feet[m - 1] + feet[m]) / 2
+        live.append((ln, max(o.h for o in near), min(o.y for o in near), low, max(o.x + o.w for o in near)))
+    return done
+
+
+def _foots(c: Letter, line: list[Letter]) -> bool:
+    return abs(c.y + c.h - np.median([o.y + o.h for o in line])) <= 0.4 * max(o.h for o in line)
+
+
+def _without_ground(rgb: np.ndarray, line: list[Letter]) -> list[Letter]:
+    """The line without patches of the picture that lie in and between its letters, shut in by an edge round them.
+
+    Such a patch has the colour of what lies just over or just under it. Letters in a box do not: there the box does.
+    """
+    base = float(np.median([c.y + c.h for c in line]))
+    cap = float(np.percentile([base - c.y for c in line], 88))
+    if cap < 4:
+        return line
+    height, width = rgb.shape[:2]
+    bands = [(base - 1.62 * cap, base - 1.3 * cap), (base + 0.42 * cap, base + 0.72 * cap)]
+    left = []
+    for c in line:
+        x0, x1 = max(0, int(c.x - 0.5 * cap)), min(width, int(c.x + c.w + 0.5 * cap))
+        like = False
+        for a, b in bands:
+            part = rgb[max(0, int(a)) : min(height, max(int(b), int(a) + 1)), x0:x1]
+            if part.size:
+                like |= float(np.abs(np.median(part.reshape(-1, 3), axis=0) - c.rgb).max()) <= ALIKE
+        if not like:
+            left.append(c)
+    return left
+
+
+def _colours(r: Row) -> int:
+    """How many colours most of the letters take."""
+    left, n = np.array([c.rgb for c in r.letters]), 0
+    most = 0.2 * len(left)
+    while len(left) > most:
+        near = np.abs(left[:, None] - left[None]).max(axis=2) <= 48
+        left, n = left[~near[int(near.sum(axis=1).argmax())]], n + 1
+    return n
 
 
 def _is_text(r: Row) -> bool:
-    """Letters of a row sit on one line and are drawn with one pen; specks and leaves are not."""
+    """Letters of a row sit on one line, are drawn with one pen and in one or two colours; specks and leaves are not."""
+    if _colours(r) > (1 if len(r.letters) < 6 else 2):
+        return False
     low = np.array([c.y + c.h for c in r.letters]) - r.base
     if float((np.abs(low) <= 0.13 * r.cap).mean()) < 0.55:
         return False
-    pens = [2 * float(cv2.distanceTransform(np.pad(c.mask, 1).astype(np.uint8), cv2.DIST_L2, 3).max()) for c in r.letters]
+    pens = [c.pen for c in r.letters]
     pen = float(np.median(pens))
     return pen <= 0.5 * r.cap and float((np.abs(np.array(pens) - pen) <= 0.4 * pen + 1).mean()) >= 0.6
 
@@ -141,12 +315,6 @@ def _stands_out(gray: np.ndarray, r: Row) -> float:
     out = np.concatenate([gray[y(1.9) : y(1.35), x0:x1].ravel(), gray[y(-0.4) : y(-0.9), x0:x1].ravel()])
     ink = np.median([0.299 * c.rgb[0] + 0.587 * c.rgb[1] + 0.114 * c.rgb[2] for c in r.letters])
     return abs(float(ink) - float(np.median(out))) if out.size else 0.0
-
-
-def _same_place(a: Row, b: Row) -> bool:
-    return (
-        a is not b and abs(a.base - b.base) < 0.4 * max(a.cap, b.cap) and min(a.x1, b.x1) - max(a.x0, b.x0) > 0.5 * (a.x1 - a.x0)
-    )
 
 
 # ------------------------------------------------------------------------------------------------ what the letters look like
@@ -160,6 +328,26 @@ class Shape:
     wide: float  # a letter's width
     slant: float  # degrees
     small: float  # height of the small letters
+
+    @property
+    def serif(self) -> float:
+        """Over 0: feet and thin level strokes, a face with serifs; under 0: a plain one. 0.1 is a clear answer either way."""
+        feet = min(2.2, max(1.0, self.feet))
+        lean = 0.065 if self.slant >= 6 else 0.0  # a leaning letter's level strokes run longer
+        return 0.645 + 0.25 * (feet - 1.5) + lean - self.thin
+
+
+def solid(rgb: np.ndarray, r: Row) -> float:
+    """The pen in widths of the letters' own edge: under 2, no point of a stroke is free of what lies beside it, so its colour
+    and its exact shape cannot be told. A small copy and a blurry one both end there."""
+    level = (rgb.max(axis=2) if r.light else 255 - rgb.min(axis=2)).astype(np.float32)
+    got = []
+    for c in r.letters:
+        part = level[max(0, c.y - 3) : c.y + c.h + 3, max(0, c.x - 3) : c.x + c.w + 3]
+        steep = cv2.magnitude(cv2.Sobel(part, cv2.CV_32F, 1, 0, scale=0.125), cv2.Sobel(part, cv2.CV_32F, 0, 1, scale=0.125))
+        low, high = np.percentile(part, (5, 95))
+        got.append(c.pen * float(np.percentile(steep, 97)) / max(1.0, float(high - low)))
+    return float(np.median(got))
 
 
 def _sharp(gray: np.ndarray, r: Row) -> tuple[np.ndarray, float]:

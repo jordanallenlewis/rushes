@@ -30,10 +30,10 @@ from .frames import CLOSE, SIDE, STEP_FPS, Video
 SCHEMA = "rushes.look/1"
 SURE = 0.7  # under this a value is asked
 CLOSER = 14  # phrases looked at closely
+WORDS = 5.0  # good letters that make a row writing by itself
 MARK = 0.5  # text in one place for this share of the looks belongs to the footage or is a mark
 STEADY = 0.035  # captions stand on one line: their baselines differ by less, share of the height
 NEAR = 26.0  # two colours closer than this (CIE76) are one
-SERIF_UNDER = 0.645  # level strokes this much thinner than upright ones: a serif face
 BOLD_FROM = 0.16  # an upright stroke, share of a capital's height
 NARROW = 0.56  # letters no wider than this share of a capital's height: a condensed poster face
 DRAWN = 0.62  # this much of a picture in one flat colour: drawn, not filmed
@@ -69,6 +69,7 @@ class Phrase:
     shapes: list[tuple[L.Row, L.Shape]] = field(default_factory=list)
     colours: list[tuple[Rgb, bool]] = field(default_factory=list)  # each letter's colour, and whether its row is a large one
     around: list[dict] = field(default_factory=list)
+    solid: list[float] = field(default_factory=list)  # the pen of each row, in widths of its letters' edge
     caps: list[float] = field(default_factory=list)  # heights of its rows, share of the picture's
 
     @property
@@ -158,6 +159,52 @@ def without_marks(tracks: list[Track], looks: int, side: int) -> tuple[list[Trac
     return [k for k in tracks if id(k) not in gone], len(marks)
 
 
+def _ink(k: Track) -> Rgb:
+    return mean_colour([c.rgb for c in k.row.letters])
+
+
+def written(tracks: list[Track]) -> list[Track]:
+    """The tracks that are writing. A busy picture is full of rows of three or four shapes; a line of words is worth many of
+    those, and a short word beside it ("of", "to") has its colour. Where there are only short rows, they are words if they
+    follow each other on one line in one colour, as captions of one word at a time do."""
+    worth = {id(k): L.worth(k.row) for k in tracks}
+    strong = [k for k in tracks if worth[id(k)] >= WORDS]
+    if strong:
+        most = float(np.percentile([worth[id(k)] for k in strong], 75))
+        strong = [k for k in strong if worth[id(k)] >= 0.25 * most]
+        inks = {id(k): _ink(k) for k in strong}
+
+        def beside(k: Track) -> bool:
+            for o in strong:
+                cap = max(k.row.cap, o.row.cap)
+                if (
+                    min(k.t1, o.t1) - max(k.t0, o.t0) >= 0.5 * (k.t1 - k.t0)
+                    and 0.25 <= k.row.cap / o.row.cap <= 4
+                    and 0.6 * cap <= abs(k.row.base - o.row.base) <= 2.6 * cap
+                    and k.row.light == o.row.light
+                    and apart(_ink(k), inks[id(o)]) <= NEAR
+                ):
+                    return True
+            return False
+
+        return [k for k in tracks if id(k) in inks or (worth[id(k)] >= 1 and beside(k))]
+    some = [k for k in tracks if worth[id(k)] >= 1.2 and k.t1 - k.t0 < 2]
+    best: list[Track] = []
+    for k in some:
+        ink = _ink(k)
+        like = [
+            o
+            for o in some
+            if abs(o.row.base - k.row.base) <= 0.3 * k.row.cap
+            and 0.8 <= o.row.cap / k.row.cap <= 1.25
+            and apart(_ink(o), ink) <= NEAR
+        ]
+        best = max(best, like, key=len)
+    apart_in_time = sorted(best, key=lambda k: k.t0)
+    turns = sum(1 for a, b in zip(apart_in_time, apart_in_time[1:]) if b.t0 >= a.t1 - 0.01)
+    return best if turns >= 3 and turns >= 0.6 * (len(best) - 1) else []
+
+
 def phrases_of(tracks: list[Track]) -> list[Phrase]:
     out: list[Phrase] = []
     for k in sorted(tracks, key=lambda k: k.t0):
@@ -226,7 +273,10 @@ def _around(rgb: np.ndarray, r: L.Row) -> dict:
     part = rgb[y0:y1, x0:x1]
     on = np.zeros(part.shape[:2], np.uint8)
     for c in r.letters:
-        on[c.y - y0 : c.y - y0 + c.h, c.x - x0 : c.x - x0 + c.w] |= c.mask.astype(np.uint8)
+        a, b = max(0, y0 - c.y), max(0, x0 - c.x)  # a letter far larger than its row reaches out of this part
+        m = c.mask[a : max(a, y1 - c.y), b : max(b, x1 - c.x)]
+        y, x = max(0, c.y - y0), max(0, c.x - x0)
+        on[y : y + m.shape[0], x : x + m.shape[1]] |= m.astype(np.uint8)
     far = cv2.distanceTransform(1 - on, cv2.DIST_L2, 5)
     gray = cv2.cvtColor(part, cv2.COLOR_RGB2GRAY).astype(np.float32)
     inrow = np.zeros(on.shape, bool)
@@ -299,9 +349,12 @@ def entrance_of(v: Video, p: Phrase, size: tuple[int, int]) -> str | None:
     pics = v.frames(start, min(p.t1, p.t0 + 2.2), None, size)
     if len(pics) < 8:
         return None
-    grays = [cv2.cvtColor(f, cv2.COLOR_RGB2GRAY).astype(np.float32) for f in pics]
+    # in the strongest (weakest) channel, so that a word does not seem to leave when it takes the second colour
+    levels = {q: [(f.max(axis=2) if q else f.min(axis=2)).astype(np.float32) for f in pics] for q in {r.light for r in rows}}
     marks = [(q, c, *_core_and_ring(c, r, size)) for q, r in enumerate(rows) for c in r.letters]
-    here = np.array([[_stands(g, c, core, ring) for g in grays] for _, c, core, ring in marks])  # letters x frames
+    here = np.array(
+        [[_stands(g, c, core, ring) for g in levels[rows[q].light]] for q, c, core, ring in marks]
+    )  # letters x frames
     sign = np.array([1.0 if rows[q].light else -1.0 for q, *_ in marks])
     here *= sign[:, None]
     end = np.median(here[:, -max(3, len(pics) // 6) :], axis=1)
@@ -460,13 +513,14 @@ def read(path: str | Path) -> dict:
         raise RushesError("usage", "no picture of this video can be read", fix="save it as an MP4 and try again")
     looks, clocks = without_clock(looks, side)
     tracks, marks = without_marks(tracks_of(looks), len(looks), side)
-    found = phrases_of(tracks)
+    found = phrases_of(written(tracks))
     out: dict[str, dict] = {}
     _frame(out, v, pics, flats)
     _text(out, v, found, size, len(looks), pool)
     moving.result()
     out |= more
     pool.shutdown()
+    _soften(out)
     for name, (value, sure, seen) in sound.read(v, out).items():
         _put(out, name, value, sure, [], seen)
     return {
@@ -477,6 +531,23 @@ def read(path: str | Path) -> dict:
         "marks": marks + clocks,
         "values": out,
     }
+
+
+# how thick strokes have to be, in widths of their own edge, to be half and fully sure of a value
+NEEDS = {
+    "text.serif": (1.2, 2.2), "text.big.serif": (1.2, 2.2), "text.narrow": (0.8, 1.6), "text.outline": (1.4, 2.6),
+    "colour.ink": (1.5, 2.5), "colour.accent": (1.5, 2.5), "colour.job": (1.0, 2.0), "text.entrance": (0.8, 1.8),
+}  # fmt: skip
+
+
+def _soften(out: dict) -> None:
+    """Lower how sure a value is where the letters are too small or too soft for it."""
+    if "text.solid" not in out:
+        return
+    solid = out["text.solid"]["value"]
+    for name, (half, full) in NEEDS.items():
+        if name in out:
+            out[name]["sure"] = round(out[name]["sure"] * min(1.0, max(0.2, 0.5 + 0.5 * (solid - half) / (full - half))), 2)
 
 
 def _frame(out: dict, v: Video, pics: list[np.ndarray], flats: list[tuple[float, Rgb | None]]) -> None:
@@ -566,9 +637,12 @@ def _text(out: dict, v: Video, found: list[Phrase], size: tuple[int, int], looks
                 p.caps.append(r.cap / close[1])
                 p.colours += [(c.rgb, big) for c in r.letters]
                 p.around.append(_around(pic, r))
+                p.solid.append(L.solid(pic, r))
                 if t == p.full and (s := L.shape(gray, r)):
                     p.shapes.append((r, s))
     _face(out, picked, large)
+    solid = float(np.median([s for p in picked for s in p.solid] or [0.0]))
+    out["text.solid"] = {"value": round(solid, 2), "sure": 1.0, "at": [], "seen": "strokes against the softness of their edges"}
     _colours(out, picked, use, large, size)
     _place(out, use, size, large, y)
     some = picked[:: max(1, len(picked) // 8)][:8]
@@ -602,10 +676,9 @@ def _face(out: dict, picked: list[Phrase], large: bool) -> None:
         s = L.mean([x[2] for x in mine])
         assert s is not None
         k, at, seen = _enough(len(mine), 3), [x[0] for x in mine], f"{len(mine)} lines"
-        line = SERIF_UNDER + (0.065 if s.slant >= 6 else 0.0)  # a leaning letter's level strokes run longer
-        lone = [x[2].thin < line for x in mine]
-        serif = s.thin < line
-        margin = min(1.0, abs(s.thin - line) / 0.1)
+        lone = [x[2].serif > 0 for x in mine]
+        serif = s.serif > 0
+        margin = min(1.0, abs(s.serif) / 0.1)
         _put(out, f"{name}.serif", serif, (0.5 + 0.5 * margin) * (lone.count(serif) / len(lone)) * k, at, seen)
         _put(out, f"{name}.bold", s.pen >= BOLD_FROM, (0.55 + 0.45 * min(1.0, abs(s.pen - BOLD_FROM) / 0.03)) * k, at, seen)
         _put(out, f"{name}.pen", round(s.pen, 3), k, at, seen)

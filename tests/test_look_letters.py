@@ -9,7 +9,7 @@ import pytest
 from PIL import Image, ImageDraw, ImageFont
 
 from rushes.look import letters as L
-from rushes.look.read import BOLD_FROM, SERIF_UNDER
+from rushes.look.read import BOLD_FROM
 
 from . import look_clips as C
 
@@ -35,8 +35,7 @@ def _picture(
 
 def _right(font: Path, serif: bool, bold: bool) -> tuple[bool, bool]:
     s = L.shape_of(str(font))
-    line = SERIF_UNDER + (0.065 if s.slant >= 6 else 0)
-    return (s.thin < line) == serif, (s.pen >= BOLD_FROM) == bold
+    return (s.serif > 0) == serif, (s.pen >= BOLD_FROM) == bold
 
 
 @pytest.mark.parametrize("font,serif,bold", OURS, ids=lambda v: v.stem if isinstance(v, Path) else str(v))
@@ -80,3 +79,32 @@ def test_the_row_is_the_letters_and_not_the_gaps_or_the_outline():
 
 def test_a_picture_without_text_has_no_rows():
     assert not L.rows(C._footage(960, 540, 1)[:540, :960])
+
+
+def _outlined(ground: str, ink: str = "#ffffff", accent: str = "#ffd400", box: bool = False) -> np.ndarray:
+    """White words, one in a second colour, each letter with a dark edge: the caption most videos have."""
+    f = ImageFont.truetype(str(C.SANS_BOLD), 60)
+    im = Image.new("RGB", (1100, 400), C.rgb(ground))
+    d, x = ImageDraw.Draw(im), 80.0
+    if box:
+        d.rectangle((50, 165, 80 + f.getlength("nobody had moved the boats") + 60, 265), fill=(0, 0, 0))
+    for word in "nobody had moved the boats".split():
+        edge = {} if box else {"stroke_width": 5, "stroke_fill": (10, 10, 10)}
+        d.text((x, 240), word, font=f, fill=C.rgb(accent if word == "moved" else ink), anchor="ls", **edge)
+        x += f.getlength(word + " ")
+    return np.asarray(im)
+
+
+@pytest.mark.parametrize("ground", ["#3c3c3c", "#606060", "#808080", "#a0a0a0", "#c0c0c0", "#6a8caf", "#cfa27a"])
+def test_the_ground_shut_in_by_an_outline_is_no_letter(ground):
+    """#1049, MUST 1: patches of the ground inside and between outlined letters were taken for ink."""
+    (row,) = [r for r in L.rows(_outlined(ground)) if r.light]
+    far = [min(np.abs(np.subtract(c.rgb, C.rgb(k))).max() for k in ("#ffffff", "#ffd400")) for c in row.letters]
+    assert max(far) < 30, sorted(round(x) for x in far)
+    assert 20 <= len(row.letters) <= 23
+
+
+@pytest.mark.parametrize("ground", ["#ffffff", "#f4f4f4"])
+def test_letters_in_a_box_as_light_as_the_picture_around_it_stay(ground):
+    (row,) = [r for r in L.rows(_outlined(ground, box=True)) if r.light]
+    assert sum(min(c.rgb) > 200 for c in row.letters) >= 15

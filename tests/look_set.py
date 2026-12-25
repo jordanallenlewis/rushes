@@ -1,0 +1,438 @@
+"""A set of made videos with known words, for one question: when the reader says it is sure, is it right? (#1049)
+
+Two programs draw the words: Pillow, and libass through ffmpeg. The grounds are flat colours, soft and busy drawings and real
+public-domain footage (`tests/fixtures/real`); some copies are soft. One half (``TUNE``) is what the reader was made with. The
+other (``HELD``) has other fonts, colours, texts and footage, and is only for judging it.
+
+    uv run python -m tests.look_set            # both halves, as a table: how often right, how often sure, how often both
+    uv run python -m tests.look_set held -v    # one half, with every reading that is wrong
+"""
+
+from __future__ import annotations
+
+import hashlib
+import multiprocessing
+import os
+import random
+import subprocess
+import sys
+import tempfile
+from dataclasses import asdict, dataclass
+from functools import lru_cache
+from pathlib import Path
+
+import numpy as np
+from PIL import Image, ImageDraw, ImageFont
+
+REPO = Path(__file__).parents[1]
+OURS = REPO / "src/rushes/data/fonts"
+SYSTEM = Path("/usr/share/fonts/truetype")
+REAL = REPO / "tests/fixtures/real"
+FPS = 25
+VERSION = 4
+SURE = 0.7
+
+
+@dataclass(frozen=True)
+class Font:
+    file: Path
+    family: str
+    heavy: bool = False  # which weight of the family: what libass is asked for
+    serif: bool = False
+    bold: bool = False
+    narrow: bool = False
+
+
+FONTS_TUNE = [
+    Font(OURS / "inter/Inter-400.ttf", "Inter"),
+    Font(OURS / "inter/Inter-700.ttf", "Inter", heavy=True, bold=True),
+    Font(OURS / "instrument-serif/InstrumentSerif-Regular.ttf", "Instrument Serif", serif=True),
+    Font(OURS / "Anton-Regular.ttf", "Anton", bold=True, narrow=True),
+    Font(SYSTEM / "dejavu/DejaVuSans-Bold.ttf", "DejaVu Sans", heavy=True, bold=True),
+    Font(SYSTEM / "dejavu/DejaVuSerif.ttf", "DejaVu Serif", serif=True),
+]
+FONTS_HELD = [
+    Font(SYSTEM / "liberation/LiberationSans-Regular.ttf", "Liberation Sans"),
+    Font(SYSTEM / "liberation/LiberationSans-Bold.ttf", "Liberation Sans", heavy=True, bold=True),
+    Font(SYSTEM / "liberation/LiberationSerif-Regular.ttf", "Liberation Serif", serif=True),
+    Font(SYSTEM / "crosextra/Carlito-Bold.ttf", "Carlito", heavy=True, bold=True),
+    Font(SYSTEM / "crosextra/Caladea-Bold.ttf", "Caladea", heavy=True, serif=True, bold=True),
+    Font(SYSTEM / "freefont/FreeSansBold.ttf", "FreeSans", heavy=True, bold=True),
+    Font(SYSTEM / "freefont/FreeSerif.ttf", "FreeSerif", serif=True),
+]
+SAYS_TUNE = (
+    "the river was higher than usual|and nobody had moved the boats|before the storm came down|across the northern valley|"
+    "some houses kept their lights|until the morning after that|people walked along the bank|looking for what was left"
+).split("|")
+SAYS_HELD = (
+    "We tried it on 3 old phones|and only one of them failed.|That was not the plan, was it?|Here is what we changed next|"
+    "a quiet fix nobody asked for|which took about two weeks|You can do the same at home|with a screwdriver and tape"
+).split("|")
+
+
+@dataclass(frozen=True)
+class Clip:
+    name: str
+    maker: str  # pillow or libass
+    font: Font
+    says: int = 0  # 0: the texts of one half, 1: of the other
+    cap: float = 0.05  # height of a capital, share of the picture's height
+    ink: str = "#ffffff"
+    accent: str = ""
+    upper: bool = False
+    y: float = 0.86
+    outline: float = 0.0  # share of a capital
+    box: float = 0.0
+    entrance: str = "none"
+    size: tuple[int, int] = (1280, 720)
+    ground: str = "#808080"  # a colour, soft, busy, or a file of the real footage
+    seed: int = 0
+    soft: float = 1.0  # a soft copy: shrunk to this share and packed hard, and by pillow enlarged again
+    seconds: float = 9.6
+
+
+def rgb(h: str) -> tuple[int, int, int]:
+    return int(h[1:3], 16), int(h[3:5], 16), int(h[5:7], 16)
+
+
+# ------------------------------------------------------------------------------------------------ what lies behind the words
+@lru_cache(maxsize=4)
+def _real(name: str, w: int, h: int) -> np.ndarray:
+    vf = f"scale={w}:{h}:force_original_aspect_ratio=increase:flags=area,crop={w}:{h},fps={FPS},format=rgb24"
+    cmd = ["ffmpeg", "-v", "error", "-i", str(REAL / name), "-t", "1.2", "-an", "-vf", vf, "-f", "rawvideo", "-"]
+    got = subprocess.run(cmd, capture_output=True, check=True).stdout
+    return np.frombuffer(got, np.uint8).reshape(-1, h, w, 3)
+
+
+def _drawn(c: Clip, w: int, h: int) -> np.ndarray:
+    """One still, wider than the frame: soft shapes, or a crowd of small hard ones."""
+    import cv2
+
+    g = np.random.default_rng(c.seed)
+    low = 30 + 110 * (c.seed % 2)
+    pic = cv2.resize(g.integers(low, low + 80, (6, 9, 3)).astype(np.uint8), (w, h), interpolation=cv2.INTER_CUBIC)
+    if c.ground == "busy":
+        for _ in range(900):
+            x, y, r = int(g.integers(0, w)), int(g.integers(0, h)), int(g.integers(3, h // 22))
+            shade = tuple(int(v) for v in g.integers(20, 235, 3))
+            if g.random() < 0.5:
+                cv2.rectangle(pic, (x, y), (x + r, y + int(g.integers(3, h // 12))), shade, -1)
+            else:
+                cv2.line(pic, (x, y), (x + 3 * r - h // 12, y + 2 * r), shade, int(g.integers(1, 6)), cv2.LINE_AA)
+        pic = cv2.GaussianBlur(pic, (0, 0), 1.2)
+    return pic
+
+
+def grounds(c: Clip):
+    """The frames without words."""
+    w, h = c.size
+    n = round(c.seconds * FPS)
+    if c.ground.startswith("#"):
+        one = np.full((h, w, 3), rgb(c.ground), np.uint8)
+        yield from (one for _ in range(n))
+    elif c.ground in ("soft", "busy"):
+        big = _drawn(c, w + 80, h + 80)
+        for f in range(n):
+            dx, dy = int(40 + 38 * np.sin(f / FPS * 0.9)), int(40 + 30 * np.cos(f / FPS * 0.7))
+            yield big[dy : dy + h, dx : dx + w]
+    else:
+        real = _real(c.ground, w, h)
+        for f in range(n):  # there and back again, so that it never jumps
+            k = f % (2 * len(real) - 2)
+            yield real[k if k < len(real) else 2 * len(real) - 2 - k]
+
+
+# ------------------------------------------------------------------------------------------------ the words
+@lru_cache(maxsize=256)
+def _px(file: Path, cap: float) -> int:
+    f = ImageFont.truetype(str(file), 1000)
+    top, bottom = f.getbbox("H", anchor="ls")[1], f.getbbox("H", anchor="ls")[3]
+    return max(6, round(cap * 1000 / (bottom - top)))
+
+
+def phrases(c: Clip) -> list[tuple[float, float, list[str]]]:
+    """(from, to, words) of each caption, as wide as fits the picture."""
+    said = (SAYS_HELD if c.says else SAYS_TUNE)[:]
+    random.Random(c.seed).shuffle(said)
+    f = ImageFont.truetype(str(c.font.file), _px(c.font.file, c.cap * c.size[1]))
+    out = []
+    for k in range(int(c.seconds / 2.4)):
+        words = (said[k % len(said)].upper() if c.upper else said[k % len(said)]).split()
+        while f.getlength(" ".join(words)) > 0.88 * c.size[0]:
+            words.pop()
+        out.append((2.4 * k + 0.12, 2.4 * k + 2.24, words))
+    return out
+
+
+def _spoken(p: tuple[float, float, list[str]], t: float) -> int:
+    return min(len(p[2]) - 1, int((t - p[0]) / ((p[1] - p[0]) / len(p[2]))))
+
+
+def _pillow(c: Clip):
+    """The frames with words drawn by Pillow."""
+    w, h = c.size
+    px = _px(c.font.file, c.cap * h)
+    font, cap = ImageFont.truetype(str(c.font.file), px), c.cap * h
+    all_, kept = phrases(c), {}
+
+    def layer(k: int, said: int) -> np.ndarray:
+        words = all_[k][2]
+        gap, x = font.getlength(" "), (w - font.getlength(" ".join(words))) / 2
+        im = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        d = ImageDraw.Draw(im)
+        if c.box:
+            wide = font.getlength(" ".join(words))
+            around = (x - 0.6 * cap, c.y * h - 1.7 * cap, x + wide + 0.6 * cap, c.y * h + 0.7 * cap)
+            d.rectangle(around, fill=(0, 0, 0, round(255 * c.box)))
+        for q, t in enumerate(words):
+            colour = c.accent if c.accent and q == said else c.ink
+            edge = {"stroke_width": round(c.outline * cap), "stroke_fill": (10, 10, 10, 255)} if c.outline else {}
+            d.text((x, c.y * h), t, font=font, fill=(*rgb(colour), 255), anchor="ls", **edge)
+            x += font.getlength(t) + gap
+        return np.asarray(im)
+
+    for f, pic in enumerate(grounds(c)):
+        t = f / FPS
+        k = next((k for k, p in enumerate(all_) if p[0] <= t < p[1]), None)
+        if k is None:
+            yield pic
+            continue
+        said = _spoken(all_[k], t) if c.accent else 0
+        if (k, said) not in kept:
+            kept[k, said] = layer(k, said)
+        lay, u = kept[k, said], 1.0 if c.entrance == "none" else min(1.0, (t - all_[k][0] + 1 / FPS) / 0.28)
+        if u < 1 and c.entrance == "rise":
+            lay = np.roll(lay, round(0.9 * cap * (1 - u)), axis=0)
+        if u < 1 and c.entrance == "pop":
+            s, cx, cy = 0.6 + 0.4 * u, w / 2, c.y * h
+            back = (1 / s, 0, cx - cx / s, 0, 1 / s, cy - cy / s)
+            lay = np.asarray(Image.fromarray(lay).transform((w, h), Image.Transform.AFFINE, back, Image.Resampling.BILINEAR))
+            u = 1.0
+        a0, a1 = max(0, int(c.y * h - 4 * cap)), min(h, int(c.y * h + 3 * cap))
+        out = pic.copy()
+        alpha = lay[a0:a1, :, 3:].astype(np.float32) / 255 * u
+        out[a0:a1] = (out[a0:a1] * (1 - alpha) + lay[a0:a1, :, :3] * alpha + 0.5).astype(np.uint8)
+        yield out
+
+
+def _ass(c: Clip) -> str:
+    """The words as a subtitle file, for libass."""
+    w, h = c.size
+    cap = c.cap * h
+    # libass counts a font's whole cell where Pillow counts its em
+    f = ImageFont.truetype(str(c.font.file), 1000)
+    size = _px(c.font.file, cap) * sum(f.getmetrics()) / 1000
+
+    def col(x: str, a: float = 1.0) -> str:
+        r, g, b = rgb(x)
+        return f"&H{round(255 * (1 - a)):02X}{b:02X}{g:02X}{r:02X}"
+
+    def at(t: float) -> str:
+        return f"0:00:{t:05.2f}"
+
+    below = f.getmetrics()[1] / sum(f.getmetrics()) * size  # from the baseline to the bottom of the cell
+    edge = (3, 0.45 * cap, "#000000", c.box) if c.box else (1, c.outline * cap, "#0a0a0a", 1.0)
+    style = f"Style: D,{c.font.family},{size:.2f},{col(c.ink)},{col(c.ink)},{col(edge[2], edge[3])},{col('#000000', 0)},{-1 if c.font.heavy else 0},0,0,0,100,100,0,0,{edge[0]},{edge[1]:.2f},0,2,0,0,0,1"  # fmt: skip
+    x, y = w / 2, c.y * h + below
+    way = {
+        "none": rf"\pos({x},{y:.1f})", "fade": rf"\pos({x},{y:.1f})\fad(280,0)", "rise": rf"\move({x},{y + 0.9 * cap:.1f},{x},{y:.1f},0,280)\fad(280,0)",
+        "pop": rf"\pos({x},{y:.1f})\fscx60\fscy60\t(0,280,\fscx100\fscy100)",
+    }[c.entrance]  # fmt: skip
+    rows = []
+    for a, b, words in phrases(c):
+        if not c.accent:
+            rows.append(f"Dialogue: 0,{at(a)},{at(b)},D,,0,0,0,,{{{way}}}{' '.join(words)}")
+            continue
+        each = (b - a) / len(words)
+        for k in range(len(words)):
+            r = "".join(
+                f"{{\\1c{col(c.accent if q == k else c.ink)[:2] + col(c.accent if q == k else c.ink)[4:]}&}}{t} "
+                for q, t in enumerate(words)
+            )
+            how = way if k == 0 or c.entrance == "none" else rf"\pos({x},{y:.1f})"
+            rows.append(f"Dialogue: 0,{at(a + k * each)},{at(a + (k + 1) * each)},D,,0,0,0,,{{{how}}}{r.strip()}")
+    head = f"[Script Info]\nScriptType: v4.00+\nPlayResX: {w}\nPlayResY: {h}\nScaledBorderAndShadow: yes\nWrapStyle: 2\n\n[V4+ Styles]\n"
+    fields = "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
+    events = "\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+    return head + fields + style + events + "\n".join(rows) + "\n"
+
+
+def make(c: Clip, folder: Path) -> Path:
+    """The clip as a file; made once per folder."""
+    said = repr(sorted((k, str(v)) for k, v in asdict(c).items())) + str(VERSION)
+    out = folder / f"{c.name}-{hashlib.sha256(said.encode()).hexdigest()[:10]}.mp4"
+    if out.is_file():
+        return out
+    folder.mkdir(parents=True, exist_ok=True)
+    w, h = c.size
+    vf, sub = [], out.with_suffix(".ass")
+    if c.maker == "libass":
+        sub.write_text(_ass(c), encoding="utf-8")
+        vf.append(f"ass={sub}:fontsdir={c.font.file.parent}")
+    if c.soft < 1:
+        vf += [f"scale={round(w * c.soft / 2) * 2}:{round(h * c.soft / 2) * 2}"]
+        if c.maker == "pillow":  # a blurry copy; the other stays a small one
+            vf += [f"scale={w}:{h}:flags=bilinear"]
+    vf += ["scale=out_color_matrix=bt709"]
+    part = out.with_suffix(f".{os.getpid()}.part.mp4")
+    cmd = ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}", "-r", str(FPS), "-i", "-"]
+    cmd += ["-vf", ",".join(vf), "-colorspace", "bt709", "-c:v", "libx264", "-preset", "veryfast", "-threads", "2"]
+    cmd += ["-crf", "32" if c.soft < 1 else "20", "-pix_fmt", "yuv420p", str(part)]
+    p = subprocess.Popen(cmd, stdin=subprocess.PIPE)
+    assert p.stdin
+    for pic in _pillow(c) if c.maker == "pillow" else grounds(c):
+        p.stdin.write(np.ascontiguousarray(pic).tobytes())
+    p.stdin.close()
+    if p.wait():
+        raise RuntimeError(f"{c.name}: ffmpeg could not make it")
+    part.replace(out)
+    sub.unlink(missing_ok=True)
+    return out
+
+
+# ------------------------------------------------------------------------------------------------ the two halves
+WIDE, UPRIGHT = (1280, 720), (720, 1280)
+
+
+def _half(name: str, seed: int, fonts: list[Font], inks: list[str], accents: list[str], flats: list[str], real: list[str], says: int) -> list[Clip]:  # fmt: skip
+    """24 clips by each program: every ground, then colours, edges, sizes and entrances dealt out by a fixed shuffle."""
+    g, out = random.Random(seed), []
+    places = [*flats, "soft", "soft", "busy", "busy", *real]
+    for maker in ("pillow", "libass"):
+        there = [f for f in fonts if f.file.is_file()]
+        for k in range(24):
+            font, size = there[k % len(there)], UPRIGHT if k % 3 == 2 else WIDE
+            edge = ("outline", "bare", "box", "outline")[k % 4]
+            cap = g.choice((0.034, 0.042, 0.05, 0.062)) * (0.62 if size == UPRIGHT else 1.0)
+            ground = places[(k * 5 + (3 if maker == "libass" else 0)) % len(places)]
+            ink = g.choice(inks)
+            # words nobody could read are no test: without an edge, ink and ground are far apart
+            if edge == "bare" and ground.startswith("#") and _far(ink, ground) < 110:
+                edge = "outline"
+            while _near(accent := g.choice(accents), ink):
+                pass
+            if edge != "box" and not ground.startswith("#"):
+                edge = "outline" if edge == "bare" and ground != "soft" else edge
+            dark = sum(rgb(ink)) < 300
+            out.append(Clip(
+                name=f"{name}-{maker}-{k:02d}", maker=maker, font=font, says=says, cap=cap, ink=ink if not (dark and edge != "bare") else "#ffffff",
+                accent=accent if k % 2 else "", upper=k % 5 == 1, y=g.choice((0.14, 0.5, 0.7, 0.86, 0.9)),
+                outline=g.choice((0.08, 0.12)) if edge == "outline" else 0.0, box=g.choice((0.6, 0.8, 1.0)) if edge == "box" else 0.0,
+                entrance=("none", "none", "fade", "pop", "rise")[g.randrange(5)], size=size, ground=ground, seed=seed * 100 + k,
+                soft=1.0 if k % 6 != 4 else (0.5, 0.33)[k // 6 % 2],
+            ))  # fmt: skip
+    return out
+
+
+def _near(a: str, b: str) -> bool:
+    """Two colours a viewer could take for one: no test for a second colour."""
+    from rushes.look.read import apart
+
+    return apart(rgb(a), rgb(b)) < 40
+
+
+def _far(a: str, b: str) -> float:
+    return abs(sum(w * (x - y) for w, x, y in zip((0.299, 0.587, 0.114), rgb(a), rgb(b))))
+
+
+TUNE = _half(
+    "tune", 1, FONTS_TUNE, ["#ffffff", "#ffffff", "#fff3d6", "#ffe14a", "#101010"], ["#ffd400", "#39ff14", "#ff5a5a", "#7ce0ff"],
+    ["#101418", "#3c4650", "#808080", "#a0a0a0", "#c8c8c8", "#6a8caf", "#efe9dc"], ["rocket-stand.webm", "spacewalk-600.webm", "engine.mp4"], 0,
+)  # fmt: skip
+HELD = _half(
+    "held", 2, FONTS_HELD, ["#ffffff", "#ffffff", "#f2f2f2", "#a8ff9e", "#1a2340"], ["#ff9a1f", "#00e5a8", "#ff4fd8", "#ffee00"],
+    ["#20242c", "#5b5b5b", "#707070", "#969696", "#b4b0a8", "#cfa27a", "#88b088", "#f4f4f4"], ["rocket-frost.webm", "spacewalk-1800.webm", "spacewalk-1200.webm", "weld-90.webm"], 1,
+)  # fmt: skip
+
+
+# ------------------------------------------------------------------------------------------------ right or wrong
+def judge(c: Clip, v: dict) -> dict[str, tuple[bool, float, object, object]]:
+    """For each reading: (right, how sure, what was read, what it is)."""
+    from rushes.look import read as R
+
+    out: dict[str, tuple[bool, float, object, object]] = {}
+
+    def is_(name: str, ok, truth) -> None:
+        if name in v:
+            out[name] = (bool(ok(v[name]["value"])), v[name]["sure"], v[name]["value"], truth)
+
+    def colour(truth: str):
+        return lambda x: bool(x) == bool(truth) and (not truth or R.apart(R.rgb_of(x), R.rgb_of(truth)) < 14)
+
+    is_("text.kind", lambda x: x == "captions", "captions")
+    if v["text.kind"]["value"] == "none":
+        return out
+    f = c.font
+    is_("text.serif", lambda x: x == f.serif, f.serif)
+    is_("text.bold", lambda x: x == f.bold, f.bold)
+    is_("text.narrow", lambda x: x == f.narrow, f.narrow)
+    is_("text.upper", lambda x: x == c.upper, c.upper)
+    is_("text.size", lambda x: abs(x / c.cap - 1) <= 0.15, c.cap)
+    is_("text.y", lambda x: abs(x - c.y) <= 0.02, c.y)
+    is_("text.side", lambda x: x == "middle", "middle")
+    is_("text.lines", lambda x: x == 1, 1)
+    is_("text.entrance", lambda x: x == c.entrance, c.entrance)
+    is_("text.outline", lambda x: bool(x) == bool(c.outline), c.outline)
+    is_("text.box", lambda x: abs(x - c.box) <= 0.2, c.box)
+    is_("colour.ink", colour(c.ink), c.ink)
+    is_("colour.accent", colour(c.accent), c.accent)
+    is_("colour.job", lambda x: x == ("spoken" if c.accent else "none"), "spoken" if c.accent else "none")
+    if c.ground.startswith("#") and not c.box:
+        is_("colour.ground", colour(c.ground), c.ground)
+    return out
+
+
+def folder() -> Path:
+    return Path(os.environ.get("RUSHES_LOOK_SET") or Path(tempfile.gettempdir()) / "rushes-look-set")
+
+
+def _one(c: Clip) -> tuple[Clip, dict]:
+    import cv2
+
+    from rushes.look import read as R
+
+    cv2.setNumThreads(1)
+    return c, judge(c, R.read(make(c, folder()))["values"])
+
+
+def measure(clips: list[Clip], workers: int = 4) -> list[tuple[Clip, dict]]:
+    from concurrent.futures import ProcessPoolExecutor
+
+    # fresh workers: a copy of a process that has used cv2's threads can wait for them for ever
+    with ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context("spawn")) as pool:
+        return list(pool.map(_one, clips))
+
+
+def table(got: list[tuple[Clip, dict]]) -> dict[str, tuple[int, int, int, int]]:
+    """Per reading: (clips, right, sure, right among the sure ones)."""
+    out: dict[str, tuple[int, int, int, int]] = {}
+    for name in dict.fromkeys(k for _, r in got for k in r):
+        rows = [r[name] for _, r in got if name in r]
+        sure = [x for x in rows if x[1] >= SURE]
+        out[name] = (len(rows), sum(x[0] for x in rows), len(sure), sum(x[0] for x in sure))
+    return out
+
+
+def text(t: dict[str, tuple[int, int, int, int]]) -> str:
+    rows = ["| Reading | Clips | Right | Said to be sure | Right when sure |", "|---|---|---|---|---|"]
+    rows += [
+        f"| {k} | {n} | {100 * r / n:.0f} % | {100 * s / n:.0f} % | {f'{100 * q / s:.0f} %' if s else '-'} |"
+        for k, (n, r, s, q) in t.items()
+    ]
+    return "\n".join(rows)
+
+
+def main(argv: list[str]) -> None:
+    halves = {"tune": TUNE, "held": HELD}
+    for name in [a for a in argv if a in halves] or list(halves):
+        got = measure(halves[name])
+        print(f"\n{name}: {len(got)} clips\n{text(table(got))}")
+        if "-v" in argv:
+            for c, r in got:
+                bad = [f"{k}={x[2]!r} ({x[3]!r}, {round(100 * x[1])} %)" for k, x in r.items() if not x[0] and x[1] >= SURE]
+                if bad:
+                    print(f"  {c.name} {c.font.file.stem} {c.ground} soft={c.soft} {c.size[0]}x{c.size[1]}: {'; '.join(bad)}")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
