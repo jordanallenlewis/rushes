@@ -415,7 +415,7 @@
   .fit { display: grid; grid-template-columns: min(100cqw - 340px, (100cqh - 40px) * var(--ratio, 1.78)) minmax(300px, 1fr); gap: var(--s-8); height: 100cqh; }
   .watch { display: flex; flex-direction: column; gap: var(--s-4); min-width: 0; min-height: 0; }
   .screen-wrap { flex: 1; display: grid; place-items: center start; min-height: 0; container-type: size; }
-  .screen { width: min(100cqw, 100cqh * var(--ratio, 1.78)); border-radius: var(--r-lg); overflow: hidden; background: black; cursor: pointer; }
+  .screen { width: min(100cqw, 100cqh * var(--ratio, 1.78)); border-radius: var(--r-lg); overflow: hidden; isolation: isolate; background: black; cursor: pointer; } /* isolate: the player's layers stay under every dialog */
   .stand { width: min(100cqw, 100cqh * 1.78); aspect-ratio: 16 / 9; border-radius: var(--r-lg); }
   .controls { display: flex; align-items: center; gap: var(--s-4); }
   .play { min-width: 92px; }
