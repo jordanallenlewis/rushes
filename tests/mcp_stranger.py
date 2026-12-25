@@ -68,7 +68,8 @@ class Stranger:
                 if name == "text" and self.wish:
                     args["text"], self.wish = self.wish, None
                 elif name == "note":
-                    args["note"] = "I looked at it."
+                    unseen = "not seen a picture" in s["why"]
+                    args["note"] = "I read its decisions and saw no picture of it." if unseen else "I looked at it."
             if set(s.get("fill", [])) <= set(args):
                 return s["tool"], args
         raise Lost(f"nothing it can do among {steps}")

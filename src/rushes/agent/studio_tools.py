@@ -510,8 +510,8 @@ COVERS: dict[str, str] = {
     "GET /api/takes/{take}/qa": "rushes_qa_result",
     "GET /api/takes/{take}/data/{name}": _PAGE,
     "GET /api/takes/{take}/outputs": "rushes_project",
-    "GET /api/takes/{take}/frames": "rushes_look",
-    "GET /api/takes/{take}/compare": "rushes_look",
+    "GET /api/takes/{take}/frames": "pictures a step shows while it works, for the page; rushes_look shows what it made",
+    "GET /api/takes/{take}/compare": "one step before and after, for the page to slide between; rushes_look shows both videos",
     "GET /api/profiles": "rushes_styles",
     "GET /api/profiles/{profile}/explain": "rushes_styles",
     "GET /api/profiles/{profile}/history": "rushes_styles",
@@ -632,27 +632,35 @@ BOARD: dict[str, tuple[str, ...]] = {
 }  # fmt: skip
 
 
+# What a person has to do themselves, one by one: a new action beside them needs its own reason.
+COVERS |= {
+    **dict.fromkeys(("GET /api/ai", "POST /api/ai/signin", "POST /api/ai/test", "POST /api/ai/choose"), _SIGN_IN),
+    **dict.fromkeys(
+        (
+            "POST /api/workers", "POST /api/workers/search", "GET /api/workers/{worker}/readiness",
+            "GET /api/sharing", "POST /api/sharing", "POST /api/sharing/code", "POST /api/sharing/copies/clear",
+            "POST /api/sharing/preparation", "POST /api/sharing/pairs/{pair}/remove", "POST /api/sharing/pairs/{pair}/answer",
+            *(f"POST /api/workers/{{worker}}/{a}" for a in ("readiness", "name", "both", "test", "device", "remove")),
+        ),
+        _PAIR,
+    ),
+    **dict.fromkeys(
+        (
+            *(f"{m} /api/{p}" for m in ("GET", "POST") for p in ("going", "hardware", "setup", "setup/tools", "telemetry", "updates")),
+            "GET /api/hardware/live", "POST /api/hardware/release", "POST /api/setup/check", "GET /api/telemetry/report",
+            "POST /api/updates/check",
+        ),
+        _HOUSE,
+    ),
+    **dict.fromkeys(
+        ("GET /api/studio/shown", "POST /api/studio/shown", "POST /api/studio/choices"), "what the page itself remembers for the person"
+    ),
+    **dict.fromkeys(("POST /api/profile/preview", "GET /api/profile/preview/{id}"), _PAGE),
+}  # fmt: skip
+
+
 def coverage(method: str, path: str) -> str | None:
     """The tool for an action of the studio or the reason there is none; None: nobody has decided."""
-    if got := COVERS.get(f"{method} {path}"):
-        return got
-    for start, why in _REASONS:
-        if path == start or path.startswith(start + "/"):
-            return why
-    return None
-
-
-# What a person has to do themselves, and what only serves the page, by the beginning of the path.
-_REASONS = (
-    ("/api/ai", _SIGN_IN),
-    ("/api/sharing", _PAIR),
-    ("/api/workers", _PAIR),
-    ("/api/going", _HOUSE),
-    ("/api/hardware", _HOUSE),
-    ("/api/setup", _HOUSE),
-    ("/api/telemetry", _HOUSE),
-    ("/api/updates", _HOUSE),
-    ("/api/studio", "what the page itself remembers for the person"),
-    ("/api/profile/preview", _PAGE),
-    ("/media", _PAGE),
-)
+    if method == "GET" and path.startswith("/media/"):
+        return _PAGE
+    return COVERS.get(f"{method} {path}")

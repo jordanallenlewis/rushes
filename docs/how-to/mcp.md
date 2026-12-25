@@ -91,10 +91,10 @@ Every MCP client that starts a local server needs the same three things: the com
 ## Make a video
 
 Ask for the whole thing in one sentence, for example "Make a two-minute video from the recordings in `clips/harbour`. Show me
-the storyboard first." These are the steps the agent takes:
+the storyboard first."
 
 Every answer ends with `next`: what to do now, as a call with its arguments. An agent that knows nothing else about Rushes
-gets from an empty folder to the finished video by following it, and a mistake leads back on the way ([below](#what-an-answer-holds)).
+gets from an empty folder to the finished video by following it, and a mistake leads back on the way ([below](#what-an-answer-holds)). These are the steps:
 
 1. `rushes_project` with `new`, then `add` for the recordings. They are copied; yours stay where they are.
 2. `rushes_storyboard_make`, then `rushes_storyboard` to read it: each part with its words, length, reason and pictures.
@@ -126,8 +126,8 @@ Every tool answers with the same JSON envelope as the command line, plus `next`:
 | `fill` | Arguments of this call the agent has to choose, such as the words of a change. |
 | `ask_person` | Only the person can go on: a sign-off they keep, a missing program, or the video is ready. |
 
-`next` allows nothing: every call is checked when it is made. `error.fix` and the warnings name tools, never terminal
-commands. When the same call fails the same way three times, `next` sends the agent to the person.
+`next` allows nothing: every call is checked when it is made. `error.fix` and the warnings name tools; what
+takes a terminal is marked as something to ask the person for. When the same call fails the same way three times, `next` sends the agent to the person.
 
 | Mistake | What the agent gets |
 |---|---|

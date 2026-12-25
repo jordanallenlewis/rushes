@@ -488,7 +488,7 @@ def _run_child(
             err = RushesError(
                 "stage_failed",
                 f"`rushes {' '.join(argv)}` did not finish within {limit:g} s and was stopped",
-                fix="raise RUSHES_AGENT_TOOL_TIMEOUT, or run fewer stages per call (from/to/only)",
+                fix="start it with background, which has no such limit, or run fewer stages per call (from, to, only)",
             )
             return envelope(argv[0], False, {}, err)
     except BaseException:
@@ -505,7 +505,7 @@ def _run_child(
     err = RushesError(
         "internal",
         f"`rushes {' '.join(argv)}` exited {p.returncode} without a JSON envelope",
-        fix="run the command by hand to see its log",
+        fix="try it once more; if it stays, tell the person",
     )
     return envelope(argv[0], False, {}, err)
 

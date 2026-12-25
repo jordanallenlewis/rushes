@@ -181,6 +181,8 @@ def call_text(tool: str, args: dict) -> str:
     return f"{tool} {json.dumps(args, ensure_ascii=False)}" if args else tool
 
 
+FOR_THEM = "that is for the person: ask them"
+_THEIRS = re.compile(r"\b(?:by hand|yourself|terminal)\b|\bRUSHES_[A-Z]")  # what takes a keyboard on this computer
 ONLY_THE_PERSON = "only the person can run this: ask them"
 
 
@@ -214,6 +216,8 @@ def plain(text: str, own: dict | None = None, take: str = "") -> str:
         at = m.end()
     out.append(_options(text[at:]))
     said = "".join(out)
+    if _THEIRS.search(text) and not asked:
+        said += f" ({FOR_THEM})"
     return said.replace(f" ({ONLY_THE_PERSON})", "") if asked else said
 
 

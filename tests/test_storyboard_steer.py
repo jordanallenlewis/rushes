@@ -65,6 +65,9 @@ def test_parts_move_leave_and_come_back(it):
     assert [p["id"] for p in it.view()["parts"]] == [E, D, A, C]
     it.do({"do": "move", "part": D, "after": A})
     assert [p["id"] for p in it.view()["parts"]] == [E, A, D, C]
+    it.do({"do": "move", "part": E, "to": "last"})
+    assert [p["id"] for p in it.view()["parts"]] == [A, D, C, E]
+    it.do({"do": "move", "part": E, "to": "first"})
     it.do({"do": "move", "part": C, "before": E})
     assert [p["id"] for p in it.view()["parts"]] == [C, E, A, D]
 

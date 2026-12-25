@@ -61,11 +61,12 @@ def ask(what: str) -> dict:
 class Memory:
     """What one connection did: enough to not send it round in a circle."""
 
-    waits_for_guide: dict[str, tuple[str, dict]] = field(default_factory=dict)  # guide -> the call that needs it
+    waits_for_guide: dict[str, dict] = field(default_factory=dict)  # guide -> the call that needs it
     run_args: dict[str, dict] = field(default_factory=dict)  # project -> how it was run last
     looked: dict[str, str] = field(default_factory=dict)  # project -> the draft that was looked at
     blind: set[str] = field(default_factory=set)  # projects whose draft came without its pictures
     answered: set[tuple[str, str]] = field(default_factory=set)  # (project, question): offered once is enough
+    broken: list[str] = field(default_factory=list)  # answers this module could not read (a fault of its own; the tests look)
     waits: Counter = field(default_factory=Counter)  # project -> how often it was busy with somebody else's run
     failures: Counter = field(default_factory=Counter)
 
@@ -88,12 +89,13 @@ class Guide:
         self._unseen = tool == "rushes_look" and any("stay on this computer" in str(w) for w in env.get("warnings") or [])
         try:
             got = self._after(tool, args, env)
-        except Exception:  # noqa: BLE001 - the answer itself is there; the way on is then the general one
+        except Exception as e:  # noqa: BLE001 - the answer itself is there; the way on is then the general one
+            self.memory.broken.append(f"{tool}: {e!r}")
             got = []
         got = got or self._somewhere(args)
         if not env.get("ok") and (got[0].get("tool"), got[0].get("args")) == (tool, args) and "fill" not in got[0]:
             got = [ask("This cannot be read or done as it is: tell the person what error.message says."), *got[1:]]
-        return self._with_guide(got)[:5] if "tool" in got[0] else got[:5]
+        return self._with_guide(got)[:6]
 
     def _after(self, tool: str, args: dict, env: dict) -> list[dict]:
         if tool in BACKGROUND and "job" in (env.get("data") or {}):
@@ -114,20 +116,21 @@ class Guide:
             self.memory.answered = {(p, q) for p, q in self.memory.answered if p != self._key(args)}
 
     def _with_guide(self, steps: list[dict]) -> list[dict]:
-        """A step that needs a guide nobody has read yet comes after the reading."""
-        steps = [steps[0], *(self._guided(s) for s in steps[1:])]
-        first = steps[0]
-        task = required_guide(first["tool"], first["args"]) if "tool" in first else None
+        """The first call that needs a guide nobody has read yet comes after the reading, also behind a question to the
+        person: what they answer is then done with it."""
+        i = next((i for i, s in enumerate(steps) if "tool" in s), None)
+        task = required_guide(steps[i]["tool"], steps[i]["args"]) if i is not None else None
         part = self.unread(task) if task else None
-        if not task or part is None:
-            return steps
-        self.memory.waits_for_guide[task] = (first["tool"], first["args"])
-        read = step(
-            "rushes_guide",
-            {"task": task, "skill": part},
-            f"{first['tool']} needs this guide first. Read on until its next is null.",
-        )
-        return [read, *steps]
+        if i is None or task is None or part is None:
+            return [*steps[: (i or 0) + 1], *(self._guided(s) for s in steps[(i or 0) + 1 :])]
+        self.memory.waits_for_guide[task] = steps[i]
+        why = f"{steps[i]['tool']} needs this guide first. Read on until its next is null."
+        return [
+            *steps[:i],
+            step("rushes_guide", {"task": task, "skill": part}, why),
+            steps[i],
+            *map(self._guided, steps[i + 1 :]),
+        ]
 
     def _guided(self, s: dict) -> dict:
         """A step that is not the first says itself that it needs a guide."""
@@ -647,7 +650,7 @@ class Guide:
         if d.get("next"):
             return [step("rushes_guide", {"task": d["task"], "skill": d["next"]}, "The next part of this guide.")]
         if waits := self.memory.waits_for_guide.pop(d["task"], None):
-            return [step(waits[0], waits[1], "The guide is read. Now do this.")]
+            return [{**waits, "why": f"The guide is read. Now do this: {waits['why']}"}]
         return self._somewhere()
 
     def done_doctor(self, args: dict, d: dict) -> list[dict]:

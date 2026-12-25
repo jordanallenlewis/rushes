@@ -80,7 +80,7 @@ _DECISION_ID = re.compile(r"((?:drop:|keep:)?[a-z][a-z_-]*):[0-9a-f]{10,12}(?:-\
 _ID_FIELDS = frozenset({"id", "ref", "source", "decisions"})
 _ENTRY_FIELDS = frozenset({"entry", "ops", "history", "op", "undo", "redo"})
 # What the storyboard and its history call a change of one part: "beats/beat:8437217701/keep". Only this exact form.
-_PART_ENTRY = re.compile(r"(?:(?:beats|order)/)?beat:[0-9a-f]{10}(?:/(?:keep|start|end|camera|seen))?")
+_PART_ENTRY = re.compile(r"(?:(?:beats|order)/)?beat:[0-9a-f]{10}(?:/(?:keep|start|end|camera|seen|type@[0-9]{1,8}))?")
 _ENV_LOCK = threading.Lock()
 
 

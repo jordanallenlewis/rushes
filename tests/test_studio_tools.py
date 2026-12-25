@@ -177,6 +177,72 @@ def test_every_field_of_an_action_is_accounted_for():
             assert arg in schemas[tool] if tool in schemas else len(said.split()) > 3, (k, field, said)
 
 
+def test_every_choice_of_an_action_is_one_of_the_tools():
+    """A new value of a field that is there (another action on the history, another verdict) is noticed as well."""
+    import yaml
+
+    from rushes.artifacts import SCHEMA_DIR
+
+    schemas = {t["name"]: t["inputSchema"]["properties"] for t in tools.tool_table()}
+    doc = yaml.safe_load((Path(__file__).parents[1] / "docs/reference/serve-api.yaml").read_text(encoding="utf-8"))
+
+    def body(path: str) -> dict:
+        def fields(one: dict) -> dict:
+            if "$ref" in one:
+                one = doc["components"]["schemas"][one["$ref"].rpartition("/")[2]]
+            own = dict(one.get("properties", {}))
+            for k in ("allOf", "oneOf", "anyOf"):
+                for x in one.get(k, []):
+                    own |= fields(x)
+            return own
+
+        return fields(doc["paths"][path]["post"]["requestBody"]["content"]["application/json"]["schema"])
+
+    steps = set(body("/api/takes/{take}/edits")["action"]["enum"])
+    assert steps == set(schemas["rushes_edits"]["action"]["enum"]) - {"list", "compare"}
+    run = body("/api/takes/{take}/run")
+    assert set(run["tier"]["enum"]) == set(schemas["rushes_run"]["tier"]["enum"])
+    assert run["storyboard"]["enum"] == ["ask", "auto"]  # hands_on is ask; an agent never asks for auto
+    assert set(body("/api/takes/{take}/thread")["mode"]["enum"]) == {"ask", "change", "undo"}  # FIELDS says who does which
+    assert set(body("/api/takes/{take}/feedback/apply")["action"]["enum"]) == {"apply", "undo"}
+    verdicts = json.loads((SCHEMA_DIR / "feedback.json").read_text(encoding="utf-8"))
+    one = verdicts["properties"]["decisions"]["items"]["properties"]["action"]["enum"]
+    assert set(one) == set(schemas["rushes_feedback"]["decisions"]["items"]["properties"]["action"]["enum"])
+
+
+@pytest.mark.parametrize("on", [False, True])
+def test_what_the_person_allows_reaches_the_session(tmp_path, monkeypatch, on):
+    """The options of rushes mcp are what the rights of the session are read from."""
+    import os
+
+    from rushes import agent_rights, hub
+    from rushes.agent import gate, mcp_server
+    from rushes.cli import main
+
+    keys = (agent_rights.ENV, gate.PICTURES_ENV, hub.GET_LEAVE)
+    for k in keys:
+        monkeypatch.setenv(k, "1")  # what the shell says does not count
+    seen = {}
+    monkeypatch.setattr(mcp_server, "serve", lambda _folder: seen.update({k: os.environ[k] for k in keys}))
+    given = ["--sign-off", "none", "--pictures", "--shared-styles"] if on else []
+    assert main(["mcp", "--root", str(tmp_path), *given]) == 0
+    assert [seen[k] for k in keys] == (["none", "1", "1"] if on else ["own", "0", "0"])
+
+
+def test_the_address_of_a_device_stays_here(monkeypatch, capsys):
+    from rushes import workers
+    from rushes.cli import main
+
+    monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
+    row = {"id": "w1", "name": "studio", "address": "worker.example:8790", "url": "http://worker.example:8790", "state": "ready",
+           "source": "manual", "both": False, "offer": "", "said": "", "why": ""}  # fmt: skip
+    monkeypatch.setattr(workers, "look_again", lambda: None)
+    monkeypatch.setattr(workers, "rows", lambda: [row])
+    assert main(["worker", "list", "--json"]) == 0
+    said = capsys.readouterr().out
+    assert "studio" in said and "worker.example" not in said
+
+
 def test_every_change_the_page_makes_on_a_storyboard_is_one_of_the_tools():
     from rushes.storyboard import edits, steer
 

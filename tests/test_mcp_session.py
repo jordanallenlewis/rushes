@@ -108,6 +108,10 @@ async def _a_whole_video(call: Client) -> None:
     assert len(after["versions"]) == len(first["versions"]) + 1
     compared = await call("rushes_versions", action="compare", versions=[1, 2], **take)
     assert compared
+    assert await call("rushes_versions", action="revert", versions=[1], **take)
+    back = await call("rushes_project", action="show", **take)
+    assert back["step"] == "done" and back["changes_waiting"] is None  # its video and its edits are there again
+    assert len((await call("rushes_versions", action="list", **take))["versions"]) == 3
 
 
 @pytest.mark.e2e

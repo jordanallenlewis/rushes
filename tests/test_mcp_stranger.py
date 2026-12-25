@@ -9,6 +9,8 @@ from pathlib import Path
 
 import pytest
 
+from rushes import media
+
 from .conftest import has_ffmpeg
 from .mcp_stranger import Stranger, connect
 from .test_agent import needs_mcp
@@ -55,6 +57,13 @@ def test_a_stranger_makes_the_example_into_a_signed_off_video_and_a_second_versi
     assert all(r["env"]["ok"] for r in log[0]), [r for r in log[0] if not r["env"]["ok"]]
     answers = [a["changes"] for t, a in calls if t == "rushes_storyboard_edit"]
     assert answers and {c["do"] for c in answers[0]} == {"answer"}  # it read the open questions and answered them
+    boards = [r["env"]["data"]["questions"] for r in log[0] if r["tool"] == "rushes_storyboard"]
+    assert boards[0] and not boards[-1]
+    notes = {signed["signoffs"][g]["note"] for g in ("look", "package")}
+    drafts = [r["pictures"] for r in log[0] if r["tool"] == "rushes_look" and r["args"].get("of") == "draft"]
+    assert all(drafts) or all("saw no picture" in n for n in notes)  # what it could not see it does not claim
+    lengths = [media.format_duration(media.probe(f), f) for f in (run / f"versions/{n}/out/master.mp4" for n in (1, 2))]
+    assert lengths[0] > 20 and 0.2 < lengths[0] - lengths[1] < 2  # one word shorter
     looks = [a.get("of") for t, a in calls if t == "rushes_look"]
     assert looks.count("draft") == 2 and "video" in looks  # it looked before it signed, both times
     said = [(run / f"versions/{n}/out/captions.srt").read_text().lower().replace("\n", " ") for n in (1, 2)]

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import signal
 
 import pytest
 
@@ -69,6 +70,7 @@ async def _mistakes(it: Clumsy) -> list[str]:  # noqa: PLR0915 - one story
     assert (await it.until(env["next"], "rushes_project"))["data"]["take"] == "harbour"
     env = await it.wrong("rushes_look", {"take": "harbour", "of": "everything"})
     assert "of" not in env["next"][0]["args"]
+    assert (await it.until(env["next"], "rushes_look", of="recording", file="take.mp4"))["data"]["pictures"]
     done.append("wrong argument")
 
     # 4 out of order: approve what was never made; the steps lead over making and reading it to the approval
@@ -87,7 +89,12 @@ async def _mistakes(it: Clumsy) -> list[str]:  # noqa: PLR0915 - one story
     leave = [{"do": "title", "text": "Never"}, {"do": "leave_out", "part": 99}]
     env = await it.wrong("rushes_storyboard_edit", {**take, "changes": leave})
     board = await it.until(env["next"], "rushes_storyboard")
-    assert board["data"]["title"] == "Another title" and [p["n"] for p in board["data"]["parts"]][0] == 1
+    parts = board["data"]["parts"]
+    assert board["data"]["title"] == "Another title" and [p["n"] for p in parts][0] == 1
+    leave = [{"do": "leave_out", "part": parts[-1]["n"]}]  # a number it has read this time
+    left = await it.call("rushes_storyboard_edit", {**take, "changes": leave})
+    assert left["data"]["parts"] == len(parts) - 1
+    await it.until(left["next"], "rushes_storyboard_approve")
     done.append("wrong part")
 
     # 7 out of order: a sign-off before anything ran
@@ -114,12 +121,18 @@ async def _mistakes(it: Clumsy) -> list[str]:  # noqa: PLR0915 - one story
             await anyio.sleep(0.2)
     env = await it.wrong("rushes_run", {**take, **CUT}, "locked")
     assert env["next"][0] == {**env["next"][0], "tool": "rushes_progress", "args": {"job": job, "wait": 50}}
+    if hasattr(signal, "SIGSTOP"):
+        held = await it.call("rushes_job", {"job": job, "do": "pause"})
+        assert held["data"]["state"] == "paused" and held["next"][0]["args"] == {"job": job, "do": "resume"}
+        await it.call("rushes_job", held["next"][0]["args"])
     stopped = await it.call("rushes_job", {"job": job, "do": "stop"})
     assert stopped["data"]["state"] == "stopped" and stopped["next"][0]["tool"] == "rushes_run"
     await it.wrong("rushes_job", {"job": job, "do": "pause"})
     env = await it.wrong("rushes_progress", {"job": "job-77"})
     assert (await it.until(env["next"], "rushes_progress"))["data"]["jobs"]
     assert (await it.call("rushes_run", {**take, **CUT}))["ok"]  # free again at once
+    assert (await it.call("rushes_run", {**take, "to": "scan", "hardware": "cpu"}))["ok"]
+    assert (await it.call("rushes_signoff", {**take, "action": "cut"}))["data"]["signed"] == "cut"  # what came too early in 7
     done.append("busy project, stopped run")
 
     # 10 a decision that is not there (its id has only digits), and one that changed since
@@ -144,12 +157,14 @@ async def _mistakes(it: Clumsy) -> list[str]:  # noqa: PLR0915 - one story
     env = await it.wrong("rushes_versions", {**take, "action": "revert", "versions": [7]})
     assert (await it.until(env["next"], "rushes_versions"))["ok"]
     env = await it.wrong("rushes_edits", {**take, "action": "undo", "what": ["feedface"]})
-    assert (await it.until(env["next"], "rushes_edits"))["data"]["changes"]
+    last = (await it.until(env["next"], "rushes_edits"))["data"]["undo"]
+    assert (await it.call("rushes_edits", {**take, "action": "undo", "what": [last]}))["data"]["changed"]
     env = await it.wrong("rushes_project", {**take, "action": "add", "file": ["../elsewhere.mp4"]})
     assert env["next"][0]["args"]["file"] == ["more.mp4"]  # what lies in the session folder
     assert (await it.until(env["next"], "rushes_project"))["data"]["added"] == ["more.mp4"]
     env = await it.wrong("rushes_run", {**take, **CUT, "set": ["cut.max_pause=0.6", "llm.provider=x"]})
     assert env["next"][0]["args"]["set"] == ["cut.max_pause=0.6"]
+    assert (await it.until(env["next"], "rushes_run"))["ok"]
     done += ["wrong version", "wrong change", "file outside", "setting of the person"]
     return done
 

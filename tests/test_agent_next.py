@@ -82,6 +82,8 @@ def test_every_fix_of_the_code_is_said_in_tools():
     for said, where in found.items():
         new = tool_words.plain(said, {"take": "harbour"})
         _no_command(new)
+        for word in ("by hand", "yourself", "in a terminal"):
+            assert word not in new or "the person" in new, (where, new)
         assert "eload the page" not in new and "--no-signoff" not in new, where
 
 
@@ -309,6 +311,59 @@ def test_a_step_before_its_inputs_says_to_run(tmp_path, monkeypatch, ways, tool)
     env = tools.call_tool(tool, args, root=tmp_path)
     assert env["error"]["kind"] == "usage" and "have not run" in env["error"]["message"]
     assert ways().after(tool, args, env)[0]["tool"] in ("rushes_storyboard_make", "rushes_run")
+
+
+REAL = {  # the part of each good answer that the next step is read from, as the commands give it
+    "rushes_projects": [({}, {"folder": "v", "takes": [{"take": "harbour", "recordings": 1, "projects": []}]}), ({}, {"folder": "v", "takes": []})],
+    "rushes_project": [
+        ({"take": "harbour", "action": "trash"}, {"trash": [{"trash_id": "t1", "name": "x", "take": "harbour"}]}),
+        ({"take": "harbour", "action": "delete"}, {}), ({"take": "harbour", "action": "hide"}, {}), ({"take": "harbour", "action": "show"}, {}),
+    ],
+    "rushes_storyboard": [
+        ({"take": "harbour"}, {"approval": {"state": s, "seen": "0123abcd"}, "questions": [{"id": "q", "ask": "?", "options": []}]})
+        for s in ("none", "approved", "changed")
+    ],
+    "rushes_storyboard_edit": [({"take": "harbour", "changes": [{"do": "brief", "text": "x"}]}, {"make_again": a}) for a in (True, False)],
+    "rushes_storyboard_approve": [({"take": "harbour", "action": "withdraw"}, {}), ({"take": "harbour", "seen": "0123abcd"}, {})],
+    "rushes_run": [({"take": "harbour"}, {"stages": {}}), ({"take": "harbour", "tier": "draft"}, {"tier": "draft"})],
+    "rushes_look": [({"take": "harbour"}, {"of": of}) for of in ("video", "draft", "storyboard", "recording", "thumbnails", "vertical")],
+    "rushes_qa_result": [({"take": "harbour"}, {"pass": p, "current": c, "failed": []}) for p in (True, False) for c in (True, False)],
+    "rushes_review_pack": [({"take": "harbour"}, {"cuts": []})],
+    "rushes_review": [({"take": "harbour"}, {})],
+    "rushes_feedback": [({"take": "harbour", "action": "show"}, {}), ({"take": "harbour", "decisions": [{"id": "cut:0", "action": "reject"}]}, {"decisions": [1]})],
+    "rushes_feedback_apply": [({"take": "harbour"}, {"edits_changed": True, "conflicts": [1]}), ({"take": "harbour", "dry_run": True}, {"conflicts": []})],
+    "rushes_say": [({"take": "harbour", "text": "x"}, {"reply": {"status": s}}) for s in ("applied", "noted")],
+    "rushes_edits": [({"take": "harbour", "action": "undo"}, {"ask": [{"op": "a"}]}), ({"take": "harbour", "action": "list"}, {"changes": [1]})],
+    "rushes_versions": [({"take": "harbour", "action": "list"}, {"versions": [{"n": 1}, {"n": 2}]}),
+                        ({"take": "harbour", "action": "compare", "versions": [1, 2]}, {}), ({"take": "harbour", "action": "revert", "versions": [1]}, {})],
+    "rushes_styles": [({"action": "list"}, [{"name": "vlog"}]), ({"action": "search"}, {"styles": [{"id": "a/b"}]}), ({"action": "look", "name": "a/b"}, {"id": "a/b"}),
+                      ({"action": "explain", "name": "vlog"}, [{"key": "x"}]), ({"action": "history", "name": "mine"}, {"versions": []})],
+    "rushes_style_new": [({"name": "mine"}, {})],
+    "rushes_style_change": [({"name": "mine", "text": "x"}, {"rows": []}), ({"name": "mine", "text": "x"}, {"rows": [1]}), ({"name": "mine", "restore": 1}, {})],
+    "rushes_style_get": [({"style": "a/b"}, {"profile": "b"})],
+    "rushes_storyboard_make": [({"take": "harbour"}, {})],
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("tool", sorted(set(tools.TOOLS)))
+def test_every_good_answer_is_understood(ways, tool):
+    """Nothing here falls back to the general step because the answer had another shape."""
+    for args, data in REAL.get(tool, [({"take": "harbour"} if "take" in SCHEMAS[tool]["properties"] else {}, {})]):
+        it = ways()
+        _can_be_called(it.after(tool, args, envelope(tool, True, data)))
+        assert not it.memory.broken, (args, data)
+
+
+def test_the_guide_comes_before_what_the_person_answers_with(ways, monkeypatch):
+    from rushes import project_desk
+
+    monkeypatch.setattr(project_desk, "show", lambda *a: _state(step="done"))
+    it = ways(unread="rushes")
+    asked, read, say, *_ = it.after("rushes_status", {"take": "harbour"}, envelope("x", True, {}))
+    assert "ask_person" in asked and read["args"] == {"task": "feedback", "skill": "rushes"} and say["tool"] == "rushes_say"
+    it.unread = lambda task: None
+    (back,) = it.after("rushes_guide", {"task": "feedback"}, envelope("g", True, {"task": "feedback", "next": None}))
+    assert back["tool"] == "rushes_say" and back["fill"] == ["text"]
 
 
 def test_the_open_questions_are_offered_once(ways):

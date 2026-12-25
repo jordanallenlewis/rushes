@@ -417,6 +417,14 @@ def test_an_id_the_agent_named_may_come_back_and_a_number_may_not(tmp_path, monk
     assert _withheld(_call(tmp_path, "rushes_feedback", **sent, action="save"), "phone")
 
 
+def test_a_change_of_large_words_is_not_a_phone_number():
+    from rushes.detect import scan_text
+
+    for name in ("beats/beat:8437217701/type@2400", "beat:8437217701/type@2400"):
+        assert not scan_text(gate.outgoing_text({"data": {"entry": name, name: 1}}), True, True, [])
+    assert scan_text(gate.outgoing_text({"data": {"entry": "beats/beat:8437217701/type@415-555-0132"}}), True, True, [])
+
+
 def test_the_name_of_a_storyboard_change_is_not_a_phone_number():
     """About one part in a hundred has a name of digits only; the undo of its change was withheld from the agent."""
     from rushes.detect import scan_text
