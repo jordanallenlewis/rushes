@@ -183,15 +183,40 @@ def _ink(k: Track) -> Rgb:
     return mean_colour([c.rgb for c in k.row.letters])
 
 
+def _blocks(tracks: list[Track]) -> list[list[Track]]:
+    """Rows close over each other that come and go at one time, two and more."""
+    left, out = list(tracks), []
+    while left:
+        block, more = [left.pop()], True
+        while more:
+            more = [
+                k
+                for k in left
+                for o in block
+                if abs(k.t0 - o.t0) <= 0.45
+                and abs(k.t1 - o.t1) <= 0.45
+                and 0.6 * min(k.row.cap, o.row.cap) <= abs(k.row.base - o.row.base) <= 2.6 * max(k.row.cap, o.row.cap)
+                and min(k.row.x1, o.row.x1) > max(k.row.x0, o.row.x0)
+            ][:1]
+            block += more
+            left = [k for k in left if not any(k is o for o in more)]
+        if len(block) > 1:
+            out.append(block)
+    return out
+
+
 def written(tracks: list[Track]) -> list[Track]:
     """The tracks that are writing. A busy picture is full of rows of three or four shapes; a line of words is worth many of
     those, and a short word beside it ("of", "to") has its colour. Where there are only short rows, they are words if they
     follow each other on one line in one colour, as captions of one word at a time do."""
     worth = {id(k): L.worth(k.row) for k in tracks}
     strong = [k for k in tracks if worth[id(k)] >= WORDS]
+    for block in _blocks([k for k in tracks if worth[id(k)] >= 1 and L.share(k.row) >= 0.75]):
+        if sum(worth[id(k)] for k in block) >= 1.2 * WORDS:  # short lines that come and go together, as large words do
+            strong += [k for k in block if not any(k is o for o in strong)]
     if strong:
         most = float(np.percentile([worth[id(k)] for k in strong], 75))
-        strong = [k for k in strong if worth[id(k)] >= 0.25 * most]
+        strong = [k for k in strong if worth[id(k)] >= min(0.25 * most, 1.0 if L.share(k.row) >= 0.75 else WORDS)]
         inks = {id(k): _ink(k) for k in strong}
 
         def beside(k: Track) -> bool:
@@ -208,10 +233,7 @@ def written(tracks: list[Track]) -> list[Track]:
                     return True
             return False
 
-        def neat(k: Track) -> bool:
-            return worth[id(k)] >= max(1.0, 0.4 * len(k.row.letters))
-
-        return [k for k in tracks if id(k) in inks or (neat(k) and beside(k))]
+        return [k for k in tracks if id(k) in inks or (worth[id(k)] >= 1 and L.share(k.row) >= 0.75 and beside(k))]
     some = [k for k in tracks if worth[id(k)] >= 1.2 and k.t1 - k.t0 < 2]
     best: list[Track] = []
     for k in some:
@@ -796,8 +818,9 @@ def _colours(out: dict, picked: list[Phrase], use: list[Phrase], large: bool, si
     behind = [a["behind"] for p in picked for a in p.around if a["behind"] is not None]
     back = mean_colour([behind[i] for i in clusters(behind)[0]]) if behind else None
     for g in groups[1:]:
-        if back is not None and _faded(mean_colour([all_[i][0] for i in g]), ink, back):
-            continue
+        mean = mean_colour([all_[i][0] for i in g])
+        if apart(mean, ink) <= NEAR or (back is not None and _faded(mean, ink, back)):
+            continue  # a shade of the ink, or ink on its way in
         if sum(bare[i] for i in g) > 0.5 * len(g):
             continue  # pieces of the picture that were taken for letters
         where = {all_[i][2] for i in g}

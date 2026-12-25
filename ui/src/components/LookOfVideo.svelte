@@ -105,7 +105,7 @@
   <header><h2 id="lk-title">Use the look of a video</h2><button class="btn icon ghost" aria-label="Close" onclick={onclose}><Icon name="x" /></button></header>
   {#if !read}
     <div class="body">
-      <p class="about">Choose one finished video whose look you like. Rushes reads it on the computer it runs on: letters, colours, where words stand, how they come in, pace and sound.</p>
+      <p class="about">Choose one finished video whose look you like. Rushes reads it on the computer it runs on: letters, colours, where words stand, how they come in, how the picture moves and changes, and sound.</p>
       {#if busy}
         <div class="wait" role="status">
           <p>{sent < 1 ? `Copying the video, ${Math.round(100 * sent)} %` : 'Reading the look. This can take a minute.'}</p>

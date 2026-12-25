@@ -196,7 +196,7 @@ def _is_ink(rgb: np.ndarray, a: Row, b: Row) -> bool:
     p, q = _clear(rgb, a), _clear(rgb, b)
     if (p < 0.6) != (q < 0.6):
         low, high, edged = (a, b, x) if p < 0.6 else (b, a, y)
-        if not (edged >= 0.85 and _share(low) > _share(high)):
+        if not (edged >= 0.85 and share(low) > share(high)):
             return high is a
     return _fits(a) * (0.25 + x) >= _fits(b) * (0.25 + y)
 
@@ -246,7 +246,8 @@ def _fits(r: Row) -> float:
     return (sum(good) / len(good)) ** 2 * sum(min(c.w, 0.9 * r.cap) for c, ok in zip(r.letters, good) if ok)
 
 
-def _share(r: Row) -> float:
+def share(r: Row) -> float:
+    """How many of its shapes stand and measure as letters do."""
     return sum(good := _good(r)) / len(good)
 
 

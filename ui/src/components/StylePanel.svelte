@@ -219,12 +219,13 @@
       {#if match.has_look}
         {#if look}
           <h3 id="sp-lookmatch">The look, against the video it comes from</h3>
-          <p class="score" data-testid="look-score">{look.score === null ? 'Could not be told' : `${look.score} / 100`}<small>{take}</small></p>
+          <p class="score" data-testid="look-score">{look.score === null ? 'No score' : `${look.score} / 100`}<small>{take}</small></p>
+          {#if look.score === null && look.why}<p class="note">{look.why}</p>{/if}
           <ul class="targets" aria-labelledby="sp-lookmatch">
             {#each look.parts as x (x.part)}
               <li class="look"><span class="what">{x.title}{#if x.on_purpose}<small>{x.why}</small>{/if}</span><span class="num">{x.on_purpose ? 'Not counted' : x.score === null ? 'Could not be told' : x.score}</span></li>
             {/each}
-            {#each look.kept.filter((k) => !look?.parts.some((x) => x.part === k.part)) as k (k.what)}<li class="look"><span class="what">{k.what}<small>{k.why}</small></span><span class="num">Not counted</span></li>{/each}
+            {#each look.kept.filter((k) => !look?.parts.some((x) => x.part === k.part)) as k (k.what)}<li class="look"><span class="what">{k.what}<small>{k.why}</small></span><span class="num">{k.unknown ? 'Could not be told' : 'Not counted'}</span></li>{/each}
           </ul>
         {:else}
           <div class="acts"><button class="btn" disabled={comparing} onclick={compareLook}>{comparing ? 'Reading the finished video…' : 'Compare the look'}</button></div>
