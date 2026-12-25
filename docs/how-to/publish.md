@@ -92,7 +92,7 @@ rushes publish my-take --profile talking-head --short 1
 Its title is the first sentence of the clip and its description the words of the clip. No thumbnail or caption file is
 sent. The number must be one of the clips in `out/shorts.json`.
 
-After a change to the edit, let the run go to its end first. With `--to qa` or `--only` the Shorts stay as they were, and
+After a change to the edit, let the run go to its end first. With `--to qa`, or `--only` with other steps, the Shorts stay as they were, and
 `rushes publish` does not notice: a sentence you took out would still be in them.
 
 ## What is refused

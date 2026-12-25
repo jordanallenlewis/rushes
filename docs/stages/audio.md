@@ -215,7 +215,8 @@ rushes run <take> --profile talking-head --set audio.chain='"simple"' --only aud
 rushes run <take> --profile talking-head --set audio.music=./bed.wav --set audio.music_duck_db=16 --only audio
 ```
 
-Changing an audio key re-runs `audio`, `sfx`, `render` and what follows them. `audio.music` is also read by the cut: when
+Changing an audio key re-runs `audio`, `sfx`, `render` and what follows them. `audio.music`, `audio.music_generate`,
+`audio.chain`, `audio.joins` and `audio.crossfade_ms` are also read by the cut: when
 the cut comes out different, everything after it runs too.
 
 ## How to update the tool

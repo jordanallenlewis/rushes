@@ -898,7 +898,7 @@ _STATED = tuple(
     re.compile(p, re.S)
     for p in (
         rf"{_KEY}{_NEAR}\((?:the\s+)?[Dd]efault(?:\s+is|:)?\s+{_VALUE}",  # `key` ... (default 5)
-        rf"{_KEY}[^`|]{{0,160}}?\b(?:The\s+|the\s+|[,;(]\s*)default\s+is\s+{_VALUE}",  # `key` ... The default is 5
+        rf"{_KEY}(?:[^`|]{{0,160}}?\.\s+The|{_NEAR}(?:\bthe|[,;(]))\s*default\s+is\s+{_VALUE}",  # `key` ... The default is 5
         rf"{_KEY}\s+is\s+{_VALUE}(?:\s+[a-z]+)?\s+by\s+default",  # `key` is 5 seconds by default
         rf"{_KEY}\s+defaults\s+to\s+{_VALUE}",
         rf"{_KEY}\s*(?:=|,|is)\s*{_VALUE}(?:\s+[a-z]+)?\s+(?:by\s+default|\(default\))",
@@ -910,11 +910,15 @@ _STATED = tuple(
 _UNITS = {"ms": 0.001, "mi": 60, "%": 0.01}
 
 
-def _forms(said: str, unit: str) -> set[str]:
-    """The number as told, and in the unit the profile may keep it in: 900 ms is 0.9, 60 % is 0.6 or 60."""
+def _forms(key: str, said: str, unit: str) -> set[str]:
+    """The number as told, or in the unit the profile keeps it in: 900 ms is 0.9 (but 900 for `fade_ms`), 60 % is 0.6 or 60."""
+    if m := re.fullmatch(r"(-?\d+(?:\.\d+)?)\s*([a-zA-Z%]+)", said):  # `0.9 s`, in one piece; `384k` stays as it is
+        return {said} | _forms(key, m[1], m[2])
     if not unit or not re.fullmatch(r"-?[\d.]+", said):
         return {said}
     unit = "ms" if unit.startswith(("ms", "milli")) else unit[:2]
+    if unit not in _UNITS or (unit == "ms" and key.endswith("_ms")):
+        return {said}
     return {str(round(float(said) * _UNITS[unit], 6))} | ({said} if unit == "%" else set())
 
 
@@ -940,11 +944,11 @@ def check_told_defaults(page: Page, root: Path) -> Iterator[Finding]:
             held = [
                 v.get(key) for name, v in _styles().items() if name == "base" or re.search(rf"(?<![\w-]){name}(?![\w-])", around)
             ]
-            if m["said"] in ("on", "off") and any(isinstance(v, (int, float)) and not isinstance(v, bool) for v in held):
-                continue  # which number is "off" stands in the page
+            if key == "moves.close_up" and m["said"] in ("on", "off"):
+                held = [v != 1 for v in held]  # a scale: 1 is off
             if m["said"] in ("on", "off"):  # in words: "auto" is on, "off" and none are off
-                held = [v if isinstance(v, bool) else v not in ("off", "none", "", 0, None) for v in held]
-            if not any(_same(form, v) for form in _forms(said, (m["unit"] or "").strip()) for v in held):
+                held = [v if isinstance(v, bool) or v == said else v not in ("off", "none", "", 0, None) for v in held]
+            if not any(_same(form, v) for form in _forms(key, said, (m["unit"] or "").strip()) for v in held):
                 no = page.prose[text.count("\n", 0, m.start())][0]
                 yield Finding(
                     page.name, no, "default", f"{key} is {json.dumps(_styles()['base'].get(key))}, the page says {said}"

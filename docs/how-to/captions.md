@@ -6,7 +6,7 @@ how to change their look and place, correct a word, turn them off, and find the 
 Try a setting with `--set` for one run. Keep it by putting it in
 [your own profile](first-run-profile.md#make-a-profile).
 
-A `[captions]` setting does not repeat the transcript, the cut or the voice. These steps run again:
+A `[captions]` setting on this page does not repeat the transcript, the cut or the voice. These steps run again:
 
 - the captions, the last render, the check and the Shorts;
 - when their size, their place or the room they need changes, or you turn them off, also everything that keeps clear of
@@ -15,7 +15,7 @@ A `[captions]` setting does not repeat the transcript, the cut or the voice. The
   person, the skin, the background blur, large words, the sound effects, the title text and the thumbnails.
 
 A corrected word in `[lint.proper]` or another language starts earlier, at the transcript. The accent colour also belongs to
-the cards, the title text and the thumbnails, so they are made again with it.
+the cards, the drawn scenes, the title text and the thumbnails, so they are made again with it.
 [What each edit makes again](../reference/edits.md) has the full list.
 
 ## Change the size and the look

@@ -125,6 +125,10 @@ def found(text: str, name: str = "docs/how-to/made-up.md") -> list[str]:
         ("`hardware.codec` is `av1` by default.", "1 default"),
         ("`render.audio_bitrate` is `1k` by default.", "1 default"),
         ("`cut.max_pause` (default 0.9 ms)", "1 default"),
+        ("`cut.max_pause` (default `5.9 s`)", "1 default"),
+        ("`cut.fade_ms` is 40 ms by default.", "1 default"),
+        ("`moves.close_up` is on by default.", "1 default"),
+        ("`cut.max_pause` is off by default.", "1 default"),
         ("`cut.max_pause` (default 0.9 minutes)", "1 default"),
         ("```bash\n(rushes explode)\n```", "2 command"),
         ("```bash\nls | xargs rushes explode\n```", "2 command"),
@@ -170,6 +174,8 @@ def test_a_wrong_page_is_found(text, kind):
         "`cut.max_pause` is the wait (default 900 ms). `picture.exposure` is on by default. `hardware.codec` is `h264` by default.",
         "`hardware.quality` sets the quality. The number of tries (default 3) is fixed. The font size default is 12.",
         "`moves.close_up` is off by default.",
+        "`audio.crossfade_ms` (default 10 ms). `cut.fade_ms` is 30 ms by default. `cut.max_pause` (default `0.9 s`).",
+        "`audio.target_lufs` (default `-14 LUFS`). `cut.max_pause` sets the wait. For the number of tries the default is 3.",
         "The list `a` holds a[0][1] and x[1][2].",
         "[the start](../README.md), [a part](../README.md#often-needed), [outside](https://example.com/gone)",
     ],
@@ -328,7 +334,7 @@ def test_no_page_promises_what_the_network_table_denies():
     """SECURITY.md lists what can use the network. A sentence that says nothing ever does is wrong."""
     absolute = re.compile(
         r"(everything|all of it) stays on (your|this|the) (machine|computer)|nothing (ever )?leaves (your|this|the) (machine|computer)"
-        r"|(is|are) never uploaded|never leaves? (your|this|the) (machine|computer)|`rushes run`[^.]{0,20} never (\w+ or )?downloads?"
+        r"|(is|are) never uploaded|never leaves? (your|(this|the) (machine|computer))|`rushes run`[^.]{0,20} never (\w+ or )?downloads?"
         r"|`rushes run` downloads (no model|nothing)|no cloud upload",
         re.I,
     )
