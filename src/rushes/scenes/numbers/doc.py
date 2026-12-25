@@ -122,6 +122,10 @@ class Series:
 
 def _columns(doc: dict, table: Table) -> tuple[str, list[str]]:
     kinds = {c: table.kind(c) for c in table.columns}
+    first, texts = table.columns[0], [c for c, k in kinds.items() if k == "text"]
+    ranks = first.strip().lower().strip("#.") in ("", "rank", "no", "nr", "id", "pos", "position", "place", "platz", "index")
+    if ranks and kinds[first] == "number" and texts and "x" not in doc and doc["kind"] not in PLACES:
+        doc = {**doc, "x": texts[0]}  # who is on a rank is what a bar is called
     x = doc.get("x") or next(
         (c for c in table.columns if c.strip().lower() in ("year", "date", "time", "month", "day")),
         next((c for c, k in kinds.items() if k == "date"), table.columns[0]),
@@ -420,22 +424,23 @@ def _keys(cell_: str) -> list[tuple[int, ...]]:
     """When a row could be that has no date Rushes knows: year, then month or half, in each order people write them."""
     year = _YEAR.search(cell_)
     rest = [int(v) for v in re.findall(r"\d+", _YEAR.sub(" ", cell_))]
-    word = next((k for w in re.findall(r"[A-Za-z]{3,}", cell_) if (k := month_of(w))), 0)
-    if year is None:
-        if not rest:
-            return []
+    word = next((k for w in re.findall(r"[^\W\d_]{3,}", cell_) if (k := month_of(w))), 0)
+    y = int(year[1]) if year else 0
+    if not year and rest and (word or len(rest) == 3 or re.match(r"FY", cell_, re.IGNORECASE)):  # Dec-20, 31/12/20, FY24
         rest, y = rest[:-1], rest[-1]
-    else:
-        y = int(year[1])
-    return [(y, word, *rest), (y, word, *reversed(rest))]
+    return [(y, word, *rest), (y, word, *reversed(rest))] if y or rest else []
 
 
 def backwards(cells: Sequence[str]) -> bool:
-    """Whether rows without a date Rushes knows run from new to old: FY2024, FY2023, or Dec-20, Nov-20."""
+    """Whether rows without a date Rushes knows run from new to old: FY2024, FY2023, or Dec-20, Nov-20. Rows in no order at all
+    are shown as they stand."""
     ways = [_keys(c) for c in cells]
     if len(cells) < 2 or not all(ways):
         return False
-    return not any(all(a[n] <= b[n] for a, b in zip(ways, ways[1:])) for n in (0, 1))
+    pairs = [[(a[n], b[n]) for a, b in zip(ways, ways[1:])] for n in (0, 1)]
+    if len(cells) == 2 and not any(w[0][0] for w in ways):  # Week 52 and Week 1
+        return False
+    return not any(all(a <= b for a, b in p) for p in pairs) and any(all(a >= b for a, b in p) for p in pairs)
 
 
 def average(s: Series, rows: Sequence[int]) -> float:

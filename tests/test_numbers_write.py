@@ -71,6 +71,16 @@ def test_where_the_source_ends_and_what_is_marked(text, source, marks, stretch):
 
 COUNTRY = b"country,GDP 2019,GDP 2020\nPeru,1.5,2.5\nGermany,3.5,4.5\nChad,0.5,0.2\n"
 SMALL = b"year,change,rain\n" + b"".join(b"%d,%d,%d\n" % (y, y % 7 + 1, (y * 5) % 11 + 1) for y in range(1960, 2025))
+MONTH = b"month,v\n" + b"".join(b"%d,%d.5\n" % (m, m + 1) for m in range(1, 13))
+SUDAN = b"country,v\nSudan,1.5\nSouth Sudan,2.5\nSouth Africa,3.5\n"
+ISO = b"month,v\n2021-05,1.5\n2021-06,2.5\n2021-07,3.5\n2021-08,3.5\n"
+DAYS = b"day,v\n2021-03-04,1.5\n2021-03-05,2.5\n2021-03-06,3.5\n2021-03-07,3.5\n"
+SEASONS = b"season,v\n2008-09,1.5\n2009-10,2.5\n2010-11,3.5\n2011-12,4.5\n"
+AVERAGE = b"year,average temperature\n2001,1.5\n2002,2.5\n"
+DENSITY = b"year,population,population density\n2001,5,1.5\n2002,6,2.5\n"
+TWO = b"year,UK,US\n2001,5,1.5\n2002,6,2.5\n"
+RANK = b"Rank,Country,People\n1,India,1400\n2,China,1300\n3,Peru,30\n"
+BACKWARDS = b"when,v\nFY2024,5\nFY2023,6\nFY2022,7\n"
 TEMPS = b"year,min temp,max temp\n2001,1,11\n2002,2,12\n2003,3,13\n"
 PEOPLE = b"year,births,deaths\n2001,10,7\n2002,12,8\n2003,11,9\n"
 QUAKES = b"year,lat,lon,mag,place\n1950,1,1,8.0,Assam\n1960,-39,-73,8.1,Valdivia\n1960,-38,-74,9.5,Concepcion\n1964,61,-147,9.2,Alaska\n"
@@ -86,6 +96,32 @@ QUAKES = b"year,lat,lon,mag,place\n1950,1,1,8.0,Assam\n1960,-39,-73,8.1,Valdivia
         (SMALL, "rain until 1990, source the town", {"to": "1990", "marks": []}),
         (SMALL, "rain of the last 10 years, source the town", {"from": "2015", "marks": []}),
         (SMALL, "the average change per year as bars, source the town", {"kind": "bars", "y": ["change"]}),
+        (SMALL, "rain as bars, mark the highest since 2000, source the town", {"from": "2000", "marks": ["2004"]}),
+        (SMALL, "rain as bars, source the town, until 1990", {"to": "1990", "source": "the town"}),
+        (SMALL, "rain as bars, source the town, the last 10 years", {"from": "2015", "source": "the town"}),
+        (SMALL, "rain as bars, source the town from 1990 to 2000", {"from": "1990", "to": "2000", "source": "the town"}),
+        (SMALL, "rain as bars, source the town - mark 1990", {"marks": ["1990"], "source": "the town"}),
+        (SMALL, "rain of the first 10 years, source the town", {"to": "1969", "marks": []}),
+        (SMALL, "rain in the 1990s, source the town", {"from": "1990", "to": "1999", "marks": []}),
+        (SMALL, "rain of the last twenty years, source the town", {"from": "2005", "marks": []}),
+        (SMALL, "rain of the last decade, source the town", {"from": "2015", "marks": []}),
+        (SMALL, "rain after 2000, source the town", {"from": "2001"}),
+        (SMALL, "rain before 1970, source the town", {"to": "1969"}),
+        (SMALL, 'rain as bars, mark 1990 as "a dry year", source the town', {"marks": ["1990"], "title": "Rain", "label": "a dry year"}),
+        (SMALL, "rain sources as bars, source the town", {"source": "the town"}),
+        (MONTH, "v as bars, mark the 2 highest, source the town", {"marks": ["12", "11"]}),
+        (MONTH, "v as bars with 1 decimal, source the town", {"marks": [], "decimals": 1}),
+        (SUDAN, "v as bars, mark South Sudan, source the town", {"marks": ["South Sudan"]}),
+        (ISO, "v as bars, mark 2021-06, source the town", {"marks": ["2021-06"]}),
+        (ISO, "v as bars since 2021-06, source the town", {"from": "2021-06"}),
+        (DAYS, "v as bars since 2021-03-05, mark 2021-03-06, source the town", {"from": "2021-03-05", "marks": ["2021-03-06"]}),
+        (SEASONS, "v as bars until 2010-11, mark 2009-10, source the town", {"to": "2010-11", "marks": ["2009-10"]}),
+        (AVERAGE, "show the average temperature, source the town", {"kind": "bars", "y": ["average temperature"]}),
+        (PEOPLE, "compare births and deaths, source the town", {"kind": "lines", "y": ["births", "deaths"]}),
+        (DENSITY, "population as bars, source the town", {"y": ["population"]}),
+        (DENSITY, "population density as bars, source the town", {"y": ["population density"]}),
+        (TWO, "show the UK, source the town", {"y": ["UK"]}),
+        (RANK, "people as bars, mark China, source the town", {"x": "Country", "marks": ["China"]}),
         (SMALL, "rain as bars, mark the most recent year, source the town", {"marks": ["2024"]}),
         (SMALL, "rain as bars, mark the two highest, source the town", {"marks": ["1960", "1971"]}),
         (TEMPS, "show the maximum temperature as bars, source the town", {"y": ["max temp"]}),
@@ -100,7 +136,12 @@ def test_what_is_asked_for_is_what_is_shown(raw, text, want):
     t, said = T.parse("a.csv", raw), timed(CASES["bars"]["text"])
     doc = write.by_rule(text, t, said)
     assert D.problems(doc, t, said) == [], doc
-    got = {**doc, "marks": [m["x"] for m in doc.get("marks", [])], "names": [m.get("name") for m in doc.get("marks", [])]}
+    got = {
+        **doc,
+        "label": doc.get("marks", [{}])[0].get("label"),
+        "marks": [m["x"] for m in doc.get("marks", [])],
+        "names": [m.get("name") for m in doc.get("marks", [])],
+    }
     assert {k: got.get(k) for k in want} == want
 
 
@@ -112,7 +153,13 @@ def test_what_is_asked_for_is_what_is_shown(raw, text, want):
         (COUNTRY, "GDP 2020 as bars, mark Atlantis, source the town", '"Atlantis" is no row'),
         (SMALL, "rain as bars, mark June, source the town", '"June" is no row'),
         (SMALL, "rain from 1900 to 1950, source the town", "no rows from 1900 to 1950"),
-        (SMALL, "rain as bars, mark the highest since 2000, source the town", "the stretch by itself"),
+        (SMALL, "change as bars, mark the biggest drop, source the town", "largest drop|largest"),
+        (SMALL, "rain, only 1990 and 2000, source the town", "was not understood"),
+        (SMALL, "the top 3 of rain, source the town", "was not understood"),
+        (SMALL, "rain of the last umpteen years, source the town", "was not understood"),
+        (COUNTRY, "GDP 2020 as bars without Chad, source the town", "was not understood"),
+        (PEOPLE, "births and deaths as bars, source the town", "ask for lines"),
+        (BACKWARDS, "v as bars, mark the last, source the town", "from new to old"),
         (SMALL, "rain as bars without 2020, source the town", "cannot be left out"),
         (SMALL, "rain as bars, do not mark 2020, source the town", "cannot be left out"),
         (SMALL, "rain from January 2021 to March 2022, source the town", "name the first and the last row"),

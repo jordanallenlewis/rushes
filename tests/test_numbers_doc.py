@@ -273,3 +273,12 @@ def test_the_average_of_three_and_four_tenths():
         "groups": [{"from": 1, "to": 2}, {"from": 3, "to": 4}],
     }
     assert [g["mean"] for g in D.resolve(doc, t).groups] == [1.65, 0.35]
+
+
+@pytest.mark.parametrize(
+    "cells",
+    [["08:00", "08:30", "09:00"], ["01/30", "01/31", "02/01"], ["Week 52", "Week 1"], ["Q1", "Q2", "Q3"], ["Round 1", "Round 2"]],
+)
+def test_rows_that_run_forward_are_fine(cells):
+    t = T.parse("a.csv", ("when;v\n" + "".join(f"{c};{k + 1}.5\n" for k, c in enumerate(cells))).encode())
+    assert D.problems({"kind": "lines", "file": "a.csv", "title": "x", "source": "nobody"}, t) == []

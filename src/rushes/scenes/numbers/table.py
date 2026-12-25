@@ -45,15 +45,15 @@ MONTHS = "January February March April May June July August September October No
 _SPACE = " \u00a0\u202f\u2009'\u2019"  # what stands between thousands besides a comma or a point
 _SIGN = "+\\-\u2212\u2013"
 _CELL = re.compile(
-    rf"(?P<sign>[{_SIGN}])?\s*(?P<before>[$\u20ac\u00a3\u00a5\u20b9])?\s*(?P<sign2>[{_SIGN}])?"
+    rf"(?P<sign>[{_SIGN}])?\s*(?P<before>(?:US|A|C|NZ|HK|R)?[$]|[\u20ac\u00a3\u00a5\u20b9]|(?:EUR|USD|GBP|CHF|JPY|SEK|NOK|DKK|PLN|CZK|HUF|INR|CNY)\s)?\s*(?P<sign2>[{_SIGN}])?"
     rf"(?P<body>\d(?:[\d.,{_SPACE}]*[\d.])?|[.,]\d+)(?P<exp>[eE][+-]?\d{{1,3}})?"
     r"(?P<unit>\s*(?:[%\u2030]|[$\u20ac\u00a3\u00a5\u20b9]|\u00b0\s?[A-Za-z]?|[^\W\d_]{1,12}\.?(?:/[^\W\d_]{1,6})?[\u00b2\u00b3]?))?"
 )
 _ISO = re.compile(r"(\d{4})-(\d{2})(?:-(\d{2})(?:[T ](\d{2}):(\d{2})(?::\d{2}(?:\.\d+)?)?Z?)?)?")
 _SEASON = re.compile(r"(\d{4})\s?[-/\u2013]\s?(\d{2}|\d{4})")
-_LOCAL = re.compile(r"(\d{1,2})([./])(\d{1,2})\2(\d{4})(?:[ T](\d{1,2}):(\d{2})(?::\d{2})?)?")
+_LOCAL = re.compile(r"(\d{1,2})([./-])(\d{1,2})\2(\d{4})(?:[ T](\d{1,2}):(\d{2})(?::\d{2})?)?")
 _MONTH = re.compile(r"(0?[1-9]|1[0-2])[./]((?:1[5-9]|20)\d\d)")
-_NAMED = re.compile(r"(?:(\d{1,2})\.?[ -])?([A-Za-z]{3,9})\.?[ -](?:(\d{1,2}),? )?(\d{4})")
+_NAMED = re.compile(r"(?:(\d{1,2})\.?[ -])?([^\W\d_]{3,10})\.?[ -](?:(\d{1,2}),? )?(\d{4})")
 _QUARTER = re.compile(r"(\d{4})[ -]?Q([1-4])|Q([1-4])[ -]?(\d{4})", re.IGNORECASE)
 _NINES = re.compile(r"[-\u2212](?:99+(?:[.,]9*0*)?|9[.,]99+0*)|999+(?:[.,]9*0*)?|99[.,]99+0*")  # how "not measured" is written
 _DAY_CODE = re.compile(r"(\d{1,2})[.,](\d{2})")  # 30.11 can be a day, 12.30 an hour
@@ -230,7 +230,7 @@ def cell(text: str) -> Cell | None:
     m = _CELL.fullmatch(text.strip())
     if (
         m is None
-        or any(c.isnumeric() for c in m["unit"] or "")
+        or any(c.isnumeric() and c not in "\u00b2\u00b3" for c in m["unit"] or "")
         or (m["sign"] and m["sign2"])
         or (m["before"] and m["unit"] and m["unit"].strip() in "$\u20ac\u00a3\u00a5\u20b9")
     ):
@@ -276,6 +276,10 @@ def _column(t: Table, name: str) -> Column:
             names=tuple(called.get(r, c) for r, c in enumerate(cells)), months=months,
         )  # fmt: skip
     got = {} if _codes([cells[r] for r in full]) else {r: c for r in full if (c := cell(cells[r]))}
+    if any(
+        month_of(u) or u in ("AM", "PM") for c in got.values() if (u := c.unit.strip(" .\u00a0")) and len(u) < 10 and u != "mag"
+    ):
+        got = {}  # 30 Jan and 10 AM are no numbers of anything
     units = {_points(c) for c in got.values()}
     where = name.strip().lower().startswith(("lat", "lon", "lng"))
     if got and (units <= {"N", "S"} or units <= {"E", "W"}) and (where or len(units) == 2):  # 78.6W lies west of Greenwich
@@ -434,19 +438,27 @@ def _dates(cells: Sequence[str]) -> tuple[list[float], list[str], bool] | None:
     at = [moment(c) for c in iso]
     if any(v is None for v in at):
         return None
-    return [v for v in at if v is not None], [day_of(c) for c in iso], all(len(c) == 7 for c in iso)
+    foreign = any((m := _NAMED.fullmatch(c)) and not any(n.lower().startswith(m[2].lower()[:4]) for n in MONTHS) for c in cells)
+    names = list(cells) if foreign else [day_of(c) for c in iso]  # mars 2021 stays as it is written
+    return [v for v in at if v is not None], names, all(len(c) == 7 for c in iso)
 
 
 def _padded(m: re.Match[str]) -> str:
     return f"{m[1]}-{int(m[2]):02d}" + (f"-{int(m[3]):02d}" if m[3] else "")
 
 
+_MONTHS_OF = (  # as they begin in German, French, Spanish, Italian, Portuguese, Dutch and Polish
+    "jan ene gen sty", "feb fév fev lut", "mar mär mrz maa", "apr avr abr kwi", "may mai mag mei maj", "jun jui giu cze", "jul lug lip",
+    "aug aoû aou ago sie", "sep set wrz", "oct okt out ott paź", "nov lis", "dec dez déc dic gru",
+)  # fmt: skip
+
+
 def month_of(said: str) -> int:
-    """March and Mar are the third month, and Sept the ninth."""
+    """March, Mar and mars are the third month, and Sept the ninth."""
     said = said.lower()
-    return next(
-        (k for k, n in enumerate(MONTHS, 1) if n.lower() == said or (len(said) in (3, 4) and n.lower().startswith(said))), 0
-    )
+    if said.startswith("juil"):
+        return 7
+    return next((k for k, starts in enumerate(_MONTHS_OF, 1) if said[:3] in starts.split()), 0) if 3 <= len(said) <= 11 else 0
 
 
 def moment(cell: str) -> float | None:
@@ -652,8 +664,11 @@ def _table(name: str, text: str, sha256: str) -> Table:
                 raise BadTable(f"Lines {at} and {body[0][0]} of {name} both look like names of columns. Leave one line of names")
     if all(cell(c) for c in head):
         raise BadTable(f"The first line of {name} has to name the columns")
-    for c in head:
-        if cell(c) and (not _year(c) or c is head[0]):
+    for n, c in enumerate(head):
+        if (got := cell(c)) and got.unit and n:  # 100m names a column, unless the cells below it are written so too
+            if not any((below := cell(r[n])) and below.unit.strip() == got.unit.strip() for _, r in body if n < len(r)):
+                continue
+        if got and (not _year(c) or n == 0):
             raise BadTable(f"{said(at, head)}, and has to name the columns. Is {c!r} a value? Then write the names above it")
     names: list[str] = []
     for n, c in enumerate(head):

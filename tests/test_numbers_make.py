@@ -104,3 +104,12 @@ def test_the_numbers_wait_for_their_word(tmp_path):
     on = [n["on"][0] for n in score["nodes"] if n["id"].startswith("bar")]
     assert on.count(0) == 22  # the first of them stand from the start: an axis alone says nothing
     assert min(f for f in on if f) == round(said * 30) - round(words[0].t0 * 30) == score["facts"][0]["f"]
+
+
+def test_a_file_that_changes_while_it_is_drawn(tmp_path, monkeypatch):
+    words, data = case("bars")
+    (s,), _ = plans(tmp_path, words, [w.t0 for w in words], row(words, data))
+    other = numbers.T.parse("temperature.csv", (tmp_path / "data" / "temperature.csv").read_bytes() + b"2026,1.1\n")
+    monkeypatch.setattr(numbers.T, "fresh", lambda take, name: other)
+    with pytest.raises(M.Refused, match="was changed just now"):
+        M.make(s, words, 30.0, 60.0, M.style_of({}), (1920, 1080), take=tmp_path)

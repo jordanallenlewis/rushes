@@ -76,7 +76,8 @@ rushes storyboard edit talks/climate --do '[{"do": "numbers", "part": 2, "file":
 ```
 
 Rules read the request: the kind of picture, the columns it names, the rows to point out (also "the highest" and "the last"), a stretch
-such as "1950 to 2025", "since 1950" or "the last 10 years", a title in quotes and the source. What it cannot find in the table it says. With an AI service in `[llm]` (a local model, an API or a signed-in
+such as "1950 to 2025", "since 1950", "in the 1990s" or "the last 10 years", a title in quotes and the source. A wish it does not understand is
+refused with these words, never left out in silence. With an AI service in `[llm]` (a local model, an API or a signed-in
 program) it writes a better document, which passes the same check; it can never name a source or a value. Without one, or
 with an answer that does not hold, the rules' document is used. The source has to be in your request, or in the file as a line `# source: ...`.
 
