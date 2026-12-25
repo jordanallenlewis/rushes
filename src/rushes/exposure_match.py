@@ -7,7 +7,10 @@ Invariants:
 - A view from a walking or handheld camera is no setup: sun and shade passing by are never matched. Test: tests/test_exposure_match.py::test_a_handheld_walk_keeps_its_light
 - A brighter correction never pushes skin or sky that still has detail to white, except a window that is white in the reference. Test: tests/test_exposure_match.py::test_a_match_stops_where_highlights_would_clip
 - A part that is an evenly dimmed copy of the same view is lifted all the way back, and no brighter than that view already is. Test: tests/test_exposure_match.py::test_an_evenly_dimmed_part_comes_all_the_way_back
-- What a correction brings near white loses its colour on the way there; below that every colour is kept to the code. Test: tests/test_light_match.py::test_near_white_loses_its_colour_softly_and_the_middle_keeps_it
+- Matching does no worse than it did before windows and people were told apart; where a measure is unsure, the old way counts. Test: tests/test_light_against_main.py::test_no_case_is_worse_than_before
+- Light over the end of the range takes its colour with it; below that every colour is kept to the code. Test: tests/test_light_match.py::test_near_white_loses_its_colour_softly_and_the_middle_keeps_it
+- White is what reaches the end in all three colours, and it comes down only where the reference shows one level for all of it. Test: tests/test_light_match.py::test_a_window_that_is_white_in_every_part_stays_white_and_the_blown_wall_is_named
+- A corrected frame keeps the tags of the frame it was. Test: tests/test_light_callers.py::test_a_corrected_frame_keeps_everything_else_it_carries
 - The room's light and tint come from the same places in every part: never from a window, nor from a place that is blown out in one of them. Test: tests/test_light_match.py::test_the_tint_of_the_room_is_measured_beside_the_window
 - The room says what the light did: another person in it is never matched to the one before. Test: tests/test_light_match.py::test_another_person_in_the_same_room_changes_nothing
 - How bright skin or a shirt is never decides which part leads, and a short part never overrules a much longer one. Test: tests/test_light_match.py::test_a_short_part_never_changes_a_much_longer_one
@@ -18,7 +21,6 @@ from __future__ import annotations
 
 import functools
 import math
-import re
 import tempfile
 from bisect import bisect_left
 from collections.abc import Callable, Iterable
@@ -36,10 +38,13 @@ from .util import any_of
 FIELDS = ("subject", "background", "u", "v", "clipped", "face", "surround", "headroom")
 # Percentiles of each pixel's brightest channel, in video-range codes: how the light is spread over the whole frame.
 SPREAD = (5, 20, 35, 50, 65, 80, 90, 98)
-# The window's level and tint (0: none), the lift in stops before anything but a window clips, and whether the room was
-# measured beside the windows (1) or on the whole side strips (0).
+# The level and tint of what is blown out in one part and not in another (0: nothing is), the lift in stops before anything
+# but a window clips, and whether the room was measured beside the windows (1) or on the whole side strips (0).
 # The darker and the brighter walls (0: not measured) tell whether the whole room changed by one factor.
-PLACES = ("window", "window_u", "window_v", "room", "beside", "walls_low", "walls_high")
+# The darkest tenth of what is blown out elsewhere, and its brightest level if white may come down to that: 0 where this
+# picture is that bright itself somewhere, or where a wall and a window are blown out elsewhere and differ here.
+# At last the level of the whole side strips, with every window in it.
+PLACES = ("window", "window_u", "window_v", "room", "beside", "walls_low", "walls_high", "window_low", "window_high", "strips")
 LEVELS = len(FIELDS) + len(SPREAD)
 TOLERANCE = np.array([12, 13, 6, 6])
 # What may stay between two matched parts without a word, in video-range codes: what the planner calls the same light,
@@ -48,33 +53,40 @@ STEP = {"subject": 18.0, "background": 13.0, "window": 13.0, "tint": 6.0}
 MOVING = 24  # codes from one end of a stretch to the other ...
 BLACK = 56  # ... that starts or ends under this level: a fade
 DIM_FACE = 40  # video-range codes above black
+NEARLY_BLOWN = 0.88  # of the range: from here on one of the three colours of a wall may have reached the end already
 OTHERS = 2  # of the eight levels of the spread that another person may change
 SOFT = 0.1  # of the range: how far below its white point a lifted picture starts to bend into white
-WHITE = 1.05  # the light that becomes white where no window says otherwise
+WHITE = 1.05  # the light that becomes white in a lifted picture
 IDENTITY = (0.0, 1.0, 0, 0, 1.0, WHITE)
 GRID = (18, 32)  # rows and columns of the small picture that finds the windows
-BLOWN = 245  # 8-bit luma
+BLOWN = 245  # 8-bit luma: what is measured there says nothing about the room
+TOP = 252  # 8-bit code: a place is white when every channel reaches it. A cream wall and a pale blue board are bright, not white.
+SPECKS = 0.0005  # of the picture: less than this is noise
 NEARLY = 0.8  # of the range: a window that reaches this with the gain of the room was as white as the other one
 OUTSHINES = 1.2  # a window is this much brighter than the room, also where it is not blown out
-FADE = (0.95, 0.99)  # of the range: colour goes from whole to none between these two levels of a corrected picture ...
-# ... where it is cool, or this weak, in 8-bit codes from grey: whole up to the first, not at all from the second. A strong
-# yellow can be that bright by itself. A strong blue cannot: there it is a sky whose blue outran the range.
-PALE = (14, 28)
+# How many 8-bit codes of U and V make blue and red reach the end of the range alone, per share of the range: 224 / 1.8556 and
+# 224 / 1.5748. Light over the end takes that much colour with it, as in the camera: a window that is white in the reference
+# comes back white, a sky or a mint window that is not keeps the colour it has there.
+OUTRUN = (120.7, 142.2)
+OWN = 3  # times as fast where the colour is blue or red itself: that one passed the end before the light did
+NEAR_WHITE = 0.95  # of the range: from here to white a tint for the room fades out, or it would tint what is white
+ALIKE = 0.35  # of the logarithm of light: two factors this close are one
 COOL = (1, -1)  # the side of grey on which U (blue) and V (green and cyan) are cool
 BLOCKS = 6  # stretches of one graph that are corrected by themselves; more of them share one, with what lies between
-FULL = 0.25  # stops: a smaller correction takes less colour, in quarters, so a ramp ends without a jump
-LOST = 250  # brightest channel (8 bit): a place that reaches this holds no detail. Never how bright a face or a shirt is: light
+LOST = 253  # brightest channel (8 bit): a place that reaches this holds no detail. Never how bright a face or a shirt is: light
 # skin and a white shirt are bright in a good exposure too.
+TOO_HIGH = 0.06  # added to the clipped share where skin is lost: just enough for ``_reference`` to look for a better one
 SKIN_LOST = 0.25  # of the face without detail: the exposure was too high, whatever the rest says
 NIGHT = 24  # video-range code: a picture darker than this is black, and no backdrop
 SMALL = 0.55  # of a tolerance: a difference of the room that is matched once there is anything to match
-STEADY = np.array([1.0, 0.55, 1.0, 1.0])  # of the tolerances: how far one held correction reaches along a ramp
+STEADY = np.array([1.0, 0.55, 1.0, 1.0, 1.0])  # of the tolerances: how far one held correction reaches along a ramp
 SHORTER = 2  # a look with less clipping is followed unless another one lasts more than this many times as long
 ALONE = 0.5  # the room moved less than this share of what the person's change would do to it: the light of the room is the same
 PLAIN = -1  # in place of a setup number: a backdrop without structure, which cannot tell one camera position from another
 FAINT = 1.0  # 8-bit codes: a backdrop with less structure than ``CLEAR`` founds no view, but above this it can belong to one
 CLEAR = 4.0
-DIMMED = 1.08  # a smaller even gain is inside the dead band of the planner; the curve handles it
+DIMMED = 1.15  # a smaller even gain is no fade; the curve handles it ...
+FAINTER = 1.065  # ... and this much less downwards, where the curve leaves more behind
 EVEN = 0.08  # how far the subject, the room and the spread may differ from one common gain
 SAME = float(
     TOLERANCE[0]
@@ -140,6 +152,7 @@ class _Places:
 
     def __init__(self, shape: tuple[int, int]) -> None:
         self.blown = np.zeros(shape, int)
+        self.white = np.zeros(shape, int)
         self.black = np.zeros(shape, int)
         self.seen = np.zeros(shape, int)  # samples in which the place is not blown out ...
         self.above = np.zeros(shape, int)  # ... and those of them in which it outshines the room
@@ -147,7 +160,8 @@ class _Places:
         self.body = np.zeros(shape, int)
         self.boxes = 0
 
-    def add(self, y: np.ndarray, box: list | None) -> None:
+    def add(self, cells: np.ndarray, box: list | None) -> None:
+        y = _luma(cells)
         if box is not None:
             self.boxes += 1
             self.person[_person(y.shape, box)] += 1
@@ -160,21 +174,27 @@ class _Places:
         self.black += black
         room = y[side & ~blown]
         self.blown += blown
+        self.white += cells.min(axis=2) >= TOP
         self.seen += ~blown
         if room.size:
             self.above += ~blown & (y >= OUTSHINES * np.median(room))
 
     def windows(self) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-        """(the places that are blown out, those of them that outshine the room in the other samples too, every place the
-        room is not measured on: also what is black in one part, or each part would be measured on places of its own, and
-        every place that shows something brighter than the room and is not the person: a blue sky is never all white).
-        Three samples or more, so no flash."""
+        """(the places that are blown out in one part and not in another, the windows: white, and outshining the room in the
+        other samples too, every place the room is not measured on: also what is black in one part, or each part would be
+        measured on places of its own, and every place that shows something brighter than the room and is not the person: a
+        blue sky is never all white). Three samples or more, so no flash."""
         lost = self.blown >= 3
         bright = (self.seen > 0) & (self.above > 0.9 * (self.seen + self.blown))  # a window that is never blown out
         nobody = self.person * 4 <= self.boxes  # a white shirt is no window
-        window = lost & nobody & (self.above * 2 >= self.seen)
+        window = (self.white >= 3) & nobody & (self.above * 2 >= self.seen)
         # A shirt goes on beside and under the part that tells the exposure; its brightness is no window's.
-        return lost & (self.body * 4 <= self.boxes), window, lost | bright | (self.black >= 3), window | (bright & nobody)
+        changes = lost & (self.seen >= 3)
+        # The rim of a place that is always blown out is half of it and half wall, and glows with the exposure.
+        rim = np.pad(lost & ~changes, 1)
+        rim = rim[1:-1, :-2] | rim[1:-1, 2:] | rim[:-2, 1:-1] | rim[2:, 1:-1]
+        changes &= ~rim & (self.body * 4 <= self.boxes)
+        return changes, window, lost | bright | (self.black >= 3), window | (bright & nobody)
 
 
 def _person(shape: tuple[int, int], box: list, whole: bool = False) -> tuple[slice, slice]:
@@ -197,12 +217,15 @@ def _beside(
     outside: np.ndarray,
     box: list | None,
     face_room: float,
+    white: float,
 ) -> float | None:
     """Measure the room of ``row`` again on the places that are the same in every part, and the places that are
-    blown out in one of them by themselves. Returns the clipped share without the windows, if there are any and
-    the exposure lost nothing beside them: a window is white in a good exposure too."""
+    blown out in one of them and not in another (``lost``) by themselves. Returns the clipped share, if there are
+    windows, without them, or without those that are white in every part where the exposure lost something beside them: a
+    window is white in a good exposure too. ``white``: the share of this picture
+    that is blown out."""
     y = _luma(cells)
-    extra = [0.0, 0.0, 0.0, row[1 + FIELDS.index("headroom")], 0.0, 0.0, 0.0]
+    extra = [0.0, 0.0, 0.0, row[1 + FIELDS.index("headroom")], *[0.0] * 5, row[2]]
     side = np.zeros_like(window)
     side[:, _side(y.shape[1])] = True
     walls = side & ~without
@@ -212,25 +235,28 @@ def _beside(
             row[1] = row[1 + FIELDS.index("face")] = row[1 + FIELDS.index("surround")] = level
         row[2] = level
         row[3], row[4] = (round(float(np.median((cells[..., c] - y)[walls])) * k, 3) for c, k in ((2, 0.473), (0, 0.558)))
-        extra[4:] = [1.0, *(16 + 219 * np.percentile(y[walls], (20, 90)) / 255)]
+        extra[4:7] = [1.0, *(16 + 219 * np.percentile(y[walls], (20, 90)) / 255)]
     if lost.any():  # also where the window is darker than the room for a while: evening, or a blind
         extra[0] = 16 + 219 * float(np.median(y[lost])) / 255
         extra[1], extra[2] = (float(np.median((cells[..., c] - y)[lost])) * k for c, k in ((2, 0.473), (0, 0.558)))
+        least, low, most = (16 + 219 * np.percentile(y[lost], (2, 10, 98)) / 255).tolist()
+        extra[7:9] = [low, most if most - least <= STEP["window"] and white <= SPECKS else 0.0]
     if window.any():
         rest = cells.copy()
         rest[window] = 255  # already white: no lift takes anything from it
         extra[3] = min(face_room, headroom(rest, y, None, _table()))
     row[1 + LEVELS :] = [round(v, 3) for v in extra]
-    gone = cells.max(axis=2) >= LOST
-    if not window.any() or (gone & ~outside).sum() > 0.05 * (~outside).sum():
+    if not window.any():
         return None
+    gone = cells.max(axis=2) >= LOST
+    over, skin = (gone & ~outside).sum() > 0.05 * (~outside).sum(), False
     if box is not None:
         x, top, bw, bh = (float(v) for v in box)
         h, w = y.shape
         face = gone[max(0, round(top * h)) : round((top + bh) * h), max(0, round(x * w)) : round((x + bw) * w)]
-        if face.size and face.mean() > SKIN_LOST:
-            return None
-    return round(float(((y >= 253) & ~window).mean()), 3)
+        skin = bool(face.size and face.mean() > SKIN_LOST)
+    # What is white in every part is so in this one too, whatever else is lost: it must not speak for another part.
+    return round(float(((y >= 253) & ~(window & ~lost if over or skin else window)).mean()) + TOO_HIGH * skin, 3)
 
 
 def _structure(y: np.ndarray) -> tuple[np.ndarray, float]:
@@ -323,7 +349,7 @@ def _still(features: np.ndarray, ids: list[int]) -> list[int]:
 def samples(frames: Iterable[np.ndarray], faces: list[dict], fps: float, offset: float) -> list[list[float]]:
     """Append a take-local setup number (zero for uncertain or moving views, ``PLAIN`` for a backdrop without structure)."""
     boxes = {round((r["t"] + offset) * fps): r["box"] for r in faces if r.get("box")}
-    features, strengths, out, face_rooms = [], [], [], []
+    features, strengths, out, face_rooms, whites = [], [], [], [], []
     size = (0, 0, 3)
     # Only missing detections need a second look. Bound RAM even for long gaps
     # and one-shot proxy iterators, retaining just the luma plane for those frames.
@@ -338,6 +364,7 @@ def samples(frames: Iterable[np.ndarray], faces: list[dict], fps: float, offset:
             strengths.append(strong)
             out.append([round(i / fps - offset, 5), *_measure(frame, y, boxes.get(i)), *[0.0] * len(PLACES)])
             face_rooms.append(face_headroom(frame, y, boxes.get(i), _table()))
+            whites.append(float((y >= BLOWN).mean()))
             cells = _cells(frame)
             size = cells.shape
             small.write(cells.tobytes())
@@ -358,11 +385,11 @@ def samples(frames: Iterable[np.ndarray], faces: list[dict], fps: float, offset:
 
         places: dict[int, _Places] = {}
         for i, setup, cells in pictures():
-            places.setdefault(setup, _Places(size[:2])).add(_luma(cells), boxes.get(i))
+            places.setdefault(setup, _Places(size[:2])).add(cells, boxes.get(i))
         found_windows = {setup: p.windows() for setup, p in places.items()}
         clipped = {}
         for i, setup, cells in pictures():
-            clipped[i] = _beside(out[i], cells, *found_windows[setup], boxes.get(i), face_rooms[i])
+            clipped[i] = _beside(out[i], cells, *found_windows[setup], boxes.get(i), face_rooms[i], whites[i])
         known: dict[int, list[int]] = {}
         for i, setup in enumerate(ids):
             if setup and i in boxes:
@@ -413,7 +440,7 @@ def _reference(values: np.ndarray, weights: np.ndarray) -> tuple[np.ndarray, str
     # a fade would lead, which nobody held.
     around = np.flatnonzero(np.max(abs(bins - bins[best[1]]), axis=1) <= 2)
     close = {int(k): np.max(abs(bins - bins[k]), axis=1) <= 1 for k in around}
-    centre = max(around, key=lambda k: (duration[close[int(k)]].sum(), duration[k]))
+    centre = max(around, key=lambda k: (duration[close[int(k)]].sum(), duration[k], k))  # the brighter of two
     near = close[int(centre)][inverse.ravel()]
     return np.median(values[near], axis=0), reason
 
@@ -451,6 +478,13 @@ def _sharp(trace: np.ndarray, duration: np.ndarray, tolerance: np.ndarray, secon
     return out
 
 
+def _light(rows: np.ndarray) -> np.ndarray:
+    """What tells a change of the light: the person, the room, its tint, and the whole side strips. A dark wall can move by
+    less than the limit while a bright picture on it or a window moves by more."""
+    strips = np.where(rows[..., LEVELS + PLACES.index("beside")] > 0.5, rows[..., LEVELS + PLACES.index("strips")], rows[..., 1])
+    return np.concatenate((rows[..., :4], strips[..., None]), axis=-1)
+
+
 def _correction(row: np.ndarray, ref: np.ndarray, strength: float, limit: float) -> tuple:
     if not strength:
         return IDENTITY
@@ -458,9 +492,7 @@ def _correction(row: np.ndarray, ref: np.ndarray, strength: float, limit: float)
     dy, db, du, dv = ref[:4] - row[:4]
     # Fit subject gain, then tilt the curve slightly if the background moved
     # differently. A delayed background must not undo the subject correction.
-    # The curve turns about the subject, so a room darker than the subject needs the other tilt.
-    side = float(np.clip((row[1] - y) / SAME, -1, 1))
-    gamma = 1 + strength * float(np.clip(side * (db - dy) / 260, -0.10, 0.10)) if limit else 1.0
+    gamma = 1 + strength * float(np.clip((db - dy) / 260, -0.10, 0.10)) if limit else 1.0
     target = y + dy * strength
     lo, hi = (-limit, limit) if 16 < y < 235 else (0.0, 0.0)
     for _ in range(14):
@@ -472,7 +504,7 @@ def _correction(row: np.ndarray, ref: np.ndarray, strength: float, limit: float)
     return (
         math.copysign(min(limit, round(abs(stops), 2)), stops),
         round(gamma * 200) / 200,
-        *_tint((du, dv), strength, _comparable(row, ref)),
+        *_tint((du, dv), strength),
         1.0,
         WHITE,
     )
@@ -483,10 +515,9 @@ def _comparable(row: np.ndarray, ref: np.ndarray) -> bool:
     return len(row) > LEVELS and bool(min(row[LEVELS + 4], ref[LEVELS + 4]) > 0.5)
 
 
-def _tint(delta: Iterable[float], strength: float, sure: bool) -> tuple[int, int]:
-    """The shift of the two colour channels: whole where the same places were compared, else held back, never over 5."""
-    share = strength * (1.0 if sure else 0.65)
-    u, v = (round(float(np.clip(d * share, -5, 5))) for d in delta)
+def _tint(delta: Iterable[float], strength: float) -> tuple[int, int]:
+    """The shift of the two colour channels: held back, because one shift is not the same for dark and bright, never over 5."""
+    u, v = (round(float(np.clip(d * strength * 0.65, -5, 5))) for d in delta)
     return u, v
 
 
@@ -494,6 +525,9 @@ def _person_alone(row: np.ndarray, ref: np.ndarray) -> bool:
     """Whether the person is brighter or darker than in ``ref`` and the room is not: another person, or a lamp on them.
     A change of exposure moves both by one factor, so the room says what the light did, and the person does not."""
     y, b = max(1.0, row[0] - 16), max(1.0, row[1] - 16)
+    strips = ref[LEVELS + PLACES.index("strips")] - row[LEVELS + PLACES.index("strips")] if _comparable(row, ref) else 0
+    if max(row[1], ref[1]) > 16 + 219 * NEARLY_BLOWN or (abs(strips) > TOLERANCE[1] and strips * (ref[0] - row[0]) > 0):
+        return False  # a room that is blown out hides its change, and a wall that is blown out in one part shows it
     if abs(ref[0] - row[0]) <= SAME or abs(ref[1] - row[1]) > TOLERANCE[1]:
         return False
     expected = min(219.0, b * max(1.0, ref[0] - 16) / y) - b
@@ -531,13 +565,40 @@ def _person_apart(row: np.ndarray, ref: np.ndarray) -> bool:
     return abs(16 + (row[0] - 16) * max(1.0, ref[1] - 16) / max(1.0, row[1] - 16) - ref[0]) > SAME
 
 
+def _person_blown(row: np.ndarray) -> bool:
+    k = FIELDS.index("face")
+    return bool(max(row[k : k + 2]) >= 16 + 219 * BLOWN / 255)
+
+
 def _clothes_too(row: np.ndarray, ref: np.ndarray) -> bool:
     """Whether face and clothes differ by one factor: light does that, another person rarely."""
     k = FIELDS.index("face")
+    face, clothes = (_factor(row[i], ref[i]) for i in (k, k + 1))
+    return _one_factor(face, clothes)
+
+
+def _factor(now: float, want: float) -> tuple[float, bool]:
+    """How far the light changed, as a logarithm, and whether that is only the least it did: one side is blown out."""
     # In light, not in codes: there one exposure is one factor for dark and bright alike.
-    now, want = (np.log(np.maximum(r[k : k + 2] - 16, 1.0) / 219 + 0.099) / 0.45 for r in (row, ref))
-    face, clothes = want - now
-    return bool(abs(face - clothes) < 0.35)
+    a, b = (math.log(max(y - 16, 1.0) / 219 + 0.099) / 0.45 for y in (now, want))
+    return b - a, max(now, want) >= 16 + 219 * BLOWN / 255
+
+
+def _one_factor(a: tuple[float, bool], b: tuple[float, bool]) -> bool:
+    if a[1] == b[1]:
+        return abs(a[0] - b[0]) < ALIKE
+    least, whole = (a[0], b[0]) if a[1] else (b[0], a[0])
+    return abs(least) < ALIKE or (least * whole > 0 and abs(least) < abs(whole) + ALIKE)
+
+
+def _wall_follows(after: dict, ref: dict) -> bool:
+    """Whether a plain wall changed by the factor of the person before it: light does that. Another wall leaves the person
+    as they were, and another person leaves the wall."""
+    wall, *person = (_factor(after[k], ref[k]) for k in ("background", "face", "surround"))
+    if all(p[1] for p in (wall, *person)):
+        return False
+    least = 0.5 * abs(wall[0])
+    return all(_one_factor(wall, p) and (p[1] or p[0] * wall[0] > 0 and abs(p[0]) >= least) for p in person)
 
 
 def _windows(row: np.ndarray, ref: np.ndarray) -> tuple[float, float] | None:
@@ -563,13 +624,13 @@ def _soft(z: np.ndarray, white: float) -> np.ndarray:
 
 
 def _even(x: np.ndarray, gain: float, bend: float, white: float) -> np.ndarray:
-    """One gain on the light. Up: softly into white. Down: what was white comes to ``white`` (1: it stays white), because
-    nobody knows how bright a blown out window was except the part where it is not."""
+    """One gain on the light. Up: softly into white. Down: what was white comes to ``white``, which is 1 (it stays white)
+    unless the reference shows how bright all of it is."""
     z = gain * x**bend
     if gain >= 1:
         return _soft(z, white)
     q = np.clip((x - 1 + SOFT) / SOFT, 0, 1)
-    return z + (max(gain, min(1.0, white)) - gain) * q * q
+    return z + (max(gain, min(1.0, white)) - gain) * q**4
 
 
 def _undim(row: np.ndarray, ref: np.ndarray, strength: float, limit: float, by_room: bool = False) -> tuple | None:
@@ -581,7 +642,8 @@ def _undim(row: np.ndarray, ref: np.ndarray, strength: float, limit: float, by_r
     ``by_room``: another person sits there, so the room is matched exactly, and where the person fills the spread it may
     differ."""
     sides = by_room and _comparable(row, ref)  # nobody sits at the walls, so they need no allowance
-    rest = slice(LEVELS + PLACES.index("walls_low"), LEVELS + len(PLACES)) if sides else slice(len(FIELDS), LEVELS)
+    walls = slice(LEVELS + PLACES.index("walls_low"), LEVELS + PLACES.index("walls_high") + 1)
+    rest = walls if sides else slice(len(FIELDS), LEVELS)
     now, want = (np.r_[r[1 if by_room else 0], r[1], r[rest]] - 16 for r in (row, ref))
     may = OTHERS if by_room and not sides else 0
     # Black stays black under any gain, and white in the reference says only "at least this bright".
@@ -592,46 +654,57 @@ def _undim(row: np.ndarray, ref: np.ndarray, strength: float, limit: float, by_r
     if not known[0] or known.sum() < 3:
         return None
     x, y = np.log(now[known] / 219), np.log(want[known] / 219)
-    bend = float(np.clip(np.polyfit(x, y, 1)[0], 0.9, 1.1)) if np.ptp(x) > 0.3 and not by_room else 1.0
-    # A few codes of a dark face are a large factor, so the brighter room says it better then.
-    by = 1 if now[0] < DIM_FACE and now[1] > now[0] and known[1] else 0
-    x, y = (np.log(v[by] / 219) for v in (now, want))
-    gain = math.exp(y - bend * x)
-    if max(gain, 1 / gain) < DIMMED or limit <= 0:
-        return None
+    wide = np.ptp(x) > 0.5
+    bend = float(np.clip(np.polyfit(x, y, 1)[0], 0.9, 1.1)) if wide and not by_room else 1.0
     share = np.maximum(now, 0) / 219
-    light = gain * share**bend
+    gain = math.exp(math.log(want[0] / 219) - bend * math.log(now[0] / 219))
+    # A few codes of a dark face are a large factor, and a blown out shirt says only "at least this bright": where the picture
+    # does not follow the person, its brightest level says it better, unless the room is close to the end of the range.
+    dim = now[0] < DIM_FACE and now[1] > now[0]
+    blown = not by_room and (_person_blown(row) or _person_blown(ref))
+    if (blown or by_room) and max(now[1], want[1]) > 219 * NEARLY_BLOWN:
+        return None
+    k = 1 + int(np.where(known[1:], now[1:], 0.0).argmax())
+    if known[1] and (blown or (dim and abs(219 * gain * share[k] ** bend - want[k]) > SAME / 2)):
+        gain = float(want[k] / 219 / (now[k] / 219) ** bend)
+    if max(gain, FAINTER / gain) < DIMMED or limit <= 0:
+        return None
+    if gain < 1 and not wide and not by_room:
+        return None  # levels this close to each other do not tell what becomes of the brighter ones
     slack = np.maximum(EVEN * want, SAME)
 
     def fits(lifted: np.ndarray) -> bool:
         off = (abs(lifted - want) > slack) & known
         return bool(off.sum() <= may and not off[-2:].any())  # never the brightest: a lamp that did not follow
 
+    light = gain * share**bend
     if not fits(219 * light):
         return None
     top = WHITE
-    windows = _windows(row, ref)
     if gain < 1:
-        blown = len(row) > LEVELS and row[LEVELS] >= 16 + 219 * BLOWN / 255 and ref[LEVELS] > 0
-        top = min(1.0, (ref[LEVELS] - 16) / 219) if blown else 1.0
+        # White says only "at least this bright". It comes down where the reference shows all of it at one level; a wall
+        # and a window that are both blown out, or white in the reference, leave it where it is.
+        high = ref[LEVELS + PLACES.index("window_high")] if len(row) > LEVELS and row[LEVELS] >= 16 + 219 * BLOWN / 255 else 0
+        top = min(1.0, (high - 16) / 219) if high else 1.0
         if not fits(219 * _even(share, gain, bend, top)):
             return None
-    elif windows:
-        # The camera, or the grade, cut the window off below white here. It becomes white, unless the room would change
-        # or it is so much darker that there is other light outside.
-        level = gain * ((windows[0] - 16) / 219) ** bend
-        if NEARLY <= level < WHITE and fits(219 * _soft(light, level)):
-            top = level
-    elif np.any((want - 219 * light)[white] > slack[white]):
+    elif not _windows(row, ref) and np.any((want - 219 * light)[white] > slack[white]):
         return None
     gain = min(max(gain, 2**-limit), 2**limit)
     gain, bend, top = 1 + (gain - 1) * strength, 1 + (bend - 1) * strength, WHITE + (top - WHITE) * strength
     # The same gain brings the colour back. Measured on the whole side strips, a tint of this part alone can be told only
     # where nothing in the reference is blown out: such areas look like any other wall in the faded part.
-    sure = _comparable(row, ref)
-    told = sure or want.max() < 219 * BLOWN / 255
-    tint = _tint(ref[2:4] - row[2:4] * gain if told else (0, 0), strength, sure)
+    told = _comparable(row, ref) or want.max() < 219 * BLOWN / 255
+    tint = _tint(ref[2:4] - row[2:4] * gain if told else (0, 0), strength)
     return (0.0, round(bend * 200) / 200, *tint, round(gain * 200) / 200, round(top * 100) / 100)
+
+
+def _left(row: np.ndarray, ref: np.ndarray, params: tuple) -> float:
+    """What a correction leaves between the two: the person, the whole side strips and the spread, in codes on average."""
+    ks = [0, LEVELS + PLACES.index("strips"), *range(len(FIELDS), LEVELS)]
+    pairs = [(_level(float(row[k]), params), float(ref[k])) for k in ks if row[k] < 232]
+    # White in the reference says only "at least this bright".
+    return sum(max(0.0, b - a) if b >= 232 else abs(a - b) for a, b in pairs) / max(1, len(pairs))
 
 
 def _full(params: tuple) -> tuple:
@@ -666,26 +739,34 @@ def _within(params: tuple, room: float) -> tuple:
     return params if stops <= max(0.0, room) else (max(0.0, math.floor(room * 100 + 1e-6) / 100), max(1.0, gamma), *rest)
 
 
-def _keeps(level: float, colour: float, amount: float, cool: int) -> float:
-    """The share of its colour a corrected level keeps (``_fade`` is the same rule as a filter)."""
-    q = min(1.0, max(0.0, ((level - 16) / 219 - FADE[0]) / (FADE[1] - FADE[0])))
-    weak = min(1.0, max(0.0, (PALE[1] - abs(colour)) / (PALE[1] - PALE[0])))
-    return 1 - amount * q * q * (3 - 2 * q) * (1.0 if colour * cool > 0 else weak)
+def _outrun(params: tuple) -> float:
+    """The tint of a correction as a share of the range (``OUTRUN``): what white must not get."""
+    return round(max(abs(d) / k for d, k in zip(params[2:4], OUTRUN, strict=True)), 5)
+
+
+def _over(level: float, params: tuple) -> float:
+    """The light at this level that goes over the end of the range and takes colour with it (``_mask`` in a filter)."""
+    stops, gamma, *_, even, white = _full(params)
+    x, gain = min(1.0, max(0.0, (level - 16) / 219)), even * 2**stops
+    z = gain * x**gamma if even != 1 and gain > 1 else x
+    lost = z - float(_soft(np.asarray(z), white)) if even != 1 and gain > 1 else 0.0
+    q = min(1.0, max(0.0, (z - NEAR_WHITE) / (1 - NEAR_WHITE)))
+    return lost + _outrun(params) * q * q * (3 - 2 * q)
 
 
 def _stats(row: np.ndarray, params: tuple = IDENTITY) -> dict:
     levels = dict(zip(FIELDS, row[: len(FIELDS)], strict=True))
     levels |= dict(zip(PLACES[:3], row[LEVELS : LEVELS + 3], strict=True)) if len(row) > LEVELS and row[LEVELS] else {}
+    over = {k: _over(levels[k], params) for k in ("background", "window") if k in levels}
     for key in ("subject", "face", "surround", "background", "window"):
         if key in levels:
             levels[key] = _level(levels[key], params)
     for level, *tint in (("background", "u", "v"), ("window", "window_u", "window_v")):
         if level not in levels:
             continue
-        for key, shift, cool in zip(tint, params[2:4], COOL, strict=True):
+        for key, shift, most in zip(tint, params[2:4], OUTRUN, strict=True):
             colour = levels[key] * params[4] + shift
-            keeps = 1.0 if tuple(params) == IDENTITY else _keeps(levels[level], colour, _amount(params), cool)
-            levels[key] = colour * keeps
+            levels[key] = math.copysign(max(0.0, abs(colour) - most * over[level] * (OWN if colour > 0 else 1)), colour)
     return {key: round(float(value), 3) for key, value in levels.items()}
 
 
@@ -838,12 +919,12 @@ def _plan_setup(
         rest, why = _reference(smooth[stays], duration[stays])
         if np.max(abs(rest[:4] - ref[:4]) / TOLERANCE) > 1:
             ref, reason = rest, why
-    trace, tolerance = smooth[:, :4], TOLERANCE
+    trace, tolerance = _light(smooth), np.r_[TOLERANCE, TOLERANCE[1]]
     # A turn of the head, a fade or a passing hand can shift a percentile
     # briefly. Require sustained evidence before fitting any ramps.
     sustained = False
     if ref is not None:
-        delta = abs(trace - ref[:4]) / TOLERANCE
+        delta = abs(trace - _light(ref)) / tolerance
         # Face-only changes need longer support than changes in the room.
         for signal, seconds in ((delta[:, 0], 3), (delta[:, 1:].max(axis=1), 2)):
             runs = np.flatnonzero(np.diff(np.r_[False, signal > 1, False])).reshape(-1, 2)
@@ -858,7 +939,7 @@ def _plan_setup(
             if duration[a:b].sum() >= JUMP_S - 1e-6 and any(lo < a and b < hi for lo, hi, _ in indices):
                 sustained = True
         # Two parts a little off to either side of the reference are far from each other.
-        sustained = sustained or bool(_sharp(trace[:, 1:], duration, TOLERANCE[1:], 2))
+        sustained = sustained or bool(_sharp(trace[:, 1:], duration, tolerance[1:], 2))
     outside = False  # the window alone changes: nothing to match, but to name
     if ref is not None and smooth[:, LEVELS].any():
         window = smooth[:, LEVELS : LEVELS + 3]
@@ -866,7 +947,7 @@ def _plan_setup(
         over = np.max(abs(window - ref[LEVELS : LEVELS + 3]) / limits, axis=1) > 1
         outside = any(over[a] and duration[a:b].sum() >= 2 - 1e-6 for a, b in _runs(over))
         if outside:
-            trace, tolerance = np.concatenate((trace, window), axis=1), np.r_[TOLERANCE, limits]
+            trace, tolerance = np.concatenate((trace, window), axis=1), np.r_[tolerance, limits]
     knots, sharp = [0], []
     if sustained or outside:
         # The person moves, so only the room and the window tell a small jump.
@@ -888,7 +969,7 @@ def _plan_setup(
     # differences beyond the dead band can switch auto into matching.
     groups = [[0]]
     for i in knots[1:]:
-        if np.max(abs(trace[i] - trace[groups[-1][0]])[:4] / (TOLERANCE * STEADY)) > 1 or i in sharp:
+        if np.max(abs(trace[i] - trace[groups[-1][0]])[:5] / (tolerance[:5] * STEADY)) > 1 or i in sharp:
             groups.append([])
         groups[-1].append(i)
     room = smooth[:, FIELDS.index("headroom")]
@@ -899,13 +980,17 @@ def _plan_setup(
         row = np.median(smooth[group[0] : group[-1] + 1], axis=0)
         match = False
         toward, undone = ref, None
+        most = float(room[group[0] : group[-1] + 1].min())
         if ref is not None and len(groups) > 1 and mode != "off":
             # A small face-only excursion at one knot can otherwise tilt minutes of steady light.
-            delta = abs(row[:4] - ref[:4]) / TOLERANCE
+            delta = abs(_light(row) - _light(ref)) / tolerance[:5]
             match = delta[0] > 1 or np.max(delta[1:]) > SMALL
         if match and ref is not None:
             # A faded part gets its exact opposite. The curve would leave the walls grey, or stop at them and the face dark.
             undone = _undim(row, ref, strength, limit)
+            curve = _within(_correction(row, ref, strength, limit), most)
+            if undone and _left(row, ref, undone) > _left(row, ref, curve) + 1:
+                undone = curve
             if not undone and _person_apart(row, ref):  # the room alone says what the light did
                 other = _someone_else(row, ref)
                 opposite = (ref[0] - row[0]) * (ref[1] - row[1]) < 0
@@ -916,15 +1001,16 @@ def _plan_setup(
                     # is somebody else: no light does that to one person.)
                     away = not opposite and abs(_level(float(row[0]), undone) - ref[0]) > abs(row[0] - ref[0])
                     same = _person_same(row, ref)
-                    if (away or same) and not (same and _window_follows(row, ref, undone)):
+                    # Too bright, one colour of a wall reaches the end before the others: its level says too little then.
+                    if undone[4] < 1 or (away or same) and not (same and _window_follows(row, ref, undone)):
                         undone = None
                 if other or _person_alone(row, ref):  # nothing but a tint can be told from this
                     toward = np.r_[row[:2], ref[2:]]
-                    match = np.max(delta[2:]) > SMALL
+                    match = np.max(delta[2:4]) > SMALL
                 elif opposite:
                     toward = np.r_[row[0], ref[1:]]  # following the person would take the room further away
         correction = _correction(row, toward, strength, limit) if match and toward is not None else IDENTITY
-        corrections.append(undone or _within(correction, float(room[group[0] : group[-1] + 1].min())))
+        corrections.append(undone or _within(correction, most))
     # A ramp passes through light of its own: hold back both of its ends until every sample on it keeps its highlights.
     for k, (left, right) in enumerate(zip(groups, groups[1:])):
         a, b = left[-1], right[0]
@@ -1022,7 +1108,11 @@ def _steps(stretches: list[dict], setups: list[dict], left_out: list[tuple[float
         differs = [{} if s["moving"] else _differs(s["after"], view["reference"], s.get("person")) for s in spans]
         if plain:  # another backdrop, or another person, is no step
             keep = ("person", "room")
-            differs = [{k: d[k] for k in keep if k in d} if "person" in d else {} for d in differs]
+            ref = view["reference"]
+            light = [
+                "person" in d or ("room" in d and _wall_follows(s["after"], ref)) for s, d in zip(spans, differs, strict=True)
+            ]
+            differs = [{k: d[k] for k in keep if k in d} if told else {} for told, d in zip(light, differs, strict=True)]
         length = [s["src1"] - s["src0"] for s in spans]
         apart = [t for t, d in zip(length, differs, strict=True) if d]
         looks = [s["after"] for s, d in zip(spans, differs, strict=True) if d and s["src1"] - s["src0"] >= JUMP_S]
@@ -1115,7 +1205,7 @@ def _curves(params: tuple) -> tuple[str, str, str]:
         if even < 1:
             top = max(even, min(1.0, white))
             x = "min(1,(val-minval)/(maxval-minval))"
-            level = f"{even}*pow({x},{gamma})+{top - even}*pow(max(0,({x}-{1 - SOFT})/{SOFT}),2)"
+            level = f"{even}*pow({x},{gamma})+{top - even}*pow(max(0,({x}-{1 - SOFT})/{SOFT}),4)"
             return f"if(gt(val,minval),floor(minval+(maxval-minval)*({level})+0.5),val)", u, v
         knee = round(white - SOFT, 4)
         slope = SOFT / (1 - knee)
@@ -1141,62 +1231,50 @@ def _lut(params: tuple) -> str:
     return f"lutyuv=y='{y}':u='{u}':v='{v}'"
 
 
+# What a frame of them keeps; another one takes the nearest. Deeper ones would need a table of many megabytes.
 TABLE_FORMATS = "|".join(f"yuv{sub}p{deep}" for deep in ("", "10le") for sub in ("420", "422", "444", "440"))
 
 
-def _amount(params: tuple) -> float:
-    """How much of the fade a correction gets, in quarters."""
-    stops, _, u, v, even, _ = _full(params)
-    size = max(abs(stops) + abs(math.log2(even)), max(abs(u), abs(v)) / 20)
-    return min(4, max(1, round(4 * size / FULL))) / 4
+def _mask(params: tuple) -> str:
+    """``_over`` in the words of pseudocolor, as a level of the frame's own depth; "" where no light goes over the end."""
+    stops, gamma, _, _, even, white = _full(params)
+    gain, tint = even * 2**stops, _outrun(params)
+    up = even != 1 and gain > 1
+    if not up and not tint:
+        return ""
+    # pseudocolor knows no white of the format, but its lowest code of luma is the 16 of 8 bits.
+    unit = "(ymin/16)"
+    x = f"clip((val/{unit}-16)/219,0,1)"
+    light = f"st(0,{f'{gain}*pow({x},{gamma})' if up else x})"
+    knee = round(white - SOFT, 4)
+    bent = f"{knee}+{1 - knee}*({SOFT / (1 - knee)}*ld(1)*pow(1-ld(1),2)+ld(1)*ld(1)*(3-2*ld(1)))"
+    lost = f"st(1,clip((ld(0)-{knee})/{SOFT},0,1));st(2,max(0,ld(0)-if(lte(ld(0),{knee}),ld(0),{bent})))" if up else "st(2,0)"
+    near = f"st(1,clip((ld(0)-{NEAR_WHITE})/{1 - NEAR_WHITE:.4f},0,1))"
+    return f"{light};{lost};{near};255*{unit}*min(1,ld(2)+{tint}*ld(1)*ld(1)*(3-2*ld(1)))"
 
 
-def _fade(pix: str | None, name: str, amounts: dict[float, str]) -> str:
-    """Take the colour out of what stands near white: a window turns white and never cyan, because blue and green cannot
-    reach the end of the range before red does. A strong warm colour up there (a yellow wall) is one and stays.
+def _pale(plane: int) -> str:
+    """A colour plane ``x`` brought towards grey by the light ``y`` that went over the end, in the words of lut2: grey, held
+    between the colour less that light and the colour plus it."""
+    less = OUTRUN[plane] / 255
+    grey = "192*bdx-1408"  # 128 of 8 bits and 512 of 10: a power for each of a million entries takes longer than the rest
+    return f"clip({grey},x-{OWN * less:.4f}*y,x+{less:.4f}*y)"
 
-    Two pictures are laid over each other: the colour as it is and the colour as it is where all is white, by a mask from
-    the brightness (nothing below ``FADE``). Colour planes are small, so all of it runs at their size, plane by plane;
-    a format that is not known here takes a slower way with the same rule. ``amounts``: how much of the fade, each with
-    the ``enable`` option of its frames."""
-    label = lambda x: f"[{name}{x}]"  # noqa: E731
-    lo, hi = (16 + 219 * f for f in FADE)
 
-    def masked(unit: str) -> str:  # of a brightness ``val`` whose 8-bit code 1 is ``unit``; {} is the amount
-        q = f"st(0,clip((val/({unit})-{lo:.3f})/{hi - lo:.3f},0,1))"
-        return f"{q};(256*({unit})-1)*{{}}*ld(0)*ld(0)*(3-2*ld(0))"
-
-    def pale(cool: int, unit: str) -> str:
-        weak = f"clip(({PALE[1]}-abs(ld(1))/({unit}))/{PALE[1] - PALE[0]},0,1)"
-        return f"st(1,val-128*({unit}));128*({unit})+ld(1)*if(gt({cool}*ld(1),0),0,1-{weak})"
-
-    known = re.fullmatch(r"yuv(420|422|444)p(?:(10|12)le)?", pix or "")
-    if not known:
-        colour = ":".join(f"{plane}='{pale(cool, 'minval/16')}'" for plane, cool in zip("uv", COOL, strict=True))
-        out = f",format={TABLE_FORMATS}"
-        for k, (amount, enable) in enumerate(amounts.items()):
-            a, b, c, d, e = (label(f"{x}{k}") for x in "abcde")
-            mask = masked("ymin/16").format(amount)
-            out += f",split=3{a}{b}{c};{b}pseudocolor=c0=0:c1='{mask}':c2='{mask}':i=0{d};"
-            out += f"{c}lutyuv=y=val:{colour}{e};{a}{e}{d}maskedmerge=planes=6{enable}"
-        return out
-    where = [enable.removeprefix(":enable='").removesuffix("'") for enable in amounts.values()]
-    shown = f"=enable='{any_of(where)}'" if all(where) else ""
-    sub, deep = known[1], known[2]
-    unit, gray = (str(2 ** (int(deep) - 8)), f"gray{deep}le") if deep else ("1", "gray")
-    # One range in and out, or ffmpeg stretches the lone grey plane of a tagged frame. Every plane says its format, or
-    # ffmpeg takes the merged one for it and converts each plane there and back.
-    size = f"{'iw' if sub == '444' else 'ceil(iw/2)'}:{'ceil(ih/2)' if sub == '420' else 'ih'}"
-    small = f"scale={size}:flags=neighbor:in_range=pc:out_range=pc,format={gray}"
-    masks = "".join(f",lut=c0='{masked(unit).format(amount)}'{enable}" for amount, enable in amounts.items())
-    y, u, v, m = (label(x) for x in "yuvm")
-    out = f",format={pix},setsar=1,extractplanes=y+u+v{y}{u}{v};{y}split{label('y1')}{label('y2')};{label('y2')}{small}{masks}"
-    out += f",split{label('mu')}{label('mv')}"
-    for plane, cool in zip("uv", COOL, strict=True):
-        a, b, c, d = (label(f"{plane}{k}") for k in range(4))
-        out += f";{label(plane)}split{a}{b};{b}lut=c0='{pale(cool, unit)}'{c}"
-        out += f";{a}{c}{label('m' + plane)}maskedmerge{shown},format={gray}{d}"
-    return out + f";{label('y1')}{label('u3')}{label('v3')}mergeplanes=0x001020:{pix}"
+def _filter(name: str, table: dict[tuple, str]) -> str:
+    """The corrections ``table``, each with the ``enable`` option of its frames: brightness and colour by one table, and
+    the colour near white by another one of brightness and colour together. Every frame stays the frame it was, with all of
+    its tags: whatever scales it afterwards reads the matrix and the range from them."""
+    tables = "".join(f",{_lut(params)}{enable}" for params, enable in table.items())
+    masks = {params: (mask, table[params]) for params in table if (mask := _mask(params))}
+    if not masks:
+        return tables
+    whole, light, done, over = (f"[{name}{x}]" for x in ("w", "l", "d", "o"))
+    where = [enable.removeprefix(":enable='").removesuffix("'") for _, enable in masks.values()]
+    shown = f":enable='{any_of(where)}'" if all(where) else ""
+    chain = ",".join(f"pseudocolor=c0=0:c1='{mask}':c2='{mask}':i=0{enable}" for mask, enable in masks.values())
+    out = f",format={TABLE_FORMATS},split{whole}{light};{light}{chain}{over};{whole}{tables[1:]}{done}"
+    return out + f";{done}{over}lut2=c0=x:c1='{_pale(0)}':c2='{_pale(1)}'{shown}"
 
 
 def _lookup(record: dict) -> Callable[[float], tuple]:
@@ -1315,10 +1393,8 @@ def _blocks(spans: list[tuple[int, int]], frames: int) -> list[tuple[int, int]]:
     return out
 
 
-def filters(
-    spans: list[tuple], at: int, frames: int, pix: str | None = None, name: str = "light", fps: float | None = None
-) -> str:
-    """Filter suffix for a local frame counter, including the leading comma. ``pix`` is the format the graph works in;
+def filters(spans: list[tuple], at: int, frames: int, name: str = "light", fps: float | None = None) -> str:
+    """Filter suffix for a local frame counter, including the leading comma.
     ``name`` keeps the labels of two corrections in one graph apart. ``fps``: the rate of a graph whose frame N has the
     time N / fps; then only the frames that are corrected go through the filters, and the rest costs nothing (over
     ``BLOCKS`` separate stretches, the shortest gaps go through them as well)."""
@@ -1328,7 +1404,7 @@ def filters(
     if fps:
         blocks = _blocks([(a, b) for a, b, _ in local], frames)
         if blocks != [(0, frames)]:
-            return _only(local, blocks, frames, pix, name, fps)
+            return _only(local, blocks, frames, name, fps)
     enabled: dict[tuple, list[str]] = {}
     for lo, hi, params in local:
         if lo == 0 and hi == frames:
@@ -1339,14 +1415,10 @@ def filters(
     def when(ranges: list[str]) -> str:
         return f":enable='{any_of(ranges)}'" if ranges else ""
 
-    faded: dict[float, list[str]] = {}
-    for params, ranges in enabled.items():
-        faded.setdefault(_amount(params), []).extend(ranges)
-    tables = "".join(f",{_lut(params)}{when(ranges)}" for params, ranges in enabled.items())
-    return tables + _fade(pix, name, {amount: when(ranges) for amount, ranges in faded.items()})
+    return _filter(name, {params: when(ranges) for params, ranges in enabled.items()})
 
 
-def _only(local: list[tuple], blocks: list[tuple[int, int]], frames: int, pix: str | None, name: str, fps: float) -> str:
+def _only(local: list[tuple], blocks: list[tuple[int, int]], frames: int, name: str, fps: float) -> str:
     """``filters`` for ``blocks`` of the frames, the others pass beside them."""
     edges = sorted({0, frames, *(x for block in blocks for x in block)})
     parts = list(zip(edges, edges[1:]))
@@ -1354,14 +1426,14 @@ def _only(local: list[tuple], blocks: list[tuple[int, int]], frames: int, pix: s
     out = f",split={n}" + "".join(f"[{name}s{k}]" for k in range(n))
     for k, (a, b) in enumerate(parts):
         trim = f"trim=start_frame={a}" + (f":end_frame={b}" if b < frames else "")  # a frame too many is not lost here
-        chain = filters(local, a, b - a, pix, f"{name}{k}") if (a, b) in blocks else ""
-        out += f";[{name}s{k}]{trim},setpts=PTS-STARTPTS{chain}{f',format={pix}' if pix else ''},setsar=1[{name}p{k}]"
+        chain = filters(local, a, b - a, f"{name}{k}") if (a, b) in blocks else ""
+        out += f";[{name}s{k}]{trim},setpts=PTS-STARTPTS{chain}[{name}p{k}]"
     r = fps_rational(fps)
     out += ";" + "".join(f"[{name}p{k}]" for k in range(n))
     return out + f"concat=n={n}:v=1:a=0,settb=1/{r.numerator},setpts=N*{r.denominator}"
 
 
-def source_filter(exposure: str | dict, at: float, frames: int = 1, fps: float = 1, pix: str | None = None) -> str:
+def source_filter(exposure: str | dict, at: float, frames: int = 1, fps: float = 1) -> str:
     """Camera clips and stills seek in file time, independently of the edit."""
     if isinstance(exposure, str):
         return exposure
@@ -1369,4 +1441,4 @@ def source_filter(exposure: str | dict, at: float, frames: int = 1, fps: float =
     spans = []
     for i in range(frames):
         _append(spans, i, lookup(at + i / fps))
-    return filters(spans, 0, frames, pix).lstrip(",")
+    return filters(spans, 0, frames).lstrip(",")

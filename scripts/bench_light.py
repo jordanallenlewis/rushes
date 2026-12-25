@@ -53,7 +53,7 @@ def measure(
         (a, min(part, a + step), (*LIFT[:4], round(LIFT[4] - 0.005 * k, 3), LIFT[5])) for k, a in enumerate(range(0, part, step))
     ]
     curves = "".join(f",{_lut(p)}:enable='between(n,{a},{b - 1})'" for a, b, p in spans)
-    chains = {"curves": curves, "whole": filters(spans, 0, frames, "yuv420p", fps=FPS)}
+    chains = {"curves": curves, "whole": filters(spans, 0, frames, fps=FPS)}
     with tempfile.TemporaryDirectory() as tmp:
         src = footage(Path(tmp) / "room.mkv", frames, deep)
         got: dict[str, list] = {k: [] for k in chains}

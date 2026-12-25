@@ -269,8 +269,8 @@
         },
         "light": {
           "type": "array",
-          "description": "Whole-recording camera proxy samples in take seconds, subject Y, background Y, U and V offsets, clipped fraction, face Y, surrounding Y, the lift in stops before highlights clip, eight percentiles (5, 20, 35, 50, 65, 80, 90, 98) of the brightest channel, window Y, U and V (zero without a window), the lift in stops before anything but a window clips, 1 when the background was measured on the places of the side strips that are free in every part, its darker and brighter walls (20 and 90 percent), and setup number (zero when uncertain, -1 for a backdrop too plain to tell the camera position).",
-          "items": {"type": "array", "items": {"type": "number"}, "minItems": 10, "maxItems": 25}
+          "description": "Whole-recording camera proxy samples in take seconds, subject Y, background Y, U and V offsets, clipped fraction, face Y, surrounding Y, the lift in stops before highlights clip, eight percentiles (5, 20, 35, 50, 65, 80, 90, 98) of the brightest channel, Y, U and V of what is blown out in one part of the view and not in another (zero without such a place), the lift in stops before anything but a window clips, 1 when the background was measured on the places of the side strips that are free in every part, its darker and brighter walls (20 and 90 percent), the darkest tenth of what is blown out elsewhere, its brightest level if white may come down to it (else zero), the Y of the whole side strips, and setup number (zero when uncertain, -1 for a backdrop too plain to tell the camera position).",
+          "items": {"type": "array", "items": {"type": "number"}, "minItems": 10, "maxItems": 28}
         },
         "activity": {
           "type": "array",

@@ -143,26 +143,30 @@ def test_the_same_scene_in_two_grades_matches_surface_by_surface(tone):
 
 
 def test_near_white_loses_its_colour_softly_and_the_middle_keeps_it():
-    """Every brightness of one light blue through a lift by 1.4: below ``FADE`` one plain gain, above it a soft way to
-    white, never a step and never a stronger colour again."""
+    """Every brightness of one light blue through a lift by 1.4: below the end of the range one plain gain, over it a soft
+    way to white, never a step and never a stronger colour again, and white where a camera would write white: where red,
+    the last of the three, is over the end too."""
     n = 220
     y = np.repeat(np.arange(16, 16 + n), 16)
     frame = np.r_[np.tile(y, 16), np.full(n * 8 * 8, 135), np.full(n * 8 * 8, 122)].astype(np.uint8)
-    for pix in ("yuv420p", None):
-        vf = filters([(0, 1, (0, 1.0, 0, 0, 1.4, 1.05))], 0, 1, pix)[1:]
-        cmd = [*FF, "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", f"{n * 16}x16", "-i", "-", "-vf", vf]
-        out = subprocess.run([*cmd, "-f", "rawvideo", "-"], input=frame.tobytes(), capture_output=True, check=True).stdout
-        got = np.frombuffer(out, np.uint8).astype(int)
-        luma = got[: n * 16][8::16]
-        u, v = (got[n * 256 + k * n * 64 :][: n * 8][4::8] - 128 for k in (0, 1))
-        light = 1.4 * np.arange(n) / 219
-        plain = light <= 0.89
-        assert abs(luma[plain] - (16 + 219 * light[plain])).max() <= 1
-        assert set(u[plain][1:]) == {10} and set(v[plain][1:]) == {-8}
-        assert np.diff(luma).min() >= 0 and luma.max() == 235
-        near = np.diff(u[~plain])
-        assert near.max() <= 0 and near.min() >= -4
-        assert set(u[light > 1.05]) == set(v[light > 1.05]) == {0}
+    vf = filters([(0, 1, (0, 1.0, 0, 0, 1.4, 1.05))], 0, 1)[1:]
+    cmd = [*FF, "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", f"{n * 16}x16", "-i", "-", "-vf", vf]
+    out = subprocess.run([*cmd, "-f", "rawvideo", "-"], input=frame.tobytes(), capture_output=True, check=True).stdout
+    got = np.frombuffer(out, np.uint8).astype(int)
+    luma = got[: n * 16][8::16]
+    u, v = (got[n * 256 + k * n * 64 :][: n * 8][4::8] - 128 for k in (0, 1))
+    light = 1.4 * np.arange(n) / 219
+    plain = light <= 0.89
+    assert abs(luma[plain] - (16 + 219 * light[plain])).max() <= 1
+    assert set(u[plain][1:]) == {10} and set(v[plain][1:]) == {-8}
+    assert np.diff(luma).min() >= 0 and luma.max() == 235
+    near = np.diff(u[~plain])
+    assert near.max() <= 0 and near.min() >= -4
+    red, blue = (light + colour * k / 224 for colour, k in ((v[2] + 0.0, 1.5748), (u[2] + 0.0, 1.8556)))
+    written = np.clip(np.stack([red, light, blue]), 0, 1) * 255
+    got_y = (luma - 16) / 219
+    shown = np.clip(np.stack([got_y + v * 1.5748 / 224, got_y, got_y + u * 1.8556 / 224]), 0, 1) * 255
+    assert set(u[red > 1.01]) == set(v[red > 1.01]) == {0} and abs(shown - written).max() <= 5
 
 
 def test_ten_bit_and_other_layouts_give_the_same_picture():
@@ -277,7 +281,7 @@ def test_plans_from_before_the_white_point_still_render():
 
 
 def test_two_corrections_in_one_graph_keep_their_labels_apart():
-    a, b = (filters([(0, 1, (0, 1.0, 0, 0, 1.4, 1.05))], 0, 1, "yuv420p", name) for name in ("light", "camlight"))
+    a, b = (filters([(0, 1, (0, 1.0, 0, 0, 1.4, 1.05))], 0, 1, name) for name in ("light", "camlight"))
     graph = f"color=s=64x36:c=gray:r=1:d=1{a}[x];color=s=64x36:c=gray:r=1:d=1{b}[y];[x][y]overlay[v]"
     subprocess.run([*FF, "-filter_complex", graph, "-map", "[v]", "-frames:v", "1", "-f", "null", "-"], check=True)
 
@@ -292,7 +296,7 @@ def test_every_encoder_gets_the_same_corrected_picture():
 
     plan = dict(pre=[], width=W, height=H, fit="pad", exposure=dict(roles={"main": rec}))
     graph = video_graph(frame_pieces([(0, 18)], FPS), FPS, plan, None, None, False)
-    assert "maskedmerge" in graph
+    assert "lut2" in graph
     for accel, codecs in ENCODERS.items():
         tail = EncoderChoice.delivery(accel, codecs["h264"]).vf_tail if codecs.get("h264") else ()
         assert all(f.startswith(("format=", "hwupload")) for f in tail), accel  # nothing of ours changes with the card
@@ -348,7 +352,7 @@ def test_a_window_that_fills_the_side_does_not_tint_the_room():
 
 def through(rgb, params, pix, tags="setparams=colorspace=bt709:range=tv,setsar=1"):
     """One frame of ``rgb`` through one correction, tagged as the render tags its frames."""
-    vf = f"scale=out_color_matrix=bt709:out_range=tv,format={pix},{tags}{filters([(0, 1, params)], 0, 1, pix)}"
+    vf = f"scale=out_color_matrix=bt709:out_range=tv,format={pix},{tags}{filters([(0, 1, params)], 0, 1)}"
     vf += ",scale=in_color_matrix=bt709:in_range=tv:flags=neighbor+accurate_rnd+full_chroma_int,format=rgb24"
     cmd = [*FF, "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{rgb.shape[1]}x{rgb.shape[0]}", "-i", "-", "-vf", vf]
     out = subprocess.run([*cmd, "-f", "rawvideo", "-"], input=rgb.tobytes(), capture_output=True, check=True).stdout
@@ -463,17 +467,17 @@ def raw(vf, frame, n=1, pix="yuv420p", size=64):
 RAMP = [(k, k + 1, (0.0, 1.0, 0, 0, round(1.1 + 0.05 * k, 3), 1.05)) for k in range(6)]
 
 
-@pytest.mark.parametrize("pix", ["yuv420p", "yuv422p", "yuv420p10le", "yuv444p12le", None])
+@pytest.mark.parametrize("pix", ["yuv420p", "yuv422p", "yuv420p10le", "yuv444p10le", "yuv440p"])
 def test_a_ramp_is_the_same_whole_and_in_parts(pix):
     """A render window may start anywhere, so a film of windows shows no seam."""
-    of = pix or "yuv440p"
+    of = pix
     deep = of[7:9] if of.endswith("le") else ""
     values = np.random.default_rng(5).integers(0, 1024 if deep == "10" else 4096 if deep else 256, 64 * 64 * 3)
     size = {"yuv420p": 1.5, "yuv422p": 2, "yuv440p": 2}.get(of.replace("10le", ""), 3)
     frame = values.astype("<u2" if deep else "u1")[: int(64 * 64 * size)].tobytes()
 
     def run(at, n):
-        return raw(filters(RAMP, at, n, pix)[1:], frame, n, of)
+        return raw(filters(RAMP, at, n)[1:], frame, n, of)
 
     assert run(0, 6) == run(0, 3) + run(3, 1) + run(4, 2)
 
@@ -484,12 +488,12 @@ def test_frames_without_a_correction_pass_beside_the_filters(many):
     spans = [(3, 5, RAMP[2][2]), (8, 9, RAMP[4][2]), (9, 11, RAMP[1][2])]
     spans += [(k, k + 1, RAMP[k % 6][2]) for k in range(20, 60, 3)] if many else []
     frame = np.random.default_rng(6).integers(0, 256, 64 * 64 * 3 // 2, np.uint8).tobytes()
-    only = filters(spans, 0, 70, "yuv420p", fps=FPS)
+    only = filters(spans, 0, 70, fps=FPS)
     assert "concat=n=" in only and only.count("trim=") <= 13
     got = raw(only[1:], frame, 70)
-    assert got == raw(filters(spans, 0, 70, "yuv420p")[1:], frame, 70) and len(got) == 70 * len(frame)
+    assert got == raw(filters(spans, 0, 70)[1:], frame, 70) and len(got) == 70 * len(frame)
     assert got[: len(frame)] == frame != got[3 * len(frame) : 4 * len(frame)]
-    assert "concat" not in filters([(0, 70, RAMP[2][2])], 0, 70, "yuv420p", fps=FPS)
+    assert "concat" not in filters([(0, 70, RAMP[2][2])], 0, 70, fps=FPS)
 
 
 @pytest.mark.parametrize("skin", [(0.42, 0.25, 0.18), (0.22, 0.12, 0.075), (0.08, 0.04, 0.025)])
@@ -839,7 +843,7 @@ def test_the_part_to_leave_out_ends_on_whole_frames():
 
 def test_the_shoulder_goes_softly_into_white():
     """Brightness alone, just under the limit: without the shoulder all of it from 1 / 1.33 on is one flat white."""
-    vf = filters([(0, 1, (0, 1.0, 0, 0, 1.33, 1.05))], 0, 1, "yuv420p")[1:]
+    vf = filters([(0, 1, (0, 1.0, 0, 0, 1.33, 1.05))], 0, 1)[1:]
     y = np.repeat(np.arange(16, 236), 16)
     frame = np.r_[np.tile(y, 16), np.full(220 * 16 * 8, 128)].astype(np.uint8)
     cmd = [*FF, "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", "3520x16", "-i", "-", "-vf", vf, "-f", "rawvideo", "-"]
@@ -919,7 +923,83 @@ def test_the_plan_bends_into_white_like_the_filter():
         "-i",
         "-",
         "-vf",
-        filters([(0, 1, params)], 0, 1, "yuv420p")[1:],
+        filters([(0, 1, params)], 0, 1)[1:],
     ]
     got = subprocess.run([*cmd, "-f", "rawvideo", "-"], input=frame, capture_output=True, check=True).stdout[:256]
     assert max(abs(_level(float(y), params) - got[y]) for y in range(17, 235)) <= 1
+
+
+def in_good_light(rgb):
+    x = np.array(rgb) / 255
+    return tuple(np.power((x + 0.099) / 1.099, 1 / 0.45))
+
+
+@pytest.mark.parametrize("exposure", [0.7, 0.55, 0.45])
+@pytest.mark.parametrize("window", [True, False])
+@pytest.mark.parametrize("bright", [(252, 248, 235), (233, 250, 253), (225, 254, 240), (238, 238, 236)])
+def test_a_bright_surface_that_is_not_blown_out_keeps_its_colour(bright, window, exposure, monkeypatch):
+    """A cream wall, a pale blue or mint board and the folds of a curtain are bright in the good exposure, not white: they
+    come back as they are, and nothing is said about them."""
+    monkeypatch.setitem(LIGHT, "dark", in_good_light(bright))
+    if not window:
+        monkeypatch.setitem(LIGHT, "window", LIGHT["wall"])
+    rgb = darker(exposure)
+    rec, _ = planned(rgb)
+    out = delivered(rgb, rec)
+    assert abs(colours(out[20])["dark"] - bright).max() <= NEAR and abs(colours(out[150])["dark"] - bright).max() <= 2
+    assert rec["steps"] == []
+
+
+@pytest.mark.parametrize("frames", [(40, 200), (120, 60)])
+@pytest.mark.parametrize(("wall", "exposure"), [((0.52, 0.51, 0.53), 2.0), ((0.62, 0.62, 0.62), 1.7), ((0.5, 0.5, 0.5), 2.2)])
+def test_a_window_that_is_white_in_every_part_stays_white_and_the_blown_wall_is_named(wall, exposure, frames, monkeypatch):
+    """White comes down for the whole picture or not at all. Here a window is white in both parts and a wall in one."""
+    from rushes.exposure_match import STEP
+
+    monkeypatch.setitem(LIGHT, "wall", wall)
+    monkeypatch.setitem(LIGHT, "shirt", SHIRTS["black"])
+    rgb = film(lambda s: seen(s, exposure), seen, frames)
+    rec, _ = planned(rgb, scenes=({"t": frames[0] / FPS},))
+    out = delivered(rgb, rec)
+    assert all(colours(out[k])["window"].min() >= 253 for k in (5, -5))
+    assert apart(out, 5, -5)["card"] <= NEAR and apart(out, 5, -5)["wall"] > 40
+    (step,) = rec["steps"]
+    at = (0, frames[0] / FPS) if frames[0] < frames[1] else (frames[0] / FPS, sum(frames) / FPS)  # the shorter side
+    assert (step["src0"], step["src1"]) == at and abs(step["differs"]["window"]) > STEP["window"]
+
+
+def test_white_comes_down_where_the_darker_part_shows_how_bright_it_is():
+    """Nothing is white in the longer part, and all that the other one has blown out has one level there."""
+    look = lambda s: 0.6 * seen(s)  # noqa: E731
+    rgb = film(look, seen, (110, 70))
+    rec, _ = planned(rgb, scenes=({"t": 11.0},))
+    out = delivered(rgb, rec)
+    assert abs(colours(out[150])["window"] - look("window")).max() <= NEAR and rec["steps"] == []
+
+
+@pytest.mark.parametrize("exposure", [0.45, 0.5, 0.55, 1.6, 2.0])
+@pytest.mark.parametrize(("skin", "shirt"), [("dark", "black"), ("light", "white"), ("dark", "white"), ("mid", "blue")])
+def test_a_plain_backdrop_is_named_for_every_person(skin, shirt, exposure):
+    """A dark face and black clothes move by few levels, and a blown out shirt by none: the wall is told by the factor."""
+
+    def look(e):
+        light = dict(skin=SKINS[skin], shirt=SHIRTS[shirt])
+        of = lambda s: np.array(light.get(s, LIGHT["wall"])) * e  # noqa: E731
+        return lambda s: 255 * np.clip(np.where(of(s) < 0.018, 4.5 * of(s), 1.099 * of(s) ** 0.45 - 0.099), 0, 1)
+
+    rec, _ = planned(film(look(exposure), look(1.0)))
+    (step,) = rec["steps"]
+    assert step["plain"] and abs(step["differs"]["room"]) > 30 and (step["src0"], step["src1"]) == (0, 6.0)
+
+
+@pytest.mark.parametrize("skin", list(SKINS))
+def test_another_plain_wall_behind_the_same_person_is_no_step(skin):
+    for wall in ((0.1, 0.1, 0.2), (0.2, 0.19, 0.18), (0.8, 0.8, 0.78)):
+        assert planned(film(plain(wall=wall, skin=skin), plain(skin=skin)))[0]["steps"] == [], wall
+
+
+def test_the_rim_of_a_window_is_no_blown_wall(monkeypatch):
+    """The cells at its edge are half wall: they are blown out in the brighter part and not in the other."""
+    wears(monkeypatch, "light", "white")
+    rgb = film(lambda s: seen(s, 1.6), seen)
+    assert planned(rgb)[0]["steps"] == []

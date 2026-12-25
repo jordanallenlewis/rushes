@@ -576,7 +576,7 @@ def render_fit(ctx: Ctx, k: int, T0: float, T1: float, aud: Path) -> dict:
     fit_boxes, fit_t1 = _fit_redactions(boxes, T0, T1, F0, F1, intro_frame_range(edl), f)
     blur = redact_mod.short_graph(fit_boxes, "bin", "bout", *src_size, T0, fit_t1, fps)
     pre = "".join("," + x for x in plan["pre"])
-    pre += exposure_match.filters(exposure_match.timeline(plan, "main", sp, fps), 0, length, "yuv420p", fps=fps)
+    pre += exposure_match.filters(exposure_match.timeline(plan, "main", sp, fps), 0, length, fps=fps)
     graph = (  # redaction blurs run on the source frame, before the plan and the fit
         cut_chain(
             "0:v",
