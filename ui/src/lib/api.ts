@@ -79,6 +79,7 @@ import type {
 import type { Operation } from './editLog';
 import type { BoardAnswer, Making } from './storyboard';
 import type { ThreadSay } from './thread';
+import type { Imports } from './imports';
 import { CHUNK, resumeUpload } from './upload';
 import type { DoctorAnswer } from './doctor';
 
@@ -204,6 +205,7 @@ export class Client {
       new_take: caps.new_take === true,
       upload: caps.upload === true,
       upload_resume: caps.upload_resume === true,
+      imports: caps.imports === true,
       doctor: caps.doctor === true,
       example: caps.example === true,
       source_media: caps.source_media === true,
@@ -560,6 +562,14 @@ export class Client {
   styleBack(profile: string): Promise<{ version: number }> { return this.post(`api/profiles/${enc(profile)}/back`, {}); }
   stylePublish(profile: string, body: Record<string, string | number>, signal?: AbortSignal): Promise<StylePlan> { return this.request('POST', `api/profiles/${enc(profile)}/publish`, {}, body, signal); }
 
+  /** What the server copies into this project from places like Google Drive, and which places it has. */
+  imports(take?: string): Promise<Imports> { return this.get<Imports>('api/imports', { take }); }
+  /** Puts a recording that is with the server already (`here`) into this project. */
+  useImport(take: string, id: string): Promise<unknown> { return this.post('api/imports', { take, id }); }
+  /** Stops a copy, or takes a failed one off the list. */
+  dropImport(id: string): Promise<unknown> { return this.request('DELETE', `api/imports/${enc(id)}`); }
+  /** The page that opens in a window of its own, where the person picks the file. */
+  importUrl(take: string, place: string): string { return this.url(`api/imports/start/${enc(place)}`, { take }, true); }
   /** A file into the take: one request when small, else chunks that resume where the upload got (`resumeUpload`). */
   async upload(take: string, file: File, onProgress: (sent: number, total: number) => void, signal?: AbortSignal): Promise<{ file: string; size: number }> {
     if (file.size <= CHUNK || !this.resumable) return this.uploadWhole(take, file, onProgress, signal);

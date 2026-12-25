@@ -86,7 +86,7 @@ and `contract`. The HTTP status follows the error kind:
 
 | Endpoint | Mirrors |
 |---|---|
-| `GET /api/contract` | `rushes contract` (with `serve.capabilities`: `feedback`, `draft`, `pause`, `open_folder`, `outputs`, `frame_history`, `cam_corner`, `signoff`: run bodies take `"signoff": true`, `new_take`, `upload`, `example`, `source_media`, `ai_services`, `setup`, `thread`, `versions`, `edits`, `upload_resume`, `doctor`, `keep`, `telemetry`) |
+| `GET /api/contract` | `rushes contract` (with `serve.capabilities`: `feedback`, `draft`, `pause`, `open_folder`, `outputs`, `frame_history`, `cam_corner`, `signoff`: run bodies take `"signoff": true`, `new_take`, `upload`, `example`, `source_media`, `ai_services`, `setup`, `thread`, `versions`, `edits`, `upload_resume`, `doctor`, `keep`, `telemetry`; a server that fetches footage itself also says `imports`, which `rushes serve` never does) |
 | `GET /api/ai?profile=` | the AI services the profile's `[llm]` could use: the local model server, the API providers (whether the key's variable is set, never its value) and the agent programs `rushes doctor` lists |
 | `POST /api/ai/signin {service, device?}` | start `cli:claude-code` or `cli:codex` sign-in on the computer running Rushes when the row reports `signin`. Device mode requires both `device` and `terminal` so the program can display instructions directly. Waits up to ten minutes for exit. Check `GET /api/ai` again for status. |
 | `POST /api/ai/test {service, profile?}` | one short text request to `local` (up to three minutes), an API provider, `cli:claude-code` or `cli:codex`; nothing is sent when it is not set up; one at a time (429) |

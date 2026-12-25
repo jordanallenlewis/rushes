@@ -41,6 +41,8 @@ export interface Capabilities {
   upload?: boolean;
   /** PUT with Content-Range and GET of the upload URL: large uploads resume (#44). */
   upload_resume?: boolean;
+  /** GET /api/imports?take=, POST /api/imports {take, id}, DELETE /api/imports/{id} and the page /api/imports/start/{place}?take=: footage the server fetches itself. */
+  imports?: boolean;
   /** GET /api/doctor: `rushes doctor` in the first run (#44). */
   doctor?: boolean;
   example?: boolean;

@@ -16,6 +16,8 @@
   import Toolbar from '../components/Toolbar.svelte';
   import EmptyState from '../components/EmptyState.svelte';
   import Icon from '../components/Icon.svelte';
+  import ImportFrom from '../components/ImportFrom.svelte';
+  import { copying, type HereFile } from '../lib/imports';
   import ModeChip from '../components/ModeChip.svelte';
 
   let { take = null }: { take?: string | null } = $props();
@@ -34,9 +36,11 @@
   let profiles = $state<ProfileRow[] | null>(null); let profile = $state((hub.picked ?? hub.forProfile) || 'talking-head'); let startingRun = $state(false); let copied = $state(false); let nameInput = $state<HTMLInputElement | null>(null);
   interface Upload { name: string; size: number; sent: number; state: 'waiting' | 'sending' | 'done' | 'failed'; error?: string; }
   let uploads = $state<Upload[]>([]); let announce = $state(''); let dragging = $state(false); let fileInput = $state<HTMLInputElement | null>(null);
+  let arrived = $state<HereFile[]>([]); // recordings that are with the server and wait for a project
+  let importing = $state(false); // the server is copying a file into this project
   let advancedOpen = $state(false);
   const problem = $derived(takeNameProblem(name.trim())); const idx = $derived(STEPS.findIndex((s) => s.id === step));
-  const ready = $derived(!fileError && files.length > 0 && growing.size === 0 && uploads.every((u) => u.state !== 'sending' && u.state !== 'waiting'));
+  const ready = $derived(!fileError && files.length > 0 && growing.size === 0 && !importing && uploads.every((u) => u.state !== 'sending' && u.state !== 'waiting'));
   $effect(() => { autonomy.profile = profile; });
   // "Change" in the last step's list opens the step that holds the choice; Continue there comes straight back.
   let changing = $state(false);
@@ -59,13 +63,19 @@
       const r = await app.client.files(take); fileError = false; folder = r.path; title = r.title ?? ''; other = r.other; const nextGrowing = new Set<string>(); const ours = new Set(uploads.filter((u) => u.state === 'done').map((u) => u.name));
       const sig = (f: TakeFile) => `${f.size}:${f.mtime}`; for (const f of r.files) if (!ours.has(f.name) && last.get(f.name) !== sig(f)) nextGrowing.add(f.name);
       last = new Map(r.files.map((f) => [f.name, sig(f)])); growing = nextGrowing; files = r.files;
-      if (!loadedFiles && !forBoard && r.files.length && step === 'footage' && !uploads.length) step = 'profile'; loadedFiles = true;
+      if (!loadedFiles && !forBoard && r.files.length && step === 'footage' && !uploads.length) {
+        // not past a file that is still being copied in
+        const more = app.caps.imports && await app.client.imports(take).then((i) => i.files.some(copying), () => false);
+        if (!more) step = 'profile';
+      }
+      loadedFiles = true;
     } catch (e) { fileError = true; if (e instanceof ApiError && e.status === 404) { app.error(e, `No project called ${take}`); app.go({ view: 'new', take: null }); } }
   }
   onMount(() => {
     if (take && (hub.picked || hub.forTake === take)) step = 'profile'; // back from the shared styles
     hub.forTake = null; hub.forProfile = '';
     hub.picked = null;
+    if (!take && app.caps.imports) void app.client.imports().then((i) => { arrived = i.here ?? []; }, () => {});
     if (!take) { if (!name) name = suggestTakeName(); queueMicrotask(() => nameInput?.select()); return; }
     void focusStep(step);
     const waiting = dropped.take(); // footage dropped on the project list or the first-run sheet
@@ -148,18 +158,20 @@
         <section class="panel step" aria-labelledby="h-name"><h2 id="h-name" tabindex="-1">Name your project</h2><p class="help">{take ? `Another name makes a new, empty folder. The footage stays in ${called}.` : 'This becomes the folder for your footage and everything the edit produces.'}</p>
           <form class="name-row" onsubmit={(e) => { e.preventDefault(); void create(); }}><label>Project name<input bind:this={nameInput} bind:value={name} maxlength="128" autocomplete="off" spellcheck={false} aria-invalid={touched && !!problem} aria-describedby="name-msg" oninput={() => (exists = false)} /></label><button class="btn primary" type="submit" disabled={creating}>{creating ? 'Creating folder…' : take && name.trim() === take ? 'Keep this name' : 'Create folder'}<Icon name="next" /></button></form>
           <p id="name-msg" class="message" class:error={touched && !!problem}>{touched && problem ? problem : 'Letters, digits, spaces, dots, dashes and underscores.'}</p>
+          {#if arrived.length}<p class="help" role="status">{arrived.length === 1 ? `${arrived[0].name} is already in your account. You can use it in the next step.` : `${arrived.length} recordings are already in your account. You can use them in the next step.`}</p>{/if}
           {#if exists}<div class="exists" role="alert"><p>A folder called <b>{name.trim()}</b> already exists.</p><button class="btn" onclick={() => create(true)}>Use it</button></div>{/if}
         </section>
       {:else if step === 'footage'}
         <section class="panel step" aria-labelledby="h-footage"><h2 id="h-footage" tabindex="-1">Add footage</h2><p class="help">Use one recording, or camera, screen and audio files from the same take.</p>
           <div class="footage-grid">
             {#if app.caps.upload}<div class="drop" class:dragging role="group" aria-label="Upload footage" ondragover={(e) => { e.preventDefault(); dragging = true; }} ondragleave={() => (dragging = false)} ondrop={drop}><Icon name="upload" size={28} /><strong>Drop video or audio here</strong><span>or</span><button class="btn" onclick={() => fileInput?.click()}>Choose files</button><input bind:this={fileInput} hidden type="file" aria-label="Footage files" multiple accept="video/*,audio/*,.mkv,.mts" onchange={(e) => { const f = e.currentTarget.files; if (f?.length) void send([...f]); e.currentTarget.value = ''; }} /></div>{:else}<p class="capability">Uploading is not available on this server. Copy footage into the project folder instead.</p>{/if}
+            {#if app.caps.imports && take}<ImportFrom {take} bind:busy={importing} onannounce={(text) => (announce = text)} onarrived={poll} />{/if}
             {#if folder || !loadedFiles}<div class="folder"><strong>Or copy files into the project folder</strong><div class="path"><code id="folder-path" class="mono" title={folder}>{folder || '…'}</code><button class="btn" disabled={!folder} onclick={copyPath}><Icon name={copied ? 'check' : 'copy'} />{copied ? 'Copied' : 'Copy'}</button></div><p>Files copied here appear below when they are ready.</p></div>{/if}
           </div>
           <div class="file-list"><h3>In this project</h3>{#each uploads.filter((u) => u.state !== 'done') as u (u.name)}<div class="file"><span>{u.name}</span>{#if u.state === 'failed'}<span class="error" role="alert">{u.error} Choose the file again to retry.</span>{:else}<span>{fmtBytes(u.sent)} of {fmtBytes(u.size)}</span><progress max={u.size} value={u.sent} aria-label="Upload of {u.name}"></progress>{/if}</div>{/each}
             {#if fileError}<div role="alert">Could not list footage. <button class="btn" onclick={poll}>Try again</button></div>
             {:else if !loadedFiles}<p role="status">Loading footage…</p>
-            {:else if files.length}<ul data-testid="take-files">{#each files as file (file.name)}<li><Icon name={file.kind === 'audio' ? 'note' : 'film'} /><span>{file.name}</span><small>{fmtBytes(file.size)}</small><small>{growing.has(file.name) ? 'copying' : 'ready'}</small></li>{/each}</ul>{:else if !uploads.length}<p class="waiting" role="status">Waiting for footage…</p>{/if}{#if other}<p class="help">{other} other file{other === 1 ? '' : 's'} ignored.</p>{/if}
+            {:else if files.length}<ul data-testid="take-files">{#each files as file (file.name)}<li><Icon name={file.kind === 'audio' ? 'note' : 'film'} /><span>{file.name}</span><small>{fmtBytes(file.size)}</small><small>{growing.has(file.name) ? 'copying' : 'ready'}</small></li>{/each}</ul>{:else if !uploads.length}<p class="waiting" role="status">{importing ? 'Your file appears here when it is copied.' : 'Waiting for footage…'}</p>{/if}{#if other}<p class="help">{other} other file{other === 1 ? '' : 's'} ignored.</p>{/if}
           </div><div class="nav">{#if forBoard}<button class="btn primary" disabled={!ready} onclick={() => app.go({ view: 'storyboard', take, section: undefined })}>Back to the storyboard</button>{:else}<a class="btn ghost" href="#/">Finish later</a><button class="btn primary" disabled={!ready} onclick={() => onward('profile')}>Continue<Icon name="next" /></button>{/if}</div>
         </section>
       {:else if step === 'profile'}

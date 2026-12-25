@@ -57,3 +57,17 @@ test('home does not scroll sideways on a phone viewport', async ({ page }) => {
   await expect(page.getByRole('heading', { name: /^Projects/ })).toBeVisible();
   await expectNoHorizontalScroll(page);
 });
+
+test('a server that fetches no footage itself is asked nothing about it, and shows no other places', async ({ page }) => {
+  const asked: string[] = [];
+  page.on('request', (r) => asked.push(r.url()));
+  await page.goto('#/new');
+  await page.getByLabel('Project name').fill(`plain-${Date.now()}`);
+  await page.getByRole('button', { name: 'Create folder' }).click();
+  await expect(page.getByRole('button', { name: 'Choose files' })).toBeVisible();
+  await expect(page.getByText('Waiting for footage…')).toBeVisible();
+  await expect(page.getByText(/Google Drive|Dropbox|Or choose from/)).toHaveCount(0);
+  expect(asked.filter((u) => u.includes('api/imports'))).toEqual([]);
+  const own = new URL(page.url()).host;
+  expect(asked.filter((u) => /^https?:/.test(u) && new URL(u).host !== own)).toEqual([]);
+});
