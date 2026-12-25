@@ -9,7 +9,8 @@ from rushes.artifacts import read_artifact, write_artifact
 from rushes.pipeline import cache_key, load_stages
 from rushes.stages.captions import caption_stream
 from rushes.stages.cut import build_edl
-from rushes.storyboard import approve, bind, check, pins
+from rushes.storyboard import approve, bind, check, edits, pins
+from rushes.storyboard.board import _played
 from rushes.storyboard.follow_cut import PLANNED
 from rushes.timeline import from_dicts, words_in_pieces
 
@@ -189,6 +190,26 @@ def test_part_of_a_sentence_and_a_word_taken_out(tmp_path):
     left = {read_artifact(ctx.w("words.json"), "words")[i]["w"] for i in edl["trimmed_words"]}
     assert left == {"Here", "um"}
     assert all(r["state"] == "followed" for r in rows_of(ctx))
+
+
+def test_a_stumble_right_after_a_word_goes_with_its_cut():
+    """The cut starts a little after the word that stays; a short "uh" in that air was taken out too."""
+    said = [("There", 1.0, 1.14), ("are,", 1.22, 1.28), ("uh,", 1.32, 1.36), ("corals", 1.6, 2.16), ("there.", 2.3, 2.6)]
+    words = full(said)
+    kept, trims = _played([{"t0": a, "t1": b} for _, a, b in said], [0, 1, 3, 4], 0.35)
+    assert trims == [pytest.approx([1.355, 1.525], abs=0.006)] and said[2][1] < trims[0][0]
+    rows = bind.fit(approved([part(1, 1.0, 2.6, trims=trims)], said), words, ING)
+    assert text(rows, words, 0) == "There are, corals there."
+    cues = edits.captions_of({"beats": [{"id": "a", "heard": {"trims": trims}}], "left_out": []}, {"a": {"words": said}})
+    assert " ".join(c[2] for c in cues["a"]) == "There are, corals there."
+
+
+def test_a_stumble_the_quick_read_heard_as_part_of_a_word_is_not_approved():
+    quick = [("to", 1.0, 1.2), ("mid-nineteenth", 1.4, 2.9), ("century.", 3.0, 3.4)]
+    words = full([("to", 1.0, 1.2), ("mid,", 1.4, 1.55), ("uh,", 2.1, 2.2), ("nineteenth", 2.45, 2.9), ("century.", 3.0, 3.4)])
+    row = bind.fit(approved([part(1, 1.0, 3.4)], quick), words, ING)[0]
+    assert {words[i]["w"] for i in row["words"]} >= {"uh,"}  # it plays unless the style takes stumbles out
+    assert "uh," not in {words[i]["w"] for i in row["sure"]}
 
 
 def test_the_two_halves_of_one_sentence_can_change_places(tmp_path):
