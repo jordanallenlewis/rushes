@@ -1,0 +1,1 @@
+When you chose Hands-on, or ran with `--set review.signoff=true`, an agent program can no longer finish that video without your sign-off by leaving the setting out. Your request holds for its later runs until you take it back. See [sign off](docs/how-to/sign-off.md#turn-it-on).

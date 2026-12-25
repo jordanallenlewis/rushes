@@ -13,7 +13,13 @@ Sign-off is off in every built-in profile: `rushes run` goes straight through, a
 signoff = true
 ```
 
-or for one run with `--set review.signoff=true`. Switching it does not re-render anything (no stage reads the key).
+or for one run with `--set review.signoff=true`. The cut reads this setting too, because it repairs less by itself when you
+look first, so switching it can make the cut again.
+
+What you ask for once, there or with **Hands-on** in the studio, also holds for every later run of an
+[agent program](mcp.md) on the same recordings and profile, whatever it sends: its final video waits for you. Your own
+next run does what it says itself. `--no-signoff` (**Hands-off** in the studio) or `--set review.signoff=false` takes the
+request back. It is kept in `<take>/_rushes/signoff-modes.json`.
 
 ## The loop
 

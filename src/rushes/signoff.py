@@ -6,14 +6,23 @@ keys changed; the others stay signed. With ``review.signoff = true`` the runner 
 final, expensive pass) until all three are signed for the current keys; ``rushes run --no-signoff`` overrides it.
 Each sign-off says who signed: a ``person`` or an ``agent``, which may only where ``agent_rights`` lets it.
 
+What a person asked for once (hands-on in the studio, ``--set review.signoff=true``) is kept per take and profile in
+``<take>/_rushes/signoff-modes.json``. It holds every later run of an agent session, which cannot take it back; a person's
+own run does what it says itself, and ``--no-signoff`` or ``--set review.signoff=false`` takes the request back.
+
 The record is ``<run>/signoff.json`` (``rushes.signoff/1``). Title/description drafts and thumbnails are made after the
 master in the stage order (they read qa.json and meta.json), so the package sign-off records their keys as ``drafts``
 when they exist and reports a change, but they never hold the render that produces them.
+
+Invariants:
+- An agent session never renders past a sign-off a person asked for. Test: tests/test_signoff.py::test_an_agent_never_runs_past_a_sign_off_a_person_asked_for
 """
 
 from __future__ import annotations
 
 import hashlib
+import json
+import threading
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -38,6 +47,9 @@ DRAFTS: dict[str, tuple[str, ...]] = {"package": ("package", "thumbnails")}  # a
 GATED_STAGE = "render"
 FILE = "signoff.json"
 HISTORY_MAX = 200
+MODES_FILE = "signoff-modes.json"  # <take>/_rushes: per profile whether a person asked for the sign-offs
+SAYS = "review.signoff is on"  # how the reason of a held render starts
+_LOCK = threading.Lock()
 
 
 def path(outdir: Path) -> Path:
@@ -181,10 +193,72 @@ def where(ctx: Ctx) -> str:
     return w if Path(ctx.outdir).resolve() == default.resolve() else f"{w} --out {ctx.outdir}"
 
 
-def enforced(ctx: Ctx) -> bool:
-    from .agent_rights import reserved  # noqa: PLC0415
+def _modes(take: Path) -> dict[str, bool] | None:
+    """What was asked for, per profile. None: the file is there and cannot be read."""
+    path = Path(take) / "_rushes" / MODES_FILE
+    try:
+        got = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError):
+        return None
+    return {k: v for k, v in got.items() if isinstance(v, bool)} if isinstance(got, dict) else None
 
-    return bool(ctx.p("review.signoff", False)) or reserved()
+
+def remember(take: Path, prof: str, asks: bool) -> None:
+    """Keep whether a person wants to sign off before the final video of this take and profile."""
+    from .cache import atomic_write  # noqa: PLC0415
+    from .util import log  # noqa: PLC0415
+
+    with _LOCK:
+        modes = _modes(take)
+        new = {**(modes or {}), prof: asks}
+        if new == modes or (modes == {} and not asks):
+            return
+        try:
+            with atomic_write(Path(take) / "_rushes" / MODES_FILE) as tmp:
+                tmp.write_text(json.dumps(new, indent=1), encoding="utf-8")
+        except OSError as e:  # recordings on a disk nobody can write to: the run itself goes on
+            log(f"sign-off: the request could not be kept for later runs ({type(e).__name__})")
+
+
+def asked(take: Path, prof: str, run: Path) -> bool:
+    """Whether a person asked for the sign-offs of this take and profile. An unreadable note counts as yes."""
+    from .agent_rights import started_by_agent  # noqa: PLC0415
+    from .projects import _read_json  # noqa: PLC0415
+
+    modes = _modes(take)
+    if modes is None or prof in modes:
+        return modes is None or modes[prof]
+    # a project from before the request was kept: its render still waits
+    stages = _read_json(Path(run) / "state.json").get("stages")
+    held = stages.get(GATED_STAGE) if isinstance(stages, dict) else None
+    waits = isinstance(held, dict) and held.get("status") == "held" and str(held.get("error") or "").startswith(SAYS)
+    return waits and not started_by_agent(run)
+
+
+def settle_request(take: Path, run: Path, prof: Any, *, no_signoff: bool = False) -> None:
+    """At the start of a run: keep what a person says about the sign-offs, and give the run of an agent session what a
+    person asked for, as if it said so itself (the cut reads the setting, so without it the agent would make another one)."""
+    from . import origin  # noqa: PLC0415
+
+    key = "review.signoff"
+    if not origin.guarded():
+        if no_signoff:
+            remember(take, prof.name, False)
+        elif prof.source.get(key) == "--set":
+            remember(take, prof.name, bool(prof.get(key)))
+    elif not prof.get(key) and asked(take, prof.name, run):
+        prof.values[key], prof.source[key] = True, MODES_FILE
+        remember(take, prof.name, True)  # also where only the held render said so
+
+
+def enforced(ctx: Ctx) -> bool:
+    from . import agent_rights, origin  # noqa: PLC0415
+
+    if ctx.p("review.signoff", False) or agent_rights.reserved():
+        return True
+    return origin.guarded() and asked(ctx.take, ctx.profile.name, ctx.outdir)
 
 
 def holding(ctx: Ctx) -> list[dict]:
@@ -215,8 +289,7 @@ def gate(ctx: Ctx, *, override: bool = True) -> RushesError | None:
     at = where(ctx)
     return RushesError(
         "gate_failed",
-        f"review.signoff is on and the final render needs cut, look and package signed for the current stage keys: "
-        f"{describe(bad)}",
+        f"{SAYS} and the final render needs cut, look and package signed for the current stage keys: {describe(bad)}",
         stage=GATED_STAGE,
         fix=f"review, then `rushes signoff {first} {at}` (see `rushes signoff status {at}`), or pass --no-signoff",
     )

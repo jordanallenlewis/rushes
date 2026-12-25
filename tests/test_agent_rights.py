@@ -62,6 +62,15 @@ def test_a_style_that_asks_first_keeps_the_sign_off(project, monkeypatch, tmp_pa
     assert not agent_rights.started_by_agent(run)
 
 
+def test_a_sign_off_a_person_asked_for_makes_every_run_folder_of_the_take_theirs(project, monkeypatch):
+    take, _ = project
+    signoff.remember(take, "talking-head", True)
+    _agent(monkeypatch)
+    other = take / "_rushes" / "elsewhere"
+    agent_rights.claim(take, other, load("talking-head"))
+    assert not agent_rights.started_by_agent(other)
+
+
 @pytest.mark.parametrize("mode", ["none", "whatever"])
 def test_none_keeps_every_sign_off(project, monkeypatch, mode):
     take, run = project

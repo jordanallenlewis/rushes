@@ -310,6 +310,86 @@ def test_run_cli_refuses_then_renders_once_signed(tmp_path, monkeypatch, capsys)
     assert _env(capsys)["data"]["stages"]["render"] == "done"
 
 
+def _held_for_the_agent(tmp_path, monkeypatch, capsys, *first: str, then: tuple[str, ...] = ()) -> str:
+    """A person runs with ``first`` (and again with ``then``), an agent session runs without a word about it: the render."""
+    from rushes.cli import main
+
+    take, out = _cli_run_folder(tmp_path, monkeypatch)
+    run = ["run", str(take), "--out", str(out), "--only", "render", "--force", "--json"]
+    main([*run, *first])
+    if then:
+        main([*run, *then])
+    monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
+    capsys.readouterr()
+    main(run)
+    env = _env(capsys)
+    assert (env["error"] or {}).get("kind") == ("gate_failed" if env["data"]["stages"]["render"] == "held" else None)
+    return env["data"]["stages"]["render"]
+
+
+@pytest.mark.parametrize(
+    ("first", "then", "render"),
+    [
+        (["--set", "review.signoff=true"], (), "held"),
+        (["--set", "review.signoff=true"], ("--set", "cut.max_pause=0.5"), "held"),  # a run that says nothing takes nothing back
+        (["--set", "review.signoff=true"], ("--no-signoff",), "done"),  # hands-off, the person's last word
+        (["--set", "review.signoff=true"], ("--set", "review.signoff=false"), "done"),
+        ([], (), "done"),
+    ],
+)
+def test_an_agent_never_runs_past_a_sign_off_a_person_asked_for(tmp_path, monkeypatch, capsys, first, then, render):
+    assert _held_for_the_agent(tmp_path, monkeypatch, capsys, *first, then=then) == render
+
+
+def test_a_project_held_by_an_older_rushes_stays_held_for_an_agent(tmp_path, monkeypatch, capsys):
+    """It wrote down no request, only that the render waits."""
+    from rushes.cli import main
+
+    take, out = _cli_run_folder(tmp_path, monkeypatch)
+    run = ["run", str(take), "--out", str(out), "--only", "render", "--force", "--json"]
+    assert main([*run, "--set", "review.signoff=true"]) == 1
+    (take / "_rushes" / signoff.MODES_FILE).unlink()
+    monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
+    capsys.readouterr()
+    assert main(run) == 1
+    assert _env(capsys)["data"]["stages"]["render"] == "held"
+
+
+def test_the_request_is_per_profile_and_a_damaged_one_holds(tmp_path, monkeypatch):
+    from rushes.pipeline import Ctx
+    from rushes.profiles import load
+
+    signoff.remember(tmp_path, "vlog", True)
+    monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
+    of = lambda name: signoff.enforced(Ctx(take=tmp_path, outdir=tmp_path / "run", profile=load(name)))  # noqa: E731
+    assert of("vlog") and not of("talking-head")
+    (tmp_path / "_rushes" / signoff.MODES_FILE).write_text("{")
+    assert of("talking-head")  # nobody can say what was asked: the person looks
+    monkeypatch.delenv("RUSHES_AGENT_GUARD")
+    assert not of("vlog")  # a person's own run does what it says
+
+
+def test_a_request_that_cannot_be_kept_stops_no_run(tmp_path):
+    (tmp_path / "_rushes").write_text("a file where the folder would be")
+    signoff.remember(tmp_path, "vlog", True)
+
+
+def test_an_agent_runs_the_cut_as_the_person_did(tmp_path, monkeypatch, capsys):
+    """The cut reads the setting: without it the agent's run would make another cut and undo what the person signed."""
+    from rushes import pipeline
+    from rushes.cli import main
+
+    take, out = _cli_run_folder(tmp_path, monkeypatch)
+    seen = []
+    monkeypatch.setattr(pipeline.REGISTRY["render"], "fn", lambda ctx: seen.append(ctx.p("review.signoff")))
+    for g in signoff.ORDER:
+        main(["signoff", g, str(take), "--out", str(out), "--json"])
+    run = ["run", str(take), "--out", str(out), "--only", "render", "--force", "--json"]
+    main([*run, "--set", "review.signoff=true"])
+    monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
+    assert main(run) == 0 and seen == [True, True]
+
+
 def test_contract_lists_signoff():
     from rushes.cli import build_parser
     from rushes.contract import contract

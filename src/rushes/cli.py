@@ -143,18 +143,21 @@ def _ran_where(ctx: Any, prof: Any, summary: dict) -> str:
     return "".join(f"\n  {x}" for x in devices.ran_lines(ran))
 
 
-def _whose_project(take: Path, outdir: Path, prof: Any) -> None:
-    """A new project of an agent session is its own; one where a person asks to look first is the person's."""
-    from . import agent_rights  # noqa: PLC0415
+def _whose_project(take: Path, outdir: Path, prof: Any, *, no_signoff: bool = False) -> None:
+    """A new project of an agent session is its own; one where a person asks to look first is the person's, and that
+    request holds for later runs of an agent."""
+    from . import agent_rights, signoff  # noqa: PLC0415
 
     agent_rights.claim(take, outdir, prof)
     asked = (prof.get("review.storyboard") == "ask", bool(prof.get("review.signoff")))
     said = (prof.source.get(k) == "--set" for k in ("review.storyboard", "review.signoff"))
     if any(a and s for a, s in zip(asked, said)):
         agent_rights.hand_over(outdir)
+    signoff.settle_request(take, outdir, prof, no_signoff=no_signoff)
 
 
 def cmd_run(args: argparse.Namespace) -> int:
+    from . import signoff  # noqa: PLC0415
     from .pipeline import STAGE_NAMES, Ctx, load_state, run  # noqa: PLC0415
 
     mode = getattr(args, "copilot", "off")
@@ -183,7 +186,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         if s and s not in STAGE_NAMES:
             raise RushesError("usage", f"unknown stage {s}; stages: {' '.join(STAGE_NAMES)}", fix="use one of `rushes stages`")
     outdir = _outdir(take, prof.name, args.out)
-    _whose_project(take, outdir, prof)
+    _whose_project(take, outdir, prof, no_signoff=args.no_signoff)
     ctx = Ctx(take=take, outdir=outdir, profile=prof, no_signoff=args.no_signoff, serial=args.serial)
     ctx.retry_model = args.retry_model
     # Status loads the saved profile without one-run flags (including the studio's sign-off mode).
@@ -191,7 +194,8 @@ def cmd_run(args: argparse.Namespace) -> int:
     from .profiles import load  # noqa: PLC0415
     from .reply_cache import ReplyStore  # noqa: PLC0415
 
-    ctx._shared["saved_profile"] = load(args.profile, args.profile_path, validate_it=False) if args.set or args.hardware else prof
+    own = args.set or args.hardware or prof.source.get("review.signoff") == signoff.MODES_FILE
+    ctx._shared["saved_profile"] = load(args.profile, args.profile_path, validate_it=False) if own else prof
     replay = {None: "record", "on": "replay", "strict": "strict"}[getattr(args, "replay", None)]
     ctx._shared["reply_cache"] = store = ReplyStore(ctx.work / "reply-cache", replay)
     from .hub_styles import warnings as style_warnings  # noqa: PLC0415
@@ -322,6 +326,7 @@ def cmd_eval(args: argparse.Namespace) -> int:
 
 
 def cmd_draft(args: argparse.Namespace) -> int:
+    from . import signoff  # noqa: PLC0415
     from .draft import DEFAULT_HEIGHT, run_draft  # noqa: PLC0415
     from .pipeline import Ctx  # noqa: PLC0415
 
@@ -334,7 +339,9 @@ def cmd_draft(args: argparse.Namespace) -> int:
 
     for w in style_warnings(prof):
         log(f"profile warning: {w}")
-    ctx = Ctx(take=take, outdir=_outdir(take, prof.name, args.out), profile=prof)
+    outdir = _outdir(take, prof.name, args.out)
+    signoff.settle_request(take, outdir, prof)
+    ctx = Ctx(take=take, outdir=outdir, profile=prof)
     try:
         rec = run_draft(ctx, int(getattr(args, "height", None) or DEFAULT_HEIGHT), bool(args.force))
     except KeyboardInterrupt:

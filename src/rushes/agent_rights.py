@@ -7,7 +7,7 @@
 - ``none``: nothing. The person looks, and the final video of an agent session waits for that.
 
 A project is the agent's own when an agent session started it (``project.json`` ``started_by``) and nobody had asked to
-approve a storyboard there before, neither in the studio nor in the style itself. It becomes the person's the moment a person asks to see the storyboard or the
+approve a storyboard or to sign off there before, neither in the studio nor in the style itself. It becomes the person's the moment a person asks to see the storyboard or the
 sign-offs of it (hands-on in the studio, ``--set review.signoff=true``). What an agent signed is recorded as ``agent``.
 
 Invariants:
@@ -61,11 +61,14 @@ def started_by_agent(run: Path) -> bool:
 
 def claim(take: Path, run: Path, prof: Any) -> None:
     """Note that an agent session starts this project, where nobody has worked yet."""
+    from . import signoff  # noqa: PLC0415
     from .storyboard import approve  # noqa: PLC0415
 
     run = Path(run)
     if not origin.guarded() or prof.name in approve._modes(take):  # noqa: SLF001
         return
+    if signoff.asked(take, prof.name, run):
+        return  # a person asked to sign off here
     if any(prof.get(k) in ("ask", True) and prof.source.get(k) != "--set" for k in ("review.storyboard", "review.signoff")):
         return  # the person's own style asks to look first
     if any((run / n).exists() for n in ("state.json", "project.json", approve.FILE, "work/storyboard/proposal.json")):
