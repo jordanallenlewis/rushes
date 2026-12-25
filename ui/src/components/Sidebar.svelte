@@ -83,7 +83,7 @@
 
 <aside class="sidebar" class:rail={shell.rail} aria-label="Sidebar">
   <div class="head" {...dragRegion()}>
-    <a href="#/" class="brand" aria-label="Rushes, all projects"><Logo size={16} /><span class="txt">Rushes</span></a>
+    <a href="#/" class="brand" aria-label="Rushes beta, all projects"><Logo size={16} /><span class="txt">Rushes</span><span class="txt beta">Beta</span></a>
   </div>
   <button class="row find" data-command="palette.toggle" aria-label={shell.rail ? 'Search or run a command' : undefined} title={shell.rail ? `Search or run a command (${paletteKeys})` : undefined} onclick={() => commands.toggle()}><Icon name="search" /><span class="txt">Search</span><kbd class="kbd txt">{paletteKeys}</kbd></button>
   {@render nav(false)}
@@ -105,6 +105,7 @@
   .sidebar.rail { width: var(--w-rail); }
   .head { flex: none; display: flex; align-items: center; height: var(--w-toolbar); padding: 0 var(--s-4); }
   .brand { display: inline-flex; align-items: center; gap: var(--s-4); color: var(--c-text); font-weight: 600; text-decoration: none; }
+  .beta { padding: 0 var(--s-3); border: 1px solid var(--c-line-strong); border-radius: var(--r-md); color: var(--c-muted); font-size: var(--fs-micro); font-weight: 500; line-height: 16px; }
   nav { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: var(--s-1); overflow-y: auto; overflow-x: hidden; }
   .grow { flex: 1; min-height: var(--s-5); }
   .row { position: relative; flex: none; display: flex; align-items: center; gap: var(--s-4); width: 100%; min-height: var(--h-sm); padding: 0 var(--s-4); border: 0; border-radius: var(--r-sm); background: transparent; color: var(--c-muted); font: inherit; text-align: left; text-decoration: none; cursor: pointer; }

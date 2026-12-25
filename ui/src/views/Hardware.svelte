@@ -421,7 +421,7 @@
 
 <Toolbar crumbs={[{ label: 'Hardware' }]}>
   {#snippet trailing()}
-    <button class="btn" data-command="hardware.add-worker" onclick={() => (adding = true)}><Icon name="plus" size={14} />Add device</button>
+    {#if app.caps.setup || app.has('setup')}<button class="btn" data-command="hardware.add-worker" onclick={() => (adding = true)}><Icon name="plus" size={14} />Add device</button>{/if}
     <button class="btn icon ghost insp-toggle" data-command="panel.inspector" aria-label="{open ? 'Hide' : 'Show'} the inspector" aria-pressed={open} title="{open ? 'Hide' : 'Show'} the inspector ({inspectorKeys})" onclick={() => shell.toggleInspector('hardware')}><Icon name="inspector" /></button>
   {/snippet}
 </Toolbar>
@@ -429,7 +429,7 @@
   <main class="pane">
     <h1 class="sr-only">Hardware</h1>
     {#if !app.caps.setup && app.capsLoaded}
-      <EmptyState icon="chip" title="This Rushes server does not list its hardware" level={2}><p>Update Rushes to choose the devices from the studio.</p></EmptyState>
+      <EmptyState icon="chip" title="This Rushes server does not list its hardware" level={2}><p>There are no devices to choose here.</p></EmptyState>
     {:else if hw}
       {#if chrome === 'native' && !hw.gpu.available && !hw.gpus.length}
         <p class="note pad">No supported graphics card was found. Local models run on the processor.</p>
