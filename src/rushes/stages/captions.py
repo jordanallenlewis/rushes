@@ -30,6 +30,7 @@ import json
 import math
 import re
 import subprocess
+import unicodedata
 from collections import Counter
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import asdict, dataclass, replace
@@ -2321,7 +2322,7 @@ def _large_words(ctx: Ctx) -> list[dict]:
     return list((load(ctx) or {}).get("groups") or [])
 
 
-ACCENT_EM = 0.5  # a capital's marks ("Über") reach at most this far above a block of large type, in font sizes (Anton: 0.47)
+ACCENT_EM = 0.5  # a letter's marks ("Über", "år") reach at most this far above a block of large type, in font sizes (Anton: 0.47)
 
 
 def _shown_large(own: Sequence[int] | None, group: dict) -> bool:
@@ -2342,10 +2343,11 @@ def large_boxes(
     ends = [tails[j] for j in (k - 1, k) if j in tails]
     seen = lambda g, x, y: g["f0"] < y and x < g["f1"]  # noqa: E731
     met = [g for g in groups if seen(g, f0, f1) and not _shown_large(spans[k], g) or any(seen(g, a, b) for a, b in ends)]
+    marked = lambda text: any(map(unicodedata.combining, unicodedata.normalize("NFD", text)))  # noqa: E731
     out = []
     for g in met:
         x, y, w, h = g["box"]
-        marks = [t["size"] for t in g["words"] if t["line"] == 0 and any(c.isupper() and not c.isascii() for c in t["text"])]
+        marks = [t["size"] for t in g["words"] if t["line"] == 0 and marked(t["text"])]
         up = ACCENT_EM * max(marks, default=0.0)
         out.append([x, y - up, w, h + up])
     return out
