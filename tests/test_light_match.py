@@ -389,3 +389,13 @@ def test_a_step_before_the_recording_or_by_choice_is_not_named():
     early = [[row[0] - 8, *row[1:]] for row in rows]  # the camera runs 8 s before the recording
     assert plan_match(rows, "auto", 1, 0.9, 0, FPS)["steps"] and not plan_match(early, "auto", 1, 0.9, 8, FPS)["steps"]
     assert not plan_match(rows, "auto", 0.5, 0.9, 0, FPS)["steps"] and not plan_match(rows, "auto", 1, 0, 0, FPS)["steps"]
+
+
+@pytest.mark.parametrize("sky", [(1.15, 1.6, 2.2), (1.05, 1.6, 2.6)])
+@pytest.mark.parametrize("exposure", [0.7, 0.55, 0.45])
+def test_a_clearly_blue_sky_in_the_window_does_not_turn_cyan_either(sky, exposure, monkeypatch):
+    monkeypatch.setitem(LIGHT, "window", sky)
+    rgb = darker(exposure)
+    rec, _ = planned(rgb)
+    out = delivered(rgb, rec)
+    assert apart(out)["window"] <= NEAR and rec["steps"] == []

@@ -51,7 +51,10 @@ BLOWN = 245  # 8-bit luma
 NEARLY = 0.8  # of the range: a window that reaches this with the gain of the room was as white as the other one
 OUTSHINES = 1.2  # a window is this much brighter than the room, also where it is not blown out
 FADE = (0.95, 0.99)  # of the range: colour goes from whole to none between these two levels of a corrected picture ...
-PALE = (14, 28)  # ... where it is this weak, in 8-bit codes from grey: whole up to the first, not at all from the second
+# ... where it is cool, or this weak, in 8-bit codes from grey: whole up to the first, not at all from the second. A strong
+# yellow can be that bright by itself. A strong blue cannot: there it is a sky whose blue outran the range.
+PALE = (14, 28)
+COOL = (1, -1)  # the side of grey on which U (blue) and V (green and cyan) are cool
 FULL = 0.25  # stops: a smaller correction takes less colour, in quarters, so a ramp ends without a jump
 WALL = 0.25  # of the frame: a blown out area larger than this is a wall that lost its detail, not a window
 DIMMED = 1.08  # a smaller even gain is inside the dead band of the planner; the curve handles it
@@ -490,11 +493,11 @@ def _within(params: tuple, room: float) -> tuple:
     return params if stops <= max(0.0, room) else (max(0.0, math.floor(room * 100 + 1e-6) / 100), max(1.0, gamma), *rest)
 
 
-def _keeps(level: float, colour: float, amount: float) -> float:
+def _keeps(level: float, colour: float, amount: float, cool: int) -> float:
     """The share of its colour a corrected level keeps (``_fade`` is the same rule as a filter)."""
     q = min(1.0, max(0.0, ((level - 16) / 219 - FADE[0]) / (FADE[1] - FADE[0])))
     weak = min(1.0, max(0.0, (PALE[1] - abs(colour)) / (PALE[1] - PALE[0])))
-    return 1 - amount * q * q * (3 - 2 * q) * weak
+    return 1 - amount * q * q * (3 - 2 * q) * (1.0 if colour * cool > 0 else weak)
 
 
 def _stats(row: np.ndarray, params: tuple = IDENTITY) -> dict:
@@ -506,9 +509,9 @@ def _stats(row: np.ndarray, params: tuple = IDENTITY) -> dict:
     for level, *tint in (("background", "u", "v"), ("window", "window_u", "window_v")):
         if level not in levels:
             continue
-        for key, shift in zip(tint, params[2:4], strict=True):
+        for key, shift, cool in zip(tint, params[2:4], COOL, strict=True):
             colour = levels[key] * params[4] + shift
-            keeps = 1.0 if tuple(params) == IDENTITY else _keeps(levels[level], colour, _amount(params))
+            keeps = 1.0 if tuple(params) == IDENTITY else _keeps(levels[level], colour, _amount(params), cool)
             levels[key] = colour * keeps
     return {key: round(float(value), 3) for key, value in levels.items()}
 
@@ -857,7 +860,7 @@ def _amount(params: tuple) -> float:
 
 def _fade(pix: str | None, name: str, amounts: dict[float, str]) -> str:
     """Take the colour out of what stands near white: a window turns white and never cyan, because blue and green cannot
-    reach the end of the range before red does. A colour that is strong up there (a yellow wall) is one and stays.
+    reach the end of the range before red does. A strong warm colour up there (a yellow wall) is one and stays.
     A table over (colour, the brightness beside it) does it, exact below ``FADE``. It needs the brightness in the size of
     the colour planes: where the format is known (``pix``) that is a small copy; else a slower filter that fits every
     format makes it. ``amounts``: how much of it -> the ``enable`` option of its frames."""
@@ -881,9 +884,11 @@ def _fade(pix: str | None, name: str, amounts: dict[float, str]) -> str:
     out = f",format={pix if known else TABLE_FORMATS},split{a}{b};{b}{copy}{spread}"
     last = a
     for k, (mask, (amount, enable)) in enumerate(zip(masks, amounts.items(), strict=True)):
-        lost = f"{amount}*{q}*ld(0)*(3-2*ld(0))*{weak}"
-        keep = f"st(1,128*{unit});ld(1)+floor((x-ld(1))*(1-{lost})+0.5)"
-        out += f";{last}{mask}lut2=c0=x:c1='{keep}':c2='{keep}'{enable}"
+        keep = []
+        for cool in COOL:
+            lost = f"{amount}*{q}*ld(0)*(3-2*ld(0))*if(gt({cool}*(x-ld(1)),0),1,{weak})"
+            keep.append(f"st(1,128*{unit});ld(1)+floor((x-ld(1))*(1-{lost})+0.5)")
+        out += f";{last}{mask}lut2=c0=x:c1='{keep[0]}':c2='{keep[1]}'{enable}"
         if k + 1 < len(masks):
             last = f"[{name}s{k}]"
             out += last
