@@ -1,0 +1,1 @@
+A small change no longer renders the whole video again. Another word in a caption, a moved clip or a softened join makes only the seconds around it, and the rest is copied from the finished video without a new encode.

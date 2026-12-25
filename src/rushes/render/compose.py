@@ -301,8 +301,9 @@ def _input(path: str, start: int, fps: float) -> list[str]:
     return (["-ss", f"{t:.6f}"] if t > 1.0 else []) + ["-i", path]
 
 
-def compose_window(w: Window, sources: WindowSources, ass: Path | None, enc: EncoderChoice, dst: Path) -> None:
-    """Write window ``w`` as exactly ``w.frames`` frames: base, picture-in-picture, overlays, then captions last."""
+def window_graph(w: Window, sources: WindowSources, ass: Path | None, enc: EncoderChoice) -> tuple[list[list[str]], list[str]]:
+    """The inputs and the filter graph that draw window ``w``: base, picture-in-picture, overlays, then captions last.
+    They say everything about its frames except what is in the files (`rushes.render.splice` compares them)."""
     S, n = sources, w.frames
     W, H, fps = S.width, S.height, S.fps
     inputs: list[list[str]] = []
@@ -442,6 +443,13 @@ def compose_window(w: Window, sources: WindowSources, ass: Path | None, enc: Enc
     tail = [ass_filter(ass, S.fontsdir)] if ass is not None else []  # captions last, in output time
     tail.append(("scale=flags=area," if exact else "") + f"format={enc.pix_fmt or S.pix_fmt}")
     g.append(f"[{cur}]" + ",".join(tail) + "[v]")
+    return inputs, g
+
+
+def compose_window(w: Window, sources: WindowSources, ass: Path | None, enc: EncoderChoice, dst: Path) -> None:
+    """Write window ``w`` as exactly ``w.frames`` frames (`window_graph`)."""
+    S, n = sources, w.frames
+    inputs, g = window_graph(w, sources, ass, enc)
     dst.parent.mkdir(parents=True, exist_ok=True)
     gf = dst.with_suffix(".filter")
     gf.write_text(";\n".join(g), encoding="utf-8")

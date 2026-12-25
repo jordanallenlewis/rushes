@@ -69,6 +69,29 @@ def test_undo_runs_nothing(project):
 
 
 @pytest.mark.e2e
+def test_a_caption_makes_its_seconds_of_the_video_and_its_undo_none(project):
+    """Through a whole run, by the stage that really makes captions: the rest of the video is copied, the undo starts no
+    step, and the change after it finds the master it can take the rest from."""
+
+    def made() -> dict | None:
+        return json.loads((project.out / "out/master.json").read_text()).get("made_again")
+
+    whole = json.loads((project.out / "out/master.json").read_text())["frames"]
+    files = project.files()
+    assert "work/master-parts.json" in files and made() is None
+    project.edits(captions=[{"t": 0.56, "text": "Other words"}])
+    assert "render" in project.run()
+    first = made()
+    assert first and 0 < first["frames"] < 0.8 * whole and first["ranges"][0][0] == 0 and not first["sound"]
+    (project.take / "edits.json").unlink()
+    assert project.run() == set()
+    assert project.files() == files and made() is None
+    project.edits(captions=[{"t": 0.56, "text": "Again others"}])
+    assert "render" in project.run()
+    assert made() == first
+
+
+@pytest.mark.e2e
 def test_an_undone_style_setting_is_known_to_be_kept(project):
     """The settings with and without this video's own value are told apart the way a run reads them."""
     from rushes import edit_effects

@@ -150,8 +150,15 @@ def test_a_stage_reads_only_the_sections_it_declares():
     assert {"cut", "keep", "captions", "graphics", "overlays", "redact", "chapters", "thumbnail"} <= seen
 
 
-def test_the_pieces_are_the_stages_with_a_range_cache():
-    assert {n for n, st in load_stages().items() if fx.piecewise(st)} == {"layout", "matte", "skin", "bokeh", "camoverlay"}
+def test_the_pieces_are_the_stages_that_keep_them():
+    assert {n for n, st in load_stages().items() if fx.piecewise(st)} == {
+        "layout",
+        "matte",
+        "skin",
+        "bokeh",
+        "camoverlay",
+        "render",
+    }
 
 
 def test_the_docs_show_the_table():

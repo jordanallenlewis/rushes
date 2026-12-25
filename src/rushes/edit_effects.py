@@ -51,6 +51,7 @@ STORYBOARD = {
     "storyboard": ("Go to another version of the storyboard", (*STEPS, "qa")),
     "approval": ("Approve the storyboard for the first time, or take the approval back", (*STEPS, "qa")),
 }
+MOMENTS = {"captions", "graphics", "overlays", "broll", "cards", "layout", "moves", "scenes", "type"}  # each at its own time
 KINDS = {
     "cut": "Take a sentence out", "keep": "Keep a sentence, or bring one back", "keep_trims": "Keep a word or a pause",
     "cut_words": "Take a word out",
@@ -91,8 +92,14 @@ def pinned(stages: dict[str, Stage], was: dict, asks: dict) -> set[str]:
 
 
 def piecewise(st: Stage) -> bool:
-    """The stage keeps the result of every piece of the video on its own, and makes only the pieces that changed."""
-    return hasattr(importlib.import_module(st.module), "range_cache") or "range_cache" in Path(st.module_file).read_text("utf-8")
+    """The stage keeps the result of every piece of the video on its own, and makes only the pieces that changed.
+    The render copies the seconds that stay out of the last master (``render.splice``)."""
+    from .render import splice  # noqa: PLC0415
+
+    module = importlib.import_module(st.module)
+    if getattr(module, "splice", None) is splice or hasattr(module, "range_cache"):
+        return True
+    return "range_cache" in Path(st.module_file).read_text("utf-8")
 
 
 def effect(ctx: Ctx, before: dict, now: dict, *, was: dict | None = None, asks: dict | None = None, waits: bool = False) -> dict:
@@ -122,7 +129,8 @@ def effect(ctx: Ctx, before: dict, now: dict, *, was: dict | None = None, asks: 
             "kept": True,
             "say": "Nothing has to be made again: the earlier result is still here." + then,
         }
-    out["seconds"] = seconds(ctx, names)
+    everywhere = "cut" in names or values or was != asks or sections - MOMENTS
+    out["seconds"] = seconds(ctx, names, None if everywhere else len(changed))
     steps = "1 step" if len(names) == 1 else f"{len(names)} steps"
     return out | {"say": f"Makes {steps} again. Time: {spoken(out['seconds'])}.{then}"}
 
@@ -173,14 +181,18 @@ def _shared(ctx: Ctx, key: str) -> Any:
     return load(str(ctx.profile.path or ctx.profile.name)).get(key)
 
 
-def seconds(ctx: Ctx, names: list[str]) -> float | None:
-    """How long these stages take together, played with the lanes a run has, or None when one was never measured here."""
+def seconds(ctx: Ctx, names: list[str], moments: int | None = None) -> float | None:
+    """How long these stages take together, played with the lanes a run has, or None when one was never measured here.
+    ``moments``: the change is about so many moments of the video, and the render makes only those (None: all of it)."""
     from . import runplan  # noqa: PLC0415
+    from .render import splice  # noqa: PLC0415
 
     records = load_state(ctx)["stages"]
     took = {n: r["secs"] for n in names if (r := finished_record(records.get(n))).get("secs") is not None}
     if len(took) < len(names) or any(finished_record(records[n]).get("note") == "take store" for n in names):
         return None
+    if "render" in took and (expected := splice.expected(ctx, moments)) is not None:
+        took["render"] = expected
     graph = stage_graph(ctx.profile)
     steps = {n: runplan.Step(n, float(s), "measured") for n, s in took.items()}
     slots = cpu_slots(ctx)
@@ -246,7 +258,9 @@ def markdown() -> str:
         "and none of this runs, as long as the earlier result is still kept (see [caching](../explanation/caching.md)).",
         "",
         f"**Pieces**: {short(names)} keep each piece of the video on its own and make only the pieces whose",
-        "frames, neighbours or settings changed. Every other step makes its whole file again.",
+        "frames, neighbours or settings changed. `render` copies every second that stays the same out of the last video and",
+        "makes only the ones that changed ([how](../stages/render.md#only-what-changed)); a change of the length moves",
+        "everything after it, so it makes the rest of the video. Every other step makes its whole file again.",
         "",
         "| Edit | In `edits.json` | Reads it | Comes after | Only changed pieces |",
         "| --- | --- | --- | --- | --- |",

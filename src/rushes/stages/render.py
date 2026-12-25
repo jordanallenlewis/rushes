@@ -17,7 +17,8 @@ from __future__ import annotations
 
 import importlib
 import shutil
-from dataclasses import replace
+import time
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from .. import exposure_match, mezzanine, nle
@@ -31,7 +32,7 @@ from ..fonts import BOLD, INTER_DIR, REGULAR
 from ..hardware import EncoderChoice, mezzanine_encoder, mezzanine_pix_fmt
 from ..media import Colour, audio_streams, count_frames, fps_rational, output_colour, probe, video_stream
 from ..pipeline import MEZZANINE_KEYS, Ctx, StageFailed, mezzanine_writer, stage
-from ..render import fastpath, watermark
+from ..render import fastpath, splice, watermark
 from ..render.aside import Framing
 from ..render.camera import Seg
 from ..render.compose import (
@@ -49,7 +50,7 @@ from ..render.compose import (
 )
 from ..render.moves_io import load_dissolves, load_segments, moves_input
 from ..render.windows import Window, limit_runs, split_range, split_windows
-from ..timeline import from_dicts, intro_frame_range, output_fps, video_offset_s, video_tail_clone_frames
+from ..timeline import Piece, from_dicts, intro_frame_range, output_fps, video_offset_s, video_tail_clone_frames
 from ..util import log
 
 RENDER_DIR = "render"  # work/render/: window parts, the joined picture, filter scripts
@@ -293,27 +294,36 @@ def _bumpers(ctx: Ctx) -> list[tuple[str, Path]]:
     return out
 
 
-def window_path(
-    ctx: Ctx,
-    ing: dict,
-    edl: dict,
-    plan: dict,
-    ass: Path | None,
-    writer: str | None,
-    colour: Colour,
-    *,
-    dst: Path | None = None,
-    choices: list[EncoderChoice] | None = None,
-    audio_bitrate: str | None = None,
-    frame_range: tuple[int, int] | None = None,
-) -> dict:
-    """Mezzanine/source pieces -> windows (overlays, captions last) -> FFV1 parts (+ bumper parts) -> one encode.
+def edit_fades(edl: dict, f: float, head: int, edit: int, roles: set[str], after_hook: bool, join_s: float) -> list[str]:
+    """The edit's fade-up / fade-down shapes the edit only (``edit`` frames, ``head`` frames before it), never a bumper
+    beside it; where the insert crossfade already softens that join, it is left out (a dip to black inside the
+    dissolve). ``roles``: the bumpers there are; ``after_hook``: the intro sits inside the edit."""
+    before = "intro" in roles and not after_hook
+    fade_in = float(edl.get("fade_in_s") or 0)
+    fade_out = float(edl.get("fade_out_s") or 0)
+    if join_s > 0:
+        fade_in = 0.0 if before else fade_in
+        fade_out = 0.0 if "outro" in roles else fade_out
+    return edge_fades(fade_in, fade_out, head / f, edit / f, intro=before, outro="outro" in roles)
 
-    ``dst`` (default ``out/master.mp4``), ``choices`` (default the profile's delivery encoders) and ``audio_bitrate``
-    (default ``render.audio_bitrate``) let the draft tier (``rushes.draft``) render the same windows to its own proxy.
-    ``frame_range`` renders only that original output-frame interval (showcase); overlays, captions and moves keep
-    their original timestamps while its delivery starts at zero."""
-    master = dst or ctx.o("master.mp4")
+
+@dataclass
+class Scene:
+    """What the picture of the edit is made of, before anything is drawn: the same for a whole render and for one that
+    makes only some seconds again (`rushes.render.splice`)."""
+
+    fps: float
+    pieces: list[Piece]
+    sources: WindowSources
+    overlays: list[dict]
+    blur: list[dict]  # hidden areas, as overlays
+    enc: EncoderChoice  # of the lossless window parts
+    mezz: dict[int, Path]
+    ass: Path | None
+    edl: dict
+
+
+def scene_of(ctx: Ctx, ing: dict, edl: dict, plan: dict, ass: Path | None, writer: str | None, colour: Colour) -> Scene:
     fps = output_fps(edl, ing)
     r = fps_rational(fps)
     f = float(r)
@@ -321,7 +331,6 @@ def window_path(
     off = video_offset_s(ing, "main")
     main_tail = video_tail_clone_frames(ing, "main", fps)
     base: list[tuple[int, Source]] = []
-    mezz_used = 0
     try:  # work/mezz only when a writer is enabled, and only the pieces its manifest lists
         mezz = mezzanine.resolve(ctx, writer, pieces, fps) if writer else {}
     except RushesError as e:
@@ -341,7 +350,6 @@ def window_path(
                     reportable=True,
                 )
             base += held_runs(p.f0, str(m), 0, p.frames, p.hold)
-            mezz_used += 1
         else:
             base += held_runs(p.f0, ing["main"], max(0, round((p.src0 + off) * f)), p.frames, p.hold, main_tail)
     cam = None
@@ -374,6 +382,42 @@ def window_path(
         dissolves=load_dissolves(ctx),
         framing=load_framing(ctx),
     )
+    boxes = redact_mod.load(ctx)
+    sources.src_size = redact_mod.frame_size(ing["main"]) if boxes else (0, 0)  # decoded (rotated) size, like OCR's
+    if cam and any(b.get("rush") == "cam" for b in boxes):
+        sources.cam_size = redact_mod.frame_size(ing["cam"])
+    blur = redact_mod.as_windows(boxes, *sources.src_size)
+    sources.redact = {str(o["id"]): o for o in blur}
+    return Scene(fps, pieces, sources, overlays, blur, enc, mezz, ass, edl)
+
+
+def window_path(
+    ctx: Ctx,
+    ing: dict,
+    edl: dict,
+    plan: dict,
+    ass: Path | None,
+    writer: str | None,
+    colour: Colour,
+    *,
+    dst: Path | None = None,
+    choices: list[EncoderChoice] | None = None,
+    audio_bitrate: str | None = None,
+    frame_range: tuple[int, int] | None = None,
+    scene: Scene | None = None,
+) -> dict:
+    """Mezzanine/source pieces -> windows (overlays, captions last) -> FFV1 parts (+ bumper parts) -> one encode.
+
+    ``dst`` (default ``out/master.mp4``), ``choices`` (default the profile's delivery encoders) and ``audio_bitrate``
+    (default ``render.audio_bitrate``) let the draft tier (``rushes.draft``) render the same windows to its own proxy.
+    ``frame_range`` renders only that original output-frame interval (showcase); overlays, captions and moves keep
+    their original timestamps while its delivery starts at zero."""
+    master = dst or ctx.o("master.mp4")
+    fps = output_fps(edl, ing)
+    r = fps_rational(fps)
+    f = float(r)
+    scene = scene or scene_of(ctx, ing, edl, plan, ass, writer, colour)
+    pieces, sources, overlays, blur, enc = scene.pieces, scene.sources, scene.overlays, scene.blur, scene.enc
     rd = ctx.w(RENDER_DIR)
     for old in [
         *rd.glob("window_*"),
@@ -384,12 +428,6 @@ def window_path(
         *rd.glob("tail_pad*"),
     ]:
         old.unlink()
-    boxes = redact_mod.load(ctx)
-    sources.src_size = redact_mod.frame_size(ing["main"]) if boxes else (0, 0)  # decoded (rotated) size, like OCR's
-    if cam and any(b.get("rush") == "cam" for b in boxes):
-        sources.cam_size = redact_mod.frame_size(ing["cam"])
-    blur = redact_mod.as_windows(boxes, *sources.src_size)
-    sources.redact = {str(o["id"]): o for o in blur}
     intro_decision = edl.get("intro")
     windows = split_windows(float(edl["runtime"]), fps, [*overlays, *blur])
     windows = _without_intro_gap(windows, intro_decision, fps)
@@ -527,24 +565,16 @@ def window_path(
     listing = rd / "joined.ffconcat"
     concat_windows(parts, fps, listing)
     frames = edit_frames + bumper_frames
-    # the edit's fade-up / fade-down shapes the edit only, never a bumper beside it; where the insert crossfade already
-    # softens that join, it is left out (a dip to black inside the dissolve)
     roles = {role for role, _clip in ([] if selected else _bumpers(ctx))}
-    intro_before = "intro" in roles and not timeline_intro_frames  # an after-hook sting sits inside the edit
-    fade_in = float(edl.get("fade_in_s") or 0) if not selected or selected[0] == 0 else 0.0
-    fade_out = float(edl.get("fade_out_s") or 0) if not selected or selected[1] == timeline_frames else 0.0
-    if transition_s > 0:
-        fade_in = 0.0 if intro_before else fade_in
-        fade_out = 0.0 if "outro" in roles else fade_out
+    shown_edl = edl
+    if selected:  # a part of the edit: it fades only where the edit starts or ends
+        shown_edl = {
+            "fade_in_s": edl.get("fade_in_s") if selected[0] == 0 else 0,
+            "fade_out_s": edl.get("fade_out_s") if selected[1] == timeline_frames else 0,
+        }
+    edited = edit_frames if selected else timeline_frames
+    fades = edit_fades(shown_edl, f, intro_frames, edited, roles, bool(timeline_intro_frames), transition_s)
     dst, used, last = master, None, None
-    fades = edge_fades(
-        fade_in,
-        fade_out,
-        intro_frames / f,
-        (edit_frames if selected else timeline_frames) / f,
-        intro=intro_before,
-        outro="outro" in roles,
-    )
     bitrate = audio_bitrate or ctx.p("render.audio_bitrate", "384k")
     tries = choices or _delivery_choices(ctx)
     # one piece over every attempt: a GPU encode that falls back to CPU starts its count again, which the piece (and
@@ -586,7 +616,7 @@ def window_path(
         "mix": f"work/{mix.name}",
         "mezzanine": enc.encoder,
         "mezzanine_writer": writer,
-        "mezzanine_pieces": mezz_used,
+        "mezzanine_pieces": len(scene.mezz),
         "frames": frames,
         "bumper_frames": bumper_frames,
         "intro_frames": intro_frames,
@@ -728,12 +758,14 @@ def in_source_order(pieces: list[dict]) -> bool:
         "out/qa.json",
         "out/timeline-layered.otio",
         "work/render/**",
+        "work/master-parts.json",
         "work/master.filter",
     ],  # qa.json: removed (a new master is ungated) or failed
     mem_gb=2.0,
 )
 def render(ctx: Ctx) -> None:
     """Render the master: kept pieces frame-exact, picture plan, overlays, captions last, one delivery encode."""
+    started = time.monotonic()
     ctx.o("qa.json").unlink(missing_ok=True)  # a new master has not been gated: no older verdict may stand for it
     ing, edl, plan = (
         read_artifact(ctx.w("ingest.json"), "ingest"),
@@ -760,7 +792,18 @@ def render(ctx: Ctx) -> None:
     )
     rd = ctx.w(RENDER_DIR)
     try:
-        info = fast_path(ctx, ing, edl, plan, ass, colour) if fast else window_path(ctx, ing, edl, plan, ass, writer, colour)
+        scene, whole = scene_of(ctx, ing, edl, plan, ass, writer, colour), None
+        try:
+            whole = splice.whole_of(ctx, scene, writer)
+        except (OSError, ValueError, KeyError, RushesError, StageFailed) as e:  # the render itself says what is wrong
+            log(f"render: not compared with the last one ({e})")
+        info = splice.again(ctx, whole, _delivery_choices(ctx)[0]) if whole else None
+        if info is None:
+            info = (
+                fast_path(ctx, ing, edl, plan, ass, colour)
+                if fast
+                else window_path(ctx, ing, edl, plan, ass, writer, colour, scene=scene)
+            )
         dst = ctx.o("master.mp4")
         got = count_frames(dst)
         if got != info["frames"]:
@@ -784,6 +827,8 @@ def render(ctx: Ctx) -> None:
                 abs(dv - da),
                 1 / fps,
             )
+        if whole:
+            splice.note(ctx, whole, info, time.monotonic() - started)
         ctx.events.preview(dst)
     finally:
         if not ctx.p("render.keep_mezzanine", False):

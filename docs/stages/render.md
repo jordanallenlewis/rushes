@@ -42,6 +42,22 @@ converted into it, and the master carries `colorspace`, `color_primaries`, `colo
 
 The picture plan's measured exposure curve is role-aware: the main camera and a separate camera picture-in-picture use their own recorded constant curve. Camera overlays and presenter clips consume that same record before render, while a screen base remains unchanged.
 
+### Only what changed
+
+A finished master is a row of stretches that each start with a key frame and need nothing before it (at most 250 frames,
+about 8 seconds, with the default encoder). `work/master-parts.json` says for each one what drew it: the filter graph of
+its windows, what is in the files they read, the captions seen in it, the fades. The next render works out the same for
+the edit as it is now. It draws and encodes only the stretches that say something else, with the same encoder settings,
+and copies all others out of the old master, bit for bit. The sound is copied too when the finished mix is the same.
+So another word in a caption, a moved clip or a softened join on a ten-minute video makes 8 to 25 seconds again.
+`out/master.json` says which (`made_again`), and the log does too.
+
+The whole video is rendered when anything is uncertain: other settings, another encoder, another version of Rushes or
+of ffmpeg, a master that something else changed, a change beside an intro or outro clip, or more than 80 % changed. It
+is also rendered when a joined file does not have every frame exactly in its place. A cut moves everything after it, so
+the video is made again from there on. HEVC from `libx265` has no such stretches and is always rendered whole.
+Shorts are short files of their own and are made whole.
+
 **Render gates:** the master has exactly the planned frames (edit plus bumpers) and A/V durations within one frame.
 Render deletes `out/qa.json` when it starts and writes a failing one (`render.frame_count` or `render.av_duration`)
 when one of its gates fails, so `rushes publish` (which also needs render then qa done in `state.json`) never ships an
