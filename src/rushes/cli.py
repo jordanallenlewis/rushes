@@ -3307,7 +3307,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("run", help="finished run folder (contains state.json, work/ and a passing out/qa.json)")
     p.add_argument("--length", type=_showcase_length, default=75, metavar="SECONDS", help="target length, 60-90 (default 75)")
     p.add_argument("--layers", help="comma-separated layer ids (default: every enabled layer)")
-    p.add_argument("--out", help="output video (default <run>/out/showcase.mp4)")
+    p.add_argument("--out", help="the .mp4 to write (default <run>/out/showcase.mp4)")
     p.add_argument("--json", action="store_true")
     p.set_defaults(fn=cmd_showcase)
 
