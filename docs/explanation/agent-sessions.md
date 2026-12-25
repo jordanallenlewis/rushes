@@ -69,7 +69,7 @@ give yours. So each one records who gave it (`by`: `person` or `agent`), the stu
 `rushes mcp --sign-off` what an agent may sign:
 
 - `own` (default): the storyboard and the sign-offs of projects an agent session started. A project is yours when you
-  worked on it before, when its style asks for the sign-offs, or from the moment you start a run or a storyboard in it with Hands-on.
+  worked on it before, when its style asks for the sign-offs, or from the moment you start a run in it with Hands-on (or `rushes storyboard make --ask`).
 - `all`: those of your projects too.
 - `none`: nothing, and the final video of the agent waits for you.
 

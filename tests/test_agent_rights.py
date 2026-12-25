@@ -57,7 +57,7 @@ def test_an_agent_brings_back_no_style_that_asks_for_less(monkeypatch, tmp_path,
     from rushes.cli import main
 
     careful, kid = tmp_path / "careful.toml", tmp_path / "kid.toml"
-    careful.write_text('extends = "talking-head"\n[review]\nsignoff = true\n')
+    careful.write_text('extends = "talking-head"\n[review]\nsignoff = true\n[scan]\nwords = ["nightingale"]\n')
     from rushes import profile_history
 
     kid.write_text('extends = "talking-head"\n')
@@ -68,7 +68,8 @@ def test_an_agent_brings_back_no_style_that_asks_for_less(monkeypatch, tmp_path,
     text, first, second = kid.read_text(), *[v["n"] for v in sorted(profile_history.versions(kid), key=lambda v: v["n"])]
     restore = lambda n: main(["profile", "restore", f"kid@{n}", "--profile-path", str(tmp_path), "--json"])  # noqa: E731
     _agent(monkeypatch)
-    assert restore(first) == 2 and kid.read_text() == text and "review.signoff" in capsys.readouterr().out
+    assert restore(first) == 2 and kid.read_text() == text and "review.signoff, scan.words" in (said := capsys.readouterr().out)
+    assert "nightingale" not in said
     assert restore(second) == 0 and "max_pause" not in kid.read_text()
     monkeypatch.delenv("RUSHES_AGENT_GUARD")
     assert restore(first) == 0  # a person may
@@ -82,6 +83,30 @@ def test_a_style_that_asks_first_keeps_the_sign_off(project, monkeypatch, tmp_pa
     _agent(monkeypatch)
     agent_rights.claim(take, run, prof)
     assert not agent_rights.started_by_agent(run)
+
+
+def test_only_the_project_itself_is_the_agents_not_what_is_sent_into_its_folder(tmp_path, monkeypatch):
+    from rushes import project_desk
+    from rushes.storyboard import approve
+
+    monkeypatch.delenv(agent_rights.ENV, raising=False)
+    take, other = tmp_path / "take", tmp_path / "other"
+    take.mkdir()
+    other.mkdir()
+    _agent(monkeypatch)
+    inside, outside = take / "_rushes" / "vlog", tmp_path / "runs"
+    for run in (inside, outside):
+        agent_rights.claim(take, run, load("vlog"))
+        assert agent_rights.may_sign(run, take, "vlog")
+        assert project_desk.show(take, load("vlog"), run)["agent_may_sign"] is True
+        for t, style in ((take, "talking-head"), (other, "vlog")):
+            assert not agent_rights.may_sign(run, t, style)
+            assert project_desk.show(t, load(style), run)["agent_may_sign"] is False
+            with pytest.raises(RushesError, match="the person's"):
+                approve.approve(t, run, style, seen="0123abcd")
+    signoff.remember(take, "vlog", True)
+    assert not agent_rights.may_sign(inside, take, "vlog")
+    assert project_desk.show(take, load("vlog"), inside)["agent_may_sign"] is False
 
 
 def test_a_sign_off_a_person_asked_for_makes_every_run_folder_of_the_take_theirs(project, monkeypatch):

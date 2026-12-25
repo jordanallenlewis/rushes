@@ -437,6 +437,23 @@ def test_no_other_folder_or_style_leads_past_the_request(tmp_path, monkeypatch, 
     capsys.readouterr()
 
 
+def test_the_request_stays_with_the_folder_of_a_finished_video(tmp_path):
+    """No render says that it waits any more: the folder and its take know it, whatever style is sent there."""
+    from rushes import agent_rights
+    from rushes.profiles import load
+
+    home, own = tmp_path / "_rushes" / "talking-head", tmp_path / "alt"
+    ask = load("talking-head", None, None, ["review.signoff=true"])
+    signoff.settle_request(tmp_path, own, ask)
+    _folder(own)
+    assert signoff.asked(tmp_path, "vlog", own) and signoff.asked(tmp_path / "other", "vlog", own)
+    _folder(home)
+    assert not agent_rights.asks_sign_off(home) and signoff.asked(tmp_path, "vlog", home)  # its take says so
+    assert not signoff.asked(tmp_path, "vlog", tmp_path / "_rushes" / "vlog")
+    (tmp_path / "_rushes" / signoff.MODES_FILE).write_text("{")
+    assert signoff.asked(tmp_path / "other", "vlog", home)
+
+
 def test_a_signature_of_the_agent_does_not_count_where_a_person_asked(tmp_path, monkeypatch, capsys):
     """Given before the request, or to its own project whose folder a run of the person's then used."""
     from rushes import agent_rights, pipeline
