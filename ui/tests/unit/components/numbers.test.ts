@@ -284,6 +284,12 @@ describe('the document', () => {
     expect(orderedBy({ ...doc, x: 'hour', title: 'metres' }, 'metres', ['hour', 'metres', 'wind'])).toMatchObject({ y: ['hour'], title: 'hour' });
     expect(drawing({ ...doc, title: 'Metres' }, ['wind']).title).toBe('wind');
     expect(drawing(doc, ['wind']).title).toBe('High water');
+    const map = ofKind({ ...doc, title: 'metres' }, 'map');
+    expect(map.title).toBe('Numbers'); // its dots are all the same and show no metres
+    expect(drawing(map, ['wind']).title).toBe('wind');
+    expect(drawing(drawing(map, ['wind']), []).title).toBe('Numbers');
+    expect(ofKind(map, 'bars', table as never, { ...doc, title: 'metres' })).toMatchObject({ y: ['metres'], title: 'metres' });
+    expect(ofKind(doc, 'map').title).toBe('High water');
   });
   it('does not draw the column that orders the rows', () => {
     expect(orderedBy(doc, 'metres', ['hour', 'metres', 'wind'])).toMatchObject({ x: 'metres', y: ['hour'] });

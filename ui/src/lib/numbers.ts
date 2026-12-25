@@ -53,7 +53,7 @@ export function firstOf(table?: TableInfo, x = table?.found?.x ?? table?.columns
 export function blank(table: TableInfo): NumbersDoc {
   const { x, y: first } = table.found ?? {};
   const y = first ?? firstOf(table);
-  return { kind: 'bars', file: table.file, title: y ?? 'Numbers', source: '', ...(x && { x }), ...(y && { y: [y] }) };
+  return { kind: 'bars', file: table.file, title: y ?? NO_TITLE, source: '', ...(x && { x }), ...(y && { y: [y] }) };
 }
 
 /** Another column orders the rows: it is not drawn as well. */
@@ -63,11 +63,12 @@ export function orderedBy(doc: NumbersDoc, x: string, numbers: string[]): Number
   return drawing({ ...doc, x }, y.length || onMap(doc.kind) || !next ? y : [next]);
 }
 
-/** Whether the title is only the name of a column: it goes with it. */
-const named = (doc: NumbersDoc, column?: string) => !!column && doc.title.toLowerCase() === column.toLowerCase();
+const NO_TITLE = 'Numbers';
+/** Whether the title is only the name of a column, or none yet: it goes with what is drawn. */
+const named = (doc: NumbersDoc, column?: string) => doc.title === NO_TITLE || (!!column && doc.title.toLowerCase() === column.toLowerCase());
 /** Other columns are drawn, and each keeps the unit it had. */
 export function drawing(doc: NumbersDoc, y: string[]): NumbersDoc {
-  const title = y[0] && named(doc, doc.y?.[0]) ? y[0] : doc.title;
+  const title = named(doc, doc.y?.[0]) ? y[0] ?? NO_TITLE : doc.title;
   const units = y.map((c) => { const n = doc.y?.indexOf(c) ?? -1; return n < 0 ? '' : unitOf(doc, n); });
   return { ...doc, title, y: y.length ? y : undefined, unit: y.length > 1 ? units : units[0] };
 }
@@ -95,7 +96,7 @@ export function ofKind(doc: NumbersDoc, kind: string, table?: TableInfo, before?
   if (!onMap(kind)) for (const k of ['lat', 'lon', 'name', 'reach', 'stay', 'trail'] as const) delete out[k];
   if (kind !== 'globe') delete out.reach;
   else if (out.marks) out.marks = out.marks.slice(0, 1);
-  if (onMap(kind) && !onMap(doc.kind)) { delete out.y; delete out.unit; }
+  if (onMap(kind) && !onMap(doc.kind)) { if (named(doc, doc.y?.[0])) out.title = NO_TITLE; delete out.y; delete out.unit; }
   if (kind === 'lines' || (out.y?.length ?? 0) < 2) return out;
   return drawing(out, out.y!.slice(0, 1));
 }
