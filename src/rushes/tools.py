@@ -521,7 +521,7 @@ def best_plan() -> dict:
     """Offline inventory shared by setup and the CLI. Package and browser sizes are estimates."""
     from . import deps, hardware, models, toolreport  # noqa: PLC0415
     from .engines.graphics_cinetic import cinetic_status  # noqa: PLC0415
-    from .generate.scene import MIN_GPU_GB  # noqa: PLC0415
+    from .generate.scene import MIN_GPU_GB, ram_reason  # noqa: PLC0415
 
     ready = toolreport.machine({"audio.chain": "simple"}.get)
     registry = {c["id"]: c for c in deps.load()}
@@ -556,7 +556,10 @@ def best_plan() -> dict:
     model = next(m for m in models.listing() if m["id"] == mid)
     offer(model["id"], "BiRefNet cut-out", f"{model['size'] / 1e6:.1f} MB + runtime", model["licence"])
     if any((hardware.gpu_vram_gb(b) or 0) >= MIN_GPU_GB for b in ("cuda", "rocm")):
-        offer("flux2-klein", "a local scene model", "~20 GB (FLUX.2 Klein)", registry["flux2-klein"]["licence"])
+        if short := ram_reason():
+            guides.append(f"Pictures made on this machine: {short}.")
+        else:
+            offer("flux2-klein", "a local scene model", "~20 GB (FLUX.2 Klein)", registry["flux2-klein"]["licence"])
     if not ready["a video generator"][0]:
         guides.append("WanGP needs a running server. See docs/how-to/wangp.md")
     return {"items": items, "guides": guides}
