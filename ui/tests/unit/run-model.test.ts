@@ -296,6 +296,11 @@ describe('notice events', () => {
     const s = reduceAll([start(['scenes']), st('scenes', 0, 1), n(12.5), n(75), n(12.5), n(-1)]);
     expect(s.notices.map((x) => x.video_t)).toEqual([75, 12.5, undefined]);
   });
+  it('keeps more than the panel shows at once', () => {
+    seq = 0;
+    const n = (i: number): RushesEvent => ({ ...base(), type: 'notice', stage: 'cards', kind: 'warning', message: `cards: https://site-${i}.example/a skipped (x)` }) as RushesEvent;
+    expect(reduceAll([start(['cards']), st('cards', 0, 1), ...Array.from({ length: 250 }, (_, i) => n(i))]).notices).toHaveLength(200);
+  });
   it('is not emptied by notices that only the log needs', () => {
     seq = 0;
     const n = (message: string, more = {}): RushesEvent => ({ ...base(), type: 'notice', stage: 'matte', kind: 'notice', message, ...more }) as RushesEvent;

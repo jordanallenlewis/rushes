@@ -48,6 +48,8 @@ def _message(rel: str, call: ast.Call) -> ast.expr | None:
     at = OWN_HELPERS.get((rel, name), SENDS.get(name))
     if at is None or (name == "notice" and not isinstance(call.func, ast.Attribute)):
         return None
+    if any(isinstance(a, ast.Starred) for a in call.args[: at + 1]):
+        return call  # notice(*what): the source does not show the message
     return call.args[at] if len(call.args) > at else named.get("message")
 
 
