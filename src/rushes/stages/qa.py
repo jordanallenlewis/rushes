@@ -3227,15 +3227,18 @@ def picture_layer_family(r: QARun) -> None:
 
 
 def blended_hands(r: QARun) -> None:
-    """``moves_soft_pose``, measured: the frames every dissolve mixes are read from the recording again, and one whose
-    hands, arms or body are in two places fails, whatever the plan says of it (#1000)."""
+    """``moves_soft_pose``, measured: the frames of every dissolve between two views of the speaker are read from the
+    recording again, and one whose hands, arms or body are in two places fails, whatever the plan says of it (#1000)."""
     drawn = (r.art("work/moves.json", "moves", {}) or {}).get("dissolves") or []
-    if not any(not d.get("screen") for d in drawn):
+    if not drawn:
         return
     measure = importlib.import_module("rushes.stages.moves")  # by name: stages that read qa must not key on the planner
     ing = r.art("work/ingest.json", "ingest", {}) or {}
     main = ((r.art("work/analysis.json", "analysis", {}) or {}).get("rushes") or {}).get("main") or {}
-    bad = measure.blend_check(ing, r.edl["pieces"], r.fps, measure.decoded_size(ing), drawn, main.get("faces") or [])
+    faces = (main.get("faces") or []) if main.get("face_engine") else []  # what the planner knew of the speaker
+    rows = (r.art("work/screen.json", "screen", {}) or {}).get("decisions") or []
+    screens = {int(x["piece"]) for x in rows if x.get("source") == "screen"}
+    bad = measure.blend_check(ing, r.edl["pieces"], r.fps, measure.decoded_size(ing), drawn, faces, screens)
     unread = [b["f"] for b in bad if "unread" in b]
     bad = [b for b in bad if "unread" not in b]
     moves = r.info.setdefault("moves", {})

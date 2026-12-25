@@ -31,7 +31,7 @@ import shutil
 import subprocess
 import tempfile
 from bisect import bisect_left
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Collection, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from math import ceil
 from pathlib import Path
@@ -391,10 +391,13 @@ def _faces_at(track: list[dict] | None, pieces: list[dict], k: int) -> list[list
 
 
 def blend_check(
-    ing: dict, pieces: list[dict], fps: float, src: tuple[int, int], dissolves: list[dict], faces: list[dict] | None = None
-) -> list[dict]:
-    """The dissolves between two views of a person whose hands, arms or body are not in the same place in the frames they
-    mix: ``{f, out, hands, pose}``, or ``{f, unread}`` where the frames cannot be read, measured in the recording and not taken from the plan (qa ``moves_soft_pose``)."""
+    ing: dict, pieces: list[dict], fps: float, src: tuple[int, int], dissolves: list[dict], faces: list[dict],
+    screens: Collection[int] = (),
+) -> list[dict]:  # fmt: skip
+    """The dissolves between two views of the speaker (``M.person_on_both_sides``) whose hands, arms or body are not in the
+    same place in the frames they mix: ``{f, out, hands, pose}``, or ``{f, unread}`` where the frames cannot be read,
+    measured in the recording and not taken from the plan (qa ``moves_soft_pose``). ``faces``: the rush's face track;
+    ``screens``: the pieces that show a screen."""
     if not Path(str(ing.get("main") or "")).is_file():
         return []
 
@@ -409,7 +412,11 @@ def blend_check(
             return None
         return {"f": int(d["f"]), "out": d.get("out0"), "hands": hands, "pose": pose}
 
-    mine = [d for d in dissolves if not d.get("screen") and 0 < int(d.get("piece") or 0) < len(pieces)]
+    mine = [
+        d
+        for d in dissolves
+        if 0 < int(d.get("piece") or 0) < len(pieces) and M.person_on_both_sides(pieces, faces, int(d["piece"]), screens)
+    ]
     with ThreadPoolExecutor(max_workers=2) as pool:
         return sorted((b for b in pool.map(look, mine) if b), key=lambda b: b["f"])
 

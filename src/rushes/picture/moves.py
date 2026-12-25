@@ -51,8 +51,9 @@ scale to ``headroom x max_upscale``; ``"warn"`` keeps it (qa then fails above ``
 decision id ``move:<hash>`` over its Take-time anchor (``review_pack.assign_ids``).
 
 Invariants:
-- A dissolve needs the whole person in the same place in every frame it mixes; without that measure there is none.
-  Test: tests/test_blend_whole_person.py::test_moving_hands_at_the_cut_do_not_choose_the_blend
+- A dissolve between two views of the speaker needs the whole person in the same place in every frame it mixes; without
+  that measure there is none. Test: tests/test_blend_whole_person.py::test_moving_hands_at_the_cut_do_not_choose_the_blend
+- An approved dissolve to another picture or a screen is not judged by hands and body. Test: tests/test_blend_whole_person.py::test_an_approved_blend_without_one_person_on_both_sides_passes_the_last_check
 - A short still before a push holds the previous framing across a visible face cut below moves.min_cut_step.
   Test: tests/test_moves_flow.py::test_short_tail_before_a_push_holds_the_framing_across_a_chapter_cut
 - A close-up's steps are at least moves.min_cut_step, every other step at most MAX_CUT_STEP, also after a review veto.
@@ -65,6 +66,7 @@ from __future__ import annotations
 
 import math
 import re
+from collections.abc import Collection
 from dataclasses import dataclass, field
 
 from ..render.camera import Seg, clamp_centre, ease, move_segments, sample, transform_at, zoom_box
@@ -713,10 +715,14 @@ def plan(
     total = max([frames, *(g.f1 for g in segments(moves))])
     sc, cx, cy = sample(segments(moves), total)
     clean = set()
+    shown_as_screen = {i["k"] for i in info if i["kind"] == "screen"}
+    twice = {k for k in range(1, len(pieces)) if person_on_both_sides(pieces, faces, k, shown_as_screen)}
     for k in range(1, len(pieces)):
         f = int(pieces[k]["f0"])
         a, b = info[k - 1]["edge1"], info[k]["edge0"]
         if info[k - 1]["kind"] != "face" or info[k]["kind"] != "face":
+            if k in twice and _moved(info, k):  # the speaker shows only near the cut, on both sides of it
+                clean.add(f)
             continue
         if pieces[k - 1].get("rush", "main") != pieces[k].get("rush", "main"):
             continue
@@ -741,7 +747,8 @@ def plan(
             seen[d["piece"]] = "clean cut to avoid mixing displaced faces"
         else:
             kept_d.append(d)
-    dissolves = kept_d + _asked_dissolves(out, pieces, cfg, clean, opaque, vetoed, fps, close_cuts & face_cuts)
+    unread = {int(pieces[k]["f0"]) for k in twice if info[k]["blind"]}
+    dissolves = kept_d + _asked_dissolves(out, pieces, cfg, clean, opaque, vetoed, fps, close_cuts & face_cuts, unread)
     if min_step > 0:
         dissolves += _morph_cuts(
             out, pieces, info, tracks, moves, dissolves, fps, frames, opaque, vetoed, vetoed_dissolve, rev_of, ms, min_step
@@ -875,8 +882,8 @@ def plan(
                 "decision_id": d["id"],
             }
         )
-    for d in dissolves:  # what the last check holds the picture against
-        if not d.get("screen") and _body(info, d["piece"]) is not None:
+    for d in dissolves:  # what the last check holds the picture against, where one person could be seen twice
+        if d["piece"] in twice and _body(info, d["piece"]) is not None:
             d["pose"] = round(float(_body(info, d["piece"])), 4)
             if info[d["piece"]]["hands"] is not None:
                 d["hands"] = round(info[d["piece"]]["hands"], 4)
@@ -1468,6 +1475,20 @@ def _body(info: list[dict], k: int) -> float | None:
     return None if v is None else float(v)
 
 
+def person_on_both_sides(pieces: list[dict], faces: list[dict] | None, k: int, screens: Collection[int] = ()) -> bool:
+    """Whether the cut into piece ``k`` lies between two views of the speaker, in the main rush: both pieces show a face, or
+    both do right at the cut. Only there can a dissolve show one person twice, so only there are the hands and the body
+    judged, by the planner and by qa alike. Between a speaker and a landscape or a screen everything changes, and that is
+    what such a dissolve is for."""
+    pair = pieces[k - 1 : k + 1]
+    if not faces or {k - 1, k} & set(screens) or any(str(p.get("rush", "main")) != "main" for p in pair):
+        return False
+    spans = [(float(p["src0"]), float(p["src1"])) for p in pair]
+    if all(_face(faces, a, b)[0] for a, b in spans):
+        return True
+    return all(_near_box(faces, a, b, at) for (a, b), at in zip(spans, (spans[0][1], spans[1][0])))
+
+
 def _moved(info: list[dict], k: int) -> str | None:
     """Why no dissolve may mix the two sides of the cut into piece ``k``: the body or a hand is in another place, or nobody
     could look. None when the whole person is where it was (or the caller measured no pose at all)."""
@@ -1717,7 +1738,7 @@ def _morph_cuts(
     return kept
 
 
-def _asked_dissolves(out, pieces, cfg, clean, opaque, vetoed, fps, close_cuts=frozenset()) -> list[dict]:  # noqa: ANN001, PLR0913
+def _asked_dissolves(out, pieces, cfg, clean, opaque, vetoed, fps, close_cuts=frozenset(), unread=frozenset()) -> list[dict]:  # noqa: ANN001, PLR0913
     """The dissolves the approved storyboard has between two parts, where the picture allows one."""
     from ..review_pack import assign_ids, ms, rev_of  # noqa: PLC0415
 
@@ -1738,7 +1759,9 @@ def _asked_dissolves(out, pieces, cfg, clean, opaque, vetoed, fps, close_cuts=fr
             if p is None
             else "the picture cuts to or from a closer view there, so it stays a cut"
             if f in close_cuts
-            else "the speaker is in another place after it, so a dissolve would show two of them; it stays a cut"
+            else "the speaker could not be compared on its two sides, and a dissolve might show two of them; it stays a cut"
+            if f in clean & unread
+            else "the speaker or a hand is in another place after it, so a dissolve would show two of them; it stays a cut"
             if f in clean
             else "another picture is shown there"
             if hidden_cut(opaque, f)
@@ -2232,7 +2255,7 @@ def gates(doc: dict) -> tuple[dict[str, bool], dict]:
             unmeasured.append(int(d["f"]))  # absent or not a number: no proof, it must not pass silently
         elif px > MATCH_PX + 1e-9:
             mixed.append(int(d["f"]))
-    for d in doc.get("dissolves") or []:  # the hands and the body, of every dissolve between two views of a person
+    for d in doc.get("dissolves") or []:  # hands and body, on record only between two views of the speaker
         if not d.get("screen") and (d.get("hands", 0.0) >= HAND_MATCH or d.get("pose", 0.0) > POSE_MATCH):
             mixed.append(int(d["f"]))
     mixed = sorted(set(mixed))

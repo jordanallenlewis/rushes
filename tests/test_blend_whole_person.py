@@ -107,6 +107,7 @@ def waving(i):
     return person(hand=(0.40 + 0.15 * k, 0.80 - 0.10 * k), noise=2, seed=i)
 
 
+FACES = [{"t": i / 4, "box": FACE, "frontal": True} for i in range(40)]
 CUT = [{"rush": "main", "src0": 0.2, "src1": 1.0}, {"rush": "main", "src0": 1.9, "src1": 2.8}]
 
 
@@ -195,11 +196,11 @@ def test_qa_looks_at_the_recording_and_not_at_what_the_plan_says(tmp_path):
     film(tmp_path / "moving.mp4", waving)
     ing = {"main": str(tmp_path / "moving.mp4")}
     blend = {"piece": 1, "f": 24, "frames": 8, "out0": 0.8}
-    (bad,) = blend_check(ing, CUT, 30.0, (W, H), [blend])
+    (bad,) = blend_check(ing, CUT, 30.0, (W, H), [blend], FACES)
     assert bad["f"] == 24 and bad["hands"] >= M.HAND_MATCH
-    assert blend_check(ing, CUT, 30.0, (W, H), [blend | {"screen": True}]) == []
+    assert blend_check(ing, CUT, 30.0, (W, H), [blend | {"screen": True}], FACES, {0, 1}) == []
     film(tmp_path / "still.mp4", lambda i: person(noise=2, seed=i))
-    assert blend_check({"main": str(tmp_path / "still.mp4")}, CUT, 30.0, (W, H), [blend]) == []
+    assert blend_check({"main": str(tmp_path / "still.mp4")}, CUT, 30.0, (W, H), [blend], FACES) == []
 
 
 @needs_ffmpeg
@@ -216,6 +217,8 @@ def test_the_final_check_fails_the_gate_on_the_recording(tmp_path):
         "work/edl.json": {"fps": 30.0, "out_fps": 30.0, "pieces": CUT},
         "work/ingest.json": {"main": str(tmp_path / "moving.mp4"), "width": W, "height": H},
         "work/moves.json": {"dissolves": [{"piece": 1, "f": 24, "frames": 8, "pose_px": 1.0}]},
+        "work/analysis.json": {"rushes": {"main": {"face_engine": "yunet", "faces": FACES}}},
+        "work/screen.json": {"decisions": []},
     }
     r = QARun(ctx=ctx, Q={}, master=Path("unused.mp4"), probe={}, gates={"moves_soft_pose": True}, _arts=arts)
     blended_hands(r)
@@ -251,7 +254,7 @@ def test_the_stage_hands_the_measure_to_the_planner_and_qa_runs_its_own(tmp_path
 def test_frames_that_cannot_be_read_are_said(tmp_path):
     (tmp_path / "broken.mp4").write_bytes(b"no film")
     blend = {"piece": 1, "f": 24, "frames": 8}
-    assert blend_check({"main": str(tmp_path / "broken.mp4")}, CUT, 30.0, (W, H), [blend]) == [{"f": 24, "unread": True}]
+    assert blend_check({"main": str(tmp_path / "broken.mp4")}, CUT, 30.0, (W, H), [blend], FACES) == [{"f": 24, "unread": True}]
 
 
 @needs_ffmpeg
@@ -269,7 +272,7 @@ def test_plan_and_check_read_the_frames_of_the_kept_parts_at_every_rate(tmp_path
     ing, hands = {"main": str(clip), "fps": float(rate)}, {}
     pose = join_motion(ing, pieces, out, (W, H), set(), None, hands, 4, [])
     assert pose[1] <= M.POSE_MATCH and hands[1] < M.HAND_MATCH
-    assert blend_check(ing, pieces, out, (W, H), [{"piece": 1, "f": pieces[1]["f0"], "frames": 8}]) == []
+    assert blend_check(ing, pieces, out, (W, H), [{"piece": 1, "f": pieces[1]["f0"], "frames": 8}], FACES) == []
 
 
 @pytest.mark.parametrize(("a", "b"), [((300, 162), (333, 162)), ((322, 160), (322, 193)), ((318, 166), (351, 150))])
@@ -297,6 +300,8 @@ def test_the_final_check_says_when_it_could_not_look(tmp_path):
         "work/edl.json": {"fps": 30.0, "out_fps": 30.0, "pieces": CUT},
         "work/ingest.json": {"main": str(tmp_path / "broken.mp4"), "width": W, "height": H},
         "work/moves.json": {"dissolves": [{"piece": 1, "f": 24, "frames": 8, "pose_px": 1.0}]},
+        "work/analysis.json": {"rushes": {"main": {"face_engine": "yunet", "faces": FACES}}},
+        "work/screen.json": {"decisions": []},
     }
     ctx = Ctx(take=tmp_path, outdir=tmp_path / "o", profile=load("talking-head", hardware="cpu"))
     r = QARun(ctx=ctx, Q={}, master=Path("unused.mp4"), probe={}, gates={"moves_soft_pose": True}, _arts=arts)
@@ -318,3 +323,71 @@ def test_the_check_reads_the_right_frames_of_a_file_whose_clock_starts_late(tmp_
     before, after = join_windows({"main": str(clip), "fps": 30.0}, pieces, 30.0, (W, H), 1, 2)
     got = [round(float(np.asarray(x).mean())) for x in (*before, *after)]
     assert got == pytest.approx([40 + 59, 40 + 58, 40 + 120, 40 + 121], abs=1.5)
+
+
+# ----------------------------------------------------------------------------------- approved: one person or none in it
+SCENERY = np.dstack([np.tile(np.linspace(a, b, W), (H, 1)) for a, b in ((30, 220), (90, 160), (200, 40))]).astype(np.uint8)
+SEA = SCENERY[:, ::-1]
+
+
+def seen(spans):
+    """A face track that has a face only inside ``spans`` (seconds of the recording)."""
+    return [{"t": i / 4, "box": FACE if any(a <= i / 4 < b for a, b in spans) else None, "frontal": True} for i in range(40)]
+
+
+def approved(tmp_path, first, second, faces, screens=(), rush=("main", "main")):
+    """The plan and the last check of an approved dissolve from ``first`` (0 to 3 s) to ``second`` (4 to 7 s)."""
+    clip = tmp_path / "take.mp4"
+    film(clip, lambda i: first if i < 105 else second, seconds=8.0)
+    ing = {"main": str(clip), "fps": 30.0}
+    pieces = [
+        {"rush": r, "src0": a, "src1": a + 3, "out0": 3.0 * k, "out1": 3.0 * k + 3, "f0": 90 * k, "f1": 90 * k + 90}
+        for k, (r, a) in enumerate(zip(rush, (0.0, 4.0)))
+    ]
+    hands = {}
+    body = join_motion(ing, pieces, 30.0, (W, H), set(screens), None, hands, 4, faces)
+    ask = dict(asked_dissolve={"beat:1/join": 1}, asked_frames=8, join_motion=body, join_hands=hands)
+    p = M.plan(pieces, words_for(pieces), faces, 30.0, cfg(screen_pieces=list(screens), **ask))
+    doc = p.doc()
+    return p, M.gates(doc)[0]["moves_soft_pose"], blend_check(ing, pieces, 30.0, (W, H), doc["dissolves"], faces, screens)
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize(
+    ("first", "second", "faces", "more"),
+    [
+        (person(), SCENERY, seen([(0, 3.5)]), {}),
+        (SCENERY, person(), seen([(3.5, 8)]), {}),
+        (SEA, SCENERY, seen([]), {}),
+        (person(), SCENERY, seen([(0, 3.5)]), {"screens": (1,)}),
+        (SEA, SCENERY, seen([]), {"screens": (0, 1)}),
+        (person(), SCENERY, seen([(0, 8)]), {"screens": (0, 1)}),
+        (person(), person(hand=(0.55, 0.70)), seen([(0, 8)]), {"rush": ("main", "cam")}),
+    ],
+    ids=["speaker to view", "view to speaker", "two views", "speaker to screen", "two screens", "presenter on screens", "another camera"],
+)  # fmt: skip
+def test_an_approved_blend_without_one_person_on_both_sides_passes_the_last_check(tmp_path, first, second, faces, more):
+    """Another picture is what such a blend shows; only one person in two places is a fault."""
+    p, plan_ok, bad = approved(tmp_path, first, second, faces, **more)
+    assert [d["f"] for d in p.dissolves if d.get("approved")] == [90] and "beat:1/join" not in p.odd
+    assert plan_ok and bad == []
+
+
+@needs_ffmpeg
+def test_an_approved_blend_of_one_person_is_judged_also_in_a_part_that_mostly_shows_something_else(tmp_path):
+    """The speaker shows on both sides of the cut, but only at the end of the first part."""
+    moved = person(hand=(0.55, 0.70))
+    for faces in (seen([(0, 8)]), seen([(2.5, 8)])):
+        p, plan_ok, _ = approved(tmp_path, person(), moved, faces)
+        assert p.dissolves == [] and p.odd["beat:1/join"][0] == "not_possible" and plan_ok
+        p, plan_ok, bad = approved(tmp_path, person(), person(), faces)
+        assert len(p.dissolves) == 1 and plan_ok and bad == []
+
+
+def test_an_approved_dissolve_nobody_could_look_at_says_so():
+    pieces, boxes = make_pieces([3.0] * 3), [box()] * 3
+    ask = dict(asked_dissolve={"beat:1/join": 1}, asked_frames=8)
+    p = plan(pieces, boxes, join_motion={2: 0.0}, **ask)
+    assert p.dissolves == [] and "could not be compared" in p.odd["beat:1/join"][1]
+    p = plan(pieces, boxes, join_motion={1: 0.0, 2: 0.0}, join_hands={1: 0.6}, headroom=0.9, **ask)
+    assert "a hand" in p.odd["beat:1/join"][1]
