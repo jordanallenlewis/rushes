@@ -14,14 +14,14 @@ from .test_thumbs_speed import _ntsc_clip
 
 
 @ffmpeg_only
-def test_portraits_keep_the_same_ranked_frames_with_edit_and_story_hints(tmp_path):
+def test_portraits_come_from_the_edit_and_keep_their_rank_with_story_hints(tmp_path):
     rush = _ntsc_clip(tmp_path)
     analysis = _analysis([_row(i / 5, 0.1, 0.02) for i in range(30)])
-    expected = pick.pick_frame_scores(analysis, rush, 3, measure=False)
-    actual = pick.pick_frame_scores(
-        analysis, rush, 3, measure=False, windows=[(1, 2), (3, 4)], moments=[(3, 4)], position="bottom"
-    )
+    edit = [(1, 2), (3, 4)]
+    expected = pick.pick_frame_scores(analysis, rush, 3, measure=False, windows=edit)
+    actual = pick.pick_frame_scores(analysis, rush, 3, measure=False, windows=edit, moments=[(3, 4)], position="bottom")
     assert expected and actual == expected
+    assert all(any(a <= row["t"] <= b for a, b in edit) for row in actual)
 
 
 def test_samples_honour_offsets_redactions_and_short_shots():

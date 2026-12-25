@@ -1164,6 +1164,12 @@ GATE_HELP: dict[str, GateHelp] = {
         "A bright fringe from the source background rims the subject cut-out.",
         "Raise thumbnails.defringe_px to pull the rim to the subject's colour (thumbnails.max_edge_halo sets the limit).",
     ),
+    "head_whole": GateHelp(
+        "A part of the head is missing in the thumbnail.",
+        "matte.engine",
+        "The cut-out lost a part of the head, ends in a straight line, or the edge of the thumbnail cuts through the head.",
+        "Choose another frame in Outputs, or check matte.engine's cut-out.",
+    ),
     # ---- staged-scene thumbnails (out/thumbnails.json, rushes.thumbs.staged)
     "text_readable_at_320": GateHelp(
         "Some words in the thumbnail are hard to read on a phone.",

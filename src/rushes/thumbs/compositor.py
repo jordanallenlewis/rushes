@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -581,6 +582,17 @@ def _transform_region(region: dict[str, float], scale_x: float, scale_y: float, 
         "rx": region["rx"] * scale_x,
         "ry": region["ry"] * scale_y,
     }
+
+
+def placed_box(spec: Mapping[str, Any], box: Sequence[float]) -> list[float]:
+    """Where a box ``[x, y, w, h]`` of the subject's picture lies on the canvas: ``spec`` is the brief's ``subject``."""
+    x, y, w, h = (float(v) for v in box)
+    if spec["flip"]:
+        x = spec["crop"][2] - x - w
+    across, down = spec["scale"] * spec["squeeze"], spec["scale"]
+    left = round(spec["placement"][0] - spec["head_anchor"][0] * across)
+    top = round(spec["placement"][1] - spec["head_anchor"][1] * down)
+    return [x * across + left, y * down + top, w * across, h * down]
 
 
 def _straight_vertical_edge_px(alpha: np.ndarray, source_edges: tuple[int, int]) -> int:

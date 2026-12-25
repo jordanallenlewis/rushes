@@ -24,12 +24,14 @@ Presenter source frames receive the same measured, take-wide camera exposure cur
    A thumbnail idea approved in the storyboard is a moment of a recording: that frame is the first candidate, as if it
    was chosen in Review. It is not used, with the reason in Review, when another moment was chosen in Review, when it is
    not a moment of the recording the thumbnails are made from, when something private is there, or when a still is used.
-1. `pick_frame_scores` searches the whole non-redacted presenter take, never a sentence the scan dropped (any prohibited span in `work/scan.json`). Before expression ranking, it keeps only frames
+1. `pick_frame_scores` searches the moments the edit keeps, never a redaction or a sentence the scan dropped (any prohibited span in `work/scan.json`). Before expression ranking, it keeps only frames
    whose source face box leaves room for the whole head and hair plus side margins, and logs the passing count. Only
    when none pass does it retain the best cropped-head frames and mark them `head_cropped`. The stage then offers only the
    picks that pass `frame_flattering` (eyes open, mouth closed or smiling, face sharp; a frame whose face was not measured never
    passes) whenever any does, so a mid-word frame is never used just to fill a slot, and flags any card whose frame
-   fails it. Picks whose expression was measured are already apart in time and expression; only unmeasured frames also
+   fails it. Eyes are never judged more loosely when a take has few good frames, and half-closed lids (the blink measure)
+   are refused whatever the take's own level is. When eyes could be measured and no frame has open eyes and a clear
+   expression, the thumbnail goes without the speaker: another picture of the edit. Picks whose expression was measured are already apart in time and expression; only unmeasured frames also
    need a minimum perceptual-hash distance (a locked-off interview camera makes every frame hash alike). A frame shows once:
    when the take has fewer distinct usable frames than requested, the stage writes fewer thumbnails and every card's
    `notices` says so. Only a generated scene may place the same cut-out again. Among frames with open eyes, a squint ranks lower. A smile ranks above every neutral face. Lips parted
@@ -107,6 +109,20 @@ When no creative model answers, the result is deliberately plain: the first head
 real frame over a real or procedural plate. It is written successfully and flagged `needs_a_look`. Missing face, landmark, matte, panel, provider,
 or optional OCR support also degrades without aborting the stage; the item explains the fallback.
 
+## Only clean pictures of the edit
+
+- **From the edit.** Every frame lies in a piece of the edit, 0.2 s off its edges; the small steps the picker takes around a
+  good frame stay inside too. When the rest of the recording has a much better frame (for a portrait about a real smile
+  over a neutral face, for a picture a score 1.3 times as high), it is not used: `outside` in
+  `thumbnails.json` has its moment `t`, a small `picture` and `why`, and the studio offers it.
+- **Clean** (`rushes.thumbs.clean`). Each frame is held against the 1.2 seconds before and after it and refused when it is
+  two pictures at once (a cross-fade, a wipe, blocks that froze), the middle of an effect between two steady scenes, has
+  black blocks or full-width edges that neither side has, or shows a face cut into strips. A frame beside a cut, a moving
+  camera and a dark scene pass. A frame that a person chose is used all the same and says what is wrong with it.
+- **Looked at again when finished.** The cut-out needs the whole head in one part, with no straight cut, before it is used
+  and again on the finished thumbnail (`head_whole`), and its edge must be free of a halo. If not, the next best frame
+  takes its place; when none is left the picture goes without a cut-out. `notices` says so.
+
 ## Staged scenes
 
 The default for the face-led design when the machine can run it. The method: understand the video, choose ONE idea
@@ -164,8 +180,8 @@ passes, the stage uses the headline-band style: the picture fills the thumbnail,
 
 - **Which frames:** up to five a second from every shot of the edit (`max_candidates` in all), taken from the source
   footage, so no burned-in caption shows. In the `band` and `poster` styles, up to 40 portraits join them: a clear face at
-  least a tenth of the picture tall, also from outside the edit (more than 30 s away only when its colours match the edit's own pictures), never from a span the scan or a redaction excludes. Such
-  a frame scores a tenth less, and the card's `notices` say that the edit does not show it.
+  least a tenth of the picture tall, never from a span the scan or a redaction excludes. Portraits from outside the edit
+  (more than 30 s away only when their colours match the edit's own pictures) are only compared, for `outside`.
 - **One scale:** each frame is scored on the part its cover will show and the headline leaves free: exposure, sharpness
   of the whole and of the subject, colour, and how much of the subject it holds. A strong portrait (sharp, lit, whole
   head, eyes open) adds to the score, also when the person looks past the camera; a soft or hidden face takes away.
@@ -295,6 +311,7 @@ The retained gates are independent of the deleted layout system:
 - face present and eyes open on the selected source frame;
 - source time outside every redaction window and fail-closed privacy checks for screen panels;
 - smallest headline type legible at 320 px;
+- the whole head in the picture (`head_whole`, see above);
 - no clipped skin or clipped text, no long straight source-frame edge inside the canvas, and full bottom contact for a
   bottom-touching subject;
 - no unintended subject bleed;

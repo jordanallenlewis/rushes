@@ -241,8 +241,8 @@ def test_stage_never_repeats_the_only_usable_frame(ctx_factory, tmp_path, monkey
 
     original = thumbnail_stage._distinct_frames
 
-    def one_distinct(rows, rush, work, count, minimum, exposure="", work_height=0):  # noqa: ANN001, ANN202
-        return original(rows, rush, work, 1, minimum, exposure, work_height)
+    def one_distinct(rows, rush, work, count, minimum, exposure="", work_height=0, **checks):  # noqa: ANN001, ANN003, ANN202
+        return original(rows, rush, work, 1, minimum, exposure, work_height, **checks)
 
     monkeypatch.setattr(thumbnail_stage, "_distinct_frames", one_distinct)
     ctx = _stage_ctx(ctx_factory, tmp_path, face=True)

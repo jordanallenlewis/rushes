@@ -29,6 +29,7 @@ class AssembleInputs:
     workdir: Path = Path(".")
     skin_enabled: bool = False
     skin_strength: float = 0.0
+    face_box: list[float] | None = None  # [x, y, w, h] in the frame's pixels: the head's place when no landmarks are found
 
 
 @dataclass(frozen=True)
@@ -36,6 +37,7 @@ class AssembleResult:
     brief: dict[str, Any]
     assets: dict[str, Path]
     notes: list[str]
+    crop: tuple[int, int] = (0, 0)  # the upper left corner of the subject's picture in the source frame
 
 
 @dataclass(frozen=True)
@@ -207,7 +209,12 @@ def choose_panel_crop(image_path: Path | str) -> PanelChoice:
     return PanelChoice(None, "no privacy-safe panel crop")
 
 
-def _face_geometry(landmarks: np.ndarray | None, bbox: tuple[int, int, int, int], notes: list[str]) -> _FaceGeometry:
+def _face_geometry(
+    landmarks: np.ndarray | None,
+    bbox: tuple[int, int, int, int],
+    notes: list[str],
+    box: list[float] | None = None,
+) -> _FaceGeometry:
     x0, y0, x1, y1 = bbox
     points_value = None if landmarks is None else np.asarray(landmarks)
     if points_value is not None and points_value.ndim == 2 and points_value.shape[0] >= 478 and points_value.shape[1] >= 2:
@@ -239,7 +246,11 @@ def _face_geometry(landmarks: np.ndarray | None, bbox: tuple[int, int, int, int]
     center_x = (x0 + x1) / 2
     center_y = y0 + head_height / 2
     eye_y = y0 + head_height * 0.43
-    notes.append(f"landmarks unavailable: head height fell back to 28% of matte height ({head_height:.1f} px)")
+    if box:  # the detector's box reaches from the forehead to the chin
+        center_x, center_y, head_height = box[0] + box[2] / 2, box[1] + box[3] / 2, max(float(box[3]), 1.0)
+        y0, eye_y = center_y - head_height / 2, box[1] + head_height * 0.42
+    else:
+        notes.append(f"landmarks unavailable: head height fell back to 28% of matte height ({head_height:.1f} px)")
     face = {"cx": center_x, "cy": center_y, "rx": head_height * 0.4, "ry": head_height * 0.55}
     eye_dx = head_height * 0.18
     details = [
@@ -452,7 +463,7 @@ def assemble(creative: dict[str, Any], inputs: AssembleInputs) -> AssembleResult
     source_crops_hair = matte_bbox[1] <= 1
     if source_crops_hair:
         notes.append("source crops the hair")
-    face = _face_geometry(inputs.landmarks, matte_bbox, notes)
+    face = _face_geometry(inputs.landmarks, matte_bbox, notes, inputs.face_box)
     frame_height, frame_width = frame.shape[:2]
     subject_width = matte_bbox[2] - matte_bbox[0]
     headroom = face.head_height * 0.22
@@ -709,7 +720,7 @@ def assemble(creative: dict[str, Any], inputs: AssembleInputs) -> AssembleResult
                 "glow": hot if warm else cool,
             }
             assets["panel"] = panel_path
-    return AssembleResult(brief, assets, notes)
+    return AssembleResult(brief, assets, notes, (crop_x0, crop_y0))
 
 
 def plain_brief(title: str, inputs: AssembleInputs) -> AssembleResult:

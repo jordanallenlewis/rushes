@@ -155,6 +155,17 @@
       "description": "The result in plain words when fewer thumbnails were made than asked for, else empty.",
       "type": "string"
     },
+    "outside": {
+      "description": "A frame of the recording that is much better than the ones in the video and was not used: the person decides.",
+      "type": "object",
+      "required": ["t", "picture", "why"],
+      "properties": {
+        "t": {"description": "Take time in seconds, as thumbnail.frame in edits.json takes it.", "type": "number", "minimum": 0},
+        "picture": {"description": "A small picture of it, a path in the run folder.", "type": "string"},
+        "why": {"type": "string"}
+      },
+      "additionalProperties": false
+    },
     "steps": {
       "type": "object",
       "additionalProperties": {"type": "number", "minimum": 0}

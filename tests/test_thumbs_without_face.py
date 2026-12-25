@@ -204,7 +204,7 @@ def test_a_frame_with_words_is_passed_over_for_the_next_best():
 
 
 @ffmpeg_only
-def test_a_strong_portrait_beside_the_edit_comes_first_and_never_from_an_excluded_span(tmp_path, monkeypatch):
+def test_a_strong_portrait_beside_the_edit_is_told_never_picked_and_never_from_an_excluded_span(tmp_path, monkeypatch):
     frame, face = _person()
     view = np.random.default_rng(4).normal(90, 12, (360, 640, 3)).clip(0, 255).astype(np.uint8)
     video = tmp_path / "take.mp4"
@@ -220,13 +220,16 @@ def test_a_strong_portrait_beside_the_edit_comes_first_and_never_from_an_exclude
     analysis = {"fps": 2, "rushes": {"main": {"rush": "take.mp4", "faces": faces, "scenes": [{"t": 10.0}]}}}
 
     def picks(excluded):  # noqa: ANN001, ANN202
-        return pick.pick_frame_scores(
-            analysis, video, 3, measure=None, windows=[(0, 5)], excluded=excluded, pictures_only=True
-        )  # fmt: skip
+        outside = []
+        rows = pick.pick_frame_scores(
+            analysis, video, 3, measure=None, windows=[(0, 5)], excluded=excluded, pictures_only=True, outside=outside
+        )
+        assert rows and all(row["t"] < 5 and row["in_edit"] for row in rows)
+        return outside
 
-    first = picks([])[0]
-    assert 20 <= first["t"] < 22 and first["in_edit"] is False
-    assert all(row["t"] < 5 and row["in_edit"] for row in picks([(19.9, 22.1)]))
+    (told,) = picks([])
+    assert 20 <= told["t"] < 22 and told["in_edit"] is False
+    assert picks([(19.9, 22.1)]) == []
 
 
 def test_a_headline_over_a_portrait_shrinks_to_the_free_edge():
@@ -331,8 +334,11 @@ def test_a_portrait_from_far_outside_the_edit_needs_the_same_place(tmp_path, mon
         monkeypatch.setattr(pick, "grab_many", grabbed)
         faces = [{"t": at, "box": box, "score": 0.9, "yaw": 0.0}]
         analysis = {"fps": 2, "rushes": {"main": {"rush": "take.mp4", "faces": faces, "scenes": [{"t": 10.0}]}}}
-        rows = pick.pick_frame_scores(analysis, tmp_path / "take.mp4", 3, measure=None, windows=[(0, 5)], pictures_only=True)
-        return rows[0]["t"] == at
+        told = []
+        pick.pick_frame_scores(
+            analysis, tmp_path / "take.mp4", 3, measure=None, windows=[(0, 5)], pictures_only=True, outside=told
+        )
+        return [row["t"] for row in told] == [at]
 
     place = portrait.copy()
     place[110:240, 120:220] = place[110:240, 400:500]

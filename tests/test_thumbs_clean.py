@@ -1,0 +1,303 @@
+"""Thumbnail frames are whole pictures from moments the edit keeps (#1073)."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from pathlib import Path
+
+import numpy as np
+import pytest
+from PIL import Image
+
+from rushes.artifacts import read_artifact, write_artifact
+from rushes.stages import thumbnails as stage
+from rushes.thumbs import pick
+
+from .test_thumbs import _stage_ctx, ffmpeg_only
+from .thumb_scenes import H, W, boat, machine, mountains, person
+
+FPS = 25
+
+
+def _broken(a: np.ndarray, b: np.ndarray, seed: int) -> np.ndarray:
+    """A glitch effect between two scenes: slices thrown sideways and black blocks, with a strip of the face left."""
+    rng = np.random.default_rng(seed)
+    out = np.where(rng.random((H // 30, 1, 1)).repeat(30, 0) < 0.5, a, b).copy()
+    for y in range(0, H, 30):
+        out[y : y + 30] = np.roll(out[y : y + 30], int(rng.integers(-300, 300)), axis=1)
+    for _ in range(9):
+        y, x = int(rng.integers(0, H - 180)), int(rng.integers(0, W - 320))
+        out[y : y + 180, x : x + 320] = 0
+    return out
+
+
+def _moving(image: Image.Image, n: int) -> list[np.ndarray]:
+    """``n`` frames of a hand-held shot: a little drift and fresh grain."""
+    base = np.asarray(image, np.int16)
+    rng = np.random.default_rng(n)
+    return [
+        np.clip(np.roll(base, (i // 9, i // 6), (0, 1)) + rng.normal(0, 3, base.shape), 0, 255).astype(np.uint8) for i in range(n)
+    ]
+
+
+def _film(path: Path, frames: list[np.ndarray]) -> Path:
+    raw = b"".join(frame.tobytes() for frame in frames)
+    command = ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-"]
+    subprocess.run([*command, "-crf", "14", "-preset", "ultrafast", "-pix_fmt", "yuv420p", str(path)], input=raw, check=True)
+    return path
+
+
+@pytest.fixture(scope="module")
+def film(tmp_path_factory) -> Path:
+    """2 s boat, 0.4 s glitch, 2 s machine, 1 s cross-fade, 2 s mountains, a cut, 2 s person."""
+    a, b, c, d = (_moving(image, 2 * FPS) for image in (boat(), machine(), mountains(), person()))
+    glitch = [_broken(a[-1], b[0], i // 2) for i in range(10)]
+    fade = [np.uint8(b[-1] * (1 - x) + c[0] * x) for x in np.linspace(0, 1, FPS + 2)[1:-1]]
+    return _film(tmp_path_factory.mktemp("film") / "take.mp4", [*a, *glitch, *b, *fade, *c, *d])
+
+
+@ffmpeg_only
+def test_a_made_glitch_is_refused_all_the_way_through(film):
+    from rushes.thumbs.clean import frame_fault
+
+    for k in range(10):
+        assert frame_fault(film, 2.0 + k / FPS), f"glitch frame {k}"
+
+
+@ffmpeg_only
+def test_the_middle_of_a_cross_fade_is_refused(film):
+    from rushes.thumbs.clean import frame_fault
+
+    for t in (4.7, 4.9, 5.1):
+        assert "two pictures" in (frame_fault(film, t) or ""), t
+
+
+@ffmpeg_only
+def test_clean_frames_pass_also_right_beside_a_cut(film):
+    from rushes.thumbs.clean import frame_fault
+
+    cut = 2 + 0.4 + 2 + 1 + 2
+    for t in (0.0, 1.0, 1.9, 2.6, 3.5, 5.7, 6.5, cut - 0.08, cut + 0.04, cut + 1.0, cut + 1.9):
+        assert frame_fault(film, t) is None, t
+
+
+@ffmpeg_only
+def test_a_moving_camera_and_a_dark_scene_are_clean(tmp_path):
+    from rushes.thumbs.clean import frame_fault
+
+    wide = np.concatenate([np.asarray(x) for x in (boat(), machine(), mountains())], axis=1)
+    pan = [wide[:, 24 * i : 24 * i + W] for i in range(75)]
+    path = _film(tmp_path / "pan.mp4", pan)
+    assert [frame_fault(path, t) for t in (0.4, 1.0, 1.6, 2.4)] == [None] * 4
+    night = np.asarray(person(), np.float32) * 0.5
+    night[:, 500:] = 0
+    path = _film(tmp_path / "night.mp4", _moving(Image.fromarray(night.astype(np.uint8)), 50))
+    assert frame_fault(path, 1.0) is None
+
+
+@ffmpeg_only
+def test_blocks_that_froze_or_went_black_in_one_shot_are_refused(tmp_path):
+    from rushes.thumbs.clean import frame_fault
+
+    frames = _moving(boat(), 75)
+    for frame in frames[35:39]:
+        frame[120:420, 200:640] = 0
+    assert "black" in (frame_fault(_film(tmp_path / "black.mp4", frames), 36 / FPS) or "")
+    frames = [*_moving(boat(), 40), *_moving(machine(), 40)]
+    for frame in frames[40:46]:  # a part of the old scene hangs in the new one
+        frame[:300, 300:800] = frames[39][:300, 300:800]
+    assert frame_fault(_film(tmp_path / "frozen.mp4", frames), 42 / FPS)
+
+
+def _head(cut: str = "") -> tuple[np.ndarray, list[float]]:
+    """The matte of a head and shoulders, and the face box in it."""
+    y, x = np.mgrid[0:720, 0:1280]
+    head = ((x - 640) / 105) ** 2 + ((y - 250) / 150) ** 2 <= 1
+    body = (((x - 640) / 300) ** 2 + ((y - 760) / 370) ** 2 <= 1) & (y > 380)
+    alpha = (head | body).astype(np.float32)
+    if cut == "strip":
+        alpha[:, 660:] = 0
+    if cut == "slice":
+        alpha[230:270] = 0
+    if cut == "crown":
+        alpha[:170] = 0
+    return alpha, [555.0, 160.0, 170.0, 220.0]
+
+
+def test_a_cut_out_needs_the_whole_head_with_a_clean_edge():
+    from rushes.thumbs.clean import head_fault
+
+    assert head_fault(*_head()) is None
+    for cut in ("strip", "slice", "crown"):
+        assert head_fault(*_head(cut)), cut
+    assert head_fault(np.zeros((720, 1280), np.float32), _head()[1])
+    alpha, (x, y, w, h) = _head()
+    assert head_fault(alpha[:, 600:], [x - 600, y, w, h]), "the canvas cuts through the face"
+
+
+def _parts(ctx, film: Path, pieces: list[tuple[float, float]], runtime: float) -> None:  # noqa: ANN001
+    """The edit is these parts of the made film."""
+    (ctx.take / "take.mp4").write_bytes(film.read_bytes())
+    edl = read_artifact(ctx.w("edl.json"), "edl")
+    edl["pieces"] = [dict(edl["pieces"][0], src0=a, src1=b) for a, b in pieces]
+    write_artifact(ctx.w("edl.json"), "edl", edl)
+    ingest = read_artifact(ctx.w("ingest.json"), "ingest")
+    write_artifact(ctx.w("ingest.json"), "ingest", {**ingest, "fps": float(FPS), "duration": runtime})
+
+
+def _doc(ctx) -> dict:  # noqa: ANN001
+    return json.loads(ctx.o("thumbnails.json").read_text())
+
+
+@ffmpeg_only
+@pytest.mark.parametrize("style", ["face", "poster"])
+def test_the_stage_never_uses_a_broken_frame_or_one_outside_the_edit(ctx_factory, tmp_path, film, monkeypatch, style):
+    """The picker's favourites are a glitch, a cross-fade and a moment that was cut out: none becomes a thumbnail."""
+    ctx = _stage_ctx(
+        ctx_factory, tmp_path, face=True, runtime=9.0, **{"thumbnails.style": style, "thumbnails.poster.text": "A TEST"}
+    )
+    _parts(ctx, film, [(0.0, 7.4)], 9.4)
+    pick_scores = stage.pick_frame_scores
+
+    def favourites(analysis, *args, **kwargs):  # noqa: ANN001, ANN002, ANN003, ANN202
+        good = pick_scores(analysis, *args, **kwargs)
+        return [{"t": t, "total": 99.0} for t in (2.2, 4.9, 8.4)] + good
+
+    monkeypatch.setattr(stage, "pick_frame_scores", favourites)
+    stage.thumbnails(ctx)
+    times = [card["source_t"] for card in _doc(ctx)["items"]]
+    assert times and all(t is not None and t < 7.4 for t in times)
+    assert not any(2.0 <= t < 2.4 or 4.5 < t < 5.3 for t in times)
+
+
+def test_the_portrait_search_stays_inside_the_edit(tmp_path, monkeypatch):
+    """Pauses, small steps and the last refinement look beside a frame too: never past the end of a piece."""
+    looked = []
+
+    def grabbed(_rush, times, *_a, **_k):  # noqa: ANN001, ANN002, ANN003, ANN202
+        for t in times:
+            looked.append(t)
+            yield [t], np.random.default_rng(int(t * 10)).integers(0, 255, (90, 160, 3), np.uint8)
+
+    monkeypatch.setattr(pick, "grab_many", grabbed)
+    faces = [{"t": t / 2, "box": [0.4, 0.3, 0.2, 0.3], "score": 0.9, "yaw": 0.0, "pitch": 0.0} for t in range(60)]
+    words = [{"w": "word.", "t0": t, "t1": t + 0.5} for t in range(30)]
+    analysis = {"fps": 2, "rushes": {"main": {"rush": "take.mp4", "faces": faces}}}
+
+    def measure(t, _rgb):  # noqa: ANN001, ANN202
+        return {"ear": 0.3, "mar": 0.02, "smile": 0.1, "gaze": 0.0}
+
+    rows = pick.pick_frame_scores(analysis, tmp_path / "take.mp4", 6, words, measure, windows=[(4, 9), (15, 20)])
+    inside = [any(a <= t <= b for a, b in ((4, 9), (15, 20))) for t in looked]
+    assert rows and all(inside)
+
+
+def _tells_faces(monkeypatch, best_at: float, smile: float):  # noqa: ANN001, ANN202
+    """A take whose speaker smiles only around ``best_at``."""
+    pictures = np.random.default_rng(1).integers(0, 255, (90, 160, 3), np.uint8)
+    monkeypatch.setattr(pick, "grab_many", lambda _rush, times, *_a, **_k: (([t], pictures) for t in times))
+    faces = [{"t": t / 2, "box": [0.4, 0.3, 0.2, 0.3], "score": 0.9, "yaw": 0.0, "pitch": 0.0} for t in range(60)]
+
+    def measure(t, _rgb):  # noqa: ANN001, ANN202
+        return {"ear": 0.3, "mar": 0.02, "smile": smile if abs(t - best_at) < 1.5 else 0.0, "gaze": 0.0, "jaw_open": 0.0}
+
+    return {"fps": 2, "rushes": {"main": {"rush": "take.mp4", "faces": faces}}}, measure
+
+
+@pytest.mark.parametrize("smile, told", [(0.9, True), (0.1, False)])
+def test_only_a_much_better_portrait_outside_the_edit_is_told(tmp_path, monkeypatch, smile, told):
+    analysis, measure = _tells_faces(monkeypatch, 20.0, smile)
+    outside = []
+    rows = pick.pick_frame_scores(
+        analysis, tmp_path / "take.mp4", 3, None, measure, windows=[(4, 9)], outside=outside, excluded=[(0, 1)]
+    )
+    assert rows and all(4 <= row["t"] <= 9 for row in rows)
+    assert bool(outside) is told and all(abs(row["t"] - 20) < 1.5 for row in outside)
+
+
+def test_half_closed_eyes_never_count_as_open():
+    """Eyes were judged against the take's own level only, and that limit was relaxed when frames were few."""
+    good = {"t": 1.0, "eye_open": 1.0, "face_sharpness_rel": 1.0, "expression": {"mouth_open": False, "mar": 0.02, "blink": 0.1}}
+    assert pick.frame_flattering(good)[0]
+    for row in ({**good, "eye_open": 0.87}, {**good, "expression": {**good["expression"], "blink": 0.45}}):
+        assert all(not pick.frame_flattering(row, limits)[0] for limits in pick.relax_steps())
+
+
+@ffmpeg_only
+@pytest.mark.parametrize("style", ["face", "poster"])
+def test_no_speaker_rather_than_one_with_half_closed_eyes(ctx_factory, tmp_path, film, monkeypatch, style):
+    ctx = _stage_ctx(
+        ctx_factory, tmp_path, face=True, runtime=9.0, **{"thumbnails.style": style, "thumbnails.poster.text": "A TEST"}
+    )
+    _parts(ctx, film, [(0.0, 2.0), (2.6, 4.2), (5.6, 7.2)], 9.4)
+    analysis = read_artifact(ctx.w("analysis.json"), "analysis")
+    for sample in analysis["rushes"]["main"]["faces"]:
+        if sample["t"] >= 2:  # the speaker is only in the first part
+            sample.update(box=None, score=None, frontal=False, n=0)
+    write_artifact(ctx.w("analysis.json"), "analysis", analysis)
+    real = stage.pick_frame_scores
+
+    def scores(analysis, *args, **kwargs):  # noqa: ANN001, ANN002, ANN003, ANN202
+        if any(s["box"] for s in analysis["rushes"]["main"]["faces"]):
+            closed = {"eye_open": 0.6, "face_sharpness_rel": 1.0, "expression": {"mouth_open": False, "mar": 0.02}}
+            return [{"t": t, "total": 5.0, **closed} for t in (0.5, 1.5)]
+        return real(analysis, *args, **kwargs)
+
+    monkeypatch.setattr(stage, "pick_frame_scores", scores)
+    stage.thumbnails(ctx)
+    cards = _doc(ctx)["items"]
+    assert cards and all(card["source_t"] > 2 for card in cards)
+    if style == "face":
+        assert all(any("no speaker" in text for text in card["notices"]) for card in cards)
+
+
+@ffmpeg_only
+def test_a_much_better_frame_outside_the_edit_is_only_offered(ctx_factory, tmp_path, film, monkeypatch):
+    ctx = _stage_ctx(ctx_factory, tmp_path, face=True, runtime=9.0)
+    _parts(ctx, film, [(0.0, 2.0), (2.6, 4.2)], 9.4)
+
+    def scores(*_a, outside, **_k):  # noqa: ANN002, ANN003, ANN202
+        outside.append({"t": 8.5, "total": 9.0})
+        return [{"t": 1.0, "total": 1.0}, {"t": 3.5, "total": 1.0}]
+
+    monkeypatch.setattr(stage, "pick_frame_scores", scores)
+    stage.thumbnails(ctx)
+    doc = _doc(ctx)
+    assert {card["source_t"] for card in doc["items"]} <= {1.0, 3.5}
+    assert doc["outside"]["t"] == 8.5 and "not in the video" in doc["outside"]["why"]
+    assert (ctx.outdir / doc["outside"]["picture"]).is_file()
+
+
+@ffmpeg_only
+def test_a_card_whose_head_is_cut_takes_the_next_best_frame(ctx_factory, tmp_path, monkeypatch):
+    """The finished picture is checked again: a matte that lost half of the head is never shown."""
+    from rushes.engines.matte import MATTE, fake_engine
+
+    engine = fake_engine("disc", id="matte/fake-clean")
+    MATTE.register(engine)
+    monkeypatch.setattr(stage, "pick_frame_scores", lambda *_a, **_k: [{"t": t, "total": 9 - t} for t in (1.0, 5.0, 9.0)])
+    real = stage.cached_cutouts
+
+    def half_a_head(frames, *args, **kwargs):  # noqa: ANN001, ANN002, ANN003, ANN202
+        out = real(frames, *args, **kwargs)
+        for frame, (png, _info), (x, y, w, h) in zip(frames, out, kwargs["face_boxes"], strict=True):
+            rgba = np.asarray(Image.open(png)).copy()
+            rows, cols = np.mgrid[0 : rgba.shape[0], 0 : rgba.shape[1]]
+            head = ((cols - x - w / 2) / (0.62 * w)) ** 2 + ((rows - y - 0.4 * h) / (0.72 * h)) ** 2 <= 1
+            body = (((cols - x - w / 2) / (1.6 * w)) ** 2 + ((rows - y - 2.2 * h) / h) ** 2) <= 1
+            rgba[..., 3] = 255 * (head | body | (rows > y + 2.2 * h) & (abs(cols - x - w / 2) < 1.6 * w))
+            if "-1.000" in frame.name:
+                rgba[:, int(x + 0.6 * w) :, 3] = 0
+            Image.fromarray(rgba).save(png)
+        return out
+
+    monkeypatch.setattr(stage, "cached_cutouts", half_a_head)
+    try:
+        ctx = _stage_ctx(ctx_factory, tmp_path, face=True, **{"matte.engine": "matte/fake-clean", "thumbnails.count": 1})
+        stage.thumbnails(ctx)
+    finally:
+        MATTE._engines.pop(engine.manifest.id, None)  # noqa: SLF001
+    card = _doc(ctx)["items"][0]
+    assert card["source_t"] == 5.0
+    assert card["cutout"] and any("next best frame" in text for text in card["notices"])

@@ -97,6 +97,7 @@ EYE_SYMMETRY_MIN = 0.55
 # override them).
 MIN_EYE_OPEN = 0.92  # EAR over the take's open-eye level (75th percentile): below this, heavy lids or a squint
 MAX_PUCKER = 0.15  # mouthPucker / mouthFunnel blendshape: above this the lips are pursed mid-word
+MAX_BLINK = 0.35  # eyeBlink blendshape: above this the lids are half down, whatever the take's own level is
 MIN_FACE_SHARPNESS = 0.85  # face-crop Laplacian variance over the take's sharp-face level (90th percentile)
 WHOLE_HEAD_STEPS = (
     (0.25, 0.01, 0.02),
@@ -124,8 +125,9 @@ LIMITS = {
     "min_face_sharpness": MIN_FACE_SHARPNESS,
     "max_mouth_open": MAX_MOUTH_OPEN,
 }
-# When a take cannot give enough frames at the limits, they relax toward these in RELAX_STEPS steps (recorded).
-LOOSEST = {"min_eye_open": 0.85, "max_pucker": 0.35, "min_face_sharpness": 0.7, "max_mouth_open": MAR_OPEN}
+# When a take cannot give enough frames at the limits, they relax toward these in RELAX_STEPS steps (recorded). Never the
+# eyes: a speaker with half-closed eyes is no thumbnail.
+LOOSEST = {"min_eye_open": MIN_EYE_OPEN, "max_pucker": 0.35, "min_face_sharpness": 0.7, "max_mouth_open": MAR_OPEN}
 RELAX_STEPS = 3
 
 
@@ -721,6 +723,8 @@ def frame_flattering(record: dict | None, limits: dict | None = None) -> tuple[b
     eye_open = record.get("eye_open")
     if eye_open is None:
         return False, "eyes not measured (no face landmarks on this frame)"
+    if (expr.get("blink") or 0.0) > MAX_BLINK:
+        return False, f"eyes half closed (blink {expr['blink']:.2f}, max {MAX_BLINK:.2f})"
     if eye_open < float(lim["min_eye_open"]):
         return False, f"eyes narrowed: {eye_open:.2f} of the take's open-eye level (min {float(lim['min_eye_open']):.2f})"
     if expr.get("mouth_open") is None:
@@ -1144,7 +1148,7 @@ def expression_score(
     pucker = m.get("pucker")
     pursed = pucker is not None and float(pucker) > float(lim["max_pucker"])
     blink = m.get("blink")
-    blinked = blink is not None and float(blink) > 0.35
+    blinked = blink is not None and float(blink) > MAX_BLINK
     eye_open = None
     if open_level and m.get("ear") is not None:
         eye_open = float(m["ear"]) / open_level
@@ -1242,6 +1246,19 @@ def pick_frames(
     ]
 
 
+EDGE_S = 0.2  # a frame this close to the edge of a piece, or of an excluded stretch, is left alone
+MUCH_BETTER = 1.5  # of `portrait_rank_score`: about a real smile over a neutral face
+MUCH_STRONGER = 1.3  # times the best picture of the edit: grain or light change a picture's score by a tenth
+OUTSIDE_LOOKS = 12  # faces read outside the edit, to tell of a much better one
+
+
+def inside_edit(t: float, windows: list[tuple[float, float]] | None, excluded: list[tuple[float, float]] | None = None) -> bool:
+    """Whether take time ``t`` lies in a piece of the edit, off its edges, and in no ``excluded`` stretch."""
+    if any(a - EDGE_S <= t <= b + EDGE_S for a, b in excluded or []):
+        return False
+    return windows is None or any(a + min(EDGE_S, (b - a) / 4) <= t <= b - min(EDGE_S, (b - a) / 4) for a, b in windows)
+
+
 GLIMPSE_SHARE = 0.05  # of the edit's samples: below it a face is a glimpse, not somebody on camera
 SURE_FACE = 0.8  # YuNet's score for a real face; its lookalikes (a glove, a helmet, a bolt pattern) stay below
 
@@ -1308,6 +1325,7 @@ def pick_frame_scores(
     screens: list[tuple[float, float]] | None = None,
     unusable: list[dict] | None = None,
     loud: list[tuple[float, float]] | None = None,
+    outside: list[dict] | None = None,
 ) -> list[dict]:
     """The same picks as :func:`pick_frames`, with the auditable components used to rank every returned frame.
     For pictures, ``windows`` (edit shots), ``moments`` (story beats) and ``excluded`` (privacy) are take-time spans.
@@ -1318,6 +1336,8 @@ def pick_frame_scores(
     ``loud``: the take-time spans the cut kept for their sound, only noted. ``screens``: the ones that show a recorded screen. Every picture's ``strength`` is its score before what the
     edit prefers (a story moment, a shot the video shows), and ``scene`` the same without what a portrait adds.
     ``unusable`` receives the best record of each shot without a usable picture.
+    Every pick is a moment of ``windows``. ``outside`` receives the best frame of the rest of the recording when it is much
+    better than all of them: the person decides about it, it is never picked.
     ``limits``: ``min_eye_open``, ``max_pucker``, ``min_face_sharpness``, ``max_mouth_open`` (``LIMITS`` by default).
     ``need``: how many picks must meet the limits (default ``n``); when fewer do, the limits relax step by step
     (`relax_steps`) and every record carries the ``limits`` and ``relax_step`` it was chosen under. ``threads``: the
@@ -1331,24 +1351,42 @@ def pick_frame_scores(
     faces = [] if pictures_only else presenter_faces(r, windows)
     if faces:
         meas = default_measure() if measure is True else (measure or None)
-        try:
-            picked = _pick_faces(
-                faces,
+
+        def look(who: list[dict], many: int, wanted: int | None, pool: int, allowed: Callable[[float], bool]) -> list[dict]:
+            return _pick_faces(
+                who,
                 rush,
-                n,
+                many,
                 off,
                 words,
                 meas,
                 {**LIMITS, **(limits or {})},
-                need,
+                wanted,
                 threads,
                 on_progress,
-                max_candidates,
+                pool,
                 list(r.get("scenes") or []),
                 decode_args,
                 work_height,
                 steps_s,
+                level_faces=kept or away,
+                allowed=allowed,
             )
+
+        kept = [face for face in faces if inside_edit(float(face["t"]), windows, excluded)]
+        away = [face for face in faces if inside_edit(float(face["t"]), None, excluded) and face not in kept]
+        try:
+            picked = look(kept, n, need, max_candidates, lambda t: inside_edit(t, windows, excluded)) if kept else []
+            if outside is not None and windows is not None:
+                away = [face for face in away if pictures.outside_edit(float(face["t"]), windows) >= EDGE_S]
+
+                def beyond(t: float) -> bool:
+                    return pictures.outside_edit(t, windows) >= EDGE_S and inside_edit(t, None, excluded)
+
+                best = max((float(row["total"]) for row in picked if frame_flattering(row)[0]), default=None)
+                for row in look(away, 1, 1, OUTSIDE_LOOKS, beyond) if away else []:
+                    if frame_flattering(row)[0] and (best is None or float(row["total"]) >= best + MUCH_BETTER):
+                        outside.append(row)
             summary = ", ".join(f"{float(row['t']):.3f}s={float(row['total']):.4f}" for row in picked[:6])
             if summary:
                 log(f"thumbnails: picked {summary}")
@@ -1479,7 +1517,12 @@ def pick_frame_scores(
         part = part.crop([round(at * side) for at, side in zip((x, y, x + w, y + h), part.size * 2, strict=True)])
         return pictures.words_in_picture(_ocr_rows(part), part.size, headline or [], bool(row.get("screen")))
 
+    beyond = sorted((row for row in rows if not row["in_edit"]), key=lambda row: -row["total"])
+    rows = [row for row in rows if row["in_edit"]]
     picked = pictures.distinct(rows, previews, n, minimum, words_factor if pictures_only else None, unusable, whole)
+    best_kept = max((float(row["strength"]) for row in picked), default=0.0)
+    if outside is not None and beyond and beyond[0]["total"] >= best_kept * MUCH_STRONGER:
+        outside.append({key: value for key, value in beyond[0].items() if key != "instead"})
     for row in rows:
         row.pop("instead", None)
     return picked
@@ -1540,7 +1583,11 @@ def _pick_faces(
     decode_args: list[str] | None = None,
     work_height: int = 0,
     steps_s: dict[str, float] | None = None,
+    level_faces: list[dict] | None = None,
+    allowed: Callable[[float], bool] | None = None,
 ) -> list[dict]:
+    """``level_faces``: the faces the take's own levels (open eyes, sharpness) are measured on; ``faces`` by default.
+    ``allowed``: the take times a frame may come from, also the ones looked at beside a face."""
     all_faces = faces
     whole_head_faces = whole_head_filter(all_faces)
     log(f"thumbnails: {len(whole_head_faces)} of {len(all_faces)} frames pass the whole-head filter")
@@ -1558,8 +1605,12 @@ def _pick_faces(
     lim = steps[0]
     looks = look_scores(faces)
     t0, t1 = float(faces[0]["t"]), float(faces[-1]["t"])
+
+    def fits(t: float) -> bool:
+        return t0 <= t <= t1 and (allowed is None or allowed(t))
+
     all_cand = [(lk, float(s["t"])) for lk, s in zip(looks, faces)]
-    for t in pause_candidates(words, t0, t1):
+    for t in filter(fits, pause_candidates(words, t0, t1)):
         j = min(range(len(faces)), key=lambda i: abs(float(faces[i]["t"]) - t))
         all_cand.append((looks[j], t))
     started = time.monotonic()
@@ -1588,7 +1639,7 @@ def _pick_faces(
     per_frame = bool(getattr(meas, "per_frame", False))  # the measure ignores the time: one call per decoded frame
 
     def track_box(t: float, rgb: np.ndarray) -> list[float]:
-        s = min(faces, key=lambda f: abs(float(f["t"]) - t))
+        s = min([*faces, *(level_faces or [])], key=lambda f: abs(float(f["t"]) - t))
         x, y, w, h = (float(v) for v in s["box"][:4])
         H, W = rgb.shape[:2]
         return [x * W, y * H, (x + w) * W, (y + h) * H]
@@ -1653,7 +1704,8 @@ def _pick_faces(
     brow: dict[str, tuple[float, float] | None] | None = None
     # the take's own baseline (eye openness, mouth, brows) is measured on frames spread over the whole take, not on
     # whichever frames ranked first (the best-ranked ones are pauses and sharp frames: a biased baseline)
-    face_times = sorted(float(row["t"]) for row in faces)
+    level_rows = whole_head_filter(level_faces or []) or level_faces or faces
+    face_times = sorted(float(row["t"]) for row in level_rows)
     sample_count = min(SAMPLE, len(face_times))
     sample = [face_times[round(i * (len(face_times) - 1) / max(sample_count - 1, 1))] for i in range(sample_count)]
     # Only the cheap reduced pool reaches the expensive decoder and face/expression measure on the first pass.
@@ -1752,10 +1804,10 @@ def _pick_faces(
         # close to the original bounded preselect.
         probe_count = max(24, n * 8)
         probe = {t for _smile, _score, t in sorted(probe_ranked, key=lambda item: (-item[0], -item[1], item[2]))[:probe_count]}
-        prefetch([t + delta for t in probe for delta in NUDGE_S if t0 <= t + delta <= t1])
+        prefetch([t + delta for t in probe for delta in NUDGE_S if fits(t + delta)])
         ranked = []
         for lk, t in cand:
-            options = [t + delta for delta in NUDGE_S if t0 <= t + delta <= t1] if t in probe else [t]
+            options = [t + delta for delta in NUDGE_S if fits(t + delta)] if t in probe else [t]
             nudged = max(options, key=lambda value: (scored(value, lk)[0], -abs(value - t)))
             total, record, measured_at = scored(nudged, lk)
             if total <= 0:
@@ -1800,10 +1852,10 @@ def _pick_faces(
                     break
         if meas and ear:
             dt = 1.0 / _src_fps(str(rush))
-            prefetch([t + k * dt for t, _record, _lk in picks for k in range(-REFINE, REFINE + 1)])
+            prefetch([t + k * dt for t, _record, _lk in picks for k in range(-REFINE, REFINE + 1) if k == 0 or fits(t + k * dt)])
             refined = []
             for t, record, lk in picks:
-                opts = [t + k * dt for k in range(-REFINE, REFINE + 1)]
+                opts = [t + k * dt for k in range(-REFINE, REFINE + 1) if k == 0 or fits(t + k * dt)]
                 closed_fallback = bool(record.get("expression", {}).get("fallback_closed_mouth"))
                 best = max(opts, key=lambda u: (scored(u, lk, closed_mouth_fallback=closed_fallback)[0], -abs(u - t)))
                 total, better, _m = scored(best, lk, closed_mouth_fallback=closed_fallback)

@@ -45,7 +45,7 @@ def _measure(t, rgb):  # noqa: ANN001, ANN202
         "brow_height": 0.3,
         "pucker": 0.0,
         "blink": 0.0,
-        "box": [width * 0.31, height * 0.33, width * 0.69, height * 0.83],
+        "box": [width * 0.35, height * 0.33, width * 0.65, height * 0.74],
     }
 
 

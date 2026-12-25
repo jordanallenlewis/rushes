@@ -6,10 +6,13 @@ Invariants:
 - Keep only flattering candidates if any qualify, otherwise preserve the original order. Test: tests/test_thumbs.py::test_flattering_first_never_offers_an_unmeasured_or_mid_word_frame
 - Words that would cover a face get another edge, place or frame, else no words. Test: tests/test_thumbs_layouts.py::test_words_over_the_face_move_or_go
 - No picture is written twice; every card says when the take has fewer than asked for. Test: tests/test_thumbs_pictures.py::test_a_still_take_gives_one_card_and_says_so
-- Without a presenter, portraits and other pictures compete on one scale, outside every exclusion window. Test: tests/test_thumbs_without_face.py::test_a_strong_portrait_beside_the_edit_comes_first_and_never_from_an_excluded_span
+- Without a presenter, portraits and other pictures of the edit compete on one scale, outside every exclusion window. Test: tests/test_thumbs_without_face.py::test_a_strong_portrait_beside_the_edit_is_told_never_picked_and_never_from_an_excluded_span
 - A thumbnail far weaker than the best is left out, never the person's own choice, and one is always made. Test: tests/test_thumbs_fewer.py::test_a_weak_picture_is_left_out_and_the_result_says_so
 - Footage nobody presents fills the thumbnail in every style, and a line of words is on one thumbnail only. Test: tests/test_thumbs_burned.py::test_footage_nobody_presents_fills_three_different_covers_without_a_model
 - Words never lie over text burned into the footage. Test: tests/test_thumbs_burned.py::test_words_that_would_lie_over_burned_in_text_are_left_out
+- A frame comes from a moment the edit keeps and is a clean picture; a much better one outside is only offered. Test: tests/test_thumbs_clean.py::test_the_stage_never_uses_a_broken_frame_or_one_outside_the_edit
+- A finished thumbnail whose head is cut, or has a halo, gives way to the next best frame. Test: tests/test_thumbs_clean.py::test_a_card_whose_head_is_cut_takes_the_next_best_frame
+- A speaker needs open eyes and a clear expression, else a picture without the speaker. Test: tests/test_thumbs_clean.py::test_no_speaker_rather_than_one_with_half_closed_eyes
 - A drawn background only when no frame is usable; each missing thumbnail has its reason. Test: tests/test_thumbs_without_face.py::test_footage_with_no_usable_frame_says_why_it_got_a_drawn_cover
 """
 
@@ -62,7 +65,8 @@ from ..thumbs.assemble import (
     plain_brief,
 )
 from ..thumbs.band import card_texts, fallback_headlines
-from ..thumbs.compositor import render_brief
+from ..thumbs.clean import frame_fault, head_fault
+from ..thumbs.compositor import placed_box, render_brief
 from ..thumbs.concept import scene_prompt, word_key, write_concepts
 from ..thumbs.context import broll_frames
 from ..thumbs.creative import CreativeRequest, CreativeResult, plain_creative, transcript_headline, write_creative
@@ -75,6 +79,7 @@ from ..thumbs.pick import (
     default_measure,
     expression_distance,
     frame_flattering,
+    inside_edit,
     pick_frame_scores,
     pick_frames,
     presenter_faces,
@@ -406,6 +411,15 @@ def flattering_first(rows: list[dict]) -> list[dict]:
     return good or list(rows)
 
 
+def speaker_rows(rows: list[dict]) -> list[dict]:
+    """The rows a thumbnail may show the speaker on. Where the eyes were measured, only frames with open eyes and a clear
+    expression (`frame_flattering`), even when that leaves none: the thumbnail then goes without the speaker. Where
+    nothing could be measured on any frame, all of them stay, and the stage flags each card."""
+    if not any(row.get("eye_open") is not None for row in rows):
+        return list(rows)
+    return [row for row in rows if "shot" in row or frame_flattering(row)[0]]
+
+
 def expression_note(candidates: list[dict]) -> str | None:
     """Say when no picked frame shows an engaged expression. The picker ranks a smile (closed-mouth, or a grin that
     passes `real_smile`) above every neutral face, so when every measured pick is neutral the take had no usable smile
@@ -418,13 +432,25 @@ def expression_note(candidates: list[dict]) -> str | None:
 
 
 def _distinct_frames(
-    rows: list[dict], rush: Path, work: Path, count: int, minimum: int, exposure: str | dict = "", work_height: int = 0
+    rows: list[dict],
+    rush: Path,
+    work: Path,
+    count: int,
+    minimum: int,
+    exposure: str | dict = "",
+    work_height: int = 0,
+    fault: Callable[[dict], str | None] = lambda _row: None,
+    beside: list[dict] | None = None,
 ) -> list[dict]:
-    """Check distinctness on a small preview. Extract only the winners at full resolution."""
-    selected: list[dict] = []
+    """Check distinctness on a small preview. Extract only the winners at full resolution. ``fault(row)`` says why a frame
+    is no clean picture. ``beside``: frames chosen before, which the new ones must differ from too."""
+    before = [old for old in beside or [] if old.get("t") is not None]
+    selected: list[dict] = list(before)
     for row in flattering_first(rows):
         at = float(row["t"])
         if "shot" not in row and any(abs(at - old["t"]) < 0.45 for old in selected):
+            continue
+        if fault(row):
             continue
         path = work / f"candidate-{len(selected) + 1}-{at:.3f}.png"
         value = None
@@ -440,9 +466,9 @@ def _distinct_frames(
                 continue
         _grab(str(rush), at, path, exposure)
         selected.append({"t": at, "path": path, "phash": value, "score": row})
-        if len(selected) >= count:
+        if len(selected) >= count + len(before):
             break
-    return selected
+    return selected[len(before) :]
 
 
 def _rough_colour(path: Path) -> str:
@@ -641,6 +667,9 @@ def _offered_assets(
     )
 
     for position, row in enumerate(broll[:3], 1):
+        if frame_fault(str(row["file"]), float(row["t"])):
+            notes.append(f"broll-{position}: skipped, the frame is no clean picture")
+            continue
         path = _grab(str(row["file"]), float(row["t"]), work / f"broll-{index}-{position}.png")
         asset_id = f"broll-{position}"
         usable_plate, reason = _plate_usable(path, footage=True)
@@ -844,26 +873,31 @@ def _band_frames(
     minimum: int,
     more: Callable[[int], list[dict]] | None = None,
     prepare: Callable[[dict], None] = lambda _item: None,
+    fault: Callable[[dict], str | None] = lambda _row: None,
 ) -> tuple[list[dict], list[dict]]:
     """Up to ``count`` real frames for band thumbnails, presenter and footage alternating (presenter first) so the
     candidates differ in idea: flattering presenter picks at least ``MIN_GAP_S`` apart, then the edit's strongest
     B-roll frames that pass the plate gate, kept apart by perceptual hash. When those are too few, ``more(count)`` gives
     ranked frames of the edit's other shots. ``prepare(item)`` measures a frame (``item["worth"]``): one far weaker than the
-    best gives its place to the next, and is returned in the second list."""
+    best gives its place to the next, and is returned in the second list. ``fault(row)`` says why a frame is no clean picture."""
     spare = count + SPARE_FRAMES if count > 1 else count
-    presenter: list[dict] = []
     flattering = [row for row in rows if frame_flattering(row)[0]]
     if any("shot" in row for row in rows):  # pictures have no measured expression: beside the person's own frame they stay
         flattering = [row for row in rows if row.get("manual") or "shot" in row]
-    for row in flattering or ([] if any(row.get("eye_open") is not None for row in rows) else rows):
-        at = float(row["t"])
-        if "shot" in row or all(abs(at - old["t"]) >= MIN_GAP_S for old in presenter):
-            presenter.append({"t": at, "row": row, "kind": "presenter"})
-        if len(presenter) >= spare:
-            break
+
+    def presenter() -> Iterator[dict]:
+        shown: list[float] = []
+        for row in flattering or ([] if any(row.get("eye_open") is not None for row in rows) else rows):
+            at = float(row["t"])
+            if ("shot" in row or all(abs(at - old) >= MIN_GAP_S for old in shown)) and not fault(row):
+                shown.append(at)
+                yield {"t": at, "row": row, "kind": "presenter"}
+
     footage: list[dict] = []
     hashes: list[int] = []
     for position, row in enumerate(broll, 1):
+        if frame_fault(str(row["file"]), float(row["t"])):
+            continue
         path = _grab(str(row["file"]), float(row["t"]), work / f"band-broll-{position}.png")
         usable_frame, _reason = _plate_usable(path, footage=True)
         value = _phash(Image.open(path))
@@ -876,10 +910,11 @@ def _band_frames(
     left_out: list[dict] = []
 
     def pool() -> Iterator[dict]:
-        for index in range(max(len(presenter), len(footage))):
-            yield from (items[index] for items in (presenter, footage) if index < len(items))
+        for pair in itertools.zip_longest(presenter(), footage):
+            yield from (item for item in pair if item is not None)
         if more is not None and len(picked) < count:
-            yield from ({"t": float(row["t"]), "row": row, "kind": "presenter"} for row in more(count - len(picked)))
+            rest = (row for row in more(count - len(picked)) if not fault(row))
+            yield from ({"t": float(row["t"]), "row": row, "kind": "presenter"} for row in rest)
 
     own = None  # the person's own frame: a picture nearly the same as it is no second choice
     for tried, item in enumerate(itertools.islice(pool(), spare), 1):
@@ -918,7 +953,10 @@ WORDS_OVER_WRITING = "no words: they would lie over text that is burned into the
 NO_TITLE = "the video has no title, so its cover has no words: set package.title"
 NO_MODEL = "no creative model answered: the headline comes from the edit's own cards or title"
 NO_LINE = "no words: no line is clear to someone who has not seen the video, or another thumbnail has it"
-NOT_IN_EDIT = "this frame comes from the recording but not from the finished edit"
+NOT_IN_EDIT = "you chose this frame from the recording: it is not in the finished edit"
+OWN_FAULT = "the frame you chose is no clean picture"
+OUTSIDE = "a much better picture of the recording is not in the video: choose it if you want it"
+WITHOUT_SPEAKER = "no speaker: no other frame shows open eyes and a clear expression"
 FEW_PICTURES = "the rest of the edit is nearly the same picture, blurred, or too dark or bright"
 FEW_PORTRAITS = "no other frame has a sharp face with open eyes, and no shot without a face gives a usable picture"
 
@@ -942,6 +980,20 @@ def _missing(ctx: Ctx, cards: list[dict], count: int, why: str, weak: list[str] 
         "missing": [{"candidate": index, "reason": reason} for index, reason in zip(wanted, reasons, strict=True)],
         "summary": offer.made(len(cards), count, why),
     }
+
+
+def _outside(ctx: Ctx, row: dict | None, rush: Path, offset: float, exposure: str | dict) -> dict:
+    """What the artifact says about a much better frame that the edit left out (``outside``): its moment, a small picture
+    and why it was not used. The person decides."""
+    if row is None:
+        return {}
+    at = float(row["t"])
+    picture = ctx.w(DIR) / "outside.jpg"
+    _grab(str(rush), at, picture, exposure, 360)
+    log(f"INFO: thumbnails: {OUTSIDE} (at {at - offset:.1f} s)")
+    ctx.events.notice("notice", f"thumbnails: {OUTSIDE}", stage="thumbnails")
+    where = picture.relative_to(ctx.outdir).as_posix()
+    return {"outside": {"t": round(at - offset, 3), "picture": where, "why": OUTSIDE}}
 
 
 def _said_weak(item: dict) -> str:
@@ -1031,6 +1083,7 @@ def _band_thumbnails(
     unusable: list[dict] | None = None,
     pictures: bool = False,
     title_works: bool = True,
+    fault: Callable[[dict], str | None] = lambda _row: None,
 ) -> tuple[list[dict], float, list[str]]:
     """The headline-band style (`rushes.thumbs.band`): one real frame per candidate, one band, one line; or, with
     ``style = "poster"``, the same frames with one to three big words straight on the picture (`rushes.thumbs.poster`).
@@ -1112,7 +1165,7 @@ def _band_thumbnails(
     faint = offer.weak_rows([{} if row.get("screen") else row for row in rows], rows)
     faint_rows = [row for row, weak in zip(rows, faint, strict=True) if weak]
     rows = [row for row, weak in zip(rows, faint, strict=True) if not weak]
-    frames, left_out = _band_frames(rows, rush, exposure, broll, work, count, minimum, more, prepare)
+    frames, left_out = _band_frames(rows, rush, exposure, broll, work, count, minimum, more, prepare, fault)
     if frames:  # without any, a drawn background and its own reason
         left_out += [{"t": row["t"], "worth": row} for row in [*faint_rows, *(unusable or [])]]
     notes: list[str] = []
@@ -1198,7 +1251,8 @@ def _band_thumbnails(
             for r in flattering_first(rows)
             if all(abs(float(r["t"]) - t) >= (0.001 if "shot" in r else MIN_GAP_S) for t in shown)
         ]
-        for row in spare[:SPARE_FRAMES]:
+        spare = list(itertools.islice((r for r in spare if not fault(r)), SPARE_FRAMES))
+        for row in spare:
             at = round(float(row["t"]), 3)
             if at not in grabbed:
                 path = _grab(str(rush), row["t"], work / f"alternate-{at:.3f}.png", exposure)
@@ -1392,6 +1446,8 @@ def _band_thumbnails(
             reasons.append(changed)
         if item.get("private"):
             reasons.append(item["private"])
+        if own_fault := (item.get("row") or {}).get("fault"):
+            reasons.append(own_fault)
         if item["kind"] == "procedural":
             reasons.append("no real frame: a drawn background was used")
         cards.append(
@@ -1469,6 +1525,7 @@ def _staged_thumbnails(
     count: int,
     attempts: list[dict],
     fixed_text: str = "",
+    next_frame: Callable[[dict], dict | None] = lambda _gone: None,
 ) -> tuple[list[dict] | None, str]:
     """The default when this machine can run it: concept, generated scene, the real presenter placed in it, a few
     words, checks, then rank. ``(None, why)`` when it cannot, so the stage keeps the frame-and-plate recipe."""
@@ -1516,7 +1573,14 @@ def _staged_thumbnails(
             if len(scenes) == len(panels):
                 origin = concepts.origins[position] if concepts.origins else {"tier": concepts.source, "model": None}
                 creative = {**origin, "attempts": attempts, "flags": []}
-                cards.append(_staged_card(ctx, candidates[index], size, work, index, concept, scenes, creative, problems))
+                frame, why_not = candidates[index], list(problems)
+                card = _staged_card(ctx, frame, size, work, index, concept, scenes, creative, why_not)
+                while broken := _broken(card):
+                    # the next best frame, and at last the scene without the speaker
+                    frame = next_frame(frame) or {**frame, "cutout": None}
+                    why_not = [*why_not, f"{_instead(frame)}: {broken}"]
+                    card = _staged_card(ctx, frame, size, work, index, concept, scenes, creative, why_not)
+                cards.append(card)
                 problems = []
                 break
     if len(cards) < count:
@@ -1524,6 +1588,20 @@ def _staged_thumbnails(
         return cards or None, why
     tiers = ", ".join(dict.fromkeys(card["creative"]["tier"] for card in cards))
     return cards, f"staged scenes by {ready}, concepts from {tiers}"
+
+
+def _broken(card: dict) -> str | None:
+    """Why a finished card with a cut-out person must not be shown: its head is not whole, or its edge is not clean."""
+    if not card.get("cutout"):
+        return None
+    if card["compositor"].get("head_fault"):
+        return str(card["compositor"]["head_fault"])
+    failed = [name for name in ("edge_halo", "no_cutout_halo", "subject_vertical_edge") if card["gates"].get(name) is False]
+    return "the edge of the cut-out is not clean" if failed else None
+
+
+def _instead(candidate: dict) -> str:
+    return "the next best frame was used" if candidate.get("cutout") else "the picture goes without a cut-out"
 
 
 def _staged_card(
@@ -1572,6 +1650,10 @@ def _staged_card(
     output.parent.mkdir(parents=True, exist_ok=True)
     composite.image.save(output, quality=94, subsampling=0)
     gates = staged_module.checks(composite, limits)
+    if person is not None and "before" not in scenes:
+        x, y, w, h = composite.metrics["face_box"]
+        composite.metrics["head_fault"] = head_fault(composite.masks["subject"], [x, y, w, h])
+        gates["head_whole"] = composite.metrics["head_fault"] is None
     layout = Layout(
         composite.words,
         composite.metrics.get("text_px_at_320"),
@@ -1860,6 +1942,22 @@ def thumbnails(ctx: Ctx) -> None:
     plan = read_artifact(ctx.w("picture.json"), "picture") if ctx.w("picture.json").exists() else {}
     exposure = grade(plan, role)
     words = read_artifact(ctx.w("words.json"), "words") if ctx.w("words.json").exists() else []
+    face_samples = [sample for sample in presenter.get("faces") or [] if sample.get("box")]
+    faults: dict[float, str | None] = {}
+
+    def fault(row: dict) -> str | None:
+        """Why a frame of the recording is no clean picture. The person's own choice is used all the same, and says so."""
+        at = round(float(row["t"]), 3)
+        if at not in faults:
+            faults[at] = frame_fault(rush, at, _face_at(face_samples, at - offset))
+            if faults[at]:
+                log(f"INFO: thumbnails: the frame at {at:.3f} s is not used: {faults[at]}")
+        if row.get("manual"):
+            if faults[at]:
+                row["fault"] = f"{OWN_FAULT}: {faults[at]}"
+            return None
+        return faults[at]
+
     headline_words = _headline_words(ctx, words, windows, redacted)
     broll_doc = read_artifact(ctx.w("broll.json"), "broll") if ctx.w("broll.json").exists() else {}
     limits = {key: float(settings.get(key, value)) for key, value in LIMITS.items()}
@@ -1879,8 +1977,7 @@ def thumbnails(ctx: Ctx) -> None:
             log(f"WARNING: thumbnails: thumbnails.subject_still is not used by the {style_setting} style")
     else:
         report(0.0, "checking the supplied subject stills")
-        face_samples = [sample for sample in presenter.get("faces") or [] if sample.get("box") and not faceless]
-        still_candidates, still_records = _subject_stills(ctx, work, rush, face_samples, offset, limits)
+        still_candidates, still_records = _subject_stills(ctx, work, rush, [] if faceless else face_samples, offset, limits)
     still_candidates = still_candidates[:count]
     if faceless and style_setting == "face" and not still_candidates:
         # That design cuts a person out. Without one, a whole frame on a drawn background would stand lost on it.
@@ -1922,6 +2019,7 @@ def thumbnails(ctx: Ctx) -> None:
         detail = style_setting == "poster" and table(settings, "poster").get("crop") == "detail"
         return _cover_view(rgb, (width, height), detail, faces)
 
+    outside: list[dict] = []  # a much better frame of the recording that the edit left out
     unusable: list[dict] = []  # shots whose best picture is black, washed out or blurred
     # Pictures come from the main recording: which of its pieces show a screen decides how they are framed and judged.
     screens = (
@@ -1955,8 +2053,13 @@ def thumbnails(ctx: Ctx) -> None:
             headline=cover_words,
             screens=screens,
             unusable=unusable,
+            outside=outside,
         )
     )
+    rows = [row for row in rows if inside_edit(float(row["t"]) - offset, windows, redacted)]
+    speaker_shown = speaker_rows(rows)
+    no_speaker = len(speaker_shown) < len(rows)
+    rows = speaker_shown
     manual = edit.get("frame")
     if asked:
         idea = asked["at"]
@@ -1969,11 +2072,16 @@ def thumbnails(ctx: Ctx) -> None:
             why_not = "something private is said or shown at that moment"
         elif still_candidates:
             why_not = "the profile gives its own picture (thumbnails.subject_still)"
+        elif unclean := fault({"t": float(idea) + offset}):
+            why_not = f"that moment is no clean picture: {unclean}"
         else:
             why_not, manual = "", float(idea)
         follow(why_not, **({} if why_not else {"source_t": round(float(idea) + offset, 3)}))
     if manual is not None and frames_wanted > 0 and not any(start <= float(manual) <= end for start, end in redacted):
-        rows.insert(0, {"t": float(manual) + offset, "manual": True, "limits": limits})
+        kept = any(start <= float(manual) <= end for start, end in windows)
+        rows.insert(0, {"t": float(manual) + offset, "manual": True, "limits": limits, "in_edit": kept})
+        fault(rows[0])
+    better = _outside(ctx, next((row for row in outside if not fault(row)), None), rush, offset, exposure)
     # A supplied still that passed is a flattering face, so auto keeps the face-led design.
     style = "face" if still_candidates else thumbnail_style(style_setting, rows, bool(presenter.get("faces")) and not faceless)
 
@@ -2031,6 +2139,7 @@ def thumbnails(ctx: Ctx) -> None:
             unusable=unusable,
             pictures=pictures_only,
             title_works=title_works,
+            fault=fault,
         )
         fewer = _missing(ctx, cards, count, FEW_PICTURES if pictures_only else FEW_PORTRAITS, weak)
         timings = {
@@ -2045,32 +2154,25 @@ def thumbnails(ctx: Ctx) -> None:
         write_artifact(
             ctx.o("thumbnails.json"),
             "thumbnails",
-            {"items": cards, "lane": "cpu", "timings": timings, "judge": verdict, **fewer},
+            {"items": cards, "lane": "cpu", "timings": timings, "judge": verdict, **better, **fewer},
         )
         return
+    if no_speaker and len(rows) < frames_wanted:  # pictures of the edit without anybody, never a bad portrait
+        rows += more(frames_wanted - len(rows))
     marks = offer.weak_rows(rows)
     faint = [row for row, no in zip(rows, marks, strict=True) if no] + (unusable if rows else [])
     rows = [row for row, no in zip(rows, marks, strict=True) if not no]
-    candidates = [
-        *still_candidates,
-        *(
-            _distinct_frames(rows, rush, work, frames_wanted, int(settings.get("min_phash_distance", 10)), exposure, work_height)
-            if rows
-            else []
-        ),
-    ]
+    minimum_distance = int(settings.get("min_phash_distance", 10))
+
+    def distinct_frames(among: list[dict], many: int, beside: list[dict] | None = None) -> list[dict]:
+        return _distinct_frames(
+            among, rush, work, many, minimum_distance, exposure, work_height, fault=fault, beside=beside
+        )  # fmt: skip
+
+    candidates = [*still_candidates, *(distinct_frames(rows, frames_wanted) if rows else [])]
     distinct_count = len(candidates)
     if len(candidates) < count:
         log(f"WARNING: thumbnails: only {len(candidates)} distinct usable frame(s) for {count} requested candidates")
-        if distinct_count:  # a generated scene makes a new picture around the same cut-out; a real frame shows once
-            candidates.extend(
-                {
-                    **candidates[index % distinct_count],
-                    "score": dict(candidates[index % distinct_count]["score"]),
-                    "repeated_frame": True,
-                }
-                for index in range(count - distinct_count)
-            )
     pick_seconds = time.monotonic() - pick_started
     neutral_note = expression_note(candidates)
     if neutral_note:
@@ -2083,6 +2185,7 @@ def thumbnails(ctx: Ctx) -> None:
     main_track = context_analysis["rushes"]["main"]
     context_times = context_frames(context_analysis, Path(ingest["main"]), max(3, count), words=words) if screens else []
     context_times = [t for t in context_times if usable(t - float(main_track.get("offset") or 0), screens, redacted)]
+    context_times = [t for t in context_times if not frame_fault(ingest["main"], t)]
     context_paths = [
         _grab(str(ingest["main"]), at, work / f"context-{position}-{at:.3f}.png") for position, at in enumerate(context_times, 1)
     ]
@@ -2101,40 +2204,47 @@ def thumbnails(ctx: Ctx) -> None:
     cutout_seconds = 0.0
     lanes = ["cpu"]
 
-    if not candidates:
+    no_frame = not candidates
+    if no_frame:
         procedural = _procedural_plate(ctx, title, (width, height), work, 0)
         candidates = [{"t": None, "path": procedural, "phash": _phash(Image.open(procedural)), "score": {"limits": limits}}]
         candidates.extend(
             {**candidates[0], "score": dict(candidates[0]["score"]), "repeated_frame": True} for _ in range(count - 1)
         )
 
-    subjects: list[dict] = []
-    boxes: list[list[float]] = []
-    pixels = width * height
-    for candidate in candidates:
-        with Image.open(candidate["path"]) as source:
-            pixels = max(pixels, source.width * source.height)
-        candidate["cutout"] = None
-        candidate["cutout_reason"] = matte_reason
-        candidate["face_present"] = False
-        if matte is None or (candidate["t"] is None and not candidate.get("subject_still")):
-            continue
-        if candidate.get("subject_still"):
-            face_box = list(candidate["face_box"])  # measured on the still itself (x, y, w, h px)
-            candidate["face_present"] = True
-        else:
-            face = _face_at(face_track, float(candidate["t"]) - offset)
-            if face is None:
-                candidate["cutout_reason"] = "no face near the picked frame"
-                continue
-            candidate["face_present"] = True
-            image = Image.open(candidate["path"])
-            face_box = [face[0] * image.width, face[1] * image.height, face[2] * image.width, face[3] * image.height]
-        subjects.append(candidate)
-        boxes.append(face_box)
     budget = min(4.0, max_memory_gb(ctx.p("hardware.max_memory_gb", 0)))
-    workers = picture_workers(threads, budget, pixels)
-    if subjects and matte is not None:
+    workers = 1
+
+    def cut_out(those: list[dict]) -> None:
+        """The person of each candidate as a cut-out. One whose head is not whole is none, and the candidate says why."""
+        nonlocal workers, cutout_seconds
+        subjects: list[dict] = []
+        boxes: list[list[float]] = []
+        pixels = width * height
+        for candidate in those:
+            with Image.open(candidate["path"]) as source:
+                pixels = max(pixels, source.width * source.height)
+            candidate["cutout"] = None
+            candidate["cutout_reason"] = matte_reason
+            candidate["face_present"] = False
+            if matte is None or (candidate["t"] is None and not candidate.get("subject_still")):
+                continue
+            if candidate.get("subject_still"):
+                face_box = list(candidate["face_box"])  # measured on the still itself (x, y, w, h px)
+            else:
+                face = _face_at(face_track, float(candidate["t"]) - offset)
+                if face is None or "shot" in candidate["score"]:
+                    candidate["cutout_reason"] = "no face near the picked frame"
+                    continue
+                image = Image.open(candidate["path"])
+                face_box = [face[0] * image.width, face[1] * image.height, face[2] * image.width, face[3] * image.height]
+            candidate["face_present"] = True
+            candidate["face_box"] = face_box
+            subjects.append(candidate)
+            boxes.append(face_box)
+        workers = picture_workers(threads, budget, pixels)
+        if not subjects or matte is None:
+            return
 
         def announce(backend: str) -> None:
             lane = cutout_lane(backend)
@@ -2161,10 +2271,15 @@ def thumbnails(ctx: Ctx) -> None:
                 on_backend=announce,
                 steps_s=steps_s,
             )
-            for candidate, result in zip(subjects, results, strict=True):
+            for candidate, box, result in zip(subjects, boxes, results, strict=True):
                 candidate["cutout"] = result
                 info = result[1]
                 candidate["cutout_reason"] = info.get("reason")
+                if candidate["cutout_reason"] is None:
+                    with Image.open(result[0]) as made:
+                        alpha = np.asarray(made.getchannel("A"), np.float32) / 255
+                    if broken := head_fault(alpha, box):
+                        candidate.update(cutout=None, cutout_reason=broken, broken=broken)
                 if info["cache"] == "miss":
                     lane = cutout_lane(str(info.get("backend") or ""))
                     if lane and lane not in lanes:
@@ -2173,6 +2288,40 @@ def thumbnails(ctx: Ctx) -> None:
             for candidate in subjects:
                 candidate["cutout_reason"] = str(getattr(error, "message", error))
         cutout_seconds += time.monotonic() - cut_started
+
+    tried = {round(float(row["t"]), 3) for row in candidates if row["t"] is not None}
+
+    def next_frame(gone: dict) -> dict | None:
+        """The next best frame of the speaker in the place of ``gone``, cut out: one that no thumbnail tried yet. None when no
+        whole one is left."""
+        others = [row for row in candidates[:distinct_count] if row["t"] != gone["t"]]
+        while len(tried) < count + SPARE_FRAMES:
+            left = [row for row in rows if "shot" not in row and round(float(row["t"]), 3) not in tried]
+            found = distinct_frames(left, 1, beside=others)
+            if not found:
+                return None
+            tried.add(round(float(found[0]["t"]), 3))
+            cut_out(found)
+            if found[0]["cutout"]:
+                return found[0]
+        return None
+
+    cut_out(candidates)
+    for position, candidate in enumerate(candidates[:distinct_count]):
+        if not candidate.get("broken") or candidate["score"].get("manual") or candidate.get("subject_still"):
+            continue
+        if other := next_frame(candidate):
+            other["instead"] = f"{_instead(other)}: {candidate['broken']}"
+            candidates[position] = other
+    if distinct_count and not no_frame:  # a generated scene makes a new picture around the same cut-out; a real frame shows once
+        candidates.extend(
+            {
+                **candidates[index % distinct_count],
+                "score": dict(candidates[index % distinct_count]["score"]),
+                "repeated_frame": True,
+            }
+            for index in range(count - distinct_count)
+        )
     ctx.events.set_lane(" + ".join(lanes))
 
     report(PICK_SHARE, "staging scenes")
@@ -2189,6 +2338,7 @@ def thumbnails(ctx: Ctx) -> None:
         count=count,
         attempts=attempts,
         fixed_text=fixed_text,
+        next_frame=next_frame,
     )
     staged_record = {"used": bool(staged_cards), "reason": staged_why}
     log(f"INFO: thumbnails: {staged_why}")
@@ -2393,6 +2543,7 @@ def thumbnails(ctx: Ctx) -> None:
             workdir=candidate_work,
             skin_enabled=bool(ctx.p("skin.enabled", False)),
             skin_strength=float(ctx.p("skin.strength", 0.0)),
+            face_box=candidate.get("face_box") if has_matte else None,
         )
         fallback_used = creative.source == "fallback"
         try:
@@ -2434,18 +2585,29 @@ def thumbnails(ctx: Ctx) -> None:
         )
         scored = time.monotonic()
         gates.update(feed_score["gates"])
+        if has_matte:
+            face_x, face_y, *face_size = candidate["face_box"]
+            rendered.metrics["head_fault"] = head_fault(
+                rendered.masks["subject"],
+                placed_box(assembled.brief["subject"], [face_x - assembled.crop[0], face_y - assembled.crop[1], *face_size]),
+            )
+            gates["head_whole"] = rendered.metrics["head_fault"] is None
         hard_failures = [name for name in ("skin_not_clipped", "subject_vertical_edge", "text_not_clipped") if not gates[name]]
         reasons: list[str] = []
         if fallback_used:
             reasons.append("the creative tier used the honest plain fallback")
         reasons.extend(f"compositor hard gate failed: {name.replace('_', ' ')}" for name in hard_failures)
-        if not candidate["face_present"]:
+        if not candidate["face_present"] and "shot" not in candidate["score"]:
             reasons.append("no face was detected for the chosen frame")
         elif candidate["t"] is not None:
             flattering, why = frame_flattering(candidate["score"])
             if not flattering:
                 reasons.append(f"unflattering frame: {why}")
-        if not has_matte:
+        if candidate["score"].get("fault"):
+            reasons.append(candidate["score"]["fault"])
+        if rendered.metrics.get("head_fault"):
+            reasons.append(rendered.metrics["head_fault"])
+        if not has_matte and "shot" not in candidate["score"]:
             reasons.append(f"no subject matte: {candidate['cutout_reason'] or 'matte unavailable'}")
         if str(creative_brief.get("plate")) not in plates:
             reasons.append("the requested plate was unavailable; a drawn background was used")
@@ -2482,7 +2644,15 @@ def thumbnails(ctx: Ctx) -> None:
             "panels": offered_panels,
             "notices": list(
                 dict.fromkeys(
-                    [*([neutral_note] if neutral_note else []), *([few_note] if few_note else []), *asset_notes, *assembled.notes]
+                    [
+                        *([candidate["instead"]] if candidate.get("instead") else []),
+                        *([] if candidate["score"].get("in_edit", True) else [NOT_IN_EDIT]),
+                        *([WITHOUT_SPEAKER] if no_speaker and "shot" in candidate["score"] else []),
+                        *([neutral_note] if neutral_note else []),
+                        *([few_note] if few_note else []),
+                        *asset_notes,
+                        *assembled.notes,
+                    ]
                 )
             ),
             "compositor": rendered.metrics,
@@ -2511,7 +2681,17 @@ def thumbnails(ctx: Ctx) -> None:
         helpers[-1].start()
     for index, candidate in slots:
         try:
+            earlier = list(prior_headlines), list(prior_directions)
             card, value, compose_span, score_span = next(rendered_slots) if rendered_slots else plate_card((index, candidate))
+            while broken := _broken(card):  # looked at again when it is finished: never a cut head or a halo
+                compose_intervals.append(compose_span)
+                score_intervals.append(score_span)
+                kept_choice = candidate["score"].get("manual") or candidate.get("subject_still")
+                other = None if kept_choice else next_frame(candidate)
+                candidate = other or {**candidate, "cutout": None, "cutout_reason": broken}
+                candidate["instead"] = f"{_instead(candidate)}: {broken}"
+                prior_headlines[:], prior_directions[:] = earlier
+                card, value, compose_span, score_span = plate_card((index, candidate))
             compose_intervals.append(compose_span)
             score_intervals.append(score_span)
             distance = min((_hash_distance(value, old) for old in output_hashes), default=None)
@@ -2590,6 +2770,7 @@ def thumbnails(ctx: Ctx) -> None:
             "subject_stills": still_records,
             "staged": staged_record,
             "judge": verdict,
+            **better,
             **_missing(ctx, cards, count, FEW_PICTURES if faceless else FEW_PORTRAITS, weak),
         },
     )
