@@ -8,6 +8,7 @@ no text of the recordings.
 Invariants:
 - Footage is copied, never moved, and never replaces a file. Test: tests/test_project_desk.py::test_footage_is_copied_and_never_replaces
 - A new project never uses a folder that is there already. Test: tests/test_project_desk.py::test_new_and_example
+- Doing what ``next`` says always leads on, never back to the same step. Test: tests/test_project_desk.py::test_next_never_asks_for_what_is_done
 """
 
 from __future__ import annotations
@@ -104,17 +105,24 @@ def _state(run: Path) -> dict[str, Any]:
     return got if isinstance(got, dict) else {}
 
 
+def _cut_short(s: dict) -> bool:
+    return s.get("status") == "running" or s.get("kind") == "interrupted"
+
+
 def stopped(stages: dict[str, Any]) -> dict | None:
-    """Why the last build stopped: the step, what it said and what to do."""
-    failed = [(str(s.get("at") or ""), n, s) for n, s in stages.items() if s.get("status") in ("failed", "held")]
+    """Why the last build stopped: the step, what it said and what to do. ``interrupted``: somebody stopped it, or its
+    process ended in the middle of a step (no run is there any more, and a step still says it is running)."""
+    failed = [(str(s.get("at") or ""), n, s) for n, s in stages.items() if s.get("status") in ("failed", "held", "running")]
     if not failed:
         return None
-    order = [n for _, n, s in sorted(failed, key=lambda r: r[0]) if s.get("status") == "failed"]
+    order = [n for _, n, s in sorted(failed, key=lambda r: r[0]) if s.get("status") in ("failed", "running")]
+    order.sort(key=lambda n: _cut_short(stages[n]))  # a step that failed by itself says more than one that was stopped
     name = order[0] if order else failed[0][1]  # the first step that failed; the ones after it only follow
     s = stages[name]
     return {
-        "stage": name, "state": s["status"], "why": str(s.get("error") or s.get("note") or ""), "fix": str(s.get("fix") or ""),
-        "others": sorted(n for _, n, _ in failed if n != name),
+        "stage": name, "state": s["status"], "why": str(s.get("error") or s.get("note") or ("interrupted" if _cut_short(s) else "")),
+        "fix": str(s.get("fix") or ("Run it again: the finished steps are kept." if _cut_short(s) else "")),
+        "others": sorted(n for _, n, _ in failed if n != name), "interrupted": _cut_short(s),
     }  # fmt: skip
 
 
@@ -131,7 +139,7 @@ def overview(root: Path) -> dict:
             run = Path(r["outdir"])
             rows.append({
                 "profile": r["profile"], "storyboard": _board(run), "video": (run / "out/master.mp4").is_file(),
-                "stopped": stopped(_state(run)) is not None, "running": projects._live(run),  # noqa: SLF001
+                "running": (live := projects._live(run)), "stopped": not live and stopped(_state(run)) is not None,  # noqa: SLF001
             })  # fmt: skip
         n = len(sources(d))
         if n or rows:
@@ -140,9 +148,37 @@ def overview(root: Path) -> dict:
 
 
 def _board(run: Path) -> str:
+    """none | unfinished: its making was stopped, so the words were not read to the end | made | approved."""
     if (run / "storyboard.json").is_file():
         return "approved"
-    return "made" if (run / "work/storyboard/proposal.json").is_file() else "none"
+    if not (run / "work/storyboard/proposal.json").is_file():
+        return "none"
+    return "made" if (run / "work/storyboard/work/sentences.json").is_file() else "unfinished"
+
+
+def _draft(run: Path, stages: dict[str, Any]) -> dict | None:
+    """The draft to look at before a sign-off, and whether it shows the edit as it is now."""
+    from .draft import RECORD  # noqa: PLC0415
+    from .signoff import GROUPS  # noqa: PLC0415
+
+    at = str(projects._read_json(run / "work/draft" / RECORD).get("at") or "")  # noqa: SLF001
+    if not at or not (run / "work/draft/draft.mp4").is_file():
+        return None
+    last = max((str((stages.get(n) or {}).get("at") or "") for g in GROUPS.values() for n in g), default="")
+    return {"at": at, "current": at >= last}
+
+
+def _waiting(ctx: Any) -> dict | None:
+    """The changes the finished video does not show yet: ``{say, approve}``. None: there are none, or it is not known."""
+    from . import edit_effects, edit_log  # noqa: PLC0415
+
+    if not (ctx.take / edit_log.LOG).exists() and not (ctx.take / "edits.json").exists():
+        return None
+    try:
+        got = edit_effects.waiting(ctx, edit_log.snapshot(ctx.take))
+    except (RushesError, OSError, ValueError, KeyError):
+        return None  # a file of another version of Rushes: the step that reads it says so
+    return got and {"say": got["say"], "approve": got["approve"]}
 
 
 def show(take: Path, prof: Any, run: Path) -> dict:
@@ -158,12 +194,13 @@ def show(take: Path, prof: Any, run: Path) -> dict:
     out: dict[str, Any] = {
         "take": take.name, "profile": prof.name, "sources": sources(take), "running": run.is_dir() and projects._live(run),  # noqa: SLF001
         "storyboard": {"state": "none"}, "asks_first": approve.mode_of(ctx) == "ask",
-        "steps": {n: s.get("status") for n, s in stages.items()}, "stopped": stopped(stages), "outputs": [],
+        "steps": {n: s.get("status") for n, s in stages.items()}, "outputs": [],
         # null before the work starts: only then is it known whose project it is
         "agent_may_sign": agent_rights.mode() == "all" or (agent_rights.mode() == "own" and agent_rights.started_by_agent(run))
         if (run / projects.PROJECT_FILE).is_file() or stages or agent_rights.mode() != "own"
         else None,
     }  # fmt: skip
+    out["stopped"] = None if out["running"] else stopped(stages)
     if (run / "work/storyboard/proposal.json").is_file():
         got = approve.current(take, run, prof.name)
         if got is None:
@@ -172,6 +209,8 @@ def show(take: Path, prof: Any, run: Path) -> dict:
             doc, _, entries, said, _ = got
             state = approve.state(run, doc, entries, said)
             out["storyboard"] = {k: state[k] for k in ("state", "at", "by")}
+            if state["state"] == "none":  # nobody approved it, and it is there
+                out["storyboard"]["state"] = _board(run)
             board_ctx = Ctx(take=take, outdir=run / "work/storyboard", profile=prof)
             out["storyboard"]["style_changes"] = steer.style_changes(doc, board_ctx)
     if (run / "out").is_dir():
@@ -180,31 +219,43 @@ def show(take: Path, prof: Any, run: Path) -> dict:
         ]
     signed = signoff.group_status(signoff.load(run), signoff.fingerprints(stages)) if stages else []
     out["signoff"] = [{k: r[k] for k in ("group", "state", "by", "can_sign", "missing", "changed")} for r in signed]
-    out["next"] = _next(out)
+    out["draft"] = _draft(run, stages)
+    out["changes_waiting"] = _waiting(ctx) if any(o["path"] == "out/master.mp4" for o in out["outputs"]) else None
+    out["step"], out["next"] = _next(out)
     return out
 
 
-def _next(d: dict) -> str:
-    """What to do now, in one sentence."""
+def _next(d: dict) -> tuple[str, str]:
+    """What to do now: the step (``STEPS``) and one sentence."""
     board, video = d["storyboard"]["state"], any(o["path"] == "out/master.mp4" for o in d["outputs"])
+    stop = d["stopped"]
     if d["running"]:
-        return "A run is working on this project. Wait for it."
+        return "wait", "A run is working on this project. Wait for it."
     if not d["sources"]:
-        return "Add footage."
-    if board in ("none", "unreadable") and not d["steps"]:
-        return "Make the storyboard."
-    if board in ("none", "changed") and d["asks_first"]:
-        return "Look at the storyboard, change it, then approve it."
+        return "add", "Add footage."
+    if board == "unfinished":
+        return "make", "The storyboard was not finished. Make it again."
+    if board in ("none", "unreadable") and (d["asks_first"] or not d["steps"]):
+        return "make", "Make the storyboard."
+    if board == "made" and (d["asks_first"] or not d["steps"]):
+        return "approve", "Look at the storyboard, change it, then approve it."
     if board == "changed":
-        return "The storyboard changed after it was approved. Approve it again."
-    if d["stopped"] and d["stopped"]["state"] == "failed" and d["stopped"]["stage"] != "render":
-        return f"The step {d['stopped']['stage']} failed. Read why, fix it and run again."
-    if d["stopped"] or not video:
-        ready = next((r["group"] for r in d["signoff"] if r["can_sign"] and r["state"] != "signed"), None)
-        if d["stopped"] and ready:
-            return f"The final video waits: make a draft, look at the {ready} and sign it off."
-        return "Run it."
-    return "The video is there. Look at it, read the check, and ask for changes."
+        return "approve", "The storyboard changed after it was approved. Approve it again."
+    if stop and stop["interrupted"]:
+        return "run", "The last run was stopped. Run it again: the finished steps are kept."
+    if stop and stop["state"] == "failed":
+        return "fix", f"The step {stop['stage']} failed. Read why, fix it and run again."
+    if stop and stop["stage"] == "render" and (r := next((r for r in d["signoff"] if r["state"] != "signed"), None)):
+        if not r["can_sign"]:
+            return "run", "Some steps the sign-off covers have not finished. Run it."
+        if not (d["draft"] and d["draft"]["current"]):
+            return "draft", f"The final video waits: make a draft, look at the {r['group']} and sign it off."
+        return "sign", f"The final video waits: look at the {r['group']} in the draft and sign it off."
+    if stop or not video:
+        return "run", "Run it."
+    if d["changes_waiting"]:
+        return "run", "The video does not show the last changes yet. Run it again."
+    return "done", "The video is there. Look at it, read the check, and ask for changes."
 
 
 def text_of(d: dict) -> str:

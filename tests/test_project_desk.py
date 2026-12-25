@@ -74,7 +74,52 @@ def test_show_says_why_a_build_stopped(tmp_path, capsys):
     got = _run(capsys, "project", "show", str(take), "-p", "talking-head")["data"]
     assert got["stopped"] == {
         "stage": "cut", "state": "failed", "why": "no words were heard", "fix": "add a transcript", "others": ["render"],
+        "interrupted": False,
     }  # fmt: skip
     assert "cut failed" in got["next"]
     assert main(["project", "show", str(take), "-p", "talking-head"]) == 0
     assert "no words were heard" in capsys.readouterr().out
+
+
+def _stand(monkeypatch, run, stages, **more):
+    """``show`` of a project in this state: (its step, its sentence)."""
+    from rushes.pipeline import STATE_SCHEMA
+    from rushes.profiles import load
+
+    run.mkdir(parents=True, exist_ok=True)
+    (run / "state.json").write_text(json.dumps({"schema": STATE_SCHEMA, "stages": stages}))
+    got = project_desk.show(run.parent.parent, load("talking-head"), run)
+    return project_desk._next(got | more)
+
+
+def test_next_never_asks_for_what_is_done(tmp_path, monkeypatch):
+    from rushes import signoff
+
+    take = tmp_path / "take"
+    run = take / "_rushes" / "talking-head"
+    take.mkdir()
+    (take / "a.mp4").write_bytes(b"x")
+    board = lambda state: {"storyboard": {"state": state}}  # noqa: E731
+    assert _stand(monkeypatch, run, {}, **board("made"))[0] == "approve"  # it is made: never "make" again
+    assert _stand(monkeypatch, run, {}, **board("unfinished"))[0] == "make"
+    assert _stand(monkeypatch, run, {}, **board("none"), asks_first=True)[0] == "make"
+    assert _stand(monkeypatch, run, {}, **board("approved"))[0] == "run"
+    ok = board("approved")
+    for cut in ({"status": "failed", "kind": "interrupted", "error": "interrupted"}, {"status": "running"}):
+        # stopped by somebody, or its process was killed: nothing is there to repair
+        assert _stand(monkeypatch, run, {"ingest": {"status": "done"}, "cut": {**cut, "at": "2"}}, **ok)[0] == "run"
+    assert _stand(monkeypatch, run, {"cut": {"status": "failed", "error": "x"}, "scan": {"status": "running"}}, **ok)[0] == "fix"
+
+    at = "2026-01-01T00:00:00Z"
+    names = [n for g in signoff.GROUPS.values() for n in g]
+    held = {n: {"status": "done", "key": n, "at": at} for n in names} | {"render": {"status": "held", "at": at}}
+    assert _stand(monkeypatch, run, held, **ok)[0] == "draft"
+    draft = lambda when: {"draft": {"at": when, "current": when >= at}}  # noqa: E731
+    assert _stand(monkeypatch, run, held, **ok, **draft("2025"))[0] == "draft"  # it shows an older edit
+    assert _stand(monkeypatch, run, held, **ok, **draft("2027"))[0] == "sign"
+    signed = [{"group": g, "state": "signed", "can_sign": True} for g in signoff.ORDER]
+    assert _stand(monkeypatch, run, held, **ok, signoff=signed)[0] == "run"
+    video = {"outputs": [{"path": "out/master.mp4"}]}
+    done = {n: {"status": "done"} for n in names}
+    assert _stand(monkeypatch, run, done, **ok, **video)[0] == "done"
+    assert _stand(monkeypatch, run, done, **ok, **video, changes_waiting={"say": "x", "approve": False})[0] == "run"
