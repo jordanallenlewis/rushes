@@ -56,6 +56,7 @@ OUTBOUND = {
     "person's own style names, with the words it is to speak",
     "rushes.generate.builtin:_download_image": "no take data: downloads a generated image",
     "rushes.generate.wangp:McpClient._post": "gated:rushes.generate.wangp:McpClient._post",
+    "rushes.generate.wangp:<module>": "no take data: imports http.client for its exception types",
     "rushes.generate.wangp:_opener": "no take data: builds the opener _post uses",
     "rushes.generate.wangp:_download": "no take data: downloads a rendered clip",
     "rushes.generate.lumen:install": "no take data: downloads a tool archive",
