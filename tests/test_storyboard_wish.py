@@ -1,6 +1,7 @@
 """A request in plain words changes the storyboard (#1034): by rules, with a model, undone, and followed by a new one."""
 
 import json
+import re
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -1029,3 +1030,54 @@ def test_a_length_waits_for_a_limit_that_is_not_read(it):
     assert not it.ops() and "have to stay" in got["text"]
     it.ask("make it 1 minute and don't touch the city")
     assert "The city" in it.titles() and it.view()["seconds"] < 75
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "swap parts 2 and 5",
+        "swap part 1 with the last part",
+        "move part 5 earlier",
+        "move part 2 after part 5",
+        "end part 4 at “a year”",
+    ],
+)
+def test_places_by_number_reach_a_new_storyboard(it, text):
+    it.ask(text)
+    ctx = Ctx(take=it.take, outdir=it.run / "work/storyboard", profile=it.prof)
+    assert not re.search(r"part \d|parts \d", propose._said_by(propose.requests(ctx)))
+    before = it.titles()
+    over(it, "a", left=(0,))
+    assert [t for t in it.titles() if t != "The way home"] == before
+
+
+def test_a_length_goes_with_what_it_cannot_change(it):
+    it.ask("make it 2 minutes and don't change the title")
+    assert it.view()["seconds"] < 135
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "leave out the city part",
+        "leave out the whole city part",
+        "leave out the entire part about the city",
+        "drop the city story",
+    ],
+)
+def test_the_part_of_a_topic(it, text):
+    it.ask(text)
+    assert "The city" not in it.titles() and len(it.titles()) == 16
+
+
+def test_a_question_and_its_answer_go_together(it):
+    c = wish.Carrier(steer.Table(it.take, it.run, it.prof), "person", "0" * 16)
+    both = [it.id(QUESTION), it.id("Thousands of stations")]
+    assert set(both) <= set(c._bundle(both[0])) and set(both) <= set(c._bundle(both[1]))
+
+
+def test_a_part_brought_back_by_hand_outlives_a_length_where_the_cuts_moved(it):
+    it.ask("make it 1 minute")
+    it.by_hand("Back", **{f"beats__{it.id('My father')}__keep": {"keep": True}})
+    over(it, "a", together=2, left=(0,))
+    assert "My father kept a diary" in " ".join(p["text"] for p in it.view()["parts"])

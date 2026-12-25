@@ -69,6 +69,7 @@ _THIS = re.compile(r"^(?:this|it|that|this one|that one|this part|that part|the 
 _FROM = re.compile(r"^(?:(?:everything|anything|all|the parts|the rest)\s+)?(after|before|from)\s+part\s+([\w-]+)(?:\s+on(?:wards?)?)?$", re.I)  # fmt: skip
 
 
+_NO_LENGTH = re.compile(r"\b(?:title|name|order|music|sound|camera|zoom|captions?|subtitles?)\b", re.I)  # no length changes these
 BRIEFLY = {"leave_out": "leave out", "bring_back": "keep", "keep": "keep", "open": "open with", "end": "end on"}
 _ENDS = re.compile(r"(?:'s|ings?|ers?|ed|es|s|ly|e|y|ies)$")
 
@@ -282,6 +283,13 @@ class Finder:
         return [k for k in self.own() if want and phrase_tokens(self.t.beats[k].get("title") or "") == want]
 
     def _topic(self, what: str, kept: list[str], among: str) -> dict:
+        # "the whole city part" is about the city
+        what = re.sub(r"\b(?:whole|entire|complete)\s+", "", what, flags=re.I)
+        what = (
+            re.sub(r"(?<=\w)\s+(?:parts?|bits?|sections?|scenes?|story|stories|stuff)$", "", what, flags=re.I)
+            if not _ABOUT.fullmatch(f"{what} ")
+            else what
+        )
         carry = stems(_ABOUT.sub("", what)) or stems(what)
         if re.fullmatch(r"(?:everything|all|all of it|the whole (?:thing|video))", what.strip(), re.I):
             return {"why": "that is the whole video"}
@@ -1264,9 +1272,16 @@ def _wishes(f: Finder, text: str) -> list[dict] | None:
             out += [{"text": f"{verb} {x['what']}", "do": w["do"], **x, **more} for x in w["each"]]
         else:
             out.append({k: v for k, v in w.items() if k != "each"})
-    if (lost := next((w["text"] for w in out if w["do"] is None and wish_words.LIMITS.search(w["text"])), "")) and any(
-        w["do"] == "length" for w in out
-    ):
+    if (
+        lost := next(
+            (
+                w["text"]
+                for w in out
+                if w["do"] is None and wish_words.LIMITS.search(w["text"]) and not _NO_LENGTH.search(w["text"])
+            ),
+            "",
+        )
+    ) and any(w["do"] == "length" for w in out):
         why = f"I am not sure what {quote(lost)} forbids, and a new length could do just that. Name the parts that have to stay"
         out = [{"text": w["text"], "do": None, "why": why} if w["do"] == "length" or w["text"] == lost else w for w in out]
     return out
@@ -1621,12 +1636,19 @@ def in_force(t: steer.Table) -> list[tuple[dict, int]]:
             names = [
                 strategy.clip(t.beats[k]["heard"]["text"] or t.beats[k].get("title") or k, 80) for k in f.parts_in(spans)[:8]
             ]
+            near = [strategy.clip(t.beats[k]["heard"]["text"], 80) for k in f.parts_in(w.get("by", []))[:1]]
             if names:  # its words name parts of this version: another one is made from what is said there
-                w["plain"] = f"{BRIEFLY.get(do, do)} {quoted(names)}" + (
-                    f" {w['where']} {quoted([strategy.clip(t.beats[k]['heard']['text'], 80) for k in f.parts_in(w['by'])[:1]])}"
-                    if w.get("by")
+                where = (
+                    f" {'with' if do == 'swap' else w.get('where', 'after')} {quoted(near)}"
+                    if near
+                    else f" {w['where']}"
+                    if "where" in w
                     else ""
                 )
+                w["plain"] = f"{BRIEFLY.get(do, do)} {quoted(names)}{where}"
+        if do == "edge" and (key := f.part_at(w["at"]["file"], w["at"]["t"])):
+            at = f" at {quote(w['line'])}" if isinstance(w.get("line"), str) else " where it does now"
+            w["plain"] = f"{w['side']} the part {quote(strategy.clip(t.beats[key]['heard']['text'], 80))}{at}"
         out.append((w, n))
     return out
 
@@ -1745,7 +1767,7 @@ def own_words(boards: Any, take: Path, run: Path, prof: str, row: dict) -> dict:
         tok for w in f.words(str(f.part_at(line["file"], line["t0"]))) if w[1] >= line["t0"] - 0.01 for tok in phrase_tokens(w[0])
     ][:2]
     at = next((n for n in range(len(before)) if before[n : n + 2] == said), 0)
-    if re.search(r"\b(?:not|never|without|instead|rather|\w+nt|\w+n't)\b", " ".join(before[:at])):
+    if re.search(r"\b(?:not|never|without|instead|rather|but|except|\w+nt|\w+n't)\b", " ".join(before[:at])):
         return row | {"say": f"{say}. The opening stays as it is: I am not sure whether you want to open with this line"}
     c = Carrier(t, origin.PERSON, uuid4().hex)
     first = c.kept[0]

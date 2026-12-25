@@ -39,7 +39,10 @@ PAIRS = [
     ("Tell it in two minutes", "length 120", "Don't tell it in two minutes", "?"),
     ("Make it 1 min 30", "length 90", "Make it 1m30s", "length 90"),
     ("Cut it to 200%", "?", "Extend it by 100%", "length x2"),
+    ("Cut from 1:30 to 2:00", "?", "Trim from 2 minutes to 1 minute", "?"),
+    ("Cut it from 1:30 to 2:00", "?", "Extend it from 2:00 to 1:30", "?"),
     # a limit
+    ("Never longer than 3 minutes", "length most 180", "Never shorter than 3 minutes", "length least 180"),
     ("No longer than 3 minutes", "length most 180", "No shorter than 3 minutes", "length least 180"),
     ("Not longer than 3 minutes", "length most 180", "Not shorter than 3 minutes", "length least 180"),
     ("No more than 4 minutes", "length most 240", "No less than 4 minutes", "length least 240"),
@@ -111,6 +114,10 @@ PAIRS = [
     ("Leave my father in and the city out", "?", "Keep my father in and the city out", "?"),
     ("Let's not leave out the city", "keep the city", "Let's leave out the city", "out the city"),
     ("The city stays", "keep the city", "I'd cut the city", "out the city"),
+    ("Leave out the city part", "out the city part", "Keep the snow story", "keep the snow story"),
+    ("Leave out the boring parts", "?", "Keep the good parts", "?"),
+    ("I want the city out", "out the city", "Definitely keep the city", "keep the city"),
+    ("Scrap the snow", "out the snow", "Don't scrap the snow", "keep the snow"),
     # lists
     ("Leave out the satellites and the models", "out the satellites + the models", "Keep the satellites and the models", "keep the satellites + the models"),
     ("Leave out the satellites, the models and the city", "out the satellites + the models + the city",
@@ -136,6 +143,11 @@ PAIRS = [
     ("Leave out the city and definitely keep my father", "out the city | keep my father", "Leave my father alone", "keep my father"),
     ("Don't touch the city", "keep the city", "Leave out the city, no wait", "?"),
     ("Leave out the city... no, my father", "? | ?", "Make it 3 minutes, no music", "length 180 | music none"),
+    ("Leave out the satellites and never the models", "out the satellites but the models", "Leave out the city, my father stays", "out the city | keep my father"),
+    ("Leave out the city. Scratch that.", "? | ?", "Leave out the city. Cancel.", "? | ?"),
+    ("Leave out the city. Stop.", "? | ?", "Leave out the city, nope", "?"),
+    ("Leave out the city. Not that one.", "? | ?", "Leave out the city. Hmm, not sure.", "? | ?"),
+    ("Leave out the city. On reflection, keep it", "? | ?", "Leave out the city. No music.", "out the city | music none"),
     # conditions, choices, doubts
     ("Leave out part 5 if it is long", "?", "Keep part 5 unless it is long", "?"),
     ("If it is longer than 3 minutes, leave out the satellites", "?", "Unless it is short, keep the satellites", "?"),
@@ -156,7 +168,10 @@ PAIRS = [
     ("The ending is boring", "end boring if it was said", "The opening is great", "open great if it was said"),
     ("Start with my father, not with the city", "open my father", "Start with the city, not with my father", "open the city"),
     ("End it with the city", "end the city", "Start it with the city", "open the city"),
+    ("The city should go first", "open the city", "The city should go last", "end the city"),
+    ("I want the city first", "open the city", "I want the city at the end", "end the city"),
     # the order
+    ("The snow should come after the city", "move The snow after the city", "The snow should come before the city", "move The snow before the city"),
     ("Move part 3 after part 5", "move part 3 after part 5", "Move part 3 before part 5", "move part 3 before part 5"),
     ("Move part 7 earlier", "move part 7 earlier", "Move part 7 later", "move part 7 later"),
     ("Swap parts 2 and 3", "swap parts 2, 3", "Don't swap parts 2 and 3", "?"),
@@ -181,6 +196,7 @@ PAIRS = [
     ("Hold the camera still", "camera still", "Don't hold the camera still", "?"),
     ("Don't move the camera", "camera still", "Let the camera move", "camera push-in"),
     # two wishes in one sentence
+    ("It's too long. Make it 2 minutes.", "length 120", "Too short, make it 6 minutes", "length 360"),
     ("Make it 3 minutes and leave out the satellites", "length 180 | out the satellites", "Make it 6 minutes and bring back the satellites", "length 360 | back the satellites"),
     ("Start it with the city and end it with my father", "open the city | end my father", "Start it with my father and end it with the city", "open my father | end the city"),
     ("Cut 30 seconds and end on part 5", "length by -30 | end part 5", "Add 30 seconds and start with part 5", "length by 30 | open part 5"),
