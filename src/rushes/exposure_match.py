@@ -6,6 +6,7 @@ file's CFR frames before slicing windows, even for a piece-local mezzanine.
 Invariants:
 - A view from a walking or handheld camera is no setup: sun and shade passing by are never matched. Test: tests/test_exposure_match.py::test_a_handheld_walk_keeps_its_light
 - A brighter correction never pushes skin or sky that still has detail to white. Test: tests/test_exposure_match.py::test_a_match_stops_where_highlights_would_clip
+- A part that is an evenly dimmed copy of the same view is lifted all the way back, and no brighter than that view already is. Test: tests/test_exposure_match.py::test_an_evenly_dimmed_part_comes_all_the_way_back
 """
 
 from __future__ import annotations
@@ -27,8 +28,13 @@ from .util import any_of
 
 # Video-range codes. Chroma is relative to neutral, headroom is in stops.
 FIELDS = ("subject", "background", "u", "v", "clipped", "face", "surround", "headroom")
+# Percentiles of each pixel's brightest channel, in video-range codes: how the light is spread over the whole frame.
+SPREAD = (5, 20, 35, 50, 65, 80, 90, 98)
 TOLERANCE = np.array([12, 13, 6, 6])
-IDENTITY = (0.0, 1.0, 0, 0)
+IDENTITY = (0.0, 1.0, 0, 0, 1.0)
+DIMMED = 1.15  # a smaller even gain is no fade; the curve handles it
+EVEN = 0.08  # how far the subject, the room and the spread may differ from one common gain
+NOISE = 5  # codes: a difference too small to say anything about the light
 # Median likeness of neighbouring samples in one view. A tripod holds over 0.995 whatever the light does; a camera walking
 # with its subject stays near 0.97 even while the view as a whole looks the same.
 STILL_VIEW = 0.99
@@ -65,7 +71,9 @@ def _measure(rgb: np.ndarray, y: np.ndarray, box: list | None) -> list[float]:
         float(np.median((rgb[:, sides, channel] - bg)[valid])) * factor if valid.any() else 0
         for channel, factor in ((2, 0.473), (0, 0.558))
     )
-    return [round(value, 3) for value in (subject, b, u, v, float((y >= 253).mean()), f, s, headroom(rgb, y, box, _table()))]
+    spread = 16 + 219 * np.percentile(rgb.max(axis=2), SPREAD) / 255
+    light = (subject, b, u, v, float((y >= 253).mean()), f, s, headroom(rgb, y, box, _table()), *spread)
+    return [round(float(value), 3) for value in light]
 
 
 def _structure(y: np.ndarray) -> np.ndarray:
@@ -232,11 +240,43 @@ def _correction(row: np.ndarray, ref: np.ndarray, strength: float, limit: float)
         round(gamma * 200) / 200,
         round(float(np.clip(du * strength * 0.65, -5, 5))),
         round(float(np.clip(dv * strength * 0.65, -5, 5))),
+        1.0,
     )
 
 
+def _undim(row: np.ndarray, ref: np.ndarray, strength: float, limit: float) -> tuple | None:
+    """The gain that turns an evenly dimmed picture back into ``ref``, or None when the light itself differs.
+
+    A fade made in a finishing program is one factor with a slight bend, because it works on the light and not on the
+    codes. The subject is matched exactly; the room and the whole spread must then agree."""
+    now, want = (np.r_[r[:2], r[len(FIELDS) : len(FIELDS) + len(SPREAD)]] - 16 for r in (row, ref))
+    # Black stays black under any gain, and white in the reference says only "at least this bright".
+    white = want >= 232 - 16
+    known = (now > 12) & (want > 12) & ~white
+    if not known[0] or known.sum() < 3:
+        return None
+    x, y = np.log(now[known] / 219), np.log(want[known] / 219)
+    bend = float(np.clip(np.polyfit(x, y, 1)[0], 0.9, 1.1)) if np.ptp(x) > 0.5 else 1.0
+    gain = math.exp(y[0] - bend * x[0])
+    if not DIMMED <= gain <= 2**limit:
+        return None
+    lifted = 219 * gain * (np.maximum(now, 0) / 219) ** bend
+    slack = np.maximum(EVEN * want, NOISE)
+    if np.any(abs(lifted - want)[known] > slack[known]) or np.any((want - lifted)[white] > slack[white]):
+        return None
+    gain, bend = 1 + (gain - 1) * strength, 1 + (bend - 1) * strength
+    return (0.0, round(bend * 200) / 200, 0, 0, round(gain * 200) / 200)  # the same gain brings the colour back
+
+
+def _full(params: tuple) -> tuple:
+    """Records from before the even gain have four parameters."""
+    return (*params, 1.0) if len(params) == 4 else tuple(params)
+
+
 def _level(y: float, params: tuple) -> float:
-    stops, gamma, _, _ = params
+    stops, gamma, _, _, even = _full(params)
+    if 16 < y < 235 and even != 1:
+        return min(235.0, 16 + 219 * even * 2**stops * ((y - 16) / 219) ** gamma)
     if not 16 < y < 235 or (stops == 0 and gamma == 1):
         return y
     x = ((y - 16) / 219) ** gamma
@@ -254,21 +294,22 @@ def _table() -> np.ndarray:
 
 def _within(params: tuple, room: float) -> tuple:
     """``params`` with its lift held to ``room`` stops."""
-    stops, gamma, u, v = params
-    return params if stops <= max(0.0, room) else (max(0.0, math.floor(room * 100 + 1e-6) / 100), max(1.0, gamma), u, v)
+    stops, gamma, u, v, even = params
+    return params if stops <= max(0.0, room) else (max(0.0, math.floor(room * 100 + 1e-6) / 100), max(1.0, gamma), u, v, even)
 
 
 def _stats(row: np.ndarray, params: tuple = IDENTITY) -> dict:
-    levels = dict(zip(FIELDS, row, strict=True))
+    levels = dict(zip(FIELDS, row[: len(FIELDS)], strict=True))
     for key in ("subject", "face", "surround", "background"):
         levels[key] = _level(levels[key], params)
-    levels["u"] += params[2]
-    levels["v"] += params[3]
+    levels["u"] = levels["u"] * params[4] + params[2]
+    levels["v"] = levels["v"] * params[4] + params[3]
     return {key: round(float(value), 3) for key, value in levels.items()}
 
 
 def _interpolate(start: tuple, end: tuple, q: float) -> tuple:
     # Quantize below ~1 midtone code, so a long ramp needs a bounded number of LUTs.
+    start, end = _full(start), _full(end)
     values = [a + (b - a) * min(1.0, max(0.0, q)) for a, b in zip(start, end, strict=True)]
     bound = max(abs(start[0]), abs(end[0]))
     return (
@@ -276,6 +317,7 @@ def _interpolate(start: tuple, end: tuple, q: float) -> tuple:
         round(float(values[1]) * 200) / 200,
         round(values[2]),
         round(values[3]),
+        round(float(values[4]) * 200) / 200,
     )
 
 
@@ -299,7 +341,7 @@ def plan_match(
     scenes: Iterable[dict] = (),
 ) -> dict:
     """Plan each setup across all its visits on the recording's sample grid."""
-    if not rows or len(rows[0]) != len(FIELDS) + 2:
+    if not rows or len(rows[0]) != len(FIELDS) + len(SPREAD) + 2:
         return {}
     times = np.array([row[0] for row in rows])
     period = float(np.median(np.diff(times))) if len(rows) > 1 else 1 / fps
@@ -339,7 +381,7 @@ def plan_match(
         stretches=stretches,
         match_samples=len(rows),
         offset=offset,
-        parameters=["stops", "gamma", "u", "v"],
+        parameters=["stops", "gamma", "u", "v", "even_gain"],
         max_match_stops=limit,
     )
 
@@ -399,7 +441,7 @@ def _plan_setup(
         if np.max(abs(trace[i] - trace[groups[-1][0]]) / TOLERANCE) > 1:
             groups.append([])
         groups[-1].append(i)
-    room = smooth[:, -1]
+    room = smooth[:, len(FIELDS) - 1]
     corrections = []
     for group in groups:
         row = np.median(smooth[group[0] : group[-1] + 1], axis=0)
@@ -409,7 +451,9 @@ def _plan_setup(
             delta = abs(row[:4] - ref[:4]) / TOLERANCE
             match = delta[0] > 1 or np.max(delta[1:]) > 0.55
         correction = _correction(row, ref, strength, limit) if match else IDENTITY
-        corrections.append(_within(correction, float(room[group[0] : group[-1] + 1].min())))
+        # A faded part gets its exact opposite. The curve would leave the walls grey, or stop at them and the face dark.
+        undone = _undim(row, ref, strength, limit) if match else None
+        corrections.append(undone or _within(correction, float(room[group[0] : group[-1] + 1].min())))
     # A ramp passes through light of its own: hold back both of its ends until every sample on it keeps its highlights.
     for k, (left, right) in enumerate(zip(groups, groups[1:])):
         a, b = left[-1], right[0]
@@ -476,11 +520,17 @@ def grade(plan: dict, role: str) -> str | dict:
 
 
 def _lut(params: tuple) -> str:
-    stops, gamma, u, v = params
+    stops, gamma, u, v, even = _full(params)
     gain = 2**stops
+    x = f"pow((val-minval)/(maxval-minval),{gamma})"
     # lutyuv supplies the actual format's black and white (including 10-bit).
     # Protect superwhites and cap deep shadow lift at five 8-bit codes.
-    x = f"pow((val-minval)/(maxval-minval),{gamma})"
+    if even != 1:
+        # One gain for light and colour, so nothing shifts in hue; the range ends where the camera's did.
+        even *= gain
+        y = f"if(between(val,minval+1,maxval-1),min(maxval,floor(minval+(maxval-minval)*{even}*{x}+0.5)),val)"
+        u, v = (f"clip(8*minval+(val-8*minval)*{even}+({d})*minval/16,minval,maxval)" for d in (u, v))
+        return f"lutyuv=y='{y}':u='{u}':v='{v}'"
     headroom = 1 - 0.38 * gain
     shoulder = f"1-{headroom}*pow((1-{x})/0.62,{0.62 * gain / headroom})"
     curve = f"minval+(maxval-minval)*if(lte({x},0.38),{gain}*{x},{shoulder})"
