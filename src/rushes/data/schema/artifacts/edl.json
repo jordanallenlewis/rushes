@@ -37,7 +37,7 @@
     "source_duration": {"type": "number", "minimum": 0},
     "cut_sentences": {"type": "array", "items": {"type": "integer"}},
     "kept_sentences": {"type": "array", "items": {"type": "integer"}},
-    "moved_cuts": {"type": "array", "items": {"type": "object"}, "description": "cuts moved because the last check heard a fault there (rushes.listen): kind, t, words, and move [from, to] with side, or out [from, to] with between [end, start] of the words beside it, in take seconds"},
+    "moved_cuts": {"type": "array", "items": {"type": "object"}, "description": "cuts moved because the last check heard a fault there (rushes.listen): kind, t, words, and move [from, to] with side, or out [from, to] with between [end, start] of the words beside it (null where none plays), in take seconds"},
     "chapters": {"type": "array", "items": {"type": "object", "required": ["t", "title"], "properties": {"t": {"type": "number"}, "title": {"type": "string"}, "id": {"type": "integer"}}}},
     "topic": {"type": "string"},
     "intro": {

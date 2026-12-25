@@ -220,7 +220,8 @@ must accept the change, nothing that must not play comes back, and the video is 
 in there are no fault (`info.master_speech.put_back`). When a sentence or a word plays again (you kept it, or took its cut
 back), what was taken out of the room between it and the words beside it comes back too, since a word can sound longer than
 its written time; the check then listens there again. A word that was left in is taken out only up to where the voice of
-the words beside it ends or begins. With `review.signoff` nothing is changed; the check names the place.
+the words beside it ends or begins; for words said twice their written times count.
+With `review.signoff` nothing is changed; the check names the place.
 With `qa.listen` and `qa.retranscribe` both off, earlier repairs no longer count. A lost word, sound
 out of place and captions are only reported.
 

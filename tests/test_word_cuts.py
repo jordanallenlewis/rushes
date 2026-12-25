@@ -232,10 +232,10 @@ def test_a_repair_never_takes_out_what_a_person_put_back(tmp_path, start, stop):
 # "today." is written until 1.5 and sounds until 2.0; "Then" is written from 2.3 and sounds from 2.1
 LONG = [("We", 0.3, 0.5), ("begin", 0.55, 0.9), ("today.", 1.0, 1.5), ("Then", 2.3, 2.5), ("we", 2.55, 2.7), ("go", 2.75, 2.95),
         ("home.", 3.0, 3.5), ("And", 4.4, 4.6), ("that", 4.65, 4.85), ("is", 4.9, 5.0), ("all.", 5.05, 5.5)]  # fmt: skip
-LONG_SOUND = [(0.3, 0.5), (0.55, 0.9), (1.0, 2.0), (2.1, 2.25), (2.32, 2.5), (2.55, 2.7), (2.75, 2.95), (3.0, 3.5), (4.4, 5.5)]
+LONG_SOUND = [(0.3, 0.5), (0.55, 0.9), (2.1, 2.25), (2.32, 2.5), (2.55, 2.7), (2.75, 2.95), (3.0, 3.5), (4.4, 5.5)]
 
 
-def _old_repair(tmp_path, gone, voice, told):
+def _old_repair(tmp_path, gone, voice, told, today=((1.0, 2.0),)):
     """The edit without sentence ``gone``, and the repair the last check asked for: it took out ``voice``, the sound of that
     sentence past its written time. ``told``: made by ``listen.repairs``, else as an older file has it."""
     from rushes import listen as L
@@ -244,7 +244,7 @@ def _old_repair(tmp_path, gone, voice, told):
 
     from .test_edges import _cut_ctx
 
-    ctx = _cut_ctx(tmp_path, LONG, LONG_SOUND, 6.2)
+    ctx = _cut_ctx(tmp_path, LONG, [*LONG_SOUND, *today], 6.2)
     without, _ = again(ctx, [], cut=[gone])
     pieces = [p | {"src0": min(p["src0"], voice[0])} if p["src0"] < voice[1] < p["src1"] else p for p in without["pieces"]]
     words = read_artifact(ctx.w("words.json"), "words")
@@ -280,13 +280,23 @@ def test_an_old_repair_never_cuts_into_a_sentence_that_is_put_back(tmp_path, gon
 
 
 def test_an_old_repair_never_cuts_into_a_word_that_is_put_back(tmp_path):
-    """The same for one word taken out by hand, and put back with ``keep_trims`` or by taking the choice back."""
-    ctx, fix = _old_repair(tmp_path, 0, (1.55, 2.0), True)
-    last = ref_of(ctx, 2)
-    for edits in ({"cut_words": []}, {"cut_words": [], "keep_trims": [last.replace("word:", "trim:")]}):
-        words = edits.pop("cut_words")
-        after, _ = again(ctx, words, **edits)
-        assert "moved_cuts" not in after and any(a <= 1.5 and 2.0 <= b for a, b in _spans(after))
+    """The cut took "uh," out and the check took out what was left of it: that stands until the word is kept."""
+    ctx = make_ctx(tmp_path, **{"cut.fillers": "remove"})
+    at = again(ctx, [])[0]["pieces"][1]["src0"]
+    fix = {"kind": "removed", "t": 1.0, "words": "uh", "out": [at, round(at + 0.1, 3)], "between": [1.2, 2.3]}
+    ctx.w("qa-heal.json").write_text(json.dumps({"speech": [fix]}))
+    fixed, _ = again(ctx, [])
+    assert len(fixed["moved_cuts"]) == 1 and fixed["pieces"][1]["src0"] > at + 0.05
+    after, said = again(ctx, [], keep_trims=["trim:main:1850-1900"])
+    assert "moved_cuts" not in after and "uh," in said and len(after["pieces"]) == 1
+
+
+def test_an_old_repair_never_cuts_into_a_word_put_back_whose_voice_pauses(tmp_path):
+    """A silence inside the voice does not end the word: the repair knows between which words it was made."""
+    ctx, fix = _old_repair(tmp_path, 0, (1.67, 2.0), True, [(1.0, 1.55), (1.67, 2.0)])
+    assert fix["between"] == [None, 2.3]
+    after, _ = again(ctx, [])
+    assert "moved_cuts" not in after and any(a <= 1.0 and 2.0 <= b for a, b in _spans(after))
 
 
 def test_a_repair_beside_a_sentence_that_played_all_along_stays(tmp_path):

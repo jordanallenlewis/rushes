@@ -42,7 +42,7 @@ BOX_PAD = 0.22  # libass BorderStyle 3 padding, as a share of the font size
 FACE_PAD = 0.01  # a face box is grown by this much of the frame on every side
 FACE_SLACK = 0.25  # a face sample counts for a cue within this many seconds of it
 EPS = 1e-9
-SEAM_S = 0.01  # caption times are whole milliseconds, clip times are not: less than this is no time together (a frame is more)
+SEAM_S = 0.01  # caption times are whole milliseconds, clip times are not: less than this is no time together (a frame is more, up to 100 fps)
 SIDE = 0.05  # a cue shifted sideways keeps this much of the frame width clear at the edge
 GAP = 0.01  # and this much between it and the overlay it steps around
 NARROW = (0.8, 0.65, 0.5)  # a pinned cue that cannot step aside rewraps at these shares of its longest row
@@ -56,7 +56,7 @@ Box = tuple[float, float, float, float]
 
 def together(t0: float, t1: float, a: float, b: float) -> bool:
     """Whether a caption ``[t0, t1)`` and a clip ``[a, b)`` show together: longer than the rounding of their times. The one
-    rule wherever a caption is held against a clip's time."""
+    rule wherever a caption is held against a B-roll clip's time; an overlay's box counts from its exact times, as in qa."""
     return min(t1, b) - max(t0, a) > SEAM_S
 
 

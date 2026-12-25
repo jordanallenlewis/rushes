@@ -4,7 +4,8 @@ listening itself, so a change there does not cut every edit again.
 Invariants:
 - A repair never plays sound that must not play. Test: tests/test_listen.py::test_a_repair_stays_out_of_forbidden_sound
 - It never takes out what a person put back. Test: tests/test_word_cuts.py::test_a_repair_never_takes_out_what_a_person_put_back
-- Nor any sound of a word that plays again, whichever way it came back.
+- Nor any sound of a word that plays again, whichever way it came back (from an older file without ``between``: voice up
+  to ``REACH_S`` past the word, without a longer silence than ``PAUSE_S``).
   Test: tests/test_word_cuts.py::test_an_old_repair_never_cuts_into_a_sentence_that_is_put_back
 - Nor a word a person took out. Test: tests/test_word_cuts.py::test_a_repaired_cut_never_brings_back_a_word_taken_out_by_hand
 """

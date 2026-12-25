@@ -412,6 +412,13 @@ def test_a_caption_in_a_crossfade_keeps_clear_of_both_clips(fps, fade):
         assert judged(cues, spans, [[], LOW]) == (["top"], True), f
 
 
+def test_a_caption_with_a_frame_of_the_speaker_keeps_out_of_the_top():
+    for fps in (24000 / 1001, 30.0, 60.0):
+        for a, b, slot in ((10, 40, "top"), (9, 40, "bottom"), (10, 41, "bottom")):
+            cue = vertical(round(a / fps, 3), round(b / fps, 3))
+            assert judged([cue], [{"out0": 10 / fps, "out1": 40 / fps}], [LOW]) == ([slot], True), (fps, a, b)
+
+
 def test_a_caption_after_the_last_clip_is_not_pinned_to_it():
     face = {"samples": [{"t": 12.2, "box": (0.3, 0.8, 0.4, 0.2)}]}
     cfg = {**CFG, "place": "auto", "candidates": [0.2]}
