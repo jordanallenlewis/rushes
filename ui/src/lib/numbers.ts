@@ -45,7 +45,7 @@ export async function bytes(file: Blob): Promise<string> {
 
 /** The column rows are drawn from when nobody names one, as the server takes it: never the place on a map, and none when it is
  * not sure which one is meant. */
-export function firstOf(table?: TableInfo, x = table?.found?.x ?? table?.columns?.[0]?.name): string | undefined {
+export function firstOf(table?: TableInfo, x = table?.found ? table.found.x : table?.columns?.[0]?.name): string | undefined {
   const { lat, lon, places = [], unsure = [] } = table?.found ?? {};
   const able = (table?.columns ?? []).filter((c) => c.kind === 'number' && ![x, lat, lon, ...places].includes(c.name));
   return able.length > 1 && unsure.includes(able[0].name) ? undefined : able[0]?.name;

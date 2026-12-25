@@ -228,6 +228,9 @@ describe('numbers on a part', () => {
     await waitFor(() => expect(asked).toHaveLength(1), { timeout: 2000 });
     expect(asked[0].data).toMatchObject({ x: 'date', y: ['Long'], title: 'Long' });
     expect(firstOf({ ...desk, columns: desk.columns.slice(0, 2) } as never)).toBe('Long'); // there is no other one
+    const bare = { file: 'a.csv', found: { unsure: ['Long'] }, columns: ['Long', 'Short', 'Flat'].map((name) => ({ name, kind: 'number' as const })) };
+    expect(blank(bare)).not.toHaveProperty('y');
+    expect(ofKind({ ...doc, y: undefined, kind: 'map' }, 'bars', bare).y).toBeUndefined();
   });
   it('never keeps a picture of a table that is not chosen any more', async () => {
     const other = { ...table, file: 'b.csv' };
