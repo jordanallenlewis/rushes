@@ -462,6 +462,26 @@ test.describe('by keyboard alone', () => {
     await page.mouse.up();
   });
 
+  test('a list inside a page that scrolls stays where it was scrolled to when the page gets lower', async ({ page }) => {
+    await page.goto('#/');
+    await expect(page.locator('article[data-take]').first()).toBeVisible();
+    await page.evaluate(() => {
+      document.body.insertAdjacentHTML('beforeend', `<div id="outer" style="position:fixed;inset:0;height:600px;overflow:auto;z-index:300"><div style="height:200px"></div>
+        <div id="inner" style="height:200px;overflow:auto"><button id="entry" style="display:block;height:40px">Entry</button><div style="height:900px"></div></div><div style="height:900px"></div></div>`);
+      document.getElementById('entry')!.focus();
+    });
+    await frames(page);
+    const top = (id: string) => page.evaluate((id) => document.getElementById(id)!.scrollTop, id);
+    await page.evaluate(() => { document.getElementById('inner')!.scrollTop = 60; });
+    await page.evaluate(() => { document.getElementById('outer')!.style.height = '500px'; });
+    await frames(page);
+    expect(await top('inner')).toBe(60);
+    // in view in both, it stays in view
+    await page.evaluate(() => { document.getElementById('inner')!.scrollTop = 0; });
+    await page.evaluate(() => { document.getElementById('outer')!.style.height = '220px'; });
+    await expect.poll(() => top('outer')).toBeGreaterThan(0);
+  });
+
   test('Space plays on the grips of Arrange', async ({ page }) => {
     await page.goto('#/take/sample-take/talking-head/review');
     await expect(page.locator('li.dec').first()).toBeVisible();

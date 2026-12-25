@@ -67,6 +67,11 @@ test.describe('the recorded run at 1920', () => {
     await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.paused)).toBe(false);
     await page.keyboard.press('Space');
     await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.paused)).toBe(true);
+    // on a link as well: a browser follows one with Enter only
+    await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Settings' }).focus();
+    await page.keyboard.press('Space');
+    await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.paused)).toBe(false);
+    await page.keyboard.press('Space');
     // the preview fills its row with no frame around it
     const box = (await frame.boundingBox())!;
     expect(box.height).toBeGreaterThan(300);

@@ -73,22 +73,24 @@ class Appearance {
     // What has the focus and is in view stays in view when its pane gets lower (a line that appears over a list).
     let here: Element | null = null;
     const show = () => here?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
-    const high = new WeakMap<Element, number>();
-    const panes = typeof ResizeObserver === 'function' ? new ResizeObserver((all) => {
-      let cut = false;
-      for (const { target: pane } of all) {
-        const was = high.get(pane) ?? 0;
+    const high = new Map<Element, number>(); // the panes around it, and how high each was
+    const panes = typeof ResizeObserver === 'function' ? new ResizeObserver(() => {
+      const box = here === document.activeElement ? here?.getBoundingClientRect() : null;
+      let less = false;
+      let seen = !!box; // scrolled out of any of them before, it stays away
+      for (const [pane, was] of high) {
+        const top = pane.getBoundingClientRect().top;
+        less ||= pane.clientHeight < was;
+        seen &&= box!.top >= top - 1 && box!.bottom <= top + Math.max(was, pane.clientHeight) + 1;
         high.set(pane, pane.clientHeight);
-        if (pane.clientHeight >= was || !here || here !== document.activeElement) continue;
-        const [box, top] = [here.getBoundingClientRect(), pane.getBoundingClientRect().top];
-        cut ||= box.top >= top - 1 && box.bottom <= top + was + 1; // scrolled away before, it stays away
       }
-      if (cut) show();
+      if (less && seen) show();
     }) : null;
     const onFocus = (e: FocusEvent) => {
       here = e.target as Element | null;
       if (tabbed) show();
       panes?.disconnect();
+      high.clear();
       for (let p = panes && here?.parentElement; p; p = p.parentElement) if (/auto|scroll/.test(getComputedStyle(p).overflowY)) { high.set(p, p.clientHeight); panes!.observe(p); }
     };
     window.addEventListener('pointerdown', onPointer, true);

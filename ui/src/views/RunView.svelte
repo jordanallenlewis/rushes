@@ -82,7 +82,7 @@
 
   onMount(() => commands.register([
     { id: 'run.preview', title: 'Play or pause the preview', group: 'Run', keys: 'Space', icon: 'play', hint: 'Preview', aliases: ['follow live', 'freeze'],
-      when: () => !document.activeElement?.closest('button, summary, a[href]'), run: () => togglePreview() },
+      when: () => !document.activeElement?.closest('button, summary'), run: () => togglePreview() },
     { id: 'run.live', title: 'Jump to the live frame', group: 'Run', keys: 'L', icon: 'play', aliases: ['follow', 'newest frame'], when: () => !following && kept.length > 0, run: () => { following = true; pinned = null; } },
     { id: 'run.details', title: 'Show or hide run details', group: 'Run', keys: 'G', icon: 'list', hint: 'Details', aliases: ['stages', 'pipeline', 'steps'], run: () => (detailsOpen = !detailsOpen) },
     { id: 'run.sign-off', title: 'Sign off when the run needs you', group: 'Run', keys: 'S', icon: 'check', hint: 'Sign off', when: () => !!summary.needsYou?.group && !readOnly, run: () => void signOff() },
