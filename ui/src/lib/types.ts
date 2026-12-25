@@ -843,7 +843,7 @@ export interface EditsView {
   /** What the next run makes (null: the video shows every change, or there is none yet). */
   waiting: EditEffect | null;
 }
-export interface EditStep { action: 'undo' | 'redo' | 'back' | 'name' | 'forget'; op?: string; name?: string; agreed?: string[]; dry?: boolean }
+export interface EditStep { action: 'undo' | 'redo' | 'back' | 'name' | 'forget'; op?: string; name?: string; agreed?: string[]; alone?: boolean; dry?: boolean }
 export interface EditStepDone {
   changed: boolean; say: string; ops: string[]; written: boolean; effect: EditEffect | null; edits: EditsView;
   /** Later changes that have to go with it: nothing was changed. */

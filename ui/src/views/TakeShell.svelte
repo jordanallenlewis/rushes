@@ -378,7 +378,7 @@
 </div>
 
 <!-- over the phone's sheet the question has to be inside it: an open dialog covers everything else -->
-{#snippet question()}{#if s.edits.asking}<ConfirmDialog title="Undo {s.edits.asking.ask.length === 1 ? 'both' : `all ${s.edits.asking.ask.length + 1}`}?" message={askText} confirmLabel={s.edits.asking.ask.length === 1 ? 'Undo both' : `Undo all ${s.edits.asking.ask.length + 1}`} cancelLabel="Keep everything" oncancel={() => (s.edits.asking = null)} onconfirm={() => void s.undoTogether()} />{/if}{/snippet}
+{#snippet question()}{#if s.edits.asking}<ConfirmDialog title="Undo {s.edits.asking.ask.length === 1 ? 'both' : `all ${s.edits.asking.ask.length + 1}`}?" message={askText} confirmLabel={s.edits.asking.ask.length === 1 ? 'Undo both' : `Undo all ${s.edits.asking.ask.length + 1}`} otherLabel="Undo only this one" onother={() => void s.undoOnlyThis()} cancelLabel="Keep everything" oncancel={() => (s.edits.asking = null)} onconfirm={() => void s.undoTogether()} />{/if}{/snippet}
 
 <nav class="phone-bar" aria-label="Project controls">
   <div class="phone-tabs" role="tablist" aria-label="Take views">

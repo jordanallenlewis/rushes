@@ -9,6 +9,8 @@ rows, one for each decision, with what each needs.
 
 Invariants:
 - Undoing a change that a later one needs asks first. Test: tests/test_edit_history.py::test_undo_asks_when_a_later_change_needs_it
+- One change can always be undone alone, and no later one is lost. Test: tests/test_edit_history.py::test_only_this_one_leaves_the_later_ones_alone
+- Changes and undos in any order give what the remaining changes make. Test: tests/test_edit_undo_properties.py::test_the_edit_is_what_the_remaining_changes_make
 - Two people at once: neither step is lost, and one undone twice is undone once. Test: tests/test_edit_history.py::test_two_people_at_once
 - An undo while a run reads the edits is kept, and reaches edits.json afterwards. Test: tests/test_edit_history.py::test_undo_while_a_run_reads_the_edits
 """
@@ -161,6 +163,7 @@ def act(
     op: str | None = None,
     name: str | None = None,
     agreed: list[str] | tuple[str, ...] = (),
+    alone: bool = False,
     check: Callable[[dict, dict], None] | None = None,
     dry: bool = False,
 ) -> dict:
@@ -170,14 +173,16 @@ def act(
 
     ``{"changed", "say", "ops", "ask", "written", "before", "after"}``: ``ask`` lists later changes that have to go with
     it (``op``, ``say``, ``why``) and nothing was changed; ``written`` is False while a run still reads edits.json (it
-    follows by itself); ``before`` and ``after`` are the entries. ``dry``: only what would happen. ``check(state, history)`` may refuse by raising."""
+    follows by itself); ``before`` and ``after`` are the entries. ``dry``: only what would happen. ``alone``: undo this one
+    change and leave every later one where it is, without a question; ``say`` tells what became of them.
+    ``check(state, history)`` may refuse by raising."""
     if action not in ACTIONS:
         raise _usage(f"There is no step {action!r}.", f"Use one of {', '.join(ACTIONS)}.")
     take = Path(take)
     for _ in range(20):
         _, history = edit_log._update(take, read_only=dry)  # a hand edit is recorded first: it is a change like any other
         start, operations = history["start"], history["operations"]
-        new, answer = _work_out(start, operations, action, by, op, name, set(agreed))
+        new, answer = _work_out(start, operations, action, by, op, name, set(agreed), alone)
         answer |= {"ops": [new["op"]] if new else [], "changed": bool(new) and not dry, "written": True}
         answer["before"] = edit_log.add_up(start, operations)["entries"]
         rows = [new] if new else []
@@ -200,8 +205,18 @@ def act(
     raise _usage("The edits keep changing.", "Try again in a moment.")
 
 
+def _stays(state: dict, by_op: dict[str, dict], op: str, later: list[str]) -> list[str]:
+    """What became of the later changes that lean on ``op`` once it alone was undone."""
+    waits = [k for k in later if k in state["waiting"]]
+    named = "; ".join(said(by_op[k]) for k in waits[:3]) + (f" and {len(waits) - 3} more" if len(waits) > 3 else "")
+    out = [f"Not in the video until it is back: {named}."] if waits else []
+    if state["changed"].get(op) and _keys(by_op[op]) == state["changed"][op].keys():
+        out.append("You see no difference: it was changed again later, and that stays.")
+    return out
+
+
 def _work_out(
-    start: dict, operations: list[dict], action: str, by: str, op: str | None, name: str | None, agreed: set[str]
+    start: dict, operations: list[dict], action: str, by: str, op: str | None, name: str | None, agreed: set[str], alone: bool
 ) -> tuple[dict | None, dict]:
     off = _undone(operations)
     by_op = {r["op"]: r for r in operations}
@@ -230,6 +245,10 @@ def _work_out(
         if op in off:
             return None, {"say": f"Undone already: {said(target)}.", "ask": []}
         also = with_it(start, operations, op)
+        if alone:
+            new = row(by, undo=op)
+            state = edit_log.add_up(start, [*operations, new])
+            return new, {"say": " ".join([f"Undone: {said(target)}.", *_stays(state, by_op, op, list(also))]), "ask": []}
         if set(also) - agreed:
             count = "one later change" if len(also) == 1 else f"{len(also)} later changes"
             ask = [{"op": k, "say": said(by_op[k]), "why": " ".join(v)} for k, v in also.items()]

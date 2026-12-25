@@ -208,7 +208,8 @@ board. An edit of the storyboard reaches the video once the storyboard is approv
 - `Ctrl+Z` and `Ctrl+Shift+Z` (`Cmd` on a Mac) undo and redo step by step, first the decisions you have not applied yet,
   then the changes of the edit. There is no limit on the number of steps.
 - When a later change needs the older one, or changed the same thing again, the studio names it and asks whether to
-  undo both. Until you agree nothing changes.
+  undo both. Until you agree nothing changes. **Undo only this one** leaves the later ones as they are. A later change
+  that needs it then waits, and the list says so. It is back when you put the older one back.
 - The clock on a row goes back to that point. **Name this version** keeps a name for the edit as it is now, to compare it
   or go back to it later. A name holds the decisions, not a copy of the video.
 - An undo changes the edit, not the finished video. **Update the video** runs what is out of date. The line above it says

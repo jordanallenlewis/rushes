@@ -101,6 +101,17 @@ def test_a_change_others_need_is_asked_about(client, take):
     assert done["changed"] and not done["ask"] and on_disk(take).get("keep", []) == [] == on_disk(take).get("captions", [])
 
 
+def test_only_this_one_is_undone_without_a_question(client, take):
+    a = change(take, "First words", "captions/4", WORDS)
+    b = change(take, "Second words", "captions/4", WORDS | {"text": "Ho"})
+    assert [x["op"] for x in step(client, "undo", op=a)["ask"]] == [b]
+    tried = step(client, "undo", op=a, alone=True, dry=True)
+    assert not tried["changed"] and tried["say"].startswith("Undone: First words.") and show(client)["undo"] == b
+    done = step(client, "undo", op=a, alone=True)
+    assert done["changed"] and not done["ask"] and on_disk(take)["captions"][0]["text"] == "Ho"
+    assert [c["state"] for c in done["edits"]["changes"]] == ["undone", "on"]
+
+
 def test_two_pages_at_once(client, take):
     a = change(take, "Cut the second sentence", "cut/2", 2)
     first, second = show(client)["undo"], show(client)["undo"]
@@ -164,6 +175,7 @@ def test_what_is_made_again_and_how_long(client, take):
         {"action": "undo", "op": "unknown"},
         {"action": "undo", "agreed": "all"},
         {"action": "undo", "dry": "yes"},
+        {"action": "undo", "alone": "yes"},
         {"action": "undo", "more": 1},
         {"action": "name", "name": 3},
         {"action": "name", "name": " "},

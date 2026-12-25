@@ -1283,6 +1283,7 @@ function pastStep(take, b) {
   if (b.action === 'undo') {
     if (off.has(b.op)) return { changed: false, say: `Undone already: ${row.say}.` };
     const later = rows.filter((r) => r.set && !off.has(r.op) && r.needs?.some((k) => row.set.includes(k)));
+    if (b.alone) { push({ undo: [b.op] }); return { changed: true, say: [`Undone: ${row.say}.`, ...(later.length ? [`Not in the video until it is back: ${later.map((r) => r.say).join('; ')}.`] : [])].join(' ') }; }
     if (later.some((r) => !(b.agreed ?? []).includes(r.op))) return { changed: false, say: `${row.say}: one later change goes with it.`, ask: later.map((r) => ({ op: r.op, say: r.say, why: 'It needs a sentence that stays, which this change made.' })) };
     push({ undo: [b.op, ...later.map((r) => r.op)] });
     return { changed: true, say: `Undone: ${row.say}${later.length ? ` and ${later.length} later` : ''}.` };

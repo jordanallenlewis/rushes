@@ -40,6 +40,12 @@ test('a later change that needs the older one is asked about, and nothing happen
   await expect(list(page).getByRole('button', { name: /^Put back:/ })).toHaveCount(2);
   await page.keyboard.press('Control+Shift+Z');
   await expect(list(page).getByRole('button', { name: /^Put back:/ })).toHaveCount(0);
+  await undo.click();
+  await ask.getByRole('button', { name: 'Undo only this one' }).click();
+  await expect(list(page).getByRole('button', { name: /^Put back:/ })).toHaveCount(1);
+  await expect(list(page).getByRole('status')).toContainText('Not in the video until it is back: Caption at 0:42');
+  await list(page).getByRole('button', { name: /^Put back:/ }).click();
+  await expect(list(page).getByRole('button', { name: /^Put back:/ })).toHaveCount(0);
 });
 
 test('the usual keys undo and redo an applied change on every page, also with the list closed', async ({ page }) => {

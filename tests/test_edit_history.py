@@ -103,6 +103,31 @@ def test_undo_asks_when_the_same_thing_was_changed_again(tmp_path):
     assert read(tmp_path)["captions"][0]["text"] == "One"
 
 
+def test_only_this_one_leaves_the_later_ones_alone(tmp_path):
+    """The same thing changed again: the first change can go and the later one keeps what it made."""
+    first = change(tmp_path, "First words", captions__4={"t": 4, "text": "One"})
+    second = change(tmp_path, "Second words", captions__4={"t": 4, "text": "Two"})
+    before = read(tmp_path)
+    got = undo(tmp_path, first, alone=True)
+    assert got["changed"] and not got["ask"] and read(tmp_path) == before
+    assert got["say"] == "Undone: First words. You see no difference: it was changed again later, and that stays."
+    assert undo(tmp_path, second)["changed"] and read(tmp_path) == DOC, "it does not come back with the second"
+    eh.act(tmp_path, "redo", op=first, by="person")
+    assert read(tmp_path)["captions"][0]["text"] == "One"
+
+
+def test_only_this_one_says_what_waits_for_it(tmp_path):
+    back = change(tmp_path, "Put a sentence back", keep__7=7)
+    words = change(tmp_path, "Changed its caption", needs=["keep/7"], captions__4={"t": 4, "text": "Hi"})
+    got = undo(tmp_path, back, alone=True)
+    assert got["say"] == "Undone: Put a sentence back. Not in the video until it is back: Changed its caption."
+    assert read(tmp_path) == DOC
+    assert [c["state"] for c in eh.view(edit_log.load(tmp_path))["changes"]] == ["undone", "waiting"]
+    eh.act(tmp_path, "redo", op=back, by="person")
+    assert read(tmp_path) == DOC | {"keep": [7], "captions": [{"t": 4, "text": "Hi"}]}, "both are there again"
+    assert undo(tmp_path, words, alone=True)["say"] == "Undone: Changed its caption."
+
+
 def test_back_to_a_point_and_forward_again(tmp_path):
     change(tmp_path, "Cut one", cut__1=1)
     two = change(tmp_path, "Cut two", cut__2=2)

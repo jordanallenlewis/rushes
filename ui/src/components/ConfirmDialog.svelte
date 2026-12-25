@@ -1,8 +1,10 @@
 <script lang="ts">
   import { onMount } from 'svelte';
 
-  let { title, message, confirmLabel, cancelLabel = 'Keep running', destructive = false, onconfirm, oncancel }: {
+  let { title, message, confirmLabel, cancelLabel = 'Keep running', destructive = false, otherLabel, onother, onconfirm, oncancel }: {
     title: string; message: string; confirmLabel: string; cancelLabel?: string; destructive?: boolean;
+    /** A second way to say yes, between the two. */
+    otherLabel?: string; onother?: () => void;
     onconfirm: () => void; oncancel: () => void;
   } = $props();
   let dialog: HTMLDivElement;
@@ -34,6 +36,7 @@
     <p id="confirm-message">{message}</p>
     <div class="actions">
       <button class="btn" bind:this={cancel} onclick={oncancel}>{cancelLabel}</button>
+      {#if otherLabel}<button class="btn" onclick={onother}>{otherLabel}</button>{/if}
       <button class="btn" class:danger={destructive} onclick={onconfirm}>{confirmLabel}</button>
     </div>
   </div>
@@ -44,5 +47,5 @@
   .confirm { width: min(460px, 100%); padding: var(--s-8); box-shadow: var(--e-dialog); }
   h2 { font-size: var(--fs-xl); line-height: var(--lh-xl); }
   p { margin-top: var(--s-4); color: var(--c-muted); }
-  .actions { display: flex; justify-content: flex-end; gap: var(--s-4); margin-top: var(--s-8); }
+  .actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--s-4); margin-top: var(--s-8); }
 </style>

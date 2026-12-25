@@ -1,0 +1,227 @@
+"""Any changes and undos, in any order, give the edit the changes that remain would give (#850).
+
+The truth here is worked out without the code under test: which changes remain by the plain meaning of an undo, and the
+edit by recording only those in a fresh project."""
+
+import functools
+import json
+from copy import deepcopy
+from pathlib import Path
+
+import pytest
+from hypothesis import HealthCheck, given, settings
+from hypothesis import strategies as st
+
+from rushes import cache, edit_log
+from rushes import edit_effects as fx
+from rushes import edit_history as eh
+from rushes.artifacts import _schema
+from rushes.pipeline import cache_key, load_stages
+from rushes.storyboard.edits import SECTIONS
+
+DOC = {"schema": "rushes.edits/2"}
+SLOW = [HealthCheck.too_slow, HealthCheck.function_scoped_fixture, HealthCheck.data_too_large]
+N = st.integers(0, 2)
+HIDE = st.just(True)
+BOX = {"rush": "main", "t1": 9.0, "x": 0.1, "y": 0.1, "w": 0.2, "h": 0.2}
+
+
+def row_of(**fields):
+    return st.fixed_dictionaries(fields)
+
+
+# one strategy for each kind of edit: (entry, value). A small space, so that changes meet each other
+EDITS = {
+    "cut": N.map(lambda n: (f"cut/{n}", n)),
+    "keep": N.map(lambda n: (f"keep/{n}", n)),
+    "keep_trims": N.map(lambda n: (f"keep_trims/trim:main:{n}000-{n}200", f"trim:main:{n}000-{n}200")),
+    "cut_words": N.map(lambda n: (f"cut_words/word:main:{n}000-{n}200", f"word:main:{n}000-{n}200")),
+    "cut_spans": N.map(lambda n: (f"cut_spans/main:{n}000-{n + 1}500", f"main:{n}000-{n + 1}500")),
+    "keep_spans": N.map(lambda n: (f"keep_spans/main:{n}000-{n + 1}500", f"main:{n}000-{n + 1}500")),
+    "chapters": st.builds(lambda n, s: (f"chapters/{n}", {"id": n, "title": s}), N, st.sampled_from("AB")),
+    "redact": N.map(lambda n: (f"redact/area{n}", BOX | {"t0": float(n)})),
+    "overlays": st.builds(lambda n, s: (f"overlays/{n}", {"sid": n, "kind": s}), N, st.sampled_from(["callout", "lower-third"])),
+    "thumbnail": st.sampled_from("xy").map(lambda s: ("thumbnail", {"text": s})),
+    "shorts": st.builds(lambda n, k: (f"shorts/{n}", {"from": n, "to": n + k}), N, st.integers(1, 2)),
+    "captions": st.builds(lambda n, s: (f"captions/{n}", {"t": n, "text": s}), N, st.sampled_from("ab")),
+    "scenes": N.map(lambda n: (f"scenes/{n}", {"t": n, "hide": True})),
+    "type": N.map(lambda n: (f"type/{n}", {"t": n, "off": True})),
+    "moves": N.map(lambda n: (f"moves/m{n}", {"kind": "push-in", "t": n, "hide": True})),
+    "graphics": N.map(lambda n: (f"graphics/g{n}", {"kind": "callout", "t": n, "hide": True})),
+    "profile": st.builds(lambda k, v: (f"profile/{k}", v), st.sampled_from(["sound.enabled", "captions.burn"]), st.booleans()),
+    "broll": N.map(lambda n: (f"broll/b{n}", {"insert": "map", "t": n, "hide": True})),
+    "cards": N.map(lambda n: (f"cards/c{n}", {"url": "https://example.com/a", "t": n, "hide": True})),
+    "layout": N.map(lambda n: (f"layout/{n}", {"t": n, "hide": True})),
+    "cold_open": N.map(lambda n: ("cold_open", n)),
+    "takes": N.map(lambda n: (f"takes/{n + 1}", {"line": n + 1, "t": 2.0})),
+    # the storyboard's own, which edits.json does not hold
+    "beats": st.builds(lambda n, k: (f"beats/p{n}/keep", {"keep": k}), N, st.booleans()),
+    "order": st.builds(lambda n, r: (f"order/p{n}", {"rank": r}), N, N),
+    "title": st.sampled_from("AB").map(lambda s: ("title", s)),
+    "storyboard": st.sampled_from("12").map(lambda s: ("storyboard/p", {"rev": s})),
+    "brief": st.sampled_from("AB").map(lambda s: ("brief", s)),
+    "strategy": st.sampled_from("ab").map(lambda s: ("strategy/point", {"choice": s, "by": "person"})),
+    "sound": st.sampled_from(["calm", "none"]).map(lambda s: ("sound", {"music": s})),
+}  # fmt: skip
+
+
+def test_every_kind_of_edit_is_tried_here():
+    assert set(EDITS) == (set(_schema("edits")["properties"]) - {"schema"}) | set(SECTIONS)
+
+
+@pytest.mark.parametrize("section", EDITS)
+@settings(max_examples=5, deadline=None, suppress_health_check=SLOW)
+@given(data=st.data())
+def test_every_kind_of_edit_is_recorded_and_undone(tmp_path_factory, section, data):
+    take = tmp_path_factory.mktemp("take")
+    entry, value = data.draw(EDITS[section])
+    new = eh.row("person", say="A change", set=[{"entry": entry, "to": value}])
+    assert edit_log.write(take, [new])[0]["entries"] == {entry: value}
+    assert eh.act(take, "undo", by="person")["after"] == {}
+    assert eh.act(take, "redo", by="person")["after"] == {entry: value}
+
+
+ONE = st.sampled_from(sorted(EDITS)).flatmap(EDITS.__getitem__)
+CHANGE = st.fixed_dictionaries(
+    {
+        "set": st.lists(st.tuples(ONE, st.booleans()), min_size=1, max_size=3, unique_by=lambda c: c[0][0]),
+        "needs": st.lists(ONE.map(lambda c: c[0]), max_size=1),
+        "by": st.sampled_from(["person", "agent"]),
+    }
+)
+START = st.lists(ONE, max_size=4, unique_by=lambda c: c[0]).map(dict)
+STEP = st.one_of(
+    st.tuples(st.just("change"), CHANGE),
+    st.tuples(st.just("change"), CHANGE),
+    st.tuples(st.just("hand"), ONE),
+    st.tuples(st.just("undo"), st.integers(0, 40), st.booleans()),
+    st.tuples(st.just("undo"), st.integers(0, 40), st.booleans()),
+    st.tuples(st.just("redo"), st.integers(0, 40), st.just(None)),
+    st.tuples(st.just("back"), st.integers(0, 40), st.just(None)),
+    st.tuples(st.just("last"), st.just(None), st.just(None)),
+)
+
+
+def read(take: Path) -> dict:
+    f = take / "edits.json"
+    return json.loads(f.read_text()) if f.exists() else dict(DOC)
+
+
+def project(folder: Path, start: dict) -> Path:
+    folder.mkdir(exist_ok=True)
+    if doc := edit_log.file_part(start):
+        (folder / "edits.json").write_text(json.dumps(edit_log.document(doc)))
+    edit_log.load(folder)
+    return folder
+
+
+def in_force(rows: list[dict], n: int) -> bool:
+    """Whether row ``n`` counts: no later row that counts itself takes it back."""
+    op = rows[n]["op"]
+    return not any(op in edit_log.undoes(r) and in_force(rows, k) for k, r in enumerate(rows) if k > n)
+
+
+def remaining(rows: list[dict]) -> list[dict]:
+    return [r for n, r in enumerate(rows) if "set" in r and in_force(rows, n)]
+
+
+def play(take: Path, moves: list) -> None:
+    """Take the steps a person or an agent takes, by the same calls the studio and the commands make."""
+    for kind, what, *more in moves:
+        rows = edit_log.load(take)["operations"]
+        changes = [r["op"] for r in rows if "set" in r]
+        if kind == "change":
+            sets = [{"entry": k, "drop": True} if drop else {"entry": k, "to": v} for (k, v), drop in what["set"]]
+            edit_log.write(take, [eh.row(what["by"], say="A change", set=sets, needs=what["needs"])])
+        elif kind == "hand":
+            entry, value = what
+            doc = edit_log.document(edit_log._entries(read(take)) | edit_log.file_part({entry: value}))
+            (take / "edits.json").write_text(json.dumps(doc))
+        elif kind == "last":
+            alone_or_with_it(take, eh.latest(rows)[0], False)
+        elif changes and kind == "undo":
+            alone_or_with_it(take, changes[what % len(changes)], more[0])
+        elif changes:
+            eh.act(take, kind, op=changes[what % len(changes)], by="person")
+
+
+def alone_or_with_it(take: Path, op: str | None, alone: bool) -> None:
+    before = {r["op"] for r in remaining(edit_log.load(take)["operations"])}
+    got = eh.act(take, "undo", op=op, by="person", alone=alone)
+    if got["ask"]:
+        assert not alone and not got["changed"], "a question changes nothing; undoing only this one asks nothing"
+        got = eh.act(take, "undo", op=op, by="person", agreed=[a["op"] for a in got["ask"]])
+    elif got["changed"]:
+        after = {r["op"] for r in remaining(edit_log.load(take)["operations"])}
+        assert before - after == {op}, "exactly this change went, every later one is still there"
+
+
+@settings(max_examples=120, deadline=None, suppress_health_check=SLOW)
+@given(start=START, moves=st.lists(STEP, max_size=12))
+def test_the_edit_is_what_the_remaining_changes_make(tmp_path_factory, start, moves):
+    folder = tmp_path_factory.mktemp("both")
+    take = project(folder / "played", start)
+    play(take, moves)
+    rows = edit_log.load(take)["operations"]
+    left = [r | {"by": "person"} if r["by"] == "file" else r for r in remaining(rows)]
+    fresh = project(folder / "fresh", start)
+    for r in left:
+        edit_log.write(fresh, [r])
+    assert edit_log.settle(take)
+    assert edit_log.snapshot(take) == edit_log.snapshot(fresh)
+    assert edit_log._entries(read(take)) == edit_log._entries(read(fresh))
+    assert [c["op"] for c in eh.view(edit_log.load(take))["changes"] if c["state"] != "undone"] == [r["op"] for r in left]
+
+
+@settings(max_examples=60, deadline=None, suppress_health_check=SLOW)
+@given(start=START, changes=st.lists(CHANGE, min_size=1, max_size=6), data=st.data())
+def test_undone_in_any_order_is_the_start(tmp_path_factory, start, changes, data):
+    take = project(tmp_path_factory.mktemp("both") / "take", start)
+    first, entries = read(take), edit_log.snapshot(take)
+    play(take, [("change", c) for c in changes])
+    ops = [r["op"] for r in edit_log.load(take)["operations"]]
+    for op in data.draw(st.permutations(ops)):
+        assert eh.act(take, "undo", op=op, by="person", alone=True)["changed"]
+    assert edit_log.snapshot(take) == entries
+    assert edit_log._entries(read(take)) == edit_log._entries(first)
+
+
+# ------------------------------------------------------------------------------------------------ what is made again
+def keys(ctx) -> dict[str, str]:
+    skip = {"ingest", "analyze"}  # they need a recording, and read no edits
+    fresh = type(ctx)(take=ctx.take, outdir=ctx.outdir, profile=deepcopy(ctx.profile))  # with this video's own settings
+    return {n: cache_key(fresh, s, "engine") for n, s in load_stages().items() if n not in skip}
+
+
+@pytest.fixture
+def one_code(monkeypatch):
+    """The code stays as it is while a test runs: it is read once."""
+    monkeypatch.setattr(cache, "code_fingerprint", functools.cache(cache.code_fingerprint))
+
+
+@settings(max_examples=25, deadline=None, suppress_health_check=SLOW)
+@given(moves=st.lists(STEP, min_size=1, max_size=5))
+def test_only_the_steps_a_change_touches_are_made_again(ctx_factory, one_code, moves):
+    """After each step the stages whose own key moved are those that read what is different, no more and no fewer. A
+    setting set to what it was moves no key, so for a setting the readers are the most there can be."""
+    ctx = ctx_factory(
+        **{"retakes.script": "script.txt", "cards.enabled": True, "scenes.enabled": True, "graphics.type": {"where": "all"}}
+    )
+    for f in ("edits.json", "edit-log.ndjson"):
+        (ctx.take / f).unlink(missing_ok=True)
+    (ctx.take / "script.txt").write_text("One line.\n")
+    seen = {"{}": keys(ctx)}
+    stages = load_stages()
+    for move in moves:
+        was, had = read(ctx.take), keys(ctx)
+        play(ctx.take, [move])
+        now, have = read(ctx.take), keys(ctx)
+        changed = {n for n in have if have[n] != had[n]}
+        entries = {c["entry"] for c in fx._changed(was, now)}
+        sections = {k.partition("/")[0] for k in entries} - {"profile"}
+        flips = {"redact"} if bool(was.get("redact")) != bool(now.get("redact")) else set()
+        values = {k.partition("/")[2] for k in entries if k.startswith("profile/")}
+        assert fx.readers(stages, sections, flips, set()) <= changed <= fx.readers(stages, sections, flips, values), (was, now)
+        decided = {k: v for k, v in now.items() if k != "schema" and v not in ([], {})}
+        same = seen.setdefault(json.dumps(decided, sort_keys=True), have)
+        assert same == have, "the same edit finds the same results, whatever way led to it"

@@ -60,6 +60,15 @@ def test_a_later_change_that_needs_it_is_named_first(take, edits):
     assert b in edit_log.add_up(**edit_log.load(take))["undone"]
 
 
+def test_undo_only_this_one(take, edits):
+    a = change(take, "First words", "captions/4", WORDS)
+    b = change(take, "Second words", "captions/4", WORDS | {"text": "Ho"})
+    assert "--only" in edits("undo", a, text=True)
+    assert edits("undo", a, "--only")["changed"] and now(take)["captions"][0]["text"] == "Ho"
+    edits("undo", b)
+    assert "captions" not in now(take), "the first words stay undone"
+
+
 def test_name_compare_back_forget(take, edits):
     edits("name", "First", "try")
     change(take, "Cut the second sentence", "cut/2", 2)

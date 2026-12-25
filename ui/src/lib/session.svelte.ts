@@ -345,6 +345,10 @@ export class Session {
   async undoTogether(): Promise<void> {
     if (await this.edits.agree()) this.wentBack.push('applied');
   }
+  /** Undo the older change alone: the later ones stay. */
+  async undoOnlyThis(): Promise<void> {
+    if (await this.edits.onlyThis()) this.wentBack.push('applied');
+  }
   async redoAny(): Promise<void> {
     const last = this.wentBack.pop();
     if (this.canRedo && last !== 'applied') this.redo();
