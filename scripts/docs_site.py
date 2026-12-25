@@ -222,10 +222,12 @@ class Site:
             shutil.copyfile(self.root / f, out / address(f))
         (out / "search.json").write_text(json.dumps(search, ensure_ascii=False, separators=(",", ":")), "utf-8")
         style = (PARTS / "site.css").read_text("utf-8")
-        dark, light = (HtmlFormatter(style=s).get_style_defs(".code") for s in ("github-dark", "default"))
+        dark, light = (HtmlFormatter(style=s).get_style_defs(".code") for s in ("github-dark", "xcode"))
         dark = re.sub(r"(?m)^\.code \{.*?\}$", "", dark)
         light = re.sub(r"(?m)^\.code \{.*?\}$", "", light)
-        (out / "site.css").write_text(f"{style}\n{dark}\n@media (prefers-color-scheme: light) {{\n{light}\n}}\n", "utf-8")
+        # Each in its own query: a colour that one style leaves out must not come from the other.
+        colours = "".join(f"\n@media (prefers-color-scheme: {n}) {{\n{s}\n}}\n" for n, s in (("dark", dark), ("light", light)))
+        (out / "site.css").write_text(style + colours, "utf-8")
         shutil.copyfile(PARTS / "site.js", out / "site.js")
         for f in ("fonts/Inter-400.woff2", "fonts/Inter-700.woff2", "fonts/OFL-inter.txt"):
             (out / "fonts").mkdir(exist_ok=True)

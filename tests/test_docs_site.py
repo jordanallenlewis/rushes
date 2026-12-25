@@ -1,5 +1,6 @@
 """The documentation builds as a website, with every link inside it leading somewhere (scripts/docs_site.py)."""
 
+import html
 import json
 import re
 import sys
@@ -41,10 +42,77 @@ def test_links_out_of_docs_go_to_the_repository(site):
 
 def test_the_search_knows_the_headings(site):
     entries = json.loads((site / "search.json").read_text("utf-8"))
-    assert ["how-to/install.html", "how-to/draft.html"] == [
-        w for w in ("how-to/install.html", "how-to/draft.html") if any(e[0] == w for e in entries)
-    ]
     assert all(len(e) == 4 for e in entries) and not any(e[0].startswith("design/") for e in entries)
+    found = {e[0]: e[2] for e in entries}
+    for name in docs_site.pages(ROOT):
+        if name.startswith("docs/design/"):
+            continue
+        where = docs_site.address(name)
+        assert where in found, name
+        for _, slug, words in re.findall(
+            r'<h([2-6]) id="([^"]+)">(.*?)<a class="anchor"', (site / where).read_text("utf-8"), re.S
+        ):
+            shown = html.unescape(re.sub(r"<[^>]+>", "", words))
+            assert found.get(f"{where}#{slug}") == shown and shown, f"{where}#{slug}"
+    assert found["how-to/captions.html#move-them"] == "Move them"
+
+
+def luminance(colour: str) -> float:
+    colour = "".join(c * 2 for c in colour) if len(colour) == 3 else colour
+    parts = [int(colour[i : i + 2], 16) / 255 for i in (0, 2, 4)]
+    r, g, b = (p / 12.92 if p <= 0.04045 else ((p + 0.055) / 1.055) ** 2.4 for p in parts)
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def contrast(a: str, b: str) -> float:
+    dark, light = sorted((luminance(a), luminance(b)))
+    return (light + 0.05) / (dark + 0.05)
+
+
+def rules(css: str, theme: str) -> list[tuple[str, str]]:
+    """(selector, declarations) of the style as a browser with this colour scheme applies them, in order."""
+    out, at = [], 0
+    css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    while m := re.compile(r"\s*([^{}]+)\{").match(css, at):
+        head, depth, end = m[1].strip(), 1, m.end()
+        while depth:
+            depth += {"{": 1, "}": -1}.get(css[end], 0)
+            end += 1
+        inside, at = css[m.end() : end - 1], end
+        if not head.startswith("@"):
+            out.append((head, inside))
+        elif head == f"@media (prefers-color-scheme: {theme})":
+            out += rules(inside, theme)
+    assert not css[at:].strip()
+    return out
+
+
+@pytest.mark.parametrize("theme", ["dark", "light"])
+def test_code_is_readable(site, theme):
+    """Every kind of word that the pages colour, on the ground it stands on: 4.5 to 1, as for any small text."""
+    style = rules((site / "site.css").read_text("utf-8"), theme)
+    named = {k: v for sel, x in style if sel == ":root" for k, v in re.findall(r"--(\w+): #(\w+)", x)}
+    used = {
+        c
+        for p in site.rglob("*.html")
+        for block in re.findall(r'<div class="code">.*?</div>', p.read_text("utf-8"), re.S)
+        for cs in re.findall(r'<span class="([^"]+)"', block)
+        for c in cs.split()
+    } - {"w"}  # spaces
+    assert {"n", "p", "nt", "s2", "c1"} <= used
+    weak = {}
+    for kind in used:
+        ink, ground = named["text"], named["panel"]
+        for sel, x in style:
+            if f".code .{kind}" in re.split(r"\s*,\s*", sel):
+                ink = m[1] if (m := re.search(r"(?<![-\w])color: #(\w+)", x)) else ink
+                ground = m[1] if (m := re.search(r"background(?:-color)?: #(\w+)", x)) else ground
+        if contrast(ink, ground) < 4.5:
+            weak[kind] = f"#{ink} on #{ground}: {contrast(ink, ground):.2f}"
+    assert weak == {}
+    for ink in ("text", "muted", "link"):
+        for ground in ("bg", "panel", "mark"):
+            assert contrast(named[ink], named[ground]) >= 4.5, (ink, ground)
 
 
 def test_the_sitemap_has_the_address(site):
