@@ -82,7 +82,7 @@
     /** Where a dragged layer takes hold: words, cuts and beats, in order. */
     holdOn?: number[];
     /** A layer was dragged to another time (seconds) or another end. */
-    onlayer?: (id: string, to: { t0: number; t1: number }, mode: 'move' | 'end') => void;
+    onlayer?: (id: string, to: { t0: number; t1: number }, mode: 'move' | 'end', stay?: boolean) => void;
     notes?: { t: number; text: string }[];
     flags?: Flags;
     editCuts?: boolean;
@@ -282,22 +282,23 @@
       if (dragging.moved || Math.abs(dx) > dragging.slop) dragging = { ...dragging, moved: true, to: dragged(dragging.from, dragging.mode, dx * dragging.perPx, holdOn, e.altKey ? 0 : 8 * dragging.perPx, dur) };
     } else if (dragging.kind === 'cut' && (dragging.moved || Math.abs(e.clientX - dragging.x) > dragging.slop)) dragging = { ...dragging, moved: true, t: clampT(clampT(dragging.t0 + dragging.off + (e.clientX - dragging.x) * dragging.perPx) - dragging.off) };
   }
-  function up(e?: PointerEvent) {
+  function up(e?: PointerEvent, stay = false) {
     if (dragging?.kind === 'cut') {
       if (dragging.moved) oncutdrag?.(dragging.i, dragging.edge, dragging.t);
       else if (e?.type === 'pointerup') time = dragging.at; // a click on a handle seeks, as on the rest of the strip
     }
     if (dragging?.kind === 'layer' && dragging.moved) {
-      if (e?.type === 'pointerup' || dragging.keys) onlayer?.(dragging.id, dragging.to, dragging.mode);
+      if (e?.type === 'pointerup' || dragging.keys) onlayer?.(dragging.id, dragging.to, dragging.mode, stay);
       dropped = performance.now();
     }
     dragging = null;
   }
   const byKeys = () => !!dragging && 'keys' in dragging && !!dragging.keys;
   /** What the keys carry is put down where it is before something else starts: the pointer, another control, a command. */
-  function putDown() { if (byKeys()) { up(); said = ''; } }
+  function putDown(stay = false) { if (byKeys()) { up(undefined, stay); said = ''; } }
   function takeBack() { dragging = null; said = 'Taken back'; }
-  onMount(() => commands.carry(() => (byKeys() ? { putDown, takeBack } : null)));
+  // put down for a command, it moves neither the playhead nor the selection: the command acts on them
+  onMount(() => commands.carry(() => (byKeys() ? { putDown: () => putDown(true), takeBack } : null)));
   /**
    * A layer with the keyboard, as a cut handle (cutKey): left and right carry it, up and down make it longer or shorter,
    * Enter or going on puts it down, Escape takes it back.
@@ -515,7 +516,9 @@
     aria-label={nameOf(m)}
     aria-describedby={m.timed && onlayer ? 'tl-layer-keys' : undefined}
     tabindex={m.timed && onlayer ? 0 : -1}
+    data-space={m.timed && onlayer ? 'view' : undefined}
     onkeydown={(e) => layerKey(e, m)}
+    onkeyup={(e) => { if (m.timed && e.key === ' ') e.preventDefault(); }}
     onblur={() => { if (dragging?.kind === 'layer' && dragging.id === m.id) putDown(); }}
     onpointerdown={(e) => layerDown(e, m, 'move')}
     onpointermove={move}

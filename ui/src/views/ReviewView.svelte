@@ -222,7 +222,7 @@
   const rows = $derived(app.caps.live_edit ? TRACKS.filter((name) => list.some((d) => trackOf(d) === name)) : []);
   const holdOn = $derived(rows.length ? holds(pack, s.words, plan?.beats) : []);
   /** A layer dragged on its track: graphics and extra footage take a time and a length. */
-  function onlayer(id: string, to: { t0: number; t1: number }, mode: 'move' | 'end') {
+  function onlayer(id: string, to: { t0: number; t1: number }, mode: 'move' | 'end', stay = false) {
     const d = list.find((x) => x.id === id);
     if (!d) return;
     const r3 = (v: number) => Math.round(v * 1000) / 1000;
@@ -237,6 +237,7 @@
       const label = [`${d.label}`, time !== undefined ? `at ${fmtTime(time, true)}` : '', hold !== undefined ? `for ${hold.toFixed(1)} s` : ''].filter(Boolean).join(' ');
       return { fb, changes: [...others, { id, rev: d.rev, fb: fields, t: d.t0, stage: id.startsWith('graphic:') ? 'graphics' : 'broll', label }] };
     });
+    if (stay) return;
     picked = id;
     if (mode === 'move') seek(Math.min(to.t0 + 0.4, (to.t0 + to.t1) / 2));
   }

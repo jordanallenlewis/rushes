@@ -376,6 +376,37 @@ test.describe('by keyboard alone', () => {
     });
   }
 
+  test('a key pressed while a layer is carried acts on the decision and the time it was pressed at', async ({ page }) => {
+    const { it, carry } = await layer(page);
+    const current = page.locator('li.dec.current');
+    await page.locator('li.dec', { hasText: 'Removed' }).first().locator('.body').click();
+    const id = await current.getAttribute('data-id');
+    await tabTo(page, it, 260);
+    await carry();
+    await held(page);
+    const time = page.getByRole('slider', { name: 'Playhead' });
+    const at = await time.getAttribute('aria-valuetext');
+    await page.keyboard.press('Control+s');
+    await expect(apply(page, 1)).toBeEnabled();
+    await expect(time).toHaveAttribute('aria-valuetext', at!);
+    await it.focus();
+    await carry();
+    await page.keyboard.press('r');
+    await expect(page.locator('li.dec[data-state="rejected"]')).toHaveCount(1);
+    await expect(page.locator('li.dec[data-state="rejected"]')).toHaveAttribute('data-id', id!);
+    await expect(apply(page, 2)).toBeEnabled();
+  });
+
+  test('Space plays on a layer, and Enter picks it', async ({ page }) => {
+    const { it } = await layer(page);
+    await page.keyboard.press('Space');
+    await expect(page.locator('[data-command="review.play"]').first()).toHaveAccessibleName(/Pause/);
+    await expect(it).toBeFocused();
+    await page.keyboard.press('Space');
+    await page.keyboard.press('Enter');
+    await expect(it).toHaveClass(/current/);
+  });
+
   test('Space plays on the edge of a piece and on a link, and Enter still follows the link', async ({ page }) => {
     const { it } = await edge(page);
     const plays = () => page.locator('.stage video').evaluate((v: HTMLVideoElement) => !v.paused);
@@ -391,7 +422,7 @@ test.describe('by keyboard alone', () => {
     await expect(page).toHaveURL(/profiles/);
   });
 
-  test('a list that gets shorter keeps the row with the focus in sight', async ({ page }) => {
+  for (const by of ['Tab', 'the arrow keys']) test(`a list that gets shorter keeps the row in sight that ${by} led to`, async ({ page }) => {
     let answer = () => {};
     const asked = new Promise<void>((done) => { answer = done; });
     await page.route('**/feedback/apply*', async (r) => { await asked; await r.continue(); }); // what Apply would make again: a line over the list
@@ -400,7 +431,7 @@ test.describe('by keyboard alone', () => {
     const under = () => page.evaluate(() => document.activeElement!.getBoundingClientRect().bottom - document.querySelector('.dl ol')!.getBoundingClientRect().bottom);
     await page.locator('li.dec .body').first().focus();
     // to a row that ends where the list ends
-    for (let i = 0; i < 200 && !((await page.evaluate(() => !!document.activeElement?.closest('.dl ol'))) && (await under()) > -20); i++) await page.keyboard.press('Tab');
+    for (let i = 0; i < 200 && !((await page.evaluate(() => !!document.activeElement?.closest('.dl ol'))) && (await under()) > -20); i++) await page.keyboard.press(by === 'Tab' ? 'Tab' : 'ArrowDown');
     expect(await page.evaluate(() => !!document.activeElement?.closest('.dl ol'))).toBe(true);
     expect(await under()).toBeLessThanOrEqual(0);
     answer();
@@ -918,6 +949,7 @@ async function walk(page: Page, state: State): Promise<string[]> {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.addInitScript(watchGlides);
   await open(page, state);
+  await expect(page.locator('.ba .skeleton')).toHaveCount(0); // two pictures that still load: the ring of their wipe lies on them
   await page.mouse.move(0, 0); // where the way here clicked last is not where a keyboard is
   const wrong: string[] = [];
   const parts: string[] = [];

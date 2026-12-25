@@ -254,6 +254,7 @@ describe('what the keys carry', () => {
   it('is taken back by Undo, also when nothing else can be undone, and only then a change is', () => {
     const { did } = start();
     expect(commands.available.map((c) => c.id)).toContain('undo');
+    expect(commands.get('undo')!.when!(), 'a menu of the window reads this').toBe(true);
     expect(press('z', { ctrlKey: true }).handled).toBe(true);
     expect(did).toEqual(['taken back']);
     expect(press('z', { ctrlKey: true }).handled).toBe(false);

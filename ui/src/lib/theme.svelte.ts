@@ -73,14 +73,19 @@ class Appearance {
     // It stays in view when its pane gets smaller (a line that appears over a list), until somebody scrolls it away.
     let here: Element | null = null;
     const show = () => here?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
-    const panes = typeof ResizeObserver === 'function' ? new ResizeObserver(() => { if (here === document.activeElement) show(); }) : null;
+    const high = new WeakMap<Element, number>();
+    const panes = typeof ResizeObserver === 'function' ? new ResizeObserver((all) => {
+      let less = false;
+      for (const { target } of all) { less ||= target.clientHeight < (high.get(target) ?? 0); high.set(target, target.clientHeight); }
+      if (less && here === document.activeElement) show();
+    }) : null;
     const onWheel = () => panes?.disconnect();
     const onFocus = (e: FocusEvent) => {
       panes?.disconnect();
-      if (!tabbed) return;
       here = e.target as Element | null;
-      show();
-      for (let p = here?.parentElement; p; p = p.parentElement) if (/auto|scroll/.test(getComputedStyle(p).overflowY)) panes?.observe(p);
+      if (tabbed) show();
+      if (el.dataset.focus === 'pointer' || !panes) return;
+      for (let p = here?.parentElement; p; p = p.parentElement) if (/auto|scroll/.test(getComputedStyle(p).overflowY)) { high.set(p, p.clientHeight); panes.observe(p); }
     };
     window.addEventListener('pointerdown', onPointer, true);
     window.addEventListener('keydown', onKey, true);

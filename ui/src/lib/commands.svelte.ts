@@ -237,7 +237,7 @@ class Registry {
     return () => { if (this.carried === now) this.carried = () => null; };
   }
   private can(c: Command): boolean {
-    return !c.when || c.when() || (!!c.undo && !!this.carried());
+    return !c.when || c.when();
   }
   private act(c: Command, e?: KeyboardEvent): void {
     const held = this.carried();
@@ -264,7 +264,9 @@ class Registry {
         if (seen.has(c.id)) continue;
         seen.add(c.id);
         const keys = this.bound[c.id];
-        out.push(keys === undefined ? { ...c, scope: set.scope } : { ...c, scope: set.scope, keys: keys || undefined, defaultKeys: c.keys });
+        const own = c.when;
+        const when = c.undo && own ? () => !!this.carried() || own() : own; // what is carried can be taken back when nothing else can
+        out.push(keys === undefined ? { ...c, when, scope: set.scope } : { ...c, when, scope: set.scope, keys: keys || undefined, defaultKeys: c.keys });
       }
     }
     return out;

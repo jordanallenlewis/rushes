@@ -125,7 +125,7 @@ Everything in the studio works without a mouse, from a new project to the finish
 - **Tab** goes through the page in the order you see it, and a gold ring shows where you are. The first stop is **Skip to
   the page**, past the sidebar; in Review, **Skip the decisions** goes past the list to the video.
 - **Enter** or **Space** presses the button that has the ring. A link opens with **Enter** only. On a link, a row of a
-  list, a picture and a grip that the arrow keys move, **Space** belongs to the page: it plays the video, or shows the
+  list, a picture and what the arrow keys move, **Space** belongs to the page: it plays the video, or shows the
   picture large. Tabs and choices are one stop: the arrow keys move inside them, as they do in a menu.
 - **Escape** closes a dialog or a menu, and you are back where you were.
 - **Ctrl+K** (Cmd+K on a Mac) finds any command by its name, and **?** lists the shortcuts of the page. Change a shortcut,
