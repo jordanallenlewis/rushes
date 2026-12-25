@@ -1,0 +1,227 @@
+"""#1064: a broken-off word the recogniser wrote but nobody said never reaches the captions; a real false start stays, or
+is cut, as the style asks. From the sound and the recogniser's words to the captions."""
+
+from __future__ import annotations
+
+import json
+
+import numpy as np
+import pytest
+
+from rushes import align
+from rushes.stages.captions import _same_word_again, caption_stream
+from rushes.stages.transcribe import sentences_from_words
+
+FS = align.HOP / align.RATE
+SAID = "we now know that this is about a fifth of an ice age and it goes on".split()
+
+
+def recording(start: str = "", *, letters: bool = True, broken_s: float = 0.0, pause_s: float = 0.0):
+    """(samples, letter probabilities, seconds of each word): ``SAID`` read out, a tone under every word and its letters
+    40 ms apart. ``start`` is a real false start before "fifth", ``broken_s`` long (``letters``: the model hears it);
+    ``pause_s`` a silence there."""
+    t, spikes, at, tones = 0.6, {}, [], []
+
+    def say(word: str, seconds: float | None = None, heard: bool = True) -> None:
+        nonlocal t
+        toks = align.tokens_of(word)
+        f = round(t / FS)
+        if heard:
+            spikes.update({f + 2 * k: tok for k, tok in enumerate(toks)})
+        end = t + (seconds if seconds is not None else 2 * FS * len(toks))
+        at.append((round(t, 3), round(end, 3)))
+        tones.append((t, end))
+        t = end + 0.04
+
+    for word in SAID:
+        if word == "fifth":
+            t += pause_s
+            if start:
+                say(start, broken_s, letters)
+        say(word)
+    n = round((t + 1.0) / FS)
+    lp = np.full((n, len(align.VOCAB)), -8.0)
+    lp[:, align.BLANK] = 0.0
+    for f, tok in spikes.items():
+        lp[f, align.BLANK], lp[f, tok] = -8.0, 0.0
+    x = 0.001 * np.random.default_rng(0).standard_normal(n * align.HOP)
+    s = np.arange(len(x)) / align.RATE
+    for a, b in tones:
+        x += np.where((s >= a) & (s < b), 0.3 * np.sin(2 * np.pi * 140 * s), 0)
+    return x.astype(np.float32), align.log_softmax(lp), at
+
+
+def heard_by_recogniser(at: list, real: bool) -> list[dict]:
+    """The recogniser's words: "a fi- Fifth", with a place of its own for "fi-" whether it was said or not."""
+    k = SAID.index("fifth")
+    said = [*SAID[:k], "fi-", "Fifth", *SAID[k + 1 : -1], "on."]
+    times = at if real else [*at[:k], (at[k][0], at[k][0] + 0.02), *at[k:]]
+    return [{"w": w, "t0": t0, "t1": t1} for w, (t0, t1) in zip(said, times, strict=True)]
+
+
+def captions(tmp_path, x, words, **values):
+    """Cut the aligned words with a style -> (caption text, the trims, the edit)."""
+    import soundfile as sf
+
+    from rushes.artifacts import read_artifact
+    from rushes.pipeline import Ctx
+    from rushes.profiles import load
+    from rushes.stages.cut import build_edl
+
+    prof = load("talking-head", hardware="cpu")
+    prof.values.update({"cut.min_trim": 0.05, "captions.clean_repeats": False} | values)
+    ctx = Ctx(take=tmp_path, outdir=tmp_path / "run", profile=prof)
+    words = [dict(w, i=i) for i, w in enumerate(words)]
+    docs = {
+        "words": {"schema": "rushes.words/1", "words": words},
+        "sentences": {"schema": "rushes.sentences/1", "sentences": sentences_from_words(words)},
+        "ingest": {"main": str(tmp_path / "take.mp4"), "duration": len(x) / align.RATE, "fps": 30.0},
+        "transcribe": {"schema": "rushes.transcribe/1", "engine": "whisper.cpp", "timing": "aligned"},
+    }
+    for name, doc in docs.items():
+        ctx.w(f"{name}.json").write_text(json.dumps(doc))
+    sf.write(ctx.w("voice.wav"), x, align.RATE)
+    edl = build_edl(ctx)
+    items = read_artifact(ctx.w("trims.json"), "trims")["items"]
+    return " ".join(w[2] for w in caption_stream(words, edl, items)[0]), items, edl
+
+
+CLEAN = "We now know that this is about a fifth of an ice age and it goes on."
+
+
+@pytest.mark.parametrize("asked", ["keep", "remove"])
+@pytest.mark.parametrize("pause", [0.0, 0.5])
+def test_a_false_start_nobody_made_is_not_written(tmp_path, asked, pause):
+    x, lp, at = recording(pause_s=pause)
+    words, _n = align.align_words(x, heard_by_recogniser(at, real=False), lambda _x: lp)
+    k = SAID.index("fifth")
+    assert words[k]["unheard"] and [w["w"] for w in words if w.get("unheard")] == ["fi-"]
+    assert all(w["aligned"] for w in words if not w.get("unheard"))  # it takes no word's place in the sound
+    assert words[k + 1]["t0"] == pytest.approx(at[k][0], abs=0.021)
+    assert words[k - 1]["t1"] <= words[k]["t0"] <= words[k]["t1"] <= words[k + 1]["t0"]
+    text, items, edl = captions(tmp_path, x, words, **{"cut.false_starts": asked})
+    assert text == CLEAN
+    assert not items and not edl.get("trimmed_words")  # nothing to cut, and no note about a word nobody said
+
+
+@pytest.mark.parametrize("first", ["w-", "th-"])
+def test_an_unsaid_start_does_not_open_the_video_with_its_silence(tmp_path, first):
+    """At the start of a sentence it stands against the word that was said, not at the far end of the pause before it."""
+    x, lp, at = recording()
+    quiet = 0.001 * np.random.default_rng(1).standard_normal(5 * align.RATE).astype(np.float32)
+    none = np.full((round(5 / FS), len(align.VOCAB)), -8.0)
+    none[:, align.BLANK] = 0.0
+    x, lp = np.concatenate([quiet, x]), np.concatenate([align.log_softmax(none), lp])
+    said = [*SAID[:-1], "on."]
+    words = [{"w": w, "t0": a + 5, "t1": b + 5} for w, (a, b) in zip(said, at, strict=True)]
+    broken = {"w": first, "t0": words[0]["t0"], "t1": words[0]["t0"] + 0.02}
+    plain, _n = align.align_words(x, words, lambda _x: lp)
+    out, _n = align.align_words(x, [broken, *words], lambda _x: lp)
+    assert out[0]["unheard"] and out[1]["t0"] - out[0]["t0"] <= 0.021
+    want = captions(tmp_path / "a", x, plain)[2]
+    got = captions(tmp_path / "b", x, out)[2]
+    assert len(got["pieces"]) == len(want["pieces"]) == 1
+    assert got["runtime"] == pytest.approx(want["runtime"], abs=0.05)
+
+
+@pytest.mark.parametrize("letters", [True, False], ids=["heard", "mumbled"])
+def test_a_real_false_start_stays_when_the_style_keeps_it(tmp_path, letters):
+    """Also one the letter model heard nothing of: it took its time in the sound."""
+    x, lp, at = recording("fi", letters=letters, broken_s=0.24)
+    words, _n = align.align_words(x, heard_by_recogniser(at, real=True), lambda _x: lp)
+    assert not any(w.get("unheard") for w in words)
+    text, _items, _edl = captions(tmp_path, x, words, **{"cut.false_starts": "keep"})
+    assert "about a fi- Fifth of an" in text
+
+
+def test_a_real_false_start_is_cut_when_the_style_asks(tmp_path):
+    x, lp, at = recording("fi", broken_s=0.24)
+    words, _n = align.align_words(x, heard_by_recogniser(at, real=True), lambda _x: lp)
+    text, items, edl = captions(tmp_path, x, words, **{"cut.false_starts": "remove"})
+    (item,) = items
+    assert item["reason"] == "false_start" and item["words"] == ["fi-"] and item["action"] == "cut"
+    assert edl["trimmed_words"] == [SAID.index("fifth")]
+    assert text == CLEAN
+
+
+def test_several_broken_words_are_judged_together_and_alone():
+    x, lp, at = recording("fi", broken_s=0.24)
+    k = SAID.index("fifth")
+    words = heard_by_recogniser(at, real=True)
+    extra = {"w": "fi-", "t0": words[k + 1]["t0"], "t1": words[k + 1]["t0"] + 0.02}
+    out, _n = align.align_words(x, [*words[: k + 1], extra, *words[k + 1 :]], lambda _x: lp)
+    assert [bool(w.get("unheard")) for w in out[k : k + 3]].count(True) == 1  # said once, written twice
+    x, lp, at = recording()
+    words = heard_by_recogniser(at, real=False)
+    out, _n = align.align_words(x, [*words[: k + 1], dict(words[k]), *words[k + 1 :]], lambda _x: lp)
+    assert [w["w"] for w in out if w.get("unheard")] == ["fi-", "fi-"]
+    assert all(a["t1"] <= b["t0"] + 1e-9 for a, b in zip(out, out[1:]))
+
+
+def test_a_word_of_its_own_beside_the_broken_one_keeps_it():
+    """Heard as "have | he | been": the letters of "he" were nobody's, also when "have" took its last letter from them."""
+    said = ["we", "have", "b-", "been", "here"]
+    heard = "..W.E.|.H.A.V..|.H.E..|.B.E.E.N.|.H.E.R.E.."
+    lp = np.full((len(heard), len(align.VOCAB)), -8.0)
+    for f, c in enumerate(heard):
+        lp[f, align.BLANK if c == "." else align.VOCAB.index(c)] = 0.0
+    lp = align.log_softmax(lp)
+    words = [{"w": w} for w in said]
+    quiet = np.zeros(len(heard), dtype=bool)
+    assert not align._never_said(lp, words, [0, 1, 2, 3, 4], quiet)
+    alone = align.log_softmax(np.delete(lp, range(16, 23), axis=0))  # without that "he" nothing speaks for "b-"
+    assert align._never_said(alone, words, [0, 1, 2, 3, 4], quiet[7:]) == [2]
+
+
+def test_a_first_and_a_last_word_and_a_hyphen_that_was_said():
+    x, lp, at = recording()
+    words = [{"w": w, "t0": a, "t1": b} for w, (a, b) in zip(SAID, at, strict=True)]
+    first = {"w": "w-", "t0": at[0][0], "t1": at[0][0] + 0.02}
+    last = {"w": "o-", "t0": at[-1][1], "t1": at[-1][1] + 0.02}
+    out, _n = align.align_words(x, [first, *words, last], lambda _x: lp)
+    assert [w["w"] for w in out if w.get("unheard")] == ["w-", "o-"]
+    said = [dict(w, w="ice-") if w["w"] == "ice" else w for w in words]  # "ice- age": a written form, fully heard
+    out, _n = align.align_words(x, said, lambda _x: lp)
+    assert not any(w.get("unheard") for w in out)
+
+
+def test_only_a_number_loses_the_capital_of_the_new_start():
+    assert _same_word_again("fi-", "Fifth") and _same_word_again("tw-", "Twenty,")
+    assert not _same_word_again("wash-", "Washington")  # a name keeps its capital
+    assert not _same_word_again("Fi-", "Fifth") and not _same_word_again("fi-", "FIFTH")
+    assert not _same_word_again("a", "Fifth") and not _same_word_again("si-", "Fifth")
+
+
+@pytest.mark.slow
+@pytest.mark.skipif(align.readiness() is not None, reason="needs the word aligner (rushes[align]) and its model")
+def test_the_letter_model_itself_tells_a_written_stumble_from_a_said_one(tmp_path):
+    """The real model on the sample take: the same words with a stumble that is only written, and with one in the sound."""
+    import subprocess
+    from pathlib import Path
+
+    import soundfile as sf
+
+    from rushes.models import model_path
+
+    take = Path(__file__).parent.parent / "examples" / "sample-take"
+    wav = tmp_path / "voice.wav"
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-y", "-i", str(take / "take.mp4"), "-t", "14", "-ac", "1", "-ar", "16000", str(wav)],
+        check=True,
+    )
+    x, _rate = sf.read(wav, dtype="float32")
+    doc = json.loads((take / "transcript.json").read_text(encoding="utf-8"))
+    words = [{k: w[k] for k in ("w", "t0", "t1")} for w in doc.get("words", doc) if w["t1"] < 13.5]
+    emit = align.onnx_emitter(model_path(align.MODEL_ID))
+    plain, _n = align.align_words(x, words, emit)
+    k = next(i for i, w in enumerate(plain) if i > 3 and len(w["w"].strip(".,")) >= 6 and w["aligned"])
+    word, start = plain[k]["w"].lower(), plain[k]["t0"]
+    broken = {"w": word[:3] + "-", "t0": start, "t1": start + 0.02}
+    out, _n = align.align_words(x, [*words[:k], broken, *words[k:]], emit)
+    assert out[k]["unheard"]
+    cut = round((start - 0.06) * 16000)
+    piece = x[cut : cut + round(0.3 * 16000)] * np.minimum(1, np.linspace(6, 0, round(0.3 * 16000)))
+    later = [dict(w, t0=w["t0"] + 0.3, t1=w["t1"] + 0.3) for w in words[k:]]
+    stumble = np.concatenate([x[:cut], piece, x[cut:]]).astype(np.float32)
+    out, _n = align.align_words(stumble, [*words[:k], broken | {"t1": start + 0.3}, *later], emit)
+    assert not out[k].get("unheard")

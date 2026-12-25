@@ -124,6 +124,10 @@ The picture probe samples the picture under the captions at 320 px wide: the mai
   transcript mostly writes small. A noun it only ever writes with a capital is left alone.
 - **A word broken off and said again** ("a fi- It's the fifth") is shown once, whole. The cut lists it in
   `caption_dropped_words`; `captions.clean_repeats = false` shows every word.
+- **A broken-off word nobody said** is left out whatever the style: the recogniser sometimes writes a stumble ("a fi-
+  Fifth") that is not in the sound. It goes only when the letter model of the [word aligner](transcribe.md) hears
+  nothing of it and the sound has no time for it (less than 0.16 s of voice between the words around it). Without the
+  aligner nothing is known about it and it stays. A real false start stays, or is cut with `cut.false_starts`.
 - **Words of a cut sentence** that the lead or tail of a kept one still holds (`stray_words` in the EDL) are never shown.
 
 ## Why this tool

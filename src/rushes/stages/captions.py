@@ -632,10 +632,27 @@ def caption_stream(words: list[dict], edl: dict, items: list[dict]) -> tuple[lis
     for ps in runs(from_dicts(pieces)):  # a cold open's copy, then the body: each plays the take once
         part = [int(w.get("i", k)) for k, w in enumerate(words) if int(w.get("i", k)) not in skipped and not w.get("unheard")]
         part = [i for i in part if words_in_pieces([by_i[i]], ps)]
-        placed = words_in_pieces([by_i[i] for i in part], ps)
+        placed, shown = words_in_pieces([by_i[i] for i in part], ps), set(part)
+        for token, i in zip(placed, part):
+            if i - 1 in by_i and i - 1 not in shown and _same_word_again(by_i[i - 1]["w"], token[2]):
+                token[2] = token[2][:1].lower() + token[2][1:]
         starts |= _cover_restarts(placed, part, ps, by_i, edl, items)
         ow, src = ow + placed, src + part
     return _punctuate(ow), src, starts
+
+
+def _same_word_again(broken: str, word: str) -> bool:
+    """``word`` has a capital only because the recogniser started again after a broken-off word that is not shown ("a fi-
+    Fifth"). Numbers only: a name may well follow its own small beginning."""
+    n = bare(broken)
+    return (
+        broken[:1].islower()
+        and bool(re.search(r"[-‐‑–—]\W*$", broken))
+        and bool(re.match(r"[A-Z][a-z]", word))
+        and bare(word).startswith(n)
+        and bare(word) != n
+        and _quantity_word(word)
+    )
 
 
 def _cover_restarts(ow: list[list], src: list[int], ps: list[Piece], by_i: dict[int, dict], edl: dict, items: list[dict]) -> set:
