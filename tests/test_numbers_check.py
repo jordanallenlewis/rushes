@@ -95,3 +95,10 @@ def test_an_average_that_is_not_one_is_found(faulty):
         nodes[_of(score, "mean")]["_text"] = "\u22120.20 °C"
 
     assert "an average of" in faulty(higher, "averages") and "an average of" in faulty(other, "averages")
+
+
+def test_a_line_that_leaves_its_values_is_found(faulty):
+    def bent(nodes, score):
+        nodes[_of(score, "line")]["points"][41] -= 6
+
+    assert "wrong at 1979" in faulty(bent, "lines")

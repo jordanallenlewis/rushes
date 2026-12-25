@@ -20,7 +20,7 @@ from typing import Any
 from .. import say as Y
 from .table import Table, day_of, gap, moment
 
-KINDS = ("bars", "record", "averages")
+KINDS = ("bars", "record", "averages", "lines")
 PLACES = ("map", "globe")
 MARKS = 3
 LINES = 4
@@ -43,11 +43,11 @@ SCHEMA: dict[str, Any] = {
     "required": ["kind", "file", "title", "source"],
     "properties": {
         "kind": {"enum": list(KINDS), "description": "bars: one bar a row, above and below zero; record: the highest value so far, with a counter; averages: "
-            "two stretches of rows and their averages"},
+            "two stretches of rows and their averages; lines: up to four columns as lines"},
         "file": _text(125, "a table in the project's data folder"),
         "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "its checksum when the picture was made"},
         "x": {**_COLUMN, "description": "the column that orders the rows, such as the year (default: the first that fits)"},
-        "y": {"type": "array", "items": _COLUMN, "minItems": 1, "maxItems": LINES, "uniqueItems": True, "description": "the column to draw"},
+        "y": {"type": "array", "items": _COLUMN, "minItems": 1, "maxItems": LINES, "uniqueItems": True, "description": "the column to draw; for lines up to four"},
         "from": {**_X, "description": "the first row, by its x"},
         "to": {**_X, "description": "the last row, by its x"},
         "title": _text(TITLE, "the one idea, in a few words"),
@@ -158,7 +158,7 @@ def problems(doc: Any, table: Table | None, words: Sequence[Y.Word] = ()) -> lis
     if not y:
         return [f"{table.name} has no column of numbers"]
     found = [f"the column {c!r} holds no numbers" for c in y if table.kind(c) != "number"]
-    if len(y) > 1:
+    if len(y) > 1 and doc["kind"] != "lines":
         found.append(f"{doc['kind']} draws one column, not {len(y)}")
     if found:
         return found

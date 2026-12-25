@@ -12,6 +12,7 @@ style, on the word that says it. It needs no other program, no AI service and no
 | `bars` | a bar for each row, above and below a zero line |
 | `record` | the highest value so far: stairs that climb when a row is higher than all before it, with a large counter |
 | `averages` | two stretches of rows compared: every row as a quiet bar, and the average of each stretch as a level line with its value |
+| `lines` | up to four columns as lines, each named at its end, on one scale |
 
 ## Give Rushes the file
 
@@ -49,7 +50,7 @@ The storyboard plays it at once, before anything is rendered.
 | `kind`, `file` | the picture, and the table in the project's `data` folder |
 | `title` | the one idea, in a few words |
 | `source` | who measured it: always shown |
-| `x`, `y` | the column that orders the rows, and the one that is drawn. Left out: the year or the first column, and the first column of numbers |
+| `x`, `y` | the column that orders the rows, and the one that is drawn (a list; `lines` takes up to four). Left out: the year or the first column, and the first column of numbers |
 | `from`, `to` | the first and the last row, by their `x` |
 | `note`, `unit`, `decimals` | what is measured, what is written after a value, fewer decimals than the file has |
 | `marks` | up to three rows that are pointed out: `x`, `label`, and the `word` it happens on |

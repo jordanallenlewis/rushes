@@ -160,6 +160,19 @@ def _dot(score: dict, n: dict, d: dict, want: float | None, last: int, s: Series
     return None if abs(got - want) * ax["one"] <= OFF else f"{got:.{s.decimals + 1}f}"
 
 
+def _line(score: dict, n: dict, d: dict, want: float | None, last: int, s: Series) -> str | None:
+    """A line goes through the value of every row that has one, in their order."""
+    points, ax = play.way(n, last), score["_scale"]
+    have = [k for k in range(len(s.rows)) if s.value(k, d["column"]) is not None]
+    if len(points) != len(have) or play.value(n["b"], last) < 1:
+        return f"a line of {len(points)} points"
+    for (x, y), k in zip(points, have):
+        left = ax["x0"] + (s.at[k] - ax["first"]) / (ax["last"] - ax["first"]) * (ax["x1"] - ax["x0"])
+        if abs(x - left) > OFF or abs((ax["zero"] - y) - (s.value(k, d["column"]) or 0.0) * ax["one"]) > OFF:
+            return f"a line that is wrong at {s.names[k]}"
+    return None
+
+
 def _highest(s: Series) -> list[float]:
     """The highest value up to each row, from the file."""
     out: list[float] = []
@@ -192,4 +205,13 @@ def _counter(score: dict, n: dict, d: dict, want: float | None, last: int, s: Se
     return None
 
 
-_MEASURE = {"bar": _bar, "text": _text, "dot": _dot, "stairs": _stairs, "counter": _counter, "level": _level, "mean": _mean}
+_MEASURE = {
+    "bar": _bar,
+    "text": _text,
+    "dot": _dot,
+    "stairs": _stairs,
+    "counter": _counter,
+    "level": _level,
+    "mean": _mean,
+    "line": _line,
+}

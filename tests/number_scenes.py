@@ -35,6 +35,15 @@ CASES = {
             "groups": [{"from": 1885, "to": 1914, "word": "1900"}, {"from": 1996, "to": 2025, "word": "thirty"}],
         },
     },
+    "lines": {
+        "text": "On a mountain in Hawaii somebody has measured the air every single day since 1959. The line has never once turned round, "
+        "and today it is higher than it was at any time in the life of our species.",
+        "data": {
+            "kind": "lines", "file": "carbon-dioxide.csv", "title": "The air is changing", "unit": " ppm",
+            "note": "Carbon dioxide at Mauna Loa, in parts per million", "source": "NOAA Global Monitoring Laboratory",
+            "marks": [{"x": 2025, "word": "today"}],
+        },
+    },
 }  # fmt: skip
 
 

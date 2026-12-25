@@ -277,3 +277,103 @@ def averages(p: Page) -> None:
         )  # fmt: skip
         p.stands_for(made[0], "mean", g["rows"][0], rows=[s.rows[k] for k in g["rows"]], format=p.format())
         p.happens("group", f)
+
+
+# --------------------------------------------------------------------------------------------------------------- lines
+COLOURS = ("mark", "cool", "ink", "hair")
+
+
+def lines(p: Page) -> None:
+    s, one = p.s, len(p.s.y) == 1
+    x0, y0, x1, _ = p.area
+    head = p.head(0.62 * (x1 - x0) if not p.tall else x1 - x0)
+    f0, f1 = p.when.sweep()
+    at = paced(len(s.rows), f0, f1)
+    ends = [max(k for k in range(len(s.rows)) if s.value(k, c) is not None) for c in s.y]
+    side = (
+        30.0
+        if one
+        else 46 + max(max(p.wide(c, NAME), p.wide(p.write(s.value(k, c) or 0.0, c), 46.0, True)) for c, k in zip(s.y, ends))
+    )
+    if side > 0.42 * (x1 - x0):
+        raise ValueError("the names of the columns are too long to stand beside their lines")
+    plane = Plane(p, (x0 + 14, head[3] + 70, x1 - side, p.foot - 2.6 * AXIS), s.y)
+    plane.names()
+    ways: list[Box] = []
+    for n, c in reversed(list(enumerate(s.y))):  # the first column lies on top
+        have = [k for k in range(len(s.rows)) if s.value(k, c) is not None]
+        points = [(plane.x[k], plane.y(s.value(k, c) or 0.0)) for k in have]
+        far = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(np.array(points), axis=0).T))])
+        keys = [[round(float(at[k]), 1), round(float(v / far[-1]), 5), "lin"] for k, v in zip(have, far)]
+        line = p.add({
+            "id": p.id("line"), "kind": "line", "points": [round(v, 2) for q in points for v in q], "width": 10.0 if n == 0 else 7.0,
+            "colour": COLOURS[n], "a": [[0, 0.0, "lin"]], "b": keys, "on": [int(at[have[0]]), p.when.frames],
+        })  # fmt: skip
+        p.stands_for(line, "line", have[0], c, rows=[s.rows[k] for k in have])
+        p.shapes[f"head-{n}"] = [["paper", [[1.35 * v for v in disc(28)]]], [COLOURS[n], [disc(28)]]]
+        p.add({  # the pen: where the line is now
+            "id": p.id("pen"), "kind": "shape", "shape": f"head-{n}", "on": [int(at[have[0]]), p.when.frames],
+            "x": [[round(float(at[k]), 1), round(q[0], 2), "lin"] for k, q in zip(have, points)],
+            "y": [[round(float(at[k]), 1), round(q[1], 2), "lin"] for k, q in zip(have, points)],
+            "s": [[at[have[0]], 0.0, "lin"], [at[have[0]] + p.when.fr(0.3), 26.0 if n == 0 else 20.0, "out"]],
+        })  # fmt: skip
+        ways += _along(points)
+    p.happens("start", f0)
+    fmt = p.format()
+    if one and (v := s.value(0)) is not None:  # where the line begins, above or below it, when there is room
+        first = p.write(v)
+        right, y = x0 + p.wide(first, 44.0, True), plane.y(v)
+        near = [q for q in ways if q[0] < right + 24]
+        spots = [(top, top + 44.0) for top in (y - 82, y - 110, y + 32, y + 60)]
+        for top, low in spots:
+            if low < plane.box[3] + 6 and not any(b < low + 12 and top - 8 < d for _, b, _, d in [*near, head]):
+                made = p.text(first, 44.0, x0, low - 6, bold=True, f=f0 + p.when.fr(0.2))
+                p.stands_for(made, "text", 0, format=fmt)
+                break
+    if not one:
+        _ends(p, plane, ends, f1)
+    if one and not s.marks:  # one line alone ends on its last value
+        s.marks.append({"k": len(s.rows) - 1})
+        p.when.marks.append(f1)
+    for m, f in zip(s.marks, p.when.marks):
+        k = m["k"]
+        if (v := s.value(k)) is None:
+            raise ValueError(f"{s.names[k]} has no value to point at")
+        name = f"{s.names[k]}, {m['label']}" if m.get("label") else s.names[k]
+        tip = (plane.x[k], plane.y(v))
+        made = p.callout(
+            p.write(v),
+            name,
+            (tip[0] - 16, tip[1]),
+            (x0, y0, x1, p.foot - 2.6 * AXIS),
+            [*ways, (tip[0] - 22, tip[1] - 22, tip[0] + 22, tip[1] + 22)],
+            f,
+        )
+        p.stands_for(made[0], "text", k, format=fmt)
+        if k != len(s.rows) - 1:
+            p.shapes.setdefault("head-0", [["mark", [disc(28)]]])
+            p.add({"id": p.id("spot"), "kind": "shape", "shape": "head-0", "on": [int(f), p.when.frames], "x": [[0, tip[0], "lin"]],
+                   "y": [[0, tip[1], "lin"]], "s": [[f, 0.0, "lin"], [f + p.when.fr(0.3), 30.0, "back"]]})  # fmt: skip
+        p.happens("mark", f)
+
+
+def _ends(p: Page, plane: Plane, ends: list[int], f: float) -> None:
+    """Each line's last value and its name beside its end; ends that lie close are spread, each tied to its own."""
+    s, high = p.s, 46.0 + 1.35 * NAME
+    want = sorted((plane.y(s.value(k, c) or 0.0), n) for n, (c, k) in enumerate(zip(s.y, ends)))
+    y = [v for v, _ in want]
+    for _ in range(60):
+        for i in range(len(y) - 1):
+            if (over := high + 14 - (y[i + 1] - y[i])) > 0:
+                y[i], y[i + 1] = y[i] - over / 2, y[i + 1] + over / 2
+        y = [min(max(v, plane.box[1] - 20), plane.box[3] - 10) for v in y]
+    if any(b - a < high for a, b in zip(y, y[1:])):
+        raise ValueError("the lines end too close together for their names. Draw fewer columns")
+    x = plane.box[2] + 44
+    for v, (own, n) in zip(y, want):
+        c, k = s.y[n], ends[n]
+        if abs(v - own) > 12:
+            p.hair([plane.box[2] + 16, own, x - 8, v], f, 0.3)
+        made = p.text(p.write(s.value(k, c) or 0.0, c), 46.0, x, v + 8, bold=True, f=f)
+        p.stands_for(made, "text", k, c, format=p.format(c))
+        p.text(c, NAME, x, v + 8 + 1.2 * NAME, "quiet", f=f + p.when.fr(0.1))

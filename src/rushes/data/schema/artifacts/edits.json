@@ -270,9 +270,10 @@
                       "enum": [
                         "bars",
                         "record",
-                        "averages"
+                        "averages",
+                        "lines"
                       ],
-                      "description": "bars: one bar a row, above and below zero; record: the highest value so far, with a counter; averages: two stretches of rows and their averages"
+                      "description": "bars: one bar a row, above and below zero; record: the highest value so far, with a counter; averages: two stretches of rows and their averages; lines: up to four columns as lines"
                     },
                     "file": {
                       "type": "string",
@@ -301,7 +302,7 @@
                       "minItems": 1,
                       "maxItems": 4,
                       "uniqueItems": true,
-                      "description": "the column to draw"
+                      "description": "the column to draw; for lines up to four"
                     },
                     "from": {
                       "anyOf": [

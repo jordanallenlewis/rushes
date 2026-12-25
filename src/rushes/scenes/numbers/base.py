@@ -303,7 +303,7 @@ class Page:
                     continue
                 aside = max(a - tip[0], tip[0] - c, 0.0)
                 level = abs(top + 0.37 * big - tip[1])  # the middle of its figures beside the tip
-                cost = 3.0 * aside + level + (0.6 * abs(left + wide / 2 - tip[0]) if aside == 0 else 0)
+                cost = 3.0 * aside + level + 0.6 * abs(left + wide / 2 - tip[0])
                 if best is None or cost < best[0]:
                     best = (cost, float(left), float(top))
         if best is None:
