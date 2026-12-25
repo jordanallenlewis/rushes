@@ -23,6 +23,7 @@ from . import doc as D
 from .table import Table, day_of
 
 SECONDS = 60.0
+BEFORE_S, AFTER_S = 1.3, 2.9  # a mark needs as long before it, and after it to be read
 SAY = "Say where the numbers come from, for example: source NASA GISTEMP v4"
 _KINDS = (
     ("globe", r"\bglobe\b|\bearth\b|\breach(es)?\b"),
@@ -33,7 +34,15 @@ _KINDS = (
     ("bars", r"\bbars?\b|\bcolumns?\b"),
 )
 _ONE = r"(\d{4}(?:-\d{2}(?:-\d{2})?)?|\d+)"
-_RANGE = re.compile(rf"\b{_ONE}\s*(?:to|until|through|and|-|\u2013)\s*{_ONE}\b")
+_RANGE = re.compile(rf"\b(?:{_ONE}\s*(?:to|until|through|-|\u2013)|(?<=between ){_ONE}\s+and)\s*{_ONE}\b", re.IGNORECASE)
+_SINCE = re.compile(rf"\b(?:since|from|after)\s+{_ONE}\b(?!\s*(?:to|until|through|and|-|\u2013)\s*\d)", re.IGNORECASE)
+_POINT = r"mark(?:ed|ing|s)?|point(?:ing)?\s+(?:out|at)|highlight(?:ing)?|emphasi[sz]e"
+# what follows a source in the same breath and is no part of its name
+_NEXT = (
+    rf"(?:\s*,\s*(?:and\s+|then\s+|please\s+)*|\s+(?:and|then|please)\s+)(?:{_POINT}|show|draw|compare|use|call(?:ed)?|titled?|label|"
+    r"start|begin|(?:from|since|between)\s+\d+|with\s+(?:a\s+)?decimal|(?:as|in|on|with)\s+(?:an?\s+|the\s+)?(?:bars?|columns?|lines?|curves?|map|globe|record|averages?))\b"
+)
+_SOURCE = re.compile(rf"\bsources?\b\s*(?::|\bis\b|=)?\s*(\S.*?)(?={_NEXT}|[;\n]|\.\s|\.?$)", re.IGNORECASE)
 SYSTEM = (
     "You turn a request into the document of one animated chart or map for a video. Reply with JSON only, the same fields as the "
     "first version you are given. Rules: one idea. title: the idea in at most seven plain words, no colon. note: what is measured. "
@@ -57,7 +66,7 @@ def _columns(text: str, table: Table) -> list[str]:
 
 def source_of(text: str, raw: str = "") -> str:
     """The source as the request names it, or a line ``# source: ...`` of the file."""
-    m = re.search(r"\bsources?\s*(?::|is|=)?\s+(.+?)(?:[;\n]|\.\s|\.?$)", text, re.IGNORECASE)
+    m = _SOURCE.search(text)
     if m is None:
         m = re.search(r"^#\s*source\s*:\s*(.+)$", raw, re.IGNORECASE | re.MULTILINE)
     return " ".join(m[1].split()).strip(" .,\"'\u201c\u201d")[: D.SOURCE] if m else ""
@@ -77,9 +86,12 @@ def said_on(words: Sequence[Y.Word], name: str) -> str | None:
 def by_rule(text: str, table: Table, words: Sequence[Y.Word], raw: str = "") -> dict:
     """The document the request asks for, as far as rules can read it. ``ValueError`` says what is missing."""
     source = source_of(text, raw)
-    asked = re.sub(r"\bsources?\s*(?::|is|=)?\s+.+", " ", text, flags=re.IGNORECASE)
-    kinds = {c: table.kind(c) for c in table.columns}
+    asked = _SOURCE.sub(" ; ", text)
     doc: dict[str, Any] = {"kind": "bars", "file": table.name}
+    if m := re.search(r"\bdecimal\s+(comma|point)\b", asked, re.IGNORECASE):
+        doc["decimal"] = decimal = "," if m[1].lower() == "comma" else "."
+        table = table.told(decimal)
+    kinds = {c: table.kind(c) for c in table.columns}
     lat, lon = D._whereabouts({}, table)  # noqa: SLF001
     x, first = D._columns({"kind": "bars"}, table)  # noqa: SLF001
     named = [c for c in _columns(asked, table) if c not in (x, lat, lon)]
@@ -105,7 +117,10 @@ def by_rule(text: str, table: Table, words: Sequence[Y.Word], raw: str = "") -> 
             raise ValueError(f"{table.name} has no column of numbers")
         doc["y"] = y[: D.LINES] if kind == "lines" else y[:1]
     doc["x"] = x
-    spans = [(a, b) for a, b in _RANGE.findall(asked) if _there(table, x, a) and _there(table, x, b)]
+    if ask := next((q for c in dict.fromkeys((x, *(doc.get("y") or []))) if (q := D.question(table, c))), ""):
+        raise ValueError(f'{ask}. In words: "with a decimal comma" or "with a decimal point"')
+    pointed, rest = _parted(asked)
+    spans = [(a or b, c) for a, b, c in _RANGE.findall(rest) if _there(table, x, a or b) and _there(table, x, c)]
     if kind == "averages":
         if len(spans) < 2:
             raise ValueError(
@@ -113,22 +128,30 @@ def by_rule(text: str, table: Table, words: Sequence[Y.Word], raw: str = "") -> 
             )
         doc["groups"] = [_group(words, a, b, n) for n, (a, b) in enumerate(spans[:2])]
     else:
-        rest = asked
         if spans:
             doc |= {"from": spans[0][0], "to": spans[0][1]}
-            rest = _RANGE.sub(" ", asked, count=1)
-        marks = [v for v in re.findall(rf"\b{_ONE}\b", rest) if _there(table, x, v)]
-        marks += _extremes(asked, table, doc)
+            rest = _RANGE.sub(" ", rest, count=1)
+        elif (m := _SINCE.search(rest)) and _there(table, x, m[1]):
+            doc["from"] = m[1]
+            rest = _SINCE.sub(" ", rest, count=1)
+        marks = [v for v in re.findall(rf"\b{_ONE}\b", pointed or rest) if _there(table, x, v)]
+        marks += _extremes(pointed or rest, table, doc)
         if marks := list(dict.fromkeys(marks))[: 1 if kind == "globe" else D.MARKS]:
             doc["marks"] = [_on(words, v) for v in marks]
-            order = {id(m): _at(words, m.get("word", "")) for m in doc["marks"]}
-            doc["marks"].sort(key=lambda m: order[id(m)])
+            doc["marks"].sort(key=lambda m: m.get("t", 0.0))
     quoted = re.search(r"[\"\u201c]([^\"\u201d]{2,60})[\"\u201d]", asked)
     what = " and ".join(doc.get("y") or [re.sub(r"\.\w+$", "", table.name).replace("-", " ").replace("_", " ")])
     doc["title"] = quoted[1].strip() if quoted else (what[:1].upper() + what[1:])[: D.TITLE]
     if not source:
         raise ValueError(SAY)
     return doc | {"source": source}
+
+
+def _parted(text: str) -> tuple[str, str]:
+    """What stands behind "mark" or "point out", to the end of that wish, and the rest: "mark 1998 and 2024" is no stretch."""
+    pointed = re.findall(rf"\b(?:{_POINT})\b([^;\n]*?)(?=[;\n]|{_NEXT}|\.\s|\.?$)", text, re.IGNORECASE)
+    rest = re.sub(rf"\b(?:{_POINT})\b[^;\n]*?(?=[;\n]|{_NEXT}|\.\s|\.?$)", " ; ", text, flags=re.IGNORECASE)
+    return " ; ".join(pointed), rest
 
 
 def _there(table: Table, x: str, value: str) -> bool:
@@ -139,7 +162,11 @@ def _extremes(text: str, table: Table, doc: dict) -> list[str]:
     """The rows "the highest" and "the lowest" and "the last" name."""
     if not (y := doc.get("y") or []) or doc["kind"] == "record":
         return []
-    rows = [(v, r) for r in range(len(table.rows)) if (v := table.number(r, y[0])) is not None]
+    try:  # of the rows that are shown, in their order
+        s = D.resolve({k: v for k, v in doc.items() if k != "marks"} | {"title": "", "source": ""}, table)
+    except ValueError:
+        return []
+    rows = [(v, r) for r in s.rows if (v := table.number(r, y[0])) is not None]
     out = []
     for words, pick in (
         (r"highest|warmest|hottest|largest|strongest|most|maximum|peak", max),
@@ -157,11 +184,16 @@ def _at(words: Sequence[Y.Word], word: str) -> int:
 
 
 def _on(words: Sequence[Y.Word], x: str, share: float = 0.72) -> dict:
-    """A row that is pointed out: on the word that says it, else late in the words."""
+    """A row that is pointed out: on the word that says it, else late in the words, and early enough to be read when
+    something else needs the frame right after them."""
     out: dict[str, Any] = {"x": x}
     if words:
         i = _at(words, said_on(words, day_of(x)) or "")
-        i = i if i < len(words) else min(len(words) - 1, int(share * len(words)))
+        if i >= len(words):
+            i = min(len(words) - 1, int(share * len(words)))
+            soon, late = words[0].t0 + BEFORE_S, words[-1].t1 - AFTER_S
+            while i > 1 and words[i].t0 > late and words[i - 1].t0 > soon:
+                i -= 1
         out |= {"word": words[i].text, "t": words[i].t0}
     return out
 
@@ -200,9 +232,11 @@ def write(cfg: dict[str, Any] | None, text: str, table: Table, words: Sequence[Y
     def finished(data: dict) -> dict:
         got = json.loads(json.dumps(data))
         got.pop("sha256", None)
-        return _times({**got, "file": table.name, "source": start["source"]}, words)
+        got.pop("decimal", None)  # how the file is written is not a model's to say either
+        kept = {k: start[k] for k in ("source", "decimal") if k in start}
+        return _times({**got, "file": table.name, **kept}, words)
 
-    about = {k: v for k, v in table.about().items() if k in ("columns", "rows", "first")}
+    about = {k: v for k, v in table.told(start.get("decimal")).about().items() if k in ("columns", "rows", "first")}
     said = " ".join(w.text for w in words)
     user = (
         f"Request: {text}\n\nWords said while it is shown: {said}\n\nTable: {json.dumps(about, ensure_ascii=False)}\n\n"
