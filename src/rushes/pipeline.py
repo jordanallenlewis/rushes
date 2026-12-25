@@ -1041,6 +1041,10 @@ def state_path(ctx: Ctx) -> Path:
     return ctx.outdir / "state.json"
 
 
+def _is_list(v: Any) -> bool:
+    return isinstance(v, list)
+
+
 def load_state(ctx: Ctx) -> dict:
     p = state_path(ctx)
     fresh = {
@@ -1064,9 +1068,14 @@ def load_state(ctx: Ctx) -> dict:
             st = jload(p)
         except ValueError:
             st = None
-        good = isinstance(st, dict) and isinstance(st.get("stages", {}), dict)
-        if not good or not all(isinstance(r, dict) for r in st.get("stages", {}).values()):
-            return {**fresh, "notes": ["state.json was damaged: every stage re-runs"]}
+        table = lambda v: isinstance(v, dict) and all(isinstance(r, dict) for r in v.values())  # noqa: E731
+        if not isinstance(st, dict) or not table(st.get("stages", {})):
+            with contextlib.suppress(OSError):  # the first write goes over it
+                shutil.copyfile(p, p.with_name("state.damaged.json"))
+            return {**fresh, "notes": ["state.json was damaged (now state.damaged.json): every stage re-runs"]}
+        for k, fits in (("files", table), ("history", _is_list), ("notes", _is_list)):
+            if k in st and not fits(st[k]):
+                st[k] = fresh[k]
     # integer 2 was written by the first v0.2 builds (same layout); anything else: cache keys changed, every stage
     # re-runs (DESIGN 19, old run folders)
     if st.get("schema") not in (STATE_SCHEMA, 2):
@@ -1421,11 +1430,13 @@ def run(ctx: Ctx, start: str | None = None, stop: str | None = None, force: bool
             ctx._shared.pop("qa_heal", None)
             ctx._shared.pop("said_older", None)
             ctx._shared["ran"] = set()
-            was_finished = _open_edit().ended(ctx.outdir)
             _open_edit().begin(ctx, load_stages())
-            ok = _run_and_repair(ctx, start, stop, force, only, names)
-            if ok and _edit_is_over(ctx, names, was_finished):
-                _open_edit().end(ctx)
+            ok = False
+            try:
+                ok = _run_and_repair(ctx, start, stop, force, only, names)
+            finally:  # also after Ctrl-C: what it made until then is made
+                if _edit_is_over(ctx, names, ok):
+                    _open_edit().end(ctx)
             return ok
     finally:
         _release_when_done(lock, [ctx])
@@ -1433,14 +1444,14 @@ def run(ctx: Ctx, start: str | None = None, stop: str | None = None, force: bool
             importlib.import_module(".edit_log", __package__).settle(ctx.take)  # reader when another run still holds it
 
 
-def _edit_is_over(ctx: Ctx, names: list[str], was_finished: bool) -> bool:
-    """The video is finished: this run did every step, or those it left out stand as well. A finished video stays so when
-    a part of it was made again and nothing outside the run uses that part, whatever version made the rest."""
-    kept, skip = importlib.import_module(".kept", __package__), ctx.p("stages.skip") or []
-    stages = load_stages()
-    if was_finished:
-        ran, graph = ctx._shared["ran"], stage_graph(ctx.profile, stages)
-        return not any(graph.get(n, set()) & ran for n in stages if n not in names and n not in skip)
+def _edit_is_over(ctx: Ctx, names: list[str], ok: bool) -> bool:
+    """The video is finished: this run did every step, or those it left out stand as well. One that was finished before is
+    so again once nothing is behind the part that was made again, whatever version made the rest."""
+    stages, skip = load_stages(), ctx.p("stages.skip") or []
+    again = _open_edit().after(ctx, names, ok, stage_graph(ctx.profile, stages))
+    if again is not None or not ok:
+        return bool(again)
+    kept = importlib.import_module(".kept", __package__)
     return all(n in names or n in skip or kept.finished(ctx, st) for n, st in stages.items())
 
 

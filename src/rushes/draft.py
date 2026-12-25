@@ -27,7 +27,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
-from . import overlays
+from . import open_edit, overlays
 from .artifacts import read_artifact, write_artifact
 from .caption_band import reserved
 from .contract import ERROR_KINDS, RushesError
@@ -35,7 +35,7 @@ from .draft_held import DIR, HELD, draft_dir
 from .fonts import BOLD, REGULAR, covering_font
 from .hardware import EncoderChoice
 from .media import audio_streams, count_frames, output_colour, probe, video_stream
-from .pipeline import Ctx, StageFailed, _edits_lock, _file_id, _run, load_state, run_lock, state_path
+from .pipeline import Ctx, StageFailed, _edits_lock, _file_id, _run, load_stages, load_state, run_lock, state_path
 from .profiles import Profile
 from .util import jsave, log, now, put_in_place
 
@@ -375,6 +375,8 @@ def run_draft(ctx: Ctx, height: int = DEFAULT_HEIGHT, force: bool = False, *, re
         for stale in (VIDEO, RECORD, "qa.json"):  # a failed draft leaves no older proxy (or its record) behind as if current
             (dctx.outdir / stale).unlink(missing_ok=True)
         t, c = time.perf_counter(), cpu_seconds()
+        if not open_edit.ended(ctx.outdir):  # what a draft makes for the edit itself is kept through an update as well
+            open_edit.begin(sctx, load_stages())
         ok = _run(sctx, None, None, force, list(SHARED_STAGES))
         ctx.failed = sctx.failed
         if not ok:

@@ -46,6 +46,7 @@ import importlib
 import inspect
 import io
 import json
+import shutil
 import textwrap
 import tokenize
 import types
@@ -96,6 +97,7 @@ def read(outdir: Path) -> dict:
         "defaults": table("defaults", lambda v: isinstance(v, dict)),
         "deps": table("deps", _texts),
         "chosen": doc["chosen"] if _texts(doc.get("chosen")) else [],
+        "behind": doc["behind"] if _texts(doc.get("behind")) else None,
         "builds": [b for b in doc["builds"] if _build(b)] if isinstance(doc.get("builds"), list) else [],
     }
 
@@ -118,12 +120,12 @@ def _finished(stages: dict[str, dict]) -> bool:
     return names[-1] in stages and all(stages[n].get("status") in ("done", "skipped") for n in names if n in stages)
 
 
-def _unreadable(outdir: Path) -> bool:
-    """There is a record of an open edit that does not say what it was."""
+def _unreadable(outdir: Path, stages: dict[str, dict]) -> bool:
+    """There is a record of an open edit that does not say what it was, or there has been one."""
     try:
         doc = jload(outdir / FILE)
     except FileNotFoundError:
-        return False
+        return any(r.get("made_of") for r in stages.values())
     except (OSError, ValueError):
         return True
     return not isinstance(doc, dict) or doc.get("schema") != SCHEMA
@@ -281,7 +283,7 @@ def why_again(ctx: Ctx, st: Stage, record: dict, tool: str | None) -> str | None
 # ------------------------------------------------------------------------------------------------------ begin and end
 def begin(ctx: Ctx, stages: dict[str, Stage]) -> None:
     """A run starts: go on with the open edit, or open one."""
-    doc = read(ctx.outdir)
+    doc, was_finished = read(ctx.outdir), ended(ctx.outdir)
     codes = {n: cache.code_fingerprint(st.module or "rushes.pipeline") for n, st in stages.items()}
     build = {"version": __version__, "codes": codes, "settings": sorted(ctx.profile.values), "layers": _layers(ctx.profile)}
     builds = [b for b in doc.get("builds") or [] if b != build]
@@ -298,8 +300,29 @@ def begin(ctx: Ctx, stages: dict[str, Stage]) -> None:
         "chosen": sorted(k for k in ctx.profile.values if layer(ctx.profile.source.get(k)) is None),
         "deps": {n: sorted(d) for n, d in graph.items()},
         "builds": [*builds, build],
+        # of a video that was finished: the steps that do not follow yet from those made again since
+        "behind": [] if was_finished else doc.get("behind"),
     }  # fmt: skip
     _write(ctx.outdir, doc)
+
+
+def after(ctx: Ctx, names: list[str], ok: bool, graph: dict[str, set[str]]) -> bool | None:
+    """A run of the steps ``names`` ended, ``ok`` or not. Whether a video that was finished is finished again: a part of it
+    was made again, and nothing is left that uses that part as it was. None: it was not finished before."""
+    doc = read(ctx.outdir)
+    if doc.get("behind") is None:
+        return None
+    ran, behind = ctx._shared["ran"], set(doc["behind"])
+    for _ in graph:  # as deep as the graph can be
+        behind |= {n for n, needs in graph.items() if needs & (ran | behind)}
+    try:
+        stages = records(ctx.outdir)
+    except (OSError, ValueError):
+        stages = {}
+    behind -= set(names) if ok else {n for n in ran if (stages.get(n) or {}).get("status") == "done"}
+    behind |= {n for n in ran if not ok and (stages.get(n) or {}).get("status") != "done"}
+    _write(ctx.outdir, {**doc, "behind": sorted(behind)})
+    return ok and not behind
 
 
 def end(ctx: Ctx) -> None:
@@ -311,7 +334,7 @@ def end(ctx: Ctx) -> None:
 def ended(outdir: Path) -> bool:
     """Whether the edit of a run folder was finished when it was last worked on."""
     try:
-        return not read(outdir) and not _unreadable(outdir) and _finished(records(outdir))
+        return not read(outdir) and not _unreadable(outdir, {}) and _finished(records(outdir))
     except (OSError, ValueError):
         return False
 
@@ -458,8 +481,8 @@ def open_edits(root: Path) -> list[dict]:
             if doc := read(run):
                 kept = _standing(run, finished, doc)
                 if any(not r.get("made_of") for r in finished.values()) and not doc["deps"]:
-                    doc |= _follows(run)
-            elif _unreadable(run) and not _finished(stages):
+                    doc |= _follows(run, (run / "state.json").stat().st_mtime_ns)
+            elif not _finished(stages) and _unreadable(run, stages):
                 kept, doc = set(finished), {"unreadable": True}
             else:
                 continue
@@ -487,15 +510,37 @@ def _profile(run: Path) -> Profile:
     return Profile(name=str(state.get("profile") or run.name), path=run / "state.json", values=state["profile_values"])
 
 
-def _follows(run: Path) -> dict:
-    """``deps`` and ``chosen`` of a project from before the record. Which values somebody chose was not noted: each that is
-    not the one of ``base`` may be."""
+@functools.cache
+def _base() -> dict[str, Any]:
     from .profiles import load  # noqa: PLC0415
 
-    prof, base = _profile(run), load("base").values
+    return load("base").values
+
+
+@functools.lru_cache(maxsize=4096)
+def _follows(run: Path, mtime_ns: int) -> dict:  # noqa: ARG001 - a newer file is asked anew
+    """``deps`` and ``chosen`` of a project from before the record. Which values somebody chose was not noted: each that is
+    not the one of ``base`` may be."""
+    prof, base = _profile(run), _base()
     graph = importlib.import_module("rushes.pipeline").stage_graph(prof)
     chosen = sorted(k for k, v in prof.values.items() if k not in base or base[k] != v)
     return {"deps": {n: sorted(d) for n, d in graph.items()}, "chosen": chosen}
+
+
+_TOOLS: dict[str, tuple] = {}
+
+
+def _tool_now(tool: str | None) -> str | None:
+    """The version of a program now. ``tool_fingerprint`` asks once per process, and the studio runs for days."""
+    ask = importlib.import_module("rushes.pipeline").tool_fingerprint
+    if tool and hasattr(ask, "cache_clear"):
+        where = Path(shutil.which(tool) or tool)
+        stat = where.stat() if where.exists() else None
+        file = (str(where.resolve()), stat and (stat.st_mtime_ns, stat.st_size))
+        if _TOOLS.get(tool) != file:
+            ask.cache_clear()
+            _TOOLS[tool] = file
+    return ask(tool)
 
 
 def _standing(run: Path, finished: dict[str, dict], doc: dict) -> set[str]:
@@ -506,7 +551,7 @@ def _standing(run: Path, finished: dict[str, dict], doc: dict) -> set[str]:
     for n, r in finished.items():
         if made := made_from(r):
             code = cache.code_fingerprint(stages[n].module or "rushes.pipeline")
-            same = made["tool"] == pipeline.tool_fingerprint(stages[n].tool)
+            same = made["tool"] == _tool_now(stages[n].tool)
             if same and (made["code"] == code or any(True for _ in _makers(n, r, doc))):
                 kept.add(n)
         elif not r.get("made_of") and any(True for _ in _makers(n, r, doc)):

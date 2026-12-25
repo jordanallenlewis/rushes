@@ -353,6 +353,39 @@ def test_a_finished_video_stays_finished_after_a_part_was_made_again(desk, how):
     assert not open_edit.read(desk.take / "_rushes/t") and open_edit.open_edits(desk.take.parent) == []
 
 
+def test_a_finished_video_is_finished_again_after_a_second_try(desk):
+    desk.values["review.signoff"] = False
+    desk.go()
+    desk.update()
+    desk.fail = {"render"}
+    assert desk.go(start="captions") == ["captions", "render"] and not desk.ok
+    desk.fail = set()
+    assert open_edit.open_edits(desk.take.parent), "the video is behind its captions"
+    assert desk.go(start="captions") == ["render"] and desk.ok
+    assert open_edit.open_edits(desk.take.parent) == []
+
+
+def test_a_finished_video_is_finished_again_after_its_signoffs(desk):
+    desk.begin()
+    desk.sign(*signoff.ORDER)
+    desk.go()
+    desk.update()
+    assert desk.go(start="captions") == ["captions"] and not desk.ok
+    desk.sign(*signoff.ORDER)
+    assert desk.go(start="captions") == ["render"] and desk.ok
+    assert open_edit.open_edits(desk.take.parent) == []
+
+
+def test_steps_behind_one_made_later_keep_the_edit_open(desk):
+    """Each run did its part, in the wrong order: captions follow a cut that is not there any more."""
+    desk.values["review.signoff"] = False
+    desk.go()
+    desk.update()
+    run(desk.ctx(), stop="cut")
+    assert desk.go(start="captions") and desk.ok
+    assert open_edit.read(desk.take / "_rushes/t")["behind"] == ["matte"]
+
+
 def test_a_part_that_leaves_the_rest_behind_opens_the_edit(desk):
     desk.values["review.signoff"] = False
     desk.go()
@@ -428,6 +461,16 @@ def test_a_run_goes_on_from_a_damaged_state(desk, bad):
     desk.begin()
     (desk.take / "_rushes/t/state.json").write_text(bad)
     assert desk.go() == ["captions", "cut", "matte"]
+    assert (desk.take / "_rushes/t/state.damaged.json").read_text() == bad, "what was there is kept"
+
+
+@pytest.mark.parametrize("bad", [{"files": 1}, {"files": [1]}, {"files": {"work/cut.json": 1}}, {"history": None}, {"notes": 3}])
+def test_a_damaged_part_of_the_state_stops_no_run(desk, bad):
+    desk.begin()
+    file = desk.take / "_rushes/t/state.json"
+    file.write_text(json.dumps(json.loads(file.read_text()) | bad))
+    desk.go()
+    assert load_state(desk.ctx())["stages"]["captions"]["status"] == "done"
 
 
 BAD_STATES = ["", "[]", '{"stages": []}', '{"stages": {"cut": 1}}', '{"stages": {"cut": {"status": "done", "engines": 4}}}', "{}"]
@@ -532,6 +575,34 @@ def test_a_record_that_cannot_be_read_is_not_nothing(desk):
     (desk.take / "_rushes/t" / open_edit.FILE).write_text("{")
     got = open_edit.before_update(desk.take.parent, published(desk))
     assert got["say"] == "This update may make the finished steps of “take” again."
+
+
+def test_a_record_that_is_gone_is_not_nothing(desk):
+    desk.begin()
+    (desk.take / "_rushes/t" / open_edit.FILE).unlink()
+    assert open_edit.before_update(desk.take.parent, published(desk))["say"]
+
+
+def test_the_studio_notices_another_ffmpeg(desk, monkeypatch, tmp_path):
+    """It runs for days, and every edit is a process of its own."""
+    program = tmp_path / "bin" / "ffmpeg"
+    program.parent.mkdir()
+    monkeypatch.setenv("PATH", f"{program.parent}{os.pathsep}{os.environ['PATH']}")
+
+    def install(version):
+        program.write_text(f"#!/bin/sh\necho ffmpeg version {version} >&2\n")
+        program.chmod(0o755)
+        os.utime(program, (version, version))
+
+    install(7)
+    pipeline.tool_fingerprint.cache_clear()
+    desk.stages["matte"].tool = "ffmpeg"
+    desk.begin()
+    done = lambda: open_edit.open_edits(desk.take.parent)[0]["done"]  # noqa: E731
+    assert "matte" in done()
+    install(8)
+    assert "matte" not in done()
+    pipeline.tool_fingerprint.cache_clear()
 
 
 def test_the_edits_of_an_edit_kept_elsewhere_count(desk, tmp_path):

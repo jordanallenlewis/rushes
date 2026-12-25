@@ -156,6 +156,9 @@ pub fn asked(app: &AppHandle, url: &Url) {
                 updates
                     .anyway
                     .store(ask == Ask::InstallNow, Ordering::SeqCst);
+                if ask == Ask::InstallNow && updates.installing.load(Ordering::SeqCst) {
+                    wait_no_longer(&app);
+                }
                 install_when_idle(&app);
             }
             Ask::Stop | Ask::Later => {
@@ -315,9 +318,15 @@ fn wait_no_longer(app: &AppHandle) {
 /// Let the update wait for the edits that would lose finished steps, or, when the user said so (`anyway`), for none. The
 /// page asks the same, but it may be from before an edit that began since. Without an answer nothing is installed.
 fn edits_first(app: &AppHandle) -> bool {
-    let anyway = app.state::<Updates>().anyway.load(Ordering::SeqCst);
-    let said = app.state::<Shared>().edits(steps_found(app), Some(!anyway));
-    let settled = said.is_some_and(|e| anyway || e.waits);
+    let anyway = || app.state::<Updates>().anyway.load(Ordering::SeqCst);
+    let ask = |anyway: bool| app.state::<Shared>().edits(steps_found(app), Some(!anyway));
+    let mut asked = anyway();
+    let mut said = ask(asked);
+    while asked != anyway() {
+        asked = !asked; // the user chose otherwise while the engine answered
+        said = ask(asked);
+    }
+    let settled = said.is_some_and(|e| asked || e.waits);
     if !settled {
         failed(app, "install", updates::NOT_ASKED);
     }
