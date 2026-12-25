@@ -12,7 +12,7 @@ import importlib.util
 import json
 import os
 import shutil
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
 
@@ -86,7 +86,7 @@ def machine(cfg: Cfg, section: Callable[[str], dict] | None = None) -> Ready:
         ),
         "BiRefNet portrait": (have_ort and PORTRAIT in fetched, f"rushes models fetch {PORTRAIT}" if have_ort else INSTALL),
         "a local scene model": gen("flux2", how="rushes tools install best (requires a compatible GPU, docs/generate.md)"),
-        "a video generator": gen("wangp", how="run WanGP and set generate.enabled = true (docs/how-to/wangp.md)"),
+        "a video generator": makes("video-clip", "run WanGP and set generate.enabled = true (docs/how-to/wangp.md)"),
         "a music generator": makes("music", "set up a service that makes music (docs/generate.md)"),
         "an image service": makes("image", "set up an image service (docs/generate.md)"),
         "the chosen encoder": (True, "rushes doctor shows which encoders work"),
@@ -116,7 +116,19 @@ def _row(job: str, best: str, used: str | None, status: str, why: str = "", fix:
     return {"job": job, "best": best, "used": used, "status": status, "why": crashed.plain(why), "fix": fix}
 
 
+AGAIN = "check that the service answers, then run the step again with --force"
+
+
 NOT_ALLOWED = {"ready": False}  # a rule of this edit said no: told, and never a tool that failed
+
+
+def _stand_in(job: str, best: str, used: str, made: Iterable[dict]) -> dict | None:
+    """The row for a job in which something was made before for another size, length or model; None when nothing was."""
+    old = [m for m in made if m.get("stand_in")]
+    if not old:
+        return None
+    failed = [m for m in old if not m.get("refused")]
+    return _row(job, best, used, "fallback", str((failed or old)[0]["stand_in"]), AGAIN) | ({} if failed else NOT_ALLOWED)
 
 
 def _generation_off(cfg: Cfg) -> str:
@@ -430,6 +442,9 @@ def _broll(outdir: Path, cfg: Cfg, ready: Ready) -> dict:
         made = {n: i["generated"] for n, i in ingested.items() if i.get("generated")}
     missing = set(asked) - made.keys()
     if not missing:
+        used = ", ".join(sorted({made[n].get("provider") or best for n in asked}))
+        if row := _stand_in(job, best, used, (made[n] for n in asked)):
+            return row
         versions = sorted({made[n]["version"] for n in asked if made[n].get("version")})
         return _row(job, best, ", ".join(sorted({made[n].get("provider") or best for n in asked})), "best") | {
             "version": ", ".join(versions) or None
@@ -540,6 +555,8 @@ def _music(outdir: Path, cfg: Cfg, ready: Ready) -> dict:
         return _row(
             job, best, None, "fallback", "the mix with the music did not reach the master", "re-run audio, sfx and render"
         )
+    if row := _stand_in(job, best, str(made["provider"]), [made]):
+        return row
     return _row(job, best, str(made["provider"]), "best") | {"version": made.get("version")}
 
 
@@ -560,6 +577,8 @@ def _pictures(outdir: Path, cfg: Cfg, ready: Ready) -> dict:
     if not any(s.get("pictures") for s in scenes):
         return _row(job, best, None, "idle", str(scenes[0].get("style_why")))
     who = {(str(p.get("provider") or best), str(p.get("version") or "")) for s in scenes for p in s.get("pictures") or []}
+    if row := _stand_in(job, best, ", ".join(sorted({w for w, _ in who})), (p for s in scenes for p in s.get("pictures") or [])):
+        return row
     return _row(job, best, ", ".join(sorted({w for w, _ in who})), "best") | {
         "version": ", ".join(sorted({v for _, v in who if v})) or None
     }
@@ -647,6 +666,8 @@ def thumbnail_row(outdir: Path, cfg: Cfg, ready: Ready) -> dict:
         scenes = [scene for item in doc["items"] for scene in (item.get("staged") or {}).get("scenes", {}).values()]
         names = sorted({s["provider"] for s in scenes if s.get("provider")})
         versions = sorted({s["version"] for s in scenes if s.get("version")})
+        if row := _stand_in(job, best, ", ".join(names) or "staged scenes", scenes):
+            return row
         return _row(job, best, ", ".join(names) or "staged scenes", "best") | {"version": ", ".join(versions) or None}
     ok, how = ready[best]
     why = str(staged.get("reason") or "staged scenes did not run")
@@ -718,7 +739,6 @@ def requests(cfg: Cfg, *, after_qa: bool = True) -> list[tuple[str, str, str]]:
     generation = not _generation_off(cfg)
     if (
         generation
-        and cfg("generate.provider", "auto") in ("auto", "local:wangp")
         and cfg("broll.enabled", True)
         and any((i or {}).get("generate") for i in (cfg("broll.inserts", {}) or {}).values())
     ):

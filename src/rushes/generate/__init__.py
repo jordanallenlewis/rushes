@@ -59,6 +59,12 @@ class GenResult:
     seed: int | None
     version: str | None = None
     refused: str = ""  # why this edit may not have it made (a rule, never a tool that failed)
+    stand_in: str = ""  # why this is one made before for another size, length or model, and not what was asked for
+
+    @property
+    def stands_in(self) -> dict[str, Any]:
+        """What a step records of a stand-in; ``refused`` when a rule kept the right one from being made. Else nothing."""
+        return {"stand_in": self.stand_in, **({"refused": True} if self.refused else {})} if self.stand_in else {}
 
 
 def plate_prompt(
@@ -455,28 +461,41 @@ def makers(capability: Capability, settings: dict[str, Any] | None = None) -> li
     ]
 
 
+def _asked_settings(settings: dict[str, Any]) -> dict[str, Any]:
+    """The settings that shape what is made, without where it is made or how long to wait. Kept with the file."""
+    where = ("endpoint", "base_url_env", "api_key_env", "timeout_s", "send_frames", "accel")
+    return json.loads(json.dumps({k: v for k, v in _public_settings(settings).items() if k not in where}, default=str))
+
+
 def _made_before(
     folder: Path, suffix: str, asked: dict[str, Any], like: dict[str, Any], exact: bool = True
-) -> dict[str, Any] | None:
-    """The record of what was made in ``folder`` for ``asked`` and ``like`` (its size, length): the newest. Not ``exact``:
-    the one most like it. That is for the end, when no service can make the right one. A service that is gone cannot name its address or version any more, so its key is unknown; what it made was
-    finished and perhaps paid for, and is used again."""
+) -> list[dict[str, Any]]:
+    """The records of what was made in ``folder`` for ``asked`` and ``like`` (size, length, model), the newest first. Not
+    ``exact``: every one, the most like it first. That is for the end, when no service can make the right one. A service
+    that is gone cannot name its address or version any more, so its key is unknown; what it made was finished and perhaps
+    paid for, and is used again."""
     rows = []
     for side in folder.glob(f"*{suffix}.json"):
         try:
             data, file = json.loads(side.read_text(encoding="utf-8")), side.with_suffix("")
-            if data.get("generated") is True and all(data.get(k) == v for k, v in asked.items()) and file.stat().st_size:
-                same = sum(data.get(k) == v for k, v in like.items())
+            whole = data.get("generated") is True and data.get("provider") and data.get("cache_key")
+            if whole and all(data.get(k) == v for k, v in asked.items()) and file.stat().st_size:
+                same = sum(data.get(k, v) == v for k, v in like.items())  # an older record does not know its settings
                 if exact and same < len(like):
                     continue
                 rows.append((same, file.stat().st_mtime_ns, str(file), data | {"file": file}))
         except (OSError, ValueError, AttributeError):
             continue
-    return max(rows, key=lambda row: row[:3])[3] if rows else None
+    return [row[3] for row in sorted(rows, key=lambda row: row[:3], reverse=True)]
 
 
 def _reused(provider: Provider) -> str:
-    return f"{provider.id} is not used this time; what it made for this before is used again"
+    return f"{provider.id} could not make it this time; what it made for this before is used again"
+
+
+def _stand_in(hit: GenResult, provider: Provider) -> GenResult:
+    hit.stand_in = f"{provider.id} could not make it; one it made before, for another size, length or model, is used"
+    return hit
 
 
 def _why(error: BaseException) -> str:
@@ -572,34 +591,39 @@ def image(
         if hit := _cached(output, safe_prompt, seed, notices, ctx):
             return hit
 
+        asked_settings = _asked_settings(attempt_settings)
+
         def before(  # noqa: ANN202
             exact: bool = True,
             chosen: Provider = provider,
             target: Path = output,
             key: str = digest,
             refs: Any = refs_for_provider,
+            wanted: Any = asked_settings,
         ):
             if chosen.kind == ProviderKind.NONE:
                 return None
             asked = {"capability": "image", "prompt": safe_prompt, "negative": negative, "seed": seed}
             asked["refs"] = [_hash_file(path) for path in refs]
-            made = _made_before(target.parent, ".png", asked, {"size": [width, height]}, exact)
-            if made is None:
-                return None
-            file = made.pop("file")
-            if made.get("size") != [width, height]:  # the video has another size now
-                try:
-                    _normalise_image(file, target, (width, height))
-                except RuntimeError:
-                    return None
-                asset = _relative_asset(target, root)
-                _write_metadata(target, made | {"size": [width, height], "resized": True, "cache_key": key, "asset": asset})
-                file = target
-            return _cached(file, safe_prompt, seed, [*notices, _reused(chosen)], ctx)
+            for made in _made_before(target.parent, ".png", asked, {"size": [width, height], "asked_settings": wanted}, exact):
+                file = made.pop("file")
+                if made.get("size") != [width, height]:  # the video has another size now
+                    fitted = target.with_name(f"{key}-fitted.png")
+                    try:
+                        _normalise_image(file, fitted, (width, height))
+                    except RuntimeError:
+                        continue
+                    more = {"resized": True, "cache_key": key, "asset": _relative_asset(fitted, root), "fitted": True}
+                    _write_metadata(fitted, made | more | {"size": [width, height]})
+                    file = fitted
+                if hit := _cached(file, safe_prompt, seed, [*notices, _reused(chosen)], ctx):
+                    return hit if exact and not made.get("fitted") else _stand_in(hit, chosen)
+            return None
 
         if provider.kind == ProviderKind.NONE:
             for ask in similar:
                 if hit := ask(False):
+                    hit.refused = "" if failed else refused
                     return hit
         similar.append(before)
         if (spent and provider.kind != ProviderKind.NONE) or not provider.available(attempt_settings):
@@ -639,6 +663,7 @@ def image(
                 "resized": resized,
                 "refs": [_hash_file(path) for path in refs_for_provider],
                 "cache_key": digest,
+                "asked_settings": asked_settings,
                 "asset": _relative_asset(generated.path, root),
             }
             metadata_notices = _write_metadata(generated.path, metadata)
@@ -783,10 +808,17 @@ def _generate_media(
         if hit := _cached_media(output, prompt, seed, notices, ctx):
             return hit
 
-        def before(exact: bool = True, chosen: Provider = provider, folder: Path = output.parent):  # noqa: ANN202
+        asked_settings = _asked_settings(attempt_settings)
+
+        def before(  # noqa: ANN202
+            exact: bool = True, chosen: Provider = provider, folder: Path = output.parent, wanted: Any = asked_settings
+        ):
             like = {"requested_duration_s": round(float(duration_s), 3), "size": list(size), "options": options, "seed": seed}
-            made = _made_before(folder, suffix, {"capability": capability.value, "prompt": prompt}, like, exact)
-            return made and _cached_media(made["file"], prompt, seed, [*notices, _reused(chosen)], ctx)
+            like["asked_settings"] = wanted
+            for made in _made_before(folder, suffix, {"capability": capability.value, "prompt": prompt}, like, exact):
+                if hit := _cached_media(made["file"], prompt, seed, [*notices, _reused(chosen)], ctx):
+                    return hit if exact else _stand_in(hit, chosen)
+            return None
 
         similar.append(before)
         if spent or not provider.available(attempt_settings):
@@ -829,6 +861,7 @@ def _generate_media(
                 "requested_duration_s": round(float(duration_s), 3),
                 "licence": provider.output_licence or f"the terms of {provider.id}",
                 "cache_key": digest,
+                "asked_settings": asked_settings,
                 "asset": _relative_asset(output, root),
             }
             metadata_notices: list[str] = []
@@ -861,6 +894,7 @@ def _generate_media(
                 failed = True
     for ask in similar:
         if hit := ask(False):
+            hit.refused = "" if failed else refused
             return hit
     notices.append(f"{spent}; nothing generated" if spent else f"no {capability.value} provider could produce it")
     return GenResult(None, "none", None, False, notices, prompt, seed, refused="" if failed else refused)
@@ -1080,10 +1114,11 @@ def sound(
 
         def before(maker: Provider = chosen, folder: Path = output.parent, manner: str = attempt["character"]):  # noqa: ANN202
             asked = {"capability": "sfx", "prompt": prompt, "sample_rate": sr, "length_s": round(n / sr, 6)}
-            made = _made_before(folder, ".wav", asked | {"character": manner, "seed": seed}, {})
-            hit = made and _cached_sound(made["file"], n, ctx)
             told = [*notices, _reused(maker)]
-            return hit and SoundResult(made["file"], maker.id, hit.get("model"), True, told, prompt, seed, n / sr, hit)
+            for made in _made_before(folder, ".wav", asked | {"character": manner, "seed": seed}, {}):
+                if hit := _cached_sound(made["file"], n, ctx):
+                    return SoundResult(made["file"], maker.id, hit.get("model"), True, told, prompt, seed, n / sr, hit)
+            return None
 
         if not there:
             if made := before():

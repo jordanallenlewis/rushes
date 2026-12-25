@@ -682,6 +682,7 @@ def generated_bed(ctx: Ctx, A: dict, rep: dict) -> Path | None:
         return None
     rep["generated_music"] = {
         "generated": True, "provider": res.provider, "version": res.version, "model": res.model, "prompt": res.prompt,
+        **res.stands_in,
     }  # fmt: skip
     return res.path
 

@@ -425,3 +425,150 @@ def test_a_service_that_is_there_makes_the_right_length_first(ctx_factory, tmp_p
         assert generate.video_clip("waves", (320, 180), 2.0, cache_dir=tmp_path, ctx=ctx).provider == maker.id
     finally:
         generate.unregister(other.id)
+
+
+# -------------------------------------------------------------------------------------- what stands in is never hidden
+@needs_ffmpeg
+@pytest.mark.parametrize("gone", ["crash", "away", "limit"])
+def test_an_older_one_of_another_length_is_used_and_named(ctx_factory, maker, gone):
+    """Better than nothing, and never told as if it were what was asked for. Only a service that broke fails the check."""
+    maker.refuse = False
+    asks = {"audio.music_generate": "calm piano", "generate.enabled": True, "generate.max_per_run": 1}
+    asks |= {"broll.inserts": {"sea": CLIP}}
+    ctx = ctx_factory(**asks)
+    ctx.work.mkdir(parents=True, exist_ok=True)
+    generate.music("calm piano", 2.0, ctx=ctx)
+    ctx._shared.clear()
+    generate.video_clip("waves", (640, 360), 1.0, ctx=ctx, cache_dir=ctx.work / ingest.GENERATED_DIR)
+    ctx._shared.clear()
+    if gone == "limit":
+        ctx._shared["generate_count"] = 1
+    maker.there = gone != "away"
+    maker.generate = lambda _request: (_ for _ in ()).throw(RuntimeError("HTTP 500"))
+    assert _music(ctx) and _insert(ctx, CLIP)
+    r = _checked(ctx)
+    for job in ("generated music", "generated B-roll"):
+        row = _row(r, job)
+        assert row["status"] == "fallback" and row["used"] == maker.id and "made before" in row["why"], row
+        assert [n for n in r.notices if job in n]
+    assert r.gates["first_choice"] is (gone != "crash"), r.info
+
+
+@needs_ffmpeg
+def test_another_model_is_another_result(ctx_factory, tmp_path, maker):
+    maker.refuse = False
+
+    def ask(model):
+        ctx = ctx_factory(**{"generate.enabled": True, "generate.providers": {maker.id: {"model": model}}})
+        return generate.image("a boat", (320, 180), cache_dir=tmp_path, ctx=ctx, prompted=True)
+
+    assert not ask("old").stand_in
+    maker.there = False
+    assert ask("old").cached and not ask("old").stand_in
+    assert ask("new").cached and ask("new").stand_in
+
+
+@needs_ffmpeg
+def test_a_damaged_file_or_record_never_hides_a_good_one(ctx_factory, tmp_path, maker):
+    maker.refuse = False
+    ctx = ctx_factory(**{"generate.enabled": True})
+    good = generate.video_clip("waves", (320, 180), 2.0, cache_dir=tmp_path, ctx=ctx)
+    record = json.loads((side := good.path.with_suffix(".mp4.json")).read_text())
+    for name, doc in (("a", record), ("b", {k: v for k, v in record.items() if k not in ("cache_key", "provider")})):
+        (side.parent / f"{name}.mp4").write_bytes(good.path.read_bytes()[: 200 if name == "a" else None])
+        (side.parent / f"{name}.mp4.json").write_text(json.dumps(doc))
+    maker.there = False
+    changed = ctx_factory(**{"generate.enabled": True, "generate.providers": {maker.id: {"url": "http://one:1"}}})
+    for now in (ctx, changed):
+        assert generate.video_clip("waves", (320, 180), 2.0, cache_dir=tmp_path, ctx=now).path == good.path
+
+
+@pytest.mark.parametrize("ask", [CLIP, STILL], ids=["clip", "still"])
+def test_a_named_service_that_breaks_on_a_clip_fails_the_check(ctx_factory, maker, ask):
+    maker.generate = lambda _request: (_ for _ in ()).throw(RuntimeError("HTTP 500"))
+    for provider in (maker.id, "auto"):
+        asks = {"broll.inserts": {"sea": ask}, "generate.enabled": True, "generate.provider": provider}
+        ctx = ctx_factory(**asks)
+        ctx.work.mkdir(parents=True, exist_ok=True)
+        assert _insert(ctx, ask) is None
+        assert "generated B-roll" in _checked(ctx).info["first_choice"]["jobs"]
+
+
+def test_the_transcript_is_never_emptied_because_its_recogniser_is_gone(ctx_factory, monkeypatch):
+    from rushes.artifacts import read_artifact, write_artifact
+    from rushes.pipeline import run_stage
+    from rushes.stages import transcribe as tr
+    from tests.conftest import heard_voice
+
+    ctx = ctx_factory(**{"transcribe.engine": "auto", "transcribe.language": "en", "transcribe.align": "none"})
+    ctx.work.mkdir(parents=True, exist_ok=True)
+    heard_voice(ctx.w("voice.wav"))
+    write_artifact(
+        ctx.w("ingest.json"), "ingest", {"main": "take.mp4", "duration": 1.0, "width": 640, "height": 360, "fps": 30.0}
+    )
+    here = {"engine": "faster-whisper"}
+    monkeypatch.setattr(tr, "asr_engine", lambda *_a, **_k: here["engine"])
+    rows = [{"w": "hello", "t0": 0.1, "t1": 0.3}, {"w": "ana", "t0": 0.4, "t1": 0.6}]
+    monkeypatch.setattr(tr, "faster_whisper", lambda *_a, **_k: [dict(r) for r in rows])
+    st = load_stages()["transcribe"]
+
+    def words():
+        assert run_stage(ctx, st)
+        return [w["w"] for w in read_artifact(ctx.w("words.json"), "words")]
+
+    assert words() == ["hello", "ana"]
+    here["engine"] = "none"
+    ctx.profile.values["lint.proper"] = {"ana": "Anna"}
+    assert words() == ["hello", "Anna"]
+    assert read_artifact(ctx.w("transcribe.json"), "transcribe")["engine"] == "faster-whisper"
+    heard_voice(ctx.w("voice.wav"), 2.0)  # another recording: those words are not its words
+    assert words() == []
+
+
+def test_a_thumbnail_made_without_the_model_is_made_again_with_it(ctx_factory, monkeypatch):
+    from rushes.engines.ports import EngineError
+
+    ctx = ctx_factory(**{"thumbnails.count": 3})
+    ctx.work.mkdir(parents=True, exist_ok=True)
+    here = {"model": True}
+
+    class Matte:
+        def fingerprint(self):
+            return "f"
+
+    def matte(_ctx):
+        if not here["model"]:
+            raise EngineError("unavailable", "no model")
+        return Matte()
+
+    monkeypatch.setattr(thumbnails, "_cutout_unused", lambda _ctx: None)
+    monkeypatch.setattr(thumbnails, "_cutout_matte", matte)
+    monkeypatch.setattr(thumbnails, "_thumbnail_matte_params", lambda *_a: {})
+    file = thumbnails._matte_fp_file(ctx)
+    made = file.read_text()
+    here["model"] = False
+    assert thumbnails._matte_fp_file(ctx).read_text() == made  # the finished step stands
+    without = thumbnails._matte_fp_file(ctx, keep=False).read_text()  # and one that runs now says what it had
+    assert without != made and thumbnails._matte_fp_file(ctx).read_text() == without
+    here["model"] = True
+    assert thumbnails._matte_fp_file(ctx).read_text() == made
+
+
+@pytest.mark.parametrize(
+    "said, told",
+    [
+        ("cannot copy /srv/a/x.wav to /srv/b/y.wav: disk is full", "cannot copy x.wav to y.wav: disk is full"),
+        ("GET /mcp failed; see /tmp/a/log.txt", "GET /mcp failed; see log.txt"),
+        ("ratio 3 / 4 and 5 / 6 of it", "ratio 3 / 4 and 5 / 6 of it"),
+        ("parsing failed:/srv/Secret Client/m.onnx", "parsing failed:m.onnx"),
+        ("/srv/2024:client/secret/x.mkv: bad", "x.mkv: bad"),
+        ("/srv/Anna's film/x.mkv: bad", "x.mkv: bad"),
+        ("http://127.0.0.1:9/mcp/x is down", "http://127.0.0.1:9/mcp/x is down"),
+        ("open D:\\Films\\a b\\c.mov failed", "open c.mov failed"),
+        ("'graphics/hyperframes' and/or 'x'", "'graphics/hyperframes' and/or 'x'"),
+    ],
+)
+def test_only_the_folders_go(said, told):
+    from rushes import crashed
+
+    assert crashed.plain(said) == told

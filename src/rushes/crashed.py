@@ -12,7 +12,8 @@ _LIBRARY = re.compile(r"([\w.+-]+\.so[\w.]*): cannot open shared object file")
 
 _FOLDER = r"(?:~|[A-Za-z]:|\\\\)?[\\/]"  # how a full path starts: /, ~/, C:\, \\server
 _QUOTED = re.compile(rf"""(['"]){_FOLDER}(?:(?!\1)[^\n])*[\\/]((?:(?!\1)[^\\/\n])*)\1""")
-_BARE = re.compile(rf"""(?<![\w:/\\.~'"-]){_FOLDER}+(?:(?:[^\n'":\\/]|'(?=\w))+[\\/]+)+""")
+_PART = r"""(?:[^\s'":\\/]|[':](?=\w))"""  # spaces only inside a folder name: " and /" is no folder
+_BARE = re.compile(rf"""(?<![\w/\\.~'"-])(?!(?<=:)//){_FOLDER}+(?:{_PART}(?:(?:{_PART}| )*{_PART})?[\\/]+)+""")
 
 
 def why(error: BaseException) -> str:

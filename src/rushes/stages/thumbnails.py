@@ -171,7 +171,8 @@ def _cutout_unused(ctx: Ctx) -> str | None:
 NO_MATTE = "matte unavailable"
 
 
-def _matte_fp_file(ctx: Ctx) -> Path:
+def _matte_fp_file(ctx: Ctx, keep: bool = True) -> Path:
+    """``keep``: a finished step stands without the model. One that runs now records what it has."""
     path = ctx.w(MATTE_FP)
     why = _cutout_unused(ctx)
     if why:
@@ -184,7 +185,7 @@ def _matte_fp_file(ctx: Ctx) -> Path:
         except RushesError as error:
             body = f"{NO_MATTE}: {error.message}\n"
     path.parent.mkdir(parents=True, exist_ok=True)
-    if body.startswith(NO_MATTE) and path.exists() and read_text_shared(path).startswith("{"):
+    if keep and body.startswith(NO_MATTE) and path.exists() and read_text_shared(path).startswith("{"):
         return path  # the model went away: the cut-outs it made are still good
     if not path.exists() or read_text_shared(path) != body:
         path.write_text(body, encoding="utf-8")
@@ -1522,6 +1523,7 @@ def _staged_thumbnails(
                     "seed": result.seed,
                     "prompt": prompt,
                     "generated": True,
+                    **result.stands_in,
                 }
             if len(scenes) == len(panels):
                 origin = concepts.origins[position] if concepts.origins else {"tier": concepts.source, "model": None}
@@ -1825,6 +1827,8 @@ def thumbnails(ctx: Ctx) -> None:
     ctx.events.set_lane("cpu")
     settings = ctx.profile.section("thumbnails")
     count = int(settings["count"])
+    if count > 0:
+        _matte_fp_file(ctx, keep=False)
     work = ctx.w(DIR)
     if work.is_dir():
         for stale in work.glob("candidate-*"):

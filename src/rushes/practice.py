@@ -160,7 +160,7 @@ def opens_on_content(words: list) -> tuple[bool | None, dict]:
 
 
 # "I will see you." says what someone will do; "see you" and "I'll see you in the next one" are goodbyes.
-_ABOUT_SEEING = re.compile(r"(?:i|we)(?:'ll| will| can| could)? see (?:you|ya)(?: (?:all|there|now|again))*")
+_ABOUT_SEEING = re.compile(r"(?:i|we)(?:(?:'ll| will)? see (?:you|ya)| (?:can|could) see (?:you|ya)(?: \w+)*)")
 
 
 def ends_on_thought(words: list) -> tuple[bool | None, dict]:

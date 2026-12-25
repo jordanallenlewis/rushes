@@ -89,6 +89,8 @@ class Picture:
     prompt: str
     sha256: str
     version: str | None = None  # of the service that made it
+    stand_in: str = ""  # why it is not quite the one that was asked for
+    refused: bool = False  # and a rule of this edit is the reason
 
 
 def folder(take: Path) -> Path:
@@ -277,7 +279,7 @@ def make(ctx: Any, root: Path, wanted: Sequence[Need], look: Look, said: str) ->
                 continue
             sha = hashlib.sha256(got.path.read_bytes()).hexdigest()
             file = got.path.resolve().relative_to(root.resolve()).as_posix()
-            return got.path, Picture(n.id, file, got.provider, got.model, got.prompt, sha, got.version)
+            return got.path, Picture(n.id, file, got.provider, got.model, got.prompt, sha, got.version, **got.stands_in)
         raise NoPictures(f"the picture of {n.words!r} was no good twice: {wrong}")
 
     root.mkdir(parents=True, exist_ok=True)
@@ -287,6 +289,8 @@ def make(ctx: Any, root: Path, wanted: Sequence[Need], look: Look, said: str) ->
             pool.submit(contextvars.copy_context().run, one, n, p, style) for n, p in zip(wanted[1:], prompts[1:], strict=True)
         ]
         out = [first, *(j.result()[1] for j in jobs)]
+    if any(p.stand_in for p in out):  # asked again the next time
+        return out
     with atomic_write(root / f"{key_of(wanted, look)}.json") as tmp:
         tmp.write_text(json.dumps({"look": look.name, "pictures": [asdict(p) for p in out]}, indent=1), encoding="utf-8")
     return out

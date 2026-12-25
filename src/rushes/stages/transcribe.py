@@ -29,7 +29,7 @@ from ..artifacts import read_artifact, write_artifact
 from ..cache import hashes_memo, read_text_shared, rush_hash
 from ..contract import RushesError
 from ..media import holds_nothing
-from ..pipeline import Ctx, StageFailed, stage, tool_broke
+from ..pipeline import Ctx, StageFailed, load_state, run_file_fp, stage, tool_broke
 from ..timeline import video_offset_s
 from ..trims import UNALIGNED_TOLD, is_filler, norm
 from ..util import jload, log, run, which
@@ -736,6 +736,23 @@ def _voice_seconds(ctx: Ctx) -> float | None:
         return None
 
 
+def _heard_before(ctx: Ctx) -> tuple[list[dict], dict] | None:
+    """The words and the record of the last run, when they are of this very recording and its recogniser is gone."""
+    if ctx.p("transcribe.engine", "auto") == "none":
+        return None
+    state = load_state(ctx)
+    ran_on = ((state["stages"].get("transcribe") or {}).get("inputs") or {}).get("work/voice.wav")
+    if not ran_on or ran_on != run_file_fp(ctx.outdir, state.get("files") or {}, ctx.w("voice.wav"), "transcribe"):
+        return None
+    try:
+        words, record = read_artifact(ctx.w("words.json"), "words"), read_artifact(ctx.w("transcribe.json"), "transcribe")
+    except (OSError, ValueError, RushesError):
+        return None
+    if not words or record.get("engine") in (None, "none", "sidecar"):
+        return None
+    return [dict(w) for w in words], record
+
+
 def _signs_asked(ctx: Ctx) -> bool:
     """The names on signs are wanted for this take, whatever is installed."""
     wanted = ctx.p("transcribe.sign_names", True) and ctx.p("transcribe.engine", "auto") != "none"
@@ -861,6 +878,7 @@ def transcribe(ctx: Ctx) -> None:
         log(f"transcribe: vocabulary has {vocab_dropped} more terms than the {VOCAB_MAX} sent to the recogniser")
     context = asr_context(prompt or style_prompt(ctx), vocabulary)
     language_record: dict[str, str] = {}
+    kept: dict[str, Any] = {}
     ran: dict[str, Any] = {}
     if eng == "sidecar":
         if not side:
@@ -885,14 +903,21 @@ def transcribe(ctx: Ctx) -> None:
                 language_record["version"] = "sha256:" + hashlib.file_digest(stream, "sha256").hexdigest()[:12]
     elif eng == "faster-whisper":
         words = faster_whisper(ctx, wav16, prompt, language_out=language_record, context=context)
+    elif before := _heard_before(ctx):
+        words, kept = before
+        message = "No speech recogniser is here any more. The transcript it wrote for this recording is used again."
+        log(f"transcribe: {message}")
+        ctx.events.notice("warning", message, fix="rushes tools install best")
     else:
         words = []
         log("transcribe: no ASR available; word-based stages fall back to silence detection (install rushes[asr] or whisper.cpp)")
     words.sort(key=lambda w: w["t0"])  # the recogniser's order; alignment keeps it (never re-sorted after)
-    if eng != "whisper.cpp":  # whisper.cpp has already joined its raw tokens, including DTW times
+    if eng != "whisper.cpp" and not kept:  # whisper.cpp has already joined its raw tokens, including DTW times
         words = join_words(words)
     gaps: list[dict] = []
     unheard: list[dict] = []
+    if kept:
+        amode = "none"  # its times stay as they are
     if amode == "ctc" and words:
         if exact:  # realigning a previous words.json replaces its old alignment and filler gaps
             words = [{k: w[k] for k in ("w", "t0", "t1")} for w in words]
@@ -957,6 +982,7 @@ def transcribe(ctx: Ctx) -> None:
             **sign_record,
             **({"ran": ran} if ran else {}),
             "language": language,
+            **({**kept, "words": len(words), "sentences": len(sents)} if kept else {}),
         },
     )
     log(f"transcribe: {len(words)} words, {len(sents)} sentences")
