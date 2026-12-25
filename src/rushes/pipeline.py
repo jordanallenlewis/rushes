@@ -795,14 +795,24 @@ def edits_fp(p: Path, sections: tuple[str, ...] | None = None) -> str:
 
 
 def edits_asked(ctx: Ctx, st: Stage) -> str:
-    """A digest of what the take's edits.json asks of ``st``: the sections it reads, and this video's own values of the
-    settings it reads, as ``ctx`` has them (a value a lock refuses is not among them, and one written while a run works
-    is not in that run). Recorded with a finished stage as ``edits``, also when its result is reused, so a reader can
-    tell that a change is still waiting (``rushes.signoff.waiting``)."""
-    of, values = ctx.profile.source, ctx.profile.values
-    read = {k: values[k] for k in values if of.get(k) == "edits.json" and any(k == r or k.startswith(r + ".") for r in st.reads)}
-    said = json.dumps([edits_fp(Path(ctx.take) / "edits.json", tuple(st.edits or ())), read], sort_keys=True, default=str)
-    return hashlib.sha256(said.encode()).hexdigest()[:16]
+    """What the take's edits.json asks of ``st``, as two digests ``<said>:<meant>``. *Said*: the sections it reads, and
+    this video's own values of the settings it reads, as ``ctx`` has them (a value a lock refuses is not among them, and
+    one written while a run works is not in that run). *Meant*: the same sections with every setting it reads, wherever
+    it comes from. Recorded with a finished stage as ``edits``, also when its result is reused, so a reader can tell that
+    a change still waits (``still_asks``) without computing a key, which reads all the code."""
+    sections = edits_fp(Path(ctx.take) / "edits.json", tuple(st.edits or ()))
+    # who is asked before the render changes no result, and a sign-off is not given with the flags of the build
+    values = {k: v for k, v in ctx.profile.subset(st.reads).items() if not k.startswith("review.")}
+    own = {k: v for k, v in values.items() if ctx.profile.source.get(k) == "edits.json"}
+    said = (json.dumps([sections, v], sort_keys=True, default=str) for v in (own, values))
+    return ":".join(hashlib.sha256(x.encode()).hexdigest()[:16] for x in said)
+
+
+def still_asks(ctx: Ctx, st: Stage, record: dict) -> bool:
+    """Whether edits.json asks something of a finished stage that its result does not have. Not when it says the same as
+    then, and not when what it says now comes to the same (a default repeated, a value the style has too)."""
+    then = str(record.get("edits") or "")
+    return bool(then) and all(a != b for a, b in zip(then.split(":"), edits_asked(ctx, st).split(":")))
 
 
 _SOURCE = re.compile(rb'"source": "(?:[^"\\]|\\.)*"')
@@ -1085,18 +1095,6 @@ def _edits_seen(ctx: Ctx, st: Stage) -> None:
         if record.get("status") == "done" and record.get("edits") != asked:
             record["edits"] = asked
             write_artifact(state_path(ctx), "state", state)
-
-
-def asks_the_same(ctx: Ctx, st: Stage, record: dict) -> bool:
-    """Whether a finished stage would get the key it has: what changed since then changes nothing for it. An input that
-    cannot be read says nothing: then it would not. Where the record names the engine and device that ran, no worker is
-    asked anything: this answers while a page is open."""
-    try:
-        if finished_key(ctx, st, record) is not None:
-            return True
-        return not record.get("chosen") and cache_key(ctx, st) in (record.get("key"), record.get("planned_key"))
-    except (OSError, ValueError, RushesError):
-        return False
 
 
 def add_note(ctx: Ctx, note: str) -> None:

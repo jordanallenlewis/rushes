@@ -87,19 +87,17 @@ def fingerprints(stages: dict) -> dict[str, str | None]:
 
 def waiting(ctx: Ctx) -> set[str]:
     """The grouped stages that the next run makes again because ``edits.json`` changed since they ran: the ones that read
-    the change, and every one after them. A change that leaves a stage's key as it is (a default repeated, a value set
-    back) makes nothing again, so it is not one; and a run that reuses a result records the edits it answers
-    (``pipeline._edits_seen``), so one build always ends the waiting. A stage finished by an older Rushes says nothing
-    about its edits: not known, so it is not among them."""
-    from .pipeline import STAGE_NAMES, asks_the_same, edits_asked, load_stages, load_state, stage_graph  # noqa: PLC0415
+    the change, and every one after them. A change that changes nothing (a default repeated, a value set back) is not
+    one; and a run that reuses a result records the edits it answers (``pipeline._edits_seen``), so one build always ends
+    the waiting. A stage finished by an older Rushes says nothing about its edits: not known, so it is not among them."""
+    from .pipeline import STAGE_NAMES, load_stages, load_state, stage_graph, still_asks  # noqa: PLC0415
 
     stages, records, skip = load_stages(), load_state(ctx)["stages"], set(ctx.p("stages.skip") or [])
     direct = {
         n
         for n, r in records.items()
-        if n in stages and n not in skip and r.get("status") == "done" and r.get("edits")
-        and r["edits"] != edits_asked(ctx, stages[n]) and not asks_the_same(ctx, stages[n], r)
-    }  # fmt: skip
+        if n in stages and n not in skip and r.get("status") == "done" and still_asks(ctx, stages[n], r)
+    }
     if not direct:
         return set()
     graph, again = stage_graph(ctx.profile, stages), set(direct)

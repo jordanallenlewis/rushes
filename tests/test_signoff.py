@@ -451,7 +451,7 @@ def _default(key: str):
 
 
 # Every way a change can be asked for and turn out to change nothing. ``build`` holds the rule: a sign-off is never
-# blocked for good. Where the steps would get the keys they have, nothing waits in the first place.
+# blocked for good. Where the steps would be asked the same, nothing waits in the first place.
 @pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
 def test_a_default_asked_for_again_never_blocks_a_sign_off(desk):
     where, music = _default("captions.position"), _default("sound.music")
@@ -485,7 +485,7 @@ def test_a_change_taken_back_never_blocks_a_sign_off(desk):
 @pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
 def test_a_style_change_never_blocks_a_sign_off(desk):
     """The style gets the value the video had of its own; and a sign-off asked for with other settings than the build
-    had, where no key says whether the change matters: then the build that makes nothing ends the waiting."""
+    had, so that nobody can say whether the change matters: then the build that makes nothing ends the waiting."""
     style, music = ("--set", "captions.position=0.5"), _default("sound.music")
     desk.write(profile={"captions.position": 0.5})
     desk.build()
