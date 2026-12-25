@@ -9,12 +9,18 @@ few that say something about the computer, one that reads its standard input (gi
 repository (tests/test_affected.py holds its sources to that).
 
 What a library reads in C (a picture opened by OpenCV), what a process of ``multiprocessing`` reads and what a program
-finds through its environment or a link is not seen. For those there is a second look, at the text: ``named`` finds the test files that build such a path from the repository's root.
+finds through its environment or a link is not seen. For those there is a second look, at the text: ``named`` finds the
+test files that build such a path from a folder. A path put together in another way (from a list, from a name that a
+function is handed) is not found there.
+
+A module of tests/ that others import runs once, for the first of them, so what it reads then, and what its text names,
+counts for every test file that imports it.
 """
 
 from __future__ import annotations
 
 import ast
+import functools
 import importlib.util
 import os
 import re
@@ -123,6 +129,8 @@ class Watch:
         self.at: str | None = None  # the test file whose code runs now
         self.last: str | None = None  # the one before
         self.found: dict[str, set[str]] = defaultdict(set)
+        self.imported: dict[str, set[str]] = defaultdict(set)  # what a module of tests/ read while it was imported
+        self.told: set[tuple[str, str]] = set()
 
     def begin(self, file: str) -> None:
         """A test of ``file`` starts. A thread that an earlier test left behind goes on counting for that one's file."""
@@ -164,9 +172,19 @@ class Watch:
             return None
         return rel
 
+    def _saw(self, what: str) -> None:
+        self.found[self._who()].add(what)
+        frame = sys._getframe(1)
+        while frame is not None:
+            name = frame.f_code.co_filename
+            if frame.f_code.co_name == "<module>" and name.startswith(os.path.join(self.near, "tests", "")):
+                self.imported[name[len(self.near) :]].add(what)
+                return
+            frame = frame.f_back
+
     def _path(self, path: object) -> None:
         if (rel := self.place(path)) is not None:
-            self.found[self._who()].add(rel)
+            self._saw(rel)
 
     def _event(self, event: str, args: tuple) -> None:
         if self.at is None:
@@ -200,42 +218,141 @@ class Watch:
             return
         where = os.path.abspath(os.fsdecode(cwd)) if isinstance(cwd, (str, bytes, os.PathLike)) else os.getcwd()
         if where.startswith(self.root) or any(self.root in w for w in words[1:]):
-            self.found[self._who()].add(f"{EVERYTHING}: {os.path.basename(words[0])}")
+            self._saw(f"{EVERYTHING}: {os.path.basename(words[0])}")
 
     def undeclared(self, file: str) -> set[str]:
         """What ``file`` has read outside since the last question, unless it is a reader."""
         found = self.found.pop(file, set())
-        return set() if file in READERS else found
+        if file in READERS:
+            return set()
+        if self.imported:
+            for module in {file, *imports(file)} & self.imported.keys():
+                found |= {what for what in self.imported[module] if (file, what) not in self.told}
+        self.told |= {(file, what) for what in found}
+        return found
 
 
-def named(source: str) -> set[str]:
-    """The places in OUTSIDE that a test file's text puts after a folder of the repository: ``ROOT / "docs" / "a.png"``,
-    ``HERE.parent.joinpath("docs", "a.png")``, ``os.path.join(ROOT, "docs/a.png")``. A folder is a constant (a name in
-    capitals) or a parent of the file; what a test makes has a name in small letters."""
+@functools.cache
+def imports(file: str) -> frozenset[str]:
+    """The modules of tests/ that ``file`` imports, and those that they import, wherever in the text it says so."""
+    seen: set[str] = set()
+    todo = [file]
+    while todo:
+        at = todo.pop()
+        if not (ROOT / at).is_file():
+            continue
+        package = Path(at).parent.parts
+        for node in ast.walk(ast.parse((ROOT / at).read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Import):
+                names = [tuple(a.name.split(".")) for a in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                base = package[: len(package) - node.level + 1] if node.level else ()
+                base += tuple((node.module or "").split(".")) if node.module else ()
+                names = [base, *((*base, a.name) for a in node.names)]
+            elif isinstance(node, ast.Call) and ast.unparse(node.func).endswith("import_module") and node.args:
+                names = [tuple(_text(node.args[0]).split("."))]
+            else:
+                continue
+            for name in names:
+                if name[:1] == ("tests",):
+                    path = "/".join(name)
+                    found = [f for f in (f"{path}.py", f"{path}/__init__.py") if f not in seen and (ROOT / f).is_file()]
+                    seen.update(found)
+                    todo += found
+    return frozenset(seen - {file})
 
-    def text(node: ast.expr) -> str:
-        if isinstance(node, ast.JoinedStr) and node.values:
-            node = node.values[0]
-        return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else ""
 
+def _text(node: ast.expr) -> str:
+    if isinstance(node, ast.JoinedStr) and node.values:
+        node = node.values[0]
+    return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else ""
+
+
+def _first(node: ast.AST) -> str:
+    """The name an expression begins with: ``tmp_path`` in ``str(tmp_path / "a").strip()``."""
+    while not isinstance(node, ast.Name):
+        if isinstance(node, ast.BinOp):
+            node = node.left
+        elif isinstance(node, (ast.Attribute, ast.Subscript)):
+            node = node.value
+        elif isinstance(node, ast.Call):
+            node = node.args[0] if isinstance(node.func, ast.Name) and node.args else node.func
+        else:
+            return ""
+    return node.id
+
+
+def _own_folders(tree: ast.AST) -> set[str]:
+    """The names that stand for what a test makes, in one function of a file: set from ``tmp_path`` and nothing else."""
+    values = defaultdict(list)  # name -> what it is set to; "" for a parameter, a loop and the like: it can be anything
+    plain = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            values[node.targets[0].id].append(_first(node.value))
+            plain.add(node.targets[0])
+    for node in ast.walk(tree):
+        if isinstance(node, ast.arg):
+            values[node.arg].append("")
+        elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store) and node not in plain:
+            values[node.id].append("")
+    own: set[str] = set()
+    while more := {n for n, v in values.items() if n not in own and all(x.startswith("tmp") or x in own for x in v)}:
+        own |= more
+    return own
+
+
+def _is_folder(node: ast.expr, own: set[str]) -> bool:
+    """``node`` can be the repository's root: any name, attribute or call, but not a folder below one (``ROOT / "src"``)
+    and not one of the test's ``own``."""
+    if isinstance(node, ast.BinOp):
+        return isinstance(node.op, ast.Div) and _text(node.right) == ".." and _is_folder(node.left, own)
+    if isinstance(node, ast.Call):
+        if isinstance(node.func, ast.Attribute) and node.func.attr in ("resolve", "absolute", "as_posix"):
+            return _is_folder(node.func.value, own)
+        if node.args and ast.unparse(node.func) in ("str", "Path", "pathlib.Path", "os.fspath", "os.path.abspath"):
+            return _is_folder(node.args[0], own)
+    first = _first(node)
+    return (
+        isinstance(node, (ast.Name, ast.Attribute, ast.Subscript, ast.Call))
+        and bool(first)
+        and not first.startswith("tmp")
+        and first not in own
+        and "url" not in first.lower()
+    )
+
+
+def named(source: str, imported: bool = False) -> set[str]:
+    """The places in OUTSIDE that a file's text puts after a folder: ``ROOT / "docs" / "a.png"``,
+    ``HERE.parent.joinpath("docs", "a.png")``, ``os.path.join(root, "docs/a.png")``. The folder can have any name; only
+    what a test makes itself (``tmp_path`` and what is set from it) does not count. ``imported``: without the tests of
+    the file, which do not run where it is only imported."""
+    tree = ast.parse(source)
+    if imported:
+        tree.body = [n for n in tree.body if not getattr(n, "name", "").startswith(("test_", "Test"))]
     found = set()
-    for node in ast.walk(ast.parse(source)):
+    for node, own in ((node, own) for part in tree.body for own in [_own_folders(part)] for node in ast.walk(part)):
         if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
-            left, said = node.left, text(node.right)
+            left, said = node.left, _text(node.right)
         elif isinstance(node, ast.Call) and node.args and ast.unparse(node.func).endswith(".joinpath"):
-            left, said = node.func.value, text(node.args[0])
+            left, said = node.func.value, _text(node.args[0])
         elif (
             isinstance(node, ast.Call) and len(node.args) > 1 and ast.unparse(node.func) in ("os.path.join", "join", "path.join")
         ):
-            left, said = node.args[0], text(node.args[1])
+            left, said = node.args[0], _text(node.args[1])
         elif isinstance(node, ast.JoinedStr) and len(node.values) > 1 and isinstance(node.values[0], ast.FormattedValue):
-            left, said = node.values[0].value, text(node.values[1]).removeprefix("/")
+            left, said = node.values[0].value, _text(node.values[1]).removeprefix("/")
         else:
             continue
-        folder = re.search(r"(^|[^\w])[A-Z][A-Z_]*\)*$|\bparents\[\d\]$|\.parent$", ast.unparse(left))
-        if folder and said.split("/")[0] in TOP:
+        said = re.sub(r"^(\.\.?/)+", "", said)
+        if said.split("/")[0] in TOP and _is_folder(left, own):
             found.add(said)
     return found
+
+
+def named_with_helpers(file: str) -> set[str]:
+    """What the text of ``file`` names, and that of the modules of tests/ it imports."""
+    found = named((ROOT / file).read_text(encoding="utf-8"))
+    return found.union(*(named((ROOT / f).read_text(encoding="utf-8"), imported=True) for f in imports(file)))
 
 
 def complaint(file: str, found: set[str]) -> str:

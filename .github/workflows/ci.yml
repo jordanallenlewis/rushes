@@ -332,6 +332,7 @@ jobs:
           # cannot matter to it, and it is left out for one.
           sparse-checkout-cone-mode: false
           sparse-checkout: |
+            /.gitattributes
             /.github/
             /desktop/
             /docs/assets/thumbs-target/nasa-ice-age/plate.jpg

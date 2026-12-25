@@ -39,6 +39,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 # A name that ends in / is a folder, any other an exact file.
 UI_INPUTS = (
+    ".gitattributes",  # how git writes the others: it reads it from the commit, also where it is not checked out
     ".github/",
     "desktop/",
     "docs/assets/thumbs-target/nasa-ice-age/plate.jpg",
@@ -52,6 +53,8 @@ UI_INPUTS = (
     "ui/",
 )
 INSTALLER_INPUTS = (
+    ".gitattributes",
+    ".gitignore",  # the wheel leaves out what it names
     ".github/",
     "LICENSE",
     "desktop/",

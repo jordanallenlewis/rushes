@@ -57,6 +57,8 @@ def test_in_doubt_and_outside_a_pull_request_everything_runs(part, files, env):
         (["components/registry.yaml"], {"tests"}),
         (["examples/sample-take/take.mp4"], {"tests", "ui"}),
         (["tests/fixtures/cut_edges.json"], {"tests", "ui"}),
+        ([".gitattributes"], {"tests", "ui", "installer"}),  # git writes every file as it says, also in a checkout without it
+        ([".gitignore"], {"tests", "installer"}),  # the wheel leaves out what it names
         (["docs/assets/brand/rushes-mark-white.svg"], {"installer"}),
         (["docs/design/GLOSSARY.md"], {"ui"}),
         (["src/rushes/pipeline.py"], {"tests", "ui"}),
@@ -221,8 +223,9 @@ def test_every_reader_is_a_test_file_that_is_there():
 def test_no_other_test_file_names_a_place_outside():
     """The second look, for what the watch cannot see."""
     files = sorted(f.relative_to(ROOT).as_posix() for f in (ROOT / "tests").rglob("test_*.py"))
-    got = {f: outside.named((ROOT / f).read_text(encoding="utf-8")) for f in files if f not in outside.READERS}
+    got = {f: outside.named_with_helpers(f) for f in files if f not in outside.READERS}
     assert not {f: places for f, places in got.items() if places}, "add them to READERS in tests/outside.py"
+    assert outside.named_with_helpers("tests/conftest.py") == set(), "every test file gets what it reads"
     assert outside.named('cv2.imread(str(ROOT / "docs" / "a.png"))') == {"docs"}
     assert outside.named('x = Path(__file__).resolve().parents[1] / f"ui/{name}"') == {"ui/"}
     for told in (
@@ -231,9 +234,49 @@ def test_no_other_test_file_names_a_place_outside():
         'ROOT.joinpath("docs/a.png", x)',
         'os.path.join(str(ROOT), "docs/a.png")',
         'f"{REPO_ROOT}/docs/a.png"',
+        'root / "docs/a.png"',
+        'f"{root}/docs/a.png"',
+        'repo() / "docs/a.png"',
+        'self.root / "docs/a.png"',
+        'HERE / "../docs/a.png"',
+        'HERE / ".." / "docs/a.png"',
+        'Path(root).resolve() / "docs/a.png"',
     ):
         assert outside.named(f"cv2.imread(str({told}))") == {"docs/a.png"}, told
-    assert outside.named('(tmp_path / "ui").mkdir(); ROOT / "src" / "ui"') == set()
+    assert outside.named('(tmp_path / "ui").mkdir(); ROOT / "src" / "ui"; Path(ROOT / "src") / "ui"') == set()
+    made = 'def test_a(tmp_path):\n    r = tmp_path / "x"\n    s = Path(r)\n    (s / "docs").mkdir(); f"{base_url}/docs/a"\n'
+    assert outside.named(made) == set(), "a test's own folder"
+    assert outside.named(made + 'def load(s):\n    return s / "docs"\n') == {"docs"}, "a name that can also be another folder"
+
+
+def test_what_a_helper_module_names_counts_for_every_file_that_imports_it(small_repo, monkeypatch):
+    texts = {
+        "pictures.py": 'root = Path(__file__).parents[1]\ndef plate():\n    return cv2.imread(str(root / "docs" / "a.png"))\n',
+        "between.py": "from . import pictures\n",
+        "sub/__init__.py": "",
+        "sub/test_far.py": "from ..between import pictures\n",
+        "test_near.py": "from tests.pictures import plate\ndef test_own():\n    ROOT / 'ui'\n",
+        "test_late.py": "def test_x():\n    importlib.import_module('tests.pictures')\n",
+        "test_of_test.py": "from .test_near import plate\n",
+        "test_none.py": "import json\n",
+    }
+    (small_repo / "tests/sub").mkdir()
+    for name, text in texts.items():
+        (small_repo / "tests" / name).write_text(text)
+    monkeypatch.setattr(outside, "ROOT", small_repo)
+    outside.imports.cache_clear()
+    try:
+        got = {f: outside.named_with_helpers(f"tests/{f}") for f in texts if "test_" in f}
+    finally:
+        outside.imports.cache_clear()
+    docs = {"docs"}
+    assert got == {
+        "sub/test_far.py": docs,
+        "test_near.py": docs | {"ui"},
+        "test_late.py": docs,
+        "test_of_test.py": docs,  # the tests of another file are not run here
+        "test_none.py": set(),
+    }
 
 
 def test_rushes_itself_names_no_folder_outside_the_package():
@@ -394,3 +437,23 @@ def test_a_test_that_reads_outside_and_is_not_listed_fails(small_repo, module, b
     r = subprocess.run(cmd, cwd=small_repo, env=env, capture_output=True, encoding="utf-8")
     assert bool(r.returncode) == caught, r.stdout[-2000:] + r.stderr[-2000:]
     assert ("Add it to READERS in tests/outside.py" in r.stdout) == caught, r.stdout[-2000:]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the watch runs on Linux and macOS")
+def test_a_helper_that_reads_while_it_is_imported_counts_for_every_file_that_imports_it(small_repo):
+    """Python runs the module once, for the first of them: the second passed, was not listed and was then left out."""
+    tests = small_repo / "tests"
+    (tests / "words.py").write_text(
+        "import pathlib\nTEXT = pathlib.Path(__file__).parents[1].joinpath(*['README.md']).read_text()\n"
+    )
+    (tests / "between.py").write_text("from .words import TEXT\n")
+    (tests / "test_a.py").write_text("from .between import TEXT\ndef test_a():\n    assert TEXT\n")
+    (tests / "test_b.py").write_text("from .words import TEXT\ndef test_b():\n    assert TEXT\n")
+    (tests / "test_c.py").write_text("def test_c():\n    from .between import TEXT\n    assert TEXT\ndef test_d():\n    pass\n")
+    (tests / "test_d.py").write_text("def test_d():\n    pass\n")
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTEST_", "RUSHES_TEST_"))}
+    cmd = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "--continue-on-collection-errors", "tests"]
+    r = subprocess.run(cmd, cwd=small_repo, env=env, capture_output=True, encoding="utf-8")
+    told = set(re.findall(r"(tests/test_\w+\.py) reads outside", r.stdout))
+    assert told == {"tests/test_a.py", "tests/test_b.py", "tests/test_c.py"}, r.stdout[-3000:]
+    assert "tests/test_d.py" not in told and r.stdout.count("test_c.py reads outside") <= 2, "told once"

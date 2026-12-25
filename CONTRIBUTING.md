@@ -257,7 +257,8 @@ GitHub runs about 20 jobs at once for all pull requests together, so a job nobod
 
 - the Python tests, except the files listed in [`tests/outside.py`](tests/outside.py), when only documents, the studio's page, the website
   or the desktop app changed. A test that reads such a file and is not in that list fails, and the message says what to add (a file read only by a library
-  in C is found by its path in the test's text);
+  in C is found by its path in the text of the test or of a helper module it imports: write such a path as `ROOT / "docs/a.png"`, because one put together
+  in another way is not found);
 - the studio's own job (`ui`) when none of its inputs changed. The job checks out nothing but those inputs, so a test that
   starts to need another file fails until you add it to `UI_INPUTS` and to the job;
 - the Windows installer and the desktop core's tests when neither the desktop app nor its packaging changed;
