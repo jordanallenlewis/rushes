@@ -269,6 +269,17 @@ def test_the_shade_runs_evenly_over_text_in_the_footage(run, x, y):
         assert (steps >= -1).all() or (steps <= 1).all(), steps  # one way only
 
 
+def test_the_shade_keeps_its_depth_where_the_picture_goes_on():
+    """A pause cut out of a still shot: no step in the light there; a new picture may have its own depth."""
+    dim, bright = np.full((36, 64), 40, np.uint8), np.full((36, 64), 235, np.uint8)
+    lit = dim.copy()
+    lit[14:20, 40:60] = 150  # something light in it is no new picture
+    grey = np.stack([dim] * 30 + [lit] * 30 + [bright] * 30)
+    sc = st.Scene(0, 90, [], shots=[st.Shot(a, a + 30, 0, None, 0, None, 0, st.P.WHOLE) for a in (0, 30, 60)])
+    maps = st.Maps(np.zeros_like(grey), grey, [False] * 90, np.zeros_like(grey))
+    assert [[s.f0 for s in run] for run in st.same_picture(sc, maps)] == [[0, 30], [60]]
+
+
 def test_the_light_comes_back_in_a_long_pause_and_never_pumps():
     fps = 30.0
     rows = [{"f0": 60, "f1": 120}, {"f0": 145, "f1": 200}, {"f0": 320, "f1": 380}]

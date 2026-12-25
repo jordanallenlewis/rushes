@@ -13,6 +13,7 @@ Invariants:
 - Off writes an empty record and no clip. Test: tests/test_spokentype_stage.py::test_off_draws_nothing
 - A drawn scene has the picture to itself. Test: tests/test_spokentype_stage.py::test_a_drawn_scene_has_the_picture_to_itself
 - A word shows within two frames of being said. Test: tests/test_spokentype_stage.py::test_words_come_on_time
+- The shade keeps its depth over a cut inside one picture. Test: tests/test_spokentype_stage.py::test_the_shade_keeps_its_depth_where_the_picture_goes_on
 - The shade has no hole round text in the footage. Test: tests/test_spokentype_stage.py::test_the_shade_runs_evenly_over_text_in_the_footage
 - A sentence without a clear place stays with the captions. Test: tests/test_spokentype_stage.py::test_no_room_leaves_the_captions
 """
@@ -58,6 +59,7 @@ UNDER = ("broll", "cards", "camoverlay", "graphics", "chapterstrip", "scenes")  
 Z = 7  # over B-roll (5) and a full camera beat (6), under the camera card (10) and cards
 LEAD_S = 0.7  # the framing and the shade go over before the first word
 TAIL_S = 0.8  # and back after the last
+SAME = 6.0  # two pictures either side of a cut differ by less than this (of 255) on average: the same shot goes on
 HOLD_S = 0.75  # a block stays this long after its last word, when nothing follows
 JOIN_S = 1.4  # chosen sentences closer than this share a scene
 JOIN_WIDE_S = 4.0  # in a wide frame longer pauses too: the framing stays and only the light comes back
@@ -1446,6 +1448,18 @@ def _behind(size: tuple[int, int], box: list[float]) -> np.ndarray:
     return np.maximum(soft, np.clip(2 * soft - 0.8, 0, 1))
 
 
+def same_picture(sc: Scene, maps: Maps) -> list[list[Shot]]:
+    """The scene's shots, in runs that go on showing the same picture: a pause cut out of a still shot is no new one."""
+    runs: list[list[Shot]] = []
+    for s in sc.shots:
+        a, b = (maps.grey[max(0, min(len(maps.grey) - 1, f - sc.f0))].astype(np.float32) for f in (s.f0 - 1, s.f0))
+        if runs and float(np.abs(a - b).mean()) < SAME:
+            runs[-1].append(s)
+        else:
+            runs.append([s])
+    return runs
+
+
 def shade_for(
     sc: Scene, rows: list[dict], maps: Maps, cfg: dict, size: tuple[int, int], ink: Any, under: Under
 ) -> tuple[Shade, float]:
@@ -1491,8 +1505,8 @@ def shade_for(
                 deep.side = min(most, deep.side + 0.01)
             got = lowest(r, s)
         low = min(low, got)
-    for s in sc.shots:  # one depth for a shot: the light does not pump from block to block
-        mine = [(r["id"], s.f0) for r in rows if s.f0 < r["f1"] and r["f0"] < s.f1]
+    for run in same_picture(sc, maps):  # one depth for a picture: the light does not pump from block to block, nor at a cut in it
+        mine = [(r["id"], s.f0) for s in run for r in rows if s.f0 < r["f1"] and r["f0"] < s.f1]
         deepest = max((deep.wash[k] for k in mine), default=0.0)
         deep.wash.update(dict.fromkeys(mine, deepest))
     return deep, low
