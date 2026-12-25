@@ -25,6 +25,7 @@ class FakeLLM:
         self.respond = None  # callable(body) -> reply text, used instead of the queue when set
         self.refuse_schema = False
         self.loading = None  # callable() -> True while the model loads: completions get HTTP 503, as from llama.cpp
+        self.starting = False  # with ``loading``: everything gets that 503, as from a llama.cpp that was just started
         self.thinks = False  # a reasoning model: thinks (empty content) unless chat_template_kwargs turns it off
         self.requests: list[dict] = []
         fake = self
@@ -40,7 +41,9 @@ class FakeLLM:
 
             def do_GET(self):  # noqa: N802
                 fake.requests.append({"method": "GET", "path": self.path, "headers": dict(self.headers)})
-                if self.path == "/v1/models":
+                if fake.starting and fake.loading is not None and fake.loading():
+                    self._send(503, {"error": {"code": 503, "message": "Loading model", "type": "unavailable_error"}})
+                elif self.path == "/v1/models":
                     doc = fake.models_doc
                     self._send(
                         200, doc if doc is not None else {"object": "list", "data": [{"id": fake.model, "object": "model"}]}

@@ -295,6 +295,24 @@ def test_the_next_question_goes_to_a_model_started_since(tmp_path, stored):
         server.close()
 
 
+@pytest.mark.parametrize("tiers", [False, True])
+def test_a_model_started_since_that_still_loads_is_waited_for(tiers):
+    """A server that was just started says "Loading model" first: the question waits, it is not lost."""
+    cfg = {"provider": "openai-compatible", "base_url": closed_port_url(), "job": "plan", "detect_timeout": 5, "timeout": 30}
+    assert skill_guides.context(cfg) == 0
+    server = _started(cfg["base_url"], "props", 200_000)
+    ready = threading.Event()
+    server.starting, server.loading = True, lambda: not ready.is_set()
+    threading.Timer(0.5, ready.set).start()
+    try:
+        if tiers:
+            assert llm.ask_tiers(cfg, "job", "word", ONE).tier == "local"
+        else:
+            assert llm.ask_json(llm.Provider(cfg), "job", "word", ONE)["topic"]
+    finally:
+        server.close()
+
+
 def test_a_reply_made_beside_a_server_that_just_started_is_found_again(tmp_path):
     """Within one step the server counts as down for the question, or not, but its key says one thing."""
     cfg = {"provider": "openai-compatible", "base_url": closed_port_url(), "job": "plan", "detect_timeout": 5}

@@ -334,7 +334,7 @@ def _is_folder(node: ast.expr, own: set[str]) -> bool:
         and bool(first)
         and not first.startswith("tmp")
         and first not in own
-        and "url" not in first.lower()
+        and "url" not in ast.unparse(node).lower()
     )
 
 
@@ -356,6 +356,8 @@ def named(source: str, imported: bool = False) -> frozenset[str]:
         elif isinstance(node, ast.Call) and len(node.args) > 1 and _called(node) in ("join", "path.join", "Path", "pathlib.Path"):
             left, said = node.args[0], _text(node.args[1])
         elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add) and _text(node.right).startswith("/"):
+            if not (isinstance(node.left, ast.Call) and _called(node.left) in ("str", "os.fspath")):
+                continue  # an address, not a folder
             left, said = node.left, _text(node.right).removeprefix("/")
         elif isinstance(node, ast.JoinedStr) and len(node.values) > 1 and isinstance(node.values[0], ast.FormattedValue):
             left, said = node.values[0].value, _text(node.values[1]).removeprefix("/")

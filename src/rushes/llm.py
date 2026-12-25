@@ -462,6 +462,7 @@ def _awake(provider: Provider) -> None:
     """A question asked without the tiers waits for a model that is loading, too."""
     url = local_endpoint(provider.cfg) if provider.cfg.get("provider") in ("auto", "openai-compatible") else None
     if url:
+        forget_down(url)  # it may have been started since, and still load
         _wait_awake(url, provider.cfg, float(provider.cfg.get("timeout", 300)))
 
 
@@ -889,6 +890,7 @@ def ask_tiers(
         if t.url:
             before = time.monotonic()
             wake = budget.deadline - before if budget else float(cfg.get("timeout", 300))
+            look_anew(t.url)  # before the wait: a server that was started since may still load its model
             try:
                 _wait_awake(t.url, t.provider.cfg, wake)
             except ModelLoading as e:
@@ -900,7 +902,6 @@ def ask_tiers(
             finally:
                 if budget:  # loading is not the time to think: the question keeps its own
                     budget.deadline += time.monotonic() - before
-            look_anew(t.url)
             up, model = probe(t.url, detect_timeout(cfg), strict=False, wake=wake)
             if not up:
                 gone = gone or ConnectionError()

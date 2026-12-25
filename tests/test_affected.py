@@ -250,6 +250,7 @@ def test_no_other_test_file_names_a_place_outside():
     assert outside.named('(tmp_path / "ui").mkdir(); ROOT / "src" / "ui"; Path(ROOT / "src") / "ui"') == set()
     made = 'def test_a(tmp_path):\n    r = tmp_path / "x"\n    s = Path(r)\n    (s / "docs").mkdir(); f"{base_url}/docs/a"\n'
     assert outside.named(made) == set(), "a test's own folder"
+    assert outside.named('get(server + "/ui/x"); get(self.url + "/docs/a"); f"{server.url()}/ui/"') == set(), "an address"
     assert outside.named(made + 'def load(s):\n    return s / "docs"\n') == {"docs"}, "a name that can also be another folder"
 
 
