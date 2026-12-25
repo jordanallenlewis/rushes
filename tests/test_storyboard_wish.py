@@ -1115,3 +1115,196 @@ def test_a_shortened_video_keeps_its_parts_on_a_new_version(it, does):
     assert it.titles() == before
     over(it, "b", left=())
     assert it.titles() == before
+
+
+# ------------------------------------------------------------------------ the length on a version with other cuts and parts
+def natural(it, **how):
+    """How long a version is before anybody asks anything of it."""
+    doc, _ = interview.document(**how)
+    return sum(b["at"]["t1"] - b["at"]["t0"] for b in doc["beats"])
+
+
+OTHER_VERSIONS = [  # other parts and other cuts than the version the length was asked for
+    {"left": (0, 1, 3, 5, 7, 9, 11, 13, 17)},
+    {"left": (0, 2, 4, 6, 8, 10, 12, 14)},
+    {"left": (0, 10, 11, 12, 13, 14, 15, 16, 17)},
+    {"left": (0, 1, 2, 3, 4, 5, 6, 7, 17)},
+    {"left": (0,), "together": 2},
+    {"left": (0, 3, 4, 9, 10, 17), "together": 2},
+    {"left": (), "together": 3},
+    {"left": (0, 17)},
+]
+
+
+@pytest.mark.parametrize("how", OTHER_VERSIONS)
+def test_a_length_is_met_on_a_version_with_other_parts(it, how):
+    it.ask("make it 2 minutes")
+    over(it, "a", **how)
+    assert 102 <= it.view()["seconds"] <= 138, natural(it, **how)
+    assert "Not possible" not in " ".join(r.get("say", "") for r in it.ops())
+
+
+@pytest.mark.parametrize("first, then", [("make it 2 minutes", "make it a bit longer"), ("make it 4 minutes", "a bit shorter"),
+                                         ("make it 2 minutes", "make it at least 5 minutes"), ("make it 2 minutes", "+30 seconds")])  # fmt: skip
+@pytest.mark.parametrize("how", OTHER_VERSIONS[-3:])
+def test_the_length_after_longer_or_shorter_is_the_goal_on_a_new_version(it, first, then, how):
+    it.ask(first)
+    it.ask(then)
+    before = it.view()["seconds"]
+    over(it, "a", **how)
+    if "least" in then:
+        assert it.view()["seconds"] >= min(299.5, before - 1)
+    else:
+        assert abs(it.view()["seconds"] - before) <= 0.15 * before + 3
+
+
+def test_less_that_other_wishes_did_already_brings_nothing_back_on_a_new_version(it):
+    it.ask("cut 1 minute and leave out parts 2 to 9 except part 4")
+    before = it.view()["seconds"]
+    over(it, "a", left=(0, 17))
+    assert it.view()["seconds"] <= before + 1
+    over(it, "b", left=(0,))
+    assert it.view()["seconds"] <= before + 5
+
+
+def test_an_excepted_part_is_held_against_a_length_on_a_new_version(it):
+    """Only ``hold`` says that it stays: no edit of the part itself does."""
+    it.ask("leave out the satellites, not the old ones, and make it 1 minute")
+    assert "Old satellites" in it.titles()
+    over(it, "a", left=(0,))
+    assert "Old satellites" in it.titles() and "The satellites" not in it.titles()
+
+
+# -------------------------------------------------------------------------------------- less, titles, and who stays with whom
+@pytest.mark.parametrize(
+    "text", ["-30 seconds", "- 30 seconds", "−30 seconds", "–30 seconds please", "-0:30", "minus 30 seconds"]
+)
+def test_a_minus_is_never_the_whole_length(it, text):
+    before = it.view()["seconds"]
+    got = it.ask(text)
+    assert before - 45 <= it.view()["seconds"] <= before and (it.ops() or "30 seconds shorter" in got["text"])
+
+
+@pytest.mark.parametrize(
+    "text, check",
+    [
+        ("leave out “The models”", lambda t: "The models" not in t and "Models and doubt" in t and len(t) == 16),
+        ("leave out “the city” and “My father”", lambda t: not {"The city", "My father"} & set(t) and len(t) == 15),
+        ("leave out “A warm record”", lambda t: "A warm record" not in t),
+        ("end on “My father”", lambda t: t[-1] == "My father"),
+        ("end with “The institute”", lambda t: t[-1] == "The institute" and t[0] == "The first building"),
+        ("the ending should be “The institute”", lambda t: t[-1] == "The institute"),
+        ("start with “The models”", lambda t: t[0] == "The models"),
+        ("bring back “The way home”", lambda t: "The way home" in t),
+        ("move “The models” before “My father”", lambda t: t.index("The models") == t.index("My father") - 1),
+        ("move “My father” after “The models”", lambda t: t.index("My father") == t.index("The models") + 1),
+        ("swap “The models” and “The institute”", lambda t: t[0] == "The models" and t[8] == "The institute"),
+        ("leave out the satellites, not “Old satellites”", lambda t: "Old satellites" in t and "The satellites" not in t),
+    ],
+)
+def test_a_title_in_quotation_marks_names_the_part(it, text, check):
+    whole = {p["title"]: p["text"] for p in [*it.view()["parts"], *it.view()["left_out"]]}
+    got = it.ask(text)
+    assert got["changed"] and not got["left"] and check(it.titles()), (got, it.titles())
+    assert all(p["text"] == whole[p["title"]] for p in it.view()["parts"])
+
+
+def test_a_part_without_a_title_is_named_as_the_answer_names_it(tmp_path, monkeypatch):
+    said = [("", text) for _, text in interview.SAID]
+    monkeypatch.setattr(interview, "take", lambda root, take=interview.take: take(root, *interview.document(said)))
+    it = build(tmp_path, monkeypatch)
+    texts = [p["text"] for p in it.view()["parts"]]
+    name = re.search(r"“(.+?…)”", it.ask("leave out part 5")["text"])[1]
+    edit_history.act(it.take, "undo", by="person")
+    it.ask(f"leave out “{name}”")
+    assert [p["text"] for p in it.view()["parts"]] == texts[:4] + texts[5:]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Make it 2 minutes. The city and my father should stay.",
+        "Make it 2 minutes. My father, the city and the snow should stay.",
+        "Make it 2 minutes. The city, and my father should stay.",
+        "Make it 1 minute. The city and my father must not be cut.",
+        "Make it 1 minute and the city and my father stay.",
+        "Make it 1 minute. The city and the opening should stay.",
+    ],
+)
+def test_two_that_should_stay_both_stay(it, text):
+    it.ask(text)
+    assert "The city" in it.titles() and ("father" not in text or "My father" in it.titles())
+
+
+def test_two_that_should_go_both_go(it):
+    got = it.ask("The satellites and the models should go")
+    assert not {"The satellites", "Old satellites", "The models", "Models and doubt"} & set(it.titles()) and not got["left"]
+
+
+def test_what_goes_and_what_stays_with_one_and_too_many_is_asked(it):
+    got = it.ask("Leave out the satellites, my father and the city should stay")
+    assert not it.ops() and "not sure" in got["text"]
+
+
+@pytest.mark.parametrize(
+    "text", ["Make it 1 minute. I would like the snow to stay.", "Make it 1 minute. Keep the part about warm satellites."]
+)
+def test_a_length_waits_when_what_should_stay_is_not_found(it, text):
+    got = it.ask(text)
+    assert it.view()["seconds"] > 280 and "have to stay" in got["text"]
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        "End with we do not go back to what it was",
+        "we do not go back to what it was should be the last line",
+        "Leave out the first satellites drifted a little every year",
+        "the first satellites drifted a little every year: skip that",
+        "“How would anyone know that a year is the hottest” is not what it is about",
+        "The city does not make the readings warmer",
+        "go back to what it was",
+        "how would anyone know that a year is the hottest? And leave out my father.",
+    ],
+)
+def test_own_words_that_ask_for_something_else_leave_the_opening(it, words):
+    answer(it, words)
+    assert it.titles()[0] == "The institute" and "stays as it is" in it.ops()[-1]["say"]
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        "We do not go back to what it was",
+        "The most important and different thing I want to say: how would anyone know that a year is the hottest?",
+    ],
+)
+def test_own_words_with_a_not_that_was_said_move_the_opening(it, words):
+    answer(it, words)
+    assert it.titles()[0] in ("Cooler than normal", QUESTION)
+
+
+def test_a_line_with_the_opposite_meaning_is_not_found(it):
+    before = it.titles()
+    it.ask("start with the city does not make the readings warmer")
+    assert it.titles() == before
+
+
+@pytest.mark.parametrize("text", ["Put the city near the end", "Move the city toward the start", "Put the city close to the beginning",
+                                  "Change the title to German", "Leave out the city?", "2 minutes?"])  # fmt: skip
+def test_what_is_only_nearly_a_wish_changes_nothing(it, text):
+    got = it.ask(text)
+    assert not it.ops() and "could not do" in got["text"]
+
+
+def test_an_undo_in_the_chat_says_what_is_so(it):
+    first = conversation.turn(it.ctx, "change", "leave out the satellites", None, "board:", None)["reply"]
+    it.by_hand("Gone", **{f"beats__{it.id('The city')}__keep": {"keep": False}})
+    got = conversation.turn(it.ctx, "undo", "Undo", None, "board:", first["id"])["reply"]
+    assert "The satellites" in it.titles() and "The city" not in it.titles()
+    assert "as it was before" not in got["text"] and "stay" in got["text"]
+
+
+def test_a_broken_letter_is_no_error(it):
+    got = conversation.turn(it.ctx, "change", "leave out part 5 \ud83d", None, "board:", None)["reply"]
+    assert "Thousands of stations" not in it.titles() or "could not" in got["text"]

@@ -213,6 +213,19 @@ PAIRS = [
     ("Leave out the satellites, actually keep them", "?", "Keep the satellites, sorry, the models", "?"),
     ("Leave out the satellites? No.", "?", "Leave out the satellites. Just kidding.", "? | ?"),
     ("Not over 3 minutes, and no satellites", "length most 180 | out satellites", "Not under 3 minutes, and no models", "length least 180 | out models"),
+    # a sign, a list of who stays or goes, a place that is only near, a question
+    ("-30 seconds", "length by -30", "+30 seconds", "length by 30"),
+    ("Minus 30 seconds, please", "length by -30", "Plus 30 seconds, please", "length by 30"),
+    ("- 30 seconds", "?", "Make it -30 seconds", "?"),
+    ("- Make it 2 minutes\n- Leave out the city", "length 120 | out the city", "-2 minutes\n-No music", "? | music none"),
+    ("The city and my father should stay", "keep the city + my father", "The city and my father should go", "out the city + my father"),
+    ("The city should stay and my father should go", "keep the city | out my father", "The city should go and my father should stay", "out the city | keep my father"),
+    ("Make it 2 minutes, the city and my father should stay", "length 120 | keep the city + my father", "Make it 2 minutes and the city should go", "length 120 | out the city"),
+    ("Leave out the snow, the city and my father should stay", "?", "Leave out the snow and the city and my father stays", "?"),
+    ("I like it and the city should stay", "? | keep the city", "Thanks, the city should go", "out the city"),
+    ("Put the city near the end", "?", "Put the city toward the start", "?"),
+    ("Leave out the city?", "?", "Can you leave out the city?", "out the city"),
+    ("Change the title to German", "?", "Change the title to “German”", "title German"),
     ("Call it Warm years and cut it by 20 seconds", "title Warm years | length by -20", "Call it Warm years and extend it by 20 seconds", "title Warm years | length by 20"),
 ]  # fmt: skip
 

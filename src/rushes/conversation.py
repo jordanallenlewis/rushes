@@ -57,8 +57,8 @@ def _on_board(ctx: Any, text: str, selected: str | None) -> dict:
     return {"status": status, "text": got["text"], "changes": got["changed"], **({"board": got["ops"]} if got["ops"] else {})}
 
 
-def _undo_on_board(ctx: Any, ops: list[str]) -> None:
-    """Take a whole request back. Later changes that stand on it are for History, which names them."""
+def _undo_on_board(ctx: Any, ops: list[str]) -> str:
+    """Take a whole request back, and say so. Later changes that stand on it are for History, which names them."""
     from .serve.storyboard import Boards, playable  # noqa: PLC0415
 
     left = [op for op in ops if op not in edit_history.undone(ctx.take)]
@@ -68,6 +68,11 @@ def _undo_on_board(ctx: Any, ops: list[str]) -> None:
     done = edit_history.act(ctx.take, "undo", by=origin.at_page(), op=left[-1], whole=True, check=check)
     if done["ask"]:
         raise RushesError("usage", "Later changes stand on this one.", fix="Undo it in History, which names them.")
+    rows = edit_log.load(ctx.take)["operations"]
+    off, at = edit_history.undone(ctx.take), next(n for n, r in enumerate(rows) if r["op"] == ops[-1])
+    if any("set" in r and r["op"] not in off for r in rows[at + 1 :]):
+        return "Undone. What was changed after this request stays."
+    return "Undone. The storyboard is as it was before."
 
 
 def _choices(run: Path) -> list[dict]:
@@ -242,6 +247,8 @@ def _undo(ctx: Any, reply: dict) -> None:
 def turn(
     ctx: Any, mode: str, text: str, at: float | None, selected: str | None, undo: str | None, words: str | None = None
 ) -> dict:
+    # half of an emoji, as a cut-off paste leaves it, cannot be stored
+    text, words = (x if not isinstance(x, str) else x.encode("utf-8", "replace").decode() for x in (text, words))
     text = text.strip()
     if mode not in ("ask", "change", "undo") or not 0 < len(text) <= directions.MAX_TEXT:
         raise RushesError("usage", "Invalid message.", fix="Ask a short question or describe a change.")
@@ -275,8 +282,7 @@ def turn(
             if not target:
                 raise RushesError("usage", "Unknown change.", fix="Reload the conversation.")
             if target.get("board"):
-                _undo_on_board(ctx, target["board"])
-                reply["text"] = "Undone. The storyboard is as it was before."
+                reply["text"] = _undo_on_board(ctx, target["board"])
             else:
                 _undo(ctx, target)
                 reply["text"] = "Undone. Run again to update the video."

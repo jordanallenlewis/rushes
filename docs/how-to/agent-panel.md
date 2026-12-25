@@ -88,10 +88,13 @@ Nothing is rendered: you still approve the storyboard.
 - A length never takes out a part you set yourself. When you ask for a change of something you set yourself, it changes and
   the answer says so.
 - "Cut 30 seconds" makes the video that much shorter than it is now. "Cut it to 3 minutes" says how long it should be, "no
-  longer than" and "at least" set a limit.
+  longer than" and "at least" set a limit. "-30 seconds" is 30 seconds less.
+- A title in quotation marks, as the answers write it, names that part: end on "My father". Other words in quotation marks
+  are a line that is said.
 - "Leave out the satellites, not the models" and "leave out parts 3 to 8 except part 5" leave the exception alone.
 - When a sentence can mean two things ("leave out this or that", "if it is too long, ..."), nothing is guessed: the answer
-  says so and that wish changes nothing. The same goes for two wishes that cannot go together.
+  says so and that wish changes nothing. The same goes for two wishes that cannot go together, and for a question such as
+  "leave out the city?". When it is not clear what should stay, the length waits too.
 - Without an AI service these work: a length ("two minutes", "a bit shorter"), "leave out part 5", "leave out the
   satellites", "bring back ...", "keep ...", "start with ..." and "end on ..." a line that is said, moving and swapping parts,
   the order it was filmed in, the title, the music and a still camera.
@@ -99,11 +102,13 @@ Nothing is rendered: you still approve the storyboard.
 - With an AI service (a local model, an API or a signed-in program, see [models](../models.md)) you can say it more freely.
   It gets the words and titles of the parts and your request. Rushes checks its answer before anything changes.
 - **Make again** makes the new storyboard with your requests, and they are carried out on it when you choose **Show it**. A
-  request you undid is not followed, and for each part the latest word counts: a part you brought back yourself, or asked to
+  length you asked for is the goal there too, also when the new storyboard has other parts. A request you undid is not
+  followed, and for each part the latest word counts: a part you brought back yourself, or asked to
   keep later, is not left out again.
 
 When you answer the first question with a line that is said in the recording, the video opens there. An opening you chose
-yourself stays.
+yourself stays. When the answer says more about the line, such as "end with ..." or "not ...", the opening stays as well and
+History says so.
 
 ## Decide together what the video should be
 

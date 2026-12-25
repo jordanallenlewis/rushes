@@ -1,1 +1,1 @@
-An answer in your own words to the first question of the storyboard is kept whole, and the video opens on the line it names.
+An answer in your own words to the first question of the storyboard is kept whole, and the video opens on the line it names. When the answer wants something else with that line, such as ending on it, the opening stays and History says so.
