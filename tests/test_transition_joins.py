@@ -335,6 +335,12 @@ def test_a_chapter_is_a_cut_only_where_it_starts_on_one() -> None:
     # a sentence shared by two parts of a storyboard: the chapter starts with the second half
     halves = _take([1], [2], [2, 3], [4])
     assert J.chapter_cuts(halves, [{"t": 5.9, "title": "x", "id": 2}]) == {2}
+    early = J.chapter_cuts(_take([1], [2]), [{"t": 2.2, "title": "x", "id": 2}])
+    assert early == {1}  # a long cut.pre_roll: only one piece has its sentence, so there is no doubt
+    assert J.chapter_cuts(_take([1], [2, 3]), [{"t": 3.43, "title": "x", "id": 2}]) == set()  # words come before it
+    assert J.chapter_cuts(_take([1, 2], [2]), [{"t": 2.52, "title": "x", "id": 2}]) == set()  # it starts in the first one
+    close = _take([1], [2], [2, 3], seconds=0.4)  # both halves near its time: the nearer one
+    assert J.chapter_cuts(close, [{"t": 0.75, "title": "x", "id": 2}]) == {2}
     assert J.chapter_cuts(halves, [{"t": 4.8, "title": "x", "id": 2}]) == set()  # inside the piece: no cut there
     assert J.chapter_cuts(_take([1, 2], [2], [3]), [{"t": 2.9, "title": "x", "id": 2}]) == {1}
 

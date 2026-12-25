@@ -521,6 +521,11 @@ def test_quotes_in_a_comment_lose_no_comment(mine) -> None:
     )
     mine.change(set_={"style.notes": "calm"})
     assert 'notes = "calm"  # mine\n' in mine.path.read_text()
+    for text in ('"""12" screens # 1 choice\n# no comment\ntight""" # c1 """ x', "'''don't # shout\n# no comment''' # c1 ''' x"):
+        mine.path.write_text(FILE.replace('"Big captions, no music. Keep my jokes."', text))
+        mine.change(set_={"style.notes": "calm"})
+        line = next(x for x in mine.path.read_text().splitlines() if x.startswith("notes = "))
+        assert line in ('notes = "calm"  # c1 """ x', "notes = \"calm\"  # c1 ''' x")
 
 
 def test_a_new_profile_builds_on_one_from_another_folder(spread, tmp_path, monkeypatch) -> None:

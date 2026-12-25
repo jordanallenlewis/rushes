@@ -54,15 +54,14 @@ def toml_key(k: str) -> str:
     return k if re.fullmatch(r"[A-Za-z0-9_-]+", k) else toml_value(k)
 
 
-_CODE = re.compile(r"""(?:[^"'#]|"(?:\\.|[^"\\])*"|'[^']*')*""")
+_WORDS = re.compile(
+    r'''"""(?:\\.|[^\\])*?"""+|'{3}.*?'{3,}|"(?:\\.|[^"\\\n])*"|'[^'\n]*'|(#[^\n]*)''', re.DOTALL
+)  # a text of any kind, or a comment
 
 
 def _comment(*lines: str) -> str:
-    """The comments behind a value on its line (or lines), with the space before them."""
-    rest = [x[m.end() :].rstrip() for x in lines if (m := _CODE.match(x))]
-    if len(lines) > 1 and rest[0][:1] in ("'", '"'):  # a text over several lines: a # in it is no comment
-        rest = [lines[-1].rpartition(rest[0][0] * 3)[2].strip()]
-    return "".join(f"  {x}" for x in rest if x.startswith("#"))
+    """The comments behind a value on its line (or lines), with the space before them. A # inside a text is none."""
+    return "".join(f"  {m[1].rstrip()}" for m in _WORDS.finditer("\n".join(lines)) if m[1])
 
 
 def _until(lines: list[str], i: int) -> int:

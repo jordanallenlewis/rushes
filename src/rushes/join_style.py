@@ -33,7 +33,8 @@ from typing import Any
 KINDS = ("broll_in", "broll_out", "layout", "bumper")  # the ones an older key holds the length of
 CUTS = ("cut", "chapter")  # the joins inside the recording, which the moves stage draws
 CUT_S = 0.25  # a dissolve at a cut without a length of its own
-CHAPTER_LEAD_S = 0.5  # how far a chapter's time and the start of its piece lie apart (cut.pre_roll, and the piece's own)
+CHAPTER_LEAD_S = 0.36  # how long before its first word a chapter's time counts from (cut.pre_roll of our profiles, at most)
+CHAPTER_LATE_S = 0.25  # later than this after the start of a piece, something is said there before the chapter
 STYLES = ("none", "dissolve")
 BROLL_EFFECTS = ("dip", "whip", "zoom", "slide")
 FALLBACK = {
@@ -91,8 +92,9 @@ def chapter_cuts(pieces: list[dict], chapters: list[dict]) -> set[int]:
         on = next((k for k in body if abs(float(pieces[k]["out0"]) - t) < 0.011), None)  # t has two decimals
         mine = [k for k in body if sid is not None and sid in (pieces[k].get("sids") or ())]
         if on is None and mine:
-            off = {k: abs(float(pieces[k]["out0"]) - t) for k in mine if pieces[k]["sids"][0] == sid}
-            on = min((k for k in off if off[k] <= CHAPTER_LEAD_S), key=off.__getitem__, default=None)
+            late = {k: t - float(pieces[k]["out0"]) for k in mine if pieces[k]["sids"][0] == sid}
+            can = [k for k in late if late[k] <= CHAPTER_LATE_S and (len(mine) == 1 or -late[k] <= CHAPTER_LEAD_S)]
+            on = min(can, key=lambda k: abs(late[k]), default=None)
         elif on is None:
             on = next((k for k in body if 0 <= float(pieces[k]["out0"]) - t <= CHAPTER_LEAD_S), None)
         if on:

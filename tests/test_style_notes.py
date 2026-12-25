@@ -28,7 +28,8 @@ max_chars = 28  # my line length
     ["avoid hard cuts", "avoiding hard cuts", "I hate hard cuts", "I dislike hard cuts", "I can't stand hard cuts",
      "skip the hard cuts", "fewer hard cuts", "less hard cuts", "too many hard cuts", "a whip instead of hard cuts",
      "avoid straight cuts only", "avoid soft cuts", "too many zooms", "too many sound effects", "I hated the big captions",
-     "I detest big captions", "get rid of the big captions", "stop using big captions", "I didn't like the big captions", "avoid a whip into b-roll", "avoid big captions"],
+     "I detest big captions", "get rid of the big captions", "stop using big captions", "I didn't like the big captions", "less big captions", "less loud music", "fewer graphics", "less energetic zooms",
+     "avoid really big captions", "avoid overly loud music", "avoid so many zooms", "avoid: hard cuts", "avoid \"big captions\"", "avoid a whip into b-roll", "avoid big captions"],
 )  # fmt: skip
 def test_a_dislike_never_asks_for_what_it_names(wish) -> None:
     assert sn.map_phrase(sn.phrases(wish)[0]) == []

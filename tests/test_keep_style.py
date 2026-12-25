@@ -717,11 +717,12 @@ def test_a_repeated_change_is_settled_when_the_parents_are_in_two_folders(world)
     assert P.load("mine", prof.extra).get("captions.bold") is False
 
 
-def test_the_same_cut_in_the_cold_open_counts_as_another_shot(world):
+@pytest.mark.parametrize("other", [{"cold_open": True}, {"rush": "second"}])
+def test_the_same_time_elsewhere_counts_as_another_shot(world, other):
     world.profile()
     ctx = world.take()
     cuts = [{"join": "cut", "t": t, "rush": "main", "style": "none"} for t in (1.0, 2.0)]
-    cuts.append({**cuts[0], "cold_open": True})
+    cuts.append({**cuts[0], **other})
     applied = [{"entry": f"e{n}", "id": f"transition:{n}", "action": "reject", "rev": "r", "at": "x", "by": "person",
                 "changes": [{"path": "transitions", "op": "set", "value": c, "source": "x"}]} for n, c in enumerate(cuts)]  # fmt: skip
     write_artifact(ctx.outdir / "feedback_log.json", "feedback_log", {"applied": applied})
