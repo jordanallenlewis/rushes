@@ -135,7 +135,7 @@ class Jobs:
                 if self._jobs
                 else "no run was started in this connection: start one with background"
             )
-            raise RushesError("usage", f"there is no job {job_id!r} in this connection", fix=fix)
+            raise RushesError("usage", f"there is no job {job_id[:100]!r} in this connection", fix=fix)
         return self._jobs[job_id]
 
     def progress(self, job_id: str | None = None, wait: float = 0) -> tuple[dict, str]:

@@ -316,10 +316,16 @@ def _sidecar_refusal(ctx: Any) -> str | None:
 
 
 def withheld(env: dict, why: str) -> dict:
-    """The envelope the agent gets instead: whether the command worked, why its result stays here, what to do."""
+    """The envelope the agent gets instead: whether the command worked, the step that failed, why its result stays here,
+    what to do."""
+    from ..pipeline import STAGE_NAMES  # noqa: PLC0415
+
     err = RushesError(
         "gate_failed",
         f"result withheld from the agent: {why}",
         fix=NO_CHECK if "check could not run" in why else READ_FIRST.get(why, FIX),
     )
-    return envelope(str(env.get("command")), False, {"withheld": True, "command_ok": bool(env.get("ok"))}, err)
+    data: dict[str, Any] = {"withheld": True, "command_ok": bool(env.get("ok"))}
+    if (stage := (env.get("error") or {}).get("stage")) in STAGE_NAMES:
+        data["failed_step"] = stage  # the name of a step says nothing of the recording; its message may
+    return envelope(str(env.get("command")), False, data, err)

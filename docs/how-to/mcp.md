@@ -28,7 +28,7 @@ Add these to `args` in the entries below. The agent cannot change them.
 
 | Option | Meaning |
 |---|---|
-| `--sign-off own` | The default. The agent approves the storyboard and signs off cut, look and package of projects it started itself. In your projects it asks you. |
+| `--sign-off own` | The default. The agent approves the storyboard and signs off cut, look and package of projects it started itself. In your projects it asks you, and where you chose Hands-on its final video waits for you. |
 | `--sign-off all` | It may do that in your projects too. |
 | `--sign-off none` | You approve and sign everything. The final video waits for you. |
 | `--shared-styles` | The agent may get a style that somebody shares ([what makes it safe](../reference/shared-styles.md#what-makes-it-safe)), as a style of yours. Without this option it can only search and look, and you get the style. |
@@ -127,7 +127,8 @@ Every tool answers with the same JSON envelope as the command line, plus `next`:
 | `ask_person` | Only the person can go on: a sign-off they keep, a missing program, or the video is ready. |
 
 `next` allows nothing: every call is checked when it is made. `error.fix` and the warnings name tools; what
-takes a terminal is marked as something to ask the person for. When the same call fails the same way three times, `next` sends the agent to the person.
+takes a terminal is marked as something to ask the person for. When the same call fails the same way three times, `next` sends the agent to the person,
+also when the reason has to stay on this computer; `data.failed_step` then names the step that failed.
 
 | Mistake | What the agent gets |
 |---|---|

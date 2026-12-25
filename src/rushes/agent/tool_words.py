@@ -12,6 +12,7 @@ Invariants:
 from __future__ import annotations
 
 import json
+import math
 import re
 import shlex
 from functools import cache
@@ -80,6 +81,7 @@ _PAGE = (
     (re.compile(r",? or pass --no-signoff"), ""),  # nothing an agent does goes round a sign-off
     (re.compile(r",? or drop --[a-z-]+"), ""),
 )
+MOST = 6000  # characters of one message: what somebody sent comes back in it, and the patterns below take time
 _ARG = r"(?:<[^>]*>|\[[^\]]*\]|\"[^\"]*\"|'[^']*'|\{[^}]*\}|/[^\s,;)`]+|\d+(?![\w.])|\.\.\.|my-[\w<>-]+)"
 _FETCH = r"rushes (?:tools install|models fetch) (?!or\b)[\w-]+(?: --[a-z-]+)*|pip install (?:'[^']+'|\"[^\"]+\"|[\w\[\]-]+)"  # what a computer lacks
 _OPTION = rf"--?[a-zA-Z][\w-]*(?:[= ](?:{_ARG}|[\w@][\w./=@-]*))?"
@@ -116,9 +118,10 @@ def _value(text: str, prop: dict) -> Any:
         return None
     if prop.get("type") in ("integer", "number"):
         try:
-            return int(text) if prop["type"] == "integer" else float(text)
+            number = int(text) if prop["type"] == "integer" else float(text)
         except ValueError:
             return None
+        return number if math.isfinite(number) else None
     if prop.get("type") == "array":
         got = _value(text, prop.get("items", {}))
         return None if got is None else [got]
@@ -178,7 +181,7 @@ def _call(words: list[str], own: dict) -> tuple[str, dict] | None:
         if own.get("profile") and "profile" in props:
             args["profile"] = own["profile"]
         free = free[1:]
-    numbers = [int(w) for w in free if w.isdigit()]
+    numbers = [int(w) for w in free if re.fullmatch(r"[0-9]{1,9}", w)]
     if tool == "rushes_versions" and numbers:
         args["versions"] = numbers
     if tool == "rushes_run" and args.get("tier") != "draft":
@@ -222,7 +225,9 @@ def plain(text: str, own: dict | None = None, take: str = "") -> str:
     arguments of the call it answers, so the calls it names are about the same project. ``take``: the path of that project."""
     own = own or {}
     text = text.partition("\nTraceback (most recent call last)")[0]
-    if take:  # its path may hold spaces, which would end the word it is
+    if len(text) > MOST:
+        text = f"{text[: MOST // 2]} ... {text[-MOST // 2 :]}"
+    if take and len(take) < MOST:  # its path may hold spaces, which would end the word it is
         text = re.sub(rf"(rushes [a-z-]+(?: [a-z-]+)?) {re.escape(take)}(?![\w/])", r"\1 <take>", text)
         text = re.sub(rf"--out {re.escape(take)}[^\s`,;)]*", "--out <out>", text)
     for was, to in _PAGE:

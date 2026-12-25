@@ -22,6 +22,7 @@ a grace).
 from __future__ import annotations
 
 import base64
+import contextlib
 import json
 import os
 import signal
@@ -33,7 +34,7 @@ from typing import Any
 
 from .. import __version__, skill_guides, util
 from ..contract import RushesError, envelope
-from . import gate, next_step, procs, standing, studio_tools, tool_words
+from . import gate, next_step, procs, standing, studio_tools, tool_words, tools
 from .jobs import Jobs
 from .tools import BACKGROUND, GUIDE_TASKS, TOOLS, call_tool, checked_args, required_guide, tool_table
 
@@ -158,6 +159,13 @@ def build_server(root: Path | None = None) -> Any:
         except (KeyError, TypeError, ValueError, OSError):
             return ""
 
+    def worded(env: dict, args: dict) -> dict:
+        """The answer said in tools. A fault in these words never takes the answer away."""
+        try:
+            return tool_words.outgoing(env, args, path_of(args))
+        except Exception:  # noqa: BLE001
+            return env
+
     def settled() -> None:
         """Wait for cancelled calls to be over: until then their project is held."""
         for t in list(stopping):
@@ -168,10 +176,11 @@ def build_server(root: Path | None = None) -> Any:
         if name in studio_tools.SERVER_TOOLS:
             data, text = jobs.call(name, args)
             env = envelope(name, True, data)
-            env["next"] = ways.progress(args, data, jobs.started)
+            with contextlib.suppress(Exception):  # else the general way on (``finished``)
+                env["next"] = ways.progress(args, data, jobs.started)
             if isinstance(data.get("result"), dict):  # the answer of the run itself, said in tools like every other
                 own = jobs.started(data["job"])[1]
-                data["result"] = tool_words.outgoing(data["result"], own, path_of(own))
+                data["result"] = worded(data["result"], own)
             return env, text
         settled()
         if gone.is_set():  # cancelled while it waited: nothing starts
@@ -182,6 +191,15 @@ def build_server(root: Path | None = None) -> Any:
         if name == "rushes_look" and env.get("ok"):
             shown.extend(pictures(args, env))
         return env, beside(name, args, env)
+
+    def finished(name: str, args: dict, env: dict, ways: Any) -> dict:
+        """The answer with its next steps, said in tools."""
+        if "next" not in env:
+            try:
+                env["next"] = ways.after(name, args, env)
+            except Exception:  # noqa: BLE001
+                env["next"] = [next_step.step("rushes_projects", {}, "See which projects there are.")]
+        return worded(env, args)
 
     async def call(ctx: Any, params: Any) -> Any:
         started: list[Any] = []
@@ -212,14 +230,14 @@ def build_server(root: Path | None = None) -> Any:
                     f"Read the {task} guide in this session first",
                     fix=f'Call rushes_guide({{"task":"{task}","skill":"{part}"}}) and follow next until null, then retry.',
                 )
-                env = envelope(params.name, False, {}, err)
+                env = envelope(tools.short(params.name), False, {}, err)
                 env["next"] = ways.reading(params.name, args)
             else:
                 env, again = await anyio.to_thread.run_sync(
                     work, params.name, args, ways, on_start, gone, shown, abandon_on_cancel=True
                 )
         except RushesError as exc:
-            env = envelope(params.name, False, {}, exc)
+            env = envelope(tools.short(params.name), False, {}, exc)
         except anyio.get_cancelled_exc_class():
             with lock:  # stop that child's group, not the server
                 gone.set()
@@ -228,12 +246,13 @@ def build_server(root: Path | None = None) -> Any:
             raise
         except Exception as exc:  # noqa: BLE001 - whatever happens, the agent gets an answer; the reason may quote a take
             err = RushesError("internal", f"the call could not be answered ({type(exc).__name__})", fix="tell the person")
-            env = envelope(params.name, False, {}, err)
-        if "next" not in env:
-            env["next"] = await anyio.to_thread.run_sync(ways.after, params.name, args, env)
-        env = tool_words.outgoing(env, args, path_of(args))
+            env = envelope(tools.short(params.name), False, {}, err)
+        env = tools.sendable(await anyio.to_thread.run_sync(finished, params.name, args, env, ways))
         return types.CallToolResult(
-            content=[*(types.TextContent(type="text", text=t) for t in (json.dumps(env, default=str), again) if t), *shown],
+            content=[
+                *(types.TextContent(type="text", text=t) for t in (json.dumps(env, default=str), tools.sendable(again)) if t),
+                *shown,
+            ],
             structured_content=env,
             is_error=not env.get("ok", False),
         )

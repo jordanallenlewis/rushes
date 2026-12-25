@@ -15,12 +15,16 @@ Invariants:
 - Every answer has a next step, and its calls fit the schemas. Test: tests/test_agent_next.py::test_every_answer_has_a_next_step_that_can_be_called
 - Nothing of a project is in the steps after a withheld answer. Test: tests/test_agent_next.py::test_a_withheld_answer_says_only_what_the_agent_knows
 - The same failure again and again leads to the person, not in a circle. Test: tests/test_agent_next.py::test_a_failure_that_stays_goes_to_the_person
+- An argument the server refused is neither used nor said again. Test: tests/test_agent_next.py::test_what_was_refused_is_neither_opened_nor_said_again
+- A name the person hid (``scan.words``) is never offered. Test: tests/test_agent_next.py::test_a_name_the_person_hid_is_never_said
 """
 
 from __future__ import annotations
 
 import difflib
+import hashlib
 import json
+import re
 import time
 from collections import Counter
 from collections.abc import Callable
@@ -31,7 +35,7 @@ from typing import Any
 
 from ..setkeys import SAFE_SET_KEYS
 from . import gate
-from .tools import BACKGROUND, GUIDE_TASKS, required_guide, tool_table
+from .tools import BACKGROUND, GUIDE_TASKS, NO_TEXT, refused_args, required_guide, sendable, short, tool_table
 
 WAIT_S = 50  # the longest rushes_progress may hold an answer
 PATIENCE = 10  # so often a run of somebody else is waited for before the person is asked
@@ -71,7 +75,7 @@ class Memory:
     broken: list[str] = field(default_factory=list)  # answers this module could not read (a fault of its own; the tests look)
     since: dict[str, float] = field(default_factory=dict)  # project -> when it was found busy
     waits: Counter = field(default_factory=Counter)  # project -> how often it was busy with somebody else's run
-    failures: Counter = field(default_factory=Counter)
+    failures: Counter = field(default_factory=Counter)  # (tool, what was asked and how it failed) -> how often
 
 
 class Guide:
@@ -82,31 +86,36 @@ class Guide:
         self.root, self.memory, self.unread, self.jobs = root, memory, unread, jobs
         self._shown: dict[str, dict] = {}  # where a project stands, during one answer
         self._tool = ""
+        self._waits = False  # the step is to look again later
         self._unseen = False  # a look whose pictures stayed on this computer
 
     # ------------------------------------------------------------------------------------------------------ the answer
     def after(self, tool: str, args: dict, env: dict) -> list[dict]:
         """The steps after this answer. Never raises and never leaves the agent without one."""
         self._shown.clear()
-        self._tool = tool
+        self._tool, self._waits = tool, False
+        given, bad = args, refused_args(tool, args, self.root)
+        args = {k: v for k, v in args.items() if k not in bad}  # what was refused is never used, and never said again
         self._unseen = tool == "rushes_look" and any("stay on this computer" in str(w) for w in env.get("warnings") or [])
         try:
-            got = self._after(tool, args, env)
+            got = self._after(tool, args, env, given)
         except Exception as e:  # noqa: BLE001 - the answer itself is there; the way on is then the general one
             self.memory.broken.append(f"{tool}: {e!r}")
             got = []
         got = got or self._somewhere(args)
-        if not env.get("ok") and (got[0].get("tool"), got[0].get("args")) == (tool, args) and "fill" not in got[0]:
+        same = (got[0].get("tool"), got[0].get("args")) == (tool, given) and "fill" not in got[0]
+        if not env.get("ok") and same and not self._waits:
             got = [ask("This cannot be read or done as it is: tell the person what error.message says."), *got[1:]]
         return self._with_guide(got)[:6]
 
-    def _after(self, tool: str, args: dict, env: dict) -> list[dict]:
+    def _after(self, tool: str, args: dict, env: dict, given: dict) -> list[dict]:
+        """``given``: the arguments as they came; ``args``: those of them the server takes."""
         if tool in BACKGROUND and "job" in (env.get("data") or {}):
             return self._job(env["data"])
-        self._note(tool, args, env)
+        self._note(tool, given, env)
         if not env.get("ok"):
-            return self._failed(tool, args, env)
-        for key in [k for k in self.memory.failures if json.loads(k)[0] == tool]:
+            return self._failed(tool, args, env, given)
+        for key in [k for k in self.memory.failures if k[0] == tool]:
             del self.memory.failures[key]  # it works now
         done = getattr(self, "done_" + tool.removeprefix("rushes_"), None)
         return done(args, env.get("data") or {}) if done else self._stand(args)
@@ -157,8 +166,18 @@ class Guide:
         take = args.get("take")
         if not isinstance(take, str) or not take:
             return None
-        path = (self.root / take).resolve()
-        return path if path.is_relative_to(self.root) and path != self.root and path.is_dir() else None
+        try:
+            path = (self.root / take).resolve()
+            there = path.is_relative_to(self.root) and path.is_dir()
+        except (ValueError, OSError):
+            return None
+        return path if there and (path != self.root or self._root_is_project()) else None
+
+    def _root_is_project(self) -> bool:
+        """Whether the session folder can be worked on itself: it holds recordings or a project."""
+        from ..project_desk import sources  # noqa: PLC0415
+
+        return (self.root / "_rushes").is_dir() or bool(sources(self.root))
 
     def _show(self, args: dict) -> dict | None:
         """Where the project of a call stands, as ``rushes project show`` says it."""
@@ -167,11 +186,11 @@ class Guide:
         folder, key = self._folder(args), self._key(args)
         if folder is None or key in self._shown:
             return self._shown.get(key)
+        if refused_args("rushes_run", {k: args[k] for k in ("profile", "out") if k in args}, self.root):
+            return None  # the call was refused for it, and nothing is read by it either
         with gate._agent_env():  # noqa: SLF001 - the style as the tools read it, and the rights of an agent
             prof = profiles.load(args.get("profile", "talking-head"))
             run = (self.root / args["out"]).resolve() if "out" in args else folder / "_rushes" / prof.name
-            if not run.is_relative_to(self.root):
-                return None  # the call was refused for it, and its state is not read either
             self._shown[key] = project_desk.show(folder, prof, run)
         return self._shown[key]
 
@@ -203,6 +222,7 @@ class Guide:
             self.memory.waits[self._key(args)] += 1
             since = time.monotonic() - self.memory.since.setdefault(self._key(args), time.monotonic())
             looks = self.memory.waits[self._key(args)]
+            self._waits = True
             if looks > PATIENCE and (since > PATIENCE_S or looks > 4 * PATIENCE):
                 return [
                     ask(
@@ -304,7 +324,7 @@ class Guide:
 
         loose = [r["name"] for r in sources(self.root) if new_name_ok(r["name"]) and not (self.root / r["name"]).is_symlink()]
         loose = [n for n in loose if not (self.root / own["take"] / n).exists()][:50]
-        if loose and self._sayable(loose):
+        if loose and self._sayable(loose, own):
             return [
                 step(
                     "rushes_project",
@@ -322,10 +342,35 @@ class Guide:
             ask("Rushes names no recording in the session folder that can be added. Ask the person which files to use."),
         ]
 
-    @staticmethod
-    def _sayable(names: list[str]) -> bool:
-        """Whether names read from the disk may go to the agent: the check the list of projects passes."""
-        return gate._names_refusal({"data": {"names": names}}) is None  # noqa: SLF001
+    def _sayable(self, names: list[str], args: dict) -> bool:
+        """Whether names read from the disk may go to the agent: the check the list of projects passes, and the words
+        the person hid in the style of the call or of a project of the same recordings. What cannot be checked may not."""
+        from .. import profiles  # noqa: PLC0415
+        from ..detect import scan_text  # noqa: PLC0415
+
+        if any(sendable(n) != n for n in names):
+            return False
+        text = "\n|\n".join([*names, *(re.sub(r"[\W_]+", " ", n) for n in names)])  # blue_heron-2.mp4 is two words and more
+        if gate._names_refusal({"data": {"names": text}}) is not None:  # noqa: SLF001
+            return False
+        styles = {args.get("profile", "talking-head")}
+        for take in {args.get("take"), *names}:
+            home = self._folder({"take": take})
+            if home is not None and (home / "_rushes").is_dir():
+                styles |= {p.name for p in (home / "_rushes").iterdir() if p.is_dir() and not p.name.startswith((".", "_"))}
+        with gate._agent_env():  # noqa: SLF001
+            for style in sorted(styles):
+                if refused_args("rushes_run", {"profile": style}, self.root):
+                    continue
+                try:
+                    words = profiles.load(style).get("scan.words")
+                except profiles.ProfileNotFound:
+                    continue  # a folder that is no project, or a style that is gone
+                except (profiles.ProfileError, OSError, ValueError):
+                    return False
+                if words and scan_text(text, False, False, words):
+                    return False
+        return True
 
     def _somewhere(self, args: dict | None = None) -> list[dict]:
         if self._tool == "rushes_projects":
@@ -341,7 +386,7 @@ class Guide:
         from ..project_desk import sources  # noqa: PLC0415
 
         there = []
-        for t in d["takes"][:3]:
+        for t in [t for t in d["takes"] if NO_TEXT not in t["take"]][:3]:  # a call cannot name a folder that is no text
             styles = [r["profile"] for r in t["projects"]]
             own = {
                 "take": f"./{t['take']}" if t["take"].startswith("-") else t["take"],
@@ -351,7 +396,15 @@ class Guide:
         name = next(n for n in ["my-video", *(f"my-video-{k}" for k in range(2, 1000))] if not (self.root / n).exists())
         new = step("rushes_project", {"take": name, "action": "new"}, "Start a project. The name is yours to choose.")
         example = step("rushes_project", {"take": name, "action": "example"}, "Start with the sample recording, to try Rushes.")
-        return [*there, new, example] if there or sources(self.root) else [new, example]
+        here = [
+            step(
+                "rushes_project", {"take": ".", "action": "show"}, "The session folder is a project itself: see where it stands."
+            )
+        ]
+        if (self.root / "_rushes").is_dir():
+            return [*here, *there, new, example]
+        loose = bool(sources(self.root))
+        return [*there, new, example, *(here if loose else [])] if there or loose else [new, example]
 
     def done_project(self, args: dict, d: dict) -> list[dict]:
         do, take = args.get("action"), args.get("take")
@@ -704,50 +757,61 @@ class Guide:
         return self.after(tool, own, d["result"])
 
     # ----------------------------------------------------------------------------------------------- after what failed
-    def _failed(self, tool: str, args: dict, env: dict) -> list[dict]:
+    def _failed(self, tool: str, args: dict, env: dict, given: dict) -> list[dict]:
         err, data = env.get("error") or {}, env.get("data") or {}
-        kind, said = err.get("kind"), str(err.get("message") or "")
-        same = json.dumps([tool, args, kind, err.get("stage")], sort_keys=True, default=str)
+        kind, said, kept = err.get("kind"), str(err.get("message") or ""), bool(data.get("withheld"))
+        if kind == "locked" or kept and any(why in said for why in gate.READ_FIRST):
+            if job := self._running(args):
+                return self._job(job)
+            if kept and (self._show(args) or {}).get("running"):  # a run of somebody else still reads the recording
+                return self._stand(args)
+        stage = data.get("failed_step") if kept else err.get("stage")
+        what = self._key(args) if kept else {k: v for k, v in given.items() if k != "background"}
+        said_so = json.dumps([what, kind, stage], sort_keys=True, default=str)
+        same = (tool, hashlib.sha256(said_so.encode()).hexdigest())
         self.memory.failures[same] += 1
-        if not self._valid(tool, args):
+        times = self.memory.failures[same]
+        if not self._valid(tool, given):
             tired = [ask("The same call was refused again and again. Tell the person what you wanted to do.")]
-            return [*(tired if self.memory.failures[same] >= TIRED else []), *self.wrong_call(tool, args)]
-        if "is outside the session folder" in said and "out" in args and said.startswith("out "):
-            return [
-                step(
-                    tool,
-                    {k: v for k, v in args.items() if k != "out"},
-                    "The same without `out`: it has to lie in the session folder.",
-                )
-            ]
-        if data.get("withheld"):
-            return self._withheld(args, said)
+            return [*(tired if times >= TIRED else []), *self.wrong_call(tool, given)]
         if held := self._held(args, data):
             return held
-        if self.memory.failures[same] >= TIRED:
+        bad = [k for k in given if k not in args]
+        if times >= TIRED and kept:
+            step_ = f"The step {stage} failed" if stage else "This was kept on this computer"
             return [
                 ask(
-                    f"This failed {self.memory.failures[same]} times in the same way. Tell the person what error.message says, and ask how to go on."
+                    f"{step_} {times} times in the same way. Its reason stays on this computer, because nobody checked the words in it. Ask the person to open the project in the studio, which shows the reason, and how to go on."
                 ),
-                *self._look_up(tool, args),
+                *self._somewhere(),
             ]
+        if times >= TIRED:
+            return [
+                ask(f"This failed {times} times in the same way. Tell the person what error.message says, and ask how to go on."),
+                *(self._look_up(tool, args) if not bad else self._somewhere()),
+            ]
+        if kept:
+            return self._withheld(args, said, stage)
+        if bad and not (tool == "rushes_project" and bad == ["file"]):
+            return self._without(tool, args, bad, given)
         if kind == "locked" and "take" in args:
-            job = self._running(args)
-            return (
-                self._job(job)
-                if job
-                else [
-                    step(
-                        "rushes_project",
-                        {"take": args.get("take"), "action": "show"},
-                        "Another run holds this project. Wait half a minute, then see whether it is over.",
-                    )
-                ]
-            )
+            return [
+                step(
+                    "rushes_project",
+                    {"take": args.get("take"), "action": "show"},
+                    "Another run holds this project. Wait half a minute, then see whether it is over.",
+                )
+            ]
         if tool != "rushes_style_change" and "is not allowed for agent tools" in said:
             left = [x for x in args.get("set", []) if not self._allowed(x)]
             good = [x for x in args.get("set", []) if self._allowed(x)] or None
-            return [step(tool, {**args, "set": good}, f"The same without {', '.join(left)}: that setting is the person's.")]
+            return [
+                step(
+                    tool,
+                    {**args, "set": good},
+                    f"The same without {', '.join(map(short, left[:5]))}: that setting is the person's.",
+                )
+            ]
         if kind == "interrupted":
             return self._stand(args)
         if kind == "engine_unavailable" and tool in ("rushes_styles", "rushes_style_get"):
@@ -814,15 +878,43 @@ class Guide:
         """A run that waits for somebody is no failure."""
         return self._stand(args) if "held" in (data.get("stages") or {}).values() else []
 
-    def _withheld(self, args: dict, said: str) -> list[dict]:
+    def _without(self, tool: str, args: dict, bad: list[str], given: dict) -> list[dict]:
+        """The call without the arguments that were refused (a path outside the session, a file where a name belongs)."""
+        if bad == ["take"] and not (tool == "rushes_project" and args.get("action") in ("new", "example")):
+            return self._no_take(tool, given)
+        fill = tuple(k for k in bad if k not in ("out", "dest", "hardware"))
+        about = {
+            "take": "a folder in the session folder",
+            "out": "it has to lie in the session folder",
+            "dest": "it has to lie in the session folder",
+            "hardware": "Rushes chooses by itself",
+            "style": "person/name, as search shows it",
+        }
+        named = (
+            "person/name, as search shows it"
+            if tool == "rushes_styles" and args.get("action") == "look"
+            else "the bare name of a style"
+        )
+        why = "The same without " + ", ".join(f"`{k}` ({named if k == 'name' else about.get(k, named)})" for k in bad) + "."
+        first = []
+        if "take" in fill and tool != "rushes_project":
+            first = self._somewhere()
+        elif "style" in fill or "name" in fill and tool == "rushes_styles" and args.get("action") == "look":
+            first = [step("rushes_styles", {"action": "search"}, "The styles people share, each with its name.")]
+        elif fill and "take" not in fill:
+            first = [step("rushes_styles", {"action": "list"}, "The names of the styles there are.")]
+        return [*first, step(tool, args, why, fill)]
+
+    def _withheld(self, args: dict, said: str, stage: str | None) -> list[dict]:
         own = self._own(args)
         if any(why in said for why in gate.READ_FIRST):
-            if job := self._running(args):
-                return self._job(job)
+            failed = f"The step {stage} failed. Try it once more: " if stage else ""
             make = step(
-                "rushes_storyboard_make", {**own, "background": True}, "This reads the recording and makes the storyboard."
+                "rushes_storyboard_make",
+                {**own, "background": True},
+                f"{failed}{'t' if failed else 'T'}his reads the recording and makes the storyboard.",
             )
-            run = self._run(args, "This reads the recording and makes the video.")
+            run = self._run(args, f"{failed}{'t' if failed else 'T'}his reads the recording and makes the video.")
             return [run, make] if gate.HALF_READ in said and gate.OF_BOARD not in said else [make, run]
         if "check could not run" in said:
             return [
@@ -840,9 +932,10 @@ class Guide:
 
     def _no_take(self, tool: str, args: dict) -> list[dict]:
         there = sorted(p.name for p in self.root.iterdir() if p.is_dir() and not p.is_symlink() and p.name[0] not in "._-")
-        near = difflib.get_close_matches(str(args["take"]).strip("./").rpartition("/")[2], there, n=1, cutoff=0.6)
-        near = near if near and self._sayable(near) else []
-        same = [step(tool, {**args, "take": near[0]}, f"There is no {args['take']}. Did you mean {near[0]}?")] if near else []
+        near = difflib.get_close_matches(short(args["take"]).strip("./").rpartition("/")[2], there, n=1, cutoff=0.6)
+        near = near if near and self._sayable(near, {k: v for k, v in args.items() if k != "take"}) else []
+        args = {k: v for k, v in args.items() if k not in refused_args(tool, args, self.root)}
+        same = [step(tool, {**args, "take": near[0]}, f"There is no such project. Did you mean {near[0]}?")] if near else []
         return [*same, *self._somewhere()]
 
     def _look_up(self, tool: str, args: dict) -> list[dict]:
@@ -933,12 +1026,15 @@ class Guide:
         """A call that does not fit the schema, or a tool that is not there."""
         known = schemas()
         if tool not in known:
+            tool = short(tool)
             near = difflib.get_close_matches(tool if tool.startswith("rushes_") else f"rushes_{tool}", known, n=2, cutoff=0.5)
             return [
                 *(step(n, {}, "Did you mean this tool?", tuple(known[n].get("required", []))) for n in near),
                 *self._somewhere(),
             ]
         good, bad = fits(args, known[tool])
+        for k in refused_args(tool, good, self.root):
+            bad[k] = good.pop(k)
         need = [k for k in known[tool].get("required", []) if k not in good]
         fill = tuple(dict.fromkeys([*need, *(k for k in bad if k in known[tool]["properties"])]))
         why = "The same call without what was wrong" + (f"; fill in {', '.join(fill)}." if fill else ".")
@@ -956,7 +1052,7 @@ def fits(args: dict, schema: dict) -> tuple[dict, dict]:
         name = (
             k
             if k in props
-            else next(iter(difflib.get_close_matches(k, [p for p in props if p not in args], n=1, cutoff=0.6)), None)
+            else next(iter(difflib.get_close_matches(short(k), [p for p in props if p not in args], n=1, cutoff=0.6)), None)
         )
         if name is not None and jsonschema.Draft202012Validator(props[name]).is_valid(v):
             good[name] = v

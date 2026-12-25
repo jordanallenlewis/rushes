@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import ast
 import json
+import os
 import re
+import time
 from pathlib import Path
 
 import jsonschema
@@ -480,3 +482,204 @@ def test_a_persons_project_is_theirs_to_sign(ways, monkeypatch):
     assert (seen["tool"], seen["args"]["action"]) == ("rushes_signoff", "cut")
     kept = envelope("look", True, {"of": "draft"}, warnings=["the pictures stay on this computer: no leave"])
     assert ways().after("rushes_look", {"take": "harbour", "of": "draft"}, kept)[0]["tool"] == "rushes_review_pack"
+
+
+# ------------------------------------------------------------------------- what was refused, hidden or cannot be read
+def _refuse(it, tool: str, args: dict, root: Path) -> list[dict]:
+    """The steps after a call the server refuses, as the server gives them."""
+    with pytest.raises(RushesError) as e:
+        tools.checked_args(tool, args, root)
+    return it.after(tool, args, envelope(tool, False, {}, e.value))
+
+
+OUTSIDE = "/outside/evil"
+REFUSED = [
+    ("rushes_status", {"take": "harbour", "profile": f"{OUTSIDE}.toml"}),
+    ("rushes_status", {"take": "harbour", "profile": f"{OUTSIDE}.toml", "nonsense": 1}),
+    ("rushes_run", {"take": "harbour", "hardware": f"{OUTSIDE}.toml"}),
+    ("rushes_run", {"take": "harbour", "out": OUTSIDE, "profile": OUTSIDE}),
+    ("rushes_review_pack", {"take": "harbour", "dest": OUTSIDE}),
+    ("rushes_project", {"take": OUTSIDE, "action": "new"}),
+    ("rushes_project", {"take": OUTSIDE, "action": "show"}),
+    ("rushes_project", {"take": "harbour", "action": "add", "file": [OUTSIDE]}),
+    ("rushes_project", {"take": "harbour", "action": "add", "file": [OUTSIDE], "profile": OUTSIDE}),
+    ("rushes_profile_show", {"name": OUTSIDE}),
+    ("rushes_styles", {"action": "explain", "name": OUTSIDE}),
+    ("rushes_styles", {"action": "look", "name": OUTSIDE}),
+    ("rushes_style_new", {"name": "mine", "extends": OUTSIDE}),
+    ("rushes_style_new", {"name": OUTSIDE}),
+    ("rushes_style_change", {"name": OUTSIDE, "text": "calm"}),
+    ("rushes_style_change", {"name": OUTSIDE, "restore": 1}),
+    ("rushes_style_get", {"style": OUTSIDE}),
+]
+
+
+@pytest.mark.parametrize(("tool", "args"), REFUSED)
+def test_what_was_refused_is_neither_opened_nor_said_again(ways, tmp_path, monkeypatch, tool, args):
+    from rushes import profiles
+
+    real = profiles.load
+    monkeypatch.setattr(profiles, "load", lambda name, *a, **k: pytest.fail(name) if "evil" in name else real(name, *a, **k))
+    it = ways()
+    got = _refuse(it, tool, args, tmp_path)
+    _can_be_called(got)
+    assert not it.memory.broken
+    assert OUTSIDE not in json.dumps([{**s, "why": ""} for s in got])  # it may say what it means, never to call it
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs a named pipe")
+def test_a_refused_path_that_never_ends_holds_nobody_up(ways, tmp_path):
+    import threading
+
+    pipe = tmp_path / "pipe.toml"
+    os.mkfifo(pipe)
+    got: list = []
+    it, args = ways(), {"take": "harbour", "profile": str(pipe)}
+    t = threading.Thread(target=lambda: got.append(_refuse(it, "rushes_status", args, tmp_path)), daemon=True)
+    t.start()
+    t.join(20)
+    assert got and "pipe" not in json.dumps(got)
+
+
+def test_a_name_the_person_hid_is_never_said(ways, tmp_path, monkeypatch):
+    from rushes import profiles
+
+    real = profiles.load
+
+    def load(name, *a, **k):
+        prof = real("talking-head" if name == "mine" else name, *a, **k)
+        if name == "mine":
+            prof.name, prof.values["scan.words"] = "mine", ["nightingale", r"\bblue heron\b"]
+        return prof
+
+    monkeypatch.setattr(profiles, "load", load)
+    (tmp_path / "harbour" / "a.mp4").unlink()
+    show = {"take": "harbour", "action": "show"}
+    ok = envelope("project show", True, {})
+    clip = tmp_path / "Nightingale interview.mp4"
+    for name in ("Nightingale interview.mp4", "blue_heron-2.mp4"):
+        clip = clip.rename(tmp_path / name) if clip.exists() else (clip.write_bytes(b"x"), clip)[1]
+        assert ways().after("rushes_project", show, ok)[0]["args"]["file"] == [name]  # this style hides nothing
+        mine = ways().after("rushes_project", {**show, "profile": "mine"}, ok)
+        assert mine[0]["fill"] == ["file"] and name[:5] not in json.dumps(mine)
+    (tmp_path / "harbour" / "_rushes" / "mine").mkdir(parents=True)
+    assert "heron" not in json.dumps(ways().after("rushes_project", show, ok))  # a project of the same recordings hides it
+    (tmp_path / "nightingale").mkdir()
+    no = envelope("status", False, {}, RushesError("usage", "no"))
+    assert "Did you mean" in json.dumps(ways().after("rushes_status", {"take": "nightingal"}, no))
+    assert "Did you mean" not in json.dumps(ways().after("rushes_status", {"take": "nightingal", "profile": "mine"}, no))
+
+
+def _kept_back(stage: str | None = "transcribe", why: str = gate.HALF_READ) -> dict:
+    err = RushesError("engine_unavailable", "secret words", stage=stage)
+    return gate.withheld(envelope("run", False, {}, err), why)
+
+
+def test_a_withheld_failure_that_stays_goes_to_the_person_with_its_step(ways):
+    it, env = ways(), _kept_back()
+    assert env["data"]["failed_step"] == "transcribe" and "secret" not in json.dumps(env)
+    calls = [{"take": "harbour"}, {"take": "harbour", "background": True}, {"take": "harbour", "force": True}]
+    seen = [it.after("rushes_run", args, env)[0] for args in calls]  # said a little differently each time
+    assert seen[0]["tool"] == "rushes_run" and "transcribe" in seen[0]["why"]
+    assert "transcribe" in seen[2]["ask_person"] and "secret" not in json.dumps(seen)
+    odd = gate.withheld(envelope("run", False, {}, RushesError("internal", "x", stage="Anna 415-555-0132")), gate.HALF_READ)
+    assert "Anna" not in json.dumps(odd)  # only the name of a step is one
+
+
+def test_reading_that_goes_on_is_no_failure(ways, monkeypatch):
+    from rushes import project_desk
+
+    show, env = {"take": "harbour", "action": "show"}, _kept_back(None)
+    mine = ways([{"job": "job-1", "take": "harbour", "state": "running"}])
+    assert {mine.after("rushes_project", show, env)[0]["tool"] for _ in range(6)} == {"rushes_progress"}
+    monkeypatch.setattr(project_desk, "show", lambda *a: _state(step="wait", running=True))
+    other = ways()  # a run of the studio
+    assert {other.after("rushes_project", show, env)[0].get("tool") for _ in range(6)} == {"rushes_project"}
+
+
+def test_a_run_that_waits_for_the_person_is_said_without_a_claim_to_sign(ways, monkeypatch):
+    from rushes import project_desk
+
+    for may, asks in ((False, None), (True, True), (None, True)):  # None: nobody has worked on it yet
+        monkeypatch.setattr(project_desk, "show", lambda *a, may=may: _state(step="run", agent_may_sign=may))
+        assert ways()._run({"take": "harbour"}, "x")["args"].get("hands_on") is asks
+
+
+def test_every_text_gets_an_answer_in_time():
+    """Whatever stands in a message, also what an agent sent itself."""
+    digits = "9" * 5000
+    for odd in ("²", "٣", digits, "1" + "²", "nan", "\ud800"):
+        said = f"`rushes version revert a {odd}` or rushes run a --frames {odd}"
+        assert tool_words.plain(said, {"take": "harbour"})
+    assert '"versions"' not in tool_words.plain("`rushes version revert a ²`", {"take": "harbour"})
+    assert '"versions": [2]' in tool_words.plain("`rushes version revert a 2`", {"take": "harbour"})
+    t = time.monotonic()
+    for unit in (
+        "rushes ",
+        "<",
+        "`",
+        "'",
+        "/a",
+        "--",
+        "send the rows of the proposal: [",
+        "Reload the page",
+        "(docs/",
+        " ",
+        "a",
+        "[",
+        "\\'",
+    ):
+        text = unit * (1_000_000 // len(unit))
+        assert len(tool_words.plain(text, {"take": text}, text)) < 100_000, unit
+    assert time.monotonic() - t < 20
+
+
+def test_a_long_name_is_answered_at_once(ways, tmp_path):
+    t, long = time.monotonic(), "rushes_storybord" * 60_000
+    for tool, args in (
+        (long, {}),
+        ("rushes_status", {"take": long}),
+        ("rushes_status", {long: 1}),
+        ("rushes_status", {"take": "harbour", "profile": long}),
+        ("rushes_run", {"take": "harbour", "set": [long]}),
+        ("rushes_run", {"take": "harbour", "set": [f"{long}=1"]}),
+        ("rushes_styles", {"action": "look", "name": long}),
+        ("rushes_style_get", {"style": long}),
+        ("rushes_look", {"take": "harbour", "of": long}),
+        ("rushes_job", {"job": long, "do": "stop"}),
+    ):
+        if tool == "rushes_job" or not (tool == "rushes_status" and args.get("take") == long):
+            with pytest.raises(RushesError) as e:
+                if tool == "rushes_job":
+                    from rushes.agent.jobs import Jobs
+
+                    Jobs(tmp_path, lambda *a: "").call(tool, args)
+                tools.checked_args(tool, args, tmp_path)
+            err = e.value
+        else:
+            err = RushesError("usage", "no")
+        assert len(err.message) < 2000 and len(err.fix) < 5000, tool[:40]
+        got = ways().after(tool, args, envelope(tool[:80], False, {}, err))
+        assert len(json.dumps(got)) < 20_000, (tool[:40], got[0].get("why", "")[:200])
+    assert time.monotonic() - t < 30
+
+
+def test_the_project_that_is_the_session_folder_itself(tmp_path):
+    (tmp_path / "a.mp4").write_bytes(b"x")
+    it = next_step.Guide(tmp_path, next_step.Memory(), lambda task: None, list)
+    here = it.after("rushes_projects", {}, envelope("overview", True, {"folder": "x", "takes": []}))
+    mine = [s for s in here if s["args"].get("take") == "."]
+    assert mine and here[0]["args"]["action"] == "new"  # loose recordings are first of all for a new project
+    (tmp_path / "_rushes" / "talking-head").mkdir(parents=True)
+    first = it.after("rushes_projects", {}, envelope("overview", True, {"folder": "x", "takes": []}))[0]
+    assert first["args"] == {"take": ".", "action": "show"}
+    for take in (".", "./", str(tmp_path)):
+        got = it.after("rushes_project", {"take": take, "action": "show"}, envelope("show", True, {}))
+        assert got[0]["tool"] == "rushes_storyboard_make" and got[0]["args"]["take"] == take
+
+
+@pytest.mark.parametrize("text", ["a\0b", "\ud800", "x" * 400_000])
+def test_what_no_command_line_holds_is_a_wrong_call(tmp_path, text):
+    (tmp_path / "harbour").mkdir()
+    env = tools.call_tool("rushes_say", {"take": "harbour", "text": text}, root=tmp_path)
+    assert env["error"]["kind"] == "usage" and env["error"]["fix"]

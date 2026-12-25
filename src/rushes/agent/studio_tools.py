@@ -95,8 +95,13 @@ def confine(tool: str, args: dict, inside: Callable[[str, str], str], bare: Call
     return a
 
 
+def check_shared(name: str) -> None:
+    if not _SHARED.fullmatch(name):
+        raise _not_shared(name)
+
+
 def _not_shared(name: str) -> RushesError:
-    return RushesError("usage", f"{name!r} is not the name of a shared style", fix="use person/name, as search shows it")
+    return RushesError("usage", f"{name[:100]!r} is not the name of a shared style", fix="use person/name, as search shows it")
 
 
 @dataclass(frozen=True)

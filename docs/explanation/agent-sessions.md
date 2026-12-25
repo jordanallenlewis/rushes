@@ -54,7 +54,8 @@ request of an action (`FIELDS`), and a new kind of change on the storyboard page
 
 Two things are added to the envelope of the command. `next` says what to do now, as calls
 ([what an answer holds](../how-to/mcp.md#what-an-answer-holds)); it is worked out from the call, its answer and what `rushes project
-show` says (`rushes.agent.next_step`), and allows nothing. And what Rushes itself says in it (the error, the warnings) names
+show` says (`rushes.agent.next_step`), and allows nothing. It never uses or repeats an argument that was refused, and
+offers no file or folder whose name reads as private or holds one of the `scan.words` of the style. And what Rushes itself says in it (the error, the warnings) names
 tools where the command line names commands (`rushes.agent.tool_words`), because an agent program with only this server has
 no terminal. A test reads every fix in the code for that.
 
@@ -72,7 +73,9 @@ give yours. So each one records who gave it (`by`: `person` or `agent`), the stu
 - `all`: those of your projects too.
 - `none`: nothing, and the final video of the agent waits for you.
 
-Nothing goes round a sign-off: `rushes run --no-signoff` is not a tool. The rule is in `rushes/agent_rights.py`.
+Nothing goes round a sign-off: `rushes run --no-signoff` is not a tool, and what you asked for once (Hands-on, or
+`--set review.signoff=true`) holds for each later run of an agent on that project, until you take it back
+([how](../how-to/sign-off.md#turn-it-on)). The rules are in `rushes/agent_rights.py` and `rushes/signoff.py`.
 
 ## What the agent's model sees
 
@@ -92,7 +95,7 @@ That another run holds the project (`locked`) is said in every state. While a ru
 stopped there, the refusal says so and how to go on.
 
 A withheld result is a `gate_failed` error with `data.withheld: true` and the reason: sentence ids and rule names, never
-the text found. The command itself has run, its files are in the run folder, and the session goes on. The logs of tool
+the text found. If a step failed, `data.failed_step` names it. The command itself has run, its files are in the run folder, and the session goes on. The logs of tool
 commands are dropped, because they can quote the transcript and an agent program keeps its server's log; run the same
 command in a terminal to see them. `scan.words` entries are blanked in every result.
 
