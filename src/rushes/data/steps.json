@@ -1,5 +1,5 @@
 {
- "ingest": {"name": "Footage import", "is": "37d6a8654e09", "reads": ["broll.enabled", "broll.inserts", "broll.library", "generate", "ingest", "rushes"], "edits": [], "engines": {}},
+ "ingest": {"name": "Footage import", "is": "81cfb9f5c356", "reads": ["broll.enabled", "broll.inserts", "broll.library", "generate", "ingest", "render.fps", "rushes"], "edits": [], "engines": {}},
  "analyze": {"name": "Picture analysis", "is": "956d3bb89f52", "reads": ["analyze", "face", "hardware.accel", "hardware.max_memory_gb", "hardware.remote", "hardware.remote_families", "models.auto_fetch_core", "plugins.allow"], "edits": [], "engines": {"face/mediapipe": "3808a0b9f77f", "face/yunet": "7f0369ad3f7c"}},
  "transcribe": {"name": "Transcript", "is": "e516884c649f", "reads": ["asr", "broll.inserts", "cut.false_starts", "cut.fillers", "cut.repeats", "graphics.callouts", "graphics.end_card", "graphics.end_screen", "graphics.lower_third", "graphics.title_card", "hardware.accel", "hardware.remote", "hardware.remote_families", "lint.proper", "package.title", "plugins.allow", "screen.source", "transcribe"], "edits": [], "engines": {"asr/faster-whisper": "bacf06131cfe"}},
  "retakes": {"name": "Retake check", "is": "7934aef92cbe", "reads": ["llm", "retakes", "scan.pii", "scan.secrets", "scan.words", "transcribe.language"], "edits": ["takes"], "engines": {}},

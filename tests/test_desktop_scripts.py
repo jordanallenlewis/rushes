@@ -188,6 +188,18 @@ def test_the_manifest_says_in_one_line_what_is_new(files):
     assert "summary" not in dm.make(files, "v1.2.3", 10, _minisign(KEY, False))
 
 
+def test_the_release_list_says_what_the_steps_are_made_from(files, monkeypatch, tmp_path):
+    """The app reads it before an update, to name the finished steps an open edit would lose (rushes.open_edit)."""
+    conf = tmp_path / "conf.json"
+    conf.write_text(json.dumps({"plugins": {"updater": {"pubkey": _minisign(KEY, False)}}}))
+    monkeypatch.setattr(dm, "CONF", conf)
+    assert dm.main(["make", str(files), "--tag", "v1.2.3"]) == 0
+    from rushes import open_edit
+
+    steps = json.loads((files / "latest.json").read_text())["steps"]
+    assert open_edit.known_steps(steps) == json.loads(open_edit.STEPS.read_text())
+
+
 def test_a_manifest_no_app_could_use_is_not_written(files):
     with pytest.raises(dm.Refused, match="no updater public key"):
         dm.make(files, "v1.2.3", 10, "")
