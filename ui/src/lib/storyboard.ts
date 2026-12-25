@@ -1,6 +1,7 @@
 // The storyboard in the page: proposal + edits, added up here so that an edit shows at once. The same sum as
 // src/rushes/storyboard/edits.py; tests/data/storyboard-edits.json holds the examples both must agree on.
 // Nothing here fetches or stores anything.
+import type { PlacedBlock, TypeBlock, TypeStyle } from './boardType';
 import type { Card, Join, PlayBoard, Shot, Source } from './boardPlayer';
 import { undoes, type Change, type Entries, type Operation } from './editLog';
 
@@ -29,7 +30,7 @@ export interface BoardDoc {
   alternative_titles?: string[];
   thumbnail?: { file: string; time: number; idea: string } | null;
 }
-export interface Said { words: [string, number, number][]; before: number | null; after: number | null }
+export interface Said { words: [string, number, number][]; before: number | null; after: number | null; /** Its words set as large type, where the profile does that. */ type?: TypeBlock[] }
 export type Words = Record<string, Said>;
 export interface FileInfo { key: string; kind: string; duration: number; width?: number | null; height?: number | null; fps?: number | null; voice: boolean; light: boolean[] }
 export interface Making {
@@ -46,6 +47,8 @@ export interface BoardAnswer {
   files: Record<string, FileInfo>; log: { start: Entries; operations: Operation[] };
   approval?: Approval;
   strategy?: Strategy;
+  /** How the large words look; absent: the profile has none. `making`: their places are being worked out. */
+  type?: TypeStyle;
 }
 /** What is decided before the parts (src/rushes/storyboard/strategy.py): the page shows it and sends an option's `set`. */
 export interface Strategy {
@@ -331,7 +334,7 @@ export function promiseOf(doc: BoardDoc, title: string): { titles: string[]; thu
 
 // ---- playing ----
 
-export interface Media { light(key: string, piece: number): string; voice(key: string): string; still(key: string, at: number): string; music?(mood: string): string }
+export interface Media { light(key: string, piece: number): string; voice(key: string): string; still(key: string, at: number): string; music?(mood: string): string; font?(pair: string, level: 'small' | 'big'): string }
 const MUSIC_GAIN = 0.5; // a first impression of the music, not the mix: that is made by the full edit
 const JOINS: Record<string, Join> = {
   dissolve: { style: 'dissolve', s: 0.4 }, dip: { style: 'dip', s: 0.6 }, whip: { style: 'whip', s: 0.3 },
@@ -360,7 +363,7 @@ export function posterOf(b: Beat, p: Part): { file: string; at: number } {
 }
 
 /** The board as the player draws it: every part cut from the light copies, in output time. */
-export function playBoard(doc: BoardDoc, now: Resolved, answer: Pick<BoardAnswer, 'files' | 'captions'>, media: Media, sound: Heard | null = null): PlayBoard {
+export function playBoard(doc: BoardDoc, now: Resolved, answer: Pick<BoardAnswer, 'files' | 'captions'> & Partial<Pick<BoardAnswer, 'words' | 'type'>>, media: Media, sound: Heard | null = null): PlayBoard {
   const byId = new Map(beatsOf(doc).map((b) => [b.id, b]));
   const { files } = answer;
   const kept = now.parts.filter((p) => p.keep);
@@ -373,7 +376,11 @@ export function playBoard(doc: BoardDoc, now: Resolved, answer: Pick<BoardAnswer
   const inserts: PlayBoard['inserts'] = [];
   const cards: Card[] = [];
   const captions: NonNullable<PlayBoard['captions']> = [];
-  const tall = (first?.height ?? 9) > (first?.width ?? 16);
+  const style = answer.type?.fonts && media.font ? answer.type : undefined; // the frame the words were placed in is the video's own
+  const blocks: PlacedBlock[] = [];
+  const width = style?.width ?? (first?.width || 1920);
+  const height = style?.height ?? (first?.height || 1080);
+  const tall = height > width;
   const picture = (file: string, from: number): Shot['picture'] => {
     const f = files[file];
     if (f?.kind === 'still') return { kind: 'still', url: media.still(f.key, 0) };
@@ -408,6 +415,7 @@ export function playBoard(doc: BoardDoc, now: Resolved, answer: Pick<BoardAnswer
       };
       if (shots.length && last === undefined) shot.join = JOINS[kept[i - 1]?.join ?? ''];
       else if (last !== undefined && last !== clipNow) shot.join = { style: 'dissolve', s: 0.3 };
+      if (style && !clipNow) shot.speaker = true;
       if (push && !clipNow) shot.camera = { from: [1 + 0.08 * (at / p.s), 0, 0], to: [1 + 0.08 * (end / p.s), 0, 0] };
       shots.push(shot);
       last = clipNow;
@@ -422,6 +430,11 @@ export function playBoard(doc: BoardDoc, now: Resolved, answer: Pick<BoardAnswer
       // the title card says the board's title, also after the title was changed
       cards.push({ at: p.from + at, dur: Math.min(p.s - at, c.kind === 'callout' ? 2.5 : 3), title: c.kind === 'title-card' && now.title ? now.title : c.text, text: c.sub || undefined, look: c.kind === 'callout' ? 'callout' : 'title', box: c.kind === 'callout' ? [0.06, 0.6, 0.88, 0.16] : [0, 0.5, 1, 0.34] });
     }
+    for (const g of (style && answer.words?.[p.id]?.type) || []) {
+      const at = p.from + inPart(p, g.t);
+      if (g.t < p.t0 - EPS || g.t1 > p.t1 + EPS) continue; // shortened since: placed anew in a moment
+      blocks.push({ ...g, at, dur: Math.min(g.dur, now.seconds - at), from: p.from, to: p.from + p.s });
+    }
     for (const [a, c, text, said] of answer.captions[p.id] ?? []) {
       if (c <= p.t0 + EPS || a >= p.t1 - EPS) continue;
       const at = inPart(p, Math.max(a, p.t0));
@@ -433,7 +446,8 @@ export function playBoard(doc: BoardDoc, now: Resolved, answer: Pick<BoardAnswer
     }
   });
   const music = sound && sound.music !== 'none' && media.music ? { url: media.music(sound.music), gain: MUSIC_GAIN * sound.level, under: 0.3 } : undefined;
-  return { music, width: first?.width || 1920, height: first?.height || 1080, fps: first?.fps || 30, sources, shots, inserts, cards, captions };
+  const type = style && blocks.length ? { style, blocks, fonts: { small: media.font!(style.fonts, 'small'), big: media.font!(style.fonts, 'big') } } : undefined;
+  return { ...(type && { type }), music, width, height, fps: first?.fps || 30, sources, shots, inserts, cards, captions };
 }
 
 // ---- history ----
@@ -445,7 +459,7 @@ export function partOf(row: Operation): string | null {
   return null;
 }
 /** An edit made here: not the note of which version the first edit was made on, and nothing another part of Rushes wrote. */
-export const listed = (row: Operation): boolean => 'set' in row && !!row.say && row.set.some((c) => c.entry === 'title' || /^storyboard\/|^order\/|^beats\/[^/]+\/(keep|start|end|camera)$|^strategy\//.test(c.entry));
+export const listed = (row: Operation): boolean => 'set' in row && !!row.say && row.set.some((c) => c.entry === 'title' || /^storyboard\/|^order\/|^beats\/[^/]+\/(keep|start|end|camera|type@\d+)$|^strategy\//.test(c.entry));
 
 /** What the next Undo takes back and the next Redo brings back, as operation ids to undo. */
 export function nextSteps(rows: Operation[], undone: string[]): { undo: string | null; redo: string | null } {

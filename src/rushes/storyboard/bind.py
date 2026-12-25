@@ -24,7 +24,17 @@ from ..decision_id import rev_of
 
 NEAR_S = 1.0  # a word may be heard this much earlier or later
 SAME_PLACE_S = 0.35  # another word at the same moment is the same sound, heard differently
-STEPS = ("cut", "broll", "graphics", "moves", "captions", "package", "thumbnails", "audio")  # whom ``pins_of`` can ask
+STEPS = (
+    "cut",
+    "broll",
+    "graphics",
+    "moves",
+    "captions",
+    "spokentype",
+    "package",
+    "thumbnails",
+    "audio",
+)  # whom ``pins_of`` can ask
 SUPPORT = 0.5  # share of a part's words the full transcript has to hear too
 
 
@@ -155,7 +165,11 @@ def _shown(p: dict) -> list[dict]:
 
 
 def _moments(p: dict) -> list[float]:
-    return [s["start"]["t"] for s in _shown(p) if s.get("start")] + [c["t"] for c in p["cards"] if c.get("t") is not None]
+    return (
+        [s["start"]["t"] for s in _shown(p) if s.get("start")]
+        + [c["t"] for c in p["cards"] if c.get("t") is not None]
+        + [g["t"] for g in p.get("type") or []]
+    )
 
 
 def _short(text: str, most: int = 60) -> str:
@@ -254,6 +268,13 @@ def pins_of(approved: dict, rows: list[dict], ingest: dict | None = None, *, bea
     if approved["spelling"]:
         words = [{"heard": s["heard"], "write": s["write"]} for s in approved["spelling"]]
         out["captions"] = [{"key": "spelling", "id": "", "spelling": words}]
+    if any("type" in p for p in parts):  # these words stand large, and no others
+        from . import large_type  # noqa: PLC0415
+
+        out["spokentype"] = [{"key": "only", "id": ""}]
+        for k, (p, r) in enumerate(zip(parts, rows)):
+            if r["spans"] and p.get("type"):
+                out["spokentype"] += large_type.asks(p, r["words"], r["at"], where[k])
     if approved["title"]:
         out["package"] = [{"key": "title", "id": "", "title": approved["title"]}]
     if thumb := approved.get("thumbnail"):

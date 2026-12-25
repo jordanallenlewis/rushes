@@ -45,6 +45,7 @@ from ..media import count_frames, fps_rational
 from ..pipeline import Ctx, StageFailed, stage
 from ..render.camera import ease, moved_box, rect, transform_at
 from ..render.moves_io import load_segments
+from ..storyboard import pins
 from ..thumbs import burned
 from ..timeline import Piece, from_dicts, output_fps, video_offset_s, video_tail_clone_frames
 from ..util import log, put_in_place
@@ -63,6 +64,8 @@ KEY_SHARE = 0.34  # and at most this share of the sentences does
 NO_ROOM = "no place is clear of the people in the picture"
 SHORTEST_S = 0.35  # a block that shows for less cannot be read
 ROOMY = 0.8  # a block smaller than this share of the usual size is tried as two
+PINNED = 0.02  # an approved block keeps its place while no more of it than this is taken
+HAND = {"big", "lines", "size", "place"}  # changes that set a block anew
 CUTTER = "matte/mediapipe"  # finds people where the profile makes no cut-out
 CUT_W = 640
 ROUND = np.ones((3, 3), np.uint8)  # it is a coarse one
@@ -175,6 +178,9 @@ def chosen(ctx: Ctx) -> list[Said]:
     """The sentences ``graphics.type.where`` asks for: all of them, or (``key``) the most telling third."""
     where = settings(ctx)["where"]
     rows = [s for s in spoken(ctx) if len(s.words) > 1 or W.is_number(s.words[0].text)]
+    if where != "off" and pins.asks(ctx, "spokentype"):  # the approved storyboard says which
+        asked = _pinned(ctx)
+        return [s for s in rows if any(w.i in asked for w in s.words)]
     if where == "all" or where == "off":
         return rows if where == "all" else []
     f = ctx.w("salience.json")
@@ -184,6 +190,41 @@ def chosen(ctx: Ctx) -> list[Said]:
     order = [s for s in order if score.get(s.sid, 0) >= KEY_SCORE] or order[:1]  # plain talk: its best sentence
     keep = {id(s) for s in order[: max(1, math.ceil(KEY_SHARE * len(rows)))]}
     return [s for s in told if id(s) in keep]
+
+
+def _pinned(ctx: Ctx) -> dict[int, dict]:
+    """What the approved storyboard asks (`storyboard.large_type`), by the index of each block's first word."""
+    asked = [a for a in pins.asks(ctx, "spokentype") if a["key"] != "only"]
+    if not asked or not ctx.w("words.json").exists():
+        return {}
+    took = {int(w.get("i", k)): float(w["t0"]) for k, w in enumerate(read_artifact(ctx.w("words.json"), "words"))}
+    return by_word(
+        [{**a["edit"], "t": a["at"], "words": a["shown"]["n"], "pin": a["shown"], "key": a["key"]} for a in asked], took
+    )
+
+
+def answer(ctx: Ctx, rows: list[dict], skipped: list[dict]) -> None:
+    """Say for every block of the approved storyboard what became of it (nothing without one)."""
+    asked, at = pins.asks(ctx, "spokentype"), {e["key"]: i for i, e in _pinned(ctx).items()}
+    shown, done = {r["w0"]: r for r in rows}, []
+    for a in asked:
+        r = shown.get(at.get(a["key"], -1))
+        if a["key"] == "only":
+            done.append(pins.row(a))
+        elif r is None:
+            why = next(
+                (s["why"] for s in skipped if s["w0"] == at.get(a["key"])), "its words are not in the video as they were heard"
+            )
+            done.append(pins.row(a, "not_possible", f"{why}; the captions show it"))
+        elif r.get("edited"):
+            done.append(pins.row(a, "adjusted", "changed by you in Review"))
+        else:
+            off = max(abs(r["box"][k] + r["box"][k + 2] / 2 - a["shown"]["place"][k]) for k in (0, 1))
+            same = off < 0.02
+            done.append(
+                pins.row(a) if same else pins.row(a, "adjusted", "somebody or something is in that place in the full picture")
+            )
+    pins.record(ctx, "spokentype", done)
 
 
 def matte_ranges(ctx: Ctx, placed: list) -> list[dict]:
@@ -282,7 +323,7 @@ def alike(a: Shot, b: Shot) -> bool:
     return dx < 0.17 and 0.6 < a.face[3] / b.face[3] < 1.67
 
 
-def frame_shots(shots: list[Shot], cfg: dict, tall: bool, aspect: float) -> None:
+def frame_shots(shots: list[Shot], cfg: dict, tall: bool, aspect: float, asked: list[tuple[int, int]] | None = None) -> None:
     """The side and the view of every speaker shot; like shots in a row take the same side, size and place."""
     k = 0
     while k < len(shots):
@@ -295,6 +336,7 @@ def frame_shots(shots: list[Shot], cfg: dict, tall: bool, aspect: float) -> None
             yaw = [s.yaw for s in run for _ in range(max(1, s.f1 - s.f0)) if s.yaw is not None]
             mid = np.average(np.array([s.face for s in run]), axis=0, weights=n)
             side = P.side_for(mid, float(np.median(yaw)) if yaw else None, cfg["side"])
+            side = next((s for f, s in asked or [] if s and run[0].f0 <= f < run[-1].f1), side)
             whole = P.frame_for(mid, side, tall, aspect, cfg["zoom"])
             for s in run:
                 same = (s.face[0] + (s.face[2] - mid[2]) / 2, s.face[1], mid[2], mid[3])  # type: ignore[index]
@@ -750,11 +792,14 @@ def grouped(sc: Scene, said: Said, edits: dict[int, dict]) -> list[list[W.Word]]
         while k < len(row):  # a group the person measured out by hand comes first, the rest is split again
             at = next((j for j in range(k, len(row)) if (edits.get(row[j].i) or {}).get("words")), None)
             stop = len(row) if at is None else at
-            if stop > k:
+            if stop > k and not any("pin" in e for e in edits.values()):  # an approved storyboard shows its own blocks only
                 out += W.split_groups(row[k:stop])
             if at is None:
                 break
             n = int(edits[row[at].i]["words"])
+            if "pin" in edits[row[at].i]:  # the full transcript may hear a word more or less than the quick one did
+                room = next((j for j in range(at + 1, len(row)) if "pin" in (edits.get(row[j].i) or {})), len(row)) - at
+                n = room if abs(room - n) <= 2 else n
             out.append(row[at : at + n])
             k = at + n
     return out
@@ -859,6 +904,21 @@ def place_block(
     return best[1] if best else None
 
 
+def as_shown(ws: list[W.Word], cfg: dict, size: tuple[int, int], people: np.ndarray, pin: dict) -> Block | None:
+    """The block as the approved storyboard showed it; None when the full picture has something in that place."""
+    if sum(pin["lines"]) != len(ws):
+        return None
+    base, centre = float(pin["base"]) * size[1], (float(pin["place"][0]), float(pin["place"][1]))
+    laid, base = by_hand(ws, pin["lines"], cfg["fonts"], (math.inf, math.inf), base)
+    box = block_box(laid, cfg["fonts"], base, centre, size)
+    mh, mw = people.shape
+    under = people[
+        max(0, int(box[1] * mh)) : math.ceil((box[1] + box[3]) * mh), max(0, int(box[0] * mw)) : math.ceil((box[0] + box[2]) * mw)
+    ]
+    clear = float((under > 0.5).mean()) if under.size else 1.0
+    return Block(laid, base, box, centre, clear) if clear <= PINNED or pin.get("fixed") else None
+
+
 def by_hand(
     ws: list[W.Word], counts: list[int], pair: str, room: tuple[float, float], large: float
 ) -> tuple[list[W.Word], float]:
@@ -939,6 +999,7 @@ def _empty(ctx: Ctx, reason: str, where: str, skipped: list[dict] | None = None)
     overlays.clear(ctx, "spokentype")
     doc = {"where": where, "reason": reason, "scenes": [], "groups": [], "skipped": skipped or []}
     write_artifact(ctx.w("type.json"), "type", doc)
+    answer(ctx, [], skipped or [])
     log(f"spokentype: {reason}")
 
 
@@ -980,10 +1041,13 @@ def spokentype(ctx: Ctx) -> None:
     fit = Fit.of(src, size, str(pic.get("fit", "pad")))
     an = read_artifact(ctx.w("analysis.json"), "analysis") if ctx.w("analysis.json").exists() else {}
     shots = shots_of(pieces, (an.get("rushes") or {}).get("main") or {}, fit, segs, fps, 0.0)
-    frame_shots(shots, cfg, tall, size[0] / size[1])
     words = read_artifact(ctx.w("words.json"), "words") if ctx.w("words.json").exists() else []
     took = {int(w.get("i", k)): float(w["t0"]) for k, w in enumerate(words)}
-    edits = by_word(ctx.edits().get("type") or [], took)
+    asked = _pinned(ctx)
+    first = {w.i: round(w.t0 * fps) for s in spoken(ctx) for w in s.words} if asked else {}
+    frame_shots(shots, cfg, tall, size[0] / size[1], [(first[i], int(e["pin"]["side"])) for i, e in asked.items() if i in first])
+    hand = by_word(ctx.edits().get("type") or [], took)
+    edits = {**asked, **{i: {**asked.get(i, {}), **e, "hand": True} for i, e in hand.items()}}
     skipped: list[dict] = []
     said = []
     bad = _blocked(ctx, fps)
@@ -1048,6 +1112,7 @@ def spokentype(ctx: Ctx) -> None:
         _empty(ctx, "no chosen sentence has a place clear of the people in the picture", cfg["where"], skipped)
         return
     pair = D.PAIRS[cfg["fonts"]]
+    answer(ctx, doc_groups, skipped)
     write_artifact(
         ctx.w("type.json"),
         "type",
@@ -1110,6 +1175,9 @@ def lay_scene(
         ws = edited(g, e)
         score = q if len(ws) == len(g) else W.weights(ws)
         ws = W.levels(ws, score, big=max(score) >= 0.48 or max(score) >= top[sid] - 1e-9)
+        pin = e.get("pin") if not HAND & set(e) else None
+        if pin and len(pin["levels"]) == len(ws):
+            ws = [replace(w, level=v) for w, v in zip(ws, pin["levels"])]
         if e.get("big") is not None:
             at = int(e["big"])
             ws = [replace(w, level="big" if k == at else "plain" if w.level == "big" else w.level) for k, w in enumerate(ws)]
@@ -1132,7 +1200,10 @@ def lay_scene(
         busy, cap = restless(maps.grey[a:b]) * (1 - shaded(sc, maps, first, stop, size, cfg)), house[0] if house else None
         # where the style's own shade is enough for the words, else where the deepest one is
         taken = [np.maximum(people, too_bright(sc, maps, first, stop, size, under, cfg, d)) for d in shades]
-        block = place_block(ws, cfg, size, taken[0], busy, area, wish, e, cap)
+        block = as_shown(ws, cfg, size, taken[-1], pin) if pin else None
+        if pin and block is None:
+            wish = (float(pin["place"][0]), float(pin["place"][1]))
+        block = block or place_block(ws, cfg, size, taken[0], busy, area, wish, e, cap)
         if len(taken) > 1 and (block is None or block.base < SOFTER * (cap or usual)):
             deeper = place_block(ws, cfg, size, taken[1], busy, area, wish, e, cap)
             if deeper and (block is None or block.base < SOFTER * deeper.base):
@@ -1154,7 +1225,7 @@ def lay_scene(
                  "width": round(p["w"] / size[0], 6), "size": round(p["size"] / size[1], 6)}
                 for w, f, p in zip(block.words, on, laid)
             ],
-            **({"edited": True} if e else {}),
+            **({"edited": True} if e.get("hand") else {}),
         }  # fmt: skip
         return row, block.centre, block.base
 

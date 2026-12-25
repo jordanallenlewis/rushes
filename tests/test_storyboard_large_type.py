@@ -1,0 +1,176 @@
+"""The spoken words as large type in the storyboard, and the step that follows it (#1047)."""
+
+from __future__ import annotations
+
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from rushes.artifacts import read_artifact
+from rushes.stages import spokentype as st
+from rushes.storyboard import approve, bind, edits, large_type, pins, read
+
+from .test_spokentype_stage import FPS, ONE, SENTENCE, run  # noqa: F401 - run is a fixture
+
+WORDS = [{"w": w, "t0": 0.5 + 0.22 * i, "t1": 0.7 + 0.22 * i} for i, w in enumerate(SENTENCE.split())]
+BEAT = {"id": "b1", "keep": True, "rank": 1.0, "why": "", "at": {"file": "cam.mp4", "t0": 0.5, "t1": WORDS[-1]["t1"]}}
+BEAT |= {"heard": {"text": SENTENCE, "trims": []}, "seen": {"kind": "speaker"}, "next": None}
+DOC = {"title": "", "beats": [BEAT], "left_out": [], "spelling": [], "music": None, "thumbnail": None, "chapters": []}
+
+
+@pytest.fixture
+def board(run, monkeypatch):  # noqa: F811
+    """A take with its light copy: ``go(entries, **graphics.type)`` -> (ctx, what the storyboard shows, what was said)."""
+
+    def go(entries=None, faces=ONE, **keys):  # noqa: ANN001
+        ctx, _ = run(faces=faces, **keys)
+        rushes = ctx.take / "_rushes"
+        row = read.look_at_file(ctx.take / "cam.mp4", ctx.take, rushes / "hashes.json", rushes / read.LOOK_DIR)
+        for piece in read.pieces_of(row):
+            read.light_copy(row, piece, 2)
+        files = {"cam.mp4": {"key": row["dir"].rsplit("/", 1)[-1], "width": 640, "height": 360, "light": [True], "voice": True}}
+        seen = [(round(k / 5, 2), [list(b) for b in faces]) for k in range(21)]
+        monkeypatch.setattr(large_type, "faces", lambda *_: seen)
+        said = edits.words_of(DOC, {"cam.mp4": WORDS})
+        got = large_type.make(ctx.take, ctx.outdir, ctx.profile, DOC, said, entries or {}, files)
+        return ctx, got, large_type.attach(said, got)
+
+    return go
+
+
+def follow(ctx, said, entries=None) -> tuple[dict, list[dict]]:  # noqa: ANN001
+    """Approve what the storyboard shows and run the step again: (work/type.json, what it says it did)."""
+    parts = approve.parts_of(DOC, entries or {}, said)
+    approved = {"parts": parts, "heard": {"cam.mp4": [[w["w"], w["t0"], w["t1"]] for w in WORDS]}, "chapters": [], "spelling": []}
+    approved |= {"title": "", "music": None}
+    ingest = read_artifact(ctx.w("ingest.json"), "ingest")
+    rows = bind.fit(approved, read_artifact(ctx.w("words.json"), "words"), ingest)
+    pins.write(ctx.work, {"spokentype": bind.pins_of(approved, rows, ingest)["spokentype"]})
+    st.spokentype(ctx)
+    return read_artifact(ctx.w("type.json"), "type"), read_artifact(ctx.w("followed/spokentype.json"), "followed")["rows"]
+
+
+def test_off_is_nothing(tmp_path):
+    profile = SimpleNamespace(get=lambda key, default=None: default)
+    said = {"b1": {"words": []}}
+    got = large_type.Maker().view(tmp_path, tmp_path, profile, DOC, said, {}, {})
+    assert got == (None, said) and not list(tmp_path.iterdir())
+    assert "type" not in approve.parts_of(DOC, {}, edits.words_of(DOC, {"cam.mp4": WORDS}))[0]
+
+
+def test_the_render_stands_where_the_storyboard_did(board):
+    ctx, got, said = board()
+    shown = got["parts"]["b1"]
+    assert shown and got["style"]["fonts"] == "editorial"
+    doc, rows = follow(ctx, said)
+    assert {r["state"] for r in rows} == {"followed"} and len(rows) == len(shown) + 1
+    assert [" ".join(w["text"] for w in g["words"]) for g in doc["groups"]] == [g["text"] for g in shown]
+    for g, s in zip(doc["groups"], shown):
+        assert g["box"] == pytest.approx(s["box"], abs=2e-3)
+        assert [w["size"] for w in g["words"]] == pytest.approx([w["size"] for w in s["words"]], abs=1e-4)
+        assert [w["line"] for w in g["words"]] == [n for n, k in enumerate(s["lines"]) for _ in range(k)]
+        start = s["t"] - 0.0  # one piece from the start of the recording: both clocks agree
+        assert g["f0"] / FPS == pytest.approx(start, abs=0.04)
+        assert [w["f"] / FPS - start for w in g["words"]] == pytest.approx([w["d"] for w in s["words"]], abs=0.08)
+
+
+def test_a_place_taken_in_the_full_picture_is_left_and_said(board, monkeypatch):
+    ctx, got, said = board()
+    x, y, w, h = got["parts"]["b1"][0]["box"]
+    real = st.look
+
+    def crowded(*a):  # noqa: ANN002
+        maps = real(*a)
+        n, mh, mw = maps.people.shape
+        maps.people[:, int(y * mh) : int((y + h / 2) * mh), int(x * mw) : int((x + w) * mw)] = 255
+        return maps
+
+    monkeypatch.setattr(st, "look", crowded)
+    doc, rows = follow(ctx, said)
+    first = next(r for r in rows if r["key"] == "b1/type0")
+    assert first["state"] in ("adjusted", "not_possible") and first["why"]
+    assert all(g["box"][1] != pytest.approx(y, abs=1e-3) for g in doc["groups"] if g["w0"] == 0)
+
+
+def test_a_change_by_hand_shows_in_both(board):
+    entry = {"beats/b1/type@500": {"type": {"text": "Something else entirely", "place": [0.3, 0.7], "size": 0.8, "words": 4}}}
+    ctx, got, said = board(entry)
+    first = got["parts"]["b1"][0]
+    assert first["text"] == "Something else entirely" and first["place"] == pytest.approx([0.3, 0.7], abs=0.01)
+    assert first["edit"]["size"] == 0.8
+    doc, rows = follow(ctx, said, entry)
+    assert " ".join(w["text"] for w in doc["groups"][0]["words"]) == "Something else entirely"
+    assert doc["groups"][0]["box"] == pytest.approx(first["box"], abs=2e-3)
+    assert next(r for r in rows if r["key"] == "b1/type0")["state"] == "followed"
+
+
+def test_a_block_turned_off_is_in_neither(board):
+    _, before, _ = board()
+    n = len(before["parts"]["b1"])
+    entry = {"beats/b1/type@500": {"type": {"off": True}}}
+    ctx, got, said = board(entry)
+    assert len(got["parts"]["b1"]) == n - 1
+    doc, _ = follow(ctx, said, entry)
+    assert len(doc["groups"]) == n - 1 and all(g["w0"] > 0 for g in doc["groups"])
+
+
+def test_the_page_may_only_send_what_the_step_understands():
+    said = edits.words_of(DOC, {"cam.mp4": WORDS})
+    good = {"set": [{"entry": "beats/b1/type@500", "to": {"type": {"text": "Hello", "lines": [1], "off": True}}}]}
+    edits.check(DOC, said, good)
+    edits.check(DOC, said, {"set": [{"entry": "beats/b1/type@500"}]})
+    for bad in ({"type": {"place": [2, 0]}}, {"type": {"font": "x"}}, {"type": {}}, {"text": "x"}, {"type": {"size": True}}):
+        with pytest.raises(Exception, match="large words"):
+            edits.check(DOC, said, {"set": [{"entry": "beats/b1/type@500", "to": bad}]})
+
+
+def test_the_blocks_are_kept_for_the_state_they_belong_to(board):
+    ctx, got, said = board()
+    files = {"cam.mp4": {"key": "x", "light": [True]}}
+    kept = json.loads((ctx.outdir / "work" / "storyboard" / large_type.FILE).read_text(encoding="utf-8"))
+    assert large_type.kept(ctx.outdir, kept["state"]) == kept and large_type.kept(ctx.outdir, "other") is None
+    a = large_type.state_of(DOC, said, {}, files)[0]
+    assert a != large_type.state_of(DOC, said, {"beats/b1/type@500": {"type": {"off": True}}}, files)[0]
+    assert a != large_type.state_of(DOC, said, {"beats/b1/start": {"t0": 1.2}}, files)[0]
+
+
+def test_without_a_face_finder_nothing_is_asked_of_the_step(board, monkeypatch):
+    ctx, _, said = board()
+    (ctx.outdir / "work" / "storyboard" / large_type.FILE).unlink()
+    monkeypatch.setattr(large_type, "faces", lambda *_: None)
+    files = {
+        "cam.mp4": {
+            "key": next((ctx.take / "_rushes" / read.LOOK_DIR).iterdir()).name,
+            "width": 640,
+            "height": 360,
+            "light": [True],
+        }
+    }
+    monkeypatch.setattr("rushes.serve.storyboard.Boards.files", lambda *_: files)
+    got = large_type.placed(ctx.take, ctx.outdir, ctx.profile, DOC, "", {}, said)
+    assert "type" not in got["b1"]
+    assert "spokentype" not in bind.pins_of(*_approved(approve.parts_of(DOC, {}, got), ctx))
+
+
+def _approved(parts, ctx):
+    approved = {"parts": parts, "heard": {"cam.mp4": [[w["w"], w["t0"], w["t1"]] for w in WORDS]}, "chapters": [], "spelling": []}
+    ingest = read_artifact(ctx.w("ingest.json"), "ingest")
+    approved |= {"title": "", "music": None}
+    return approved, bind.fit(approved, read_artifact(ctx.w("words.json"), "words"), ingest), ingest
+
+
+def test_a_change_is_recorded_the_way_the_page_sends_it(tmp_path):
+    """Through the history itself, not only this module's own check."""
+    from rushes import edit_history, edit_log
+
+    row = edit_history.row("person", say="Smaller", set=[{"entry": "beats/b1/type@500", "to": {"type": {"size": 0.91}}}])
+    edit_log.write(tmp_path, [row])
+    assert large_type.edits_of(edit_log.snapshot(tmp_path), "b1")
+
+
+def test_a_sentence_that_opened_with_a_hesitation_starts_with_a_capital():
+    """As the captions and the finished video write it."""
+    words = [["That's it.", 0.0, 0.5], ["Um,", 0.6, 0.9], ["and", 1.0, 1.2], ["so", 1.2, 1.4], ["we", 1.4, 1.6], ["go.", 1.6, 2]]
+    got = large_type.sentences(words, [[0.0, 2.0]], {})
+    assert [w.text for w in got[-1].words] == ["And", "so", "we", "go."]

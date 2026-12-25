@@ -6,7 +6,8 @@ holds the examples both must agree on.
 
 Entries, each one small thing so that every change can be undone on its own, in any order:
 ``beats/<id>/keep`` {keep}, ``beats/<id>/start`` {t0}, ``beats/<id>/end`` {t1}, ``beats/<id>/camera`` {camera: push-in | still},
-``beats/<id>/seen`` {seen: the picture over the part, or ``{kind: filmed}`` for none}, ``order/<id>`` {rank}, ``title`` text,
+``beats/<id>/seen`` {seen: the picture over the part, or ``{kind: filmed}`` for none}, ``beats/<id>/type@<ms>``
+{type: a change to the large words from that word on}, ``order/<id>`` {rank}, ``title`` text,
 ``brief`` text, ``sound`` {music: none | a mood, place: up | down} (what of it was decided), ``strategy/<decision>`` {choice, by} (``rushes.storyboard.strategy``), and
 ``storyboard/<profile>`` {rev}: the version of the proposal the person works on, so a better one never moves things
 under their hands.
@@ -160,6 +161,12 @@ def check(doc: dict, words: dict[str, dict], operation: dict) -> None:
         if key not in parts:
             raise _no("This part is not in the storyboard any more.", "Reload the page to see the newest storyboard.")
         if section == "order":
+            continue
+        if what.startswith("type@") and what[5:].isdigit():
+            from .large_type import check as fits  # noqa: PLC0415
+
+            if value is not None and not (set(value) == {"type"} and fits(value["type"])):
+                raise _no("This change does not fit the large words.")
             continue
         field = {"keep": "keep", "start": "t0", "end": "t1", "camera": "camera", "seen": "seen"}.get(what)
         if field is None or (value is not None and set(value) != {field}):

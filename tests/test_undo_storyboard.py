@@ -322,6 +322,7 @@ EXAMPLES = {
     "beats": lambda b: {f"beats/{b[0]['id']}/keep": {"keep": False}},
     "camera": lambda b: {f"beats/{b[0]['id']}/camera": {"camera": "push-in"}},
     "seen": lambda b: {f"beats/{b[0]['id']}/seen": {"seen": {"kind": "clip", "file": "take.mp4", "from": 0.0, "hold": 1.0}}},
+    "large": lambda b: {f"beats/{b[0]['id']}/type@500": {"type": {"size": 1.1}}},
     "order": lambda b: {f"order/{b[-1]['id']}": {"rank": 0.01}},
     "title": lambda b: {"title": "Another title"},
     "sound": lambda b: {"sound": {"music": "none", "place": "up"}},

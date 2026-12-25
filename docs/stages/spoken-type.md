@@ -67,3 +67,18 @@ entrance = "words"     # words: as they are said; line, none: a block at once
 
 `words` says how many words the block takes, `big = -1` sets none of them large. A place given by hand is kept as it is;
 qa still measures it.
+
+## In the storyboard
+
+The storyboard plays the large words before anything is rendered (`rushes.storyboard.large_type`). The same functions
+choose the sentences, the sizes, the lines and the places, from the light copies instead of the recording, and the page
+draws the result with the same fonts and times. It keeps them in `work/storyboard/type.json`.
+
+- **Approve** freezes every block. The step puts it exactly there. Only where the full picture has somebody in that place
+  it looks for another one, and `work/followed/spokentype.json` and the check of the finished video say so.
+- **Change** a block under "Large words" of its part: the text, the big word, line breaks, size, place, time, or captions
+  instead. Each change is one entry of the history and can be undone.
+- Without a face finder the sketch cannot tell where people are. Then the page says so and the finished video places the
+  words itself.
+- The sketch has no soft cut-out, so its shade stays clear of the head where the finished one falls partly on it. A block
+  changed later in Review wins over the storyboard.

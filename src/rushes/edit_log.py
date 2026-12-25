@@ -73,9 +73,10 @@ def _check_value(entry: str, value: object) -> None:
     if section == "order":
         valid = _number(row.get("rank"))
     elif section == "beats":
-        valid = bool(row.keys() & {"keep", "t0", "t1", "camera", "seen"}) and isinstance(row.get("keep", True), bool)
+        valid = bool(row.keys() & {"keep", "t0", "t1", "camera", "seen", "type"}) and isinstance(row.get("keep", True), bool)
         valid &= row.get("camera", "still") in ("still", "push-in")
         valid &= "seen" not in row or _picture(row["seen"])
+        valid &= "type" not in row or isinstance(row["type"], dict) and bool(row["type"])
         valid &= all(_number(row[k]) and row[k] >= 0 for k in ("t0", "t1") if k in row)
     elif section == "sound":
         valid = bool(row) and row.keys() <= {"music", "place"} and row.get("place", "up") in ("up", "down")
@@ -249,9 +250,8 @@ def plain(entry: str, names: dict[str, str] | None = None) -> str:
     section, _, rest = entry.partition("/")
     name = (names or {}).get(rest.partition("/")[0])
     if name and section in ("beats", "order"):
-        what = {"start": "the start of ", "end": "the end of ", "camera": "the camera in ", "seen": "the picture on "}.get(
-            rest.rpartition("/")[2], ""
-        )
+        leads = {"start": "the start of ", "end": "the end of ", "camera": "the camera in ", "seen": "the picture on "}
+        what = (leads | {"type": "the large words in "}).get(rest.rpartition("/")[2].partition("@")[0], "")
         return f"{'the place of ' if section == 'order' else what}\u201c{name}\u201d"
     return _PLAIN.get(section, "something else")
 

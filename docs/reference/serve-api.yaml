@@ -2193,6 +2193,17 @@ paths:
       responses:
         "200": {description: audio, content: {audio/flac: {}}}
         "404": {$ref: "#/components/responses/Error"}
+  /media/{take}/@type/{pair}/{level}:
+    get:
+      tags: [media]
+      summary: A font of the words set as large type, for the storyboard; HEAD too
+      parameters:
+        - {$ref: "#/components/parameters/take"}
+        - {name: pair, in: path, required: true, schema: {type: string, enum: [editorial, contrast, clean, poster]}}
+        - {name: level, in: path, required: true, schema: {type: string, enum: [small, big]}}
+      responses:
+        "200": {description: the font, content: {font/ttf: {}}}
+        "404": {$ref: "#/components/responses/Error"}
   /media/{take}/@light/{key}/still.jpg:
     get:
       tags: [media]
