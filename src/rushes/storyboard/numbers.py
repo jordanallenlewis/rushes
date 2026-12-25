@@ -44,8 +44,9 @@ def _as_found(table: T.Table) -> dict:
     """What a table holds, and which of its columns a picture takes when nobody names them: the form shows these."""
     x, _ = D._columns({"kind": "bars"}, table)  # noqa: SLF001
     lat, lon = D._whereabouts({}, table)  # noqa: SLF001
-    y = next((c for c in table.columns if table.kind(c) == "number" and c not in (x, lat, lon)), "")
-    found = {"x": x, "y": y, "lat": lat, "lon": lon}
+    x, places = "" if T.is_place(x) else x, [c for c in table.columns if T.is_place(c)]
+    y = next((c for c in table.columns if table.kind(c) == "number" and c not in (x, *places)), "")
+    found = {"x": x, "y": y, "lat": lat, "lon": lon, "places": [c for c in places if c not in (lat, lon)]}
     return {**table.about(), "found": {k: v for k, v in found.items() if v}}
 
 

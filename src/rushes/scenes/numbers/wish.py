@@ -1132,6 +1132,8 @@ def read(text: str, table: Table, raw: str = "") -> Wish:
             raise ValueError(f"lines shows at most {D.LINES} columns, not {len(columns)}")
         doc["y"] = columns or others
         asked.add("y")
+    if D.is_place(x):
+        raise ValueError(f"{table.name} has no year, date or name that orders the rows. Choose the column in the form")
     doc["x"] = x
     if ask := next((q for c in dict.fromkeys((x, *(doc.get("y") or []))) if (q := D.question(table, c))), ""):
         raise ValueError(f'{ask}. In words: "with a decimal comma" or "with a decimal point"')

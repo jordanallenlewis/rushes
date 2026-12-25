@@ -301,12 +301,20 @@ def _points(c: Cell) -> str:
     return c.unit.strip("\u00b0 \u00a0").upper()
 
 
+def is_place(name: str) -> bool:
+    """Whether a column holds latitudes or longitudes, by any name: such a one is only drawn when somebody names it."""
+    words = re.sub(r"(?<=[a-z])(?=[A-Z])|_", " ", name.strip())
+    return bool(
+        re.search(r"(?<![^\W\d])(?:rec)?(?:lat|lon|lng)(?![^\W\d])|latitud|longitud|^(?:rec)?long$", words, re.IGNORECASE)
+    )
+
+
 def _sides(name: str, cells: list[Cell]) -> bool:
-    """Whether letters behind numbers are sides of the globe: both sides, or one in a column of places. 120 s are seconds."""
+    """Whether letters behind the numbers of a column of places are sides of the globe. 120 s are seconds."""
     called, units = name.strip().lower(), {_points(c) for c in cells}
     for key, sides, most in (("latitude", {"N", "S"}, 90), ("longitude", {"E", "W"}, 180)):
         if units and units <= sides and all(abs(c.point) <= most for c in cells):
-            return len(units) == 2 or (called in WHERE[key] and all(c.unit.isupper() for c in cells))
+            return is_place(name) and (len(units) == 2 or (called in WHERE[key] and all(c.unit.isupper() for c in cells)))
     return False
 
 
@@ -417,11 +425,18 @@ _WEEKS = re.compile(
     r"tydzie\u0144|t\u00fdden|hafta)(?![^\W\d_])",
     re.IGNORECASE,
 )
-_AGAIN = re.compile(  # what else begins again and again
-    r"(?<![^\W\d_])(?:days?|hours?|hrs?|minutes?|quarters?|tage?|stunden?|uhrzeit|quartale?|jours?|heures?|d[i\u00ed]as?|horas?|giorn[oi]|or[ae])(?![^\W\d_])",
+_MONTHLY = re.compile(r"(?<![^\W\d_])(?:months?|monate?|mois|mes|mese|m\u00eas|maand)(?![^\W\d_])", re.IGNORECASE)
+_AGAIN = re.compile(  # what begins again and again
+    _WEEKS.pattern
+    + "|"
+    + _MONTHLY.pattern
+    + r"|(?<![^\W\d_])(?:fw|woy|doy|mo|mths?|mon|(?:kalender)?monat|m\u00e5ned|m\u00e5nad|miesi\u0105c|days?|hours?|hrs?|hh|minutes?|quarters?|qtrs?|"
+    r"tage?|stunden?|uhrzeit|quartale?|jours?|heures?|d[i\u00ed]as?|horas?|giorn[oi]|or[ae]|dag)(?![^\W\d_])|[\u6708\u5468\u9031\u65e5\u6642\u65f6]",
     re.IGNORECASE,
 )
-_MONTHLY = re.compile(r"(?<![^\W\d_])(?:months?|monate?|mois|mes|mese|m\u00eas|maand)(?![^\W\d_])", re.IGNORECASE)
+_BESIDE = re.compile(
+    r"(?<![^\W\d_])(?:iso|calendar|epi|local|utc|gmt|no|nr|num|number|of|the|in|year|a)(?![^\W\d_])", re.IGNORECASE
+)
 
 
 def _called(name: str, what: re.Pattern[str]) -> bool:
@@ -432,16 +447,21 @@ def _called(name: str, what: re.Pattern[str]) -> bool:
 
 def turns(name: str, at: Sequence[float]) -> tuple[float, float] | None:
     """Where the rows of a week, a month, a day or an hour begin again (52, then 1): their numbers alone do not say which came
-    first. In another column only what runs on in even steps from 0 or 1 counts as that."""
+    first. Hours of sleep are an amount and no hour. In another column only a run that is cut once counts as that."""
     steps = [b - a for a, b in zip(at, at[1:])]
     if not steps or min(steps) >= 0 or max(at) > 366:
         return None
     back = steps.index(min(steps))
-    if any(_called(name, w) for w in (_WEEKS, _MONTHLY, _AGAIN)):
+    words = re.sub(r"(?<=[a-z])(?=[A-Z])|[_.,()\d-]", " ", name)
+    if _AGAIN.search(words) and not _BESIDE.sub("", _AGAIN.sub("", words)).strip():
         if max(steps) <= 0 and (len(steps) > 1 or steps[0] == -1):
             return None  # from new to old
         back = max(range(len(steps)), key=lambda k: abs(steps[k]))
-    elif at[back + 1] not in (0, 1) or len({d for k, d in enumerate(steps) if k != back and d}) != 1 or max(steps) <= 0:
+    elif not (len(steps) > 1 and min([d for k, d in enumerate(steps) if k != back]) >= 0 and max(at[back + 1 :]) < at[0]):
+        return None  # no run that is cut once and put together the other way round
+    elif not re.search(r"time|period|when|date|zeit|datum", name, re.IGNORECASE) and (
+        at[back + 1] not in (0, 1) or len({d for k, d in enumerate(steps) if k != back and d}) != 1
+    ):
         return None
     return at[back], at[back + 1]
 

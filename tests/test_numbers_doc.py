@@ -455,7 +455,9 @@ def numbers_of(raw, **doc):
         ("month_no", "11 12 1 2", "12, then 1"), ("Stunde", "20 22 0 2", "22, then 0"), ("quarter", "3 4 1 2", "4, then 1"), ("when", "51 52 1 2", "52, then 1"),
         ("minute", "30 45 0 15", "45, then 0"), ("week", "50 51  1 2", "51, then 1"),
         ("week", "1 2 50 51", ""), ("week", "5 4 3 2", ""), ("month", "2 1", ""), ("hour", "0 6 12 18", ""), ("day", "9 8 6 1", ""),
-        ("year", "2001 2002 1990 1991", ""), ("size", "10 40 2 5", ""), ("day", "1 2 3 4", ""),
+        ("time", "20 23 2 5", "23, then 2"), ("Period", "50 52 1 2", "52, then 1"), ("Qtr", "3 4 1 2", "4, then 1"), ("mo", "9 11 2 4", "11, then 2"), ("DOY", "350 360 5 20", "360, then 5"),
+        ("Kalendermonat", "9 11 2 4", "11, then 2"), ("day of the year", "350 360 5 20", "360, then 5"), ("ISO week no", "50 52 2 4", "52, then 2"),
+        ("hours of sleep", "8 6 7 5", ""), ("days since sowing", "9 3 6 1", ""), ("hours studied", "10 40 2 5", ""), ("year", "2001 2002 1990 1991", ""), ("size", "10 40 2 5", ""), ("day", "1 2 3 4", ""),
     ],
 )  # fmt: skip
 def test_rows_that_begin_again_are_asked(name, cells, says):
@@ -501,6 +503,34 @@ def test_no_place_is_left_out_without_a_word(kind, row, y, says):
     assert numbers_of(raw, kind=kind, **{"from": 1964}, **({"y": y} if y else {}))[0] == ""  # it is not among the rows then
 
 
+def test_a_dot_too_small_to_be_seen_is_named():
+    raw = "year,lat,lon,people\n1952,52,15,37000000\n1960,-39,-73,50\n1964,60,-14,2000000\n"
+    assert "Line 3 of a.csv has 50 in the column 'people'" in numbers_of(raw, kind="map", y=["people"])[0]
+    assert numbers_of(raw.replace(",50\n", ",90000\n"), kind="map", y=["people"])[0] == ""
+
+
+@pytest.mark.parametrize("row", [",,,,Lisbon", ",,,7,Lisbon"])
+def test_a_place_without_its_year_is_named(row):
+    raw = f"year,lat,lon,mag,place\n1952,52,15,8,Rome\n{row}\n1964,60,-14,9,Oslo\n"
+    assert "Line 3 of a.csv" in numbers_of(raw, kind="map")[0]
+
+
+@pytest.mark.parametrize(
+    "name", ["latitude (deg)", "Lat.", "lat_deg", "start_lat", "decimalLatitude", "reclat", "LATITUDE N", "latitud"]
+)
+def test_a_place_by_another_name_is_no_default(name):
+    _, s = numbers_of(f"year,{name},mag\n2001,1,5\n2002,2,6\n")
+    assert s.y == ["mag"]
+
+
+def test_the_rows_are_never_ordered_by_a_place_unless_it_is_named():
+    _, s = numbers_of("lat,lon,mag,city\n1,3,5,Rome\n2,4,6,Oslo\n")
+    assert (s.x, s.y) == ("city", ["mag"])
+    for kind in ("bars", "map"):
+        assert "Name it as x" in numbers_of("lat,lon,mag\n1,3,5\n2,4,6\n", kind=kind)[0]
+        assert numbers_of("lat,lon,mag\n1,3,5\n2,4,6\n", kind=kind, x="mag", y=["mag"] if kind == "map" else ["lat"])[0] == ""
+
+
 def test_a_place_without_its_reach_is_named():
     raw = "year,lat,lon,reach (km)\n1952,52.6,159.8,20\n1960,-39.8,-73.2,\n1964,60.9,-147.3,20\n"
     assert "Line 3 of a.csv has nothing in the column 'reach (km)'" in numbers_of(raw, kind="globe", reach="reach (km)")[0]
@@ -511,5 +541,9 @@ def test_a_name_without_a_value_is_not_left_out_without_a_word(last):
     raw = "country,v\nPeru,1\n" + last
     line = 3 if last.startswith("Chad") else 4
     assert f"Line {line} of a.csv has nothing in the column 'v'" in numbers_of(raw)[0]
-    assert numbers_of("month,v\nJan,1\nFeb,\nMar,3\nApr,4\n")[0] == ""  # a month keeps its empty place, as a year does
+    assert "Line 3 of a.csv" in numbers_of("team,v\nTeam 1,4\nTeam 2,\nTeam 3,5\nTeam 4,6\n")[0]
+    assert "Line 5 of a.csv" in numbers_of("month,v\nJan,1\nFeb,2\nMar,3\nApr,\n", kind="record")[0]
+    assert "Line 2 of a.csv" in numbers_of("country,v\nPeru,\nChad,4\nMali,6\nKenya,\n", kind="lines")[0]
+    assert "Line 5 of a.csv" in numbers_of("country,v\nPeru,3\nChad,4\nMali,6\nKenya,\n", kind="lines")[0]
+    assert numbers_of("country,v\nPeru,3\nChad,\nMali,6\nKenya,5\n", kind="lines")[0] == ""  # an open line under its name
     assert numbers_of("year,v\n2001,1\n2002,\n2003,3\n")[0] == ""
