@@ -2,7 +2,7 @@
 
 `look` answers for one file that goes into a video. Rushes writes a record beside everything it generates
 (``<file>.json``; ``voiceover.json`` for a narrated take) and a mark inside it where the format has room for one, so a
-file is known by its record, by its mark (a cut or converted copy keeps that in most programs), or, under a new name, by
+file is known by its record, by its mark (a cut or converted copy keeps that in some programs), or, under a new name, by
 its bytes. A file that may be a generated one, or a copy made from one, but cannot be matched is *unsure*, never clean.
 
 The stages that finish a file ask for everything they put into it (`in_master`, `in_short`, `on_thumbnail`) and keep the
@@ -39,6 +39,7 @@ if TYPE_CHECKING:
 KINDS = ("picture", "clip", "voice")
 MARK = "rushes.generate"  # the PNG text chunk of ``rushes.generate``, and how the comment `mark` writes starts
 STILL_EXT = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".avif", ".heic", ".tif", ".tiff"}
+SOUND_EXT = AUDIO_EXT | {".aif", ".aiff", ".wma"}  # music may come as these too
 UNKNOWN = "unknown"
 MUSIC = "it plays generated music, and video sites do not agree on whether that counts"
 # Stages whose overlays Rushes draws itself, or that show a recording that is looked at on its own (the camera).
@@ -99,7 +100,7 @@ class _Record:
 
 def _class(path: Path) -> str:
     ext = path.suffix.lower()
-    return "still" if ext in STILL_EXT else "sound" if ext in AUDIO_EXT else "video" if ext in VIDEO_EXT else ""
+    return "still" if ext in STILL_EXT else "sound" if ext in SOUND_EXT else "video" if ext in VIDEO_EXT else ""
 
 
 def _kind_of(doc: dict, file: Path) -> str:

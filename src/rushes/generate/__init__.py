@@ -632,11 +632,7 @@ def _normalise_media(source: Path, output: Path, capability: Capability) -> None
         return
     with tempfile.TemporaryDirectory(prefix="rushes-media-", dir=output.parent) as temp_dir:
         temp = Path(temp_dir) / f"normalised{output.suffix}"
-        codec = (
-            ["-c", "copy"]
-            if capability is Capability.VIDEO_CLIP
-            else ["-vn", "-ar", "48000", "-c:a", "pcm_s16le"]
-        )
+        codec = ["-c", "copy"] if capability is Capability.VIDEO_CLIP else ["-vn", "-ar", "48000", "-c:a", "pcm_s16le"]
         codec += ["-metadata", f"comment=rushes.generate: {MEDIA_MARK[capability]}"]
         done = subprocess.run(
             ["ffmpeg", "-v", "error", "-y", "-i", str(source), *codec, str(temp)],

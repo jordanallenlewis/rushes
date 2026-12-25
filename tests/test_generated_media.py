@@ -825,6 +825,8 @@ COPIES = {  # the generated file, what a program made from it, how it is used
     "a picture as JPEG": ("gen.png", "image", "sky.jpg", {}),
     "a picture out of a clip": ("gen.mp4", "video-clip", "sky.jpg", {}),
     "music in another format": ("gen.wav", "music", "bed.mp3", {"shown": False, "heard": True}),
+    "music as AIFF": ("gen.wav", "music", "bed.aif", {"shown": False, "heard": True}),
+    "music as WMA": ("gen.wav", "music", "bed.wma", {"shown": False, "heard": True}),
     "a cut voice": ("gen.wav", "voice", "line.mp3", {"shown": False, "heard": True}),
 }
 
@@ -872,6 +874,18 @@ def test_a_recording_that_plays_longer_is_no_copy_of_a_generated_clip(tmp_path, 
     assert said("talk.mp4") is False
 
 
+def test_every_recording_that_plays_longer_is_left_alone(tmp_path, monkeypatch):
+    """The camera and the separate sound too, not only the main recording."""
+    monkeypatch.setattr(F, "_length", lambda path, *_: 3.0 if path.name.startswith("gen") else 60.0)
+    run = Run(tmp_path)
+    for name in ("cam.mp4", "mic.wav"):
+        (run.take / name).write_bytes(name.encode())
+    run.ing |= {"cam": str(run.take / "cam.mp4"), "audio_file": str(run.take / "mic.wav")}
+    _record(run.take / "gen.mp4", "video-clip")
+    _record(run.take / "gen.wav", "music")
+    assert run.make().meta()["generated"]["answer"] == NO
+
+
 def test_a_template_that_may_be_a_copy_is_not_called_generated(tmp_path):
     run = Run(tmp_path)
     _templates(run)
@@ -900,7 +914,7 @@ def test_a_copy_of_generated_media_keeps_its_mark(tmp_path, capability):
             for f in (source, out)
         ]
         assert hashes[0] == hashes[1] and len(probe(out)["streams"]) == 2
-    for ext in (".mp4", ".mov", ".mkv") if video else (".wav", ".mp3", ".m4a", ".ogg", ".flac"):
+    for ext in (".mp4", ".mov", ".mkv") if video else (".wav", ".mp3", ".m4a", ".ogg", ".flac", ".aiff"):
         alone = tmp_path / ext[1:]
         alone.mkdir()
         _ff("-i", out, "-t", "1", alone / f"cut{ext}")
@@ -1139,7 +1153,9 @@ def test_a_narrated_take_is_known_by_its_own_marks(tmp_path, fake_voice):  # noq
 
     rec, out = tmp_path / "demo-recording.mp4", tmp_path / "narrated"
     _recording(rec)
+    _record(tmp_path / "unused.mp4", "video-clip", duration_s=0.5)  # shorter: no reason to ask about the recording
     V.build(rec, SCRIPT, out, ctx=CTX, cache_dir=tmp_path / "cache")
+    assert F.look(out / "screen.mkv").generated is False
     assert F.look(out / "screen.mkv", heard=True).found == {"screen.mkv": "voice"}
     (out / "screen.mkv").rename(out / "demo.mkv")
     assert F.look(out / "demo.mkv", heard=True).found == {"demo.mkv": "voice"}
