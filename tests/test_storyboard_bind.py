@@ -345,7 +345,15 @@ STUTTER = ["Hello there everyone.", "Here the p- problem is hard.", "And then it
 
 @pytest.mark.parametrize("trims", ["keep", "remove"])
 @pytest.mark.parametrize(
-    "line", ["Here the p- problem is hard.", "Here the e- economy is hard.", "We saw the scho- uh, the building."]
+    "line",
+    [
+        "Here the p- problem is hard.",
+        "Here the e- economy is hard.",
+        "We saw the scho- uh, the building.",
+        "Here the pro- uh, plan failed.",
+        "Here the vehi- car stopped.",
+        "He saw Gre- Iceland today.",
+    ],
 )
 def test_a_stutter_the_storyboard_does_not_show_is_neither_heard_nor_written(tmp_path, trims, line):
     """Also a known form ("e- economy"), and a piece before an "uh"."""
@@ -366,6 +374,29 @@ def test_a_word_the_quick_read_wrote_as_one_is_shown():
         gone = [w for w in whole if w[0] != one] + [(rest, said[4][1], said[4][2])]  # it heard only the second half
         rows = bind.fit(approved([part(1, *at[0])], sorted(gone, key=lambda w: w[1])), full(said), ING)
         assert 3 not in rows[0]["sure"]
+
+
+@pytest.mark.parametrize(
+    ("quick", "words"),
+    [
+        ("t-tests", "t- test"),
+        ("re-record", "re- recording"),
+        ("re-re-record", "re- re- record"),
+        ("co-founders", "co- uh, founder"),
+        ("mum-in-law", "mum- in- law"),
+    ],
+)
+def test_a_word_written_as_one_is_shown_when_its_ending_differs(quick, words):
+    said, at = script([f"We had a {words} there."])
+    whole = [*said[:3], (quick, said[3][1], said[-2][2]), said[-1]]
+    (row,) = bind.fit(approved([part(1, *at[0])], whole), full(said), ING)
+    assert [w for k, (w, _, _) in enumerate(said) if k not in row["sure"] and w != "uh,"] == []
+
+
+def test_a_stutter_is_not_taken_for_a_word_written_as_one():
+    said, at = script(["I c- can't do it."])
+    (row,) = bind.fit(approved([part(1, *at[0])], [w for w in said if w[0] != "c-"]), full(said), ING)
+    assert row["sure"] == [0, 2, 3, 4]
 
 
 def test_a_sentence_a_person_brings_back_keeps_a_piece_that_could_be_a_word(tmp_path):

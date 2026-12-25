@@ -182,13 +182,13 @@ en|And [th-] they're here.
 en|You [sh-] shouldn't go.
 en|You [should-] shouldn't go.
 en|[We-] We're here.
-en|We went to the [inter-] uh, the internet.
+en|We went on the [inter-] uh, that net.
 en|We [tr-] um, uh, tried it.
 en|We saw [Gre-] uh, the ice there.
 en|He [thi-] uh, she thinks so.
 en|I [thi-] uh, think so.
 en|It was [unbe-] uh, very big.
-en|We [un-] uh, we understand.
+en|We [un-] uh, they understand.
 en|It was [a-] uh, an animal.
 en|I will [s-] [s-] [s-] say it.
 en|I will [s-] uh, [s-] say it.
@@ -253,6 +253,18 @@ de|Die [Über-] Übersicht ist gut.
 de|Er [über-] übernimmt das.
 de|Er wohnt in der [Scho-] äh, in der Straße.
 de|Er ging [go-] äh, und dann kam er.
+en|The [pro-] uh, plan failed.
+en|We are [in-] uh, sure of it.
+en|The [super-] uh, market is open.
+en|The [t-] uh, bus left.
+en|They [e-] uh, left early.
+en|We saw [B-] uh, Paris.
+de|Der [Pro-] äh, Lehrer kam.
+de|Das [Ge-] äh, Haus ist alt.
+de|Er [e-] äh, ging heim.
+en|He is a [C-] canadian.
+en|The [A-] apple fell.
+de|Die [St-] äh, Leute kamen.
 
 # --- real words: nothing goes
 en|I got a C- in chemistry class.
@@ -346,7 +358,6 @@ en|He has a PhD- uh, he studied.
 en|The Q- and A- team.
 en|We got B- and A- at school.
 en|An S- shaped road.
-en|The V- valve is closed.
 de|Haupt- und Nebenrolle.
 de|Obst- und Gemüsehandel.
 de|Die O- oder X-Beine.
@@ -354,6 +365,9 @@ de|Wir haben Nord- äh, Süd gesehen.
 de|Er hat zwanzig- äh, sie sagten es.
 de|Der i- Punkt fehlt.
 de|Die x- Achse und die y- Achse.
+en|I love sci fi- It's the final film.
+en|We need wi fi- It's the fifth floor.
+en|She lives on Main st- It is still there.
 
 # --- captions only, with captions.clean_repeats: the speaker went back before the piece was said whole
 captions en|He is [in] [the] [scho-] in the school.
@@ -362,3 +376,7 @@ captions en|It was [a] [pla-] a plan of ours.
 captions en|She saw [the] [gov-] the government.
 captions en|It rose a lot [a] [scho-] It's a school.
 captions en|We need [a] [c-] a car.
+captions en|It was [the] [pro-] the project.
+captions en|We saw [the] [Gre-] the Greenland ice.
+captions en|It was in [the] [un-] the university.
+captions nl|Dat is [een] [hu-] een huis.

@@ -176,7 +176,7 @@ def test_the_small_first_word_stays_where_the_next_one_has_no_pause():
 
 @pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
 @pytest.mark.parametrize("run_in", [True, False], ids=["no-pause", "pause"])
-@pytest.mark.parametrize("front", ["So.", "Now then.", "Well.", "And now."])
+@pytest.mark.parametrize("front", ["So.", "Now then.", "Well.", "And now.", "And. So.", "Right."])
 def test_a_small_first_word_with_a_full_stop_is_judged_by_the_sound_too(tmp_path, front, run_in):
     """ "So. Today we look ..." without a pause: the final check fails a video that opens on "Today"."""
     spec, t = [], 1.0

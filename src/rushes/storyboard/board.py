@@ -388,15 +388,19 @@ NO_START = "there is no pause before it, so the video cannot start there"
 NO_END = "there is no pause after it, so the end would sound cut off"
 
 
-def _runs_in(by_n: dict[int, dict], first: int) -> int | None:
-    """The small words said without a pause right before the part ``first`` ("So."), where the video can start on them."""
-    u, n = by_n[first], first - 1
-    small = by_n.get(n)
-    if u.get("again") or small is None or small["file"] != u["file"] or small["flag"] != "filler" or not opens([small, u]):
-        return None
-    said = small["text"].split()
-    lead = all(broll.norm(w) in _LEAD and not trims.is_filler(w) for w in said)
-    return n if said and lead and u["t0"] - small["t1"] < trims.BREAK_PAUSE else None
+def _runs_in(by_n: dict[int, dict], first: int) -> list[int]:
+    """The small sentences right before the part ``first`` that were left out as empty talk ("And. So."), from the nearest
+    one the video can start on; without a sound like "um". The voice runs from them straight into ``first``."""
+    u, out = by_n[first], []
+    if u.get("again"):
+        return []
+    while (small := by_n.get(first - 1 - len(out))) and small["file"] == u["file"] and small["flag"] == "filler":
+        if any(trims.is_filler(w) for w in small["text"].split()):
+            break
+        out.insert(0, small["n"])
+        if opens([by_n[n] for n in [*out, first]]):
+            return out
+    return []
 
 
 def clean_edges(plan: Plan, by_n: dict[int, dict]) -> None:
@@ -419,11 +423,17 @@ def clean_edges(plan: Plan, by_n: dict[int, dict]) -> None:
         rest = replace(plan, drop=plan.drop | dict.fromkeys(row[:k], ""))  # the first beat, as it would then be laid out
         return first_word(by_n[n]["text"]) in _LEAD and opens([by_n[x] for x in group(by_n, rest)[0]])
 
-    if row and by_n[row[0]]["text"] and not fits_first(0) and (n := _runs_in(by_n, row[0])) in plan.drop:
-        del plan.drop[n]  # "So." in front of it was left out as empty talk: the video can start there
-        if n not in plan.order:
-            plan.order.insert(plan.order.index(row[0]), n)
-        row.insert(0, n)
+    if row and by_n[row[0]]["text"] and not fits_first(0) and (small := _runs_in(by_n, row[0])):
+        first = row[0]
+        plan.drop = {n: why for n, why in plan.drop.items() if n not in small}
+        plan.order = [n for n in plan.order if n not in small]
+        k = plan.order.index(first)
+        plan.order[k:k] = small
+        if first in plan.starts:  # they join its beat
+            plan.starts = plan.starts - {first} | {small[0]}
+        if first in plan.notes:
+            plan.notes[small[0]] = plan.notes.pop(first)
+        row = [*small, *row]
     if row and by_n[row[0]]["text"] and not fits_first(0):
         k = next((k for k, n in enumerate(row) if k and by_n[n]["text"] and by_n[n]["first"] and fits_first(k)), 0)
         if leave(row[:k], NO_START):

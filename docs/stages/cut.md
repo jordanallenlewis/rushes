@@ -223,7 +223,7 @@ Which sentences are cut: those flagged by `retakes` (retake, filler, editor, fra
 
 Rules first and deterministic (`src/rushes/trims.py`):
 
-- **Fillers:** filler sounds per language (en, de, fr, es, it, pt, nl), plus `cut.filler_words`. A run of fillers is one trim.
+- **Fillers:** filler sounds per language (en, de, fr, es, it, pt, nl, sv), plus `cut.filler_words`. A run of fillers is one trim.
 - **Repeats:** the same word or phrase twice in a row ("the the"), except grammatical doubles ("had had", "is is").
   A doubled discourse marker ("so", "well", "now") is a repeat when a function word follows it ("and so so these
   are"); elsewhere it stays a word ("it was so-so"). "is, is" before a verb in -ing ("the probe is, is sitting") is a
@@ -234,7 +234,8 @@ Rules first and deterministic (`src/rushes/trims.py`):
 - **Broken-off words:** a word the recogniser marks with a hyphen, followed at once by the whole word ("cli- climate",
   "c- can't", "the re- result") or by a filler ("the scho- uh, the building"). It goes unless it is known to be a word of
   its own: a form that is written so ("t- test", "D- Day", "re- record", "an A- at school", "U- und Straßenbahn"), or
-  before a filler a number, a common first half or a name ("well- uh, known", "New- uh, York"). "pre- and post-war" stays.
+  before a filler a number, a common whole word or a known pair ("well- uh, known", "New- uh, York"). "pre- and post-war" stays.
+  The list of such forms is short: a rare one ("lodge- uh, pole") is taken for a broken-off word.
 - **Repeated on purpose, never cut:** emphasis of any length ("very, very, very", "much, much"), digits read out
   ("5 5 5"), "again and again and again", "the year before, and the year before that", and phrases that share an opening
   but introduce different content ("we saw heat, we saw rain"). The next phrase must repeat the content words,
@@ -251,7 +252,8 @@ Rules first and deterministic (`src/rushes/trims.py`):
   A transcript writes the same hyphen for a dash ("I love my car- It carries five"). So where the speaker goes back or
   starts a new sentence, only a piece that is a word in none of the languages Rushes knows goes ("fi-", "th-", "sch-").
   Another one ("scho-"), a single letter ("the radius is r- It's really simple") and a form such as "t- test" go only when
-  there is an approved storyboard that did not show them, so that what it shows is what is said. In doubt the words stay.
+  there is an approved storyboard that did not show them, so that what it shows is what is said. The same holds for a piece
+  before any other word ("the vehi- car"). In doubt the words stay.
   A start that only the full transcript heard, and the approved storyboard never showed, is cut whatever
   `cut.false_starts` says, unless `keep_trims` in `edits.json` keeps it; without room for a clean cut no caption shows it.
 - **Restarts without a break:** a run of at most `cut.max_restart_words` words restarted with the same first two or

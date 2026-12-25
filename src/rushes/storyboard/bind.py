@@ -160,13 +160,19 @@ def fit(approved: dict, words: list[dict], ingest: dict) -> list[dict]:
 
 
 def _written_apart(mine: list[int], pairs: dict[int, tuple[int, bool]], light: list, full: list) -> set[int]:
-    """The first halves of words the quick read wrote as one: "t-" of "t- test", where it heard "t-test"."""
+    """The first halves of words the quick read wrote as one: "t-" of "t- test", where it heard "t-test" or "t-tests"."""
     said = [j for j in mine if not is_filler(full[j][0])]
-    return {
-        a
-        for a, b in zip(said, said[1:])
-        if full[a][0].endswith("-") and b in pairs and norm(light[pairs[b][0]][0]) == norm(full[a][0]) + norm(full[b][0])
-    }
+    out: set[int] = set()
+    for n, b in enumerate(said):
+        last, front, a = norm(full[b][0]), "", n
+        while a and full[said[a - 1]][0].endswith("-"):
+            a -= 1
+            front = norm(full[said[a]][0]) + front  # "re- re- record"
+            for one in {norm(light[pairs[j][0]][0]) for j in said[a : n + 1] if j in pairs}:
+                rest = one.removeprefix(front)
+                if rest != one and rest[:2] == last[:2] and alike(rest, last):
+                    out |= set(said[a : n + 1])
+    return out
 
 
 def _shown(p: dict) -> list[dict]:
