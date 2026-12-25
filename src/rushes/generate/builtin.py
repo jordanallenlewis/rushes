@@ -25,6 +25,7 @@ from PIL import Image
 from ..hardware import detect, model_backend
 from ..llm import is_loopback
 from ..procs import WINDOWS, program_for_text, run_group
+from ..util import clean, hide, remember
 from .cli_voice import install_configured as install_cli_voices
 from .earshot_sfx import EarshotProvider
 from .providers import Capability, Generated, Limits, Provider, ProviderKind, Request, register
@@ -267,7 +268,7 @@ class OpenAICompatibleProvider(Provider):
         if "prompt" not in body:
             body["prompt"] = prompt
         headers = {"content-type": "application/json"}
-        if key := self._env(request.settings, "api_key_env"):
+        if key := (remember(self._env(request.settings, "api_key_env")) or "").strip():
             headers["authorization"] = f"Bearer {key}"
         if not is_loopback(base):
             from ..disclosure import refusal  # noqa: PLC0415
@@ -282,7 +283,7 @@ class OpenAICompatibleProvider(Provider):
                 else urllib.request.build_opener()
             )
             with opener.open(req, timeout=float(request.settings.get("timeout_s", 300))) as response:
-                doc = json.loads(response.read())
+                doc = clean(json.loads(response.read()))  # an answer may repeat the key
             item = doc["data"][0]
             if item.get("b64_json"):
                 raw = base64.b64decode(item["b64_json"], validate=True)
@@ -295,7 +296,7 @@ class OpenAICompatibleProvider(Provider):
                 request.output.parent.mkdir(parents=True, exist_ok=True)
                 im.convert("RGB").save(request.output, format="PNG")
         except Exception as e:  # noqa: BLE001
-            raise RuntimeError(f"image API request failed: {e}") from e
+            raise RuntimeError(hide(f"image API request failed: {e}")) from e
         _image_ok(request.output)
         return Generated(request.output, model=model or item.get("model"), id=item.get("id"))
 

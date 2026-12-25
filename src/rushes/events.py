@@ -38,7 +38,7 @@ from typing import Any, Callable, Iterable, Iterator, TextIO
 import jsonschema
 
 from .contract import ERROR_KINDS, RushesError
-from .util import log
+from .util import clean, dumps, log
 
 SCHEMA_ID = "rushes.event/1"
 SCHEMA_FILE = Path(__file__).parent / "data" / "schema" / "event.schema.json"
@@ -324,7 +324,7 @@ class Events:
             if _validation_on():
                 validate(ev)
             self._seq += 1
-            self._write(json.dumps(ev, separators=(",", ":"), default=str) + "\n")
+            self._write(dumps(ev, separators=(",", ":"), default=str) + "\n")
             if stage is not None:
                 self._last_event[stage] = _clock()
                 if type_ == "progress":
@@ -657,7 +657,7 @@ class Events:
             extra: dict[str, Any] = {"models": list(models)} if models else {}
             if video_t is not None:
                 extra["video_t"] = video_t
-            self.emit("notice", stage, kind=kind, message=message[:2000], fix=fix, **extra)
+            self.emit("notice", stage, kind=kind, message=clean(message)[:2000], fix=fix, **extra)
 
     def model(self, state: str, secs: float) -> None:
         """The local model the run will ask: ``loading`` (a sleeping server loads it again), then ``ready`` or ``down``;

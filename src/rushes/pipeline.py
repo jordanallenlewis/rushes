@@ -48,7 +48,7 @@ from .cache import RunLock, hashes_memo, read_text_shared, rush_hashes, stage_ke
 from .contract import RushesError
 from .events import Events
 from .profiles import Profile
-from .util import fhash, jload, jsave, log, now, restore_replaced, stderr_of
+from .util import dumps, fhash, jload, jsave, log, now, restore_replaced, stderr_of
 
 if TYPE_CHECKING:
     from .engines import Engines
@@ -1929,7 +1929,7 @@ class Schedule:
 
         try:
             with atomic_write(self.ctx.w(SCHEDULE_FILE)) as tmp:
-                tmp.write_text(json.dumps(self.doc, indent=1), encoding="utf-8")
+                tmp.write_text(dumps(self.doc, indent=1), encoding="utf-8")
         except OSError as e:  # the schedule is for people and the GUI: never fail a run over it
             log(f"schedule: cannot write work/{SCHEDULE_FILE} ({e})")
 

@@ -20,7 +20,7 @@ from pathlib import Path
 
 from .. import __version__
 from ..contract import RushesError, emit, envelope
-from ..util import user_data_dir
+from ..util import remember, user_data_dir
 from . import spec
 from .guard import TOKEN_BYTES, allowed_hosts, check_bind, is_lan
 from .tokens import load_or_create
@@ -169,6 +169,7 @@ def serve(args) -> int:  # noqa: ANN001
     # Supervised: a token for this launch only. It is never written down, and the root's saved token is left alone, so a
     # browser that is open on the same root keeps working.
     token = secrets.token_urlsafe(TOKEN_BYTES) if supervised else server_token(root, new=args.new_token)
+    remember(token)  # the person gets it below; no log or answer repeats it
     hp = f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
     url = f"http://{hp}/?t={token}"
     cfg = Config(

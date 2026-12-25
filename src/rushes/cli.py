@@ -55,6 +55,7 @@ from .cache import read_text_shared
 from .contract import EXIT, RushesError, contract, emit, envelope
 from .folders import FolderInUse
 from .profiles import ProfileError
+from .util import hide
 
 
 def _command(args: argparse.Namespace) -> str:
@@ -3675,7 +3676,7 @@ def main(argv: list[str] | None = None) -> int:
     if _Parser.json_mode:
         return emit(envelope(_command(args) if args else _argv_command(raw), False, {}, err), compact=_events_on_stdout(raw))
     prefix = {"profile_invalid": "profile error: ", "publish_refused": "publish refused: "}.get(err.kind, "")
-    print(prefix + err.message, file=sys.stderr)
+    print(hide(prefix + err.message), file=sys.stderr)
     return EXIT[err.envelope_kind]
 
 
@@ -3708,7 +3709,7 @@ def _as_error(e: BaseException) -> RushesError:
         return RushesError("interrupted", "interrupted (Ctrl-C)", fix="re-run the command")
     if isinstance(e, FolderInUse):
         return RushesError("locked", e.said, fix=e.fix)
-    traceback.print_exception(e, file=sys.stderr)
+    print(hide("".join(traceback.format_exception(e))), end="", file=sys.stderr)
     return RushesError("internal", str(e), fix="re-run without --json to see the traceback, or report a bug")
 
 

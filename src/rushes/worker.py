@@ -83,6 +83,7 @@ from .engines.remote import (
 from .engines.room import Gate
 from .engines.room import need_mib as need_mib_of
 from .events import relay
+from .util import hide, remember
 
 STREAM_HEARTBEAT_S = 5.0  # detects a disconnected streaming client promptly even when an engine is quiet
 CANCEL_GRACE_S = 10.0  # cooperative child cancellation before a stuck runtime is terminated
@@ -191,7 +192,7 @@ class JobControl:
 
 
 def _log(msg: str) -> None:
-    print(time.strftime("%Y-%m-%dT%H:%M:%S ") + msg, file=sys.stderr, flush=True)
+    print(time.strftime("%Y-%m-%dT%H:%M:%S ") + hide(msg), file=sys.stderr, flush=True)
 
 
 def _gpu_memory() -> str:
@@ -816,7 +817,7 @@ class Worker:
     ):
         if len(token) < 16:
             raise ValueError("the worker token must be at least 16 characters")
-        self.token = token
+        self.token = remember(token) or ""
         self.root = Path(root)
         # None: a share of the free disk, at most 20 GB (`copies.Store.limit`)
         self.store = copies.Store(self.root, None if max_blob_gb is None else int(max_blob_gb * 1e9), self._running)

@@ -38,6 +38,7 @@ from pathlib import Path
 from typing import Any
 
 from . import lan, mesh, settings
+from .util import remember
 
 TIMEOUT_S = 10.0
 
@@ -171,7 +172,7 @@ def _post(  # noqa: PLR0913
     any address when that one does not lead there."""
     headers = {"Content-Type": "application/json", "User-Agent": "rushes-remote/1"}
     if token:
-        headers["Authorization"] = f"Bearer {token}"
+        headers["Authorization"] = f"Bearer {remember(token)}"
     req = urllib.request.Request(url + path_, json.dumps(body).encode(), headers, method=method)
     try:
         with lan.opener(pin, source or "").open(req, timeout=timeout) as r:

@@ -26,7 +26,7 @@ import jsonschema
 
 from .cache import read_text_shared, replace_shared
 from .contract import RushesError
-from .util import log
+from .util import dumps, log
 
 SCHEMA = "rushes.reply-cache/1"
 MODES = ("record", "replay", "strict")
@@ -88,7 +88,7 @@ class ReplyStore:
     def put(self, key: str, kind: str, fingerprint: str, request: dict, reply: dict) -> None:
         doc = {"schema": SCHEMA, "key": key, "kind": kind, "fingerprint": fingerprint, "request": request, "reply": reply}
         # key order kept (not canonical): a replayed answer serialises byte for byte like the recorded one
-        _write_atomic(self.path(key), json.dumps(doc, ensure_ascii=False).encode())
+        _write_atomic(self.path(key), dumps(doc, ensure_ascii=False).encode())
         with self._lock:
             self.recorded += 1
 

@@ -13,6 +13,7 @@ import sys
 from typing import Any
 
 from . import __version__
+from .util import dumps
 
 CONTRACT_VERSION = 1
 
@@ -92,9 +93,9 @@ def emit(env: dict, compact: bool = False) -> int:
     ``rushes run --events -``); return the process exit code. Under ``cli.call`` the envelope is captured instead."""
     sink = CAPTURE.get()
     if sink is not None:
-        sink.append(json.loads(json.dumps(env, default=str)))  # exactly what stdout would carry
+        sink.append(json.loads(dumps(env, default=str)))  # exactly what stdout would carry
         return EXIT["ok"] if env["ok"] else EXIT[(env.get("error") or {}).get("kind") or "stage_failed"]
-    sys.stdout.write(json.dumps(env, indent=None if compact else 1, default=str) + "\n")
+    sys.stdout.write(dumps(env, indent=None if compact else 1, default=str) + "\n")
     sys.stdout.flush()
     if env["ok"]:
         return EXIT["ok"]

@@ -1,4 +1,14 @@
-"""Small shared helpers: subprocess wrappers, JSON IO, hashing, logging."""
+"""Small shared helpers: subprocess wrappers, JSON IO, hashing, logging, and keys that stay out of what is written.
+
+A key comes back when a service repeats it in its answer ("bad key abc..."). So every key is remembered where it is read
+(``remember``), and taken out where such an answer arrives, before anything cuts it short (half a key would stay). The
+log, the events, the JSON envelope and ``jsave`` look once more at what they write (``hide``, ``dumps``).
+
+Invariants:
+- No key of a service reaches a file of a run, the log or the envelope. Test: tests/test_secrets_stay.py::test_a_run_whose_services_repeat_their_keys_leaves_none_of_them_anywhere
+- A key never changes a number or a file a run reads back. Test: tests/test_secrets_stay.py::test_only_texts_change_and_only_for_a_real_key
+- A word that only stands in for a key changes nothing. Test: tests/test_secrets_stay.py::test_a_stand_in_for_a_key_never_changes_what_is_written
+"""
 
 from __future__ import annotations
 
@@ -92,9 +102,86 @@ def find_deep_filter() -> str | None:
     return str(exe) if exe.is_file() and os.access(exe, os.X_OK) else shutil.which("deep-filter")
 
 
+HIDDEN = "[key]"
+SHORT = 8  # shorter ones stand in for a key ("local") and are left alone everywhere
+FULL = 16  # what a real key has at least: only these are taken out of whole files, where a short one may be a folder's name
+LONG = 24  # from here on a word without a digit is a key too
+_KNOWN: set[str] = set()
+_FOLDERS: set[str] = set()  # keys that also name a folder or file in use: a run must find its files again
+
+
+def remember(value: str | None) -> str | None:
+    """``value``, a key or token just read, which from here on stays out of what this process writes. A short word, or one
+    without a digit ("not-needed" for a local server that wants no key), stands in for a key: it is no secret and may stand in a transcript."""
+    for key in map(str.strip, (value or "").splitlines()):  # an error writes a line end in another way: each line for itself
+        if len(key) >= LONG or (len(key) >= SHORT and any(c.isdigit() for c in key)):
+            _KNOWN.add(key)
+    return value
+
+
+def _known(least: int) -> list[str]:
+    return sorted((k for k in tuple(_KNOWN) if len(k) >= least), key=len, reverse=True)
+
+
+def hide(text: str) -> str:
+    """``text``, a sentence for the log or an error, without any key this process was given."""
+    for key in _known(SHORT):
+        text = text.replace(key, HIDDEN)
+    return text
+
+
+def clean(value: Any) -> Any:
+    """``value`` (what a JSON file or an answer holds) with the keys taken out of its texts. Numbers stay as they are, and
+    so does the name of a folder or file in use that somebody also took as a key."""
+    return _cleaned(value, [k for k in _known(FULL) if k not in _FOLDERS])
+
+
+def _texts(value: Any) -> Iterator[str]:
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for k, v in value.items():
+            yield from _texts(k)
+            yield from _texts(v)
+    elif isinstance(value, (list, tuple)):
+        for v in value:
+            yield from _texts(v)
+
+
+def _names_folder(text: str) -> None:
+    """Take note of the keys that also name a folder or file here, when ``text`` is a path on this computer."""
+    new = {key for key in _known(FULL) if key in text} - _FOLDERS
+    if new and os.path.isabs(text) and not text.startswith(("\\\\", "//")) and os.path.exists(text):
+        _FOLDERS.update(new)
+
+
+def _cleaned(value: Any, keys: list[str]) -> Any:
+    if isinstance(value, str):
+        for key in keys:
+            value = value.replace(key, HIDDEN)
+        return value
+    if isinstance(value, dict):
+        return {_cleaned(k, keys): _cleaned(v, keys) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_cleaned(v, keys) for v in value]
+    return value
+
+
+def dumps(value: Any, **how: Any) -> str:
+    """``json.dumps`` without any key. The value is gone through only when the text shows one, which is hardly ever."""
+    text = json.dumps(value, **how)
+    ascii_only = how.get("ensure_ascii", True)
+    if any(json.dumps(key, ensure_ascii=ascii_only)[1:-1] in text for key in _known(FULL)):
+        doc = json.loads(text)
+        for one in _texts(doc):
+            _names_folder(one)
+        text = json.dumps(clean(doc), **{k: v for k, v in how.items() if k != "default"})
+    return text
+
+
 def log(*a: Any) -> None:
     if not QUIET:
-        print(f"[{time.strftime('%H:%M:%S')}]", *a, file=sys.stderr, flush=True)
+        print(f"[{time.strftime('%H:%M:%S')}]", *(hide(str(x)) for x in a), file=sys.stderr, flush=True)
 
 
 def utf8_output() -> None:
@@ -217,7 +304,7 @@ def jsave(p: str | Path, d: Any) -> None:
     from .cache import atomic_write  # noqa: PLC0415
 
     with atomic_write(p) as tmp:
-        tmp.write_text(json.dumps(d, indent=1, ensure_ascii=False, default=_json_default), encoding="utf-8")
+        tmp.write_text(dumps(d, indent=1, ensure_ascii=False, default=_json_default), encoding="utf-8")
 
 
 def now() -> str:

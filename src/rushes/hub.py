@@ -50,7 +50,7 @@ from typing import Any
 
 from . import __version__, settings, share
 from .contract import RushesError
-from .util import user_cache_dir, user_data_dir
+from .util import remember, user_cache_dir, user_data_dir
 
 URL = "https://rushes.cloud"  # the hub's address; RUSHES_HUB_URL names another one, or "none"
 # Whether that hub is open to people. Where it is not, no help text, list of commands or page of the studio mentions what
@@ -273,7 +273,7 @@ def _ask_once(
     if body is not None:
         data, head["Content-Type"] = json.dumps(body).encode(), "application/json"
     if token:
-        head["Authorization"] = f"Bearer {token}"
+        head["Authorization"] = f"Bearer {remember(token)}"
     if etag:
         head["If-None-Match"] = etag
     line = _Line()

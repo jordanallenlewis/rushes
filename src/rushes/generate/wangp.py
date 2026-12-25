@@ -39,6 +39,7 @@ from typing import Any
 
 from ..llm import is_loopback
 from ..media import play_rate
+from ..util import clean, hide, remember
 from .providers import Capability, Generated, Limits, Provider, ProviderKind, Request, register
 
 TASKS = {
@@ -249,10 +250,10 @@ class McpClient:
             for block in raw.replace("\r\n", "\n").split("\n\n"):
                 data = "\n".join(line[5:].lstrip() for line in block.splitlines() if line.startswith("data:"))
                 if data:
-                    messages.append(json.loads(data))
+                    messages.append(clean(json.loads(data)))
             replies = [m for m in messages if isinstance(m, dict) and m.get("id") == body.get("id")]
             return replies[-1] if replies else (messages[-1] if messages else None)
-        return json.loads(raw)
+        return clean(json.loads(raw))  # an answer may repeat the token
 
     def initialize(self) -> dict[str, Any]:
         reply = self._post(
@@ -268,7 +269,7 @@ class McpClient:
             }
         )
         if not reply or "result" not in reply:
-            raise WanGPError(f"WanGP did not accept the MCP handshake: {json.dumps(reply)[:200]}")
+            raise WanGPError(f"WanGP did not accept the MCP handshake: {hide(json.dumps(reply))[:200]}")
         self.server = dict(reply["result"].get("serverInfo") or {})
         self.version = str(reply["result"].get("protocolVersion") or "2025-06-18")
         self._post({"jsonrpc": "2.0", "method": "notifications/initialized"})
@@ -282,7 +283,7 @@ class McpClient:
         if not reply:
             raise WanGPError(f"{tool}: empty reply")
         if "error" in reply:
-            raise WanGPError(f"{tool}: {str(reply['error'].get('message') or reply['error'])[:300]}")
+            raise WanGPError(f"{tool}: {hide(str(reply['error'].get('message') or reply['error']))[:300]}")
         result = reply.get("result") or {}
         content = result.get("structuredContent")
         if content is None:
@@ -301,8 +302,8 @@ def _error_text(content: Any) -> str:
         for key in ("error", "message", "detail", "text"):
             if content.get(key):
                 value = content[key]
-                return (value.get("message") if isinstance(value, dict) else str(value))[:300] or json.dumps(value)[:300]
-    return json.dumps(content)[:300]
+                return hide(str((value.get("message") if isinstance(value, dict) else value) or json.dumps(value)))[:300]
+    return hide(json.dumps(content))[:300]
 
 
 def fit_resolution(size: tuple[int, int], max_area: int, block: int) -> str:
@@ -366,7 +367,7 @@ def _failure(job: dict[str, Any]) -> str | None:
     gallery_items, ...}; ``status`` alone is "done" for a finished job, successful or not."""
     outcome = job.get("result") if isinstance(job.get("result"), dict) else {}
     errors = [e.get("message", e) if isinstance(e, dict) else e for e in outcome.get("errors") or []]
-    detail = "; ".join(str(e) for e in errors)[:300]
+    detail = hide("; ".join(str(e) for e in errors))[:300]
     if outcome.get("cancelled"):
         return "was cancelled" + (f": {detail}" if detail else "")
     if outcome.get("success") is False or errors:
@@ -421,7 +422,7 @@ def _download_url(base: str, descriptor: dict[str, Any]) -> str:
                 url = value
                 break
     if not url:
-        raise WanGPError(f"create_gallery_download gave no URL: {json.dumps(descriptor)[:200]}")
+        raise WanGPError(f"create_gallery_download gave no URL: {hide(json.dumps(descriptor))[:200]}")
     if url.startswith("/"):
         return base + url
     if not _same_origin(url, base):
@@ -480,7 +481,7 @@ def probe(settings: dict[str, Any], *, fresh: bool = False, deadline: float | No
 
 def _token(settings: dict[str, Any]) -> str:
     name = str(settings.get("api_key_env") or "")
-    return os.environ.get(name, "") if name else ""
+    return (remember(os.environ.get(name)) or "").strip() if name else ""
 
 
 def _connect_timeout(settings: dict[str, Any]) -> float:

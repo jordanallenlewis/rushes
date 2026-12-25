@@ -14,6 +14,8 @@ import os
 from pathlib import Path
 from typing import Any
 
+from ..util import remember
+
 PRIVACY = ("private", "unlisted", "public")
 THUMB_MAX_BYTES = 2 * 1024 * 1024  # YouTube refuses a custom thumbnail over 2 MB
 THUMB_UPLOAD_SIZE = (1280, 720)  # YouTube's recommended size; a 4K thumbnail is shrunk to this for the upload
@@ -89,6 +91,8 @@ def _service() -> Any:
         tok.parent.mkdir(parents=True, exist_ok=True)
         tok.write_text(creds.to_json(), encoding="utf-8")
         os.chmod(tok, 0o600)
+    for held in (creds.token, creds.refresh_token, creds.client_secret):
+        remember(held)
     return build("youtube", "v3", credentials=creds, cache_discovery=False)
 
 

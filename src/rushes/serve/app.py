@@ -40,7 +40,7 @@ from ..bigtype import draw as type_draw
 from ..contract import RushesError, envelope
 from ..profiles import ProfileError, ProfileNotFound
 from ..setkeys import is_safe_set_key
-from ..util import jload, log, open_shared
+from ..util import dumps, jload, log, open_shared
 from . import asked as asked_mod
 from . import guard, home, spec
 from . import history as history_mod
@@ -202,9 +202,9 @@ def _desktop_help(value: Any, key: str = "") -> Any:
 def _json(env: dict, status: int | None = None) -> Response:
     if status is None:
         status = 200 if env["ok"] else STATUS.get((env.get("error") or {}).get("kind"), 500)
-    body = json.dumps(env, default=str)
+    body = dumps(env, default=str)
     if os.getenv("RUSHES_DESKTOP") and "pip install" in body:
-        body = json.dumps(_desktop_help(env), default=str)
+        body = dumps(_desktop_help(env), default=str)
     return Response(body, status_code=status, media_type="application/json")
 
 

@@ -40,7 +40,7 @@ from typing import Any, Callable
 import jsonschema
 
 from .agent.detect import TEXT_PROGRAMS
-from .util import extract_json, is_loopback, log
+from .util import clean, extract_json, hide, is_loopback, log, remember
 
 
 class LLMError(Exception):
@@ -111,7 +111,7 @@ def _strict_ok(schema: Any) -> bool:
 def api_key(cfg: dict[str, Any]) -> str | None:
     """The key of the server ``cfg`` names, from the environment variable it points to."""
     env = cfg.get("api_key_env") or ""
-    return os.environ.get(env) if env else None
+    return (remember(os.environ.get(env)) or "").strip() or None if env else None
 
 
 class Provider:
@@ -281,9 +281,9 @@ class Provider:
             self.sent = True
             try:
                 with opener.open(req, timeout=float(self.cfg.get("timeout", 300))) as r:
-                    doc = json.loads(r.read())
+                    doc = clean(json.loads(r.read()))  # an answer may repeat the key
             except urllib.error.HTTPError as e:
-                detail = e.read(4096).decode("utf-8", "replace").strip()
+                detail = hide(e.read(4096).decode("utf-8", "replace").strip())
                 if self.skills and "context_length_exceeded" in detail.lower():
                     self._overflow("the server rejected a request longer than its context")
                 if not constrained or e.code not in (400, 404, 415, 422, 501):
@@ -307,7 +307,7 @@ class Provider:
         except TimeoutError as e:
             raise NoAnswer(f"{p} model at {base} gave no answer within {float(self.cfg.get('timeout', 300)):.0f} s") from e
         except Exception as e:  # noqa: BLE001
-            raise LLMError(f"{p} request to {base} failed: {e}") from e
+            raise LLMError(hide(f"{p} request to {base} failed: {e}")) from e
         msg = choice.get("message") or {}
         content = msg.get("content") or ""
         calls = msg.get("tool_calls") or []
@@ -340,6 +340,8 @@ class Provider:
         if not self.cfg.get("model"):
             raise LLMError("[llm] model is required for provider anthropic (e.g. claude-opus-5-5)")
         key = self._key()
+        for own in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"):  # what the SDK reads by itself
+            remember(os.environ.get(own))
         opts: dict[str, Any] = {"timeout": float(self.cfg.get("timeout", 300))}
         if "max_retries" in self.cfg:  # the studio's connection test must end within its timeout, not three of them
             opts["max_retries"] = int(self.cfg["max_retries"])
@@ -360,15 +362,15 @@ class Provider:
                 **extra,
             )
         except anthropic.APIError as e:
-            raise LLMError(f"anthropic request failed: {e}") from e
+            raise LLMError(hide(f"anthropic request failed: {e}")) from e
         if msg.stop_reason == "refusal":
             raise LLMError("anthropic declined the request (stop_reason=refusal)")
         for b in msg.content:
             if getattr(b, "type", "") == "tool_use" and getattr(b, "name", "") == REPLY_TOOL:
-                return json.dumps(b.input)
+                return json.dumps(clean(b.input))
         if schema is not None:
             self.constraint = {"mode": "none", "why": "anthropic answered without the reply tool call; free text used"}
-        return "".join(b.text for b in msg.content if getattr(b, "type", "") == "text")
+        return clean("".join(b.text for b in msg.content if getattr(b, "type", "") == "text"))
 
 
 LETTERS_PER_TOKEN = 12  # more than any plain text reaches (English has 4 to 5), so a full read never looks cut

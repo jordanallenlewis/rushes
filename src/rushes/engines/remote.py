@@ -111,7 +111,7 @@ from .. import filters
 from ..contract import RushesError
 from ..events import model_ready, tick
 from ..secrets import SECRETS
-from ..util import log, user_cache_dir
+from ..util import clean, hide, log, remember, user_cache_dir
 from . import lanes
 from .ports import (
     ENGINE_BACKENDS,
@@ -168,7 +168,7 @@ _SECRET_RES = tuple(re.compile(pattern, re.I if name == "spoken-password" else 0
 
 def redact_url(text: str) -> str:
     """``text`` with URL credentials and credential-shaped tokens removed: safe display text for logs and errors."""
-    text = _USERINFO.sub(r"\1", str(text))
+    text = _USERINFO.sub(r"\1", hide(str(text)))
     text = _TOKEN_QUERY.sub(r"\1[redacted]", text)
     text = _BEARER.sub("Bearer [redacted]", text)
     for secret_re in _SECRET_RES:
@@ -356,7 +356,13 @@ def paired_configs(env: Mapping[str, str] = os.environ, *, quiet: bool = False) 
     for w in rows:
         out.append(
             dataclasses.replace(
-                base, url=w["url"], token=w["token"], pin=w["pin"], off=frozenset(w["off"]), worker_id=w["id"], trusted=False
+                base,
+                url=w["url"],
+                token=remember(w["token"]) or "",
+                pin=w["pin"],
+                off=frozenset(w["off"]),
+                worker_id=w["id"],
+                trusted=False,
             )
         )
     return out
@@ -372,7 +378,7 @@ def config_from_env(env: Mapping[str, str] = os.environ) -> RemoteConfig | None:
         return None
     if urllib.parse.urlsplit(url).scheme not in ("http", "https"):
         raise ValueError(redact_url(f"RUSHES_REMOTE_URL must be http:// or https://, not {url!r}"))
-    token = env.get("RUSHES_REMOTE_TOKEN") or ""
+    token = (env.get("RUSHES_REMOTE_TOKEN") or "").strip()
     tf = env.get("RUSHES_REMOTE_TOKEN_FILE")
     if not token and tf:
         token = Path(tf).read_text(encoding="utf-8").strip()
@@ -381,7 +387,7 @@ def config_from_env(env: Mapping[str, str] = os.environ) -> RemoteConfig | None:
     timeout = float(env.get("RUSHES_REMOTE_PROBE_TIMEOUT") or 10.0)
     return RemoteConfig(
         url=url,
-        token=token,
+        token=remember(token) or "",
         families=families,
         probe_timeout=timeout,
         wake_cmd=(env.get("RUSHES_REMOTE_WAKE") or "").strip(),
@@ -715,7 +721,7 @@ class Client:
 
     def _http_error(self, e: urllib.error.HTTPError, method: str, path: str) -> EngineError:
         try:
-            info = json.loads(e.read() or b"{}")
+            info = clean(json.loads(e.read() or b"{}"))  # before anything is cut short
         except (ValueError, OSError, http.client.HTTPException):  # a worker that answers and then resets the connection
             info = {}  # still gives its status code: classify by that rather than crash the run with a raw socket error
         err = info.get("error") if isinstance(info, dict) else None
@@ -975,7 +981,7 @@ class Client:
                     redact_url(f"remote worker connection broke during health check: {type(e).__name__}: {e}"),
                 ) from e
             try:
-                h = json.loads(raw)
+                h = clean(json.loads(raw))
             except ValueError as e:
                 raise EngineError("protocol", "remote worker health is not JSON") from e
         if not isinstance(h, dict) or h.get("rushes_worker") != PROTOCOL:
@@ -1289,7 +1295,7 @@ def _busy_from_http(e: urllib.error.HTTPError, info: Any, msg: str) -> WorkerBus
     if ra is None and not named and not doc.get("busy"):
         return None
     reason = doc.get("reason") if isinstance(doc.get("reason"), str) and doc.get("reason") else (msg or "busy")
-    return WorkerBusy(str(reason)[:300], ra)
+    return WorkerBusy(hide(str(reason))[:300], ra)
 
 
 _CLIENTS: dict[RemoteConfig, Client] = {}
@@ -1315,7 +1321,7 @@ def _lines(r: Any) -> Iterator[dict]:
         if not line:
             continue
         try:
-            obj = json.loads(line)
+            obj = clean(json.loads(line))
         except ValueError as e:
             raise EngineError("protocol", redact_url(f"remote worker sent a line that is not JSON: {line[:200]!r}")) from e
         if not isinstance(obj, dict):
