@@ -5,7 +5,7 @@ something here is out of date or wrong, please open an issue and we will fix it.
 
 This page is not a ranking. These kinds of tools solve different problems, and for many people one of them is the better
 choice. Rushes is a local, profile-driven command-line pipeline that turns raw takes into a finished, quality-checked
-video and is meant to be driven by a person or an AI agent. It is pre-alpha software.
+video and is meant to be driven by a person or an AI agent. It is in beta.
 
 ## At a glance
 
