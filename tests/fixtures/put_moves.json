@@ -1,5 +1,5 @@
 {
- "about": "rushes.picture.moves.fit_span and fitSpan in ui/src/lib/livePlan.ts: a move asked for at frame `at` for `long` frames, among the frames that are taken.",
+ "about": "rushes.picture.moves.fit_span and fitSpan in ui/src/lib/cameraRules.ts: a move asked for at frame `at` for `long` frames, among the frames that are taken.",
  "cases": [
   {
    "at": 50,

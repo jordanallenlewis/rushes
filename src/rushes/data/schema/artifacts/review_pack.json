@@ -655,6 +655,19 @@
           "word_t0": {
             "type": "number",
             "description": "when its first word is said, output seconds: a time set in review is kept from there"
+          },
+          "to": {
+            "type": "number",
+            "description": "take time of its last word"
+          },
+          "row": {
+            "type": "number",
+            "description": "the t of the edits.json entry it follows, when that is another word's than its own first one"
+          },
+          "long": {
+            "type": "number",
+            "minimum": 0,
+            "description": "how long it would show with room for it, seconds; only when it shows for another time"
           }
         },
         "additionalProperties": false
@@ -1111,6 +1124,11 @@
             "type": "number",
             "minimum": 0,
             "description": "the shortest it can be, seconds; only on a move that can be moved in time"
+          },
+          "long": {
+            "type": "number",
+            "minimum": 0,
+            "description": "how long it would last with room for it, seconds; only when it lasts another time"
           },
           "flow": {
             "const": true,

@@ -109,6 +109,7 @@ CHANGE_FIELDS = {
     "layout": ("move",),
     "cold_open": ("sid",),
 }
+LONGEST_S = 86400.0  # no edit is a day long: a time or a length over it is a slip, and breaks the sums of the steps
 ALL_CHANGE_FIELDS = ("text", "title", "params", "hold", "place", "time", "move", "edges", "words", "sid")
 COPY = "the piece is the cold open's copy of a line: reject or change the cold_open decision"
 CONFLICT = "changed since you reviewed it"
@@ -253,12 +254,14 @@ def check_entry(entry: dict, index: dict[str, tuple[str, dict]]) -> list[str]:
             errs.append(f"decision {i}: {', '.join(bad)}: no such word in the edit (the review pack lists them: cuts words ref)")
         elif both := sorted(set(asked.get("out") or []) & set(asked.get("back") or [])):
             errs.append(f"decision {i}: {', '.join(both)} cannot go out and come back at once")
-    if sec in ("broll", "captions", "moves") and act == "change":
+    if act == "change":
         for f in ("hold", "time"):
             v = entry.get(f)
             if f in entry and not (isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and v >= 0):
                 errs.append(f"decision {i}: {f} must be a finite number of seconds, 0 or more")
-        if sec != "broll" and entry.get("hold") == 0:
+            elif f in entry and v > LONGEST_S:
+                errs.append(f"decision {i}: {f} must be at most {LONGEST_S:g} seconds")
+        if sec in ("captions", "moves") and entry.get("hold") == 0:
             errs.append(f"decision {i}: hold must be more than 0 seconds (reject it to leave it out)")
     if sec == "cold_open" and act == "change" and "sid" in entry:
         if not isinstance(entry["sid"], int) or isinstance(entry["sid"], bool) or entry["sid"] < 0:
@@ -406,18 +409,26 @@ def _map(sec: str, e: dict, entry: dict, ed: dict, pack: dict, graphics_anchors:
         if e.get("src") is None:
             return [], "the caption has no take-time anchor (it sits outside every kept piece)"
         t = round(float(e["src"]), 3)
-        items = [c for c in ed.get("captions") or [] if ms(float(c["t"])) != ms(t)]
-        old = next((c for c in ed.get("captions") or [] if ms(float(c["t"])) == ms(t)), {})
+        # its first word can have gone out since the last change: that one is under the time of the word that went
+        rows = {ms(t), ms(float(e.get("row", t)))}
+        items = [c for c in ed.get("captions") or [] if ms(float(c["t"])) not in rows]
+        olds = [c for c in ed.get("captions") or [] if ms(float(c["t"])) in rows]
+        old = next((c for c in olds if ms(float(c["t"])) == ms(t)), olds[0] if olds else {})
+        new: dict[str, Any] = {"t": t} | ({"to": round(float(e["to"]), 3)} if e.get("to") is not None else {})
         if act == "reject":
-            new = {"t": t, "hide": True}
+            new["hide"] = True
         else:  # new words keep the time set earlier, and the other way round; the time is kept from its first word on
-            new = {"t": t} | {k: old[k] for k in ("text", "shift", "hold") if k in old}
+            new |= {k: old[k] for k in ("shift", "hold") if k in old}
+            if old.get("text"):  # without the words that went out since
+                new["text"] = " ".join(str(e["text"]).split()) if "row" in e else old["text"]
             if "text" in entry:
                 new["text"] = str(entry["text"])
             if "time" in entry:
                 if e.get("word_t0") is None:
                     return [], "this caption is a phrase of its own: its words set its time"
                 new["shift"] = round(float(entry["time"]) - float(e["word_t0"]), 3)
+                if e.get("long") is not None:  # one that another keeps short, or long: it stays as long as it is seen
+                    new["hold"] = round(float(e["t1"]) - float(e["t0"]), 3)
             if "hold" in entry:
                 new["hold"] = round(float(entry["hold"]), 3)
         ed["captions"] = sorted([*items, new], key=lambda c: (float(c["t"]), canon(c)))
@@ -464,6 +475,8 @@ def _map(sec: str, e: dict, entry: dict, ed: dict, pack: dict, graphics_anchors:
                 if at is None:
                     return [], f"time {float(entry['time']):g} s is not inside the kept edit"
                 new["time"] = round(at, 3)
+                if e.get("long") is not None:
+                    new["hold"] = round(float(e["out1"]) - float(e["out0"]), 3)
             if "hold" in entry:
                 new["hold"] = round(float(entry["hold"]), 3)
             if "centre" in prm:
@@ -765,17 +778,58 @@ def _near(pack: dict, t: float) -> list[str]:
     return out
 
 
+_ANCHORS = ("kind", "t", "sid", "k", "end", "insert", "url", "t0", "hide")  # which row of a section, and whether it is off
+_OWN = {
+    "text": ("text",),
+    "time": ("shift", "time"),
+    "hold": ("hold",),
+    "params": ("params", "centre", "scale"),
+    "place": ("place",),
+}
+
+
+def _in_place(change: dict, entry: dict, ed: dict) -> bool:
+    """Whether one change of an applied entry is what the edit still has. Only what the entry itself asked for counts: a
+    caption moved after its text was corrected still has the text."""
+    path, value = str(change["path"]), change["value"]
+    if change["op"] in ("add", "remove"):
+        if path not in SETS:  # a chapter that was taken out
+            return all(c["id"] != value["id"] for c in ed.get(path) or [])
+        items, current = set(value), set(ed.get(path) or [])
+        return items <= current if change["op"] == "add" else not items & current
+    if path.startswith("profile."):
+        now = (ed.get("profile") or {}).get(path.removeprefix("profile."))
+        return entry["id"] in (now or []) if path == "profile.sound.sfx_mute" else now == value
+    if not isinstance(value, dict):
+        return ed.get(path) == value
+    own = {k for f in entry for k in _OWN.get(f, ())}
+    if own:
+        value = {k: v for k, v in value.items() if k in own or k in _ANCHORS}
+
+    def has(row: dict) -> bool:
+        return all(row.get(k) == v or isinstance(v, dict) and v.items() <= (row.get(k) or {}).items() for k, v in value.items())
+
+    return any(has(row) for row in ed.get(path) or [] if own or bool(row.get("hide")) == bool(value.get("hide")))
+
+
 def _superseded(fp: str, decisions: list[dict], log: dict | None) -> bool:
     """A done decision is not re-applied when this same file holds a decision applied after it (by the applied-log) on
     the same edit path: the file itself records that it was undone on purpose (drag in, then back out)."""
     order = {r["entry"]: n for n, r in enumerate((log or {}).get("applied") or [])}
     if fp not in order:
         return False
-    paths = {c["path"] for c in (log["applied"][order[fp]].get("changes") or [])}
+
+    def places(entry: str) -> set:
+        """What an applied entry touched: a list of ids as a whole, one row of a section."""
+        rows = (log or {})["applied"][order[entry]].get("changes") or []
+        row = lambda v: canon({k: v[k] for k in _ANCHORS if k in v and k != "hide"} or v) if isinstance(v, dict) else ""  # noqa: E731
+        return {(c["path"], row(c["value"])) for c in rows}
+
+    mine = places(fp)
     for other in decisions:
         ofp = entry_fp(other)
         if ofp != fp and order.get(ofp, -1) > order[fp]:
-            if paths & {c["path"] for c in log["applied"][order[ofp]].get("changes") or []}:
+            if mine & places(ofp):
                 return True
     return False
 
@@ -980,17 +1034,14 @@ def apply(
         seen[i] = n
         fp = entry_fp(entry)
         if fp in done:
-            # A reverse drag can have a different piece id after a recut. Check the actual set edits.
-            if not entry.keys() & {"edges", "words"} or i not in index or _superseded(fp, decisions, log):
+            # A reverse drag can have a different piece id after a recut. Check the actual edits: what was asked for
+            # before and has been changed since can be asked for again, word for word.
+            if i not in index or _superseded(fp, decisions, log):
                 continue
-            for change in done[fp].get("changes") or []:
-                current = set((edits or {}).get(change["path"]) or [])
-                items = set(change["value"])
-                if (change["op"] == "add" and not items <= current) or (change["op"] == "remove" and items & current):
-                    del done[fp]
-                    break
-            else:
+            stands = entry.keys() & {"edges", "words"} or entry.get("rev", index[i][1]["rev"]) == index[i][1]["rev"]
+            if not stands or all(_in_place(change, entry, edits or {}) for change in done[fp].get("changes") or []):
                 continue
+            del done[fp]
         errs = check_entry(entry, index)
         if errs:
             unknown = i not in index

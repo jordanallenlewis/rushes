@@ -33,13 +33,24 @@ film is made ([#1050](https://github.com/jordanallenlewis/rushes/issues/1050)).
 **Added by [#1069](https://github.com/jordanallenlewis/rushes/issues/1069)**
 - What a change brings back has no time in the plan. It plays at the join it opened, with a count of its own beside the
   plan's time, and that join is its first moment.
-- A person's timing of captions and camera moves is worked out twice, in Python and in the browser, on the same cases
-  (`tests/fixtures/put_cues.json`, `put_moves.json`, `moved_in_review.json`).
+- What a person asks of a caption or a camera move is laid on what the step planned before anybody asked, never on where
+  a caption or a move ended up. The steps write that down (`lay` in `work/captions.json` and `work/moves.json`) and the
+  player gets it as it is. So the tenth change ends where the first would, and the player and the video agree.
+- The browser follows the rules of the steps (`ui/src/lib/captionRules.ts`, `cameraRules.ts`). The steps themselves
+  write the cases both must pass, several rounds of changes long (`tests/fixtures/player_rules.json`).
+- What only the update can work out is said under the player: where a caption breaks anew inside a sentence that was
+  cut, the short dissolve over a cut beside a camera move, a slow camera path without one of its parts.
 - A message is read when it is sent, and what it was read as is laid on the picture like a change made by hand. When only
   a language model can read it, that happens while the run works, and the run writes what was read.
-- Every run makes the light copies while it plans (`rushes.play_copies`), not only one the studio started. Until there is
-  a copy, the first picture is a still from the recording.
+- A run that reads the recording or plans the cut makes the light copies meanwhile (`rushes.play_copies`), not only one
+  the studio started. A run of later steps alone does not. Until there is a copy, the first picture is a still from the
+  recording.
 - A browser that does not play VP9 with alpha gets one picture of each see-through clip, and says so.
+
+**Added by [#1104](https://github.com/jordanallenlewis/rushes/issues/1104)**
+- A sentence that comes back has its captions at once: the captions step lays them out for every sentence it leaves out.
+- The camera holds the view it has at the join, and the colours of the scene go on. The next run plans the camera anew,
+  so the finished video can move there.
 
 ## Alternatives
 - A quick low-resolution render after each change: seconds instead of milliseconds, and a second path to keep equal.

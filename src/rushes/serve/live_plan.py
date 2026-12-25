@@ -340,6 +340,32 @@ def captions(path: Path, fonts: Callable[[str, bool], str], metrics: Callable[[s
     return {"w": int(info.get("PlayResX", 0)), "h": int(info.get("PlayResY", 0)), "styles": styles, "events": events}
 
 
+def caption_lay(path: Path, cfg: dict, fps: float) -> dict | None:
+    """What the captions were laid out from (``captions.json`` ``lay``) with the rules and the look of a line: the page
+    lays a change on it as the step will (ui/src/lib/captionRules.ts). None for captions made before that was kept."""
+    from ..stages.captions import entrance, flash_frames, highlight_mode, line_colours  # noqa: PLC0415
+
+    try:
+        doc = read_artifact(path, "captions")
+    except (OSError, RushesError):
+        return None
+    if "lay" not in doc or "reading" not in doc:
+        return None
+    C = cfg["captions"]
+    lit, mark, text = line_colours(C, cfg["brand"])
+    mode = highlight_mode(C)
+    tags, fade = entrance(C, 0, 0, round(cfg["H"] * float(C["size"])))
+    into = _tags(tags)
+    rise = into.pop("move", [0, 0])[1]
+    look = {
+        "enter": {"fade": fade, "tags": into, "rise": rise},
+        "max_chars": int(C["max_chars"]), "lines": int(C["lines"]), "case": str(C.get("case") or "as_spoken"),
+        "word": str(C.get("show") or "cue") == "word", "still": mode in ("keywords", "none"),
+        "lit": lit if mode in ("spoken", "both") else None, "mark": mark if mode in ("keywords", "both") else None, "text": text,
+    }  # fmt: skip
+    return doc["lay"] | {"rules": doc["reading"] | {"flash": flash_frames(fps)}, "look": look}
+
+
 class EarlyCtx(Ctx):
     """The captions step on a folder of its own: nothing it writes is the run's."""
 
@@ -438,7 +464,7 @@ class Plans:
             return self._build(ctx)
 
     def _build(self, ctx: Ctx) -> dict:  # noqa: PLR0915
-        from ..stages.captions import flash_frames  # noqa: PLC0415
+        from ..stages.captions import caption_cfg  # noqa: PLC0415
 
         run, take = Path(ctx.outdir), Path(ctx.take)
         work = run / "work"
@@ -524,6 +550,7 @@ class Plans:
             for s in (load_segments(ctx) if looks["camera"] else [])
         ]
         dissolves = [[a, n] for a, n in sorted(load_dissolves(ctx).items())] if looks["camera"] else []
+        camera = read_artifact(work / "moves.json", "moves").get("lay") if looks["camera"] else None
 
         # -- the speaker beside the large words
         framing: list[dict] = []
@@ -563,8 +590,8 @@ class Plans:
         if burn and ass is not None and ass.is_file():
             brand = str(ctx.p("brand_values.font_dir") or "")
             letters = captions(ass, lambda family, bold: self.font(family, bold, brand), self.metrics)
-            # how a caption that is moved stands to the ones beside it (stages.captions.put_cues)
-            letters |= {"gap": int(ctx.p("captions.min_gap_frames", 2)), "flash": flash_frames(f)}
+            if lay := caption_lay(ass.with_name("captions.json"), caption_cfg(ctx, width, height) | {"H": height}, f):
+                letters["lay"] = lay
 
         # -- everything laid over the picture
         layers = []
@@ -665,7 +692,7 @@ class Plans:
             "state": "ready", "width": width, "height": height, "fps": [rate.numerator, rate.denominator], "frames": frames,
             "fit": plan.get("fit", "crop" if not plan else "pad"), "source_size": [row.get("width"), row.get("height")],
             "sources": sources, "pieces": pieces, "colour": colour or {}, "shades": [[a, b, c or {}] for a, b, c in shades],
-            "moves": moves, "framing": framing, "dissolves": dissolves, "layers": layers, "captions": letters,
+            "moves": moves, "camera": camera, "framing": framing, "dissolves": dissolves, "layers": layers, "captions": letters,
             "sound": {
                 "mix": f"{sound}.wav" if looks["sound"] else None, "voice": voice["key"] if spoken else None, "offset": voice["offset"],
                 "stamp": _stamp(run, (f"work/{sound}.wav",)),

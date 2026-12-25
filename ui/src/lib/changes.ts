@@ -36,6 +36,8 @@ export interface Change {
   stage?: string;
   /** Anything else the view keeps for itself (undo labels, the dragged value). */
   value?: unknown;
+  /** When it was asked for, ms on this page's clock; none for one that was there before the page was opened. */
+  asked?: number;
   /** Keep the question reference in the existing free-text feedback across reloads. */
   answer?: boolean;
 }

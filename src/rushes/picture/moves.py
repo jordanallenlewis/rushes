@@ -59,9 +59,11 @@ Invariants:
 
 from __future__ import annotations
 
+import copy
 import math
 import re
 from dataclasses import dataclass, field, replace
+from typing import Any
 
 from ..render.camera import Seg, clamp_centre, ease, move_segments, sample, transform_at, zoom_box
 from .prosody import LIFT_WEIGHT, SAL_FLOOR, Z_FULL
@@ -189,6 +191,7 @@ class Plan:
     warnings: list[str] = field(default_factory=list)
     dissolves: list[dict] = field(default_factory=list)  # cut covers by a short dissolve (applied by render)
     odd: dict[str, tuple[str, str]] = field(default_factory=dict)  # approved moves and dissolves not made as asked: why
+    lay: dict = field(default_factory=dict)  # what a person's change of the moves is laid on (``_lay``)
 
     def doc(self) -> dict:
         """The body of ``work/moves.json`` (``rushes.moves/1``)."""
@@ -209,6 +212,7 @@ class Plan:
             "cuts": self.cuts,
             "dissolves": self.dissolves,
             "warnings": self.warnings,
+            **({"lay": self.lay} if self.lay else {}),
             **({"close_up": c["_close_up"], "min_cut_step": c["_close_step"]} if c.get("_close_up") else {}),
             **(
                 {"source_size": list(c["source_size"])}
@@ -627,6 +631,7 @@ def plan(
             _move_anchor(part, pieces[part["piece"]], fps, ms)
         visible.extend(parts)
     moves = visible
+    rooms = _framing_room(moves, frames, cap, close, close_step, S, (cfg.get("source_size") or [0, 0])[1])
     if close:
         _review_close(moves, framings, vetoes, frames, cap, head, close_step, cfg.get("_full") or {})
     for m in moves:
@@ -638,7 +643,7 @@ def plan(
         if fr is not None and m["kind"] in BOX_PUNCHES:
             # Preserve the ease and the wide endpoints, even when a card split the sampled path.
             old = max(q[1] for q in m["path"])
-            peak = min(_box_scale_limit(S, cfg["source_size"][1]), max(1.0, fr.get("scale", old)))
+            peak = min(rooms[id(m)][1], max(1.0, fr.get("scale", old)))
             centre = clamp_centre(tuple(fr.get("centre", m["centre"][1])), peak)
             for q in m["path"]:
                 q[1:] = [_round(1 + (q[1] - 1) * (peak - 1) / max(old - 1, 1e-9)), *map(_round, centre)]
@@ -648,7 +653,7 @@ def plan(
             m["reason"] += f"; framed in review at {peak:.2f}x"
         elif fr is not None and m["kind"] not in COVER_KINDS and not m.get("flow"):
             up = next((q["scale0"] for q in moves if q.get("close") and q["f0"] == m["f1"]), math.inf)
-            reframe(m, fr, min(cap, up - close_step), head)  # a clear step under a close-up it leads into
+            reframe(m, fr, min(rooms[id(m)][1], up - close_step), head)  # a clear step under a close-up it leads into
         elif m.get("path") and _slow_rate(m) > S.slow_rate + 1e-9:
             # A source card can expose just the fastest part of an ease. Hold the
             # end away from the card so the adjoining visible shot stays continuous.
@@ -680,6 +685,7 @@ def plan(
         m["rev"] = rev_of([m["scale0"], m["scale1"], m["ease"], m["f1"] - m["f0"], m["centre"], m.get("path"),
                            *([m["f0"]] if m.get("timed") else [])])  # fmt: skip
     kept = moves
+    before = [(copy.deepcopy(m), rooms.get(id(m))) for m in moves]  # what a person's change is laid on (``lay``)
     if min_step > 0:  # moves.min_cut_step: 0 keeps the small hard punches
         moves = _no_small_steps(out, pieces, info, moves, fps, frames, opaque, head, rev_of, ms, min_step, S.slow_rate)
     if close:
@@ -871,6 +877,7 @@ def plan(
         if "least" in m:
             m["least"] = least_frames(m)  # its scale may have changed since
     out.moves = moves
+    out.lay = _lay(before, pieces, info, opaque, screens or set(), (min_step, close_step, S.slow_rate))
     out.dissolves = dissolves
     _judge_pushes(out, pieces, cfg)
     _say_why_empty(out, info, moves, S, thr, flow)
@@ -1080,39 +1087,52 @@ def fit_span(at: int, long: int, taken: list[tuple[int, int]], frames: int, leas
     return f0, min(b, f0 + max(long, least))
 
 
-def _frame_of_take(pieces: list[dict], t: float, fps: float) -> int | None:
-    for p in pieces:
-        if float(p["src0"]) - 1e-6 <= t < float(p["src1"]):
-            return int(p["f0"]) + round((t - float(p["src0"])) * fps)
-    return None
+def _frame_of_take(pieces: list[dict], t: float, fps: float, near: int = 0) -> int | None:
+    """The output frame of a take time: nearest to ``near`` where it plays twice (a line the video opens on)."""
+    got = [int(p["f0"]) + round((t - float(p["src0"])) * fps) for p in pieces if float(p["src0"]) - 1e-6 <= t < float(p["src1"])]
+    return min(got, key=lambda f: abs(f - near), default=None)
 
 
 def retime(out: Plan, pieces: list[dict], moves: list[dict], timings: list[dict], fps: float, frames: int, screens: set) -> list:
     """edits.json moves ``time`` (take seconds) and ``hold`` (seconds): the move starts and lasts as a person set it. It
     keeps its place in the review (its key), stays clear of the other moves and of screen pieces, and the slow moves of the
     flow it lands on give way. One that ends zoomed in stays there until the next cut or move, so the picture never jumps
-    back in the middle of a shot. ``least`` marks the moves this can be done to."""
+    back in the middle of a shot. ``least`` marks the moves this can be done to, ``long`` the frames one was asked to last
+    where it has less room. All that was ever asked is laid on the planned moves, in their order: the place a move was
+    taken from is free. ``retime`` in ui/src/lib/cameraRules.ts does the same (tests/fixtures/player_rules.json)."""
     for m in moves:
         if movable(m):
             m["least"] = least_frames(m)
-    blocked = [(int(p["f0"]), int(p["f1"])) for k, p in enumerate(pieces) if k in screens]
-    for v in timings:
-        m = next(
-            (m for m in moves if "least" in m and m["kind"] == v["kind"] and abs(float(v["t"]) - m["src0"]) < VETO_TOL), None
-        )
-        if m is None:
+    want: list[tuple[dict, int, int]] = []  # the move, the frame it is to start on and how long
+    for m in sorted(moves, key=lambda m: int(m["f0"])):
+        v = next((v for v in timings if v["kind"] == m["kind"] and abs(float(v["t"]) - float(m["src0"])) < VETO_TOL), None)
+        if v is None or "least" not in m:
             continue
         old0, old1 = int(m["f0"]), int(m["f1"])
-        at = _frame_of_take(pieces, float(v["time"]), fps) if "time" in v else old0
-        others = [q for q in moves if q is not m]
-        taken = [*blocked, *((int(q["f0"]), int(q.get("hold_to") or q["f1"])) for q in others if not q.get("flow"))]
-        long = round(float(v["hold"]) * fps) if "hold" in v else old1 - old0
-        spot = None if at is None else fit_span(at, long, taken, frames, m["least"])
-        if spot is None:
-            why = "its new time is not in the edit any more" if at is None else "there is no room for it"
-            out.considered.append(_skip(pieces[m["piece"]], m["kind"], f"moved in review, but {why}: it stays"))
+        at = _frame_of_take(pieces, float(v["time"]), fps, old0) if "time" in v else old0
+        if at is None:
+            why = "moved in review, but its new time is not in the edit any more: it stays"
+            out.considered.append(_skip(pieces[m["piece"]], m["kind"], why))
             continue
-        f0, f1 = spot
+        want.append((m, at, max(int(m["least"]), round(float(v["hold"]) * fps) if "hold" in v else old1 - old0)))
+    asked = {id(m) for m, _, _ in want}
+    fixed = [(int(p["f0"]), int(p["f1"])) for k, p in enumerate(pieces) if k in screens]
+    fixed += [(int(m["f0"]), int(m["f1"])) for m in moves if id(m) not in asked and not m.get("flow")]
+    placed: list[tuple[dict, int, int]] = []
+    for n, (m, at, long) in enumerate(want):
+        taken = [*fixed, *((a, b) for _, a, b in placed)]
+        later = [(max(0, a), min(frames, a + k)) for _, a, k in want[n + 1 :] if a < frames]
+        spot = fit_span(at, long, [*taken, *later], frames, m["least"]) or fit_span(at, long, taken, frames, m["least"])
+        if spot is None:  # its own place is taken too, by one that was put there
+            moves.remove(m)
+            out.considered.append(_skip(pieces[m["piece"]], m["kind"], "moved in review, but there is no room for it"))
+            continue
+        placed.append((m, *spot))
+        if spot[1] - spot[0] != long:
+            m["long"] = long
+    taken = [*fixed, *((a, b) for _, a, b in placed)]
+    for m, f0, f1 in placed:
+        old0, old1 = int(m["f0"]), int(m["f1"])
         if m.get("path"):
             a, b = _box_parts(m["path"])  # the zoom in and out keep their speed, the view between them gives
             into, back = (
@@ -1131,7 +1151,7 @@ def retime(out: Plan, pieces: list[dict], moves: list[dict], timings: list[dict]
             stay = min([cut, *(a for a, _ in taken if a >= f1)])
             if stay > f1:
                 m["hold_to"] = stay
-        flow = [q for q in others if q.get("flow")]
+        flow = [q for q in moves if q.get("flow")]
         gone = [q for q in flow if q["f0"] < int(m.get("hold_to") or f1) and f0 < q["f1"]]
         for g in gone:  # and what runs on from it on either side (the list grows meanwhile)
             gone += [q for q in flow if q not in gone and (q["f1"] == g["f0"] or q["f0"] == g["f1"])]
@@ -1139,6 +1159,68 @@ def retime(out: Plan, pieces: list[dict], moves: list[dict], timings: list[dict]
             moves.remove(q)
             out.considered.append(_skip(pieces[q["piece"]], q["kind"], "gives way to a move placed in review"))
     return sorted(moves, key=lambda m: m["f0"])
+
+
+def _framing_room(
+    moves: list[dict], frames: int, cap: float, close: float, step: float, S: Style, lines: float
+) -> dict[int, tuple[float, float]]:
+    """The least and the largest scale a person may give each move (by ``id()``): the headroom, and for a close-up a
+    clear step above what is beside it."""
+    sc = sample(segments(moves), max([frames, *(g.f1 for g in segments(moves))]) + 1)[0] if close else []
+    out = {}
+    for m in moves:
+        if m["kind"] in COVER_KINDS or m.get("flow"):
+            continue
+        beside = max(sc[max(0, m["f0"] - 1)], sc[m["f1"]] if m["f1"] < frames else 1.0) + step if m.get("close") else 1.0
+        out[id(m)] = (beside, _box_scale_limit(S, lines) if m["kind"] in BOX_PUNCHES else cap)
+    return out
+
+
+def lay_row(m: dict, room: tuple | None = None) -> dict:
+    """One move as ``lay`` has it. ``room``: the least and the largest scale a person may give it."""
+    row = {k: m[k] for k in ("id", "kind", "f0", "f1", "scale0", "scale1", "centre", "ease")} | {"t": m["src0"]}
+    row |= {k: m[k] for k in ("path", "hold_to", "least", "flow", "close") if m.get(k)}
+    if room:
+        row["room"] = [_round(room[0]), _round(room[1]) if room[1] < math.inf else None]
+    return row
+
+
+def _lay(before: list[tuple], pieces: list[dict], info: list[dict], opaque: list, screens: set, steps: tuple) -> dict:
+    """What a person's change of the moves is laid on, for the studio: the moves as they were planned, before the cuts were
+    evened out (``_no_small_steps``), the frames no move may take, the cuts that are evened out (each with whether
+    something hides it, and the output times of the piece after it), and ``steps``: the smallest scale step a cut keeps, the step a close-up keeps over what is beside it, and
+    how fast a slow zoom may be."""
+    faces = [k for k in range(1, len(pieces)) if info[k]["kind"] == info[k - 1]["kind"] == "face"]
+    return {
+        "moves": [lay_row(m, room) for m, room in before],
+        "blocked": [[int(p["f0"]), int(p["f1"])] for k, p in enumerate(pieces) if k in screens],
+        "cuts": [
+            [int(p["f0"]), hidden_cut(opaque, int(p["f0"])) is not None, _round(p["out0"]), _round(p["out1"])]
+            for p in (pieces[k] for k in faces)
+        ],
+        "min_step": steps[0], "close_step": steps[1], "slow": steps[2],
+    }  # fmt: skip
+
+
+def plan_with_base(pieces: list[dict], words: list[dict], faces: list[dict] | None, fps: float, cfg: dict, **more: Any) -> Plan:
+    """``plan``, and in ``lay`` what the same plan is without what a person asked of its moves (a rejected move stays out),
+    with those wishes: the studio lays a new change on that, as this did."""
+    asks = [v for v in cfg.get("vetoes") or [] if not v.get("hide")]
+    out = plan(pieces, words, faces, fps, copy.deepcopy(cfg), **more)
+    if asks and out.lay:
+        hides = [v for v in cfg["vetoes"] if v.get("hide")]
+        out.lay = plan(pieces, words, faces, fps, {**copy.deepcopy(cfg), "vetoes": hides}, **more).lay
+    if out.lay:
+        out.lay["asks"] = [v for v in asks if v["kind"] != "screen-reframe"]
+        lost = [v for v in out.lay["asks"] if not any(_same_move(v, m) for m in out.lay["moves"])]
+        out.warnings += [
+            f"the {v['kind']} set in review at {float(v['t']):.2f} s of the recording is not planned any more" for v in lost
+        ]
+    return out
+
+
+def _same_move(ask: dict, m: dict) -> bool:
+    return ask["kind"] == m["kind"] and abs(float(ask["t"]) - float(m["t"])) < VETO_TOL
 
 
 # ------------------------------------------------------------------------------------------------ flow
@@ -1612,7 +1694,8 @@ def _no_small_steps(out, pieces, info, moves, fps, frames, opaque, head, rev_of,
     starts from the scale and centre the frame before it ends on and eases to its own end (a slow push-in or
     pull-out); a still piece after it gets a slow pull-out back to its framing over at least ``MIN_GLIDE_S`` or
     holds the previous framing until the next move. Jump cuts this leaves bare get a morph cut (``_morph_cuts``). Screen cuts keep
-    their plan; under B-roll or a card only a held punch is left out (it would still step where the speaker returns)."""
+    their plan; under B-roll or a card only a held punch is left out (it would still step where the speaker returns).
+    ``evened`` in ui/src/lib/cameraRules.ts does the same (tests/fixtures/player_rules.json)."""
     from ..review_pack import assign_ids  # noqa: PLC0415
 
     def set_rev(m: dict) -> None:  # before assign_ids, which breaks a full tie on rev
@@ -1623,6 +1706,8 @@ def _no_small_steps(out, pieces, info, moves, fps, frames, opaque, head, rev_of,
         if info[k]["kind"] != "face" or info[k - 1]["kind"] != "face":
             continue
         f = int(pieces[k]["f0"])
+        if any(m.get("timed") and m["f0"] < f < int(m.get("hold_to") or m["f1"]) for m in moves):
+            continue  # a move a person put across the cut goes on over it: that is no step
         hidden = hidden_cut(opaque, f) is not None  # a punch held past the B-roll still steps where the speaker returns
         for _ in range(3):  # leaving a hold out can expose the step of what lies under it
             total = max([frames, f + 1, *(g.f1 for g in segments(moves))])

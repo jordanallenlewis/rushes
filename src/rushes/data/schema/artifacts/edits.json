@@ -204,13 +204,20 @@
             "type": "boolean",
             "description": "drop the cue"
           },
+          "to": {
+            "type": "number",
+            "description": "take time (s) of the cue's last word: when the word at t is out of the edit, the cue that shows the words up to here has the change"
+          },
           "shift": {
             "type": "number",
+            "minimum": -86400,
+            "maximum": 86400,
             "description": "the cue starts this many seconds after its first word is said (below 0: before it), set in review; the cues beside it give way"
           },
           "hold": {
             "type": "number",
             "exclusiveMinimum": 0,
+            "maximum": 86400,
             "description": "how long the cue stays on screen in seconds, set in review"
           }
         },
@@ -545,6 +552,7 @@
           "hold": {
             "type": "number",
             "exclusiveMinimum": 0,
+            "maximum": 86400,
             "description": "the move's length in seconds, set in review"
           }
         },

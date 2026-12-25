@@ -175,6 +175,11 @@
             "minimum": 1,
             "description": "The fewest frames this move can take. Only on a move a person can place in time."
           },
+          "long": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "The frames a person asked this move to last, where it has less room."
+          },
           "timed": {
             "type": "boolean",
             "description": "A person set its start or its length (edits.json moves time, hold)."
@@ -303,6 +308,18 @@
           }
         },
         "additionalProperties": false
+      }
+    },
+    "lay": {
+      "type": "object",
+      "description": "What the moves were laid out from, for the studio to lay a change on by the same rules: moves (every move as it was planned, without what a person set: t is its take time, room the least and largest scale it may get, screen one of a screen recording), blocked (frames no move may take), cuts (the cuts whose small steps are evened out, each with whether something hides it and the output times of the piece after it), asks (what a person set, as in edits.json moves), min_step (the smallest scale step a cut keeps), close_step (the step of a close-up over what is beside it) and slow (the most a slow zoom changes in a second).",
+      "required": ["moves", "blocked"],
+      "properties": {
+        "moves": {"type": "array", "items": {"type": "object", "required": ["id", "kind", "t", "f0", "f1"]}},
+        "blocked": {"type": "array", "items": {"type": "array", "items": {"type": "integer"}, "minItems": 2, "maxItems": 2}},
+        "asks": {"type": "array", "items": {"type": "object"}},
+        "min_step": {"type": "number"},
+        "close_step": {"type": "number"}
       }
     },
     "warnings": {

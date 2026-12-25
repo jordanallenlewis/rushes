@@ -1,0 +1,1 @@
+A sentence you bring back in Review plays with its captions at once, and with the framing and the colours of the part it joins. The line under the player names what the update adds, such as the cut-out or the background blur.

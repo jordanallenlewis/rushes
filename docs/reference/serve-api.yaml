@@ -1890,8 +1890,9 @@ paths:
         waiting|applied|refused, why, result, at, changes}], the changes sent while a run worked. changes: what a message was
         read as (the changes of feedback parse), there as soon as it is read, so a player shows it before the run has it. A
         layer with clear is a see-through clip (VP9 with alpha): clear names one picture of it beside the file, for a
-        browser that does not play one ('' while it is made). captions.gap and captions.flash: the frames between two
-        captions and the fewest one is shown, for placing one that is moved.
+        browser that does not play one ('' while it is made). captions.lay is what the captions were laid out from (lay of
+        work/captions.json, with the reading rules and the look of a line) and camera the same for the moves (lay of
+        work/moves.json); a page lays a change on those. Both are missing for an edit made before they were written down.
       parameters:
         - {$ref: "#/components/parameters/take"}
         - {$ref: "#/components/parameters/profile"}

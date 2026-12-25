@@ -45,11 +45,11 @@ CHUNKS = [cue(0.5, "one", "two", "three"), cue(2.0, "four", "five", "six"), cue(
 def test_a_moved_caption_starts_where_it_was_put_and_its_neighbour_gives_way():
     rules = Reading(fps=30)
     was = cue_frames(CHUNKS, rules, 8.0)
-    now = cue_frames(CHUNKS, Reading(fps=30, moved=((1, -20, None),)), 8.0)
+    now = cue_frames(CHUNKS, Reading(fps=30, moved=((1, 40, None),)), 8.0)
     assert now[1][0] == 60 - 20 and now[1][1] - now[1][0] == was[1][1] - was[1][0]
     assert now[0][1] == now[1][0] - 2 and now[2][:2] == was[2][:2]
     assert ["moved" in f for *_, f in now] == [True, True, False]
-    late = cue_records(CHUNKS, [], 40, 1, Reading(fps=30, moved=((1, 45, 60),)), 8.0)
+    late = cue_records(CHUNKS, [], 40, 1, Reading(fps=30, moved=((1, 105, 60),)), 8.0)
     assert (late[1]["t0"], late[1]["t1"]) == (3.5, 5.5) and late[2]["t0"] == pytest.approx(5.567, abs=1e-3)
     assert not caption_timing(late, 0.83, 7.0, 30, 2 / 30, max_late=0.25, runtime=8.0)  # what a person set is no fault
 
@@ -63,12 +63,12 @@ def style():
 
 def test_the_lit_word_of_a_moved_caption_still_follows_the_voice():
     lit = lambda subs: [(e.start, e.end, e.text.count("\\1c&H00") > 1) for e in subs]  # noqa: E731
-    early = lit(build_subs(CHUNKS[1:2], style(), 1920, 1080, rules=Reading(fps=30, moved=((0, -15, 60),)), runtime=8.0))
+    early = lit(build_subs(CHUNKS[1:2], style(), 1920, 1080, rules=Reading(fps=30, moved=((0, 45, 60),)), runtime=8.0))
     assert early[0] == (frame_ms(45, 30), frame_ms(60, 30), False)  # on screen before the first word, no word lit
     assert [a for a, *_ in early[1:]] == [frame_ms(f, 30) for f in (60, 72, 84)] and early[-1][1] == frame_ms(105, 30)
-    late = lit(build_subs(CHUNKS[1:2], style(), 1920, 1080, rules=Reading(fps=30, moved=((0, 18, 60),)), runtime=8.0))
+    late = lit(build_subs(CHUNKS[1:2], style(), 1920, 1080, rules=Reading(fps=30, moved=((0, 78, 60),)), runtime=8.0))
     assert [a for a, *_ in late] == [frame_ms(f, 30) for f in (78, 84)]  # it opens on the word being said
-    after = lit(build_subs(CHUNKS[1:2], style(), 1920, 1080, rules=Reading(fps=30, moved=((0, 60, 40),)), runtime=8.0))
+    after = lit(build_subs(CHUNKS[1:2], style(), 1920, 1080, rules=Reading(fps=30, moved=((0, 120, 40),)), runtime=8.0))
     assert [(a, b) for a, b, _ in after] == [(frame_ms(120, 30), frame_ms(160, 30))]
 
 
@@ -76,7 +76,7 @@ def test_the_final_check_accepts_a_moved_caption_and_still_finds_a_wrong_light_i
     from rushes.stages.captions import active_colour
     from rushes.stages.qa import caption_alignment_errors
 
-    rules = Reading(fps=30, moved=((1, 24, None),))
+    rules = Reading(fps=30, moved=((1, 84, None),))
     subs = build_subs(CHUNKS, style(), 1920, 1080, rules=rules, runtime=8.0)
     cues, words = cue_records(CHUNKS, [], 40, 1, rules, 8.0), [w for c in CHUNKS for w in c]
     colour = active_colour(style()["brand"])
@@ -90,7 +90,7 @@ def caption_pack(edits=None):
     pieces = [{"rush": "main", "src0": 10.0, "src1": 18.0, "out0": 0.0, "out1": 8.0, "f0": 0, "f1": 240, "sids": [0]}]
     words = [{"i": i, "w": w[2], "t0": 10 + w[0], "t1": 10 + w[1]} for i, w in enumerate(w for c in CHUNKS for w in c)]
     asked = tuple(
-        (k, round(o["shift"] * 30) if "shift" in o else None, round(o["hold"] * 30) if "hold" in o else None)
+        (k, round((CHUNKS[k][0][0] + o["shift"]) * 30) if "shift" in o else None, round(o["hold"] * 30) if "hold" in o else None)
         for o in (edits or {}).get("captions", [])
         for k in range(3)
         if abs(o["t"] - 10 - CHUNKS[k][0][0]) < 1e-6
@@ -108,13 +108,16 @@ def test_a_caption_moved_in_review_keeps_its_id_its_words_and_its_place_to_the_v
     first = caption_pack()
     e = first["captions"][1]
     r = fb.apply(first, change(e, time=1.5, hold=1.8), {})
-    assert r["edits"]["captions"] == [{"t": 12.0, "shift": -0.5, "hold": 1.8}] and fb.rerun_from(r["changes"]) == "captions"
+    assert (
+        r["edits"]["captions"] == [{"t": 12.0, "to": 12.8, "shift": -0.5, "hold": 1.8}]
+        and fb.rerun_from(r["changes"]) == "captions"
+    )
     again = caption_pack(r["edits"])
     moved = again["captions"][1]
     assert (moved["id"], moved["t0"], moved["t1"]) == (e["id"], 1.5, 3.3) and moved["rev"] != e["rev"]
     # words next: the time stays; moved once more: counted from the voice, not from where it is
     r = fb.apply(again, change(moved, text="four and five"), r["edits"])
-    assert r["edits"]["captions"] == [{"t": 12.0, "text": "four and five", "shift": -0.5, "hold": 1.8}]
+    assert r["edits"]["captions"] == [{"t": 12.0, "to": 12.8, "text": "four and five", "shift": -0.5, "hold": 1.8}]
     r = fb.apply(again, change(moved, time=2.5), r["edits"])
     assert r["edits"]["captions"][0]["shift"] == 0.5 and r["edits"]["captions"][0]["text"] == "four and five"
     with pytest.raises(fb.RushesError, match="hold"):
@@ -208,47 +211,97 @@ def test_a_move_that_belongs_to_a_cut_says_so():
     assert "belongs to its cut" in json.dumps(r["for_agent"]["unmapped"])
 
 
-# ----------------------------------------------------------------------------------------------- the player and the film
-MOVED = Path(__file__).parent / "fixtures/moved_in_review.json"
+# ------------------------------------------------------------------------------------------- faults an independent review found
+def test_a_caption_that_ends_before_its_words_is_still_drawn_and_the_final_check_asks_for_it():
+    from rushes.stages.captions import active_colour
+    from rushes.stages.qa import caption_alignment_errors
+
+    rules = Reading(fps=30, moved=((1, 45, 15),))
+    for show in ("cue", "word"):
+        look = style()
+        look["captions"]["show"] = show
+        subs = build_subs(CHUNKS, look, 1920, 1080, rules=rules, runtime=8.0)
+        over = [e for e in subs if e.start < frame_ms(60, 30) and e.end > frame_ms(45, 30)]
+        assert over and "four" in " ".join(e.plaintext for e in over), show
+    subs = build_subs(CHUNKS, style(), 1920, 1080, rules=rules, runtime=8.0)
+    cues, words = cue_records(CHUNKS, [], 40, 1, rules, 8.0), [w for c in CHUNKS for w in c]
+    colour = active_colour(style()["brand"])
+    assert not caption_alignment_errors(subs, words, colour, True, (), cues)
+    del subs.events[next(k for k, e in enumerate(subs) if e.start == frame_ms(45, 30))]
+    assert any("four five six" in e for e in caption_alignment_errors(subs, words, colour, True, (), cues))
 
 
-def segments_of(moves):
-    return [
-        {"f0": s.f0, "f1": s.f1, "s0": s.s0, "s1": s.s1, "c0": list(s.c0), "c1": list(s.c1), "ease": s.ease}
-        for s in move_segments(moves)
-    ]
+def test_the_same_place_can_be_asked_for_again():
+    """There and back and there again: the fourth Apply is the second one's entry, word for word."""
+    edits, log = {}, {"applied": []}
+    places = [1.6, 1.8, 1.6, 1.8]
+    for at in places:
+        now = caption_pack(edits)
+        r = fb.apply(now, change(now["captions"][1], time=at), edits, log=log)
+        assert len(r["applied"]) == 1, (at, r["already"])
+        edits = r["edits"]
+        log["applied"] += r["applied"]
+        assert caption_pack(edits)["captions"][1]["t0"] == pytest.approx(at)
+    # the file is kept and applied once more: nothing is left to do
+    r = fb.apply(now, change(now["captions"][1], time=1.8), edits, log=log)
+    assert r["already"] and not r["changes"]
 
 
-def moved_cases() -> list[dict]:
-    """Edits before and after a move or a caption was put at another time, as the steps make them: the player lays the
-    change on the first and must show the second (ui/tests/unit/live-plan.test.ts)."""
-    out = []
-    pieces = make_pieces([12.0, 6.0, 9.0])
-    before = run(pieces)
-    review = moves_pack(pieces, before)
-    for e in [x for x in review["moves"] if x.get("least")][:3]:
-        long = e["out1"] - e["out0"]
-        for fields in (
-            {"time": round(e["out0"] + 1.0, 3)},
-            {"hold": round(max(e["least"], long / 2), 3)},
-            {"time": 0.5, "hold": 2.0},
-        ):
-            edits = fb.apply(review, change(e, **fields), {})["edits"]["moves"]
-            after = run(pieces, vetoes=edits)
-            if [m["id"] for m in after.moves if m["id"] != e["id"]] != [m["id"] for m in before.moves if m["id"] != e["id"]]:
-                continue  # the plan closed a gap it left: only the update does that
-            out.append({"id": e["id"], "fields": fields, "frames": int(pieces[-1]["f1"]),
-                        "pieces": [[int(p["f0"]), int(p["f1"])] for p in pieces],
-                        "review": [{k: m.get(k) for k in ("id", "kind", "out0", "out1", "least", "flow")} for m in review["moves"]],
-                        "before": segments_of(before.moves), "after": segments_of(after.moves)})  # fmt: skip
-    return out
+@pytest.mark.parametrize(
+    ("sec", "fields"), [("captions", {"hold": 1e308}), ("captions", {"time": 1e308}), ("moves", {"hold": 1e308})]
+)
+def test_a_length_no_edit_has_is_refused(sec, fields):
+    if sec == "captions":
+        p = caption_pack()
+        e = p["captions"][1]
+    else:
+        pieces = make_pieces([12.0, 6.0])
+        p = moves_pack(pieces, run(pieces))
+        e = next(x for x in p["moves"] if "least" in x)
+    with pytest.raises(fb.RushesError, match="at most"):
+        fb.apply(p, change(e, **fields), {})
 
 
-def test_the_player_shows_what_the_step_makes():
-    import os
+def test_a_caption_keeps_its_time_and_its_words_when_the_first_one_goes_out():
+    """Fault 6: the change is written under the first word; when that goes, the caption that shows the rest has it."""
+    from rushes.stages.captions import apply_overrides, chunk_spans, moved_cues
 
-    now = json.loads(json.dumps({"cases": moved_cases()}))
-    assert len(now["cases"]) >= 4
-    if os.environ.get("RUSHES_WRITE_MOVED"):
-        MOVED.write_text(json.dumps(now, separators=(",", ":")) + "\n", encoding="utf-8")
-    assert json.loads(MOVED.read_text(encoding="utf-8")) == now, "RUSHES_WRITE_MOVED=1 pytest writes it again"
+    flat = [w for c in CHUNKS for w in c]
+    words = [{"i": i, "w": w[2], "t0": w[0], "t1": w[1]} for i, w in enumerate(flat)]
+    ov = [{"t": 2.0, "to": 2.8, "text": "Four, fife six", "shift": -0.5, "hold": 1.8}]
+    chunks, src = [CHUNKS[0], CHUNKS[1][1:], CHUNKS[2]], [0, 1, 2, 4, 5, 6, 7, 8]  # "four" is out of the edit
+    asks = []
+    got, _ = apply_overrides(chunks, src, words, ov, spans=chunk_spans(chunks, src), asks=asks, gone={3})
+    assert [w[2] for w in got[1]] == ["fife", "six"] and got[0] == chunks[0] and got[2] == chunks[2]
+    assert asks[1] == {"text": "fife six", "shift": -0.5, "hold": 1.8, "row": 2.0} and asks[0] is asks[2] is None
+    assert moved_cues(chunks, asks, 30) == ((1, round((2.4 - 0.5) * 30), 54),)
+    # one that has a change of its own keeps that, and a hidden one stays hidden only as far as it went
+    own = [*ov, {"t": 2.4, "to": 2.8, "hold": 1.0}]
+    asks = []
+    apply_overrides(chunks, src, words, own, spans=chunk_spans(chunks, src), asks=asks, gone={3})
+    assert asks[1] == {"hold": 1.0, "row": 2.4}
+    got, _ = apply_overrides(chunks, src, words, [{"t": 2.0, "to": 2.8, "hide": True}], spans=chunk_spans(chunks, src))
+    assert got == [chunks[0], chunks[2]]
+    longer = [[*CHUNKS[1][1:], *CHUNKS[2]]]
+    assert apply_overrides(longer, src[3:], words, [{"t": 2.0, "to": 2.8, "hide": True}], spans=[(4, 8)])[0] == longer
+
+
+def test_a_changed_caption_whose_first_word_went_is_written_under_the_new_one():
+    p = caption_pack()
+    e = p["captions"][1] | {"src": 12.4, "row": 12.0, "text": "five six"}
+    p["captions"][1] = e
+    old = {"captions": [{"t": 12.0, "to": 12.8, "text": "four five six", "shift": 0.5}]}
+    r = fb.apply(p, change(e, hold=2.0), old)
+    assert r["edits"]["captions"] == [{"t": 12.4, "to": 12.8, "shift": 0.5, "text": "five six", "hold": 2.0}]
+
+
+def test_two_captions_in_one_file_can_both_be_asked_for_again():
+    """The check for something undone on purpose looks at the same caption, not at any caption."""
+    p = caption_pack()
+    a, b = p["captions"][0], p["captions"][1]
+    first = {"decisions": [change(a, hold=2.0)["decisions"][0], change(b, hold=2.0)["decisions"][0]]}
+    r = fb.apply(p, first, {})
+    log = {"applied": r["applied"]}
+    gone = {"captions": [c for c in r["edits"]["captions"] if c["t"] != a["src"]]}  # the first one was changed back since
+    again = fb.apply(p, first, gone, log=log)
+    assert [x["id"] for x in again["applied"]] == [a["id"]] and [x["id"] for x in again["already"]] == [b["id"]]

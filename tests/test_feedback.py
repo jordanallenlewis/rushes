@@ -211,9 +211,12 @@ def test_caption_change_and_hide():
         {},
         graphics_anchors=ga,
     )
-    assert r["edits"]["captions"] == [{"t": a["src"], "text": "New text"}, {"t": b["src"], "hide": True}]
+    assert r["edits"]["captions"] == [
+        {"t": a["src"], "to": round(a["to"], 3), "text": "New text"},
+        {"t": b["src"], "to": round(b["to"], 3), "hide": True},
+    ]
     r2 = fb.apply(p, _doc({"id": a["id"], "action": "reject"}), r["edits"], graphics_anchors=ga)
-    assert r2["edits"]["captions"] == [{"t": a["src"], "hide": True}, {"t": b["src"], "hide": True}]
+    assert r2["edits"]["captions"] == [{"t": x["src"], "to": round(x["to"], 3), "hide": True} for x in (a, b)]
 
 
 def test_chapter_title_and_reject():
@@ -529,7 +532,9 @@ def test_feedback_apply_cli_and_applied_log(tmp_path, capsys):
     assert d["for_agent"]["notes"][0]["text"] == "look here" and d["for_agent"]["text"] == "general"
     assert d["next"].startswith("rushes run ")
     ed = read_artifact(take / "edits.json", "edits")
-    assert set(cut["sids"]) <= set(ed["cut"]) and ed["captions"] == [{"t": cap["src"], "text": "Changed words"}]
+    assert set(cut["sids"]) <= set(ed["cut"]) and ed["captions"] == [
+        {"t": cap["src"], "to": round(cap["to"], 3), "text": "Changed words"}
+    ]
     log = read_artifact(run / "feedback_log.json", "feedback_log")
     assert [(r["id"], r["rev"]) for r in log["applied"]] == [
         (cut["id"], cut["rev"]),
@@ -576,7 +581,7 @@ def test_feedback_cli_conflict_is_reported_not_applied(tmp_path, capsys):
     assert any("changed since you reviewed it" in w for w in env["warnings"])
     rc, env = _cli(capsys, "feedback", "apply", str(take), "--out", str(run), "--force")
     assert rc == 0 and env["data"]["applied"][0]["id"] == c["id"]
-    assert read_artifact(take / "edits.json", "edits")["captions"] == [{"t": c["src"], "hide": True}]
+    assert read_artifact(take / "edits.json", "edits")["captions"] == [{"t": c["src"], "to": round(c["to"], 3), "hide": True}]
 
 
 def test_contract_lists_feedback():

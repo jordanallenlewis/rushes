@@ -76,6 +76,8 @@ export class Session {
   fb = $state<FeedbackState>(emptyFeedback());
   /** Proposed changes beyond approve / reject (lib/changes.ts says how each reaches the feedback file). */
   changes = $state<Change[]>([]);
+  /** When each "keep" or "reject" was given, ms: what was asked last is what the player shows (lib/live.svelte.ts). */
+  voted = $state.raw<Record<string, number>>({});
   /** The feedback file's own free text (not proposed changes), kept as it was. */
   private fbText = '';
   /** The feedback file as last loaded or saved (#457): nothing yet is the empty file. */
@@ -283,15 +285,15 @@ export class Session {
   private get draftKey(): string { return `rushes.unsaved.${this.take}.${this.profile}`; }
   private keepDraft(): void {
     try {
-      if (this.fb.dirty) sessionStorage.setItem(this.draftKey, JSON.stringify({ base: this.savedKey, file: this.feedbackFile() }));
+      if (this.fb.dirty) sessionStorage.setItem(this.draftKey, JSON.stringify({ base: this.savedKey, file: this.feedbackFile(), asked: Object.fromEntries(this.changes.map((c) => [c.id, c.asked])), voted: this.voted }));
       else sessionStorage.removeItem(this.draftKey);
     } catch { /* private mode, or no room: Save feedback still keeps it */ }
   }
   /** The unsaved edits this tab held before the reload, when the file they were made on is still the same. */
-  private draftOf(base: string): Feedback | null {
+  private draftOf(base: string): { file: Feedback; asked?: Record<string, number>; voted?: Record<string, number> } | null {
     try {
-      const kept = JSON.parse(sessionStorage.getItem(this.draftKey) ?? 'null') as { base: string; file: Feedback } | null;
-      return kept?.base === base ? kept.file : null;
+      const kept = JSON.parse(sessionStorage.getItem(this.draftKey) ?? 'null') as { base: string; file: Feedback; asked?: Record<string, number>; voted?: Record<string, number> } | null;
+      return kept?.base === base ? kept : null;
     } catch {
       return null;
     }
@@ -306,8 +308,12 @@ export class Session {
     if (this.undoStack.length > 200) this.undoStack.shift();
     this.redoStack = [];
     this.wentBack = [];
+    const [was, votes] = [this.changes, this.fb.votes];
     const next = fn(this.fb, this.changes);
-    this.settle(next.fb, next.changes);
+    const now = Date.now();
+    const asks = (c: Change) => JSON.stringify([c.fb, c.action, c.profile]);
+    this.voted = Object.fromEntries(Object.entries(next.fb.votes).map(([id, v]) => [id, votes[id]?.action === v.action ? (this.voted[id] ?? 0) : now]));
+    this.settle(next.fb, next.changes.map((c) => { const old = was.find((x) => x.id === c.id); return c === old ? c : { ...c, asked: old && asks(old) === asks(c) ? old.asked : now }; }));
     this.canUndo = true;
     this.canRedo = false;
   }
@@ -377,7 +383,12 @@ export class Session {
       } else {
         const draft = this.draftOf(this.savedKey);
         this.settle(saved, changes);
-        if (draft) this.edit(() => ({ fb: fromFeedback(draft), changes: changesFrom(draft) })); // one step: Undo goes back to what is saved
+        if (draft) {
+          this.edit(() => ({ fb: fromFeedback(draft.file), changes: changesFrom(draft.file) })); // one step: Undo goes back to what is saved
+          this.voted = draft.voted ?? {}; // asked for when it was, not now
+          this.changes = this.changes.map((c) => ({ ...c, asked: draft.asked?.[c.id] }));
+          this.keepDraft();
+        }
       }
       this.fbAvailable = true;
     } catch (e) {

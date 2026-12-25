@@ -170,7 +170,12 @@ def _by_hand(cue: dict) -> list:
     """What a person set of a cue's time, for its rev: when it starts after its first word, and how long it stays."""
     if "moved" not in (cue.get("flags") or []) or cue.get("word_t0") is None:
         return []
-    return [_r(float(cue["t0"]) - float(cue["word_t0"])), _r(float(cue["t1"]) - float(cue["t0"]))]
+    return [_r(float(cue["t0"]) - _said(cue)), _r(float(cue["t1"]) - float(cue["t0"]))]
+
+
+def _said(cue: dict) -> float:
+    """When the first word of a cue is said, also one that a new text leaves out."""
+    return float(cue.get("said_t0", cue["word_t0"]))
 
 
 def _r(x: float) -> float:
@@ -298,6 +303,7 @@ def pack(
     model_flags: dict | None = None,
     hand: list[dict] | None = None,
     tight: list[int] | None = None,
+    timed: bool = True,
 ) -> dict:
     """The review pack of one edit (pure: no file access). ``master``: ``master.json`` (what the render joined in front of
     the edit; every time in the pack is edit time, ``master_offset_s`` is what a player adds).
@@ -310,6 +316,7 @@ def pack(
     sentence ``chosen_by: "model"`` when one of its reasons is among them); ``trims``: ``trims.json`` items (word-level trims); ``edits_cut``: sentence ids ``edits.json`` cuts,
     ``cut_out``: the stretches it leaves out (``cut_spans``);
     ``hand``: what became of the words a person took out (``trims.json`` ``hand``); ``tight``: the ones that run into a neighbour (``tight_words``);
+    ``timed``: a caption can be put at another time (the captions step wrote down what it laid them out from);
     ``shortened``: the sentences ``selection.json`` left out to keep the video short; ``scanned``: the ones the
     privacy scan dropped; ``board``: ``board_reasons`` of an approved storyboard, which decided instead of the flags; ``stale``: the sections whose source file is older than the EDL (``captions``, ``graphics``, ``overlays:<owner>``)."""
     from .stages.cut import CUT_FLAGS, CUT_REPAIR, WORD_CUT, plan_sentence  # noqa: PLC0415
@@ -513,7 +520,10 @@ def pack(
             src=at / 1000 if at is not None else None,
             text=str(c["text"]),
             **({"reason": reason} if reason else {}),
-            **({"word_t0": _r(c["word_t0"])} if not reason and c.get("word_t0") is not None else {}),
+            **({"word_t0": _r(_said(c))} if timed and not reason and c.get("word_t0") is not None else {}),
+            **({"to": float(W[int(c["w1"])]["t0"])} if c.get("w1") is not None and int(c["w1"]) in W else {}),
+            **({"row": float(c["row"])} if c.get("row") is not None and at is not None and ms(float(c["row"])) != at else {}),
+            **({"long": float(c["long"])} if c.get("long") else {}),
             stale="captions" in stale,
             _ord=[_r(c["t0"]), c.get("w0"), i],
         )
@@ -668,7 +678,10 @@ def pack(
                 e["centre"] = [[_r(c[0]), _r(c[1])] for c in m["centre"]]
             if m.get("least"):  # it can be moved in time, and made as short as this
                 long = float(m["out1"]) - float(m["out0"])
-                e["least"] = _r(int(m["least"]) * long / max(1, int(m["f1"]) - int(m["f0"])))
+                each = long / max(1, int(m["f1"]) - int(m["f0"]))
+                e["least"] = _r(int(m["least"]) * each)
+                if m.get("long"):
+                    e["long"] = _r(int(m["long"]) * each)
             if m.get("flow"):  # it gives way to a move a person puts there
                 e["flow"] = True
             mv.append(e)
@@ -1078,6 +1091,7 @@ def build(
         words=words,
         sentences=sentences,
         cues=cues,
+        timed=bool(cap and "lay" in cap),
         placement=placement if cues else None,
         graphics=(gfx or {}).get("cues") if gfx else None,
         overlays=ovs,

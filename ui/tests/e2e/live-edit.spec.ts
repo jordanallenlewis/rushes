@@ -20,6 +20,9 @@ test.beforeAll(({}, info) => {
   clip = readFileSync(f);
 });
 
+type Word = [number, number, string];
+/** The words of a caption or a sentence, spread over its time. */
+const spread = (text: string, t0: number, t1: number): Word[] => text.split(/\s+/).filter(Boolean).map((w, i, all) => [t0 + ((t1 - t0) * i) / all.length, t0 + ((t1 - t0) * (i + 0.9)) / all.length, w]);
 interface Turn { waiting: object[]; stamps?: Record<string, string>; film?: boolean }
 const plan = (now: Turn) => ({
   state: 'ready', rev: JSON.stringify(now), width: 1920, height: 1080, fps: [FPS, 1], frames: Math.round(pack.runtime * FPS), fit: 'pad', source_size: [1920, 1080],
@@ -30,6 +33,14 @@ const plan = (now: Turn) => ({
   captions: {
     w: 1920, h: 1080, styles: { cap: { font: 'none', metrics: [1000, 900, 300], size: 60, bold: true, fill: '#ffffff', fill_a: 1, line: '#000000', line_a: 1, bord: 2, an: 2, spacing: 0 } },
     events: pack.captions.map((c: { t0: number; t1: number; text: string }) => ({ t0: c.t0, t1: c.t1, layer: 0, style: 'cap', spans: [{ text: c.text, tags: { pos: [960, 980] } }] })),
+    // what the step laid them out from, as serve sends it
+    lay: {
+      runtime: pack.runtime, restarts: [], pictures: [],
+      cues: pack.captions.map((c: { src: number; t0: number; t1: number; text: string }) => ({ src: c.src, to: c.src, words: spread(c.text, c.t0, c.t1 - 0.18) })),
+      left: pack.removed.filter((r: { sid?: number }) => r.sid !== undefined).map((r: { sid: number; src0: number; src1: number; text: string }) => ({ sid: r.sid, src0: r.src0, src1: r.src1, cues: [{ src: r.src0, to: r.src1, words: spread(r.text, r.src0, r.src1) }] })),
+      rules: { min_s: 0.83, max_s: 7, max_cps: 28, gap_frames: 2, fps: FPS, hold_s: 0.18, chain_s: 0.5, max_late_s: 0.25, flash: 15 },
+      look: { max_chars: 32, lines: 1, case: 'as_spoken', word: false, still: true, lit: null, mark: null, text: '#ffffff' },
+    },
   },
   sound: { mix: null, voice: null, offset: 0, stamp: 's' }, fade_in: 0, fade_out: 0, intro: null, pip: null, beats: [],
   stamps: { cut: '1', captions: '1', graphics: '1', moves: '1', audio: '1', ...now.stamps }, ready: { film: !!now.film },
@@ -211,6 +222,33 @@ test('Bring it back, then Play, plays the part that came back and goes on after 
   expect(loads).toBe(0);
 });
 
+test('a sentence that is put back has its captions and the framing beside it at once, and the line says what still comes', async ({ page }) => {
+  await live(page);
+  const removed = pack.removed.find((r: { id: string }) => r.id === 'removed:b06157b4f7') as { src0: number; src1: number; text: string };
+  const before = pack.cuts.filter((c: { src1: number }) => c.src1 <= removed.src0 + 0.2).at(-1) as { f1: number };
+  const zoomed = { f0: before.f1 - 60, f1: before.f1, s0: 1.2, s1: 1.2, c0: [0.5, 0.5], c1: [0.5, 0.5], ease: 'hold' };
+  await page.route('**/api/takes/sample-take/live*', (route) => {
+    const p = plan({ waiting: [] });
+    const [first, ...rest] = p.pieces;
+    return route.fulfill({ json: { ok: true, command: 'live', data: {
+      ...p, moves: [zoomed], pieces: [{ ...first, finished: 'piece0' }, ...rest], sources: { ...p.sources, piece0: { key: 'k', files: ['000.mp4'], chunk: 600, fps: FPS } },
+      stand_ins: [{ id: 'matte', say: 'The clean cut-out of the person comes with the finished picture.', ready: true }],
+    } } });
+  });
+  await open(page);
+  await expect(page.getByText(/clean cut-out/)).toHaveCount(0);
+  await page.locator('.dl li[data-id="removed:b06157b4f7"] .body').click();
+  await page.keyboard.press('x');
+  await expect(page.getByTestId('timecode')).toContainText('+0.0 s');
+  await expect.poll(() => zoom(page)).toBeCloseTo(1.2, 3);
+  await expect(page.getByText(/The clean cut-out of the person comes with the update\./)).toBeVisible();
+  await page.keyboard.press('Space');
+  await expect(page.getByTestId('timecode')).toContainText(/\+0\.[3-9] s/);
+  await expect(page.locator('[data-letters]')).toHaveText(removed.text);
+  await expect.poll(() => zoom(page)).toBeCloseTo(1.2, 3);
+  await page.keyboard.press('Space');
+});
+
 test('a removed sentence that is put back in the list plays next, and undo closes over it', async ({ page }) => {
   await live(page);
   await open(page);
@@ -238,6 +276,10 @@ test('a light copy that did not load is asked for again, without a reload', asyn
 
 // #1069: captions and camera moves at another time. The example has no camera move, so one is put into its review.
 const MOVE = { id: 'move:0123456789', rev: '01234567', n: 1, anchor: 'take', key: ['push-in', 'main', 3600], stale: false, kind: 'push-in', out0: 2.4, out1: 4.4, src: 3.6, scale0: 1, scale1: 1.2, ease: 'ease-in-out', reason: '', ref: 'move:0123456789', least: 0.5, centre: [[0.5, 0.5], [0.5, 0.5]] };
+const CAMERA = {
+  moves: [{ f0: 72, f1: 132, s0: 1, s1: 1.2, c0: [0.5, 0.5], c1: [0.5, 0.5], ease: 'ease-in-out' }],
+  camera: { moves: [{ id: MOVE.id, kind: 'push-in', t: 3.6, f0: 72, f1: 132, scale0: 1, scale1: 1.2, centre: [[0.5, 0.5], [0.5, 0.5]], ease: 'ease-in-out', least: 15, room: [1, 2] }], blocked: [], asks: [] },
+};
 async function timedReview(page: Page) {
   await page.route('**/review-pack*', async (route) => {
     const got = await (await route.fetch()).json();
@@ -245,7 +287,7 @@ async function timedReview(page: Page) {
     got.data.moves = [MOVE];
     await route.fulfill({ json: got });
   });
-  await page.route('**/api/takes/sample-take/live*', (route) => route.fulfill({ json: { ok: true, command: 'live', data: { ...plan({ waiting: [] }), moves: [{ f0: 72, f1: 132, s0: 1, s1: 1.2, c0: [0.5, 0.5], c1: [0.5, 0.5], ease: 'ease-in-out' }] } } }));
+  await page.route('**/api/takes/sample-take/live*', (route) => route.fulfill({ json: { ok: true, command: 'live', data: { ...plan({ waiting: [] }), ...CAMERA } } }));
 }
 const drag = async (page: Page, id: string, by: number) => {
   await mark(page, id).click();
@@ -266,7 +308,7 @@ test('a caption is moved in time by dragging and by one frame, and the picture s
   await timedReview(page);
   await open(page);
   const c = pack.captions[3]; // “a finished video.”, 6.41 to 7.47 s, with room after it
-  await drag(page, c.id, 60);
+  await drag(page, c.id, 40);
   const row = page.getByText(/^Caption starts at 0:0[67]\.\d\d/).first();
   await expect(row).toBeVisible();
   const starts = Number(/0:0(\d\.\d\d)/.exec(await row.innerText())![1]);
@@ -334,6 +376,28 @@ test('a change asked for in the chat while a run works is on the picture before 
   await page.waitForTimeout(2500);
   await expect(card(page)).toHaveCount(0);
   now.waiting = [{ ...item, state: 'refused', changes: [], why: 'That card is no longer in the edit.', result: null }];
+});
+
+test('a change asked for in the chat shows over a change made by hand before it', async ({ page }) => {
+  const now = await live(page);
+  await page.route('**/api/runs', (route) => route.fulfill({ json: { ok: true, command: 'runs', data: [{ run_id: 'r1', take: 'sample-take', profile: 'talking-head', state: 'running', argv: [], started: 1 }] } }));
+  const c = pack.captions[3];
+  const item = { id: 'c1', kind: 'chat', say: 'remove this', state: 'waiting', why: null, result: null, changes: [{ decision: { id: c.id, rev: c.rev, action: 'reject' }, say: 'Remove the caption', stage: 'captions', t: c.t0 }] };
+  await page.route('**/api/takes/sample-take/thread*', async (route) => {
+    if (route.request().method() !== 'POST') return route.fulfill({ json: { ok: true, command: 'thread show', data: { messages: [], waiting: [] } } });
+    now.waiting = [item];
+    return route.fulfill({ status: 202, json: { ok: true, command: 'thread say', data: { message: null, reply: null, rerun_from: null, next: null, run: null, waiting: item } } });
+  });
+  await open(page);
+  await mark(page, c.id).click();
+  await page.getByRole('textbox', { name: 'Caption' }).fill('a film.');
+  await page.getByRole('textbox', { name: 'Caption' }).press('Enter');
+  await expect(page.locator('[data-letters]')).toHaveText('a film.');
+  await mark(page, c.id).click();
+  await page.keyboard.press('d');
+  await page.getByLabel('Message to Rushes').fill('remove this');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('[data-letters]')).toHaveText('');
 });
 
 test('a browser that cannot play see-through video shows a still of it and says so', async ({ page }) => {

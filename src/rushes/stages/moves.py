@@ -1066,7 +1066,7 @@ def _framing_decision(view: dict, moves: list[dict], pieces: list[dict]) -> dict
     outputs=["work/moves.json", "work/screen.json"],
     needs=["work/scan_frames/**", *(f"work/{n}.json" for n in (*INPUTS, "broll", "cards", "layout")), "work/voice.wav"],
     writes=["work/followed/moves.json", "work/edits_moves.json", "work/moves_frames/**"],
-    version=8,
+    version=9,
     tool="ffmpeg",
 )
 def moves(ctx: Ctx) -> None:
@@ -1126,7 +1126,7 @@ def moves(ctx: Ctx) -> None:
         if style != "off" and faces is not None and (sal is not None or M.STYLES[style].region > 1)
         else None
     )
-    plan = M.plan(
+    plan = M.plan_with_base(
         edl["pieces"],
         words,
         faces,
@@ -1144,6 +1144,8 @@ def moves(ctx: Ctx) -> None:
     screen_doc["segments"] = [g for g in screen_doc["segments"] if g["piece"] not in pushed]
     if screen_moves:
         plan.moves += screen_moves
+        if plan.lay:
+            plan.lay["moves"] += [M.lay_row(m, (1.0, float(screen_doc["max_zoom"]))) | {"screen": True} for m in screen_moves]
         plan.moves.sort(key=lambda m: (int(m["f0"]), int(m["f1"]), str(m["kind"])))
         # A view that changes at a cut covers it; a dissolve the planner put there stays.
         segs = M.segments(plan.moves)

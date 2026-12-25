@@ -190,6 +190,12 @@ The picture probe samples the picture under the captions at 320 px wide: the mai
     the next cue too late) joins its neighbour. A single-line cue scales to fit even when a long word or
     a forced merge exceeds the character target. With two lines, a forced merge can use extra rows.
 - Static cues fade in and out only at the ends of a chain.
+- A person can move a caption in time and set its length (`edits.json` `captions` `shift` and `hold`; the studio's type
+  track writes them). It stays between its neighbours, which give way down to 0.25 s, and it is flagged `moved`. Its line is
+  drawn from its start to its end also where none of its words is said, and qa asks for that (`caption_alignment`). The
+  lit word follows the voice. All changes are laid on the times the rules gave (`lay` in `captions.json`), so a caption
+  that was moved away leaves its place free. When its first word goes out of the edit, the cue that shows the rest of its
+  words has the change, and a text a person wrote loses only the words that went.
 - A word is captioned only when at least half of it lies inside kept pieces (its times are clipped to the kept part), so captions follow the cut and a mostly-cut word never leaks in. A word that starts a sentence after a cut gets a capital letter.
 - Spoken highlighting writes one ASS event per word state and marks the active word by colour only (`accent_color`),
   at the same weight: a bold active word is wider and would shift the centred line on every word.

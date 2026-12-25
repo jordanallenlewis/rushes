@@ -43,7 +43,7 @@
   import LivePlayer, { type Playable } from '../components/LivePlayer.svelte';
   import { changed, lands, notShown } from '../lib/livePlan';
   import { clearVideoPlays, STILLS_SAY, withStills } from '../lib/clearVideo';
-  import { layered, notApplied } from '../lib/live.svelte';
+  import { inOrder, notApplied } from '../lib/live.svelte';
   import { holds, placeNow, timed, trackOf, TRACKS } from '../lib/tracks';
   import { whileVisible } from '../lib/whileVisible';
   import SourcePicture from '../components/SourcePicture.svelte';
@@ -124,8 +124,9 @@
   let skimming = $state(false);
   let span = $state(0); // seconds the detail timeline shows; 0: picked from the video's length
 
-  /** Every change that is on the picture: sent and not made yet, asked for in the chat, and the ones in the list. */
-  const laid = $derived(layered(s.live.held, s.changes));
+  /** Every change that is on the picture, in the order it was asked for: sent and not made yet, asked for in the chat, and
+   * the ones in the list. */
+  const laid = $derived(inOrder(s.live.held, s.changes, s.fb.votes, s.voted));
   const list = $derived(pack ? decisions(pack) : []);
   // what the agent said about each decision (how sure, why, what it turned down), and the ones it would have you see
   const joined = $derived(joinAgent(list, s.agent.decisions));
@@ -164,7 +165,7 @@
   const srcLayout = $derived(pack && s.edl ? sourceLayout(s.edl.pieces, pack.removed, pack.trims ?? [], pack.source_duration) : null);
   // the live picture shows a change already: a box is where its layer is now, and one that was turned off has none
   const activeBoxes = $derived(boxes.filter((b) => {
-    if (source === 'live' && s.fb.votes[b.id]?.action === 'reject') return false;
+    if (source === 'live' && laid.some((c) => c.id === b.id && c.action === 'reject')) return false;
     const at = placeNow(b, laid);
     return arrange ? !!b.ar : t >= at.t0 && t < at.t1;
   }));
@@ -178,9 +179,9 @@
   const seeThrough = $derived(!!s.live.plan?.layers.some((l) => l.clear !== undefined));
   $effect(() => { if (seeThrough) void clearVideoPlays().then((plays) => (clearPlays = plays)); });
   const plan = $derived(app.caps.live_edit ? s.live.plan && (clearPlays ? s.live.plan : withStills(s.live.plan)) : null);
-  const planNow = $derived(plan && changed(plan, pack, laid, s.fb.votes));
+  const planNow = $derived(plan && changed(plan, pack, laid, {}));
   const urls = $derived(app.client.liveUrls(s.take, s.profile));
-  const later = $derived(notShown(pack, plan, [...s.live.held, ...s.changes], s.fb.votes));
+  const later = $derived(notShown(pack, plan, laid, {}, planNow));
   const missing = $derived([...(plan?.stand_ins ?? []).filter((x) => !x.ready).map((x) => x.say), ...(seeThrough && !clearPlays ? [STILLS_SAY] : [])]);
   $effect(() => {
     if (!app.caps.live_edit) return;

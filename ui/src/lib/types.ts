@@ -659,6 +659,8 @@ export interface TrimEntry extends EntryBase {
 }
 /** move: a camera move the moves stage placed (push-in, punch-in, ken-burns). Output time. */
 export interface MoveEntry extends EntryBase {
+  /** Its id in the plan of the moves. */
+  ref?: string;
   kind: string;
   out0: number;
   out1: number;
@@ -669,6 +671,8 @@ export interface MoveEntry extends EntryBase {
   centre?: [number, number][];
   /** The shortest it can be, seconds; only on a move that can be moved in time. */
   least?: number;
+  /** How long it would last with room for it, seconds; only when it lasts another time. */
+  long?: number;
   /** Part of the slow camera path: it gives way to a move that is placed there. */
   flow?: true;
 }
@@ -686,6 +690,8 @@ export interface CaptionEntry extends EntryBase {
   src: number | null;
   /** When its first word is said, output seconds; only on a caption that can be moved in time. */
   word_t0?: number;
+  /** How long it would show with room for it, seconds; only when it shows for another time. */
+  long?: number;
   /** Where the captions stage placed the cue: its baseline (share of the height) and box [x, y, w, h]. */
   placement?: { baseline?: number; style?: string; box?: [number, number, number, number] } | null;
 }

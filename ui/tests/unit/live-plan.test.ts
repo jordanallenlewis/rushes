@@ -2,9 +2,10 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { broughtIn, changed, clock, fadeAt, fitSpan, lands, framingAt, liveBoard, moveAt, notShown, pictureIn, playsAt, type LiveAnswer, type LiveFraming, type LiveMove, type LivePlan, type LiveUrls, type Waiting } from '../../src/lib/livePlan';
-import { frameAt, frameMs, measure, mountLetters, onFrame, putCues, putEvents, type Letter, type Letters } from '../../src/lib/letters';
+import { frameAt, frameMs, measure, mountLetters, onFrame, type Letter, type Letters } from '../../src/lib/letters';
+import { litSteps, putCues, wordSteps, type CaptionLay } from '../../src/lib/captionRules';
 import { withStills } from '../../src/lib/clearVideo';
-import { layered, LiveEdit, notApplied, stepOf } from '../../src/lib/live.svelte';
+import { inOrder, layered, LiveEdit, notApplied, stepOf } from '../../src/lib/live.svelte';
 import { dragged, holds, placeNow, snapTo, timed, trackOf } from '../../src/lib/tracks';
 import { changesFrom, withChanges, withPart, type Change } from '../../src/lib/changes';
 import { toFeedback, emptyFeedback } from '../../src/lib/reviewModel';
@@ -127,6 +128,9 @@ describe('a change on the planned edit', () => {
     expect(notShown(pack, plan, [], no('sfx:1'))).toMatch(/hear/);
     expect(notShown(pack, plan, [change('graphic:l3', { params: { title: 'x' } })], {})).toMatch(/card/);
     expect(notShown(pack, plan, [], no('caption:1'))).toBeNull();
+    expect(notShown(pack, plan, [], no('removed:x'))).toMatch(/exact cut points/);
+    expect(notShown(pack, plan, [change('cut:a', { words: { out: ['w1'] } })], {})).toMatch(/exact cut points/);
+    expect(notShown(pack, plan, [], no('cut:b'))).not.toMatch(/exact cut points/);
   });
 });
 
@@ -155,8 +159,54 @@ describe('what a change brought back', () => {
   });
 });
 
-// the same edit, whose captions and camera move can be moved in time
-const timedPack = { ...pack, out_fps: 30, captions: pack.captions.map((c) => ({ ...c, word_t0: c.t0 })), moves: pack.moves!.map((m) => ({ ...m, kind: 'push-in', least: 0.5 })) } as ReviewPack;
+// the same edit as the steps write it down now, whose captions and camera move can be moved in time
+const lay: CaptionLay = {
+  runtime: 6, restarts: [], pictures: [],
+  cues: [{ src: 0, to: 1, w: [0, 1], words: [[0, 0.9, 'one'], [1, 1.9, 'two']] }, { src: 20, to: 20, w: [2, 2], words: [[4, 5.3, 'three']] }],
+  left: [{ sid: 7, src0: 14, src1: 15, cues: [{ src: 14, to: 14.5, w: [3, 4], words: [[14, 14.4, 'said'], [14.5, 15, 'again']] }] }],
+  rules: { min_s: 0.83, max_s: 7, max_cps: 28, gap_frames: 2, fps: 30, hold_s: 0.18, chain_s: 0.5, max_late_s: 0.25, flash: 15 },
+  look: { max_chars: 32, lines: 1, case: 'as_spoken', word: false, still: false, lit: '#ffd34d', mark: null, text: '#ffffff' },
+};
+const line = (words: string[], lit: number, f0: number, f1: number): Letter => ({
+  t0: (f0 - 0.2) / 30, t1: (f1 - 0.2) / 30, layer: 1, style: 'cap',
+  spans: [{ text: '', tags: { pos: [960, 900] } }, ...words.flatMap((text, i) => [...(i ? [{ text: ' ' }] : []), { text, tags: { fill: i === lit ? '#ffd34d' : '#ffffff' } }])],
+});
+const laidLetters: Letters = { ...letters, events: [line(['one', 'two'], 0, 0, 30), line(['one', 'two'], 1, 30, 62), line(['three'], 0, 120, 164)], lay };
+const push = { id: 'move:1', kind: 'push-in', t: 10, f0: 60, f1: 120, scale0: 1, scale1: 1.2, centre: [[0.5, 0.5], [0.5, 0.5]] as [number, number][], ease: 'linear', least: 15, room: [1, 2] as [number, number] };
+const timedPlan: LivePlan = { ...plan, captions: laidLetters, camera: { moves: [push], blocked: [], asks: [] } };
+const timedPack = {
+  ...pack, out_fps: 30, cuts: pack.cuts.map((c) => ({ ...c, out0: c.f0 / 30, out1: c.f1 / 30 })),
+  captions: pack.captions.map((c, k) => ({ ...c, src: [0, 20][k], word_t0: c.t0 })),
+  moves: pack.moves!.map((m) => ({ ...m, kind: 'push-in', key: ['push-in', 'main', 10000], least: 0.5 })),
+} as unknown as ReviewPack;
+const on = (p: LivePlan, f: number) => p.captions!.events.filter((e) => onFrame(e, frameMs(f, 30))).map((e) => e.spans.map((x) => x.text).join('')).join('|');
+const litOn = (p: LivePlan, f: number) => p.captions!.events.filter((e) => onFrame(e, frameMs(f, 30))).flatMap((e) => e.spans.filter((x) => x.tags?.fill === '#ffd34d').map((x) => x.text)).join('|');
+
+describe('a part that was brought back', () => {
+  const finished = { ...timedPlan, pieces: timedPlan.pieces.map((p, k) => ({ ...p, finished: `piece${k}` })), stand_ins: [{ id: 'matte', say: 'The clean cut-out of the person comes with the finished picture.', ready: true }] };
+  it('has its own words as captions, in the look of the ones beside it', () => {
+    const now = changed(timedPlan, timedPack, [], no('removed:x'));
+    expect([119, 120, 134, 147, 148].map((f) => on(now, f))).toEqual(['', 'said again', 'said again', 'said again', '']);
+    expect([125, 140].map((f) => litOn(now, f))).toEqual(['said', 'again']);
+    expect(now.captions!.events.find((e) => onFrame(e, frameMs(125, 30)))!.spans[0].tags!.pos).toEqual([960, 900]);
+    expect(on(now, 152)).toBe('three'); // the one after it follows its own words
+  });
+  it('keeps the view and the colours of the piece it joins', () => {
+    const shade = { curves: [[0, 1], [0, 1], [0, 1]] };
+    const now = changed({ ...timedPlan, shades: [[60, 120, shade]] }, timedPack, [], no('removed:x'));
+    for (const f of [120, 135, 149]) moveAt(now.moves, f).forEach((v, i) => expect(v).toBeCloseTo(moveAt(timedPlan.moves, 119)[i], 9));
+    expect(moveAt(now.moves, 150)).toEqual([0, 0, 1]);
+    expect(now.shades).toEqual([[60, 120, shade], [120, 150, shade]]);
+    // pulled out at its start, a piece keeps the view it starts on
+    const early = changed(timedPlan, timedPack, [change('cut:b', { edges: { src0: 9 } })], {});
+    expect(moveAt(early.moves, 60)).toEqual(moveAt(timedPlan.moves, 60));
+  });
+  it('says which part of the look comes with the update', () => {
+    const now = changed(finished, timedPack, [], no('removed:x'));
+    expect(notShown(timedPack, finished, [], no('removed:x'), now)).toMatch(/clean cut-out of the person comes with the update\./);
+    expect(notShown(timedPack, finished, [], {}, changed(finished, timedPack, [], {}))).toBeNull();
+  });
+});
 
 describe('a caption or a camera move at another time', () => {
   const cases = (name: string) => JSON.parse(readFileSync(join(process.cwd(), `../tests/fixtures/${name}.json`), 'utf8')).cases;
@@ -168,45 +218,53 @@ describe('a caption or a camera move at another time', () => {
     }
     for (const c of cases('put_moves')) expect(fitSpan(c.at, c.long, c.taken, c.frames, c.least), JSON.stringify(c)).toEqual(c.to);
   });
-  it('looks as the camera step then makes it, on edits the step planned', () => {
-    const near = (rows: LiveMove[]) => rows.map((x) => [x.f0, x.f1, x.s0, x.s1, ...x.c0, ...x.c1].map((v) => +v.toFixed(4)).concat(['linear', 'hold', 'ease-in-out', 'ease-in', 'ease-out'].indexOf(x.ease)));
-    for (const c of cases('moved_in_review')) {
-      const edit = { ...plan, frames: c.frames, moves: c.before, dissolves: [], layers: [], captions: null, pieces: c.pieces.map(([a, b]: [number, number]) => ({ ...piece(a, a / 30), frames: b - a })) } as LivePlan;
-      const review = { ...pack, runtime: c.frames / 30, out_fps: 30, cuts: [], removed: [], captions: [], graphics: [], sound: [], moves: c.review.map((m: object) => ({ rev: '1', ...m })) } as unknown as ReviewPack;
-      expect(near(changed(edit, review, [change(c.id, c.fields)], {}).moves), JSON.stringify([c.id, c.fields])).toEqual(near(c.after));
-    }
-  });
   it('is drawn there at once', () => {
-    const on = (p: LivePlan, f: number) => p.captions!.events.filter((e) => onFrame(e, frameMs(f, 30))).map((e) => e.spans.map((x) => x.text).join('')).join('|');
-    const now = changed(plan, timedPack, [change('caption:2', { time: 2.5, hold: 1 })], {});
+    const now = changed(timedPlan, timedPack, [change('caption:2', { time: 2.5, hold: 1 })], {});
     expect([74, 75, 104, 105, 120].map((f) => on(now, f))).toEqual(['', 'three', 'three', '', '']);
     // earlier than the one before it ends: that one gives way
-    const early = changed(plan, timedPack, [change('caption:2', { time: 1 })], {});
-    expect([27, 28, 30, 74, 75].map((f) => on(early, f))).toEqual(['one two', '', 'three', 'three', '']);
-    const cam = changed(plan, timedPack, [change('move:1', { time: 4, hold: 1 })], {});
-    expect(cam.moves).toMatchObject([{ f0: 120, f1: 150, s1: 1.2 }, { f0: 150, f1: 180, s0: 1.2, s1: 1.2, ease: 'hold' }]);
+    const early = changed(timedPlan, timedPack, [change('caption:2', { time: 1 })], {});
+    expect([27, 28, 30, 73, 74].map((f) => on(early, f))).toEqual(['one two', '', 'three', 'three', '']);
+    const cam = changed(timedPlan, timedPack, [change('move:1', { time: 4, hold: 1.5 })], {});
+    expect(cam.moves).toMatchObject([{ f0: 120, f1: 165, s1: 1.2 }, { f0: 165, f1: 180, s0: 1.2, s1: 1.2, ease: 'hold' }]);
     expect(moveAt(cam.moves, 60)).toEqual([0, 0, 1]);
     // on a cut that changed too, it is where that moment plays now
-    const both = changed(plan, timedPack, [change('move:1', { time: 4 })], no('cut:a'));
+    const both = changed(timedPlan, timedPack, [change('move:1', { time: 4 })], no('cut:a'));
     expect(both.moves[0]).toMatchObject({ f0: 60, f1: 120 });
   });
+  it('is on the picture with its words also where none of them is said', () => {
+    const now = changed(timedPlan, timedPack, [change('caption:2', { time: 2.5, hold: 0.5 })], {});
+    expect([on(now, 80), litOn(now, 80)]).toEqual(['three', '']);
+  });
+  it('is not mixed up with the captions of a piece that goes out at the same time', () => {
+    const now = changed(timedPlan, timedPack, [change('caption:2', { time: 3 })], no('cut:a'));
+    expect([1, 29, 30, 73, 74, 119].map((f) => on(now, f))).toEqual(['', '', 'three', 'three', '', '']);
+  });
   it('makes the slow camera path give way, and stops at another move', () => {
-    const slow = (f0: number, f1: number): LiveMove => ({ ...plan.moves[0], f0, f1 });
-    const p = { ...plan, moves: [slow(0, 30), slow(60, 90), slow(90, 120), slow(150, 180)] };
-    const m = (id: string, out0: number, out1: number, more = {}) => ({ id, rev: '1', kind: 'push-in', out0, out1, ...more });
+    const slow = (n: string, f0: number, f1: number, more: object) => ({ ...push, id: `move:${n}`, t: f0 / 30, f0, f1, least: undefined, ...more });
+    const camera = { moves: [slow('a', 0, 30, { least: 15 }), slow('b', 60, 90, { flow: true }), slow('c', 90, 120, { flow: true }), slow('d', 150, 180, { least: 15 })], blocked: [], asks: [] };
+    const p = { ...timedPlan, camera, moves: camera.moves.map((m) => ({ ...plan.moves[0], f0: m.f0, f1: m.f1 })) } as LivePlan;
+    const m = (id: string, out0: number, out1: number, more = {}) => ({ id, rev: '1', kind: 'push-in', key: ['push-in', 'main', out0 * 1000], out0, out1, ...more });
     const pk = { ...timedPack, moves: [m('move:a', 0, 1, { least: 0.5 }), m('move:b', 2, 3, { flow: true }), m('move:c', 3, 4, { flow: true }), m('move:d', 5, 6, { least: 0.5 })] } as unknown as ReviewPack;
     const now = changed(p, pk, [change('move:a', { time: 3.5, hold: 5 })], {});
     expect(now.moves.map((x) => [x.of, x.f0, x.f1])).toEqual([['move:a', 105, 150], ['move:d', 150, 180]]);
     expect(lands(pk, p, 'move:a', { t0: 4.5, t1: 5.5 }, true, [])).toEqual({ t0: 4, t1: 5 }); // all of it, before the next one
-    expect(lands(timedPack, plan, 'caption:1', { t0: 0, t1: 5 }, false, []).t1).toBeCloseTo((165 - 15 - 2) / 30, 5);
+    expect(lands(timedPack, timedPlan, 'caption:1', { t0: 0, t1: 5 }, false, []).t1).toBeCloseTo((164 - 15 - 2) / 30, 5);
+    // a move that is moved away itself leaves its place free
+    expect(lands(pk, p, 'move:a', { t0: 5, t1: 6 }, true, [change('move:d', { time: 3 })])).toEqual({ t0: 5, t1: 6 });
+  });
+  it('never lands on a screen recording, and keeps to the scale there is room for', () => {
+    const p = { ...timedPlan, camera: { ...timedPlan.camera!, blocked: [[120, 180]] as [number, number][] } };
+    expect(changed(p, timedPack, [change('move:1', { time: 4.5 })], {}).moves[0]).toMatchObject({ f0: 79, f1: 120 }); // as short as it stays smooth
+    const wide = changed(p, timedPack, [change('move:1', { params: { scale: 2.9 } })], {});
+    expect(wide.moves[0].s1).toBe(2);
   });
   it('keeps the lit word with the voice', () => {
-    const word = (t0: number, t1: number, lit: number, head = {}): Letter => ({ t0, t1, layer: 1, style: 'cap', spans: [{ text: '', tags: { pos: [1, 2], ...head } }, ...['a', 'b', 'c'].map((text, i) => ({ text, tags: { fill: i === lit ? '#ffd34d' : null } }))] });
-    const own = [word(1, 1.5, 0, { fad: [80, 0] }), word(1.5, 2, 1), word(2, 3, 2)];
-    const lit = (e: Letter[]) => e.map((x) => [frameAt(x.t0, 30), frameAt(x.t1, 30), x.spans.slice(1).findIndex((s) => s.tags?.fill), !!x.spans[0].tags!.fad]);
-    expect(lit(putEvents(own, [30, 90], [15, 75], 30))).toEqual([[15, 30, -1, true], [30, 45, 0, false], [45, 60, 1, false], [60, 75, 2, false]]);
-    expect(lit(putEvents(own, [30, 90], [50, 110], 30))).toEqual([[50, 60, 1, true], [60, 110, 2, false]]);
-    expect(lit(putEvents(own, [30, 90], [100, 130], 30))).toEqual([[100, 130, 2, true]]);
+    const said: [number, number][] = [[30, 44], [45, 59], [60, 89]];
+    expect(litSteps(said, 15, 75, true).steps).toEqual([[-1, 15, 30], [0, 30, 45], [1, 45, 60], [2, 60, 75]]);
+    expect(litSteps(said, 50, 110, true).steps).toEqual([[1, 50, 60], [2, 60, 110]]);
+    expect(litSteps(said, 100, 130, true).steps).toEqual([[2, 100, 130]]);
+    expect(litSteps(said, 5, 25, true).steps).toEqual([[-1, 5, 25]]); // gone before its first word, and still drawn
+    expect(wordSteps(said, 5, 25)).toEqual([[0, 5, 23], [1, 23, 24], [2, 24, 25]]);
   });
   it('is one change with its words or its framing, saved and read again', () => {
     const d = { id: 'caption:ad30f9b8c7', rev: '12345678', t: 1, stage: 'captions' };
@@ -315,6 +373,33 @@ describe('a change asked for in the chat', () => {
     const [a, b, no2] = [change('caption:1', { text: 'x' }), change('caption:1', { time: 1 }), { id: 'caption:1', label: '', action: 'reject' as const }];
     expect(layered([a], [b])).toMatchObject([{ fb: { text: 'x', time: 1 } }]);
     expect(layered([a], [no2])).toEqual([no2]);
+  });
+  it('adds up words, edges and framings key by key, as the edit does', () => {
+    const cutTo = (fb: object) => change('cut:a', fb);
+    const two = layered([cutTo({ words: { out: ['w1'], back: ['w9'] }, edges: { src0: 1 } })], [cutTo({ words: { out: ['w2', 'w9'], back: ['w1'] }, edges: { src1: 3 } })]);
+    expect(two[0].fb).toEqual({ words: { out: ['w2', 'w9'], back: ['w1'] }, edges: { src0: 1, src1: 3 } });
+    expect(layered([cutTo({ words: { out: ['w1'] } })], [cutTo({ words: { out: ['w2'] } })])[0].fb).toEqual({ words: { out: ['w1', 'w2'] } });
+    expect(layered([change('move:1', { params: { scale: 2 } })], [change('move:1', { params: { centre: [0, 0] } })])[0].fb).toEqual({ params: { scale: 2, centre: [0, 0] } });
+  });
+  it('shows what was asked last, by hand or in the chat', () => {
+    const text = { ...change('caption:1', { text: 'by hand' }), asked: 10 };
+    const gone = { id: 'caption:1', label: '', action: 'reject' as const, asked: 20 };
+    expect(inOrder([gone], [text], {}, {})).toMatchObject([{ action: 'reject' }]);
+    expect(inOrder([{ ...gone, asked: 5 }], [text], {}, {})).toMatchObject([{ fb: { text: 'by hand' } }]);
+    // the "no" of the list counts from when it was given, too
+    const said = { ...change('caption:1', { text: 'from the chat' }), asked: 20 };
+    expect(inOrder([said], [], { 'caption:1': { action: 'reject' } }, { 'caption:1': 10 })[0].fb).toEqual({ text: 'from the chat' });
+    expect(inOrder([said], [], { 'caption:1': { action: 'reject' } }, { 'caption:1': 30 })[0].action).toBe('reject');
+    expect(on(changed(timedPlan, timedPack, inOrder([gone], [text], {}, {}), {}), 5)).toBe('');
+  });
+  it('keeps the first of two messages about one thing when the second is undone', async () => {
+    const live = new LiveEdit(async () => ({ ...plan, waiting: [] }), () => {});
+    await live.refresh();
+    live.keep([change('cut:a', { words: { out: ['w1'] } })], 'm1');
+    live.keep([change('cut:a', { words: { out: ['w2'] } })], 'm2');
+    expect(live.held[0].fb).toEqual({ words: { out: ['w1', 'w2'] } });
+    live.drop('m2');
+    expect(live.held[0].fb).toEqual({ words: { out: ['w1'] } });
   });
 });
 

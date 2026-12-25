@@ -76,7 +76,9 @@ describe('Save feedback is unsaved only while something differs from the file', 
     s.edit((fb, changes) => ({ fb, changes: [...changes, drag] }));
     const again = new Session('t', 'p');
     await again.loadFeedback();
-    expect(again.changes).toEqual([{ ...drag, stage: 'cut' }]);
+    // also when it was asked for: a change asked for in the chat since then still shows over it
+    expect(s.changes[0].asked).toBeGreaterThan(0);
+    expect(again.changes).toEqual([{ ...drag, stage: 'cut', asked: s.changes[0].asked }]);
     expect(again.fb.dirty).toBe(true);
     again.undo();
     expect(again.changes).toEqual([]);

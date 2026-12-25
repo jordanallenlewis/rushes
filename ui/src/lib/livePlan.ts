@@ -4,15 +4,21 @@
 //
 // Invariants:
 // - `moveAt` is `Seg.at` + `rect` of src/rushes/render/camera.py; both run the cases of tests/fixtures/live_moves.json.
+// - A caption or a camera move somebody placed is worked out anew from what the step itself laid it out from
+//   (`captions.lay`, `camera`), as the step does: lib/captionRules.ts, lib/cameraRules.ts, tests/fixtures/player_rules.json.
+// - What only the update can work out is said (`later`, `notShown`), never left out in silence.
 // - What a change does to the length moves everything after it, and what belongs to a removed piece goes with it.
 import type { Insert, PlayBoard, Shot, SoundPiece, Draw } from './boardPlayer';
 import type { Change } from './changes';
 import { arrangeable, marginFor, placeBox } from './arrange';
-import { mountLetters, putCues, putEvents, retext, type Letters } from './letters';
+import { even, us6 } from './captionRules';
+import { ease, layMoves, moveAt, sameMove, scaleAt, segmentsOf, type CameraLay, type LiveMove, type MoveAsk, type Placed } from './cameraRules';
+import { captionAt, layLetters, type NewCut } from './liveCaptions';
+import { mountLetters, retext, type Letter, type Letters } from './letters';
 import { captionWithout, stretches } from './words';
-import type { Box, CutEntry, DirectionAnswer, ReviewPack } from './types';
+import type { Box, CaptionEntry, CutEntry, DirectionAnswer, MoveEntry, ReviewPack } from './types';
 
-export interface LiveMove { f0: number; f1: number; s0: number; s1: number; c0: [number, number]; c1: [number, number]; ease: string; /** Set by `changed`: the move of the review it is part of. */ of?: string }
+export { fitSpan, moveAt, type LiveMove } from './cameraRules';
 export interface Colour { curves?: number[][]; colour?: number }
 /** `runs`: [offset in the piece, first frame of the recording, frames, held]. */
 export interface LivePiece {
@@ -34,16 +40,20 @@ export interface LiveFraming { f0: number; f1: number; scene0: number; scene1: n
 export interface LivePlan {
   state: 'ready'; rev: string; width: number; height: number; fps: [number, number]; frames: number; fit: string; source_size: [number, number];
   sources: Record<string, { key: string; files: (string | null)[]; chunk: number; fps: number }>;
-  pieces: LivePiece[]; colour: Colour; shades: [number, number, Colour][]; moves: LiveMove[]; framing?: LiveFraming[]; dissolves: [number, number][]; layers: LiveLayer[];
+  pieces: LivePiece[]; colour: Colour; shades: [number, number, Colour][]; moves: LiveMove[]; /** What the moves were laid out from. */ camera?: CameraLay | null; framing?: LiveFraming[]; dissolves: [number, number][]; layers: LiveLayer[];
   captions: Letters | null; sound: { mix: string | null; voice: string | null; offset: number; stamp: string };
   fade_in: number; fade_out: number; intro: [number, number] | null;
   pip: { corner: string; size: number; margin: number; offset: number; aspect: number } | null;
   /** Beats of the music under the edit, seconds of the plan. */
   beats?: number[];
   stamps: Record<string, string>; ready: Record<string, boolean>; stand_ins: { id: string; say: string; ready: boolean }[]; making: number;
+  /** Set by `changed`: what only the update can work out, in sentences. */
+  later?: string[];
 }
 export interface Waiting {
   id: string; kind: 'review' | 'chat'; say: string; state: 'waiting' | 'applied' | 'refused'; why: string | null; result: unknown;
+  /** When the server took it, seconds on its clock. */
+  at?: number;
   /** chat: what the message was read as. */
   changes?: DirectionAnswer['changes'];
 }
@@ -54,26 +64,6 @@ export const rate = (p: Pick<LivePlan, 'fps'>) => p.fps[0] / p.fps[1];
 
 // ---- the camera ----
 
-function ease(name: string, x: number): number {
-  const u = Math.min(1, Math.max(0, x));
-  if (name === 'linear') return u;
-  if (name === 'ease-in-out') return 0.5 - 0.5 * Math.cos(Math.PI * u);
-  if (name === 'ease-in') return u * u;
-  if (name === 'ease-out') return 1 - (1 - u) ** 2;
-  return 0; // hold
-}
-/** The part of the recording's picture that frame `f` shows: [x, y, size], shares of its width and height. */
-export function moveAt(moves: LiveMove[], f: number): [number, number, number] {
-  const m = moves.filter((x) => x.f0 <= f && f < x.f1).at(-1);
-  if (!m) return [0, 0, 1];
-  const e = ease(m.ease, (f - m.f0) / Math.max(1, m.f1 - 1 - m.f0));
-  const s = m.s0 + (m.s1 - m.s0) * e;
-  const d = 1 / m.s0 - 1 / m.s1;
-  const v = Math.abs(d) < 1e-12 ? e : (1 / m.s0 - 1 / s) / d;
-  const w = 1 / Math.max(1, s);
-  const at = (a: number, b: number) => Math.min(1 - w, Math.max(0, a + (b - a) * v - w / 2));
-  return [at(m.c0[0], m.c1[0]), at(m.c0[1], m.c1[1]), w];
-}
 /** The speaker moved aside for large words on frame `f`: [x, y, size] of the frame shown, eased as `place.glide` does. */
 export function framingAt(rows: LiveFraming[] | undefined, f: number): [number, number, number] {
   const g = rows?.find((r) => r.f0 <= f && f < r.f1);
@@ -110,8 +100,8 @@ function relay(pieces: LivePiece[]): Lay {
 
 /** The piece over other seconds of the recording: what it kept keeps its frames, what comes in is read from there. */
 function stretch(p: LivePiece, src0: number, src1: number, fps: number): LivePiece {
-  const head = Math.round((src0 - p.src0) * fps);
-  const frames = Math.max(1, Math.round((src1 - src0) * fps));
+  const head = even((src0 - p.src0) * fps);
+  const frames = Math.max(1, even((src1 - src0) * fps)); // as the cut counts them
   return { ...p, src0, src1, start: p.start + head, frames, off: (p.off ?? 0) + head, finished: undefined, runs: [[0, Math.max(0, p.start + head), frames, false]] };
 }
 
@@ -154,87 +144,58 @@ const partAt = (pieces: LivePiece[], was: number, f: number) => {
 
 // ---- a person's timing of camera moves and captions ----
 
-/** Where a move asked for at frame `at` goes: `fit_span` of src/rushes/picture/moves.py. Both run the cases of
- * tests/fixtures/put_moves.json. */
-export function fitSpan(at: number, long: number, taken: [number, number][], frames: number, least: number): [number, number] | null {
-  const free: [number, number][] = [];
-  let end = 0;
-  for (const [a, b] of [...[...taken].sort((x, y) => x[0] - y[0] || x[1] - y[1]), [frames, frames]]) {
-    if (a - end >= least) free.push([end, a]);
-    end = Math.max(end, b);
+/** Which row of `edits.json` a camera move of the review is: its kind and its take time. */
+const rowOf = (m: MoveEntry) => { const key = m.key as [string, string, number]; return { kind: String(key[0]), t: Number(key[2]) / 1000 }; };
+/** The changes of a camera move as rows of `edits.json`, on top of those that are there: `_map` of src/rushes/feedback.py. */
+function askedMoves(lay: CameraLay, pack: ReviewPack, changes: Change[]): MoveAsk[] {
+  let out = lay.asks;
+  for (const m of pack.moves ?? []) {
+    const fb = changes.find((c) => c.id === m.id && !c.action)?.fb;
+    if (!fb) continue;
+    const at = rowOf(m);
+    const now: MoveAsk = { ...(out.find((a) => sameMove(a, at)) ?? {}), ...at };
+    const { centre, scale } = (fb.params ?? {}) as { centre?: [number, number]; scale?: number };
+    if (centre) now.centre = centre;
+    if (scale !== undefined) now.scale = scale;
+    if (m.least !== undefined) {
+      const cut = fb.time === undefined ? undefined : pack.cuts.find((c) => c.out0 <= fb.time! && fb.time! < c.out1);
+      if (cut) {
+        now.time = even((cut.src0 + fb.time! - cut.out0) * 1000) / 1000;
+        if (m.long !== undefined) now.hold = m.out1 - m.out0; // it lasts as long as it is seen
+      }
+      if (fb.hold !== undefined) now.hold = fb.hold;
+    }
+    out = [...out.filter((a) => !sameMove(a, at)), now];
   }
-  const far = ([a, b]: [number, number]) => Math.abs(Math.min(Math.max(at, a), b - least) - at);
-  const [spot] = free.sort((x, y) => far(x) - far(y) || x[0] - y[0]);
-  if (!spot) return null;
-  const f0 = Math.min(Math.max(at, spot[0]), spot[1] - least);
-  return [f0, Math.min(spot[1], f0 + Math.max(long, least))];
+  return [...out].sort((a, b) => a.t - b.t);
 }
+const isMove = (id: string) => id.startsWith('move:');
 
 /** Where a caption or a camera move lands when it is dragged there: between the captions beside it, or clear of the other
- * moves. Seconds of the plan; `keeps`: all of it moves, so it stops at a neighbour instead of getting shorter, where there is room. */
+ * moves. Seconds of the plan; `keeps`: all of it moves, so it stops at a neighbour instead of getting shorter, where there
+ * is room. It is tried out with the rules the update uses, so what is shown is what comes. */
 export function lands(pack: ReviewPack, plan: LivePlan | null, id: string, to: { t0: number; t1: number }, keeps: boolean, changes: Change[]): { t0: number; t1: number } {
   const fps = pack.out_fps;
-  const f = (t: number) => Math.round(t * fps);
-  const end = f(pack.runtime);
-  const now = (e: { id: string }, t0: number, t1: number): [number, number] => {
-    const fb = e.id === id ? undefined : changes.find((c) => c.id === e.id)?.fb;
-    const at = fb?.time ?? t0;
-    return [f(at), f(at + (fb?.hold ?? t1 - t0))];
+  const now: CaptionEntry | MoveEntry | undefined = pack.captions.find((c) => c.id === id) ?? pack.moves?.find((m) => m.id === id);
+  if (!now || !plan) return to;
+  const old = changes.find((c) => c.id === id);
+  const others = changes.filter((c) => c.id !== id);
+  const spot = (t0: number, t1: number): [number, number] | null => {
+    const mine: Change = { id, label: '', fb: { ...old?.fb, time: t0, hold: t1 - t0 } };
+    if (!isMove(id)) return plan.captions?.lay ? captionAt(plan.captions, pack, [...others, mine], id) : null;
+    if (!plan.camera) return null;
+    const m = layMoves(plan.camera, askedMoves(plan.camera, pack, [...others, mine]), plan.pieces, plan.frames, rate(plan)).find((x) => x.id && (x.id === (now as MoveEntry).ref || x.id === id));
+    return m ? [m.f0, m.f1] : null;
   };
-  const long = f(to.t1) - f(to.t0);
-  let got: [number, number] | null = null;
-  const k = pack.captions.findIndex((c) => c.id === id);
-  if (k >= 0) {
-    const [gap, flash] = [plan?.captions?.gap ?? 2, plan?.captions?.flash ?? Math.ceil(fps / 2)];
-    const all = pack.captions.map((c) => now(c, c.t0, c.t1));
-    const latest = (k + 1 < all.length ? all[k + 1][1] - flash - gap : end) - long;
-    const at = keeps && latest >= (k ? all[k - 1][0] + flash + gap : 0) ? Math.min(f(to.t0), latest) : f(to.t0);
-    putCues(all, [[k, at, long]], end, gap, flash);
-    got = all[k];
-  } else {
-    const m = pack.moves?.find((x) => x.id === id);
-    if (!m?.least) return to;
-    const taken = (pack.moves ?? []).filter((x) => x.id !== id && !x.flow && x.kind !== 'dissolve').map((x) => now(x, x.out0, x.out1));
-    const least = Math.round(m.least * fps);
-    got = fitSpan(f(to.t0), long, taken, end, least);
-    const whole = got && keeps && got[1] - got[0] < long ? fitSpan(got[1] - long, long, taken, end, long) : null;
-    if (whole && whole[0] !== f(m.out0)) got = whole; // between two moves that touch it, it starts later and gets shorter
+  const long = Math.round(to.t1 * fps) - Math.round(to.t0 * fps);
+  let got = spot(to.t0, to.t1);
+  if (!got) return to;
+  if (keeps && got[1] - got[0] < long && got[1] - long >= 0) {
+    const whole = spot((got[1] - long) / fps, got[1] / fps);
+    const was = Math.round(('t0' in now ? now.t0 : now.out0) * fps);
+    if (whole && whole[1] - whole[0] === long && (!isMove(id) || whole[0] !== was)) got = whole; // between two that touch it, it starts later and gets shorter
   }
-  return got ? { t0: got[0] / fps, t1: got[1] / fps } : { t0: 0, t1: 0 };
-}
-
-/** One camera move on other frames, with what it stays on after it: `retime` of src/rushes/picture/moves.py. */
-function retimed(moves: LiveMove[], m: { id: string; least: number }, at: number | null, long: number | null, plan: Pick<LivePlan, 'pieces' | 'frames'>, flow: Set<string>): LiveMove[] {
-  const own = moves.filter((x) => x.of === m.id).sort((a, b) => a.f0 - b.f0);
-  const last = own.at(-1);
-  const stays = own.length > 1 && last!.ease === 'hold' && own[0].ease !== 'linear' ? own.pop()! : null;
-  if (!own.length) return moves;
-  const [f0, f1] = [own[0].f0, own.at(-1)!.f1];
-  const others = moves.filter((x) => x.of !== m.id);
-  const taken = others.filter((x) => !flow.has(x.of ?? '')).map((x): [number, number] => [x.f0, x.f1]);
-  const spot = fitSpan(at ?? f0, long ?? f1 - f0, taken, plan.frames, m.least);
-  if (!spot) return moves;
-  const [d0, d1] = [spot[0] - f0, spot[1] - f1];
-  let put: LiveMove[];
-  if (own.length === 1) put = [{ ...own[0], f0: spot[0], f1: spot[1] }];
-  else {
-    const top = Math.max(...own.map((x) => x.s1));
-    const peak = own.findIndex((x) => x.s1 >= top - 1e-6); // the zoom in and out keep their speed
-    const held = own[peak + 1] && own[peak + 1].s0 === own[peak + 1].s1 ? peak + 1 : -1;
-    put = own.map((x, i) => (i === held ? { ...x, f0: x.f0 + d0, f1: x.f1 + d1 } : i <= peak ? { ...x, f0: x.f0 + d0, f1: x.f1 + d0 } : { ...x, f0: x.f0 + d1, f1: x.f1 + d1 }));
-    if (held < 0 && d1 > d0) put.splice(peak + 1, 0, { ...own[peak], f0: own[peak].f1 - 1 + d0, f1: own[peak].f1 + d1, s0: top, s1: top, c0: own[peak].c1, ease: 'linear' });
-  }
-  const [a, , end] = [spot[0], 0, spot[1]];
-  let to = end;
-  if (own.length === 1 && own[0].ease !== 'hold' && own[0].s1 > 1 + 1e-6) {
-    const cut = plan.pieces.map((p) => p.at + p.frames).find((x) => x >= end) ?? plan.frames;
-    to = Math.min(cut, ...taken.map(([x]) => x).filter((x) => x >= end));
-    if (to > end) put.push({ ...(stays ?? own[0]), of: m.id, f0: end, f1: to, s0: own[0].s1, s1: own[0].s1, c0: own[0].c1, c1: own[0].c1, ease: 'hold' });
-  }
-  const slow = others.filter((x) => flow.has(x.of ?? ''));
-  const gone = slow.filter((x) => x.f0 < to && a < x.f1);
-  for (const g of gone) gone.push(...slow.filter((x) => !gone.includes(x) && (x.f1 === g.f0 || x.f0 === g.f1)));
-  return [...others.filter((x) => !gone.includes(x)), ...put].sort((x, y) => x.f0 - y.f0);
+  return { t0: got[0] / fps, t1: got[1] / fps };
 }
 
 export interface Votes { [id: string]: { action: string } | undefined }
@@ -247,13 +208,15 @@ export function changed(plan: LivePlan, pack: ReviewPack | null, changes: Change
   const gone = (id: string) => votes[id]?.action === 'reject' || changes.some((c) => c.id === id && c.action === 'reject');
   const of = (id: string) => changes.find((c) => c.id === id)?.fb;
   const touchedMove = (id: string) => gone(id) || !!of(id);
+  const later = new Set<string>();
   /** The renderer's stretches of one move of the review, with what it stays on after it. */
   const stretchesOf = (m: Listed) => {
     const [f0, f1] = [Math.round(m.out0 * fps), Math.round(m.out1 * fps)];
     return plan.moves.filter((x) => (x.f0 >= f0 && x.f1 <= f1) || (x.f0 === f1 && x.ease === 'hold' && plan.moves.some((y) => y.f1 === f1 && y.f0 >= f0 && y.ease !== 'hold' && y.s1 === x.s0)));
   };
   let base = plan.moves;
-  if ((pack.moves ?? []).some((m) => touchedMove(m.id))) {
+  const movesAsked = (pack.moves ?? []).some((m) => touchedMove(m.id));
+  if (movesAsked && !plan.camera) {
     const names = new Map<LiveMove, string>();
     for (const m of pack.moves ?? []) if (m.kind !== 'dissolve') for (const x of stretchesOf(m)) if (!names.has(x)) names.set(x, m.id);
     base = plan.moves.map((x) => ({ ...x, of: names.get(x) }));
@@ -274,13 +237,14 @@ export function changed(plan: LivePlan, pack: ReviewPack | null, changes: Change
     const long = edges ? stretch(own, ...settledEdges(pack, c, edges), fps) : own;
     pieces.push(...(words ? reworded(long, c, words, fps) : [long]));
   });
+  let cutTo: NewCut | null = null;
   const lead = plan.pieces.length ? plan.pieces[0].start - plan.pieces[0].src0 * fps : 0;
   for (const r of pack.removed) {
     if (!gone(r.id)) continue; // a rejected removal is a sentence that comes back
     if (pieces.some((p) => p.src0 <= r.src0 && r.src1 <= p.src1)) continue;
     touched = true;
     const start = Math.max(0, Math.round(r.src0 * fps + lead));
-    const frames = Math.max(1, Math.round((r.src1 - r.src0) * fps));
+    const frames = Math.max(1, even((r.src1 - r.src0) * fps));
     const back: LivePiece = { at: 0, frames, start, src0: r.src0, src1: r.src1, runs: [[0, start, frames, false]], was: null, off: 0 };
     const next = pieces.findIndex((p) => p.src0 >= r.src0);
     pieces = next < 0 ? [...pieces, back] : [...pieces.slice(0, next), back, ...pieces.slice(next)];
@@ -321,6 +285,7 @@ export function changed(plan: LivePlan, pack: ReviewPack | null, changes: Change
       }),
       captions: plan.captions && { ...plan.captions, events: plan.captions.events.flatMap(seconds) },
     };
+    cutTo = { ...played(plan.pieces, lay.pieces, fps), span, runtime: us6(lay.frames / fps) };
   }
 
   // -- everything else is found by where the plan has it, then changed where it is now
@@ -364,20 +329,18 @@ export function changed(plan: LivePlan, pack: ReviewPack | null, changes: Change
     return q ? t + (q.at - (q.off ?? 0) - plan.pieces[p].at) / fps : t;
   };
   let moves = out.moves;
-  const flow = new Set((pack.moves ?? []).filter((m) => m.flow).map((m) => m.id));
-  for (const m of pack.moves ?? []) {
-    if (gone(m.id)) moves = moves.filter((x) => x.of !== m.id);
-    const fb = of(m.id);
-    const to = fb?.params as { centre?: [number, number]; scale?: number } | undefined;
-    if (to) {
+  if (movesAsked && plan.camera) moves = cameraNow(plan, out, pack, changes, gone, cutTo, later);
+  else if (movesAsked)
+    for (const m of pack.moves ?? []) {
+      if (gone(m.id)) moves = moves.filter((x) => x.of !== m.id);
+      const to = of(m.id)?.params as { centre?: [number, number]; scale?: number } | undefined;
+      if (!to) continue;
       const wide = Math.max(1, ...moves.filter((x) => x.of === m.id).flatMap((x) => [x.s0, x.s1]));
       const k = (s: number) => (s === wide && to.scale ? to.scale : s);
       const c = (was: [number, number], s: number): [number, number] => (s === wide && to.centre ? to.centre : was);
       moves = moves.map((x) => (x.of === m.id ? { ...x, s0: k(x.s0), s1: k(x.s1), c0: c(x.c0, x.s0), c1: c(x.c1, x.s1) } : x));
     }
-    if (m.least && (fb?.time !== undefined || fb?.hold !== undefined))
-      moves = retimed(moves, { id: m.id, least: Math.round(m.least * fps) }, fb.time === undefined ? null : Math.round(shift(fb.time) * fps), fb.hold === undefined ? null : Math.round(fb.hold * fps), out, flow);
-  }
+  const layers = out.layers.map((l) => now.get(l.id)).filter((l): l is LiveLayer => !!l);
   const removedCovers = (pack.moves ?? []).filter((m) => m.id.startsWith('cover:') && gone(m.id));
   const dissolves = out.dissolves.filter(([f]) => !removedCovers.some((m) => Math.round(m.out0 * fps) <= f && f <= Math.round(m.out1 * fps)));
 
@@ -385,34 +348,24 @@ export function changed(plan: LivePlan, pack: ReviewPack | null, changes: Change
   if (captions) {
     let events = captions.events;
     const line = changes.find((c) => c.profile && 'captions.position' in c.profile)?.profile?.['captions.position'] as number | undefined;
-    for (const c of pack.captions) {
-      const [t0, t1] = [shift(c.t0), shift(c.t1)];
-      if (gone(c.id)) events = events.filter((e) => (e.t0 + e.t1) / 2 < t0 || (e.t0 + e.t1) / 2 >= t1);
-      const text = of(c.id)?.text ?? captionWithout(pack, c, changes) ?? undefined;
-      if (text === '') events = events.filter((e) => (e.t0 + e.t1) / 2 < t0 || (e.t0 + e.t1) / 2 >= t1);
-      else if (text !== undefined) events = retext(events, t0, t1, text);
-    }
-    if (changes.some((c) => c.id.startsWith('caption:') && (c.fb?.time !== undefined || c.fb?.hold !== undefined))) {
-      const cues = pack.captions.filter((c) => !gone(c.id));
-      const was = cues.map((c): [number, number] => [Math.round(shift(c.t0) * fps), Math.round(shift(c.t0) * fps) + Math.round((c.t1 - c.t0) * fps)]);
-      const now = was.map((x): [number, number] => [...x]);
-      const asked = cues.flatMap((c, k): [number, number | null, number | null][] => {
-        const fb = c.word_t0 === undefined ? undefined : of(c.id);
-        return fb?.time === undefined && fb?.hold === undefined ? [] : [[k, fb.time === undefined ? null : Math.round(shift(fb.time) * fps), fb.hold === undefined ? null : Math.round(fb.hold * fps)]];
-      });
-      // the ones that give way first, so a cue never takes in the events of the one beside it
-      const did = putCues(now, asked, out.frames, captions.gap ?? 2, captions.flash ?? Math.ceil(fps / 2));
-      const own = did.map((k) => events.filter((e) => { const mid = ((e.t0 + e.t1) / 2) * fps; return mid >= was[k][0] && mid < was[k][1]; }));
-      const all = new Set(own.flat());
-      events = [...events.filter((e) => !all.has(e)), ...did.flatMap((k, i) => putEvents(own[i], was[k], now[k], fps))];
-    }
+    let about = (e: Letter): CaptionEntry | undefined => pack.captions.find((x) => shift(x.t0) <= (e.t0 + e.t1) / 2 && (e.t0 + e.t1) / 2 < shift(x.t1));
+    const pictures = picturesNow(plan, layers, cutTo, fps);
+    if (plan.captions!.lay && (cutTo || pictures || pack.captions.some((c) => gone(c.id) || of(c.id)))) {
+      const laid = layLetters(plan.captions!, pack, changes, gone, cutTo, pictures);
+      events = laid.events;
+      laid.later.forEach((x) => later.add(x));
+      about = (e) => laid.entry.get(e);
+    } else if (!plan.captions!.lay)
+      for (const c of pack.captions) {
+        const [t0, t1] = [shift(c.t0), shift(c.t1)];
+        if (gone(c.id)) events = events.filter((e) => (e.t0 + e.t1) / 2 < t0 || (e.t0 + e.t1) / 2 >= t1);
+        const text = of(c.id)?.text ?? captionWithout(pack, c, changes) ?? undefined;
+        if (text === '') events = events.filter((e) => (e.t0 + e.t1) / 2 < t0 || (e.t0 + e.t1) / 2 >= t1);
+        else if (text !== undefined) events = retext(events, t0, t1, text);
+      }
     if (line !== undefined) {
-      const by = (t0: number, t1: number) => {
-        const c = pack.captions.find((x) => shift(x.t0) <= (t0 + t1) / 2 && (t0 + t1) / 2 < shift(x.t1));
-        return (line - (c?.placement?.baseline ?? line)) * captions!.h;
-      };
       events = events.map((e) => {
-        const dy = by(e.t0, e.t1);
+        const dy = (line - (about(e)?.placement?.baseline ?? line)) * captions!.h;
         const down = (y: number[]) => y.map((v, i) => (i === 1 || i === 3 ? v + dy : v));
         return { ...e, spans: e.spans.map((s) => (s.tags?.pos ? { ...s, tags: { ...s.tags, pos: down(s.tags.pos) as [number, number] } } : s.tags?.move ? { ...s, tags: { ...s.tags, move: down(s.tags.move) } } : s)) };
       });
@@ -424,29 +377,158 @@ export function changed(plan: LivePlan, pack: ReviewPack | null, changes: Change
   let mix = out.sound.mix;
   if (mix === 'mix_sfx.wav' && hits.length && hits.every((x) => gone(x.id))) mix = 'mix.wav';
   if (mix && beds.length && beds.every((x) => gone(x.id))) mix = 'voice_bus.wav';
-  const layers = out.layers.map((l) => now.get(l.id)).filter((l): l is LiveLayer => !!l);
-  return { ...out, layers, moves, dissolves, captions, sound: { ...out.sound, mix } };
+  if (cutTo) ({ moves, shades: out.shades } = joined(plan, { ...out, moves }));
+  return { ...out, layers, moves, dissolves, captions, sound: { ...out.sound, mix }, ...(later.size ? { later: [...later] } : {}) };
 }
 
-/** What a change does that is only heard or seen after the update, in one sentence; null when the player shows it all. */
-export function notShown(pack: ReviewPack | null, plan: LivePlan | null, changes: Change[], votes: Votes): string | null {
+/** Where the words of the plan, and those of the recording, play in a changed cut (`words_in_pieces` of timeline.py: a word
+ * that is at least half in the edit is said). */
+function played(old: LivePiece[], now: LivePiece[], fps: number): Pick<NewCut, 'word' | 'back'> {
+  const inside = (list: LivePiece[], a: number, b: number): [number, number] | null => {
+    for (const p of list) {
+      const [x, y] = [Math.max(a, p.src0), Math.min(b, p.src1, us6(p.src0 + p.frames / fps))]; // a piece has whole frames
+      if (b > a ? y - x + 1e-9 < (b - a) / 2 : !(p.src0 <= a && a < p.src1)) continue;
+      const at = us6(p.at / fps) - p.src0;
+      return [us6(at + x), us6(at + Math.max(x, y))];
+    }
+    return null;
+  };
+  return {
+    word(a, b) {
+      const k = old.findIndex((p) => ((a + b) / 2) * fps < p.at + p.frames);
+      const o = old[k];
+      if (!o) return null;
+      // a word's own time has four decimals at most: found again to the last one, it falls on the frame the step puts it on
+      const src = (t: number) => { const x = us6(o.src0 + t - us6(o.at / fps)); const own = Math.round(x * 1e4) / 1e4; return Math.abs(own - x) < 2.1e-6 ? own : x; };
+      return inside(now.filter((p) => p.was === k), src(a), src(b));
+    },
+    back: (a, b) => (inside(old, a, b) ? null : inside(now, a, b)),
+  };
+}
+
+/** The times the picture changes under the captions, where extra footage was moved or the cut changed; null: as planned. */
+function picturesNow(plan: LivePlan, layers: LiveLayer[], cut: NewCut | null, fps: number): number[] | null {
+  const pics = plan.captions?.lay?.pictures ?? [];
+  const footage = plan.layers.filter((l) => l.owner === 'broll');
+  const now = new Map(layers.map((l) => [l.id, l]));
+  const same = footage.every((l) => { const n = now.get(l.id); return n && n.out0 === l.out0 && n.out1 === l.out1; });
+  if (!pics.length || (!cut && same)) return null;
+  return pics
+    .flatMap((t) => {
+      const edges = footage.flatMap((l): [number, number | undefined][] => { const n = now.get(l.id); return [[l.out0, n?.out0], [l.out1, n?.out1]]; });
+      const own = edges.sort((a, b) => Math.abs(a[0] - t) - Math.abs(b[0] - t))[0];
+      if (own && Math.abs(own[0] - t) <= 1) return own[1] === undefined ? [] : [own[1] + t - own[0]];
+      const at = cut ? cut.span(even(t * fps), even(t * fps) + 1) : null;
+      return cut ? (at ? [at[0] / fps] : []) : [t];
+    })
+    .sort((a, b) => a - b);
+}
+
+const CLOSE = 'The close-up beside this move can still change with the update.';
+const SOFT = 'The cut beside this camera move can still be softened with the update.';
+const PATH = 'The slow camera path is planned again with the update.';
+/** The camera with the changes that wait on it, on the changed cut. */
+function cameraNow(plan: LivePlan, out: LivePlan, pack: ReviewPack, changes: Change[], gone: (id: string) => boolean, cut: NewCut | null, later: Set<string>): LiveMove[] {
+  const lay = plan.camera!;
+  const [fps, span] = [rate(plan), cut?.span];
+  const off = (pack.moves ?? []).filter((m) => gone(m.id));
+  const rows = lay.moves.filter((m) => !off.some((o) => sameMove(rowOf(o), m))).flatMap((m): Placed[] => {
+    const at = span ? span(m.f0, m.f1) : [m.f0, m.f1];
+    if (!at) return [];
+    const path = m.path?.flatMap((q) => { const f = span ? span(q[0], q[0] + 1) : [q[0]]; return f ? [[f[0], q[1], q[2], q[3]] as typeof q] : []; });
+    return [{ ...m, f0: at[0], f1: at[1], ...(m.path ? { path: path && path.length > 1 ? path : undefined } : {}) }];
+  });
+  if (off.some((m) => m.flow)) later.add(PATH);
+  const blocked = span ? lay.blocked.flatMap(([a, b]) => { const g = span(a, b); return g ? [g] : []; }) : lay.blocked;
+  const cuts = span
+    ? lay.cuts?.flatMap(([f, hidden]): NonNullable<CameraLay['cuts']> => {
+        const [g, p] = [span(f, f + 1), out.pieces.find((x) => x.at === span(f, f + 1)?.[0])];
+        return g && p ? [[g[0], hidden, us6(p.at / fps), us6((p.at + p.frames) / fps)]] : [];
+      })
+    : lay.cuts;
+  const laid = layMoves({ ...lay, moves: rows, blocked, cuts }, askedMoves(lay, pack, changes), out.pieces, out.frames, fps);
+  const names = new Map((pack.moves ?? []).map((m) => [m.ref ?? m.id, m.id]));
+  const moves = laid.flatMap((m) => segmentsOf({ ...m, id: names.get(m.id) ?? m.id }));
+  // what takes the whole plan again: a close-up without a clear step, and the short dissolve over a step at a cut
+  const step = (list: LiveMove[], f: number) => Math.abs(scaleAt(list, f) - scaleAt(list, f - 1));
+  if (laid.some((m) => m.close && [m.f0, m.f1].some((f) => f > 0 && f < out.frames && step(moves, f) < (lay.close_step ?? 0) - 1e-6))) later.add(CLOSE);
+  for (const p of out.pieces) {
+    if (!p.at || blocked.some(([a, b]) => a <= p.at && p.at <= b)) continue;
+    const [now, was] = [step(moves, p.at), step(out.moves, p.at)];
+    if (now >= 0.055 - 1e-9 !== was >= 0.055 - 1e-9) later.add(SOFT);
+  }
+  return moves;
+}
+
+/** What came back looks like the piece it joins (#1104): the view the camera has at that join is held through it, and the
+ * colours of the scene go on. */
+function joined(plan: LivePlan, now: LivePlan): Pick<LivePlan, 'moves' | 'shades'> {
+  const [moves, shades] = [[...now.moves], [...now.shades]];
+  for (const { from, n, join } of stretchesBack(plan, now)) {
+    const [x, y, w] = moveAt(now.moves, join);
+    const s = 1 / w;
+    let free = from; // where somebody put a move there, that is what shows
+    for (const [a, b] of [...now.moves.map((m): [number, number] => [m.f0, m.f1]).filter(([a, b]) => a < from + n && from < b).sort((p, q) => p[0] - q[0]), [from + n, from + n]]) {
+      const c: [number, number] = [x + w / 2, y + w / 2];
+      if (a > free && s > 1) moves.push({ f0: free, f1: Math.min(a, from + n), s0: s, s1: s, c0: c, c1: c, ease: 'hold' });
+      free = Math.max(free, b);
+    }
+    const shade = now.shades.find(([a, b]) => a <= join && join < b);
+    if (shade) shades.push([from, from + n, shade[2]]);
+  }
+  return { moves, shades };
+}
+
+/** What the changes do that is only heard or seen after the update, in short sentences; null when the player shows it all.
+ * `now`: the plan with those changes on it. */
+export function notShown(pack: ReviewPack | null, plan: LivePlan | null, changes: Change[], votes: Votes, now?: LivePlan | null): string | null {
   if (!pack || !plan) return null;
   const gone = (id: string) => votes[id]?.action === 'reject' || changes.some((c) => c.id === id && c.action === 'reject');
   const some = (list: { id: string }[]) => list.some((x) => gone(x.id)) && !list.every((x) => gone(x.id));
   const sound = pack.sound ?? [];
-  if (some(sound.filter((x) => /^(music|ambience):/.test(x.id))) || some(sound.filter((x) => x.id.startsWith('sfx:')))) return 'You hear this change after the update.';
-  if (changes.some((c) => Object.keys(c.profile ?? {}).some((k) => k !== 'captions.position'))) return 'This change shows after the update.';
-  if (changes.some((c) => c.id.startsWith('graphic:') && c.fb?.params)) return 'The new words of the card are drawn with the update.';
+  const out: string[] = [];
+  if (some(sound.filter((x) => /^(music|ambience):/.test(x.id))) || some(sound.filter((x) => x.id.startsWith('sfx:')))) out.push('You hear this change after the update.');
+  if (changes.some((c) => Object.keys(c.profile ?? {}).some((k) => k !== 'captions.position'))) out.push('This change shows after the update.');
+  if (changes.some((c) => c.id.startsWith('graphic:') && c.fb?.params)) out.push('The new words of the card are drawn with the update.');
   const cut = pack.cuts.some((c) => gone(c.id) || changes.some((x) => x.id === c.id && (x.fb?.edges || x.fb?.words))) || pack.removed.some((r) => gone(r.id));
-  if (changes.some((c) => c.fb?.words?.back)) return 'The word that comes back is in the captions after the update.';
-  if (cut && plan.sound.mix) return 'The music is laid under the new cut with the update.';
-  return null;
+  // the cut looks for quiet around the words, and leaves them room: a few frames more or less than here
+  if (pack.removed.some((r) => gone(r.id)) || changes.some((c) => c.id.startsWith('cut:') && !c.action && (c.fb?.edges || c.fb?.words))) out.push('The exact cut points are set with the update.');
+  if (changes.some((c) => c.fb?.words?.back)) out.push('The word that comes back is in the captions after the update.');
+  // the recording itself plays where the pieces beside it are finished: cut-out, skin, background blur
+  const bare = !!now && now.pieces !== plan.pieces && plan.pieces.some((p) => p.finished) && now.pieces.some((p) => !p.finished && (p.was == null || !!plan.pieces[p.was]?.finished));
+  if (bare) out.push(...plan.stand_ins.filter((x) => x.ready && PICTURE.includes(x.id)).map((x) => x.say.replace(/with the finished picture\.$/, 'with the update.')));
+  out.push(...(now?.later ?? []));
+  if (cut && plan.sound.mix) out.push('The music is laid under the new cut with the update.');
+  return out.length ? out.join(' ') : null;
 }
+const PICTURE = ['matte', 'skin', 'bokeh'];
 
 // ---- time ----
 
 /** What the changes brought in, which has no time in the plan: `n` frames that play from `from` on, at the join `at`. */
 export interface Back { at: number; from: number; n: number }
+/** The stretches that came back one by one, each with the frame whose picture it joins: a piece that was pulled longer
+ * goes on from its own edge, a sentence that was put back from the piece before it. */
+function stretchesBack(plan: LivePlan, now: LivePlan): { from: number; n: number; join: number }[] {
+  const out: { from: number; n: number; join: number }[] = [];
+  let last: number | null = null;
+  const waits: number[] = []; // at the very start there is no piece before
+  for (const p of now.pieces) {
+    if (p.was == null) {
+      if (last === null) waits.push(out.length);
+      out.push({ from: p.at, n: p.frames, join: last ?? 0 });
+      continue;
+    }
+    const off = p.off ?? 0;
+    const [a, b] = [p.at + Math.max(0, -off), p.at + Math.min(p.frames, plan.pieces[p.was].frames - off)];
+    if (b <= a) continue;
+    for (const k of waits.splice(0)) out[k].join = a;
+    if (a > p.at) out.push({ from: p.at, n: a - p.at, join: a });
+    if (b < p.at + p.frames) out.push({ from: b, n: p.at + p.frames - b, join: b - 1 });
+    last = b - 1;
+  }
+  return out;
+}
 export function broughtIn(plan: LivePlan, now: LivePlan): Back[] {
   const out: Back[] = [];
   const add = (at: number, from: number, n: number) => {

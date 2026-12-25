@@ -1655,12 +1655,34 @@ def without_moved(events: list, words: list, latest: list, cues: list[dict]) -> 
     return burned, [words[k] for k in kept], [latest[k] for k in kept]
 
 
+def moved_missing(events: list, cues: list[dict], aside: list | tuple = ()) -> list[str]:
+    """The cues a person put at another time whose line is not burned in from their start to their end. They need not
+    follow the voice, but they must be there."""
+    plain = lambda t: " ".join(str(t).replace("{", "(").replace("}", ")").replace("\\N", " ").split()).casefold()  # noqa: E731
+    errors = []
+    for c in cues:
+        if "moved" not in (c.get("flags") or []):
+            continue
+        t0, t1, want = float(c["t0"]), float(c["t1"]), plain(c["text"])
+        shown = [
+            (ev.start / 1000, ev.end / 1000) for ev in events if ev.layer == 1 and (said := plain(ev.plaintext)) and said in want
+        ]
+        at = t0
+        for a, b in sorted([*shown, *((float(a), float(b)) for a, b in aside)]):
+            if a > at + 0.08:
+                break
+            at = max(at, b)
+        if at < t1 - 0.08:
+            errors.append(f"{t0:.3f}s: the caption {want!r} is not in the picture from {at:.2f} to {t1:.2f} s")
+    return errors
+
+
 def caption_alignment_errors(
     subs, words: list, active: str, single: bool, aside: list | tuple = (), cues: list | tuple = ()
 ) -> list[str]:
     """Compare actual ASS colour runs to the edited transcript, including offsets and missing words. ``aside``: times
     ([t0, t1]) without a burned line, the words standing there as large type (captions.json ``aside``). ``cues``: the
-    cue records; those a person moved are left out (``without_moved``)."""
+    cue records; those a person moved must be there, but need not follow the voice (``without_moved``)."""
     from .captions import ONSET_BACK_S  # noqa: PLC0415
 
     colour = active.lstrip("#")
@@ -1677,6 +1699,7 @@ def caption_alignment_errors(
         latest = [min(latest[k], cut(k)) for k in burned]
         words = [(words[k][0], min(words[k][1], cut(k)), words[k][2]) for k in burned]
     if any("moved" in (c.get("flags") or []) for c in cues) and all("word_t0" in c for c in cues):
+        errors += moved_missing(list(subs), list(cues), aside)
         subs, words, latest = without_moved(list(subs), list(words), latest, list(cues))
     lit_before = None  # (its end, its words) of the event before, when it had a lit word
     for ev in subs:

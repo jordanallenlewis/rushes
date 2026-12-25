@@ -714,7 +714,7 @@ class Reading:
     chain_s: float = 0.5  # a gap shorter than this closes to gap_frames (back-to-back cues)
     max_late_s: float = 0.25  # a cue never starts more than this after its first word
     restart_frames: frozenset[int] = frozenset()  # the visible copy must cover the first attempt
-    moved: tuple[tuple[int, int | None, int | None], ...] = ()  # (cue, frames after its first word, length) set by a person
+    moved: tuple[tuple[int, int | None, int | None], ...] = ()  # (cue, first frame, length) set by a person
 
     def allowed_delay(self, start: int) -> int:
         return 0 if start in self.restart_frames else max(0, math.floor(self.max_late_s * self.fps + 1e-6))
@@ -1238,7 +1238,7 @@ def cue_frames(
             nxt = p[0]
     if pictures and r.max_late_s > 0:
         align_to_pictures(fs, [fr(c[0][0]) for c in chunks], [fr(t) for t in pictures], r)
-    asked = [(k, None if by is None else fr(chunks[k][0][0]) + by, long) for k, by, long in r.moved if k < len(chunks)]
+    asked = [x for x in r.moved if x[0] < len(chunks)]
     by_hand = put_cues(fs, asked, rt if rt is not None else max([1, *(f1 for _, f1 in fs)]) + round(r.max_s * fps), g, flash_f)
     out = []
     for k, ((f0, f1), c) in enumerate(zip(fs, chunks)):
@@ -1251,19 +1251,26 @@ def cue_frames(
 def put_cues(
     fs: list[list[int]], asked: Sequence[tuple[int, int | None, int | None]], end: int, gap: int, flash: int
 ) -> set[int]:
-    """Put each ``(cue, first frame, length)`` a person asked for in place (``fs``: ``[f0, f1]`` frames, changed here;
-    None keeps what the rules gave). The cue stays between its neighbours, which give way down to a flash; the studio's
-    ``putCue`` (ui/src/lib/letters.ts) does the same, and both run the cases of tests/fixtures/put_cues.json. Returns the
-    cues whose time changed."""
+    """Put each ``(cue, first frame, length)`` a person asked for in place. ``fs``: ``[f0, f1]`` frames as the rules gave
+    them, changed here; None keeps what the rules gave. All that was ever asked is laid on the rules' own times, so the
+    result does not depend on the order it was asked in. A cue stays between its neighbours, which give way down to a
+    flash; one that is moved away itself leaves its place free. ``putCues`` in ui/src/lib/captionRules.ts does the same, and
+    both run the cases of tests/fixtures/put_cues.json. Returns the cues whose time changed."""
     changed: set[int] = set()
+    want = {}
     for k, at, long in sorted(asked):
+        f0 = fs[k][0] if at is None else at
+        want[k] = (f0, max(flash, fs[k][1] - fs[k][0] if long is None else long))
+    # the latest each cue can end, so that all after it still have a flash
+    last = [f1 if k not in want else max(f1, sum(want[k])) for k, (_f0, f1) in enumerate(fs)]
+    for k in range(len(fs) - 1, -1, -1):
+        last[k] = min(last[k], last[k + 1] - flash - gap if k + 1 < len(fs) else end)
+    for k, (at, n) in want.items():
         lo = fs[k - 1][0] + flash + gap if k else 0
-        hi = fs[k + 1][1] - flash - gap if k + 1 < len(fs) else end
+        hi = last[k + 1] - flash - gap if k + 1 < len(fs) else end
         if hi - lo < flash:
             continue
-        f0, f1 = fs[k]
-        n = max(flash, f1 - f0 if long is None else long)
-        f0 = min(max(f0 if at is None else at, lo), hi - flash)
+        f0 = min(max(at, lo), hi - flash)
         f1 = min(f0 + n, hi)
         fs[k][:] = [f0, f1]
         changed.add(k)
@@ -1274,6 +1281,55 @@ def put_cues(
             fs[k + 1][0] = f1 + gap
             changed.add(k + 1)
     return changed
+
+
+def word_steps(said: Sequence[tuple[int, int]], f0: int, f1: int) -> list[tuple[int, int, int]]:
+    """``(word, from, to)`` frames of a cue on ``f0 .. f1`` that shows one word at a time (``captions.show = word``);
+    ``said``: the first frame and the end of every word. A frame is reserved per word; the last ones share the final frame
+    of a cue shorter than that."""
+    n = len(said)
+    edges = [f0, *(min(max(a, f0), f1) for a, _ in said[1:]), f1]
+    for i in range(1, n):
+        latest = f1 - (n - i) if n <= f1 - f0 else max(f0, f1 - 1)
+        edges[i] = min(max(edges[i], edges[i - 1] + 1), latest)
+    return [(i, edges[i], edges[i + 1]) for i in range(n)]
+
+
+def lit_steps(
+    said: Sequence[tuple[int, int]], f0: int, f1: int, moved: bool = False
+) -> tuple[list[tuple[int, int, int]], dict[int, int]]:
+    """``(word, from, to)`` frames of a cue on ``f0 .. f1`` whose spoken word is lit (word -1: none is), and the words that
+    share the light of another. The whole line is on screen from ``f0`` to ``f1`` whatever its words do: a cue a person put
+    (``moved``) before its first word is drawn unlit, one put after its words does not run through those that are over.
+    ``litSteps`` in ui/src/lib/captionRules.ts does the same (tests/fixtures/player_rules.json)."""
+    at = lambda f: min(max(f, f0), f1)  # noqa: E731
+    edges = [f0, *(at(a) for a, _ in said[1:]), f1]
+    states: list[tuple[int, int, int]] = []
+    # Zero-duration tokens from a cut may share an instant. Give that group one frame
+    # together so a burst of ties cannot push the following spoken word late.
+    tied: dict[int, int] = {}
+    cursor = f0
+    for i, (a, b) in enumerate(said):
+        if i in tied:
+            continue
+        start = max(cursor, at(a))
+        if start >= f1:
+            break
+        if moved and i + 1 < len(said) and said[i + 1][0] <= f0:
+            continue
+        j = i + 1
+        while j < len(said) and at(said[j][0]) == start and at(said[j][1]) == start and at(b) == start:
+            tied[j] = i
+            j += 1
+        # the light stays on its word until the next one starts, or until the cue goes: it never blinks out
+        stop = max(start + 1, edges[j])
+        if cursor < start:
+            states.append((-1, cursor, start))
+        states.append((i, start, stop))
+        cursor = stop
+    if not states and f1 > f0:
+        states.append((-1, f0, f1))
+    return states, tied
 
 
 def cue_times(
@@ -1379,16 +1435,23 @@ def cue_records(
     spans: list[tuple] | None = None,
     accent: dict | None = None,
     pictures: Sequence[float] = (),
+    asked: Sequence[tuple[list[list], dict | None]] = (),
 ) -> list[dict]:
     """One record per cue for ``captions.json``: output ``t0``/``t1``, the shown ``text`` (rows joined by a newline),
     ``word_t0`` (the first word's output start, for qa's lateness check) and ``w0``/``w1``, the first and last source
     word (``words.json`` ``i``), which the review pack anchors on; ``flags`` (``fast``, ``late``, ``short``) when a
     reading rule could not be met. ``spans`` (from ``apply_overrides``) gives each chunk its source words when
     overrides changed the chunks. ``accent`` (the ``[captions]`` keys) adds ``accents``, the cue's words that
-    ``captions.accent_numbers`` / ``accent_words`` paint, when there are any."""
+    ``captions.accent_numbers`` / ``accent_words`` paint, when there are any. ``asked``: each cue as it was planned and what
+    a person asked of it (``apply_overrides``). From it come ``said_t0``, when the first word is said that a new text leaves
+    out, ``row``, the ``t`` the change is written under when that is another word's, and ``long``, the length (s) the cue
+    would have with room for it, when it shows for another."""
     spans = spans if spans is not None else chunk_spans(chunks, src_idx)
     out = []
-    for c, (t0, t1, flags), (w0, w1) in zip(chunks, cue_times(chunks, rules, runtime, pictures), spans):
+    free = cue_times(chunks, replace(rules, moved=()), runtime, pictures) if rules.moved else []
+    holds = {k: long / rules.fps for k, _, long in rules.moved if long is not None}
+    times = cue_times(chunks, rules, runtime, pictures)
+    for k, (c, (t0, t1, flags), (w0, w1)) in enumerate(zip(chunks, times, spans)):
         rows = split_lines(c, int(max_chars), int(lines))
         rec = {
             "t0": t0,
@@ -1403,7 +1466,110 @@ def cue_records(
         marks = accent_marks([x for ln in rows for x in ln], accent) if accent else set()
         if marks:
             rec["accents"] = sorted(marks)
+        if k < len(asked):
+            planned, ask = asked[k]
+            if planned[0][0] != c[0][0]:
+                rec["said_t0"] = planned[0][0]
+            if ask:
+                rec["row"] = ask["row"]
+        if free and abs((long := holds.get(k, free[k][1] - free[k][0])) - (t1 - t0)) > 0.5 / rules.fps:
+            rec["long"] = round(long, 3)
         out.append(rec)
+    return out
+
+
+def moved_cues(planned: Sequence[list[list]], asks: Sequence[dict | None], fps: float) -> tuple:
+    """``Reading.moved`` for what a person asked of the cues as they were planned: a start counts from the first word that
+    was planned, also when a new text leaves that word out; a hidden cue takes no place."""
+    out, k = [], 0
+    for c, a in zip(planned, asks):
+        if a and a.get("hide"):
+            continue
+        if a and ("shift" in a or "hold" in a):
+            at = round((float(c[0][0]) + float(a["shift"])) * fps) if "shift" in a else None
+            out.append((k, at, round(float(a["hold"]) * fps) if "hold" in a else None))
+        k += 1
+    return tuple(out)
+
+
+def laid_cues(
+    planned: Sequence[list[list]],
+    spans: Sequence[tuple],
+    asks: Sequence[dict | None],
+    words: list[dict],
+    C: dict,
+    placed: list[dict] | None = None,
+) -> list[dict]:
+    """The cues as they were planned, before what a person asked of them, and what that is: the studio lays a new change on
+    the same data by the same rules (ui/src/lib/captionRules.ts). ``src`` / ``to``: the take times of the first and last
+    word; ``rows``: how many words stand in each row; ``marks``: the words in the accent colour."""
+    start = {int(w.get("i", k)): float(w["t0"]) for k, w in enumerate(words)}
+    marked = highlight_mode(C) in ("keywords", "both")
+    out, k = [], 0
+    for c, (w0, w1), a in zip(planned, spans, asks):
+        shown = not (a and a.get("hide"))
+        wrap = (placed[k].get("wrap") if shown and placed and k < len(placed) else None) or int(C["max_chars"])
+        k += shown
+        rows = [len(r) for r in split_lines(c, wrap, int(C["lines"]))]
+        out.append(
+            {"src": start.get(w0), "to": start.get(w1), "w": [w0, w1], "words": [list(w[:3]) for w in c]}
+            | ({"rows": rows} if len(rows) > 1 else {})
+            | ({"wrap": wrap} if wrap != int(C["max_chars"]) else {})
+            | ({"marks": sorted(marks)} if marked and (marks := accent_marks(c, C)) else {})
+            | ({"ask": {n: v for n, v in a.items() if n != "row"}} if a else {})
+        )
+    return out
+
+
+def left_cues(
+    words: list[dict],
+    sentences: Sequence[dict],
+    shown: set[int],
+    edl: dict,
+    C: dict,
+    rules: Reading,
+    lang: str = "en",
+    listed: Sequence[str] = (),
+    seen: Sequence[str] = (),
+    overrides: Sequence[dict] = (),
+    narrow: Callable[[str], int | None] = lambda _text: None,
+) -> list[dict]:
+    """The captions every sentence that is out of the edit would have, for the studio to show when it is brought back
+    (#1104): ``{sid, src0, src1, cues}``, the words of the cues in take time. They are made as the edit's own are.
+    ``overrides``: what a person set on them before. ``narrow``: how much a line is squeezed to fit (``squeeze``)."""
+    by_i = {int(w.get("i", k)): w for k, w in enumerate(words)}
+    tidy = "caption_dropped_words" in edl or "trimmed_words" in edl  # the cut takes fillers out, or writes none
+    out = []
+    for s in sentences:
+        if "w0" not in s or any(i in shown for i in range(int(s["w0"]), int(s["w1"]) + 1)):
+            continue
+        own = [i for i in range(int(s["w0"]), int(s["w1"]) + 1) if i in by_i and not by_i[i].get("unheard")]
+        own = [i for i in own if not tidy or not trims_mod.is_filler(by_i[i]["w"], lang)]
+        if not own:
+            continue
+        ow = [[float(by_i[i]["t0"]), float(by_i[i]["t1"]), str(by_i[i]["w"])] for i in own]
+        last = ow[-1][2]
+        correct(ow, own, listed, seen)
+        _punctuate(ow)
+        if ow[-1][2] == last + ".":  # it is not the end of the video
+            ow[-1][2] = last
+        if lang == "en":
+            settle_capitals(ow, (), [*listed, *seen])
+            remove_pause_commas(ow)
+        chunks = chunk_words(ow, int(C["max_chars"]), int(C["lines"]), replace(rules, restart_frames=frozenset(), moved=()))
+        spans, asks = chunk_spans(chunks, own), []
+        apply_overrides(chunks, own, words, list(overrides), spans=spans, asks=asks)  # set before it went out
+        out.append(
+            {
+                "sid": int(s["id"]),
+                "src0": float(s["t0"]),
+                "src1": float(s["t1"]),
+                "cues": [
+                    cue | ({"narrow": n} if (n := narrow(_txt(c))) else {})
+                    for cue, c in zip(laid_cues(chunks, spans, asks, words, C), chunks)
+                ],
+            }
+        )
     return out
 
 
@@ -1500,18 +1666,24 @@ def apply_overrides(
     legacy_src_idx: list[int] | None = None,
     spans: list[tuple] | None = None,
     legacy_spans: list[tuple] | None = None,
-    timed: list[tuple[int, dict]] | None = None,
+    asks: list[dict | None] | None = None,
+    gone: Collection[int] = (),
 ) -> tuple[list[list[list]], list[tuple]]:
     """edits.json ``captions`` (``{t, text?, hide?}``) applied to the chunks. An override matches the cue whose first
     source word starts at take time ``t`` (to the millisecond, as the review pack's caption ``src``). ``hide`` drops
     the cue; ``text`` replaces its words, so the ASS, SRT/VTT, the lint and the cue list agree. The cue keeps its source span (``w0``/``w1``): its review-pack id
     stays, its rev changes. ``legacy_src_idx`` accepts overrides saved before trimmed words were removed from source
     ranges; the corrected anchor always wins. Words the text only leaves out go, and the others keep their times; with
-    another number of words they are spread evenly over the cue's span. ``timed`` takes the cues with a ``shift`` or a ``hold``
-    (their place in the list, and the override): their words keep their times. Returns the chunks and their spans (for ``cue_records``)."""
+    another number of words they are spread evenly over the cue's span. An override whose first word is out of the edit goes
+    to the cue that shows the rest of its words (``caption_edits.whose``), and its text loses what it says for the source
+    words ``gone``. ``asks`` takes, for every chunk given, what is asked of it (``text``, ``hide``, ``shift``, ``hold``, and
+    ``row``, the ``t`` it is written under) or None. Returns the chunks and their spans (for ``cue_records``)."""
     spans = spans if spans is not None else chunk_spans(chunks, src_idx)
     if not overrides:
+        if asks is not None:
+            asks.extend([None] * len(chunks))
         return chunks, spans
+    from ..caption_edits import text_left, whose  # noqa: PLC0415
     from ..review_pack import ms  # noqa: PLC0415
 
     start = {int(w.get("i", k)): ms(float(w["t0"])) for k, w in enumerate(words)}
@@ -1524,16 +1696,35 @@ def apply_overrides(
         else [(None, None)] * len(chunks)
     )
     corrected_t = {start[sp[0]] for sp in spans if sp[0] in start}
-    out_c, out_s = [], []
-    for c, sp, old_sp in zip(chunks, spans, legacy_spans):
+    found: list[dict | None] = []
+    for sp, old_sp in zip(spans, legacy_spans):
         o = by_t.get(start.get(sp[0])) if sp[0] is not None else None
         old_t = start.get(old_sp[0]) if old_sp[0] is not None else None
         if o is None and old_t not in corrected_t:
             o = by_t.get(old_t)
-        if o is not None and o.get("hide"):
+        found.append(o)
+    said = sorted((int(w.get("i", k)), ms(float(w["t0"])), str(w["w"])) for k, w in enumerate(words) if not w.get("unheard"))
+    out_c, out_s = [], []
+    for c, sp, o in zip(chunks, spans, whose(spans, start, overrides, found)):
+        if o is None:
+            if asks is not None:
+                asks.append(None)
+            out_c.append(c)
+            out_s.append(sp)
             continue
-        if o is not None and o.get("text"):
-            toks = str(o["text"]).split()
+        text = str(o.get("text") or "")
+        if text and o.get("to") is not None:
+            own = [(i, w) for i, t, w in said if ms(float(o["t"])) <= t <= ms(float(o["to"]))]
+            if out := {k for k, (i, _) in enumerate(own) if i in gone}:
+                text = text_left(text, [w for _, w in own], out)
+        if asks is not None:
+            asks.append(
+                {k: o[k] for k in ("hide", "shift", "hold") if k in o} | ({"text": text} if text else {}) | {"row": float(o["t"])}
+            )
+        if o.get("hide"):
+            continue
+        if text:
+            toks = text.split()
             if len(toks) == len(c):
                 c = [[w[0], w[1], tok] for w, tok in zip(c, toks)]
             elif (kept := _words_left(toks, [str(w[2]) for w in c])) is not None:
@@ -1545,8 +1736,6 @@ def apply_overrides(
                     [round(a + i * d, 3), round(a + (i + 1) * d, 3) if i + 1 < len(toks) else b, tok]
                     for i, tok in enumerate(toks)
                 ]
-        if timed is not None and o is not None and ("shift" in o or "hold" in o):
-            timed.append((len(out_c), o))
         out_c.append(c)
         out_s.append(sp)
     return out_c, out_s
@@ -1977,6 +2166,21 @@ def active_colour(brand: dict) -> str:
     return max(options, key=score)
 
 
+def line_colours(C: dict, B: dict) -> tuple[str, str, str]:
+    """The colours of a running caption: the spoken word, a keyword, the rest."""
+    mark = B.get("accent_color") or EMPHASIS_ACCENT
+    if highlight_mode(C) == "both":  # keywords take a second colour so the active word stays the one that stands out
+        mark = C.get("keyword_colour") or keyword_tint(mark)
+    return active_colour(B), mark, B.get("text_color") or "#FFFFFF"
+
+
+def squeeze(width: float, W: int, H: int, x: int, outline: float) -> int | None:
+    """How narrow (percent) a one-row line of this width is set to fit the picture; None when it fits. Room is left for
+    the vertical platforms' buttons."""
+    room = min(W * (0.8 if H > W else 0.68), 2 * min(x, W - x)) - 2 * outline
+    return max(1, math.floor(100 * room / width)) if width > room else None
+
+
 def keyword_tint(active_hex: str) -> str:
     """The default ``captions.keyword_colour`` beside an active word in ``active_hex``: the opposite hue, kept light
     (lightness 0.75-0.85, never white) so it reads on the dark outline and never looks like the active word."""
@@ -2060,11 +2264,9 @@ def build_subs(
             size = fitted_size(max(row_width(C, B, r, fs) for r in rows), text_w, fs)
             tags += f"\\fs{size}" if size < fs else ""
         elif measure and not word_mode:
-            # Fixed for every state, including pauses. Reserve room for vertical platform buttons.
-            room = min(W * (0.8 if H > W else 0.68), 2 * min(x, W - x)) - 2 * st.outline
-            width = measure(_txt(content), fs)
-            if width > room:
-                tags += f"\\fscx{max(1, math.floor(100 * room / width))}"
+            # Fixed for every state, including pauses.
+            if narrow := squeeze(measure(_txt(content), fs), W, H, x, st.outline):
+                tags += f"\\fscx{narrow}"
         return f"{{\\an2\\pos({x},{y}){tags}}}", "CapHalo" if glow else "Cap"
 
     def enter(pos: str, fade_out: int = 0, fade_in: int = 0) -> str:
@@ -2083,12 +2285,7 @@ def build_subs(
     ass_c = lambda h: f"&H00{h[4:6]}{h[2:4]}{h[0:2]}&"  # noqa: E731  (ASS colours are BGR)
     mode = highlight_mode(C)
     still = mode in ("keywords", "none")  # the line does not change while it is spoken
-    mark_hex = B.get("accent_color") or EMPHASIS_ACCENT
-    acc_ass = ass_c(active_colour(B).lstrip("#"))
-    mark_ass = ass_c(mark_hex.lstrip("#"))
-    if mode == "both":  # keywords take a second colour so the active word stays the one that stands out
-        mark_ass = ass_c((C.get("keyword_colour") or keyword_tint(mark_hex)).lstrip("#"))
-    txt_ass = ass_c((B.get("text_color") or "#FFFFFF").lstrip("#"))
+    acc_ass, mark_ass, txt_ass = (ass_c(c.lstrip("#")) for c in line_colours(C, B))
     esc = lambda s: s.replace("{", "(").replace("}", ")").replace("\\", "/")
     scrim = lambda k: float((placed[k].get("scrim") or 0.0) if placed and k < len(placed) else 0.0)  # noqa: E731
     whole = lambda k: scrim(k) > 0 and placed[k].get("scrim_t0") is None  # noqa: E731  (a scrim that spans its whole cue)
@@ -2152,41 +2349,9 @@ def build_subs(
         change = f1
         if ci in tails:
             f1 = tails[ci][1]
-        at_f = lambda t: min(max(round(t * rules.fps), f0), f1)  # noqa: E731,B023  (word edges inside the cue's frames)
-        edges = [f0, *(at_f(w[0]) for w in flat[1:]), f1]
-        if word_mode:
-            # Reserve a frame per word within the cue. Share the final frame if the cue is shorter.
-            for i in range(1, len(flat)):
-                latest = f1 - (len(flat) - i) if len(flat) <= f1 - f0 else max(f0, f1 - 1)
-                edges[i] = min(max(edges[i], edges[i - 1] + 1), latest)
+        said = [(round(w[0] * rules.fps), round(w[1] * rules.fps)) for w in flat]
+        states, tied = (word_steps(said, f0, f1), {}) if word_mode else lit_steps(said, f0, f1, moved)
         pending = []
-        states = []
-        tied = {}
-        if word_mode:
-            states = [(i, edges[i], edges[i + 1]) for i in range(len(flat))]
-        else:
-            # Zero-duration tokens from a cut may share an instant. Give that group one frame
-            # together so a burst of ties cannot push the following spoken word late.
-            cursor = f0
-            said = [round(w[0] * rules.fps) for w in flat]
-            for i, w in enumerate(flat):
-                if i in tied:
-                    continue
-                start = max(cursor, at_f(w[0]))
-                if start >= f1:
-                    break
-                if moved and i + 1 < len(flat) and said[i + 1] <= f0:
-                    continue  # a line put after its words does not run through those that are over
-                j = i + 1
-                while j < len(flat) and at_f(flat[j][0]) == start and at_f(flat[j][1]) == start and at_f(w[1]) == start:
-                    tied[j] = i
-                    j += 1
-                # the light stays on its word until the next one starts, or until the cue goes: it never blinks out
-                stop = max(start + 1, edges[j])
-                if cursor < start:
-                    states.append((-1, cursor, start))
-                states.append((i, start, stop))
-                cursor = stop
         for i, s0, s1 in states:
             if word_mode:
                 one = esc(flat[i][2])
@@ -2768,7 +2933,7 @@ def _emphasis_captions(
     "captions",
     pins=["captions"],
     edits=("captions", "keep"),
-    version=7,
+    version=8,
     key_values=lambda ctx, values: {**names_key(ctx, values), "keep": sorted(ctx.edits().get("keep") or [])},
     reads=[
         *("captions", "transcribe.language", "brand_values", "render.width", "render.height", "platforms"),
@@ -2877,7 +3042,9 @@ def captions(ctx: Ctx) -> None:
     write_caption_words([word for chunk in chunks for word in chunk])
     if highlight_mode(C) in ("spoken", "both") and ctx.w("voice.wav").exists():
         _highlight_onsets(ow, pieces, ctx.w("voice.wav"))
-    timed: list[tuple[int, dict]] = []
+    asks: list[dict | None] = []
+    planned, planned_spans = chunks, spans
+    heard = set(src_idx) | {int(i) for i in edl.get("caption_dropped_words") or []}  # said in the edit, written or not
     chunks, spans = apply_overrides(
         chunks,
         src_idx,
@@ -2886,10 +3053,10 @@ def captions(ctx: Ctx) -> None:
         legacy_src_idx=legacy_src_idx,
         spans=spans,
         legacy_spans=legacy_spans,
-        timed=timed,
+        asks=asks,
+        gone={int(w.get("i", k)) for k, w in enumerate(words)} - heard,
     )
-    in_frames = lambda o, key: round(float(o[key]) * rules.fps) if key in o else None  # noqa: E731
-    rules = replace(rules, moved=tuple((k, in_frames(o, "shift"), in_frames(o, "hold")) for k, o in timed))
+    rules = replace(rules, moved=moved_cues(planned, asks, fps))
     pictures = picture_changes(bspans)  # a cue never shows a sliver over the B-roll before or after its own
     frs = cue_frames(chunks, rules, runtime, pictures)
     times = cue_times(chunks, rules, runtime, pictures)
@@ -2935,7 +3102,8 @@ def captions(ctx: Ctx) -> None:
                 lead, tail = _span_fades(bspans, w0, w1)
                 p["scrim_fade"] = [lead, tail]
     subs = build_subs(chunks, cfg, W, H, placed, rules, runtime, pictures=pictures)
-    aside = step_aside(subs, spans, frs, _large_words(ctx), fps)
+    large = _large_words(ctx)
+    aside = step_aside(subs, spans, frs, large, fps)
     subs.save(str(ctx.w("captions.ass")))
     plain = pysubs2.SSAFile()
     for ci, c in enumerate(chunks):
@@ -2971,6 +3139,13 @@ def captions(ctx: Ctx) -> None:
             check_cps=False,
         )
     ]
+    fs = int(round(H * C["size"]))
+
+    def narrow(text: str) -> int | None:
+        one = measure is not None and int(C["lines"]) == 1 and str(C.get("show") or "cue") != "word"
+        said = display_case([[[0, 0, text]]], C)[0][0][2]
+        return squeeze(measure(said, fs), W, H, W // 2, subs.styles["Cap"].outline) if one else None
+
     ends = sum(bare(c[-1][2]) in DANGLING and not _ends_sentence(c[-1][2]) for c in chunks[:-1])
     write_artifact(
         ctx.w("captions.json"),
@@ -2992,7 +3167,16 @@ def captions(ctx: Ctx) -> None:
                 spans=spans,
                 accent=C if highlight_mode(C) in ("keywords", "both") else None,
                 pictures=pictures,
+                asked=[(c, a) for c, a in zip(planned, asks) if not (a or {}).get("hide")],
             ),
+            "lay": {
+                "runtime": runtime,
+                "restarts": sorted(rules.restart_frames),
+                "pictures": list(pictures),
+                "cues": laid_cues(planned, planned_spans, asks, words, C, placed),
+                "left": left_cues(words, sents, set(src_idx), edl, C, rules, lang, listed, seen, ov, narrow),
+                **({"large": [{k: g[k] for k in ("w0", "w1", "f0", "f1")} for g in large]} if large else {}),
+            },
             "reading": {k: v for k, v in asdict(rules).items() if k not in ("restart_frames", "moved")},
             "fast": sum("fast" in f for *_, f in times),
             "late": sum("late" in f for *_, f in times),

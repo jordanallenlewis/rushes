@@ -66,6 +66,7 @@
           "hold": {
             "type": "number",
             "exclusiveMinimum": 0,
+            "maximum": 86400,
             "description": "the move's length in seconds, set in review"
           }
         },

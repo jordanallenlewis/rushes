@@ -132,6 +132,20 @@
             "minimum": 0,
             "description": "Output start of the cue's first word (qa measures lateness against it)."
           },
+          "said_t0": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Output start of the first word that is said, when a text set in review leaves that word out: a time set in review counts from it."
+          },
+          "row": {
+            "type": "number",
+            "description": "The t of the edits.json captions entry this cue follows."
+          },
+          "long": {
+            "type": "number",
+            "minimum": 0,
+            "description": "How long (s) the cue would show with room for it, when a cue a person moved leaves it less, or gave it more."
+          },
           "accents": {
             "type": "array",
             "items": {
@@ -142,6 +156,18 @@
           }
         },
         "additionalProperties": false
+      }
+    },
+    "lay": {
+      "type": "object",
+      "description": "What the cues were laid out from, for the studio to lay a change on by the same rules: runtime, restarts (frames), pictures (output times the picture changes), cues (every cue as it was planned: src and to, the take times of its first and last word; words as [t0, t1, text] in output time; rows, wrap, marks; ask, what a person set) and left (the cues of every sentence that is out of the edit: sid, src0, src1, cues with words in take time).",
+      "required": ["runtime", "cues", "left"],
+      "properties": {
+        "runtime": {"type": ["number", "null"]},
+        "restarts": {"type": "array", "items": {"type": "integer"}},
+        "pictures": {"type": "array", "items": {"type": "number"}},
+        "cues": {"type": "array", "items": {"type": "object", "required": ["src", "to", "words"]}},
+        "left": {"type": "array", "items": {"type": "object", "required": ["sid", "src0", "src1", "cues"]}}
       }
     },
     "reading": {

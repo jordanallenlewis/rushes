@@ -1,5 +1,5 @@
 {
- "about": "rushes.stages.captions.put_cues and putCues in ui/src/lib/letters.ts: cues [first, end), asked [cue, first frame or null, length or null].",
+ "about": "rushes.stages.captions.put_cues and putCues in ui/src/lib/captionRules.ts: cues [first, end), asked [cue, first frame or null, length or null].",
  "cases": [
   {
    "why": "later, the one after it gives way",
@@ -272,6 +272,220 @@
     [
      70,
      108
+    ]
+   ],
+   "changed": [
+    0,
+    1,
+    2
+   ]
+  },
+  {
+   "why": "two at once: the first into the room the second leaves",
+   "cues": [
+    [
+     0,
+     40
+    ],
+    [
+     42,
+     80
+    ],
+    [
+     82,
+     120
+    ]
+   ],
+   "asked": [
+    [
+     0,
+     60,
+     null
+    ],
+    [
+     1,
+     150,
+     null
+    ]
+   ],
+   "end": 300,
+   "gap": 2,
+   "flash": 15,
+   "to": [
+    [
+     60,
+     86
+    ],
+    [
+     88,
+     103
+    ],
+    [
+     105,
+     120
+    ]
+   ],
+   "changed": [
+    0,
+    1,
+    2
+   ]
+  },
+  {
+   "why": "in any order they are asked for",
+   "cues": [
+    [
+     0,
+     40
+    ],
+    [
+     42,
+     80
+    ],
+    [
+     82,
+     120
+    ]
+   ],
+   "asked": [
+    [
+     2,
+     30,
+     null
+    ],
+    [
+     1,
+     20,
+     30
+    ]
+   ],
+   "end": 300,
+   "gap": 2,
+   "flash": 15,
+   "to": [
+    [
+     0,
+     18
+    ],
+    [
+     20,
+     35
+    ],
+    [
+     37,
+     75
+    ]
+   ],
+   "changed": [
+    0,
+    1,
+    2
+   ]
+  },
+  {
+   "why": "all past the end: each keeps a flash",
+   "cues": [
+    [
+     0,
+     40
+    ],
+    [
+     42,
+     80
+    ],
+    [
+     82,
+     120
+    ]
+   ],
+   "asked": [
+    [
+     0,
+     400,
+     null
+    ],
+    [
+     1,
+     400,
+     null
+    ],
+    [
+     2,
+     400,
+     null
+    ]
+   ],
+   "end": 300,
+   "gap": 2,
+   "flash": 15,
+   "to": [
+    [
+     251,
+     266
+    ],
+    [
+     268,
+     283
+    ],
+    [
+     285,
+     300
+    ]
+   ],
+   "changed": [
+    0,
+    1,
+    2
+   ]
+  },
+  {
+   "why": "all at the start: each keeps a flash",
+   "cues": [
+    [
+     0,
+     40
+    ],
+    [
+     42,
+     80
+    ],
+    [
+     82,
+     120
+    ]
+   ],
+   "asked": [
+    [
+     0,
+     0,
+     null
+    ],
+    [
+     1,
+     0,
+     null
+    ],
+    [
+     2,
+     0,
+     null
+    ]
+   ],
+   "end": 300,
+   "gap": 2,
+   "flash": 15,
+   "to": [
+    [
+     0,
+     15
+    ],
+    [
+     17,
+     32
+    ],
+    [
+     34,
+     72
     ]
    ],
    "changed": [

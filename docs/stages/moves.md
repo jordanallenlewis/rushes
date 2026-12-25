@@ -202,7 +202,9 @@ are part of the program: no setting counts these words as a bar.
   `hold`; the studio's camera track writes them). The move keeps its id. It stays clear of the other moves and of screen
   pieces, and the flow it lands on gives way. A move that ends zoomed in inside a shot stays there until the next cut or
   move (`hold_to`). `least` in `work/moves.json` marks the moves this can be done to, with the fewest frames they take: a
-  cut cover, a dissolve, a close-up, the flow and screen reframes keep their time.
+  cut cover, a dissolve, a close-up, the flow and screen reframes keep their time. Everything asked for is laid on the
+  moves as they were planned (`lay` in `work/moves.json`), so the place a move was taken from is free again. A setting
+  whose move is not planned any more after a recut is named in `warnings`.
 - Review decisions apply to screen reframes too (#469). Each hold and pan is a `move:` id of kind `screen-reframe` in
   the review pack; an edits.json `moves` veto (`rushes feedback apply` of a reject) leaves the view that move shows
   out (the source shows as recorded; a pan into it or out of it still eases), and a framing (`centre`, `scale`) gives
