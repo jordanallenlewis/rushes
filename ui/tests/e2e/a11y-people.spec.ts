@@ -100,6 +100,8 @@ async function tabTo(page: Page, to: Locator, most = 80): Promise<void> {
   }
   throw new Error(`Tab does not reach ${to}`);
 }
+/** Whatever a frame or two later still does something to the focus has done it. */
+const frames = (page: Page) => page.evaluate(() => new Promise<void>((done) => { let n = 4; const next = () => (n-- ? requestAnimationFrame(next) : done()); next(); }));
 const lost = (page: Page) => page.evaluate(() => !document.activeElement || document.activeElement === document.body);
 
 test.describe('by keyboard alone', () => {
@@ -314,6 +316,98 @@ test.describe('by keyboard alone', () => {
     await expect(page.getByRole('button', { name: /^Apply 1 change/ })).toBeEnabled();
   });
 
+  // What the keys carry is no change yet: Undo takes it back first, and whatever comes after goes on from where it is.
+  const apply = (page: Page, n: number) => page.getByRole('button', { name: n ? new RegExp(`^Apply ${n} change`) : 'Apply', exact: !n });
+  const edge = async (page: Page) => {
+    await page.goto('#/take/sample-take/talking-head/review');
+    await expect(page.locator('li.dec').first()).toBeVisible();
+    await page.getByRole('button', { name: 'Edit cuts' }).click();
+    const it = page.getByRole('button', { name: 'Drag the start of piece 5' });
+    await page.getByRole('slider', { name: 'Playhead' }).focus();
+    for (let i = 0; i < 3; i++) await page.keyboard.press('Shift+ArrowRight');
+    await tabTo(page, it);
+    return { it, carry: async () => { for (let i = 0; i < 4; i++) await page.keyboard.press('Shift+ArrowLeft'); }, nudge: () => page.keyboard.press('ArrowLeft'), what: 'edges' };
+  };
+  const layer = async (page: Page) => {
+    await open(page, STATES.find((x) => x.name === 'review, layers on the timeline')!);
+    const it = page.locator('[data-mark^="graphic:"]').first();
+    await tabTo(page, it, 260);
+    return { it, carry: () => page.keyboard.press('Shift+ArrowRight'), nudge: () => page.keyboard.press('ArrowRight'), what: 'time' };
+  };
+  const held = (page: Page) => expect(page.getByTestId('cut-said')).toHaveText(/Enter puts it here$/);
+  for (const [name, start] of [['an edge', edge], ['a layer', layer]] as const) {
+    test(`${name} the keys carry: Undo takes it back before it undoes a change, and nothing comes back`, async ({ page }) => {
+      const { it, carry, nudge } = await start(page);
+      await carry();
+      await held(page);
+      await page.keyboard.press('Control+z'); // nothing else to undo
+      await expect(page.getByTestId('cut-said')).toHaveText('Taken back');
+      await expect(it).toBeFocused();
+      await page.keyboard.press('Tab');
+      await expect(apply(page, 0)).toBeDisabled();
+      await tabTo(page, it, 260);
+      await carry();
+      await page.keyboard.press('Enter');
+      await expect(apply(page, 1)).toBeEnabled();
+      await nudge();
+      await held(page);
+      await page.keyboard.press('Control+z'); // what is carried
+      await expect(page.getByTestId('cut-said')).toHaveText('Taken back');
+      await expect(apply(page, 1)).toBeEnabled();
+      await page.keyboard.press('Control+z'); // the change
+      await expect(apply(page, 0)).toBeDisabled();
+      await page.keyboard.press('Tab');
+      await page.keyboard.press('Tab');
+      await expect(apply(page, 0)).toBeDisabled();
+    });
+
+    test(`${name} the keys carry is put down before it is saved, and is there after a reload`, async ({ page }) => {
+      const { it, carry, what } = await start(page);
+      await carry();
+      await held(page);
+      const saved = page.waitForRequest((r) => r.method() === 'POST' && /\/feedback(\?|$)/.test(r.url()));
+      await page.keyboard.press('Control+s');
+      expect(JSON.stringify(((await saved).postDataJSON() as { decisions: unknown[] }).decisions)).toContain(`"${what}"`);
+      await expect(page.getByTestId('cut-said')).toHaveText('');
+      await expect(page.getByText('Feedback saved').first()).toBeVisible();
+      await expect(it).toBeFocused();
+      await page.reload();
+      await expect(apply(page, 1)).toBeEnabled();
+    });
+  }
+
+  test('Space plays on the edge of a piece and on a link, and Enter still follows the link', async ({ page }) => {
+    const { it } = await edge(page);
+    const plays = () => page.locator('.stage video').evaluate((v: HTMLVideoElement) => !v.paused);
+    await page.keyboard.press('Space');
+    await expect.poll(plays).toBe(true);
+    await page.keyboard.press('Space');
+    await expect.poll(plays).toBe(false);
+    await expect(it).toBeFocused();
+    await tabTo(page, page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Profiles' }), 260);
+    await page.keyboard.press('Space');
+    await expect.poll(plays).toBe(true);
+    await page.keyboard.press('Enter');
+    await expect(page).toHaveURL(/profiles/);
+  });
+
+  test('a list that gets shorter keeps the row with the focus in sight', async ({ page }) => {
+    let answer = () => {};
+    const asked = new Promise<void>((done) => { answer = done; });
+    await page.route('**/feedback/apply*', async (r) => { await asked; await r.continue(); }); // what Apply would make again: a line over the list
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await open(page, STATES.find((x) => x.name === 'review, with a change')!);
+    const under = () => page.evaluate(() => document.activeElement!.getBoundingClientRect().bottom - document.querySelector('.dl ol')!.getBoundingClientRect().bottom);
+    await page.locator('li.dec .body').first().focus();
+    // to a row that ends where the list ends
+    for (let i = 0; i < 200 && !((await page.evaluate(() => !!document.activeElement?.closest('.dl ol'))) && (await under()) > -20); i++) await page.keyboard.press('Tab');
+    expect(await page.evaluate(() => !!document.activeElement?.closest('.dl ol'))).toBe(true);
+    expect(await under()).toBeLessThanOrEqual(0);
+    answer();
+    await expect(page.locator('.effect')).toBeVisible();
+    await expect.poll(under).toBeLessThanOrEqual(0);
+  });
+
   test('the camera is made larger and smaller with the arrow keys', async ({ page }) => {
     await page.goto('#/take/sample-take/talking-head/review');
     await expect(page.locator('li.dec').first()).toBeVisible();
@@ -435,6 +529,19 @@ test.describe('keyboard and mouse together', () => {
     await page.keyboard.press('Space');
     await expect(page.getByRole('dialog', { name: 'Keyboard shortcuts' })).toBeVisible();
     expect(await page.locator('.stage video').evaluate((v: HTMLVideoElement) => v.paused)).toBe(true);
+  });
+
+  test('Keyboard shortcuts from the menu has the focus and keeps it', async ({ page }) => {
+    await review(page);
+    await more(page).click();
+    await page.getByRole('menuitem', { name: 'Keyboard shortcuts' }).click();
+    const sheet = page.getByRole('dialog', { name: 'Keyboard shortcuts' });
+    await expect(sheet).toBeVisible();
+    await frames(page);
+    await expect(sheet).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(sheet).toHaveCount(0);
+    await expect(more(page)).toBeFocused();
   });
 
   test('a click on the words in a menu does not close it', async ({ page }) => {
@@ -595,6 +702,46 @@ test.describe('keyboard and mouse together', () => {
     await review(page);
     await expect(page.locator('.side.open')).toHaveCount(0); // it would lie over the picture
     expect((await page.locator('.tl').boundingBox())!.height).toBeLessThanOrEqual(362);
+  });
+});
+
+test.describe('from the navigation of a phone', () => {
+  test.use({ viewport: SCREENS.phone, hasTouch: true, isMobile: true });
+  const from = async (page: Page, entry: string) => {
+    await page.goto('#/');
+    await page.getByRole('button', { name: 'Open navigation' }).tap();
+    await page.getByRole('dialog', { name: 'Navigation' }).getByRole('button', { name: entry }).tap();
+    await expect(page.getByRole('dialog', { name: 'Navigation' })).toHaveCount(0);
+  };
+  test('Help has the focus: what is typed is looked for, and Escape closes it', async ({ page }) => {
+    await from(page, 'Help');
+    const field = page.getByRole('combobox', { name: 'Command' });
+    await expect(field).toBeVisible();
+    await frames(page);
+    await expect(field).toBeFocused();
+    await page.keyboard.type('zoom');
+    await expect(field).toHaveValue('?zoom');
+    await page.keyboard.press('Escape');
+    await expect(field).toHaveCount(0);
+    expect(await lost(page)).toBe(false);
+  });
+  test('Keyboard shortcuts has the focus, and Escape closes it', async ({ page }) => {
+    await from(page, 'Keyboard shortcuts');
+    const sheet = page.getByRole('dialog', { name: 'Keyboard shortcuts' });
+    await expect(sheet).toBeVisible();
+    await frames(page);
+    await expect(sheet).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(sheet).toHaveCount(0);
+    expect(await lost(page)).toBe(false);
+  });
+  test('closed, the navigation gives the focus back', async ({ page }) => {
+    await page.goto('#/');
+    const button = page.getByRole('button', { name: 'Open navigation' });
+    await button.tap();
+    await expect(page.getByRole('dialog', { name: 'Navigation' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(button).toBeFocused();
   });
 });
 
@@ -785,6 +932,7 @@ async function walk(page: Page, state: State): Promise<string[]> {
     if (last?.id === s.id) continue; // the browser's own controls in a video: one element, many stops
     if (seen.has(s.id)) break;
     seen.add(s.id);
+    if (s.cut > 1.5) { await frames(page); s.cut = (await stop(page))?.cut ?? s.cut; } // a pane that got smaller this moment is scrolled before it is drawn
     const twin = `${s.role} “${s.name}”${s.more && `, ${s.more}`} in ${s.part}`;
     if (s.name) twins.set(twin, (twins.get(twin) ?? 0) + 1);
     if (!s.name) wrong.push(`no name: ${s.role} in ${s.part}`);

@@ -33,8 +33,13 @@ export interface Command {
   unlisted?: boolean;
   /** Opens or closes the palette itself: its key also acts while the palette is open. */
   palette?: boolean;
+  /** Undo: what the keys carry is taken back first (`Carried`), and nothing else is undone by that press. */
+  undo?: boolean;
   run: (e?: KeyboardEvent) => void;
 }
+
+/** What the arrow keys carry, such as the edge of a cut. It is no change until it is put down, so no command knows of it. */
+export interface Carried { putDown: () => void; takeBack: () => void }
 
 /**
  * `app` commands exist on every screen, `project` commands while a project is open, `view` commands belong to the
@@ -132,7 +137,8 @@ export function typing(e: Pick<KeyboardEvent, 'target'>): boolean {
 /**
  * True when Space or Enter belongs to the control that has the focus: somebody who came there with the keyboard presses
  * it with Space. After a click the focus stays on a button nobody means any more, and Space is the player's again
- * (lib/theme.svelte.ts notes which of the two it was). `data-space="view"` marks a control where Space is the view's all the same: it plays, or shows the picture large.
+ * (lib/theme.svelte.ts notes which of the two it was). `data-space="view"` marks a control where Space is the view's all
+ * the same: it plays, or shows the picture large. A link is followed with Enter only, as in any browser.
  */
 export function pressing(e: Pick<KeyboardEvent, 'target' | 'key' | 'ctrlKey' | 'metaKey' | 'altKey'>): boolean {
   if ((e.key !== ' ' && e.key !== 'Enter') || e.ctrlKey || e.metaKey || e.altKey) return false;
@@ -140,7 +146,8 @@ export function pressing(e: Pick<KeyboardEvent, 'target' | 'key' | 'ctrlKey' | '
   if (typeof t?.closest !== 'function' || t.closest('[data-space="view"]')) return false;
   if (t.closest('[role="menu"], [role="listbox"], [role="dialog"], [role="alertdialog"]')) return true;
   if (document.documentElement.dataset.focus === 'pointer') return false;
-  return !!t.closest('button, a[href], summary, [role="button"], [role="switch"], [role="tab"], [role="radio"], [role="option"], [role="menuitem"]');
+  if (e.key === 'Enter' && t.closest('a[href]')) return true;
+  return !!t.closest('button, summary, [role="button"], [role="switch"], [role="tab"], [role="radio"], [role="option"], [role="menuitem"]');
 }
 
 const GLYPH: Record<string, string> = { ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→', Escape: 'Esc', Enter: '↵' };
@@ -216,12 +223,27 @@ class Registry {
   private bound = $state.raw<Record<string, string>>(readBound());
   private known = $state.raw<Known[]>([]);
   private returnTo: HTMLElement | null = null;
+  private carried = $state.raw<() => Carried | null>(() => null);
 
   /** Add commands until the returned function is called. The nearer scope wins an id or a key; in one scope, the later set. */
   register(list: Command[], scope: Scope = 'view'): () => void {
     const key = Symbol('commands');
     this.sets = [...this.sets, { key, scope, list }];
     return () => (this.sets = this.sets.filter((s) => s.key !== key));
+  }
+  /** Says what the keys carry now, until the returned function is called. Undo takes it back; any other command puts it down first. */
+  carry(now: () => Carried | null): () => void {
+    this.carried = now;
+    return () => { if (this.carried === now) this.carried = () => null; };
+  }
+  private can(c: Command): boolean {
+    return !c.when || c.when() || (!!c.undo && !!this.carried());
+  }
+  private act(c: Command, e?: KeyboardEvent): void {
+    const held = this.carried();
+    if (held && c.undo) return held.takeBack();
+    held?.putDown();
+    if (!held || this.can(c)) c.run(e); // put down it is a change: there is nothing left to redo
   }
   /** What a prefix mode lists (the newest provider of a prefix wins: the open view's decisions, say). */
   provide(prefix: Prefix, provider: Provider): () => void {
@@ -249,7 +271,7 @@ class Registry {
   }
   /** The commands that can run now. */
   get available(): Listed[] {
-    return this.all.filter((c) => !c.when || c.when());
+    return this.all.filter((c) => this.can(c));
   }
   get(id: string): Listed | undefined {
     return this.all.find((c) => c.id === id);
@@ -257,8 +279,8 @@ class Registry {
   /** Run a command by id; false when it is not registered or cannot run now. */
   run(id: string): boolean {
     const c = this.get(id);
-    if (!c || (c.when && !c.when())) return false;
-    c.run();
+    if (!c || !this.can(c)) return false;
+    this.act(c);
     return true;
   }
   /** Up to three shortcut hints for the status bar: the open view's commands marked as hints. */
@@ -330,9 +352,9 @@ class Registry {
       if (!c.keys || !c.keys.split(' / ').includes(name)) continue;
       if (inField && !c.inFields) continue;
       if (this.open && !c.palette) continue; // while the palette is open, only its own keys (Mod+K, Mod+P) act
-      if (c.when && !c.when()) continue;
+      if (!this.can(c)) continue;
       e.preventDefault();
-      c.run(e);
+      this.act(c, e);
       return true;
     }
     return false;

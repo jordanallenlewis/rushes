@@ -59,6 +59,23 @@ describe('Tab in a dialog', () => {
     giveBack(null);
     expect(document.activeElement?.tagName).toBe('MAIN');
   });
+
+  it('gives the focus back only when nobody has it: a dialog that opened meanwhile keeps it', async () => {
+    page('<main><button id="open"></button><div id="box"><button id="in"></button></div><input id="next"></main>');
+    document.getElementById('open')!.focus();
+    const trap = focusTrap(document.getElementById('box')!, () => {});
+    expect(at()).toBe('in');
+    trap.destroy();
+    document.getElementById('box')!.remove();
+    document.getElementById('next')!.focus();
+    await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+    expect(at()).toBe('next');
+    giveBack(document.getElementById('open'));
+    expect(at()).toBe('next');
+    document.getElementById('next')!.blur();
+    giveBack(document.getElementById('open'));
+    expect(at()).toBe('open');
+  });
 });
 
 it('a popover closes when Tab leaves it, not when a press or a disabled button takes the focus away', () => {
@@ -110,7 +127,8 @@ describe('Space and Enter', () => {
   it('belong to the control the keyboard is on', () => {
     expect(on('<button id="x"></button>')).toBe(true);
     expect(on('<button><span id="x"></span></button>', 'Enter')).toBe(true);
-    expect(on('<a href="#" id="x"></a>')).toBe(true);
+    expect(on('<a href="#" id="x"></a>', 'Enter')).toBe(true);
+    expect(on('<a href="#" id="x"></a>')).toBe(false); // a browser follows a link with Enter only
     expect(on('<div id="x"></div>')).toBe(false);
     expect(on('<button id="x"></button>', 'k')).toBe(false);
     expect(on('<button id="x"></button>', 'Enter', { ctrlKey: true })).toBe(false);

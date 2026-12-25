@@ -237,3 +237,42 @@ describe('motion', () => {
     delete document.documentElement.dataset.motion;
   });
 });
+
+describe('what the keys carry', () => {
+  const start = () => {
+    const did: string[] = [];
+    let held = true, changed = false;
+    const end = commands.carry(() => (held ? { putDown: () => { held = false; changed = true; did.push('put down'); }, takeBack: () => { held = false; did.push('taken back'); } } : null));
+    undo.push(end);
+    register([
+      { id: 'undo', title: 'Undo', group: 'Edit', keys: 'Mod+Z / U', undo: true, when: () => changed, run: () => { changed = false; did.push('undone'); } },
+      { id: 'redo', title: 'Redo', group: 'Edit', keys: 'Mod+Y', when: () => !changed, run: () => did.push('redone') },
+      { id: 'save', title: 'Save', group: 'Edit', keys: 'Mod+S', run: () => did.push('saved') },
+    ]);
+    return { did, again: () => { held = true; } };
+  };
+  it('is taken back by Undo, also when nothing else can be undone, and only then a change is', () => {
+    const { did } = start();
+    expect(commands.available.map((c) => c.id)).toContain('undo');
+    expect(press('z', { ctrlKey: true }).handled).toBe(true);
+    expect(did).toEqual(['taken back']);
+    expect(press('z', { ctrlKey: true }).handled).toBe(false);
+  });
+  it('is put down before any other command, from a key or a menu of the window', () => {
+    const { did, again } = start();
+    press('s', { ctrlKey: true }).handled;
+    expect(did).toEqual(['put down', 'saved']);
+    again();
+    commands.run('save');
+    expect(did).toEqual(['put down', 'saved', 'put down', 'saved']);
+    again();
+    commands.run('undo');
+    commands.run('undo');
+    expect(did.slice(4)).toEqual(['taken back', 'undone']);
+  });
+  it('is a change once it is down: there is nothing left to redo', () => {
+    const { did } = start();
+    expect(press('y', { ctrlKey: true }).handled).toBe(true);
+    expect(did).toEqual(['put down']);
+  });
+});

@@ -27,8 +27,9 @@
   // around the playhead (the rectangle on the overview). The detail slides under the playhead so that one line
   // crosses both. A dragged cut edge opens both at its cut: positions inside a strip are edit time, and the strip is
   // drawn in the segments between the openings (lib/openCuts.ts), so a drag only moves whole segments.
+  import { commands } from '../lib/commands.svelte';
   import { closeOnLeave } from '../lib/focusTrap';
-  import { tick, untrack } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import type { Peaks, WordsOut, EdlPiece } from '../lib/types';
   import { readPref, writePref } from '../lib/prefs';
   import { fmtTime } from '../lib/runModel';
@@ -292,8 +293,11 @@
     }
     dragging = null;
   }
-  /** An edge the keys carry is put down where it is before the pointer starts something else. */
-  function putDown() { if (dragging && 'keys' in dragging && dragging.keys) up(); }
+  const byKeys = () => !!dragging && 'keys' in dragging && !!dragging.keys;
+  /** What the keys carry is put down where it is before something else starts: the pointer, another control, a command. */
+  function putDown() { if (byKeys()) { up(); said = ''; } }
+  function takeBack() { dragging = null; said = 'Taken back'; }
+  onMount(() => commands.carry(() => (byKeys() ? { putDown, takeBack } : null)));
   /**
    * A layer with the keyboard, as a cut handle (cutKey): left and right carry it, up and down make it longer or shorter,
    * Enter or going on puts it down, Escape takes it back.
@@ -308,8 +312,8 @@
       const to = dragged(held?.to ?? from, mode, by * (e.shiftKey ? 0.5 : 0.1), [], 0, dur);
       dragging = { kind: 'layer', id: m.id, mode, from, to, x: 0, perPx: 0, moved: true, slop: 0, keys: true };
       said = `${m.label} at ${fmtTime(to.t0, true)} for ${(to.t1 - to.t0).toFixed(1)} s, Enter puts it here`;
-    } else if (held && e.key === 'Enter') { up(); said = ''; }
-    else if (held && e.key === 'Escape') { dragging = null; said = 'Taken back'; }
+    } else if (held && e.key === 'Enter') putDown();
+    else if (held && e.key === 'Escape') takeBack();
     else return;
     e.preventDefault();
     e.stopPropagation();
@@ -353,8 +357,8 @@
       const now = liveMove && held ? (edge === 'in' ? pieces[i].out0 - liveMove.by : pieces[i].out1 + liveMove.by) : t;
       dragging = { ...(held ?? { kind: 'cut', i, edge, t0: t, x: 0, perPx: 0, off: 0, slop: 0, at: t, win0: win.t0, len0: Math.max(0, moved(i, edge)?.by ?? 0), near: around, moved: true, keys: true }), t: clampT(now + by) };
       void tick().then(() => { said = liveMove && Math.abs(liveMove.by) > 0.005 ? saysMoved(liveMove).replace('not applied yet', 'Enter puts it here') : `Piece ${i + 1} ${edge === 'in' ? 'starts' : 'ends'} where it did`; });
-    } else if (held && e.key === 'Enter') { up(); said = ''; }
-    else if (held && e.key === 'Escape') { dragging = null; said = 'Taken back'; }
+    } else if (held && e.key === 'Enter') putDown();
+    else if (held && e.key === 'Escape') takeBack();
     else return;
     e.preventDefault();
     e.stopPropagation();
@@ -656,13 +660,14 @@
                 <button
                   class="handle {edge}"
                   class:moved={live || !!moved(i, edge)}
-                  data-cut
+                  data-cut="{i}-{edge}"
+                  data-space="view"
                   style="transform:translateX({v * pxPerS}px)"
                   aria-label="Drag the {edge === 'in' ? 'start' : 'end'} of piece {i + 1}"
                   title={moved(i, edge) ? saysMoved(moved(i, edge)!) : undefined}
                   aria-describedby="tl-cut-keys"
                   onkeydown={(e) => cutKey(e, i, edge, t)}
-                  onblur={() => { if (carried(i, edge)) up(); }}
+                  onblur={() => { if (carried(i, edge)) putDown(); }}
                   onpointerdown={(e) => cutDown(e, i, edge, t)}
                   onpointermove={move}
                   onpointerup={up}

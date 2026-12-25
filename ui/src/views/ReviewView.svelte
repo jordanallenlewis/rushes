@@ -49,7 +49,7 @@
   import SourcePicture from '../components/SourcePicture.svelte';
   import MarkLayer from '../components/MarkLayer.svelte';
   import { roving } from '../lib/roving';
-  import { focusIsNowhere } from '../lib/focusTrap';
+  import { focusIsNowhere, holdFocus } from '../lib/focusTrap';
 
   let { s }: { s: Session } = $props();
   const oneColumn = follows(below(859)); // then the decisions come after the picture
@@ -319,7 +319,7 @@
         { id: 'review.before-after', title: 'Before / after', group: 'Review', keys: 'B', icon: 'split', aliases: ['compare', 'wipe'], run: () => (source = source === 'ba' ? (draftOk ? 'draft' : 'master') : 'ba') },
         { id: 'review.source', title: 'Draft or master', group: 'Review', keys: 'M', icon: 'film', run: () => (source = source === 'draft' ? 'master' : draftOk ? 'draft' : 'master') },
         { id: 'review.skim', title: 'Skim: point at the timeline to look ahead', group: 'Review', keys: 'S', icon: 'eye', aliases: ['skimming', 'hover scrub', 'preview'], run: () => (skimming = !skimming) },
-        { id: 'review.undo', title: 'Undo', group: 'Review', keys: 'Mod+Z / U', icon: 'undo', menu: 'Edit', when: () => s.canUndoAny, run: () => void s.undoAny() },
+        { id: 'review.undo', title: 'Undo', group: 'Review', keys: 'Mod+Z / U', icon: 'undo', menu: 'Edit', when: () => s.canUndoAny, undo: true, run: () => void s.undoAny() },
         { id: 'review.redo', title: 'Redo', group: 'Review', keys: 'Mod+Shift+Z / Mod+Y', icon: 'redo', menu: 'Edit', when: () => s.canRedoAny, run: () => void s.redoAny() },
         { id: 'review.save', title: 'Save feedback', group: 'Review', keys: 'Mod+S', inFields: true, when: () => !!app.caps.feedback && s.fbAvailable !== false, run: () => void save() },
         { id: 'review.apply', get title() { return rerunFrom ? `Apply the changes and re-run from ${stepInSentence(rerunFrom)}` : rejects ? 'Apply the changes and re-run' : 'Apply the changes'; }, group: 'Review', icon: 'rerun', when: () => !!app.caps.feedback && s.fbAvailable !== false && !saving && pending > 0 && !s.profileMissing, run: () => void apply() },
@@ -480,9 +480,13 @@
   }
   async function save() {
     if (!app.caps.feedback || s.fbAvailable === false) return app.toast('info', 'Saving feedback comes with the R3 feedback step; your votes stay here until then.');
+    const cut = document.activeElement?.getAttribute('data-cut'); // the grips of the cuts are away while it saves
+    const back = holdFocus(() => document.querySelector<HTMLElement>(`[data-cut="${cut}"]`));
     saving = true;
     if (await s.saveFeedback()) app.toast('ok', 'Feedback saved');
     saving = false;
+    await tick();
+    back();
   }
   // "Re-run from <stage>": the earliest stage the proposed changes touch (rushes.pipeline order).
   const rerunFrom = $derived(earliestStage(s.changes.filter(applies).map((c) => c.stage)));
@@ -1010,6 +1014,7 @@
                   <span>{m.kind} · {f.scale.toFixed(2)}x</span>
                   <button
                     class="grab"
+                    data-space="view"
                     aria-label="Frame the {m.kind} at {fmtTime(m.out0)}: {f.scale.toFixed(2)}x at {Math.round(f.cx * 100)}%, {Math.round(f.cy * 100)}%; drag or arrow keys to move, pinch, wheel or + and - to zoom"
                     onpointerdown={(e) => cropDown(e, m)}
                     onpointermove={cropMove}
@@ -1030,6 +1035,7 @@
                   <!-- the grip is a pill in the widest free span of its row, clear of the lower third and the camera -->
                   <button
                     class="pill"
+                    data-space="view"
                     style="left:{gripLeft * 100}%"
                     aria-label="Captions baseline: {Math.round(band * 1000) / 10}% of the height{crossed.length ? `, crosses the ${crossed.join(' and the ')}` : ''}; drag up or down, or arrow keys"
                     onpointerdown={bandDown}
@@ -1055,10 +1061,10 @@
                 <div class="box" class:edit={arrange} class:held={drag?.id === b.id} class:moved={s.changes.some((c) => c.id === b.id)} class:rejected={gone} data-box={b.id} data-state={gone ? 'rejected' : undefined} title={gone ? `${b.label}: rejected, gone after the re-run` : undefined} style="left:{bx.x * 100}%;top:{bx.y * 100}%;width:{bx.w * 100}%;height:{bx.h * 100}%">
                   <span>{b.label}{#if gone}{' · rejected'}{/if}{#if arrange && b.ar}{' · '}{placeLabel(placeOf(b) ?? '')}{/if}</span>
                   {#if arrange && b.ar}
-                    <button class="move" aria-label="Place {b.label}: {placeLabel(placeOf(b) ?? '')}; drag, or arrow keys" onpointerdown={(e) => boxDown(e, b, 'move')} onkeydown={(e) => boxKey(e, b)}></button>
+                    <button class="move" data-space="view" aria-label="Place {b.label}: {placeLabel(placeOf(b) ?? '')}; drag, or arrow keys" onpointerdown={(e) => boxDown(e, b, 'move')} onkeydown={(e) => boxKey(e, b)}></button>
                     {#if b.ar.kind === 'camera'}
                       <!-- the grip sits at the camera's inner corner, outside its box, so it never covers the move target -->
-                      <button class="size" class:l={placeOf(b)?.endsWith('right')} class:b={placeOf(b)?.startsWith('top')} aria-label="Resize {b.label}: {Math.round(bx.w * 100)}% of the width; drag, or arrow keys" onkeydown={(e) => sizeKey(e, b)} onpointerdown={(e) => boxDown(e, b, 'size')}><i></i></button>
+                      <button class="size" data-space="view" class:l={placeOf(b)?.endsWith('right')} class:b={placeOf(b)?.startsWith('top')} aria-label="Resize {b.label}: {Math.round(bx.w * 100)}% of the width; drag, or arrow keys" onkeydown={(e) => sizeKey(e, b)} onpointerdown={(e) => boxDown(e, b, 'size')}><i></i></button>
                     {/if}
                   {/if}
                 </div>
