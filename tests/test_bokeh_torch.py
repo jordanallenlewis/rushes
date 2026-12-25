@@ -199,6 +199,77 @@ def test_a_filled_piece_composites_on_the_torch_device_like_numpy(ctx_factory, t
             assert d.max() <= 1 and (d > 0).mean() < 1e-3
 
 
+@pytest.mark.skipif(not __import__("shutil").which("ffmpeg"), reason="needs ffmpeg")
+@pytest.mark.parametrize("static", [True, False], ids=["plate", "fill"])
+@pytest.mark.parametrize("pix", ["yuv420p", "yuv422p10le"])
+def test_a_whole_piece_on_the_device_is_the_numpy_piece(tmp_path, monkeypatch, static, pix):
+    """#1086: the background is made on the device too. The same piece both ways: the same decisions and measurements,
+    the camera's grain as strong, the subject bit-exact, and without grain every code within two."""
+    import rushes.stages.bokeh as stage
+    from rushes.engines.matte import write_alpha
+    from rushes.media import output_colour, probe, video_stream
+    from rushes.stages.bokeh import _bokeh_piece, _planes
+
+    from .test_bokeh import _ff
+
+    n, size = 22, (642, 362)
+    base, alpha = tmp_path / "base.mkv", tmp_path / "alpha.mkv"
+    _ff("-f", "lavfi", "-i", f"testsrc2=s={size[0]}x{size[1]}:r=30", "-vf", "gblur=6,noise=alls=9:allf=t", "-frames:v", n,
+        "-pix_fmt", pix, "-c:v", "ffv1", base)  # fmt: skip
+    yy, xx = np.mgrid[0 : size[1], 0 : size[0]].astype(np.float32)
+    cut = [np.clip((1.05 - np.hypot((xx - 250 - 4 * k) / 90, (yy - 230) / 170)) / 0.08, 0, 1) for k in range(n)]
+    write_alpha(alpha, cut, size, 30.0)
+    lay = layout(pix)
+    fmt = {"size": size, "colour": output_colour(video_stream(probe(base))), "lay": lay, "out_pix": pix, "kind": "ffv1"}
+    checked = []
+    monkeypatch.setattr(stage, "_subject_changed", lambda *a, _real=stage._subject_changed: checked.append(1) or _real(*a))
+
+    def run(device, grain):  # noqa: ANN001, ANN202
+        info = {"static": [static] * n, "track": None, "s0": 5, "t0": 0.0, "threads": 4, "device": device, "damaged": [[9, 10]]}
+        dst = tmp_path / f"{device}-{grain}.mkv"
+        params = {"strength": 0.8, "keep_sharp": 0.1, "grain": grain, "face_sharpen": 0.0}
+        rec = _bokeh_piece(base, 0, n, 30.0, alpha, None, dst, params, fmt, info)
+        return rec, [[np.array(q) for q in pl] for pl in _planes(dst, 0, n, 30.0, lay, size)]
+
+    ref, _ = run(None, True)
+    checked.clear()
+    got, _ = run(torch.device("cpu"), True)
+    assert not checked  # the file is the measured frames, so its sources are not decoded again
+    assert got["plate"] == ref["plate"] and got["frames_on"] == "torch:cpu"
+    assert ref["grain_sigma"] > 1.0 and got["grain_sigma"] == pytest.approx(ref["grain_sigma"], rel=1e-3)
+    assert got["subject_changed"] == ref["subject_changed"] == 0 and got["band_px"] == ref["band_px"] > 0
+    (ref, ref_out), (got, got_out) = run(None, False), run(torch.device("cpu"), False)
+    for key in ("halo", "halo_source", "halo_p90", "halo_p90_source", "source_flicker", "plate_flicker", "band_bad_share"):
+        assert (got[key] is None) == (ref[key] is None), key
+        assert ref[key] is None or got[key] == pytest.approx(ref[key], rel=0.01, abs=2e-5), key
+    assert len(got_out) == len(ref_out) == n
+    for a, b in zip(got_out, ref_out):
+        for x, y in zip(a, b):
+            d = np.abs(x.astype(np.int32) - y.astype(np.int32))
+            assert d.max() <= 2 and (d > 0).mean() < 5e-3
+
+
+@pytest.mark.skipif(not __import__("shutil").which("ffmpeg"), reason="needs ffmpeg")
+def test_a_file_that_is_not_what_was_measured_is_checked_in_full(tmp_path):
+    """The short way to `bokeh_subject` holds for exactly the written frames: one other code and it does not."""
+    import hashlib
+
+    from rushes.picture.yuv import join_planes
+    from rushes.stages.bokeh import _holds, _planes
+
+    from .test_bokeh import _ff
+
+    f, lay = tmp_path / "f.mkv", layout("yuv420p")
+    _ff("-f", "lavfi", "-i", "testsrc2=s=64x48:r=30", "-frames:v", 5, "-pix_fmt", "yuv420p", "-c:v", "ffv1", f)
+    data = [join_planes(*pl) for pl in _planes(f, 0, 5, 30.0, lay, (64, 48))]
+    sums = [hashlib.blake2b(d, digest_size=16).digest() for d in data]
+    assert _holds(f, sums, 30.0, lay, (64, 48), 1)
+    other = bytearray(data[3])
+    other[100] ^= 1
+    assert not _holds(f, [*sums[:3], hashlib.blake2b(other, digest_size=16).digest(), sums[4]], 30.0, lay, (64, 48), 1)
+    assert not _holds(f, [*sums, sums[0]], 30.0, lay, (64, 48), 1)
+
+
 def test_auto_leaves_an_integrated_gpu_to_the_cpu_path(monkeypatch):
     """``auto`` skips a CUDA/ROCm GPU that shares host RAM (slower than the numpy path on the bench); asking for it by
     name still uses it, and a dedicated GPU is taken as before."""
