@@ -1,0 +1,1 @@
+A recording that stops right after its last word finishes, as long as the sentence is complete and the voice is over: it used to fail the final check with "the last word runs into the end of the recording".

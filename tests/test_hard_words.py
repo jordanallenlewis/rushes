@@ -104,3 +104,34 @@ def test_a_removed_filler_right_before_the_first_word_does_not_come_back(tmp_pat
         tail=0.7, post_roll=0.45, forbidden=[(0.97, 1.3)],
     )  # fmt: skip
     assert pieces[0]["src0"] == pytest.approx(1.27)
+
+
+def _ends(tail: list[float], word_t1: float) -> bool:
+    """Whether the final check takes a finished sentence for whole when the recording ends on ``tail`` (dB, 10 ms each)."""
+    import numpy as np
+
+    from rushes import edges
+
+    env = np.concatenate([np.full(100, -60.0), np.full(200, -20.0), np.array(tail)])
+    end = len(env) * edges.HOP
+    edl = {
+        "pieces": [{"src0": 0.6, "src1": end}],
+        "source_duration": end,
+        "edges": {"last_word_t1": word_t1, "sentence_end": True, "unaccounted_s": 0.0, "onset": 1.0},
+    }
+    _, info = edges.edges_gate(edl, env, min_tail_s=0.3, master_s=end + 0.4, last_word_out_s=word_t1 - 0.6)
+    return info["end"]["source_end_ok"]
+
+
+@pytest.mark.parametrize(
+    ("tail", "whole"),
+    [
+        ([-60.0] * 9, True),  # stop pressed right after the last word: its voice is over
+        ([-35.0, -50.0, *[-58.0] * 7, -120.0], True),
+        ([-20.0] * 9, False),  # still speaking
+        ([-60.0] * 3, False),  # too little to tell a finished word from the pause inside one
+        ([-120.0] * 9, False),  # cut off in the word, and padded with nothing
+    ],
+)
+def test_a_recording_that_stops_right_after_a_finished_sentence_is_whole(tail, whole):
+    assert _ends(tail, 3.0) is whole

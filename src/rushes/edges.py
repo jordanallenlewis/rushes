@@ -39,6 +39,7 @@ DIP_FRAMES = 3  # a dip this short (30 ms) inside a word does not end the voiced
 SENTENCE_END = re.compile(r"[.?!][\"')]*$")
 MIN_START_LEAD = 0.1  # gate: the first piece starts at least this long before the onset
 MIN_SOURCE_END = 0.15  # gate: the last kept word ends at least this long before the source end
+DIED_AWAY_S = 0.06  # ... or its voice is over: the recording's last frames, this long, hold room sound only
 BUS_HEAD_S = 0.15
 BUS_TAIL_S = 0.1
 SENTENCE_GAP = 0.4  # quiet after a word's voice this long is a sentence pause
@@ -762,6 +763,17 @@ def faint_before(env: np.ndarray, src0: float, onset: float, thr: float, *, quie
     return bool(np.all(env[b - quiet : b] <= thr) and np.max(env[a : b - quiet]) <= word - FAINT_DB)
 
 
+def died_away(env: np.ndarray, t: float, thr: float, hop: float = HOP) -> bool:
+    """Whether the voice of a last word that ends at ``t`` is heard, and over before the recording is: the last
+    ``DIED_AWAY_S`` hold room sound at or under ``thr``. Digital silence says nothing: a file can be padded with it after a
+    word that was cut off."""
+    near = np.asarray(env[_i(t - 0.5, len(env), hop) :] if len(env) else [])
+    while len(near) and near[-1] <= DIGITAL_SILENCE:
+        near = near[:-1]
+    n = round(DIED_AWAY_S / hop)
+    return len(near) > n and bool(np.any(near[:-n] > thr)) and bool(np.all(near[-n:] <= thr))
+
+
 def edges_gate(
     edl: dict,
     env: np.ndarray,
@@ -782,7 +794,8 @@ def edges_gate(
     voice's (``work/voice_bus.wav``). Start: the first piece starts at least ``min_lead_s`` before the voice onset (faint
     room sound before the onset the cut found is no onset when the finished voice starts quiet: `faint_before`), at or
     after the scene start, the first 0.15 s of the voice are quiet, no black frames in the first 0.2 s. End: the last kept
-    word is a sentence end at least ``MIN_SOURCE_END`` before the source end, the level drops under floor + 6 dB within the
+    word is a sentence end at least ``MIN_SOURCE_END`` before the source end (or, on a finished sentence, its voice has
+    `died_away` before that end: people press stop right after the last word), the level drops under floor + 6 dB within the
     tail, the master runs at least ``min_tail_s`` past the word, the last 0.1 s of the voice are quiet. A fragment the user
     kept (``edits.json`` ``keep``; ``edges.override``) is reported, not failed; nor is a side where the edit starts or ends
     on a stretch without words (``edges.start_free``, ``end_free``: a loud moment, or one put in in Review). ``lead_pad_s``: the render holds the first
@@ -848,7 +861,9 @@ def edges_gate(
     end = {
         "tail_s": round(master_s - last_word_out_s, 3),
         "tail_ok": master_s - last_word_out_s >= min_tail_s - 1e-6 or override,
-        "source_end_ok": float(edl.get("source_duration", 0.0)) - t1 >= MIN_SOURCE_END - 1e-6 or override,
+        "source_end_ok": float(edl.get("source_duration", 0.0)) - t1 >= MIN_SOURCE_END - 1e-6
+        or override
+        or (bool(e.get("sentence_end")) and died_away(env, t1, thr, hop)),
         "sentence_ok": bool(e.get("sentence_end", True)) or override,
         "complete_ok": (
             float(e.get("unaccounted_s", 0.0)) < 0.3 and (e.get("next_voice") is None or src1 <= float(e["next_voice"]))
