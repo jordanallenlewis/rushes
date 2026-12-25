@@ -183,9 +183,9 @@ def read_artifact(path: Path, name: str, *, unwrap: bool = True) -> Any:
             doc = _migrate_edits_v1(doc)  # v0.1 file: cut, keep, chapters only; accepted forever
     elif not isinstance(doc, dict) and not (name in WRAP and isinstance(doc, list)):
         raise RushesError(
-            "internal",
+            "usage" if user else "internal",
             f"{path.name}: holds no {name} (cut short or overwritten)",
-            fix="delete the run folder file; a re-run rebuilds it",
+            fix=f"see docs: {name} file" if user else "delete the run folder file; a re-run rebuilds it",
             file=path.name,
         )
     elif not (isinstance(doc, dict) and "schema" in doc):
