@@ -693,7 +693,8 @@ GATE_HELP: dict[str, GateHelp] = {
     "moves_cut_step": GateHelp(
         "The framing changes abruptly at a cut.",
         "moves.style",
-        "A cut changes the framing by more than 7% from one frame to the next (a hard punch-in): it reads as a jolt.",
+        "A cut changes the framing by more than 7% from one frame to the next (a hard punch-in): it reads as a jolt. Only "
+        "a planned close-up (moves.close_up) may step further, by at least moves.min_cut_step.",
         'Re-run from the moves stage: its presets (moves.style = "subtle" or "energetic") keep hard punches at '
         "1.06x or less, softened by a short dissolve. A reviewer framing (edits.json moves) that sets a larger scale on "
         "a punch-in or cut cover makes the jolt again: lower or remove it.",

@@ -5,7 +5,7 @@ plans slow push-ins and punch-ins at jump cuts (``rushes.picture.moves``), only 
 what is said (``work/salience.json``) and how (pause, loudness, pitch: ``rushes.picture.prosody``) call for one, plus
 the flow on the other face pieces (``moves.flow``, ``moves.idle_s``: slow eased push-ins, drifts, pull-outs), under
 ``moves.style`` (``subtle`` / ``energetic`` / ``off``), ``moves.max_per_min``, ``moves.min_gap_s``,
-``moves.min_salience``, ``moves.max_upscale`` and ``moves.over_headroom``; writes ``work/moves.json`` (``rushes.moves/1``). The render stage applies the moves to the
+``moves.min_salience``, ``moves.close_up`` (a held closer framing on a key point), ``moves.max_upscale`` and ``moves.over_headroom``; writes ``work/moves.json`` (``rushes.moves/1``). The render stage applies the moves to the
 base layer only, before the overlays (``rushes.render.camera``); camoverlay, graphics and captions never zoom.
 
 Every move is an R2 decision (``move:<hash>``) with a reason, listed in the review pack, and reported as a
@@ -1084,6 +1084,7 @@ def moves(ctx: Ctx) -> None:
         "flow": bool(ctx.p("moves.flow", True)),
         "idle_s": float(ctx.p("moves.idle_s", 0) or 0),
         "min_cut_step": float(ctx.p("moves.min_cut_step", 0.12) or 0),
+        "close_up": float(ctx.p("moves.close_up", 1.0) or 1.0),
         "max_upscale": float(ctx.p("moves.max_upscale", 0) or 0),
         "min_gap_s": float(ctx.p("moves.min_gap_s", 0) or 0) or None,  # 0 = the style's
         "min_salience": float(ctx.p("moves.min_salience", 0) or 0) or None,

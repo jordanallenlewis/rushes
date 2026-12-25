@@ -72,6 +72,7 @@ it.each([
   ['Push in to 112% at 0:12', 'covers the jump cut at 12.40 s', 'I zoomed in at 0:12 to hide the cut.'],
   ['punch-in at 3.00 s: none of them', 'no punch-in: no visible jump to cover (3 px): the flow carries it', 'I skipped the zoom at 0:03 because the cut was already smooth.'],
   ['push-in at 2.00 s: kind push-in', "push-in toward a point: 'it matters'; 10% over 2.0 s toward the face", 'I zoomed in at 0:02 to draw attention to this part.'],
+  ['punch-in at 4.00 s: kind punch-in', "close-up on a key point: 'it matters'; held at 1.30x until the next cut", 'I zoomed in at 0:04 to draw attention to this part.'],
   ['ken-burns at 5.00 s: none of them', 'no ken-burns: text would go soft (cap 1.010)', 'I skipped the zoom at 0:05 to keep the text sharp.'],
   ['region-punch-in at 7.50 s: kind region-punch-in', 'region punch-in 1.50x on the on-screen event at 3.25 s; holds 1.1 s', 'I zoomed in at 0:07 to draw attention to this part.'],
   ['reaction-punch-in at 9.50 s: kind reaction-punch-in', 'reaction punch-in 1.20x on the on-screen event at 8.25 s; holds 1.1 s', 'I zoomed in at 0:09 to draw attention to this part.'],

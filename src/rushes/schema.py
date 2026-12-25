@@ -1733,6 +1733,14 @@ SPEC: dict[str, dict[str, tuple]] = {
             "the small hard punches.",
             {"minimum": 0, "maximum": 0.5},
         ),
+        "close_up": (
+            F,
+            "moves: the scale of a deliberate close-up, like a second camera: a sentence that matters and starts at a cut "
+            "opens its piece in this closer framing, held until the next cut goes back to wide. 1 = off. It has to be at "
+            "least 1 + min_cut_step (1.15 to 1.35 reads as another shot) and is limited by max_upscale (a 4K source has "
+            "the room). Counted in max_per_min and min_gap_s.",
+            {"minimum": 1, "maximum": 1.5},
+        ),
         "idle_s": (
             F,
             "moves: with flow, the longest a face piece stays still, and the planned length of one flow move. 0 = the "

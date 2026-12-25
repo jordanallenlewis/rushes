@@ -117,7 +117,7 @@ def test_every_storyboard_edit_is_in_the_table():
     """What each asks of the steps is compared with the storyboard itself in test_undo_storyboard.py."""
     from rushes.storyboard.edits import SECTIONS
 
-    assert fx.STORYBOARD.keys() == {*SECTIONS, "camera", "approval"}
+    assert fx.STORYBOARD.keys() == {*SECTIONS, "camera", "seen", "approval"}
 
 
 def test_no_kind_of_edit_is_left_out(monkeypatch):

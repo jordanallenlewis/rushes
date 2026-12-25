@@ -4,6 +4,7 @@ Each sign-off records the stage keys (``state.json``) of the stages it approves.
 touches (keys cascade through the files a stage reads), so a sign-off goes stale exactly when one of its own stages'
 keys changed; the others stay signed. With ``review.signoff = true`` the runner refuses to start the render (the
 final, expensive pass) until all three are signed for the current keys; ``rushes run --no-signoff`` overrides it.
+Each sign-off says who signed: a ``person`` or an ``agent``, which may only where ``agent_rights`` lets it.
 
 The record is ``<run>/signoff.json`` (``rushes.signoff/1``). Title/description drafts and thumbnails are made after the
 master in the stage order (they read qa.json and meta.json), so the package sign-off records their keys as ``drafts``
@@ -87,7 +88,7 @@ def _one(rec: dict | None, group: str, fps: dict) -> dict:
     missing = [n for n in stages if fps.get(n) is None]
     row: dict[str, Any] = {"group": group, "stages": list(stages), "missing": missing}
     if not rec:
-        return {**row, "state": "unsigned", "changed": [], "drafts_changed": [], "at": None, "note": "", "sample": ""}
+        return {**row, "state": "unsigned", "changed": [], "drafts_changed": [], "at": None, "by": None, "note": "", "sample": ""}
     signed = rec.get("stages") or {}
     changed = [n for n in stages if signed.get(n) != fps.get(n)]
     drafts = rec.get("drafts") or {}
@@ -98,6 +99,7 @@ def _one(rec: dict | None, group: str, fps: dict) -> dict:
         "changed": changed,
         "drafts_changed": drafts_changed,
         "at": rec.get("at"),
+        "by": rec.get("by"),
         "note": rec.get("note", ""),
         "sample": rec.get("sample", ""),
     }
@@ -125,6 +127,7 @@ def sign(
     sample: str = "",
     review_pack: str | None = None,
     run_args: str = "<take>",
+    by: str = "person",
 ) -> dict:
     """Record ``group`` as signed for the current fingerprints (pure: returns the new record). Usage errors: an unknown
     group, an earlier group not signed for the current fingerprints, a member stage that has not run."""
@@ -151,6 +154,7 @@ def sign(
         )
     rec: dict[str, Any] = {
         "at": at,
+        "by": by,
         "stages": {n: fps[n] for n in GROUPS[group]},
         "drafts": {n: fps[n] for n in DRAFTS.get(group, ()) if fps.get(n) is not None},
         "note": note,
@@ -160,7 +164,7 @@ def sign(
     if review_pack:
         rec["review_pack"] = review_pack
     out = {**doc, "signoffs": {**(doc.get("signoffs") or {}), group: rec}}
-    out["history"] = [*(doc.get("history") or []), {"at": at, "group": group, "action": "sign"}][-HISTORY_MAX:]
+    out["history"] = [*(doc.get("history") or []), {"at": at, "group": group, "action": "sign", "by": by}][-HISTORY_MAX:]
     return out
 
 
@@ -178,7 +182,9 @@ def where(ctx: Ctx) -> str:
 
 
 def enforced(ctx: Ctx) -> bool:
-    return bool(ctx.p("review.signoff", False))
+    from .agent_rights import reserved  # noqa: PLC0415
+
+    return bool(ctx.p("review.signoff", False)) or reserved()
 
 
 def holding(ctx: Ctx) -> list[dict]:

@@ -504,7 +504,7 @@
         <dl class="folded">
           {#each settledOn as d (d.id)}
             <div>
-              <dt>{d.about}<small>{d.by === 'person' ? 'You decided' : d.state === 'known' ? 'Already known' : 'I decided'}</small></dt>
+              <dt>{d.about}<small>{d.by === 'person' ? 'You decided' : d.by === 'agent' ? 'Your AI agent decided' : d.state === 'known' ? 'Already known' : 'I decided'}</small></dt>
               <dd>{d.chosen}{#if d.why && d.by === 'rushes'}<small class="why">{sentenceOf(d.why)}</small>{/if}</dd>
               {#if canWrite && (d.options.length > 1 || d.unknown)}<dd><button class="btn sm ghost" disabled={!s.board?.settled} aria-label="Let me decide this: {d.about}" onclick={() => reopen(d)}>{d.by === 'person' ? 'Change it' : 'Let me decide this'}</button></dd>{/if}
             </div>

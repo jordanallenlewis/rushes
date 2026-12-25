@@ -234,7 +234,7 @@ const reasons: [RegExp, string][] = [
   [/^no .*: text would go soft/, 'to keep the text sharp'],
   [/^no .*: .*too short to (zoom|move)/, 'because there wasn’t enough time for a smooth change'],
   [/^\d+-frame (morph cut|soft cut|crossfade)/, 'to make the change between shots less noticeable'],
-  [/^(push-in toward|punch-in on|ken-burns on|region punch-in|reaction punch-in)/, 'to draw attention to this part'],
+  [/^(push-in toward|punch-in on|close-up on|ken-burns on|region punch-in|reaction punch-in)/, 'to draw attention to this part'],
   [/^transcript phrase from kept sentence/, 'using your own words'],
 ];
 
