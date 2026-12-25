@@ -101,7 +101,7 @@ def narrow(flat: dict[str, Any], base: dict[str, Any]) -> list[str]:
 # --------------------------------------------------------------------------------------------- what a person chooses from
 def rows(extra: list[str] | None = None) -> list[dict[str, Any]]:
     """Every service that can be allowed, and those that were: ``{key, id, name, computer, address, styles, allowed}``.
-    Nothing is asked over the network."""
+    No service is asked."""
     from . import generate, profiles  # noqa: PLC0415
     from .generate import Capability, ProviderKind, places  # noqa: PLC0415
 
