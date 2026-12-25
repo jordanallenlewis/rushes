@@ -425,8 +425,9 @@ test('says how many parts are as approved, and why one is not', async ({ page })
     { part: 4, id: 'beat:04', title: 'The first test', what: 'The picture', state: 'adjusted', why: 'the clip is 3.1 s, you asked for 4.5 s; the file ends there' },
   ] };
   let match: object | undefined = parts;
+  let without: object[] = [];
   await page.route('**/api/takes/sample-take/qa?*', (r) =>
-    r.fulfill({ contentType: 'application/json', body: JSON.stringify({ rushes_json: 1, command: 'serve qa', ok: true, error: null, warnings: [], data: { pass: true, info: match ? { storyboard_match: match } : {} } }) }));
+    r.fulfill({ contentType: 'application/json', body: JSON.stringify({ rushes_json: 1, command: 'serve qa', ok: true, error: null, warnings: [], data: { pass: true, info: match ? { storyboard_match: match, storyboard_left_out: without } : {} } }) }));
   await page.reload();
   const box = page.getByTestId('storyboard-match');
   await expect(box).toContainText('11 of 12 parts as approved');
@@ -446,6 +447,14 @@ test('says how many parts are as approved, and why one is not', async ({ page })
   match = { ...parts, as_approved: 12, differences: [] };
   await page.reload();
   await expect(box).toHaveText('All 12 parts as approved');
+  // #1088: pictures of the style that the approved storyboard leaves out
+  without = [{ file: 'wall.mp4', part: 2, title: 'The wall', word: 'the wall' }, { file: 'low-water.mp4', part: 5, title: '', word: 'low water' }];
+  await page.reload();
+  await box.getByText('2 pictures of your style are not in the storyboard you approved').click();
+  await expect(box.getByRole('listitem').first()).toHaveText(/wall.*Part 2, “The wall”, when “the wall” is said\./);
+  await expect(box.getByRole('button', { name: 'Add them in the storyboard' })).toBeVisible();
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/left-out.png` });
+  without = [];
   match = { ...match, how: [
     { what: 'What is said', how: 'heard in the finished video (14 places)', seen: true },
     { what: 'Music', how: 'compared in the plan of the edit, not in the finished video', seen: false },

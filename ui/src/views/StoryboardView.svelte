@@ -15,7 +15,7 @@
   import { undoes } from '../lib/editLog';
   import { reducedMotion } from '../lib/motion';
   import { shell } from '../lib/shell.svelte';
-  import { clock, heard, nameOf, partOf, place, playBoard, promiseOf, seconds, step, TITLE_MOST, type Part, whyAgain } from '../lib/storyboard';
+  import { clock, heard, nameOf, partOf, place, playBoard, promiseOf, seconds, step, TITLE_MOST, type Offer, type Part, whyAgain } from '../lib/storyboard';
   import { roving } from '../lib/roving';
 
   let { s, take, profile, readOnly = false, onbuild }: { s?: import('../lib/session.svelte').Session; take: string; profile: string; readOnly?: boolean; onbuild?: () => Promise<void> } = $props();
@@ -41,6 +41,16 @@
   const play_ = $derived(b.doc && b.now && b.answer ? playBoard(b.doc, b.now, b.answer, b.media, heard(b.entries)) : null);
   const part = $derived(b.now?.parts.find((p) => p.id === selected) ?? kept[0] ?? null);
   const missing = $derived(kept.filter((p) => b.beats.get(p.id)?.seen?.kind === 'missing'));
+  const ofStyle = $derived(b.offers.filter((o) => o.of === 'style'));
+  const ofFolder = $derived(b.offers.filter((o) => o.of === 'folder'));
+  /** Go to the next part one of these belongs on; a file without a place shows on every part. */
+  function toOffer(rows: Offer[]) {
+    const ids = kept.filter((p) => rows.some((o) => o.part === p.id)).map((p) => p.id);
+    const id = ids[(ids.indexOf(selected ?? '') + 1) % ids.length] ?? part?.id;
+    if (!id) return;
+    if (shell.phone) unfolded = id;
+    select(id);
+  }
   const ratio = $derived(play_ ? play_.width / play_.height : 16 / 9);
   const promise = $derived(b.doc && b.now ? promiseOf(b.doc, b.now.title) : null);
   const general = $derived(autonomy.level === 'hands-off' || b.strategy ? [] // the conversation asks them
@@ -313,6 +323,8 @@
         {#if b.doc.point}<p class="point">{b.doc.point}</p>{/if}
         <p class="facts num"><span>{kept.length} parts, {clock(b.now!.seconds)}</span>
           {#if missing.length}<button class="btn sm ghost" onclick={() => { const i = missing.findIndex((m) => m.id === selected); select(missing[(i + 1) % missing.length].id); }}><span class="flag"><Icon name="flag" size={14} /></span>{missing.length === 1 ? '1 shot missing' : `${missing.length} shots missing`}</button>{/if}
+          {#if ofStyle.length}<button class="btn sm ghost offered" onclick={() => toOffer(ofStyle)}><Icon name="image" size={14} />{ofStyle.length === 1 ? '1 picture of your style is not in this storyboard' : `${ofStyle.length} pictures of your style are not in this storyboard`}</button>{/if}
+          {#if ofFolder.length}<button class="btn sm ghost offered" onclick={() => toOffer(ofFolder)}><Icon name="plus" size={14} />{ofFolder.length === 1 ? '1 new file in your footage' : `${ofFolder.length} new files in your footage`}</button>{/if}
         </p>
         {#each general as q (q.ask)}<p class="question"><Icon name="question" /><span>{q.ask}</span></p>{/each}
       </div>
@@ -401,7 +413,7 @@
   .title:focus { background: var(--c-raised); outline: none; }
   :global(:root:not([data-focus='pointer'])) .title:focus { outline: 2px solid var(--c-focus); }
   .point { max-width: 110ch; color: var(--c-muted); font-size: var(--fs-lg); line-height: var(--lh-lg); font-weight: var(--fw-md); }
-  .facts { display: flex; align-items: center; gap: var(--s-2); min-height: var(--h-xs); color: var(--c-faint); }
+  .facts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); min-height: var(--h-xs); color: var(--c-faint); }
   .others { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-4); padding-bottom: var(--s-3); }
   .flag { display: inline-flex; align-items: center; gap: var(--s-2); color: var(--c-warning); }
   .question { display: flex; gap: var(--s-4); color: var(--c-text); }
@@ -463,7 +475,8 @@
     .top { gap: var(--s-4); }
     .promise { flex-basis: 100%; }
     .point { font-size: var(--fs-md); line-height: var(--lh-md); }
-    .facts .btn { margin: calc(-1 * var(--s-4)) 0; }
+    .facts .btn:not(.offered) { margin: calc(-1 * var(--s-4)) 0; }
+    .facts .offered { padding: 0; }
     .side-top:not(:has(*)) { display: none; }
     .side-top { flex: 1; align-items: stretch; }
     .decide { max-width: none; align-items: stretch; text-align: left; }

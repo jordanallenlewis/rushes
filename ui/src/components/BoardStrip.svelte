@@ -150,7 +150,8 @@
           <button class="part" data-space="view" data-part={p.id} aria-label={say(p)} aria-current={p.id === selected ? 'true' : undefined} onclick={(e) => click(e, p)} onpointerdown={(e) => down(e, p, 'move')} onpointermove={move} onpointerup={up} onpointercancel={() => (drag = null)}>
             <span class="pic">
               {#if url}<img src={url} alt="" draggable="false" />{:else}<span class="skeleton"></span>{/if}
-              {#if beat.seen?.kind === 'missing'}<span class="need" title="A shot is missing here"><Icon name="flag" size={12} /></span>{/if}
+              {#if beat.seen?.kind === 'missing'}<span class="need" title="A shot is missing here"><Icon name="flag" size={12} /></span>
+              {:else if b.offers.some((o) => o.part === p.id)}<span class="need offer" title="A picture is offered here"><Icon name="image" size={12} /></span>{/if}
             </span>
             <span class="name" title={nameOf(beat)}>{nameOf(beat)}</span>
             <span class="len num">{seconds(p.s)}</span>

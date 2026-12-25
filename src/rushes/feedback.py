@@ -1182,6 +1182,8 @@ def model_keys(profile: Any) -> list[str]:
     choose -= {"sound.sfx_mute"}  # rejecting a sound writes it
     if str(profile.get("sound.sfx") or "off") == "off":
         choose -= {"sound.sfx_family"}  # there are no effects to belong together
+    if not (profile.get("audio.music") or profile.get("audio.music_generate")):
+        choose -= {"audio.music_start_s", "audio.music_end"}  # a place in a track of one's own: there is none
     return sorted((choose & set(SAFE_SET_KEYS)) - set(profile.get("locks") or []))
 
 
