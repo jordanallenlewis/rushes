@@ -189,7 +189,8 @@ export function generatedNote(text: string | undefined): string {
   try {
     const meta = JSON.parse(text ?? '{}') as { generated?: { answer?: unknown; text?: unknown } | null; status?: { containsSyntheticMedia?: unknown } } | null;
     const said = meta?.generated?.text;
-    const mark = meta?.status?.containsSyntheticMedia;
+    const word = String(meta?.status?.containsSyntheticMedia).trim().toLowerCase(); // a person may write it as text
+    const mark = ['true', 'yes', '1'].includes(word) ? true : ['false', 'no', '0'].includes(word) ? false : undefined;
     const answer = meta?.generated?.answer;
     if (typeof answer === 'string' && typeof mark === 'boolean' && mark !== (answer === 'yes')) return `${mark ? 'Marked' : 'Not marked'} as containing generated media, because you set it so.`;
     if (typeof said === 'string') return said;

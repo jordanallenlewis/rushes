@@ -103,6 +103,25 @@ def _class(path: Path) -> str:
     return "still" if ext in STILL_EXT else "sound" if ext in SOUND_EXT else "video" if ext in VIDEO_EXT else ""
 
 
+@lru_cache(maxsize=4096)
+def _inside(path: Path, _size: int, _mtime_ns: int) -> str:
+    try:
+        info = probe(path)
+    except Exception:  # noqa: BLE001 - no picture and no sound that anybody could show or play
+        return ""
+    if (name := str((info.get("format") or {}).get("format_name"))) == "image2" or name.endswith("_pipe"):
+        return "still"
+    kinds = {s.get("codec_type") for s in info.get("streams") or [] if not (s.get("disposition") or {}).get("attached_pic")}
+    return "video" if "video" in kinds else "sound" if "audio" in kinds else ""
+
+
+def _type(path: Path) -> str:
+    """`_class` for a file that goes into a video: with an ending nobody listed (an intro.ts), what is inside it says."""
+    if (named := _class(path)) or not path.is_file():
+        return named
+    return _inside(path, (s := path.stat()).st_size, s.st_mtime_ns)
+
+
 def _kind_of(doc: dict, file: Path) -> str:
     if doc.get("capability") == "image" and doc.get("provider") == "none":
         return ""  # the plate Rushes draws itself when no image service is there
@@ -179,7 +198,7 @@ def _left_manifest(path: Path) -> _Record | None:
 
 def _marked(path: Path) -> str | None:
     """The kind a mark inside the file names; None without one."""
-    kind = _class(path)
+    kind = _type(path)
     try:
         if kind == "still":  # a PNG, whatever it is called now
             from PIL import Image, UnidentifiedImageError  # noqa: PLC0415
@@ -236,7 +255,7 @@ def _may_come_from(file: Path, record: _Record, filmed: bool) -> bool:
     """Whether ``file``, which is not the generated file of ``record``, may be a copy made from it: cut, resized,
     converted, or a picture taken out of a clip. ``filmed``: a recording that the edit is cut from; one that plays longer
     than the generated file is no cut copy of it."""
-    if (_class(record.file), _class(file)) not in (("still",) * 2, ("video",) * 2, ("sound",) * 2, ("video", "still")):
+    if (_class(record.file), _type(file)) not in (("still",) * 2, ("video",) * 2, ("sound",) * 2, ("video", "still")):
         return False
     if not filmed:
         return True
@@ -527,7 +546,7 @@ def in_video(ctx: Ctx, overlays: Iterable[dict], *files: Path, pieces: list[dict
         out += _of_overlays(ctx, overlays)
         out += _music(ctx)
         for f in files:
-            out += look(f, ctx.take, heard=_class(Path(f)) == "video")
+            out += look(f, ctx.take, heard=_type(Path(f)) == "video")
         return out
 
     return safely(find)

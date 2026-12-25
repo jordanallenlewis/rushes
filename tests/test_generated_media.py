@@ -924,6 +924,31 @@ def test_a_copy_of_generated_media_keeps_its_mark(tmp_path, capability):
 
 
 @ffmpeg_only
+def test_a_file_with_an_unlisted_ending_is_known_by_what_is_inside(tmp_path):
+    """An intro or a music file may have any ending that ffmpeg reads."""
+    from tests.test_generate_wangp import _ff
+
+    mark = ("-metadata", "comment=rushes.generate: clip+voice")
+    film, song = tmp_path / "gen.mp4", tmp_path / "gen.wav"
+    _ff("-f", "lavfi", "-i", "testsrc=s=64x64:r=10:d=1", "-f", "lavfi", "-i", "sine=d=1:r=48000", film)
+    _ff("-f", "lavfi", "-i", "sine=d=1:r=48000", song)
+    alone = tmp_path / "alone"
+    alone.mkdir()
+    _ff("-i", film, *mark, alone / "intro.wmv")
+    _ff("-i", song, "-metadata", "comment=rushes.generate: music", alone / "bed.mka")
+    run = Run(tmp_path)
+    assert sorted(F.in_video(run.ctx, []).found) == []
+    run.render()
+    assert sorted(F.in_video(run.ctx, [], alone / "intro.wmv").found.values()) == ["clip", "voice"]
+    assert F.track(alone / "bed.mka") == "music"
+    _record(film, "video-clip"), _record(song, "music")
+    _ff("-i", film, "-map_metadata", "-1", tmp_path / "intro.ts")
+    _ff("-i", song, "-map_metadata", "-1", tmp_path / "bed.ac3")
+    assert F.look(tmp_path / "intro.ts").generated is None
+    assert F.track(tmp_path / "bed.ac3") == "unknown"
+
+
+@ffmpeg_only
 def test_signed_content_credentials_of_a_generated_clip_are_kept(tmp_path):
     from rushes import generate as G
     from tests.test_generate_wangp import _ff
