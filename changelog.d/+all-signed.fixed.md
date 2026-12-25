@@ -1,1 +1,1 @@
-Once cut, look and package are signed, a project says "All signed" and offers "Make the video", instead of "Done" or an error in Rushes. A run that is held for a sign-off no longer writes an error of its own into its events.
+Once cut, look and package are signed, a project says "All signed" and offers "Make the video", instead of "Done" or an error in Rushes. A run that is held for a sign-off is no longer recorded as an error in Rushes.

@@ -58,9 +58,13 @@ describe('background tasks', () => {
   });
 
   it('a run that waited waits no more once it was approved or signed', () => {
-    const now_ = (ready: 'storyboard' | 'signoff') => taskRows([run({ state: 'waiting', ended: 990, envelope: { error: { kind: 'needs_answer', message: 'x' }, data: {} } as never })], [{ ...takes[0], runs: [{ ...takes[0].runs[0], running: null, status: 'done', ready }] }] as never, {}, {}, now).finished[0];
+    const now_ = (ready: 'storyboard' | 'signoff' | undefined, status = 'done') => taskRows([run({ state: 'waiting', ended: 990, envelope: { error: { kind: 'needs_answer', message: 'x' }, data: {} } as never })], [{ ...takes[0], runs: [{ ...takes[0].runs[0], running: null, status, ready }] }] as never, {}, {}, now).finished[0];
     expect(now_('storyboard')).toMatchObject({ phase: 'Storyboard approved', waits: null });
     expect(now_('signoff')).toMatchObject({ phase: 'All signed', waits: null });
+    // a draft or a run from the command line went on since
+    expect(now_(undefined)).toMatchObject({ phase: 'Finished', waits: null });
+    expect(now_(undefined, 'partial')).toMatchObject({ phase: 'Part done', waits: null });
+    expect(now_(undefined, 'waiting')).toMatchObject({ phase: 'Waiting for your storyboard', waits: 'storyboard' });
   });
 
   it('lists a run that is going with its phase, how far it is and its times', () => {

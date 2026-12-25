@@ -1,0 +1,1 @@
+A storyboard that Rushes could not make by itself, such as from a recording without speech, is shown as a failure with its reason, not as waiting for you. The tasks list no longer says that a run waits once the project went on, and `rushes project show` names what stopped the newest build.

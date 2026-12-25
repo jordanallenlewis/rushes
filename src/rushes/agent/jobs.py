@@ -112,6 +112,7 @@ class Jobs:
             if job.state != "stopped":
                 error = env.get("error") or {}
                 held = ((env.get("data") or {}).get("stages") or {}).get(error.get("stage")) == "held"  # not an older hold
+                held = held and error.get("kind") == "gate_failed"
                 board = error.get("kind") == "needs_answer"
                 waits = "waits for the storyboard" if board else "waits for sign-off" if held else "failed"
                 job.state = "done" if env.get("ok") else waits

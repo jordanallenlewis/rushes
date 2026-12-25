@@ -548,6 +548,7 @@ def test_signoff_field_turns_the_render_gate_on(root, fake, monkeypatch):
     [
         (6, "needs_answer", "plan", "held", "waiting"),
         (1, "gate_failed", "render", "held", "waiting"),  # a sign-off
+        (2, "bad_input", "plan", "held", "failed"),  # the profile could not make a storyboard: no person can answer that
         (1, "gate_failed", "qa", "failed", "failed"),
         (1, "stage_failed", "cut", "failed", "failed"),
     ],

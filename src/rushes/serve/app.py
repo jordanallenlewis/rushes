@@ -3276,7 +3276,7 @@ def _standing(od: Path) -> dict:
         return {"status": "none"}
     try:
         stages = project_desk.steps_of(jload(p))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return {"status": "none"}
     what, over = project_desk.hold(stages, od)
     if what and not over:

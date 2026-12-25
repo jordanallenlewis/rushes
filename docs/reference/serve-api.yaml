@@ -2481,7 +2481,7 @@ components:
               status: {type: string, description: "done | failed | waiting | partial | none: from state.json"}
               waits_for: {enum: [storyboard, signoff], description: "with status waiting: what a person has to look at first"}
               ready: {enum: [storyboard, signoff], description: "what the last run stopped for and a person has approved or signed since: the video can be made"}
-              interrupted: {type: boolean, description: "with status failed: the run was cancelled or cut short; no step failed on its own"}
+              interrupted: {type: boolean, description: "with status failed: the last step that did not finish was cancelled or cut short"}
               checks_failed: {type: integer, description: "with status failed: how many checks the finished video did not pass, when nothing else failed"}
               master: {type: boolean}
               draft: {type: boolean}

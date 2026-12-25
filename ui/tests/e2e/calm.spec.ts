@@ -249,6 +249,7 @@ test.describe('nothing jumps, and what is small is easy to hit', () => {
     });
     await page.goto(hash); // the first visit notes what this server can do
     await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Hardware' })).toBeVisible();
+    await expect(page.locator('.sidebar').getByTestId('account-entry')).toBeVisible(); // its place is kept from the next visit on
     await page.reload();
     await expect(page.getByTestId('version')).toBeVisible();
     await page.waitForTimeout(600);

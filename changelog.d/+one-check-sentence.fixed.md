@@ -1,1 +1,1 @@
-A failed final check is said once and in the same words everywhere: "The video is made, but 6 checks failed". The project list says it too, instead of "Stopped", and leads to the checks.
+A failed final check is said in one sentence, the same in the run, its panel, the status bar and the notice: "The video is made, but 6 checks failed". The project list says "6 checks failed" instead of "Stopped", and leads to the checks.

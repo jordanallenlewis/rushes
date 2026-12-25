@@ -110,12 +110,18 @@ def steps_of(doc: Any) -> dict[str, Any]:
     return {n: s for n, s in got.items() if isinstance(s, dict)} if isinstance(got, dict) else {}
 
 
+def _asks(step: dict[str, Any]) -> bool:
+    """Whether a step was held for a person. One that was held because the storyboard could not be made or read is a
+    fault: nothing a person approves or signs ends it. Runs of Rushes up to 0.4 wrote both waits as ``gate_failed``."""
+    return step.get("status") == "held" and step.get("kind") in (None, "needs_answer", "gate_failed")
+
+
 def failed_steps(stages: dict[str, Any]) -> list[str]:
-    """The steps that failed. A final check that failed before the newest render says nothing about that video
-    (``rushes qa`` calls it stale), so it is not among them."""
+    """The steps that failed. A final check that failed before the newest render, however that one ended, says nothing
+    about this video (``rushes qa`` calls it stale), so it is not among them."""
     at = lambda n: str(stages.get(n, {}).get("at") or "")  # noqa: E731
-    newer = stages.get("render", {}).get("status") == "done" and at("render") > at("qa")
-    return [n for n, s in stages.items() if s.get("status") == "failed" and not (n == "qa" and newer)]
+    bad = [n for n, s in stages.items() if s.get("status") == "failed" or (s.get("status") == "held" and not _asks(s))]
+    return [n for n in bad if n != "qa" or at("render") <= at("qa")]
 
 
 def _held(stages: dict[str, Any]) -> tuple[str, str] | None:
@@ -124,8 +130,8 @@ def _held(stages: dict[str, Any]) -> tuple[str, str] | None:
     from .storyboard.approve import LIGHT  # noqa: PLC0415
 
     at = {n: str(s.get("at") or "") for n, s in stages.items()}
-    held = max(((at[n], n) for n, s in stages.items() if s.get("status") == "held"), default=None)
-    if held is None or any(at[n] >= held[0] for n, s in stages.items() if s.get("status") == "failed"):
+    held = max(((at[n], n) for n, s in stages.items() if _asks(s)), default=None)
+    if held is None or any(at[n] >= held[0] for n in failed_steps(stages)):
         return None
     went_on = held[1] != "render" and any(
         at[n] > held[0] for n, s in stages.items() if s.get("status") == "done" and n not in LIGHT
@@ -141,7 +147,7 @@ def _approved(run: Path, take: Path) -> bool:
     from .storyboard import approve  # noqa: PLC0415
 
     # one damaged file must not take the whole project list away; what cannot be read approves nothing
-    with contextlib.suppress(OSError, ValueError, KeyError, TypeError, AttributeError, IndexError, RushesError):
+    with contextlib.suppress(OSError, ValueError, KeyError, TypeError, AttributeError, IndexError, RecursionError, RushesError):
         approved = approve.load(run) or {}
         got = approve.current(take, run, approved.get("profile") or run.name)
         if got is None:  # the proposal was cleaned away: what was approved still stands
@@ -153,7 +159,7 @@ def _approved(run: Path, take: Path) -> bool:
 def _signed(stages: dict[str, Any], run: Path) -> bool:
     from . import signoff  # noqa: PLC0415
 
-    with contextlib.suppress(OSError, ValueError, KeyError, TypeError, AttributeError, RushesError):
+    with contextlib.suppress(OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError, RushesError):
         rows = signoff.group_status(signoff.load(run), signoff.fingerprints(stages))
         return all(r["state"] == "signed" for r in rows)
     return False
@@ -186,10 +192,13 @@ def ready(stages: dict[str, Any], run: Path, take: Path | None = None) -> str | 
 def stopped(stages: dict[str, Any], run: Path | None = None, take: Path | None = None) -> dict | None:
     """Why the last build stopped: the step that waits or, when nothing waits, the first that failed; what it said and
     what to do. None once what it waited for is done (``run``: approved and signed since then count)."""
+    what, over = hold(stages, run, take)
     rows = [(str(s.get("at") or ""), n) for n, s in stages.items() if s.get("status") in ("failed", "held")]
     standing = failed_steps(stages)
     failed = sorted(r for r in rows if r[1] in standing)
-    if waits_for(stages, run, take) is not None and (held := _held(stages)):
+    if over:  # it can go on; what failed before the hold was a build before this one
+        return None
+    if what and (held := _held(stages)):
         name = held[1]
     elif failed:
         name = failed[0][1]  # the ones after it only follow
@@ -197,7 +206,7 @@ def stopped(stages: dict[str, Any], run: Path | None = None, take: Path | None =
         return None
     s = stages[name]
     return {
-        "stage": name, "state": s["status"], "why": str(s.get("error") or s.get("note") or ""), "fix": str(s.get("fix") or ""),
+        "stage": name, "state": "held" if what else "failed", "why": str(s.get("error") or s.get("note") or ""), "fix": str(s.get("fix") or ""),
         "others": sorted(n for _, n in rows if n != name),
     }  # fmt: skip
 

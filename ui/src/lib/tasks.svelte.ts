@@ -45,10 +45,10 @@ function phaseText(r: Run, view: RunView | undefined, lastSecs: Record<string, n
 }
 
 const ENDED: Record<string, string> = { done: 'Finished', failed: 'Stopped', cancelled: 'Cancelled' };
-/** How it ended, and what it still waits for: what was approved or signed since is no wait any more. */
+/** How it ended, and what it still waits for: once the project went on, it says how that stands. */
 function ending(r: Run, row: RunRow | undefined): Pick<TaskRow, 'phase' | 'waits'> {
   const news = endKind(r);
-  if (news.waits && row?.ready) return { phase: runStatusText(row), waits: null };
+  if (news.waits && row && !row.running && row.status !== 'waiting') return { phase: runStatusText(row), waits: null };
   return { phase: news.waits ? waitText(news.waits) : news.checks?.short ?? ENDED[r.state] ?? 'Ended', waits: news.waits };
 }
 

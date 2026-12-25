@@ -242,7 +242,7 @@ _KIND_MEANING = {
     "locked": "another run holds the take's lock",
     "internal": "a bug: please report it",
     "interrupted": "stopped by Ctrl-C",
-    "needs_answer": "nothing failed: the run waits for a person, such as for the approval of the storyboard",
+    "needs_answer": "nothing failed: the run waits for a person to approve the storyboard (a render held for a sign-off is `gate_failed`)",
 }
 
 

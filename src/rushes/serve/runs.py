@@ -116,8 +116,9 @@ def waits(rc: int | None, env: dict | None) -> bool:
     if rc == EXIT["needs_answer"]:
         return True
     env = env if isinstance(env, dict) else {}
-    held = ((env.get("data") or {}).get("stages") or {}).get((env.get("error") or {}).get("stage"))
-    return held == "held"
+    error = env.get("error") or {}
+    held = ((env.get("data") or {}).get("stages") or {}).get(error.get("stage")) == "held"
+    return held and error.get("kind") == "gate_failed"  # another kind: the storyboard could not be made or read
 
 
 def _locked(outdir: Path) -> RushesError | None:

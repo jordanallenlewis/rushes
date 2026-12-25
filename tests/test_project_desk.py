@@ -201,3 +201,26 @@ def test_a_damaged_state_file_breaks_nothing(tmp_path):
         got = _state(tmp_path)
         assert waits_for(got, tmp_path) in (None, "storyboard")
         stopped(got, tmp_path)
+
+
+def test_a_step_that_was_held_by_a_fault_waits_for_nobody(tmp_path):
+    from rushes.project_desk import failed_steps, stopped, waits_for
+
+    held = {"status": "held", "at": "2026-01-01T10:00:00Z", "kind": "bad_input", "error": "nothing to build from: no speech"}
+    assert waits_for({"plan": held}) is None and failed_steps({"plan": held}) == ["plan"]
+    got = stopped({"plan": held}, tmp_path)
+    assert got["state"] == "failed" and "nothing to build from" in got["why"]
+    for kind in ("needs_answer", "gate_failed"):  # gate_failed: a run of before
+        assert waits_for({"plan": {**held, "kind": kind}}) == "storyboard"
+
+
+def test_what_stopped_the_newest_build_is_named_not_an_older_check(tmp_path):
+    from rushes.project_desk import ready, stopped
+
+    qa = {"status": "failed", "at": "2026-01-01T10:00:00Z", "error": "pauses"}
+    full = {"status": "failed", "at": "2026-01-01T11:00:00Z", "error": "no space"}
+    assert stopped({"qa": qa, "render": full})["why"] == "no space"
+    # the hold is over, so nothing stops the project: not the failures of the builds before it either
+    (tmp_path / "storyboard.json").write_text(APPROVED)
+    stages = {"thumbnails": qa, "plan": {"status": "held", "at": "2026-01-01T12:00:00Z", "error": "waiting for your approval"}}
+    assert ready(stages, tmp_path) == "storyboard" and stopped(stages, tmp_path) is None

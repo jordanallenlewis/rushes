@@ -1319,7 +1319,10 @@ def _storyboard_gate(ctx: Ctx, name: str) -> bool:
         before = old if old.get("status") == "done" else old.get("before")
         mark(ctx, name, "held", error=err.message, kind=err.kind, fix=err.fix, before=before)
         log(f"{name}: held: {err.message}")
-        ctx.events.error(err.kind, err.message, err.fix, title="Waiting for your storyboard", detail=err.message)
+        said = {"title": "Waiting for your storyboard", "detail": err.message}
+        if err.kind != "needs_answer":  # the storyboard could not be made or read: a fault, and no person is asked
+            said = failure_fields(name, err.envelope_kind, err)
+        ctx.events.error(err.kind, err.message, err.fix, **said)
         return False
     _unhold(ctx, name)
     return True

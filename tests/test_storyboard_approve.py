@@ -284,3 +284,19 @@ def test_a_board_changed_after_its_approval_waits_until_it_is_the_approved_one_a
     whole = (run / approve.FILE).read_text()
     (run / approve.FILE).write_text(whole[: len(whole) // 2])
     assert waits_for(stages, run) == "storyboard" and ready(stages, run) is None
+
+
+def test_a_storyboard_the_profile_cannot_make_is_a_failure_not_a_question(sample_run, capsys, started, monkeypatch):
+    from rushes.project_desk import stopped, waits_for
+    from rushes.storyboard import propose
+
+    def nothing(self):
+        raise RushesError("bad_input", "nothing to build from: no speech, and no picture that can be used")
+
+    monkeypatch.setattr(propose.Maker, "make", nothing)
+    rc, doc = go(sample_run, capsys, ask="auto")
+    assert rc == 2 and doc["error"]["kind"] == "bad_input"
+    events = [json.loads(x) for x in (sample_run.out / "work/events.ndjson").read_text().splitlines()]
+    assert not [e for e in events if "Waiting for your storyboard" in str(e.get("title"))]
+    stages = load_state(ctx_of(sample_run))["stages"]
+    assert waits_for(stages, sample_run.out) is None and "nothing to build from" in stopped(stages, sample_run.out)["why"]
