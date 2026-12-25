@@ -1952,6 +1952,23 @@ def _edits_lock(ctx: Ctx) -> contextlib.AbstractContextManager:
     return EditsLock(ctx.take, shared=True) if Path(ctx.take).is_dir() else contextlib.nullcontext()
 
 
+def declare_made_media(ctx: Ctx) -> None:
+    """out/meta.json says whether the video shows generated media (``rushes.made_media``): only now is everything there,
+    the thumbnail too. It stays the package step's result."""
+    if not ctx.o("meta.json").is_file():
+        return
+    from . import made_media  # noqa: PLC0415
+
+    try:
+        with _still_made_by(ctx, "out/meta.json"):
+            say = made_media.declare(ctx)
+    except Exception as e:  # noqa: BLE001 - finished work stands; publishing looks again and stops there
+        log(f"WARNING: generated media could not be looked for ({type(e).__name__}: {e}); check the upload details yourself")
+        return
+    if say:
+        log(f"package: {say}")
+
+
 def write_features(ctx: Ctx) -> None:
     """out/features.json (``rushes.features``) at the end of a completed run through qa, cached runs included:
     what the video used, with ``qa.expect_features`` checked over every section (the ones made after qa too). A
@@ -2183,6 +2200,7 @@ def _run(
                     mark(ctx, "qa", "done", key=None)
         elif jobs:
             job_report.attempts(ctx)
+        declare_made_media(ctx)
         if ok and "qa" in names:
             write_features(ctx)
         # the mezzanine goes once nothing in this run reads it any more (render, qa, a reframed Short): the runner owns

@@ -1,0 +1,1 @@
+Rushes says by itself in the upload details that a video contains generated media, when the video, its voice or its thumbnail does, and Outputs names what was generated. `publish.synthetic_media` set by hand still comes first.

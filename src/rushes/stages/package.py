@@ -22,6 +22,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 
+from .. import made_media
 from ..artifacts import read_artifact, write_artifact
 from ..copytext import ANGLES, Said, capital_names, clean, grounded_tag, titles_of, unsaid_names, words_in
 from ..endscreen import MIN_VIDEO_S
@@ -319,7 +320,7 @@ def package(ctx: Ctx) -> None:
     status = {
         "privacyStatus": privacy,
         "selfDeclaredMadeForKids": bool(ctx.p("publish.made_for_kids")),
-        "containsSyntheticMedia": bool(ctx.p("publish.synthetic_media")),
+        "containsSyntheticMedia": made_media.by_hand(ctx.profile) or False,  # the end of the run looks again
         "embeddable": True,
         "license": "youtube",
     }

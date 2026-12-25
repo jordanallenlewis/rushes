@@ -36,6 +36,7 @@ from ..cache import read_text_shared
 from ..caption_band import KEYS as BAND_KEYS
 from ..caption_band import reserved
 from ..hardware import mezzanine_encoder
+from ..made_media import marked
 from ..media import cfr_filter, count_frames, format_duration, fps_rational, output_colour, probe, video_stream
 from ..picture import transitions as T
 from ..pipeline import Ctx, StageFailed, stage
@@ -689,8 +690,8 @@ def _broll(ctx: Ctx, wanted: list[dict], board: bool) -> dict[str, tuple[str, st
     for n, sp in enumerate(p.spans):
         sp["file"] = found[sp["insert"]]["file"]
         rec = found[sp["insert"]]
-        if made := rec.get("generated"):
-            sp["generated"] = made  # provenance: this span shows generated media (rushes#259)
+        if made := rec.get("generated") or marked(Path(rec.get("of") or rec["file"])):
+            sp["generated"] = made  # provenance: this span shows generated media (rushes#259), also as a file of the take
         frames, src_size = window_frames(sp, clip_frames[sp["insert"]], fps)
         dur = (int(sp["f1"]) - int(sp["f0"])) / fps
         sp["picture"] = B.picture_plan(B.bar_shares(frames), B.motion(frames, fps), dur, src_size, (W, H), look)

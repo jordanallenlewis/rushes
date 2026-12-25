@@ -15,6 +15,26 @@ test('outputs: a thumbnail that needs a look says so on its picture, and why bes
   await expect(page.getByText('No real frame: a drawn background was used')).toBeVisible();
 });
 
+test('outputs: generated media in the video is named in one sentence', async ({ page }) => {
+  const say = 'This video is marked as containing generated media: the clip “storm” at 0:12 and the thumbnail.';
+  await page.route(/\/file\/meta\.json/, (route) => route.fulfill({ json: { snippet: { title: 'A storm', description: 'About a storm.', tags: ['storm'] }, status: { containsSyntheticMedia: true }, generated: { by: 'rushes', items: [], say } } }));
+  await page.goto('#/take/sample-take/talking-head/outputs');
+  await page.getByRole('navigation', { name: 'Outputs' }).getByRole('button', { name: /^Title, description, tags/ }).click();
+  await expect(page.getByTestId('generated-media')).toContainText(say);
+  if (process.env.SHOTS) {
+    await page.screenshot({ path: `${process.env.SHOTS}/generated.png` });
+    await page.setViewportSize({ width: 393, height: 852 });
+    await page.getByTestId('generated-media').scrollIntoViewIfNeeded();
+    await page.screenshot({ path: `${process.env.SHOTS}/generated-phone.png` });
+    await page.setViewportSize({ width: 1600, height: 1000 });
+  }
+  await page.unroute(/\/file\/meta\.json/);
+  await page.reload();
+  await page.getByRole('navigation', { name: 'Outputs' }).getByRole('button', { name: /^Title, description, tags/ }).click();
+  await expect(page.locator('section.pane').getByText('Title', { exact: true })).toBeVisible();
+  await expect(page.getByTestId('generated-media')).toHaveCount(0);
+});
+
 // #29: everything the run made, in one place (mock with the outputs listing and file endpoint: GUI2 asks A1, A4).
 test('outputs: a list of what the run made; the selected one is shown, exported and its link copied', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);

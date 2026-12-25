@@ -1407,7 +1407,7 @@ SPEC: dict[str, dict[str, tuple]] = {
             "data visual too and stays up its measured read time (2.5-8 s), above max_s if need be, unless min_read_s is set (0 or more: it wins, for a fast montage); "
             "window: which part of the clip shows: auto (a time hint, a spoken year, the end of a cumulative "
             "animation, else the start), start or end; at_s: clip second the window starts at (-1 = none); years: "
-            "[first, last] year the clip runs through, so a spoken year or decade picks the window; cumulative: the "
+            "[first, last] year the clip runs through, so a spoken year, decade or \"today\" picks the window; cumulative: the "
             "animation builds up to its end (auto shows the end); playback: restart (from the clip start each time) "
             "or continue; overrun: hold (freeze the last frame), slow (stretch the window down to half speed, then "
             "hold) or loop (crossfaded); layout: screen+cam (the speaker in the camoverlay card over it) or screen "
@@ -2719,7 +2719,12 @@ SPEC: dict[str, dict[str, tuple]] = {
             {"enum": ["private", "unlisted", "public"]},
         ),
         "made_for_kids": (B, "selfDeclaredMadeForKids.", {}),
-        "synthetic_media": (B, "containsSyntheticMedia (realistic altered or generated content).", {}),
+        "synthetic_media": (
+            [B, S],
+            "Whether the upload details say that the video contains generated media (containsSyntheticMedia). auto: yes when "
+            "the video or its thumbnail shows a generated picture or clip, or its voice was generated; true or false: always so.",
+            {"enum": ["auto", True, False]},
+        ),
         "paid_placement": (B, "Declares paid product placement.", {}),
         "publish_at": (S, "ISO 8601 time for a scheduled publish (privacy stays private until then).", {}),
         "playlist": (S, "Playlist id to add the upload to (empty = none).", {}),

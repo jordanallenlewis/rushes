@@ -54,6 +54,17 @@
     "chapters": {
       "type": "array"
     },
+    "generated": {
+      "type": "object",
+      "description": "Generated media in the video or its thumbnail (rushes.made_media): what it is, one sentence for people, and who decided what status.containsSyntheticMedia says.",
+      "required": ["by", "items", "say"],
+      "properties": {
+        "by": {"enum": ["rushes", "you"]},
+        "items": {"type": "array", "items": {"type": "object", "required": ["what", "name", "at", "provider"]}},
+        "say": {"type": "string"}
+      },
+      "additionalProperties": false
+    },
     "runtime": {
       "type": "number"
     }
