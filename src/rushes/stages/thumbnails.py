@@ -2056,6 +2056,8 @@ def thumbnails(ctx: Ctx) -> None:
         still_stands(work, key, [machine], machine, changes)
     if kept is None:
         raise RushesError("stage_failed", "the thumbnails could not be kept", fix="free some disk space and run again")
+    for card in kept["doc"]["items"]:  # the project may have been copied or renamed since
+        card.update(_placed(ctx, work, card))
     doc = _with_changes(ctx, work, key, kept, changes)
     for card in doc["items"]:
         _say(card, said)
@@ -2175,6 +2177,11 @@ def _say(card: dict, reasons: list[str]) -> None:
         card["needs_a_look_reasons"] = list(dict.fromkeys([*card["needs_a_look_reasons"], *reasons]))
 
 
+def _placed(ctx: Ctx, work: Path, card: dict) -> dict[str, str]:
+    """Where the two files of a thumbnail lie in this project."""
+    return {"file": str(ctx.o(Path(card["file"]).name)), "brief": str(work / Path(card["brief"]).name)}
+
+
 def _finished_before(ctx: Ctx, work: Path, key: str, edit: dict, single: bool) -> dict[int, tuple[dict, bytes, bytes]]:
     """The finished thumbnails, with their files, of a project whose kept set is damaged, or that has none because an older
     version made it: the ones that nobody changed must not be made again because of a change to another one. None when they
@@ -2196,7 +2203,7 @@ def _finished_before(ctx: Ctx, work: Path, key: str, edit: dict, single: bool) -
         return {}
     found = {}
     try:
-        cards = read_artifact(listed, "thumbnails")
+        cards = [{**card, **_placed(ctx, work, card)} for card in read_artifact(listed, "thumbnails")]
         style, size = ctx.p("thumbnails.style"), (int(ctx.p("thumbnails.width")), int(ctx.p("thumbnails.height")))
         if len(cards) > int(ctx.p("thumbnails.count")):
             return {}
@@ -2253,11 +2260,11 @@ def _take_over(ctx: Ctx, work: Path, doc: dict, parts: dict, before: dict[int, t
         doc["summary"] = doc.get("summary", "") if doc["missing"] else ""
 
 
-def _still_changed(changed: dict | None, use: dict, work: Path, number: int) -> dict | None:
+def _still_changed(ctx: Ctx, changed: dict | None, use: dict, work: Path, number: int) -> dict | None:
     """The thumbnail with this very change as it was made before the set was lost, put back; None when there is none."""
     if not changed or not use:
         return None
-    card = dict(changed["card"])
+    card = {**changed["card"], **_placed(ctx, work, changed["card"])}
     own, at = card["own"], card.get("take_t")
     words = ("text" in own) == ("text" in use) and use.get("text", card["text"]) == card["text"]
     picture = ("frame" in own) == ("frame" in use) and ("frame" not in use or abs(use["frame"] - (at or 0)) < 0.002)
@@ -2279,7 +2286,7 @@ def _with_changes(ctx: Ctx, work: Path, key: str, kept: dict, changes: list[dict
     for number, (card, recipe) in enumerate(zip(cards, kept["recipes"], strict=True), 1):
         base = recipe.get("card") or card  # one that was here before the set: what stands in the set for it
         use, said = _possible(ctx, wanted.get(number, {}), base)
-        made = _still_changed(recipe.get("changed"), use, work, number)
+        made = _still_changed(ctx, recipe.get("changed"), use, work, number)
         if use and made is None:
             only = SimpleNamespace(number=number, card=base, recipe=recipe, at=use.get("frame"), rows=kept["rows"])
             try:

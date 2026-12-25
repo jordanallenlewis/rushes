@@ -607,3 +607,31 @@ def test_a_set_put_in_another_order_keeps_every_brief_through_a_change(ctx_facto
     _edit(ctx, {"candidates": [{"candidate": 3, "text": "Ice melts"}]})
     stage.thumbnails(ctx)
     assert _files(ctx)[:2] == first[:2]
+
+
+@ffmpeg_only
+@pytest.mark.parametrize("kept", [True, False])
+def test_a_copied_project_never_writes_into_the_one_it_came_from(ctx_factory, tmp_path, monkeypatch, kept):
+    import shutil
+
+    from rushes.pipeline import Ctx
+
+    ctx = _made(ctx_factory, tmp_path, monkeypatch, "poster")
+    first = _files(ctx)
+    shutil.copytree(ctx.take, tmp_path / "copy")
+    here = Ctx(take=tmp_path / "copy", outdir=tmp_path / "copy" / "_rushes" / "t", profile=ctx.profile)
+    if not kept:
+        shutil.rmtree(here.w("thumbs") / "set")
+
+    def stood(where) -> dict:  # noqa: ANN001
+        return {p: p.stat().st_mtime_ns for p in where.outdir.rglob("*") if p.is_file()}
+
+    before = stood(ctx)
+    for name in ("thumbnail_1.jpg", "thumbnail_3.jpg"):
+        here.o(name).unlink() if kept else None
+    _edit(here, {"candidates": [{"candidate": 2, "text": "Ice melts"}]})
+    stage.thumbnails(here)
+    assert stood(ctx) == before, "the first project is untouched"
+    cards = _doc(here)["items"]
+    assert all(Path(card[name]).is_relative_to(here.outdir) for card in cards for name in ("file", "brief"))
+    assert _files(here)[0] == first[0] and _files(here)[2] == first[2]
