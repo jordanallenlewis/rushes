@@ -13,6 +13,7 @@ public-domain footage (`tests/fixtures/real`); some copies are soft. ``TUNE`` is
 from __future__ import annotations
 
 import hashlib
+import itertools
 import multiprocessing
 import os
 import random
@@ -683,7 +684,7 @@ def strangers(clips: list[Clip], workers: int = 4) -> str:
     with ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context("spawn")) as pool:
         got = dict(pool.map(_reading, clips))
     own = [match.compare(d, d)["score"] for d in got.values()]
-    all_ = [match.compare(got[a], got[b])["score"] for a in got for b in got if a != b]
+    all_ = [match.compare(got[a], got[b])["score"] for a, b in itertools.combinations(got, 2)]
     told = sorted(x for x in all_ if x is not None)
     n = len(told)
     return (

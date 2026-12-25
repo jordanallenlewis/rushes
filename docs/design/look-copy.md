@@ -10,7 +10,7 @@ their computer, asks about what it cannot read well, and writes a normal profile
    stored. The letters are matched to a free face that comes with Rushes, and that face is named.
 2. **By rules, on this computer.** Nothing is sent. What the text says is never read: letters are found by their shape.
 3. **Unsure is a question.** Every value has a confidence. Under 0.7 it is asked and stays out of the profile until answered. The
-   rules that lower a confidence were set by hand until [the table below](#how-often-it-is-right) held: what is said to be sure is right.
+   rules that lower a confidence were set by hand until [the table below](#how-often-it-is-right) held: what is said to be sure is nearly always right.
 4. **The result is a profile.** No new settings and no second path through the edit. It can be changed, shared and undone like any other.
 5. **The edit is judged from its finished picture.** The same reader reads the edit; settings that were written prove nothing.
 
@@ -47,12 +47,14 @@ HDR video are always asked, because its brightness is coded in another way.
 ffmpeg), two make the scenes, and the sounds come from two voices and two makers of music. The grounds are flat colours from black to
 white, busy drawings and public-domain footage; some copies are small or blurred; wide and upright. Captions stand in the middle or
 flush left, in one line or two, word by word or one word at a time, with an edge, a shadow, a dark or a coloured box, or as large type.
-The reader was made with four sets. The table is of a fifth, read once after the last change to the reader. Its texts, two of its
-fonts, its colours, flat grounds and drawings are new; its footage is the same few files, for there is no other in this repository.
+The reader was made with four sets and corrected after a fifth, which is no longer kept. The table is of a sixth, read once after the
+last change to the reader. Its texts, two of its fonts, its highlight colours, flat grounds and drawings are new; its footage is the
+same few files, for there is no other in this repository.
 
 | Reading | Clips | Right | Said to be sure | Right when sure |
 |---|---|---|---|---|
-| Captions, large words or none | 84 | 100 % | 100 % | 100 % |
+| Captions or large words | 84 | 100 % | 100 % | 100 % |
+| No words (in the scenes) | 20 | 100 % | 65 % | 100 % |
 | Serifs | 84 | 99 % | 90 % | 99 % |
 | Bold | 83 | 87 % | 81 % | 100 % |
 | Narrow poster letters | 83 | 100 % | 87 % | 100 % |
@@ -97,11 +99,12 @@ of a soft change within 35 %, camera steps within a fifth and slow pushes within
 not there. Everything else exactly.
 
 A third program, a browser, drew 33 more clips for an independent check, among them boxes behind the spoken word, coloured edges and
-glows. It found 8 readings that were sure and wrong; after the repair there were none among 203, but those clips have then been used to
-make the reader and prove less than the table.
+glows. With colours allowed to be 22 apart, because the browser shifts them, 8 readings were
+sure and wrong on the way; at the end there were none among 203. Those clips were used to make the reader and are not in this
+repository, so they prove less than the table.
 
 What it does not show: these videos are made, not published ones; the footage is without people; all words are English. Lean of the
-letters, colour of drawn paper, share and order of drawn parts are read, but judged in no table.
+letters, colour of drawn paper, how far a step goes, share and order of drawn parts are read, but judged in no table.
 
 ## The match
 
@@ -115,10 +118,10 @@ compare there is no score.
 |---|---|
 | A video against itself, 37 made ones | 100; one has no score, because too little of it could be read |
 | Five made references in unlike looks against each other | 0 to 5 |
-| Clips drawn by lot (`python -m tests.look_set strangers`), 930 pairs | 9 in the middle, 90 % under 40, the highest 97 |
+| Every second clip of the judging set (`python -m tests.look_set strangers`), 465 pairs | 9 in the middle, 91 % under 40, the highest 97 |
 | An edit of the sample take against its own look, what was wanted left out | 80 or more, in `tests/test_look_e2e.py` |
 
-The clips drawn by lot share faces, colours and places from a short list, so some pairs come out as twins by chance: the pair with 97
+So one pair in eleven misses the aim of "an unrelated video under 40". The clips share faces, colours and places from a short list, so some pairs come out as twins by chance: the pair with 97
 has the same face, size, colour, height and entrance. A high score means "looks alike", not "was made from it".
 
 No person has yet picked references from results alone.

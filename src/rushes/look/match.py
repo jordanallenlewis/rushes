@@ -144,7 +144,10 @@ def compare(look: dict, edit: dict, kept: list[dict] | None = None) -> dict:
         if got is None:
             continue
         like, common = got
-        told = all(x["values"][k]["sure"] >= TOLD for x in (look, edit) for k in FROM.get(name, []) if k in x["values"])
+        needs = FROM.get(name, [])
+        if name == "edge" and (a("text.box", 0.0) or b("text.box", 0.0)):
+            needs = ["text.box"]  # nobody can tell an outline under a box, and it is the box that is seen
+        told = all(x["values"][k]["sure"] >= TOLD for x in (look, edit) for k in needs if k in x["values"])
         might += WEIGHT[name]
         if name in asked or (not told and name not in wanted):
             parts.append({"part": name, "title": title, "score": None, "on_purpose": False})

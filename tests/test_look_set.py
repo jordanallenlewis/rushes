@@ -86,6 +86,24 @@ def test_thin_letters_of_a_small_copy_are_asked_about():
     ]
 
 
+def test_a_yellow_box_and_a_white_one_are_not_one_look():
+    """On clips, not on numbers written by hand: under a box nobody can tell an outline, and the box was then not compared."""
+    from rushes.look import match
+
+    sans = next(f for f in look_set.FONTS_TUNE if f.file.stem == "Inter-700")
+    yellow, white = (
+        look_set._reading(
+            look_set.Clip(
+                f"box-{h[1:]}", "libass", sans, ink="#101010", box=1.0, plate=h, style="plate", ground="#506070", seconds=7.5
+            )
+        )[1]
+        for h in ("#ffe14a", "#ffffff")
+    )
+    parts = {p["part"]: p["score"] for p in match.compare(yellow, white)["parts"]}
+    assert parts["edge"] is not None and parts["edge"] <= 30
+    assert match.compare(yellow, white)["score"] < 90 and match.compare(yellow, yellow)["score"] == 100
+
+
 def test_boxes_in_colour_and_shadows():
     sans = next(f for f in look_set.FONTS_TUNE if f.file.stem == "Inter-700")
     plate = look_set.Clip(
@@ -102,11 +120,23 @@ def test_music_rooms_and_hits():
     assert not wrong and n >= 60
 
 
+def _under_forty(clips: list) -> float:
+    """The share of pairs of clips that have nothing to do with each other and score under 40."""
+    from rushes.look import match
+
+    got = [look_set._reading(c)[1] for c in clips]
+    all_ = [match.compare(a, b)["score"] for a in got for b in got if a is not b]
+    told = [x for x in all_ if x is not None]
+    return sum(x < 40 for x in told) / len(told)
+
+
 @pytest.mark.e2e
 @pytest.mark.parametrize("clips", [look_set.FRESH[::3], look_scenes.JUDGE[::3]], ids=["words", "scenes"])
 def test_what_is_sure_is_right_on_clips_the_reader_was_not_made_with(clips):
     """One in twenty may be wrong. A third of the judging sets; ``python -m tests.look_set`` reads all of them."""
     got = look_set.measure(clips)
+    if clips[0] in look_set.FRESH:
+        assert _under_forty([c for c in clips if not c.large and c.soft == 1]) >= 0.85
     wrong, n = _wrong(got)
     assert len(wrong) <= 0.02 * n, wrong
     for name, (_, _right, sure, both) in look_set.table(got).items():

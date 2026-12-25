@@ -82,6 +82,17 @@ def test_a_video_that_did_not_arrive_whole_is_not_read(tmp_path):
         with pytest.raises(RushesError, match="whole"):
             anyio.run(Looks().take_in, body(), said, ".mp4")
 
+    came = []
+
+    async def endless():
+        while len(came) < 1000:
+            came.append(1)
+            yield b"12345"
+
+    with pytest.raises(RushesError, match="whole"):
+        anyio.run(Looks().take_in, endless(), 10, ".mp4")
+    assert len(came) <= 3  # it stops at the first piece too many and does not fill the disk
+
 
 def test_a_person_who_goes_away_stops_the_reading_and_frees_the_upload(tmp_path, monkeypatch):
     """#1049, MUST 5: the reading went on, and the next upload was refused until it had ended."""
