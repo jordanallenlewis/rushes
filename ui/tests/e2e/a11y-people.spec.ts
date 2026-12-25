@@ -314,6 +314,7 @@ test.describe('keyboard and mouse together', () => {
     const sheet = page.getByRole('dialog', { name: 'Keyboard shortcuts' });
     await expect(sheet).toBeVisible();
     await page.keyboard.press('Escape');
+    await expect(sheet.and(page.locator(':focus-within'))).toHaveCount(0); // it may still be fading
     await page.keyboard.press('n');
     await page.keyboard.type('more air here');
     await expect(page.getByLabel('Note at the playhead')).toHaveValue('more air here');
@@ -343,6 +344,8 @@ test.describe('keyboard and mouse together', () => {
     await head.focus();
     for (let i = 0; i < 3; i++) await page.keyboard.press('Shift+ArrowRight');
     await page.getByRole('button', { name: 'Drag the start of piece 5' }).focus();
+    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press('Tab'); // there with the keyboard
     for (let i = 0; i < 3; i++) await page.keyboard.press('Shift+ArrowLeft');
     const said = await page.getByTestId('cut-said').textContent();
     expect(said).toMatch(/Enter puts it here/);
@@ -375,6 +378,7 @@ test.describe('keyboard and mouse together', () => {
     await page.keyboard.press('Escape');
     // opened with the mouse, Space still presses the entry the arrows are on
     await more(page).click();
+    await expect(page.getByRole('menu').locator(':focus')).toHaveCount(1);
     await page.keyboard.press('End');
     await page.keyboard.press('ArrowUp');
     await expect(item.filter({ hasText: 'Keyboard shortcuts' })).toBeFocused();
@@ -445,6 +449,90 @@ test.describe('keyboard and mouse together', () => {
       await expect(more(page)).toBeFocused();
     });
   }
+
+  test('after a click on a layer, an edge or a left-out part the arrows are the page’s, and nothing is changed', async ({ page }) => {
+    await open(page, STATES.find((x) => x.name === 'review, layers on the timeline')!);
+    const unchanged = async () => { await page.locator('.toolbar .crumb').click(); await expect(page.getByRole('button', { name: /^Apply 1 change/ })).toHaveCount(0); };
+    await page.locator('[data-mark^="graphic:"]').first().click();
+    let before = await current(page);
+    await page.keyboard.press('ArrowDown');
+    await expect.poll(() => current(page)).not.toBe(before);
+    await unchanged();
+    await page.getByRole('button', { name: 'Edit cuts' }).click();
+    const head = page.getByRole('slider', { name: 'Playhead' });
+    await page.getByRole('button', { name: 'Drag the end of piece 1' }).click();
+    const at = await head.getAttribute('aria-valuetext');
+    await page.keyboard.press('ArrowRight');
+    await expect(page.getByTestId('cut-said')).toHaveText('');
+    await expect.poll(() => head.getAttribute('aria-valuetext')).not.toBe(at);
+    await unchanged();
+    await page.getByRole('button', { name: 'Source time' }).click();
+    await page.getByRole('group', { name: 'The whole take' }).getByRole('button', { name: /^Left out: / }).nth(2).click();
+    // over it a dialog keeps the keyboard; the note behind it does not take it
+    await page.keyboard.press('Control+k');
+    await expect(page.getByRole('combobox', { name: /command/i })).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(page.getByRole('dialog', { name: 'Command palette' }).locator(':focus')).toHaveCount(1);
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+    before = await current(page);
+    await page.getByRole('group', { name: 'The whole take' }).getByRole('button', { name: /^Left out: / }).nth(1).click();
+    await page.keyboard.press('Escape');
+    before = await current(page);
+    await page.keyboard.press('ArrowDown');
+    await expect.poll(() => current(page)).not.toBe(before);
+  });
+
+  test('a shape drawn towards the upper left is made larger and smaller by the keys, and does not collapse', async ({ page }) => {
+    await open(page, STATES.find((x) => x.name === 'review, a mark on the picture')!);
+    const layer = page.getByTestId('marks');
+    const box = (await layer.boundingBox())!;
+    await page.mouse.move(box.x + box.width * 0.7, box.y + box.height * 0.7);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * 0.3, box.y + box.height * 0.4, { steps: 4 });
+    await page.mouse.up();
+    await layer.focus();
+    await page.keyboard.press('Shift+ArrowRight');
+    await expect(page.getByTestId('mark-said')).toHaveText(/^circle, (27|28|29) % from the left, (39|40|41) % from the top, (41|42|43) % wide, (29|30|31) % high$/);
+  });
+
+  test('a window made narrower or wider keeps the focus, what is open and how far a list has scrolled', async ({ page }) => {
+    await page.setViewportSize({ width: 900, height: 900 });
+    await review(page);
+    const keep = rows(page).nth(14).getByRole('button', { name: /^Keep / });
+    await keep.focus();
+    const list = page.locator('.dl').first();
+    const scrolled = () => list.evaluate((el) => Math.max(...[el, ...el.querySelectorAll('*')].map((x) => x.scrollTop)));
+    expect(await scrolled()).toBeGreaterThan(0);
+    for (const width of [850, 900]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect.poll(() => page.evaluate(() => { const [a, b] = ['.dl', '.viewer'].map((q) => document.querySelector(q)!); return !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING); })).toBe(width === 900);
+      await expect(keep).toBeFocused();
+      expect(await scrolled()).toBeGreaterThan(0);
+    }
+    await page.setViewportSize({ width: 1200, height: 900 });
+    await page.goto('#/take/sample-take/talking-head/outputs');
+    const checks = page.locator('.olist details.checks').last();
+    await checks.locator('summary').click();
+    await page.setViewportSize({ width: 1080, height: 900 });
+    await expect.poll(() => page.evaluate(() => document.querySelector('.outputs')!.lastElementChild!.className)).toContain('olist');
+    await expect(checks).toHaveAttribute('open', '');
+    await expect(checks.locator('summary')).toBeFocused();
+  });
+
+  test('a dialog opened again while it fades away keeps the keyboard', async ({ page }) => {
+    await review(page);
+    const sheet = page.getByRole('dialog', { name: 'Keyboard shortcuts' });
+    await page.keyboard.press('?');
+    await expect(sheet).toBeVisible();
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('?');
+    await expect(sheet).toBeVisible();
+    await expect.poll(() => sheet.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('r');
+    await expect(page.locator('li.dec:not([data-state="open"])')).toHaveCount(0);
+  });
 
   test('larger text leaves the picture its room: the inspector waits, and a high timeline is not higher', async ({ page }) => {
     await page.setViewportSize({ width: 1600, height: 950 });
