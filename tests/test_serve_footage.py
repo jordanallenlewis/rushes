@@ -29,7 +29,7 @@ def search(c, words="glacier", **more):
 
 def wait(c, state):
     for _ in range(200):
-        if (got := panel(c)["coming"])["state"] != "coming":
+        if (got := panel(c)["coming"])["state"] not in ("coming", "stopping"):
             break
         time.sleep(0.05)
     assert got["state"] == state, got
@@ -81,6 +81,9 @@ def test_a_preview_and_a_file(client, take, tmp_path, monkeypatch):  # noqa: F81
         if file and all(file["light"]):
             break
         time.sleep(0.05)
+    assert (
+        file["source"]["maker"].startswith("NASA") and file["source"]["credit"] and file["source"]["page"].startswith("https://")
+    )
     assert file["found"] and client.get(f"/media/harbour/@light/{file['key']}/light/000.mp4").status_code == 200
 
 
@@ -103,6 +106,38 @@ def test_a_stopped_file_leaves_nothing(client, take, monkeypatch):  # noqa: F811
     client.post(f"{URL}/footage/get", json={"stop": True})
     wait(client, "stopped")
     assert not sources.files(take) and not [p for p in find.scratch(take).iterdir() if len(p.name) == 32]
+
+
+@needs_ffmpeg
+def test_stopped_is_said_when_nothing_is_left(client, take, tmp_path, monkeypatch):  # noqa: F811
+    """Stop while the file is being checked: it does not land, and the page hears of the end only at the end."""
+    import threading
+
+    stand_in(monkeypatch, make_film(tmp_path / "film.mp4", 8))
+    row = search(client).json()["data"]["results"][0]
+    checking, go_on = threading.Event(), threading.Event()
+    clean = fetch.clean_video
+
+    def slow(*a, **k):
+        checking.set()
+        go_on.wait(20)
+        return clean(*a, **k)
+
+    monkeypatch.setattr(fetch, "clean_video", slow)
+    body = {"id": row["id"], "part": B}
+    client.post(f"{URL}/footage/get", json=body)
+    assert checking.wait(20)
+    said = client.post(f"{URL}/footage/get", json={"stop": True}).json()["data"]["coming"]
+    assert said["state"] == "stopping" == panel(client)["coming"]["state"]
+    assert [p for p in find.scratch(take).iterdir() if len(p.name) == 32]  # there is something left, so it is not over
+    again = client.post(f"{URL}/footage/get", json=body)
+    assert again.status_code == 409 and "still being stopped" in again.json()["error"]["message"]
+    go_on.set()
+    wait(client, "stopped")
+    assert not sources.files(take) and not [p for p in find.scratch(take).iterdir() if len(p.name) == 32]
+    monkeypatch.setattr(fetch, "clean_video", clean)
+    client.post(f"{URL}/footage/get", json=body)  # and it can be had again
+    wait(client, "done")
 
 
 def test_a_file_that_fails_says_why(client, take, monkeypatch):  # noqa: F811

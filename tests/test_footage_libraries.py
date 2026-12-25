@@ -73,3 +73,84 @@ def test_the_old_films():
 )
 def test_numbers(text, n):
     assert L.number(text) == n
+
+
+def _commons(**facts):
+    """The media archive's answer with one walk whose facts are ``facts`` (``None``: left out)."""
+    import copy
+
+    answer = copy.deepcopy(ANSWERS["commons"])
+    walk = next(p for p in answer["query"]["pages"] if p["title"] == "File:Glacier walk.webm")
+    answer["query"]["pages"] = [walk]
+    info = walk["videoinfo"][0]
+    for key, value in facts.items():
+        if key in ("descriptionurl", "url", "thumburl"):
+            info[key] = value
+        elif value is None:
+            info["extmetadata"].pop(key, None)
+        else:
+            info["extmetadata"][key] = {"value": value}
+    return L.Commons().search("walk", L.VIDEO, lambda url: answer)
+
+
+@pytest.mark.parametrize(
+    "page",
+    [
+        "", "http://commons.wikimedia.org/wiki/File:X", "https://example.org/wiki/File:X", "javascript:alert(1)",
+        "https://commons.wikimedia.org/wiki/File:X\nBuy this", "https://commons.wikimedia.org.example.org/File:X",
+    ],
+)  # fmt: skip
+def test_a_page_somewhere_else_is_no_source(page):
+    got = _commons(descriptionurl=page)
+    assert not got.found and got.left_out == {"nobody says where it is from": 1}
+
+
+def test_an_address_elsewhere_is_never_kept():
+    assert _commons(url="https://example.org/film.webm").left_out == {"its file is somewhere else": 1}
+    (f,) = _commons(thumburl="https://example.org/p.jpg").found
+    assert f.picture == ""
+
+
+@pytest.mark.parametrize(
+    "facts",
+    [
+        {"License": "cc-by-nc-4.0"},
+        {"UsageTerms": "Creative Commons Attribution-NonCommercial 4.0"},
+        {"LicenseUrl": "https://creativecommons.org/licenses/by-nd/4.0"},
+        {"UsageTerms": "Creative Commons Attribution-Share Alike 4.0"},
+    ],
+)
+def test_every_sign_of_the_archive_is_read(facts):
+    assert not _commons(**facts).found
+
+
+def test_free_terms_that_still_ask_for_a_name():
+    facts = {"LicenseShortName": "Public domain", "LicenseUrl": None, "License": "pd", "AttributionRequired": "true"}
+    (f,) = _commons(**facts).found
+    assert f.terms["credit"] and f.maker == "Jane Doe"
+    assert not _commons(**facts, Artist=None, Attribution=None).found
+
+
+def test_a_name_too_long_to_keep_whole_is_not_offered():
+    assert _commons(Attribution="Jane Doe " * 80).left_out == {"its credit is too long to show": 1}
+    (f,) = _commons(Attribution="Jane Doe and others " * 12).found
+    assert "…" not in f.maker and len(f.maker) > 200
+
+
+def test_a_broken_character_costs_nothing():
+    answer = ANSWERS["commons"]["query"]["pages"]
+    import copy
+
+    pages = copy.deepcopy(answer)
+    pages[0]["title"] = "File:Bro\ud800ken.webm"
+    got = L.Commons().search("walk", L.VIDEO, lambda url: {"query": {"pages": pages}})
+    for f in got.found:
+        (f.title + f.key + f.page).encode()
+
+
+def test_the_space_agency_is_named_wherever_its_pictures_are_kept():
+    facts = {"LicenseShortName": "Public domain", "LicenseUrl": None, "License": "pd", "AttributionRequired": "false"}
+    (f,) = _commons(**facts, Artist="NASA/Goddard Space Flight Center").found
+    assert f.terms == L.Space.TERMS
+    (f,) = _commons(**facts, Artist="Jane Doe").found
+    assert not f.terms["credit"]

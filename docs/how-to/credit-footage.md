@@ -9,7 +9,8 @@ separate, and you can use both.
 
 Footage you bring in with [Find footage](find-footage.md) needs none of this for the description: Rushes writes its credit
 there by itself. To show it on the picture as well, set `graphics.credit = { found = true }` with `graphics.enabled = true`.
-Each clip whose terms ask for credit then shows its own maker and terms.
+Each clip whose terms ask for credit then shows its own maker and terms, on two or more rows where the frame is narrow. A
+line of your own (`text`) does not stand for it: the final check asks for the maker's line over each clip.
 
 ## 1. Tag the credited clips
 

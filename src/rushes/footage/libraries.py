@@ -1,18 +1,20 @@
 """The public libraries Rushes can ask, one small adapter each (#1100). None needs a key or an account.
 
-To add one: subclass ``Library``, name its hosts, turn its answer into ``Found`` rows with ``terms.of``, add it to
-``LIBRARIES`` and put an answer of it into ``tests/test_footage_libraries.py``. An adapter only reads: ``get`` (``net``)
+To add one: subclass ``Library``, name its hosts and where its pages are, turn its answer into ``Found`` rows with
+``terms.of`` in ``ask``, add it to ``LIBRARIES`` and put an answer of it into ``tests/test_footage_libraries.py``. An adapter only reads: ``get`` (``net``)
 is handed in, so a test needs no network. What the adapters rely on was read at the source on 25 December 2026; the
 addresses are in docs/how-to/find-footage.md.
 
 Invariants:
 - What is sent is the search words, nothing else. Test: tests/test_footage_libraries.py::test_only_the_words_are_sent
 - A row without a file, a kind or allowed terms never comes out. Test: tests/test_footage_libraries.py::test_every_row_can_be_used
+- Its page is an https address at that library, its files are at the library's hosts. Test: tests/test_footage_libraries.py::test_a_page_somewhere_else_is_no_source
 """
 
 from __future__ import annotations
 
 import re
+import threading
 from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -20,11 +22,12 @@ from typing import Any
 from urllib.parse import quote, urlencode
 
 from . import terms as T
-from .net import Refused
+from .net import Refused, checked
 from .terms import plain
 
 ROWS = 8  # of each library
 AT_ONCE = 4  # requests to one library at a time (what the third one asks for)
+NAME_MOST = 300  # a credit longer than this cannot be shown whole; it is never cut
 VIDEO, PHOTO = "video", "photo"
 Get = Callable[[str], Any]
 
@@ -56,6 +59,7 @@ class Found:
 class Answer:
     found: list[Found] = field(default_factory=list)
     left_out: dict[str, int] = field(default_factory=dict)  # why -> how many
+    lost: int = 0  # whose own answer did not come
 
     def without(self, why: str) -> None:
         self.left_out[why] = self.left_out.get(why, 0) + 1
@@ -83,22 +87,69 @@ class Library:
     site = ""
     kinds: tuple[str, ...] = (VIDEO, PHOTO)
     hosts: tuple[str, ...] = ()
+    pages: tuple[str, ...] = ()  # how the address of a file's own page starts
+    files_at_once = 4  # files of it that may be on their way at a time
+    asks = ""  # what it wants said with a picture that has no copyright; "" when it wants nothing
 
-    def search(self, words: str, kind: str, get: Get) -> Answer:
+    def __init__(self) -> None:
+        self.room = threading.BoundedSemaphore(self.files_at_once)
+
+    def ask(self, words: str, kind: str, get: Get) -> Answer:
         raise NotImplementedError
 
+    def search(self, words: str, kind: str, get: Get) -> Answer:
+        """``ask``, and of its rows only those that can be used: whatever the library or an adapter gave."""
+        out = self.ask(words, kind, get)
+        rows, out.found = out.found, []
+        for f in rows:
+            if why := self._unsound(f):
+                out.without(why)
+            else:
+                out.found.append(f)
+        return out
 
-def _each(one: Callable[[Any], Any], rows: Iterable[Any]) -> list[Any]:
-    """``one`` of every row, a few at a time; a row whose own answer does not come is left out."""
+    def _unsound(self, f: Found) -> str:
+        try:
+            "".join(str(v) for v in vars(f).values()).encode()
+        except UnicodeEncodeError:
+            return "its entry is damaged"
+        if not T.address(f.page) or not f.page.startswith(self.pages):
+            return "nobody says where it is from"
+        if not T.allowed(f.terms):
+            return T.NOT_KNOWN
+        if f.terms["credit"] and len(f.maker) > NAME_MOST:
+            return "its credit is too long to show"
+        if not self._here(f.best):
+            return "its file is somewhere else"
+        for k in ("picture", "preview", "captions"):
+            if not self._here(getattr(f, k)):
+                setattr(f, k, "")
+        return ""
+
+    def _here(self, url: str) -> bool:
+        try:
+            return bool(checked(url, self.hosts))
+        except Refused:
+            return False
+
+
+def _each(one: Callable[[Any], Any], rows: Iterable[Any], out: Answer) -> list[Any]:
+    """``one`` of every row, a few at a time; a row whose own answer does not come is left out and counted."""
+    late: list[Any] = []
 
     def safe(row: Any) -> Any:
         try:
             return one(row)
-        except (Refused, KeyError, TypeError, ValueError, IndexError, AttributeError):
-            return None
+        except Refused:
+            late.append(row)
+        except (KeyError, TypeError, ValueError, IndexError, AttributeError):
+            pass
+        return None
 
     with ThreadPoolExecutor(AT_ONCE) as pool:
-        return [x for x in pool.map(safe, rows) if x is not None]
+        got = [x for x in pool.map(safe, rows) if x is not None]
+    out.lost += len(late)
+    return got
 
 
 # -------------------------------------------------------------------------------------------------------------- the three
@@ -108,7 +159,9 @@ class Space(Library):
 
     id, name, site = "nasa", "NASA", "https://images.nasa.gov"
     hosts = ("images-api.nasa.gov", "images-assets.nasa.gov")
-    NOTE = "NASA asks to be named. It does not endorse this video."
+    pages = ("https://images.nasa.gov/details/",)
+    asks = "NASA asks to be named. It does not endorse this video."
+    TERMS = T.named(asks)
     OTHERS = re.compile(
         r"copyright|©|\(c\)|all rights reserved|courtesy|permission|licen[cs]ed|creative commons"
         r"|\b(ESA|JAXA|Roscosmos|SpaceX|Boeing|Inc|Corp|LLC|Ltd|GmbH)\b",
@@ -118,7 +171,7 @@ class Space(Library):
         r"astronaut|\bcrew\b|portrait|\bspeaks?\b|interview|employee|student|engineer|scientist|technician|\bposes\b", re.I
     )
 
-    def search(self, words: str, kind: str, get: Get) -> Answer:
+    def ask(self, words: str, kind: str, get: Get) -> Answer:
         out = Answer()
         query = {"q": words, "media_type": "video" if kind == VIDEO else "image", "page_size": ROWS * 2}
         rows = []
@@ -128,7 +181,7 @@ class Space(Library):
                 out.without("others hold rights in it")
             else:
                 rows.append((item, about))
-        out.found = _each(lambda r: self._one(*r, kind, get), rows[:ROWS])
+        out.found = _each(lambda r: self._one(*r, kind, get), rows[:ROWS], out)
         return out
 
     def _one(self, item: dict, about: dict, kind: str, get: Get) -> Found | None:
@@ -147,13 +200,13 @@ class Space(Library):
                 pass
         shape = re.fullmatch(r"(\d+)x(\d+)", str(facts.get("Composite:ImageSize") or "").replace(" ", "x"))
         weight = re.fullmatch(r"([\d.]+) (kB|MB|GB)", str(facts.get("File:FileSize") or ""))
-        made = plain(about.get("photographer") or about.get("secondary_creator"), 120)
+        made = plain(about.get("photographer") or about.get("secondary_creator"), NAME_MOST - 10)
         key = str(about["nasa_id"])
         captions = next((f for f in files if f.lower().endswith((".vtt", ".srt"))), "") if kind == VIDEO else ""
         return Found(
             self.id, key, kind, plain(about.get("title")) or key, f"https://images.nasa.gov/details/{quote(key, safe='')}",
             made if "nasa" in made.lower() else f"NASA, {made}" if made else "NASA",
-            {**T.public_domain(self.NOTE), "credit": True}, self._safe(best),
+            dict(self.TERMS), self._safe(best),
             picture=self._safe(next((f for s in ("medium", "small", "thumb") for f in files if f.lower().endswith(f"~{s}.jpg")), "")),
             preview=self._safe(size("mobile") or size("small") or size("preview") or size("medium")) if kind == VIDEO else "",
             captions=self._safe(captions),
@@ -174,12 +227,14 @@ class Commons(Library):
 
     id, name, site = "commons", "Wikimedia Commons", "https://commons.wikimedia.org"
     hosts = ("commons.wikimedia.org", "upload.wikimedia.org")
+    pages = ("https://commons.wikimedia.org/wiki/File:",)
+    files_at_once = 2  # what it asks of programs
     TYPES = {
         VIDEO: ("video/webm", "video/ogg", "application/ogg", "video/mpeg", "video/mp4"),
         PHOTO: ("image/jpeg", "image/png"),
     }
 
-    def search(self, words: str, kind: str, get: Get) -> Answer:
+    def ask(self, words: str, kind: str, get: Get) -> Answer:
         out = Answer()
         query = {
             "action": "query", "format": "json", "formatversion": "2", "generator": "search", "gsrnamespace": "6",
@@ -204,13 +259,22 @@ class Commons(Library):
         if str(facts.get("NonFree") or "").lower() == "true":
             out.without("its terms are not known")
             return None
-        got, why = T.of(plain(facts.get("LicenseShortName") or facts.get("License")), str(facts.get("LicenseUrl") or ""))
-        maker = plain(facts.get("Attribution") or facts.get("Artist"), 120)
+        code = plain(facts.get("License"))
+        got, why = T.of(
+            plain(facts.get("LicenseShortName")) or code, plain(facts.get("LicenseUrl")), code, plain(facts.get("UsageTerms"))
+        )
+        maker = plain(facts.get("Attribution") or facts.get("Artist"), 5000)  # how the maker wants to be named goes first
+        if got is not None and str(facts.get("AttributionRequired") or "").lower() == "true" and not got["credit"]:
+            got = T.named()
+        if got is not None and got["id"] == T.PUBLIC and re.search(r"\bNASA\b", maker):
+            got = dict(Space.TERMS)  # it asks for the same wherever its pictures are kept
         if got is not None and got["credit"] and not maker:
             got, why = None, "nobody says whom to credit"
         if got is None:
             out.without(why)
             return None
+        if not got["credit"]:
+            maker = plain(maker, NAME_MOST)
         small = [d for d in info.get("derivatives") or [] if d.get("src") and "video/" in str(d.get("type")) and d.get("height")]
         small.sort(key=lambda d: abs(int(d["height"]) - 360))
         return Found(
@@ -224,14 +288,16 @@ class Commons(Library):
 
 
 class OldFilms(Library):
-    """Industrial, school and advertising films of the last century, a collection its keepers gave to the public domain.
-    Only this collection: elsewhere in the archive the terms are what anybody who uploads a file claims."""
+    """Industrial, school and advertising films of the last century. Its keepers gave many of them to the public domain and
+    say so at each one; the others are not free, so they are neither asked for nor taken. Only this collection: elsewhere
+    in the archive the terms are what anybody who uploads a file claims."""
 
     id, name, site = "prelinger", "Prelinger Archives", "https://archive.org/details/prelinger"
     kinds = (VIDEO,)
     hosts = ("archive.org", ".archive.org")
+    pages = ("https://archive.org/details/",)
 
-    def search(self, words: str, kind: str, get: Get) -> Answer:
+    def ask(self, words: str, kind: str, get: Get) -> Answer:
         each = " AND ".join(words.lower().split())
         query = [
             ("q", f"({each}) AND mediatype:movies AND collection:prelinger AND licenseurl:*publicdomain*"),
@@ -242,14 +308,14 @@ class OldFilms(Library):
             raise Refused("The library is busy.", "wait a minute, then search again")
         out = Answer()
         keys = [str(d["identifier"]) for d in got["response"]["docs"] if re.fullmatch(r"[\w.-]{1,100}", str(d.get("identifier")))]
-        out.found = _each(lambda key: self._one(key, get, out), keys)
+        out.found = _each(lambda key: self._one(key, get, out), keys, out)
         return out
 
     @staticmethod
     def _one(key: str, get: Get, out: Answer) -> Found | None:
         item = get(f"https://archive.org/metadata/{key}")
         about = item["metadata"]
-        got, why = T.of("", plain(about.get("licenseurl")))
+        got, why = T.of("", plain(about.get("licenseurl"), 2000), plain(about.get("rights")))
         if got is None:
             out.without(why)
             return None

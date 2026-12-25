@@ -232,3 +232,87 @@ def test_the_final_check_reads_a_credit_line_at_any_moment(tmp_path):
     size = CR.draw(TEXT, 30, tmp_path / "credit.png")
     first, later = (_overlay_frame(tmp_path / "credit.png", n, 30.0) for n in (0, 90))
     assert (first.shape[1], first.shape[0]) == size and (first == later).all()
+
+
+LONG = "NASA's Goddard Space Flight Center"
+
+
+def _agency(ctx, *names: str) -> None:  # noqa: ANN001
+    from rushes.footage.libraries import Space
+
+    doc = {
+        "title": "Ice",
+        "maker": LONG,
+        "page": "https://images.nasa.gov/details/ice",
+        "sha256": "0" * 64,
+        "licence": Space.TERMS,
+    }
+    broll = read_artifact(ctx.w("broll.json"), "broll")
+    write_artifact(ctx.w("broll.json"), "broll", {**broll, "sources": dict.fromkeys(names, doc)})
+
+
+@pytest.mark.parametrize("size", [(1080, 1920), (720, 1280), (2160, 3840), (1920, 1080), (1080, 1080)])
+@pytest.mark.parametrize("place", ["bottom", "top"])
+def test_the_credit_of_a_found_picture_fits_a_portrait_video(size, place, ctx_factory):
+    ctx = _ctx(ctx_factory, runtime=20.0, **{"graphics.credit": {"found": True, "place": place}}, **CAPTION_KEYS)
+    ctx.profile.values.update({"render.width": size[0], "render.height": size[1]})
+    _broll(ctx, [_span("ice.mkv", 2.0, 6.0)], set())
+    _agency(ctx, "ice.mkv")
+    rec = _run(ctx)["credit"]
+    (shown,) = rec["shown"]
+    box = shown["box"]
+    assert not rec["skipped"] and box["x"] >= 0.04 - 1e-9 and box["x"] + box["w"] <= 0.96 + 1e-9
+    (ov,) = [o for o in overlays.load(ctx) if o["kind"] == CR.KIND]
+    assert Image.open(ov["clip"]).size == (round(box["w"] * size[0]), round(box["h"] * size[1]))
+    assert _gate(ctx).gates["credit_shown"] is True
+
+
+def test_own_text_over_everything_does_not_stand_for_the_makers_line(ctx_factory, monkeypatch):
+    """The profile's own line shows for the whole video; the line of the clip's maker could not be placed."""
+    from rushes.stages import graphics
+
+    credit = {"text": "Made with care", "when": "always", "found": True}
+    ctx = _ctx(ctx_factory, runtime=20.0, **{"graphics.credit": credit}, **CAPTION_KEYS)
+    _broll(ctx, [_span("walk.mkv", 2.0, 6.0), _span("mine.mkv", 8.0, 10.0)], set())
+    _sources(ctx)
+    rec = _run(ctx)["credit"]
+    assert not rec["skipped"] and _gate(ctx).gates["credit_shown"] is True
+    boxes = [tuple(s["box"].values()) for s in rec["shown"]]
+    assert len(boxes) == 2 and not graphics._overlaps(*boxes)  # both at once, beside each other
+    line = graphics._credit_line
+    monkeypatch.setattr(graphics, "_credit_line", lambda *a, of=None: None if of else line(*a))
+    ctx.w("overlays/graphics.json").unlink()
+    _run(ctx)
+    r = _gate(ctx)
+    assert r.gates["credit_shown"] is False
+    assert r.info["credit"]["uncovered"] == [{"t0": 2.0, "t1": 6.0, "sources": ["walk.mkv"]}]
+
+
+def test_the_line_of_one_maker_does_not_stand_for_another(ctx_factory):
+    ctx = _ctx(ctx_factory, runtime=20.0, **{"graphics.credit": {"found": True}}, **CAPTION_KEYS)
+    _broll(ctx, [_span("walk.mkv", 2.0, 6.0)], set())
+    _sources(ctx)
+    _run(ctx)
+    assert _gate(ctx).gates["credit_shown"] is True
+    _broll(ctx, [_span("ice.mkv", 2.0, 6.0)], set())  # another picture took its place, the old line is still there
+    _agency(ctx, "ice.mkv")
+    assert _gate(ctx).gates["credit_shown"] is False
+
+
+def test_a_credit_finds_a_place_when_its_corners_are_taken(ctx_factory):
+    ctx = _ctx(ctx_factory, runtime=20.0, **{"graphics.credit": {"found": True}}, **CAPTION_KEYS)
+    ctx.profile.values.update({"render.width": 1080, "render.height": 1920, "camoverlay.enabled": True})
+    _broll(ctx, [_span("ice.mkv", 2.0, 6.0)], set())
+    _agency(ctx, "ice.mkv")
+    ctx.stage = "camoverlay"
+    overlays.register(ctx, "cam-1", "camera", 0.0, 20.0, (0.0, 0.6, 1.0, 0.4), None, 10)
+    rec = _run(ctx)["credit"]
+    assert len(rec["shown"]) == 1 and rec["shown"][0]["box"]["y"] + rec["shown"][0]["box"]["h"] <= 0.6
+    assert _gate(ctx).gates["credit_shown"] is True
+
+
+@pytest.mark.parametrize("text", ["Jane Doe, CC BY 4.0", "x" * 200, "https://example.org/" + "a" * 90 + " by Jane", ""])
+def test_a_wrapped_line_loses_no_letter(text):
+    got = CR.wrap(text, 40, 500)
+    assert got.replace("\n", "").replace(" ", "") == text.replace(" ", "")
+    assert not text or CR.measure(got, 40)[0] <= 500

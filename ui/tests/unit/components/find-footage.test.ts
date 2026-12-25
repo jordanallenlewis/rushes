@@ -60,3 +60,25 @@ it('has no search in a private project', async () => {
   expect(client.setPrivate).toHaveBeenCalledWith('take', 'profile', false);
   await screen.findByLabelText('Search words');
 });
+it('says that it stopped only when the server does', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const { client } = open();
+  const way = (state: string) => ({ coming: { id: row.id, part: 'b1', state, got: 5, total: 5, error: state === 'stopped' ? 'Stopped.' : '', file: null } });
+  await waitFor(() => expect(screen.getByLabelText('Search words')).toHaveValue('old ice'));
+  await fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+  client.footageGet.mockResolvedValue(way('coming') as never);
+  client.footageStop.mockResolvedValue(way('stopping') as never);
+  client.footage.mockResolvedValue(way('coming') as never);
+  await fireEvent.click(await screen.findByRole('button', { name: 'Use Ice' }));
+  await screen.findByText('Checking the file');
+  client.footage.mockResolvedValue(way('stopping') as never);
+  await fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
+  await screen.findByText('Stopping “Ice”');
+  expect(screen.getByRole('button', { name: 'Stop' })).toBeDisabled();
+  expect(screen.queryByRole('button', { name: 'Use Ice' })).toBeNull();
+  client.footage.mockResolvedValue(way('stopped') as never);
+  await vi.advanceTimersByTimeAsync(1500);
+  await screen.findByRole('button', { name: 'Use Ice' });
+  expect(screen.queryByRole('alert')).toBeNull();
+  vi.useRealTimers();
+});

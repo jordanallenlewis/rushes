@@ -1,0 +1,366 @@
+"""No picture of somebody else leaves Rushes without the credit its terms ask for, whichever way the video goes (#1100).
+
+``WAYS`` is every way out; ``test_every_way_out_names_whom_it_owes`` walks them all over one finished run. A new command
+or agent tool must be put into ``COMMANDS`` or ``TOOLS`` first, so that nobody adds a way out without a thought for it.
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+import zipfile
+from pathlib import Path
+
+import pytest
+
+from rushes import nle, origin, overlays
+from rushes.artifacts import read_artifact, write_artifact
+from rushes.cli import build_parser, main
+from rushes.contract import RushesError
+from rushes.footage import owed, sources
+from rushes.footage.libraries import Space
+from rushes.footage.terms import of, public_domain
+from rushes.pipeline import load_stages
+from rushes.util import jsave
+
+from .conftest import has_ffmpeg
+from .test_shorts import _png, _run_shorts, _take_ctx
+
+needs_ffmpeg = pytest.mark.skipif(not has_ffmpeg(), reason="ffmpeg missing")
+WIKI = "https://commons.wikimedia.org/wiki/File:"
+OWED = {
+    "walk.mkv": ("Jane Doe", "CC BY 4.0", "https://creativecommons.org/licenses/by/4.0/", WIKI + "Walk.webm"),
+    "boat.mkv": ("Max Muster / Example Archive", "CC BY 3.0 DE", "https://creativecommons.org/licenses/by/3.0/de/", WIKI + "Boat.webm"),
+    "ice.jpg": ("NASA's Goddard Space Flight Center", "Public domain", "does not endorse", "https://images.nasa.gov/details/ice"),
+}  # fmt: skip
+
+
+def _doc(name: str) -> dict:
+    maker, label, _, page = OWED[name]
+    licence = dict(Space.TERMS) if label == "Public domain" else of(label)[0]
+    kind = "photo" if name.endswith(".jpg") else "video"
+    return {"title": f"The {name.split('.')[0]}", "maker": maker, "page": page, "kind": kind, "seconds": 9.0, "licence": licence}
+
+
+def _found(take: Path) -> dict[str, dict | None]:
+    """The three found files and a free one in ``<take>/found``, each with its source, as the broll stage notes them."""
+    files = {}
+    for name in [*OWED, "free.mkv"]:
+        p = sources.folder(take) / name
+        p.parent.mkdir(exist_ok=True)
+        p.write_bytes(name.encode())
+        doc = _doc(name) if name in OWED else {**_doc("walk.mkv"), "maker": "Nobody Asks", "licence": public_domain()}
+        sources.write(p, {**doc, "sha256": sources.sha256(p)})
+        files[name] = p
+    return sources.shown(files)
+
+
+def _finished(tmp_path: Path, *, portrait: bool = False, **values):  # noqa: ANN202
+    """A run with four found pictures over the voice, as its stages leave it, up to Shorts and package."""
+    ctx = _take_ctx(tmp_path)
+    ctx.outdir = ctx.take / "_rushes" / "talking-head"
+    shutil.copytree(tmp_path / "run", ctx.outdir)
+    shutil.rmtree(tmp_path / "run")
+    ctx.profile.values.update({"package.llm": False, "publish.target": "none", **values})
+    if portrait:
+        ctx.profile.values.update({"render.width": 1080, "render.height": 1920})
+        plan = read_artifact(ctx.w("picture.json"), "picture")
+        write_artifact(ctx.w("picture.json"), "picture", {**plan, "width": 1080, "height": 1920})
+        seen = read_artifact(ctx.w("analysis.json"), "analysis")
+        seen["rushes"]["main"]["faces"] = []  # beside a face an upright picture has no room in a Short
+        write_artifact(ctx.w("analysis.json"), "analysis", seen)
+    spans = []
+    ctx.stage = "broll"
+    for n, name in enumerate([*OWED, "free.mkv"]):
+        a, b = 1.0 + 2 * n, 2.8 + 2 * n
+        clip = _png(tmp_path / f"span{n}.png", (20 + 40 * n, 60, 200))
+        overlays.register(ctx, f"broll-{n:04d}", "broll", a, b, (0, 0, 1, 1), clip, 5, layer="base")
+        f0, f1 = round(a * 30), round(b * 30)
+        sp = {"id": f"broll:{n:012d}", "key": [name, f0], "insert": name, "phrase": "x", "src": a, "f0": f0, "f1": f1}
+        sp |= {"out0": a, "out1": b, "layout": "screen+cam", "playback": "restart", "overrun": "hold", "reason": "test"}
+        spans.append(sp | {"overlay": f"broll-{n:04d}", "clip": str(clip), "file": str(sources.folder(ctx.take) / name)})
+    doc = {"spans": spans, "dropped": [], "inserts": {sp["insert"]: {"file": sp["file"]} for sp in spans}, "fps": 30.0}
+    write_artifact(ctx.w("broll.json"), "broll", doc | {"sources": _found(ctx.take)})
+    write_artifact(ctx.w("words.json"), "words", [{"w": "robot", "t0": 0.6, "t1": 1.0, "p": 1.0}])
+    ctx.stage = "graphics"
+    load_stages()["graphics"].fn(ctx)
+    ctx.stage = "shorts"
+    return ctx
+
+
+def _package(ctx) -> dict:  # noqa: ANN001
+    ctx.stage = "package"
+    load_stages()["package"].fn(ctx)
+    ctx.stage = None
+    return read_artifact(ctx.o("meta.json"), "meta")
+
+
+def _pass(ctx) -> None:  # noqa: ANN001
+    """The final check passed, so the video may go."""
+    ctx.o("master.mp4").write_bytes(b"x")
+    jsave(ctx.o("qa.json"), {"pass": True, "gates": {}, "failed": []})
+    done = {"render": {"status": "done", "at": "2026-01-01T00:00:00Z"}, "qa": {"status": "done", "at": "2026-01-01T00:01:00Z"}}
+    jsave(ctx.outdir / "state.json", {"stages": done, "profile": "talking-head", "profile_values": ctx.profile.values})
+
+
+def _cli(capsys, *args) -> tuple[int, dict]:  # noqa: ANN001
+    capsys.readouterr()
+    with origin.acting(origin.PERSON):
+        code = main([*map(str, args), "--json"])
+    return code, json.loads(capsys.readouterr().out)
+
+
+def _published(ctx, capsys, *more) -> str:  # noqa: ANN001
+    code, said = _cli(capsys, "publish", ctx.take, "--dry-run", *more)
+    assert code == 0, said
+    return said["data"]["body"]["snippet"]["description"]
+
+
+def _zip(ctx, kind: str) -> str:  # noqa: ANN001
+    dst = ctx.take.parent / f"{kind}.zip"
+    nle.export_zip(ctx, kind, dst)
+    with zipfile.ZipFile(dst) as z:
+        return z.read("credits.txt").decode()
+
+
+def _reel(ctx, monkeypatch) -> str:  # noqa: ANN001
+    from rushes import showcase
+
+    monkeypatch.setattr(showcase, "pick_windows", lambda run, layers, length: [showcase.Window(x.id, 0.0, 4.0) for x in layers])
+    monkeypatch.setattr(showcase, "render_layer", lambda run, layer, window, out: Path(out).write_bytes(b"x") and Path(out))
+    monkeypatch.setattr(showcase, "assemble", lambda clips, labels, out: Path(out).write_bytes(b"x"))
+    got = showcase.build_showcase(ctx.outdir, out=ctx.take.parent / "reel.mp4")
+    return Path(got["credits_file"]).read_text(encoding="utf-8")
+
+
+def _wall(ctx, file: str) -> str:  # noqa: ANN001
+    from rushes import montage
+
+    shown = montage.sources_shown([ctx.o(file)])
+    return owed.write_beside(ctx.take.parent / "wall.mp4", shown)
+
+
+WAYS = {
+    "the video, by rushes publish": lambda ctx, capsys, mp: _published(ctx, capsys),
+    "the video, by hand from the studio": lambda ctx, capsys, mp: read_artifact(ctx.o("meta.json"), "meta")["snippet"][
+        "description"
+    ],
+    "the video, by hand from its folder": lambda ctx, capsys, mp: ctx.o("description.txt").read_text(encoding="utf-8"),
+    "a Short, by rushes publish": lambda ctx, capsys, mp: _published(ctx, capsys, "--short", 1),
+    "a Short, by hand": lambda ctx, capsys, mp: ctx.o("short_1.txt").read_text(encoding="utf-8"),
+    **{f"a timeline for {k}": (lambda ctx, capsys, mp, k=k: _zip(ctx, k)) for k in nle.FORMATS},
+    "a reel of the layers": lambda ctx, capsys, mp: _reel(ctx, mp),
+    "a wall of the video": lambda ctx, capsys, mp: _wall(ctx, "master.mp4"),
+    "a wall of a Short": lambda ctx, capsys, mp: _wall(ctx, "short_1.mp4"),
+}
+
+
+def _names_all(text: str, whom=OWED) -> None:  # noqa: ANN001
+    for name in whom:
+        for part in OWED[name]:
+            assert part in text, f"{name}: {part!r} is missing in:\n{text}"
+    assert "Nobody Asks" not in text
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("portrait", [False, True], ids=["wide", "portrait"])
+def test_every_way_out_names_whom_it_owes(portrait, tmp_path, capsys, monkeypatch):
+    ctx = _finished(tmp_path, portrait=portrait)
+    (short,) = _run_shorts(ctx)
+    shows = {o["id"] for o in short["overlays"]}
+    assert {f"broll-{n:04d}" for n in range(3)} <= shows  # else there is nothing to credit
+    _package(ctx)
+    _pass(ctx)
+    for way, text in WAYS.items():
+        try:
+            _names_all(text(ctx, capsys, monkeypatch))
+        except AssertionError as e:
+            raise AssertionError(f"{way}: {e}") from None
+
+
+@needs_ffmpeg
+def test_a_rendered_short_names_whom_it_owes(tmp_path, capsys):
+    """Only the pictures it shows, and also where it was cut from a run whose Shorts are older than this."""
+    ctx = _finished(tmp_path)
+    (short,) = _run_shorts(ctx)
+    _package(ctx)
+    _pass(ctx)
+    items = read_artifact(ctx.o("shorts.json"), "shorts")
+    del items[0]["credits"], items[0]["description"]
+    write_artifact(ctx.o("shorts.json"), "shorts", items)
+    _names_all(_published(ctx, capsys, "--short", 1))
+    items[0]["overlays"] = [o for o in items[0]["overlays"] if o["id"] != "broll-0001"]  # this one had no room
+    write_artifact(ctx.o("shorts.json"), "shorts", items)
+    text = _published(ctx, capsys, "--short", 1)
+    _names_all(text, ["walk.mkv", "ice.jpg"])
+    assert "Max Muster" not in text
+    del items[0]["overlays"]  # it does not say what it shows: all that shows meanwhile
+    write_artifact(ctx.o("shorts.json"), "shorts", items)
+    _names_all(_published(ctx, capsys, "--short", 1))
+    for n in (0, -1, 2):
+        assert _cli(capsys, "publish", ctx.take, "--dry-run", "--short", n)[0] == (0 if n == 0 else 2)
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("portrait", [False, True], ids=["wide", "portrait"])
+def test_a_short_shows_the_credit_on_the_picture_where_the_profile_wants_it(portrait, tmp_path):
+    from rushes import credit as CR
+
+    ctx = _finished(tmp_path, portrait=portrait, **{"graphics.credit": {"found": True}})
+    (short,) = _run_shorts(ctx)
+    lines = {o["id"]: o for o in short["overlays"] if o["kind"] == CR.KIND}
+    boxes = {o["id"]: o["px"] for o in short["overlays"]}
+    assert short["layout_gates"]["gates"] == dict.fromkeys(short["layout_gates"]["gates"], True)
+    for n in range(3):
+        assert f"broll-{n:04d}" in boxes
+        assert any(o.get("host") == f"broll-{n:04d}" for o in lines.values())
+    assert len(lines) == 3 and all(o["short_text_px"] >= 15 for o in lines.values())  # none for the free one
+
+
+@needs_ffmpeg
+def test_a_picture_without_room_for_its_credit_is_left_out_of_the_short(tmp_path, monkeypatch):
+    from rushes import credit as CR
+
+    ctx = _finished(tmp_path, **{"graphics.credit": {"found": True}})
+    ctx.w("overlays/graphics.json").unlink()
+    measure = CR.measure
+    monkeypatch.setattr(CR, "measure", lambda text, px: (measure(text, px)[0], 5000 if "Jane" in text else 20))
+    (short,) = _run_shorts(ctx)
+    skipped = {o["id"]: o["reason"] for o in short["overlays_skipped"]}
+    assert "no room for the credit" in skipped["broll-0000"] and "broll-0001" not in skipped
+    text = ctx.o("short_1.txt").read_text(encoding="utf-8")
+    assert "Jane Doe" not in text and "Max Muster" in text
+
+
+@needs_ffmpeg
+def test_the_finished_meta_json_holds_the_credit(tmp_path):
+    """What the package stage writes is what is published: not only the function that makes the lines."""
+    ctx = _finished(tmp_path)
+    meta = _package(ctx)
+    _names_all(meta["snippet"]["description"])
+    _names_all(ctx.o("description.txt").read_text(encoding="utf-8"))
+    assert meta["snippet"]["description"].count("Jane Doe") == 1
+
+
+@needs_ffmpeg
+def test_a_description_edited_by_hand_does_not_go_without_a_credit(tmp_path, capsys):
+    ctx = _finished(tmp_path)
+    _run_shorts(ctx)
+    meta = _package(ctx)
+    _pass(ctx)
+    good = meta["snippet"]["description"]
+    for gone in ("Jane Doe", OWED["boat.mkv"][3], "CC BY 3.0 DE"):
+        meta["snippet"]["description"] = good.replace(gone, "")
+        write_artifact(ctx.o("meta.json"), "meta", meta)
+        code, said = _cli(capsys, "publish", ctx.take, "--dry-run")
+        assert code != 0 and said["error"]["kind"] == "gate_failed" and "does not credit" in said["error"]["message"]
+    meta["snippet"]["description"] = "My own words.\n\n" + good
+    write_artifact(ctx.o("meta.json"), "meta", meta)
+    assert "My own words" in _published(ctx, capsys)
+    items = read_artifact(ctx.o("shorts.json"), "shorts")
+    items[0]["description"] = "My own words."
+    write_artifact(ctx.o("shorts.json"), "shorts", items)
+    assert _cli(capsys, "publish", ctx.take, "--dry-run", "--short", 1)[0] != 0
+
+
+def test_a_picture_nobody_knows_goes_nowhere(tmp_path):
+    shown = {"lost.mkv": None}
+    with pytest.raises(RushesError, match="does not credit lost.mkv"):
+        owed.check("anything", shown, "x")
+    with pytest.raises(RushesError, match="nobody knows where lost.mkv is from"):
+        owed.write_beside(tmp_path / "reel.mp4", shown)
+
+
+@needs_ffmpeg
+def test_an_opener_and_a_recording_with_a_source_are_credited_too(tmp_path, capsys):
+    """A found file as the intro, a recording of somebody else with a source beside it, a wall built from found files."""
+    from rushes import montage
+
+    ctx = _finished(tmp_path)
+    opener = sources.folder(ctx.take) / "boat.mkv"
+    main_file = ctx.take / "take.mp4"
+    note = {**_doc("ice.jpg"), "kind": "video", "sha256": sources.sha256(main_file)}
+    sources.write(main_file, note)
+    broll = read_artifact(ctx.w("broll.json"), "broll")
+    write_artifact(ctx.w("broll.json"), "broll", {**broll, "spans": [], "sources": {}})
+    ctx.profile.values["render.intro"] = str(opener)
+    assert set(owed.of_run(ctx.outdir, ctx.p)) == {"boat.mkv", "take.mp4"}
+    _names_all(_package(ctx)["snippet"]["description"], ["boat.mkv", "ice.jpg"])
+    from rushes.stages import package
+
+    assert sources.beside(opener) in package._inputs(ctx) and "render.intro" in package._key_values(ctx, {})
+    wall = tmp_path / "wall.mp4"
+    wall.write_bytes(b"x")
+    shown = montage.sources_shown([sources.folder(ctx.take) / "walk.mkv"])
+    jsave(wall.with_suffix(".json"), {"clip": str(wall), "sources_shown": shown})
+    ctx.profile.values["render.intro"] = str(wall)
+    _names_all(_package(ctx)["snippet"]["description"], ["walk.mkv", "ice.jpg"])
+
+
+def test_many_credits_fit_what_youtube_takes():
+    long = "A walk along the harbour of the old town in the first light of a winter morning, seen from the pier"
+    shown = {
+        f"f{n}": {**_doc("walk.mkv"), "title": f"{long} {n}", "maker": f"Person Number {n}", "page": f"{WIKI}Walk_{n:02d}.webm"}
+        for n in range(26)
+    }
+    full = "\n".join(owed.lines(shown, 1 << 30))
+    assert len(full) > owed.MOST  # what stopped the package step
+    text = owed.block(shown)
+    assert len(text) <= owed.MOST and not owed.unnamed(text, shown)
+    assert text.count("https://creativecommons.org/licenses/by/4.0/") == 1
+    said = owed.short_text({"text": "word " * 900}, shown)
+    assert len(said) <= owed.MOST and not owed.unnamed(said, shown) and said.startswith("word")
+    with pytest.raises(RushesError, match="more than a description takes"):
+        owed.short_text(
+            {"text": "x"}, {f"{k}{n}": {**d, "maker": f"{d['maker']} of {n}"} for n in range(4) for k, d in shown.items()}
+        )
+
+
+@needs_ffmpeg
+def test_too_many_credits_are_said_and_not_cut(tmp_path):
+    from rushes.pipeline import StageFailed
+
+    ctx = _finished(tmp_path)
+    broll = read_artifact(ctx.w("broll.json"), "broll")
+    many = {f"f{n}": {**_doc("walk.mkv"), "maker": f"Person {n} " + "x" * 200, "page": f"{WIKI}{n}"} for n in range(30)}
+    write_artifact(ctx.w("broll.json"), "broll", {**broll, "sources": many})
+    with pytest.raises(StageFailed, match="credits the footage asks for"):
+        _package(ctx)
+
+
+# ------------------------------------------------------------------------------------------- nobody adds a way unseen
+GOES = {"publish", "export", "showcase", "montage", "run"}  # run writes out/: the description, a Short's text
+STAYS = {
+    "agent", "bench", "cache", "contract", "deps", "doctor", "draft", "edits", "eval", "examples", "feedback", "footage", "keep",
+    "log", "look", "mcp", "models", "profile", "project", "qa", "review", "review-pack", "select", "serve", "setup", "signoff",
+    "skills", "stages", "status", "storyboard", "style", "style-match", "telemetry", "thread", "tools", "version", "voiceover",
+    "worker",
+}  # fmt: skip
+
+
+def test_every_command_was_thought_about():
+    """A command that makes a video for others belongs into GOES and WAYS; one that does not, into STAYS."""
+    sub = next(a for a in build_parser()._actions if a.dest == "cmd" or getattr(a, "choices", None) and "run" in a.choices)
+    assert set(sub.choices) == GOES | STAYS
+
+
+def test_no_agent_tool_publishes_and_the_ones_that_run_leave_the_credit():
+    """Over MCP a video leaves as a run's files (WAYS: by hand) or an export; publishing is the person's."""
+    pytest.importorskip("mcp")
+    from rushes.agent.tools import tool_table
+
+    names = {t["name"] for t in tool_table()}
+    makes = {n for n in names if any(w in n for w in ("publish", "upload", "export", "showcase", "montage"))}
+    assert makes <= {"rushes_export"}, "a new way out for agents: give it a credit and a place in WAYS"
+
+
+def test_the_reader_of_a_recorded_profile(tmp_path):
+    jsave(tmp_path / "state.json", {"profile_values": {"render.intro": "a", "graphics": {"credit": {"found": True}}}})
+    get = owed.recorded(tmp_path)
+    assert (get("render.intro"), get("graphics.credit"), get("render.outro")) == ("a", {"found": True}, None)
+    assert owed.recorded(tmp_path / "nowhere")("render.intro") is None
+
+
+def test_the_test_would_see_a_missing_credit():
+    with pytest.raises(AssertionError, match="is missing"):
+        _names_all("Footage\nJane Doe")

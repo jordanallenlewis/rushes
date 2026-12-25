@@ -206,6 +206,23 @@
             },
             "additionalProperties": false
           },
+          "credit": {
+            "type": "object",
+            "description": "This line credits one picture from a public library: its insert and the text (rushes.credit).",
+            "required": [
+              "insert",
+              "text"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "insert": {
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              }
+            }
+          },
           "text_px": {
             "type": "number",
             "exclusiveMinimum": 0,

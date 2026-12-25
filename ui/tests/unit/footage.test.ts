@@ -1,3 +1,5 @@
+import { sourcesOf } from '../../src/lib/storyboard';
+import { shortText } from '../../src/lib/outputs';
 import { describe, expect, it } from 'vitest';
 import { factsOf, holdOf, leftOut, listed, seenOf, type Brought, type FoundItem, type FoundList } from '../../src/lib/footage';
 
@@ -22,3 +24,14 @@ describe('found footage', () => {
     expect(seenOf({ ...film, kind: 'still', seconds: null }, 8, 5)).toMatchObject({ kind: 'still', from: 0, hold: 5 });
   });
 });
+
+it('finds the source of every picture a part shows, once', () => {
+  const file = (source?: object) => ({ key: 'k', kind: 'video', duration: 9, voice: false, light: [], ...(source ? { found: true, source } : {}) });
+  const jane = { maker: 'Jane', terms: 'CC BY 4.0', url: 'https://example.org/by', page: 'https://example.org/a', credit: true };
+  const files = { 'a.mkv': file(jane), 'b.mkv': file({ ...jane, page: 'https://example.org/b' }), 'mine.mp4': file() } as never;
+  const beat = (seen: unknown) => ({ seen }) as never;
+  expect(sourcesOf(beat(undefined), files)).toEqual([]);
+  expect(sourcesOf(beat({ kind: 'clip', file: 'mine.mp4' }), files)).toEqual([]);
+  expect(sourcesOf(beat({ kind: 'clip', file: 'a.mkv', more: [{ kind: 'clip', file: 'b.mkv' }, { kind: 'clip', file: 'a.mkv' }] }), files).map((s) => s.page)).toEqual(['https://example.org/a', 'https://example.org/b']);
+});
+it('names the text that goes with a Short', () => expect(shortText('out/short_2.mp4')).toBe('out/short_2.txt'));

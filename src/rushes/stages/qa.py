@@ -676,7 +676,8 @@ def credit_gate(r: QARun) -> None:
     """``credit_shown`` (`rushes.credit`): wherever credited footage is on screen (the B-roll spans of an insert with
     ``credit = true``, and the main source with ``graphics.credit.main``), a credit overlay shows, within a frame.
     Recomputed from work/broll.json and the registered overlays, so a credit the graphics stage could not place, an
-    empty ``graphics.credit.text`` or graphics turned off all fail. No credited footage: no gate."""
+    empty ``graphics.credit.text`` or graphics turned off all fail. With ``graphics.credit.found`` every found picture
+    needs its own line: the profile's text over it does not count. No credited footage: no gate."""
     from .. import credit as CR  # noqa: PLC0415
     from .. import overlays as overlays_mod  # noqa: PLC0415
 
@@ -684,13 +685,16 @@ def credit_gate(r: QARun) -> None:
     broll = r.art("work/broll.json", "broll", {}) or {}
     fps = r.fps or 30.0
     need = CR.needed(broll.get("spans") or [], broll.get("inserts") or {}, float(r.edl["runtime"]), bool(cfg["main"]))
-    if cfg["found"]:
-        need = CR.merge(need + [(a, b, (n,)) for a, b, n, _ in CR.found(broll.get("spans") or [], broll.get("sources") or {})])
-    if not need:
+    spans, noted = broll.get("spans") or [], (broll.get("sources") or {}) if cfg["found"] else {}
+    own = CR.found(spans, noted)
+    if not need and not own:
         return
-    shown = [(float(o["out0"]), float(o["out1"])) for o in overlays_mod.load(r.ctx) if o.get("kind") == CR.KIND]
-    bare = CR.uncovered(need, shown, 1.0 / fps + 1e-6)
+    tol = 1.0 / fps + 1e-6
+    lines = [o for o in overlays_mod.load(r.ctx) if o.get("kind") == CR.KIND]
+    shown = [(float(o["out0"]), float(o["out1"])) for o in lines if not o.get("credit")]
+    bare = CR.uncovered(need, shown, tol) + CR.unfound(spans, noted, lines, tol)
     r.gates["credit_shown"] = not bare
+    need += [(a, b, (n,)) for a, b, n, _ in own]
     r.info["credit"] = {"text": cfg["text"], "needed": [[a, b, list(s)] for a, b, s in need][:50], "uncovered": bare[:50]}
 
 

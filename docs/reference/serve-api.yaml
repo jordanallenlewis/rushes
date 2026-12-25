@@ -1776,7 +1776,7 @@ paths:
         ?rev= fetches it. Every version answered is kept in work/storyboard/boards/<rev>.json. words: part id ->
         {words: [[text, t0, t1]], before, after}; captions: part id -> [[t0, t1, text]], both in seconds of the recording.
         files: recording -> {key, kind, duration, width, height, fps, voice, light: [bool per 30 s piece]}, key for
-        /media/{take}/@light/{key}. log: {start, operations} of rushes.edit_log/1. With ?stamp= of the last answer an
+        /media/{take}/@light/{key}; a found picture also has found: true and source: {maker, terms, url, page, credit}. log: {start, operations} of rushes.edit_log/1. With ?stamp= of the last answer an
         unchanged storyboard is {same: true, stamp, making}. making: null, or {state: running|done|failed|stopped,
         step: files|reading|sketch-pictures|read|sketch|story|done, started, files: [{name, kind, duration, words,
         pictures}], improved, problems, error}. approval: {state: none|approved|changed, seen, at, by: person|profile,
@@ -1884,8 +1884,9 @@ paths:
       summary: "Find footage (#1100): {private, asked: [{id, name, site}], words, seconds, coming}. Asks nobody"
       description: |
         words: what to search with for ?part=<id>, from what is said there. coming: the file on its way or the last one,
-        {id, part, state: coming|done|failed|stopped, got, total, error, file}; file, once done: {id, file, kind:
-        clip|still, seconds, width, height, stretches: [{from, seconds, why}], source}. The page puts it on the part with
+        {id, part, state: coming|stopping|done|failed|stopped, got, total, error, file}; file, once done: {id, file, kind:
+        clip|still, seconds, width, height, stretches: [{from, seconds, why}], source}. stopped is said once nothing of the
+        file is left; until then it is stopping. The page puts it on the part with
         POST .../storyboard/edits. capabilities.footage says this is there.
       parameters:
         - {$ref: "#/components/parameters/take"}
@@ -1940,6 +1941,7 @@ paths:
     post:
       tags: [serve]
       summary: "Mark a project private, or take the mark off: rushes project private. {take, profile, private}"
+      description: The mark holds for every project of the take, also one made later. An agent session cannot take it off.
       parameters: [{$ref: "#/components/parameters/take"}]
       requestBody:
         required: true

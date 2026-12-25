@@ -16,8 +16,8 @@ def film(monkeypatch):
             np.repeat(rng.random((1, 36, 64)) * 0.8 + 0.1 if level is None else np.full((1, 36, 64), level), n * 2, axis=0)
             for n, level in shots
         ]
-        monkeypatch.setattr(stretch, "pictures", lambda path, seconds: np.concatenate(rows).astype(np.float32))
-        monkeypatch.setattr(stretch, "_shown", lambda path, words: [])
+        monkeypatch.setattr(stretch, "pictures", lambda path, seconds, *_: np.concatenate(rows).astype(np.float32))
+        monkeypatch.setattr(stretch, "_shown", lambda path, words, *_: [])
         return float(sum(n for n, _ in shots))
 
     return put
@@ -54,7 +54,7 @@ def test_the_captions_lead(film):
 
 def test_a_picture_model_goes_before_all(film, monkeypatch):
     s = film((30, None))
-    monkeypatch.setattr(stretch, "_shown", lambda path, words: [0.0] * 5 + [0.4] * 4 + [0.0] * 6)
+    monkeypatch.setattr(stretch, "_shown", lambda path, words, *_: [0.0] * 5 + [0.4] * 4 + [0.0] * 6)
     best = stretch.suggest(None, s, 5.0, "glacier", [(20.0, 22.0, "glacier")])[0]
     assert 9 <= best["from"] <= 14 and best["why"] == "it shows your words best"
 

@@ -355,14 +355,19 @@ def atomic_write(path: Path) -> Iterator[Path]:
 
 
 @contextlib.contextmanager
-def file_lock(path: Path) -> Iterator[None]:
+def file_lock(path: Path, waiting: Callable[[], None] | None = None) -> Iterator[None]:
     """A blocking exclusive lock on ``path`` (created), across threads and processes; fcntl on POSIX, msvcrt on
-    Windows (byte 0, retried: msvcrt's blocking mode gives up after ten seconds)."""
+    Windows (byte 0, retried: msvcrt's blocking mode gives up after ten seconds). ``waiting`` is called again and again
+    while somebody else holds it; what it raises ends the wait."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
     try:
-        if fcntl is not None:
+        if waiting is not None:
+            while not _try_lock(fd):
+                waiting()
+                time.sleep(0.1)
+        elif fcntl is not None:
             fcntl.flock(fd, fcntl.LOCK_EX)
         else:
             while True:

@@ -4,7 +4,7 @@
   import { onMount } from 'svelte';
   import Icon from './Icon.svelte';
   import type { BoardSession } from '../lib/boardSession.svelte';
-  import { factsOf, holdOf, leftOut, listed, seenOf, type Brought, type Coming, type FootageKind, type FootagePanel, type FoundItem, type FoundList } from '../lib/footage';
+  import { factsOf, holdOf, leftOut, listed, seenOf, underWay, type Brought, type Coming, type FootageKind, type FootagePanel, type FoundItem, type FoundList } from '../lib/footage';
   import { fmtBytes } from '../lib/home';
   import { focusTrap } from '../lib/focusTrap';
   import { clock, nameOf, seconds } from '../lib/storyboard';
@@ -58,17 +58,18 @@
     [taking, coming, trouble, playing] = [f, null, '', null];
     try {
       coming = (await b.client.footageGet(b.take, b.profile, id, f.id, found?.words ?? '')).coming;
-      while (!gone && taking === f && coming?.state === 'coming') {
+      while (!gone && taking === f && underWay(coming)) {
         await new Promise((done) => setTimeout(done, 600));
         coming = (await b.client.footage(b.take, b.profile, '')).coming;
       }
       if (gone || taking !== f) return;
       if (coming?.state === 'done' && coming.file && coming.id === f.id) { brought = coming.file; from = brought.stretches[0]?.from ?? 0; return; }
-      trouble = coming?.error ?? '';
+      trouble = coming?.state === 'failed' ? coming.error : '';
     } catch (x) { trouble = said(x); }
     taking = null;
   }
-  async function stop() { taking = null; try { await b.client.footageStop(b.take, b.profile); } catch (x) { trouble = said(x); } }
+  /** Ask for it. The results come back once the server says that it is over and nothing is left. */
+  async function stop() { try { coming = (await b.client.footageStop(b.take, b.profile)).coming; } catch (x) { trouble = said(x); taking = null; } }
   function back() { [brought, taking] = [null, null]; }
   function put() {
     if (!brought) return;
@@ -88,7 +89,7 @@
     </header>
 
     {#if panel?.private}
-      <div class="state"><Icon name="lock" size={20} /><p>This project is private. Rushes asks nobody on the internet for it.</p><button class="btn" onclick={() => allow(true)}>Allow it for this project</button></div>
+      <div class="state"><Icon name="lock" size={20} /><p>This project is private. Rushes asks nobody on the internet for it, in any style.</p><button class="btn" onclick={() => allow(true)}>Allow it for this project</button></div>
     {:else if brought}
       <div class="stretch">
         <div class="view">
@@ -129,10 +130,10 @@
         {#if trouble}<p class="trouble" role="alert"><Icon name="warn" size={14} />{trouble}</p>{/if}
         {#if taking}
           <div class="state">
-            <p>{coming?.got ? `Getting “${taking.title}”` : `Asking for “${taking.title}”`}</p>
+            <p>{coming?.state === 'stopping' ? `Stopping “${taking.title}”` : coming?.got ? `Getting “${taking.title}”` : `Asking for “${taking.title}”`}</p>
             <progress max={coming?.total || 1} value={coming?.total ? coming.got : undefined}></progress>
             <p class="muted num">{#if coming?.total && coming.got >= coming.total}Checking the file{:else if coming?.got}{fmtBytes(coming.got)}{coming.total ? ` of ${fmtBytes(coming.total)}` : ''}{:else}&nbsp;{/if}</p>
-            <button class="btn" onclick={stop}>Stop</button>
+            <button class="btn" disabled={coming?.state === 'stopping'} onclick={stop}>Stop</button>
           </div>
         {:else if searching}
           <ul>{#each { length: 6 } as _, n (n)}<li><div class="pic skeleton"></div></li>{/each}</ul>

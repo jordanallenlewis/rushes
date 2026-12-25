@@ -178,9 +178,9 @@ def read(url: str, hosts: tuple[str, ...], *, most: int = JSON_MOST, seconds: fl
         return b"".join(_blocks(r, end, most))
 
 
-def read_json(url: str, hosts: tuple[str, ...]) -> Any:
+def read_json(url: str, hosts: tuple[str, ...], *, seconds: float = JSON_S) -> Any:
     try:
-        return json.loads(read(url, hosts))
+        return json.loads(read(url, hosts, seconds=min(seconds, JSON_S)))
     except (ValueError, RecursionError):
         raise Refused("The library gave an answer Rushes cannot read.") from None
 

@@ -31,12 +31,14 @@ Invariants:
 - Shifting the same sentences in output time must preserve the Short ID. Test: tests/test_shorts.py::test_short_id_anchors_on_take_time_not_output_time
 - Preserve channel count and respect the true peak ceiling when mastering a Short. Test: tests/test_shorts.py::test_short_audio_hits_target_loudness_and_true_peak
 - A Short's captions are one line inside the safe width as drawn. Test: tests/test_shorts_captions_fit.py::test_drawn_captions_stay_in_the_safe_width
+- A Short carries the credit of every picture of others it shows. Test: tests/test_credit_everywhere.py::test_a_rendered_short_names_whom_it_owes
 - A Short burns its captions with the brand's faces and the bundled Inter, as the master does. Test: tests/contracts/test_captions.py::test_a_short_burns_with_the_brand_face_and_inter
 """
 
 from __future__ import annotations
 
 import dataclasses
+import math
 import re
 import shutil
 from pathlib import Path
@@ -44,12 +46,14 @@ from pathlib import Path
 import numpy as np
 import pysubs2
 
+from .. import credit as CR
 from .. import exposure_match, mezzanine, roles
 from .. import overlays as overlays_mod
 from .. import redact as redact_mod
 from ..artifacts import read_artifact, write_artifact
 from ..captions_place import BOX_PAD
 from ..contract import RushesError
+from ..footage import owed
 from ..hardware import mezzanine_encoder, mezzanine_pix_fmt
 from ..media import audio_streams, count_frames, fps_rational, output_colour, probe, video_stream
 from ..pipeline import MEZZANINE_KEYS, Ctx, StageFailed, mezzanine_writer, stage
@@ -270,14 +274,33 @@ def _inputs(ctx: Ctx) -> list[Path]:
     except Exception:  # noqa: BLE001 - a broken manifest is reported by the stage itself
         clips = []
     intro = [Path(str(ctx.p("render.intro"))).expanduser()] if ctx.p("render.intro") else []
+    if _credited(ctx):
+        fixed.append("broll.json")  # only while there is somebody to credit: every other Short keeps its key
+    intro += owed.notes(ctx.outdir, ctx.p)
     return [ctx.w(f) for f in fixed] + overlays_mod.files(ctx) + clips + intro + [ctx.take / "edits.json"]
+
+
+def _broll(ctx: Ctx) -> dict:
+    p = ctx.w("broll.json")
+    return read_artifact(p, "broll") if p.exists() else {}
+
+
+def _credited(ctx: Ctx) -> bool:
+    """Whether a picture laid over the voice asks for credit: by its source, or tagged in the profile (rushes.credit)."""
+    doc = _broll(ctx)
+    return bool(doc.get("sources")) or any((v or {}).get("credit") for v in (doc.get("inserts") or {}).values())
+
+
+def _key_values(ctx: Ctx, values: dict) -> dict:
+    more = {"graphics.credit": ctx.p("graphics.credit")} if _credited(ctx) else {}
+    return {**values, "vertical_captions": vertical_captions(ctx), **more}
 
 
 @stage(
     "shorts",
     edits=("shorts", "redact?"),
     version=9,
-    key_values=lambda ctx, values: {**values, "vertical_captions": vertical_captions(ctx)},
+    key_values=_key_values,
     reads=[
         "llm",
         "scan.words",
@@ -305,6 +328,7 @@ def _inputs(ctx: Ctx) -> list[Path]:
         ),
         *("work/redact.json", "work/analysis.json", "work/mezz.json", "work/mezz/**", "work/overlays/*.json", "work/pins/*.json"),
         *("work/camoverlay/**", "work/graphics/**", "work/broll/**", "work/layout/**"),
+        "work/broll.json",  # where the pictures laid over the voice are from
         *("work/skin.json", "work/skin/**"),  # skin's camera pieces: the base of a screen + camera take's Short
     ],
     writes=[
@@ -312,15 +336,19 @@ def _inputs(ctx: Ctx) -> list[Path]:
         "work/short*.wav",
         "work/short*.crop",
         "work/short*/**",
+        "work/short-credits/**",
         "work/short_*.filter",
         "out/short_*.part.sound/**",
         "out/short_*.mp4",
         "out/short_*.part.mp4",
+        "out/short_*.txt",
     ],
 )
 def shorts(ctx: Ctx) -> None:
     """Find stand-alone 9:16 clips (whole sentences, strong opener) and render them from the master's picture."""
     S = ctx.profile.section("shorts")
+    for old in ctx.o("shorts.json").parent.glob("short_*.txt"):
+        old.unlink()
     n = int(S["count"]) if S.get("enabled", True) is not False else 0
     if n <= 0:
         write_artifact(ctx.o("shorts.json"), "shorts", [])
@@ -351,11 +379,74 @@ def shorts(ctx: Ctx) -> None:
             info = render_fit(ctx, k, T0, T1, aud)
         item = dict(win, **info, audio=loud, fit=S["fit"], title=(win["text"].split(".")[0][:90]).strip())
         item.update(_ids(win, by_id, item.get("crop"), S["fit"]))
+        _owe(ctx, k, item)
         res.append(item)
         log(f"shorts: short_{k}.mp4 {T1 - T0:.1f}s (score {win['score']}, {S['fit']}, {loud['lufs']:.1f} LUFS)")
     if not wins:
         log(f"shorts: no window of whole sentences between {S['min_s']} and {S['max_s']} s")
     write_artifact(ctx.o("shorts.json"), "shorts", res)
+
+
+def _owe(ctx: Ctx, k: int, item: dict) -> None:
+    """Note whom the Short owes a credit, and write the text that goes with it for a person who uploads it by hand."""
+    shown = owed.of_short(ctx.outdir, item, ctx.p)
+    own = _own_credit(ctx, item)
+    if not own and not any(d is None or owed.S.wants_credit(d) for d in shown.values()):
+        return
+    item["credits"] = [*([own] if own else []), *owed.lines(shown)]
+    item["description"] = owed.short_text(item, shown, own)
+    ctx.o(f"short_{k}.txt").write_text(f"{item['title']}\n\n{item['description']}\n", encoding="utf-8")
+
+
+def _own_credit(ctx: Ctx, item: dict) -> str:
+    """The profile's credit line, when the Short shows footage it is for (``credit = true``, ``graphics.credit.main``)."""
+    cfg = CR.config(ctx.p("graphics.credit", {}))
+    doc, kept = _broll(ctx), {str(o["id"]) for o in item.get("overlays") or []}
+    tagged = {n for n, v in (doc.get("inserts") or {}).items() if (v or {}).get("credit")}
+    shows = any(str(sp.get("overlay")) in kept and sp.get("insert") in tagged for sp in doc.get("spans") or [])
+    return cfg["text"] if cfg["main"] or cfg["when"] == "always" or shows else ""
+
+
+def _credit_inserts(ctx: Ctx, k: int, placed: list[dict], W: int, min_text_px: float) -> None:
+    """Every insert the Short shows keeps its credit on the picture where the video has one: a line that was laid out with
+    it, else one drawn into a corner of the insert. An insert without room for it is left out. Changes ``placed``."""
+    cfg, doc = CR.config(ctx.p("graphics.credit", {})), _broll(ctx)
+    spans = {str(sp.get("overlay")): sp for sp in doc.get("spans") or []}
+    px, gap = math.ceil(min_text_px * W / 1080), 8
+    for o in [o for o in placed if o.get("insert") and o["px"] and str(o["id"]) in spans]:
+        name = str(spans[str(o["id"])]["insert"])
+        source = (doc.get("sources") or {}).get(name)
+        wants = [({"insert": name, "text": owed.S.short(source)})] if cfg["found"] and owed.S.wants_credit(source) else []
+        if cfg["text"] and ((doc.get("inserts") or {}).get(name) or {}).get("credit"):
+            wants.append(None)  # the profile's own line
+        for n, credit in enumerate(wants):
+            has = [(c["out0"], c["out1"]) for c in placed if c.get("kind") == CR.KIND and c["px"] and c.get("credit") == credit]
+            if not CR.uncovered([(o["out0"], o["out1"], (name,))], has, 0.05):
+                continue
+            x, y, w, h = o["px"]
+            text = CR.wrap(credit["text"] if credit else cfg["text"], px, w - 2 * gap)
+            tw, th = CR.measure(text, px)
+            spots = [(cx, cy) for cy in (y + h - th - gap, y + gap) for cx in (x + w - tw - gap, x + gap)]
+            taken = [
+                c["px"] for c in placed if c["px"] and not c.get("insert") and c["out0"] < o["out1"] and o["out0"] < c["out1"]
+            ]
+            free = [
+                s
+                for s in spots
+                if all(s[0] >= t[0] + t[2] or t[0] >= s[0] + tw or s[1] >= t[1] + t[3] or t[1] >= s[1] + th for t in taken)
+            ]
+            if th > h - 2 * gap or tw > w - 2 * gap or not free:
+                o |= {"px": None, "skipped": "no room for the credit its terms ask for"}
+                break
+            clip = ctx.w(FONTS_DIR).parent / "short-credits" / f"{k}-{o['id']}-{n}.png"
+            CR.draw(text, px, clip)
+            placed.append(
+                {
+                    **{"id": f"credit-{o['id']}-{n}", "kind": CR.KIND, "owner": "shorts", "clip": str(clip), "z": CR.Z},
+                    **{"out0": o["out0"], "out1": o["out1"], "px": (*free[0], tw, th), "host": o["id"]},
+                    **{"text_px": px, "short_text_px": float(px), "box": {}, "credit": credit},
+                }
+            )
 
 
 def _face_band(samples: list[dict], sh: int, ch: int, H: int, y0: int = 0) -> tuple[int, int] | None:
@@ -729,6 +820,7 @@ def render_reframe(ctx: Ctx, k: int, win: dict, S0: int, S1: int, spans: list[di
     face = _face_band(samples, sh, ch, H, cy)
     min_text = float(ctx.p("qa.min_text_px", 30.0))
     placed = place_overlays(shown, master, W, H, safe, band["top"], avoid=face, min_text_px=min_text)
+    _credit_inserts(ctx, k, placed, W, min_text)
     ovs, skipped = {}, []
     for o in placed:
         if o["px"] is None:

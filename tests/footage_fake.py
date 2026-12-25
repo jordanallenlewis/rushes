@@ -20,7 +20,7 @@ class Web:
         self.film = film
         self.down: set[str] = set()  # hosts that do not answer
 
-    def json(self, url: str, hosts: tuple[str, ...]):
+    def json(self, url: str, hosts: tuple[str, ...], **_):
         host = net.checked(url, hosts).hostname
         self.asked.append(url)
         if host in self.down:

@@ -112,7 +112,7 @@ def test_one_library_may_fail(take, run, prof, monkeypatch):  # noqa: F811
     assert {r["library"] for r in got["results"]} == {"NASA", "Prelinger Archives"} and got["problems"] == [
         "Wikimedia Commons is not reachable."
     ]
-    monkeypatch.setattr(net, "read_json", lambda url, hosts: {"odd": 1})
+    monkeypatch.setattr(net, "read_json", lambda url, hosts, **_: {"odd": 1})
     got = find.find(take, run, prof, "glacier")
     assert not got["results"] and len(got["problems"]) >= 2
 
@@ -167,3 +167,46 @@ def test_the_command_line(take, tmp_path, monkeypatch, capsys):  # noqa: F811
     assert rushes("use", str(take))[0] == 2 and rushes("words", str(take))[0] == 2
     assert rushes("project", "private", str(take), "--profile", "talking-head")[1]["data"]["private"] is True
     assert rushes("find", str(take), "--words", "glacier")[0] == 2
+
+
+def test_a_search_takes_twenty_seconds_at_most(take, run, prof, monkeypatch):  # noqa: F811
+    """Every request of a library shares the time of the search, however many rows need one of their own."""
+    import time
+
+    web = stand_in(monkeypatch)
+    given = []
+
+    def slow(url, hosts, *, seconds):
+        given.append(seconds)
+        if "asset" in url:
+            time.sleep(min(seconds, 0.2))
+        return web.json(url, hosts)
+
+    monkeypatch.setattr(net, "read_json", slow)
+    assert find.SEARCH_S == 20.0 == net.JSON_S
+    monkeypatch.setattr(find, "SEARCH_S", 0.3)
+    begun = time.monotonic()
+    got = find.find(take, run, prof, "glacier")
+    assert time.monotonic() - begun < 3 and max(given) <= 0.3 and min(given) < 0.2
+    assert any(r["library"] == "Wikimedia Commons" for r in got["results"])
+
+
+def test_rows_that_did_not_come_are_said(take, run, prof, monkeypatch):  # noqa: F811
+    web = stand_in(monkeypatch)
+    web.down = {"images-assets.nasa.gov"}
+    got = find.find(take, run, prof, "glacier")
+    assert got["problems"] == ["NASA did not answer for 1 more."] and len(got["results"]) == 3
+
+
+def test_a_broken_character_does_not_stop_the_search(take, run, prof, monkeypatch):  # noqa: F811
+    import copy
+
+    from . import footage_fake
+
+    web, answers = stand_in(monkeypatch), copy.deepcopy(footage_fake.ANSWERS)
+    answers["nasa"]["search"]["collection"]["items"][0]["data"][0]["title"] = "Bro\ud800ken"
+    answers["commons"]["query"]["pages"][1]["title"] = "File:Bro\ud800ken.webm"
+    monkeypatch.setattr(footage_fake, "ANSWERS", answers)
+    got = find.find(take, run, prof, "glacier")
+    assert "Bro ken" in [r["title"] for r in got["results"]] and len(got["results"]) >= 3 and web.asked
+    assert got["left_out"]["its entry is damaged"] == 1

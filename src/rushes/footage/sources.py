@@ -2,11 +2,13 @@
 
 Found files live in ``<take>/found``, a folder of their own, so that none is ever taken for a recording. The file beside
 each one keeps its address, maker, terms, the day it came and its checksum. A file of the person's own can have one too:
-what counts is that it names a maker and terms and that the checksum fits.
+what counts is that it names a maker and terms and that the checksum fits. What the terms ask for is read from their id
+(``terms.whole``), never from what the file says about itself.
 
 Invariants:
 - A file whose content is not the one written down has no known source. Test: tests/test_footage_sources.py::test_another_file_under_the_name_is_unknown
 - Found files are never recordings of the take. Test: tests/test_footage_sources.py::test_a_found_file_is_no_recording
+- A source file somebody edited keeps the credit, or is no source. Test: tests/test_footage_sources.py::test_an_edited_source_file_keeps_the_credit
 - Terms that ask for credit give a line for the description by themselves. Test: tests/test_footage_sources.py::test_the_credit_line
 """
 
@@ -51,6 +53,14 @@ def sha256(path: Path) -> str:
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
+def _home(doc: dict[str, Any]) -> Any:
+    """The library a source is from: the one it names, or the one its page is at. None: another place."""
+    from .libraries import LIBRARIES  # noqa: PLC0415
+
+    page = str(doc.get("page"))
+    return next((x for x in LIBRARIES if doc.get("library") == x.id or page.startswith(x.pages)), None)
+
+
 def read(path: Path) -> dict[str, Any] | None:
     """What is written beside a picture, when it is a whole source: an address, a maker and terms that are allowed."""
     try:
@@ -58,12 +68,20 @@ def read(path: Path) -> dict[str, Any] | None:
         if note.is_symlink() or note.stat().st_size > 1 << 20:
             return None
         doc = json.loads(read_text_shared(note))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None
     texts = ("title", "maker", "page", "sha256")
     if not isinstance(doc, dict) or doc.get("schema") != SCHEMA or not all(isinstance(doc.get(k), str) for k in texts):
         return None
-    return doc if doc["maker"] and doc["page"].startswith("https://") and T.allowed(doc.get("licence")) else None
+    home, terms = _home(doc), T.whole(doc.get("licence"))
+    if terms is None or not plain(doc["maker"]) or not T.address(doc["page"]):
+        return None
+    if home is not None:
+        if not doc["page"].startswith(home.pages):
+            return None
+        if home.asks and terms["id"] in (T.PUBLIC, T.NAMED):
+            terms = T.named(home.asks)
+    return {**doc, "licence": terms}
 
 
 def known(path: Path) -> dict[str, Any] | None:
@@ -82,22 +100,29 @@ def write(path: Path, doc: dict[str, Any]) -> None:
 
 # ------------------------------------------------------------------------------------------------------------- the credit
 def wants_credit(doc: dict[str, Any] | None) -> bool:
-    return bool(doc and (doc.get("licence") or {}).get("credit"))
+    return bool(doc and (T.whole(doc.get("licence")) or {}).get("credit"))
 
 
-def line(doc: dict[str, Any]) -> str:
-    """The credit for the description: title, maker, terms with their address, where it is, and that it was changed."""
-    terms = doc["licence"]
-    label = plain(terms["label"], 40)
-    by = f"“{plain(doc['title'], 120)}” by {plain(doc['maker'], 120)}, {label}"
-    by += f" ({terms['url']})" if terms.get("url") else ""
-    note = plain(terms.get("note"), 200)
-    return f"{by}, shortened. {note + ' ' if note else ''}{doc['page']}"
+def line(doc: dict[str, Any], short: bool = False) -> str:
+    """The credit for the description: title, maker, terms with their address, where it is, and that it was changed.
+    ``short``: without what is said once for all lines (`credits`) and with less of the title."""
+    terms = T.whole(doc["licence"]) or {}
+    by = f"“{plain(doc['title'], 40 if short else 120)}” by {name(doc)}, {terms['label']}"
+    if short:
+        return f"{by}. {doc['page']}"
+    by += f" ({terms['url']})" if terms["url"] else ""
+    done = "changed" if doc.get("kind") == "photo" else "shortened"
+    return f"{by}, {done}. {terms['note'] + ' ' if terms['note'] else ''}{doc['page']}"
+
+
+def name(doc: dict[str, Any]) -> str:
+    """Whom to credit, whole: a name is never cut."""
+    return plain(doc["maker"], 1000)
 
 
 def short(doc: dict[str, Any]) -> str:
     """The credit on the picture itself: the maker and the terms."""
-    return f"{plain(doc['maker'], 60)}, {plain(doc['licence']['label'], 40)}"
+    return f"{plain(doc['maker'], 120)}, {(T.whole(doc['licence']) or {})['label']}"
 
 
 def shown(files: dict[str, Path]) -> dict[str, dict[str, Any] | None]:
@@ -106,12 +131,17 @@ def shown(files: dict[str, Path]) -> dict[str, dict[str, Any] | None]:
     for name, path in files.items():
         doc = known(path)
         if doc is not None:
-            out[name] = {k: doc[k] for k in ("title", "maker", "page", "licence", "sha256")}
+            out[name] = {k: doc[k] for k in ("title", "maker", "page", "licence", "sha256", "kind") if k in doc}
         elif path.parent.name == FOLDER or beside(path).exists():
             out[name] = None
     return out
 
 
+def owing(shown: dict[str, Any]) -> list[dict[str, Any]]:
+    """The pictures (``sources`` of work/broll.json) whose terms ask for credit, each once, in the order given."""
+    return list({line(d): d for d in shown.values() if wants_credit(d)}.values())
+
+
 def credits(shown: dict[str, Any]) -> list[str]:
-    """The lines for the pictures a video shows (``sources`` of work/broll.json), each once, in the order given."""
-    return list(dict.fromkeys(line(d) for d in shown.values() if wants_credit(d)))
+    """The lines for the pictures a video shows, each once, in the order given."""
+    return [line(d) for d in owing(shown)]

@@ -136,8 +136,14 @@ class Boards:
                 "fps": read.copy_fps(row["fps"]) if row.get("fps") else None, "voice": (folder / "voice24.wav").is_file(),
                 "light": [(folder / "light" / f"{k:03d}.json").is_file() for k in range(pieces)],
             }  # fmt: skip
-            if any(p.name == name for p in brought):
+            if path := next((p for p in brought if p.name == name), None):
                 out[name]["found"] = True  # footage of a public library (rushes.footage)
+                if doc := sources.read(path):
+                    terms = doc["licence"]
+                    out[name]["source"] = {
+                        "maker": sources.name(doc), "terms": terms["label"], "url": terms["url"], "page": doc["page"],
+                        "credit": terms["credit"],
+                    }  # fmt: skip
         return out
 
     @staticmethod

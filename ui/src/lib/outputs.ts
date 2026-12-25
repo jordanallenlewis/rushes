@@ -147,6 +147,9 @@ export interface OutputItem {
 const FILE_LABEL: Record<string, string> = { 'out/contact.jpg': 'Contact sheet', 'out/qa.json': 'Check results' };
 export const fileName = (path: string): string => path.replace(/^out\//, '');
 
+/** The text that goes with a Short whose pictures ask for a credit; its first line is the title. */
+export const shortText = (path: string): string => path.replace(/\.\w+$/, '.txt');
+
 /** The rows of the outputs list, in order: the videos, what goes with the upload, then every other file. */
 export function outputItems(files: OutputFile[], draft = false): OutputItem[] {
   const g = grouped(files);

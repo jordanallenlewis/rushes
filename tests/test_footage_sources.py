@@ -72,3 +72,46 @@ def test_the_credit_line():
     free = {**DOC, "licence": public_domain()}
     assert sources.credits({"a": DOC, "b": DOC, "c": free, "d": None}) == [said]
     assert sources.short(DOC) == "Jane Doe, CC BY 4.0"
+
+
+def test_an_edited_source_file_keeps_the_credit(tmp_path):
+    p = found(tmp_path)
+    good = json.loads(sources.beside(p).read_text())
+    said = sources.line(sources.known(p))
+    for licence in ({"id": "CC-BY-4.0"}, {**good["licence"], "credit": False}, {"id": "CC-BY-4.0", "label": "", "url": 7}):
+        sources.beside(p).write_text(json.dumps({**good, "licence": licence}))
+        assert sources.credits(sources.shown({"x": p})) == [said]
+
+
+def test_an_edited_file_of_the_space_agency_still_names_it(tmp_path):
+    from rushes.footage.libraries import Space
+
+    page = {"library": "nasa", "maker": "NASA", "page": "https://images.nasa.gov/details/x"}
+    for licence in (Space.TERMS, {"id": Space.TERMS["id"]}, {"id": "public-domain"}, {"id": "public-domain", "credit": False}):
+        p = found(tmp_path, **page, licence=licence)
+        (said,) = sources.credits(sources.shown({"x": p}))
+        assert "by NASA" in said and "does not endorse" in said
+
+
+def test_a_page_is_an_https_address_and_nothing_else(tmp_path):
+    good = "https://commons.wikimedia.org/wiki/File:A_walk.webm"
+    assert sources.known(found(tmp_path, page=good, library="commons"))
+    for page in (
+        "",
+        "http://x.org/a",
+        "https://",
+        "https://x.org/a b",
+        "https://x.org/a\nb",
+        "https://x.org/<b>",
+        "https://u:p@x.org/a",
+    ):
+        assert sources.known(found(tmp_path, page=page)) is None, page
+    assert sources.known(found(tmp_path, page="https://example.org/walk", library="commons")) is None  # not that library's page
+
+
+def test_the_line_says_what_was_done_and_keeps_the_whole_name():
+    many = ", ".join(f"Person Number {n}" for n in range(12))
+    said = sources.line({**DOC, "maker": many})
+    assert many in said and "…" not in said
+    assert "shortened" in said and "shortened" not in sources.line({**DOC, "kind": "photo"})
+    assert "changed" in sources.line({**DOC, "kind": "photo"})

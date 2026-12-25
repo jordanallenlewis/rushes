@@ -3,7 +3,7 @@
   import Icon from './Icon.svelte';
   import LargeWords from './LargeWords.svelte';
   import type { BoardSession } from '../lib/boardSession.svelte';
-  import { nameOf, seconds, seenLines, step, tokens } from '../lib/storyboard';
+  import { nameOf, seconds, seenLines, sourcesOf, step, tokens } from '../lib/storyboard';
 
   let { b, id, head = true, onremove, onback, onmove, onstep, onfootage, onfind }: {
     b: BoardSession; id: string;
@@ -26,6 +26,7 @@
   const asks = $derived(b.doc!.questions.filter((q) => b.doc!.beats[q.beat - 1]?.id === id && part.keep));
   const can = (side: 'start' | 'end', by: number) => step(beat, said, part, side, by) !== null;
   const chosen = $derived(Object.hasOwn(b.entries, `beats/${id}/seen`));
+  const sources = $derived(sourcesOf(beat, b.answer?.files ?? {}));
   let touched = $state(false);
 </script>
 
@@ -49,6 +50,9 @@
           {#each seen.lines as line, i (i)}
             {#if seen.missing && i === 0}<p class="need"><Icon name="flag" size={14} /><span><b>Missing shot.</b> {line}</span></p>
             {:else}<p class:muted={i > 0}>{line}</p>{/if}
+          {/each}
+          {#each sources as s (s.page)}
+            <p class="muted by">By {s.maker}, {#if s.url}<a href={s.url} target="_blank" rel="noopener noreferrer">{s.terms}</a>{:else}{s.terms}{/if}, <a href={s.page} target="_blank" rel="noopener noreferrer">its page</a>{#if s.credit}. The description credits it.{/if}</p>
           {/each}
           {#if asks.length && onfootage}
             <p class="ask"><span>Do you have it, or can you film it?</span><button class="btn sm" onclick={onfootage}><Icon name="upload" size={14} />Add footage</button></p>
@@ -100,6 +104,8 @@
   .need { display: flex; gap: var(--s-4); }
   .need :global(svg) { flex: none; margin-top: var(--s-2); color: var(--c-warning); }
   .ask { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-4); margin-top: var(--s-2); color: var(--c-muted); font-size: var(--fs-md); }
+  .by { overflow-wrap: anywhere; font-size: var(--fs-sm); line-height: var(--lh-sm); }
+  .by a { color: inherit; text-underline-offset: 2px; }
   .find { display: flex; flex-wrap: wrap; gap: var(--s-3); margin-top: var(--s-2); }
   .tools, .steps { display: flex; flex-direction: column; gap: var(--s-2); }
   .steps { opacity: 0; transition: opacity var(--m-fast) var(--ease); }

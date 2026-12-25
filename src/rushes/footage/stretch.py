@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import re
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +22,8 @@ import numpy as np
 
 from ..contract import RushesError
 from ..phrases import is_function, stem
+from .net import Stopped
+from .work import run
 
 RATE = 2.0  # pictures looked at per second
 SIDE = (64, 36)
@@ -32,14 +35,14 @@ MOST = 3
 WORK_S = 300.0
 
 
-def pictures(path: Path, seconds: float) -> np.ndarray:
+def pictures(path: Path, seconds: float, stop: Callable[[], bool] | None = None) -> np.ndarray:
     """Small gray pictures of the clip, ``RATE`` a second."""
     w, h = SIDE
     fast = ["-skip_frame", "nokey"] if seconds > 180 else []
     cmd = ["ffmpeg", "-v", "error", "-nostdin", *fast, "-t", f"{LOOK_MOST_S:.0f}", "-i", str(path)]
     cmd += ["-vf", f"fps={RATE},scale={w}:{h}:flags=area,format=gray", "-f", "rawvideo", "-"]
     try:
-        raw = subprocess.run(cmd, capture_output=True, check=False, timeout=WORK_S).stdout
+        raw = run(cmd, WORK_S, stop)[1]
     except subprocess.TimeoutExpired:
         raw = b""
     n = len(raw) // (w * h)
@@ -62,7 +65,7 @@ def _stems(text: str) -> set[str]:
     return {stem(w) for w in re.findall(r"[^\W\d_]{3,}", text.lower()) if not is_function(w)}
 
 
-def _shown(path: Path, words: str) -> list[float]:
+def _shown(path: Path, words: str, stop: Callable[[], bool] | None = None) -> list[float]:
     """How well each two seconds of the clip show the words, 0 to 1; [] without the local picture model."""
     from .. import footage_log as F  # noqa: PLC0415
 
@@ -75,6 +78,8 @@ def _shown(path: Path, words: str) -> list[float]:
     out: list[float] = []
     frames = F._raw_frames(path, f"fps=1/{F.SHOT_STEP_S}:start_time=0:round=up,scale=224:224,format=rgb24", (224, 224, 3))  # noqa: SLF001
     while batch := list(itertools.islice(frames, F.SHOT_BATCH)):
+        if stop is not None and stop():
+            raise Stopped
         out += score(batch)
         if len(out) * F.SHOT_STEP_S > LOOK_MOST_S:
             break
@@ -82,20 +87,21 @@ def _shown(path: Path, words: str) -> list[float]:
 
 
 def suggest(
-    path: Path, seconds: float, hold: float, words: str, said: list[tuple[float, float, str]] | None = None
-) -> list[dict[str, Any]]:
+    path: Path, seconds: float, hold: float, words: str, said: list[tuple[float, float, str]] | None = None,
+    stop: Callable[[], bool] | None = None,
+) -> list[dict[str, Any]]:  # fmt: skip
     """Up to three stretches ``{from, seconds, why}``, the best one first."""
     hold = round(min(hold, seconds), 3)
     whole = [{"from": 0.0, "seconds": hold, "why": "the start of the clip"}]
     if seconds - hold < STEP_S:
         return [{**whole[0], "why": "the whole clip"}]
-    look = pictures(path, seconds)
+    look = pictures(path, seconds, stop)
     if len(look) < 3:
         return whole
     level, spread = look.mean((1, 2)), look.std((1, 2))
     change = np.abs(np.diff(look, axis=0)).mean((1, 2))
     empty = (level < DARK) | (spread < FLAT)
-    want, shown = _stems(words), _shown(path, words)
+    want, shown = _stems(words), _shown(path, words, stop)
     rows = []
     for k in range(int((min(seconds, len(look) / RATE) - hold) / STEP_S) + 1):
         a = k * STEP_S

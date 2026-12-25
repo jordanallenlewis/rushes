@@ -5,7 +5,8 @@ The internet is asked by ``find`` (the words go out), by ``look`` and ``get`` (a
 nothing else. Every address comes from an answer Rushes kept itself (``_rushes/.found``), never from a caller.
 
 Invariants:
-- A private project asks nobody. Test: tests/test_footage_find.py::test_a_private_project_asks_nobody
+- A private project asks nobody, whichever way it is reached. Test: tests/test_footage_private.py::test_the_mark_holds_for_every_style_and_folder
+- A search ends within ``SEARCH_S``. Test: tests/test_footage_find.py::test_a_search_takes_twenty_seconds_at_most
 - Words that hold a secret or private data are not sent. Test: tests/test_footage_find.py::test_private_words_stay_here
 - One library that does not answer spoils nothing. Test: tests/test_footage_find.py::test_one_library_may_fail
 - Suggesting words asks nobody. Test: tests/test_footage_find.py::test_suggesting_words_asks_nobody
@@ -16,6 +17,8 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import shutil
+import time
 from collections import Counter
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -31,6 +34,7 @@ from . import fetch, libraries, net, sources, stretch
 SCRATCH = "_rushes/.found"
 WORDS_MOST, WORDS_CHARS = 8, 80
 KEEP = 400  # answers kept to look at again
+SEARCH_S = 20.0  # a library has this long for a whole search, with everything it takes
 ID = re.compile(r"[0-9a-f]{16}")
 LOOKS = {"picture": "picture.jpg", "preview": "preview.mp4"}
 
@@ -116,11 +120,30 @@ def clean_words(words: str, prof: Any) -> str:
 
 
 # ------------------------------------------------------------------------------------------------------------- asking them
-def refuse_private(run: Path) -> None:
-    if projects.is_private(run):
+def refuse_private(take: Path, run: Path) -> None:
+    """Asked before every single request, so that a mark set meanwhile holds at once."""
+    why = projects.private_why(run, take)
+    if why == "unreadable":
+        raise RushesError(
+            "usage", "A project file here is damaged, so Rushes treats the project as private and asks nobody on the internet.",
+            fix="if it is not private: rushes project private <take> --clear",
+        )  # fmt: skip
+    if why:
         raise RushesError(
             "usage", "This project is private. Rushes asks nobody on the internet for it.", fix="take the private mark off first"
         )
+
+
+def _marked_since(take: Path, run: Path, stop: Callable[[], bool] | None) -> Callable[[], bool]:
+    """Whether to break off: ``stop``, or a private mark set while the file is on its way (looked for twice a second)."""
+    seen = [0.0, False]
+
+    def over() -> bool:
+        if time.monotonic() - seen[0] > 0.5:
+            seen[:] = [time.monotonic(), projects.is_private(run, take)]
+        return bool(seen[1]) or (stop is not None and stop())
+
+    return over
 
 
 def id_of(library: str, key: str) -> str:
@@ -136,9 +159,8 @@ def _keep(take: Path, found: libraries.Found) -> dict[str, Any]:
 
 
 def _prune(take: Path) -> None:
+    fetch.tidy(scratch(take))
     old = sorted((scratch(take) / "answers").glob("*.json"), key=lambda p: p.stat().st_mtime)[:-KEEP]
-    import shutil  # noqa: PLC0415
-
     for p in old:
         p.unlink(missing_ok=True)
         shutil.rmtree(scratch(take) / "looks" / p.stem, ignore_errors=True)
@@ -168,21 +190,29 @@ def asked() -> list[dict[str, str]]:
     return [{"id": x.id, "name": x.name, "site": x.site} for x in libraries.LIBRARIES]
 
 
-def find(take: Path, run: Path, prof: Any, words: str, kind: str = libraries.VIDEO, *, get: Any = None) -> dict[str, Any]:
-    """Ask every library for ``words``. ``get(url, hosts)``: how an address is read (tests hand in their own)."""
-    refuse_private(run)
+def find(take: Path, run: Path, prof: Any, words: str, kind: str = libraries.VIDEO) -> dict[str, Any]:
+    """Ask every library for ``words``."""
+    refuse_private(take, run)
     if kind not in (libraries.VIDEO, libraries.PHOTO):
         raise RushesError("usage", f"{kind!r} is not a kind of footage", fix="video or photo")
-    text, ask = clean_words(words, prof), get or net.read_json
+    text = clean_words(words, prof)
     to = [x for x in libraries.LIBRARIES if kind in x.kinds]
+    end = time.monotonic() + SEARCH_S
 
     def one(lib: libraries.Library) -> tuple[libraries.Answer | None, str]:
+        def ask(url: str) -> Any:
+            refuse_private(take, run)
+            if (left := end - time.monotonic()) <= 0:
+                raise net.Refused("The library took too long.")
+            return net.read_json(url, lib.hosts, seconds=left)
+
         try:
-            return lib.search(text, kind, lambda url: ask(url, lib.hosts)), ""
+            answer = lib.search(text, kind, ask)
         except net.Refused as e:
             return None, e.message.replace("The library", lib.name, 1)
         except (KeyError, TypeError, ValueError, IndexError, AttributeError):
             return None, f"{lib.name} gave an answer Rushes cannot read."
+        return answer, f"{lib.name} did not answer for {answer.lost} more." if answer.lost else ""
 
     with ThreadPoolExecutor(len(to)) as pool:
         got = list(pool.map(one, to))
@@ -209,16 +239,16 @@ def look(take: Path, run: Path, key: str, what: str) -> str:
     row, name = kept(take, key), LOOKS[what]
     rel = f"{SCRATCH}/looks/{key}/{name}"
     if not (Path(take) / rel).is_file():
-        refuse_private(run)
-        fetch.look(row, libraries.of(row["library"]), what, Path(take) / rel)
+        may = lambda: refuse_private(take, run)  # noqa: E731
+        fetch.look(row, libraries.of(row["library"]), what, Path(take) / rel, may=may)
     return rel
 
 
-def _said(take: Path, row: dict[str, Any], lib: libraries.Library) -> list[tuple[float, float, str]]:
+def _said(take: Path, run: Path, row: dict[str, Any], lib: libraries.Library) -> list[tuple[float, float, str]]:
     """The library's captions of a clip, kept beside its other looks; none is no trouble."""
     p = scratch(take) / "looks" / row["id"] / "captions.txt"
     if not p.is_file():
-        if not row["captions"]:
+        if not row["captions"] or projects.is_private(run, take):
             return []
         try:
             text = net.read(row["captions"], lib.hosts, most=2 << 20).decode("utf-8", errors="replace")
@@ -236,20 +266,33 @@ def get(
     """Bring a result into the project and say which seconds of it fit the part: ``{file, kind, stretches, source, ...}``."""
     row = kept(take, key)
     lib = libraries.of(row["library"])
+    about = words_for(take, run, prof, part) if part is not None else {"seconds": 6.0, "words": "", "text": ""}
+
+    def stretches(path: Path, facts: dict[str, Any], stop: Callable[[], bool] | None = None) -> list[dict[str, Any]]:
+        if row["kind"] == libraries.PHOTO:
+            return []
+        hold = max(0.5, float(about["seconds"]))
+        return stretch.suggest(path, float(facts["seconds"]), hold, words or about["words"], _said(take, run, row, lib), stop)
+
     there = fetch.there(take, row)
     if there is None:
-        refuse_private(run)
-    about = words_for(take, run, prof, part) if part is not None else {"seconds": 6.0, "words": "", "text": ""}
-    path, doc = there or fetch.bring(take, row, lib, scratch(take), tell=tell, stop=stop)
-    out = {
+        refuse_private(take, run)
+        over = _marked_since(take, run, stop)
+        try:
+            path, doc, fits = fetch.bring(
+                take, row, lib, scratch(take), tell=tell, stop=over, may=lambda: refuse_private(take, run),
+                last=lambda new, facts: stretches(new, facts, over),
+            )  # fmt: skip
+        except net.Stopped:
+            refuse_private(take, run)  # it was the mark that stopped it: say so
+            raise
+    else:
+        (path, doc), fits = there, None
+    return {
         "id": key, "file": path.name, "kind": "still" if row["kind"] == libraries.PHOTO else "clip", "seconds": doc.get("seconds"),
-        "width": doc["width"], "height": doc["height"], "stretches": [], "source": source_of(doc),
+        "width": doc["width"], "height": doc["height"], "stretches": stretches(path, doc) if fits is None else fits,
+        "source": source_of(doc),
     }  # fmt: skip
-    if out["kind"] == "clip":
-        said = [] if projects.is_private(run) else _said(take, row, lib)
-        meant = words or about["words"]
-        out["stretches"] = stretch.suggest(path, float(doc["seconds"]), max(0.5, float(about["seconds"])), meant, said)
-    return out
 
 
 def source_of(doc: dict[str, Any]) -> dict[str, Any]:

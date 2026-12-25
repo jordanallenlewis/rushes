@@ -31,6 +31,7 @@ Invariants:
 - Touching tiles show different files. Test: tests/test_montage.py::test_touching_tiles_show_different_files
 - The final hold never changes. Test: tests/test_montage.py::test_the_clip_ends_on_a_still_hold_of_the_mark
 - No tile over a protected box. Test: tests/test_montage.py::test_no_tile_touches_the_protected_read
+- The credits of the outputs it is built from go along. Test: tests/test_credit_everywhere.py::test_every_way_out_names_whom_it_owes
 - Only supplied files, each listed. Test: tests/test_montage.py::test_a_file_from_outside_the_supplied_folder_is_refused
 """
 
@@ -42,6 +43,7 @@ import math
 import random
 import subprocess
 import tempfile
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -49,8 +51,10 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from .artifacts import read_artifact
 from .contract import RushesError
 from .ffpipe import Pipe
+from .footage import owed
 from .util import put_in_place, restore_replaced
 
 STILLS = {".png", ".jpg", ".jpeg", ".webp"}
@@ -655,6 +659,20 @@ def _decoded_frame(clip: Path, k: int) -> bytes:
     return subprocess.run(cmd, capture_output=True, check=False).stdout
 
 
+def sources_shown(files: Iterable[str | Path]) -> owed.Shown:
+    """The pictures of others in the files of the wall: a found file itself, or what an output of a run shows."""
+    out: owed.Shown = {}
+    for f in map(Path, files):
+        out |= owed.of_file(f)
+        run = f.parent.parent
+        if f.parent.name != "out" or not (run / "work").is_dir():
+            continue
+        items = read_artifact(run / "out" / "shorts.json", "shorts") if (run / "out" / "shorts.json").is_file() else []
+        item = next((s for s in items if Path(str(s.get("file"))).name == f.name), None)
+        out |= owed.of_short(run, item, owed.recorded(run)) if item else owed.of_run(run, owed.recorded(run))
+    return out
+
+
 def render(plan: Plan, out: Path) -> dict:
     """Encode the montage into ``out`` (.mp4, H.264 BT.709, a silent stereo track like any bumper) and write the
     manifest beside it (``out`` with ``.json``): the plan, every source file with its hash, and the gate results.
@@ -666,6 +684,8 @@ def render(plan: Plan, out: Path) -> dict:
     n, h, fps = plan.frames, plan.hold_start, plan.fps
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
+    shown = sources_shown(dict.fromkeys(t.source for s in plan.steps for t in s.tiles))
+    said = owed.write_beside(out, shown)
     restore_replaced(out.parent, below=False)
     tmp = out.with_name(out.stem + ".part" + out.suffix)
     with tempfile.TemporaryDirectory(dir=out.parent) as d:
@@ -684,6 +704,7 @@ def render(plan: Plan, out: Path) -> dict:
     result = gates(plan, hold_hashes(out, plan.hold_start))
     manifest = out.with_suffix(".json")
     data = {"clip": str(out), "frames": n, "seconds": round(n / fps, 6)} | plan.as_dict() | {"gates": result}
+    data |= {"sources_shown": shown} if shown else {}  # a video that opens with this clip reads them here
     manifest.write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
     return {
         "path": str(out),
@@ -692,4 +713,5 @@ def render(plan: Plan, out: Path) -> dict:
         "seconds": round(n / fps, 6),
         "steps": [len(s.tiles) for s in plan.steps],
         "gates": {k: v for k, v in result.items() if k != "info"},
+        **({"credits_file": str(owed.beside(out))} if said else {}),
     }

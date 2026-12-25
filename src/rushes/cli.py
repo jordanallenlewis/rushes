@@ -480,7 +480,8 @@ def cmd_montage(args: argparse.Namespace) -> int:
             else "see the manifest's gates.info",
         )
     steps = " -> ".join(str(n) for n in data["steps"])
-    _out(args, data, f"MONTAGE: {out} ({data['frames']} frames, tiles {steps}); use it with: --set {data['key']}={out}")
+    more = f"; {CREDITS_GO_ALONG.format(data['credits_file'])}" if data.get("credits_file") else ""
+    _out(args, data, f"MONTAGE: {out} ({data['frames']} frames, tiles {steps}); use it with: --set {data['key']}={out}{more}")
     return 0
 
 
@@ -1902,7 +1903,8 @@ def cmd_showcase(args: argparse.Namespace) -> int:
 
     requested = [part.strip() for part in (args.layers or "").split(",") if part.strip()] or None
     data = build_showcase(Path(args.run), length=args.length, requested=requested, out=Path(args.out) if args.out else None)
-    _out(args, data, f"showcase: {data['file']} ({len(data['layers'])} layers)")
+    more = f"; {CREDITS_GO_ALONG.format(data['credits_file'])}" if data.get("credits_file") else ""
+    _out(args, data, f"showcase: {data['file']} ({len(data['layers'])} layers){more}")
     return 0
 
 
@@ -2025,9 +2027,13 @@ def cmd_bench(args: argparse.Namespace) -> int:
     return 0
 
 
+CREDITS_GO_ALONG = "it shows pictures whose terms ask for credit: publish it with the text of {}"
+
+
 def cmd_publish(args: argparse.Namespace) -> int:
     from .artifacts import read_artifact  # noqa: PLC0415
     from .endscreen_place import checklist  # noqa: PLC0415
+    from .footage import owed  # noqa: PLC0415
     from .publish.gate import check_publishable  # noqa: PLC0415
     from .publish.youtube import PublishError, build_body, upload  # noqa: PLC0415
     from .util import jload  # noqa: PLC0415
@@ -2048,15 +2054,25 @@ def cmd_publish(args: argparse.Namespace) -> int:
         sh = read_artifact(outdir / "out" / "shorts.json", "shorts")
         if not sh:
             raise RushesError("usage", "no shorts in this run", fix="drop --short or enable [shorts]")
+        if not 1 <= args.short <= len(sh):
+            raise RushesError("usage", f"there is no Short {args.short}", fix=f"this run has {len(sh)}")
         s = sh[args.short - 1]
+        shown = owed.of_short(outdir, s, prof.get)
+        text = s["description"] if s.get("credits") else owed.short_text(s, shown)
+        owed.check(text, shown, f"rushes run {args.take} --profile {prof.name} --from shorts")
         meta = dict(
             meta,
             video=s["file"],
             thumbnail=None,
             captions=None,
             chapters=[],
-            snippet=dict(meta["snippet"], title=s["title"][:100] or meta["snippet"]["title"], description=s["text"][:4900]),
+            snippet=dict(meta["snippet"], title=s["title"][:100] or meta["snippet"]["title"], description=text),
         )
+    else:
+        # the text may have been edited by hand since: no video goes out without the credit its footage asks for
+        text = str((meta.get("snippet") or {}).get("description") or "")
+        fix = f"put them back, or: rushes run {args.take} --profile {prof.name} --from package"
+        owed.check(text, owed.of_run(outdir, prof.get), fix)
     privacy = args.privacy or prof.get("publish.privacy", "private")
     screen = None if args.short else meta.get("end_screen")  # YouTube Studio only: the API cannot place its elements
     try:
@@ -2163,10 +2179,11 @@ def cmd_project(args: argparse.Namespace) -> int:
         _out(args, d, f"{d['profile']}: {d['name']} ({d['source']})")
         return 0
     if args.action == "private":
-        if len(profiles) != 1:
-            raise RushesError("usage", "private takes one -p <profile>", fix="rushes project private <take> -p talking-head")
-        d = projects.set_private(folder, profiles[0], not args.clear)
-        _out(args, d, f"{d['profile']} is {'private: no footage is searched for it' if d['private'] else 'not private any more'}")
+        if len(profiles) > 1:
+            raise RushesError("usage", "private takes at most one -p <profile>", fix="rushes project private <take>")
+        d = projects.set_private(folder, profiles[0] if profiles else None, not args.clear)
+        now = "private: no footage is searched for it, in any style" if d["private"] else "not private any more"
+        _out(args, d, f"{d['take']} is {now}")
         return 0
     if args.action == "restore":
         if not args.id:
@@ -2383,6 +2400,8 @@ def cmd_export(args: argparse.Namespace) -> int:
     if info["withheld"]:
         names = ", ".join(Path(m).name for m in info["withheld"])
         warn += f"; left out because the location and device data in it could not be removed (relink the original): {names}"
+    if info["credits"]:
+        warn += f"; {CREDITS_GO_ALONG.format('credits.txt in it')}"
     _out(args, info, f"{args.format}: {dst} ({info['frames']} frames at {info['fps']:g} fps; tracks {tracks}){warn}")
     return 0
 

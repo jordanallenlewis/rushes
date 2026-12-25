@@ -38,7 +38,7 @@ def frames(path):
 
 def test_the_picture_keeps_its_quality(film, tmp_path, monkeypatch):
     web = stand_in(monkeypatch, film)
-    path, doc = fetch.bring(tmp_path, row(), LIB, tmp_path / "s")
+    path, doc, _ = fetch.bring(tmp_path, row(), LIB, tmp_path / "s")
     assert path.parent == tmp_path / "found" and path.name.startswith("commons-a-walk-in-spring-") and doc["copied"]
     assert frames(path) == frames(film)
     assert "secret" not in str(probe(path)) and sources.known(path)["address"] == UP + "walk.webm"
@@ -141,7 +141,7 @@ def test_a_photo_is_drawn_anew(tmp_path, monkeypatch):
     exif[0x0112], exif[0x010E] = 6, "secret place"  # turned by a quarter, and a text
     Image.new("RGB", (400, 200), "red").save(tmp_path / "p.jpg", exif=exif)
     stand_in(monkeypatch, tmp_path / "p.jpg")
-    path, doc = fetch.bring(tmp_path, row("photo", terms=public_domain()), LIB, tmp_path / "s")
+    path, doc, _ = fetch.bring(tmp_path, row("photo", terms=public_domain()), LIB, tmp_path / "s")
     assert path.suffix == ".jpg" and (doc["width"], doc["height"]) == (200, 400) and b"secret" not in path.read_bytes()
 
 
@@ -167,3 +167,136 @@ def test_the_preview_is_checked_too(film, tmp_path, monkeypatch):
     with pytest.raises(net.Refused, match="no preview"):
         fetch.look(row(preview=""), LIB, "preview", tmp_path / "looks" / "other.mp4")
     assert [p.name for p in (tmp_path / "looks").iterdir()] == ["preview.mp4"]
+
+
+def scraps(scratch):
+    return [p.name for p in scratch.iterdir() if len(p.name) == 32] if scratch.is_dir() else []
+
+
+@pytest.mark.parametrize("at", ["download", "checksum", "copy", "opens", "digest", "suggestion", "end"])
+def test_stopped_at_any_moment_leaves_nothing(at, film, tmp_path, monkeypatch):
+    stand_in(monkeypatch, film)
+    stopped = []
+
+    def then(name, call):
+        def one(*a, **k):
+            if name == at:
+                stopped.append(1)
+            return call(*a, **k)
+
+        return one
+
+    monkeypatch.setattr(fetch, "download", then("download", fetch.download))
+    monkeypatch.setattr(fetch, "clean_video", then("checksum", fetch.clean_video))
+    monkeypatch.setattr(fetch, "_ffmpeg", then("copy", fetch._ffmpeg))
+    monkeypatch.setattr(fetch, "_opens", then("opens", fetch._opens))
+    monkeypatch.setattr(sources, "sha256", then("digest", sources.sha256))
+    last = then("suggestion", lambda new, facts: stopped.append(1) if at == "end" else None)
+    with pytest.raises(net.Stopped):
+        fetch.bring(tmp_path, row(), LIB, tmp_path / "s", stop=lambda: bool(stopped), last=last)
+    assert not (tmp_path / "found").exists() and not scraps(tmp_path / "s")
+
+
+def test_stopped_while_another_file_is_on_its_way(film, tmp_path, monkeypatch):
+    web = stand_in(monkeypatch, film)
+    (tmp_path / "s").mkdir()
+    with fetch.file_lock(tmp_path / "s" / "bring.lock"), pytest.raises(net.Stopped):
+        fetch.bring(tmp_path, row(), LIB, tmp_path / "s", stop=lambda: True)
+    assert not web.asked
+
+
+def test_a_program_ends_with_the_stop(tmp_path):
+    import time
+
+    from rushes.footage.work import run
+
+    begun = time.monotonic()
+    endless = ["ffmpeg", "-v", "error", "-re", "-f", "lavfi", "-i", "testsrc", "-f", "null", "-"]
+    with pytest.raises(net.Stopped):
+        run(endless, 60, lambda: time.monotonic() - begun > 0.5)
+    with pytest.raises(subprocess.TimeoutExpired):
+        run(endless, 0.5)
+    assert time.monotonic() - begun < 10
+
+
+def test_what_a_killed_download_left_goes(film, tmp_path, monkeypatch):
+    import os
+    import time
+
+    stand_in(monkeypatch, film)
+    scratch = tmp_path / "s"
+    (scratch / ("ab" * 16)).mkdir(parents=True)
+    (scratch / ("ab" * 16) / "raw").write_bytes(b"x" * 100)
+    looks = scratch / "looks" / ("0" * 16)
+    looks.mkdir(parents=True)
+    for name, old in ((".preview-0a0a0a0a.raw", True), (".picture-0b0b0b0b.new", False), ("preview.mp4", True)):
+        (looks / name).write_bytes(b"x")
+        if old:
+            os.utime(looks / name, (time.time() - 9000,) * 2)
+    with fetch.file_lock(scratch / "bring.lock"):
+        fetch.tidy(scratch)  # somebody is at work there
+        assert scraps(scratch)
+    fetch.tidy(scratch)
+    assert not scraps(scratch) and sorted(p.name for p in looks.iterdir()) == [".picture-0b0b0b0b.new", "preview.mp4"]
+    (scratch / ("cd" * 16)).mkdir()
+    fetch.bring(tmp_path, row(), LIB, scratch)
+    assert not scraps(scratch)
+
+
+@pytest.mark.parametrize("points", ["100/1", "1/100", "9/2"])
+def test_a_small_file_does_not_keep_the_computer_busy(points, tmp_path):
+    import time
+
+    odd = make_film(tmp_path / "odd.mp4", 5, "-vf", f"setsar={points}", size="640x360")
+    begun = time.monotonic()
+    with pytest.raises(net.Refused, match="does not open"):
+        fetch.clean_video(odd, tmp_path / "new.mkv")
+    assert time.monotonic() - begun < 3 and not (tmp_path / "new.mkv").exists()
+
+
+def test_the_time_to_work_on_a_file_goes_by_its_size(film, tmp_path, monkeypatch):
+    given = []
+    monkeypatch.setattr(fetch, "run", lambda cmd, seconds, stop=None: given.append(seconds) or (1, b""))
+    with pytest.raises(net.Refused):
+        fetch.clean_video(film, tmp_path / "new.mkv")
+    assert given and max(given) < fetch.WORK_LEAST_S + 5 < fetch.WORK_S
+
+
+def test_a_large_film_written_once_more_keeps_a_sane_size(tmp_path):
+    big = make_film(tmp_path / "big.mp4", 0.4, "-vf", "setsar=2/1", size="2880x320")
+    got = fetch.clean_video(big, tmp_path / "new.mkv")
+    assert max(got["width"], got["height"]) == fetch.ANEW_SIDE and abs(got["width"] / got["height"] - 18) < 0.3
+
+
+def test_the_first_bytes_are_looked_at_before_any_program(tmp_path, monkeypatch):
+    """ffprobe would refuse most of these too; it is never given them."""
+    monkeypatch.setattr(fetch, "probe_media", lambda p: pytest.fail("ffprobe was given it"))
+    for k, text in enumerate((b"#EXTM3U\n", b"ffconcat version 1.0\n", b"<html>", b"PK\x03\x04", b"", b"\x7fELF", b"%PDF-1.7")):
+        (bad := tmp_path / f"bad{k}").write_bytes(text)
+        with pytest.raises(net.Refused, match="does not open"):
+            fetch.clean_video(bad, tmp_path / "new.mkv")
+
+
+def test_the_media_archive_is_asked_for_two_files_at_a_time(film, tmp_path, monkeypatch):
+    import threading
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    web = stand_in(monkeypatch, film)
+    now, most, lock = [0], [0], threading.Lock()
+
+    def slow(*a, **k):
+        with lock:
+            now[0] += 1
+            most[0] = max(most[0], now[0])
+        time.sleep(0.05)
+        try:
+            return web.download(*a, **k)
+        finally:
+            with lock:
+                now[0] -= 1
+
+    monkeypatch.setattr(fetch, "download", slow)
+    with ThreadPoolExecutor(5) as pool:
+        list(pool.map(lambda k: fetch.look(row(), LIB, "preview", tmp_path / str(k) / "preview.mp4"), range(5)))
+    assert most[0] == 2

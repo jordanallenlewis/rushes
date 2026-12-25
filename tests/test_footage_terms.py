@@ -33,7 +33,7 @@ def test_what_is_never_offered(name, url, why):
     [
         ("CC BY 4.0", CC + "by/4.0/", "CC-BY-4.0", True),
         ("cc-by-2.5", "", "CC-BY-2.5", True),
-        ("CC BY 3.0 us", CC + "by/3.0/us/deed.en", "CC-BY-3.0", True),
+        ("CC BY 3.0 us", CC + "by/3.0/us/deed.en", "CC-BY-3.0-US", True),
         ("CC0", "http://creativecommons.org/publicdomain/zero/1.0/deed.en", "CC0-1.0", False),
         ("Public domain", "", "public-domain", False),
         ("", "http://creativecommons.org/licenses/publicdomain/", "public-domain", False),
@@ -51,3 +51,66 @@ def test_kept_terms_are_checked_again():
 def test_text_of_a_library_is_one_plain_line():
     assert terms.plain('<a href="x">Jane</a>\n<b>Doe</b> &lt;x&gt; \u202ecba') == "Jane Doe x cba"
     assert len(terms.plain("word " * 100, 50)) <= 50
+
+
+@pytest.mark.parametrize(
+    ("signs", "why"),
+    [
+        (("CC BY-NC 4.0", CC + "by/4.0/"), "paid use"),
+        (("CC BY-NC-ND 4.0", "https://creativecommons.org/publicdomain/mark/1.0/"), "paid use"),
+        (("CC BY-ND 4.0", "https://creativecommons.org/publicdomain/zero/1.0/"), "changes"),
+        (("CC BY-SA 4.0", CC + "by/4.0/"), "whole video"),
+        (("Public domain", CC + "by-nc/4.0/"), "paid use"),
+        (("CC0", CC + "by-sa/3.0/"), "whole video"),
+        (("CC BY 4.0", CC + "by/4.0/", "cc-by-nc-4.0"), "paid use"),
+        (("CC BY 4.0", CC + "by/4.0/", "", "For non-commercial use only"), "paid use"),
+        (("Attribution-NonCommercial 4.0", CC + "by/4.0/"), "paid use"),
+        (("CC BY-NoDerivs 3.0", CC + "by/3.0/"), "changes"),
+        (("Attribution ShareAlike", CC + "by/3.0/"), "whole video"),
+        (("ccbync4.0", CC + "by/4.0/"), "paid use"),
+        (("CC BY 4.0", CC + "by/3.0/"), "do not agree"),
+        (("CC BY 4.0", "https://creativecommons.org/publicdomain/zero/1.0/"), "do not agree"),
+        (("Public domain", CC + "by/4.0/"), "do not agree"),
+        (("CC BY 3.0 de", CC + "by/3.0/us/"), "do not agree"),
+        (("CC0", "https://creativecommons.org/publicdomain/mark/1.0/"), "do not agree"),
+        (("Namensnennung, nicht kommerziell", CC + "by/4.0/"), "not known"),
+        (("GFDL", CC + "by/4.0/"), "not known"),
+        (("CC BY 4.0", "https://example.com/my-own-terms"), "not known"),
+        (("CC BY 4.0", "https://example.com/?x=creativecommons.org/licenses/by/4.0/"), "not known"),
+        (("CC BY 3.0 atlantis", ""), "not known"),
+        (("", CC + "by/4.0/, " + CC + "by-nc/4.0/"), "paid use"),
+    ],
+)
+def test_one_bad_sign_or_two_that_differ_are_enough(signs, why):
+    got, said = terms.of(*signs)
+    assert got is None and why in said
+
+
+@pytest.mark.parametrize(
+    ("signs", "known", "label", "url"),
+    [
+        (("CC BY 3.0 de", CC + "by/3.0/de/deed.en", "cc-by-3.0-de"), "CC-BY-3.0-DE", "CC BY 3.0 DE", CC + "by/3.0/de/"),
+        (("CC BY 3.0 de", CC + "by/3.0/"), "CC-BY-3.0-DE", "CC BY 3.0 DE", CC + "by/3.0/de/"),
+        (("CC BY 3.0 igo", CC + "by/3.0/igo/"), "CC-BY-3.0-IGO", "CC BY 3.0 IGO", CC + "by/3.0/igo/"),
+        (("CC BY 4.0", CC + "by/4.0/deed.de"), "CC-BY-4.0", "CC BY 4.0", CC + "by/4.0/"),
+        (("CC BY 4.0", CC + "by/4.0", "cc-by-4.0", "Creative Commons Attribution 4.0"), "CC-BY-4.0", "CC BY 4.0", CC + "by/4.0/"),
+        (("CC BY 2.0", "http://creativecommons.org/licenses/by/2.0/legalcode"), "CC-BY-2.0", "CC BY 2.0", CC + "by/2.0/"),
+    ],
+)
+def test_the_licence_of_a_country_keeps_its_own_address(signs, known, label, url):
+    got, _ = terms.of(*signs)
+    assert (got["id"], got["label"], got["url"]) == (known, label, url) and terms.allowed(got)
+
+
+def test_terms_come_back_from_their_id_alone():
+    for signs in (("CC BY 4.0",), ("CC BY 3.0 de",), ("CC0",), ("Public domain",)):
+        whole, _ = terms.of(*signs)
+        assert terms.whole({"id": whole["id"], "credit": False, "label": "x", "url": "javascript:x"}) == whole
+    named = terms.named("Say thanks.")
+    assert named["credit"] and terms.whole({"id": named["id"], "note": "Say thanks."}) == named
+    for bad in ("CC-BY-NC-4.0", "CC-BY-SA-3.0-DE", "CC-BY-9.0", "CC-BY-4.0-DE", "", None, 7, ["CC0-1.0"]):
+        assert terms.whole({"id": bad}) is None
+
+
+def test_text_that_cannot_be_written_is_cleaned():
+    assert terms.plain("A \ud800 walk\u2028here\x85") == "A walk here"

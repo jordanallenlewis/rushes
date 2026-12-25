@@ -44,6 +44,7 @@ from xml.sax.saxutils import escape
 
 from .artifacts import read_artifact
 from .contract import RushesError
+from .footage import owed
 from .media import fps_rational, probe
 from .source_tags import carries_source_tags, clean_copy
 from .timeline import from_dicts, master_offset_s, output_fps
@@ -750,7 +751,8 @@ def _tagged(media: str) -> bool:
 def export_zip(ctx: Ctx, fmt: str, dst: Path) -> dict:
     """A zip for ``fmt`` (``FORMATS``): the timeline, every media file under ``media/`` (relative paths, stored, not
     recompressed) and ``captions.srt``. A recording goes in as a stream copy without its location, device and time data
-    (`rushes.source_tags`), or not at all. Returns what went in."""
+    (`rushes.source_tags`), or not at all. The credits that pictures of others ask for go along as ``credits.txt``.
+    Returns what went in."""
     kind = FORMATS[fmt]
     if why := restricted(ctx):
         from . import privacy  # noqa: PLC0415
@@ -776,10 +778,13 @@ def export_zip(ctx: Ctx, fmt: str, dst: Path) -> dict:
         text, timeline = xmeml(tl, urls), "timeline.xml"
     else:
         text, timeline = otio_json(tl, urls), "timeline.otio"
+    credits = owed.block(owed.of_run(ctx.outdir, ctx.p), 1 << 30)
     dst.parent.mkdir(parents=True, exist_ok=True)
     part = dst.with_name(dst.name + ".part")
     with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED, allowZip64=True) as z:
         z.writestr(timeline, text)
+        if credits:
+            z.writestr("credits.txt", credits + "\n")
         if tl.captions is not None:
             z.write(tl.captions, "captions.srt")
         for m, rel in urls.items():
@@ -808,5 +813,6 @@ def export_zip(ctx: Ctx, fmt: str, dst: Path) -> dict:
         "missing": missing,
         "withheld": withheld,
         "captions": tl.captions is not None,
+        "credits": credits,
         "notes": tl.notes,
     }
