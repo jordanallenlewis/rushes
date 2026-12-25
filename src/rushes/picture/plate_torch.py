@@ -20,6 +20,7 @@ import math
 from typing import Any
 
 import numpy as np
+from scipy.fft import next_fast_len
 
 from .bokeh import EDGE_LO, GAMMA, RANGE_TOL, disc_kernel
 from .halo import BAND_PX_AT_1080P, MIN_STEP
@@ -223,10 +224,14 @@ def layered_blur(plate: Any, max_coc_px: float) -> Any:
     if max_coc_px <= 0.25:
         return plate
     k = torch.from_numpy(disc_kernel(max_coc_px)).to(plate.device)
-    p = k.shape[0] // 2
+    p, (h, w) = k.shape[0] // 2, plate.shape[-2:]
     mode = "reflect" if min(plate.shape[-2:]) > p else "replicate"
-    lin = F.pad((plate.clamp(0.0, 1.0) ** GAMMA)[:, None], (p,) * 4, mode=mode)
-    return F.conv2d(lin, k[None, None])[:, 0].clamp(0.0, 1.0) ** (1.0 / GAMMA)
+    lin = F.pad((plate.clamp(0.0, 1.0) ** GAMMA)[:, None], (p,) * 4, mode=mode)[:, 0]
+    # through the frequencies, as the reference: the disc has thousands of samples, and `conv2d` took 55 ms of the 62 ms a
+    # 1080p frame needs on an RTX 5080
+    size = [next_fast_len(n, real=True) for n in lin.shape[-2:]]
+    out = torch.fft.irfft2(torch.fft.rfft2(lin, s=size) * torch.fft.rfft2(k, s=size), s=size)
+    return out[:, 2 * p : 2 * p + h, 2 * p : 2 * p + w].clamp(0.0, 1.0) ** (1.0 / GAMMA)
 
 
 def band_range_luma(out: Any, alpha: Any, blurred: Any, frame: Any, quantum: float, clipped: Any) -> Any:

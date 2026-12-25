@@ -71,7 +71,7 @@ def test_each_step_gives_the_reference_result():
     assert pt.recover_unseen_background(up(frame), up(a), up(want), up(none), GROW)[1] is False
     near(pt.fill_background(up(frame), up(a), GROW), plate.fill_background(frame, a, None, GROW), 1e-4)
     near(pt.fill_background(up(frame), up(a * 0), GROW), frame)
-    for r in (0.2, 3.3, 9.6):
+    for r in (0.2, 3.3, 9.6, 41.0):
         near(pt.layered_blur(up(want), r), bokeh.layered_blur(want, None, r), 1e-4)
     for weight in (np.zeros_like(a), (a > 0.999).astype(np.float32), np.ones_like(a)):
         near(pt.push_pull(up(frame), up(weight)), plate.push_pull(frame, weight), 1e-4)
