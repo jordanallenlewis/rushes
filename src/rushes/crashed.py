@@ -10,10 +10,20 @@ from pathlib import Path
 _LIBRARY = re.compile(r"([\w.+-]+\.so[\w.]*): cannot open shared object file")
 
 
+_FOLDER = r"(?:~|[A-Za-z]:|\\\\)?[\\/]"  # how a full path starts: /, ~/, C:\, \\server
+_QUOTED = re.compile(rf"""(['"]){_FOLDER}(?:(?!\1)[^\n])*[\\/]((?:(?!\1)[^\\/\n])*)\1""")
+_BARE = re.compile(rf"""(?<![\w:/\\.~'"-]){_FOLDER}+(?:(?:[^\n'":\\/]|'(?=\w))+[\\/]+)+""")
+
+
 def why(error: BaseException) -> str:
-    """The error in one line, without the name of the home folder: a program's exit code and the last line it said, else
+    """The error in one line, without the folders of this computer: a program's exit code and the last line it said, else
     the exception."""
     return _why(error)
+
+
+def plain(said: str) -> str:
+    """``said`` with the name of each file and without the folders it is in: they name the person and the project."""
+    return _BARE.sub("", _QUOTED.sub(r"\1\2\1", _without_home(re.sub(r"\bfile:/+", "/", said))))
 
 
 def _without_home(said: str) -> str:
@@ -36,9 +46,9 @@ def _said(error: BaseException) -> str:
 def _why(error: BaseException) -> str:
     if isinstance(error, subprocess.CalledProcessError):
         said = _said(error)
-        last = _without_home(said).strip().splitlines()[-1:]
+        last = plain(said).strip().splitlines()[-1:]
         return f"exit code {error.returncode}" + (f": {last[0].strip()[:200]}" if last else "")
-    said = _without_home(" ".join(str(error).split()))
+    said = plain(" ".join(str(error).split()))
     return f"{type(error).__name__}: {said[:300]}" if said else type(error).__name__
 
 

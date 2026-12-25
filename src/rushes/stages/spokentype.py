@@ -20,6 +20,7 @@ Invariants:
 
 from __future__ import annotations
 
+import importlib
 import math
 import shutil
 from collections import deque
@@ -524,6 +525,12 @@ def look(ctx: Ctx, under: Under, sc: Scene, size: tuple[int, int]) -> Maps:
     return Maps(people, grey, cut, stand)
 
 
+def _why(error: Exception) -> str:
+    """What the report may say of it: never the folders of this computer."""
+    crashed = importlib.import_module("rushes.crashed")  # words, not part of what a stage makes
+    return crashed.plain(error.message)[:300] if isinstance(error, EngineError) else crashed.why(error)
+
+
 def quick_cut(ctx: Ctx, clip: Path, frames: int, fps: float) -> Path | None:
     """A coarse cut-out of the people in a small clip: good enough to keep words off them, never for the light. None
     where the engine is not installed."""
@@ -533,8 +540,8 @@ def quick_cut(ctx: Ctx, clip: Path, frames: int, fps: float) -> Path | None:
         ctx._shared.setdefault(PEOPLE, {}).update(engine=CUTTER, version=cutter.manifest.version)
         return alpha
     except (EngineError, OSError) as e:
-        ctx._shared.setdefault(PEOPLE, {}).setdefault("missed", str(getattr(e, "message", e))[:300])
-        log(f"spokentype: people are found by their faces and by what moves ({str(e)[:160]})")
+        ctx._shared.setdefault(PEOPLE, {}).setdefault("missed", _why(e))
+        log(f"spokentype: people are found by their faces and by what moves ({_why(e)[:160]})")
         return None
 
 
