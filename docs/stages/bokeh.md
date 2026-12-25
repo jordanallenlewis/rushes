@@ -124,8 +124,8 @@ outside the local [min, max] by more than 0.05 plus one stored luma code of roun
 pushed out of the legal range further than the source sample itself, beyond the half code rounding absorbs, where that can
 be seen. Where only the added grain left the range, close to black or white, a pixel is not counted while it shows what
 belongs there: a plain composite of the source and the blurred background, to within about 10 codes in black and 5 in
-white. So grain on a black chair is no fault, a black rim beside anything brighter is. A graphics card does not tell grain
-from the rest yet and counts both),
+white. So grain on a black chair is no fault, a black rim beside anything brighter is. The processor and a graphics card count
+alike),
 `bokeh_plate_flicker`
 (the blurred background flickers no more than the source's on static frames), `bokeh_subject` (0 alpha-1 samples
 changed in the delivered piece; left out when the mezzanine is ProRes, which is not checked bit-exact:

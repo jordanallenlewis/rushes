@@ -1233,6 +1233,14 @@ def test_a_clamp_counts_only_when_it_can_be_seen_at_that_brightness(out, source,
     assert band_range_luma(maps[0], a, maps[2], maps[1], quantum=1 / 219, clipped=clipped)[0] == 40
 
 
+def _on_the_card(monkeypatch) -> None:  # noqa: ANN001
+    """The graphics card's code, on PyTorch's processor device."""
+    torch = pytest.importorskip("torch")
+    from rushes.stages import bokeh as stage_module
+
+    monkeypatch.setattr(stage_module, "_planned_device", lambda _ctx: torch.device("cpu"))
+
+
 @pytest.mark.parametrize(("subject", "background"), [(131, 131), (180, 90), (60, 60)])
 def test_a_black_rim_with_black_nearby_counts(subject, background):
     """A black line in the picture lets the local range allow black; the rim it hides behind still shows."""
@@ -1282,22 +1290,27 @@ def _dark_edge_ctx(ctx_factory, tmp_path, n: int = 24):  # noqa: ANN001
 
 
 @ffmpeg_only
-def test_a_dark_object_at_the_edge_with_luma_under_black_passes(ctx_factory, tmp_path):
+@pytest.mark.parametrize("card", [False, True])
+def test_a_dark_object_at_the_edge_with_luma_under_black_passes(ctx_factory, tmp_path, monkeypatch, card):
     """#991: a black chair behind dark clothes, about 1 % and more of it stored under legal black. Nothing is visible."""
     from rushes.stages.bokeh import bokeh_gates
 
     luma = np.stack([_dark_edge_frame(i)[:H, 98:] for i in range(24)])
     assert (luma < 16).mean() > 0.01
+    if card:
+        _on_the_card(monkeypatch)
     ctx = _dark_edge_ctx(ctx_factory, tmp_path)
     assert run_stage(ctx, load_stages()["bokeh"], force=True)
     doc = read_artifact(ctx.w("bokeh.json"), "bokeh")
     assert doc["pieces"]["0000"]["grain_sigma"] > 0.5
+    assert doc["pieces"]["0000"]["frames_on"] == ("torch:cpu" if card else "cpu")
     assert bokeh_gates(doc)[0]["bokeh_band_range"], doc["pieces"]["0000"]
 
 
 @ffmpeg_only
+@pytest.mark.parametrize("card", [False, True])
 @pytest.mark.parametrize("rim", ["dark", "bright"])
-def test_a_rim_that_can_be_seen_still_fails_the_gate(ctx_factory, tmp_path, monkeypatch, rim):
+def test_a_rim_that_can_be_seen_still_fails_the_gate(ctx_factory, tmp_path, monkeypatch, rim, card):
     """The same recording with a composite that leaves a bright line at the dark edge, or a black one at a lit edge."""
     from rushes.stages import bokeh as stage_module
 
@@ -1311,6 +1324,18 @@ def test_a_rim_that_can_be_seen_still_fails_the_gate(ctx_factory, tmp_path, monk
         return (y, *planes[1:]), clipped, used
 
     monkeypatch.setattr(stage_module, "composite_yuv", broken)
+    if card:
+        _on_the_card(monkeypatch)
+        from rushes.picture.bokeh_torch import TorchPiece
+
+        right = TorchPiece._composite
+
+        def wrong(self, src, a, new, old, seed):  # noqa: ANN001, ANN202
+            out, qa = right(self, src, a, new, old, seed)
+            out[0][(a > 0.3) & (a < 0.5)] = 16 if rim == "dark" else 70
+            return out, (((self._area(out[0], self.work) - 16) / 219).clamp(0, 1), *qa[1:])
+
+        monkeypatch.setattr(TorchPiece, "_composite", wrong)
     if rim == "dark":
         main = _clip(tmp_path / "lit.mkv", 24)
         ctx, _ = _ctx(ctx_factory, main, 24 / FPS, [(0.0, 24 / FPS)])
@@ -1330,16 +1355,17 @@ def test_a_kept_piece_that_failed_the_old_measure_is_measured_again(ctx_factory,
     made = []
     real_piece, real_put = stage_module._bokeh_piece, RangeCache.put
     monkeypatch.setattr(stage_module, "_bokeh_piece", lambda *a, **k: made.append(1) or real_piece(*a, **k))
-    share = [3e-4]
+    share, rule = [3e-4], [{}]
 
     def old_put(self, key, src, meta=None):  # noqa: ANN001, ANN202
-        meta = {k: v for k, v in (meta or {}).items() if k != "band_rule"} | {"band_bad_share": share[0]}
+        meta = {k: v for k, v in (meta or {}).items() if k != "band_rule"} | {"band_bad_share": share[0]} | rule[0]
         return real_put(self, key, src, meta)
 
-    for old, runs in ((3e-4, 2), (0.0, 1)):
-        share[0] = old
+    # rule 2 told the grain apart on the processor only
+    for old, by, runs in ((3e-4, {}, 2), (0.0, {}, 1), (3e-4, {"band_rule": 2}, 2)):
+        share[0], rule[0] = old, by
         made.clear()
-        folder = tmp_path / str(runs)
+        folder = tmp_path / f"{runs}-{len(by)}"
         folder.mkdir()
         monkeypatch.setenv("RUSHES_CACHE", str(folder / "cache"))
         ctx = _dark_edge_ctx(ctx_factory, folder)

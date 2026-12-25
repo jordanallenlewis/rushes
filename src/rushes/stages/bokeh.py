@@ -133,7 +133,7 @@ HALO_EVERY = 5  # the halo score is measured on every 5th frame (full size)
 # FLICKER_EPS, rounding); no alpha-1 sample may differ from the base.
 HALO_MARGIN = 0.05
 HALO_P90_MARGIN = 0.10  # the 90th percentile of the per-pixel halo deviation, over the source's
-BAND_RULE = 2  # bump when `bokeh_band_range` is measured in another way: a kept piece that failed it is measured again
+BAND_RULE = 3  # bump when `bokeh_band_range` is measured in another way: a kept piece that failed it is measured again
 BAND_BAD_MAX = 1e-4  # share of soft-band pixel-frames allowed outside the local luma range (or clipped)
 FLICKER_EPS = 0.05 / 255
 

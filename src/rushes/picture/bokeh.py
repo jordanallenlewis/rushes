@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import os
 from concurrent.futures import ThreadPoolExecutor
+from typing import Any
 
 import numpy as np
 from scipy import ndimage as ndi
@@ -46,6 +47,7 @@ from .skin import luma
 __all__ = [
     "band_range",
     "band_range_luma",
+    "clamp_unseen",
     "composite",
     "composite_yuv",
     "composite_yuv_backgrounds",
@@ -630,6 +632,16 @@ def band_range(
     return int((bad | clipped).sum()), int(bc.sum()), int(clipped.sum())
 
 
+def clamp_unseen(out: Any, belongs: Any) -> Any:
+    """Where a clamp of the added noise changed nothing an eye can see, on luma in [0, 1] (numpy or torch): ``out`` is what
+    ``belongs`` there to within the smallest step an eye can tell in black (`BLACK_STEP`) or, for single noisy pixels,
+    twice that step in white (`WHITE_STEP`). Asked only close to black or white, the only places noise gets there."""
+    off = abs(out - belongs)
+    black = (out <= 2.0 * BLACK_STEP) & (belongs <= 2.0 * BLACK_STEP) & (off < BLACK_STEP)
+    white = (out >= 1.0 - BLACK_STEP) & (belongs >= 1.0 - BLACK_STEP) & (off < 2.0 * WHITE_STEP)
+    return black | white
+
+
 def band_range_luma(
     out: np.ndarray,
     alpha: np.ndarray,
@@ -645,9 +657,9 @@ def band_range_luma(
     so their relative error can be one code value; include that uncertainty at the range boundary rather than
     counting an encoding-rounding tie as a picture defect.
 
-    A ``clipped`` pixel always counts. One of ``grain``, where only the added noise left the range, counts unless the clamp changed nothing an eye can see: the output there is what belongs there, a
-    plain composite of the source and the blurred background, to within the smallest step an eye can tell in black
-    (`BLACK_STEP`) or, for single noisy pixels, twice that step in white (`WHITE_STEP`). That is asked only close to black or white, the only places noise gets there.
+    A ``clipped`` pixel always counts. One of ``grain``, where only the added noise left the range, counts unless the
+    clamp changed nothing an eye can see (`clamp_unseen`): the output there is what belongs there, a plain composite of
+    the source and the blurred background.
     """
     a = np.asarray(alpha, np.float32)
     band = (a >= EDGE_LO) & (a < 1.0)
@@ -679,10 +691,7 @@ def band_range_luma(
             hi = np.maximum(ndi.maximum_filter(np.where(sub, ys[ext], -np.inf), size), ndi.maximum_filter(yb[ext], size))
             tolerance = RANGE_TOL + quantum
             belongs = a[core] * ys[core] + (1.0 - a[core]) * yb[core]
-            off = np.abs(yo[core] - belongs)
-            black = (np.maximum(yo[core], belongs) <= 2.0 * BLACK_STEP) & (off < BLACK_STEP)
-            white = (np.minimum(yo[core], belongs) >= 1.0 - BLACK_STEP) & (off < 2.0 * WHITE_STEP)
-            clipped_core = bc & (clipped_map[core] | (grain_map[core] & ~black & ~white))
+            clipped_core = bc & (clipped_map[core] | (grain_map[core] & ~clamp_unseen(yo[core], belongs)))
             fail = bc & ((yo[core] < lo[inner] - tolerance) | (yo[core] > hi[inner] + tolerance))
             bad += int((fail | clipped_core).sum())
             total += int(bc.sum())

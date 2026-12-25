@@ -247,8 +247,9 @@ class TorchFrames:
         alpha: np.ndarray,
         seed: int,
         recovered: tuple[np.ndarray, np.ndarray] | None = None,
-    ) -> tuple[tuple[np.ndarray, np.ndarray, np.ndarray], tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]]:
-        """One frame of the fast static-plate path: ``(planes, (qa_out, qa_src, qa_blur, qa_clipped))``.
+    ) -> tuple[tuple[np.ndarray, np.ndarray, np.ndarray], tuple[np.ndarray, ...]]:
+        """One frame of the fast static-plate path: ``(planes, (qa_out, qa_src, qa_blur, qa_clipped, qa_grain))``; the
+        last marks where only the added grain left the legal range.
 
         ``recovered``: ``(blurred, plate)`` at working size when this frame's background was rebuilt
         (`recover_unseen_background`), else the piece's static backgrounds are used. The QA proxies are the
@@ -309,6 +310,7 @@ class TorchFrames:
                 dst = torch.where(kept, sv, dst)
             out.append(dst)
         a_used = a
+        noisy = torch.zeros_like(clipped_full)
         if self.sigma > 0.0:
             gen = torch.Generator(device=self.dev)
             gen.manual_seed(int(seed) * 1_000_003 + 7)
@@ -318,16 +320,15 @@ class TorchFrames:
             src_y = src[0]
             lo_ok = torch.clamp(src_y, max=float(y_lo))
             hi_ok = torch.clamp(src_y, min=float(y_hi))
-            gclip = ((raw < lo_ok - 0.5) | (raw > hi_ok + 0.5)) & ~keep
+            noisy = ((raw < lo_ok - 0.5) | (raw > hi_ok + 0.5)) & ~keep
             out[0] = torch.where(keep, y0, torch.round(raw).clamp(float(y_lo), float(y_hi)))
-            clipped_full |= gclip
         off = 0.0 if rng == "pc" else 16.0 * self.scale
 
         def proxy(y: Any) -> Any:
             return ((self._area(y, self.work) - off) / self.span).clamp(0.0, 1.0)
 
-        qa = (proxy(out[0]), proxy(src[0]), proxy(new[0]), self._area(clipped_full.float(), self.work) > 0.0)
-        return out, qa
+        marks = (self._area(m.float(), self.work) > 0.0 for m in (clipped_full, noisy))
+        return out, (proxy(out[0]), proxy(src[0]), proxy(new[0]), *marks)
 
 
 class TorchPiece(TorchFrames):
@@ -398,8 +399,8 @@ class TorchPiece(TorchFrames):
             bg, own = self._background(small, a_s, sampled)
             blurred = plate_torch.layered_blur(bg, self.radius) if own else self.blurred
             new, old = (self._full(*blurred), self._full(*bg)) if own else self.static
-            out, (qa_out, qa_src, qa_blur, qa_clipped) = self._composite(src, a, new, old, seed)
-            counts = plate_torch.band_range_luma(qa_out, a_s, qa_blur, qa_src, 1.0 / self.span, qa_clipped)
+            out, (qa_out, qa_src, qa_blur, qa_clipped, qa_grain) = self._composite(src, a, new, old, seed)
+            counts = plate_torch.band_range_luma(qa_out, a_s, qa_blur, qa_src, 1.0 / self.span, qa_clipped, qa_grain)
             changed = self._changed(out, src, a)
             pair = None
             if halo and self.plate is None:  # a filled frame is measured at full size, as on the CPU
