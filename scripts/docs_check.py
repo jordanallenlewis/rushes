@@ -174,7 +174,7 @@ def links(page: Page) -> Iterator[tuple[int, str]]:
     # Code shows a link's text, not a link: blank it, and keep the length so the line numbers stay right.
     prose = _CODE.sub(lambda m: re.sub(r"[^\n]", " ", m[0]), prose)
     for m in re.finditer(
-        r"""\]\(\s*<?([^)\s>]+)>?(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*\)|^[ ]{0,3}\[[^\]]+\]:\s+(\S+)|\b(?i:src|href|srcset)=["']?([^"'\s>]+)["']?""",
+        r"""\]\(\s*<([^<>\n]+)>|^[ ]{0,3}\[[^\]]+\]:\s+<([^<>\n]+)>|\]\(\s*<?([^)\s>]+)>?(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*\)|^[ ]{0,3}\[[^\]]+\]:\s+(\S+)|\b(?i:src|href|srcset)=["']?([^"'\s>]+)["']?""",
         prose,
         re.M,
     ):
@@ -477,6 +477,18 @@ def _unknown_name(key: str, value: object) -> str | None:
 
 
 @functools.lru_cache(maxsize=1)
+def _history() -> str:
+    return _code_text() + (ROOT / "CHANGELOG.md").read_text("utf-8")
+
+
+def _told_as_gone(name: str, line: str) -> bool:
+    """The line says that this was removed, renamed or is only planned, and it is no slip of the pen: a name that was
+    there once is in the changelog or the code, a planned one is told as planned."""
+    said = WORDS_OF_CHANGE.search(line)
+    return bool(said) and (said[0].lower() in ("planned", "not built") or name in _history())
+
+
+@functools.lru_cache(maxsize=1)
 def _qa_text() -> str:
     return "".join(f.read_text("utf-8") for f in sorted((ROOT / "src/rushes").rglob("*.py")))
 
@@ -534,7 +546,7 @@ def check_rushes(argv: list[str], mention: bool, page: Page) -> str | None:
     except (SystemExit, TypeError, ValueError, KeyError, AttributeError) as e:
         return f"{type(e).__name__}: {e}"
     pairs = getattr(ns, "set", None) or []
-    if getattr(ns, "cmd", "") in ("run", "draft", "storyboard", None) and isinstance(pairs, list):
+    if isinstance(pairs, list):
         real = tuple(p for p in map(str, pairs) if "=" in p and not _placeholder(p.partition("=")[0]))
         if bad := next(filter(None, (wrong_setting(p.partition("=")[0]) for p in real)), None) or _refused_values(real):
             return bad
@@ -743,7 +755,7 @@ def check_settings(page: Page, root: Path) -> Iterator[Finding]:
             continue
         bad = wrong_setting(key, value)
         if bad and (key in keys or not (_is_code(key) or _is_data(key, " ".join(lines.get(no + i, "") for i in range(-3, 4))))):
-            if not WORDS_OF_CHANGE.search(lines.get(no, "")):
+            if not _told_as_gone(key, lines.get(no, "")):
                 yield Finding(page.name, no, "setting", f"`{code}`: {bad}")
     for b in page.blocks:
         if b.lang == "toml":
@@ -876,8 +888,14 @@ def _option_defaults() -> dict[str, set[str]]:
     return out
 
 
-_VALUE = r"`?(-?\d+(?:\.\d+)?|true|false)`?(?!\d| and| to|\.\d| LUFS /)"
-_STATED = re.compile(rf"`([a-z_]+\.[a-z0-9_.]+)`[^`|]{{0,160}}?(?:\((?:the )?default(?: is)? {_VALUE}|[Dd]efault is {_VALUE})")
+_VALUE = r"`?(?P<said>-?\d+(?:\.\d+)?|true|false|on|off)`?(?!\w| and| to|\.\d| LUFS /)"
+_KEY = r"`(?P<key>[a-z_]+\.[a-z0-9_.]+)`"
+_STATED = (
+    re.compile(rf"{_KEY}[^`|]{{0,160}}?\((?:the\s+)?default(?:\s+is|:)?\s+{_VALUE}"),  # `key` ... (default 5)
+    re.compile(rf"{_KEY}[^`|]{{0,160}}?[Dd]efault\s+is\s+{_VALUE}"),  # `key` ... The default is 5
+    re.compile(rf"{_KEY}\s+is\s+{_VALUE}(?:\s+(?:[a-z]+|%))?\s+by\s+default"),  # `key` is 5 seconds by default
+    re.compile(rf"\b[Bb]y\s+default,?\s+{_KEY}\s+is\s+{_VALUE}"),  # By default `key` is 5
+)
 
 
 @functools.lru_cache(maxsize=1)
@@ -888,17 +906,27 @@ def _styles() -> dict[str, dict]:
 
 
 def check_told_defaults(page: Page, root: Path) -> Iterator[Finding]:
-    """`cut.max_pause` ... The default is 0.9: a value told in a sentence is the one of base, or of a built-in style."""
+    """`cut.max_pause` ... The default is 0.9: a value told in a sentence is the one of base, or of a built-in style that
+    the paragraph names."""
     if not page.held:
         return
     text = "\n".join(line for _, line in page.prose)
-    for m in _STATED.finditer(text):
-        key, said = m[1], m[2] or m[3]
-        if text[m.end() - 1 : m.end() + 3].lstrip(said[-1]).lstrip().startswith("%") and re.fullmatch(r"[\d.]+", said):
-            said = said if any(_same(said, v.get(key)) for v in _styles().values()) else str(round(float(said) / 100, 6))
-        if key in _known()[0] and "\n\n" not in m[0] and not any(_same(said, v.get(key)) for v in _styles().values()):
-            no = page.prose[text.count("\n", 0, m.start())][0]
-            yield Finding(page.name, no, "default", f"{key} is {json.dumps(_styles()['base'].get(key))}, the page says {said}")
+    for pattern in _STATED:
+        for m in pattern.finditer(text):
+            key, said = m["key"], m["said"]
+            if key not in _known()[0] or "\n\n" in m[0]:
+                continue
+            around = text[text.rfind("\n\n", 0, m.start()) + 1 : (text.find("\n\n", m.end()) + 1 or len(text) + 1) - 1]
+            held = [
+                v.get(key) for name, v in _styles().items() if name == "base" or re.search(rf"(?<![\w-]){name}(?![\w-])", around)
+            ]
+            is_share = re.match(r"`?\s*%", text[m.end("said") :]) and re.fullmatch(r"[\d.]+", said)
+            forms = [said, str(round(float(said) / 100, 6))] if is_share else [said]
+            if not any(_same(form, v) for form in forms for v in held):
+                no = page.prose[text.count("\n", 0, m.start())][0]
+                yield Finding(
+                    page.name, no, "default", f"{key} is {json.dumps(_styles()['base'].get(key))}, the page says {said}"
+                )
 
 
 def _same(said: str, value: object) -> bool:
@@ -964,7 +992,7 @@ def check_names(page: Page, root: Path) -> Iterator[Finding]:
                 and not _on_disk((root / page.name).parent, m[1])
                 and "_rushes/" not in c
                 and m[1] not in FOREIGN_PATHS
-                and not WORDS_OF_CHANGE.search(lines.get(no, ""))
+                and not _told_as_gone(m[1], lines.get(no, ""))
             ):
                 yield Finding(page.name, no, "path", f"{m[1]} does not exist")
         if (

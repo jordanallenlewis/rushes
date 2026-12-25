@@ -103,6 +103,21 @@ def found(text: str, name: str = "docs/how-to/made-up.md") -> list[str]:
         ('<img src="no-such-picture.png">', "1 link"),
         ("[a page][one]\n\n[one]: no-such-page.md", "3 link"),
         ("[ours](https://github.com/jordanallenlewis/rushes/blob/main/no-such-file.md)", "1 link"),
+        ("[a](<no such page.md>)", "1 link"),
+        ("[a]: <no such page.md>", "1 link"),
+        ("`hardware.quality` is 35 by default.", "1 default"),
+        ("`hardware.quality` is `35` by default.", "1 default"),
+        ("By default `hardware.quality` is 35.", "1 default"),
+        ("`cut.max_pause` (default 1.5)", "1 default"),  # another style has 1.5
+        ("`cut.max_pause` (default: 5.9)", "1 default"),
+        ("`cut.max_pause` is the longest wait. The default is\n5.9 seconds.", "1 default"),
+        ("`cut.max_pause` is the longest wait. The\ndefault is 5.9 seconds.", "1 default"),
+        ("`audio.warmth` is off by default.", "1 default"),
+        ("The key `cut.max_pauze` is not removed.", "1 setting"),
+        ("Pauses are removed with `cut.max_pauze`.", "1 setting"),
+        ("Pauses are removed, see `src/rushes/no_such.py`.", "1 path"),
+        ("```bash\nrushes review-pack take --set cut.max_pauze=1\n```", "2 command"),
+        ("```bash\nrushes review-pack take --set cut.max_pause=long\n```", "2 command"),
     ],
 )
 def test_a_wrong_page_is_found(text, kind):
@@ -132,6 +147,11 @@ def test_a_wrong_page_is_found(text, kind):
         "| Key | Default | Meaning |\n|---|---|---|\n| `render.audio_bitrate` | `384k` | x |",
         "<!-- [gone](gone.md) `rushes explode` -->",
         "`[not a link](gone.md)`",
+        "`hardware.quality` is 20 by default. `audio.warmth` is on by default; `matte.enabled` is off by default.",
+        "`cut.max_pause` is the longest wait. The default is\n0.9 seconds.",
+        "In `short-vertical`, `cut.max_pause` is 0.45 by default.",
+        "`x`: `rushes review-pack take --set cut.max_pause=1`",
+        "[a](<../README.md>)",
         "[the start](../README.md), [a part](../README.md#often-needed), [outside](https://example.com/gone)",
     ],
 )
@@ -230,3 +250,67 @@ def test_anchors_are_those_of_github():
         "x.md", "# A `b.c` (d)!\n## The `_rushes` _big_ one\n## Same\n## Same\n### [Link](x.md) & more\n<a id='own'></a>\n"
     )
     assert dc.anchors(page) == {"a-bc-d", "the-_rushes-big-one", "same", "same-1", "link--more", "own"}
+
+
+def test_every_place_says_beta():
+    """The state of the project is told in five places; they agree."""
+    says = {
+        "README.md": "Rushes is in beta",
+        "pyproject.toml": '"Development Status :: 4 - Beta"',
+        "llms.txt": "Status: beta (0.x)",
+        "site/llms.txt": "Status: beta (0.x)",
+        "site/index.html": "Apache-2.0 · beta<",
+        "docs/ROADMAP.md": "it is in beta (0.x)",
+    }
+    for name, words in says.items():
+        text = (ROOT / name).read_text("utf-8")
+        assert words in text and not re.search(r"pre-?alpha", text, re.I), name
+
+
+# What a guide says that a change of a setting makes again, in the words it uses for the steps.
+SAID = {
+    "docs/how-to/captions.md": {
+        "captions": "the captions", "broll": "extra footage", "cards": "source cards", "camoverlay": "the camera in the corner",
+        "graphics": "cards,", "chapterstrip": "the chapter strip", "scenes": "drawn scenes", "render": "the last render",
+        "qa": "the check", "shorts": "Shorts", "package": "title text", "thumbnails": "thumbnails",
+    },
+    "docs/how-to/sound.md": {
+        "audio": "the sound,", "sfx": "the sound effects", "cut": "the cut is worked out again", "qa": "the check", "render": "the last render",
+        "shorts": "the Shorts",
+    },
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("name", SAID)
+def test_a_guide_names_every_step_its_settings_make_again(name):
+    from rushes import edit_effects
+    from rushes.pipeline import load_stages
+
+    text = (ROOT / name).read_text("utf-8")
+    keys = set(re.findall(r"--set '?((?:captions|audio|sound|brand_values)\.\w+)=", text))
+    for section, body in re.findall(r"```toml\n\[(\w+)\]\n(.*?)```", text, re.S):
+        keys |= {f"{section}.{k}" for k in re.findall(r"(?m)^(\w+) =", body)} if section != "lint.proper" else set()
+    assert len(keys) > 8
+    again = edit_effects.readers(load_stages(), set(), set(), keys) | {"render", "qa", "shorts"}
+    top = " ".join(text[: text.index("\n## ")].split())
+    for step in again:
+        assert SAID[name][step] in top, step
+
+
+def test_no_page_promises_what_the_network_table_denies():
+    """SECURITY.md lists what can use the network. A sentence that says nothing ever does is wrong."""
+    absolute = re.compile(
+        r"(everything|all of it) stays on (your|this|the) (machine|computer)|nothing (ever )?leaves (your|this|the) (machine|computer)"
+        r"|(is|are) never uploaded|never leaves? your|`rushes run`[^.]{0,20} never (\w+ or )?downloads?"
+        r"|`rushes run` downloads (no model|nothing)",
+        re.I,
+    )
+    names = [n for n in dc.page_names(ROOT) if dc._page(ROOT, n).held] + [
+        "docs/ROADMAP.md",
+        "llms.txt",
+        "site/llms.txt",
+        "site/index.html",
+    ]
+    for name in names:
+        text = " ".join((ROOT / name).read_text("utf-8").split())
+        assert not (m := absolute.search(text)), f"{name}: {m[0]}"

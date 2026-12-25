@@ -1,1 +1,1 @@
-The documentation is checked against the code: commands, options, names of settings, stated defaults, files and links. Sixteen new how-to guides and a second tutorial fill the gaps, and the pages can be built as a website.
+The documentation is checked against the code: commands, options, names of settings, the usual ways to state a default, files and links. Sixteen new how-to guides and a second tutorial fill the gaps, and the pages can be built as a website.

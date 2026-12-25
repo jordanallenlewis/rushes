@@ -48,5 +48,5 @@ All four are listed in [use cases](use-cases/README.md).
 | [Design records](design/README.md) | What was planned and decided. They tell the history; the pages above tell how it is today |
 
 These pages are checked against the code: `scripts/docs_check.py` compares the commands, options, names of
-settings, stated defaults, files and links with what is there, and every pull request runs it. It cannot read a sentence:
-tell us when one is wrong.
+settings, files and links with what is there, and the defaults in tables and in plain forms such as "the default is 5".
+Every pull request runs it. It cannot read a sentence: tell us when one is wrong.
