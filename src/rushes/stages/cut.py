@@ -2327,7 +2327,7 @@ def build_edl(
     elif eng == "silence":
         pieces = silence_pieces(ctx.w("voice.wav"), ing["duration"], E, db)
         held: list[tuple[float, float]] = []
-        never = [*avoid, *spanlib.seconds(ed, "cut_spans")]  # damage, and what they left out for itself
+        never = [*avoid, *((a, b) for a, b in spanlib.seconds(ed, "cut_spans"))]  # damage, and what they left out for itself
         emptied = False
         if not_said:  # as in an edit by words, nothing loud beside a private sentence plays
             shy = [(float(s["t0"]), float(s["t1"])) for s in every if s["id"] in prohibit]
