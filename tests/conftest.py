@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import socket
+import sys
 import threading
 import time
 import traceback
@@ -36,6 +37,19 @@ os.environ.pop("RUSHES_HUB_KEY", None)
 
 # the controller of a parallel run does this once; its workers inherit the result
 os.environ["PATH"] = without_agent_programs(os.environ.get("PATH", ""))
+
+
+def _one_math_thread(argv: list[str]) -> None:
+    """In a parallel run (-n) every worker gets one processor's worth of the maths libraries' threads. They start one per
+    processor each: with four workers on four processors 16 threads then wait for each other in busy loops, which made
+    the torch tests more than five times slower. A run without workers, so the time budgets too, keeps them all. The
+    libraries read this when they are loaded, so it is set before any of them is."""
+    if any(a.startswith("-n") and a not in ("-n0", "-n=0") for a in argv) or os.environ.get("PYTEST_XDIST_WORKER"):
+        for name in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
+            os.environ.setdefault(name, "1")
+
+
+_one_math_thread(sys.argv[1:])
 
 
 def _import_every_stage() -> None:
@@ -108,9 +122,13 @@ def atomic_ffmpeg(dst: Path, *args, input: bytes | None = None) -> Path:  # noqa
     import subprocess
 
     part = _part_name(Path(dst))
+    args = [str(a) for a in args]
+    if part.suffix in (".mp4", ".mov") and not {"-c", "-c:v", "-vcodec", "-preset", "-vn"} & set(args):
+        # a made-up picture needs no careful encoder: the same kind of stream (B-frames, CABAC), five times sooner
+        args += ["-preset", "superfast"]
     try:
         subprocess.run(
-            ["ffmpeg", "-v", "error", "-y", *map(str, args), str(part)],
+            ["ffmpeg", "-v", "error", "-y", *args, str(part)],
             check=True,
             capture_output=True,
             input=input,
@@ -189,6 +207,35 @@ def _isolated_user_cache(tmp_path, monkeypatch, request):
     else:
         monkeypatch.setenv("RUSHES_HYPERFRAMES_DIR", str(tmp_path / "no-hyperframes"))
         monkeypatch.setenv("RUSHES_DATA", str(tmp_path / "user-data"))  # no private Node of the developer's
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _one_sound_pack(tmp_path_factory):
+    """The built-in sounds are drawn once per session: 2 to 4 seconds, in every test that makes sound, since each has an
+    empty user cache. A test's cache still gets files of its own, and whoever names a folder (the tests of the pack
+    itself do) still has them drawn there."""
+    from rushes.audio import soundpack
+    from rushes.cache import file_lock
+
+    root = tmp_path_factory.getbasetemp()
+    root = root.parent if os.environ.get("PYTEST_XDIST_WORKER") else root
+    draw = soundpack.materialise
+
+    def materialise(folder: Path | None = None) -> Path:
+        mine = soundpack.pack_dir()
+        if folder is None and not mine.exists():
+            drawn = draw(root / "sound")
+            mine.parent.mkdir(parents=True, exist_ok=True)
+            with file_lock(mine.with_name(".copy.lock")):  # two steps of one run ask at once
+                if not mine.exists():
+                    part = mine.with_name(".copy")
+                    shutil.copytree(drawn, part)
+                    part.rename(mine)
+        return draw(folder)
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(soundpack, "materialise", materialise)
+        yield
 
 
 @pytest.fixture
