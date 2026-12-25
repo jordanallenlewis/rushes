@@ -23,12 +23,23 @@ from uuid import uuid4
 from .. import edit_log, origin
 from ..broll import norm, phrase_tokens
 from ..contract import RushesError
-from . import approve, edits, strategy
+from . import approve, edits, offers, strategy
 
 ABOUT_ONE_PART = (
     "leave_out", "bring_back", "move", "start_at", "end_at", "whole", "camera", "picture", "no_picture", "proposed_picture",
 )  # fmt: skip
-CHANGES = (*ABOUT_ONE_PART, "title", "brief", "music", "place", "answer", "decide_rest", "use_newest")
+CHANGES = (
+    *ABOUT_ONE_PART,
+    "take_offer",
+    "leave_offer",
+    "title",
+    "brief",
+    "music",
+    "place",
+    "answer",
+    "decide_rest",
+    "use_newest",
+)
 MUSIC = ("none", "calm", "warm", "upbeat", "focus")
 CHANGES_MOST = 40
 PICTURE_MIN_S = 0.5
@@ -59,7 +70,10 @@ SCHEMA: dict[str, Any] = {
                 "description": "leave_out, bring_back, whole (undo a shortening), proposed_picture (back to Rushes' own) and "
                 "no_picture (what was filmed) need `part`. move: `part` and `after`, `before` or `to` first|last. start_at, "
                 "end_at: `part` and `word`, a word or phrase said in the part it then starts or ends with. camera: `part` and "
-                "`to` push-in|still|auto. picture: `part` and `file`, optional `word` it starts on, `from`, `seconds`. title, "
+                "`to` push-in|still|auto. picture: `part` and `file`, optional `word` it starts on, `from`, `seconds`; it takes "
+                "the place of every picture there, with `also` true it is added, with `which` it changes that one of the "
+                "part's pictures (1 is the first; then `file` can be left out). no_picture with `which` removes that one. "
+                "take_offer, leave_offer: `offer`, an id from `offers`; `part` for one without a part. title, "
                 "brief (what the video is for): `text`. music: `to` none|calm|warm|upbeat|focus|auto. place (its own sound): "
                 "`to` up|down|auto. answer: `question` and `option`, or `text` where own words are taken; option you_decide "
                 "leaves it to Rushes. decide_rest: every open question to Rushes. use_newest: the newest storyboard.",
@@ -73,6 +87,9 @@ SCHEMA: dict[str, Any] = {
             "to": {"type": "string", "maxLength": 40},
             "word": {"type": "string", "minLength": 1, "maxLength": 200},
             "file": {"type": "string", "minLength": 1, "maxLength": 255, "description": "A name from `pictures`."},
+            "which": {"type": "integer", "minimum": 1, "description": "The number of a picture in its part."},
+            "also": {"type": "boolean", "description": "Keep the pictures that are there."},
+            "offer": {"type": "string", "minLength": 1, "maxLength": 40},
             "from": {"type": "number", "minimum": 0, "description": "Second of the clip to start at (default 0)."},
             "seconds": {
                 "type": "number",
@@ -147,18 +164,11 @@ class Table:
 
     def pictures(self) -> list[dict]:
         """Every file that can be laid over a part: the take's own and the clips of the style's folder."""
-        from ..pipeline import Ctx  # noqa: PLC0415
-        from .propose import library  # noqa: PLC0415
+        return self.boards.pictures(self.take, self.run, self.prof, self.files)
 
-        own = [
-            {"file": n, "kind": "still" if r["kind"] == "still" else "clip", "seconds": r["duration"], "of": "this take"}
-            for n, r in self.files.items()
-            if r["kind"] in ("still", "video")
-        ]
-        names = {r["file"] for r in own}
-        ctx = Ctx(take=self.take, outdir=self.run / "work" / "storyboard", profile=self.prof)
-        clips = [r for r in library(ctx) if r["name"] not in names]
-        return own + [{"file": r["name"], "kind": "clip", "seconds": r["duration"], "of": "the style"} for r in clips]
+    def offers(self) -> list[dict]:
+        """The pictures it could show and does not."""
+        return offers.find(self.doc, self.entries, self.said, self.prof, self.pictures())
 
     # -- the words of a change
     def part(self, value: Any) -> dict:
@@ -267,10 +277,14 @@ def view(take: Path, run: Path, prof: Any) -> dict:
         notices.append(
             f"The style changed since this storyboard was made: {', '.join(changed[:8])}"
             + (f" and {len(changed) - 8} more" if len(changed) > 8 else "")
-            + ". The video follows the storyboard. Make it again, or add the pictures to the parts by hand."
+            + ". The video follows the storyboard. Take what it offers, or make it again."
         )
     if t.newest != t.rev:
         notices.append("There is a newer storyboard; your changes are on this one. Change it with use_newest.")
+    offered = t.offers()
+    if of_style := [o["file"] for o in offered if o["of"] == "style"]:
+        what = "A picture of the style is" if len(of_style) == 1 else f"{len(of_style)} pictures of the style are"
+        notices.append(f"{what} not in this storyboard: {', '.join(of_style[:12])}.")
     if unused := [p["file"] for p in pictures if p["of"] == "the style" and p["file"] not in used]:
         notices.append(f"No part shows these clips of the style: {', '.join(unused[:12])}.")
     notices += t.unclean
@@ -284,6 +298,7 @@ def view(take: Path, run: Path, prof: Any) -> dict:
         "parts": [p for p in parts if p["n"] is not None],
         "left_out": [p for p in parts if p["n"] is None],
         "pictures": [{**p, "parts": used.get(p["file"], [])} for p in pictures],
+        "offers": [{k: v for k, v in o.items() if k != "set"} | {"fits": bool(o["set"]) or o["part"] is None} for o in offered],
         "questions": [_question(r) for r in plan["decisions"] if r["state"] == "open"],
         "decided": [
             {k: r[k] for k in ("id", "about", "chosen", "why", "by")} for r in plan["decisions"] if r["state"] != "open"
@@ -360,26 +375,63 @@ def _move(t: Table, c: dict, row: dict) -> list[dict]:
     return [{"entry": f"order/{k}", "to": {"rank": r}} for k, r in _place(t, row["id"], to).items()]
 
 
+def _which(t: Table, c: dict, row: dict) -> tuple[list[dict], int]:
+    """The pictures of the part, and the place of the one that is meant."""
+    there = offers.pictures(t.beats[row["id"]])
+    if not c["which"] <= len(there):
+        many = f"has {len(there)} picture{'s' if len(there) != 1 else ''}" if there else "shows no picture"
+        raise _no(f"Part {row['n'] or row['id']} {many}.", "count the `pictures` of the part in `rushes storyboard view`")
+    return there, c["which"] - 1
+
+
 def _picture(t: Table, c: dict, row: dict) -> list[dict]:
-    _need(c, "file")
+    if "which" in c and c.get("also"):
+        raise _no("A picture is changed or added, not both.", "give which or also")
+    there, k = _which(t, c, row) if "which" in c else (offers.pictures(t.beats[row["id"]]) if c.get("also") else [], None)
+    if k is None:
+        _need(c, "file")
+    else:  # what is not said stays as it is
+        old = there.pop(k)
+        same = c.get("file", old["file"]) == old["file"]
+        c = {"file": old["file"], **({"from": old["from"], "seconds": old["hold"]} if same else {}), **c}
     clip = next((p for p in t.pictures() if p["file"] == c["file"]), None)
     if clip is None:
         raise _no(f"There is no picture {c['file']!r} here.", "use a name from `pictures` in `rushes storyboard view`")
-    seen = {"kind": clip["kind"], "file": clip["file"], "from": 0.0}
+    seen: dict[str, Any] = {"kind": clip["kind"], "file": clip["file"], "from": 0.0}
     left = row["s"]
     if "word" in c:
         first, _ = t.phrase(row, c["word"])
         if not row["t0"] - edits.EPS <= first[1] < row["t1"]:
             raise _no(f"{c['word']!r} was cut off this part.", "choose a word that is still in it")
         seen["start"] = {"word": first[0].strip(".,;:!?"), "t": first[1]}
-        left -= _before(row["spans"], first[1])
+    elif k is not None and old.get("start"):
+        seen["start"] = old["start"]
+    if "start" in seen:
+        left -= _before(row["spans"], seen["start"]["t"])
     if clip["kind"] == "clip":
         seen["from"] = float(c.get("from", 0.0))
         left = min(left, clip["seconds"] - seen["from"])
     seen["hold"] = edits.r3(min(left, float(c.get("seconds", left))))
     if seen["hold"] < PICTURE_MIN_S:
         raise _no("There is no time to show this picture.", "start it on an earlier word or earlier in the clip")
-    return _set(t, f"beats/{row['id']}/seen", {"seen": seen})
+    return _set(t, f"beats/{row['id']}/seen", offers.laid([*there, seen]))
+
+
+def _offer(t: Table, c: dict) -> tuple[list[dict], str]:
+    _need(c, "offer")
+    o = next((o for o in t.offers() if o["id"] == c["offer"]), None)
+    if o is None:
+        raise _no(f"There is no offer {c['offer']!r}.", "use an id from `offers` in `rushes storyboard view`")
+    name = strategy.clip(o["file"], 40)
+    if c["do"] == "leave_offer":
+        return _set(t, f"offers/{o['id']}", {"left": True}), f"Left “{name}” out"
+    if o["set"]:
+        return o["set"], f"Shows “{name}”"
+    if o["part"] is not None:
+        raise _no("There is no time to show this picture.", "end the part later, or show it on another part")
+    _need(c, "part")
+    row = t.part(c["part"])
+    return _picture(t, {**c, "file": o["file"], "also": True}, row), f"Shows “{name}”"
 
 
 def _answer(t: Table, c: dict) -> list[dict]:
@@ -438,9 +490,15 @@ def _changes(t: Table, c: dict) -> tuple[list[dict], str]:
             to = _one_of(c, ("push-in", "still", "auto"))
             return _set(t, f"beats/{key}/camera", None if to == "auto" else {"camera": to}), f"The camera in “{name}”: {to}"
         if do == "picture":
-            return _picture(t, c, row), f"“{name}” shows {strategy.clip(c['file'], 40)}"
+            return _picture(t, c, row), f"“{name}” shows {strategy.clip(c.get('file') or 'the picture another way', 40)}"
+        if do == "no_picture" and "which" in c:
+            there, k = _which(t, c, row)
+            gone = there.pop(k)
+            return _set(t, f"beats/{key}/seen", offers.laid(there)), f"“{name}” without {strategy.clip(gone['file'], 40)}"
         to = {"seen": {"kind": "filmed"}} if do == "no_picture" else None
         return _set(t, f"beats/{key}/seen", to), f"“{name}” shows " + ("what was filmed" if to else "the proposed picture")
+    if do in ("take_offer", "leave_offer"):
+        return _offer(t, c)
     if do in ("title", "brief"):
         _need(c, "text")
         text = c["text"].strip()
