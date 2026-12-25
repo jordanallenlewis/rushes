@@ -62,6 +62,13 @@ def test_matte_segmenter(vision, tmp_path, monkeypatch, model):
     check_options(vision.ImageSegmenter, "segmenter", model={"model_asset_path": matte_mediapipe.MODELS[model]})
 
 
+def test_bare_skin_segmenter(vision, monkeypatch):
+    monkeypatch.setattr(matte_mediapipe, "unavailable_reason", lambda: "")
+    monkeypatch.setattr(matte_mediapipe, "_model", lambda name: Path(name))
+    assert matte_mediapipe.bare_skin([]) == []
+    check_options(vision.ImageSegmenter, "segmenter", model={"model_asset_path": "multiclass"})
+
+
 def test_skin_tasks(vision):
     skin._Segmenter(Path("segmenter"))
     check_options(vision.ImageSegmenter, "segmenter", model={"model_asset_path": "segmenter"})

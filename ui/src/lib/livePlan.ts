@@ -26,10 +26,12 @@ export interface LiveLayer {
   fade?: { in: number; out: number; ease?: string } | null; plate?: { blur: number; dim: number } | null; plain?: boolean;
   key: string; file?: string; still?: string; ready?: boolean;
 }
+/** Frames [f0, f1) of a scene of large words show the picture from (x, y) on, 1/s of it: `Framing` of render/aside.py. */
+export interface LiveFraming { f0: number; f1: number; scene0: number; scene1: number; lead: number; tail: number; x: number; y: number; s: number }
 export interface LivePlan {
   state: 'ready'; rev: string; width: number; height: number; fps: [number, number]; frames: number; fit: string; source_size: [number, number];
   sources: Record<string, { key: string; files: (string | null)[]; chunk: number; fps: number }>;
-  pieces: LivePiece[]; colour: Colour; shades: [number, number, Colour][]; moves: LiveMove[]; dissolves: [number, number][]; layers: LiveLayer[];
+  pieces: LivePiece[]; colour: Colour; shades: [number, number, Colour][]; moves: LiveMove[]; framing?: LiveFraming[]; dissolves: [number, number][]; layers: LiveLayer[];
   captions: Letters | null; sound: { mix: string | null; voice: string | null; offset: number; stamp: string };
   fade_in: number; fade_out: number; intro: [number, number] | null;
   pip: { corner: string; size: number; margin: number; offset: number; aspect: number } | null;
@@ -64,6 +66,15 @@ export function moveAt(moves: LiveMove[], f: number): [number, number, number] {
   const w = 1 / Math.max(1, s);
   const at = (a: number, b: number) => Math.min(1 - w, Math.max(0, a + (b - a) * v - w / 2));
   return [at(m.c0[0], m.c1[0]), at(m.c0[1], m.c1[1]), w];
+}
+/** The speaker moved aside for large words on frame `f`: [x, y, size] of the frame shown, eased as `place.glide` does. */
+export function framingAt(rows: LiveFraming[] | undefined, f: number): [number, number, number] {
+  const g = rows?.find((r) => r.f0 <= f && f < r.f1);
+  if (!g) return [0, 0, 1];
+  const into = g.lead > 0 ? ease('ease-in-out', (f - g.scene0 + 1) / (g.lead + 1)) : 1;
+  const back = g.tail > 0 ? ease('ease-in-out', (g.scene1 - f) / (g.tail + 1)) : 1;
+  const u = Math.min(into, back);
+  return [u * g.x, u * g.y, 1 - u + u / g.s];
 }
 /** Where the recording's whole picture lies in the frame: [x, y, w, h], shares of the frame. */
 export function pictureIn(p: Pick<LivePlan, 'fit' | 'width' | 'height' | 'source_size'>): [number, number, number, number] {
@@ -173,6 +184,10 @@ export function changed(plan: LivePlan, pack: ReviewPack | null, changes: Change
     out = {
       ...out, pieces: lay.pieces, frames: lay.frames,
       moves: plan.moves.flatMap((m) => { const g = span(m.f0, m.f1); return g ? [{ ...m, f0: g[0], f1: g[1] }] : []; }),
+      framing: plan.framing?.flatMap((g) => {
+        const [own, scene] = [span(g.f0, g.f1), span(g.scene0, g.scene1)];
+        return own && scene ? [{ ...g, f0: own[0], f1: own[1], scene0: scene[0], scene1: scene[1] }] : [];
+      }),
       shades: plan.shades.flatMap(([a, b, c]) => { const g = span(a, b); return g ? [[g[0], g[1], c] as [number, number, Colour]] : []; }),
       layers: plan.layers.flatMap((l) => { const g = span(Math.round(l.out0 * fps), Math.round(l.out1 * fps)); return g ? [{ ...l, out0: g[0] / fps, out1: g[1] / fps }] : []; }),
       dissolves: plan.dissolves.flatMap(([f, n]) => {
@@ -350,9 +365,11 @@ export function liveBoard(plan: LivePlan, urls: LiveUrls): PlayBoard {
     transform: (t) => {
       const [x, y, w] = moveAt(plan.moves, Math.round(t * fps));
       const s = 1 / w;
-      if (s === 1) return '';
+      const [ax, ay, aw] = framingAt(plan.framing, Math.round(t * fps));
+      const aside = aw === 1 && !ax && !ay ? '' : `translate(${(-ax / aw) * 100}%, ${(-ay / aw) * 100}%) scale(${1 / aw})`;
+      if (s === 1) return aside;
       const at = (p: number, size: number, c: number) => (p * (1 - s) - s * size * c) * 100;
-      return `translate(${at(px, pw, x)}%, ${at(py, ph, y)}%) scale(${s})`;
+      return `${aside} translate(${at(px, pw, x)}%, ${at(py, ph, y)}%) scale(${s})`.trim();
     },
     filter: (t) => shade(Math.round(t * fps)),
     clip: plan.fit === 'crop' ? undefined : `inset(${py * 100}% ${px * 100}%)`,

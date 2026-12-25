@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import subprocess
 
+import cv2
 import numpy as np
 import pysubs2
 import pytest
@@ -241,6 +242,42 @@ def test_words_keep_clear_of_text_in_the_footage(run):
     # the check sees it when a block is put there by hand
     ctx, doc = run(faces=(), vf=COUNTER, edits=[{"t": 0.5, "place": [0.5, 0.4]}])
     assert check.covered(st.text_under(ctx, doc), doc["groups"])
+
+
+def shade(ctx, f: int, size=(640, 360)) -> np.ndarray:  # noqa: ANN001
+    """How dark the drawn clip makes each pixel on one of its frames (its alpha), without the grain."""
+    clip = ctx.w(overlays.load(ctx)[0]["clip"])
+    cmd = ["ffmpeg", "-v", "error", "-i", str(clip), "-vf", f"select=eq(n\\,{f}),alphaextract,format=gray", "-frames:v", "1"]
+    raw = subprocess.run([*cmd, "-f", "rawvideo", "-"], check=True, capture_output=True).stdout
+    return cv2.GaussianBlur(np.frombuffer(raw, np.uint8).reshape(size[1], size[0]).astype(np.float32), (0, 0), 2)
+
+
+@pytest.mark.parametrize("x, y", [(250, 130), (430, 60), (500, 290)])
+def test_the_shade_runs_evenly_over_text_in_the_footage(run, x, y):
+    """A camera's own number keeps no light of its own: no bright patch round it in the dark (#1047)."""
+    vf = f"drawtext=text='933':fontcolor=white:fontsize=30:x={x}:y={y}"
+    ctx, doc = run(faces=(), vf=vf)
+    g, sc = doc["groups"][0], doc["scenes"][0]
+    dark = shade(ctx, g["f0"] - sc["f0"] - 1)  # the shade is there, the first word is not
+    assert dark.max() > 60
+    area = dark[max(0, y - 50) : y + 80, max(0, x - 60) : x + 120]
+    # the lightest spot of the area lies on its rim, and the darkness bends nowhere faster than the slope of the wash
+    rim = min(area[0].min(), area[-1].min(), area[:, 0].min(), area[:, -1].min())
+    assert area[8:-8, 8:-8].min() >= rim - 1
+    for line in (area[area.shape[0] // 2], dark[y + 12]):
+        steps = np.diff(line[::12])
+        assert (steps >= -1).all() or (steps <= 1).all(), steps  # one way only
+
+
+def test_the_shade_keeps_its_depth_where_the_picture_goes_on():
+    """A pause cut out of a still shot: no step in the light there; a new picture may have its own depth."""
+    dim, bright = np.full((36, 64), 40, np.uint8), np.full((36, 64), 235, np.uint8)
+    lit = dim.copy()
+    lit[14:20, 40:60] = 150  # something light in it is no new picture
+    grey = np.stack([dim] * 30 + [lit] * 30 + [bright] * 30)
+    sc = st.Scene(0, 90, [], shots=[st.Shot(a, a + 30, 0, None, 0, None, 0, st.P.WHOLE) for a in (0, 30, 60)])
+    maps = st.Maps(np.zeros_like(grey), grey, [False] * 90, np.zeros_like(grey))
+    assert [[s.f0 for s in run] for run in st.same_picture(sc, maps)] == [[0, 30], [60]]
 
 
 def test_the_light_comes_back_in_a_long_pause_and_never_pumps():

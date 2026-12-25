@@ -28,7 +28,7 @@ from .. import edit_log, origin, procs
 from ..cache import atomic_write, read_text_shared, rush_hashes
 from ..contract import RushesError
 from ..decision_id import rev_of
-from ..storyboard import approve, drawn, edits, films, read, strategy
+from ..storyboard import approve, drawn, edits, films, large_type, read, strategy
 from ..util import log, now
 from . import guard
 
@@ -51,6 +51,7 @@ class Boards:
         self._library: dict[tuple[str, str], dict[str, str]] = {}  # (take, profile) -> clip name -> light copy folder
         self._busy: set[tuple[str, str]] = set()
         self.films = films.Films()
+        self.large = large_type.Maker()
         self._lock = threading.Lock()
 
     def _doc(self, path: Path) -> tuple[dict, str] | None:
@@ -195,7 +196,7 @@ def _shown(seen: dict) -> list[dict]:
 
 def _log_stamp(take: Path, run: Path) -> list:
     out = []
-    for path in (take / edit_log.LOG, take / "edits.json", run / approve.FILE):
+    for path in (take / edit_log.LOG, take / "edits.json", run / approve.FILE, run / "work/storyboard" / large_type.FILE):
         try:
             st = path.stat()
             out.append([st.st_mtime_ns, st.st_size])
@@ -226,6 +227,7 @@ def view(
     p = _profile(prof, dirs)
     boards.prepare(take, run, prof, dirs, doc, files)
     said = boards.said(take, doc, shown, files)
+    large, said = boards.large.view(take, run, p, doc, said, entries, files)
     captions = _captions_on(prof, dirs)
     return {
         "state": "ready",
@@ -237,6 +239,7 @@ def view(
         "newest": newest,
         "board": doc,
         "words": said,
+        **({"type": large} if large else {}),
         "captions": edits.captions_of(doc, said, tall=_tall(doc, files)) if captions else {},
         "scenes": drawn.scenes_of(doc, said, entries, p, _first(doc, files), captions, boards.films.on(take, p)),
         "files": files,
@@ -272,7 +275,7 @@ def _captions_on(prof: str, dirs: list[str]) -> bool:
     return bool(p.get("captions.burn", True)) and str(p.get("captions.mode", "running")) != "off"
 
 
-def decide(take: Path, run: Path, prof: str, body: dict) -> dict:
+def decide(take: Path, run: Path, prof: str, body: dict, dirs: list[str] | None = None) -> dict:
     """The person approves exactly what the page shows (``seen``), or takes the approval back."""
     if body.get("withdraw") is True and set(body) <= {"withdraw", "profile"}:
         approve.withdraw(run)
@@ -280,7 +283,7 @@ def decide(take: Path, run: Path, prof: str, body: dict) -> dict:
     seen = body.get("seen")
     if not isinstance(seen, str) or not REV.fullmatch(seen) or set(body) - {"seen", "profile"}:
         raise RushesError("usage", "This is not a version of the storyboard.", fix="Reload the page and look at it again.")
-    got = approve.approve(take, run, prof, seen=seen)
+    got = approve.approve(take, run, prof, seen=seen, profile=_profile(prof, dirs or []))
     return {"approved": True, "at": got["at"], "parts": len(got["parts"])}
 
 

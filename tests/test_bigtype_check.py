@@ -55,5 +55,29 @@ def test_a_face_under_a_word_is_found():
     assert C.covered([(30, (0.35, 0.5, 0.2, 0.3))], g)[0]["word"] == "again."
 
 
+def test_a_hand_under_a_word_is_found():
+    """The hand's outline counts, not the box round it, and only while the word is there."""
+    g = doc()["groups"]
+    beside, under = np.zeros((360, 640), bool), np.zeros((360, 640), bool)
+    beside[180:300, 270:420] = True  # right of "again."
+    under[170:200, 230:262] = True  # a fingertip on its end
+    speck = np.zeros((360, 640), bool)
+    speck[180:183, 100:104] = True
+    assert C.on_hands([(30, beside), (5, under), (60, under), (30, speck)], g) == []
+    hit = C.on_hands([(30, under)], g)
+    assert [h["word"] for h in hit] == ["again."] and hit[0]["frame"] == 30
+
+
+def test_the_words_are_taken_out_of_the_picture():
+    d, ground = doc(), np.linspace(60, 160, W).astype(np.uint8)
+    words = C.glyphs(d, (W, H))
+    f, grey = next(x for x in frames(lambda _: np.tile(ground.astype(float), (H, 1))) if x[0] == 40)
+    rgb = np.dstack([grey] * 3)
+    assert np.abs(rgb[..., 0].astype(int) - ground).max() > 80
+    clean = C.without_words(rgb, f, d, words)
+    assert np.abs(clean[..., 0].astype(int) - ground).max() < 12
+    assert C.without_words(rgb, 0, d, words) is rgb  # nothing to take out
+
+
 def test_the_phone_size_is_the_smallest_word():
     assert C.smallest_on_a_phone(doc()) == pytest.approx(0.09 * 202.5)

@@ -2281,7 +2281,7 @@ def cmd_storyboard(args: argparse.Namespace) -> int:
             there = approve.withdraw(outdir)
             _out(args, {"withdrawn": there}, "The approval was taken back." if there else "Nothing was approved.")
             return 0
-        doc = approve.approve(take, outdir, prof.name, seen=args.seen)
+        doc = approve.approve(take, outdir, prof.name, seen=args.seen, profile=prof)
         n = len(doc["parts"])
         text = f"Approved: {n} part{'' if n == 1 else 's'}, {sum(p['seconds'] for p in doc['parts']):.0f} s. The next run follows it."
         _out(args, doc, text)
