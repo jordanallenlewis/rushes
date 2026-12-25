@@ -191,8 +191,17 @@ def current(take: Path, run: Path, prof: str, entries: dict | None = None) -> tu
 def said_rev(approved: dict) -> str:
     """The version of what was approved, whoever approved it and when: the check of the finished video depends on this
     much of ``storyboard.json``, so the same storyboard approved again needs no new check."""
-    out = {k: v for k, v in approved.items() if k not in ("schema", "at", "by", "strategy", "unsupported")}
+    out = {k: v for k, v in approved.items() if k not in ("schema", "at", "by", "strategy", "unsupported", "without_words")}
     return rev_of(jsonable(out | {"parts": [{k: v for k, v in p.items() if k != "approved"} for p in approved["parts"]]}))
+
+
+def without_words(doc: dict) -> dict[str, list]:
+    """Recording -> the stretches without words the storyboard shows: loud moments, and speech nobody understood."""
+    out: dict[str, list] = {}
+    for b in [*doc["beats"], *doc["left_out"]]:
+        if not b["heard"]["text"]:
+            out.setdefault(b["at"]["file"], []).append([b["at"]["t0"], b["at"]["t1"]])
+    return {name: sorted(spans) for name, spans in sorted(out.items())}
 
 
 def _frozen(got: tuple, old: dict | None, prof: str, by: str) -> dict:
@@ -213,6 +222,7 @@ def _frozen(got: tuple, old: dict | None, prof: str, by: str) -> dict:
         **whole(doc, entries),
         "strategy": strategy.record(doc, said, entries),
         "heard": {n: [[w["w"], edits.r3(w["t0"]), edits.r3(w["t1"])] for w in heard.get(n, [])] for n in sorted(files)},
+        "without_words": without_words(doc),
         # what the full words said against a part was on the screen when it was approved again
         "unsupported": [{**u, "accepted": True} for u in (old or {}).get("unsupported", []) if revs.get(u["id"]) == u["rev"]],
     }

@@ -38,6 +38,16 @@ def approved_by_somebody(ctx: Ctx) -> bool:
     return p.is_file() and read_artifact(p, "storyboard_approved").get("by") not in (None, "profile")
 
 
+def shown_without_words(ctx: Ctx, add: dict[str, float]) -> list[tuple[float, float]]:
+    """The stretches without words that somebody saw in the storyboard they approved, on the take's clock: a loud moment, or
+    speech nobody understood. Those that are not in it were left out knowingly. ``add``: recording -> its place in the take
+    (``bind.places``)."""
+    if not approved_by_somebody(ctx):
+        return []
+    rows = read_artifact(run_folder(ctx) / FILE, "storyboard_approved").get("without_words") or {}
+    return [(a + add[name], b + add[name]) for name, spans in rows.items() if name in add for a, b in spans]
+
+
 def path(work: Path, step: str) -> Path:
     return Path(work) / DIR / f"{step}.json"
 
