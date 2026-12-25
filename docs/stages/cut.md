@@ -246,9 +246,8 @@ Rules first and deterministic (`src/rushes/trims.py`):
   no proof. Real words that the transcript wrote apart stay: grades and letters ("C- in chemistry", "T- shirt"), prefixes
   ("co- founder", "anti- war"), numbers ("twenty- five"), and "Vor- und Nachteile".
   A transcript writes the same hyphen for a dash ("I love my car- It carries five"). So where the speaker goes back or
-  starts a new sentence, only a piece that is no word at all goes: one or two letters, or no
-  vowel, and neither a name nor an abbreviation ("EU-"), in the languages Rushes has a list for. A longer one ("scho-")
-  goes only when the approved storyboard did not show it either. In doubt the words stay.
+  starts a new sentence, only a piece that is a word in none of the languages Rushes knows goes ("fi-", "th-", "sch-").
+  Another one ("scho-") goes only when the approved storyboard did not show it either. In doubt the words stay.
   A start that only the full transcript heard, and the approved storyboard never showed, is cut whatever
   `cut.false_starts` says, unless `keep_trims` in `edits.json` keeps it; without room for a clean cut no caption shows it.
 - **Restarts without a break:** a run of at most `cut.max_restart_words` words restarted with the same first two or

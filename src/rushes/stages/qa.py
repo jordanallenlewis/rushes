@@ -2424,7 +2424,7 @@ def disfluency_family(r: QARun) -> None:
     are heard (``speech_words``), so captions that show a phrase once (``captions.clean_repeats``) never hide one.
     ``edit_no_repeats``: no phrase of 3+ words twice in a row and, with the matching key on, no false start or repeated
     phrase. ``edit_no_doubles``: no doubled word ("so so these"); a warning only while ``cut.repeats`` keeps them.
-    Words an edits.json ``keep_trims`` veto keeps are allowed. So are the ones the cut found and refused to take out
+    Words an edits.json ``keep_trims`` veto keeps are allowed, and those the approved storyboard shows. So are the ones the cut found and refused to take out
     (trims.json ``action: keep`` with a ``why`` of ``trims.NO_ROOM``): no setting or second run removes them, so they
     are a notice with that reason (``info.disfluency.kept``), not a failure. ``unaligned`` counts only where the aligner
     ran: without it the times can still be had. A take with no trim key on has none of these gates."""
@@ -2439,7 +2439,7 @@ def disfluency_family(r: QARun) -> None:
 
     def leftovers(ow: list, skip: set[int], written: bool = False) -> tuple[dict, set[int]]:
         words = [{"w": str(w[2]), "t0": float(w[0]), "t1": float(w[1])} for w in ow]
-        allowed = _trim_positions(r, len(words), skip, ("veto",) if written else ("veto", *refused))
+        allowed = _trim_positions(r, len(words), skip, ("veto", "approved", *(() if written else refused)))
         left = trimlib.leftovers(
             words,
             str(ctx.p("transcribe.language", "en")),

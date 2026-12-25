@@ -265,6 +265,28 @@ def test_a_broken_start_the_storyboard_shows_is_heard_and_written(tmp_path, trim
     assert said == captions == shown == " ".join(BROKEN)
 
 
+@pytest.mark.parametrize(("hidden", "ok"), [(set(), True), ({7, 8}, True), (None, False)])
+def test_the_final_check_lets_approved_words_pass(tmp_path, monkeypatch, hidden, ok):
+    """A broken start the storyboard shows is approved: no fault. One nobody approved still is (``None``)."""
+    from pathlib import Path
+
+    from rushes.stages import captions, cut, qa
+
+    made = []
+    monkeypatch.setitem(globals(), "build_edl", lambda ctx: made.append((ctx, cut.build_edl(ctx))) or made[0][1])
+    _heard_again(tmp_path, hidden or set(), trims="remove")
+    ctx, edl = made[0]
+    if hidden is None:
+        doc = read_artifact(ctx.w("trims.json"), "trims")
+        write_artifact(ctx.w("trims.json"), "trims", doc | {"items": [t for t in doc["items"] if t["why"] != "approved"]})
+    words = read_artifact(ctx.w("words.json"), "words")
+    out = captions.output_words(words, edl["pieces"], captions.caption_skip(edl))
+    write_artifact(ctx.w("words_out.json"), "words_out", out)
+    run = qa.QARun(ctx=ctx, Q={}, master=Path("unused.mp4"), probe={})
+    qa.disfluency_family(run)
+    assert run.gates["edit_no_repeats"] is ok, run.info["disfluency"]
+
+
 def test_what_the_storyboard_shows_of_a_broken_start_stays(tmp_path):
     """The quick read heard the "a": it is shown, so it plays; only the broken-off word goes."""
     shown, said, captions = _heard_again(tmp_path, {8})

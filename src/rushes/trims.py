@@ -127,16 +127,15 @@ _STARTERS = {
     "nl": "het hij zij ze we wij dit dat de een er hier",
     "sv": "det den han hon vi de detta här en ett",
 }
-# Words of two letters and common short forms, of all languages together: a take may be in another one than its settings say.
-# Any other piece of one or two letters, or without a vowel ("fi-", "th-", "str-"), is no word at all.
-_SHORT_WORDS = frozenset(
-    """ab ad af ah ai al am an ao as at au av ax bo by cá ce ci da de dá di dê do dû du då ed ei el em en er es et eu
-    få fa fe fu ga ge go gå ha há hå he hi ho hé hó hú id ía ia if ik il im in io ir is it já ja je jo ju ka ki la là lá le lê
-    li lo lu ma má me mi mí mo må my na ne né ni no nu nå ny ob of oh ok öl om on op or os ou où ox pa pé pi pó på re ró sa se sé
-    sí sì si so só su sù så ta te ti to tú tu tä té um un up us ut uw va vá vê ve vi vu we wo ya ye yo yr za ze zo zu är åt ån ö
-    bbc bmw cd cm css dj dvd gmbh gp gps hr hrs html kg km kw lb mm mp mph mr mrs ms pc pdf php phd pr pst shh sms sql tsk tv uk usb vs""".split()
+# Beginnings that are a word, a name or a short form in none of these languages. A list of what is no word, not of the words:
+# one that is missing here leaves a stumble in, one missing there would lose a word.
+_JUDGED = frozenset("en de fr es it pt nl sv".split())
+_PIECES = frozenset(
+    """fi fo gu hy ku ly qu ry wi wy zy bü fü gü kü lü mü rü wü
+    bl br ch cl cr fl fr gl kl kn kr pl sc sh shr sk sl sm sn sp spl spr squ st str sw th thr tr tw wh wr
+    sch schl schm schn schr schw scr""".split()
 )
-_JUDGED = frozenset("en de fr es it pt nl sv".split())  # languages these hold for
+_SINGLE_PIECES = frozenset("hjlmnrswz")
 _COMPOUND_LINKS = frozenset("to by in for and after".split())  # "day- to- day", "step- by- step"
 _BROKEN_REACH = 4  # words after a broken-off one in which it has to be said whole
 _AGAIN_REACH = 6  # the same when every word before it is said again as well
@@ -416,6 +415,8 @@ def _half_a_word(words: list[dict], nw: list[str], k: int, *, whole_next: bool =
         return nw[k] not in (_DOUBLED_FRONTS if whole_next else _WHOLE_FRONTS) | _NUMBER_WORDS
     if nw[k] in _LETTER_WORDS:
         return nw[k] == "t" and nw[k + 1 : k + 2] != [] and nw[k + 1].startswith("th")  # "t- the"
+    if nw[k] not in _SINGLE_PIECES:  # "ö-", "é-", "я-" are words
+        return False
     if words[k]["w"].islower():
         return True
     return (
@@ -424,17 +425,13 @@ def _half_a_word(words: list[dict], nw: list[str], k: int, *, whole_next: bool =
 
 
 def _no_word(written: str, lang: str) -> bool:
-    """A piece that can only be half a word. One with a capital may be a name or an abbreviation ("Jo-", "EU-"), except where
-    nobody could say it as one ("Sch-")."""
+    """A piece that can only be half a word ("fi-", "sch-"). One with a capital may be a name or an abbreviation ("Jo-",
+    "EU-"), except where nobody could say it as one ("Sch-")."""
     m = _CUT_OFF.fullmatch(written)
     piece = m.group(1) if m else ""
-    low = piece.lower()
-    if (lang or "en").split("-")[0].lower() not in _JUDGED or not re.fullmatch(r"[a-zß-öø-ÿ]+", low) or low in _SHORT_WORDS:
+    if (lang or "en").split("-")[0].lower() not in _JUDGED or piece.lower() not in _PIECES | _SINGLE_PIECES:
         return False
-    silent = not re.search(r"[aeiouyß-æè-ïò-öø-ÿ]", low)
-    if not piece.islower():
-        return silent and len(piece) > 2 and piece[1:].islower()
-    return silent or len(low) <= 2
+    return piece.islower() or (len(piece) > 2 and piece[1:].islower())
 
 
 def _broken_off(words: list[dict], nw: list[str], k: int, nxt: int, lang: str) -> bool:
@@ -676,7 +673,7 @@ def broken_words(
             if _broken_off(words, nw, k, after[0], lang):
                 out.add(k)
             continue
-        if not _half_a_word(words, nw, k) or not (unsure or len(nw[k]) == 1 or _no_word(words[k]["w"], lang)):
+        if not _half_a_word(words, nw, k) or not (unsure or _no_word(words[k]["w"], lang)):
             continue
         between = [nw[j] for j in after[:n]]
         back = _goes_back(words, nw, k, between, articles | _BEGUN, small)
