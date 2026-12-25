@@ -42,11 +42,10 @@ four different ones: up to 100 are that many separate pictures, more than that i
 
 **Maps.** The ground of the scene becomes the map: a ship starts on water, a plane in the air, and the camera rises with it
 and follows its way from place to place. The coasts are real, so are the heights that shade the land. Borders are drawn
-very faintly, and only when a country was named. As the camera rises, the vehicle turns from its side to its top and then
-lies on its way: bow and stern both stay on the line, so it turns as the way turns. Rushes draws ships, planes, trains and
-road vehicles itself, as small solid
-models: the same ship is seen from its side on the stage and from above on the map, and turns with its way. Anything else that
-travels stands on the map as its picture.
+very faintly, and only when a country was named. Rushes makes
+ships, planes, trains and road vehicles itself, as small solid models: the same vehicle is seen from its side on the stage and
+from above on the map, and bow and stern both stay on the line, so it turns as the way turns. Anything else that travels
+stands on the map as its picture.
 A longer leg takes longer, as far as the words leave room, and no place is left before its name could be read. The vehicle
 starts and stops beside a place, not on top of it. Names stay sharp while the map moves. A ship sails only over water, on the
 same coasts that are drawn; canals, straits and a few river mouths are opened by hand. Without such a way there is no made map. A

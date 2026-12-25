@@ -17,6 +17,7 @@ ROUTES = {
     "short": "The ferry leaves Marseille and reaches Algiers after twenty hours.",
     "over the date line": "A container ship leaves Tokyo, passes Honolulu and reaches Los Angeles after fourteen days.",
     "north to south": "A sailboat leaves Lisbon, passes Dakar and reaches Cape Town after forty days.",
+    "south to north, no captions": "The container ship leaves Sydney, passes Honolulu and reaches Vancouver after twenty days.",
 }
 
 
@@ -51,7 +52,9 @@ def test_names_are_clear_on_every_frame(tmp_path, size):
 @pytest.fixture(scope="module", params=sorted(ROUTES))
 def routed(request, tmp_path_factory):
     size = (360, 640) if request.param == "north to south" else SMALL
-    return trip(ROUTES[request.param], tmp_path_factory.mktemp("route"), size=size)[0].film
+    return trip(
+        ROUTES[request.param], tmp_path_factory.mktemp("route"), size=size, floor=1.0 if "no captions" in request.param else 0.85
+    )[0].film
 
 
 def test_it_points_where_it_goes(routed):
@@ -82,6 +85,14 @@ def test_a_leg_takes_as_long_as_it_is(routed):
         assert 0 < f - n.f <= (long_after + 0.05) * t.fps, n.text
     for n, away in zip(t.names[1:-1], at[2:]):
         assert away - n.f > route.READ_S * t.fps
+
+
+def test_a_named_place_stays_in_the_picture(routed):
+    t = routed.trip
+    for i, n in enumerate(t.names):
+        for f in range(int(n.f) + (3 if i else 14), t.frames, 2):
+            x, y = t.view(f)(n.at)[0, :2]
+            assert 0.03 * t.wide < x < 0.97 * t.wide and 0.05 * t.high < y < 0.94 * t.high, (n.text, f)
 
 
 def test_names_are_never_blurred(routed):

@@ -418,23 +418,26 @@ class Planner:
         t.gaps = (first / much, last / much)
 
     def _open(self) -> None:
-        """The camera goes back as soon as the next place needs it: a place is in the picture when it is named."""
+        """The camera goes back as soon as the next place needs it: a place is in the picture when it is named, and it
+        stays there."""
         from scipy.interpolate import PchipInterpolator  # noqa: PLC0415
 
         t, fps = self.trip, self.fps
         xs, us = [min(t.leaves, t.names[0].f + 0.25 * fps)], [0.0]
-        for k, n in enumerate(t.names[1:], 1):
-            f = n.f + 0.06 * fps
+        marks = [n.f + 0.06 * fps for n in t.names]
+        low = min(self.floor - 40, 0.90 * self.h)  # without captions the strip under them is free, but not up to the edge
+        for f in sorted({*marks[1:], *np.arange(marks[1], t.wide_at - 2, 0.25 * fps)}):
             if not xs[-1] + 2 < f < t.wide_at - 2:
                 continue
-            usual = t._share(f)
+            named = np.array([n.at for n, m in zip(t.names, marks) if m <= f])
+            usual = max(us[-1], t._share(f))
             for u in np.linspace(usual, 1, 40):
                 t._opens = lambda _, u=u: u
-                x, y = t.view(f)(np.array([q.at for q in t.names[: k + 1]]))[:, :2].T  # with those before it
-                if 0.08 * self.w < x.min() and x.max() < 0.92 * self.w and 0.10 * self.h < y.min() and y.max() < self.floor - 40:
+                x, y = t.view(f)(named)[:, :2].T
+                if 0.08 * self.w < x.min() and x.max() < 0.92 * self.w and 0.10 * self.h < y.min() and y.max() < low:
                     break
             t._opens = None
-            xs.append(f), us.append(max(us[-1], float(u)))
+            xs.append(f), us.append(float(u))
         if len(xs) > 1:
             t._opens = PchipInterpolator([xs[0] - 9.0, *xs, t.wide_at, t.wide_at + 9.0], [0.0, *us, 1.0, 1.0])
 
