@@ -659,6 +659,11 @@ class Events:
                 extra["video_t"] = video_t
             self.emit("notice", stage, kind=kind, message=message[:2000], fix=fix, **extra)
 
+    def model(self, state: str, secs: float) -> None:
+        """The local model the run will ask: ``loading`` (a sleeping server loads it again), then ``ready`` or ``down``;
+        ``secs`` since it was asked. It belongs to the run, not to a stage."""
+        self.emit("model", None, state=state, secs=round(secs, 1))
+
     def device(self, backend: str, engine: str | None = None) -> None:
         """Where the running stage's engine runs (``cpu``, ``gpu:<backend>``, ``remote:<machine>``); once per engine
         and backend within the stage. Called by the engine layer when an engine runs (``BoundEngine.note_engine``)."""

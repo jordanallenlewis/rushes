@@ -150,10 +150,15 @@ def cmd_run(args: argparse.Namespace) -> int:
     if mode != "off" and (args.tier != "full" or args.only or args.from_ or args.to or args.replay):
         raise RushesError("usage", "the co-pilot needs a complete run", fix="drop partial stage, draft and replay flags")
     if getattr(args, "tier", "full") == "draft":
-        if args.from_ or args.to or args.only or args.events or args.no_signoff or getattr(args, "replay", None):
+        if (
+            (args.from_ or args.to or args.only or args.events or args.no_signoff)
+            or getattr(args, "replay", None)
+            or args.retry_model
+        ):
             raise RushesError(
                 "usage",
-                "--tier draft runs its own stage set; --from, --to, --only, --events, --no-signoff and --replay are for the full tier",
+                "--tier draft runs its own stage set; --from, --to, --only, --events, --no-signoff, --replay and "
+                "--retry-model are for the full tier",
                 fix="drop them",
             )
         return cmd_draft(args)
@@ -167,6 +172,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         if s and s not in STAGE_NAMES:
             raise RushesError("usage", f"unknown stage {s}; stages: {' '.join(STAGE_NAMES)}", fix="use one of `rushes stages`")
     ctx = Ctx(take=take, outdir=_outdir(take, prof.name, args.out), profile=prof, no_signoff=args.no_signoff, serial=args.serial)
+    ctx.retry_model = args.retry_model
     # Status loads the saved profile without one-run flags (including the studio's sign-off mode).
     # Compare like with like. Changes to per-take overrides are covered by edits.json itself.
     from .profiles import load  # noqa: PLC0415
@@ -211,6 +217,10 @@ def cmd_run(args: argparse.Namespace) -> int:
     }
     if "copilot" in ctx._shared:
         summary["copilot"] = ctx._shared["copilot"]
+    if missed := {k: v["without_model"] for k, v in st["stages"].items() if v.get("without_model")}:
+        summary["without_model"] = missed
+        parts = ", ".join(row["parts"] for row in missed.values())
+        log(f"the local model did not answer in time; built-in rules made: {parts}. Repeat these with --retry-model")
     if replay != "record":
         summary["replay"] = store.summary()
         log(f"replay: {summary['replay']['hits']} recorded model replies used, {summary['replay']['misses']} misses")
@@ -2879,6 +2889,11 @@ def build_parser() -> argparse.ArgumentParser:
         choices=["off", "advise", "run-it"],
         default="off",
         help="review a draft before the full run, optionally applying feedback (default off)",
+    )
+    p.add_argument(
+        "--retry-model",
+        action="store_true",
+        help="make again what the built-in rules made because the local model did not answer; the rest is reused",
     )
     p.add_argument("--no-signoff", action="store_true", help="render without the sign-offs review.signoff asks for")
     p.add_argument(

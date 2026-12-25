@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Client } from '../../src/lib/api';
-import { diskPath, exportChoices, fileUrl, folderName, gateLine, thumbnailSummary, grouped, groupOf, itemSize, loadOutputs, outputItems, shareLink, srtCues, type OutputFile } from '../../src/lib/outputs';
+import { diskPath, exportChoices, fileUrl, gateLine, thumbnailInfo, thumbnailSummary, grouped, groupOf, itemSize, loadOutputs, outputItems, shareLink, srtCues, type OutputFile, folderName } from '../../src/lib/outputs';
 
 const f = (path: string, size = 1024, kind: OutputFile['kind'] = 'other'): OutputFile => ({ path, size, mtime: null, kind });
 const RUN = [f('out/short_2.mp4', 2e6, 'video'), f('out/master.mp4', 12 * 1024 ** 2, 'video'), f('out/short_1.mp4', 2e6, 'video'), f('out/thumbnail_1.jpg', 9000, 'image'), f('out/thumbnail_2.jpg', 9000, 'image'), f('out/captions.srt', 300, 'text'), f('out/captions.vtt', 300, 'text'), f('out/meta.json', 200, 'json'), f('out/qa.json', 200, 'json'), f('out/contact.jpg', 5000, 'image'), f('out/timeline.edl', 100, 'text')];
@@ -43,6 +43,10 @@ describe('the outputs list', () => {
     expect(gateLine(undefined)).toBeNull();
     expect(gateLine({ pass: true })).toEqual({ text: 'Passes checks', bad: false });
     expect(gateLine({ pass: false, fails: ['contrast'] })).toEqual({ text: 'Fails contrast', bad: true });
+    // a picture can pass its measurements and still need a person's eye; both are said
+    expect(gateLine({ pass: true, needs_a_look: true })).toEqual({ text: 'Needs a look', bad: true });
+    expect(gateLine({ pass: false, needs_a_look: true, gates: { text_contrast: false, one_line: true } })).toEqual({ text: 'Needs a look', bad: true });
+    expect(gateLine({ pass: false, gates: { text_contrast: false, one_line: true } })).toEqual({ text: 'Fails text contrast', bad: true });
   });
   it('joins the run folder and the file with the folder\'s own separator', () => {
     expect(diskPath('/runs/talk', 'out/master.mp4')).toBe('/runs/talk/out/master.mp4');
@@ -105,6 +109,21 @@ it('shows the version and form of each skill with its job, once across retries',
   const row = { job: 'plan', skills: [{ name: 'hook-writing', form: 'short', sha256: '123456789abcdef' }] };
   expect(jobSkills([row, row, { job: 'review' }])).toEqual(['Content plan: hook writing (short version)']);
   expect(jobSkills([{ job: "plan", skills: [{ ...row.skills[0], form: "none", reason: "insufficient context" }] }])[0]).toBe("Content plan: no skills used, the local model's context is too small");
+});
+
+describe('what the run knows of each thumbnail', () => {
+  it('finds the picture in the listing, also when the run wrote its full path', () => {
+    const doc = { items: [
+      { file: '/srv/takes/launch/_rushes/plain/out/thumbnail_1.jpg', needs_a_look: true, needs_a_look_reasons: ['no real frame: a drawn background was used'] },
+      { file: 'C:\\takes\\out\\thumbnail_2.jpg', pass: true },
+      { pass: false },
+    ] };
+    const info = thumbnailInfo(JSON.stringify(doc));
+    expect(Object.keys(info)).toEqual(['out/thumbnail_1.jpg', 'out/thumbnail_2.jpg', 'out/thumbnail_3.jpg']);
+    expect(info['out/thumbnail_1.jpg']!.needs_a_look_reasons).toEqual(['no real frame: a drawn background was used']);
+    expect(thumbnailInfo('not json')).toEqual({});
+    expect(thumbnailInfo(undefined)).toEqual({});
+  });
 });
 
 it('names the folder of an output without the folders of the person around it', () => {

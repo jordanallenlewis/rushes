@@ -975,6 +975,8 @@ def build_app(cfg: Config) -> Starlette:
             argv.append(f"--set={s}")
         if body.get("force"):
             argv.append("--force")
+        if body.get("retry_model"):
+            argv.append("--retry-model")
         if "signoff" in body:  # hands-on: the render waits for sign-off. Only on: off is no_signoff
             if body["signoff"] is not True:
                 raise RushesError(
@@ -1004,11 +1006,11 @@ def build_app(cfg: Config) -> Starlette:
 
             if not capabilities(build_parser())["draft"]:
                 raise NotImplementedError("the draft tier (R1) is not in this build")
-            if any(body.get(k) for k in ("from", "to", "only", "no_signoff", "signoff")):
+            if any(body.get(k) for k in ("from", "to", "only", "no_signoff", "signoff", "retry_model")):
                 raise RushesError(
                     "usage",
                     "the draft tier runs its own stage set",
-                    fix="drop from, to, only, signoff and no_signoff for a draft",
+                    fix="drop from, to, only, signoff, no_signoff and retry_model for a draft",
                 )
             argv += ["--tier", "draft"]
             if body.get("height") is not None:

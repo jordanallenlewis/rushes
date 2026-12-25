@@ -2528,6 +2528,7 @@ components:
         only: {type: array, items: {type: string}}
         set: {type: array, items: {type: string, description: "KEY=VALUE; KEY from rushes.setkeys.SAFE_SET_KEYS only"}}
         force: {type: boolean}
+        retry_model: {type: boolean, description: "make again only the parts the built-in rules made because the local model did not answer (a stage's without_model in the status), and what is made from them"}
         no_signoff: {type: boolean}
         signoff: {const: true, description: "hands-on: the render waits for sign-off (review.signoff=true). Only true (else 400), not with no_signoff; no_signoff renders without"}
         storyboard: {enum: [ask, auto], description: "who approves the storyboard before anything heavy starts (review.storyboard): a person, or the profile"}

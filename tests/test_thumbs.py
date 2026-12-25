@@ -87,6 +87,18 @@ def test_public_nasa_cached_features_rank_smile_over_mid_speech_and_hands():
     assert positions["good"] < positions["bad_hand"]
 
 
+def _three_scenes(path: Path) -> None:
+    """Three scenes that look different, so that three frames are chosen."""
+    scenes = [
+        "testsrc2=size=960x540:rate=10:duration=4",
+        "mandelbrot=size=960x540:rate=10",
+        "smptebars=size=960x540:rate=10:duration=4",
+    ]
+    inputs = [part for scene in scenes for part in ("-f", "lavfi", "-t", "4", "-i", scene)]
+    joined = ["-filter_complex", "[0:v]setsar=1[a];[1:v]setsar=1[b];[2:v]setsar=1[c];[a][b][c]concat=n=3", "-pix_fmt", "yuv420p"]
+    subprocess.run(["ffmpeg", "-v", "error", "-y", *inputs, *joined, path], check=True)
+
+
 def _stage_ctx(ctx_factory, tmp_path: Path, face: bool, *, runtime=12.0, size=(960, 540), **values):  # noqa: ANN001, ANN202
     from rushes.stages.cut import timeline
 
@@ -214,7 +226,7 @@ def test_direct_stage_writes_briefs_metrics_and_flagged_fallback(ctx_factory, tm
 def test_direct_stage_degrades_without_face_or_matte(ctx_factory, tmp_path):
     from rushes.pipeline import load_stages, run_stage
 
-    ctx = _stage_ctx(ctx_factory, tmp_path, face=False)
+    ctx = _stage_ctx(ctx_factory, tmp_path, face=True)
     assert run_stage(ctx, load_stages()["thumbnails"])
     cards = read_artifact(ctx.o("thumbnails.json"), "thumbnails")
     assert cards
@@ -233,7 +245,7 @@ def test_stage_never_repeats_the_only_usable_frame(ctx_factory, tmp_path, monkey
         return original(rows, rush, work, 1, minimum, exposure, work_height)
 
     monkeypatch.setattr(thumbnail_stage, "_distinct_frames", one_distinct)
-    ctx = _stage_ctx(ctx_factory, tmp_path, face=False)
+    ctx = _stage_ctx(ctx_factory, tmp_path, face=True)
     assert run_stage(ctx, load_stages()["thumbnails"])
     cards = read_artifact(ctx.o("thumbnails.json"), "thumbnails")
     assert len(cards) == 1
@@ -268,7 +280,8 @@ def test_main_screen_frames_offer_privacy_checked_panels(ctx_factory, tmp_path, 
     monkeypatch.setattr(thumbnail_stage, "choose_panel_crop", lambda _path: PanelChoice((0, 0, 960, 600), "safe UI crop"))
     monkeypatch.setattr(assembler, "choose_panel_crop", lambda _path: PanelChoice((0, 0, 960, 600), "safe UI crop"))
     monkeypatch.setattr(thumbnail_stage, "write_creative", fake_server)
-    ctx = _stage_ctx(ctx_factory, tmp_path, face=False, **{"thumbnails.count": 2})
+    ctx = _stage_ctx(ctx_factory, tmp_path, face=True, **{"thumbnails.count": 2})
+    _three_scenes(ctx.take / "take.mp4")
     assert run_stage(ctx, load_stages()["thumbnails"])
     cards = read_artifact(ctx.o("thumbnails.json"), "thumbnails")
     assert len(cards) == 2
@@ -330,7 +343,7 @@ def test_provider_receives_only_generic_topic_and_records_prompt(ctx_factory, tm
     monkeypatch.setattr(util, "QUIET", False)
     monkeypatch.setattr(thumbnail_stage, "generate_image", fake_generate)
     monkeypatch.setattr(thumbnail_stage, "write_creative", fake_creative)
-    ctx = _stage_ctx(ctx_factory, tmp_path, face=False, **{"thumbnails.count": 1, "generate.enabled": True})
+    ctx = _stage_ctx(ctx_factory, tmp_path, face=True, **{"thumbnails.count": 1, "generate.enabled": True})
     assert run_stage(ctx, load_stages()["thumbnails"])
     assert prompts == ["orbital control room"]
     assert "thumbnails: plate prompt: orbital control room" in capsys.readouterr().err
@@ -439,7 +452,7 @@ def test_thumbnails_stage_fails_a_card_with_an_edge_halo(ctx_factory, tmp_path, 
         return rendered
 
     monkeypatch.setattr(thumbnail_stage, "render_brief", haloed)
-    ctx = _stage_ctx(ctx_factory, tmp_path, face=False)
+    ctx = _stage_ctx(ctx_factory, tmp_path, face=True)
     assert run_stage(ctx, load_stages()["thumbnails"])
     cards = read_artifact(ctx.o("thumbnails.json"), "thumbnails")
     assert cards and all(card["gates"]["edge_halo"] is False and card["pass"] is False for card in cards)
@@ -723,7 +736,7 @@ def test_only_cleared_headline_sources(ctx_factory, tmp_path, monkeypatch, style
     from rushes.thumbs.concept import ConceptResult
 
     ctx = _stage_ctx(
-        ctx_factory, tmp_path, face=False, **{"thumbnails.count": 1, "thumbnails.style": style, "scan.words": ["private phrase"]}
+        ctx_factory, tmp_path, face=True, **{"thumbnails.count": 1, "thumbnails.style": style, "scan.words": ["private phrase"]}
     )
     edl = read_artifact(ctx.w("edl.json"), "edl")
     edl["pieces"][0]["src0"] = 0.3
@@ -814,7 +827,8 @@ def test_words_and_backgrounds_are_made_ahead_and_stay_the_same(ctx_factory, tmp
     monkeypatch.setattr(thumbnail_stage, "generate_image", draw)
     monkeypatch.setattr(thumbnail_stage, "write_creative", creative)
     keys = {"thumbnails.count": 2, "generate.enabled": True, "thumbnails.creative.provider": "auto"}
-    ctx = _stage_ctx(ctx_factory, tmp_path, face=False, **keys)
+    ctx = _stage_ctx(ctx_factory, tmp_path, face=True, **keys)
+    _three_scenes(ctx.take / "take.mp4")
     assert run_stage(ctx, load_stages()["thumbnails"])
     cards = read_artifact(ctx.o("thumbnails.json"), "thumbnails")
     assert waited == [True] * 2 and not [t for t in threading.enumerate() if t.name == "rushes-thumbs-ahead"]
@@ -845,16 +859,8 @@ def _ahead_run(ctx_factory, tmp_path, monkeypatch, creative, count=3):  # noqa: 
     monkeypatch.setattr(thumbnail_stage, "generate_image", draw)
     monkeypatch.setattr(thumbnail_stage, "write_creative", creative)
     keys = {"thumbnails.count": count, "generate.enabled": True, "thumbnails.creative.provider": "auto"}
-    ctx = _stage_ctx(ctx_factory, tmp_path, face=False, **keys)
-    # three scenes that look different, so that three frames are chosen
-    scenes = [
-        "testsrc2=size=960x540:rate=10:duration=4",
-        "mandelbrot=size=960x540:rate=10",
-        "smptebars=size=960x540:rate=10:duration=4",
-    ]
-    inputs = [part for scene in scenes for part in ("-f", "lavfi", "-t", "4", "-i", scene)]
-    joined = ["-filter_complex", "[0:v]setsar=1[a];[1:v]setsar=1[b];[2:v]setsar=1[c];[a][b][c]concat=n=3", "-pix_fmt", "yuv420p"]
-    subprocess.run(["ffmpeg", "-v", "error", "-y", *inputs, *joined, ctx.take / "take.mp4"], check=True)
+    ctx = _stage_ctx(ctx_factory, tmp_path, face=True, **keys)
+    _three_scenes(ctx.take / "take.mp4")
     return ctx, drawn
 
 

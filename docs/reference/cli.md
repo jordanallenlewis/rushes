@@ -11,7 +11,7 @@ minor release.
 
 | Command | Tier | Arguments | Flags | What it does |
 |---|---|---|---|---|
-| `run` | stable | `take` | `--copilot` `--events` `--force` `--from` `--hardware` `--height` `--json` `--no-report` `--no-signoff` `--only` `--out` `--profile` `--profile-path` `--replay` `--serial` `--set` `--tier` `--to` `-p` | run the pipeline on a take folder |
+| `run` | stable | `take` | `--copilot` `--events` `--force` `--from` `--hardware` `--height` `--json` `--no-report` `--no-signoff` `--only` `--out` `--profile` `--profile-path` `--replay` `--retry-model` `--serial` `--set` `--tier` `--to` `-p` | run the pipeline on a take folder |
 | `draft` | beta | `take` | `--force` `--hardware` `--height` `--json` `--out` `--profile` `--profile-path` `--set` `-p` | fast review proxy (480p/720p, no matte/skin/bokeh, placeholder graphics) in work/draft/, never out/ |
 | `voiceover` | beta | `recording` | `--gap` `--hardware` `--json` `--out` `--profile` `--profile-path` `--script` `--set` `--voice` `-p` | speak a written script, place it at its cue times over a recording and write a narrated take |
 | `eval` | beta | `corpus` | `--force` `--json` `--only` `--out` `--replay` | run a corpus of takes and report each clip's quality criteria (today: the QA gates) |
@@ -103,4 +103,5 @@ With `--events -` stdout holds the events, then the envelope as the last line, o
 | `device` | where the stage's engine runs: `backend` (cpu, gpu:<backend>, remote:<machine>), `engine` |
 | `notice` | the stage goes on degraded: `kind` (warning / notice), `message`, `fix` (one command), `models`, optional output seconds `video_t` |
 | `waiting` | a stage cannot start yet: `waits_on` (missing inputs, `slot:<lane>`, `memory` or `placement`), `lane` |
+| `model` | the local model at the start of a run: `state` (`loading`, `ready` or `down`), `secs` waited so far |
 | `run_end` | `ok`, `failed` (the stage, or null), `secs`; a run that could not start (`locked`): `kind`, `message`, `fix` |
