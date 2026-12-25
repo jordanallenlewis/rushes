@@ -865,7 +865,9 @@ def _decode(src: dict, crop: Sequence[int], size: tuple[int, int], fps: float, p
     vf += f"crop={cw}:{chh}:{cx}:{cy},"
     if pix == "rgb24":
         m, r = src.get("matrix") or "bt709", src.get("range") or "tv"
-        correction = exposure_match.source_filter(src.get("exposure") or "", (src.get("grade_offset", 0) + f0) / fps, n, fps)
+        correction = exposure_match.source_filter(
+            src.get("exposure") or "", (src.get("grade_offset", 0) + f0) / fps, n, fps, "yuv420p"
+        )
         # Unlike the render graph this filter is passed on the command line.
         # Keep long ramps below argument limits, preserving the file frame origin.
         if len(correction) > 24000 and n > 1:

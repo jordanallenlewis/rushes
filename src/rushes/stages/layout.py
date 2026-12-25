@@ -196,7 +196,7 @@ def render_face(
         vf += f"{cfr_filter(fps)},tpad=stop_mode=clone:stop={tail_clone},trim=start_pts={f0}:end_pts={f0 + int(s['frames'])},"
         vf += "setpts=PTS-STARTPTS," + redact.camera_filters(s, f"face{k}")
         vf += f"crop={cw}:{ch}:{cx}:{cy},scale={W}:{H}:flags=lanczos,setsar=1,{colour.tag()}"
-        correction = source_filter(exposure, (s.get("grade_offset", 0) + f0) / fps, int(s["frames"]), fps)
+        correction = source_filter(exposure, (s.get("grade_offset", 0) + f0) / fps, int(s["frames"]), fps, "yuv420p")
         vf += (f",{correction}" if correction else "") + ",format=yuv420p"
         chains.append(f"[{k}:v:0]{vf}[s{k}]")
     graph = ";".join(chains)

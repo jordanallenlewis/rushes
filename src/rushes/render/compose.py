@@ -372,7 +372,9 @@ def compose_window(w: Window, sources: WindowSources, ass: Path | None, enc: Enc
     def base_chain(at: int, frames: int) -> str:  # the move (if any) after the plan, before the fit's one scale
         mv = move_filter(S.moves, at, frames)
         return (
-            ";".join([*head, f"[{last}]null{pre}{exposure_match.filters(S.match, at, frames)}{',' + mv if mv else ''}[pre]"])
+            ";".join(
+                [*head, f"[{last}]null{pre}{exposure_match.filters(S.match, at, frames, S.pix_fmt)}{',' + mv if mv else ''}[pre]"]
+            )
             + ";"
             + fit_chain(S.fit, *(S.base_size or (W, H))).replace("[in]", "[pre]")
         )
@@ -393,7 +395,7 @@ def compose_window(w: Window, sources: WindowSources, ass: Path | None, enc: Enc
         cp = "".join("," + f for f in S.cam_pre)
 
         def camera_chain(at: int, frames: int) -> str:
-            correction = exposure_match.filters(S.cam_match, at, frames)
+            correction = exposure_match.filters(S.cam_match, at, frames, S.pix_fmt)
             return ";".join([*cam_head, f"[{cam_last}]null{cp}{correction},scale={cw}:-2:flags=lanczos,setsar=1[out]"])
 
         cam = picture("cam", camera_chain)

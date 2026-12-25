@@ -269,8 +269,8 @@
         },
         "light": {
           "type": "array",
-          "description": "Whole-recording camera proxy samples in take seconds, subject Y, background Y, U and V offsets, clipped fraction, face Y, surrounding Y, the lift in stops before highlights clip, eight percentiles (5, 20, 35, 50, 65, 80, 90, 98) of the brightest channel, and setup number (zero when uncertain).",
-          "items": {"type": "array", "items": {"type": "number"}, "minItems": 10, "maxItems": 18}
+          "description": "Whole-recording camera proxy samples in take seconds, subject Y, background Y, U and V offsets, clipped fraction, face Y, surrounding Y, the lift in stops before highlights clip, eight percentiles (5, 20, 35, 50, 65, 80, 90, 98) of the brightest channel, window Y, U and V (zero without a window), the lift in stops before anything but a window clips, 1 when the background was measured beside the windows, and setup number (zero when uncertain).",
+          "items": {"type": "array", "items": {"type": "number"}, "minItems": 10, "maxItems": 23}
         },
         "activity": {
           "type": "array",

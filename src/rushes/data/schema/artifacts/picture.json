@@ -92,6 +92,20 @@
                 "type": "string"
               },
               "matched": {"type": "boolean"},
+              "steps": {
+                "type": "array",
+                "description": "What still differs from the rest of the same view after matching, by more than the planner's own dead band: recording seconds, and per thing the difference in video-range codes (room_tint and window_tint: blue and red shift).",
+                "items": {
+                  "type": "object",
+                  "required": ["setup", "src0", "src1", "differs"],
+                  "properties": {
+                    "setup": {"type": "integer", "minimum": 1},
+                    "src0": {"type": "number"},
+                    "src1": {"type": "number"},
+                    "differs": {"type": "object"}
+                  }
+                }
+              },
               "setups": {
                 "type": "array",
                 "items": {
@@ -118,8 +132,8 @@
                     "setup": {"type": "integer", "minimum": 0},
                     "src0": {"type": "number"},
                     "src1": {"type": "number"},
-                    "start": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 5},
-                    "end": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 5},
+                    "start": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 6},
+                    "end": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 6},
                     "before": {"type": "object"},
                     "after": {"type": "object"}
                   }

@@ -1,0 +1,305 @@
+"""Matching the light of two parts of one room, on made footage (#1101, #996).
+
+The room has a window, a grey card, a wall, skin and a light blue shirt. A camera with two exposures, or a grade made
+afterwards, gives the two parts. What is compared are delivered colours in 8-bit RGB, surface by surface."""
+
+import subprocess
+
+import numpy as np
+import pytest
+
+from rushes.exposure_match import filters, plan_match, samples, timeline
+from rushes.timeline import frame_pieces
+
+FPS = 10
+W, H = 160, 90
+FF = ["ffmpeg", "-v", "error", "-threads", "1"]
+BOX = [0.42, 0.2, 0.16, 0.26]
+# Share of the light each surface gives back to the camera, linear. The window is brighter than white.
+LIGHT = dict(
+    window=(1.25, 1.5, 1.6),
+    wall=(0.42, 0.40, 0.37),
+    card=(0.18, 0.18, 0.18),
+    skin=(0.42, 0.25, 0.18),
+    shirt=(0.36, 0.46, 0.62),
+    dark=(0.02, 0.02, 0.025),
+)
+AREA = dict(  # x0, y0, x1, y1 in pixels
+    window=(4, 6, 28, 50),
+    card=(134, 60, 154, 80),
+    skin=(67, 18, 93, 42),
+    shirt=(55, 46, 105, 90),
+    dark=(136, 8, 156, 40),
+)
+NEAR = 6  # 8-bit codes: no channel of any surface may differ more between two matched parts
+
+
+def seen(name, exposure=1.0):
+    """What a camera writes for a surface: the light times the exposure, on the 709 curve, cut off at white."""
+    return 255 * np.clip(1.099 * np.power(np.array(LIGHT[name]) * exposure, 0.45) - 0.099, 0, 1)
+
+
+def room(look):
+    """One frame; ``look(name)`` is the colour of a surface."""
+    rgb = np.empty((H, W, 3))
+    rgb[:] = look("wall")
+    for name, (x0, y0, x1, y1) in AREA.items():
+        rgb[y0:y1, x0:x1] = look(name)
+    return np.clip(np.rint(rgb), 0, 255).astype(np.uint8)
+
+
+def film(first, rest, n=(60, 120)):
+    return np.concatenate([np.repeat(room(look)[None], k, axis=0) for look, k in zip((first, rest), n)])
+
+
+def planned(rgb, mode="auto", limit=0.9, scenes=({"t": 6.0},), box=BOX):
+    faces = [dict(t=i / 5, box=box) for i in range(len(rgb) // 2)] if box else []
+    rows = samples(rgb[::2], faces, 5, 0)
+    return plan_match(rows, mode, 1, limit, 0, FPS, list(scenes)), rows
+
+
+def delivered(rgb, rec, pix="yuv420p"):
+    """The film through the filters of the render, as RGB. Every second sample row and column of chroma is real."""
+    plan = dict(exposure=dict(roles={"main": rec}))
+    chain = filters(timeline(plan, "main", frame_pieces([(0, len(rgb) / FPS)], FPS), FPS), 0, len(rgb))
+    vf = f"scale=out_color_matrix=bt709:out_range=tv,format={pix},setparams=colorspace=bt709:range=tv{chain}"
+    vf += ",scale=in_color_matrix=bt709:in_range=tv:flags=neighbor+accurate_rnd+full_chroma_int,format=rgb24"
+    h, w = rgb.shape[1:3]
+    cmd = [*FF, "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}", "-r", str(FPS), "-i", "-", "-vf", vf]
+    out = subprocess.run([*cmd, "-f", "rawvideo", "-"], input=rgb.tobytes(), capture_output=True, check=True).stdout
+    return np.frombuffer(out, np.uint8).reshape(rgb.shape)
+
+
+def colours(frame):
+    """The middle of each surface."""
+    spots = dict(AREA, wall=(32, 60, 50, 84))
+    return {k: np.median(frame[y0 + 3 : y1 - 3, x0 + 3 : x1 - 3].reshape(-1, 3), axis=0) for k, (x0, y0, x1, y1) in spots.items()}
+
+
+def apart(rgb, a=20, b=150):
+    """The largest difference of a channel per surface between the two parts."""
+    one, two = colours(rgb[a]), colours(rgb[b])
+    return {k: float(abs(one[k] - two[k]).max()) for k in one}
+
+
+def tint(colour):
+    return float(np.ptp(colour))
+
+
+def darker(exposure):
+    return film(lambda s: seen(s, exposure), seen)
+
+
+def graded(gain, tone):
+    """The same recording with another grade on its first part: darker, a little flatter, and a tone."""
+
+    def look(name):
+        x = seen(name) / 255
+        return 255 * np.clip(gain * np.power(x, 1.06) * np.array(tone), 0, 1)
+
+    return film(look, seen)
+
+
+@pytest.mark.parametrize("exposure", [0.7, 0.55, 0.45])
+def test_two_exposures_of_the_same_room_match_surface_by_surface(exposure):
+    rgb = darker(exposure)
+    rec, _ = planned(rgb)
+    out = delivered(rgb, rec)
+    before, after = apart(rgb), apart(out)
+    print(
+        f"\nexposure {exposure}: before {before}\n  after {after}\n  {colours(out[20])}\n  params {rec['stretches'][0]['start']}"
+    )
+    assert before["window"] > 0 and before["skin"] > 20
+    assert max(after[k] for k in ("window", "wall", "card", "skin", "shirt")) <= NEAR
+    assert tint(colours(out[20])["window"]) <= 3
+
+
+@pytest.mark.parametrize("tone", [(1, 1, 1), (0.97, 1.02, 0.98)])
+def test_the_same_scene_in_two_grades_matches_surface_by_surface(tone):
+    rgb = graded(0.72, tone)
+    rec, _ = planned(rgb)
+    out = delivered(rgb, rec)
+    after = apart(out)
+    print(f"\ngrade {tone}: before {apart(rgb)}\n  after {after}\n  {colours(out[20])}\n  params {rec['stretches'][0]['start']}")
+    assert max(after[k] for k in ("window", "wall", "card", "skin", "shirt")) <= NEAR
+    assert tint(colours(out[20])["window"]) <= 3
+
+
+def test_near_white_loses_its_colour_softly_and_the_middle_keeps_it():
+    """Every brightness of one light blue through a lift by 1.4: below ``FADE`` one plain gain, above it a soft way to
+    white, never a step and never a stronger colour again."""
+    n = 220
+    y = np.repeat(np.arange(16, 16 + n), 16)
+    frame = np.r_[np.tile(y, 16), np.full(n * 8 * 8, 140), np.full(n * 8 * 8, 116)].astype(np.uint8)
+    for pix in ("yuv420p", None):
+        vf = filters([(0, 1, (0, 1.0, 0, 0, 1.4, 1.05))], 0, 1, pix)[1:]
+        cmd = [*FF, "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", f"{n * 16}x16", "-i", "-", "-vf", vf]
+        out = subprocess.run([*cmd, "-f", "rawvideo", "-"], input=frame.tobytes(), capture_output=True, check=True).stdout
+        got = np.frombuffer(out, np.uint8).astype(int)
+        luma = got[: n * 16][8::16]
+        u, v = (got[n * 256 + k * n * 64 :][: n * 8][4::8] - 128 for k in (0, 1))
+        light = 1.4 * np.arange(n) / 219
+        plain = light <= 0.89
+        assert abs(luma[plain] - (16 + 219 * light[plain])).max() <= 1
+        assert set(u[plain][1:]) == {17} and set(v[plain][1:]) <= {-17, -16}
+        assert np.diff(luma).min() >= 0 and luma.max() == 235
+        near = np.diff(u[~plain])
+        assert near.max() <= 0 and near.min() >= -4
+        assert set(u[light > 1.05]) == set(v[light > 1.05]) == {0}
+
+
+def test_ten_bit_and_other_layouts_give_the_same_picture():
+    """The table for 10 bit and for full-size colour planes, and the way without a known format, against 8 bit."""
+    rgb = darker(0.55)
+    rec, _ = planned(rgb)
+    plain = delivered(rgb[:2], rec).astype(int)
+    for pix in ("yuv420p10le", "yuv422p", "yuv444p10le"):
+        seen_ = delivered(rgb[:2], rec, pix).astype(int)
+        for name in AREA:
+            assert abs(colours(seen_[1])[name] - colours(plain[1])[name]).max() <= 2
+
+
+def test_skin_and_the_middle_keep_their_colour():
+    rgb = darker(0.55)
+    out = delivered(rgb, planned(rgb)[0])
+    for name in ("skin", "shirt", "wall", "card"):
+        one, two = (c[name] / c[name].sum() for c in (colours(out[20]), colours(out[150])))
+        assert abs(one - two).max() < 0.01, name  # the mix of red, green and blue
+
+
+def test_the_reference_stays_untouched():
+    rgb = darker(0.55)
+    rec, _ = planned(rgb)
+    assert "most recorded seconds" in rec["reference_reason"]
+    assert np.array_equal(
+        delivered(rgb, rec)[60:], delivered(rgb, dict(rec, stretches=[dict(rec["stretches"][-1], src0=0)]))[60:]
+    )
+
+
+def test_the_tint_of_the_room_is_measured_beside_the_window():
+    """A window over half of one side strip, blown out in one part and grey in the other, with the same grey walls: its
+    colour must not read as a tint of the room."""
+
+    def look(window):
+        def of(name):
+            return window if name == "window" else np.array((130, 130, 130.0))
+
+        return of
+
+    rgb = film(look((190, 225, 232)), look((255, 255, 255)))
+    rgb[:, :80, :30] = rgb[:, 20:21, 10:11]
+    rows = planned(rgb)[1]
+    first, last = np.median(rows[2:28], axis=0), np.median(rows[32:88], axis=0)
+    assert abs(first[2:5] - last[2:5]).max() <= 0.5  # brightness and tint of the room
+    assert first[17] < 220 and last[17] > 230 and abs(first[18:20]).max() > 3  # the window by itself
+
+
+def cooler_window(level):
+    """The first part with evening light outside: the window is grey blue there, the room a little darker."""
+
+    def look(name):
+        return np.array(level, float) if name == "window" else seen(name, 0.7)
+
+    return film(look, seen)
+
+
+def test_a_step_that_stays_is_named_with_its_time():
+    from rushes.exposure_match import STEP, step_text
+
+    rec, _ = planned(cooler_window((150, 165, 185)))
+    (step,) = rec["steps"]
+    assert (step["src0"], step["src1"]) == (0, 6.0)
+    assert set(step["differs"]) >= {"window"} and step["differs"]["window"] < -STEP["window"]
+    assert "From 0:00 to 0:06 of the recording the window (or the brightest area) is darker" in step_text(step)
+    for rgb in (darker(0.55), graded(0.72, (0.97, 1.02, 0.98))):
+        assert planned(rgb)[0]["steps"] == []
+    assert planned(cooler_window((150, 165, 185)), mode="off")[0]["steps"] == []  # off is a choice, not a fault
+
+
+def test_the_shorter_side_of_a_step_is_the_one_named():
+    """Here the short part is the reference, because the long one has lost its highlights: the short one is named."""
+    (step,) = planned(cooler_window((130, 145, 160)))[0]["steps"]
+    assert (step["src0"], step["src1"]) == (0, 6.0) and step["differs"]["window"] < 0
+
+
+def test_the_light_step_says_it_and_how_to_leave_the_part_out(tmp_path, ctx_factory, monkeypatch):
+    from rushes.artifacts import read_artifact
+    from rushes.stages.picture import picture
+
+    for rgb, named in ((cooler_window((150, 165, 185)), True), (darker(0.55), False)):
+        faces = [dict(t=i / 5, box=BOX) for i in range(len(rgb) // 2)]
+        track = dict(faces=faces, light=samples(rgb[::2], faces, 5, 0), scenes=[{"t": 6.0}])
+        inputs = dict(ingest=dict(main="x.mp4", duration=18, fps=FPS), analysis=dict(rushes=dict(main=track)))
+        monkeypatch.setattr("rushes.stages.picture.read_artifact", lambda path, name, inputs=inputs: inputs[name])
+        values = {"layout": "single", "fit": "pad", "denoise": "off", "lut": "", "eq": "", "exposure": "match"}
+        ctx = ctx_factory(**{f"picture.{k}": v for k, v in values.items()}, **{"render.width": 64, "render.height": 36})
+        ctx.work.mkdir(parents=True, exist_ok=True)
+        ctx.w("analysis.json").touch()
+        said = []
+        monkeypatch.setattr(ctx.events, "notice", lambda kind, message, said=said, **k: said.append((kind, message, k["fix"])))
+        picture(ctx)
+        steps = read_artifact(ctx.w("picture.json"), "picture")["exposure"]["roles"]["main"]["steps"]
+        assert bool(steps) == bool(said) == named
+        if named:
+            kind, message, fix = said[0]
+            assert kind == "warning" and "From 0:00 to 0:06" in message
+            assert fix.endswith("rushes edits leave-out <take> 0:00-0:06")
+
+
+def test_a_window_without_a_twin_does_not_brighten_the_room():
+    """The window is dark because it is evening outside. The room is matched; it is not pushed until the window is white."""
+    rgb = cooler_window((150, 165, 185))
+    after = apart(delivered(rgb, planned(rgb)[0]))
+    assert max(after[k] for k in ("wall", "card", "skin", "shirt")) <= NEAR
+
+
+def test_plans_from_before_the_white_point_still_render():
+    for old in ((0.5, 1.0, 1, -1), (0.0, 1.0, 0, 0, 1.4)):
+        spans = [(0, 1, old)]
+        assert filters(spans, 0, 1) and filters(spans, 0, 1) == filters([(0, 1, (*old, *(1.0, 1.05)[len(old) - 4 :]))], 0, 1)
+
+
+def test_two_corrections_in_one_graph_keep_their_labels_apart():
+    a, b = (filters([(0, 1, (0, 1.0, 0, 0, 1.4, 1.05))], 0, 1, "yuv420p", name) for name in ("light", "camlight"))
+    graph = f"color=s=64x36:c=gray:r=1:d=1{a}[x];color=s=64x36:c=gray:r=1:d=1{b}[y];[x][y]overlay[v]"
+    subprocess.run([*FF, "-filter_complex", graph, "-map", "[v]", "-frames:v", "1", "-f", "null", "-"], check=True)
+
+
+def test_every_encoder_gets_the_same_corrected_picture():
+    """The correction is part of the picture, before the encoder: a graphics card receives what the processor receives."""
+    from rushes.hardware import ENCODERS, EncoderChoice
+
+    rgb = darker(0.55)
+    rec, _ = planned(rgb)
+    from rushes.render.fastpath import video_graph
+
+    plan = dict(pre=[], width=W, height=H, fit="pad", exposure=dict(roles={"main": rec}))
+    graph = video_graph(frame_pieces([(0, 18)], FPS), FPS, plan, None, None, False)
+    assert "lut2" in graph
+    for accel, codecs in ENCODERS.items():
+        tail = EncoderChoice.delivery(accel, codecs["h264"]).vf_tail if codecs.get("h264") else ()
+        assert all(f.startswith(("format=", "hwupload")) for f in tail), accel  # nothing of ours changes with the card
+
+
+def test_a_place_that_is_black_in_one_part_is_not_measured_in_the_other():
+    """A dark picture on the side strip falls under black in the darker part only. Leaving it out there and not here
+    compared two different walls (found on a full-size picture; the room then looked 23 codes off)."""
+
+    def look(exposure):
+        return lambda name: seen("wall", 0.6 * exposure) if name == "card" else seen(name, exposure)
+
+    rgb = film(look(0.45), look(1.0))
+    rec, rows = planned(rgb)
+    assert rows[10][21] == rows[60][21] == 1.0  # beside the window, both
+    after = apart(delivered(rgb, rec))
+    assert max(after[k] for k in ("window", "wall", "skin", "shirt")) <= NEAR
+
+
+@pytest.mark.parametrize("exposure", [0.7, 0.45])
+def test_a_longer_dark_part_takes_the_bright_one_with_it(exposure):
+    """The dark part is most of the recording, so the bright one comes down: by the exact opposite, not by a curve."""
+    rgb = film(lambda s: seen(s, exposure), seen, (110, 70))
+    rec, _ = planned(rgb, scenes=({"t": 11.0},))
+    after = apart(delivered(rgb, rec), 20, 170)
+    assert max(after[k] for k in ("wall", "card", "skin", "shirt")) <= NEAR
+    assert after["window"] <= 20  # it was blown out: its level comes back, its colour cannot

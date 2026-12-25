@@ -126,21 +126,31 @@ def clip_table(curve: Callable[[np.ndarray, float], np.ndarray], limit: float) -
     return table
 
 
-def headroom(rgb: np.ndarray, y: np.ndarray, box: Sequence[float] | None, table: np.ndarray) -> float:
-    """The largest lift (stops) that clips almost no new pixel of the frame (sky, walls) or of the face."""
-    room = table[np.clip(np.rint(y), 0, 255).astype(np.uint8), rgb.max(axis=2)]
-    areas = [(room, MAX_NEW_CLIP)]
+def _room(room: np.ndarray, share: float, steps: int) -> int:
+    lost = np.cumsum(np.bincount(room.ravel(), minlength=steps + 1))  # lost[k]: pixels that clip at step k + 1
+    return int(np.count_nonzero(lost[:steps] <= share * room.size))
+
+
+def _room_of(rgb: np.ndarray, y: np.ndarray, table: np.ndarray) -> np.ndarray:
+    return table[np.clip(np.rint(y), 0, 255).astype(np.uint8), rgb.max(axis=2)]
+
+
+def face_headroom(rgb: np.ndarray, y: np.ndarray, box: Sequence[float] | None, table: np.ndarray) -> float:
+    """The largest lift (stops) that clips almost no new pixel of the face; all of the table's without one."""
+    steps = int(table.max())
     if box is not None:
         h, w = y.shape
         x, top, bw, bh = (float(v) for v in box)
-        face = room[max(0, round(top * h)) : round((top + bh) * h), max(0, round(x * w)) : round((x + bw) * w)]
-        if face.size:
-            areas.append((face, MAX_NEW_SKIN_CLIP))
-    steps = int(table.max())
-    for area, share in areas:
-        lost = np.cumsum(np.bincount(area.ravel(), minlength=steps + 1))  # lost[k]: pixels that clip at step k + 1
-        steps = min(steps, int(np.count_nonzero(lost[:steps] <= share * area.size)))
+        part = np.s_[max(0, round(top * h)) : round((top + bh) * h), max(0, round(x * w)) : round((x + bw) * w)]
+        if y[part].size:
+            steps = _room(_room_of(rgb[part], y[part], table), MAX_NEW_SKIN_CLIP, steps)
     return round(steps * HEADROOM_STEP, 2)
+
+
+def headroom(rgb: np.ndarray, y: np.ndarray, box: Sequence[float] | None, table: np.ndarray) -> float:
+    """The largest lift (stops) that clips almost no new pixel of the frame (sky, walls) or of the face."""
+    steps = _room(_room_of(rgb, y, table), MAX_NEW_CLIP, int(table.max()))
+    return min(round(steps * HEADROOM_STEP, 2), face_headroom(rgb, y, box, table))
 
 
 def _curve(codes: np.ndarray, stops: float) -> np.ndarray:

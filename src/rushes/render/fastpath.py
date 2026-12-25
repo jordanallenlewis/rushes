@@ -100,7 +100,7 @@ def video_graph(
         cut_chain("0:v", piece_starts(pieces, fps, main_offset), fps, "cut", "m", colour, dissolves, main_tail_clone),
         "[cut]null"
         + "".join("," + x for x in plan["pre"])
-        + exposure_match.filters(exposure_match.timeline(plan, "main", pieces, fps), 0, total)
+        + exposure_match.filters(exposure_match.timeline(plan, "main", pieces, fps), 0, total, "yuv420p")
         + ("," + mv if mv else "")
         + "[in]",
         fit_chain(plan["fit"], W, H),
@@ -118,7 +118,7 @@ def video_graph(
             )
         )
         cam_pre = "".join("," + x for x in plan.get("cam_pre") or [])
-        cam_pre += exposure_match.filters(exposure_match.timeline(plan, "cam", pieces, fps), 0, total)
+        cam_pre += exposure_match.filters(exposure_match.timeline(plan, "cam", pieces, fps), 0, total, "yuv420p", "camlight")
         g.append(f"[camcut]null{cam_pre},scale={cw}:-2:flags=lanczos[cam]")
         g.append(f"[out][cam]overlay={x}:{y}:eof_action=pass[pip]")
         last = "pip"
