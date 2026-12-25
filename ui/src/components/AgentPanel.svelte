@@ -26,7 +26,7 @@
   import { TITLE_MOST, type Decision } from '../lib/storyboard';
   import { autonomy } from '../lib/autonomy.svelte';
   import { startsLower } from '../lib/autonomy-text';
-  import { candidateLabel, consideringLine, decisionQuestion, questionLabel, used, decisionRows, foldRepeats, plain, routineLine, shouldAsk, spoken, unsure, type Answering, option, wording, type Point, type DecisionRow } from '../lib/conversation';
+  import { candidateLabel, consideringLine, decisionQuestion, questionLabel, used, decisionRows, joinRepeats, plain, routineLine, shouldAsk, spoken, unsure, type Answering, option, wording, type Point, type DecisionRow } from '../lib/conversation';
 
   let { s, summary, readOnly = false, onclose, tabbed = false, copilot = $bindable('off'), count = $bindable(0), blocking = $bindable(false) }: {
     s: Session; summary: RunSummary; readOnly?: boolean; onclose?: () => void; tabbed?: boolean; copilot?: CopilotLevel; count?: number; blocking?: boolean;
@@ -132,7 +132,7 @@
   const savedNote = 'Saved as a note. The video has not changed.';
   const rows = $derived<Row[]>([
     ...(finished.length ? [{ key: 'steps', time: r.started ?? 0, kind: 'steps' as const }] : []),
-    ...foldRepeats(decisionRows(a.decisions.filter(d => !decisions.includes(d)))),
+    ...decisionRows(a.decisions.filter(d => !decisions.includes(d))),
     ...Object.entries(closed).filter(([, v]) => v.line).map(([id, v]) => ({ key: 'closed-' + id, time: v.time, kind: 'resolved' as const, text: v.line })),
     ...a.uncertain.filter(u => !questions.includes(u) && !closed[u.id] && used(u)).map(u => ({
       key: 'choice-' + u.id, time: u.t, kind: 'resolved' as const, text: given(u.id) ? savedNote : used(u),
@@ -607,7 +607,7 @@
   {/if}
   {#if app.route.view !== 'run'}{@render current()}{/if}
   <ThreadPanel bind:this={thread} {s} {readOnly} take={s.take} profile={s.profile} active={live || !!s.active} onrun={() => s.refresh()}
-    items={rows} item={row} {timed} {tail} {filled} {matchTake} {examples} answering={target} {question} bind:text={s.draft} bind:blocking bind:waiting onsent={id => { closed[id] ??= { time: Date.now() / 1000, line: '' }; }} />
+    items={rows} join={joinRepeats} item={row} {timed} {tail} {filled} {matchTake} {examples} answering={target} {question} bind:text={s.draft} bind:blocking bind:waiting onsent={id => { closed[id] ??= { time: Date.now() / 1000, line: '' }; }} />
 </aside>
 {#if confirmReject}
   <ConfirmDialog title="Reject {confirmReject.count} {confirmReject.name.toLowerCase()} decisions?" message="This asks the agent to redo all {confirmReject.count} in the next run. You can undo it in Review before saving." confirmLabel="Reject all" cancelLabel="Keep them" destructive onconfirm={() => { const g = confirmReject!; confirmReject = null; rejectGroup(g.id, g.name); }} oncancel={() => (confirmReject = null)} />

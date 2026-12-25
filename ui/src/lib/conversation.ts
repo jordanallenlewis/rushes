@@ -312,16 +312,16 @@ export function decisionRows(decisions: Decided[]): DecisionRow[] {
     ];
   }).sort((a, b) => a.time - b.time);
 }
-/** Two decisions in a row that read the same are one line too: it says what they say, and how often. */
-export function foldRepeats(rows: DecisionRow[]): DecisionRow[] {
-  return rows.reduce<DecisionRow[]>((out, row) => {
-    const last = out.at(-1);
-    const items = last?.kind === 'decision' ? [last.decision] : last?.kind === 'routine' && last.same ? last.items : [];
-    if (row.kind !== 'decision' || !items.length || reads(items[0]) !== reads(row.decision)) return [...out, row];
-    const all = [...items, row.decision];
-    return [...out.slice(0, -1), { key: 'same-' + items[0].id, time: last!.time, kind: 'routine', group: groupDecisions(all)[0], items: all, same: spoken(items[0]).did }];
-  }, []);
+/** Two decisions in a row that read the same are one line too: it says what they say, and how often. `merge` asks it for each
+ *  row that follows another, so that a message between them keeps them apart. Null: two lines. */
+export function joinRepeats<T extends { kind: string }>(last: T | DecisionRow, row: T | DecisionRow): DecisionRow | null {
+  const items = isDecision(last) ? [last.decision] : isRoutine(last) && last.same ? last.items : [];
+  if (!isDecision(row) || !items.length || reads(items[0]) !== reads(row.decision)) return null;
+  const all = [...items, row.decision];
+  return { key: 'same-' + items[0].id, time: (last as DecisionRow).time, kind: 'routine', group: groupDecisions(all)[0], items: all, same: spoken(items[0]).did };
 }
+const isDecision = (row: { kind: string }): row is Extract<DecisionRow, { kind: 'decision' }> => row.kind === 'decision';
+const isRoutine = (row: { kind: string }): row is Extract<DecisionRow, { kind: 'routine' }> => row.kind === 'routine';
 /** What a decision's message reads as. */
 const reads = (d: Decided) => JSON.stringify([spoken(d), d.video_t == null ? null : fmtTime(d.video_t), d.takes?.id]);
 
@@ -336,14 +336,16 @@ export function routineLine(group: Pick<DecisionGroup, 'id' | 'name'>, count: nu
 }
 
 /** Rows from the panel and the thread's messages, oldest first. A row that reads the same as the one before it is left out:
- *  of two that can be undone the newer stays, and once it is undone the older shows again. What the person said always stays. */
-export function merge<T extends { key: string; time: number; text?: string; undo?: boolean }>(items: T[], messages: ThreadMessage[]): ({ key: string; time: number } & ({ item: T; message?: never } | { message: ThreadMessage; item?: never }))[] {
+ *  of two that can be undone the newer stays, and once it is undone the older shows again. What the person said always stays. `join` makes one row of two that follow each other, or says null. */
+export function merge<T extends { key: string; time: number; text?: string; undo?: boolean }>(items: T[], messages: ThreadMessage[], join?: (last: T, row: T) => T | null): ({ key: string; time: number } & ({ item: T; message?: never } | { message: ThreadMessage; item?: never }))[] {
   const turns = messages.map((message) => ({ key: message.id, time: Date.parse(message.at) / 1000 || 0, message, undo: !!message.undoable, text: message.from === 'you' ? undefined : plain(message.text) + (message.status === 'noted' ? ' (not applied)' : '') }));
   const all = [...items.map((item) => ({ key: item.key, time: item.time, item, undo: !!item.undo, text: item.text })), ...turns].sort((a, b) => a.time - b.time);
   const out: typeof all = [];
   for (const row of all) {
     const last = out.at(-1);
-    if (!row.text || row.text !== last?.text) out.push(row);
+    const one = last && 'item' in last && 'item' in row ? join?.(last.item, row.item) : null;
+    if (one) out[out.length - 1] = { key: one.key, time: one.time, item: one, undo: !!one.undo, text: one.text };
+    else if (!row.text || row.text !== last?.text) out.push(row);
     else if (row.undo) out[out.length - 1] = row;
   }
   return out.map(({ text: _, undo: __, ...row }) => row);

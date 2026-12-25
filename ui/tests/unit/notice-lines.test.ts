@@ -45,17 +45,36 @@ describe('notices as messages', () => {
       note(accent('card-3', '#ddd'), { video_t: 12.4, t: 7 }), note(accent('card-4', '#ccc'), { stage: 'shorts', t: 8 }),
     ]);
     expect(rest).toEqual([]);
-    expect(one).toMatchObject({ stages: ['graphics', 'shorts'], times: [12, 75], t: 5 });
+    expect(one).toMatchObject({ stages: ['graphics', 'shorts'], times: [12, 75], t: 8 });
     expect(one.notices).toHaveLength(4);
   });
   const check = (id: string, sentence: string) => ({ id, sentence });
   const first = (jobs: string) => check('first_choice', `The first choice for ${jobs} did not deliver its result.`);
-  const early = note('motion graphics: Cinetic is not ready; rushes tools install best', { stage: 'graphics' });
+  const early = note('graphics: the Cinetic renderer is not ready (x); using the built-in renderer', { stage: 'graphics' });
   const late = note('Cinetic: motion graphics: HyperFrames (failed)', { stage: 'qa' });
+  it('puts a note that comes again under what the person said since', () => {
+    expect(noticeEntries([note('One drawn scene was left out.', { t: 1 }), note('graphics: no LUMEN backdrop (x)', { t: 5 }), note('One drawn scene was left out.', { t: 100 })]).map((e) => e.t)).toEqual([5, 100]);
+  });
+  it('does not warn about a tool before a step knows whether it has work', () => {
+    for (const job of ['motion graphics', 'sound effects', 'voice clean-up', 'skin retouch', 'generated B-roll']) expect(noticeLine(`${job}: Tool is not ready; rushes tools install best`)).toBeNull();
+  });
+  it('says that something is missing when the best tool did the rest, whatever the final check says', () => {
+    const missing = note('Cinetic: motion graphics: Cinetic (1.0) (card-2 did not reach the master); check the card and re-run graphics and render', { stage: 'qa', video_t: 12 });
+    const [entry] = noticeEntries([missing], [first('motion graphics (Cinetic)')]);
+    expect(entry).toMatchObject({ line: 'Some graphics are missing from the video.', times: [12] });
+    expect(noticeLine('Cinetic: motion graphics: Cinetic (left out: chapter: QA removed a blank cue)')).toBe(entry.line);
+    expect(noticeLine('Cinetic: motion graphics: Cinetic and HyperFrames (1.0) (card-1: no Cinetic result)')).toBe('I couldn’t use the best tool for the graphics. Check how they look.');
+    expect(noticeLine('earshot: sound effects: local:earshot (0.1) (no sound returned)')).toMatch(/may sound simpler or be missing/);
+  });
+  it('says a credit line that is too wide once', () => {
+    const credit = note('graphics: credit not shown: the credit line is 2100 px wide');
+    expect(noticeEntries([credit])).toHaveLength(1);
+    expect(noticeEntries([credit], [check('credit_shown', 'Credited footage is on screen without its credit line.')])).toEqual([]);
+  });
   it('leaves out what the final check says, early and late, and says it when the check does not', () => {
     const list = [early, late, note('One drawn scene was left out.')];
     expect(noticeEntries(list)).toHaveLength(2);
-    expect(noticeEntries(list, [first('motion graphics (HyperFrames)')]).map((e) => e.line)).toEqual(['I left out a drawn scene, because I couldn’t draw it.']);
+    expect(noticeEntries([late, note('One drawn scene was left out.')], [first('motion graphics (HyperFrames)')]).map((e) => e.line)).toEqual(['I left out a drawn scene, because I couldn’t draw it.']);
   });
   it('keeps what a listed check does not say: another job, or the name of the feature', () => {
     expect(noticeEntries([early, late], [first('voice clean-up (DeepFilterNet)')])).toHaveLength(1);

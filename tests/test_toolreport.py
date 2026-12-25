@@ -338,6 +338,42 @@ def test_gate_repair_names_the_job_in_the_structured_check():
     assert "deep-filter" in check["fix"] and "voice clean-up" in check["fix"]
 
 
+EXAMPLES = json.loads((Path(__file__).parent / "data" / "notices.json").read_text(encoding="utf-8"))["writers"]
+
+
+@pytest.mark.parametrize(
+    "graphics, delivered, at, says",
+    [
+        # every card by the best tool, one of them is not in the video
+        ([{"id": "card-1", "out0": 2.0}, {"id": "card-2", "out0": 12.5}], ["card-1"], 12.5, "Some graphics are missing"),
+        (
+            [{"id": "card-1", "out0": 2.0}, {"reason": "chapter: QA removed a blank cue", "t": 7.0}],
+            ["card-1"],
+            7.0,
+            "Some graphics",
+        ),
+        ([{"id": "card-1", "engine": "graphics/hyperframes", "out0": 2.0}], ["card-1"], None, "I couldn’t use the best tool"),
+        ([{"id": "card-1", "out0": 3.0}], [], 3.0, "The graphics are missing"),
+    ],
+)
+def test_a_missing_card_is_told_as_missing_and_where(ctx_factory, monkeypatch, graphics, delivered, at, says):
+    from rushes.stages import qa
+
+    ctx = ctx_factory(**{"graphics.enabled": True})
+    ctx._shared["tool_ready"] = ALL
+    cues = [{"engine": "graphics/cinetic", "version": "1.0", **g} for g in graphics if "id" in g]
+    _put(ctx.outdir, "work/graphics.json", {"cues": cues, "skipped": [g for g in graphics if "id" not in g]})
+    _put(ctx.outdir, "out/master.json", {"overlay_ids": delivered})
+    told = []
+    monkeypatch.setattr(ctx.events, "notice", lambda kind, message, **kw: told.append((message, kw.get("video_t"))))
+    r = qa.QARun(ctx=ctx, Q={}, master=ctx.o("master.mp4"), probe={})
+    qa.tools_family(r)
+    ((message, where),) = [x for x in told if "motion graphics" in x[0]]
+    # these very messages are held against their sentences in the studio (ui/tests/unit/notice-lines.test.ts)
+    assert {x["message"]: x["say"] for x in EXAMPLES["stages/qa.py::tools_family"]}[message].startswith(says)
+    assert where == at
+
+
 @pytest.mark.e2e
 def test_sample_gate_and_preflight_are_in_the_run_record(sample_run, monkeypatch):
     from rushes.pipeline import Ctx, run

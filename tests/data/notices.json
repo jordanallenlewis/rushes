@@ -2,12 +2,16 @@
  "writers": {
   "copilot.py::prepare": [
    {
-    "message": "co-pilot: llama-server is not installed",
-    "say": "The AI model isn’t ready, so nobody looked at the edit a second time."
+    "message": "co-pilot: Cannot read bundled skill video-use (RULES.md)",
+    "say": "A file with instructions for the AI model is missing or damaged, so it didn’t look at the edit."
    },
    {
-    "message": "critic: no model is loaded",
-    "say": "The AI model isn’t ready, so nobody looked at the edit a second time."
+    "message": "critic: Stale short form for video-use",
+    "say": "A file with instructions for the AI model is missing or damaged, so it didn’t look at the edit."
+   },
+   {
+    "message": "critic: ffmpeg is not installed",
+    "say": "The AI model didn’t look at the edit, because something it needs is missing."
    }
   ],
   "engines/frames.py::fell_back": [
@@ -247,49 +251,86 @@
   "toolreport.py::preflight": [
    {
     "message": "transcription: the first choice is not ready; rushes tools install best",
-    "say": "I couldn’t use the best tool for reading the words. Check the transcript."
+    "say": null,
+    "why": "it is said before the step knows whether it has work; the final check says what happened"
    },
    {
     "message": "word alignment: the first choice is not ready; rushes tools install best",
-    "say": "I couldn’t use the best tool for timing each word. Check cuts close to a word."
+    "say": null,
+    "why": "it is said before the step knows whether it has work; the final check says what happened"
    },
    {
     "message": "skin retouch: the first choice is not ready; rushes tools install best",
-    "say": "The tool for the skin isn’t ready, so your skin may stay as it is."
+    "say": null,
+    "why": "it is said before the step knows whether it has work; the final check says what happened"
    },
    {
     "message": "motion graphics: the first choice is not ready; rushes tools install best",
-    "say": "I couldn’t use the best tool for the graphics. Check how they look."
+    "say": null,
+    "why": "it is said before the step knows whether it has work; the final check says what happened"
    },
    {
     "message": "sound effects: the first choice is not ready; rushes tools install best",
-    "say": "I couldn’t use the best tool for the sound effects. Check how they sound."
+    "say": null,
+    "why": "it is said before the step knows whether it has work; the final check says what happened"
    },
    {
     "message": "voice clean-up: the first choice is not ready; rushes tools install best",
-    "say": "I couldn’t use the best tool for cleaning up your voice. Check how it sounds."
+    "say": null,
+    "why": "it is said before the step knows whether it has work; the final check says what happened"
    },
    {
     "message": "loudness: the first choice is not ready; rushes tools install best",
-    "say": "I couldn’t use the best tool for setting the volume. Check how loud the video is."
+    "say": null,
+    "why": "it is said before the step knows whether it has work; the final check says what happened"
    },
    {
     "message": "background blur: the first choice is not ready; rushes tools install best",
-    "say": "I couldn’t use the best tool for blurring the background. Check the edges around you."
+    "say": null,
+    "why": "it is said before the step knows whether it has work; the final check says what happened"
    },
    {
     "message": "generated B-roll: the first choice is not ready; rushes tools install best",
-    "say": "The tool for supporting clips isn’t ready, so some of them may be missing."
+    "say": null,
+    "why": "it is said before the step knows whether it has work; the final check says what happened"
    },
    {
     "message": "thumbnails: the first choice is not ready; rushes tools install best",
-    "say": "I couldn’t use the best tool for the thumbnails. Check how they look."
+    "say": "The tool that makes new scenes for thumbnails isn’t ready, so I use pictures from your video."
    }
   ],
   "stages/qa.py::tools_family": [
    {
     "message": "Cinetic: motion graphics: HyperFrames (card-1: no Cinetic result); check the card and re-run graphics and render",
     "say": "I couldn’t use the best tool for the graphics. Check how they look."
+   },
+   {
+    "message": "Cinetic: motion graphics: Cinetic (1.0) (card-2 did not reach the master); check the card and re-run graphics and render",
+    "say": "Some graphics are missing from the video."
+   },
+   {
+    "message": "Cinetic: motion graphics: Cinetic (1.0) (left out: chapter: QA removed a blank cue); check the card and re-run graphics and render",
+    "say": "Some graphics are missing from the video."
+   },
+   {
+    "message": "Cinetic: motion graphics: HyperFrames (1.0) (card-1: no Cinetic result); check the card and re-run graphics and render",
+    "say": "I couldn’t use the best tool for the graphics. Check how they look."
+   },
+   {
+    "message": "Cinetic: motion graphics: not done (card-1 did not reach the master); check the card and re-run graphics and render",
+    "say": "The graphics are missing from the video."
+   },
+   {
+    "message": "Cinetic: motion graphics: Cinetic and HyperFrames (card-1: no Cinetic result; left out: chapter: QA removed a blank cue); check the card and re-run graphics and render",
+    "say": "I couldn’t use the best tool for all the graphics, and some are missing from the video."
+   },
+   {
+    "message": "MediaPipe: skin retouch: MediaPipe (skin unavailable: the model does not open); install rushes[face]",
+    "say": "I smoothed the skin in only part of the video, because the tool for it didn’t always work. Check how your face looks."
+   },
+   {
+    "message": "earshot: sound effects: earshot (0.1) (local:earshot returned silent or invalid audio)",
+    "say": "The best tool didn’t make all the sound effects. Some may sound simpler or be missing."
    },
    {
     "message": "earshot: sound effects: built-in sounds (earshot is not installed); rushes tools install best",
@@ -309,7 +350,7 @@
    },
    {
     "message": "some tool: motion graphics: not done (it gave no result); re-run it",
-    "say": "I couldn’t draw all the graphics. Check which ones are missing."
+    "say": "The graphics are missing from the video."
    },
    {
     "message": "some tool: sound effects: not done (it gave no result); re-run it",

@@ -21,13 +21,19 @@ const JOBS: Record<string, [what: string, look: string, none: string]> = {
   transcription: ['reading the words', 'Check the transcript.', 'I couldn’t read the words, because the tool for it didn’t work.'],
   'word alignment': ['timing each word', 'Check cuts close to a word.', 'I couldn’t time each word exactly. Check cuts close to a word.'],
   'skin retouch': ['the skin', 'Check how your face looks.', SKIN_LEFT],
-  'motion graphics': ['the graphics', 'Check how they look.', 'I couldn’t draw all the graphics. Check which ones are missing.'],
+  'motion graphics': ['the graphics', 'Check how they look.', 'The graphics are missing from the video.'],
   'sound effects': ['the sound effects', 'Check how they sound.', 'I couldn’t add the sound effects.'],
   'voice clean-up': ['cleaning up your voice', 'Check how it sounds.', 'I couldn’t clean up your voice.'],
   loudness: ['setting the volume', 'Check how loud the video is.', 'I couldn’t set the volume with the best tool. Check how loud the video is.'],
   'background blur': ['blurring the background', 'Check the edges around you.', 'I couldn’t blur the background.'],
   'generated B-roll': ['making supporting clips', 'Check those clips.', 'I couldn’t make all the supporting clips you asked for.'],
   thumbnails: ['the thumbnails', 'Check how they look.', 'I couldn’t make a new scene for the thumbnails.'],
+};
+/** What to say when the best tool did a job, but not all of it. */
+const PARTLY: Record<string, string> = {
+  'motion graphics': 'Some graphics are missing from the video.',
+  'skin retouch': 'I smoothed the skin in only part of the video, because the tool for it didn’t always work. Check how your face looks.',
+  'sound effects': 'The best tool didn’t make all the sound effects. Some may sound simpler or be missing.',
 };
 /** What rushes.features calls the parts of a video (`section` or `section.part`), in plain words. */
 const FEATURES: Record<string, string> = {
@@ -105,7 +111,7 @@ const RULES: Rule[] = [
   { on: /^graphics: .+; using the built-in renderer$/, say: () => tool('motion graphics') },
   { on: /^graphics: .+: brand (?:card colour|accent) /, say: 'I didn’t use your brand colour on a card, because its text would be hard to read.' },
   { on: /^graphics: no LUMEN backdrop/, say: 'I couldn’t draw the moving background, so full-screen cards have a plain one.' },
-  { on: /^graphics: credit not shown/, say: 'I left out the credit line, because it is too long for the screen.' },
+  { on: /^graphics: credit not shown/, check: 'credit_shown', say: 'I left out the credit line, because it is too long for the screen.' },
   { on: /^graphics: no end screen: under /, say: 'I left out the end screen, because the video stops too soon after the last word.' },
   { on: /^graphics: no end screen: /, say: 'I left out the end screen, because the video is too short for one.' },
   { on: /^(?:graphics|cards): .+; only the renderer's own settings keep the page off the network$/, say: 'I couldn’t fully close off the internet while drawing the graphics.' },
@@ -134,13 +140,18 @@ const RULES: Rule[] = [
   } },
   { on: /^QA repaired (.+) automatically/, say: (m) => `The final check found a problem with ${and(m[1].split(', ').map((x) => REPAIRED[x] ?? x))}. I repaired it for a second check.` },
   { on: /^expected feature (['"])(.+)\1 (?:was not used in this run|is not a known feature) \(/s, say: (m) => missing(m[2]) },
-  { on: /^(skin retouch): .+ is not ready; /, check: 'first_choice', about: true, say: 'The tool for the skin isn’t ready, so your skin may stay as it is.' }, // nothing else does these two
-  { on: /^(generated B-roll): .+ is not ready; /, check: 'first_choice', about: true, say: 'The tool for supporting clips isn’t ready, so some of them may be missing.' },
-  { on: new RegExp(`^(${Object.keys(JOBS).join('|')}): .+ is not ready; `), check: 'first_choice', about: true, say: (m) => tool(m[1]) },
+  // said before a step knows whether it has work: the final check says what happened, but it does not look at thumbnails
+  { on: /^thumbnails: .+ is not ready; /, say: 'The tool that makes new scenes for thumbnails isn’t ready, so I use pictures from your video.' },
+  { on: new RegExp(`^(?:${Object.keys(JOBS).join('|')}): .+ is not ready; `), say: null },
+  // the best tool did it, but not everywhere: no check says that, so these are never left out
+  { on: /^(Cinetic|MediaPipe|earshot): (motion graphics|skin retouch|sound effects): (?:local:)?\1(?= \(|; |$)/, say: (m) => PARTLY[m[2]] },
+  { on: /^[^:]+: motion graphics: not done/, say: JOBS['motion graphics'][2] },
+  { on: /^[^:]+: motion graphics: .*?(?:\(|; )(?:left out: |[^;]+ did not reach the master)/s, say: 'I couldn’t use the best tool for all the graphics, and some are missing from the video.' },
   { on: new RegExp(`^(?:first_choice: )?[^:]+: (${Object.keys(JOBS).join('|')}): (not done)?`), check: 'first_choice', about: true, say: (m) => (m[2] ? JOBS[m[1]][2] : tool(m[1])) },
 
   // the model
-  { on: /^(?:co-pilot|critic): /, say: 'The AI model isn’t ready, so nobody looked at the edit a second time.' },
+  { on: /^(?:co-pilot|critic): (?:Cannot read bundled skill|Stale short form|Missing source or licence|Empty guidance) /, say: 'A file with instructions for the AI model is missing or damaged, so it didn’t look at the edit.' },
+  { on: /^(?:co-pilot|critic): /, say: 'The AI model didn’t look at the edit, because something it needs is missing.' },
   { on: /^(.+): not done by a model, because .+ What the rules decide stands\./, say: (m) => `The AI model had no room for this job: ${m[1][0].toLowerCase()}${m[1].slice(1)}. I followed fixed rules instead.` },
 
   // which computer does the work
@@ -196,7 +207,8 @@ export interface NoticeEntry { line: string; stages: string[]; times: number[]; 
 /** At most this many messages, the newest. */
 const MOST = 20;
 
-/** The notices as messages: one per sentence, with every step and time it is about, at the place of the first. `checks` are
+/** The notices as messages: one per sentence, with every step and time it is about, at the place of the newest: nothing new
+ *  stands above what the person has said since. `checks` are
  *  what the final check lists with a sentence of its own: a notice that says the same as one of them is not said twice. */
 export function noticeEntries(notices: RunNotice[], checks: Pick<FailedCheck, 'id' | 'sentence'>[] = []): NoticeEntry[] {
   const by = new Map<string, NoticeEntry>();
@@ -204,11 +216,12 @@ export function noticeEntries(notices: RunNotice[], checks: Pick<FailedCheck, 'i
     const { line, check, about } = read(notice.message);
     if (!line || (check && checks.some((c) => c.id === check && c.sentence && (!about || c.sentence.includes(about))))) continue;
     const entry = by.get(line) ?? { line, stages: [], times: [], notices: [], t: notice.t };
+    entry.t = Math.max(entry.t, notice.t);
     by.set(line, entry);
     entry.notices.push(notice);
     if (!entry.stages.includes(notice.stage)) entry.stages.push(notice.stage);
     if (notice.video_t != null && !entry.times.some((t) => fmtTime(t) === fmtTime(notice.video_t!))) entry.times.push(notice.video_t);
   }
   for (const entry of by.values()) entry.times.sort((a, b) => a - b);
-  return [...by.values()].slice(-MOST);
+  return [...by.values()].sort((a, b) => a.t - b.t).slice(-MOST);
 }

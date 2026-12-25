@@ -4336,7 +4336,7 @@ def tools_family(r: QARun) -> None:
     for row in unexpected:
         message = f"{row['best']}: {toolreport.line(row)}"
         r.notices.append(message)
-        ctx.events.notice("warning", message, fix=row["fix"])
+        ctx.events.notice("warning", message, fix=row["fix"], video_t=row.get("at"))
         log(f"qa: {message}")
     if failures or lost:
         jobs = [f"{row['job']} ({row['best']})" for row in failures] + [f"{label} (editing skills)" for label in lost]

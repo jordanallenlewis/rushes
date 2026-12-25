@@ -56,11 +56,12 @@ def test_a_picture_that_is_no_good_twice_means_icons_for_the_whole_scene(take, s
 def test_without_a_service_icons_are_drawn_and_it_says_so(take, monkeypatch):  # noqa: F811
     ctx = take(**{"scenes.style": "ink"})
     told = []
-    monkeypatch.setattr(ctx.events, "notice", lambda kind, message, **kw: told.append(message))
+    monkeypatch.setattr(ctx.events, "notice", lambda kind, message, **kw: told.append((message, kw.get("video_t"))))
     stage.scenes(ctx)
     (scene,) = result(ctx)["scenes"]
     assert scene["style"] == "icons" and "no service that makes pictures is ready" in scene["style_why"]
-    assert len(told) == 1 and "icons" in told[0] and not P.folder(ctx.take).exists()
+    assert len(told) == 1 and "icons" in told[0][0] and told[0][1] == round(scene["f0"] / 30, 3)  # and where
+    assert not P.folder(ctx.take).exists()
 
 
 def test_icons_that_fail_too_are_not_said_to_be_there(take, monkeypatch):  # noqa: F811

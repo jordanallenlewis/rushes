@@ -143,7 +143,6 @@ def scenes(ctx: Ctx) -> None:
 
         look = LOOKS[chosen]
     taken = sorted([t for t, _ in busy(ctx)] + [s.t0 for s in plans])
-    icons_why = ""
     done: list[dict] = []
     for n, s in enumerate(plans):
         part = words[s.i0 : s.i1 + 1]
@@ -164,7 +163,11 @@ def scenes(ctx: Ctx) -> None:
                     log(f"scenes: the scene at {s.t0:.1f} s is drawn with icons: {more['style_why'][:300]}")
             if more["style"] == ICONS:
                 _draw(ctx, (draw.Painter(made.score, *size).frame, f1 - f0), clip, size, fps, (n, len(plans)))
-                icons_why = more.get("style_why") or icons_why  # said once the icons are there
+                if icons_why := more.get("style_why"):  # said once the icons are there
+                    ctx.events.notice(
+                        "notice", f"A scene is drawn with icons, not with made pictures: {icons_why[:200]}", video_t=round(f0 / fps, 3),
+                        fix='Set up an image service (docs/generate.md), or scenes.style = "icons" to keep the icons.',
+                    )  # fmt: skip
         except Exception as e:  # noqa: BLE001 - one scene never costs the edit
             clip.unlink(missing_ok=True)
             skipped.append(about | {"why": str(e)[:400] or type(e).__name__})
@@ -188,11 +191,6 @@ def scenes(ctx: Ctx) -> None:
             }
         )  # fmt: skip
         ctx.events.decided(f"scene at {s.t0:.1f} s", s.why, chosen=id_)
-    if icons_why:
-        ctx.events.notice(
-            "notice", f"A scene is drawn with icons, not with made pictures: {icons_why[:200]}",
-            fix='Set up an image service (docs/generate.md), or scenes.style = "icons" to keep the icons.',
-        )  # fmt: skip
     reason = None if done else "no stretch of the words names enough to draw" if not skipped else "no scene could be drawn"
     _record(ctx, reason, done, skipped, fps=fps, width=size[0], height=size[1], palette=style.palette)
     log(f"scenes: {len(done)} drawn, {len(skipped)} left out")
