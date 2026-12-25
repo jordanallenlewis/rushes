@@ -109,6 +109,10 @@ The picture probe samples the picture under the captions at 320 px wide: the mai
 
 **Scrim over busy detail (`captions.scrim`).** A B-roll clip can carry its own graphics in the caption band (a year counter, a timeline axis, a chart's labels); the caption's glyphs would sit on them. With the optional `captions.scrim = "auto"` a cue whose box holds detail (strong-edge share above `captions.scrim_busy`, 0.12; a speaker's band measures about 0.05) gets a scrim: a soft, rounded, dark box (`captions.scrim_opacity`, 0.55, in `brand.outline_color`) drawn behind the text on its own layer. Back-to-back cues with a scrim share one, so it never blinks between them. The baseline never moves. `"always"` puts it behind every cue, `"off"` never. `placement.cues` records each cue's measured `busy` and its `scrim` opacity, `placement.scrim` the count. Code: `rushes.caption_scrim`.
 
+**Clear of what a data clip draws.** Over a chart or map on a flat ground (declared `kind = "data"`, or full of fine detail) the same three places are tried against what the clip draws as well: bars, areas and coloured curves, in any of its sampled frames; thin gray grid lines do not count. The first place clear of the clip's text and of its drawing is taken (`lifted = "broll_data"`, counted in `placement.data_lifted`); when there is none, the first one clear of its text. A picture without a flat ground (footage, a map that fills the frame) has no free place. This needs the same text reader: without it a title at the top would go unseen, so nothing moves. Code: `rushes.caption_colour`.
+
+**A highlight that can be read.** A gold word on a yellow bar is a yellow patch with a thin dark line round it. So every colour a caption paints words in (the spoken word, marked words) is measured against the picture under the caption: where a word-sized part of it has nearly the same colour (35 % of the part within 0.11 in Oklab, 0.14 on a vivid ground, after the scrim or box behind it), that caption keeps the plain text colour for all its words. Their times stay as they are. `placement.cues` records `highlight = "plain"` and what was measured (`highlight_why`), `placement.highlight_plain` the count. qa gate `caption_legibility` measures the same on the burned captions.
+
 **The text follows the sentence, not the recogniser's guesses.** Before the words become cues:
 
 - **Names** are spelled the way the run shows them (`rushes.vocab`). `transcribe.vocabulary` and `lint.proper` are
@@ -126,7 +130,7 @@ The picture probe samples the picture under the captions at 320 px wide: the mai
   `caption_dropped_words`; `captions.clean_repeats = false` shows every word.
 - **A broken-off word nobody said** is left out whatever the style: the recogniser sometimes writes a stumble ("a fi-
   Fifth") that is not in the sound. It goes only when the letter model of the [word aligner](transcribe.md) hears
-  nothing of it and the sound has no time for it (less than 0.16 s of voice between the words around it). Without the
+  nothing of it and the sound has no time for it (less than 0.12 s of voice between the words around it). Without the
   aligner nothing is known about it and it stays. A real false start stays, or is cut with `cut.false_starts`.
 - **Words of a cut sentence** that the lead or tail of a kept one still holds (`stray_words` in the EDL) are never shown.
 

@@ -169,6 +169,42 @@ def test_a_cue_that_runs_on_over_the_speaker_does_not_go_to_the_top():
     assert "warning" in cues[1]
 
 
+def test_a_caption_over_two_clips_takes_a_place_clear_in_both():
+    two = [{"out0": 10.0, "out1": 11.4}, {"out0": 11.4, "out1": 14.0}]
+    title = [(0.4, 0.1, 0.2, 0.05)]
+
+    def put(first, second, titles=(), spans=two):
+        c = placed(10.4, 12.6)
+        lift_for_text([c], spans, {0: first, 1: second}, lambda a, b: [], CFG, W, H, lambda k: titles if k else first)
+        return c
+
+    low, high = [(0.35, 0.88, 0.3, 0.03)], [(0.35, 0.84, 0.3, 0.03)]
+    c = put(low, high)
+    assert c["slot"] == "lifted" and c["text_overlap"] == 0 and c["box"][1] + c["box"][3] <= 0.84
+    c = put([*LOW, *MIDDLE], low)  # only the top is clear in both
+    assert c["slot"] == "top" and c["text_overlap"] == 0 and "warning" not in c
+    c = put([*LOW, *MIDDLE], low, title)  # and not even that
+    assert c["slot"] == "bottom" and "warning" in c
+    apart = [{"out0": 10.0, "out1": 11.0}, {"out0": 12.0, "out1": 14.0}]  # the speaker shows between them
+    assert put([*LOW, *MIDDLE], low, spans=apart)["slot"] == "bottom"
+
+
+def test_only_a_caption_with_text_under_it_warns():
+    wide = [(0.25, 0.88, 0.06, 0.03), *[(0.25, y / 100, 0.06, 0.03) for y in range(62, 88, 4)], (0.4, 0.1, 0.2, 0.05)]
+    long, short = placed(10.0, 11.0, ("a much longer caption than the other one",)), placed(11.1, 12.0, ("so",))
+    assert choose([long, short], wide)[1] == ["bottom", "bottom"]
+    assert "warning" in long and long["text_overlap"] > 0
+    assert "warning" not in short and short["text_overlap"] == 0
+
+
+def test_a_caption_line_near_the_top_is_never_raised_out_of_the_picture():
+    cfg = CFG | {"position": 0.12, "size": 0.078}
+    c = {"t0": 10.0, "t1": 11.0, "lines": ["in intense rainfall"]}
+    c |= {"baseline": 0.12, "cx": 0.5, "box": cue_box(c, 0.12, cfg, W, H)}
+    lift_for_text([c], SPAN, {0: [(0.35, 0.09, 0.3, 0.03)]}, lambda a, b: [], cfg, W, H, lambda k: [])
+    assert c["baseline"] == 0.12 and c["slot"] == "bottom" and "warning" in c
+
+
 def test_the_band_check_accepts_the_top_slot_and_nothing_else_up_there():
     from rushes.caption_band import band_for
 
@@ -214,6 +250,9 @@ def test_text_is_read_as_high_as_a_caption_can_be_lifted(tmp_path):
     c = {"t0": 10.2, "t1": 11.4, "lines": ["in intense rainfall", "and in the heat"]}
     c |= {"baseline": 0.8, "cx": 0.5, "box": cue_box(c, 0.8, cfg, W, H)}
     span = drawn_clip(tmp_path / "clip.mp4", (0.56, 0.75))  # the lifted rows end up on the upper line
+    lower = dict(c)
+    _lift_for_broll_text([lower], [span], [], None, cfg, W, H, top_margin=0.1)  # a platform's buttons over the top edge
+    assert lower["slot"] == "top" and lower["box"][1] >= 0.1 - 1e-6
     _lift_for_broll_text([c], [span], [], None, cfg, W, H)
     assert c["slot"] == "top" and lowest_unread(cfg) < 0.5
     assert lowest_unread(CFG | {"position": 0.95, "size": 0.03}) == 0.6

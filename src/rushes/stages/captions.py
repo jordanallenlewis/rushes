@@ -25,15 +25,19 @@ Invariants:
 from __future__ import annotations
 
 import colorsys
+import functools
 import json
 import math
 import re
+import subprocess
 from collections import Counter
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import asdict, dataclass, replace
 from fractions import Fraction
 from pathlib import Path
+from typing import Any
 
+import numpy as np
 import pysubs2
 
 from .. import caption_scrim as scrim_mod
@@ -43,6 +47,7 @@ from .. import trims as trims_mod
 from ..artifacts import read_artifact, schema_id, write_artifact
 from ..cache import read_text_shared
 from ..caption_band import band_for, emphasis_cfg, resolve, vertical_limit
+from ..caption_colour import DRAWN_WIDTH, drawn_part, oklab, rgb_of
 from ..captions_place import BOX_PAD, HALO_BLUR, HALO_OUTLINE, cue_box, intersection, place_cues, text_measurer
 from ..contract import RushesError
 from ..fonts import BOLD, REGULAR
@@ -746,7 +751,7 @@ _BARE_END = re.compile(_TERMINAL + "$")
 _SENTENCE_END = re.compile(
     _TERMINAL + r"""["'\N{RIGHT SINGLE QUOTATION MARK}\N{RIGHT DOUBLE QUOTATION MARK}»›)\]}>」』】〕〉》]*$"""
 )
-# Word times sit on whole milliseconds, and a piece shifted by a frame can round each of them again: the time between
+# A take's word times sit on whole milliseconds, and a piece shifted by a frame can round each of them again: the time between
 # two words then changes by up to 1 ms (#961). Every grouping limit allows for that, always in the same direction, so a
 # time that meets a limit exactly (a 0.5 s pause, a 1.2 s gap, half a frame) is decided the same way before and after.
 EPS_T = 0.0015
@@ -1944,16 +1949,8 @@ def relative_luminance(hexs: str) -> float:
 
 
 def _oklab(hexs: str) -> tuple[float, float, float]:
-    r, g, b = (scrim_mod._lum(int(hexs.lstrip("#")[i : i + 2], 16)) for i in (0, 2, 4))
-    l, m, s = (
-        (x * r + y * g + z * b) ** (1 / 3)
-        for x, y, z in ((0.41222, 0.53633, 0.05145), (0.2119, 0.6807, 0.1074), (0.0883, 0.28172, 0.62998))
-    )
-    return (
-        0.21045 * l + 0.79362 * m - 0.00407 * s,
-        1.978 * l - 2.42859 * m + 0.45059 * s,
-        0.0259 * l + 0.78277 * m - 0.80868 * s,
-    )
+    l, a, b = (float(v) for v in oklab(rgb_of(hexs)))
+    return l, a, b
 
 
 def active_colour(brand: dict) -> str:
@@ -1989,6 +1986,44 @@ def keyword_tint(active_hex: str) -> str:
     hue, light, sat = colorsys.rgb_to_hls(r, g, b)
     r, g, b = colorsys.hls_to_rgb((hue + 0.5) % 1.0, min(max(light, 0.75), 0.85), sat if sat > 0.2 else 0.6)
     return "#" + "".join(f"{round(v * 255):02X}" for v in (r, g, b))
+
+
+def mark_colour(C: dict, B: dict) -> str:
+    """The colour of the marked words (``accent_numbers`` / ``accent_words``). Beside a word that lights up as it is
+    spoken they take a second colour, so the spoken one stays the one that stands out."""
+    accent = B.get("accent_color") or EMPHASIS_ACCENT
+    return str(C.get("keyword_colour") or keyword_tint(accent)) if highlight_mode(C) == "both" else accent
+
+
+def word_colours(C: dict, B: dict, marked: bool) -> list[str]:
+    """The colours, other than the plain text colour, that a caption paints words in; ``marked``: it holds marked words."""
+    mode = highlight_mode(C)
+    lit = [active_colour(B)] if mode in ("spoken", "both") and str(C.get("show") or "cue") != "word" else []
+    return lit + ([mark_colour(C, B)] if marked and mode in ("keywords", "both") else [])
+
+
+def word_look(C: dict, B: dict, H: int) -> scrim_mod.WordLook:
+    """How the coloured words are drawn on a picture ``H`` px high, for `scrim_mod.WordLook.fault`."""
+    box = float(C.get("box", 0.0) or 0.0)
+    crisp = float(C.get("outline", 0)) * float(C["size"]) * H >= 1 and box <= 0
+    return scrim_mod.WordLook(float(C["size"]), B.get("outline_color") or "#101010", crisp, box)
+
+
+def plain_words(p: dict, colours: list[str], look: scrim_mod.WordLook, activity: Callable | None, limits: tuple) -> dict | None:
+    """Why this placed caption keeps the plain text colour for every word: what one of its ``colours`` measured on the
+    picture under it (`scrim_mod.WordLook.fault`, ``limits``: busy share and least contrast), or None when all read."""
+    frame_at = getattr(activity, "frame_at", None)
+    pictures = getattr(frame_at, "colour", None)
+    if frame_at is None or pictures is None:
+        return None
+    for t in scrim_mod.sample_times(float(p["t0"]), float(p["t1"]), getattr(activity, "spans", ())) if colours else ():
+        gray, rgb = frame_at(t), pictures(t)
+        if gray is None or rgb is None:
+            continue
+        for colour in colours:
+            if fault := look.fault(gray, rgb, p, colour, scrim_mod.scrim_at(p, t), *limits):
+                return fault
+    return None
 
 
 def build_subs(
@@ -2087,11 +2122,8 @@ def build_subs(
     ass_c = lambda h: f"&H00{h[4:6]}{h[2:4]}{h[0:2]}&"  # noqa: E731  (ASS colours are BGR)
     mode = highlight_mode(C)
     still = mode in ("keywords", "none")  # the line does not change while it is spoken
-    mark_hex = B.get("accent_color") or EMPHASIS_ACCENT
     acc_ass = ass_c(active_colour(B).lstrip("#"))
-    mark_ass = ass_c(mark_hex.lstrip("#"))
-    if mode == "both":  # keywords take a second colour so the active word stays the one that stands out
-        mark_ass = ass_c((C.get("keyword_colour") or keyword_tint(mark_hex)).lstrip("#"))
+    mark_ass = ass_c(mark_colour(C, B).lstrip("#"))
     txt_ass = ass_c((B.get("text_color") or "#FFFFFF").lstrip("#"))
     esc = lambda s: s.replace("{", "(").replace("}", ")").replace("\\", "/")
     scrim = lambda k: float((placed[k].get("scrim") or 0.0) if placed and k < len(placed) else 0.0)  # noqa: E731
@@ -2129,7 +2161,9 @@ def build_subs(
                     f"\\1c{ass_c(scrim_ass)}\\1a{alpha}{fad}\\p1}}{shape}",
                 )
             )
-        marks = accent_marks([x for ln in lines for x in ln], C) if mode in ("keywords", "both") else set()
+        plain = bool(placed) and placed[ci].get("highlight") == "plain"  # its colours would melt into the picture (#998)
+        lit_ass = txt_ass if plain else acc_ass
+        marks = accent_marks([x for ln in lines for x in ln], C) if mode in ("keywords", "both") and not plain else set()
         if still and not word_mode:
             if marks:
                 rows, k = [], 0
@@ -2207,7 +2241,7 @@ def build_subs(
                 for x in ln:
                     # colour only, same weight: a bold active word is wider and reflows the centred line (jitter);
                     # a keyword that is also the active word shows the active colour
-                    tint = acc_ass if tied.get(k, k) == i else mark_ass if k in marks else None
+                    tint = lit_ass if tied.get(k, k) == i else mark_ass if k in marks else None
                     seg.append(f"{{\\1c{tint}}}{esc(x[2])}{{\\1c{txt_ass}}}" if tint else esc(x[2]))
                     k += 1
                 # libass rounds each colour run separately. Isolate every space with the unused
@@ -2445,9 +2479,10 @@ def faces_in_output(
     return {"samples": sorted(out, key=lambda x: x["t"])}
 
 
-def picture_frames(ctx: Ctx, cues: list[dict], pieces: list, bspans: list[dict]):  # noqa: ANN202
+def picture_frames(ctx: Ctx, cues: list[dict], pieces: list, bspans: list[dict], colour: bool = False):  # noqa: ANN202
     """``frame_at(t)`` over the picture under the captions at every ``caption_scrim.sample_times`` of ``cues`` (a
-    B-roll span's rendered clip while one shows, else the main rush), or None without any picture."""
+    B-roll span's rendered clip while one shows, else the main rush), or None without any picture. ``colour``: also
+    ``frame_at.colour(t)``, the same picture in colour."""
     from ..media import probe, video_stream  # noqa: PLC0415
 
     rush, to_rush = None, lambda t: None  # noqa: E731
@@ -2463,17 +2498,17 @@ def picture_frames(ctx: Ctx, cues: list[dict], pieces: list, bspans: list[dict])
     if rush is None and not any(b.get("clip") for b in bspans):
         return None
     try:
-        return scrim_mod.picture_sampler(times, bspans, rush, to_rush, PROBE_FPS, PROBE_WIDTH)
+        return scrim_mod.picture_sampler(times, bspans, rush, to_rush, PROBE_FPS, PROBE_WIDTH, colour)
     except (RushesError, OSError, ValueError, KeyError) as e:
         log(f"captions: no picture probe ({e}); placement uses faces and overlays only")
         return None
 
 
-def _probe(ctx: Ctx, cues: list[dict], pieces: list, bspans: list[dict] | None = None):  # noqa: ANN202
+def _probe(ctx: Ctx, cues: list[dict], pieces: list, bspans: list[dict] | None = None, colour: bool = False):  # noqa: ANN202
     """``activity`` over the picture under the captions (busy detail and brightness behind each cue: the B-roll clip
     while one shows, else the base picture) or None without a picture."""
     bspans = bspans or []
-    frame_at = picture_frames(ctx, cues, pieces, bspans)
+    frame_at = picture_frames(ctx, cues, pieces, bspans, colour)
     if frame_at is None:
         return None
     return scrim_mod.composite_activity(frame_at, [(float(b["out0"]), float(b["out1"])) for b in bspans])
@@ -2496,6 +2531,33 @@ def _read_broll_text(bspans: list[dict], C: dict | None = None) -> tuple[dict | 
 
     text = span_text(bspans, frame_reader(), ocr, lowest_unread(C or {}))
     return text, unique(n for row in rows for n in names_in(row))
+
+
+def _drawn_in(bspans: list[dict]) -> Callable[[int], Any]:
+    """``drawn(k)``: what the ``k``-th B-roll clip draws on its flat ground (`caption_colour.drawn_part`), read once and
+    only when asked; None for a clip that is no data clip (a chart, a map: declared so, or full of fine detail)."""
+    from ..broll import DATA_DETAIL, detail  # noqa: PLC0415
+    from ..broll_text import sample_offsets  # noqa: PLC0415
+
+    @functools.cache
+    def drawn(k: int) -> Any:
+        s = bspans[k]
+        clip = Path(str(s.get("clip") or ""))
+        if not s.get("clip") or not clip.is_file():
+            return None
+        want = {round(t * scrim_mod.CLIP_FPS) for t in sample_offsets(float(s["out1"]) - float(s["out0"]))}
+        try:
+            got = scrim_mod._decode(clip, scrim_mod.CLIP_FPS, DRAWN_WIDTH, want, "rgb24")
+        except (RushesError, OSError, ValueError, subprocess.SubprocessError) as e:
+            log(f"captions: {clip.name} could not be read for what it draws ({e})")
+            return None
+        frames = [got[i] for i in sorted(got)]
+        data = s.get("kind") == "data" or s.get("ease") == "smooth"  # rushes.broll.insert_cfg
+        if not frames or not (data or detail(np.stack([f @ scrim_mod.LUMA for f in frames])) >= DATA_DETAIL):
+            return None
+        return drawn_part(frames)
+
+    return drawn
 
 
 def _lift_for_broll_text(
@@ -2530,16 +2592,17 @@ def _lift_for_broll_text(
         return span_text([bspans[k]], frame_reader(), ocr_boxes, 0.0).get(0, [])
 
     margin = max(TOP_MARGIN, top_margin)
-    n = lift_for_text(placed, bspans, text, lambda t0, t1: _overlay_boxes(ovs, t0, t1), C, W, H, whole, margin)
+    drawn = _drawn_in(bspans)
+    n = lift_for_text(placed, bspans, text, lambda t0, t1: _overlay_boxes(ovs, t0, t1), C, W, H, whole, margin, drawn)
     for p in placed:
-        if p.get("lifted") == "broll_text" and activity is not None:
+        if p.get("lifted") and activity is not None:
             info = activity(float(p["t0"]), float(p["t1"]), p["box"])
             luma = info.get("luma")
             p.update(luma=luma, busy=info.get("busy"))
             p["style"] = "halo" if luma is not None and luma > float(C.get("halo_above", 150)) else "plain"
     if n:
         top = sum(p.get("slot") == "top" for p in placed)
-        log(f"captions: {n} cues raised clear of text inside the B-roll" + (f", {top} of them to the top" if top else ""))
+        log(f"captions: {n} cues raised clear of what the B-roll shows" + (f", {top} of them to the top" if top else ""))
     return "tesseract"
 
 
@@ -2795,7 +2858,7 @@ def _emphasis_captions(
     key_values=lambda ctx, values: {**names_key(ctx, values), "keep": sorted(ctx.edits().get("keep") or [])},
     reads=[
         *("captions", "transcribe.language", "brand_values", "render.width", "render.height", "platforms"),
-        *("transcribe.vocabulary", "lint.proper", *NAME_KEYS),
+        *("transcribe.vocabulary", "lint.proper", "qa.caption_legible_contrast", *NAME_KEYS),
     ],
     inputs=_inputs,
     outputs=["work/words_out.json", "work/captions.ass"],
@@ -2925,7 +2988,9 @@ def captions(ctx: Ctx) -> None:
     ovs = overlays_mod.floating(overlays_mod.load(ctx))  # a B-roll (base layer) is picture, not a box to avoid
     place = str(C.get("place", "band"))
     auto = place in ("auto", "band")  # band: one fixed baseline, only the style follows the picture
-    activity = _probe(ctx, cue_list, pieces, bspans) if auto and cue_list else None
+    marked = [bool(accent_marks([x for x in c], C)) for c in shown]
+    paints = [word_colours(C, cfg["brand"], m) for m in marked]
+    activity = _probe(ctx, cue_list, pieces, bspans, any(paints)) if auto and cue_list else None
     lay = load_layout(ctx)
     pinned = [(float(b["out0"]), float(b["out1"])) for b in bspans]  # the B-roll is the content: captions stay low
     segs = load_segments(ctx)  # the base picture's camera moves: faces sit where the moved frame shows them
@@ -2958,6 +3023,15 @@ def captions(ctx: Ctx) -> None:
                 p["scrim_t0"], p["scrim_t1"] = round(w0, 4), round(w1, 4)
                 lead, tail = _span_fades(bspans, w0, w1)
                 p["scrim_fade"] = [lead, tail]
+    look, limits = (
+        word_look(C, cfg["brand"], H),
+        (limit_, float(ctx.p("qa.caption_legible_contrast", scrim_mod.LEGIBLE_CONTRAST))),
+    )
+    for p, colours in zip(placed or [], paints):  # a word in the colour of the picture under it stays plain (#998)
+        if fault := plain_words(p, colours, look, activity, limits):
+            p["highlight"], p["highlight_why"] = "plain", fault
+    if n_plain := sum(p.get("highlight") == "plain" for p in placed or []):
+        log(f"captions: {n_plain} cues keep the plain colour, their highlight is too close to the picture under it")
     subs = build_subs(chunks, cfg, W, H, placed, rules, runtime, pictures=pictures)
     aside = step_aside(subs, spans, frs, _large_words(ctx), fps)
     subs.save(str(ctx.w("captions.ass")))
@@ -3034,6 +3108,8 @@ def captions(ctx: Ctx) -> None:
                 "no_luma_probe": sum(1 for p in placed or [] if p.get("luma") is None),  # halo could not be decided
                 "text_probe": text_probe,  # how text inside the B-roll was read (broll_text), or "none"
                 "text_lifted": sum(1 for p in placed or [] if p.get("lifted") == "broll_text"),
+                "data_lifted": sum(1 for p in placed or [] if p.get("lifted") == "broll_data"),
+                "highlight_plain": n_plain,  # cues whose coloured words would have melted into the picture
                 "warnings": [p["warning"] for p in placed or [] if p.get("warning")],
                 "cues": [
                     {"t0": p["t0"], "t1": p["t1"], "baseline": p["baseline"], "style": p["style"], "box": list(p["box"])}
@@ -3044,6 +3120,7 @@ def captions(ctx: Ctx) -> None:
                     | ({"scrim": p["scrim"]} if p.get("scrim") else {})
                     | ({"lifted": p["lifted"]} if p.get("lifted") else {})
                     | _slot(p, C, unread)
+                    | ({"highlight": "plain", "highlight_why": p["highlight_why"]} if p.get("highlight") else {})
                     | ({"text_overlap": p["text_overlap"]} if p.get("text_overlap") is not None else {})
                     | ({"scrim_t0": p["scrim_t0"], "scrim_t1": p["scrim_t1"]} if p.get("scrim_t0") is not None else {})
                     for p in placed or []
