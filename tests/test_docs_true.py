@@ -117,6 +117,8 @@ def found(text: str, name: str = "docs/how-to/made-up.md") -> list[str]:
         ("**`hardware.quality`** is 35 by default.", "1 default"),
         ("> `hardware.quality` is 35\n> by default.", "1 default"),
         ("`hardware.quality` defaults to 35.", "1 default"),
+        ("`cut.max_pause`, 1.5 by default, is the wait.", "1 default"),
+        ("`cut.max_pause` = 1.5 (default)", "1 default"),
         ("`hardware.quality` (35 by default)", "1 default"),
         ("The default of `hardware.quality` is 35.", "1 default"),
         ("`cut.max_pause` (Default 5.9)", "1 default"),
@@ -167,6 +169,7 @@ def test_a_wrong_page_is_found(text, kind):
         "[a](<../README.md>)",
         "`cut.max_pause` is the wait (default 900 ms). `picture.exposure` is on by default. `hardware.codec` is `h264` by default.",
         "`hardware.quality` sets the quality. The number of tries (default 3) is fixed. The font size default is 12.",
+        "`moves.close_up` is off by default.",
         "The list `a` holds a[0][1] and x[1][2].",
         "[the start](../README.md), [a part](../README.md#often-needed), [outside](https://example.com/gone)",
     ],
@@ -280,13 +283,16 @@ def test_every_place_says_beta():
     }
     for name, words in says.items():
         text = (ROOT / name).read_text("utf-8")
-        assert words in text and not re.search(r"pre-?alpha", text, re.I), name
+        assert words in text, name
+    held = [n for n in dc.page_names(ROOT) if dc._page(ROOT, n).held]
+    for name in {*says, *held}:
+        assert not re.search(r"pre-?alpha", (ROOT / name).read_text("utf-8"), re.I), name
 
 
 # What a guide says that a change of a setting makes again, in the words it uses for the steps.
 SAID = {
     "docs/how-to/captions.md": {
-        "captions": "the captions", "broll": "extra footage", "cards": "source cards", "camoverlay": "the camera in the corner",
+        "captions": "run again: - the captions,", "broll": "extra footage", "cards": "source cards", "camoverlay": "the camera in the corner",
         "graphics": "in the corner, cards,", "layout": "the layout", "moves": "the camera moves", "matte": "the cut-out", "skin": "the skin",
         "bokeh": "the background blur", "spokentype": "large words", "sfx": "the sound effects", "chapterstrip": "the chapter strip", "scenes": "drawn scenes", "render": "the last render",
         "qa": "the check", "shorts": "Shorts", "package": "title text", "thumbnails": "thumbnails",
@@ -322,7 +328,7 @@ def test_no_page_promises_what_the_network_table_denies():
     """SECURITY.md lists what can use the network. A sentence that says nothing ever does is wrong."""
     absolute = re.compile(
         r"(everything|all of it) stays on (your|this|the) (machine|computer)|nothing (ever )?leaves (your|this|the) (machine|computer)"
-        r"|(is|are) never uploaded|never leaves? your|`rushes run`[^.]{0,20} never (\w+ or )?downloads?"
+        r"|(is|are) never uploaded|never leaves? (your|this|the) (machine|computer)|`rushes run`[^.]{0,20} never (\w+ or )?downloads?"
         r"|`rushes run` downloads (no model|nothing)|no cloud upload",
         re.I,
     )

@@ -203,7 +203,8 @@ They appear in the review pack's `sound` section and in the agent-mind events:
 
 To change a choice, set a profile key: from the command line with `--set`, or from an agent or the GUI (every `sound.*`
 key except `sound.library` and `sound.sfx_source` is in the safe-set allowlist). Only `audio` and `sfx` read these keys (and the cut,
-when it is laid on the music), so a swap re-runs audio, sfx, render and what follows the master, never a picture stage.
+when it is laid on the music), so a swap re-runs audio, sfx, render and what follows the master, and a picture stage only when
+the cut comes out different.
 
 Feedback on the review pack works too: `reject` on a `sfx:` id adds it to `sound.sfx_mute`, on `music:` sets
 `sound.music = "none"`, on `ambience:` sets `sound.ambience = "none"` (docs/how-to/feedback.md). Feedback writes the

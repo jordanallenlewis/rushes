@@ -39,7 +39,7 @@ Being honest about this is the point of the page.
 ## What Rushes is for
 
 - **One profile per video type**, a text file you can version, share and re-run. Change one key and only the stages
-  that read it run again.
+  that read it, and those that use their results, run again.
 - **Deterministic first.** Cuts, retake detection, captions, loudness and QA gates are code; a language model is
   optional and only proposes, and code validates.
 - **Quality gates before anything ships:** loudness, true peak, A/V sync, black frames, leftover pauses, caption reading

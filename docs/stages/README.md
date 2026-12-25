@@ -130,8 +130,8 @@ A file named `edits.json` in the take folder lets a human or an agent override d
 - `cards`: adds explicit source phrase/URL mappings or vetoes one reviewed source card (read by `cards`).
 
 Sentence ids are the numbers in `work/transcript.txt` and `work/sentences.json`. The file can hold more than these four:
-[every kind of edit](../reference/edits.md) lists them all with the steps each one makes again. A stage runs again only
-when a part of the file that it reads has changed.
+[every kind of edit](../reference/edits.md) lists them all with the steps each one makes again. A stage runs again
+when a part of the file that it reads has changed, or the result of a stage before it.
 
 ## Updating tools
 

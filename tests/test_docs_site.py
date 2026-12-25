@@ -110,6 +110,9 @@ def test_code_is_readable(site, theme):
         if contrast(ink, ground) < 4.5:
             weak[kind] = f"#{ink} on #{ground}: {contrast(ink, ground):.2f}"
     assert weak == {}
+    for sel, x in style:  # code without a colour of its own takes the ink of the page
+        if re.search(r"\bcode\b|\bpre\b", sel) and not re.search(r"\.code \.", sel):
+            assert not re.search(r"(?<![-\w])color:", x), sel
     for ink in ("text", "muted", "link"):
         for ground in ("bg", "panel", "mark"):
             assert contrast(named[ink], named[ground]) >= 4.5, (ink, ground)

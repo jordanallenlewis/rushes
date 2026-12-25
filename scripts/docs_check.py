@@ -901,6 +901,7 @@ _STATED = tuple(
         rf"{_KEY}[^`|]{{0,160}}?\b(?:The\s+|the\s+|[,;(]\s*)default\s+is\s+{_VALUE}",  # `key` ... The default is 5
         rf"{_KEY}\s+is\s+{_VALUE}(?:\s+[a-z]+)?\s+by\s+default",  # `key` is 5 seconds by default
         rf"{_KEY}\s+defaults\s+to\s+{_VALUE}",
+        rf"{_KEY}\s*(?:=|,|is)\s*{_VALUE}(?:\s+[a-z]+)?\s+(?:by\s+default|\(default\))",
         rf"{_KEY}\s+\({_VALUE}(?:\s+[a-z]+)?\s+by\s+default",
         rf"\b[Bb]y\s+default,?\s+{_KEY}\s+is\s+{_VALUE}",
         rf"\bdefault\s+(?:of|for)\s+{_KEY}\s+is\s+{_VALUE}",
@@ -939,6 +940,8 @@ def check_told_defaults(page: Page, root: Path) -> Iterator[Finding]:
             held = [
                 v.get(key) for name, v in _styles().items() if name == "base" or re.search(rf"(?<![\w-]){name}(?![\w-])", around)
             ]
+            if m["said"] in ("on", "off") and any(isinstance(v, (int, float)) and not isinstance(v, bool) for v in held):
+                continue  # which number is "off" stands in the page
             if m["said"] in ("on", "off"):  # in words: "auto" is on, "off" and none are off
                 held = [v if isinstance(v, bool) else v not in ("off", "none", "", 0, None) for v in held]
             if not any(_same(form, v) for form in _forms(said, (m["unit"] or "").strip()) for v in held):
