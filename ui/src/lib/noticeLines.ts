@@ -86,7 +86,9 @@ const RULES: Rule[] = [
   { on: /^The light in this recording was measured by an older Rushes/, say: 'I didn’t even out dark and bright parts, because the light was measured by an older version.' },
   { on: /^matte: piece \S+ had a dropout on frame/, say: null }, // put back already
   { on: /^matte.*: fp16 /, say: null }, // done again more exactly: the picture is right
-  { on: /^Running the matte locally on .+ is ([\d.]+) (min|hours)\./, say: (m) => `This computer cuts you out of the background itself. That takes about ${m[2] === 'min' ? many(m[1], 'minute') : many(m[1], 'hour')}.` },
+  // the time in the text is the processor's, whatever does the work
+  { on: /^Running the matte locally on cpu\. .+? is ([\d.]+) (min|hours)\./, say: (m) => `This computer cuts you out of the background itself. That takes about ${m[2] === 'min' ? many(m[1], 'minute') : many(m[1], 'hour')}.` },
+  { on: /^Running the matte locally on /, say: 'This computer cuts you out of the background itself.' },
   { on: /^matte on the remote GPU/, say: 'Cutting you out of the background takes longer, because the other computer is short of graphics memory.' },
 
   // the words

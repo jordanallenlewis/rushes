@@ -647,6 +647,10 @@
    {
     "message": "Running the matte locally on cpu. Estimated CPU time for 9000 frames at 0.17 frames/s is 14.7 hours. The worker was not used: it did not answer",
     "say": "This computer cuts you out of the background itself. That takes about 14.7 hours."
+   },
+   {
+    "message": "Running the matte locally on cuda. Estimated CPU time for 9000 frames at 0.17 frames/s is 14.7 hours. The worker was not used: it did not answer",
+    "say": "This computer cuts you out of the background itself."
    }
   ],
   "stages/matte.py::matte.report_dropouts": [
