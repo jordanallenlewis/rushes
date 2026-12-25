@@ -21,10 +21,13 @@ export interface State {
 }
 
 const RUN = '#/take/sample-take/talking-head';
+/** The inspector is open: a window with little room (or large text) waits for somebody to ask for it. */
+const inspect = async (page: Page) => { const show = page.getByRole('button', { name: 'Show the inspector' }); await page.locator('.toolbar .insp-toggle').waitFor(); if (await show.isVisible()) await show.click(); };
 const auth = { Authorization: 'Bearer e2e' };
 const button = (page: Page, name: string | RegExp, exact = true) => page.getByRole('button', { name, exact }).first();
 const more = (page: Page) => button(page, 'More: cancel run, output folder, shortcuts').click();
 const hub = (page: Page, data: Record<string, unknown>) => page.request.post('/__mock/hub', { data, headers: auth });
+const mock = (page: Page, what: string, data: unknown) => page.request.post(`/mock/${what}`, { data, headers: auth });
 const envelope = (data: unknown, ok = true) => ({ rushes_json: 1, command: 'x', ok, data, error: null, warnings: [] });
 
 async function runAgain(page: Page) {
@@ -33,10 +36,16 @@ async function runAgain(page: Page) {
   await page.getByRole('alertdialog').getByRole('button', { name: 'Run again' }).click();
 }
 
+/** A server that can do more or less than the mock does by itself. */
+const can = (what: Record<string, boolean>) => (page: Page) => page.route('**/api/contract', async (r) => {
+  const got = await (await r.fetch()).json();
+  Object.assign(got.data.serve.capabilities, what);
+  await r.fulfill({ json: got });
+});
 /** The storyboard's own answers: the mock server has none. Its pictures and sound come from the fixture take. */
 const boards = JSON.parse(readFileSync(new URL('../../../tests/data/storyboard-edits.json', import.meta.url), 'utf8'));
 const talked = JSON.parse(readFileSync(new URL('../../../tests/data/storyboard-strategy.json', import.meta.url), 'utf8'));
-const board = (o: { talk?: boolean; none?: boolean; making?: boolean; approves?: boolean } = {}) => async (page: Page) => {
+const board = (o: { talk?: boolean; none?: boolean; making?: boolean; failed?: boolean; approves?: boolean } = {}) => async (page: Page) => {
   await page.route('**/api/contract', async (r) => {
     const got = await (await r.fetch()).json();
     got.data.serve.capabilities.storyboard = true;
@@ -44,9 +53,9 @@ const board = (o: { talk?: boolean; none?: boolean; making?: boolean; approves?:
     await r.fulfill({ json: got });
   });
   const film = { kind: 'video', duration: 25, width: 640, height: 360, fps: 30, voice: true, light: [true] };
-  const making = o.making ? { state: 'running', step: 'reading', started: 1, files: [{ name: 'harbour.mov', kind: 'video', duration: 25, words: null, pictures: false }], improved: 0, problems: [], error: null } : null;
+  const making = o.making ? { state: 'running', step: 'reading', started: 1, files: [{ name: 'harbour.mov', kind: 'video', duration: 25, words: null, pictures: false }], improved: 0, problems: [], error: null } : o.failed ? { state: 'failed', step: 'reading', started: 1, files: [], improved: 0, problems: [], error: 'No recording here opens.' } : null;
   const ops: object[] = [];
-  await page.route('**/api/takes/sample-take/storyboard?**', (r) => r.fulfill({ json: envelope(o.none || o.making ? { state: 'none', stamp: '', making } : {
+  await page.route('**/api/takes/sample-take/storyboard?**', (r) => r.fulfill({ json: envelope(o.none || o.making || o.failed ? { state: 'none', stamp: '', making } : {
     state: 'ready', stamp: 'one', making: null, rev: 'aaaaaaaa', newest: 'aaaaaaaa', board: o.talk ? talked.board : boards.board, words: boards.words, captions: boards.captions,
     files: { 'harbour.mov': { key: 'h', ...film }, 'low-water.mp4': { key: 'l', ...film } }, log: { start: {}, operations: ops },
     ...(o.talk ? { strategy: { ...talked.cases[0].strategy, offer: null } } : {}),
@@ -110,6 +119,8 @@ export const STATES: State[] = [
   { name: 'storyboard, its questions', hash: `${RUN}/storyboard`, before: board({ talk: true, approves: true }), shows: (p) => p.locator(PART) },
   { name: 'storyboard, none yet', hash: `${RUN}/storyboard`, before: board({ none: true }), shows: (p) => button(p, 'Make storyboard') },
   { name: 'storyboard, being made', hash: `${RUN}/storyboard`, before: board({ making: true }), shows: (p) => p.getByText('harbour.mov') },
+  { name: 'storyboard, it could not be made', hash: `${RUN}/storyboard`, before: board({ failed: true }), shows: (p) => p.getByText('No recording here opens.') },
+  { name: 'storyboard, a part left out', hash: `${RUN}/storyboard`, before: board({ approves: true }), go: async (p) => { await removed(p); await p.getByRole('tab', { name: /^Left out/ }).first().click(); }, shows: (p) => button(p, /^Bring back/) },
   // the run
   { name: 'run, finished', hash: `${RUN}/run`, shows: (p) => p.locator('.status-strip h1') },
   { name: 'run, with its details', hash: `${RUN}/run`, go: async (p) => { await p.locator('.phases button').first().click(); }, shows: (p) => p.locator('.phases [aria-expanded="true"]') },
@@ -118,11 +129,15 @@ export const STATES: State[] = [
   { name: 'run, the other runs', hash: `${RUN}/run`, go: (p) => button(p, /^Run: /).click(), shows: (p) => p.getByRole('listbox'), only: 'desk' },
   { name: 'run, a question first', hash: `${RUN}/run`, go: async (p) => { await more(p); await p.getByRole('menuitem', { name: /Run again|Run from the start/ }).click(); }, shows: (p) => p.getByRole('alertdialog') },
   { name: 'run, going', hash: `${RUN}/run`, flags: ['--speed', '0.5', '--signoff', '--cam-corner'], go: runAgain, shows: (p) => p.locator('.status-strip').getByRole('button', { name: 'Pause' }) },
+  { name: 'run, paused', hash: `${RUN}/run`, flags: ['--speed', '0.5', '--signoff', '--cam-corner'], go: async (p) => { await runAgain(p); await p.locator('.status-strip').getByRole('button', { name: 'Pause' }).click(); }, shows: (p) => p.locator('.status-strip').getByRole('button', { name: 'Resume' }) },
+  { name: 'run, cancelled', hash: `${RUN}/run`, flags: ['--speed', '0.5', '--signoff', '--cam-corner'], go: async (p) => { await runAgain(p); await p.locator('.status-strip').getByRole('button', { name: 'Pause' }).waitFor(); await more(p); await p.getByRole('menuitem', { name: 'Cancel run' }).click(); await p.getByRole('alertdialog').getByRole('button', { name: 'Cancel run' }).click(); }, shows: (p) => p.locator('.status-strip h1', { hasText: /cancel|stopped/i }) },
   { name: 'run, waiting for a sign-off', hash: `${RUN}/run`, flags: ['--speed', '200', '--signoff', '--cam-corner', '--scenario', 'hold'], go: runAgain, shows: (p) => button(p, 'Sign off the look') },
   { name: 'run, failed', hash: `${RUN}/run`, flags: ['--speed', '200', '--signoff', '--cam-corner', '--scenario', 'failed'], go: async (p) => { await runAgain(p); await p.locator('.status-strip').getByRole('button', { name: 'Details' }).click(); await p.getByText('Technical details').click(); }, shows: (p) => p.locator('.technical[open]') },
   { name: 'run, never started', hash: '#/take/obs-take/talking-head/run', shows: (p) => p.getByRole('heading', { name: 'This project has not run yet' }) },
   { name: 'run, not there', hash: '#/take/nothing-here/talking-head/run', shows: (p) => button(p, 'Back to projects') },
   { name: 'run, what to keep', hash: `${RUN}/outputs`, flags: ['--speed', '6', '--signoff', '--keep'], before: async (p) => { for (const g of ['cut', 'look', 'package']) await p.request.post(`api/takes/sample-take/signoff/${g}`, { headers: auth, data: { profile: 'talking-head' } }); }, shows: (p) => p.getByRole('heading', { name: 'Keep any of this for your next video?' }) },
+  { name: 'run, how often to ask', hash: `${RUN}/run`, go: async (p) => { await inspect(p); await button(p, /^How often to ask/).click(); }, shows: (p) => p.getByRole('radio', { name: /Guided/ }), only: 'desk' },
+  { name: 'run, a server that can do less', hash: `${RUN}/run`, before: can({ feedback: false, draft: false, open_folder: false, stage_devices: false, frame_history: false, outputs: false }), shows: (p) => p.locator('.status-strip h1') },
   // the agent
   { name: 'agent, on a phone', hash: `${RUN}/run`, go: (p) => button(p, /^Agent/).click(), shows: (p) => p.getByRole('dialog', { name: 'Agent' }), only: 'phone' },
   // the review
@@ -133,9 +148,12 @@ export const STATES: State[] = [
   { name: 'review, a mark on the picture', hash: `${RUN}/review`, go: async (p) => { await p.locator('li.dec').first().waitFor(); await p.keyboard.press('Control+k'); await p.getByRole('combobox', { name: /command/i }).fill('Mark the frame'); await p.keyboard.press('Enter'); }, shows: (p) => p.getByRole('radiogroup', { name: 'Shape to draw' }), only: 'desk' },
   { name: 'review, picture tools', hash: `${RUN}/review`, go: (p) => button(p, 'Picture tools').click(), shows: (p) => p.locator('#picture-tools'), only: 'phone' },
   { name: 'review, sign-off', hash: `${RUN}/review`, go: (p) => button(p, /^Sign(ed|-off| off)/).click(), shows: (p) => p.getByRole('dialog', { name: 'Sign-off' }) },
-  { name: 'review, the history', hash: `${RUN}/review`, flags: ['--speed', '6', '--signoff', '--cam-corner', '--history'], go: (p) => p.getByRole('tab', { name: 'History' }).click(), shows: (p) => p.getByRole('region', { name: 'History', exact: true }), only: 'desk' },
+  { name: 'review, the history', hash: `${RUN}/review`, flags: ['--speed', '6', '--signoff', '--cam-corner', '--history'], go: async (p) => { await inspect(p); await p.getByRole('tab', { name: 'History' }).click(); }, shows: (p) => p.getByRole('region', { name: 'History', exact: true }), only: 'desk' },
   { name: 'review, the history on a phone', hash: `${RUN}/review`, flags: ['--speed', '6', '--signoff', '--cam-corner', '--history'], go: async (p) => { await more(p); await p.getByRole('menuitem', { name: 'History of the edit' }).click(); }, shows: (p) => p.getByRole('dialog', { name: 'History of the edit' }), only: 'phone' },
+  { name: 'review, layers on the timeline', hash: `${RUN}/review`, before: can({ live_edit: true }), shows: (p) => p.locator('[data-mark^="graphic:"]'), only: 'desk' },
   { name: 'review, nothing yet', hash: '#/take/obs-take/talking-head/review', shows: (p) => p.getByText('Nothing to review yet') },
+  { name: 'review, why a part was left out', hash: `${RUN}/review`, go: async (p) => { await button(p, 'Source time').click(); await p.getByRole('group', { name: 'The whole take' }).getByRole('button', { name: /^Left out: / }).nth(2).click(); }, shows: (p) => p.getByRole('dialog', { name: 'Left out of the video' }), only: 'desk' },
+  { name: 'review, a server that can do less', hash: `${RUN}/review`, before: can({ feedback: false, draft: false, signoff: false }), shows: (p) => p.locator('li.dec') },
   // the outputs
   { name: 'outputs, the video', hash: `${RUN}/outputs`, shows: (p) => p.locator('.outputs video') },
   { name: 'outputs, export', hash: `${RUN}/outputs`, go: (p) => button(p, 'Export…').click(), shows: (p) => p.getByRole('menu', { name: 'Quick export' }) },
@@ -150,6 +168,8 @@ export const STATES: State[] = [
   { name: 'hardware, another device', hash: '#/hardware', go: async (p) => { await p.locator('[data-device="worker"] .pick').click(); }, shows: (p) => button(p, 'Test connection') },
   { name: 'hardware, others may use it', hash: '#/hardware', go: (p) => p.getByTestId('sharing').getByRole('switch', { name: 'Others may use this device' }).click(), shows: (p) => button(p, 'Show a code') },
   { name: 'hardware, add a device', hash: '#/hardware', go: (p) => button(p, 'Add device').click(), shows: (p) => p.getByRole('dialog', { name: 'Add device' }) },
+  { name: 'hardware, a server without setup', hash: '#/hardware', before: can({ setup: false, sharing: false, hardware_live: false }), shows: (p) => p.getByText('This Rushes server does not list its hardware') },
+  { name: 'hardware, a model is missing', hash: '#/hardware', before: (p) => mock(p, 'readiness', { missing: [{ task: 'align/words', parts: [{ id: 'wav2vec2-base-960h-onnx', name: 'Word timing', licence: 'Apache-2.0', size: 378e6, download: true }] }] }), shows: (p) => p.locator('main, .notice').getByText('Word timing') },
   // profiles and shared styles
   { name: 'profiles', hash: '#/profiles', shows: (p) => p.getByTestId('profile-cli') },
   { name: 'profiles, a copy being changed', hash: '#/profiles/vlog', go: async (p) => { await button(p, 'Duplicate to edit').click(); const keys = p.getByRole('switch', { name: /^Show keys/ }).first(); if (await keys.isVisible() && (await keys.getAttribute('aria-checked')) !== 'true') await keys.click(); }, shows: (p) => button(p, 'Save as…') },
@@ -160,8 +180,11 @@ export const STATES: State[] = [
   { name: 'styles, one style', hash: '#/styles/paper-boat/quick-cuts', flags: styles, shows: (p) => button(p, 'Get this style') },
   { name: 'styles, one style, signed in', hash: '#/styles/paper-boat/quick-cuts', flags: styles, before: signedIn, go: async (p) => { await button(p, 'Write a comment').click(); await p.getByText('Rate single parts').first().click({ timeout: 2000 }).catch(() => undefined); }, shows: (p) => button(p, 'Comment') },
   { name: 'styles, get one', hash: '#/styles/paper-boat/quick-cuts', flags: styles, go: (p) => button(p, 'Get this style').click(), shows: (p) => p.getByRole('dialog') },
+  { name: 'styles, try one', hash: '#/styles/paper-boat/quick-cuts', flags: styles, go: async (p) => { await button(p, 'Try it on my video').click(); await p.getByLabel('Which project?').selectOption('sample-take'); await button(p, 'Make a draft').click(); }, shows: (p) => p.getByTestId('try-video') },
+  { name: 'styles, one that is not there', hash: '#/styles/paper-boat/not-there', flags: styles, shows: (p) => p.locator('main').getByRole('heading') },
   { name: 'styles, report one', hash: '#/styles/paper-boat/quick-cuts', flags: styles, before: signedIn, go: (p) => button(p, /^Report the/).click(), shows: (p) => p.getByRole('dialog') },
   { name: 'styles, share one', hash: '#/profiles/my-show/share', flags: styles, before: signedIn, shows: (p) => p.locator('main') },
+  { name: 'styles, share one, signed out', hash: '#/profiles/my-show/share', flags: styles, before: (p) => hub(p, { reset: true }), shows: (p) => p.locator('main') },
   { name: 'styles, of a person', hash: '#/styles/@paper-boat', flags: styles, shows: (p) => p.getByRole('heading', { level: 1 }) },
   // the settings
   ...['general', 'account', 'appearance', 'ai', 'models', 'updates', 'notices', 'shortcuts', 'advanced'].map((id): State => ({ name: `settings, ${id}`, hash: `#/settings/${id}`, shows: (p) => p.locator(`.form[data-section="${id}"] h2`) })),
@@ -176,6 +199,7 @@ export const STATES: State[] = [
   { name: 'the background tasks', hash: '#/', go: (p) => p.keyboard.press('Control+9'), shows: (p) => p.getByRole('dialog', { name: 'Background tasks' }), only: 'desk' },
   { name: 'the notices', hash: '#/', go: async (p) => { await button(p, /^More for/).click(); await p.getByRole('menuitem', { name: 'Remove from list' }).click(); await p.locator('.notice').first().waitFor(); await button(p, /^Notices/).click(); }, shows: (p) => p.getByRole('dialog', { name: 'Notices' }) },
   { name: 'a notice', hash: '#/', go: async (p) => { await button(p, /^More for/).click(); await p.getByRole('menuitem', { name: 'Remove from list' }).click(); }, shows: (p) => p.locator('.notice') },
+  { name: 'a new version', hash: '#/settings/updates', before: (p) => mock(p, 'updates', { version: '0.4.0b2', auto: true, checked: null, newest: '0.5.0', newer: true, summary: 'It cuts faster.', why: null, method: 'pipx', here: true, page: null, finds: { newest: '0.5.0', newer: true } }), go: async (p) => { const check = p.locator('.state').getByRole('button', { name: 'Check for updates' }); if (await check.isVisible()) await check.click(); }, shows: (p) => p.locator('.state', { hasText: 'Rushes 0.5.0 is out' }) },
   { name: 'the sidebar as icons', hash: '#/', go: async (p) => { if (!(await p.locator('.sidebar.rail').count())) await button(p, 'Hide the sidebar').click(); }, shows: (p) => p.locator('.sidebar.rail'), only: 'desk' },
   { name: 'the navigation of a phone', hash: '#/', go: (p) => button(p, 'Open navigation').click(), shows: (p) => p.getByRole('dialog', { name: 'Navigation' }), only: 'phone' },
 ];

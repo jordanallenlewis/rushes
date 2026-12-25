@@ -8,11 +8,23 @@ import { ownServer as test } from './util';
 
 test.describe.configure({ mode: 'parallel' });
 
+/** Notes every scroll that is asked to glide. Runs in the page before anything else. */
+function watchGlides() {
+  const smooth = ((window as unknown as { __smooth: string[] }).__smooth = []);
+  for (const [proto, name] of [[Element.prototype, 'scrollTo'], [Element.prototype, 'scrollBy'], [Element.prototype, 'scrollIntoView'], [window, 'scrollTo']] as const) {
+    const was = (proto as unknown as Record<string, (...a: unknown[]) => void>)[name];
+    (proto as unknown as Record<string, unknown>)[name] = function (this: unknown, ...a: unknown[]) { if ((a[0] as { behavior?: string } | undefined)?.behavior === 'smooth') (smooth as string[]).push(name); return was.apply(this, a); };
+  }
+}
+
 /** Where the keyboard is now: what it says of itself, whether its ring can be seen, and the part of the page it is in. */
-interface Stop { id: number; name: string; role: string; ring: boolean; cut: number; hidden: boolean; part: string }
+interface Stop { id: number; name: string; role: string; ring: boolean; cut: number; hidden: boolean; part: string; knob: boolean; pale: number; x: number; y: number; w: number; h: number; round: boolean; panes: { id: number; x: number; y: number }[] }
 const stop = (page: Page): Promise<Stop | null> => page.evaluate(() => {
   const el = document.activeElement as HTMLElement | null;
   if (!el || el === document.body) return null;
+  const w = window as unknown as { __last?: Element };
+  const round = !!w.__last && (!w.__last.checkVisibility() || !!(el.compareDocumentPosition(w.__last) & Node.DOCUMENT_POSITION_FOLLOWING)); // it stands earlier in the page than the stop before (a dialog went round), or its menu closed
+  w.__last = el;
   const ids = ((window as unknown as { __stops?: Map<Element, number> }).__stops ??= new Map());
   if (!ids.has(el)) ids.set(el, ids.size);
   const gold = (() => { const i = document.createElement('i'); i.style.color = 'var(--c-focus)'; document.body.append(i); const c = getComputedStyle(i).color; i.remove(); return c; })();
@@ -35,18 +47,40 @@ const stop = (page: Page): Promise<Stop | null> => page.evaluate(() => {
       if (ps.position === 'fixed') break;
     }
   }
+  // the ring against what it lies on: 21 where that is a picture, which has no one colour
+  const canvas = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!;
+  const rgba = (c: string) => { canvas.clearRect(0, 0, 1, 1); canvas.fillStyle = c; canvas.fillRect(0, 0, 1, 1); return [...canvas.getImageData(0, 0, 1, 1).data]; };
+  const light = (c: number[]) => { const [r, g, b] = c.map((v) => (v / 255 <= 0.03928 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4)); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+  let pale = 21;
+  if (holder && outlined(holder)) {
+    const cs = getComputedStyle(holder);
+    let under: HTMLElement | null = parseFloat(cs.outlineOffset) < 0 ? (holder as HTMLElement) : holder.parentElement;
+    while (under && rgba(getComputedStyle(under).backgroundColor)[3] < 250) under = under.parentElement;
+    const ring = rgba(cs.outlineColor);
+    const [a, c] = [light(ring), light(under ? rgba(getComputedStyle(under).backgroundColor) : [0, 0, 0])].sort((p, q) => q - p);
+    const h = holder.getBoundingClientRect();
+    const picture = !!holder.querySelector('img, video') || document.elementsFromPoint(h.left + h.width / 2, h.bottom - 1).some((e) => e.matches('img, video, canvas'));
+    if (ring[3] < 200) pale = 1; else if (!picture) pale = Math.round(((a + 0.05) / (c + 0.05)) * 10) / 10;
+  }
   const b = el.getBoundingClientRect();
+  const panes: { id: number; x: number; y: number }[] = []; // the panes that scroll it, from the nearest out, with how far each has scrolled
+  for (let p = el.parentElement; p; p = p.parentElement) {
+    if (p.scrollHeight <= p.clientHeight && p.scrollWidth <= p.clientWidth) continue;
+    if (!ids.has(p)) ids.set(p, ids.size);
+    panes.push({ id: ids.get(p)!, x: p.scrollLeft, y: p.scrollTop });
+  }
   const over = document.elementsFromPoint(Math.min(innerWidth - 1, Math.max(0, b.x + b.width / 2)), Math.min(innerHeight - 1, Math.max(0, b.y + b.height / 2)));
   const top = over.find((e) => getComputedStyle(e).pointerEvents !== 'none');
-  const land = el.closest('.skip-link, .sidebar, header.toolbar, main, .side, .notices, [role="dialog"], [role="alertdialog"], dialog') ?? document.body;
+  const parts = { skip: '.skip-link:not(main *)', dialog: '[role="dialog"], [role="alertdialog"], dialog', side: '.side', notices: '.notices', sidebar: '.sidebar', toolbar: 'header.toolbar', main: 'main', foot: '.phone-tabs, .tabbar' };
   const named = [el.getAttribute('aria-label'), ...(el.getAttribute('aria-labelledby') ?? '').split(' ').map((id) => (id ? document.getElementById(id)?.textContent : '')), ...[...((el as HTMLInputElement).labels ?? [])].map((l) => l.textContent), el.innerText, el.getAttribute('title'), el.getAttribute('placeholder')];
   return {
     id: ids.get(el)!, name: (named.find((n) => n?.trim()) ?? '').trim().replace(/\s+/g, ' ').slice(0, 60), role: el.getAttribute('role') ?? el.tagName.toLowerCase(),
-    // a dialog without a control is itself what has the focus cut: Math.round(cut * 10) / 10,
+    // a dialog without a control is itself what has the focus
     ring: !!holder || thumb || palette || el.matches('[role="dialog"]'), cut: Math.round(cut * 10) / 10,
     // another element lies over its middle (a card, a menu that stayed open): nobody sees where they are
     hidden: !!top && !el.contains(top) && !top.contains(el) && !el.parentElement?.contains(top),
-    part: land.className?.toString().split(' ').find((c) => !c.startsWith('svelte')) || land.tagName.toLowerCase(),
+    knob: thumb, pale, x: b.x, y: b.y, w: b.width, h: b.height, round, panes,
+    part: Object.entries(parts).find(([, q]) => el.closest(q))?.[0] ?? 'page',
   };
 });
 
@@ -118,6 +152,7 @@ test.describe('by keyboard alone', () => {
     await expect(page).toHaveURL(/#\/take\/by-keyboard\/talking-head\/run$/);
     await expect.poll(() => lost(page)).toBe(false);
     await expect(page.getByTestId('page-said')).toContainText('Rushes');
+    await expect(page.locator('.status-strip .say')).toHaveAttribute('aria-live', 'polite'); // what goes on is said
     const review = page.locator('.status-strip').getByRole('button', { name: 'Review' });
     await expect(review).toBeVisible({ timeout: 60_000 });
     await tabTo(page, review);
@@ -214,6 +249,34 @@ test.describe('by keyboard alone', () => {
     await page.keyboard.press('Enter');
     await expect(page.getByRole('button', { name: /^Apply 1 change/ })).toBeEnabled();
     expect(await lost(page)).toBe(false);
+  });
+
+  test('a shape is drawn on the picture with the arrow keys', async ({ page }) => {
+    await open(page, STATES.find((x) => x.name === 'review, a mark on the picture')!);
+    const layer = page.getByTestId('marks');
+    for (let i = 0; i < 6 && !(await layer.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press('Shift+Tab');
+    for (let i = 0; i < 20 && !(await layer.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press('Shift+Tab');
+    await expect(layer).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('mark-said')).toHaveText('circle, 40 % from the left, 40 % from the top, 20 % wide, 20 % high');
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('Shift+ArrowDown');
+    await expect(page.getByTestId('mark-said')).toHaveText('circle, 42 % from the left, 40 % from the top, 20 % wide, 22 % high');
+    await expect(layer.locator('ellipse.draft')).toHaveCount(1);
+    await page.keyboard.press('Delete');
+    await expect(layer.locator('.draft')).toHaveCount(0);
+  });
+
+  test('a graphic on the timeline is moved and made longer with the arrow keys', async ({ page }) => {
+    await open(page, STATES.find((x) => x.name === 'review, layers on the timeline')!);
+    const graphic = page.locator('[data-mark^="graphic:"]').first();
+    await tabTo(page, graphic, 260);
+    await page.keyboard.press('Shift+ArrowRight');
+    await page.keyboard.press('ArrowUp');
+    await expect(page.getByTestId('cut-said')).toHaveText(/ at 0:0\d\.\d+ for \d+\.\d s, Enter puts it here$/);
+    await page.keyboard.press('Enter');
+    await expect(graphic).toBeFocused();
+    await expect(page.getByRole('button', { name: /^Apply 1 change/ })).toBeEnabled();
   });
 
   test('the camera is made larger and smaller with the arrow keys', async ({ page }) => {
@@ -393,9 +456,15 @@ test.describe('keyboard and mouse together', () => {
   });
 });
 
-// Every dialog over the page: Tab goes round inside it, Escape closes it, and the focus is somewhere afterwards.
-const DIALOGS = ['projects, rename', 'projects, delete', 'run, where steps run', 'run, a question first', 'outputs, a picture at full size', 'hardware, add a device', 'profiles, save as', 'styles, get one', 'styles, report one', 'the command palette', 'the keyboard shortcuts', 'the navigation of a phone'];
-for (const name of DIALOGS) {
+// Every dialog over the page: Tab goes round inside it, Escape closes it, and the focus is back on what opened it.
+const button = (name: string | RegExp) => (p: Page) => p.getByRole('button', { name, exact: typeof name === 'string' }).first();
+const page_ = (p: Page) => p.locator('main'); // opened with a shortcut, from nowhere: the page itself
+const DIALOGS: Record<string, (p: Page) => Locator> = {
+  'projects, rename': button(/^More for/), 'projects, delete': button(/^More for/), 'run, where steps run': button(/where steps run/), 'run, a question first': button(/^More: cancel run/),
+  'outputs, a picture at full size': button(/^Thumbnail 1/), 'hardware, add a device': button('Add device'), 'profiles, save as': button('Save as…'), 'styles, get one': button('Get this style'),
+  'styles, report one': button(/^Report the/), 'the command palette': page_, 'the keyboard shortcuts': page_, 'the navigation of a phone': button('Open navigation'), 'setup, hardware': page_,
+};
+for (const [name, opener] of Object.entries(DIALOGS)) {
   const state = STATES.find((s) => s.name === name)!;
   test.describe(() => {
     test.use({ viewport: SCREENS[state.only ?? 'desk'], ...(state.flags ? { serverFlags: state.flags } : {}) });
@@ -419,11 +488,58 @@ for (const name of DIALOGS) {
       await page.keyboard.press('Shift+Tab');
       expect(await inside()).toBe(true);
       await page.keyboard.press('Escape');
+      // the first start opens the setup once by itself on the project list, which lies behind it here
+      if (name.startsWith('setup')) { await expect(page).toHaveURL(/#\/(setup)?$/); await page.waitForTimeout(300); if (await dialog.count()) await page.keyboard.press('Escape'); }
       await expect(dialog).toHaveCount(0);
-      await expect.poll(() => lost(page), 'the focus is on something again').toBe(false);
+      await expect(opener(page), 'the focus is back').toBeFocused();
     });
   });
 }
+
+// The pop-ups beside a button: Escape closes and gives the focus back, and one that Tab has left does not stay open.
+const POPUPS: [string, (p: Page) => Locator, string][] = [
+  ['review, sign-off', button(/^Signed/), '[role="dialog"][aria-label="Sign-off"]'], ['the background tasks', button(/^Tasks/), '.tasks-pop'], ['the notices', button(/^Notices/), '[role="dialog"][aria-label="Notices"]'],
+  ['run, the other runs', button(/^Run: /), '[role="listbox"]'], ['outputs, export', button('Export…'), '[role="menu"]'], ['projects, one menu open', button(/^More for/), '[role="menu"]'], ['run, the menu', button(/^More: cancel run/), '[role="menu"]'],
+];
+for (const [name, opener, what] of POPUPS) {
+  const state = STATES.find((s) => s.name === name)!;
+  test.describe(() => {
+    test.use({ viewport: SCREENS.desk, ...(state.flags ? { serverFlags: state.flags } : {}) });
+    test(`${name}: Escape gives the focus back, and Tab leaves nothing open behind it`, async ({ page }) => {
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await open(page, state);
+      const pop = page.locator(what);
+      for (let i = 0; i < 3 && (await pop.count()); i++) await page.keyboard.press('Escape'); // a part that is open inside it closes first
+      await expect(pop).toHaveCount(0);
+      await expect(opener(page)).toBeFocused();
+      await page.keyboard.press('Enter');
+      await expect(pop).toBeVisible();
+      await expect.poll(() => pop.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+      for (let i = 0; i < 25 && (await pop.evaluateAll((all) => all.some((el) => el.contains(document.activeElement)))); i++) await page.keyboard.press('Tab');
+      await expect(pop).toHaveCount(0);
+    });
+  });
+}
+
+test.describe('less motion by the studio’s own switch', () => {
+  test.use({ viewport: { width: 1000, height: 800 } });
+  for (const reduce of [true, false]) {
+    test(reduce ? 'nothing glides or fades' : 'and without it things do move, so the check means something', async ({ page }) => {
+      await page.emulateMedia({ reducedMotion: 'no-preference' });
+      await page.addInitScript(watchGlides);
+      if (reduce) await page.addInitScript(() => localStorage.setItem('rushes.motion', 'reduce'));
+      const glides = () => page.evaluate(() => (window as unknown as { __smooth: string[] }).__smooth.length);
+      await page.setViewportSize({ width: 1000, height: 500 }); // the files lie under what they show
+      await page.goto('#/take/sample-take/talking-head/outputs');
+      await page.locator('.orow').last().click();
+      await page.waitForTimeout(100);
+      const outputs = await glides();
+      const fade = await page.locator('.orow').first().evaluate((el) => { el.classList.add('btn'); return getComputedStyle(el).transitionDuration; });
+      if (reduce) expect([outputs, fade]).toEqual([0, '0s']);
+      else { expect(outputs).toBeGreaterThan(0); expect(fade).not.toBe('0s'); }
+    });
+  }
+});
 
 /**
  * The words and controls that are cut off, pushed out of the window or laid outside their button. `dots`: a long name
@@ -436,7 +552,7 @@ const cutOff = (page: Page, dots = false): Promise<string[]> => page.evaluate((d
   for (const el of document.querySelectorAll<HTMLElement>('body *')) {
     if (el instanceof SVGElement || !el.checkVisibility({ visibilityProperty: true, opacityProperty: true })) continue;
     // left out: what is drawn to scale (the timeline's strip), and what only a screen reader reads
-    if (el.closest('.sr-only, .sr, [aria-hidden="true"], .skip-link, .tl .strip, video')) continue;
+    if (el.closest('.sr-only, .sr, [aria-hidden="true"], .skip-link, .tl .strip, .tl .blk, video')) continue;
     if (![...el.childNodes].some((n) => n.nodeType === 3 && n.textContent!.trim())) continue;
     const box = el.getBoundingClientRect();
     if (box.width < 2 || box.height < 4) continue;
@@ -462,6 +578,31 @@ const cutOff = (page: Page, dots = false): Promise<string[]> => page.evaluate((d
     }
     if (!reached && (text.right > innerWidth + 3 || text.left < -3)) say('outside the window');
   }
+  // two texts in one place: nobody can read either. What lies on a layer of its own (a menu, a bar that stays) may cover the page
+  const clear = (c: string) => c === 'transparent' || /, 0\)$|\/ 0\)$/.test(c);
+  const layer = (el: Element) => { for (let p: Element | null = el; p && p !== document.body; p = p.parentElement) { const cs = getComputedStyle(p); if (/absolute|fixed|sticky/.test(cs.position) && !clear(cs.backgroundColor)) return p; } return null; };
+  const texts: { r: DOMRect; el: Element; on: Element | null }[] = [];
+  const nodes = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let n = nodes.nextNode(); n; n = nodes.nextNode()) {
+    const el = n.parentElement!;
+    if (!n.textContent!.trim() || !el.checkVisibility({ visibilityProperty: true, opacityProperty: true }) || el.closest('svg, .sr-only, .sr, .skip-link, .tl, video, option, script, style')) continue;
+    const range = document.createRange(); range.selectNodeContents(n);
+    for (const line of range.getClientRects()) {
+      // only what its panes let through
+      let [l, t, r, b] = [line.left, line.top, line.right, line.bottom];
+      for (let p: Element | null = el; p && p !== document.body; p = p.parentElement) { const cs = getComputedStyle(p); if (cs.display === 'inline') continue; const q = p.getBoundingClientRect(); if (cs.overflowX !== 'visible') { l = Math.max(l, q.left); r = Math.min(r, q.right); } if (cs.overflowY !== 'visible') { t = Math.max(t, q.top); b = Math.min(b, q.bottom); } if (cs.position === 'fixed') break; }
+      if (r - l > 3 && b - t > 6) texts.push({ r: new DOMRect(l, t, r - l, b - t), el, on: layer(el) });
+    }
+  }
+  texts.sort((a, b) => a.r.top - b.r.top);
+  texts.forEach((a, i) => {
+    for (const b of texts.slice(i + 1)) {
+      if (b.r.top > a.r.bottom) break;
+      if (a.el === b.el || a.on !== b.on) continue;
+      const [w, h] = [Math.min(a.r.right, b.r.right) - Math.max(a.r.left, b.r.left), Math.min(a.r.bottom, b.r.bottom) - Math.max(a.r.top, b.r.top)];
+      if (w > 4 && h > Math.min(a.r.height, b.r.height) * 0.4) out.add(`over each other: “${a.el.textContent!.trim().slice(0, 40)}” and “${b.el.textContent!.trim().slice(0, 40)}”`);
+    }
+  });
   return [...out];
 }, dots);
 /** Words that stay small although somebody asked for text twice as large: the smallest text here is 11 px, so 22 px then. */
@@ -479,36 +620,75 @@ async function textSize(page: Page, times: number): Promise<void> {
 /** Tab from the first stop to the last: what is wrong with the focus on the way, and what moves although it should not. */
 async function walk(page: Page, state: State): Promise<string[]> {
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await page.addInitScript(() => {
-    const smooth = ((window as unknown as { __smooth: string[] }).__smooth = []);
-    for (const [proto, name] of [[Element.prototype, 'scrollTo'], [Element.prototype, 'scrollBy'], [Element.prototype, 'scrollIntoView'], [window, 'scrollTo']] as const) {
-      const was = (proto as unknown as Record<string, (...a: unknown[]) => void>)[name];
-      (proto as unknown as Record<string, unknown>)[name] = function (this: unknown, ...a: unknown[]) { if ((a[0] as { behavior?: string } | undefined)?.behavior === 'smooth') (smooth as string[]).push(name); return was.apply(this, a); };
-    }
-  });
+  await page.addInitScript(watchGlides);
   await open(page, state);
   const wrong: string[] = [];
   const parts: string[] = [];
   const seen = new Set<number>();
+  let last = await stop(page); // a dialog opened with one of its controls already
+  if (last) { seen.add(last.id); parts.push(last.part); }
   for (let i = 0, tops = 0; i < 260 && tops < 2; i++) {
     await page.keyboard.press('Tab');
     const s = await stop(page);
-    if (!s) { tops++; parts.push('|'); continue; } // past the last stop, and round to the first
+    if (!s) { tops++; parts.push('|'); last = null; continue; } // past the last stop, and round to the first
+    if (last?.id === s.id) continue; // the browser's own controls in a video: one element, many stops
     if (seen.has(s.id)) break;
     seen.add(s.id);
     if (!s.name) wrong.push(`no name: ${s.role} in ${s.part}`);
     if (!s.ring) wrong.push(`no ring to see: ${s.role} “${s.name}”`);
     if (s.cut > 1.5) wrong.push(`its ring is cut by ${s.cut} px: ${s.role} “${s.name}”`);
     if (s.hidden) wrong.push(`something lies over it: ${s.role} “${s.name}”`);
+    if (s.pale < 3) wrong.push(`its ring is too pale (${s.pale}:1): ${s.role} “${s.name}”`);
+    if (s.knob) { // drawn on the knob, which a script cannot ask: the picture has to change
+      const it = page.locator(':focus');
+      const on = await it.screenshot();
+      const here = await it.elementHandle();
+      await here!.evaluate((el) => (el as HTMLElement).blur());
+      if ((await page.locator('body').evaluate(() => true)) && on.equals(await here!.screenshot())) wrong.push(`no ring to see: ${s.role} “${s.name}”`);
+      await here!.evaluate((el) => (el as HTMLElement).focus());
+    }
+    // from one stop to the next the eye goes on: to the right, down, or to the top of the column beside it
+    if (last && last.part === s.part && !s.round) {
+      // their places in the innermost pane that holds both, whatever has scrolled in between
+      const both = s.panes.filter((p) => last!.panes.some((q) => q.id === p.id)).map((p) => p.id);
+      const at = (z: Stop) => z.panes.filter((p) => both.includes(p.id)).reduce((o, p) => ({ ...o, x: o.x + p.x, y: o.y + p.y }), { x: z.x, y: z.y, w: z.w, h: z.h });
+      const [a, b] = [at(last), at(s)];
+      const above = b.y + b.h <= a.y + 4 && b.x < a.x + a.w - 4;
+      const back = b.x + b.w <= a.x + 4 && Math.min(b.y + b.h, a.y + a.h) - Math.max(b.y, a.y) > Math.min(b.h, a.h) / 2;
+      const handle = b.w * b.h < (a.w * a.h) / 4 && b.x + b.w > a.x - 24 && b.x < a.x + a.w + 24 && b.y + b.h > a.y - 24; // on the corner of what it changes
+      if ((above || back) && !handle) wrong.push(`the focus jumps ${above ? 'up' : 'back'}: from “${last.name}” to “${s.name}”`);
+    }
+    last = s;
     if (parts.at(-1) !== s.part) parts.push(s.part);
   }
   expect(seen.size).toBeGreaterThan(0);
   // the sidebar, the toolbar, the page, the pane beside it: each is gone through once, in one go
-  const round = parts.join(' ').split('|').map((p) => p.trim().split(' ').filter(Boolean));
+  const round = parts.join(' ').split('|').map((p) => p.trim().split(' ').filter((x) => x && x !== 'dialog').filter((x, i, all) => x !== all[i - 1])); // a note between two controls of the page is no way out of it
   for (const part of ['sidebar', 'toolbar', 'main', 'side']) {
     const times = round.flat().filter((p) => p === part).length;
     if (times > (round.length > 1 ? 2 : 1)) wrong.push(`the focus comes back to the ${part}: ${parts.join(' > ')}`);
   }
+  // nothing that can be used was left out; of a group with arrow keys one member is the stop for all
+  const left = () => page.evaluate(() => {
+    const met = (window as unknown as { __stops: Map<Element, number> }).__stops;
+    const scope = [...document.querySelectorAll<HTMLElement>('[aria-modal="true"], dialog[open]')].at(-1) ?? document.body;
+    const group = '[role="tablist"], [role="radiogroup"], [role="listbox"], [role="menu"], [role="group"], fieldset, form, nav, ol, ul';
+    return [...scope.querySelectorAll<HTMLElement>('a[href], button, input, select, textarea, summary, [role="slider"], [role="switch"]')]
+      .filter((el) => el.checkVisibility({ visibilityProperty: true }) && !el.matches(':disabled, [type="file"], .skip-link') && !el.closest('[inert], [aria-hidden="true"]') && !met.has(el))
+      .filter((el) => !el.matches('.mark, .pin')) // the timeline's marks are the rows of the decision list once more
+      .filter((el) => !(el.matches('[type="radio"]') && [...met.keys()].some((x) => x.getAttribute('name') === el.getAttribute('name') && x.matches('[type="radio"]'))))
+      .filter((el) => !(el.matches('[role="tab"], [role="radio"], [role="option"], [role="menuitem"], [data-rove], .orow, .th, .pick') && [...(el.closest(el.matches('.orow') ? 'nav' : group)?.querySelectorAll('*') ?? [])].some((x) => met.has(x))))
+      .map((el) => `Tab never comes to: ${el.tagName.toLowerCase()} ${el.id || el.className || el.getAttribute('type')} “${(el.getAttribute('aria-label') ?? el.innerText).trim().slice(0, 40)}”`);
+  });
+  let missed = await left();
+  for (let i = 0; missed.length && i < 200; i++) { // what came to the page after the keyboard had gone past: once more round
+    await page.keyboard.press('Tab');
+    await stop(page);
+    if (i % 20 === 19) missed = await left();
+  }
+  wrong.push(...missed);
+  // the pane beside the page stands beside it or under it, as it comes in the order
+  if (await page.evaluate(() => { const [m, a] = ['main', '.side.open, .side:not(:empty)'].map((q) => document.querySelector(q)?.getBoundingClientRect()); return !!m && !!a && a.width > 0 && a.right <= m.left + 4; })) wrong.push('the pane that comes after the page stands before it');
   const moving = await page.evaluate(() => document.getAnimations().filter((a) => a.playState === 'running' && Number(a.effect?.getComputedTiming().activeDuration ?? 0) > 20).map((a) => `it moves: ${(a.effect as KeyframeEffect).target?.className}`));
   const smooth = await page.evaluate(() => (window as unknown as { __smooth: string[] }).__smooth.map((n) => `it glides: ${n}`));
   return [...new Set([...wrong, ...moving, ...smooth])];

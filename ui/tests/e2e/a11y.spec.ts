@@ -1,5 +1,5 @@
 import { expect } from '@playwright/test';
-import { ALLOWED, faults, report } from './a11y';
+import { ALLOWED, faults, paleIcons, report } from './a11y';
 import { open, SCREENS, STATES } from './a11y-states';
 import { ownServer as test } from './util';
 
@@ -23,6 +23,7 @@ for (const [screen, viewport] of Object.entries(SCREENS)) {
             await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
             const bad = await faults(page);
             if (bad.length) found.push(`${state.name}, ${screen}, ${colorScheme}\n\n${report(bad)}`);
+            for (const pale of await paleIcons(page)) found.push(`${state.name}, ${screen}, ${colorScheme}: ${pale}`);
           }
           expect(found.join('\n\n'), 'accessibility faults').toBe('');
         });
@@ -45,6 +46,8 @@ test('a page with a fault fails, and the report names the rule and the element',
   expect(said).toContain('<button id="nameless"></button>');
   expect(said).toContain('color-contrast (serious)');
   expect(said).toContain('#pale');
+  await page.evaluate(() => document.querySelector('main')!.insertAdjacentHTML('beforeend', '<button aria-label="Faint" style="background:#888;color:#999"><svg width="16" height="16"><path fill="none" d="M2 8h12" stroke="currentColor" /></svg></button>'));
+  expect(await paleIcons(page)).toEqual([expect.stringContaining('Faint')]);
 });
 
 test('every fault that is allowed to stay links to its issue', () => {
