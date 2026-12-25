@@ -314,6 +314,23 @@ def test_an_apply_about_something_else_never_brings_an_older_text_back(root, don
     assert [(c.get("text"), c.get("hold")) for c in box.edits()["captions"]] == [("Second", None), (None, 1.5)]
 
 
+def test_a_text_that_was_there_before_can_be_asked_for_again_while_a_message_waits(root):
+    """It was done once before, and it is still what was asked last: the message leaves it in the file."""
+    box = Box(root, [["transcribe"], []])
+    c = box.c.get("/api/takes/take1/review-pack").json()["data"]["captions"][0]
+    for text in ("First", "Second"):
+        fb = {"schema": "rushes.feedback/1", "decisions": [hand(c, text=text)]}
+        assert box.c.post("/api/takes/take1/feedback", json=fb).status_code == 200
+        assert box.c.post("/api/takes/take1/feedback/apply", json={}).json()["data"]["edits_changed"]
+    box.start()
+    say(box, 'change this caption to "Third"', c["id"])
+    during(box, hand(c, text="First"))
+    box.finish("transcribe")
+    box.until(lambda: {w["state"] for w in box.waiting()} == {"applied"})
+    assert box.edits()["captions"][0]["text"] == "First"
+    assert json.loads((box.take / "feedback.json").read_text())["decisions"][0]["text"] == "First"
+
+
 def test_what_is_saved_after_apply_waits_for_the_next_apply(root):
     """Apply sends what was there when it was pressed; a later choice in the file is not applied behind your back."""
     box = Box(root, [["transcribe"], []])

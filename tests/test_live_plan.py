@@ -249,6 +249,14 @@ def test_the_colours_of_another_format_or_recording_do_not_count(sample_run):
     assert not got["ready"]["colour"] and says(got)
 
 
+def test_a_project_copied_without_its_file_times_says_that_the_colours_are_not_used(sample_run):
+    made = os.stat(sample_run.out / "work/analysis.json")
+    for f in (sample_run.out / "work").glob("*.json"):
+        os.utime(f, ns=(made.st_atime_ns + 10**12, made.st_mtime_ns + 10**12))
+    got = built(ctx_of(sample_run))
+    assert not got["ready"]["colour"] and [x for x in got["stand_ins"] if x["id"] == "colour"]
+
+
 def test_an_overlay_clip_keeps_its_transparency(tmp_path):
     src = tmp_path / "card.mov"
     make = [

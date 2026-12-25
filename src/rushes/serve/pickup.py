@@ -11,7 +11,7 @@ Invariants:
 - A waiting change is applied even when the run fails or is cancelled; a cancelled run stays cancelled. Test: tests/test_serve_pickup.py::test_a_cancelled_run_stays_cancelled_and_the_change_is_kept
 - A run that was stopped goes on, also when the video is held at that moment. Test: tests/test_serve_pickup.py::test_a_stopped_run_goes_on_when_the_video_is_free_again
 - A change asked for in words is told to the page as soon as it is read, before the run has it. Test: tests/test_serve_pickup.py::test_a_message_is_on_the_picture_before_the_run_has_it
-- A change is applied as it was when it was sent: a message about the same thing that waits before it neither replaces it nor is lost to it. Test: tests/test_serve_pickup.py::test_a_message_and_a_change_by_hand_to_one_caption_are_both_in_the_edit
+- A change is applied as it was when it was sent: a message about the same thing that waits before it neither replaces it nor is lost to it. Test: tests/test_serve_pickup.py::test_a_message_and_a_change_by_hand_to_one_caption_are_both_in_the_edit, tests/test_serve_pickup.py::test_what_is_saved_after_apply_waits_for_the_next_apply
 - What could not be applied says why. Test: tests/test_serve_pickup.py::test_a_change_that_cannot_be_applied_says_why
 """
 

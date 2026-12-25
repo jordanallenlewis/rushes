@@ -148,7 +148,7 @@ of the old one until the update is there, and the studio says so.
 
 When you ask for two things that touch each other, by hand and in the chat, the last one counts. New words for a caption
 in the chat and a new length by hand are both kept. When an update fails, the picture goes on showing what is in the edit
-and was not made yet.
+and was not made yet, until you load the page again.
 
 An edit you plan on the command line or with an agent opens here as fast as one planned in the studio. Safari does
 not play clips you can see through, such as cards: there they stand still, and the line under the picture says so. The
