@@ -253,6 +253,7 @@ def test_capped_step_does_not_hide_uncapped_failure(ctx_factory):
     pieces = frame_pieces([(0, 3), (3, 6), (6, 9)], FPS)
     for row in rows[27:30]:
         row[1] -= 22
+        row[2] -= 22  # the light, not another person: the room goes with it
     run = gate(ctx_factory, p, rows, pieces)
     assert not run.gates["subject_step"] and "subject_step" not in run.warn_only
     assert run.info["subject_step"]["after"] == 22

@@ -15,10 +15,11 @@ import re
 from pathlib import Path
 
 from ..artifacts import read_artifact, write_artifact
+from ..cut_spans import seconds
 from ..damage import take_spans
 from ..exposure import filter_for, measure
-from ..exposure_match import clock, outdated, plan_match, report_static, step_text
-from ..pipeline import Ctx, StageFailed, stage
+from ..exposure_match import clock_span, outdated, plan_match, report_static, step_text
+from ..pipeline import TAKE_EDITS, Ctx, StageFailed, stage
 from ..privacy import without_spans
 from ..timeline import video_offset_s
 from ..util import log
@@ -81,27 +82,28 @@ def exposure_roles(ingest: dict, analysis: dict, configured_cam: bool) -> list[s
 STEPS_SAID = 3  # the longest ones; work/picture.json has them all
 
 
-def _say_steps(ctx: Ctx, steps: list[dict]) -> None:
+def _say_steps(ctx: Ctx, steps: list[dict], fps: float) -> None:
     """Name the light that could not be matched before anything is made from it, and how to do without that part."""
     longest = sorted(steps, key=lambda s: s["src0"] - s["src1"])[:STEPS_SAID]
     for step in sorted(longest, key=lambda s: s["src0"]):
         more = len(steps) - len(longest) if step is longest[0] else 0
         ctx.events.notice(
             "warning",
-            f"{step_text(step)}. Matching the light cannot even this out: where the two meet in the video, the change shows."
+            f"{step_text(step)}. Where the two meet in the video, the change shows."
             + (
                 f" {more} shorter part{'s' if more > 1 else ''} of the recording also differ{'s' if more == 1 else ''}."
                 if more
                 else ""
             ),
-            fix=f"to leave that part out: rushes edits leave-out <take> {clock(step['src0'])}-{clock(step['src1'])}",
+            fix=f"to leave that part out: rushes edits leave-out <take> {clock_span(step['src0'], step['src1'], fps)}",
         )
 
 
 @stage(
     "picture",
     reads=["picture", "ingest.cam", "render.width", "render.height", "camoverlay.enabled"],
-    inputs=["work/ingest.json", "work/analysis.json"],
+    inputs=["work/ingest.json", "work/analysis.json", TAKE_EDITS],
+    edits=("cut_spans",),
     outputs=["work/picture.json"],
     tool="ffmpeg",
     mem_gb=0.5,
@@ -143,6 +145,7 @@ def picture(ctx: Ctx) -> None:
     exposure: dict[str, dict] = {}
     mode, strength = str(P.get("exposure", "auto")), float(P.get("exposure_strength", 1.0))
     rushes = analysis.get("rushes") or {}
+    fps, left_out = float(ing.get("fps") or 30), seconds(ctx.edits(), "cut_spans")
     whole = [{"src0": 0.0, "src1": float(ing.get("duration") or 0.0)}]
     for role in exposure_roles(ing, analysis, bool(ctx.p("ingest.cam", ""))):
         path, offset = Path(ing[role]), video_offset_s(ing, role)
@@ -159,8 +162,9 @@ def picture(ctx: Ctx) -> None:
             strength,
             float(P.get("match_max_stops", 0.9)),
             offset,
-            float(ing.get("fps") or 30),
+            fps,
             track.get("scenes") or [],
+            left_out,
         )
         if mode == "auto" and not result.get("matched"):
             # Nothing to match: the take-wide lift, exactly as without matching.
@@ -184,7 +188,7 @@ def picture(ctx: Ctx) -> None:
                 reason=reason,
             )
         exposure[role] = record | result | {"role": role}
-        _say_steps(ctx, result.get("steps") or [])
+        _say_steps(ctx, result.get("steps") or [], fps)
     main_exposure = filter_for(exposure.get("main"))
     if main_exposure:
         pre.append(main_exposure)

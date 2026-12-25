@@ -99,10 +99,11 @@
                   "type": "object",
                   "required": ["setup", "src0", "src1", "differs"],
                   "properties": {
-                    "setup": {"type": "integer", "minimum": 1},
+                    "setup": {"type": "integer", "minimum": 0},
                     "src0": {"type": "number"},
                     "src1": {"type": "number"},
-                    "differs": {"type": "object"}
+                    "differs": {"type": "object"},
+                    "plain": {"type": "boolean", "description": "The backdrop is too plain to tell whether this is the same place, so the light was not matched (setup 0)."}
                   }
                 }
               },
@@ -135,6 +136,7 @@
                     "start": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 6},
                     "end": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 6},
                     "moving": {"type": "boolean", "description": "It fades from or to black."},
+                    "person": {"enum": ["other", "light"], "description": "The person differs from the reference and the room does not: someone else, or other light on the person alone. Nothing is matched to that."},
                     "before": {"type": "object"},
                     "after": {"type": "object"}
                   }

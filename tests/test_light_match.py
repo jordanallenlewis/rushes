@@ -100,8 +100,22 @@ def graded(gain, tone):
     return film(look, seen)
 
 
+SKINS = dict(light=(0.62, 0.45, 0.37), mid=(0.42, 0.25, 0.18), dark=(0.08, 0.04, 0.025))
+SHIRTS = dict(blue=(0.36, 0.46, 0.62), white=(0.9, 0.9, 0.9), pale=(0.5, 0.68, 0.88), black=(0.05, 0.05, 0.05))
+
+
+def wears(monkeypatch, skin="mid", shirt="blue"):
+    monkeypatch.setitem(LIGHT, "skin", SKINS[skin])
+    monkeypatch.setitem(LIGHT, "shirt", SHIRTS[shirt])
+
+
 @pytest.mark.parametrize("exposure", [0.7, 0.55, 0.45])
-def test_two_exposures_of_the_same_room_match_surface_by_surface(exposure):
+@pytest.mark.parametrize(
+    ("skin", "shirt"),
+    [("mid", "blue"), ("light", "blue"), ("dark", "blue"), ("light", "white"), ("mid", "pale"), ("mid", "white")],
+)
+def test_two_exposures_of_the_same_room_match_surface_by_surface(exposure, skin, shirt, monkeypatch):
+    wears(monkeypatch, skin, shirt)
     rgb = darker(exposure)
     rec, _ = planned(rgb)
     out = delivered(rgb, rec)
@@ -109,7 +123,9 @@ def test_two_exposures_of_the_same_room_match_surface_by_surface(exposure):
     print(
         f"\nexposure {exposure}: before {before}\n  after {after}\n  {colours(out[20])}\n  params {rec['stretches'][0]['start']}"
     )
-    assert before["window"] > 0 and before["skin"] > 20
+    assert before["window"] > 0 and before["skin"] > 8
+    assert "most recorded" in rec["reference_reason"]
+    assert max(abs(a - b).max() for a, b in zip(colours(out[150]).values(), colours(rgb[150]).values())) <= 2  # the good part
     assert max(after[k] for k in ("window", "wall", "card", "skin", "shirt")) <= NEAR
     assert tint(colours(out[20])["window"]) <= 3
 
@@ -475,22 +491,6 @@ def test_frames_without_a_correction_pass_beside_the_filters(many):
     assert "concat" not in filters([(0, 70, RAMP[2][2])], 0, 70, "yuv420p", fps=FPS)
 
 
-def test_the_shoulder_goes_softly_into_white():
-    """Brightness alone, just under the limit: without the shoulder all of it from 1 / 1.33 on is one flat white."""
-    vf = filters([(0, 1, (0, 1.0, 0, 0, 1.33, 1.05))], 0, 1, "yuv420p")[1:]
-    y = np.repeat(np.arange(16, 236), 16)
-    frame = np.r_[np.tile(y, 16), np.full(220 * 16 * 8, 128)].astype(np.uint8)
-    cmd = [*FF, "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", "3520x16", "-i", "-", "-vf", vf, "-f", "rawvideo", "-"]
-    got = subprocess.run(cmd, input=frame.tobytes(), capture_output=True, check=True).stdout
-    luma = np.frombuffer(got, np.uint8)[:3520][8::16].astype(int)
-    light = 1.33 * np.arange(220) / 219
-    near = (light > 0.985) & (light < 1.0)
-    straight = 16 + 219 * light
-    assert (luma[near] <= straight[near] - 1).all(), "it bends before the limit"
-    just_over = (light > 1.0) & (light < 1.03)
-    assert (luma[just_over] < 235).all() and luma[light > 1.05].min() == 235, "and light just over it still has detail"
-
-
 @pytest.mark.parametrize("skin", [(0.42, 0.25, 0.18), (0.22, 0.12, 0.075), (0.08, 0.04, 0.025)])
 @pytest.mark.parametrize("much", [1.6, 2.0])
 def test_a_blown_out_wall_is_told_for_every_skin(skin, much):
@@ -506,6 +506,235 @@ def test_a_blown_out_wall_is_told_for_every_skin(skin, much):
 
     rec, _ = planned(film(look(1.0), look(much), (80, 120)), scenes=({"t": 8.0},))
     assert "less clipping" in rec["reference_reason"]
+
+
+@pytest.mark.parametrize("shirt", ["black", "white"])
+def test_a_face_or_a_shirt_that_lost_its_detail_says_the_exposure_was_too_high(shirt, monkeypatch):
+    """The longer part is too bright. The window is white in both, so only the person can tell: by what is gone, never by
+    how bright they are."""
+    wears(monkeypatch, "light", shirt)
+    rec, _ = planned(film(seen, lambda s: seen(s, 1.8), (80, 120)), scenes=({"t": 8.0},))
+    assert "less clipping" in rec["reference_reason"]
+
+
+def test_a_short_part_never_changes_a_much_longer_one(monkeypatch):
+    """Even where the long part did lose something: its shirt is blown out for good, and the rest would only turn grey."""
+    monkeypatch.setitem(LIGHT, "shirt", (1.1, 1.1, 1.1))
+    look = lambda s: seen(s, 0.55)  # noqa: E731
+    long, _ = planned(film(look, seen, (40, 140)), scenes=({"t": 4.0},))
+    even, _ = planned(film(look, seen, (90, 90)), scenes=({"t": 9.0},))
+    assert "most recorded" in long["reference_reason"] and "less clipping" in even["reference_reason"]
+
+
+def someone(skin, shirt="blue", exposure=1.0):
+    """The room with another person in it."""
+    light = dict(LIGHT, skin=SKINS[skin], shirt=SHIRTS[shirt])
+    return lambda name: 255 * np.clip(1.099 * np.power(np.array(light[name]) * exposure, 0.45) - 0.099, 0, 1)
+
+
+@pytest.mark.parametrize(
+    ("one", "two"), [(("light",), ("dark",)), (("dark",), ("light",)), (("light", "black"), ("dark", "white"))]
+)
+def test_another_person_in_the_same_room_changes_nothing(one, two):
+    rgb = film(someone(*one), someone(*two))
+    rec, _ = planned(rgb)
+    assert not rec["matched"] and rec["steps"] == []
+    assert [s.get("person") for s in rec["stretches"] if s["src1"] <= 5.9] == ["other"]
+
+
+@pytest.mark.parametrize(("one", "two"), [("light", "dark"), ("dark", "light")])
+def test_another_person_in_other_light_is_matched_by_the_room(one, two):
+    rgb = film(someone(one, exposure=0.55), someone(two))
+    rec, _ = planned(rgb)
+    out = delivered(rgb, rec)
+    after = apart(out)
+    assert max(after[k] for k in ("window", "wall", "card", "shirt")) <= NEAR and rec["steps"] == []
+    assert abs(colours(out[20])["skin"] - someone(one)("skin")).max() <= 12  # their own skin, not that of the other
+
+
+def test_a_person_of_nearly_the_same_skin_in_other_light_is_no_step():
+    """Matched by the room, the second person is still a little brighter: that is them, not the light."""
+    for one, two in (("mid", "light"), ("light", "mid")):
+        rec, _ = planned(film(someone(one, exposure=0.55), someone(two)))
+        assert rec["matched"] and rec["steps"] == [], (one, two)
+
+
+@pytest.mark.parametrize("sky", [(0.42, 0.66, 1.15), (0.5, 0.75, 1.3)])
+def test_a_blue_sky_that_is_not_all_white_is_a_window_too(sky, monkeypatch):
+    """Only its blue is at the limit: that is no exposure gone wrong, and the short dark part does not lead."""
+    monkeypatch.setitem(LIGHT, "window", sky)
+    rgb = darker(0.55)
+    rgb[:, :60, :40] = rgb[:, 20:21, 10:11]  # a large window, with a cloud in it
+    rgb[:, :16, :40] = np.where(np.arange(len(rgb))[:, None, None, None] < 60, 236, 255)
+    assert "most recorded" in planned(rgb)[0]["reference_reason"]
+
+
+def test_a_lamp_on_the_person_alone_is_named_and_the_room_stays():
+    rgb = film(lambda s: seen(s, 0.4 if s in ("skin", "shirt") else 1), seen)
+    rec, _ = planned(rgb)
+    (step,) = rec["steps"]
+    assert not rec["matched"] and set(step["differs"]) == {"person"} and step["src1"] == 6.0
+
+
+def test_a_window_that_changes_alone_is_named():
+    from rushes.exposure_match import step_text
+
+    rgb = film(lambda s: np.array((199, 204, 210.0)) if s == "window" else seen(s), seen)
+    rec, _ = planned(rgb)
+    (step,) = rec["steps"]
+    assert not rec["matched"] and (step["src0"], step["src1"]) == (0, 6.0)
+    assert set(step["differs"]) == {"window"} and step["differs"]["window"] < -40
+    assert "the window (or the brightest area) is darker" in step_text(step)
+
+
+def test_a_white_shirt_that_moves_is_no_window():
+    rgb = film(lambda s: seen(s) if s != "shirt" else np.full(3, 255.0), lambda s: seen(s) if s != "shirt" else np.full(3, 255.0))
+    rgb[:60, :, 45:115] = np.roll(rgb[:60], 14, axis=2)[:, :, 45:115]
+    assert planned(rgb)[0]["steps"] == []
+
+
+def plain(exposure=1.0, wall=LIGHT["wall"], skin="mid"):
+    """A person before a backdrop without anything on it."""
+    light = dict(skin=SKINS[skin], shirt=LIGHT["shirt"])
+    return lambda s: (
+        255 * np.clip(1.099 * np.power(np.maximum(np.array(light.get(s, wall)) * exposure, 0.018), 0.45) - 0.099, 0, 1)
+    )
+
+
+@pytest.mark.parametrize("wall", [LIGHT["wall"], (0.002, 0.002, 0.002)])
+def test_a_plain_backdrop_is_said_when_its_light_jumps(wall):
+    from rushes.exposure_match import step_text
+
+    rgb = film(plain(0.55, wall), plain(1, wall))
+    rec, _ = planned(rgb)
+    (step,) = rec["steps"]
+    assert not rec["matched"] and rec["setups"] == [] and {s["setup"] for s in rec["stretches"]} == {0}
+    assert step["plain"] and step["setup"] == 0 and (step["src0"], step["src1"]) == (0, 6.0)
+    assert "plain backdrop" in step_text(step) and "the person" in step_text(step)
+    assert planned(rgb, mode="off")[0]["steps"] == []
+
+
+def test_a_plain_backdrop_is_no_step_for_another_person_or_another_backdrop():
+    for one in (plain(), plain(skin="dark"), plain(wall=(0.1, 0.1, 0.2))):
+        assert planned(film(one, plain()))[0]["steps"] == []
+
+
+def test_a_soft_wall_in_little_light_is_still_the_same_wall():
+    """Its contrast falls with the light; the picture on it stays."""
+
+    def look(exposure):
+        share = dict(window=1.18, card=0.89, dark=0.92, wall=1.0)
+        light = {k: np.array(LIGHT["wall"]) * v for k, v in share.items()}
+        return lambda s: 255 * np.clip(1.099 * np.power(np.array(light.get(s, LIGHT[s])) * exposure, 0.45) - 0.099, 0, 1)
+
+    rgb = film(look(0.45), look(1.0))
+    rec, rows = planned(rgb)
+    assert {row[-1] for row in rows} == {1} and rec["steps"] == []
+    assert apart(delivered(rgb, rec))["wall"] <= NEAR
+
+
+@pytest.mark.parametrize("skin", ["light", "dark"])
+def test_black_clothes_far_under_stay_within_the_wider_limit(skin, monkeypatch):
+    """More than one stop under, black cloth is noise and black: 10 codes instead of 6, and the wall is not off for it."""
+    wears(monkeypatch, skin, "black")
+    rgb = darker(0.45)
+    after = apart(delivered(rgb, planned(rgb)[0]))
+    assert max(after[k] for k in ("window", "wall", "card", "skin")) <= NEAR and after["shirt"] <= 10
+
+
+def test_the_choice_that_is_offered_works(tmp_path, ctx_factory, monkeypatch):
+    """The dark part leads, is left out with the very command the light step would name, and leads no longer."""
+    from rushes.artifacts import read_artifact
+    from rushes.exposure_match import clock_span
+    from rushes.leave_out import leave_out
+    from rushes.pipeline import REGISTRY, TAKE_EDITS
+    from rushes.stages.picture import picture
+
+    assert "cut_spans" in REGISTRY["picture"].edits and TAKE_EDITS in REGISTRY["picture"].inputs  # so it runs again
+    rgb = film(lambda s: seen(s, 0.55), seen, (110, 70))
+    faces = [dict(t=i / 5, box=BOX) for i in range(len(rgb) // 2)]
+    track = dict(faces=faces, light=samples(rgb[::2], faces, 5, 0), scenes=[{"t": 11.0}])
+    inputs = dict(ingest=dict(main="x.mp4", duration=18, fps=FPS), analysis=dict(rushes=dict(main=track)))
+    monkeypatch.setattr("rushes.stages.picture.read_artifact", lambda path, name: inputs[name])
+    values = {"layout": "single", "fit": "pad", "denoise": "off", "lut": "", "eq": "", "exposure": "match"}
+    ctx = ctx_factory(**{f"picture.{k}": v for k, v in values.items()}, **{"render.width": 64, "render.height": 36})
+    ctx.work.mkdir(parents=True, exist_ok=True)
+    ctx.w("analysis.json").touch()
+    dimmed = []
+    for part in (None, clock_span(0, 11.0, FPS)):
+        if part:
+            assert leave_out(ctx.take, [], part, "person")["changed"]
+        picture(ctx)
+        rec = read_artifact(ctx.w("picture.json"), "picture")["exposure"]["roles"]["main"]
+        dimmed.append(rec["stretches"][-1]["start"][4] < 1)
+    assert dimmed == [True, False]
+
+
+@pytest.mark.parametrize("mode", ["auto", "match"])
+def test_the_check_at_a_cut_knows_another_person_from_other_light(mode, ctx_factory):
+    from tests.test_exposure_match import gate
+
+    pieces = frame_pieces([(0, 6), (6, 18)], FPS)
+    lamp = film(lambda s: seen(s, 0.4 if s in ("skin", "shirt") else 1), seen)
+    for rgb, says in ((film(someone("light"), someone("dark")), None), (lamp, False)):
+        rec, rows = planned(rgb, mode)
+        run = gate(ctx_factory, dict(exposure=dict(roles={"main": rec})), rows, pieces, mode)
+        assert run.gates.get("subject_step") is says
+        if says is False:
+            assert "subject_step" in run.warn_only and "the light on the person changed" in run.notices[-1]
+
+
+def test_a_part_that_was_left_out_is_no_measure_for_the_rest(monkeypatch):
+    """The dark part is the longer one here, so the good one is matched to it, until it is taken out."""
+    rgb = film(lambda s: seen(s, 0.55), seen, (110, 70))
+    faces = [dict(t=i / 5, box=BOX) for i in range(len(rgb) // 2)]
+    rows = samples(rgb[::2], faces, 5, 0)
+
+    def rest(left_out):
+        rec = plan_match(rows, "auto", 1, 0.9, 0, FPS, [{"t": 11.0}], left_out)
+        return abs(colours(delivered(rgb, rec)[150])["wall"] - colours(rgb[150])["wall"]).max(), rec
+
+    assert rest([])[0] > 30 and rest([(0, 11.0)])[0] <= 1
+    assert rest([(12.0, 13.0)])[1] == rest([])[1]  # a small cut of the same light changes nothing at all
+    assert rest([(0, 18.0)])[1]["reference"] == rest([])[1]["reference"]
+
+
+def test_a_step_that_was_left_out_is_not_named_again():
+    rgb = cooler_window((150, 165, 185))
+    rows = samples(rgb[::2], [dict(t=i / 5, box=BOX) for i in range(len(rgb) // 2)], 5, 0)
+    assert plan_match(rows, "auto", 1, 0.9, 0, FPS)["steps"]
+    assert not plan_match(rows, "auto", 1, 0.9, 0, FPS, (), [(0, 6.0)])["steps"]
+    assert plan_match(rows, "auto", 1, 0.9, 0, FPS, (), [(0, 3.0)])["steps"]
+
+
+def test_the_part_to_leave_out_ends_on_whole_frames():
+    from rushes.exposure_match import clock_span
+    from rushes.leave_out import stretch
+
+    assert clock_span(0, 6.04, 25) == "0:00-0:06.04" and clock_span(0, 6.0, 25) == "0:00-0:06"
+    for fps in (24, 25, 29.97, 50, 59.94):
+        rate = {29.97: 30000 / 1001, 59.94: 60000 / 1001}.get(fps, fps)
+        for t0, t1 in ((1.217, 6.043), (0.5, 61.5)):
+            a, b = stretch(clock_span(t0, t1, fps))
+            first, last = round(a * rate), round(b * rate)  # the frames the cut takes
+            assert first / rate <= t0 + 1e-3 and last / rate >= t1 - 1e-3
+            assert first / rate > t0 - 1 / rate and last / rate < t1 + 1 / rate
+
+
+def test_the_shoulder_goes_softly_into_white():
+    """Brightness alone, just under the limit: without the shoulder all of it from 1 / 1.33 on is one flat white."""
+    vf = filters([(0, 1, (0, 1.0, 0, 0, 1.33, 1.05))], 0, 1, "yuv420p")[1:]
+    y = np.repeat(np.arange(16, 236), 16)
+    frame = np.r_[np.tile(y, 16), np.full(220 * 16 * 8, 128)].astype(np.uint8)
+    cmd = [*FF, "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", "3520x16", "-i", "-", "-vf", vf, "-f", "rawvideo", "-"]
+    got = subprocess.run(cmd, input=frame.tobytes(), capture_output=True, check=True).stdout
+    luma = np.frombuffer(got, np.uint8)[:3520][8::16].astype(int)
+    light = 1.33 * np.arange(220) / 219
+    near = (light > 0.985) & (light < 1.0)
+    straight = 16 + 219 * light
+    assert (luma[near] <= straight[near] - 1).all(), "it bends before the limit"
+    just_over = (light > 1.0) & (light < 1.03)
+    assert (luma[just_over] < 235).all() and luma[light > 1.05].min() == 235, "and light just over it still has detail"
 
 
 def test_a_rise_out_of_black_that_ends_in_a_cut_is_named():

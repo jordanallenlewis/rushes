@@ -1,1 +1,1 @@
-When a part of the recording cannot be matched to the light of the rest, Rushes says so before it makes the video, with the time, and `rushes edits leave-out` takes that part out.
+When a part of the recording cannot be matched to the light of the rest, Rushes says so before it makes the video, with the time, also when only the window changed or the backdrop is plain. `rushes edits leave-out` takes that part out, and it then no longer counts for the light of the rest.

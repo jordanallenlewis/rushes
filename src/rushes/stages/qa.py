@@ -1155,10 +1155,20 @@ def subject_exposure_family(r: QARun) -> None:
                         continue
                 if cut["same_setup"]:
                     steps.append(dict(cut, role=name))
+    # Someone else in the same light is no step. A lamp on the person alone is one, but not for the matching to repair,
+    # because that would change the room.
+    steps = [s for s in steps if s.get("person") != "other"]
     if steps:
         limit = float(r.Q.get("max_subject_step", 18))
         mode = picture["exposure"].get("mode")
         over = [s for s in steps if s["after"] > limit]
+        lamp = [s for s in over if s.get("person")]
+        if lamp:
+            r.notices.append(
+                "Subject brightness changes by more than qa.max_subject_step at a cut within one camera setup, but the room "
+                "does not: the light on the person changed."
+            )
+        over = [s for s in over if s not in lamp]
         capped = [s for s in over if mode == "auto" and s.get("capped")]
         if capped:
             r.notices.append(
@@ -1167,10 +1177,10 @@ def subject_exposure_family(r: QARun) -> None:
             )
         # A larger capped step must never hide an independent uncapped failure.
         failures = [s for s in over if mode != "auto" or not s.get("capped")]
-        worst = max(failures or steps, key=lambda cut: cut["after"])
+        worst = max(failures or capped or steps, key=lambda cut: cut["after"])
         r.info["subject_step"] = worst
         r.gates["subject_step"] = worst["after"] <= limit
-        if mode == "off" or (capped and not failures):
+        if mode == "off" or ((capped or lamp) and not failures):
             r.warn_only.add("subject_step")
     role = "main" if "main" in roles else "cam"
     if role == "main":
