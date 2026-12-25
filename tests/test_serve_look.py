@@ -173,3 +173,43 @@ def test_closing_the_page_frees_a_real_server(root, monkeypatch):  # noqa: F811
     finally:
         server.should_exit = True
         thread.join(8)
+
+
+def test_a_person_who_goes_away_while_waiting_leaves_nothing(tmp_path, monkeypatch):
+    """Two readings run at a time. A third that waited kept its copy of the video until both had ended."""
+    import time
+
+    import anyio
+    import pytest
+
+    from rushes.serve import look
+
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    done = []
+
+    def slow(path, stop=None):
+        time.sleep(1.5)
+        done.append(path)
+        return CAPTIONS
+
+    monkeypatch.setattr(R, "read", slow)
+
+    async def body():
+        yield b"video"
+
+    async def main():
+        looks = look.Looks()
+
+        async def yes() -> bool:
+            return True
+
+        async with anyio.create_task_group() as tasks:
+            for _ in range(look.AT_ONCE):
+                tasks.start_soon(looks.take_in, body(), 5, ".mp4")
+            await anyio.sleep(0.3)
+            with pytest.raises(look.Gone):
+                await looks.take_in(body(), 5, ".mp4", lambda: None, yes)
+            assert not done and len(list(tmp_path.glob("rushes-look-*"))) == look.AT_ONCE
+
+    anyio.run(main)
+    assert len(done) == look.AT_ONCE and not list(tmp_path.glob("rushes-look-*"))

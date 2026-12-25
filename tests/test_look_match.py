@@ -118,3 +118,54 @@ def test_the_look_of_a_deleted_profile_does_not_come_back(tmp_path):
     assert save.load(tmp_path / "mine.toml")
     (tmp_path / "mine.toml").write_text('extends = "talking-head"\nchangelog = ["a new one"]\n')
     assert save.load(tmp_path / "mine.toml") is None
+
+
+def test_a_box_of_another_colour_is_another_look():
+    """Black words in a yellow box and black words in a white one scored 100."""
+    a, b = copy.deepcopy(CAPTIONS), copy.deepcopy(CAPTIONS)
+    for d, plate in ((a, "#ffe14a"), (b, "#2456d6")):
+        d["values"] |= {"text.box": _v(1.0), "text.outline": _v(0.0), "text.plate": _v(plate)}
+    parts = {p["part"]: p["score"] for p in compare(a, b)["parts"]}
+    assert parts["edge"] <= 30 and compare(a, a)["score"] == 100
+
+
+def test_strangers_that_share_only_what_most_videos_have_score_nothing():
+    """Plain white words at the bottom of a wide, silent video, and nothing else alike."""
+    a = copy.deepcopy(CAPTIONS)
+    a["values"] |= {"text.serif": _v(False), "text.bold": _v(True), "text.pen": _v(0.2), "text.upper": _v(False), "text.y": _v(0.88), "text.size": _v(0.05),
+                    "colour.ink": _v("#ffffff"), "colour.accent": _v(""), "colour.job": _v("none"), "text.outline": _v(0.1), "text.entrance": _v("none"), "sound.music": _v(False)}  # fmt: skip
+    b = copy.deepcopy(a)
+    b["values"] |= {"text.pen": _v(0.1), "text.size": _v(0.09), "text.y": _v(0.5), "text.outline": _v(0.0), "colour.accent": _v("#ff3060"), "colour.job": _v("spoken"),
+                    "rhythm.cuts_per_min": _v(40.0), "text.entrance": _v("pop")}  # fmt: skip
+    assert compare(a, b)["score"] <= 15
+    c = copy.deepcopy(a)
+    c["values"]["colour.ink"] = _v("#ffd400")  # one of the parts is off: most of the look is there
+    assert 45 <= compare(a, c)["score"] <= 75
+
+
+def test_an_answer_that_confirms_the_guess_counts(tmp_path):
+    look = _unread("text.serif")
+    save.save(look, "mine", answers={"letters": "serif"}, directory=tmp_path)
+    held = save.load(tmp_path / "mine.toml")
+    got = compare(held["reading"], CAPTIONS, held["kept"])
+    assert next(p for p in got["parts"] if p["part"] == "letters")["score"] == 100
+
+
+def test_a_look_file_somebody_changed_is_no_look(tmp_path):
+    import json
+
+    save.save(CAPTIONS, "mine", directory=tmp_path)
+    file, held = tmp_path / "mine.toml", tmp_path / "mine.look.json"
+    good = json.loads(held.read_text())
+    assert save.load(file, _settings(file))
+    for change in (
+        {"kept": None},
+        {"set": []},
+        {"set": {"ink": {}}},
+        {"reading": []},
+        {"reading": {"values": {}}},
+        {"reading": {"values": {"text.kind": "x"}}},
+        {"id": ""},
+    ):
+        held.write_text(json.dumps(good | change))
+        assert save.load(file, _settings(file)) is None, change

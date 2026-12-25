@@ -77,7 +77,13 @@ class Row:
 
     @property
     def words(self) -> int:
-        return 1 + sum(1 for a, b in zip(self.letters, self.letters[1:]) if b.x - a.x - a.w > 0.27 * self.cap)
+        return 1 + sum(1 for a, b in zip(self.letters, self.letters[1:]) if b.x - a.x - a.w > self.space)
+
+    @property
+    def space(self) -> float:
+        """A gap wider than this parts two words: well over the gap this face has between letters."""
+        gaps = [b.x - a.x - a.w for a, b in zip(self.letters, self.letters[1:])]
+        return max(0.16 * self.cap, float(np.median(gaps)) + 0.17 * self.cap) if len(gaps) >= 6 else 0.27 * self.cap
 
 
 @dataclass

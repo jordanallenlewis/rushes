@@ -22,6 +22,7 @@ from .. import profiles
 from ..cache import atomic_write
 from ..contract import RushesError
 from . import propose
+from .match import FROM
 from .read import SCHEMA
 
 
@@ -67,6 +68,11 @@ def save(  # noqa: PLR0913
     except ProfileBuilderError as e:
         raise RushesError("usage", str(e), fix="choose another folder") from e
     kept = kept_on_purpose(doc, info)
+    asked = {x["id"]: x["guess"] for x in doc["rows"] if x["ask"]}
+    seen = {n for row, a in (answers or {}).items() if asked.get(row) == a for n in FROM.get(row, [])}
+    if seen:  # the person has seen that it is so
+        values = {k: {**v, "sure": 1.0} if k in seen else v for k, v in reading["values"].items()}
+        reading = {**reading, "values": values}
     held = {"schema": SCHEMA, "id": key, "reading": reading, "kept": kept, "set": info["rows"]}
     with atomic_write(look_file(path)) as tmp:
         Path(tmp).write_text(json.dumps(held, indent=1), encoding="utf-8")
@@ -83,14 +89,31 @@ def load(profile: Path, now: Callable[[str], Any] | None = None) -> dict | None:
     profile = Path(profile)
     try:
         doc = json.loads(look_file(profile).read_text(encoding="utf-8"))
-        ours = str(doc["id"]) in " ".join(map(str, tomllib.loads(profile.read_text(encoding="utf-8")).get("changelog") or []))
-    except (OSError, ValueError, KeyError, TypeError):
+        said = " ".join(map(str, tomllib.loads(profile.read_text(encoding="utf-8")).get("changelog") or []))
+    except (OSError, ValueError, TypeError):
         return None
-    if not ours or doc.get("schema") != SCHEMA or not isinstance((doc.get("reading") or {}).get("values"), dict):
+    if not _sound(doc) or doc["id"] not in said:
         return None
     if now is not None:
         doc["kept"] = [*doc["kept"], *_changed(doc, now)]
     return doc
+
+
+def _sound(doc: Any) -> bool:
+    """Whether a look file is as `save` wrote it: somebody may have changed or cut it."""
+    if not isinstance(doc, dict) or doc.get("schema") != SCHEMA or not isinstance(doc.get("id"), str) or len(doc["id"]) < 8:
+        return False
+    values = doc["reading"].get("values") if isinstance(doc.get("reading"), dict) else None
+    kept, was = doc.get("kept"), doc.get("set")
+    return (
+        isinstance(values, dict)
+        and {"text.kind", "frame.shape"} <= set(values)
+        and all(isinstance(v, dict) and "value" in v and isinstance(v.get("sure"), int | float) for v in values.values())
+        and isinstance(kept, list)
+        and all(isinstance(k, dict) and {"what", "why"} <= set(k) for k in kept)
+        and isinstance(was, dict)
+        and all(isinstance(x, dict) and "title" in x and isinstance(x.get("keys"), dict) for x in was.values())
+    )
 
 
 def _changed(doc: dict, now: Callable[[str], Any]) -> list[dict]:

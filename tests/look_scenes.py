@@ -1,7 +1,7 @@
 """Made videos with a known camera, known changes and a known frame, for `rushes.look.shots` and `rushes.look.picture` (#1049).
 
 Two programs make them: numpy (each picture is drawn here) and ffmpeg's own filters (xfade, zoompan, hstack, pad). The pictures
-are frames of the public-domain footage in `tests/fixtures/real`, never of the words' clips.
+are frames of the public-domain footage in `tests/fixtures/real`; two of those in ``JUDGE`` are in no scene of ``TUNE``.
 """
 
 from __future__ import annotations

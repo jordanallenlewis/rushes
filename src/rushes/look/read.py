@@ -70,6 +70,8 @@ class Phrase:
     shapes: list[tuple[L.Row, L.Shape]] = field(default_factory=list)
     colours: list[tuple[Rgb, bool]] = field(default_factory=list)  # each letter's colour, and whether its row is a large one
     bare: list[bool] = field(default_factory=list)  # for each of them: it has the colour of the picture right over or under it
+    spots: list[float] = field(default_factory=list)  # where it stands, in heights of a capital
+    wide: list[bool] = field(default_factory=list)  # for each of them: wider than a letter can be
     around: list[dict] = field(default_factory=list)
     solid: list[float] = field(default_factory=list)  # the pen of each row, in widths of its letters' edge
     fine: list[float] = field(default_factory=list)  # and the height of its capitals
@@ -91,6 +93,10 @@ class Phrase:
         for r in sorted((t.row for t in self.tracks), key=lambda r: r.base):
             o = out[-1] if out else None
             if o and o.light == r.light and abs(o.base - r.base) <= 0.3 * min(o.cap, r.cap) and 0.7 <= o.cap / r.cap <= 1.43:
+                both = min(o.x1, r.x1) - max(o.x0, r.x0)
+                if both > 0.5 * min(o.x1 - o.x0, r.x1 - r.x0):  # the same words twice, cut out a little differently
+                    out[-1] = max(o, r, key=lambda k: (k.x1 - k.x0, L.worth(k)))
+                    continue
                 new = [c for c in r.letters if not any(abs(c.x - q.x) < 0.3 * r.cap for q in o.letters)]
                 out[-1] = L.Row(sorted(o.letters + new, key=lambda c: c.x), r.light)
             else:
@@ -149,13 +155,23 @@ def tracks_of(looks: list[tuple[float, list[L.Row]]]) -> list[Track]:
     return [k for k in done + live if len(k.seen) >= 2]
 
 
+def _one_sign(rs: list[L.Row]) -> bool:
+    """Whether rows that start in one place start with the same letters, or the figures of a clock. Captions set flush left all
+    start in one place too, each with other words."""
+    n = max(L.LEAST, int(np.percentile([len(r.letters) for r in rs], 10)))
+    heads = [L.Row(r.letters[:n], r.light) for r in rs]
+    # the last one that stood is not the first: over a video a sign stays and a caption does not
+    some = [heads[k] for k in (len(heads) // 5, len(heads) // 2, 4 * len(heads) // 5)]
+    return min(sum(_goes_on(a, b) or _counts_on(a, b) for b in heads) for a in some) >= 0.7 * len(heads)
+
+
 def without_clock(looks: list[tuple[float, list[L.Row]]], side: int) -> tuple[list[tuple[float, list[L.Row]]], int]:
     """The looks without a row that is there all the time (a camera's clock), also where captions stand on one line with it."""
     starts: dict[tuple[int, int], list[L.Row]] = collections.defaultdict(list)
     for _, rows in looks:
         for r in rows:
             starts[round(r.x0 / side / 0.03), round(r.base / side / 0.03)].append(r)
-    always = [rs for rs in starts.values() if len(rs) >= 0.85 * len(looks) >= 0.85 * 6 * STEP_FPS]
+    always = [rs for rs in starts.values() if len(rs) >= 0.85 * len(looks) >= 0.85 * 6 * STEP_FPS and _one_sign(rs)]
     for rs in always:
         x0, end = min(r.x0 for r in rs) - 2, float(np.percentile([r.x1 for r in rs], 10)) + 2
         base, cap = float(np.median([r.base for r in rs])), float(np.median([r.cap for r in rs]))
@@ -354,43 +370,121 @@ def _around(rgb: np.ndarray, r: L.Row) -> dict:
         round(r.x0 - 0.3 * cap) - x0 : round(r.x1 + 0.3 * cap) - x0,
     ] = True
     steps = np.arange(1.5, max(4.0, 0.5 * cap), 1.0)
-    line = [float(np.median(v)) if len(v := gray[inrow & (far >= d - 0.6) & (far < d + 0.6)]) > 8 else np.nan for d in steps]
+    rings = []
+    for d in steps:
+        ring = part[inrow & (far >= d - 0.6) & (far < d + 0.6)]
+        if len(ring) > 8:
+            rings.append(_rgb(np.median(ring, axis=0)))
+    under = []  # what lies right behind each letter, clear of an edge round it
+    close = (far >= 0.13 * cap) & (far <= 0.32 * cap)
+    for c in r.letters:
+        ya, yb = max(0, round(r.base - 1.15 * cap) - y0), max(0, round(r.base + 0.15 * cap) - y0)
+        xa, xb = max(0, round(c.x - 0.1 * cap) - x0), max(0, round(c.x + c.w + 0.1 * cap) - x0)
+        spot = part[ya:yb, xa:xb][close[ya:yb, xa:xb]]
+        if len(spot) > 6:
+            under.append((_rgb(np.median(spot, axis=0)), (c.x + c.w / 2) / cap, float(spot.std(axis=0).max())))
     away = inrow & (far >= 0.3 * cap)
     out = np.zeros(on.shape, bool)
     out[: max(1, round(0.75 * cap))] = True
     out[-max(1, round(0.6 * cap)) :] = True
     return {
-        "line": line,
+        "rings": rings,
+        "under": under,
+        "ink": mean_colour([c.rgb for c in r.letters]),
         "step": float(1.0 / cap),
         "away": float(np.median(gray[away])) if away.sum() > 30 else None,
         "even": float(gray[away].std()) if away.sum() > 30 else None,
         "out": float(np.median(gray[out])),
         "behind": mean_colour([tuple(v) for v in part[away][::7]]) if away.sum() > 30 else None,
+        "beyond": _rgb(np.median(part[out], axis=0)),
+        "dim": min(
+            (float(np.percentile(v, 25)) for d in steps if len(v := gray[inrow & (far >= d - 0.6) & (far < d + 0.6)]) > 8),
+            default=255.0,
+        ),
         "light": r.light,
     }
 
 
-def outline_of(ps: list[dict]) -> tuple[float, float, int]:
-    """(the outline's width as a share of a capital, how sure, how many rows could tell)."""
-    widths = []
+def _luma(c: Rgb) -> float:
+    return 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]
+
+
+def outline_of(ps: list[dict]) -> tuple[float, float, int, Rgb | None]:
+    """(the outline's width as a share of a capital, how sure, how many rows could tell, its colour)."""
+    widths, hues, fades = [], [], []
     for p in ps:
-        ln, away = p["line"], p["away"]
-        if away is None or not p["light"] or away < 62 or len(ln) < 4:
-            continue  # over a dark picture a dark outline does not show
-        near = np.nanmin(ln[: max(2, len(ln) // 2)])
-        if not away - near > max(30.0, 0.4 * away):
-            widths.append(0.0)
+        rings, back, ink = p["rings"], p["behind"], p["ink"]
+        if back is None or len(rings) < 4:
             continue
-        half = (away + near) / 2
-        low = int(np.nanargmin(ln))
-        end = next((k for k in range(low, len(ln)) if ln[k] > half), len(ln))
-        widths.append((end + 1.0) * p["step"])
+        shown = []
+        for c in rings:
+            far = apart(c, back)
+            tint = float(np.linalg.norm(lab(c)[1:] - lab(back)[1:]))
+            # a shadow makes the picture a little darker; an edge has a colour of its own
+            own = tint > 25 or abs(_luma(back) - _luma(c)) > max(30.0, 0.4 * _luma(back))
+            shown.append(far if own and far > 16 and not _faded(c, ink, back) else 0.0)
+        near = shown[: max(2, len(shown) // 2)]
+        if max(near) > 0:
+            at = int(np.argmax(near))
+            end = next((k for k in range(at, len(rings)) if apart(rings[k], rings[at]) > 0.5 * near[at]), len(rings))
+            widths.append((end + 1.0) * p["step"])
+            hues.append(rings[at])
+            high, low = (
+                next((k for k in range(at, len(rings)) if apart(rings[k], back) < q * near[at]), len(rings)) for q in (0.75, 0.25)
+            )
+            fades.append(low - high > 3)  # an edge ends within its own softness, a shadow or a glow fades away
+        elif not p["light"] or _luma(back) >= 62:  # over a dark picture a dark outline does not show
+            widths.append(0.0)
     if not widths:
-        return 0.0, 0.3, 0
+        return 0.0, 0.3, 0, None
     has = [v for v in widths if v > 0]
-    share = max(len(has), len(widths) - len(has)) / len(widths)
-    value = float(np.median(has)) if len(has) * 2 > len(widths) else 0.0
-    return round(min(0.4, value), 3), share * min(1.0, (len(widths) + 2) / 5), len(widths)
+    sure = max(len(has), len(widths) - len(has)) / len(widths) * min(1.0, (len(widths) + 2) / 5)
+    if len(has) * 2 <= len(widths):
+        return 0.0, sure, len(widths), None
+    hue = mean_colour(hues)
+    if float(np.median([apart(h, hue) for h in hues])) > 10 or float(np.median(has)) > 0.3 or np.mean(fades) > 0.5:
+        sure = min(sure, 0.4)  # another colour each time, wider than any edge, or no clear end: a shadow or a glow
+    return round(min(0.4, float(np.median(has))), 3), sure, len(widths), hue
+
+
+def pill_of(ps: list[dict]) -> tuple[Rgb, int] | None:
+    """The colour of a box that lies behind one word at a time, and in how many rows: behind most letters is the picture, behind a
+    few one even colour, the same in each phrase and in another place each time. A patch of the picture stays where it is."""
+    all_ = [(u, k) for k, p in enumerate(ps) for u in p["under"]]
+    even = [(c, x, k) for (c, x, rough), k in all_ if rough <= 14]
+    if len(even) < 8 or len(ps) < 3:
+        return None
+    for g in clusters([c for c, _, _ in even])[:4]:
+        mean = mean_colour([even[i][0] for i in g])
+        rows = {even[i][2] for i in g}
+        if not 0.03 * len(all_) <= len(g) <= 0.5 * len(all_) or len(rows) < max(3, 0.4 * len(ps)):
+            continue
+        loose = float(np.median([apart(even[i][0], mean) for i in g]))
+        strange = float(np.mean([apart(mean, ps[k]["beyond"]) > 25 for k in rows]))
+        whole = max(sum(even[i][2] == k for i in g) / max(1, len(ps[k]["under"])) for k in rows)
+        # letters of other rows at the same place: is the colour there too?
+        there = [apart(c, mean) <= 14 for i in g for (c, x, _), k in all_ if k != even[i][2] and abs(x - even[i][1]) <= 0.5]
+        stays = float(np.mean(there)) if there else 1.0
+        if max(mean) >= 40 and loose <= 7 and strange >= 0.8 and whole < 0.9 and stays <= 0.4:
+            return mean, len(rows)
+    return None
+
+
+def _coloured(c: Rgb) -> bool:
+    """Not black, nor black that the picture shines through."""
+    return max(c) >= 110 or (max(c) >= 60 and max(c) - min(c) >= 40)
+
+
+def plate_of(ps: list[dict]) -> tuple[Rgb, float] | None:
+    """The colour of a box that is not dark, and how sure: behind the words it is even, the same each time, and another colour
+    than over and under them."""
+    told = [p for p in ps if p["behind"] is not None]
+    boxed = [p["behind"] for p in told if apart(p["behind"], p["beyond"]) > 20 and p["even"] < 16 and _coloured(p["behind"])]
+    if len(boxed) < 2 or len(boxed) < 0.6 * len(told):
+        return None
+    mine = clusters(boxed)[0]
+    share = len(mine) / len(told)
+    return (mean_colour([boxed[i] for i in mine]), share * min(1.0, (len(mine) + 2) / 5)) if share >= 0.6 else None
 
 
 def box_of(ps: list[dict]) -> tuple[float, float, int]:
@@ -546,6 +640,7 @@ def read(path: str | Path, stop: Callable[[], bool] | None = None) -> dict:
             from ..contract import RushesError  # noqa: PLC0415
 
             raise RushesError("usage", "no picture of this video can be read", fix="save it as an MP4 and try again")
+        before = looks
         looks, clocks = without_clock(looks, min(size))
         tracks, marks = without_marks(tracks_of(looks), len(looks), min(size))
         found = phrases_of(written(tracks))
@@ -553,12 +648,21 @@ def read(path: str | Path, stop: Callable[[], bool] | None = None) -> dict:
         _frame(out, v, pics)
         _text(out, v, found, size, len(looks), pool)
         if not found:
-            _nothing(out, tracks, sharp, v)
+            every = tracks_of(before)
+            _nothing(out, tracks, sharp, v, [k.row for k in every if not any(k is o for o in tracks)])
         _moves(out, v, moving.result())
     if out["frame.split"]["value"] and not out["rhythm.cuts_per_min"]["changes"]:
         # a wall or a horizon that never moves looks the same: only a line that stays through a change is surely a frame
         out["frame.split"]["sure"] = min(0.6, out["frame.split"]["sure"])
     _soften(out)
+    if v.hdr:  # its brightness is coded in another way, so its colours are not what a viewer sees
+        for name in out:
+            if name.startswith("colour.") or name in ("text.plate", "text.edge_colour"):
+                out[name]["sure"] = min(0.5, out[name]["sure"])
+    if v.fps < 5:
+        for name in ("colour.job", "text.entrance"):
+            if name in out:
+                out[name]["sure"] = min(0.5, out[name]["sure"])
     for name, (value, sure, seen) in sound.read(v, out).items():
         _put(out, name, value, sure, [], seen)
     return {
@@ -587,7 +691,7 @@ def _rows_in(pics: Iterator[np.ndarray], pool: ThreadPoolExecutor) -> Iterator[t
         yield pic, rows.result()
 
 
-def _nothing(out: dict, tracks: list[Track], sharp: list[float], v: Video) -> None:
+def _nothing(out: dict, tracks: list[Track], sharp: list[float], v: Video, left_out: list[L.Row] | None = None) -> None:
     """No words were found: how sure that is depends on whether words could have been seen."""
     sure, seen = out["text.kind"]["sure"], "no text was found"
     if sharp:
@@ -595,6 +699,8 @@ def _nothing(out: dict, tracks: list[Track], sharp: list[float], v: Video) -> No
         if edge > 1.0:
             sure *= max(0.2, 1 - 0.9 * (edge - 1.0))
             seen = "the picture is too soft to be sure that there are no words"
+    if any(len(r.letters) >= 12 and L.worth(r) >= WORDS for r in left_out or []):
+        sure, seen = min(sure, 0.6), "a long line stands there all the time and was taken for a sign"
     # rows of a few letters that come and go on one line: perhaps words the reader could not make out
     some = [k for k in tracks if L.worth(k.row) >= 1.5 and k.t1 - k.t0 < 5]
     turns = max(
@@ -735,6 +841,8 @@ def _text(out: dict, v: Video, found: list[Phrase], size: tuple[int, int], looks
                 big = r.cap / up >= 0.8 * top and len(p.rows) > 1 and top >= 1.45 * min(o.cap for o in p.rows)
                 p.caps.append(L.height(pic, r) / close[1])
                 p.colours += [(c.rgb, big) for c in r.letters]
+                p.spots += [(c.x + c.w / 2) / r.cap for c in r.letters]
+                p.wide += [c.w > 1.5 * r.cap for c in r.letters]
                 p.bare += [
                     any(apart(c.rgb, _rgb(g)) <= NEAR for g in near) for c, near in zip(r.letters, L.grounds(pic, r.letters))
                 ]
@@ -828,6 +936,8 @@ def _colours(out: dict, picked: list[Phrase], use: list[Phrase], large: bool, si
         _put(out, "colour.ink", "#ffffff", 0.2, [], "the letters are too small to tell")
         return
     bare = [b for p in picked for b in p.bare]
+    spots = [x for p in picked for x in p.spots]
+    wide = [w for p in picked for w in p.wide]
     groups = clusters([c for c, _, _ in all_])
     if large and any(not big for _, big, _ in all_):  # the running words say what the ink is, however long the large word
         groups.sort(key=lambda g: -sum(not all_[i][1] for i in g))
@@ -849,7 +959,20 @@ def _colours(out: dict, picked: list[Phrase], use: list[Phrase], large: bool, si
         mean = mean_colour([all_[i][0] for i in g])
         if apart(mean, ink) <= NEAR or (back is not None and _faded(mean, ink, back)):
             continue  # a shade of the ink, or ink on its way in
-        if sum(bare[i] for i in g) > 0.5 * len(g):
+        loose = float(np.median([apart(all_[i][0], mean) for i in g]))
+        there = [
+            apart(u[0], mean) <= 16
+            for i in g
+            for q, p in enumerate(picked)
+            if q != all_[i][2]
+            for a in p.around
+            for u in a["under"]
+            if abs(u[1] - spots[i]) <= 0.5
+        ]
+        here = float(np.mean(there)) if there else 0.0
+        if here >= 0.4 or (here >= 0.1 and loose > 2):  # words are one even colour, a patch of the picture is not
+            continue  # the picture has this colour at this place, also behind other words
+        if sum(bare[i] for i in g) > 0.35 * len(g) or loose > 9:
             continue  # pieces of the picture that were taken for letters
         where = {all_[i][2] for i in g}
         if len(g) >= 0.04 * len(all_) and len(where) >= max(2, 0.25 * len(picked)):
@@ -861,6 +984,8 @@ def _colours(out: dict, picked: list[Phrase], use: list[Phrase], large: bool, si
         on_big = sum(all_[i][1] for i in g) / len(g)
         moves = sum(_runs_along(p, accent, ink) for p in use) / len(use)
         job = "word" if large and on_big > 0.6 else "spoken" if moves >= 0.4 else "word"
+        if not large and sum(wide[i] for i in g) >= 0.25 * len(g):
+            job = "pill"
         sure = min(1.0, 0.45 + len(where) / len(picked)) * _enough(len(where), 3)
         _put(
             out,
@@ -883,10 +1008,26 @@ def _colours(out: dict, picked: list[Phrase], use: list[Phrase], large: bool, si
         _put(out, "colour.accent", "", (1 - 1.5 * stray) * _enough(len(picked), 3), at, "every word has one colour")
         _put(out, "colour.job", "none", (1 - 1.5 * stray) * _enough(len(picked), 3), at, "")
     around = [a for p in picked for a in p.around]
-    width, sure, told = outline_of(around)
+    pill = pill_of(around)
+    if pill:
+        sure = min(1.0, 0.4 + pill[1] / len(around)) * _enough(len(picked), 3)
+        _put(out, "colour.accent", hexed(pill[0]), sure, at, "behind one word at a time")
+        _put(out, "colour.job", "pill", sure, at, "")
+    width, sure, told, hue = outline_of(around)
     box, sure_box, told_box = box_of(around)
+    dim = [a["dim"] < a["away"] - max(10.0, 0.12 * a["away"]) for a in around if a["away"] is not None and a["light"]]
+    if not width and dim and sum(dim) >= 0.4 * len(dim):
+        sure = min(sure, 0.5)  # darker beside the letters, but no edge: a shadow, perhaps
+    plate = plate_of(around)
+    if plate:
+        box, sure_box, told_box = 1.0, plate[1], len(around)
+        _put(out, "text.plate", hexed(plate[0]), plate[1], at, "")
     if box:
         width, sure = 0.0, min(sure, 0.65)  # a box hides whether the letters have an outline too
+    few = _enough(len(picked), 3)
+    sure, sure_box = sure * few, sure_box * few
+    if width and hue:
+        _put(out, "text.edge_colour", hexed(hue), sure, at, "")
     _put(out, "text.outline", width, sure, at, f"{told} lines could tell")
     _put(out, "text.box", box, sure_box, at, f"{told_box} lines could tell")
     if behind:
@@ -932,6 +1073,18 @@ def _place(out: dict, use: list[Phrase], size: tuple[int, int], large: bool, y: 
     mids = [(min(r.x0 for r in p.rows) + max(r.x1 for r in p.rows)) / 2 / w for p in use]
     sides = ["left" if m < 0.42 else "right" if m > 0.58 else "middle" for m in mids]
     side, agree = _most(sides)
+    x0, x1 = (
+        np.array([f(p) for p in use]) / w for f in (lambda p: min(r.x0 for r in p.rows), lambda p: max(r.x1 for r in p.rows))
+    )
+    if (
+        n >= 3
+        and not large
+        and float(np.std(x0)) < 0.012
+        and float(np.std(x1)) > 0.02
+        and float(np.std(x0)) < 0.35 * float(np.std(x1))
+        and x0.mean() < 0.3
+    ):
+        side, agree = "left", 1.0  # every line starts in one place, however far it reaches
     _put(
         out,
         "text.side",
@@ -952,8 +1105,19 @@ def _place(out: dict, use: list[Phrase], size: tuple[int, int], large: bool, y: 
         )
         lines, agree = _most([len(p.rows) for p in use])
         _put(out, "text.lines", lines, agree * enough, at, "")
-        chars = [max(len(r.letters) + r.words - 1 for r in p.rows) for p in use]
-        _put(out, "text.chars", int(np.percentile(chars, 85)), 0.85 * enough, at, "")
+        long = [max(p.rows, key=lambda r: len(r.letters)) for p in use]
+        chars = [len(r.letters) + r.words - 1 for r in long]
+        # letters that touch or break up are counted wrong: the length of the line has to agree
+        steps = [[b.x - a.x for a, b in zip(r.letters, r.letters[1:]) if b.x - a.x - a.w <= r.space] for r in long]
+        agree = float(
+            np.mean(
+                [
+                    bool(q) and abs((r.x1 - r.x0) / max(1.0, float(np.mean(q))) / c - 1) <= 0.12
+                    for r, q, c in zip(long, steps, chars)
+                ]
+            )
+        )
+        _put(out, "text.chars", int(np.percentile(chars, 85 if n >= 10 else 100)), 0.9 * agree * enough, at, "")
         one = [sum(r.words for r in p.rows) == 1 and p.t1 - p.t0 < 1.2 for p in use]
         single, agree = _most(one)
         _put(out, "text.single", single, agree * enough, at, "")

@@ -252,3 +252,26 @@ def test_the_size_that_is_set_is_the_size_that_is_drawn(face, tmp_path):
     got = subprocess.run([*cmd, "-frames:v", "1", "-f", "rawvideo", "-"], capture_output=True, cwd=tmp_path, check=True).stdout
     lines = np.nonzero(np.frombuffer(got, np.uint8).reshape(1000, 1600).max(axis=1) > 128)[0]
     assert abs((lines[-1] - lines[0] + 1) / 80 - 1) < 0.04
+
+
+def test_a_coloured_box_is_set_in_its_colour():
+    d = copy.deepcopy(CAPTIONS)
+    d["values"] |= {"text.outline": _v(0.0, 0.3), "text.box": _v(1.0), "text.plate": _v("#ffe14a"), "colour.ink": _v("#101010")}
+    keys = P.merged(P.chosen(P.propose(d))[0])
+    assert keys["captions.box"] == 1.0 and keys["brand_values.outline_color"] == "#ffe14a"
+    row = next(r for r in P.propose(d)["rows"] if r["id"] == "edge")
+    assert "yellow" in row["says"]
+
+
+def test_what_is_not_sure_is_not_said_as_a_fact():
+    d = _large()
+    for name, value in (
+        ("frame.bars", 0.12),
+        ("frame.border", "#efe9dc"),
+        ("frame.where", "all round"),
+        ("frame.split", "side by side"),
+    ):
+        d["values"][name] = _v(value, 0.5)
+    d["values"]["order.parts"] = _v([{"kind": "filmed", "from": 0.0, "to": 8.0}, {"kind": "drawn", "from": 8.0, "to": 20.0}], 0.5)
+    said = [c["what"] for c in P.propose(d)["cannot"] if c["part"] is None]
+    assert len(said) == 4 and all(x.startswith("Perhaps: ") for x in said), said

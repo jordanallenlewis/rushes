@@ -36,7 +36,7 @@ FROM = {
     "words": ["text.kind"], "letters": ["text.serif"], "case": ["text.upper"], "size": ["text.size"], "place": ["text.side"], "ink": ["colour.ink"],
     "accent": ["colour.accent"], "edge": ["text.outline", "text.box"], "entrance": ["text.entrance"], "music": ["sound.music"], "hits": ["sound.hits"], "changes": ["change.kind"], "pace": ["rhythm.cuts_per_min"],
 }  # fmt: skip
-TOLD = 0.45
+TOLD = 0.7  # as in `rushes.look.read.SURE`: what would be asked is not counted either
 
 
 def _fall(x: float, full: float, none: float) -> float:
@@ -98,9 +98,14 @@ def _part(name: str, a: Callable, b: Callable) -> tuple[float, bool] | None:  # 
             return None
         x, y = a("text.box", 0.0), b("text.box", 0.0)
         if x or y:
-            return (_fall(abs(x - y), 0.15, 0.6) if x and y else 0.0), False
+            p, q = a("text.plate", "#000000"), b("text.plate", "#000000")
+            return (_fall(abs(x - y), 0.15, 0.6) * _colour(p, q) if x and y else 0.0), False
         x, y = a("text.outline", 0.0), b("text.outline", 0.0)
-        return (float(bool(x) == bool(y)) if not (x and y) else _fall(_ratio(x, y), 1.4, 3.0)), not x
+        if x and y:
+            return _fall(_ratio(x, y), 1.4, 3.0) * _colour(
+                a("text.edge_colour", "#0a0a0a"), b("text.edge_colour", "#0a0a0a")
+            ), False
+        return float(bool(x) == bool(y)), not x
     if name == "entrance":
         x, y = a("text.entrance"), b("text.entrance")
         soft = {"fade", "rise"}

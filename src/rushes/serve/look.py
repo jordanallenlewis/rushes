@@ -84,8 +84,18 @@ class Looks:
             if gone:
                 tasks.start_soon(watch)
             try:
-                async with self._turn:
+                while True:  # wait for a turn, but not for somebody who has gone
+                    if stop.is_set():
+                        raise frames.Stopped
+                    try:
+                        self._turn.acquire_nowait()
+                        break
+                    except anyio.WouldBlock:
+                        await anyio.sleep(0.2)
+                try:
                     got.append(await anyio.to_thread.run_sync(read.read, file, stop.is_set))
+                finally:
+                    self._turn.release()
             except Exception as e:  # noqa: BLE001 - raised again below, outside the group, which would wrap it
                 wrong.append(e)
             finally:

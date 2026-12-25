@@ -144,3 +144,9 @@ def test_a_blur_does_not_make_the_letters_larger():
     edged = _outlined("#c0c0c0")
     true = ImageFont.truetype(str(C.SANS_BOLD), 60).getbbox("d", anchor="ls")
     assert abs(L.height(edged, max(L.rows(edged), key=L.worth)) / (true[3] - true[1]) - 1) < 0.08
+
+
+def test_a_poster_face_has_no_serifs_however_thin_its_level_strokes():
+    """Heavy narrow letters on a grey ground were "letters with serifs", 100 % sure."""
+    poster = L.Shape(pen=0.2, thin=0.31, feet=0.9, wide=0.5, slant=0, small=0.87)
+    assert poster.serif < 0 and L.Shape(pen=0.25, thin=0.19, feet=1.3, wide=0.67, slant=0, small=0.7).serif > 0.1

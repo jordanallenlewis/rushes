@@ -40,6 +40,7 @@ class Video:
     sound: bool
     matrix: str  # how its colours are coded, where the file does not say
     stop: Callable[[], bool] = lambda: False
+    hdr: bool = False
 
     @classmethod
     def open(cls, path: Path, stop: Callable[[], bool] | None = None) -> Video:
@@ -60,7 +61,8 @@ class Video:
         said = str(stream.get("color_space") or "unknown")
         matrix = "" if said not in ("unknown", "reserved") else "bt709" if min(size) >= 720 else "smpte170m"
         fps = float(fps_of(stream)) or 25.0
-        return cls(path, size, fps, seconds, bool(audio_streams(doc)), matrix, stop or (lambda: False))
+        hdr = stream.get("color_transfer") in ("arib-std-b67", "smpte2084")
+        return cls(path, size, fps, seconds, bool(audio_streams(doc)), matrix, stop or (lambda: False), hdr)
 
     def scaled(self, side: int) -> tuple[int, int]:
         k = min(1.0, side / min(self.size), LONG * side / max(self.size))

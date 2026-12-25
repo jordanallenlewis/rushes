@@ -164,7 +164,8 @@ def propose(reading: dict) -> dict:
     return doc | {"summary": summary(doc)}
 
 
-def _not(cannot: list[dict], what: str, instead: str) -> None:
+def _not(cannot: list[dict], what: str, instead: str, sure: float = 1.0) -> None:
+    what = what if sure >= SURE else f"Perhaps: {what[0].lower()}{what[1:]}"
     cannot.append({"part": None, "what": what, "instead": instead})
 
 
@@ -256,6 +257,8 @@ def _letters(r: _Rows, kind: str, cannot: list[dict]) -> None:
         _c("smaller", "Smaller", captions__size=round(max(0.02, size * 0.8), 4)),
         _c("larger", "Larger", captions__size=round(min(0.2, size * 1.2), 4)),
     ])  # fmt: skip
+    if r.get("text.italic"):
+        _not(cannot, "Letters that lean", "The letters stand upright.", r.sure("text.italic"))
     y = round(min(0.97, max(0.1, r.get("text.y", 0.88))), 3)
     where = "At the bottom." if y > 0.8 else "In the lower half." if y > 0.58 else "In the middle." if y > 0.38 else "At the top."
     r.add("place", "Words", "Where they stand", where, ["text.y"], "same", [
@@ -265,10 +268,12 @@ def _letters(r: _Rows, kind: str, cannot: list[dict]) -> None:
     one, two = bool(r.get("text.single")), r.get("text.lines", 1) >= 2
     chars = min(60, max(10, r.get("text.chars", 32)))
     pick = "word" if one else "two" if two else "one"
-    r.add("amount", "Words", "How much at once", {"word": "One word at a time.", "two": "Two lines at a time.", "one": f"One line of up to {chars} letters."}[pick],
+    # how long a line may get is only set where the letters could be counted
+    long = {"captions__max_chars": chars} if "text.chars" not in r.v or r.sure("text.chars") >= SURE else {}
+    r.add("amount", "Words", "How much at once", {"word": "One word at a time.", "two": "Two lines at a time.", "one": f"One line of up to {chars} letters." if long else "One line at a time."}[pick],
           ["text.single", "text.lines"], pick, [
-        _c("one", "One line", captions__show="cue", captions__lines=1, captions__max_chars=chars),
-        _c("two", "Two lines", captions__show="cue", captions__lines=2, captions__max_chars=chars),
+        _c("one", "One line", captions__show="cue", captions__lines=1, **long),
+        _c("two", "Two lines", captions__show="cue", captions__lines=2, **long),
         _c("word", "One word", captions__show="word", captions__lines=1),
     ])  # fmt: skip
     if r.get("text.side", "middle") != "middle":
@@ -298,7 +303,13 @@ def _colours(r: _Rows, kind: str, cannot: list[dict]) -> None:
         _c("same", ink, brand_values__text_color=ink, graphics__type__colour=ink), _c("white", "White", brand_values__text_color="#ffffff", graphics__type__colour="#ffffff"),
     ], custom="colour", sets=both)  # fmt: skip
     accent, job = str(r.get("colour.accent") or ""), r.get("colour.job", "none")
-    if accent:
+    if job == "pill":
+        pick, says = "spoken", f"A box in {named(accent)} lies behind the word being said."
+        if kind != "large":
+            cannot.append(
+                {"part": None, "what": "A box behind the word being said", "instead": "The word itself takes that colour."}
+            )
+    elif accent:
         pick, says = (
             ("spoken", f"The word being said turns {named(accent)}.")
             if job == "spoken"
@@ -330,11 +341,15 @@ def _colours(r: _Rows, kind: str, cannot: list[dict]) -> None:
     pick = "box" if box else "line" if line else "bare"
     # libass counts the outline in shares of the font size, the reader in shares of a letter's height
     width = round(min(0.3, max(0.01, line * 0.6)), 3) if line else 0.05
-    edge = "#101010" if not dark_words else "#f4f4f4"
-    r.add("edge", "Colours", "Edge of the letters", {"box": "A dark box lies behind the words.", "line": "The letters have a dark outline.", "bare": "The letters have no outline and no box."}[pick],
+    seen = str(r.get("text.edge_colour", ""))
+    coloured = bool(seen) and max(rgb_of(seen)) >= 70
+    edge = seen if coloured else "#101010" if not dark_words else "#f4f4f4"
+    plate = str(r.get("text.plate", ""))
+    lies = f"A box of {named(plate)} lies behind the words." if plate else "A dark box lies behind the words."
+    r.add("edge", "Colours", "Edge of the letters", {"box": lies, "line": f"The letters have an outline in {named(seen)}." if coloured else "The letters have a dark outline.", "bare": "The letters have no outline and no box."}[pick],
           ["text.box"] if box else ["text.outline", "text.box"], pick, [
         _c("line", "Outline", captions__outline=width, captions__box=0.0, brand_values__outline_color=edge),
-        _c("box", "Box", captions__box=round(min(1.0, box or 0.7), 2), captions__outline=0.0, brand_values__outline_color=edge),
+        _c("box", "Box", captions__box=round(min(1.0, box or 0.7), 2), captions__outline=0.0, brand_values__outline_color=plate or edge),
         _c("bare", "Neither", captions__outline=0.0, captions__box=0.0, captions__shadow=0.0),
     ])  # fmt: skip
 
@@ -380,18 +395,25 @@ def _picture(r: _Rows, reading: dict, cannot: list[dict]) -> None:
             cannot,
             f"Black bars {where or 'at the edges'}, {round(100 * r.get('frame.bars'))} % on each side",
             "The picture fills the frame.",
+            r.sure("frame.bars"),
         )
     if r.get("frame.border"):
-        _not(cannot, f"A frame of {named(r.get('frame.border'))} {where or 'round the picture'}", "The picture fills the frame.")
+        _not(
+            cannot,
+            f"A frame of {named(r.get('frame.border'))} {where or 'round the picture'}",
+            "The picture fills the frame.",
+            r.sure("frame.border"),
+        )
     if r.get("frame.split"):
-        what = "Two pictures " + r.get("frame.split")
-        _not(cannot, what if r.sure("frame.split") >= SURE else f"Perhaps: t{what[1:]}", "One picture fills the frame at a time.")
+        _not(cannot, "Two pictures " + r.get("frame.split"), "One picture fills the frame at a time.", r.sure("frame.split"))
     parts = r.get("order.parts", [])
     if len(parts) > 1:
         said = ", then ".join(f"{p['kind']} for {round(p['to'] - p['from'])} s" for p in parts[:6]) + (
             " and so on" if len(parts) > 6 else ""
         )
-        _not(cannot, f"Filmed and drawn parts in this order: {said}", "Your recording keeps its own order.")
+        _not(
+            cannot, f"Filmed and drawn parts in this order: {said}", "Your recording keeps its own order.", r.sure("order.parts")
+        )
     drawn = r.get("picture.drawn", 0.0)
     moves = r.get("rhythm.zooms_per_min", 0.0) + r.get("rhythm.pushes_per_min", 0.0)
     pick = "off" if moves < 0.7 else "subtle" if moves <= 6 else "energetic"

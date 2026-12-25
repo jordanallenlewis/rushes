@@ -2,8 +2,8 @@
 
 Two programs draw the words: Pillow, and libass through ffmpeg. The grounds are flat colours, soft and busy drawings and real
 public-domain footage (`tests/fixtures/real`); some copies are soft. ``TUNE`` is what the reader was made with, ``HELD``,
-``THIRD`` and ``FOURTH`` found the mistakes it then still made. ``FRESH`` has other colours and grounds again and only judges
-it; so do ``held-scenes`` and ``fresh-sounds``.
+``THIRD`` and ``FOURTH`` found the mistakes it then still made. ``FRESH`` only judges it; so do ``held-scenes`` and
+``fresh-sounds``.
 
     uv run python -m tests.look_set            # all of them, as tables: how often right, how often sure, how often right when sure
     uv run python -m tests.look_set held -v    # one half, with every reading that is wrong and said to be sure
@@ -25,14 +25,14 @@ from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 REPO = Path(__file__).parents[1]
 OURS = REPO / "src/rushes/data/fonts"
 SYSTEM = Path("/usr/share/fonts/truetype")
 REAL = REPO / "tests/fixtures/real"
 FPS = 25
-VERSION = 7
+VERSION = 8
 SURE = 0.7
 
 
@@ -78,7 +78,7 @@ class Clip:
     name: str
     maker: str  # pillow or libass
     font: Font
-    says: int = 0  # 0: the texts of one half, 1: of the other
+    says: int = 0  # which texts
     cap: float = 0.05  # height of a capital, share of the picture's height
     ink: str = "#ffffff"
     accent: str = ""
@@ -92,6 +92,10 @@ class Clip:
     seed: int = 0
     soft: float = 1.0  # a soft copy: shrunk to this share and packed hard, and by pillow enlarged again
     seconds: float = 9.6
+    style: str = (
+        ""  # left (flush left), two (two lines), word (one at a time), build (word by word), shadow, plate (a box in colour)
+    )
+    plate: str = ""
     large: Font | None = None  # large type: the font of the longest word, twice as high; blocks left and right by turns
 
 
@@ -168,7 +172,7 @@ def _cell(file: Path) -> tuple[float, float]:
 
 def phrases(c: Clip) -> list[tuple[float, float, list[str]]]:
     """(from, to, words) of each caption, as wide as fits the picture."""
-    said = (SAYS_HELD if c.says else SAYS_TUNE)[:]
+    said = (SAYS_TUNE, SAYS_HELD, SAYS_FRESH)[c.says][:]
     random.Random(c.seed).shuffle(said)
     f = ImageFont.truetype(str(c.font.file), _px(c.font.file, c.cap * c.size[1]))
     out = []
@@ -176,8 +180,28 @@ def phrases(c: Clip) -> list[tuple[float, float, list[str]]]:
         words = (said[k % len(said)].upper() if c.upper else said[k % len(said)]).split()
         while f.getlength(" ".join(words)) > 0.88 * c.size[0]:
             words.pop()
-        out.append((2.4 * k + 0.12, 2.4 * k + 2.24, words))
+        a, b = 2.4 * k + 0.12, 2.4 * k + 2.24
+        if c.style == "word":
+            each = (b - a) / len(words)
+            out += [(a + q * each, a + (q + 1) * each - 0.02, [t]) for q, t in enumerate(words)]
+        elif c.style == "two":  # two full lines
+            more = (said[(k + 3) % len(said)].upper() if c.upper else said[(k + 3) % len(said)]).split()
+            while f.getlength(" ".join(more)) > 0.88 * c.size[0]:
+                more.pop()
+            out.append((a, b, [*words, "\n", *more]))
+        else:
+            out.append((a, b, words))
     return out
+
+
+def lines(c: Clip, words: list[str], font: ImageFont.FreeTypeFont) -> list[tuple[list[str], float, float]]:
+    """(words, left edge, baseline) of each line."""
+    w, h = c.size
+    k = words.index("\n") if "\n" in words else len(words)
+    rows = [x for x in (words[:k], words[k + 1 :]) if x]
+    step = 1.9 * c.cap * h
+    at = [0.07 * w if c.style == "left" else (w - font.getlength(" ".join(x))) / 2 for x in rows]
+    return [(x, at[q], c.y * h - step * (len(rows) - 1 - q)) for q, x in enumerate(rows)]
 
 
 def block(c: Clip, k: int, words: list[str]) -> list[tuple[str, Font, float, str, float, float]]:
@@ -206,7 +230,8 @@ def block(c: Clip, k: int, words: list[str]) -> list[tuple[str, Font, float, str
 
 
 def _spoken(p: tuple[float, float, list[str]], t: float) -> int:
-    return min(len(p[2]) - 1, int((t - p[0]) / ((p[1] - p[0]) / len(p[2]))))
+    n = sum(x != "\n" for x in p[2])
+    return min(n - 1, int((t - p[0]) / (0.8 * (p[1] - p[0]) / n)))
 
 
 def _pillow(c: Clip):
@@ -224,18 +249,28 @@ def _pillow(c: Clip):
                 of = ImageFont.truetype(str(f.file), _px(f.file, tall))
                 ImageDraw.Draw(im).text((cx, y), t, font=of, fill=(*rgb(colour), 255), anchor="ms")
             return np.asarray(im)
-        gap, x = font.getlength(" "), (w - font.getlength(" ".join(words))) / 2
         im = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-        d = ImageDraw.Draw(im)
-        if c.box:
-            wide = font.getlength(" ".join(words))
-            around = (x - 0.6 * cap, c.y * h - 1.7 * cap, x + wide + 0.6 * cap, c.y * h + 0.7 * cap)
-            d.rectangle(around, fill=(0, 0, 0, round(255 * c.box)))
-        for q, t in enumerate(words):
-            colour = c.accent if c.accent and q == said else c.ink
-            edge = {"stroke_width": round(c.outline * cap), "stroke_fill": (10, 10, 10, 255)} if c.outline else {}
-            d.text((x, c.y * h), t, font=font, fill=(*rgb(colour), 255), anchor="ls", **edge)
-            x += font.getlength(t) + gap
+        q = 0
+        for row, left, base in lines(c, words, font):
+            if c.style == "shadow":  # soft, a little lower and to the right
+                dark = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+                ImageDraw.Draw(dark).text(
+                    (left + 0.1 * cap, base + 0.1 * cap), " ".join(row), font=font, fill=(0, 0, 0, 200), anchor="ls"
+                )
+                im.alpha_composite(dark.filter(ImageFilter.GaussianBlur(0.06 * cap)))
+            d = ImageDraw.Draw(im)
+            if c.box:
+                wide = font.getlength(" ".join(row))
+                around = (left - 0.6 * cap, base - 1.7 * cap, left + wide + 0.6 * cap, base + 0.7 * cap)
+                d.rectangle(around, fill=(*rgb(c.plate or "#000000"), round(255 * c.box)))
+            x = left
+            for t in row:
+                colour = c.accent if c.accent and q == said else c.ink
+                edge = {"stroke_width": round(c.outline * cap), "stroke_fill": (10, 10, 10, 255)} if c.outline else {}
+                if c.style != "build" or q <= said:
+                    d.text((x, base), t, font=font, fill=(*rgb(colour), 255), anchor="ls", **edge)
+                x += font.getlength(t + " ")
+                q += 1
         return np.asarray(im)
 
     for f, pic in enumerate(grounds(c)):
@@ -244,7 +279,7 @@ def _pillow(c: Clip):
         if k is None:
             yield pic
             continue
-        said = _spoken(all_[k], t) if c.accent and not c.large else 0
+        said = _spoken(all_[k], t) if (c.accent and not c.large) or c.style == "build" else 0
         if (k, said) not in kept:
             kept[k, said] = layer(k, said)
         lay, u = kept[k, said], 1.0 if c.entrance == "none" else min(1.0, (t - all_[k][0] + 1 / FPS) / 0.28)
@@ -255,7 +290,7 @@ def _pillow(c: Clip):
             back = (1 / s, 0, cx - cx / s, 0, 1 / s, cy - cy / s)
             lay = np.asarray(Image.fromarray(lay).transform((w, h), Image.Transform.AFFINE, back, Image.Resampling.BILINEAR))
             u = 1.0
-        a0, a1 = (0, h) if c.large else (max(0, int(c.y * h - 4 * cap)), min(h, int(c.y * h + 3 * cap)))
+        a0, a1 = (0, h) if c.large else (max(0, int(c.y * h - 6 * cap)), min(h, int(c.y * h + 3 * cap)))
         out = pic.copy()
         alpha = lay[a0:a1, :, 3:].astype(np.float32) / 255 * u
         out[a0:a1] = (out[a0:a1] * (1 - alpha) + lay[a0:a1, :, :3] * alpha + 0.5).astype(np.uint8)
@@ -278,9 +313,10 @@ def _ass(c: Clip) -> str:
         return f"0:00:{t:05.2f}"
 
     below = down / (up + down) * size  # from the baseline to the bottom of the cell
-    edge = (3, 0.45 * cap, "#000000", c.box) if c.box else (1, c.outline * cap, "#0a0a0a", 1.0)
-    style = f"Style: D,{c.font.family},{size:.2f},{col(c.ink)},{col(c.ink)},{col(edge[2], edge[3])},{col('#000000', 0)},{-1 if c.font.heavy else 0},0,0,0,100,100,0,0,{edge[0]},{edge[1]:.2f},0,2,0,0,0,1"  # fmt: skip
-    x, y = w / 2, c.y * h + below
+    edge = (3, 0.45 * cap, c.plate or "#000000", c.box) if c.box else (1, c.outline * cap, "#0a0a0a", 1.0)
+    drop, where = 0.12 * cap if c.style == "shadow" else 0.0, 1 if c.style == "left" else 2
+    style = f"Style: D,{c.font.family},{size:.2f},{col(c.ink)},{col(c.ink)},{col(edge[2], edge[3])},{col('#000000', 0.8 if drop else 0)},{-1 if c.font.heavy else 0},0,0,0,100,100,0,0,{edge[0]},{edge[1]:.2f},{drop:.2f},{where},0,0,0,1"  # fmt: skip
+    x, y = 0.07 * w if c.style == "left" else w / 2, c.y * h + below
     way = {
         "none": rf"\pos({x},{y:.1f})", "fade": rf"\pos({x},{y:.1f})\fad(280,0)", "rise": rf"\move({x},{y + 0.9 * cap:.1f},{x},{y:.1f},0,280)\fad(280,0)",
         "pop": rf"\pos({x},{y:.1f})\fscx60\fscy60\t(0,280,\fscx100\fscy100)",
@@ -297,17 +333,25 @@ def _ass(c: Clip) -> str:
                 look = rf"\fn{f.family}\b{int(f.heavy)}\fs{cell:.2f}\1c{col(colour)[:2] + col(colour)[4:]}&"
                 rows.append(f"Dialogue: 0,{at(a)},{at(b)},D,,0,0,0,,{{{how}{look}}}{t}")
             continue
-        if not c.accent:
-            rows.append(f"Dialogue: 0,{at(a)},{at(b)},D,,0,0,0,,{{{way}}}{' '.join(words)}")
+        if not c.accent and c.style != "build":
+            text = " ".join(words).replace(" \n ", r"\N")
+            rows.append(f"Dialogue: 0,{at(a)},{at(b)},D,,0,0,0,,{{{way}}}{text}")
             continue
-        each = (b - a) / len(words)
-        for k in range(len(words)):
-            r = "".join(
-                f"{{\\1c{col(c.accent if q == k else c.ink)[:2] + col(c.accent if q == k else c.ink)[4:]}&}}{t} "
-                for q, t in enumerate(words)
-            )
-            how = way if k == 0 or c.entrance == "none" else rf"\pos({x},{y:.1f})"
-            rows.append(f"Dialogue: 0,{at(a + k * each)},{at(a + (k + 1) * each)},D,,0,0,0,,{{{how}}}{r.strip()}")
+        only = [t for t in words if t != "\n"]
+        each = 0.8 * (b - a) / len(only)
+        for n in range(len(only)):
+            q, r = 0, ""
+            for t in words:
+                if t == "\n":
+                    r = r.rstrip() + r"\N"
+                    continue
+                tint = col(c.accent if c.accent and q == n else c.ink)
+                gone = "FF" if c.style == "build" and q > n else "00"
+                r += f"{{\\1c{tint[:2] + tint[4:]}&\\alpha&H{gone}&}}{t} "
+                q += 1
+            how = way if n == 0 or c.entrance == "none" else rf"\pos({x},{y:.1f})"
+            end = b if n == len(only) - 1 else a + (n + 1) * each
+            rows.append(f"Dialogue: 0,{at(a + n * each)},{at(end)},D,,0,0,0,,{{{how}}}{r.strip()}")
     head = f"[Script Info]\nScriptType: v4.00+\nPlayResX: {w}\nPlayResY: {h}\nScaledBorderAndShadow: yes\nWrapStyle: 2\n\n[V4+ Styles]\n"
     fields = "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
     events = "\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
@@ -428,6 +472,31 @@ def _large(name: str, seed: int, fonts: list[Font], bigs: list[Font], says: int)
     return out
 
 
+STYLES = ("left", "two", "word", "build", "shadow", "plate")
+
+
+def _styles(
+    name: str, seed: int, fonts: list[Font], inks: list[str], accents: list[str], places: list[str], says: int
+) -> list[Clip]:
+    """Other ways to set a caption, each by both programs on two grounds."""
+    g, out = random.Random(seed), []
+    there = [f for f in fonts if f.file.is_file()]
+    for maker in ("pillow", "libass"):
+        for k, style in enumerate(STYLES * 2):
+            plate = (
+                ("#ffe14a", "#ffffff", "#d8263c", "#2456d6")[(k // 6 + 2 * (maker == "libass") + seed) % 4]
+                if style == "plate"
+                else ""
+            )
+            ink = ("#101010" if plate in ("#ffe14a", "#ffffff") else "#ffffff") if plate else g.choice(inks)
+            out.append(Clip(
+                name=f"{name}-{style}-{maker}-{k // 6}", maker=maker, font=there[(k + k // 6 + (maker == "libass")) % len(there)], says=says, cap=g.choice((0.045, 0.052)),
+                ink=ink, accent=g.choice(accents) if style in ("left", "two") and k >= 6 else "", y=g.choice((0.7, 0.82, 0.88)), style=style, plate=plate,
+                box=1.0 if plate else 0.0, outline=0.0 if style in ("shadow", "plate") else 0.1, ground=places[(k + 5 * (maker == "libass")) % len(places)], seed=seed * 300 + k,
+            ))  # fmt: skip
+    return out
+
+
 FONTS_THIRD = [
     Font(SYSTEM / "dejavu/DejaVuSans.ttf", "DejaVu Sans"),
     Font(SYSTEM / "dejavu/DejaVuSerif-Bold.ttf", "DejaVu Serif", heavy=True, serif=True, bold=True),
@@ -437,6 +506,15 @@ FONTS_THIRD = [
     Font(OURS / "inter/Inter-700.ttf", "Inter", heavy=True, bold=True),
     Font(OURS / "Anton-Regular.ttf", "Anton", bold=True, narrow=True),
 ]
+TUNE += _styles(
+    "tune",
+    1,
+    FONTS_TUNE,
+    ["#ffffff", "#fff3d6"],
+    ["#ffd400", "#39ff14"],
+    ["#506070", "soft", "#a0a0a0", "rocket-stand.webm", "#2c3a30"],
+    0,
+)
 TUNE += _large("tune", 1, FONTS_TUNE[:3], [FONTS_TUNE[3], FONTS_TUNE[2], FONTS_TUNE[4]], 0)
 THIRD = _half(
     "third", 3, FONTS_THIRD, ["#ffffff", "#ffffff", "#fdf6e3", "#ffd9ec", "#222222"], ["#ff7a00", "#00d1ff", "#b6ff00", "#ff3b6b"],
@@ -457,20 +535,28 @@ FOURTH = _half(
 ) + _large("fourth", 4, FONTS_FOURTH[:5], [FONTS_FOURTH[1], FONTS_FOURTH[4], FONTS_FOURTH[5]], 1)  # fmt: skip
 
 
+OTF = Path("/usr/share/fonts/opentype/tlwg")
 FONTS_FRESH = [
-    Font(SYSTEM / "crosextra/Carlito-Regular.ttf", "Carlito"),
+    Font(OTF / "Loma.otf", "Loma"),
+    Font(OTF / "Loma-Bold.otf", "Loma", heavy=True, bold=True),
     Font(SYSTEM / "crosextra/Caladea-Regular.ttf", "Caladea", serif=True),
-    Font(SYSTEM / "freefont/FreeSansBold.ttf", "FreeSans", heavy=True, bold=True),
     Font(OURS / "Anton-Regular.ttf", "Anton", bold=True, narrow=True),
-    Font(SYSTEM / "dejavu/DejaVuSerif-Bold.ttf", "DejaVu Serif", heavy=True, serif=True, bold=True),
-    Font(OURS / "inter/Inter-400.ttf", "Inter"),
+    Font(SYSTEM / "liberation/LiberationSans-Regular.ttf", "Liberation Sans"),
+    Font(OURS / "inter/Inter-700.ttf", "Inter", heavy=True, bold=True),
     Font(SYSTEM / "liberation/LiberationSerif-Bold.ttf", "Liberation Serif", heavy=True, serif=True, bold=True),
 ]
-# looked at once, after the last change to the reader: its table is the one in docs/design/look-copy.md
+SAYS_FRESH = (
+    "Nobody told the baker about it|so forty loaves went cold|We counted them twice, slowly|and gave most of them away|"
+    "Now the shop opens at six|with a list on the door|Ask before you order 12 cakes|because the oven is small"
+).split("|")
+# Read once, after the last change to the reader: its table is the one in docs/design/look-copy.md. Its texts, two of its fonts,
+# its colours, flat grounds and drawings are new; its footage is the same few files, for there is no other here.
 FRESH = _half(
-    "fresh", 5, FONTS_FRESH, ["#ffffff", "#ffffff", "#fffbe8", "#d8ffe9", "#0f2a2a"], ["#ffb300", "#ff4747", "#37e0c8", "#d58cff"],
-    ["#141c14", "#38304a", "#52606c", "#707a70", "#8c8c8c", "#a89c90", "#c8bcd0", "#e8f0e0"], ["weld-90.webm", "spacewalk-600.webm", "engine.mp4", "spacewalk-1200.webm"], 0,
-) + _large("fresh", 5, FONTS_FRESH[:5], [FONTS_FRESH[4], FONTS_FRESH[3], FONTS_FRESH[5]], 0)  # fmt: skip
+    "fresh", 6, FONTS_FRESH, ["#ffffff", "#ffffff", "#fff0c2", "#e0e8ff", "#30121a"], ["#ffcf33", "#ff5533", "#2ee6a6", "#c79bff"],
+    ["#10161c", "#2a2438", "#45525a", "#6a6458", "#7c7c84", "#949088", "#b0b8a4", "#dcd4e4"], ["engine.mp4", "spacewalk-120.webm", "rocket-stand.webm", "weld-90.webm"], 2,
+) + _large("fresh", 6, FONTS_FRESH[:5], [FONTS_FRESH[3], FONTS_FRESH[2], FONTS_FRESH[5]], 2) + _styles(
+    "fresh", 6, FONTS_FRESH, ["#ffffff", "#fff0c2"], ["#ffcf33", "#ff5533"], ["#6a6458", "soft", "#949088", "engine.mp4", "#2a2438"], 2,
+)  # fmt: skip
 
 
 # ------------------------------------------------------------------------------------------------ right or wrong
@@ -512,10 +598,19 @@ def judge(c: Clip, v: dict) -> dict[str, tuple[bool, float, object, object]]:
         is_("text.entrance", lambda x: x == c.entrance, c.entrance)
         return out
     is_("text.y", lambda x: abs(x - c.y) <= 0.02, c.y)
-    is_("text.side", lambda x: x == "middle", "middle")
-    is_("text.lines", lambda x: x == 1, 1)
-    is_("text.entrance", lambda x: x == c.entrance, c.entrance)
-    is_("text.outline", lambda x: bool(x) == bool(c.outline), c.outline)
+    where = "left" if c.style == "left" else "middle"
+    is_("text.side", lambda x: x == where, where)
+    rows = 2 if c.style == "two" else 1
+    is_("text.lines", lambda x: x == rows, rows)
+    is_("text.single", lambda x: x == (c.style == "word"), c.style == "word")
+    if c.style != "word":
+        longest = max(len(t) for _, _, words in phrases(c) for t in " ".join(words).split(" \n "))
+        is_("text.chars", lambda x: abs(x - longest) <= 5, longest)
+    comes = "words" if c.style == "build" else c.entrance
+    is_("text.entrance", lambda x: x == comes, comes)
+    # a shadow is neither an outline nor nothing: with one, the edge has to be asked
+    is_("text.outline", lambda x: c.style != "shadow" and bool(x) == bool(c.outline), c.style or c.outline)
+    is_("text.plate", colour(c.plate), c.plate)
     is_("text.box", lambda x: abs(x - c.box) <= 0.2, c.box)
     is_("colour.ink", colour(c.ink), c.ink)
     is_("colour.accent", colour(c.accent), c.accent)

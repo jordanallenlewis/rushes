@@ -135,3 +135,61 @@ def test_captions_of_one_length_are_no_mark():
     assert R.without_marks(tracks, len(looks), 540) == (tracks, 0)
     still = R.tracks_of([(k / 5, [one] if k % 16 else []) for k in range(48)])
     assert R.without_marks(still, 48, 540)[0] == []
+
+
+def test_captions_flush_left_are_no_clock():
+    """They all start in one place: taken for a camera's clock, a video full of words had none, 100 % sure."""
+    said = ("people walk to the pier", "nobody moved it", "before the storm came down again", "a light")
+    looks = [(k / 5, [_row(said[k // 12])]) for k in range(48)]
+    assert R.without_clock(looks, 540) == (looks, 0)
+    clock = [(k / 5, [_row(f"00:{k // 5:02d}:{7 * k % 30:02d}")]) for k in range(48)]
+    left, n = R.without_clock(clock, 540)
+    assert n == 1 and not any(rows for _, rows in left)
+
+
+def test_nothing_is_not_sure_where_a_long_line_was_left_out(tmp_path):
+    out = {"text.kind": {"value": "none", "sure": 1.0, "at": [], "seen": ""}}
+    line = _row("the same long line all the time")
+    v = R.Video(tmp_path, (1280, 720), 25.0, 10.0, False, "")
+    R._nothing(out, [], [0.7], v, [line])
+    assert out["text.kind"]["sure"] < R.SURE
+
+
+def _around(under: list, back=(90.0, 90.0, 90.0), light: bool = True, rings=None) -> dict:
+    return {
+        "rings": rings or [back] * 8, "under": under, "ink": (255.0, 255.0, 255.0), "step": 0.03, "away": 90.0, "even": 3.0, "out": 90.0,
+        "behind": back, "beyond": back, "dim": 90.0, "light": light,
+    }  # fmt: skip
+
+
+def test_a_box_that_moves_behind_the_words_is_told_from_a_patch_of_the_picture():
+    grey, violet = (90.0, 90.0, 90.0), (124.0, 58.0, 237.0)
+
+    def row(at: int) -> dict:
+        return _around([(violet if at <= x < at + 4 else grey, float(x), 3.0) for x in range(24)])
+
+    got = R.pill_of([row(at) for at in (0, 6, 12, 18, 9)])
+    assert got and R.apart(got[0], violet) < 5
+    assert R.pill_of([row(6) for _ in range(5)]) is None  # always in one place: the picture
+    assert R.pill_of([_around([(grey, float(x), 3.0) for x in range(24)]) for _ in range(5)]) is None
+
+
+def test_an_outline_has_a_colour_and_an_end():
+    grey, pink, dark = (120.0, 120.0, 120.0), (225.0, 29.0, 116.0), (8.0, 8.0, 8.0)
+    for hue in (pink, dark):
+        width, sure, _, seen = R.outline_of([_around([], grey, rings=[hue] * 4 + [grey] * 8)] * 5)
+        assert 0.1 <= width <= 0.17 and sure >= R.SURE and R.apart(seen, hue) < 5
+    fading = [tuple(120.0 - 100 * 0.8**k for _ in range(3)) for k in range(14)]
+    width, sure, _, _ = R.outline_of([_around([], grey, rings=fading)] * 5)
+    assert sure < R.SURE  # a shadow
+
+
+def test_the_colours_of_an_hdr_video_are_asked(tmp_path):
+    import subprocess
+
+    f = C.make(tmp_path / "a.mp4", C.Look(seconds=8))
+    hdr = tmp_path / "hdr.mp4"
+    tag = "h264_metadata=colour_primaries=9:transfer_characteristics=18:matrix_coefficients=9"
+    subprocess.run(["ffmpeg", "-v", "error", "-i", str(f), "-c", "copy", "-bsf:v", tag, str(hdr)], check=True)
+    v = R.read(hdr)["values"]
+    assert v["text.kind"]["sure"] >= R.SURE and v["colour.ink"]["sure"] < R.SURE and v["colour.accent"]["sure"] < R.SURE

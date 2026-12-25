@@ -63,7 +63,7 @@ def frame_of(pics: list[np.ndarray]) -> dict[str, Any]:
         off = np.max([np.abs(p.astype(np.int16) - hue).max(axis=2) for p in pics], axis=0)
         off = off.T if turned else off
         plain = np.percentile(off, 97, axis=1) <= 16
-        if plain[0] and plain[-1] and not plain.all():
+        if plain[0] and plain[-1] and not plain.all() and _straight(off, plain):
             best = min(int(np.argmin(plain)), int(np.argmin(plain[::-1]))) / len(plain)
         got[name] = round(best, 3) if best >= 0.02 else 0.0
         if got[name]:
@@ -74,6 +74,12 @@ def frame_of(pics: list[np.ndarray]) -> dict[str, Any]:
     same = float(np.mean([(np.abs(p.astype(np.int16) - corner).max(axis=2) <= 16).mean() for p in inside]))
     told = same < 0.4
     return {**(got if told else {"across": 0.0, "down": 0.0}), "colour": tuple(float(c) for c in corner), "told": told}
+
+
+def _straight(off: np.ndarray, plain: np.ndarray) -> bool:
+    """Whether the picture begins along a whole line, as behind a frame. A lamp in a dark room begins at one point."""
+    a, b = int(np.argmin(plain)), len(plain) - 1 - int(np.argmin(plain[::-1]))
+    return min(float((off[min(a + 2, b)] > 16).mean()), float((off[max(b - 2, a)] > 16).mean())) >= 0.4
 
 
 def split_of(pics: list[np.ndarray], frame: dict[str, Any]) -> tuple[str, float]:

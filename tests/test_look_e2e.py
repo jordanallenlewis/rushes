@@ -34,6 +34,17 @@ def test_the_edit_follows_the_look_it_was_given_and_no_other(tmp_path, capsys):
     got = json.loads(capsys.readouterr().out)["data"]
     assert got["has_look"] and got["look"]["score"] >= 80, got["look"]
     edit = read.read(take / "_rushes" / "followed" / "out" / "master.mp4")
-    assert match.compare(another, edit)["score"] < 45
+    assert match.compare(another, edit)["score"] < 40
     v = {k: x["value"] for k, x in edit["values"].items()}
     assert v["text.narrow"] and v["text.upper"] and v["colour.job"] == "spoken" and v["text.entrance"] == "pop"
+
+
+@pytest.mark.e2e
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
+def test_five_looks_score_full_against_themselves_and_nothing_against_each_other(tmp_path):
+    """The promise of #1049, on videos: at least 95 for itself, under 40 for an unrelated one."""
+    read_ = {k: read.read(C.make(tmp_path / f"{k}.mp4", x)) for k, x in C.FIVE.items()}
+    for a in read_:
+        for b in read_:
+            score = match.compare(read_[a], read_[b])["score"]
+            assert score >= 95 if a == b else score < 40, (a, b, score)

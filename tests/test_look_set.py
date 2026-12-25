@@ -75,6 +75,28 @@ def test_a_blurred_copy_is_asked_about():
         assert "words" in left and "captions.burn" not in keys
 
 
+def test_thin_letters_of_a_small_copy_are_asked_about():
+    """What a stroke of two pixels cannot tell is not said to be sure: colours, weight, serifs."""
+    serif = next(f for f in look_set.FONTS_TUNE if f.file.stem == "InstrumentSerif-Regular")
+    clip = look_set.Clip("thin", "libass", serif, cap=0.04, ink="#ffe14a", ground="#3c4650", outline=0.08, soft=0.4)
+    _, got = look_set._one(clip)
+    assert got["text.kind"][0]
+    assert not [
+        k for k in ("text.serif", "text.outline", "colour.ink", "colour.accent") if k in got and got[k][1] >= look_set.SURE
+    ]
+
+
+def test_boxes_in_colour_and_shadows():
+    sans = next(f for f in look_set.FONTS_TUNE if f.file.stem == "Inter-700")
+    plate = look_set.Clip(
+        "plate", "libass", sans, ink="#101010", box=1.0, plate="#ffe14a", style="plate", ground="#506070", seconds=7.5
+    )
+    shadow = look_set.Clip("shadow", "pillow", sans, style="shadow", ground="#8a8f94", seconds=7.5)
+    (_, a), (_, b) = look_set._one(plate), look_set._one(shadow)
+    assert a["text.plate"][0] and a["text.plate"][1] >= look_set.SURE and a["text.box"][0]
+    assert b["text.outline"][1] < look_set.SURE  # neither an outline nor nothing: a question
+
+
 def test_music_rooms_and_hits():
     wrong, n = _wrong([look_set._one(s) for s in look_sounds.FRESH])
     assert not wrong and n >= 60
