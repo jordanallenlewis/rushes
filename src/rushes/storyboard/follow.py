@@ -142,7 +142,7 @@ def pictures(
                  "ease": own["ease"] if own else "linear", "length": why,
                  "min_on_screen_s": round(min(least, (f1 - f0) / fps), 3), "clip_f0": clip_f0,
                  "clip_f1": n, "window": {"mode": "at_s", "reason": why, "clip_f0": clip_f0, "speed": 1.0, "clip_f1": n},
-                 "reason": why, "ask": ask["key"], "part": ask["id"],
+                 "reason": why, "ask": ask["key"], "part": ask["id"], "nth": k,
                  "joins": {"in": ask["in"] if k == 0 else None, "out": ask["out"] if k == len(shown) - 1 else None}}
             )  # fmt: skip
             if f0 == 0:  # the video opens or ends on it

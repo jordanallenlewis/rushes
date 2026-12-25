@@ -4,7 +4,7 @@
 import type { PlacedBlock, TypeBlock, TypeStyle } from './boardType';
 import type { Card, Join, PlayBoard, Shot, Source } from './boardPlayer';
 import type { Score } from './scenePlayer';
-import { fit, heard as named, yearAt, type ClipFit, type Layout, type Mark, type Run } from './clipTime';
+import { fit, fitOf, heard as named, insertSaid, yearAt, type ClipFit, type InsertFit, type Layout, type Mark, type Run } from './clipTime';
 import { undoes, type Change, type Entries, type Operation } from './editLog';
 
 export interface At { file: string; t0: number; t1: number; words?: string[]; end?: string[] }
@@ -63,7 +63,7 @@ export interface BoardAnswer {
   /** How the large words look; absent: the profile has none. `making`: their places are being worked out. */
   type?: TypeStyle;
 }
-export interface PictureFile { file: string; kind: 'clip' | 'still'; seconds: number; of: string; /** What decides which part of it shows. */ fit?: ClipFit }
+export interface PictureFile { file: string; kind: 'clip' | 'still'; seconds: number; of: string; /** What decides which part of it shows. */ fit?: ClipFit; /** The same for each insert of the style, where several show this file. */ fits?: InsertFit[] }
 export interface Offer {
   id: string; of: 'style' | 'folder'; file: string; kind: 'clip' | 'still';
   /** null: a new file that has no place yet; it is shown on the part the person chooses. */
@@ -426,11 +426,16 @@ export function holdPicture(b: Beat, p: Part, files: PictureFile[], i: number, b
   const now = one.end - one.at, to = r3(Math.min(room, Math.max(PICTURE_MIN_S, now + by)));
   return Math.abs(to - now) < 0.05 || to < PICTURE_MIN_S ? null : put(all, i, { ...one.seen, hold: to });
 }
+/** Of several inserts of a file the one whose words are said from second `t` on; the build then keeps to it. */
+function insertAt(f: PictureFile, said: Said | undefined, t: number): { insert?: string } {
+  const hit = f.fits && insertSaid(f.fits, (said?.words ?? []).filter((w) => w[1] >= t - 0.02).map((w) => w[0]).join(' '));
+  return hit ? { insert: hit.insert } : {};
+}
 /** The pictures with another file in place of one of them, at the same word. */
-export function swapPicture(b: Beat, p: Part, i: number, f: PictureFile): Seen[] {
+export function swapPicture(b: Beat, p: Part, i: number, f: PictureFile, said?: Said): Seen[] {
   const all = laidOver(b, p), { seen } = all[i];
   const hold = Math.max(PICTURE_MIN_S, all[i].end - all[i].at);
-  return put(all, i, { kind: f.kind, file: f.file, from: 0, hold: r3(f.kind === 'still' ? hold : Math.min(hold, f.seconds || hold)), ...(seen.start && { start: seen.start }) });
+  return put(all, i, { kind: f.kind, file: f.file, from: 0, hold: r3(f.kind === 'still' ? hold : Math.min(hold, f.seconds || hold)), ...(seen.start && { start: seen.start }), ...insertAt(f, said, seen.start?.t ?? p.t0) });
 }
 /** The pictures with one more, on the first word from which there is a second to show it; null when the part is full. */
 export function addPicture(b: Beat, p: Part, said: Said | undefined, f: PictureFile, most = 6): Seen[] | null {
@@ -440,18 +445,20 @@ export function addPicture(b: Beat, p: Part, said: Said | undefined, f: PictureF
     const at = inPart(p, t), next = Math.min(p.s, ...all.filter((x) => x.at >= at - EPS).map((x) => x.at));
     if (all.some((x) => at >= x.at - EPS && at < x.end - EPS) || next - at < 1) continue;
     const word = said?.words.find((w) => Math.abs(w[1] - t) < 0.02)?.[0].replace(/[.,;:!?]+$/, '') ?? '';
-    return [...all.map((x) => x.seen), { kind: f.kind, file: f.file, from: 0, hold: r3(Math.min(next - at, most, f.kind === 'still' ? most : f.seconds || most)), start: { word, t } }];
+    return [...all.map((x) => x.seen), { kind: f.kind, file: f.file, from: 0, hold: r3(Math.min(next - at, most, f.kind === 'still' ? most : f.seconds || most)), start: { word, t }, ...insertAt(f, said, t) }];
   }
   return null;
 }
 
+/** What the style says about this picture. */
+const fitFor = (s: Seen, files: PictureFile[]): ClipFit => fitOf(files.find((f) => f.file === s.file), s.start?.word, s.insert);
 /** The second of its clip that fits what is said over a picture; null: nothing says which part. */
 function fits(b: Beat, p: Part, said: Said | undefined, files: PictureFile[], i: number): number | null {
   const one = laidOver(b, p)[i], f = files.find((x) => x.file === one?.seen.file);
-  if (!one || one.seen.kind !== 'clip' || !f?.fit) return null;
+  if (!one || one.seen.kind !== 'clip' || !f) return null;
   let left = one.end, t1 = p.t1;
   for (const [a, c] of p.spans) { if (left <= c - a + 1e-6) { t1 = a + left; break; } left -= c - a; }
-  return fit(f.seconds, one.end - one.at, f.fit, named(said?.times ?? [], one.seen.start?.t ?? p.t0, t1));
+  return fit(f.seconds, one.end - one.at, fitFor(one.seen, files), named(said?.times ?? [], one.seen.start?.t ?? p.t0, t1));
 }
 const byItself = (b: Beat, p: Part, said: Said | undefined, files: PictureFile[], i: number) => {
   const to = fits(b, p, said, files, i);
@@ -473,13 +480,13 @@ export function shiftPicture(b: Beat, p: Part, files: PictureFile[], i: number, 
   const from = one.seen.from ?? 0, to = r3(Math.max(0, Math.min(f.seconds - (one.end - one.at), from + by * Math.max(0.5, f.seconds / 20))));
   return (to - from) * by < 0.05 ? null : put(all, i, { ...one.seen, from: to });
 }
-/** Whether the speaker stays over a picture: as decided here, else as the style has it for this clip. */
-export const speakerStays = (s: Seen, files: PictureFile[]): boolean => (s.layout ?? files.find((f) => f.file === s.file)?.fit?.layout ?? 'screen+cam') === 'screen+cam';
+/** Whether the speaker stays over a picture: as decided here, else as the style has it for this picture. */
+export const speakerStays = (s: Seen, files: PictureFile[]): boolean => (s.layout ?? fitFor(s, files).layout ?? 'screen+cam') === 'screen+cam';
 /** The first and the last moment of its clip that shows, and the years there when it runs through some. */
 export function partShown(x: Shown, files: PictureFile[]): { first: number; last: number; years: [number, number] | null } | null {
   if (x.seen.kind !== 'clip' || x.end - x.at < 0.2) return null;
   const f = files.find((y) => y.file === x.seen.file), first = x.seen.from ?? 0, end = first + x.end - x.at;
-  const run = f?.fit?.run, all = f?.seconds || end;
+  const run = fitFor(x.seen, files).run, all = f?.seconds || end;
   return { first, last: Math.max(first, Math.min(end, all) - 0.1), years: run?.length ? [yearAt(run, first / all), yearAt(run, end / all)] : null };
 }
 

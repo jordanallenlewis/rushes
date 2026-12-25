@@ -328,6 +328,11 @@ def test_the_part_and_layout_settings_of_the_profile_are_kept(tmp_path):
     assert s["from"] == 7.5 and s["layout"] == "screen"
 
 
+def test_the_first_second_of_a_clip_can_be_asked_for(tmp_path):
+    st, plan = told(tmp_path, "Look at the map , because this decade is the warmest .", {**MAP, "at_s": 0.0})
+    assert pic_of(st, plan)[0]["from"] == 0.0
+
+
 def spans_of(s, inserts, start=0.0, hold=2.0, frames=600):
     one = {**shows("map.mp4", at=1.0, hold=hold, start=start), "word": "the map", **s}
     mine = lambda x: B.insert_for(inserts, x["file"], x.get("word", ""), x.get("insert", ""))  # noqa: E731
@@ -346,6 +351,21 @@ def test_an_old_approval_keeps_the_transition_and_other_settings_of_the_profile(
     two = {**ins, "other": {"file": "map.mp4", "phrases": ["the ice"], "layout": "screen+cam", "kind": "footage"}}
     assert spans_of({"word": "and", "insert": "other"}, two)[0][0]["kind"] == "footage", "it came in earlier, on another word"
     assert spans_of({"word": "the ice"}, two)[0][0]["layout"] == "screen+cam", "two inserts of one file: the one that is said"
+
+
+PICKS = json.loads((Path(__file__).parent / "data/clip-inserts.json").read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("case", PICKS, ids=[c["name"] for c in PICKS])
+def test_the_page_and_the_build_ask_the_same_insert(case):
+    inserts = {k: {**v, "at_s": float(n)} for n, (k, v) in enumerate(case["inserts"].items())}
+    raw = B.insert_for(inserts, case["file"], case["word"], case["insert"])
+    assert raw == (inserts[case["is"]] if case["is"] else None)
+    prof = SimpleNamespace(get=lambda k, d=None: {"broll.inserts": inserts, "broll.enabled": True}.get(k, d))
+    row_ = {"file": case["file"], **in_time.ways(case["file"], prof)}
+    pic = {"file": case["file"], "start": {"word": case["word"], "t": 1.0}, "insert": case["insert"]}
+    assert in_time.fit_of(pic, row_).get("at_s") == (raw or {}).get("at_s")
+    assert ("fits" in row_) == (len(B.inserts_of(inserts, case["file"])) > 1)
 
 
 def test_a_clip_of_the_storyboard_keeps_the_default():
@@ -485,6 +505,29 @@ def test_focus_and_screen_of_the_profile_reach_the_picture(tmp_path):
 
 
 @needs_ffmpeg
+def test_every_picture_of_the_storyboard_keeps_its_own_insert(tmp_path):
+    """Two inserts of one file, and a file of the storyboard's own: the speaker, the focus and the entry of each."""
+    from .test_broll_stage import _run, _take
+
+    folder = _take(tmp_path, layout="screen", extra='screen = "tilt"\nfocus = [0, 0, 320, 180]')
+    toml = tmp_path / "br.toml"
+    toml.write_text(toml.read_text() + '\n[broll.inserts.near]\nfile = "screen-map*"\nphrases = ["w12"]\nlayout = "screen+cam"\n')
+    (folder / "own.mp4").write_bytes((folder / "screen-map.mp4").read_bytes())
+    out = _run(tmp_path, folder, "cut.max_pause=5")
+    ctx = _ctx_of(out, folder, tmp_path)
+    three = [
+        {**shows("screen-map.mp4", at=2.2, hold=1.2), "word": "warming"},
+        {**shows("screen-map.mp4", at=5.0, hold=1.2), "word": "w12"},
+        shows("own.mp4", at=6.6, hold=1.2),
+    ]
+    pins.write(ctx.work, {"broll": [{"key": "only", "id": ""}, ask(*three, spans=((2.0, 8.0),))]})
+    assert run_stage(ctx, load_stages()["broll"])
+    doc = read_artifact(ctx.w("broll.json"), "broll")
+    look = [(sp["layout"], (sp["picture"].get("screen") or {}).get("mode"), "focus" in sp["picture"]) for sp in doc["spans"]]
+    assert look == [("screen", "tilt", True), ("screen+cam", None, False), ("screen+cam", None, False)]
+
+
+@needs_ffmpeg
 def test_the_years_in_a_picture_are_looked_for_once(tmp_path, monkeypatch):
     """A clip that gets brighter, and a reader that reads the brightness as a year."""
     from .test_broll_stage import _ff
@@ -603,6 +646,23 @@ def test_whether_the_speaker_stays_is_changed_on_the_storyboard(dated):
     assert part["seen"]["layout"] == "screen+cam"
     dated.do({"do": "picture", "part": 1, "which": 1, "file": "boat.mp4"})
     assert "layout" not in offers.pictures({"seen": edit_log.snapshot(dated.take)[f"beats/{A}/seen"]["seen"] | {"more": []}})[0]
+
+
+def test_two_inserts_of_one_file_are_two_answers(dated):
+    """The page, the view and the build say the same about the speaker and the part of the clip, picture by picture."""
+    one = {"file": "map.mp4", "phrases": ["nobody says this"], "years": [1880, 2023], "layout": "screen"}
+    two = {"file": "map.mp4", "phrases": ["the harbour"], "layout": "screen+cam", "at_s": 2.0}
+    dated.style(a=one, b=two)
+    words = [w[0] for w in dated.page()["words"][A]["words"]]
+    at = next(k for k, w in enumerate(words) if w.lower().startswith("harbour")) - 1
+    dated.do({"do": "picture", "part": 1, "file": "map.mp4", "word": " ".join(words[at : at + 2]), "seconds": 0.6})
+    got = dated.first()
+    assert (got["speaker"], got["from"]) == (True, 2.0) and "years" not in got
+    seen = edit_log.snapshot(dated.take)[f"beats/{A}/seen"]["seen"]
+    assert seen["insert"] == "b" and B.insert_for({"a": one, "b": two}, "map.mp4", seen["start"]["word"], "b") is two
+    dated.do({"do": "picture", "part": 1, "file": "map.mp4", "seconds": 0.6})  # at the start of the part: neither is said
+    got = dated.first()
+    assert (got["speaker"], got["from"]) == (False, 8.4) and got["years"][1] == 2023
 
 
 def test_a_picture_added_by_hand_fits_and_a_part_chosen_by_hand_stays(dated):

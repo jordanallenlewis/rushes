@@ -1,1 +1,1 @@
-A clip from your style keeps its own settings when an approved storyboard shows it: with `layout = "screen"` the speaker no longer covers it. The storyboard shows whether the speaker stays over a clip, and you can change it there.
+A clip from your style keeps its own settings when an approved storyboard shows it: with `layout = "screen"` the speaker no longer covers it. Two inserts of one file each keep their own settings. The storyboard shows whether the speaker stays over a clip, and you can change it there.

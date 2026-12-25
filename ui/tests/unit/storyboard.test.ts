@@ -211,6 +211,24 @@ describe('the pictures of a part', () => {
     expect(sb.inPart(p, got[1].start!.t)).toBeGreaterThanOrEqual(1);
     expect(sb.addPicture(at([pic('m.png', 'one', starts[0], 60)]).b, p, data.words[id], files[1])).toBeNull();
   });
+  it('answers for each picture on its own where two inserts of the style show one file', () => {
+    const say = (k: number) => data.words[id].words[k][0].toLowerCase().replace(/[^a-z']/g, '');
+    const run: [number, number][] = [[0, 1900], [1, 2000]];
+    const map: sb.PictureFile = { file: 'm.mp4', kind: 'clip', seconds: 20, of: 'the style', fit: { layout: 'screen' }, fits: [
+      { insert: 'alone', phrases: [['nobody']], fit: { layout: 'screen' } }, { insert: 'both', phrases: [[say(3), say(4)]], fit: { layout: 'screen+cam', run, window: 'end' } }] };
+    const { b, p } = at([pic('m.mp4', 'one', starts[0], 0.6), { ...pic('m.mp4', 'x', starts[3], 0.6), insert: 'both' }]);
+    const shown = sb.laidOver(b, p);
+    expect(shown.map((x) => sb.speakerStays(x.seen, [map]))).toEqual([false, true]);
+    expect(shown.map((x) => sb.partShown(x, [map])!.years)).toEqual([null, [1900, 1903]]);
+    // added by hand over the words of the second: it is that one, and starts where that one says
+    const one = at([pic('a.mp4', 'one', starts[0], 1)]);
+    const said = { ...data.words[id], words: data.words[id].words.filter((w: [string, number, number]) => w[1] <= starts[0] || w[1] >= starts[3]) };
+    const rows = sb.addPicture(one.b, one.p, said, map)!;
+    expect(rows[1].insert).toBe('both');
+    const got = sb.inTime(one.b, one.p, said, [map], rows, 1);
+    expect(got[1].from! + got[1].hold!).toBeCloseTo(20, 1);
+    expect(sb.swapPicture(at([pic('a.mp4', 'x', starts[3], 1)]).b, one.p, 0, map, data.words[id])[0].insert).toBe('both');
+  });
   it('taking the last one away shows what was filmed', () => {
     expect(sb.lay(id, [])).toEqual({ [`beats/${id}/seen`]: { seen: { kind: 'filmed' } } });
     expect(sb.pictured(sb.pictured(board, sb.lay(id, three)), sb.lay(id, [])).beats[0].seen).toEqual(board.beats[0].seen);

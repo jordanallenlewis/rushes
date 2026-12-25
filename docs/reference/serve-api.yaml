@@ -1789,8 +1789,10 @@ paths:
         send to .../edits as they are; offer: {what, times, keys, own, name}|null: ask once whether this answer goes into
         the profile (POST /api/profiles/{profile}/learn); again: a new brief is worth making the storyboard again for.
         pictures: every file that can be laid over a part, [{file, kind: clip|still, seconds, of: this take|the style,
-        fit?: {run?: [[share of the clip, year]], at_s?, window?, cumulative?, layout?: screen|screen+cam}}]. fit decides which
-        part of a clip shows. words[<part>].times: the times named there, [[second, sentence start, sentence end, first
+        fit?: {run?: [[share of the clip, year]], at_s?, window?, cumulative?, layout?: screen|screen+cam},
+        fits?: [{insert, phrases: [[word]], fit}]}]. fit decides which part of a clip shows and whether the speaker stays
+        over it. fits is there where several inserts of the style show one file: for each picture the insert it names holds,
+        else the one whose phrase its first words are, else fit. words[<part>].times: the times named there, [[second, sentence start, sentence end, first
         year, last year]], 9999 is now. speaker: whether the speaker can stay over a clip.
         offers: pictures the storyboard could show and does not (src/rushes/storyboard/offers.py), [{id, of:
         style|folder, file, kind, part, n, word, from, hold, seconds, instead, set}]. set is what taking it sends to

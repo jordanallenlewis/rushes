@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import clip_time as CT
-from ..broll import insert_cfg, insert_for
+from ..broll import insert_cfg, insert_for, insert_said, inserts_of, phrase_tokens
 from ..cache import atomic_write, read_text_shared
 from ..util import log
 
@@ -41,7 +41,42 @@ def facts(name: str, prof: Any, seen: CT.Run | None = None, word: str = "", inse
         out["window"] = cfg["window"]
     if raw and raw.get("layout"):
         out["layout"] = raw["layout"]
-    return {k: v for k, v in out.items() if v not in (None, [], False)}
+    return {k: v for k, v in out.items() if v is not None and v is not False and v != []}  # ``at_s`` may be 0
+
+
+def ways(name: str, prof: Any, seen: CT.Run | None = None) -> dict:
+    """What a picture row (``serve.storyboard.Boards.pictures``) says about a file: ``fit``, its ``facts``; and where several
+    inserts of the profile show it, one after the other in ``fits``: ``{insert, phrases, fit}``. Which of them holds is
+    decided for every picture on its own (``fit_of``)."""
+    mine = inserts_of(_profiles(prof), name)
+    out: dict[str, Any] = {"fit": facts(name, prof, seen)}
+    if len(mine) > 1:
+        out["fits"] = [
+            {"insert": k, "phrases": [phrase_tokens(p) for p in v.get("phrases") or []], "fit": facts(name, prof, seen, "", k)}
+            for k, v in mine.items()
+        ]
+    return {k: v for k, v in out.items() if v}
+
+
+def _insert_of(pic: dict, clip: dict) -> str:
+    """The insert that holds for a picture, the way ``broll.insert_for`` finds it for the build; "": the first."""
+    rows = {x["insert"]: {"phrases": [" ".join(p) for p in x["phrases"]]} for x in clip.get("fits") or []}
+    chosen = pic.get("insert") or ""
+    return chosen if chosen in rows else insert_said(rows, (pic.get("start") or {}).get("word", ""))
+
+
+def fit_of(pic: dict, clip: dict) -> dict:
+    """The ``facts`` for one picture of a storyboard, by its word and its insert. ``clip``: its row (``ways``)."""
+    name = _insert_of(pic, clip)
+    return next((x["fit"] for x in clip.get("fits") or [] if x["insert"] == name), clip.get("fit") or {})
+
+
+def meant_insert(clip: dict, words: list[list], t: float) -> dict:
+    """``{insert}`` for a picture somebody lays on second ``t``: of several inserts of its file the one whose words are said
+    from there on; empty where that says nothing."""
+    said = " ".join(str(w[0]) for w in words if w[1] >= t - 0.02)
+    name = _insert_of({"start": {"word": said}}, clip)
+    return {"insert": name} if name else {}
 
 
 def part_of(

@@ -140,7 +140,8 @@ footage shown `screen+cam` and labelled `generated`; with no provider that can m
 An approved storyboard says where each picture shows, for how long and which part of the clip. A clip that an insert
 names (its `file` matches) keeps the insert's other settings: `layout`, `transition_s`, `min_s`, `kind`, `focus` and
 `screen`. Whether the speaker stays over a clip can be changed on the storyboard, and that comes before the insert.
-Every other clip is shown `screen+cam`.
+Every other clip is shown `screen+cam`. When several inserts show one file, each picture follows the insert it was chosen
+by, or else the one whose phrase is said there.
 
 The storyboard picks the part of a clip by the same rule as above. It knows the years a clip runs through from the
 insert (`years`), from a year counter in the picture (this needs the `ocr` extra) or from the file name

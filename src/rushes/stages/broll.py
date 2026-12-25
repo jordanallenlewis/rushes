@@ -622,6 +622,7 @@ def _broll(ctx: Ctx, wanted: list[dict], board: bool) -> dict[str, tuple[str, st
             + (f": a data visual, read time {reads[k]:g} s" if reads[k] else "")
         )
     odd: dict[str, tuple[str, str]] = {}
+    own_look: dict[str, dict] = {}  # span -> what the profile says about this picture of the storyboard
     if board:
         p = B.Plan()
         gaps = [(a.f1, b.f0) for a, b in zip(pieces, pieces[1:]) if b.f0 > a.f1]
@@ -630,6 +631,9 @@ def _broll(ctx: Ctx, wanted: list[dict], board: bool) -> dict[str, tuple[str, st
             layout=B.INSERT_DEFAULTS["layout"], floor_s=float(cfg["min_on_screen_s"] or B.DEFAULTS["min_on_screen_s"]),
             settings=mine,
         )  # fmt: skip
+        asked = {a["key"]: a["shows"] for a in wanted}
+        for sp in p.spans:  # two pictures of one file can come from two inserts
+            own_look[sp["id"]] = mine(asked[sp["ask"]][sp.pop("nth")]) or {}
         p.considered = [
             B._record(f"B-roll {x['insert']} at {x['out0']:.2f} s", {"insert": x["insert"]}, x["reason"], x["id"], x)
             for x in p.spans
@@ -682,18 +686,24 @@ def _broll(ctx: Ctx, wanted: list[dict], board: bool) -> dict[str, tuple[str, st
     focus_cfg = {k: ctx.p(f"broll.{k}") for k in ("focus_fill", "focus_max_scale", "focus_speed")}
     band = reserved(ctx, "broll")
     band_box = band.box if band is not None else None
+    looks = {sp["id"]: own_look.get(sp["id"], usable[sp["insert"]]) for sp in p.spans}
+    # insert -> where the picture moves in; with a storyboard span -> that
     tracks = {}
-    for k in sorted(usable):
+    for t, k, focus in (
+        [(sp["id"], sp["insert"], looks[sp["id"]].get("focus")) for sp in p.spans]
+        if board
+        else [(k, k, usable[k].get("focus")) for k in sorted(usable)]
+    ):
         try:
-            tracks[k] = F.track(usable[k].get("focus"), found[k]["file"])
+            tracks[t] = F.track(focus, found[k]["file"])
         except ValueError as e:
             raise StageFailed(
                 f"broll insert {k!r}: {e}",
                 fix="fix the focus box (broll.inserts.<name>.focus) or the clip's .focus.json",
                 detail="Check the area selected to stay in view in the extra clip.",
             ) from None
-        if tracks[k][1]:
-            log(f"broll: insert {k!r} focus track from {tracks[k][1]} ({len(tracks[k][0])} box(es))")
+        if tracks[t][1]:
+            log(f"broll: insert {k!r} focus track from {tracks[t][1]} ({len(tracks[t][0])} box(es))")
     screen_default = str(ctx.p("broll.screen", "flat") or "flat")
     max_tilt = float(ctx.p("broll.screen_max_tilt_deg", F.MAX_TILT_DEG))
     fills: dict[tuple, dict] = {}
@@ -727,7 +737,7 @@ def _broll(ctx: Ctx, wanted: list[dict], board: bool) -> dict[str, tuple[str, st
                     fills[key] = B.side_fill(samples, axis, cropped=bool(box))
                     fills[key]["share"] = round((1 - min(ratio, 1 / ratio)) / 2, 4)
                 pic["fill"] = fills[key]
-        entries = tracks[sp["insert"]][0]
+        entries, source = tracks[sp["id"] if board else sp["insert"]]
         if entries:
             how = {"cover": "crop", "blur": "blur"}.get(pic.get("fit") or "", fit)
             content = F.content_box(src_size, pic.get("box"), how, (W, H))
@@ -735,12 +745,12 @@ def _broll(ctx: Ctx, wanted: list[dict], board: bool) -> dict[str, tuple[str, st
                 entries, sp, clip_frames[sp["insert"]], fps, content, band_box, focus_cfg, src_size, pic.get("box"), how, (W, H)
             )
             if foc is not None:
-                pic["focus"] = foc | {"source": tracks[sp["insert"]][1]}
+                pic["focus"] = foc | {"source": source}
                 if foc["moves"]:
                     pic["push"] = None  # the focus moves the picture: no still push-in on top
                 for row in foc["left_out"]:
                     log(f"broll: {sp['id']} focus box at clip {row['t']} s left out: {row['reason']}")
-        mode = str(usable[sp["insert"]].get("screen") or screen_default)
+        mode = str(looks[sp["id"]].get("screen") or screen_default)
         if mode != "flat":
             pic["screen"] = {
                 "mode": mode,

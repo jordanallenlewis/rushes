@@ -112,7 +112,7 @@ class _Finder:
         """The part of the clip that fits what is said over it."""
         if clip["kind"] != "clip":
             return start
-        how = in_time.facts(clip["file"], self.prof, (clip.get("fit") or {}).get("run"), word, insert)
+        how = in_time.fit_of({"start": {"word": word}, "insert": insert}, clip)
         until = in_time.moment(row["spans"], in_time.played(row["spans"], t) + shown)
         got = in_time.part_of(how, clip["seconds"], shown, self.said.get(row["id"], {}).get("times") or [], t, until)
         return start if got is None else got

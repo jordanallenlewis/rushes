@@ -174,7 +174,7 @@ class Boards:
 
     def pictures(self, take: Path, run: Path, prof: Any, files: dict[str, dict]) -> list[dict]:
         """Every picture there is, whether somebody looked at it yet or not: ``{file, kind, seconds, of}``, and as ``fit``
-        what decides which part of a clip shows and whether the speaker stays over it (``in_time.facts``), if anything."""
+        what decides which part of a clip shows and whether the speaker stays over it, if anything (``in_time.ways``)."""
         there = self._there(take, run, prof)
         out = [
             {"file": n, "kind": "still" if r["kind"] == "still" else "clip", "seconds": r["duration"], "of": "this take"}
@@ -190,8 +190,7 @@ class Boards:
             if seconds is not None:
                 out.append({"file": name, "kind": "still" if still else "clip", "seconds": seconds, "of": whose})
         for row in out:
-            if fit := in_time.facts(row["file"], prof, (files.get(row["file"]) or {}).get("run")):
-                row["fit"] = fit
+            row |= in_time.ways(row["file"], prof, (files.get(row["file"]) or {}).get("run"))
         return out
 
     def _seconds(self, path: Path) -> float | None:

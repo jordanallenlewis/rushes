@@ -35,7 +35,7 @@
     const k = choosing;
     choosing = null;
     if (k === 'new') change(`Added ${called(f.file)}`, addPicture(beat, part, said, f), rows.length);
-    else if (k !== null) change(`${called(f.file)} instead of ${called(rows[k].seen.file)}`, swapPicture(beat, part, k, f), k);
+    else if (k !== null) change(`${called(f.file)} instead of ${called(rows[k].seen.file)}`, swapPicture(beat, part, k, f, said), k);
   }
   function remove(k: number) {
     open = null;

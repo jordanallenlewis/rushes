@@ -48,6 +48,21 @@ export function yearAt(run: Run, share: number): number {
   }
   return run[run.length - 1][1];
 }
+/** What one of several inserts of a file says about it: which words it belongs to, in small letters. */
+export interface InsertFit { insert: string; phrases: string[][]; fit: ClipFit }
+const plain = (word: string) => word.toLowerCase().replace(/[^\p{L}\p{M}\p{N}_']+/gu, '').replace(/^'+|'+$/g, '');
+/** The insert whose phrase is said in `words`, from their beginning (`insert_said` in src/rushes/broll.py). */
+export function insertSaid(rows: InsertFit[], words: string): InsertFit | undefined {
+  const said = words.split(/\s+/).filter(Boolean).map(plain);
+  return rows.find((r) => r.phrases.some((p) => p.length > 0 && said.length >= p.length
+    && p.every((t, i) => (i < p.length - 1 ? said[i] === t : said[i].startsWith(t)))));
+}
+/** What the style says about one picture, by its insert and the word it starts on; the same rule as the build
+ *  (`fit_of` in src/rushes/storyboard/in_time.py). tests/data/clip-inserts.json holds the examples both must agree on. */
+export function fitOf(clip: { fit?: ClipFit; fits?: InsertFit[] } | undefined, word = '', insert = ''): ClipFit {
+  const rows = clip?.fits ?? [];
+  return (rows.find((r) => r.insert === insert) ?? insertSaid(rows, word))?.fit ?? clip?.fit ?? {};
+}
 /** The second the clip starts at so that the part of `shown` seconds fits; null: nothing says which part. */
 export function fit(seconds: number, shown: number, clip: ClipFit, named: [number, number][]): number | null {
   const last = Math.max(0, seconds - shown);

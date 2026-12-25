@@ -220,7 +220,7 @@ def _laid(b: dict, row: dict, clips: dict[str, dict], speaker: bool) -> list[dic
         }  # fmt: skip
         if clip is not None:
             pic["to"] = edits.r3(pic["from"] + plays)
-            if run := (known.get("fit") or {}).get("run"):
+            if run := in_time.fit_of(s, known).get("run"):
                 pic["years"] = [clip_time.year_at(run, t / clip) for t in (pic["from"], pic["to"])]
         if speaker:
             pic["speaker"] = _layout(s, known) == "screen+cam"
@@ -235,8 +235,8 @@ def _laid(b: dict, row: dict, clips: dict[str, dict], speaker: bool) -> list[dic
 
 
 def _layout(pic: dict, clip: dict) -> str:
-    """Whether the speaker stays over a picture: as decided on the storyboard, else as the profile has it for this clip."""
-    return pic.get("layout") or (clip.get("fit") or {}).get("layout") or str(INSERT_DEFAULTS["layout"])
+    """Whether the speaker stays over a picture: as decided on the storyboard, else as the profile has it for this picture."""
+    return pic.get("layout") or in_time.fit_of(pic, clip).get("layout") or str(INSERT_DEFAULTS["layout"])
 
 
 def _part(t: Table, row: dict, text: str, clips: dict[str, dict], speaker: bool) -> dict:
@@ -310,7 +310,7 @@ def view(take: Path, run: Path, prof: Any) -> dict:
         "made": {"by": t.doc["made"]["by"], **({"note": note} if note else {})},
         "parts": [p for p in parts if p["n"] is not None],
         "left_out": [p for p in parts if p["n"] is None],
-        "pictures": [{**{k: v for k, v in p.items() if k != "fit"}, "parts": used.get(p["file"], [])} for p in pictures],
+        "pictures": [{**{k: v for k, v in p.items() if k not in ("fit", "fits")}, "parts": used.get(p["file"], [])} for p in pictures],
         "offers": [{k: v for k, v in o.items() if k != "set"} | {"fits": bool(o["set"]) or o["part"] is None} for o in offered],
         "questions": [_question(r) for r in plan["decisions"] if r["state"] == "open"],
         "decided": [
@@ -429,6 +429,11 @@ def _picture(t: Table, c: dict, row: dict) -> list[dict]:
         seen["start"] = {"word": first[0].strip(".,;:!?"), "t": first[1]}
     elif k is not None and old.get("start"):
         seen["start"] = old["start"]
+    if old.get("insert") and old["file"] == clip["file"]:
+        seen["insert"] = old["insert"]
+    elif not old or old["file"] != clip["file"]:
+        at = seen["start"]["t"] if "start" in seen else row["t0"]
+        seen |= in_time.meant_insert(clip, t.said[row["id"]]["words"], at)
     if "start" in seen:
         left -= in_time.played(row["spans"], seen["start"]["t"])
     if clip["kind"] == "clip":
@@ -439,8 +444,6 @@ def _picture(t: Table, c: dict, row: dict) -> list[dict]:
             seen["from"] = seen["from"] if fits is None else fits
         left = min(left, clip["seconds"] - seen["from"])
     seen["hold"] = edits.r3(min(left, float(c.get("seconds", left))))
-    if old.get("insert") and old["file"] == clip["file"]:
-        seen["insert"] = old["insert"]
     if "speaker" in asked:
         seen["layout"] = "screen+cam" if asked["speaker"] else "screen"
     elif old.get("layout") and old["file"] == clip["file"]:
@@ -456,7 +459,7 @@ def _fits(t: Table, row: dict, clip: dict, pic: dict) -> float | None:
     begins = in_time.played(row["spans"], at) if pic.get("start") else 0.0
     shown = min(float(pic["hold"]), row["s"] - begins)
     until = in_time.moment(row["spans"], begins + shown)
-    return in_time.part_of(clip.get("fit") or {}, clip["seconds"], shown, t.said[row["id"]].get("times") or [], at, until)
+    return in_time.part_of(in_time.fit_of(pic, clip), clip["seconds"], shown, t.said[row["id"]].get("times") or [], at, until)
 
 
 def _offer(t: Table, c: dict) -> tuple[list[dict], str]:

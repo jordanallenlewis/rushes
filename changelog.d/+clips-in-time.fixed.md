@@ -1,1 +1,1 @@
-A clip that runs through years shows the part that fits the words: the 1950s over "in the 1950s", its end over "today". The storyboard shows the first and the last picture of that part, with the years.
+A clip that runs through years shows the part that fits the words: the 1950s over "in the 1950s", its end over "today" and over "since 1950". Words that are not clear ("now you see how", "2000 people") choose nothing. The storyboard shows the first and the last picture of that part, with the years.

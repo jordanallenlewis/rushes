@@ -272,18 +272,21 @@ def insert_cfg(raw: dict | None, measured: float | None = None) -> dict:
 def insert_for(inserts: dict | None, file: str, word: str = "", insert: str = "") -> dict | None:
     """The settings the profile has for a clip that a storyboard shows, by the clip's file name: of several inserts of one
     file the one it was chosen by (``insert``), else the one whose phrase is said there (``word``). None: the clip is not the profile's."""
-    name = file.lower()
-    chosen = (inserts or {}).get(insert) or {}
-    if chosen and fnmatch.fnmatch(name, str(chosen.get("file") or "").lower()):
-        return chosen
-    mine = [
-        v or {} for _, v in sorted((inserts or {}).items()) if fnmatch.fnmatch(name, str((v or {}).get("file") or "").lower())
-    ]
+    mine = inserts_of(inserts, file)
+    name = insert if insert in mine else insert_said(mine, word) or next(iter(mine), "")
+    return mine.get(name)
+
+
+def inserts_of(inserts: dict | None, file: str) -> dict[str, dict]:
+    """The inserts of the profile whose ``file`` is this one, by name in the order they are looked at."""
+    rows = sorted((k, v or {}) for k, v in (inserts or {}).items())
+    return {k: v for k, v in rows if fnmatch.fnmatch(file.lower(), str(v.get("file") or "").lower())}
+
+
+def insert_said(mine: dict[str, dict], word: str) -> str:
+    """The name of the first of these inserts whose phrase is said in ``word``, from its beginning; "" for none."""
     said = [norm(w) for w in word.split()]
-    return next(
-        (v for v in mine if said and any(matches(phrase_tokens(p), said) for p in v.get("phrases") or [])),
-        mine[0] if mine else None,
-    )
+    return next((k for k, v in mine.items() if any(matches(phrase_tokens(p), said) for p in v.get("phrases") or [])), "")
 
 
 def generated_insert(raw: dict | None) -> dict:
