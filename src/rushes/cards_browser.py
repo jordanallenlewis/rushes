@@ -269,24 +269,33 @@ _NOTICE_JS = r"""
   const strong = /\b(accept|agree|allow|reject|decline|refuse|deny|consent)\b|akzeptier|annehm|zustimm|ablehn|accepter|refuser|aceptar|rechazar|accetta|rifiuta/i;
   const weak = /\b(understand|got it|necessary|essential)\b|^\W*(ok|okay|close|dismiss|continue)\W*$/i;  // on a button, not on a link
   const all = [...document.body.querySelectorAll('*')].slice(0, 20000);
-  const over = e => getComputedStyle(e).position === 'fixed' || getComputedStyle(e).position === 'sticky'
+  const over = e => getComputedStyle(e).position === 'fixed'
     || e.matches('dialog[open], [role=dialog], [role=alertdialog], [aria-modal=true]');
   const notice = e => {
     if (!e.checkVisibility() || e.matches('main, article, nav, h1') || e.querySelector('main, article, nav')) return false;
     const text = e.innerText || '';
     if (!text.trim() || text.length > 4000 || !says.test(text) || !plain.test(text)) return false;
     return [...e.querySelectorAll('button, a, [role=button], input[type=submit], input[type=button]')]
-      .some(b => { const t = (b.innerText || b.value || b.getAttribute('aria-label') || '').trim(); return t.length < 60 && (strong.test(t) || (weak.test(t) && (b.tagName !== 'A' || b.getAttribute('role') === 'button'))); });
+      .some(b => { const t = (b.innerText || b.value || b.getAttribute('aria-label') || '').trim(); return t.length < 60 && (strong.test(t) || weak.test(t)) && (b.tagName !== 'A' || b.getAttribute('role') === 'button' || (over(e) && strong.test(t))); });
   };
   const found = all.filter(e => notice(e) && (over(e) || named(e)));
-  // of boxes in boxes the innermost one, with those around it that are named like a notice as well, or that lie over the
-  // page and hold hardly more or speak of cookies, too: a shell may hold the page, too
-  const size = e => (e.innerText || '').trim().length;
+  // of boxes in boxes the innermost one, with those around it whose other words are about the notice, too: a box around it
+  // may be the page itself, whatever its name is
   const drawn = e => [...e.querySelectorAll('img, video, svg, canvas')].some(p => { const r = p.getBoundingClientRect(); return r.width > 120 && r.height > 80; });
+  const around = (p, e) => {
+    if (drawn(p) || [...p.querySelectorAll('h1, h2, h3')].some(h => !e.contains(h) && (h.innerText || '').trim() && !/cookie|consent|privacy|datenschutz|gdpr/i.test(h.innerText))) return false;
+    let about = 0, other = 0;
+    const walk = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
+    for (let n; (n = walk.nextNode());) {
+      if (e.contains(n) || !n.parentElement.checkVisibility()) continue;
+      const text = n.nodeValue.trim();
+      if (/cookie|consent|privacy|datenschutz|gdpr|partner|personal data/i.test(text)) about += text.length; else other += text.length;
+    }
+    return other <= about / 2;
+  };
   const go = [...new Set(found.filter(e => !found.some(o => o !== e && e.contains(o))).map(e => {
     let whole = e;
-    for (let p = e.parentElement; p && p !== document.body && !p.matches('main, article, nav') && !p.querySelector('main, article, nav') && size(p) <= 4000; p = p.parentElement)
-      if (named(p) || (over(p) && !drawn(p) && (size(p) <= size(e) + 40 || plain.test((p.innerText || '').replace(e.innerText || '', ''))))) whole = p;
+    for (let p = e.parentElement; p && p !== document.body && !p.matches('main, article, nav') && around(p, e); p = p.parentElement) whole = p;
     return whole;
   }))];
   for (const e of go) e.style.setProperty('display', 'none', 'important');

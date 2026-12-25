@@ -674,3 +674,21 @@ def test_no_page_leads_the_browser_on_by_itself(tmp_path, headers, body):
 )
 def test_a_very_short_page_is_still_a_page(tmp_path, body):
     assert _said(_look(tmp_path, body))
+
+
+@browser
+@pytest.mark.parametrize(
+    "body",
+    [
+        "<div class='page cookie-banner-visible'><h1>Tides</h1><p>{0}</p>{1}</div>",
+        "<div class='cookies-not-set'><p>{0}</p>{1}</div>",
+        "<div style='position:fixed;inset:0;overflow:auto'><h2>Tides</h2><p>{0}</p><a>Cookie policy</a> {1}</div>",
+        "<div class='cookie-policy'><h2>How we use cookies</h2><p>{0}</p><a>Reject cookies in the browser</a></div>{1}",
+        "<div style='position:sticky;top:0'>On this page <a>How we use cookies</a> <a>Refuse cookies</a></div><p>{0}</p>{1}",
+    ],
+)
+def test_the_box_around_the_page_is_never_the_notice(tmp_path, body):
+    text = "The water is out for six hours and comes in again before the boats return in the evening."
+    notice = "<div class='cookie-banner'>We use cookies to improve this site. <button>Accept</button></div>"
+    doc = _look(tmp_path, body.format(text, notice))
+    assert text in _said(doc) and doc["notices"] == 1 and "We use cookies to improve this site. Accept" not in _said(doc)
