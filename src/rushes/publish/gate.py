@@ -132,7 +132,7 @@ class Shorts:
             return {"why": "the Shorts are not finished", "fix": self.command}
         entries = _entries(ctx)
         asks, waits = approve.wanted(ctx, entries)
-        if not _stands(ctx, state["stages"], asks):
+        if not _stands(ctx, state, asks):
             if not sources(ctx.take):
                 why = "the recording is no longer in the project, so Rushes cannot tell whether the Shorts are of this edit"
                 return {"why": why, "fix": f"put the recording back into {ctx.take}, then try again"}
@@ -214,7 +214,7 @@ def _entries(ctx: Ctx) -> dict:
     return edit_log.snapshot(ctx.take) if there else {}
 
 
-def _stands(ctx: Ctx, records: dict, asks: dict) -> bool:
+def _stands(ctx: Ctx, state: dict, asks: dict) -> bool:
     """Whether a run would leave the Shorts alone: no edit waits (one made while a run reads edits.json), their key and
     that of every step they are made from is still right, or their results are kept and come back, and the storyboard
     asks of them (``asks``) what it asked then."""
@@ -224,7 +224,7 @@ def _stands(ctx: Ctx, records: dict, asks: dict) -> bool:
 
     if not edit_log.settle(ctx.take):
         return False
-    stages, skip = load_stages(), set(ctx.p("stages.skip") or [])
+    records, stages, skip = state["stages"], load_stages(), set(ctx.p("stages.skip") or [])
     deps, todo, chain = stage_graph(ctx.profile, stages), ["shorts"], set()
     while todo:
         if (n := todo.pop()) not in chain | skip:
@@ -239,11 +239,18 @@ def _stands(ctx: Ctx, records: dict, asks: dict) -> bool:
         own = (ctx.outdir, Path(__file__).parents[1], ctx.take / "edits.json")
         return {p for n in names for p in map(Path, stages[n].input_paths(ctx)) if not any(p.is_relative_to(o) for o in own)}
 
-    # an undone edit, a draft or a stopped run: the next run brings the earlier results back, and these Shorts are of them
+    # an undone edit or a stopped run: the next run brings the earlier results back, and these Shorts are one of them.
+    # A file from outside is the same one only when a step that is still the one from then has read it
     decided = ctx.edits(), ctx.profile.values, asks
     made = kept._states(ctx).get(kept.decisions(ctx, *decided)) or {}  # noqa: SLF001
-    same = made.get("shorts") == records["shorts"].get("key") and kept.still_there(ctx, *decided)
-    return same and read(late) <= read(chain - late)  # a file that only a late step reads can be another one by now
+    there = {n for n in chain if made.get(n) and (records.get(n) or {}).get("key") == made[n]}
+    files = [rel for rel, f in (state.get("files") or {}).items() if f.get("stage") in there]
+    return (
+        "shorts" in there
+        and read(chain - (there - late)) <= read(there - late)
+        and all(_as_made(ctx, state, rel) for rel in files)
+        and kept.still_there(ctx, *decided)
+    )
 
 
 def _finished(ctx: Ctx, st: Stage, record: dict) -> bool:

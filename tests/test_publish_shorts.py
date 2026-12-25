@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from rushes import pipeline
+from rushes import kept, pipeline
 from rushes.cli import build_parser, main
 from rushes.profiles import load
 from rushes.publish.gate import Shorts, newest_run
@@ -38,6 +38,7 @@ class Finished:
             if n in but or (only and n not in only) or (n not in only and rec.get("key") == pipeline.cache_key(ctx, stages[n])):
                 continue
             made.append(n)
+            kept.before_writing(ctx, stages[n])
             before = pipeline._snapshot(ctx)
             said = {"by": n, "edits": ctx.edits(), "cut": ctx.profile.section("cut")}  # the same again when these are
             for rel in stages[n].outputs:
@@ -58,6 +59,8 @@ class Finished:
             key = pipeline.cache_key(ctx, stages[n])
             pipeline.mark(ctx, n, "done", key=key, inputs=pipeline._run_inputs(ctx, stages[n]))
             pipeline._record_produced(ctx, n, key, before, stages[n])
+        if not only and not but:
+            kept.remember(ctx, pipeline.STAGE_NAMES)
         return made
 
     def edits(self, **sections):
@@ -151,6 +154,15 @@ def test_still_right_after_a_change_that_no_short_shows(publish, project):
     assert "shorts" not in project.finish() and publish("--short", "1") is None
 
 
+def test_still_right_after_an_undone_edit(publish, project):
+    """The next run brings the earlier results back and leaves the Shorts alone."""
+    project.edits(cut=[3])
+    project.finish(but=("package", "thumbnails", "shorts"))
+    refused(publish("--short", "1"))
+    (project.take / "edits.json").unlink()
+    assert publish("--short", "1") is None
+
+
 def test_still_right_when_a_step_ran_on_the_device_that_was_free(publish, project):
     """A step made on another device than planned is keyed by what ran; its result is of this edit all the same."""
 
@@ -183,7 +195,7 @@ def test_still_right_when_the_newest_run_left_them_alone(publish, project, told,
     project.finish(**{name: value})
     assert publish("--short", "1") is None
     assert "shorts" not in project.finish() and publish("--short", "1") is None
-    assert key in refused(publish("--short", "1", "--set", key)), "asked for by hand, they are of other settings"
+    assert publish("--short", "1", "--set", key) is None, "a run with it left the same Shorts"
     assert "shorts" not in project.finish(**{name: value}) and publish("--short", "1") is None
     said, files = told()
     assert said is None and not any(files.values())
@@ -208,6 +220,21 @@ def test_older_edit(publish, project, told, run):
     assert publish() is None
     project.state(lambda d: d["stages"]["cut"].update(status="running"))
     assert "Run again" not in told()[1]["out/short_1.mp4"]
+
+
+def test_a_run_before_does_not_vouch_for_what_changed_since(publish, project, tmp_path):
+    """The same decisions made these Shorts, but one step has run again on other music, or a file is another one."""
+    music = {"audio.music": str(tmp_path / "music.wav")}
+    (tmp_path / "music.wav").write_bytes(b"one")
+    project.finish(**music)
+    assert publish("--short", "1") is None
+    (tmp_path / "music.wav").write_bytes(b"another")
+    assert project.finish("audio", **music) == ["audio"]
+    refused(publish("--short", "1"))
+    project.finish(**music)
+    assert publish("--short", "1") is None
+    (project.run / "work/mix.wav").write_text("changed by hand")
+    refused(publish("--short", "1"))
 
 
 def test_older_edit_made_while_a_run_works(publish, project):
