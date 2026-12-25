@@ -55,7 +55,8 @@ So another word in a caption, a moved clip or a softened join on a ten-minute vi
 The whole video is rendered when anything is uncertain: other settings, another encoder, another version of Rushes or
 of ffmpeg, a master that something else changed, a change beside an intro or outro clip, or more than 80 % changed. It
 is also rendered when a joined file does not have every frame exactly in its place. A cut moves everything after it, so
-the video is made again from there on. HEVC from `libx265` is always rendered whole: its key frames are no clean start.
+the video is made again from there on. HEVC from `libx265` is always rendered whole: its key frames are no clean start. So is a video whose brand
+mark moves (an animated GIF): the mark plays from the first second on, so seconds made alone would show another picture of it.
 Shorts are short files of their own and are made whole.
 
 **Render gates:** the master has exactly the planned frames (edit plus bumpers) and A/V durations within one frame.
@@ -147,7 +148,8 @@ copied, not encoded again. The log says when it did.
 the picture in that same delivery encode (fast path: the single-pass graph), after the captions and before the
 fade-up and fade-down, so it fades with the picture and adds no pass. It sits `3.5 %` of the short side in from its
 corner, never over an intro or outro sting (a sting carries its own branding). Turned on with no image, or a missing
-one, the render fails with the fix. Shorts do not carry it.
+one, the render fails with the fix. Shorts do not carry it. Use a still image: with one that moves, every change renders
+the [whole video](#only-what-changed).
 
 Set `intro.place = "after_hook"` to open on speech. The audio stage makes the EDL's sting span part of the mix timeline and replaces that span—not the whole mix—with the conformed intro audio before finishing, so music starts once under the hook and ambience, captions and later cues keep their final output times. Render inserts the conformed intro picture into the same span and muxes the already-finished mix.
 

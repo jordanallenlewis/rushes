@@ -300,6 +300,45 @@ def _changed_only(p: Project, t0: float, t1: float) -> None:
     looks_alike(p.master, p.whole()[0])
 
 
+def _has(encoder: str) -> bool:
+    return encoder in subprocess.run(["ffmpeg", "-hide_banner", "-encoders"], capture_output=True, text=True).stdout
+
+
+@pytest.mark.skipif(not _has("libsvtav1"), reason="this ffmpeg makes no AV1")
+def test_av1_makes_only_what_changed(project, monkeypatch):
+    """AV1 stands in MP4 and not in every container: a part in the wrong one never ended."""
+    monkeypatch.setattr(ff, "STALL_S", 20.0)
+    p = project(**{"hardware.codec": "av1"})
+    p.clips((5, 8))
+    assert p.render()["encoder"]["encoder"] == "libsvtav1"
+    was, sound = frames(p.master), sound_md5(p.master)
+    p.captions(c5=100)
+    made = p.render()["made_again"]
+    again = {n for a, b in made["ranges"] for n in range(round(a * p.fps), round(b * p.fps))}
+    now = frames(p.master)
+    assert len(now) == len(was) and 0 < len(again) < len(was) / 2 and sound_md5(p.master) == sound
+    assert [x for n, x in enumerate(now) if n not in again] == [x for n, x in enumerate(was) if n not in again]
+    p.captions(c5=100, c2=60)  # and upon the joined one
+    p.sound(330)
+    assert p.render()["made_again"]["sound"]
+    looks_alike(p.master, p.whole()[0])
+
+
+def test_a_mark_that_moves_is_drawn_by_a_whole_render(project):
+    """Remade seconds would show another picture of it than the copied ones beside them."""
+    p = project()
+    gif = p.folder / "mark.gif"
+    _ff("-f", "lavfi", "-i", "color=c=red:s=16x16:r=2:d=4,hue=H=t", gif)
+    p.ctx.profile.values.update({"render.watermark": True, "render.watermark_image": str(gif), "render.watermark_size": 0.4})
+    p.render()
+    p.captions(c0=100)
+    assert "made_again" not in p.render()
+    p.ctx.profile.values.update({"render.watermark_image": str(_dot(p))})
+    p.render()
+    p.captions()
+    assert "made_again" in p.render(), "a still one is as quick as before"
+
+
 def test_another_picture_under_the_same_name_is_seen(project):
     """A hidden area is painted from a still, which the filter opens by its name."""
     p = project()

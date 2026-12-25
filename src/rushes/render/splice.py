@@ -343,6 +343,8 @@ def note(ctx: Ctx, whole: Whole, info: dict, seconds: float) -> None:
         parts = stretches(master, whole.rate)
         if info["frames"] != whole.frames or not parts or parts[-1][1] != whole.frames:
             return
+        if (mark := watermark.from_ctx(ctx)) and watermark.moves(mark):
+            return  # it plays from the first second on: seconds made alone would show another picture of it
         made = Made(ctx, whole, whole.clips)
         doc = {
             "format": FORMAT,
@@ -517,7 +519,8 @@ def _make(ctx: Ctx, whole: Whole, choice: EncoderChoice, a: int, b: int, folder:
     """Master frames ``[a, b)`` drawn and encoded like the old master was."""
     folder.mkdir()
     parts, skip = _pictures(ctx, whole, a, b, folder)
-    listing, dst = folder / "parts.ffconcat", folder / "new.mov"
+    # parts are in the container of the master, which holds every codec a master can have (.mov holds no AV1)
+    listing, dst = folder / "parts.ffconcat", folder / f"new{master.suffix}"
     concat_windows(parts, whole.scene.fps, listing)
     rate, n = whole.rate, b - a
     stamp = f"{rate.numerator}/{rate.denominator}"
@@ -552,11 +555,11 @@ def _join(
     cuts = sorted({x for a, b, _ in runs for x in (a, b)} - {0})
     cut = [
         *("ffmpeg", "-v", "error", "-y", "-i", str(master), "-map", "0:v:0", "-c", "copy", "-f", "segment"),
-        *("-segment_frames", ",".join(map(str, cuts)), "-reset_timestamps", "1", "-segment_format", "mov"),
-        *("-segment_format_options", f"video_track_timescale={scale}", str(folder / "old_%04d.mov")),
+        *("-segment_frames", ",".join(map(str, cuts)), "-reset_timestamps", "1", "-segment_format", master.suffix[1:]),
+        *("-segment_format_options", f"video_track_timescale={scale}", str(folder / f"old_%04d{master.suffix}")),
     ]
     _run(ff.ffmpeg, cut, "cutting the old video")
-    old = dict(zip([0, *cuts], sorted(folder.glob("old_*.mov"))))
+    old = dict(zip([0, *cuts], sorted(folder.glob(f"old_*{master.suffix}"))))
     listing = folder / "joined.ffconcat"
     concat_windows([(old[a] if kept else fresh[a], b - a) for a, b, kept in runs], float(rate), listing)
     new = master.with_name(master.stem + ".part" + master.suffix)

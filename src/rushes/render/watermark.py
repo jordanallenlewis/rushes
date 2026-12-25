@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING
 
 from ..pipeline import StageFailed
 from ..util import any_of
+from ..util import out as said_by
 from .compose import _esc
 
 if TYPE_CHECKING:
@@ -66,6 +67,12 @@ def from_ctx(ctx: Ctx) -> Mark | None:
         float(ctx.p("render.watermark_start", 0.0)),
         float(ctx.p("render.watermark_end", 0.0)),
     )
+
+
+def moves(mark: Mark) -> bool:
+    """Whether the image holds more than one picture (an animated GIF)."""
+    look = ["ffprobe", "-v", "error", "-select_streams", "v:0", "-read_intervals", "%+#2", "-show_entries", "packet=size"]
+    return len(said_by([*look, "-of", "csv=p=0", mark.image]).split()) != 1
 
 
 def skip_ranges(parts: list[tuple[Path, int]], stings: list[Path], fps: float) -> list[tuple[float, float]]:
