@@ -354,7 +354,7 @@
       </header>
 
       {#if file?.outdated}
-        <p class="outdated" role="note"><Icon name="warn" size={14} /><span>Outdated: {file.outdated}.{live ? '' : ' Run again to make it new.'}</span></p>
+        <p class="outdated" role="note"><Icon name="warn" size={14} /><span>{file.outdated[0].toUpperCase() + file.outdated.slice(1)}.</span></p>
       {/if}
       {#if !current}
         <div class="stage empty"><p class="dim">{live ? 'The master appears here when the render writes it.' : 'No output is selected.'}</p></div>

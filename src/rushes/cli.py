@@ -144,11 +144,19 @@ def _ran_where(ctx: Any, prof: Any, summary: dict) -> str:
 
 
 def _shorts_asked(args: argparse.Namespace, outdir: Path) -> argparse.Namespace:
-    """``args`` with the --set and --hardware the run was given, unless this command has its own: the Shorts of such a
-    run are right, and the command that makes them again needs the same ones."""
+    """``args`` with the --set and --hardware the Shorts were made with, this command's own after them: the Shorts of
+    such a run are right, and the command that makes them again needs the same ones."""
+    from .profiles import ProfileError  # noqa: PLC0415
     from .publish.gate import given  # noqa: PLC0415
 
-    return args if args.set or args.hardware else argparse.Namespace(**{**vars(args), **given(outdir)})
+    made = given(outdir)
+    new = [v for v in args.set if v not in made["set"]]
+    asked = argparse.Namespace(**{**vars(args), "set": made["set"] + new, "hardware": args.hardware or made["hardware"]})
+    try:
+        _load(asked)
+    except ProfileError:  # a setting that this version of Rushes no longer has
+        return args
+    return asked
 
 
 def _old_shorts(args: argparse.Namespace, ctx: Any, data: dict) -> str:
@@ -160,13 +168,12 @@ def _old_shorts(args: argparse.Namespace, ctx: Any, data: dict) -> str:
     if not any((ctx.outdir / "out").glob("short_*.mp4")):
         return ""
     asked = _shorts_asked(args, ctx.outdir)
-    if asked is not args:
-        ctx = Ctx(take=ctx.take, outdir=ctx.outdir, profile=_load(asked))
+    ctx = Ctx(take=ctx.take, outdir=ctx.outdir, profile=_load(asked))
     old = shorts_outdated(ctx, _run_again(asked))
     if old is None:
         return ""
     data["shorts_outdated"] = old
-    return f"\nThe Shorts in out/ are outdated: {old['why']}. To make them again: {old['fix']}"
+    return f"\nNot ready to publish: {old['why']}. To make it right: {old['fix']}"
 
 
 def _whose_project(take: Path, outdir: Path, prof: Any) -> None:

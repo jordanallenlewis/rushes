@@ -1061,8 +1061,8 @@ def mark(ctx: Ctx, name: str, status: str, **info: Any) -> None:
             for attr in ("error", "kind", "fix"):
                 s.pop(attr, None)
         s.update(status=status, at=now(), **info)
-        if (given := ctx._shared.get("given")) is not None:
-            st["given"] = given  # the --set and --hardware of the last run that did something (publish.gate.as_run)
+        if name == "shorts" and status == "done":
+            s["given"] = ctx._shared.get("given") or {}  # the run's --set and --hardware, for publish (publish.gate.given)
         st["history"].append(
             {"at": now(), "stage": name, "status": status, **{k: v for k, v in info.items() if k in ("note", "error")}}
         )

@@ -961,14 +961,17 @@ def build_app(cfg: Config) -> Starlette:
 
         def outdated() -> dict[str, str]:
             from ..pipeline import Ctx  # noqa: PLC0415
-            from ..profiles import load  # noqa: PLC0415
+            from ..profiles import ProfileError, load  # noqa: PLC0415
             from ..publish.gate import outdated_files  # noqa: PLC0415
 
             if not any(n.startswith("short_") for n, _ in found):
                 return {}
             try:
                 return outdated_files(Ctx(take_dir(take), run, load(prof, profile_dirs())), [n for n, _ in found], profile_dirs())
-            except RushesError:  # a style that is not on this computer, or an edits.json that cannot be read: list the files
+            except (
+                RushesError,
+                ProfileError,
+            ):  # a style that is not on this computer, or an edits.json that cannot be read: list the files
                 return {}
 
         old = await anyio.to_thread.run_sync(outdated)

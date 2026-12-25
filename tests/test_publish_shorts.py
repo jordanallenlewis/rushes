@@ -195,8 +195,35 @@ def test_still_right_after_a_run_with_its_own_settings(publish, project, capsys)
     project.edits(cut=[3])
     assert key in refused(publish("--short", "1"))["fix"]  # and the command keeps them
     assert any("outdated" in o for o in _data(capsys, *show)["data"]["outputs"])
-    project.finish(but=("shorts",))
-    assert key not in refused(publish("--short", "1"))["fix"]
+    (project.take / "edits.json").unlink()
+    project.finish("thumbnails")  # a run without them that did not touch the Shorts
+    assert publish("--short", "1", "--set", "publish.privacy=unlisted") is None
+    project.finish(but=("shorts",))  # the captions are made without them now
+    refused(publish("--short", "1"))
+    project.finish()
+    assert publish("--short", "1") is None
+
+
+@pytest.mark.parametrize("given", [{"set": ["no.such=1"]}, {"hardware": "gone"}, "x", [1], {"set": 5}])
+def test_kept_settings_that_no_longer_load(publish, project, capsys, given):
+    """From another version of Rushes: they are left out, and nothing that only reads a run fails over them."""
+    project.state(lambda d: d["stages"]["shorts"].update(given=given))
+    assert publish("--short", "1") is None
+    for command in (["project", "show"], ["status"]):
+        _data(capsys, *command, str(project.take), "-p", P)
+
+
+def test_a_remembered_answer_is_forgotten(project, monkeypatch):
+    from rushes.publish import gate
+
+    asked = []
+    monkeypatch.setattr(gate, "shorts_outdated", lambda *a: asked.append(1))
+    for _ in range(3):
+        gate.outdated_files(project.ctx(), ["short_1.mp4"])
+    assert len(asked) == 1
+    monkeypatch.setattr(gate, "_TOLD_S", -1.0)
+    gate.outdated_files(project.ctx(), ["short_1.mp4"])
+    assert len(asked) == 2
 
 
 # ----------------------------------------------------------------------------------------------- a Short that is not
@@ -236,7 +263,9 @@ def test_older_storyboard(publish, project, monkeypatch):
     """What the storyboard asks reaches the steps with the next run only."""
     asks = {"cut": [["leave_out", 3]], "qa": ["x"]}
     monkeypatch.setattr("rushes.storyboard.approve.wanted", lambda ctx, entries: (asks, False))
-    refused(publish("--short", "1"))
+    assert "approve" not in refused(publish("--short", "1"))["fix"]
+    monkeypatch.setattr("rushes.storyboard.approve.wanted", lambda ctx, entries: (asks, True))
+    assert "approve it, then rushes run" in refused(publish("--short", "1"))["fix"]  # a run alone would stop there
     monkeypatch.setattr("rushes.storyboard.approve.wanted", lambda ctx, entries: ({"qa": ["x"]}, False))
     assert publish("--short", "1") is None, "the check of the main video is no part of a Short"
 
@@ -317,7 +346,7 @@ def test_a_run_keeps_the_settings_it_was_given(project, monkeypatch, capsys):
     from rushes.publish.gate import given
 
     def run(ctx, *_):
-        pipeline.mark(ctx, "qa", "done", key="k")
+        pipeline.mark(ctx, "shorts", "done", key="k")
         return True
 
     monkeypatch.setattr(pipeline, "run", run)
@@ -406,6 +435,27 @@ def test_a_left_over_short_is_not_offered(project, capsys):
     (project.run / "out/short_3.mp4").write_bytes(b"old")
     got = {o["path"]: o.get("outdated") for o in _data(capsys, "project", "show", str(project.take), "-p", P)["data"]["outputs"]}
     assert got["out/short_3.mp4"] and got["out/short_1.mp4"] is None
+    assert "Run again" not in got["out/short_3.mp4"]
+
+
+def test_the_listing_says_what_helps(project):
+    from rushes.publish.gate import outdated_files
+
+    def said(**values):
+        return outdated_files(project.ctx(**values), ["short_1.mp4"]).get("short_1.mp4", "")
+
+    assert said() == ""
+    assert "switched off" in said(**{"shorts.count": 0}) and "Run again" not in said(**{"shorts.count": 0})
+    project.edits(cut=[3])
+    assert said().endswith("Run again to make them new")
+    project.state(lambda d: d["stages"]["cut"].update(status="running"))
+    assert "not up to date" in said() and "Run again" not in said()
+    (project.take / "edits.json").unlink()
+    project.state(lambda d: d["stages"]["cut"].update(status="done"))
+    (project.run / "out/shorts.json").write_text("{")
+    assert "--only shorts --force" in said()
+    (project.take / "take.mp4").unlink()
+    assert "put the recording back" in said()
 
 
 def test_the_outputs_page_gets_the_reason_with_each_short(project):

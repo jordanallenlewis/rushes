@@ -76,7 +76,7 @@ rushes publish <take> --profile talking-head --privacy public --confirm-public
 rushes publish <take> --profile talking-head --short 1
 ```
 
-The profile you pass must match the one used for `rushes run`, because it decides which output folder is read. With `--short`, publish goes by the `--set` and `--hardware` of the last run that made something, unless you pass your own: other settings count as a change.
+The profile you pass must match the one used for `rushes run`, because it decides which output folder is read. With `--short`, publish goes by the `--set` and `--hardware` of the run that made the Shorts, with your own after them: other settings count as a change.
 
 ## How to update the tool
 
