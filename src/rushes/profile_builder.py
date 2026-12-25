@@ -579,10 +579,12 @@ def save_profile(
     from .profile_edit import alone  # noqa: PLC0415
     from .profile_history import snapshot  # noqa: PLC0415
 
-    with alone(candidate):  # a rule changed at the same moment ends up in one of the two versions, never in none
-        if cleared is not None:
-            own = {*_overrides(_normalise(given)), *(keys or {}), *cleared, "name", "description", "extends"}
-            text = _carried(candidate.read_text(encoding="utf-8"), text, own)
+    if cleared is None:  # another profile under this name: nothing of the old one stays, so nobody has to wait
+        snapshot(candidate, "the profile builder replaced it")
+        return _publish(text, root, slug, overwrite)
+    with alone(candidate):  # a rule changed at the same moment is carried over, or finds the new file
+        own = {*_overrides(_normalise(given)), *(keys or {}), *cleared, "name", "description", "extends"}
+        text = _carried(candidate.read_text(encoding="utf-8"), text, own)
         snapshot(candidate, "the profile builder replaced it")
         return _publish(text, root, slug, overwrite)
 

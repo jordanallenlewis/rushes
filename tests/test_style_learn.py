@@ -165,3 +165,10 @@ def test_only_the_last_answer_for_a_join_counts_and_only_while_it_stands() -> No
     assert row["proposed"] == {"style": "none"}
     once = [("cut", 6.0, "none", {})]
     assert _join_rows(once, once, once) and not _join_rows(once, once, once, joins=[])  # taken back since
+
+
+def test_after_an_undo_the_answer_before_it_is_learned() -> None:
+    dissolve = {"join": "cut", "t": 6.0, "rush": "main", "style": "dissolve"}
+    twice = [("cut", 6.0, "dissolve", {}), ("cut", 6.0, "none", {})]
+    (row,) = _join_rows(twice, twice, twice, joins=[dissolve])
+    assert row["proposed"] == {"style": "dissolve"}

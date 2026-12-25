@@ -256,18 +256,20 @@ def rule_transitions(prof: Any, recs: list[dict], min_takes: int, min_share: flo
     n = len(recs)
     looks: dict[str, list[tuple[str, str, float | None, list[str]]]] = {}
     for r in recs:
+        stands = r.get("joins")  # what was taken back since is no answer: the one before it holds again
         last: dict[str, tuple[str, dict, str]] = {}  # the join -> its kind, what it was given last, the decision
         for e in r["log"]:
             for c in e.get("changes") or []:
                 v = c.get("value")
                 if c.get("path") == "transitions" and isinstance(v, dict) and v.get("join") and v.get("style"):
+                    if stands is not None and v not in stands:
+                        continue
                     where = json.dumps([v["join"], v.get("t"), v.get("rush"), v.get("insert")])
                     last.pop(where, None)
                     last[where] = (join_kind(c), v, e["id"])
         mine: dict[str, dict[str, list[tuple[float | None, str]]]] = {}
         for kind, v, i in last.values():
-            if "joins" not in r or v in r["joins"]:  # taken back since: no answer
-                mine.setdefault(kind, {}).setdefault(v["style"], []).append((v.get("duration_s"), i))
+            mine.setdefault(kind, {}).setdefault(v["style"], []).append((v.get("duration_s"), i))
         for kind, styles in mine.items():  # the look this take gave most of them
             style, got = max(styles.items(), key=lambda x: len(x[1]))
             secs = [float(s) for s, _ in got if _num(s)]

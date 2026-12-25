@@ -366,3 +366,46 @@ def test_quoted_names_are_carried_over(tmp_path) -> None:
     now = P.load("mine", [str(tmp_path)])
     assert now.get("lint.proper")["rocket 🚀"] == "Rocket"
     assert now.get("graphics.hold") == 3.0 and now.get("style.targets") == {"cuts_per_min": {"value": 9.0}}
+
+
+def test_every_way_of_writing_takes_a_table_of_its_own(mine) -> None:
+    mine.path.write_text(
+        FILE + '\n[transitions.cut]\n# I like it hard\nstyle = "none"\n\n# ---- my pace ----\n[cut]\nmax_pause = 0.5\n'
+    )
+    profile_edit.set_key(mine.path, "transitions.cut", {"style": "dissolve"}, provenance="kept", lock=False)
+    text = mine.path.read_text()
+    assert (
+        mine.doc()["transitions"]["cut"] == {"style": "dissolve"} and "# I like it hard" in text and "# ---- my pace ----" in text
+    )
+    mine.path.write_text(FILE + '\n[transitions.cut]\nstyle = "none"\n')
+    profile_edit.unset_keys(mine.path, ["transitions.cut"], reason="x")
+    assert "transitions" not in {k: v for k, v in mine.doc().items() if v}
+
+
+def test_a_comment_goes_off_and_comes_back_with_its_rule(mine) -> None:
+    mine.change(off=["captions.size"])
+    assert '"captions.size" = 0.074074  # as big as' in mine.path.read_text()
+    mine.change(on=["captions.size"])
+    text = mine.path.read_text()
+    assert "size = 0.074074  # as big as on my first video\n" in text and text.count("# as big as") == 1
+
+
+def test_a_lock_changed_on_another_page_stays_changed(mine) -> None:
+    mine.path.write_text(FILE.replace('locks = ["sound.music"]', 'locks = ["captions.size", "sound.music"]'))
+    old = mine.load()  # what a second page still holds
+    mine.change(unlock=["captions.size"])
+    R.change(old, lock=["cut.max_pause"])
+    assert mine.doc()["locks"] == ["cut.max_pause", "sound.music"]
+
+
+@pytest.mark.parametrize(
+    ("notes", "key", "proposed", "against"),
+    [
+        ("fewer zooms", "moves.max_per_min", 2, False), ("fewer zooms", "moves.max_per_min", 6, False),
+        ("fewer zooms", "moves.max_per_min", 12, True), ("a few zooms", "moves.max_per_min", 0, True),
+        ("two line captions", "captions.lines", 3, True), ("two line captions", "captions.lines", 2, False),
+    ],
+)  # fmt: skip
+def test_the_notes_are_read_the_way_they_are_meant(mine, notes, key, proposed, against) -> None:
+    mine.path.write_text(f'extends = "talking-head"\n[style]\nnotes = "{notes}"\n')
+    assert bool([c for c in R.conflicts(mine.load(), key, proposed) if c["kind"] == "notes"]) is against

@@ -28,11 +28,17 @@ PRESETS = {
     "moves.idle_s": {"subtle": 8, "energetic": 6},
 }
 MOVES_PRESET = PRESETS["moves.max_per_min"]
+SFX_PRESET = {"subtle": 4, "energetic": 8}  # rushes.schema: what sound.sfx_max_per_min = 0 stands for, by sound.sfx
+NO_LIMIT = {"broll.max_per_min": "Extra clips as often as they fit"}  # a 0 that is no limit at all
 
 
 def preset(key: str, v: Any, prof: Any) -> Any:
     """What a 0 stands for in this style, or None when the value says it itself."""
-    if key not in PRESETS or v != 0 or isinstance(v, bool) or prof is None:
+    if v != 0 or isinstance(v, bool) or prof is None:
+        return None
+    if key == "sound.sfx_max_per_min":
+        return SFX_PRESET.get(str(prof.get("sound.sfx")))
+    if key not in PRESETS:
         return None
     return PRESETS[key].get(str(prof.get("moves.style")))
 
@@ -143,7 +149,7 @@ def value(key: str, v: Any, *, height: int | None = None, exact: bool = False) -
         px = (float(v) if key == "captions.size" else 1 - float(v)) * height
         return f"{round(px, 1 if exact else None):g} px"
     name, top = key.rpartition(".")[2], _bound(key)
-    if key == "moves.max_per_min" and v == 0:
+    if key in ("moves.max_per_min", "sound.sfx_max_per_min") and v == 0:
         return "as the style sets it"
     text = f"{round(float(v), 3):g}"
     if name.endswith("_db") or "(dB)" in label(key):
@@ -198,6 +204,8 @@ def _phrase(key: str, v: Any, prof: Any, height: int | None, exact: bool) -> tup
         return "", choice
     if (stands := preset(key, v, prof)) is not None:
         v = stands
+    if key in NO_LIMIT and v == 0:
+        return "", "no limit"
     if key == "captions.position" and not height and isinstance(v, (int, float)):
         v = 1 - float(v)  # the sentence counts from the bottom edge
     return "", value(key, v, height=height, exact=exact)
@@ -238,6 +246,10 @@ def says(key: str, now: Any, was: Any = None, *, prof: Any = None, height: int |
             whole = "Captions of one line"
         if key == "shorts.count" and now == 0:
             whole = "No shorts"
+        if now == 0 and key in NO_LIMIT:
+            whole = NO_LIMIT[key]
+        elif text == "as the style sets it":
+            whole = f"{name(key)}: {text}"
     else:
         whole = f"{name(key)}: {text}"
     if old is not None and old != text:

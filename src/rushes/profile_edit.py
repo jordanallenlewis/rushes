@@ -162,21 +162,18 @@ def unset_keys(path: Path, keys: list[str], *, reason: str) -> None:
     _ours(path)
     with alone(path):
         text = path.read_text(encoding="utf-8")
-        before, lines, table = tomllib.loads(text), [], ""
-        gone = {("provenance", json.dumps(k)) for k in keys} | {tuple(k.rpartition(".")[::2]) for k in keys}
-        for line in text.splitlines():
-            if m := _HEADER.match(line):
-                table = m[1]
-            name = line.partition("=")[0].strip()
-            if (table, name) not in gone:
-                lines.append(line)
+        before, lines = tomllib.loads(text), text.splitlines()
+        for k in keys:
+            table, _, name = k.rpartition(".")
+            lines = _drop(_drop(lines, table or None, name), "provenance", json.dumps(k))
         new = "\n".join(lines) + "\n"
         try:
             after = tomllib.loads(new)
         except tomllib.TOMLDecodeError:
             after = {}
         told = {k: v for k, v in (before.get("provenance") or {}).items() if k not in keys}
-        if _flat(after) != {k: v for k, v in _flat(before).items() if k not in keys} or (after.get("provenance") or {}) != told:
+        left = {k: v for k, v in _flat(before).items() if not any(k == x or k.startswith(f"{x}.") for x in keys)}
+        if _flat(after) != left or (after.get("provenance") or {}) != told:
             raise RushesError(
                 "usage",
                 f"{path.name}: cannot take {', '.join(keys)} out by line edits",
@@ -190,8 +187,7 @@ def unset_keys(path: Path, keys: list[str], *, reason: str) -> None:
 def _edit(path: Path, text: str, key: str, value: Any, provenance: str, lock: bool, effective_locks: tuple[str, ...]) -> str:
     before = tomllib.loads(text)
     table, _, name = key.rpartition(".")
-    lines = text.splitlines()
-    lines = _set_in_table(lines, table or None, name, toml_value(value))
+    lines = _put_line(text.splitlines(), table or None, name, toml_value(value))
     lines = _set_in_table(lines, "provenance", json.dumps(key), json.dumps(provenance))
     locks = sorted({*effective_locks, *before.get("locks", []), key}) if lock else before.get("locks")
     if lock:
@@ -215,7 +211,8 @@ OFF = "style.off"  # a rule that is switched off: its key with its value, so it 
 
 
 def _drop(lines: list[str], table: str | None, name: str) -> list[str]:
-    """``lines`` without ``name`` in ``table``, also where it stands as a table of its own (``[transitions.cut]``)."""
+    """``lines`` without ``name`` in ``table``, also where it stands as a table of its own (``[transitions.cut]``). The
+    comments on lines of their own stay."""
     now, pat, out = None, _name_re(name), []
     own = f"{table}.{name}" if table else name
     for line in lines:
@@ -223,10 +220,32 @@ def _drop(lines: list[str], table: str | None, name: str) -> list[str]:
             now = m.group(1).strip()
         elif now == table and pat.match(line):
             continue
-        if now == own:
+        if now == own and line.strip() and not line.lstrip().startswith("#"):
             continue
         out.append(line)
     return out
+
+
+def _own_table(lines: list[str], key: str) -> bool:
+    return any((m := _HEADER.match(x)) and m.group(1).strip() == key for x in lines)
+
+
+def _put_line(lines: list[str], table: str | None, name: str, value: str) -> list[str]:
+    """``_set_in_table``, also where ``name`` stood as a table of its own: the one line takes its place."""
+    if _own_table(lines, f"{table}.{name}" if table else name):
+        lines = _drop(lines, table, name)
+    return _set_in_table(lines, table, name, value)
+
+
+def _said(lines: list[str], table: str | None, name: str) -> str:
+    """The comment behind ``name`` in ``table``: it goes with a rule that is switched off, and comes back with it."""
+    now, pat = None, _name_re(name)
+    for line in lines:
+        if m := _HEADER.match(line):
+            now = m.group(1).strip()
+        elif now == table and pat.match(line):
+            return _comment(line)
+    return ""
 
 
 def _put(doc: dict, key: str, value: Any) -> None:
@@ -267,15 +286,16 @@ def set_rules(
         for key, rule in rules.items():
             table, _, name = key.rpartition(".")
             state, value, why = rule or ("", None, "")
-            if state == "on" and any((m := _HEADER.match(x)) and m.group(1).strip() == key for x in lines):
-                lines = _drop(lines, table or None, name)
-            lines = (
-                _set_in_table(lines, table or None, name, toml_value(value))
-                if state == "on"
-                else _drop(lines, table or None, name)
-            )
-            held = json.dumps(key)
-            off = _set_in_table(lines, OFF, held, toml_value(value)) if state == "off" else _drop(lines, OFF, held)
+            held, home = json.dumps(key), table or None
+            words = _said(lines, OFF, held) or _said(lines, home, name)
+            if state == "on":
+                fresh = "" if _said(lines, home, name) else words
+                lines = _put_line(lines, home, name, toml_value(value) + fresh)
+            else:
+                lines = _drop(lines, home, name)
+            off = _drop(lines, OFF, held)
+            if state == "off":
+                off = _set_in_table(off, OFF, held, toml_value(value) + words)
             lines = _set_in_table(off, "provenance", held, toml_value(why)) if rule and why else _drop(off, "provenance", held)
             _put(want, key, value if state == "on" else None)
             want.setdefault("style", {}).setdefault("off", {}).pop(key, None)

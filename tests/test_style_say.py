@@ -52,6 +52,12 @@ def test_presets_are_the_planners() -> None:
         assert per == {style: getattr(STYLES[style], key.partition(".")[2]) for style in per}, key
 
 
+def test_the_sound_presets_are_the_planners() -> None:
+    from rushes.audio import soundscape
+
+    assert {k: v["cap"] for k, v in soundscape.SFX_STYLES.items() if k in S.SFX_PRESET} == S.SFX_PRESET
+
+
 def test_pixels_are_those_of_the_video(prof) -> None:  # noqa: ANN001
     assert S.says("captions.size", 0.05, prof=prof, height=2160) == "Captions 108 px high"
     assert S.says("captions.size", 0.05) == "Captions 5 % high"
@@ -97,3 +103,10 @@ def test_a_label_names_its_unit_in_brackets() -> None:
 
     raw = {k: label(k) for k in load("base").values if settable(k)}
     assert not {k: v for k, v in raw.items() if re.search(r" (s|db|ms)$", v)}
+
+
+def test_a_zero_that_is_no_limit_does_not_read_as_none(prof) -> None:  # noqa: ANN001
+    assert S.says("broll.max_per_min", 0.0, 2.0, prof=prof) == "Extra clips as often as they fit instead of 2"
+    assert S.says("broll.max_per_min", 2.0, 0.0, prof=prof) == "At most 2 extra clips a minute instead of no limit"
+    stands = {"subtle": 4, "energetic": 8}.get(str(prof.get("sound.sfx")))
+    assert stands is None or S.says("sound.sfx_max_per_min", 0, prof=prof) == f"At most {stands} sound effects a minute"

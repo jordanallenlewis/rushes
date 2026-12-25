@@ -267,6 +267,27 @@ def conflicts(prof: Any, key: str, proposed: Any, *, height: int | None = None) 
     return out
 
 
+def _numbers(*values: Any) -> bool:
+    return all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in values)
+
+
+def _means(key: str, v: Any, prof: Any) -> Any:
+    """The number a value stands for: a 0 can be the preset of the style, or no limit at all."""
+    if key in style_say.NO_LIMIT and v == 0:
+        return float("inf")
+    stands = style_say.preset(key, v, prof)
+    return v if stands is None else stands
+
+
+def _bounds(key: str) -> bool:
+    """More of it than asked for is still what was asked for ("few zooms": fewer). A count such as two lines is exact."""
+    from .schema import SPEC  # noqa: PLC0415
+
+    sec, _, name = key.partition(".")
+    kind = (SPEC.get(sec, {}).get(name) or (None,))[0]
+    return kind != "integer" or name.startswith(("max_", "min_")) or "_max_" in name or "_min_" in name
+
+
 def _against_notes(prof: Any, key: str, proposed: Any) -> list[str]:
     """The wishes in the style notes that would move ``key`` away from ``proposed`` again."""
     from . import style_notes  # noqa: PLC0415
@@ -276,14 +297,13 @@ def _against_notes(prof: Any, key: str, proposed: Any) -> list[str]:
         for e in style_notes.map_phrase(phrase):
             if e["key"] != key:
                 continue
-            was = prof.get(key)
-            goal = e["value"]
-            if e["op"] == "set" and all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in (goal, proposed)):
+            means = lambda v: _means(key, v, prof)  # noqa: B023, E731
+            was, goal = means(prof.get(key)), e["value"]
+            if e["op"] == "set" and _bounds(key) and _numbers(goal, proposed):
                 # "few zooms" set 3: 2 is fewer still, 6 goes back towards where the style started
-                start = without(prof, {key}).get(key)
-                start = style_say.preset(key, start, prof) or start
-                way = (goal > start) - (goal < start) if isinstance(start, (int, float)) else 0
-                against = (proposed - goal) * way < 0 if way else proposed != goal
+                start = means(without(prof, {key}).get(key))
+                way = (goal > start) - (goal < start) if _numbers(start) else 0
+                against = (means(proposed) - goal) * way < 0 if way else proposed != goal
             elif e["op"] in ("set", "at_most", "at_least"):
                 try:
                     against = style_notes.value(e, proposed) != proposed
@@ -291,8 +311,7 @@ def _against_notes(prof: Any, key: str, proposed: Any) -> list[str]:
                     against = False
             else:  # bigger, fewer: against it when the proposal goes the other way from where the profile stands
                 up = e["op"] != "fewer" and (e["value"] > 1 if e["op"] == "mul" else e["value"] > 0)
-                numbers = all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in (was, proposed))
-                against = numbers and (proposed < was if up else proposed > was)
+                against = _numbers(was, proposed) and (means(proposed) < was if up else means(proposed) > was)
             if against:
                 out.append(phrase)
     return list(dict.fromkeys(out))
@@ -363,6 +382,14 @@ def change(
         return _change(prof, path, set_, off, on, undo, remove, list(lock or []), list(unlock or []))
 
 
+def _now(prof: Any, path: Path, key: str) -> Any:
+    """What holds for ``key`` after the file as it is at this moment, else what it builds on."""
+    from .profiles import flatten  # noqa: PLC0415
+
+    own = flatten(tomllib.loads(read_text_shared(path)))
+    return own[key] if key in own else without(prof, {key}).get(key)
+
+
 def _change(prof: Any, path: Path, set_, off, on, undo, remove, lock: list[str], unlock: list[str]) -> dict:  # noqa: ANN001, PLR0913
     from . import profile_edit  # noqa: PLC0415
     from .profiles import value_errors  # noqa: PLC0415
@@ -397,12 +424,12 @@ def _change(prof: Any, path: Path, set_, off, on, undo, remove, lock: list[str],
         raise _usage("; ".join(errs), "docs/profile-reference.md lists what each setting takes")
     lists = {}
     if lock or unlock:
-        held = list(prof.get("locks") or [])
+        held = list(_now(prof, path, "locks") or [])  # as the file says it now: another page may have changed it
         whole = [x for k in unlock for x in held if k != x and k.startswith(f"{x}.")]
         if whole:
             raise _usage(f"{', '.join(whole)} is locked as a whole", "change locks in the profile file")
         lists["locks"] = lambda _mine: sorted(({*held, *_mine} | set(lock)) - set(unlock))
-        choose = prof.get("style.choose") or []
+        choose = _now(prof, path, "style.choose") or []
         if more := [k for k in unlock if choose and k in SAFE_SET_KEYS and k not in choose]:
             lists["style.choose"] = lambda mine: sorted({*choose, *mine, *more})
     if not out and not lists:
