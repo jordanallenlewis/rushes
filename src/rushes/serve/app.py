@@ -1445,6 +1445,33 @@ def build_app(cfg: Config) -> Starlette:
         t, run = run_dir(take, prof)
         return _ok("storyboard approve", await anyio.to_thread.run_sync(story_mod.decide, t, run, prof, body, profile_dirs()))
 
+    @handle("storyboard page")
+    async def storyboard_page_ep(request: Request) -> Response:
+        """Open a page at an address, or (``/shot``) cut the chosen part of it. Neither changes the storyboard."""
+        body = await _small_body(request)
+        prof = profile_of(request.query_params.get("profile") or body.get("profile"))
+        t, _ = run_dir(request.path_params["take"], prof)
+        do = story_mod.cut_page if request.url.path.endswith("/shot") else story_mod.open_page
+        return _ok("storyboard page", await anyio.to_thread.run_sync(do, t, prof, profile_dirs(), body))
+
+    @handle("storyboard page")
+    async def storyboard_own_page_ep(request: Request) -> Response:
+        """A screenshot of the person's own as the body, for a page that cannot be opened."""
+        q = request.query_params
+        prof = profile_of(q.get("profile"))
+        t, _ = run_dir(request.path_params["take"], prof)
+        raw = await _bounded_body(request, story_mod.pages.OWN_MOST, "the picture", 413)
+        own = functools.partial(story_mod.own_page, t, prof, profile_dirs(), raw, q.get("address") or "", q.get("look") or "dark")
+        return _ok("storyboard page", await anyio.to_thread.run_sync(own))
+
+    @handle("serve media")
+    async def page_picture_ep(request: Request) -> Response:
+        t, key = take_dir(request.path_params["take"]), request.path_params["key"]
+        missing = ("this page is not kept any more", "open its address again")
+        if not story_mod.pages.ID.fullmatch(key):
+            raise _NotFound(*missing, plain=True)
+        return _send_beneath(t, f"{story_mod.pages.KEPT}/{key}/page.jpg", missing, {"Cache-Control": "no-store"}, "image/jpeg")
+
     LIGHT = {"Cache-Control": "private, max-age=3600"}  # the folder's name is the hash of what is in it
 
     def light_key(request: Request) -> tuple[Path, str]:
@@ -2723,6 +2750,9 @@ def build_app(cfg: Config) -> Starlette:
         Route("/api/takes/{take}/edits/compare", edits_compare_ep, methods=["GET"]),
         Route("/api/takes/{take}/storyboard/make", storyboard_make_ep, methods=["POST"]),
         Route("/api/takes/{take}/storyboard/approve", storyboard_approve_ep, methods=["POST"]),
+        Route("/api/takes/{take}/storyboard/page", storyboard_page_ep, methods=["POST"]),
+        Route("/api/takes/{take}/storyboard/page/shot", storyboard_page_ep, methods=["POST"]),
+        Route("/api/takes/{take}/storyboard/page/own", storyboard_own_page_ep, methods=["PUT"]),
         Route("/api/takes/{take}/data/{name}", data_ep),
         # before /media/{take}/{profile}/...: "source" in the profile place is the take's own files
         Route("/media/{take}/source/{name}", source_ep, methods=["GET", "HEAD"]),
@@ -2732,6 +2762,7 @@ def build_app(cfg: Config) -> Starlette:
         Route("/media/{take}/{profile}/@sound/{name}.wav", live_sound_ep),
         Route("/media/{take}/@music/{mood}", music_ep, methods=["GET", "HEAD"]),
         Route("/media/{take}/@type/{pair}/{level}", type_font_ep, methods=["GET", "HEAD"]),
+        Route("/media/{take}/@page/{key}.jpg", page_picture_ep),
         Route("/media/{take}/@light/{key}/still.jpg", light_still_ep),
         Route("/media/{take}/@light/{key}/{path:path}", light_ep, methods=["GET", "HEAD"]),
         Route("/media/{take}/{profile}/master", master_ep),

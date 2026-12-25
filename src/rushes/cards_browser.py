@@ -121,7 +121,8 @@ def _send_fetch(request) -> dict:  # noqa: ANN001
 _send_fetch.next_id = 0
 
 
-def _guarded_goto(page, target: str, timeout_ms: int) -> None:  # noqa: ANN001
+def _guarded_goto(page, target: str, timeout_ms: int, *, page_only: bool = False) -> None:  # noqa: ANN001
+    """``page_only``: a picture or a style sheet that is refused is left out, and only the page itself has to arrive."""
     from .cards import _normalize_request_url, _sanitize_response_headers  # noqa: PLC0415
 
     failure: dict[str, tuple[str, str]] = {}
@@ -129,15 +130,17 @@ def _guarded_goto(page, target: str, timeout_ms: int) -> None:  # noqa: ANN001
     def block_websocket(websocket) -> None:  # noqa: ANN001
         websocket.close()
 
+    def note(request, kind: str, error: str) -> None:  # noqa: ANN001
+        if not page_only or (request.is_navigation_request() and request.frame == page.main_frame):
+            failure.setdefault("error", (kind, error))
+
     def guard(route, request) -> None:  # noqa: ANN001
         try:
             _normalize_request_url(str(request.url))
             response = _send_fetch(request)
             if not response.get("ok"):
-                failure.setdefault(
-                    "error",
-                    (str(response.get("error_kind", "runtime")), str(response.get("error", "source card operation failed"))),
-                )
+                error = str(response.get("error", "source card operation failed"))
+                note(request, str(response.get("error_kind", "runtime")), error)
                 route.abort("blockedbyclient" if response.get("error_kind") == "value" else "failed")
                 return
             body_path = Path(str(response.get("body", "")))
@@ -147,10 +150,10 @@ def _guarded_goto(page, target: str, timeout_ms: int) -> None:  # noqa: ANN001
                 body=body_path.read_bytes(),
             )
         except (TypeError, ValueError) as error:
-            failure.setdefault("error", ("value", str(error)))
+            note(request, "value", str(error))
             route.abort("blockedbyclient")
         except Exception as error:  # noqa: BLE001 - Playwright exposes backend-specific failures
-            failure.setdefault("error", ("runtime", str(error)))
+            note(request, "runtime", str(error))
             route.abort("failed")
 
     page.route("**/*", guard)
@@ -240,6 +243,103 @@ def _capture(request: dict) -> dict:
             }"""
         )
         return {"boxes": boxes, "metadata": safe_card_data(metadata)}
+    finally:
+        _close_quietly(context)
+        _close_quietly(browser)
+        _stop_quietly(pw, manager)
+
+
+# What a page shows of a cookie or consent notice: a layer over the page, or a box named like one, whose words say so and
+# that holds none of the page's own text. It is taken off the picture; nothing in it is pressed, so nothing is accepted.
+_NOTICE_JS = r"""
+() => {
+  const says = /cookie|consent|gdpr|dsgvo|einwillig|rgpd|privacy (choices|settings|preferences)/i;
+  const named = /cookie|consent|gdpr|onetrust|cmp-|privacy-(banner|notice)/i;
+  let hidden = 0;
+  for (const e of [...document.body.querySelectorAll('*')].slice(0, 20000)) {
+    if (!e.isConnected || !e.checkVisibility()) continue;
+    const style = getComputedStyle(e), over = ['fixed', 'sticky'].includes(style.position)
+      || e.matches('dialog[open], [role=dialog], [role=alertdialog], [aria-modal=true]');
+    const called = named.test(e.id + ' ' + (e.getAttribute('class') || ''));
+    if (!over && !called) continue;
+    const text = e.innerText || '';
+    if (!text.trim() || text.length > 4000 || !says.test(text) || e.querySelector('h1, main, article, nav')) continue;
+    if (e.matches('main, article, nav, h1, body')) continue;
+    if (!over && !/accept|agree|allow|reject|decline|akzept|ablehn|accepter|refuser|\bok\b|got it/i.test(text)) continue;
+    e.style.setProperty('display', 'none', 'important');
+    hidden++;
+  }
+  if (hidden) for (const e of [document.documentElement, document.body]) e.style.setProperty('overflow', 'visible', 'important');
+  return hidden;
+}
+"""
+
+# The lines of text of a page, as the browser broke them, each with its box in CSS pixels.
+_LINES_JS = r"""
+({most, height}) => {
+  const out = [], walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  const block = e => { while (e && e !== document.body && getComputedStyle(e).display.startsWith('inline')) e = e.parentElement; return e; };
+  let node, last = null, n = 0;
+  while ((node = walk.nextNode()) && out.length < most && n < 40000) {
+    const parent = node.parentElement;
+    if (!parent || !node.nodeValue.trim() || ['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE'].includes(parent.tagName)) continue;
+    if (!parent.checkVisibility({opacityProperty: true, visibilityProperty: true})) continue;
+    const own = block(parent), rx = /\S+/g;
+    let m;
+    while ((m = rx.exec(node.nodeValue)) && out.length < most && n++ < 40000) {
+      const range = document.createRange();
+      range.setStart(node, m.index); range.setEnd(node, m.index + m[0].length);
+      const r = range.getClientRects()[0];
+      if (!r || r.width < 1 || r.height < 4) continue;
+      const x = r.x + scrollX, y = r.y + scrollY;
+      if (y < 0 || y + r.height > height || x < 0 || x + r.width > innerWidth + 1) continue;
+      if (last && last.own === own && Math.abs(y + r.height / 2 - last.y - last.h / 2) < Math.min(r.height, last.h) / 2 && x >= last.x + last.w - 2 && x - last.x - last.w < 4 * r.height) {
+        const y0 = Math.min(last.y, y), y1 = Math.max(last.y + last.h, y + r.height);
+        last.text += ' ' + m[0]; last.w = x + r.width - last.x; last.y = y0; last.h = y1 - y0;
+      } else out.push(last = {own, text: m[0], x, y, w: r.width, h: r.height});
+    }
+  }
+  return out.map(({text, x, y, w, h}) => ({text: text.slice(0, 400), x, y, w, h}));
+}
+"""
+
+
+def _page(request: dict) -> dict:
+    """The picture of a page for the storyboard (``rushes.pages``): all of it with its lines, or only ``clip``, sharper."""
+    from .cards import safe_card_data  # noqa: PLC0415
+
+    timeout_ms, width, height = (int(request[k]) for k in ("timeout_ms", "width", "height"))
+    ends = time.monotonic() + timeout_ms / 1000
+    manager = _playwright_manager()
+    pw = browser = context = None
+    try:
+        pw = manager.start()
+        browser = pw.chromium.launch(**_chromium_launch_options(timeout_ms, 9))
+        context = browser.new_context(
+            viewport={"width": width, "height": height}, device_scale_factor=float(request["scale"]),
+            color_scheme="light" if request["look"] == "light" else "dark", reduced_motion="reduce", locale="en-US",
+            java_script_enabled=False, storage_state=None, service_workers="block",
+        )  # fmt: skip
+        context.clear_cookies()
+        context.clear_permissions()
+        page = context.new_page()
+        page.set_default_timeout(timeout_ms)
+        _guarded_goto(page, str(request["url"]), timeout_ms, page_only=True)
+        try:  # its pictures; a slow one is left out rather than losing the page
+            page.wait_for_load_state("load", timeout=max(1, min(12_000, (ends - time.monotonic() - 8) * 1000)))
+        except Exception:  # noqa: BLE001
+            pass
+        notices = page.evaluate(_NOTICE_JS)
+        full = page.evaluate("() => Math.ceil(Math.max(document.documentElement.scrollHeight, document.body.scrollHeight))")
+        full = max(height, min(int(full), int(request["most"])))
+        clip = request.get("clip") or {"x": 0, "y": 0, "width": width, "height": full}
+        page.screenshot(path=str(request["image"]), full_page=True, clip=clip, animations="disabled", timeout=timeout_ms)
+        out = {"notices": notices, "height": full}
+        if not request.get("clip"):
+            out["lines"] = page.evaluate(_LINES_JS, {"most": 2000, "height": full})
+            out["title"] = safe_card_data(page.title())[:300]
+            out["password"] = page.locator("input[type=password]").count() > 0
+        return out
     finally:
         _close_quietly(context)
         _close_quietly(browser)
@@ -370,6 +470,8 @@ def main() -> int:
                 value = _browser_info()
             elif request["operation"] == "capture_local":
                 value = _capture_local(request)
+            elif request["operation"] == "page":
+                value = _page(request)
             else:
                 value = _capture(request)
         result = {"ok": True, "value": value}

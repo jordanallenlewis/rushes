@@ -1566,8 +1566,9 @@ def _read_lines(pipe, lines: queue.SimpleQueue) -> None:  # noqa: ANN001
     lines.put(b"")
 
 
-def _run_browser(request: dict, timeout_ms: int, *, resolver=None, fetcher=None) -> dict:  # noqa: ANN001
-    """Run one browser operation in a killable process group and serve its HTTP requests."""
+def _run_browser(request: dict, timeout_ms: int, *, resolver=None, fetcher=None, serve=None) -> dict:  # noqa: ANN001
+    """Run one browser operation in a killable process group and serve its HTTP requests. ``serve``: answers them in
+    place of ``_serve_browser_fetch``, with the same arguments (``rushes.pages`` keeps what it answered)."""
     timeout_ms = min(max(int(timeout_ms), 1), int(MAX_CARD_SECONDS * 1000))
     deadline = time.monotonic() + timeout_ms / 1000
     fetch = fetcher or _fetch_once
@@ -1614,7 +1615,7 @@ def _run_browser(request: dict, timeout_ms: int, *, resolver=None, fetcher=None)
                 message = json.loads(line)
                 if not isinstance(message, dict) or message.get("type") != "fetch":
                     raise RuntimeError("browser worker sent an invalid request")
-                response = _serve_browser_fetch(
+                response = (serve or _serve_browser_fetch)(
                     message,
                     root=root,
                     resolver=resolver,

@@ -1878,6 +1878,71 @@ paths:
         "200": {$ref: "#/components/responses/Envelope"}
         "400": {$ref: "#/components/responses/Error"}
         "404": {$ref: "#/components/responses/Error"}
+  /api/takes/{take}/storyboard/page:
+    post:
+      tags: [serve]
+      summary: "Open a public web page to show it: {id, title, address, day, width, height, lines, frame, area, notices}"
+      description: |
+        The page is fetched once, with the limits of the source cards (no sign-in, public addresses only, 5 MB per answer, 15 MB
+        and 30 s in all; Linux), and kept in the project. Its picture is GET /media/{take}/@page/{id}.jpg. lines are the lines
+        of text, {text, box, area}: box in the page's pixels, area the part to show around it. fresh opens it again; page in
+        place of address gives one that was opened before. Nothing in the storyboard changes. 400 with one sentence when the page cannot be shown.
+      parameters: [{$ref: "#/components/parameters/take"}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                address: {type: string}
+                page: {type: string, pattern: "^[0-9a-f]{16}$"}
+                look: {enum: [dark, light]}
+                fresh: {type: boolean}
+                profile: {type: string}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /api/takes/{take}/storyboard/page/own:
+    put:
+      tags: [serve]
+      summary: "A screenshot of your own as the body (PNG, JPEG, WebP, at most 40 MB) in place of a page that cannot be opened"
+      parameters:
+        - {$ref: "#/components/parameters/take"}
+        - {name: address, in: query, schema: {type: string}}
+        - {name: look, in: query, schema: {enum: [dark, light]}}
+        - {name: profile, in: query, schema: {type: string}}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "413": {$ref: "#/components/responses/Error"}
+  /api/takes/{take}/storyboard/page/shot:
+    post:
+      tags: [serve]
+      summary: "Cut the chosen part of an opened page for the video: {file, kind, address, day, area, line, sharp}"
+      description: |
+        page is the id of .../storyboard/page, area [x, y, width, height] in the page's pixels, line the number of the line to
+        mark (0 is the first). The picture is drawn again from what was kept, as sharp as the video needs, into the project's
+        folder pages/. Show it with POST .../storyboard/edits as a still by its file name.
+      parameters: [{$ref: "#/components/parameters/take"}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [page]
+              properties:
+                page: {type: string, pattern: "^[0-9a-f]{16}$"}
+                area: {type: array, items: {type: number}, minItems: 4, maxItems: 4}
+                line: {type: integer, minimum: 0}
+                profile: {type: string}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
   /api/takes/{take}/live:
     get:
       tags: [serve]
@@ -2236,6 +2301,16 @@ paths:
         - {name: level, in: path, required: true, schema: {type: string, enum: [small, big]}}
       responses:
         "200": {description: the font, content: {font/ttf: {}}}
+        "404": {$ref: "#/components/responses/Error"}
+  /media/{take}/@page/{key}.jpg:
+    get:
+      tags: [media]
+      summary: "The picture of a page that was opened for the storyboard (POST .../storyboard/page)"
+      parameters:
+        - {$ref: "#/components/parameters/take"}
+        - {name: key, in: path, required: true, schema: {type: string, pattern: "^[0-9a-f]{16}$"}}
+      responses:
+        "200": {description: The picture, content: {image/jpeg: {}}}
         "404": {$ref: "#/components/responses/Error"}
   /media/{take}/@light/{key}/still.jpg:
     get:

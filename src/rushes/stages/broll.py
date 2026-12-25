@@ -24,13 +24,14 @@ from __future__ import annotations
 
 import json
 import shutil
+import subprocess
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 from .. import broll as B
 from .. import broll_focus as F
 from .. import join_style as J
-from .. import overlays
+from .. import overlays, pages
 from ..artifacts import read_artifact, schema_id, write_artifact
 from ..cache import read_text_shared
 from ..caption_band import KEYS as BAND_KEYS
@@ -103,7 +104,8 @@ def _inputs(ctx: Ctx) -> list[Path]:
         recs = {}
     files = [Path(b["file"]) for b in recs.values() if Path(b.get("file", "")).is_file()]
     sidecars = [f for f in (F.sidecar(c) for c in files) if f is not None]  # focus tracks (rushes.broll_focus)
-    files += [p for p in board_files(ctx).values() if p is not None]
+    shown = [p for p in board_files(ctx).values() if p is not None]
+    files += shown + [f for p in shown if (f := p.with_name(p.name + ".json")).is_file() and pages.shot_of(p) is not None]
     return paths + files + sidecars + broll_edits(ctx)
 
 
@@ -115,7 +117,7 @@ def board_files(ctx: Ctx) -> dict[str, Path | None]:
     if not names:
         return {}
     shared = {p.name: p for p in library_videos(ctx)}
-    return {n: own if (own := ctx.take / n).is_file() else shared.get(n) for n in sorted(names)}
+    return {n: own if (own := ctx.take / n).is_file() else shared.get(n) or pages.file_of(ctx.take, n) for n in sorted(names)}
 
 
 def _board_found(ctx: Ctx, fps: float) -> dict[str, dict]:
@@ -128,9 +130,11 @@ def _board_found(ctx: Ctx, fps: float) -> dict[str, dict]:
         if name in stills:
             clip = ctx.w(f"broll/still-{len(out):02d}.mkv")
             clip.parent.mkdir(parents=True, exist_ok=True)
+            shot = pages.shot_of(path)  # a page is drawn from its own file, which is larger than the video: this only measures it
+            size = "1280:-2" if shot else "trunc(iw/2)*2:trunc(ih/2)*2"
             r = ff.ffmpeg(
                 ["ffmpeg", "-v", "error", "-y", "-nostdin", "-loop", "1", "-framerate", f"{fps_rational(fps)}", "-t", "1", "-i", str(path)]
-                + ["-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-c:v", "ffv1", "-pix_fmt", "yuv420p", str(clip)]
+                + ["-vf", f"scale={size}", "-c:v", "ffv1", "-pix_fmt", "yuv420p", str(clip)]
             )  # fmt: skip
             if r.returncode != 0:
                 log(f"broll: the picture {name} does not open: {r.stderr[-300:]}")
@@ -139,7 +143,11 @@ def _board_found(ctx: Ctx, fps: float) -> dict[str, dict]:
         pr = probe(path)
         if video_stream(pr) is None:
             continue
-        out[name] = {"file": str(path), "duration": format_duration(pr, path)}
+        out[name] = {
+            "file": str(path),
+            "duration": format_duration(pr, path),
+            **({"page": shot} if name in stills and shot else {}),
+        }
     return out
 
 
@@ -337,6 +345,32 @@ def render_clip(
         )
     put_in_place(tmp, dst)
     gf.unlink(missing_ok=True)
+
+
+def page_clip(picture: Path, sp: dict, fps: float, size: tuple[int, int], colour, dst: Path) -> None:  # noqa: ANN001
+    """The clip of a page (``rushes.pages.frames``), drawn at the video's size from a picture that is larger."""
+    n = int(sp["f1"]) - int(sp["f0"])
+    enc = mezzanine_encoder("ffv1", "yuv420p")
+    tmp, errors = dst.with_name(dst.stem + ".part" + dst.suffix), dst.with_suffix(".log")
+    cmd = ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{size[0]}x{size[1]}"]
+    cmd += ["-r", str(fps_rational(fps)), "-i", "-", "-vf", f"scale=out_color_matrix={colour.matrix}:out_range=tv,{colour.tag()}"]
+    cmd += [*enc.cargs, *colour.args(), "-pix_fmt", "yuv420p", "-frames:v", str(n), str(tmp)]
+    with open(errors, "wb") as err, subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=err) as proc:  # noqa: S603
+        try:
+            for frame in pages.frames(picture, sp["picture"], n, size):
+                proc.stdin.write(frame)  # type: ignore[union-attr]
+            proc.stdin.close()  # type: ignore[union-attr]
+        except BrokenPipeError:
+            pass  # ffmpeg stopped: its own words say why
+        except BaseException:
+            proc.kill()
+            raise
+    said = errors.read_text(encoding="utf-8", errors="replace")[-1500:]
+    errors.unlink(missing_ok=True)
+    if proc.returncode or count_frames(tmp) != n:
+        tmp.unlink(missing_ok=True)
+        raise StageFailed(f"broll: the page {sp['insert']} could not be drawn:\n{said}", detail="Show the page again.")
+    put_in_place(tmp, dst)
 
 
 def aroll_frame(path: str, t: float, fit: str, size: tuple[int, int]):  # noqa: ANN201
@@ -688,12 +722,18 @@ def _broll(ctx: Ctx, wanted: list[dict], board: bool) -> dict[str, tuple[str, st
         sp["picture"] = B.picture_plan(B.bar_shares(frames), B.motion(frames, fps), dur, src_size, (W, H), look)
         pic = sp["picture"]
         box = pic["box"]
+        shot = found[sp["insert"]].get("page")
+        if shot:  # a page moves to the part somebody chose (rushes.pages)
+            pic |= {"fit": None, "box": None, "push": None} | pages.plan(
+                shot, int(sp["f1"]) - int(sp["f0"]), fps, (W, H), band_box
+            )
+            box = None
         sw, sh = src_size
         if box:
             sw, sh = int(sw * box[2] / 2) * 2, int(sh * box[3] / 2) * 2
         ratio = (sw * H) / (sh * W)
         # a draft rounds its size to even pixels: that difference (under FILL_TOLERANCE) is no gap to fill
-        if abs(ratio - 1) > FILL_TOLERANCE and look["fit"] != "contain":
+        if not shot and abs(ratio - 1) > FILL_TOLERANCE and look["fit"] != "contain":
             if not pic["fit"]:
                 pic["fit"] = "cover" if look["fit"] == "cover" or (look["fit"] == "auto" and fit == "crop") else "blur"
             if pic["fit"] == "blur":
@@ -720,14 +760,17 @@ def _broll(ctx: Ctx, wanted: list[dict], board: bool) -> dict[str, tuple[str, st
                 for row in foc["left_out"]:
                     log(f"broll: {sp['id']} focus box at clip {row['t']} s left out: {row['reason']}")
         mode = str(usable[sp["insert"]].get("screen") or screen_default)
-        if mode != "flat":
+        if mode != "flat" and not shot:
             pic["screen"] = {
                 "mode": mode,
                 "max_tilt_deg": max_tilt,
                 "frames": F.entry_frames(mode, fps, int(sp["f1"]) - int(sp["f0"])),
             }
         dst = out_dir / f"span-{n:04d}.mkv"
-        render_clip(sp, clip_frames[sp["insert"]], fps, fit, (W, H), colour, xfade, dst)
+        if shot:
+            page_clip(ctx.take / pages.FOLDER / sp["insert"], sp, fps, (W, H), colour, dst)
+        else:
+            render_clip(sp, clip_frames[sp["insert"]], fps, fit, (W, H), colour, xfade, dst)
         dur = (int(sp["f1"]) - int(sp["f0"])) / fps
         own, styles = sp.get("transition_s"), follow.styles(sp, house)
         want_in, want_out = (x_in, x_out) if own is None else (float(own), float(own))

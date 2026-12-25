@@ -557,6 +557,11 @@ class _Look:
             for share in (0.5, 0.25, 0.75):  # one clear look is enough: a flash or a fast move may spoil a frame
                 seen = self.film.frame(f0 + round(n * share))
                 still = _still(path, None if want["still"] else want["from"] + round(n * share) / fps, None)
+                page = (s.get("picture") or {}).get("page")
+                if still is not None and page and round(n * share) >= page["still"]:  # it went to the part that was chosen
+                    x, y, w, h = (round(v) for v in page["end"])
+                    y += min(0, page["past"])
+                    still = still[max(0, y) : y + h, max(0, x) : x + w]
                 if seen is None or still is None:
                     continue
                 own = details(still)

@@ -24,6 +24,7 @@ CALLS = {
     "rushes_storyboard": [{}],
     "rushes_storyboard_make": [{}, {"hands_on": False, "sketch": True, "background": True}],
     "rushes_storyboard_edit": [{"changes": [{"do": "title", "text": "--force"}]}],
+    "rushes_storyboard_page": [{"address": "--fresh", "look": "light"}, {"screenshot": "a.png", "fresh": True}],
     "rushes_storyboard_approve": [{"seen": "0123abcd"}, {"action": "withdraw"}],
     "rushes_signoff": [{"action": "status"}, {"action": "cut", "note": "--no-signoff"}],
     "rushes_edits": [{"action": "list"}, {"action": "undo", "together": True}, {"action": "compare", "what": ["start", "one"]}],

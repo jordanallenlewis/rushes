@@ -27,6 +27,7 @@ has only an id.
 | `picture` | `part`, `file`; optional `word`, `from`, `seconds`, `which`, `also` | Shows a file over the voice, in place of every picture that was there. `file` is a name from `pictures` in the view, `word` is where it starts, `from` the second of the clip. With `also: true` the others stay. With `which` it changes one picture of the part (1 is the first): another `file`, another `word`, more or fewer `seconds`; what you leave out stays as it is. |
 | `no_picture` | `part`; optional `which` | Shows what was filmed. With `which` only that picture goes. |
 | `proposed_picture` | `part` | Goes back to the picture Rushes proposed. |
+| `page` | `part`, and `address`, `page` or `file`; optional `line`, `area`, `look`, `word`, `seconds`, `which`, `also` | Shows a web page over the voice, moves to a place on it and marks a line. See [below](#show-a-page). |
 | `take_offer` | `offer`; `part` for an offer without one | Shows a picture from `offers` in the view on its part. |
 | `leave_offer` | `offer` | Leaves it out. It is not offered again. |
 | `title` | `text` | Sets the title. |
@@ -52,3 +53,27 @@ rushes storyboard edit harbour --do '[
   {"do": "take_offer", "offer": "1f0c9a2b"}
 ]'
 ```
+
+## Show a page
+
+```sh
+rushes storyboard page harbour --address https://example.org/tides --look light
+rushes storyboard edit harbour --do '[
+  {"do": "page", "part": 3, "address": "https://example.org/tides", "look": "light",
+   "line": "Low water is at half past four", "word": "low water"}
+]'
+```
+
+The first command opens the page and prints its lines, so you can choose one. The agent tool is `rushes_storyboard_page`. The
+second shows it: `address` is opened if it was not opened today, `page` is the id the first command printed, and `file` is a
+screenshot of your own in the project folder (with `address`, if you want it kept). `line` is a part of the words of one line; it
+is marked. `area` is the part to show as x, y, width and height, in the pixels `--json` gives the lines in; without it the part
+around the line shows. `look` is `dark` or `light`. The rest is as for `picture`.
+
+`offers` in the view also lists pages (`of: page`): places where a name is said whose address the style or the project
+knows. `heard: true` means that the address itself was only heard and may be spelled another way. `take_offer` opens the page
+and shows it; add `line` to mark one.
+
+The picture goes to `pages/` in the project, beside it a `.json` with the address and the day. Addresses with a sign-in or a
+key, private addresses and the local network are refused. The limits are those of [source cards](../stages/cards.md#network-capture-and-containment).
+Opening an address needs Linux and `pip install 'rushes[cards]' && playwright install chromium`; a screenshot works everywhere.

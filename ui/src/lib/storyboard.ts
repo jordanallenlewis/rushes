@@ -52,10 +52,21 @@ export interface BoardAnswer {
   approval?: Approval;
   strategy?: Strategy;
   /** Every file that can be laid over a part, and the pictures to take or to leave (src/rushes/storyboard/offers.py). */
-  pictures?: PictureFile[]; offers?: Offer[];
+  pictures?: PictureFile[]; offers?: Offer[]; pages?: PagesAnswer;
   /** How the large words look; absent: the profile has none. `making`: their places are being worked out. */
   type?: TypeStyle;
 }
+/** Web pages (src/rushes/pages.py): where one could be shown, whether an address can be opened here, and those that show. */
+export interface PageOffer { id: string; address: string; name: string; part: string; word: string; t: number; why: string; heard: boolean; seconds: number }
+export interface PageLine { text: string; box: number[]; area: number[] }
+export interface WebPage {
+  id: string; kind: 'page' | 'screenshot'; address: string; title: string; day: string; look: 'dark' | 'light';
+  width: number; height: number; lines: PageLine[]; notices: number; missing: number;
+  /** The largest part of the video's shape, how close one can go, and the part that is shown at first. */
+  frame: [number, number]; zoom: number; area: number[];
+}
+export interface PageShot { file: string; address: string; title: string; day: string; look: 'dark' | 'light'; kind: 'page' | 'screenshot'; from: { id: string; area: number[]; line: number | null }; sharp: boolean }
+export interface PagesAnswer { offers: PageOffer[]; can: { ok: boolean; why: string; fix: string }; shots: Record<string, PageShot> }
 export interface PictureFile { file: string; kind: 'clip' | 'still'; seconds: number; of: string }
 export interface Offer {
   id: string; of: 'style' | 'folder'; file: string; kind: 'clip' | 'still';
@@ -422,6 +433,33 @@ export function swapPicture(b: Beat, p: Part, i: number, f: PictureFile): Seen[]
   const all = laidOver(b, p), { seen } = all[i];
   const hold = Math.max(PICTURE_MIN_S, all[i].end - all[i].at);
   return put(all, i, { kind: f.kind, file: f.file, from: 0, hold: r3(f.kind === 'still' ? hold : Math.min(hold, f.seconds || hold)), ...(seen.start && { start: seen.start }) });
+}
+/** The words a picture of a part can start on with at least a second to be seen. A part without words has its beginning. */
+export function wordsToStart(b: Beat, p: Part, said: Said | undefined): { word: string; t: number }[] {
+  const words = (said?.words ?? []).filter((w) => w[1] >= p.t0 - EPS && w[1] < p.t1 - EPS && !b.heard.trims.some(([x, y]) => (w[1] + w[2]) / 2 >= x && (w[1] + w[2]) / 2 <= y));
+  const rows = words.map(([w, t]) => ({ word: w.replace(/[.,;:!?]+$/, ''), t }));
+  return (rows.length ? rows : [{ word: '', t: p.t0 }]).filter((x) => p.s - inPart(p, x.t) >= 1);
+}
+/** What a page is called in the storyboard (`shows` in src/rushes/storyboard/pages.py). */
+export function pageShows(s: Pick<PageShot, 'title' | 'address' | 'day'>): string {
+  let host = 'your screenshot';
+  try { host = new URL(s.address).hostname.replace(/^www\./, ''); } catch { /* a screenshot without an address */ }
+  return `The page “${s.title.slice(0, 80)}” (${host}, ${s.day})`;
+}
+/** The pictures with a page on a word: in place of picture `i`, else of the one that starts there; null without a second to see it. */
+export function pageAt(b: Beat, p: Part, s: PageShot, on: { word: string; t: number }, i: number | null = null, most = 6): Seen[] | null {
+  const at = inPart(p, on.t), all = laidOver(b, p);
+  const rest = all.filter((x, k) => k !== i && Math.abs(x.at - at) > 0.02);
+  const next = Math.min(p.s, ...rest.filter((x) => x.at > at).map((x) => x.at));
+  if (next - at < 1) return null;
+  const hold = r3(Math.min(next - at, i === null ? most : Math.max(1, all[i].seen.hold ?? most)));
+  return [...rest.map((x) => x.seen), { kind: 'still', file: s.file, from: 0, hold, start: on, shows: pageShows(s) }];
+}
+/** A part of a page moved and sized the way the server does it (`area_of` in src/rushes/pages.py). */
+export function fitArea(page: WebPage, cx: number, cy: number, w: number): number[] {
+  const [fw, fh] = page.frame, wide = Math.min(fw, Math.max(fw / page.zoom, w)), h = wide * fh / fw;
+  const inside = (v: number, size: number, all: number) => Math.min(Math.max(0, v), Math.max(0, all - size));
+  return [inside(cx - wide / 2, wide, page.width), inside(cy - h / 2, h, page.height), wide, h];
 }
 /** The pictures with one more, on the first word from which there is a second to show it; null when the part is full. */
 export function addPicture(b: Beat, p: Part, said: Said | undefined, f: PictureFile, most = 6): Seen[] | null {

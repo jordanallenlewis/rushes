@@ -185,6 +185,27 @@ in it yet. It takes you to the part where each belongs: **Show it** or **Leave i
 is offered too, on the part that says its name, or on any part you choose. Nothing changes until you decide, and an approved
 storyboard stays as it is until you approve the change. If you render without them, Review names the pictures of your
 style that were left out.
+
+## Show the page you talk about
+
+When you name a website, a document or a post, show the real thing. On **Storyboard**, choose the part and **Show a page**.
+
+1. Paste the address. Rushes opens the page once, without signing in, and shows its picture. Choose **Dark** or **Light**.
+2. Click the line you talk about: it is marked, and the part around it is what the video goes to. Drag the frame, or use
+   **Closer** and **Wider**, to choose the part yourself. With the keyboard, type words of the line to find it.
+3. Choose the words it lands on, then **Show it**.
+
+In the video the page comes up on that word, moves calmly to the part you chose and marks the line, clear of the captions.
+**Remove** and Undo work as for every picture. The picture, its address and the day are kept in the project's folder `pages`.
+
+**Pages you name** suggests a page where you say a name whose address your style or the project knows: from
+`cards.sources` or `graphics.links` in the style, from what you wrote about the video, or from a page you showed before. An address
+you say aloud is suggested too, with a note that it was only heard. Nothing is opened until you ask for it.
+
+A cookie notice is taken off the picture; nothing in it is accepted. Rushes does not run a page's programs and never signs in,
+so some pages stay empty. It says so in one sentence: **Use my own screenshot** takes a picture of yours instead. Opening
+an address works on Linux only. On Windows and macOS use a screenshot; the rest is the same.
+
 ## Take out one word, or put it back
 
 Select a piece or a caption. Its words are listed in the pane on the right; a word that is out is struck through.

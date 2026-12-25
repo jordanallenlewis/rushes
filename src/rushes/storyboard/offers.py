@@ -133,6 +133,8 @@ class _Finder:
         used = {p["file"] for rows in self.shown.values() for p in rows} | {o["file"] for o in self.out}
         for clip in self.have:
             known = self.made.get("files" if clip["of"] == "this take" else "clips")
+            if clip["of"] == "a page":
+                continue
             if known is None or clip["file"] in known or clip["file"] in used:
                 continue
             _, hold = insert_window({}, clip["seconds"])

@@ -24,11 +24,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .. import edit_log, origin, procs
+from .. import edit_log, origin, pages, procs
 from ..cache import atomic_write, read_text_shared, rush_hashes
 from ..contract import RushesError
 from ..decision_id import rev_of
 from ..storyboard import approve, drawn, edits, films, large_type, offers, read, strategy
+from ..storyboard import pages as named
 from ..util import jsonable, log, now
 from . import guard
 
@@ -40,6 +41,7 @@ KEEP_BOARDS = 40
 LIBRARY_MOST = 60  # clips of the style's folder
 OPS_MOST = 20
 SAY_MOST = 200
+SHOT = ("address", "day", "title", "look", "kind", "width", "height", "area", "line", "from", "sharp")
 NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 
@@ -168,7 +170,7 @@ class Boards:
             ctx = Ctx(take=take, outdir=run / "work" / "storyboard", profile=prof)
             for p in library_videos(ctx)[:LIBRARY_MOST]:
                 out.setdefault(p.name, (p, "the style"))
-        return out
+        return {n: (take / pages.FOLDER / n, "a page") for n in pages.shots(take)} | out
 
     def pictures(self, take: Path, run: Path, prof: Any, files: dict[str, dict]) -> list[dict]:
         """Every picture there is, whether somebody looked at it yet or not: ``{file, kind, seconds, of}``."""
@@ -220,8 +222,8 @@ class Boards:
                 row = read.look_at_file(p, take, rushes / "hashes.json", rushes / read.LOOK_DIR)
                 if row["kind"] == "video":
                     read.light_copy(row, read.pieces_of(row)[0], 2)  # a clip plays its first half minute at most
-                    if p.parent != take:
-                        self._library.setdefault(spot, {})[p.name] = Path(row["dir"]).name
+                if p.parent != take and row["kind"] in ("video", "still"):
+                    self._library.setdefault(spot, {})[p.name] = Path(row["dir"]).name
             except Exception as e:  # noqa: BLE001 - the page shows the still and says that the picture is on its way
                 log(f"storyboard: {p.name} could not be prepared ({type(e).__name__}: {e})")
         self._busy.discard(spot)
@@ -294,6 +296,11 @@ def view(
         "files": files,
         "pictures": have,
         "offers": offered,
+        "pages": {
+            "offers": named.suggest(doc, entries, said, p, take),
+            "can": pages.reachable(),
+            "shots": {n: {k: x[k] for k in SHOT} for n, x in pages.shots(take).items() if n in laid},
+        },
         "log": history,
         "approval": approve.state(run, doc, entries, said),
         "strategy": strategy.view(doc, said, history, p),
@@ -396,6 +403,51 @@ def _operation(x: Any) -> dict:
     }
 
 
+# ------------------------------------------------------------------------------------------------------ a page to show
+def open_page(take: Path, prof: str, dirs: list[str], body: dict) -> dict:
+    """The page at an address the person gave, as it can be looked at and chosen from (``rushes.pages.look``); ``page``:
+    one that was opened before, by its id."""
+    if isinstance(body.get("page"), str) and set(body) <= {"page", "profile"}:
+        return _open(pages.need(take, body["page"]), _size(prof, dirs))
+    address, look = body.get("address"), body.get("look", "dark")
+    if not isinstance(address, str) or set(body) - {"address", "look", "fresh", "profile"} or look not in pages.LOOKS:
+        raise RushesError("usage", "This is not the address of a web page.", fix="Paste it as the browser shows it.")
+    size = _size(prof, dirs)
+    return _open(pages.look(take, address[:4000], look=look, size=size, fresh=body.get("fresh") is True), size)
+
+
+def own_page(take: Path, prof: str, dirs: list[str], picture: bytes, address: str, look: str) -> dict:
+    size = _size(prof, dirs)
+    return _open(pages.own(take, picture, address=address[:4000], look=look if look in pages.LOOKS else "dark"), size)
+
+
+def cut_page(take: Path, prof: str, dirs: list[str], body: dict) -> dict:
+    """The picture of the chosen part, for ``beats/<id>/seen``: ``{file, kind, seconds, of, address, day, ...}``."""
+    key, area, line = body.get("page"), body.get("area"), body.get("line")
+    fine = isinstance(key, str) and (area is None or isinstance(area, list)) and (line is None or type(line) is int)
+    if not fine or set(body) - {"page", "area", "line", "profile"}:
+        raise RushesError("usage", "This is no part of a page.", fix="Open the page again and choose a part.")
+    got = pages.take_shot(take, str(key), _size(prof, dirs), area=area, line=line)
+    return {"file": got["file"], "kind": "still", "seconds": 0.0, "of": "a page", **{k: got[k] for k in SHOT}}
+
+
+def _size(prof: str, dirs: list[str]) -> tuple[int, int]:
+    p = _profile(prof, dirs)
+    return named.size_of(p) if p is not None else (1920, 1080)
+
+
+def _open(doc: dict, size: tuple[int, int]) -> dict:
+    """What the page needs to draw the choice: with every line the part around it, so that both choose the same."""
+    lines = [{**x, "area": pages.area_of(doc, size, line=k)} for k, x in enumerate(doc["lines"])]
+    return {
+        **doc,
+        "lines": lines,
+        "frame": list(pages.frame_of(doc, size)),
+        "zoom": pages.MOST_ZOOM,
+        "area": pages.area_of(doc, size),
+    }
+
+
 # --------------------------------------------------------------------------------------------------------------- media
 def still(take: Path, key: str, at: float) -> bytes:
     """A small JPEG of a recording at ``at`` seconds, from its light copy (or the picture file itself), kept beside it."""
@@ -411,7 +463,7 @@ def still(take: Path, key: str, at: float) -> bytes:
         row = json.loads(f.read(1 << 20))
     guard.confine(take, rel)
     if row["kind"] == "still":
-        src = next((p for p in read.material(take) if p.name == row["name"]), None)
+        src = next((p for p in read.material(take) if p.name == row["name"]), None) or pages.file_of(take, row["name"])
         if src is None or src.is_symlink():
             raise guard.Refused(key)
         cmd = ["-i", str(src)]

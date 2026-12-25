@@ -2286,6 +2286,18 @@ def cmd_storyboard(args: argparse.Namespace) -> int:
         text = f"Approved: {n} part{'' if n == 1 else 's'}, {sum(p['seconds'] for p in doc['parts']):.0f} s. The next run follows it."
         _out(args, doc, text)
         return 0
+    if args.action == "page":
+        from . import pages  # noqa: PLC0415
+        from .storyboard import pages as named  # noqa: PLC0415
+
+        if args.screenshot:
+            shown = pages.own(take, Path(args.screenshot), address=args.address or "", look=args.look)
+        elif args.address:
+            shown = pages.look(take, args.address, look=args.look, size=named.size_of(prof), fresh=args.fresh)
+        else:
+            raise RushesError("usage", "which page?", fix="--address https://... or --screenshot picture.png")
+        _out(args, {**shown, "picture": str(take / pages.KEPT / shown["id"] / "page.jpg")}, named.text_of(shown))
+        return 0
     if args.action in ("view", "edit"):
         from .storyboard import steer  # noqa: PLC0415
 
@@ -3558,9 +3570,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="the video as a storyboard before anything is rendered: what is heard, seen and why, beat by beat "
         "(make: read the recordings and propose one; show: print the last one; view: the storyboard with every change, where "
         "each picture lands, and what waits for an answer; edit: change it, --do takes the changes; approve: the edit "
-        "follows it from now on; withdraw: take the approval back)",
+        "follows it from now on; withdraw: take the approval back; page: open a web page and print its lines, to show it with "
+        "edit)",
     )
-    p.add_argument("action", choices=["make", "show", "view", "edit", "approve", "withdraw"])
+    p.add_argument("action", choices=["make", "show", "view", "edit", "approve", "withdraw", "page"])
     p.add_argument("take", help="folder with the recordings: videos, sounds and pictures")
     common(p)
     p.add_argument("--out", help="run folder (default <take>/_rushes/<profile>)")
@@ -3577,6 +3590,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--seen", metavar="VERSION", help="approve: only this version (from view); a storyboard changed since is refused"
     )
+    p.add_argument("--address", metavar="URL", help="page: the address of a public web page")
+    p.add_argument("--look", choices=["dark", "light"], default="dark", help="page: the page's dark or light look (default dark)")
+    p.add_argument("--screenshot", metavar="FILE", help="page: a screenshot of your own, for a page Rushes cannot open")
+    p.add_argument("--fresh", action="store_true", help="page: open it again, not the one kept today")
     p.add_argument("--no-improve", action="store_true", help="make: stop after the first proposal, without the self-check")
     p.add_argument(
         "--events",

@@ -78,7 +78,7 @@ import type {
   StyleUpdate,
 } from './types';
 import type { Operation } from './editLog';
-import type { BoardAnswer, Making } from './storyboard';
+import type { BoardAnswer, Making, PageShot, WebPage } from './storyboard';
 import type { ThreadSay } from './thread';
 import type { Imports } from './imports';
 import { CHUNK, resumeUpload } from './upload';
@@ -541,6 +541,19 @@ export class Client {
   storyboard(take: string, profile: string, query: { stamp?: string; rev?: string } = {}): Promise<BoardAnswer & { same?: boolean }> { return this.get(`api/takes/${enc(take)}/storyboard`, { profile, ...query }); }
   /** Edits of the storyboard, all or none; `seen`: how many operations of the log the page has. */
   storyboardEdit(take: string, profile: string, operations: EditSent[], seen: number): Promise<{ operations: Operation[]; total: number }> { return this.request('POST', `api/takes/${enc(take)}/storyboard/edits`, { profile }, { operations, seen }); }
+  /** Open a web page to show it, or one that was opened before by its id. It changes nothing in the storyboard. */
+  pageOpen(take: string, profile: string, ask: { address: string; look: 'dark' | 'light'; fresh?: boolean } | { page: string }): Promise<WebPage> { return this.post(`api/takes/${enc(take)}/storyboard/page`, { profile, ...ask }); }
+  /** The chosen part of a page as a picture of the project. */
+  pageShot(take: string, profile: string, page: string, area: number[], line: number | null): Promise<PageShot> { return this.post(`api/takes/${enc(take)}/storyboard/page/shot`, { profile, page, area, ...(line === null ? {} : { line }) }); }
+  async pageOwn(take: string, profile: string, picture: Blob, address: string, look: 'dark' | 'light'): Promise<WebPage> {
+    const r = await fetch(this.url(`api/takes/${enc(take)}/storyboard/page/own`, { profile, look, ...(address ? { address } : {}) }), {
+      method: 'PUT', body: picture, headers: { 'Content-Type': 'application/octet-stream', ...(this.token ? { Authorization: `Bearer ${this.token}` } : {}) },
+    }).catch(() => { throw new ApiError(0, null); });
+    const env = await r.json().catch(() => null) as Envelope<WebPage> | null;
+    if (!r.ok || !env?.ok) throw new ApiError(r.status, env);
+    return env.data;
+  }
+  pagePicture(take: string, page: string): string { return this.url(`media/${enc(take)}/@page/${page}.jpg`, {}, true); }
   storyboardMake(take: string, profile: string, stop = false): Promise<{ making: Making | null }> { return this.post(`api/takes/${enc(take)}/storyboard/make`, { profile, ...(stop ? { stop } : {}) }); }
   /** Approve exactly the version the page shows (`approval.seen`), or take the approval back. */
   storyboardApprove(take: string, profile: string, seen: string | null): Promise<{ approved: boolean }> { return this.post(`api/takes/${enc(take)}/storyboard/approve`, { profile, ...(seen === null ? { withdraw: true } : { seen }) }); }

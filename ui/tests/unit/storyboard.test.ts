@@ -216,3 +216,32 @@ describe('the pictures of a part', () => {
     expect(sb.pictured(sb.pictured(board, sb.lay(id, three)), sb.lay(id, [])).beats[0].seen).toEqual(board.beats[0].seen);
   });
 });
+
+describe('a page on a part', () => {
+  const id = data.board.beats[0].id;
+  const base = data.board.beats[0];
+  const b = { ...base, seen: { kind: 'speaker' as const } } as sb.Beat;
+  const p = sb.resolve(data.board as sb.BoardDoc, data.words, {}).parts.find((x) => x.id === id)!;
+  const shot: sb.PageShot = { file: 'page-a.png', address: 'https://www.example.org/x', title: 'Tides', day: '2026-01-01', look: 'dark', kind: 'page', from: { id: 'a', area: [], line: 1 }, sharp: true };
+  const words = sb.wordsToStart(b, p, data.words[id]);
+  it('starts on the chosen word and says what it is', () => {
+    const [one] = sb.pageAt(b, p, shot, words[1])!;
+    expect(one).toMatchObject({ kind: 'still', file: 'page-a.png', start: words[1], shows: 'The page “Tides” (example.org, 2026-01-01)' });
+    expect(sb.pageShows({ ...shot, address: '' })).toContain('your screenshot');
+  });
+  it('takes the place of the picture on that word, or of the one that is changed', () => {
+    const first = { ...b, seen: { ...sb.pageAt(b, p, shot, words[0])![0], hold: 1.2, otherwise: { kind: 'speaker' as const } } } as sb.Beat;
+    expect(sb.pageAt(first, p, { ...shot, file: 'page-b.png' }, words[0])!.map((s) => s.file)).toEqual(['page-b.png']);
+    const moved = sb.pageAt(first, p, { ...shot, file: 'page-b.png' }, words[2], 0)!;
+    expect(moved.map((s) => [s.file, s.hold])).toEqual([['page-b.png', 1.2]]);
+  });
+  it('is not offered on a word that has no second left', () => {
+    expect(words.every((w) => p.s - sb.inPart(p, w.t) >= 1)).toBe(true);
+    expect(sb.pageAt(b, p, shot, { word: 'x', t: p.t1 - 0.3 })).toBeNull();
+  });
+  it('moves a part as the server does (tests/test_pages.py has the same numbers)', () => {
+    const page = { width: 1280, height: 5000, frame: [1280, 720], zoom: 2.5 } as sb.WebPage;
+    expect(sb.fitArea(page, 1205, 4905, 10)).toEqual([768, 4712, 512, 288]);
+    expect(sb.fitArea(page, 2450, 0, 5000)).toEqual([0, 0, 1280, 720]);
+  });
+});
