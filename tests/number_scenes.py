@@ -1,0 +1,51 @@
+"""Data pictures for the tests: the example tables of the repository on words with times."""
+
+import copy
+import shutil
+from pathlib import Path
+
+from rushes.scenes import make as M
+from tests.scene_words import timed
+
+TABLES = Path(__file__).parents[1] / "examples" / "numbers"
+CASES = {
+    "bars": {
+        "text": "Every one of these bars is a year. For decades nothing much happens, and then it climbs, all the way to 2024, the "
+        "warmest year we have ever measured.",
+        "data": {
+            "kind": "bars", "file": "temperature.csv", "title": "The world is getting warmer", "unit": " °C",
+            "note": "Yearly temperature against the 1951 to 1980 average", "source": "NASA GISTEMP v4",
+            "marks": [{"x": 2024, "label": "the warmest year", "word": "2024"}],
+        },
+    },
+}  # fmt: skip
+
+
+def folder(take: Path) -> Path:
+    (take / "data").mkdir(parents=True, exist_ok=True)
+    for f in TABLES.glob("*.csv"):
+        shutil.copy(f, take / "data" / f.name)
+    return take
+
+
+def case(name: str, **change):
+    """(words, the document with the times of its words)."""
+    words = timed(CASES[name]["text"])
+    data = {**copy.deepcopy(CASES[name]["data"]), **change}
+    for m in [*data.get("marks", []), *data.get("groups", []), *([data["start"]] if "start" in data else [])]:
+        if "word" in m and "t" not in m:
+            m["t"] = next(w.t0 for w in words if w.text.strip(".,") == m["word"])
+    return words, data
+
+
+def row(words, data, **more):
+    return {"t": words[0].t0, "until": words[-1].t0, "scene": {"data": data}, **more}
+
+
+def made(take, name, size=(1920, 1080), floor=0.8, style=None, words=None, **change):
+    """The checked scene of a case, as the stage and the storyboard make it."""
+    own, data = case(name, **change)
+    words = words or own
+    plans, left = M.plans(words, [w.t0 for w in words], [row(own, data)], [], False, 3, 20, folder(take))
+    assert not left, left
+    return M.make(plans[0], words, 30.0, words[-1].t1 + 8, M.style_of(style or {}), size, floor, take=take)

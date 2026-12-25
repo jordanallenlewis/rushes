@@ -163,7 +163,7 @@ _ALL = [
     StudioTool(
         "rushes_project",
         "One project. show: where it stands, why the last build stopped, and the next step. new, example: make one (example: with "
-        "the sample recording). add: copy recordings from the session folder into it. rename: name the video's project. delete: to "
+        "the sample recording). add: copy recordings, or tables of numbers (.csv), from the session folder into it. rename: name the video's project. delete: to "
         "the trash, where a person can still restore it; trash, restore: what is there, and back. hide, unhide: the card in the list.",
         "project",
         {

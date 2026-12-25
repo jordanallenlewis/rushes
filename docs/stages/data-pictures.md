@@ -1,0 +1,81 @@
+# Data pictures
+
+**Layer:** picture. A kind of [drawn scene](scenes.md), drawn by the same step (`scenes`), also when `[scenes] enabled = false`.
+
+## What it does
+
+You have numbers in a file and say something about them. Rushes draws that one thing over the whole frame, in the colours of your
+style, on the word that says it. It needs no other program, no AI service and no script.
+
+| Kind | The picture |
+|---|---|
+| `bars` | a bar for each row, above and below a zero line |
+
+## Give Rushes the file
+
+A table in plain text (`.csv` or `.tsv`): the first line names the columns, every other line is a row. Commas, semicolons and
+tabs work, and so do dates like `2012-10-29`. Empty cells are gaps, not zeros. At most 2 MB, 5,000 rows and 60 columns.
+
+```bash
+rushes project add talks/climate --file temperature.csv     # copied to talks/climate/data/
+```
+
+## Show it
+
+On a part of the storyboard, by its number or its id:
+
+```bash
+rushes storyboard view talks/climate                        # the parts, and the tables with their columns
+rushes storyboard edit talks/climate --do '[{"do": "numbers", "part": 2, "data": {
+  "kind": "bars", "file": "temperature.csv", "y": ["change"],
+  "title": "The world is getting warmer",
+  "note": "Yearly temperature against the 1951 to 1980 average",
+  "unit": " °C", "source": "NASA GISTEMP v4",
+  "marks": [{"x": 2024, "label": "the warmest year", "word": "2024"}]}}]'
+rushes look talks/climate --of storyboard --part 2          # how it ends, as a picture
+```
+
+`word` and `until` (beside `part`) are the first and the last word it is shown on; without them it is the whole part. `no_numbers` takes it away.
+An agent sends the same change with `rushes_storyboard_edit`, and gets the file into the project with `rushes_project`.
+
+The storyboard plays it at once, before anything is rendered.
+
+## The document
+
+| Field | What it says |
+|---|---|
+| `kind`, `file` | the picture, and the table in the project's `data` folder |
+| `title` | the one idea, in a few words |
+| `source` | who measured it: always shown |
+| `x`, `y` | the column that orders the rows, and the one that is drawn. Left out: the year or the first column, and the first column of numbers |
+| `from`, `to` | the first and the last row, by their `x` |
+| `note`, `unit`, `decimals` | what is measured, what is written after a value, fewer decimals than the file has |
+| `marks` | up to three rows that are pointed out: `x`, `label`, and the `word` it happens on |
+| `start` | the `word` on which the numbers begin to come in; without it, at once |
+
+It is kept in `edits.json` under `scenes`, with the times of its words and the checksum of the file, so every change can be
+undone and the picture can be made again.
+
+## What is checked
+
+A picture that breaks a rule is refused where you ask for it, with the reason:
+
+- every bar and every figure is measured in the finished drawing and has to be the value of the file;
+- a number in a title, a note or a label is in the file, or it was said. The `unit` and the `source` are yours;
+- the file is the one you looked at. When it was changed, look at the picture again;
+- text is readable (4.5 : 1, at least `qa.min_text_px`), stays in the frame, keeps clear of other text and of the captions;
+- the source is on every frame, and the finished picture stands long enough to read.
+
+It follows its words. When you cut or move a part, the picture moves with it; when the word of a mark is cut, the mark comes
+on the next one. When all of its words are cut it is not shown, and the storyboard says so.
+
+## The example
+
+[`examples/numbers`](../../examples/numbers) holds small public tables from NASA, NOAA and USGS, with their sources in
+`MANIFEST.md`. The command above draws the first of them.
+
+## Limits
+
+- One picture at a time, over the whole frame. Not carried into Shorts.
+- It has to stand on words: a part in which nobody speaks shows no numbers.
+- No spreadsheet files (`.xlsx`): save them as CSV.

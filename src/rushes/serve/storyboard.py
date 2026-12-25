@@ -28,7 +28,7 @@ from .. import edit_log, origin, procs
 from ..cache import atomic_write, read_text_shared, rush_hashes
 from ..contract import RushesError
 from ..decision_id import rev_of
-from ..storyboard import approve, drawn, edits, films, large_type, read, strategy
+from ..storyboard import approve, drawn, edits, films, large_type, numbers, read, strategy
 from ..util import log, now
 from . import guard
 
@@ -217,7 +217,8 @@ def view(
         return {"state": "none", "stamp": "", "making": making, "problem": problem}
     files = boards.files(take, prof)
     painted = boards.films.done
-    now_ = rev_of([new[1], rev, _log_stamp(take, run), files, painted])
+    tables = numbers.stamp(take)
+    now_ = rev_of([new[1], rev, _log_stamp(take, run), files, painted, tables])
     if stamp == now_:
         return {"same": True, "stamp": now_, "making": making}
     history = edit_log.load(take) if (take / edit_log.LOG).exists() or (take / "edits.json").exists() else {}
@@ -229,10 +230,11 @@ def view(
     said = boards.said(take, doc, shown, files)
     large, said = boards.large.view(take, run, p, doc, said, entries, files)
     captions = _captions_on(prof, dirs)
+    why: dict[str, str] = {}
     return {
         "state": "ready",
         "stamp": rev_of(
-            [new[1], rev, _log_stamp(take, run), files, painted]
+            [new[1], rev, _log_stamp(take, run), files, painted, tables]
         ),  # the first look at edits.json may have made the log
         "making": making,
         "rev": shown,
@@ -241,7 +243,8 @@ def view(
         "words": said,
         **({"type": large} if large else {}),
         "captions": edits.captions_of(doc, said, tall=_tall(doc, files)) if captions else {},
-        "scenes": drawn.scenes_of(doc, said, entries, p, _first(doc, files), captions, boards.films.on(take, p)),
+        "scenes": drawn.scenes_of(doc, said, entries, p, _first(doc, files), captions, boards.films.on(take, p), take, why),
+        "numbers": {"tables": numbers.tables(take), "parts": numbers.view(doc, entries, why)},
         "files": files,
         "log": history,
         "approval": approve.state(run, doc, entries, said),
@@ -268,8 +271,8 @@ def _profile(prof: str, dirs: list[str]) -> Any:
         return None
 
 
-def _captions_on(prof: str, dirs: list[str]) -> bool:
-    p = _profile(prof, dirs)
+def _captions_on(prof: str, dirs: list[str], p: Any = None) -> bool:
+    p = p or _profile(prof, dirs)
     if p is None:
         return True
     return bool(p.get("captions.burn", True)) and str(p.get("captions.mode", "running")) != "off"

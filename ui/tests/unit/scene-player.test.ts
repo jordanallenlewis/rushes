@@ -32,6 +32,9 @@ test('a number reads as in the video', () => {
   expect(digits({ decimals: 0, group: true, before: '$', after: '' }, 1234567.4)).toBe('$1,234,567');
   expect(digits({ decimals: 1, group: true, before: '', after: '%' }, 62.25)).toMatch(/^62\.[23]%$/);
   expect(digits({ decimals: 0, group: false, before: '', after: '' }, 2025)).toBe('2025');
+  // the same rows as tests/test_scenes_play.py::test_signs
+  const signed = (v: number) => digits({ decimals: 2, group: false, before: '', after: ' °C', sign: true }, v);
+  expect([1.28, -0.17, 0, -0.001].map(signed)).toEqual(['+1.28 °C', '\u22120.17 °C', '0.00 °C', '0.00 °C']);
 });
 
 test('a canvas that cannot be painted on is left alone', () => {

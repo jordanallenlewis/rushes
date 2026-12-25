@@ -16,6 +16,7 @@ Invariants:
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -27,8 +28,10 @@ from . import approve, edits, strategy
 
 ABOUT_ONE_PART = (
     "leave_out", "bring_back", "move", "start_at", "end_at", "whole", "camera", "picture", "no_picture", "proposed_picture",
+    "numbers", "no_numbers",
 )  # fmt: skip
 CHANGES = (*ABOUT_ONE_PART, "title", "brief", "music", "place", "answer", "decide_rest", "use_newest")
+NUMBERS = ("bars",)  # the kinds of `rushes.scenes.numbers`, which this module loads only when it draws one
 MUSIC = ("none", "calm", "warm", "upbeat", "focus")
 CHANGES_MOST = 40
 PICTURE_MIN_S = 0.5
@@ -61,7 +64,8 @@ SCHEMA: dict[str, Any] = {
                 "end_at: `part` and `word`, a word or phrase said in the part it then starts or ends with. camera: `part` and "
                 "`to` push-in|still|auto. picture: `part` and `file`, optional `word` it starts on, `from`, `seconds`. title, "
                 "brief (what the video is for): `text`. music: `to` none|calm|warm|upbeat|focus|auto. place (its own sound): "
-                "`to` up|down|auto. answer: `question` and `option`, or `text` where own words are taken; option you_decide "
+                "`to` up|down|auto. numbers (a chart or a map drawn from a table over the part): `part` and `data`. "
+                "no_numbers takes it away. answer: `question` and `option`, or `text` where own words are taken; option you_decide "
                 "leaves it to Rushes. decide_rest: every open question to Rushes. use_newest: the newest storyboard.",
             },
             "part": {
@@ -73,6 +77,19 @@ SCHEMA: dict[str, Any] = {
             "to": {"type": "string", "maxLength": 40},
             "word": {"type": "string", "minLength": 1, "maxLength": 200},
             "file": {"type": "string", "minLength": 1, "maxLength": 255, "description": "A name from `pictures`."},
+            "until": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200,
+                "description": "numbers: the last word it is shown on (default: to the end of the part); `word` is the first.",
+            },
+            "data": {
+                "type": "object",
+                "description": "numbers: {kind, file, title, source, and as needed x, y, from, to, note, unit, decimals, marks}. "
+                f"kind: {', '.join(NUMBERS)}. file: a name from `tables`. title: the one idea. source: who measured it. marks: "
+                "[{x, label, word}], a row by its x and the word it is pointed out on. Values come from the file, never from you. "
+                "Full description: docs/stages/data-pictures.md.",
+            },
             "from": {"type": "number", "minimum": 0, "description": "Second of the clip to start at (default 0)."},
             "seconds": {
                 "type": "number",
@@ -143,6 +160,23 @@ class Table:
         self.said = self.boards.said(self.take, self.doc, self.rev, self.files)
         self.beats = {b["id"]: b for b in [*self.doc["beats"], *self.doc["left_out"]]}
         self.rows = edits.resolve(self.doc, self.said, self.entries)["parts"]
+        self.tabled: dict[str, list[dict]] = {}  # part -> its pictures of numbers, once they were looked at
+
+    def look_at_numbers(self) -> list[dict]:
+        """Draw what the parts show of numbers, to know what is wrong with it; the scenes as the storyboard plays them."""
+        why: dict[str, str] = {}
+        if not any("data" in (v.get("scene") or {}) for k, v in self.entries.items() if k.startswith("scenes/")):
+            return []
+        from ..serve.storyboard import _captions_on, _first  # noqa: PLC0415
+        from . import numbers  # noqa: PLC0415
+        from .drawn import scenes_of  # noqa: PLC0415
+
+        captions = _captions_on(self.prof.name, [], self.prof)
+        got = scenes_of(
+            self.doc, self.said, self.entries, self.prof, _first(self.doc, self.files), captions, take=self.take, why=why
+        )
+        self.tabled = numbers.view(self.doc, self.entries, why)
+        return [s for s in got if "entry" in s]
 
     def pictures(self) -> list[dict]:
         """Every file that can be laid over a part: the take's own and the clips of the style's folder."""
@@ -231,6 +265,8 @@ def _part(t: Table, row: dict, text: str, length: dict[str, float]) -> dict:
             out["shot_needed"] = seen["say"]
         if cards := [{"kind": c["kind"], "text": c["text"]} for c in b.get("cards") or []]:
             out["cards"] = cards
+        if shown := t.tabled.get(row["id"]):
+            out["numbers"] = [{k: r[k] for k in ("data", "problem")} for r in shown]
         if camera := row.get("camera") or (b.get("camera") or {}).get("kind"):
             out["camera"] = camera
     if row["cut"]:
@@ -248,12 +284,14 @@ def view(take: Path, run: Path, prof: Any) -> dict:
     """The storyboard as it stands: its parts in order, what each shows and why, what waits for an answer, where the
     approval is, and what to know before the slow steps start."""
     from ..pipeline import Ctx  # noqa: PLC0415
+    from . import numbers  # noqa: PLC0415
 
     t = Table(take, run, prof)
     playing = {p["id"]: p["text"] for p in approve.parts_of(t.doc, t.entries, t.said)}
     pictures = t.pictures()
     length = {p["file"]: p["seconds"] for p in pictures if p["kind"] == "clip"}
     ctx = Ctx(take=t.take, outdir=t.run / "work" / "storyboard", profile=t.prof)
+    t.look_at_numbers()
     parts = [_part(t, r, playing.get(r["id"], t.beats[r["id"]]["heard"]["text"]), length) for r in t.rows]
     plan, everything = strategy.view(t.doc, t.said, t.history, t.prof), approve.whole(t.doc, t.entries)
     state = approve.state(t.run, t.doc, t.entries, t.said)
@@ -273,6 +311,12 @@ def view(take: Path, run: Path, prof: Any) -> dict:
     if unused := [p["file"] for p in pictures if p["of"] == "the style" and p["file"] not in used]:
         notices.append(f"No part shows these clips of the style: {', '.join(unused[:12])}.")
     notices += [f"This change does not fit the storyboard any more: {say}" for say in plan["unfit"]]
+    notices += [
+        f"The numbers on part {p['n']} are not shown: {r['problem']}."
+        for p in parts
+        for r in p.get("numbers", [])
+        if r["problem"]
+    ]
     notices += t.doc["problems"]
     note = str(t.doc["made"].get("note") or "")
     return {
@@ -282,6 +326,7 @@ def view(take: Path, run: Path, prof: Any) -> dict:
         "parts": [p for p in parts if p["n"] is not None],
         "left_out": [p for p in parts if p["n"] is None],
         "pictures": [{**p, "parts": used.get(p["file"], [])} for p in pictures],
+        "tables": numbers.tables(t.take),
         "questions": [_question(r) for r in plan["decisions"] if r["state"] == "open"],
         "decided": [
             {k: r[k] for k in ("id", "about", "chosen", "why", "by")} for r in plan["decisions"] if r["state"] != "open"
@@ -302,6 +347,7 @@ def text_of(d: dict) -> str:
             f"       {s['file']} at {clock_text(s['at'])} for {s['seconds']:.1f} s" + (f" ({s['note']})" if s.get("note") else "")
             for s in p["pictures"]
         ]
+        lines += [f"       {r['data']['kind']} from {r['data']['file']}: {r['data']['title']}" for r in p.get("numbers", [])]
     lines += [f"  -  {p['id']}  left out: {strategy.clip(p['text'] or p['title'], 60)}" for p in d["left_out"]]
     lines += [""] + [f"? {q['id']}: {q['ask']}" for q in d["questions"]] + [f"! {n}" for n in d["notices"]]
     return "\n".join([*lines, f"version {d['approval']['seen']}"])
@@ -380,6 +426,40 @@ def _picture(t: Table, c: dict, row: dict) -> list[dict]:
     return _set(t, f"beats/{row['id']}/seen", {"seen": seen})
 
 
+def _numbers(t: Table, c: dict, row: dict) -> list[dict]:
+    """The numbers a part shows, instead of the ones it showed: drawn once, so that what is refused is refused here."""
+    from . import numbers  # noqa: PLC0415 - it loads the drawing
+
+    _need(c, "data")
+    beat = t.beats[row["id"]]
+    words = [w for w in t.said[row["id"]]["words"] if not edits.taken_out(w[1], w[2], beat["heard"]["trims"])]
+    words = [w for w in words if row["t0"] - edits.EPS <= w[1] and w[2] <= row["t1"] + edits.EPS]
+    first = t.phrase(row, c["word"])[0][1] if "word" in c else -math.inf
+    last = t.phrase(row, c["until"])[1][1] if "until" in c else math.inf
+    data = {**c["data"]}
+    for k in ("marks", "groups"):  # a moment is named by its word; its time is looked up here
+        if isinstance(data.get(k), list):
+            data[k] = [_moment(t, row, m) for m in data[k]]
+    if "start" in data:
+        data["start"] = _moment(t, row, data["start"])
+    entry, value = numbers.compose(t.take, beat["at"]["file"], [w for w in words if first <= w[1] <= last], data)
+    old = [x for e, _ in numbers.of_part(t.entries, beat) if e != entry for x in _set(t, e, None)]
+    if row["keep"]:
+        from ..serve.storyboard import _captions_on, _first  # noqa: PLC0415
+
+        entries = {k: v for k, v in t.entries.items() if k not in {x["entry"] for x in old}} | {entry: value}
+        captions = _captions_on(t.prof.name, [], t.prof)
+        numbers.drawn(t.take, t.doc, t.said, entries, entry, t.prof, _first(t.doc, t.files), captions)
+    return [*old, {"entry": entry, "to": value}]
+
+
+def _moment(t: Table, row: dict, m: Any) -> Any:
+    if not isinstance(m, dict) or "t" in m or not isinstance(m.get("word"), str):
+        return m
+    word = t.phrase(row, m["word"])[0]
+    return {**m, "word": word[0].strip(".,;:!?"), "t": word[1]}
+
+
 def _answer(t: Table, c: dict) -> list[dict]:
     """An option as the page sends it, or the person's own words where the question takes them."""
     _need(c, "question")
@@ -437,6 +517,12 @@ def _changes(t: Table, c: dict) -> tuple[list[dict], str]:
             return _set(t, f"beats/{key}/camera", None if to == "auto" else {"camera": to}), f"The camera in “{name}”: {to}"
         if do == "picture":
             return _picture(t, c, row), f"“{name}” shows {strategy.clip(c['file'], 40)}"
+        if do == "numbers":
+            return _numbers(t, c, row), f"“{name}” shows numbers from {strategy.clip(str(c['data'].get('file')), 40)}"
+        if do == "no_numbers":
+            from . import numbers  # noqa: PLC0415
+
+            return [x for e, _ in numbers.of_part(t.entries, t.beats[key]) for x in _set(t, e, None)], f"No numbers on “{name}”"
         to = {"seen": {"kind": "filmed"}} if do == "no_picture" else None
         return _set(t, f"beats/{key}/seen", to), f"“{name}” shows " + ("what was filmed" if to else "the proposed picture")
     if do in ("title", "brief"):

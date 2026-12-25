@@ -11,10 +11,11 @@ from __future__ import annotations
 import json
 from collections.abc import Sequence
 from functools import lru_cache
+from pathlib import Path
 from typing import Any
 
 from ..scenes import make as M
-from ..scenes import plan
+from ..scenes import numbers, plan
 from ..scenes import say as Y
 from ..util import log
 from .board import spell
@@ -22,22 +23,33 @@ from .edits import resolve
 
 FLOOR = 0.80  # the player's captions stand below this share of the height (upright: TALL_FLOOR)
 TALL_FLOOR = 0.65
+APART_S = 1e6
 
 
 def scenes_of(
-    doc: dict, said: dict[str, dict], entries: dict[str, Any], profile: Any, first: dict, captions: bool, films: Any = None
-) -> list[dict]:
-    """``[{part, at, dur, score, film?}]``: each scene, ``at`` seconds into the part it starts in. ``films`` (`films`) is
-    shown every scene and gives the film of the ones with made pictures: ``{key, at, dur}``."""
-    rows = [v for k, v in sorted(entries.items()) if k.startswith("scenes/")]
+    doc: dict, said: dict[str, dict], entries: dict[str, Any], profile: Any, first: dict, captions: bool, films: Any = None,
+    take: Path | None = None, why: dict[str, str] | None = None,
+) -> list[dict]:  # fmt: skip
+    """``[{part, at, dur, score, film?, entry?}]``: each scene, ``at`` seconds into the part it starts in. ``films`` (`films`)
+    is shown every scene and gives the film of the ones with made pictures: ``{key, at, dur}``. ``take``: where the tables of
+    data pictures are; ``why`` gets the reason of each that cannot be drawn, by its entry."""
+    why = {} if why is None else why
+    rows = [{**v, "entry": k} for k, v in sorted(entries.items()) if k.startswith("scenes/")]
     on = bool(profile.get("scenes.enabled", False)) if profile is not None else False
     if profile is None or "scenes" in (profile.get("stages.skip") or []) or not (on or any("scene" in r for r in rows)):
         return []
     beats = {b["id"]: b for b in [*doc["beats"], *doc["left_out"]]}
     parts = [p for p in resolve(doc, said, entries)["parts"] if p["keep"]]
     words, took = _spoken(doc, said, parts)
-    if len({beats[p["id"]]["at"]["file"] for p in parts}) > 1:
-        rows = []  # written in the time of the whole take, which the parts of several recordings do not have
+    files = list(dict.fromkeys(beats[p["id"]]["at"]["file"] for p in parts))
+    if len(files) > 1:
+        # a row in the time of the whole take cannot be found here; one that names its recording can, on a clock on
+        # which the recordings lie behind one another
+        rows = [numbers.clock(r, APART_S * files.index(r["file"])) for r in rows if r.get("file") in files]
+        took = [t + APART_S * files.index(f) for t, f in took]
+    else:
+        rows = [r for r in rows if r.get("file") in (None, *files)]
+        took = [t for t, _ in took]
     size = (int(first.get("width") or 1920), int(first.get("height") or 1080))
     tall, fps = size[1] > size[0], float(first.get("fps") or 30.0)
     look = json.dumps([profile.section("scenes"), profile.get("brand_values.accent_color") or ""], sort_keys=True)
@@ -45,9 +57,10 @@ def scenes_of(
     out: list[dict] = []
     busy = _busy(beats, parts)
     try:
-        found, _ = M.plans(
-            words, took, rows, busy, on, int(profile.get("scenes.most", 3)), float(profile.get("scenes.apart_s", 20.0))
+        found, left = M.plans(
+            words, took, rows, busy, on, int(profile.get("scenes.most", 3)), float(profile.get("scenes.apart_s", 20.0)), take
         )  # fmt: skip
+        why |= {r["entry"]: r["why"] for r in left if r.get("entry")}
     except Exception as e:  # noqa: BLE001 - the storyboard is worth more than its scenes
         log(f"storyboard: no drawn scenes ({type(e).__name__}: {e})")
         return []
@@ -57,12 +70,19 @@ def scenes_of(
         if part is None:
             continue
         now = tuple((round(w.t0 - s.t0, 3), round(w.t1 - s.t0, 3), w.text) for w in words[s.i0 : s.i1 + 1])
-        score = _score(json.dumps(s.doc, sort_keys=True), now, round(min(s.t1, end) - s.t0, 3), look, size, fps, floor)
-        if score is None:
+        data = s.doc.get("data")
+        score = _score(
+            json.dumps(s.doc, sort_keys=True), now, round(min(s.t1, end) - s.t0, 3), look, size, fps, floor, *_table(take, data)
+        )
+        if isinstance(score, str):
+            if s.entry:
+                why[s.entry] = score
             continue
         at = round(s.t0 - part["from"], 3)
         row = {"part": part["id"], "at": at, "dur": round(score["frames"] / fps, 3), "score": score}
-        if films is not None:
+        if data is not None:
+            row["entry"] = s.entry
+        elif films is not None:
             last = min([end, *(t for t in [*(b for b, _ in busy), *(o.t0 for o in found)] if t > s.t0 + 0.1)])
             mine = [Y.Word(a, b, t) for a, b, t in now]
             if film := films.of(s.doc, mine, size, t1=round(s.t1 - s.t0, 3), last=round(last - s.t0, 3), fps=fps, floor=floor):
@@ -72,17 +92,30 @@ def scenes_of(
 
 
 @lru_cache(maxsize=64)
-def _score(doc: str, now: tuple, end: float, look: str, size: tuple[int, int], fps: float, floor: float | None) -> dict | None:
-    """The score of one scene that starts at 0, kept while its words stay as they are."""
+def _score(
+    doc: str, now: tuple, end: float, look: str, size: tuple[int, int], fps: float, floor: float | None, take: str = "", stamp: str = ""
+) -> dict | str:  # fmt: skip
+    """The score of one scene that starts at 0, or why there is none; kept while its words and its table (``stamp``) stay
+    as they are."""
     words = [Y.Word(a, b, t) for a, b, t in now]
     scene = plan.Scene(0.0, end, 0, len(words) - 1, json.loads(doc), 0.0, "")
     cfg, accent = json.loads(look)
     try:
-        score = M.make(scene, words, fps, end, M.style_of(cfg, accent), size, floor).score
+        score = M.make(scene, words, fps, end, M.style_of(cfg, accent), size, floor, take=Path(take) if take else None).score
     except Exception as e:  # noqa: BLE001 - left out here as in the video
         log(f"storyboard: a drawn scene was left out ({e})")
-        return None
+        return str(e)[:400] or type(e).__name__
     return plain(score)
+
+
+def _table(take: Path | None, data: dict | None) -> tuple[str, str]:
+    """Where a data picture's table is and which one it is now."""
+    if take is None or data is None:
+        return "", ""
+    try:
+        return str(take), numbers.read(take, data).sha256
+    except (numbers.T.BadTable, OSError):
+        return str(take), ""
 
 
 def plain(score: dict) -> dict:
@@ -98,7 +131,9 @@ def plain(score: dict) -> dict:
     return clean(score)
 
 
-def _spoken(doc: dict, said: dict[str, dict], parts: Sequence[dict]) -> tuple[list[Y.Word], list[float]]:
+def _spoken(doc: dict, said: dict[str, dict], parts: Sequence[dict]) -> tuple[list[Y.Word], list[tuple[float, str]]]:
+    """The words in output time, and when each was said in which recording."""
+    file = {b["id"]: b["at"]["file"] for b in [*doc["beats"], *doc["left_out"]]}
     spelling = {s["heard"]: s["write"] for s in doc.get("spelling", [])}
     words, took = [], []
     for p in parts:
@@ -108,7 +143,7 @@ def _spoken(doc: dict, said: dict[str, dict], parts: Sequence[dict]) -> tuple[li
                 if a <= (t0 + t1) / 2 < b:
                     x = clock + max(t0, a) - a
                     words.append(Y.Word(x, max(x + 0.02, clock + min(t1, b) - a), spell(text, spelling)))
-                    took.append(float(t0))
+                    took.append((float(t0), file[p["id"]]))
             clock += b - a
     return words, took
 

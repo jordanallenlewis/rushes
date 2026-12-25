@@ -59,3 +59,10 @@ def test_the_player_in_the_browser_agrees():
 @pytest.mark.parametrize("name", TEXTS)
 def test_a_score_is_plain_json(name):
     assert json.loads(json.dumps(plain(made(name).score)))["nodes"]
+
+
+def test_signs():
+    """The same rows as in ui/tests/unit/scene-player.test.ts."""
+    fmt = {"decimals": 2, "group": False, "before": "", "after": " °C", "sign": True}
+    got = [play.digits({"format": fmt}, v) for v in (1.28, -0.17, 0.0, -0.001)]
+    assert got == ["+1.28 °C", "\u22120.17 °C", "0.00 °C", "0.00 °C"]

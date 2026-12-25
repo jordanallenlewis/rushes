@@ -103,6 +103,10 @@ def digits(node: dict, v: float) -> str:
     s = f"{v:,.{fmt['decimals']}f}"
     if not fmt["group"]:
         s = s.replace(",", "")
+    if s.startswith("-"):  # a true minus, and none before a zero
+        s = "\u2212" + s[1:] if s.strip("-0.,") else s[1:]
+    elif fmt.get("sign") and s.strip("0.,"):
+        s = "+" + s
     return fmt["before"] + s + fmt["after"]
 
 

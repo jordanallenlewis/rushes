@@ -25,6 +25,8 @@ the captions their strip.
 Numbers, names and places are never written into a scene. They are *pointed at* in the transcript, so a number nobody
 said cannot appear. A person can add one with a named source, and the source is then written into the picture.
 
+A chart or a map from your own file is a [data picture](data-pictures.md): the same step draws it, by hand or by request.
+
 ## Made pictures or icons
 
 `style` says what the scenes are made of:

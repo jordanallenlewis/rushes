@@ -286,6 +286,18 @@ _ANCHORS = {
 }
 
 
+def key_of(section: str, item: object) -> str:
+    """What an item of a list is called in the log. A scene that names its recording is called by both, for two recordings
+    can have a word at the same second."""
+    anchor = item
+    if isinstance(item, dict):
+        fields = ("file", "t") if section == "scenes" and "file" in item else _ANCHORS[section]
+        anchor = item[fields[0]] if len(fields) == 1 else {k: item[k] for k in fields if k in item}
+    if isinstance(anchor, float) and anchor.is_integer():
+        anchor = int(anchor)
+    return anchor if isinstance(anchor, str) else json.dumps(anchor, separators=(",", ":"))
+
+
 def _entries(doc: dict) -> dict:
     entries = {}
     for section, value in doc.items():
@@ -298,14 +310,7 @@ def _entries(doc: dict) -> dict:
                 if section in ("cut", "keep"):
                     entries[f"{section}/{int(item)}"] = int(item)
                     continue
-                anchor = item
-                if isinstance(item, dict):
-                    fields = _ANCHORS[section]
-                    anchor = item[fields[0]] if len(fields) == 1 else {k: item[k] for k in fields if k in item}
-                if isinstance(anchor, float) and anchor.is_integer():
-                    anchor = int(anchor)
-                label = anchor if isinstance(anchor, str) else json.dumps(anchor, separators=(",", ":"))
-                base = key = f"{section}/{label}"
+                base = key = f"{section}/{key_of(section, item)}"
                 n = 1
                 while key in entries:
                     n += 1

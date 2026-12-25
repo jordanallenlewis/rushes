@@ -105,3 +105,25 @@ def test_one_by_hand_with_the_rules_off(take, monkeypatch):
     stage.scenes(ctx)
     (scene,) = result(ctx)["scenes"]
     assert scene["writer"]["by"] == "hand" and overlays.live(ctx, "scenes")
+
+
+def test_numbers_are_drawn_from_their_table(ctx_factory, take, monkeypatch):
+    from tests import number_scenes as N
+
+    monkeypatch.setitem(TEXTS, "bars", N.CASES["bars"]["text"])
+    ctx = take("bars", **{"scenes.enabled": False})
+    N.folder(ctx.take)
+    words, data = N.case("bars")
+    clock = {"audio_file": "mic.wav", "main": "talk.mp4", "cam": None, "offsets": {"main": 0.0}, "duration": 60.0}
+    monkeypatch.setattr(stage, "read_artifact", lambda p, n: clock if n == "ingest" else read_artifact(p, n))
+    rows = [N.row(words, data, file="talk.mp4"), N.row(words, data, file="other.mp4")]
+    (ctx.take / "edits.json").write_text(json.dumps({"scenes": rows}))
+    assert ctx.take / "data" / "temperature.csv" in stage._inputs(ctx)
+    monkeypatch.setattr(stage, "output_fps", lambda *a: 30.0)
+    stage.scenes(ctx)
+    got = result(ctx)
+    (scene,) = got["scenes"]
+    assert scene["style"] == "numbers" and scene["table"]["file"] == "data/temperature.csv" and scene["scene"] == {"data": data}
+    assert [c["word"] for c in scene["changes"]] == ["Every", "2024,"]
+    assert "other.mp4" in got["skipped"][0]["why"]
+    assert count_frames(ctx.outdir / scene["clip"]) == scene["f1"] - scene["f0"] and overlays.live(ctx, "scenes")

@@ -79,6 +79,7 @@
         "words": { "type": "array", "description": "The words that play, as first heard: [text, t0, t1]." },
         "seconds": { "type": "number" },
         "large": { "type": "array", "items": { "type": "object", "required": ["t"] }, "description": "What a person changed about its large words." },
+        "numbers": { "type": "array", "items": { "type": "object", "required": ["t", "scene"] }, "description": "The pictures of numbers shown on it." },
         "type": {
           "type": "array", "items": { "type": "object", "required": ["t", "n", "words", "lines", "levels", "base", "place", "side"] },
           "description": "Its words set as large type, where the profile does that: t is the first word's time in the recording, places are shares of the frame."

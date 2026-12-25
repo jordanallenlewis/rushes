@@ -3464,7 +3464,12 @@ def build_parser() -> argparse.ArgumentParser:
         ],
     )
     p.add_argument("take", help="the take folder (trash, overview: a folder of takes)")
-    p.add_argument("--file", action="append", default=[], help="add: a recording to copy into the take (repeatable)")
+    p.add_argument(
+        "--file",
+        action="append",
+        default=[],
+        help="add: a recording, or a table of numbers (.csv, .tsv), to copy into the take (repeatable)",
+    )
     p.add_argument("--profile", "-p", action="append", default=[], help="the project's profile (repeatable for delete)")
     p.add_argument("--name", help="rename: the new name (wins over the video's title)")
     p.add_argument("--clear", action="store_true", help="rename: drop the manual name; the video's title shows again")

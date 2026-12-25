@@ -7,7 +7,7 @@
 
 type Key = [number, number, string?];
 export type Track = Key[];
-interface Format { decimals: number; group: boolean; before: string; after: string }
+interface Format { decimals: number; group: boolean; before: string; after: string; sign?: boolean }
 interface Form { p: number[]; at?: number; dur?: number; ease?: string; wait?: number[]; swing?: number }
 interface Node {
   id: string; kind: 'shape' | 'many' | 'turn' | 'line' | 'number'; on: [number, number];
@@ -70,9 +70,13 @@ function formation(n: Node, f: number): number[] {
   return p;
 }
 
-export function digits({ decimals, group, before, after }: Format, v: number): string {
+export function digits({ decimals, group, before, after, sign }: Format, v: number): string {
   let s = v.toFixed(decimals);
   if (group) s = s.replace(/^(-?)(\d+)/, (_, sign: string, whole: string) => sign + whole.replace(/\B(?=(\d{3})+$)/g, ','));
+  // a true minus, and none before a zero
+  const some = /[1-9]/.test(s);
+  if (s.startsWith('-')) s = (some ? '\u2212' : '') + s.slice(1);
+  else if (sign && some) s = `+${s}`;
   return before + s + after;
 }
 
@@ -200,7 +204,7 @@ export function paintScene(canvas: HTMLCanvasElement, score: Score, f: number): 
         for (const p of rings) { c.beginPath(); trace(c, p, true, op.s, op.x, op.y); c.fill('evenodd'); }
       }
       c.strokeStyle = colour(n.line, op.mix);
-      for (const p of rings) {
+      for (const p of n.width > 0 ? rings : []) {
         let size = 0;
         for (const o of [0, 1]) { const v = p.filter((_, i) => i % 2 === o); size = Math.max(size, Math.max(...v) - Math.min(...v)); }
         c.lineWidth = n.width * op.s * (size > 1.5 ? 1 : Math.min(1, size / 0.15));

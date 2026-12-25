@@ -1,0 +1,201 @@
+"""The document of a data picture (#1098, docs/design/data-pictures.md): which file, which rows, what is pointed out and
+on which word. No value is ever written in it: a row is named, and its figure is read from the file.
+
+`problems` says in plain words what is wrong; `resolve` reads the rows it names from the table for the drawing.
+
+Invariants:
+- A number in a title, a note or a label is in the file or was said. Test: tests/test_numbers_doc.py::test_no_number_of_its_own
+- A file that is not the one the document was made for is refused. Test: tests/test_numbers_doc.py::test_a_changed_file_is_refused
+- The source is always named. Test: tests/test_numbers_doc.py::test_the_source_is_required
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+from .. import say as Y
+from .table import Table, day_of, gap, moment
+
+KINDS = ("bars",)
+PLACES = ("map", "globe")
+MARKS = 3
+LINES = 4
+TITLE, NOTE, LABEL, SOURCE = 60, 90, 40, 80
+_COLUMN = {"type": "string", "minLength": 1, "maxLength": 90}
+_X = {"anyOf": [{"type": "number"}, {"type": "string", "minLength": 1, "maxLength": 80}]}
+_WHEN: dict[str, Any] = {
+    "word": {"type": "string", "maxLength": 60, "description": "the word it happens on"},
+    "t": {"type": "number", "minimum": 0, "description": "when that word starts, on the clock of the row"},
+}
+
+
+def _text(most: int, about: str, least: int = 1) -> dict:
+    return {"type": "string", "minLength": least, "maxLength": most, "description": about}
+
+
+SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["kind", "file", "title", "source"],
+    "properties": {
+        "kind": {"enum": list(KINDS), "description": "bars: one bar a row, above and below zero"},
+        "file": _text(125, "a table in the project's data folder"),
+        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "its checksum when the picture was made"},
+        "x": {**_COLUMN, "description": "the column that orders the rows, such as the year (default: the first that fits)"},
+        "y": {"type": "array", "items": _COLUMN, "minItems": 1, "maxItems": LINES, "uniqueItems": True, "description": "the column to draw"},
+        "from": {**_X, "description": "the first row, by its x"},
+        "to": {**_X, "description": "the last row, by its x"},
+        "title": _text(TITLE, "the one idea, in a few words"),
+        "note": _text(NOTE, "what is measured"),
+        "unit": _text(12, "written after a value, with its space, such as ' °C'"),
+        "source": _text(SOURCE, "where the numbers come from; always shown", 3),
+        "decimals": {"type": "integer", "minimum": 0, "maximum": 6, "description": "fewer than the file has"},
+        "marks": {
+            "type": "array", "maxItems": MARKS, "description": "the rows that are pointed out, each on its word",
+            "items": {
+                "type": "object", "additionalProperties": False, "required": ["x"],
+                "properties": {"x": {**_X, "description": "the row, by its x"}, "label": _text(LABEL, "words beside the value"), **_WHEN},
+            },
+        },
+    },
+}  # fmt: skip
+
+
+@dataclass
+class Series:
+    """The rows of a document in the order they are drawn."""
+
+    table: Table
+    x: str
+    y: list[str]
+    rows: list[int]  # of the table
+    at: list[float]  # where each stands on the x axis
+    names: list[str]  # what each is called
+    decimals: int = 0
+    marks: list[dict] = field(default_factory=list)  # {k: which of the rows, label, word, t}
+
+    def value(self, k: int, column: str = "") -> float | None:
+        return self.table.number(self.rows[k], column or self.y[0])
+
+
+def _columns(doc: dict, table: Table) -> tuple[str, list[str]]:
+    kinds = {c: table.kind(c) for c in table.columns}
+    x = doc.get("x") or next(
+        (c for c in table.columns if c.strip().lower() in ("year", "date", "time", "month", "day")),
+        next((c for c, k in kinds.items() if k == "date"), table.columns[0]),
+    )
+    y = doc.get("y") or [c for c, k in kinds.items() if k == "number" and c != x][:1]
+    return x, list(y)
+
+
+def place(table: Table, row: int, column: str, kind: str) -> float | None:
+    cell = table.text(row, column)
+    if gap(cell):
+        return None
+    return table.number(row, column) if kind == "number" else moment(cell) if kind == "date" else float(row)
+
+
+def same(table: Table, row: int, column: str, x: Any) -> bool:
+    """Whether a row's x is the one that was named: 2023, "2023" and "2023.0" are the same year."""
+    cell = table.text(row, column)
+    if str(x).strip().lower() == cell.lower():
+        return True
+    if table.kind(column) == "date":
+        return str(x).strip().lower() == day_of(cell).lower() or cell.startswith(str(x).strip() + " ")
+    try:
+        return table.number(row, column) == float(x)
+    except (TypeError, ValueError):
+        return False
+
+
+def figures(text: str) -> list[float]:
+    """The numbers written in a text; the 2 of CO2 is part of a name."""
+    found = re.findall(r"(?<![^\W\d_])\d[\d,]*(?:\.\d+)?", text)
+    return [float(v.replace(",", "")) for v in found]
+
+
+def spoken(words: Sequence[Y.Word]) -> set[float]:
+    out = {v for w in words for v in figures(w.text)}
+    for i in range(len(words)):
+        if year := Y._year(words, i):  # noqa: SLF001
+            out.add(float(year.value))
+        if a := Y.amount(words, i):
+            out |= {float(a.value), float(a.size)}
+    return out
+
+
+def problems(doc: Any, table: Table | None, words: Sequence[Y.Word] = ()) -> list[str]:
+    """What is wrong with ``doc``, in words; empty when it can be drawn. ``table``: None when the file cannot be read
+    (whoever read it says why)."""
+    import jsonschema  # noqa: PLC0415
+
+    errors = sorted(jsonschema.Draft202012Validator(SCHEMA).iter_errors(doc), key=lambda e: list(map(str, e.absolute_path)))
+    if errors:
+        return [f"{'/'.join(map(str, e.absolute_path)) or 'data'}: {e.message[:160]}" for e in errors][:6]
+    if table is None:
+        return ["the file cannot be read"]
+    if doc.get("sha256") not in (None, table.sha256):
+        return [f"{doc['file']} was changed after this picture was made. Look at it again and save it"]
+    x, y = _columns(doc, table)
+    if missing := [c for c in (x, *y) if c not in table.columns]:
+        return [f"{table.name} has no column {c!r}. It has {', '.join(table.columns[:12])}" for c in missing]
+    if not y:
+        return [f"{table.name} has no column of numbers"]
+    found = [f"the column {c!r} holds no numbers" for c in y if table.kind(c) != "number"]
+    if len(y) > 1:
+        found.append(f"{doc['kind']} draws one column, not {len(y)}")
+    if found:
+        return found
+    try:
+        s = resolve(doc, table)
+    except ValueError as e:
+        return [str(e)]
+    if len(s.rows) < 2:
+        found.append("there are fewer than two rows to draw")
+    if len(set(s.at)) < len(s.at):
+        twice = next(n for n, a in zip(s.names, s.at) if s.at.count(a) > 1)
+        found.append(f"two rows are called {twice!r}. This picture needs one row for each")
+    if doc.get("decimals", 0) > max(table.decimals(c) for c in y):
+        found.append(f"the file has only {max(table.decimals(c) for c in y)} decimals")
+    known = spoken(words) | {v for c in {x, *y} for r in range(len(table.rows)) for v in figures(table.text(r, c))}
+    texts = [
+        ("title", doc["title"]),
+        ("note", doc.get("note", "")),
+        *(("label", m.get("label", "")) for m in doc.get("marks", [])),
+    ]
+    for name, text in texts:
+        if strange := [v for v in figures(text) if v not in known]:
+            found.append(f"the {name} says {strange[0]:g}, which is neither in the file nor said here")
+    return found[:8]
+
+
+def resolve(doc: dict, table: Table) -> Series:
+    """The rows the document names. ``ValueError`` says which one is not there."""
+    x, y = _columns(doc, table)
+    kind = table.kind(x)
+    rows = [(p, r) for r in range(len(table.rows)) if (p := place(table, r, x, kind)) is not None]
+    if kind != "text":
+        rows.sort(key=lambda q: q[0])
+
+    def find(what: Any, name: str) -> int:
+        for k, (_, r) in enumerate(rows):
+            if same(table, r, x, what):
+                return k
+        raise ValueError(f"{name}: there is no row {what!r} in the column {x!r}")
+
+    first = find(doc["from"], "from") if "from" in doc else 0
+    last = find(doc["to"], "to") if "to" in doc else len(rows) - 1
+    if last < first:
+        raise ValueError(f"{doc['from']} comes after {doc['to']}")
+    rows = [q for q in rows[first : last + 1] if any(table.number(q[1], c) is not None for c in y)]
+    s = Series(
+        table, x, y, [r for _, r in rows], [p for p, _ in rows],
+        [day_of(c) if kind == "date" else c for c in (table.text(r, x) for _, r in rows)],
+        min(max(table.decimals(c) for c in y), doc.get("decimals", 6)),
+    )  # fmt: skip
+    for m in doc.get("marks", []):
+        s.marks.append({**m, "k": find(m["x"], "marks")})
+    return s

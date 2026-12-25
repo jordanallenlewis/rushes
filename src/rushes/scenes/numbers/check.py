@@ -1,0 +1,118 @@
+"""Looking a data picture over before it is drawn (#1098): the rules of every scene, and the ones numbers need.
+
+The values are measured from the finished score, node by node, and held against the file, which is read again for it: a
+bar's height, a figure's letters. What the drawing meant does not count, only what is there.
+
+Invariants:
+- A bar or a figure that is not the file's value is found. Test: tests/test_numbers_check.py::test_a_wrong_value_is_found
+- A picture without its source on every frame is found. Test: tests/test_numbers_check.py::test_the_source_is_on_every_frame
+"""
+
+from __future__ import annotations
+
+import numpy as np
+
+from .. import check as C
+from .. import play
+from .base import TEXT_CONTRAST, contrast
+from .doc import Series
+
+LATE = C.LATE
+REST_S = 1.2  # nothing changes any more for at least this long
+WORD_S = 0.22  # and longer for every word that came last
+OFF = 0.75  # units of the page a mark may be beside its value
+
+
+def rest(words: int) -> float:
+    """How long the finished picture stands, in seconds, when ``words`` words came last."""
+    return REST_S + WORD_S * min(words, 8)
+
+
+def problems(score: dict, s: Series, again: Series, text_px: float = 30.0) -> list[str]:
+    """What is wrong with ``score``, in words. ``again``: the rows of the file, read once more."""
+    play.ready(score)
+    found = values(score, s, again)
+    found += [f"the picture is empty on frame {f}" for f in C.empty(score)]
+    found += C.frames(score, text_px)
+    found += _texts(score, text_px)
+    starts = sorted(
+        {float(v) for n in score["nodes"] for v in C._starts(n)} | {float(v) for n in score["nodes"] for v in _mixed(n)}
+    )  # noqa: SLF001
+    for fact in score["facts"]:
+        if not any(fact["f"] <= v <= fact["f"] + LATE for v in starts):
+            found.append(f"nothing changes within {LATE} frames of its word ({fact['do']})")
+    if missing := [f for f in range(score["frames"]) if not _there(score, f)]:
+        found.append(f"the source is not shown on frame {missing[0]}")
+    return list(dict.fromkeys(found))[:8]
+
+
+def _mixed(node: dict) -> list[float]:
+    return [a[0] for _, t in node.get("mix", ()) for a, b in zip(t, t[1:]) if a[1] != b[1]]
+
+
+def last_change(score: dict) -> float:
+    """The frame from which on nothing moves (the slow push of the whole page apart)."""
+    ends = [0.0]
+    for n in score["nodes"]:
+        tracks = [n[k] for k in ("x", "y", "s", "u", "a", "b", "value", "lon", "lat") if k in n]
+        tracks += [t for _, t in n.get("mix", ())] + ([n["cover"][1][:-1]] if "cover" in n else [])
+        ends += [b[0] for t in tracks for a, b in zip(t, t[1:]) if a[1] != b[1]]
+        ends += [g["at"] + g["dur"] + max(g.get("wait") or [0]) for g in n.get("forms", ())[1:]]
+    return max(ends)
+
+
+def _there(score: dict, f: int) -> bool:
+    n = next((n for n in score["nodes"] if n["id"] == score["_source"]), None)
+    return n is not None and n["on"][0] <= f < n["on"][1] and "cover" not in n and n["_text"].startswith("Source: ")
+
+
+def _texts(score: dict, text_px: float) -> list[str]:
+    """The source counts as text here: it is large enough and stands above the captions, as everything else."""
+    found = []
+    pal, area = score["palette"], score["area"]
+    grounds = {
+        "paper",
+        *(("land", "sea") if any(n["kind"] == "globe" or n.get("shape") == "land" for n in score["nodes"]) else ()),
+    }
+    for n in score["nodes"]:
+        if n["kind"] == "number" or "_text" in n:
+            role, name = n.get("_role", "ink"), n.get("_text") or "the number"
+            if n["s"][-1][1] < text_px:
+                found.append(f"{name!r} is {n['s'][-1][1]:.0f} px, smaller than {text_px:.0f}")
+            if (least := min(contrast(pal[role], pal[g]) for g in grounds)) < min(TEXT_CONTRAST, C.CONTRAST):
+                found.append(f"the contrast of {name!r} is {least:.1f}, less than {C.CONTRAST}")
+            if n["y"][-1][1] > area[3] + 1:
+                found.append(f"{name!r} runs into the captions")
+    return found
+
+
+# ------------------------------------------------------------------------------------------------- the file's values
+def values(score: dict, s: Series, again: Series) -> list[str]:
+    """Every node that stands for a cell, measured and held against the file."""
+    nodes = {n["id"]: n for n in score["nodes"]}
+    found = []
+    last = score["frames"] - 1
+    for d in score["_drawn"]:
+        want = again.table.number(d["row"], d["column"])
+        shown = _MEASURE[d["how"]](score, nodes[d["node"]], d, want, last, s)
+        if shown is not None:
+            name = again.table.text(d["row"], again.x)
+            found.append(f"{name} is drawn as {shown}, the file says {again.table.text(d['row'], d['column'])!r}")
+    return found
+
+
+def _bar(score: dict, n: dict, d: dict, want: float | None, last: int, s: Series) -> str | None:
+    ring = np.asarray(n["pairs"][0][1], float).reshape(-1, 2)
+    y = ring[:, 1] * play.value(n["s"], last) + play.value(n["y"], last)
+    ax, u = score["_scale"], play.value(n["u"], last)
+    far = y[int(np.argmax(np.abs(y - ax["zero"])))]
+    got = (ax["zero"] - far) / ax["one"] * u
+    return None if want is not None and abs(got - want) * ax["one"] <= OFF else f"{got:.{s.decimals + 1}f}"
+
+
+def _text(score: dict, n: dict, d: dict, want: float | None, last: int, s: Series) -> str | None:
+    fmt = {**d["format"]}
+    return None if want is not None and n["_text"] == play.digits({"format": fmt}, want) else repr(n["_text"])
+
+
+_MEASURE = {"bar": _bar, "text": _text}

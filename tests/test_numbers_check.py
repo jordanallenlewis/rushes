@@ -1,0 +1,67 @@
+"""Each fault is put into a finished score: the check has to find it there."""
+
+import copy
+
+import pytest
+
+from rushes.scenes.numbers import D, T, check
+from tests.number_scenes import TABLES, case, made
+
+
+@pytest.fixture
+def faulty(tmp_path):
+    def look(change, name="bars"):
+        score = copy.deepcopy(made(tmp_path, name).score)
+        _, data = case(name)
+        rows = D.resolve(data, T.parse(data["file"], (TABLES / data["file"]).read_bytes()))
+        assert check.problems(score, rows, rows) == []
+        change({n["id"]: n for n in score["nodes"]}, score)
+        return "; ".join(check.problems(score, rows, rows))
+
+    return look
+
+
+def _of(score, how):
+    return next(d["node"] for d in score["_drawn"] if d["how"] == how)
+
+
+def test_a_wrong_value_is_found(faulty):
+    def taller(nodes, score):
+        pairs = nodes[_of(score, "bar")]["pairs"]
+        pairs[0] = (pairs[0][0], [v - (4 if k % 2 else 0) for k, v in enumerate(pairs[0][1])])
+
+    assert "the file says '-0.17'" in faulty(taller)
+
+    def another(nodes, score):
+        nodes[_of(score, "text")]["_text"] = "+1.29 °C"
+
+    assert "'+1.29 °C'" in faulty(another)
+
+
+def test_the_source_is_on_every_frame(faulty):
+    def late(nodes, score):
+        nodes[score["_source"]]["on"][0] = 5
+
+    assert "source is not shown on frame 0" in faulty(late)
+
+
+def test_text_that_cannot_be_read(faulty):
+    def small(nodes, score):
+        nodes[score["_source"]]["s"][0][1] = 20
+
+    def low(nodes, score):
+        nodes[score["_source"]]["y"][0][1] += 40
+
+    def pale(nodes, score):
+        score["palette"]["quiet"] = score["palette"]["land"]
+
+    assert "smaller than 30" in faulty(small)
+    assert "captions" in faulty(low)
+    assert "contrast" in faulty(pale)
+
+
+def test_a_late_change_is_found(faulty):
+    def late(nodes, score):
+        score["facts"][-1]["f"] -= 9
+
+    assert "nothing changes within" in faulty(late)

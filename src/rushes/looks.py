@@ -71,6 +71,22 @@ def _frame(src: Path, t: float, folder: Path, still: bool = False) -> Path:
     return dst
 
 
+def _drawn(score: dict, f: int, folder: Path) -> Path:
+    """Frame ``f`` of a drawn scene, as the render would paint it."""
+    import cv2  # noqa: PLC0415
+
+    from .scenes.draw import Painter  # noqa: PLC0415
+
+    size = (1920, 1080) if score["w"] > score["h"] else (1080, 1920)
+    dst = folder / f"drawn-{rev_of([score, f])}.jpg"
+    if not dst.is_file():
+        folder.mkdir(parents=True, exist_ok=True)
+        ok, data = cv2.imencode(".jpg", Painter(score, *size).frame(f)[..., ::-1], [cv2.IMWRITE_JPEG_QUALITY, 92])
+        with atomic_write(dst) as tmp:
+            tmp.write_bytes(data.tobytes() if ok else b"")
+    return dst
+
+
 def _sheet(src: Path, n: int, folder: Path) -> tuple[Path, list[float]]:
     """``n`` frames spread evenly over the video, row by row, in one picture."""
     length, st = _length(src), src.stat()
@@ -110,6 +126,13 @@ def _storyboard(take: Path, run: Path, prof: Any, part: str | None) -> list[tupl
             raise _no(f"there is no part {part!r}", "see `rushes storyboard view`")
     clips = {r["name"]: Path(r["path"]) for r in library(Ctx(take=take, outdir=run / "work/storyboard", profile=prof))}
     out = []
+    if part is not None and any(p.get("numbers") for p in parts):
+        t = steer.Table(take, run, prof)
+        for s in t.look_at_numbers():
+            for p in (p for p in parts if p["id"] == s["part"]):
+                f = s["score"]["frames"] - 2
+                more = {"part": p["n"], "id": p["id"], "file": p["numbers"][0]["data"]["file"], "drawn": True}
+                out.append((_drawn(s["score"], f, run / "work/looks"), s["at"] + f / s["score"]["fps"], True, more))
     for p in parts:
         own = (p["source"]["file"], (p["source"]["from"] + p["source"]["to"]) / 2, False)
         laid = [(s["file"], s["from"] + s["seconds"] / 2, s["kind"] == "still") for s in p.get("pictures", [])]

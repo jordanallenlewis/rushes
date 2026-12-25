@@ -36,6 +36,7 @@ class Scene:
     worth: float = 0.0
     why: str = ""
     notes: list[str] = field(default_factory=list)
+    entry: str = ""  # of the row it was written in, for whoever asked for it
 
 
 class _Chain:

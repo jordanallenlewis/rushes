@@ -1,0 +1,135 @@
+"""Numbers shown on a part of the storyboard (#1098): from "show this file here" to a row of ``scenes`` in the history.
+
+The command line, an agent and the page all come through `compose`, which looks the document over and draws it once in
+memory: what cannot be drawn is refused with its reason before anything is written.
+
+An entry is ``scenes/{"file":<recording>,"t":<first word>}``. It belongs to the part that starts its words.
+
+Invariants:
+- A document that cannot be drawn never reaches the history. Test: tests/test_numbers_storyboard.py::test_what_cannot_be_drawn_changes_nothing
+- The page, the command line and an agent write the same row. Test: tests/test_numbers_storyboard.py::test_one_document_everywhere
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+from ..contract import RushesError
+from ..edit_log import key_of
+from ..scenes import numbers
+from ..scenes.numbers import D, T
+
+NEAR_S = 0.02
+
+
+def _no(message: str, fix: str) -> RushesError:
+    return RushesError("usage", message, fix=fix + ". Nothing was changed.")
+
+
+def tables(take: Path) -> list[dict]:
+    """The tables of a take with their columns; one that cannot be read says why."""
+    out = []
+    for name in T.names(take):
+        try:
+            out.append(T.read(take, name).about())
+        except (T.BadTable, OSError) as e:
+            out.append({"file": name, "problem": str(e)})
+    return out
+
+
+def of_part(entries: dict[str, Any], beat: dict) -> list[tuple[str, dict]]:
+    """The data pictures of one part: (entry, row)."""
+    at = beat["at"]
+    return [
+        (k, v)
+        for k, v in entries.items()
+        if k.startswith("scenes/")
+        and numbers.is_one(v.get("scene"))
+        and v.get("file", at["file"]) == at["file"]
+        and at["t0"] - NEAR_S <= v["t"] < at["t1"]
+    ]
+
+
+def row_ok(row: Any, beats: Sequence[dict]) -> bool:
+    """Whether a row could be one of the storyboard's: a sound document on the words of a part that is there."""
+    import jsonschema  # noqa: PLC0415
+
+    if not isinstance(row, dict) or set(row) != {"file", "t", "until", "scene"} or not numbers.is_one(row["scene"]):
+        return False
+    if not all(isinstance(row[k], (int, float)) and row[k] >= 0 for k in ("t", "until")) or row["until"] < row["t"]:
+        return False
+    if set(row["scene"]) != {"data"} or not jsonschema.Draft202012Validator(D.SCHEMA).is_valid(row["scene"]["data"]):
+        return False
+    return any(
+        b["at"]["file"] == row["file"] and b["at"]["t0"] - NEAR_S <= row["t"] and row["until"] <= b["at"]["t1"] + NEAR_S
+        for b in beats
+    )
+
+
+def compose(take: Path, file: str, words: Sequence[Sequence[Any]], data: dict) -> tuple[str, dict]:
+    """(entry, row) for a document on ``words`` (``[text, t0, t1]`` of the recording ``file``). The checksum is filled in."""
+    if not words:
+        raise _no("Nobody speaks here, and a picture of numbers follows the words.", "choose a part in which something is said")
+    try:
+        table = T.read(take, str(data.get("file") or ""))
+    except T.BadTable as e:
+        have = ", ".join(T.names(take)) or "none yet"
+        raise _no(f"{e}.", f"the tables here: {have}. Add one with `rushes project add <take> --file numbers.csv`") from None
+    data = {**data, "sha256": table.sha256}
+    first, last = words[0][1], words[-1][1]
+    if wrong := [w for w in D.problems(data, table, _words(words))]:
+        raise _no("; ".join(wrong) + ".", "correct the document")
+    if outside := [m for m in numbers.moments(data) if not first - NEAR_S <= m.get("t", first) <= last + NEAR_S]:
+        raise _no(f"{outside[0].get('word') or 'A moment'!r} is not said while the picture is shown.", "choose a word of these")
+    row = {"file": file, "t": first, "until": last, "scene": {"data": data}}
+    return f"scenes/{key_of('scenes', row)}", row
+
+
+def _words(words: Sequence[Sequence[Any]]) -> list:
+    from ..scenes.say import Word  # noqa: PLC0415
+
+    return [Word(float(a), float(b), str(t)) for t, a, b in words]
+
+
+def drawn(
+    take: Path, doc: dict, said: dict, entries: dict[str, Any], entry: str, profile: Any, first: dict, captions: bool
+) -> dict:
+    """The scene of one entry as the storyboard would play it. Refused with the reason when it cannot be drawn."""
+    from . import drawn as board  # noqa: PLC0415
+
+    why: dict[str, str] = {}
+    mine = {k: v for k, v in entries.items() if not k.startswith("scenes/") or k == entry}
+    got = board.scenes_of(doc, said, mine, profile, first, captions, take=take, why=why)
+    found = next((s for s in got if s.get("entry") == entry), None)
+    if found is None:
+        reason = why.get(entry) or "the step that draws scenes is switched off in this style"
+        raise _no(f"This picture cannot be drawn: {reason}.", "change what it shows or the words it is shown on")
+    return found
+
+
+def view(doc: dict, entries: dict[str, Any], why: dict[str, str]) -> dict[str, list[dict]]:
+    """Part -> its data pictures, for the page and for ``rushes storyboard view``."""
+    out = {}
+    for b in [*doc["beats"], *doc["left_out"]]:
+        if rows := of_part(entries, b):
+            out[b["id"]] = [
+                {"entry": k, "t": v["t"], "until": v.get("until"), "data": v["scene"]["data"], "problem": why.get(k, "")}
+                for k, v in rows
+            ]
+    return out
+
+
+def stamp(take: Path) -> list:
+    """Changes when a table does."""
+    out = []
+    for name in T.names(take):
+        st = (Path(take) / T.FOLDER / name).stat()
+        out.append([name, st.st_mtime_ns, st.st_size])
+    return out
+
+
+def as_json(value: Any) -> str:
+    return json.dumps(value, sort_keys=True, ensure_ascii=False)

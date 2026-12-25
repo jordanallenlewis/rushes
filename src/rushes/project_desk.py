@@ -73,16 +73,19 @@ def new(folder: Path, *, example: bool = False) -> dict:
 
 def add(take: Path, files: list[str]) -> dict:
     """Copy recordings into a take. All are looked at before the first one is copied."""
+    from .scenes.numbers import table as T  # noqa: PLC0415
     from .serve import home  # noqa: PLC0415
 
     take = Path(take)
     found = [Path(f).expanduser().resolve() for f in files]
     if not found:
         raise RushesError("usage", "add needs --file", fix="rushes project add <take> --file recording.mp4")
-    for p in found:
+    tables = [p for p in found if p.suffix.lower() in (".csv", ".tsv")]
+    found = [p for p in found if p not in tables]
+    for p in [*found, *tables]:
         if not p.is_file():
             raise RushesError("usage", f"{p} is not a file", fix="name one recording per --file")
-        if _kind(p) is None or not home.new_name_ok(p.name):
+        if p not in tables and (_kind(p) is None or not home.new_name_ok(p.name)):
             raise RushesError(
                 "usage", f"{p.name} is not a video, a sound or a picture Rushes reads", fix="mp4, mov, wav, mp3, jpg ..."
             )
@@ -92,10 +95,32 @@ def add(take: Path, files: list[str]) -> dict:
         raise RushesError("usage", "two of these files have the same name", fix="rename one; nothing was copied")
     if shutil.disk_usage(take).free < sum(p.stat().st_size for p in found) + ROOM_LEFT:
         raise RushesError("bad_input", "there is not enough free space for a copy", fix="free some space; nothing was copied")
+    for p in tables:  # all of them are read before one is kept
+        _table(p)
     with home.Folder(take.parent, take.name) as into:
+        for p in tables:
+            _table(p, take)
         for p in found:
             home.copy_new(into, p, p.name)
-    return {"take": take.name, "added": [p.name for p in found], "sources": sources(take)}
+    added = [p.name for p in found] + [f"{T.FOLDER}/{p.name}" for p in tables]
+    return {"take": take.name, "added": added, "sources": sources(take)}
+
+
+def _table(p: Path, take: Path | None = None) -> None:
+    """Read a table of numbers, and keep a copy in the take's ``data`` folder."""
+    from .scenes.numbers import table as T  # noqa: PLC0415
+
+    try:
+        if not T.name_ok(p.name):
+            raise T.BadTable(f"{p.name!r} cannot be the name of a table")
+        if p.stat().st_size > T.MOST_BYTES:
+            raise T.BadTable(f"{p.name} is larger than {T.MOST_BYTES >> 20} MB")
+        raw = p.read_bytes()
+        T.parse(p.name, raw)
+        if take is not None:
+            T.keep(take, p.name, raw)
+    except T.BadTable as e:
+        raise RushesError("usage", f"{e}.", fix="correct the file; docs/stages/data-pictures.md says what is read") from None
 
 
 # ------------------------------------------------------------------------------------------------------ where it stands

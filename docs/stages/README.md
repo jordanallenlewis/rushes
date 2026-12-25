@@ -36,7 +36,7 @@ leave their files in `out/`. `rushes publish` refuses such a run.
 | camoverlay | picture | The camera over the screen, placed from face direction with a busyness tie-break or pinned to an explicit corner (rounded, circle or cut-out), registered as overlays so captions and graphics avoid it. Off by default; on in screen-tutorial. | Full | [camoverlay](camoverlay.md) |
 | graphics | picture | Lower third, link, chapter and end cards as alpha clips (HyperFrames, pinned, telemetry off) placed clear of the face. Off by default; on in screen-tutorial. | Full | [graphics](graphics.md) |
 | chapterstrip | picture | Small current-chapter label in a selected corner, hidden for the opening hook, cards, full-screen B-roll and Shorts. Off by default. | Full | [chapter strip](chapter-strip.md) |
-| scenes | picture | Pictures drawn over the whole frame while something is explained, each growing out of the last on its word. Off by default. | Full | [drawn scenes](scenes.md) |
+| scenes | picture | Pictures drawn over the whole frame while something is explained, each growing out of the last on its word. Off by default. | Full | [drawn scenes](scenes.md), [data pictures](data-pictures.md) |
 | spokentype | picture | The spoken words as large type beside the speaker, on a side of the picture that falls into shade. Off by default. | Full | [spoken type](spoken-type.md) |
 | captions | picture | Readable caption chunks, styled ASS for burn-in, SRT and VTT. | Full | [captions](captions.md) |
 | sfx | picture | Soft SFX limited to configured picture-event groups, licence-checked and mixed after the picture layers exist. Off in base; talking-head and screen-tutorial default to graphics only, capped at one per minute. | Full | [soundscape](soundscape.md) |

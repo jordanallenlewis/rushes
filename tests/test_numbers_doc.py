@@ -1,0 +1,88 @@
+import json
+import re
+
+import pytest
+
+from rushes.scenes.numbers import BUILD, D, T
+from rushes.storyboard import steer
+from tests.number_scenes import CASES, TABLES, case
+
+
+def table(name):
+    return T.parse(name, (TABLES / name).read_bytes())
+
+
+def wrong(name="bars", **change):
+    words, data = case(name, **change)
+    return D.problems(data, table(data["file"]) if data["file"] else None, words)
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_the_examples_are_sound(name):
+    assert wrong(name) == []
+
+
+def test_no_number_of_its_own():
+    assert "3" in wrong(title="It is 3 degrees warmer")[0]
+    assert wrong(title="CO2 warms the world") == []  # part of a name
+    assert wrong(title="Warmer since 1980") == []  # in the file
+    words, data = case("bars", title="Warmer for 45 years")
+    from tests.scene_words import timed
+
+    assert D.problems(data, table("temperature.csv"), words) and not D.problems(
+        data, table("temperature.csv"), [*words, *timed("for forty five years, for 45 years")]
+    )
+
+
+def test_the_source_is_required():
+    _, data = case("bars")
+    del data["source"]
+    assert "source" in D.problems(data, table("temperature.csv"))[0]
+
+
+def test_a_changed_file_is_refused():
+    assert wrong(sha256=table("temperature.csv").sha256) == []
+    assert "was changed" in wrong(sha256="0" * 64)[0]
+
+
+@pytest.mark.parametrize(
+    "change, says",
+    [
+        ({"y": ["wind"]}, "no column 'wind'"),
+        ({"x": "change", "y": ["year"], "from": 9}, "no row 9"),
+        ({"from": 1990, "to": 1980}, "comes after"),
+        ({"marks": [{"x": 1700}]}, "no row 1700"),
+        ({"decimals": 4}, "only 2 decimals"),
+        ({"kind": "pie"}, "kind"),
+        ({"value": 3}, "value"),
+        ({"from": 2024, "to": 2024}, "fewer than two"),
+    ],
+)
+def test_what_is_wrong_is_said(change, says):
+    assert says in "; ".join(wrong(**change))
+
+
+def test_two_rows_of_one_name():
+    t = T.parse("a.csv", b"year,v\n2001,1\n2001,2\n2002,3\n")
+    doc = {"kind": "bars", "file": "a.csv", "title": "Two", "source": "nobody"}
+    assert "two rows" in D.problems(doc, t)[0]
+
+
+def test_every_kind_is_known_everywhere():
+    assert set(D.KINDS) == set(BUILD) == set(steer.NUMBERS) == set(CASES)
+
+
+def test_the_schema_of_edits_json_is_in_step():
+    import runpy
+    from pathlib import Path
+
+    tool = runpy.run_path(str(Path(__file__).parents[1] / "scripts" / "scene_schema.py"))
+    kept = json.loads(tool["FILE"].read_text(encoding="utf-8"))["properties"]["scenes"]["items"]
+    assert kept == tool["scene_row"](), "uv run python scripts/scene_schema.py writes it again"
+
+
+def test_the_design_and_the_page_name_every_field():
+    from pathlib import Path
+
+    text = (Path(__file__).parents[1] / "docs/design/data-pictures.md").read_text(encoding="utf-8")
+    assert [k for k in D.SCHEMA["properties"] if not re.search(rf"`{k}`", text)] == []
