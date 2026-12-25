@@ -119,10 +119,13 @@ def test_a_revert_that_stops_leaves_no_video_beside_the_list_of_another(take, ca
     _run(capsys, take)
     write_artifact(take / "edits.json", "edits", {"cut": [3]})
     _run(capsys, take)
+    run = take / "_rushes" / "talking-head"
+    for f in (run / "out", run / "versions" / "1" / "out"):
+        (f / "short_1.txt").write_text(str(f))
     v2, real = _out(take), history.shutil.copy2
 
     def full(src, dst):
-        if str(dst).endswith("master.mp4.revert"):
+        if str(dst).endswith("master.json.revert"):
             raise OSError(28, "No space left on device")
         return real(src, dst)
 
@@ -142,7 +145,7 @@ def test_a_revert_that_stops_leaves_no_video_beside_the_list_of_another(take, ca
     with monkeypatch.context() as m:
         m.setattr(Path, "replace", killed)
         with pytest.raises(KeyboardInterrupt):
-            history.revert(take / "_rushes" / "talking-head", take, 1)
+            history.revert(run, take, 1)
     left = _out(take)
     assert "master.mp4" in left and not [n for n in left if n.endswith((".json", ".txt"))]
 

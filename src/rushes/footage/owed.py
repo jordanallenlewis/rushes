@@ -108,7 +108,9 @@ def _in_a_run(path: Path, seen: frozenset[Path]) -> Shown:
         text = path.with_suffix(".txt")
         owes = text.is_file() and HEAD.encode() in text.read_bytes().splitlines()
         owes = owes or _found_for(run) or (isinstance(made, dict) and made.get("shown"))
-        return {path.name: None} if owes or of_run(run, recorded(run), seen) else {}
+        # a run can open or end with a Short of its own: to ask for its openers again would never end
+        owes = owes or (_broll(run).get("sources") if run in seen else of_run(run, recorded(run), seen))
+        return {path.name: None} if owes else {}
     if run in seen:  # what was written down when the file was made counts; to ask the plan again would never end
         made = item if item else _json(folder / "master.json") if path.name == "master.mp4" else None
         return dict(made["shown"]) if isinstance(made, dict) and isinstance(made.get("shown"), dict) else {}

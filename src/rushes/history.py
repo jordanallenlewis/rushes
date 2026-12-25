@@ -348,7 +348,7 @@ def revert(run: Path, take: Path, n: int) -> dict:
             shutil.copy2(ep, before)
         out = run / "out"
         out.mkdir(exist_ok=True)
-        # all copies first, then the videos, then what says what they show: a stop never mixes two versions
+        # all copies first, then the videos, then what says what they show: a stop never leaves one beside the lists of another version
         lists = (".json", ".txt")
         back = {out / f".{f.name}.revert": f for f in sorted(_out_files(src / "out"), key=lambda f: f.suffix in lists)}
         try:

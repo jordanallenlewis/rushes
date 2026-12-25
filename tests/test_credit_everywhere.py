@@ -340,6 +340,7 @@ def test_a_video_whose_render_failed_names_the_makers_of_both_plans(status, tmp_
     write_artifact(
         run / "work" / "broll.json", "broll", {"spans": [], "dropped": [], "inserts": {}, "sources": {"boat": _doc("boat.mkv")}}
     )
+    jsave(run / "state.json", {"stages": {"render": {"status": "done"}}})
     assert list(owed.of_file(video)) == ["walk"]
     jsave(run / "state.json", {"stages": {"render": {"status": status}}})
     assert sorted(owed.of_file(video)) == ["boat", "walk"]
@@ -353,6 +354,20 @@ def test_a_new_short_that_owes_nothing_drops_the_old_text(tmp_path):
     ctx.profile.values["shorts.fit"] = "blur"
     _run_shorts(ctx)
     assert not ctx.o("short_1.txt").exists()
+
+
+def test_a_short_no_list_names_as_the_outro_of_its_own_run_comes_to_an_end(tmp_path):
+    run = tmp_path / "take" / "_rushes" / "talking-head"
+    (run / "out").mkdir(parents=True)
+    (run / "work").mkdir()
+    short = run / "out" / "short_3.mp4"
+    short.write_bytes(b"x")
+    jsave(run / "state.json", {"profile_values": {"render.outro": str(short)}})
+    assert owed.of_run(run, owed.recorded(run)) == {} == owed.of_file(short)
+    write_artifact(
+        run / "work" / "broll.json", "broll", {"spans": [], "dropped": [], "inserts": {}, "sources": {"w": _doc("walk.mkv")}}
+    )
+    assert owed.of_run(run, owed.recorded(run))["short_3.mp4"] is None
 
 
 def test_a_short_no_list_names_is_only_unknown_where_somebody_may_be_owed(tmp_path):
