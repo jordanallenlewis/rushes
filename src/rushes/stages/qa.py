@@ -44,7 +44,8 @@ family function there, or, for a picture-layer stage with its own ``<stage>_gate
 - ``overlay_text_family``: ``overlay_text_size``, every card and chapter label at least ``qa.min_text_px`` (px at 1080
   lines, scaled). ``broll_overlay_fade_family``: ``broll_overlays_fade``, an overlay tied to a fading B-roll shot is at
   its opacity on every frame of the fade. ``credit_gate``: ``credit_shown``, credited footage (`rushes.credit`) is never
-  on screen without a credit overlay. The graphics stage adds ``end_card_full_frame`` and, for a YouTube end screen, ``end_screen_clear`` (``PICTURE_LAYER_GATES``).
+  on screen without a credit overlay. ``picture_sources_gate``: ``picture_sources``, every picture of a public library has
+  its source (``rushes.footage``), and the others without one are named. The graphics stage adds ``end_card_full_frame`` and, for a YouTube end screen, ``end_screen_clear`` (``PICTURE_LAYER_GATES``).
 - ``final_picture_family``: ``final_picture_settled``, the video never ends on a half-finished animation: a graphic that
   reaches the end is rendered settled, and a full-frame end card's last frame is as sharp as a second before.
 - ``overlay_gates``: no overlay over a burned caption, no two overlays over each other at the same time, every overlay
@@ -683,6 +684,8 @@ def credit_gate(r: QARun) -> None:
     broll = r.art("work/broll.json", "broll", {}) or {}
     fps = r.fps or 30.0
     need = CR.needed(broll.get("spans") or [], broll.get("inserts") or {}, float(r.edl["runtime"]), bool(cfg["main"]))
+    if cfg["found"]:
+        need = CR.merge(need + [(a, b, (n,)) for a, b, n, _ in CR.found(broll.get("spans") or [], broll.get("sources") or {})])
     if not need:
         return
     shown = [(float(o["out0"]), float(o["out1"])) for o in overlays_mod.load(r.ctx) if o.get("kind") == CR.KIND]
@@ -3506,14 +3509,18 @@ def _master_frame(master: Path, at: float) -> np.ndarray:
 
 
 def _overlay_frame(clip: Path, frame_i: int, fps: float) -> np.ndarray:
-    """One local RGBA graphics frame; unlike the master, this separates card detail from the picture underneath."""
+    """One local RGBA graphics frame; unlike the master, this separates card detail from the picture underneath. A
+    still (a credit line) is the same at every moment."""
+    from ..render.compose import STILL_SUFFIXES  # noqa: PLC0415
+
+    at = 0 if clip.suffix.lower() in STILL_SUFFIXES else max(0, frame_i)
     p = subprocess.run(
         [
             "ffmpeg",
             "-v",
             "error",
             "-ss",
-            f"{max(0, frame_i) / fps:.6f}",
+            f"{at / fps:.6f}",
             "-i",
             str(clip),
             "-frames:v",
@@ -4370,6 +4377,28 @@ def _caption_inks(r: QARun) -> list[tuple[int, int, int]]:
     return [tuple(bytes.fromhex(c.lstrip("#")[:6])) for c in (text, active_colour(brand))]
 
 
+def picture_sources_gate(r: QARun) -> None:
+    """``picture_sources`` (`rushes.footage.sources`): every picture found in a public library still has the source that
+    was written beside it. Every other picture over the voice whose source nobody wrote down is named too
+    (``info.picture_sources``), without a failure: it can be the person's own."""
+    broll = r.art("work/broll.json", "broll", {}) or {}
+    noted, inserts = broll.get("sources") or {}, broll.get("inserts") or {}
+    names = list(dict.fromkeys(str(s["insert"]) for s in broll.get("spans") or [] if not s.get("generated")))
+    if not names:
+        return
+    lost = [n for n in names if n in noted and noted[n] is None]
+    called = {n: n if "." in n else Path(str((inserts.get(n) or {}).get("file") or n)).name for n in names}
+    r.info["picture_sources"] = {
+        "known": [{"file": called[n], **noted[n]} for n in names if noted.get(n)],
+        "unknown": [called[n] for n in names if not noted.get(n)],
+        "lost": [called[n] for n in lost],
+    }
+    if noted:
+        r.gates["picture_sources"] = not lost
+    if own := [called[n] for n in names if n not in noted]:
+        r.notices.append(f"Nobody wrote down where these pictures are from: {', '.join(own)}. Check that you may use them.")
+
+
 GATE_FAMILIES: list[Callable[[QARun], None]] = [
     master_gates,
     storyboard_family,
@@ -4387,6 +4416,7 @@ GATE_FAMILIES: list[Callable[[QARun], None]] = [
     end_card_clear_of_speech_gate,
     card_reading_gate,
     credit_gate,
+    picture_sources_gate,
     sfx_clear_of_speech_gate,
     broll_seams_speech_gate,
     disfluency_family,

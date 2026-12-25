@@ -387,7 +387,7 @@ phrase_cards = false
 type = { entrance = "words", accent = "none" }
 subscribe = false
 end_card = { template = "", title = "", subtitle = "" }
-credit = { text = "", place = "bottom", size = 30.0, when = "with_source", main = false }
+credit = { text = "", place = "bottom", size = 30.0, when = "with_source", main = false, found = false }
 end_screen = { layout = "none", side = "auto", hold = 12.0, title = "", subtitle = "", background = "auto" }
 backdrop = "plain"
 avoid_text = true

@@ -1,0 +1,85 @@
+# Find free footage
+
+Goal: a part of your storyboard shows real footage or a photo that you may use, with its source and its terms kept.
+
+## In the studio
+
+1. Open the storyboard, choose a part and press **Find footage**.
+2. Rushes suggests search words from what is said, or from the shot that is missing. Change them if you like. One or two
+   plain words for what should be *seen* find the most.
+3. Press **Search**. Only these words are sent. Nothing is sent before you press it.
+4. Play a result. Each one shows its length, size, maker and terms.
+5. Press **Use**. Rushes brings the file in at its best quality and checks it.
+6. Choose which seconds show. Rushes suggests up to three places. Then press **Put it in**. One undo takes it off again.
+
+## From the command line
+
+```bash
+rushes footage words harbour --part 3                  # what to search with; asks nobody
+rushes footage find harbour --part 3 --words "glacier"  # --kind photo for photos
+rushes footage use harbour --part 3 --id 0123456789abcdef
+rushes footage list harbour                            # what was found, and where it is from
+```
+
+`use` starts at the best stretch. `--start` and `--seconds` choose another one, and `--word` starts the picture on a word.
+An agent has the same as the tool `rushes_footage`.
+
+## Which libraries, and which terms
+
+| Library | What | Terms |
+|---|---|---|
+| [NASA](https://images.nasa.gov) | videos and photos | No copyright. NASA asks to be named and does not endorse your video. What others hold rights in is left out where the description says so. |
+| [Wikimedia Commons](https://commons.wikimedia.org) | videos and photos | Each file has its own. |
+| [Prelinger Archives](https://archive.org/details/prelinger) | old films | Public domain. Other collections of that archive are not asked, because anybody can state terms there. |
+
+None needs a key or an account. Rushes offers public domain, CC0 and CC BY. It never offers a file
+
+- whose terms forbid paid use (NC) or changes (ND): a video cuts the footage, and it may earn money;
+- whose terms would bind your whole video to the same licence (SA);
+- whose terms or maker nobody can name.
+
+The page says how many were left out and why. The libraries do not guarantee what they say about a file, so look at its
+page before an important use. The terms of a picture say nothing about the people in it: ask them before you advertise with
+it.
+
+## What is kept
+
+The file goes into `found` in the project folder, so it is never taken for a recording. Beside it lies
+`<name>.source.json`: address, page, maker, terms, the day it came, and its checksum. Rushes keeps the picture without
+encoding it again. It drops the sound and hidden data. A film with non-square points, half pictures or a turned picture is
+encoded once, because the later steps would show it squeezed. A photo is saved again as a JPEG at high quality, at most
+7680 px long.
+
+- **Description.** Where the terms ask for credit, Rushes adds it under "Footage".
+- **On screen.** Set `graphics.credit = { found = true }` with `graphics.enabled = true`
+  ([credit footage](credit-footage.md)).
+- **Final check.** `picture_sources` fails when a found picture has lost its source or was replaced by another file. The
+  check also names every other picture over the voice whose source nobody wrote down. That is no failure: it can be yours.
+
+## Keep a project off the internet
+
+Press **Never for this project** in the panel, or run `rushes project private harbour -p talking-head`. Rushes then asks no
+library for that project, whoever asks it to. `--clear` takes the mark off; an agent cannot.
+
+## Limits
+
+A search takes at most 20 seconds per library, and a library that does not answer is named. A video may have 2 GB and take
+30 minutes, a photo 200 MB. Files come only over https, from the addresses each library uses, never from a private network.
+What arrives is checked by its content before anything else opens it.
+
+With the local picture model that `rushes log --shot` uses, Rushes suggests the seconds that show your words best. Without
+it, it goes by the library's captions, and then by the steadiest shot.
+
+## Add a library
+
+Write a small class in `src/rushes/footage/libraries.py`: its name, its hosts, and `search`, which turns its answer into
+rows. Add it to `LIBRARIES`, and put one of its answers into `tests/data/footage/answers.json`. The shared tests in
+`tests/test_footage_libraries.py` then check it without a network. Read the library's own rules first. These were read on
+25 December 2026:
+
+- NASA: [interface](https://images.nasa.gov/docs/images.nasa.gov_api_docs.pdf),
+  [use of images and media](https://www.nasa.gov/nasa-brand-center/images-and-media/)
+- Wikimedia Commons: [rules for the interface](https://www.mediawiki.org/wiki/API:Etiquette),
+  [who asks](https://foundation.wikimedia.org/wiki/Policy:Wikimedia_Foundation_User-Agent_Policy),
+  [use elsewhere](https://commons.wikimedia.org/wiki/Commons:Reusing_content_outside_Wikimedia)
+- Internet Archive: [automated access](https://archive.org/developers/bots.html)

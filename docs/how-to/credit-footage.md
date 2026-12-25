@@ -7,6 +7,10 @@ captions and inside the title-safe area, and qa fails the run if credited footag
 The brand's `credits` line (`brand_values.credits`) still fills the `{credits}` field of the description (`package.description`). The on-screen line is
 separate, and you can use both.
 
+Footage you bring in with [Find footage](find-footage.md) needs none of this for the description: Rushes writes its credit
+there by itself. To show it on the picture as well, set `graphics.credit = { found = true }` with `graphics.enabled = true`.
+Each clip whose terms ask for credit then shows its own maker and terms.
+
 ## 1. Tag the credited clips
 
 Mark each B-roll insert that must carry the credit with `credit = true`:

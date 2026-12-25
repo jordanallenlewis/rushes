@@ -211,6 +211,25 @@ _ALL = [
         ("changes",),
     ),
     StudioTool(
+        "rushes_footage",
+        "Free footage for a part of the storyboard, from public libraries, with its source and terms kept. words: what to search "
+        "with, asks nobody. find: asks the libraries; only the words are sent. use: brings one in and shows it on the part. list: "
+        "what was found and where it is from. Only when the person wants footage of others; refused in a private project.",
+        "footage",
+        {
+            "action": _pick("What to do.", "words", "find", "use", "list"),
+            "part": _text("The part's number or id.", pattern="^[^-]"),
+            "words": _text("find: one to three words that name what is seen (default: from the part).", 80, pattern="^[^-]"),
+            "kind": _pick("find: what to look for.", "video", "photo", default="video"),
+            "id": _text("use: the id of a result.", 16, pattern="^[0-9a-f]{16}$"),
+            "start": {"type": "number", "minimum": 0, "description": "use: second of the clip (default: the best stretch)."},
+            "seconds": {"type": "number", "exclusiveMinimum": 0, "description": "use: how long it shows."},
+            "word": _text("use: the word of the part it starts on.", pattern="^[^-]"),
+        },
+        lambda a: [a["action"], a["take"], *_options(a, "part", "words", "kind", "id", "start", "seconds", "word")],
+        ("action",),
+    ),
+    StudioTool(
         "rushes_storyboard_approve",
         "Approve the storyboard you looked at, or take the approval back. The video then follows it. It is recorded as approved by "
         "an agent. Refused where the person keeps the sign-off: then ask them.",
@@ -461,6 +480,11 @@ COVERS: dict[str, str] = {
     "POST /api/takes/{take}/storyboard/make": "rushes_storyboard_make",
     "POST /api/takes/{take}/storyboard/edits": "rushes_storyboard_edit",
     "POST /api/takes/{take}/storyboard/approve": "rushes_storyboard_approve",
+    "GET /api/takes/{take}/footage": "rushes_footage",
+    "POST /api/takes/{take}/footage/find": "rushes_footage",
+    "POST /api/takes/{take}/footage/get": "rushes_footage",
+    "GET /media/{take}/@found/{id}/{what}": _PAGE,
+    "POST /api/takes/{take}/private": "only the person says whether a project may ask the internet",
     "GET /api/takes/{take}/edits": "rushes_edits",
     "POST /api/takes/{take}/edits": "rushes_edits",
     "GET /api/takes/{take}/edits/compare": "rushes_edits",

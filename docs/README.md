@@ -39,6 +39,7 @@ to look things up, explanations for the reasons.
 | [how-to/graphics.md](how-to/graphics.md) | Lower third, link cards, chapter and end cards, in your brand |
 | [how-to/footage-log.md](how-to/footage-log.md) | Log a folder of rushes (length, speech, pauses, repeated attempts, shake, tilt) and find a spoken line (`rushes log`) |
 | [how-to/card-template.md](how-to/card-template.md) | Write a card template of your own from a built-in one, and make the template lint pass |
+| [how-to/find-footage.md](how-to/find-footage.md) | Find free footage for a part of the storyboard, with its source and terms kept |
 | [how-to/credit-footage.md](how-to/credit-footage.md) | Burn a credit line on screen while credited footage is visible (`graphics.credit`) |
 | [how-to/draft.md](how-to/draft.md) | Review a fast 480p/720p draft (placeholder graphics, final captions) before the full render |
 | [how-to/add-ons.md](how-to/add-ons.md) | Optional add-ons: motion cards, shader backdrops, made-up sound effects, generated B-roll |

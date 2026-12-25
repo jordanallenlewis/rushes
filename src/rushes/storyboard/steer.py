@@ -145,16 +145,25 @@ class Table:
         self.rows = edits.resolve(self.doc, self.said, self.entries)["parts"]
 
     def pictures(self) -> list[dict]:
-        """Every file that can be laid over a part: the take's own and the clips of the style's folder."""
+        """Every file that can be laid over a part: the take's own, what was found for it and the clips of the style's
+        folder."""
+        from ..footage import sources  # noqa: PLC0415
         from ..pipeline import Ctx  # noqa: PLC0415
         from .propose import library  # noqa: PLC0415
 
         own = [
             {"file": n, "kind": "still" if r["kind"] == "still" else "clip", "seconds": r["duration"], "of": "this take"}
             for n, r in self.files.items()
-            if r["kind"] in ("still", "video")
+            if r["kind"] in ("still", "video") and not r.get("found")
         ]
         names = {r["file"] for r in own}
+        for p in sources.files(self.take):
+            if p.name not in names and (doc := sources.read(p)) is not None:
+                kind = "still" if doc["kind"] == "photo" else "clip"
+                own.append(
+                    {"file": p.name, "kind": kind, "seconds": doc.get("seconds"), "of": "found footage", "shows": doc["title"]}
+                )
+        names |= {r["file"] for r in own}
         ctx = Ctx(take=self.take, outdir=self.run / "work" / "storyboard", profile=self.prof)
         clips = [r for r in library(ctx) if r["name"] not in names]
         return own + [{"file": r["name"], "kind": "clip", "seconds": r["duration"], "of": "the style"} for r in clips]
@@ -364,6 +373,8 @@ def _picture(t: Table, c: dict, row: dict) -> list[dict]:
     if clip is None:
         raise _no(f"There is no picture {c['file']!r} here.", "use a name from `pictures` in `rushes storyboard view`")
     seen = {"kind": clip["kind"], "file": clip["file"], "from": 0.0}
+    if clip.get("shows"):
+        seen["shows"] = clip["shows"]
     left = row["s"]
     if "word" in c:
         first, _ = t.phrase(row, c["word"])

@@ -39,6 +39,7 @@ JSON envelope, unless the privacy check below withholds it. There is no tool log
 | `rushes_export` | `rushes run <take> --only render ... --json` |
 | `rushes_projects`, `rushes_project` | `rushes project overview\|show\|new\|example\|add\|rename\|delete\|trash\|restore\|hide\|unhide ... --json` |
 | `rushes_storyboard`, `_make`, `_edit`, `_approve` | `rushes storyboard view\|make\|edit --do\|approve --seen\|withdraw <take> ... --json` |
+| `rushes_footage` | `rushes footage words\|find\|use\|list <take> ... --json` (asks public libraries on the internet; only the search words are sent) |
 | `rushes_signoff` | `rushes signoff status\|cut\|look\|package <take> ... --json` |
 | `rushes_edits`, `rushes_versions` | `rushes edits ... --json`, `rushes version list\|compare\|revert ... --json` |
 | `rushes_say`, `rushes_feedback` | `rushes thread say\|show ... --json`, `rushes feedback save\|show ... --json` |

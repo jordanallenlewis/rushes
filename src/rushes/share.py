@@ -500,7 +500,7 @@ _shared(
     dark=(0.4, 0.97),
     max_zoom=(1, 2),
 )
-_shared("graphics.credit", "where a credit line sits", "place when", size=(16, 80))
+_shared("graphics.credit", "where a credit line sits", "place when found", size=(16, 80))
 _shared("graphics.params", "colours and layout of the cards", "endscreen_layout", palette=_at_most(8))
 for _card in ("lower_third", "title_card", "end_card", "end_screen"):
     _local(f"graphics.{_card}", "the text of one video", "title subtitle")

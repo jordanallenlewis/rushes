@@ -128,6 +128,26 @@ def rename(take: Path, profile: str, name: str | None) -> dict:
     return {"take": Path(take).name, "profile": profile, **display_name(Path(take).name, od)}
 
 
+def is_private(outdir: Path) -> bool:
+    """Whether the project is marked private: then Rushes asks no library on the internet for it (``rushes.footage``)."""
+    return _read_json(Path(outdir) / PROJECT_FILE).get("private") is True
+
+
+def set_private(take: Path, profile: str, private: bool) -> dict:
+    """Mark a project private, or take the mark off. Only a person takes it off."""
+    from . import origin  # noqa: PLC0415
+    from .util import jsave  # noqa: PLC0415
+
+    if not private and origin.guarded():
+        raise RushesError("usage", "Only the person takes the private mark off a project.", fix="ask them")
+    p = run_folder(take, profile) / PROJECT_FILE
+    if p.is_symlink():
+        raise RushesError("usage", f"{p} is a link", fix="remove it by hand")
+    doc = {k: v for k, v in _read_json(p).items() if k != "private"}
+    jsave(p, {**doc, **({"private": True} if private else {}), "schema": PROJECT_SCHEMA})
+    return {"take": Path(take).name, "profile": profile, "private": private}
+
+
 def disk_bytes(folder: Path) -> int:
     """Bytes deleting ``folder`` frees: regular files only, links not followed, a hard-linked file counted only when
     every one of its links is inside the folder (a file shared with the footage frees nothing)."""

@@ -139,6 +139,11 @@ ENDPOINTS: list[tuple[str, str, str | None]] = [
     ("POST", "/api/takes/{take}/storyboard/edits", None),
     ("POST", "/api/takes/{take}/storyboard/make", "storyboard make"),
     ("POST", "/api/takes/{take}/storyboard/approve", "storyboard approve"),
+    ("GET", "/api/takes/{take}/footage", None),
+    ("POST", "/api/takes/{take}/footage/find", None),
+    ("POST", "/api/takes/{take}/footage/get", None),
+    ("POST", "/api/takes/{take}/private", "project private"),
+    ("GET", "/media/{take}/@found/{id}/{what}", None),
     ("GET", "/api/takes/{take}/live", None),
     ("GET", "/api/takes/{take}/outputs", None),
     ("GET", "/api/takes/{take}/frames", None),
@@ -212,6 +217,7 @@ def capabilities(parser) -> dict:  # noqa: ANN001
         "sharing": True,
         "storyboard": "storyboard" in sub.choices,  # GET /storyboard, POST .../edits and .../make, /media/{take}/@light (#849)
         "storyboard_approval": True,  # POST .../storyboard/approve; run and rerun bodies take "storyboard": "ask" | "auto"
+        "footage": "footage" in sub.choices,  # GET /footage, POST .../find and .../get, /media/{take}/@found (#1100)
         # GET /api/takes/{take}/live: the planned edit, played before it is rendered; POST .../feedback/apply and .../thread
         # take "during": true, and the run picks the change up (#1050)
         "live_edit": True,

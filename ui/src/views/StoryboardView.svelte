@@ -5,6 +5,7 @@
   import BeatPanel from '../components/BeatPanel.svelte';
   import BoardHistory from '../components/BoardHistory.svelte';
   import BoardStrip from '../components/BoardStrip.svelte';
+  import FindFootage from '../components/FindFootage.svelte';
   import EmptyState from '../components/EmptyState.svelte';
   import Icon from '../components/Icon.svelte';
   import { autonomy } from '../lib/autonomy.svelte';
@@ -26,6 +27,8 @@
     return () => { if (s) s.board = null; };
   });
   let selected = $state<string | null>(null);
+  /** The part footage is looked for. */
+  let finding = $state<string | null>(null);
   let pane = $state<'part' | 'out' | 'history'>('part');
   let time = $state(0);
   let playing = $state(false);
@@ -239,7 +242,7 @@
 </script>
 
 {#snippet panel(id: string, head: boolean)}
-  <BeatPanel {b} {id} {head} onremove={remove} onback={bringBack} onmove={moveBy} onstep={trimBy} onfootage={app.caps.upload && app.caps.new_take ? () => app.go({ view: 'new', take, profile, section: 'footage' }) : undefined} />
+  <BeatPanel {b} {id} {head} onremove={remove} onback={bringBack} onmove={moveBy} onstep={trimBy} onfootage={app.caps.upload && app.caps.new_take ? () => app.go({ view: 'new', take, profile, section: 'footage' }) : undefined} onfind={app.caps.footage && !readOnly ? (x) => (finding = x) : undefined} />
 {/snippet}
 {#snippet leftOut()}
   {#if out.length}
@@ -369,6 +372,7 @@
     <p class="honest">{play_?.music ? 'A quick sketch. The full edit mixes the music.' : 'A quick sketch without music.'}{#if approval}{' '}{approval.state === 'approved' ? 'The full edit follows the parts you approved.' : 'The full edit follows these parts once you approve them.'}{/if} <button class="link" onclick={() => app.go({ view: 'run' })}>Go to the full edit</button>{#if shell.phone && !readOnly && !b.busy}&nbsp;or <button class="link" onclick={make}>make the storyboard again</button>{/if}</p>
   </div>
 {/if}
+{#if finding && b.now?.parts.some((p) => p.id === finding)}{#key finding}<FindFootage {b} id={finding} onclose={() => (finding = null)} />{/key}{/if}
 
 <style>
   .centre { flex: 1; display: grid; place-items: center; min-height: 0; padding: var(--s-8); }

@@ -38,10 +38,12 @@ from .. import hidden as hidden_mod
 from .. import projects
 from ..bigtype import draw as type_draw
 from ..contract import RushesError, envelope
+from ..footage import find as footage_find
 from ..profiles import ProfileError, ProfileNotFound
 from ..setkeys import is_safe_set_key
 from ..util import jload, log, open_shared
 from . import asked as asked_mod
+from . import footage as footage_mod
 from . import guard, home, spec
 from . import history as history_mod
 from . import live_plan as live_mod
@@ -325,6 +327,8 @@ def build_app(cfg: Config) -> Starlette:
     cfg.runs = runs
     heavy = anyio.Semaphore(HEAVY_JOBS)  # ffmpeg work on GET (before / after, peaks): never more than this at once
     sockets: dict[Path, int] = {}  # open event sockets per run folder
+    looks = anyio.Semaphore(4)  # small pictures of search results at a time: what the libraries ask for
+    finder = footage_mod.Finder()
     boards, makers = story_mod.Boards(), story_mod.Makers(root)
     plans, pickup = live_mod.Plans(), pickup_mod.PickUp(runs)
 
@@ -1436,6 +1440,57 @@ def build_app(cfg: Config) -> Starlette:
         if body.get("stop") is True:
             return _ok("storyboard make", {"making": makers.stop(take, prof)})
         return _ok("storyboard make", {"making": await anyio.to_thread.run_sync(makers.start, take, prof, profile_flags())}, 202)
+
+    @handle("footage list")
+    async def footage_ep(request: Request) -> Response:
+        """What the panel shows before anybody is asked, and how far a file on its way is."""
+        prof = profile_of(request.query_params.get("profile"))
+        t, run = run_dir(request.path_params["take"], prof)
+        part = request.query_params.get("part") or ""
+        return _ok("footage list", await anyio.to_thread.run_sync(finder.view, t, run, prof, profile_dirs(), part))
+
+    @handle("footage find")
+    async def footage_find_ep(request: Request) -> Response:
+        body = await _small_body(request)
+        prof = profile_of(body.get("profile"))
+        t, run = run_dir(request.path_params["take"], prof)
+        return _ok("footage find", await anyio.to_thread.run_sync(finder.find, t, run, prof, profile_dirs(), body))
+
+    @handle("footage use")
+    async def footage_get_ep(request: Request) -> Response:
+        body = await _small_body(request)
+        prof = profile_of(body.get("profile"))
+        t, run = run_dir(request.path_params["take"], prof)
+        return _ok("footage use", await anyio.to_thread.run_sync(finder.get, t, run, prof, profile_dirs(), body), 202)
+
+    @handle("serve media")
+    async def found_ep(request: Request) -> Response:
+        """The small picture or the preview of a search result, by its id. The browser never asks a library itself."""
+        prof = profile_of(request.query_params.get("profile"))
+        t, run = run_dir(request.path_params["take"], prof)
+        key, what = (
+            request.path_params["id"],
+            {"picture.jpg": "picture", "preview.mp4": "preview"}.get(request.path_params["what"]),
+        )
+        missing = ("there is no preview of this one", "look at it on its own page")
+        if what is None:
+            raise _NotFound(*missing, plain=True)
+        try:
+            async with looks:
+                rel = await anyio.to_thread.run_sync(footage_find.look, t, run, key, what)
+        except (RushesError, OSError):
+            raise _NotFound(*missing, plain=True) from None
+        kind = "image/jpeg" if what == "picture" else "video/mp4"
+        return _send_beneath(t, rel, missing, {"Cache-Control": "private, max-age=3600"}, kind)
+
+    @handle("project private")
+    async def project_private_ep(request: Request) -> Response:
+        body = await _small_body(request)
+        prof = profile_of(body.get("profile"))
+        t, _ = run_dir(request.path_params["take"], prof)
+        if not isinstance(body.get("private"), bool):
+            raise RushesError("usage", "private must be true or false", fix='send {"profile": "...", "private": true}')
+        return _ok("project private", await anyio.to_thread.run_sync(projects.set_private, t, prof, body["private"]))
 
     @handle("storyboard approve")
     async def storyboard_approve_ep(request: Request) -> Response:
@@ -2723,6 +2778,11 @@ def build_app(cfg: Config) -> Starlette:
         Route("/api/takes/{take}/edits/compare", edits_compare_ep, methods=["GET"]),
         Route("/api/takes/{take}/storyboard/make", storyboard_make_ep, methods=["POST"]),
         Route("/api/takes/{take}/storyboard/approve", storyboard_approve_ep, methods=["POST"]),
+        Route("/api/takes/{take}/footage", footage_ep, methods=["GET"]),
+        Route("/api/takes/{take}/footage/find", footage_find_ep, methods=["POST"]),
+        Route("/api/takes/{take}/footage/get", footage_get_ep, methods=["POST"]),
+        Route("/api/takes/{take}/private", project_private_ep, methods=["POST"]),
+        Route("/media/{take}/@found/{id}/{what}", found_ep, methods=["GET"]),
         Route("/api/takes/{take}/data/{name}", data_ep),
         # before /media/{take}/{profile}/...: "source" in the profile place is the take's own files
         Route("/media/{take}/source/{name}", source_ep, methods=["GET", "HEAD"]),
@@ -2807,6 +2867,7 @@ def build_app(cfg: Config) -> Starlette:
         keeper.stop()
         lease.release_all_of(lease.STUDIO)
         makers.shutdown()
+        finder.shutdown()
         runs.shutdown()  # no orphan run keeps a folder locked after the server stops
 
     app = Starlette(routes=routes, lifespan=lifespan)

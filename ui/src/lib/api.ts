@@ -80,6 +80,7 @@ import type {
 import type { Operation } from './editLog';
 import type { BoardAnswer, Making } from './storyboard';
 import type { ThreadSay } from './thread';
+import type { Coming, FootageKind, FootagePanel, FoundList } from './footage';
 import type { Imports } from './imports';
 import { CHUNK, resumeUpload } from './upload';
 import type { DoctorAnswer } from './doctor';
@@ -227,6 +228,7 @@ export class Client {
       storyboard: caps.storyboard === true,
       storyboard_approval: caps.storyboard_approval === true,
       live_edit: caps.live_edit === true,
+      footage: caps.footage === true,
       hub: caps.hub === true,
     };
   }
@@ -544,6 +546,14 @@ export class Client {
   storyboardMake(take: string, profile: string, stop = false): Promise<{ making: Making | null }> { return this.post(`api/takes/${enc(take)}/storyboard/make`, { profile, ...(stop ? { stop } : {}) }); }
   /** Approve exactly the version the page shows (`approval.seen`), or take the approval back. */
   storyboardApprove(take: string, profile: string, seen: string | null): Promise<{ approved: boolean }> { return this.post(`api/takes/${enc(take)}/storyboard/approve`, { profile, ...(seen === null ? { withdraw: true } : { seen }) }); }
+  // ---- free footage (#1100). The server asks the libraries; the page never does.
+  footage(take: string, profile: string, part: string): Promise<FootagePanel> { return this.get(`api/takes/${enc(take)}/footage`, { profile, part }); }
+  footageFind(take: string, profile: string, words: string, kind: FootageKind): Promise<FoundList> { return this.post(`api/takes/${enc(take)}/footage/find`, { profile, words, kind }); }
+  /** Bring a result into the project; pressed twice it is the same one. */
+  footageGet(take: string, profile: string, part: string, id: string, words: string): Promise<{ coming: Coming | null }> { return this.post(`api/takes/${enc(take)}/footage/get`, { profile, part, id, words }); }
+  footageStop(take: string, profile: string): Promise<{ coming: Coming | null }> { return this.post(`api/takes/${enc(take)}/footage/get`, { profile, stop: true }); }
+  footageLook(take: string, profile: string, id: string, what: 'picture.jpg' | 'preview.mp4'): string { return this.url(`media/${enc(take)}/@found/${id}/${what}`, { profile }, true); }
+  setPrivate(take: string, profile: string, on: boolean): Promise<{ private: boolean }> { return this.post(`api/takes/${enc(take)}/private`, { profile, private: on }); }
   /** A light copy, the voice or a still of a recording. */
   music(take: string, profile: string, mood: string): string { return this.url(`media/${enc(take)}/@music/${enc(mood)}`, { profile }, true); }
   typeFont(take: string, pair: string, level: 'small' | 'big'): string { return this.url(`media/${enc(take)}/@type/${enc(pair)}/${level}`, {}, true); }

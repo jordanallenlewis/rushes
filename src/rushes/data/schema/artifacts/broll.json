@@ -269,6 +269,22 @@
         "additionalProperties": false
       }
     },
+    "sources": {
+      "type": "object",
+      "description": "Where the pictures of others in the spans are from, by insert (rushes.footage): what the source file beside each says. null: a found picture without a source that fits it",
+      "additionalProperties": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "required": [
+          "title",
+          "maker",
+          "page",
+          "licence"
+        ]
+      }
+    },
     "dropped": {
       "type": "array",
       "items": {

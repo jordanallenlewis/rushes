@@ -28,6 +28,7 @@ from .. import edit_log, origin, procs
 from ..cache import atomic_write, read_text_shared, rush_hashes
 from ..contract import RushesError
 from ..decision_id import rev_of
+from ..footage import sources
 from ..storyboard import approve, drawn, edits, films, large_type, read, strategy
 from ..util import log, now
 from . import guard
@@ -39,6 +40,7 @@ STILL_WIDTH = 480
 KEEP_BOARDS = 40
 OPS_MOST = 20
 SAY_MOST = 200
+FOUND_PIECES = 60  # half an hour of a found film
 NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 
@@ -115,7 +117,8 @@ class Boards:
     def files(self, take: Path, prof: str) -> dict[str, dict]:
         """File name -> ``{key, kind, width, height, fps, duration, light: [bool], voice, words}`` for every recording that
         was looked at, and the profile's own clips that have a light copy."""
-        found = read.material(take)
+        brought = sources.files(take)
+        found = [*read.material(take), *brought]
         rushes = take / "_rushes"
         keys = {}
         if found and (rushes / read.LOOK_DIR).is_dir():
@@ -133,6 +136,8 @@ class Boards:
                 "fps": read.copy_fps(row["fps"]) if row.get("fps") else None, "voice": (folder / "voice24.wav").is_file(),
                 "light": [(folder / "light" / f"{k:03d}.json").is_file() for k in range(pieces)],
             }  # fmt: skip
+            if any(p.name == name for p in brought):
+                out[name]["found"] = True  # footage of a public library (rushes.footage)
         return out
 
     @staticmethod
@@ -156,7 +161,10 @@ class Boards:
 
     def prepare(self, take: Path, run: Path, prof: str, dirs: list[str], doc: dict, files: dict[str, dict]) -> None:
         """Light copies of the clips the board takes from the profile's own folder, made once in the background."""
-        wanted = {s["file"] for b in doc["beats"] for s in _shown(b["seen"]) if s.get("file")} - set(files)
+        shows = [s for b in doc["beats"] for s in _shown(b["seen"]) if s.get("file")]
+        wanted = {s["file"] for s in shows} - set(files)
+        # any second of a found clip can be shown, so its light copies are made as they are needed
+        wanted |= {s["file"] for s in shows if (f := files.get(s["file"])) and f.get("found") and not all(_ready(f, s))}
         spot = (str(take), prof)
         if not wanted:
             return
@@ -171,11 +179,20 @@ class Boards:
         from ..profiles import load  # noqa: PLC0415
         from ..stages.ingest import library_videos  # noqa: PLC0415
 
+        done: set[str] = set()
         try:
             ctx = Ctx(take=take, outdir=run / "work" / "storyboard", profile=load(prof, dirs))
             rushes = take / "_rushes"
-            for p in library_videos(ctx):
+            for p in sources.files(take):
                 if p.name not in wanted:
+                    continue
+                row = read.look_at_file(p, take, rushes / "hashes.json", rushes / read.LOOK_DIR)
+                if row["kind"] == "video":
+                    for piece in read.pieces_of(row)[:FOUND_PIECES]:
+                        read.light_copy(row, piece, 2)
+                done.add(p.name)
+            for p in library_videos(ctx):
+                if p.name not in wanted - done:
                     continue
                 row = read.look_at_file(p, take, rushes / "hashes.json", rushes / read.LOOK_DIR)
                 if row["kind"] != "video":
@@ -186,8 +203,15 @@ class Boards:
             log(f"storyboard: the profile's own clips could not be prepared ({type(e).__name__}: {e})")
         finally:
             # it stays "busy" when a clip is missing: asking again with every poll would not bring it back
-            if wanted <= set(self._library.get((str(take), prof), {})):
+            if wanted <= done | set(self._library.get((str(take), prof), {})):
                 self._busy.discard((str(take), prof))
+
+
+def _ready(file: dict, seen: dict) -> list[bool]:
+    """Whether the light copies of the seconds that are shown are there."""
+    a = float(seen.get("from") or 0.0)
+    b = a + max(0.1, float(seen.get("hold") or 0.0))
+    return [x for k, x in enumerate(file["light"][:FOUND_PIECES]) if k * read.PIECE_S < b and (k + 1) * read.PIECE_S > a]
 
 
 def _shown(seen: dict) -> list[dict]:
@@ -360,7 +384,7 @@ def still(take: Path, key: str, at: float) -> bytes:
         row = json.loads(f.read(1 << 20))
     guard.confine(take, rel)
     if row["kind"] == "still":
-        src = next((p for p in read.material(take) if p.name == row["name"]), None)
+        src = next((p for p in [*read.material(take), *sources.files(take)] if p.name == row["name"]), None)
         if src is None or src.is_symlink():
             raise guard.Refused(key)
         cmd = ["-i", str(src)]

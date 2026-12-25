@@ -79,6 +79,8 @@ export interface Capabilities {
   storyboard_approval?: boolean;
   /** GET .../live: the planned edit plays before it is rendered, and a run picks up what is changed meanwhile (#1050). */
   live_edit?: boolean;
+  /** Find free footage for a part of the storyboard (#1100). */
+  footage?: boolean;
   /** /api/hub and below: shared styles from the internet (#826, #827). */
   hub?: boolean;
 }

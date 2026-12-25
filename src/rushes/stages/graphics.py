@@ -1198,39 +1198,57 @@ def _credit(ctx: Ctx, cards: list[dict]) -> dict | None:
     """Draw the ``graphics.credit`` line and register it over every interval credited footage is on screen (or the
     whole video, ``when = "always"``), at the right of the top or bottom title-safe edge, clear of the caption band
     (`caption_band.clear_of`) and of the boxes of other overlays shown meanwhile (it takes the left side, else that
-    interval is skipped with the reason, and qa's ``credit_shown`` gate fails). None without a credit text."""
+    interval is skipped with the reason, and qa's ``credit_shown`` gate fails). Footage of a public library shows a line
+    of its own over its span (``graphics.credit.found``). None with nothing to credit."""
     from .broll import load_spans  # noqa: PLC0415
 
     cfg = CR.config(ctx.p("graphics.credit", {}))
-    if not cfg["text"]:
+    bdoc = _read(ctx, "broll", {}) or {}
+    spans = load_spans(ctx)
+    own = CR.found(spans, bdoc.get("sources") or {}) if cfg["found"] else []
+    if not cfg["text"] and not own:
         return None
     edl = read_artifact(ctx.w("edl.json"), "edl")
     fps, runtime = output_fps(edl), float(edl["runtime"])
-    W, H = int(ctx.p("render.width")), int(ctx.p("render.height"))
-    bdoc = _read(ctx, "broll", {}) or {}
-    spans = load_spans(ctx)
-    if cfg["when"] == "always":
-        plan: list[CR.Interval] = [(0.0, runtime, ("always",))] if runtime > 0 else []
+    H = int(ctx.p("render.height"))
+    plan: list[CR.Interval] = []
+    if not cfg["text"]:
+        pass
+    elif cfg["when"] == "always":
+        plan = [(0.0, runtime, ("always",))] if runtime > 0 else []
     else:
         plan = CR.needed(spans, bdoc.get("inserts") or {}, runtime, bool(cfg["main"]), gap=1.5 / fps)
     px = CR.text_size(float(cfg["size"]), H)
     rec: dict[str, Any] = {k: cfg[k] for k in ("text", "place", "when", "main")} | {"text_px": px, "shown": [], "skipped": []}
-    if not plan:
+    if own:
+        rec["found"] = [{"insert": name, "text": text} for _, _, name, text in own]
+    if not plan and not own:
         rec["reason"] = "no credited footage on screen (no insert with credit = true, graphics.credit.main = false)"
         log(f"graphics: credit: {rec['reason']}")
         return rec
-    w, h = CR.measure(cfg["text"], px)
+    if plan:
+        _credit_line(ctx, cards, rec, cfg["text"], "credit.png", plan)
+    for k, (a, b, name, text) in enumerate(own):
+        _credit_line(ctx, cards, rec, text, f"credit-found-{k:02d}.png", [(a, b, (name,))])
+    log(f"graphics: credit shown over {len(rec['shown'])} interval(s), {len(rec['skipped'])} skipped")
+    return rec
+
+
+def _credit_line(ctx: Ctx, cards: list[dict], rec: dict, text: str, name: str, plan: list[CR.Interval]) -> None:
+    """Draw one credit line and register it over its intervals; where it shows and where it cannot goes into ``rec``."""
+    W, H, px = int(ctx.p("render.width")), int(ctx.p("render.height")), rec["text_px"]
+    w, h = CR.measure(text, px)
     if w > W * (1 - 2 * MARGIN_X) or h > H * MARGIN_Y * 2:
         why = f"the credit line is {w} px wide at {px} px, wider than the title-safe width; shorten graphics.credit.text"
-        rec["skipped"] = [{"t0": round(a, 3), "t1": round(b, 3), "reason": why} for a, b, _ in plan]
+        rec["skipped"] += [{"t0": round(a, 3), "t1": round(b, 3), "reason": why} for a, b, _ in plan]
         log(f"WARNING: graphics: {why}")
         ctx.events.notice("warning", f"graphics: credit not shown: {why}", fix="shorten graphics.credit.text")
-        return rec
-    clip = ctx.w(DIR) / "credit.png"
-    CR.draw(cfg["text"], px, clip)
+        return
+    clip = ctx.w(DIR) / name
+    CR.draw(text, px, clip)
     band = reserved(ctx, "graphics")
-    vert = str(cfg["place"])
-    for i, (a, b, src) in enumerate(plan):
+    vert = str(rec["place"])
+    for i, (a, b, src) in enumerate(plan, len(rec["shown"]) + len(rec["skipped"])):
         others = _overlay_boxes(ctx, a, b) + [
             tuple(c["box"][k] for k in ("x", "y", "w", "h")) for c in cards if c["out0"] < b and a < c["out1"]
         ]
@@ -1252,9 +1270,7 @@ def _credit(ctx: Ctx, cards: list[dict]) -> dict | None:
         overlays.register(ctx, oid, CR.KIND, a, b, box, clip, CR.Z, text_px=px, reason=f"credit: {', '.join(src)}")
         bx = {"x": box[0], "y": box[1], "w": box[2], "h": box[3]}
         rec["shown"].append({"id": oid, "out0": round(a, 6), "out1": round(b, 6), "sources": list(src), "box": bx})
-    rec["clip"] = str(clip)
-    log(f"graphics: credit shown over {len(rec['shown'])} interval(s), {len(rec['skipped'])} skipped")
-    return rec
+    rec.setdefault("clip", str(clip))
 
 
 def _asked(cue: dict) -> dict:

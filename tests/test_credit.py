@@ -156,3 +156,79 @@ def test_a_credit_line_does_not_hide_the_chapter_label():
 def test_the_drawn_line_matches_its_measure(tmp_path, size):
     w, h = CR.draw("Footage: NASA", size, tmp_path / "c.png")
     assert (w, h) == CR.measure("Footage: NASA", size) == Image.open(tmp_path / "c.png").size
+
+
+# ------------------------------------------------------------------------------------------------- footage of a library
+def _sources(ctx) -> dict:  # noqa: ANN001
+    from rushes.footage.terms import of, public_domain
+
+    doc = {"title": "A walk", "maker": "Jane Doe", "page": "https://example.org/walk", "sha256": "0" * 64}
+    got = {"walk.mkv": {**doc, "licence": of("CC BY 4.0")[0]}, "free.mkv": {**doc, "licence": public_domain()}, "lost.mkv": None}
+    broll = read_artifact(ctx.w("broll.json"), "broll")
+    write_artifact(ctx.w("broll.json"), "broll", {**broll, "sources": got})
+    return got
+
+
+def test_found_footage_shows_its_maker_where_the_profile_wants_that(ctx_factory):
+    spans = [_span("walk.mkv", 2.0, 6.0), _span("free.mkv", 8.0, 10.0)]
+    ctx = _ctx(ctx_factory, runtime=20.0, **{"graphics.credit": {"found": True}}, **CAPTION_KEYS)
+    _broll(ctx, spans, set())
+    _sources(ctx)
+    rec = _run(ctx)["credit"]
+    assert rec["found"] == [{"insert": "walk.mkv", "text": "Jane Doe, CC BY 4.0"}]
+    assert [(s["out0"], s["out1"], s["sources"]) for s in rec["shown"]] == [(2.0, 6.0, ["walk.mkv"])]
+    assert _gate(ctx).gates["credit_shown"] is True
+    ctx.w("overlays/graphics.json").unlink()  # the lines are gone
+    assert _gate(ctx).gates["credit_shown"] is False
+
+
+def test_found_footage_shows_no_line_unless_asked(ctx_factory):
+    ctx = _ctx(ctx_factory, runtime=20.0)
+    _broll(ctx, [_span("walk.mkv", 2.0, 6.0)], set())
+    _sources(ctx)
+    assert "credit" not in _run(ctx) and "credit_shown" not in _gate(ctx).gates
+
+
+def test_the_description_names_whom_the_terms_ask_to_name(ctx_factory):
+    from rushes.stages import package
+
+    ctx = _ctx(ctx_factory, runtime=20.0)
+    _broll(ctx, [_span("walk.mkv", 2.0, 6.0)], set())
+    assert package.found_credits(ctx) == "" and ctx.w("broll.json") not in package._inputs(ctx)
+    _sources(ctx)
+    text = package.found_credits(ctx)
+    assert text.startswith("Footage\n“A walk” by Jane Doe, CC BY 4.0") and text.count("\n") == 1
+    assert ctx.w("broll.json") in package._inputs(ctx)
+
+
+def test_the_final_check_names_pictures_without_a_source(ctx_factory):
+    from rushes.stages import qa
+
+    def check(ctx):  # noqa: ANN001, ANN202
+        r = qa.QARun(ctx=ctx, Q={}, master=Path("master.mp4"), probe={})
+        qa.picture_sources_gate(r)
+        return r
+
+    ctx = _ctx(ctx_factory, runtime=20.0)
+    _broll(ctx, [_span("walk.mkv", 2.0, 6.0), _span("lost.mkv", 7.0, 9.0), _span("mine.mp4", 10.0, 12.0)], set())
+    r = check(ctx)
+    assert "picture_sources" not in r.gates and "mine.mp4" in r.notices[0]
+    _sources(ctx)
+    r = check(ctx)
+    assert r.gates["picture_sources"] is False and r.info["picture_sources"]["lost"] == ["lost.mkv"]
+    assert r.info["picture_sources"]["unknown"] == ["lost.mkv", "mine.mp4"] and "lost" not in r.notices[0]
+    _broll(ctx, [_span("walk.mkv", 2.0, 6.0)], set())
+    _sources(ctx)
+    r = check(ctx)
+    assert r.gates["picture_sources"] is True and not r.notices
+    _broll(ctx, [], set())
+    assert not check(ctx).info
+
+
+def test_the_final_check_reads_a_credit_line_at_any_moment(tmp_path):
+    """A credit line is one still picture: there is no later second in it to look for."""
+    from rushes.stages.qa import _overlay_frame
+
+    size = CR.draw(TEXT, 30, tmp_path / "credit.png")
+    first, later = (_overlay_frame(tmp_path / "credit.png", n, 30.0) for n in (0, 90))
+    assert (first.shape[1], first.shape[0]) == size and (first == later).all()

@@ -899,6 +899,14 @@ GATE_HELP: dict[str, GateHelp] = {
         '"top"; re-run from graphics.',
         rerun_from="graphics",
     ),
+    "picture_sources": GateHelp(
+        "Nobody knows where a found picture is from.",
+        None,
+        "A picture from the project's found folder is in the video, and the source file beside it is missing, damaged or belongs "
+        "to another file; qa.json info.picture_sources.lost names it. Without a source nobody can say what its terms are.",
+        "Find the picture again on its part of the storyboard (rushes footage use), or show another one; footage of your own belongs in the project folder or in broll.library.",
+        rerun_from="broll",
+    ),
     "phrase_cards": GateHelp(
         "A spoken-phrase card breaks the phrase-card rules.",
         "graphics.phrase_cards",

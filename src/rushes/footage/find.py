@@ -1,0 +1,281 @@
+"""Find footage for a part of the storyboard, look at it, and put it in (#1100): what the page, ``rushes footage`` and
+agents call.
+
+The internet is asked by ``find`` (the words go out), by ``look`` and ``get`` (a file one of the answers named), and by
+nothing else. Every address comes from an answer Rushes kept itself (``_rushes/.found``), never from a caller.
+
+Invariants:
+- A private project asks nobody. Test: tests/test_footage_find.py::test_a_private_project_asks_nobody
+- Words that hold a secret or private data are not sent. Test: tests/test_footage_find.py::test_private_words_stay_here
+- One library that does not answer spoils nothing. Test: tests/test_footage_find.py::test_one_library_may_fail
+- Suggesting words asks nobody. Test: tests/test_footage_find.py::test_suggesting_words_asks_nobody
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from collections import Counter
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import Any
+
+from .. import projects
+from ..cache import atomic_write, read_text_shared
+from ..contract import RushesError
+from ..phrases import is_adverb, is_function, stem
+from . import fetch, libraries, net, sources, stretch
+
+SCRATCH = "_rushes/.found"
+WORDS_MOST, WORDS_CHARS = 8, 80
+KEEP = 400  # answers kept to look at again
+ID = re.compile(r"[0-9a-f]{16}")
+LOOKS = {"picture": "picture.jpg", "preview": "preview.mp4"}
+
+
+COUNTS = frozenset(
+    "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen "
+    "nineteen twenty thirty forty fifty sixty seventy eighty ninety hundred thousand million billion first second third".split()
+)
+
+
+def scratch(take: Path) -> Path:
+    return Path(take) / SCRATCH
+
+
+# -------------------------------------------------------------------------------------------------------------- the words
+NAMING = frozenset("a an the this that these those my your our his her its their of in on at from with into over under".split())
+
+
+def _content(text: str) -> list[tuple[int, str]]:
+    words = re.findall(r"[^\W\d_]+(?:['’-][^\W\d_]+)*", text)
+    return [
+        (i, w) for i, w in enumerate(words) if len(w) > 2 and w.lower() not in COUNTS and not is_function(w) and not is_adverb(w)
+    ]
+
+
+def suggest_words(text: str, everything: str = "") -> str:
+    """One to three words of ``text`` to search with: neighbours that carry meaning, what the video is about first."""
+    own = _content(text)
+    if not own:
+        return ""
+    often = Counter(stem(w) for _, w in _content(everything or text))
+    weight = lambda w: min(4, often[stem(w)]) + min(len(w), 9) / 6  # noqa: E731
+    before = [""] + [w.lower() for w in re.findall(r"[^\W\d_]+(?:['’-][^\W\d_]+)*", text)]
+    runs: list[list[tuple[int, str]]] = [[own[0]]]
+    for a, b in zip(own, own[1:]):
+        if b[0] == a[0] + 1:
+            runs[-1].append(b)
+        else:
+            runs.append([b])
+    best: tuple[float, list[str]] = (0.0, [])
+    for run in runs:
+        for n in (1, 2, 3):
+            for k in range(len(run) - n + 1):
+                span = [w for _, w in run[k : k + n]]
+                score = sum(map(weight, span)) / n + (0.0, 1.2, 0.9)[n - 1]
+                score += 1.5 if before[run[k][0]] in NAMING else 0.0  # a thing is named after these, not a deed
+                best = max(best, (score, span), key=lambda x: x[0])
+    return " ".join(w.lower() if not w.isupper() else w for w in best[1])
+
+
+def _table(take: Path, run: Path, prof: Any) -> Any:
+    from ..storyboard.steer import Table  # noqa: PLC0415
+
+    return Table(take, run, prof)
+
+
+def words_for(take: Path, run: Path, prof: Any, part: Any) -> dict[str, Any]:
+    """The words to search with for a part, before anybody is asked."""
+    t = _table(take, run, prof)
+    row = t.part(part)
+    beat = t.beats[row["id"]]
+    seen, heard = beat.get("seen") or {}, beat["heard"]["text"]
+    everything = " ".join(b["heard"]["text"] for b in t.beats.values())
+    wish = str(seen.get("say") or "") if seen.get("kind") == "missing" else ""
+    words = suggest_words(wish) or suggest_words(heard, everything)
+    return {"part": row["id"], "n": row["n"], "seconds": row["s"], "words": words, "text": heard}
+
+
+def clean_words(words: str, prof: Any) -> str:
+    """The words as they are sent: letters, digits and spaces only, so that none is a command to a library."""
+    from ..detect import scan_text  # noqa: PLC0415
+
+    private = prof.get("scan.words") if prof is not None else None
+    if scan_text(str(words), True, True, private):
+        raise RushesError("usage", "These words look private. They were not sent.", fix="search with other words")
+    text = " ".join(re.sub(r"[^\w\s'’-]|_", " ", str(words)).split())
+    text = " ".join(w for w in (x.strip("-'’") for x in text.split()) if w)
+    if not text:
+        raise RushesError("usage", "There are no words to search with.", fix="type one to three words")
+    if len(text) > WORDS_CHARS or len(text.split()) > WORDS_MOST:
+        raise RushesError("usage", "These are too many words.", fix="one to three words find the most")
+    return text
+
+
+# ------------------------------------------------------------------------------------------------------------- asking them
+def refuse_private(run: Path) -> None:
+    if projects.is_private(run):
+        raise RushesError(
+            "usage", "This project is private. Rushes asks nobody on the internet for it.", fix="take the private mark off first"
+        )
+
+
+def id_of(library: str, key: str) -> str:
+    return hashlib.sha256(f"{library}\n{key}".encode()).hexdigest()[:16]
+
+
+def _keep(take: Path, found: libraries.Found) -> dict[str, Any]:
+    row = {"id": id_of(found.library, found.key), **vars(found)}
+    folder = scratch(take) / "answers"
+    with atomic_write(folder / f"{row['id']}.json") as tmp:
+        tmp.write_text(json.dumps(row, ensure_ascii=False), encoding="utf-8")
+    return row
+
+
+def _prune(take: Path) -> None:
+    old = sorted((scratch(take) / "answers").glob("*.json"), key=lambda p: p.stat().st_mtime)[:-KEEP]
+    import shutil  # noqa: PLC0415
+
+    for p in old:
+        p.unlink(missing_ok=True)
+        shutil.rmtree(scratch(take) / "looks" / p.stem, ignore_errors=True)
+
+
+def kept(take: Path, key: str) -> dict[str, Any]:
+    """An answer of an earlier search."""
+    if ID.fullmatch(str(key)):
+        try:
+            return json.loads(read_text_shared(scratch(take) / "answers" / f"{key}.json"))
+        except (OSError, ValueError):
+            pass
+    raise RushesError("usage", "This picture is not among the results.", fix="search again")
+
+
+def shown(take: Path, row: dict[str, Any], here: dict[tuple[str, str], str]) -> dict[str, Any]:
+    """A result as the page and a program see it."""
+    lib = libraries.of(row["library"])
+    return {
+        **{k: row[k] for k in ("id", "kind", "title", "page", "maker", "terms", "seconds", "width", "height", "bytes", "people")},
+        "library": lib.name, "picture": bool(row["picture"]), "preview": bool(row["preview"]),
+        "file": here.get((row["library"], row["key"])),
+    }  # fmt: skip
+
+
+def asked() -> list[dict[str, str]]:
+    return [{"id": x.id, "name": x.name, "site": x.site} for x in libraries.LIBRARIES]
+
+
+def find(take: Path, run: Path, prof: Any, words: str, kind: str = libraries.VIDEO, *, get: Any = None) -> dict[str, Any]:
+    """Ask every library for ``words``. ``get(url, hosts)``: how an address is read (tests hand in their own)."""
+    refuse_private(run)
+    if kind not in (libraries.VIDEO, libraries.PHOTO):
+        raise RushesError("usage", f"{kind!r} is not a kind of footage", fix="video or photo")
+    text, ask = clean_words(words, prof), get or net.read_json
+    to = [x for x in libraries.LIBRARIES if kind in x.kinds]
+
+    def one(lib: libraries.Library) -> tuple[libraries.Answer | None, str]:
+        try:
+            return lib.search(text, kind, lambda url: ask(url, lib.hosts)), ""
+        except net.Refused as e:
+            return None, e.message.replace("The library", lib.name, 1)
+        except (KeyError, TypeError, ValueError, IndexError, AttributeError):
+            return None, f"{lib.name} gave an answer Rushes cannot read."
+
+    with ThreadPoolExecutor(len(to)) as pool:
+        got = list(pool.map(one, to))
+    left: Counter[str] = Counter()
+    lists = []
+    for answer, _ in got:
+        if answer is not None:
+            left.update(answer.left_out)
+            lists.append(answer.found)
+    turns = [x[k] for k in range(max(map(len, lists), default=0)) for x in lists if k < len(x)]  # one of each in turn
+    here = {
+        (d["library"], d["key"]): p.name for p in sources.files(take) if (d := sources.read(p)) and "library" in d and "key" in d
+    }
+    rows = [shown(take, _keep(take, f), here) for f in turns]
+    _prune(take)
+    return {
+        "words": text, "kind": kind, "asked": [x.name for x in to], "results": rows, "left_out": dict(left),
+        "problems": [why for _, why in got if why],
+    }  # fmt: skip
+
+
+def look(take: Path, run: Path, key: str, what: str) -> str:
+    """The small picture or the preview of a result, as a path below the take."""
+    row, name = kept(take, key), LOOKS[what]
+    rel = f"{SCRATCH}/looks/{key}/{name}"
+    if not (Path(take) / rel).is_file():
+        refuse_private(run)
+        fetch.look(row, libraries.of(row["library"]), what, Path(take) / rel)
+    return rel
+
+
+def _said(take: Path, row: dict[str, Any], lib: libraries.Library) -> list[tuple[float, float, str]]:
+    """The library's captions of a clip, kept beside its other looks; none is no trouble."""
+    p = scratch(take) / "looks" / row["id"] / "captions.txt"
+    if not p.is_file():
+        if not row["captions"]:
+            return []
+        try:
+            text = net.read(row["captions"], lib.hosts, most=2 << 20).decode("utf-8", errors="replace")
+        except net.Refused:
+            return []
+        with atomic_write(p) as tmp:
+            tmp.write_text(text, encoding="utf-8")
+    return stretch.captions(p.read_text(encoding="utf-8", errors="replace"))
+
+
+def get(
+    take: Path, run: Path, prof: Any, key: str, part: Any = None, words: str = "", *, tell: net.Progress | None = None,
+    stop: Callable[[], bool] | None = None,
+) -> dict[str, Any]:  # fmt: skip
+    """Bring a result into the project and say which seconds of it fit the part: ``{file, kind, stretches, source, ...}``."""
+    row = kept(take, key)
+    lib = libraries.of(row["library"])
+    there = fetch.there(take, row)
+    if there is None:
+        refuse_private(run)
+    about = words_for(take, run, prof, part) if part is not None else {"seconds": 6.0, "words": "", "text": ""}
+    path, doc = there or fetch.bring(take, row, lib, scratch(take), tell=tell, stop=stop)
+    out = {
+        "id": key, "file": path.name, "kind": "still" if row["kind"] == libraries.PHOTO else "clip", "seconds": doc.get("seconds"),
+        "width": doc["width"], "height": doc["height"], "stretches": [], "source": source_of(doc),
+    }  # fmt: skip
+    if out["kind"] == "clip":
+        said = [] if projects.is_private(run) else _said(take, row, lib)
+        meant = words or about["words"]
+        out["stretches"] = stretch.suggest(path, float(doc["seconds"]), max(0.5, float(about["seconds"])), meant, said)
+    return out
+
+
+def source_of(doc: dict[str, Any]) -> dict[str, Any]:
+    keys = ("title", "maker", "page", "licence", "library_name", "got", "sha256")
+    return {k: doc.get(k) for k in keys} | {"credit": sources.line(doc) if sources.wants_credit(doc) else ""}
+
+
+def use(
+    take: Path, run: Path, prof: Any, key: str, part: Any, *, start: float | None = None, seconds: float | None = None,
+    word: str = "", tell: net.Progress | None = None,
+) -> dict[str, Any]:  # fmt: skip
+    """``get``, then the picture over the part, as one change of the storyboard that one undo takes back."""
+    from ..storyboard import steer  # noqa: PLC0415
+
+    got = get(take, run, prof, key, part, tell=tell)
+    at = got["stretches"][0]["from"] if start is None and got["stretches"] else start or 0.0
+    change: dict[str, Any] = {"do": "picture", "part": part, "file": got["file"]}
+    change |= {"from": at} if got["kind"] == "clip" else {}
+    change |= ({"seconds": seconds} if seconds else {}) | ({"word": word} if word else {})
+    return {**got, "from": at, "change": steer.change(take, run, prof, [change])}
+
+
+def listing(take: Path) -> list[dict[str, Any]]:
+    """What was found for this take, each with its source, or without one."""
+    rows = []
+    for p in sources.files(take):
+        doc = sources.known(p)
+        rows.append({"file": p.name, "known": doc is not None, "source": source_of(doc) if doc else None})
+    return rows

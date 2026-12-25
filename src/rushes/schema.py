@@ -1323,7 +1323,8 @@ SPEC: dict[str, dict[str, tuple]] = {
             "the right of that title-safe edge, the left when another overlay is there, clear of the caption band), size "
             "(font px at 1080 lines, scaled), when (with_source = while credited footage is on screen: the B-roll spans "
             "of an insert with credit = true in broll.inserts, and with main = true the main source whenever a screen "
-            'span does not hide it; always = the whole video), e.g. { text = "Footage: NASA. NASA does not endorse '
+            "span does not hide it; always = the whole video), found (footage of a public library whose terms ask for "
+            'credit shows its own maker and terms; the description names them anyway), e.g. { text = "Footage: NASA. NASA does not endorse '
             "this video.\" }. Needs graphics.enabled; qa's credit_shown gate fails when credited footage shows without it.",
             {
                 "additionalProperties": False,
@@ -1333,6 +1334,7 @@ SPEC: dict[str, dict[str, tuple]] = {
                     "size": {"type": F, "minimum": 16, "maximum": 80},
                     "when": {"type": S, "enum": ["always", "with_source"]},
                     "main": {"type": B},
+                    "found": {"type": B},
                 },
             },
         ),

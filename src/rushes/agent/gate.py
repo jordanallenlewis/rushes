@@ -130,6 +130,15 @@ def outgoing_text(env: dict, paths: tuple[str, ...] = ()) -> str:
     return text
 
 
+def _own(tool: str, env: dict) -> dict:
+    """The part of a result that can hold something of the take. What a public library says about its own pictures is not
+    that, and its file numbers would read as phone numbers."""
+    data = env.get("data")
+    if tool != "rushes_footage" or not isinstance(data, dict):
+        return env
+    return {**env, "data": {k: v for k, v in data.items() if k not in ("results", "source", "files", "id", "file")}}
+
+
 def hide_words(value: Any) -> Any:
     """``value`` with the entries of ``scan.words`` blanked (flat as in state.json, or nested as in profile show)."""
     if isinstance(value, dict):
@@ -222,7 +231,7 @@ def _take_refusal(tool: str, args: dict, env: dict) -> str | None:
         if (env.get("error") or {}).get("kind") == "profile_invalid":
             return None  # the command stopped at the same profile, before it opened the take
         raise
-    text = outgoing_text(env, (str(ctx.outdir), str(ctx.take)))
+    text = outgoing_text(_own(tool, env), (str(ctx.outdir), str(ctx.take)))
     transcripts = []
     for c in (ctx, _board(ctx)):
         work = c.outdir / "work"  # not ctx.work, which creates the folder

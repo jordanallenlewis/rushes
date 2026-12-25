@@ -1,0 +1,169 @@
+"""Find footage for a part and put it in (#1100): the calls the page, the command line and agents share."""
+
+import json
+
+import pytest
+
+pytest.importorskip("starlette")
+
+from rushes import origin, projects
+from rushes.contract import RushesError
+from rushes.footage import find, net, sources
+from rushes.profiles import load
+from rushes.storyboard import steer
+
+from .conftest import has_ffmpeg
+from .footage_fake import make_film, results, stand_in
+from .test_serve_storyboard import A, B, take  # noqa: F401 - the fixture
+
+needs_ffmpeg = pytest.mark.skipif(not has_ffmpeg(), reason="ffmpeg missing")
+
+
+@pytest.fixture
+def run(take):  # noqa: F811
+    return take / "_rushes" / "talking-head"
+
+
+@pytest.fixture
+def prof():
+    return load("talking-head")
+
+
+@pytest.mark.parametrize(
+    ("said", "words"),
+    [
+        ("And then we walked to the old harbour, where the fishing boats come in.", "fishing boats"),
+        ("The glacier has moved back two kilometres since nineteen eighty six.", "glacier"),
+        ("So, um, that's it.", ""),
+        ("", ""),
+    ],
+)
+def test_words_from_what_is_said(said, words):
+    got = find.suggest_words(said)
+    assert (words in got) if words else got == ""
+
+
+def test_suggesting_words_asks_nobody(take, run, prof, monkeypatch):  # noqa: F811
+    web = stand_in(monkeypatch)
+    got = find.words_for(take, run, prof, 1)
+    assert got["part"] == A and got["words"] and got["seconds"] > 0
+    assert find.words_for(take, run, prof, 2)["words"] in (
+        "old iron ring",
+        "harbour wall",
+    )  # the shot that is missing says what should be seen
+    assert not web.asked
+
+
+def test_a_search(take, run, prof, monkeypatch):  # noqa: F811
+    web = stand_in(monkeypatch)
+    got = find.find(take, run, prof, "  old   glacier! ")
+    assert got["words"] == "old glacier" and len(web.searches()) == 3 and not got["problems"]
+    assert [r["library"] for r in got["results"]] == ["NASA", "Wikimedia Commons", "Prelinger Archives", "Wikimedia Commons"]
+    assert got["left_out"]["its terms would bind your whole video"] == 1
+    assert not any(k in got["results"][0] for k in ("best", "sha1", "captions")) and len({r["id"] for r in got["results"]}) == 4
+    web.asked.clear()
+    assert find.find(take, run, prof, "x y", "photo")["asked"] == ["NASA", "Wikimedia Commons"]
+
+
+def test_a_private_project_asks_nobody(take, run, prof, monkeypatch):  # noqa: F811
+    web = stand_in(monkeypatch)
+    row = next(iter(results(take, run, prof).values()))
+    web.asked.clear()
+    projects.set_private(take, "talking-head", True)
+    for call in (
+        lambda: find.find(take, run, prof, "glacier"),
+        lambda: find.look(take, run, row["id"], "picture"),
+        lambda: find.get(take, run, prof, row["id"], 1),
+    ):
+        with pytest.raises(RushesError, match="private"):
+            call()
+    assert not web.asked
+    projects.rename(take, "talking-head", "Harbour")  # another change of the project keeps the mark
+    assert projects.is_private(run)
+    monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
+    with pytest.raises(RushesError, match="Only the person"):
+        projects.set_private(take, "talking-head", False)
+    monkeypatch.delenv("RUSHES_AGENT_GUARD")
+    assert not projects.set_private(take, "talking-head", False)["private"] and find.find(take, run, prof, "glacier")["results"]
+
+
+@pytest.mark.parametrize("words", ["mail me at a.person@example.com", "AKIA" + "ABCDEFGHIJKLMNOP", "project bluebird"])
+def test_private_words_stay_here(words, take, run, monkeypatch):  # noqa: F811
+    web = stand_in(monkeypatch)
+    with pytest.raises(RushesError, match="look private"):
+        find.find(take, run, {"scan.words": ["bluebird"]}, words)
+    assert not web.asked
+
+
+@pytest.mark.parametrize(("words", "say"), [("", "no words"), ("!!", "no words"), ("a " * 9, "too many"), ("x" * 90, "too many")])
+def test_words_that_cannot_be_sent(words, say, prof):
+    with pytest.raises(RushesError, match=say):
+        find.clean_words(words, prof)
+
+
+def test_words_are_no_command_to_a_library(prof):
+    assert find.clean_words('insource:/x/ "glacier" OR (a) _b', prof) == "insource x glacier OR a b"
+
+
+def test_one_library_may_fail(take, run, prof, monkeypatch):  # noqa: F811
+    web = stand_in(monkeypatch)
+    web.down = {"commons.wikimedia.org"}
+    got = find.find(take, run, prof, "glacier")
+    assert {r["library"] for r in got["results"]} == {"NASA", "Prelinger Archives"} and got["problems"] == [
+        "Wikimedia Commons is not reachable."
+    ]
+    monkeypatch.setattr(net, "read_json", lambda url, hosts: {"odd": 1})
+    got = find.find(take, run, prof, "glacier")
+    assert not got["results"] and len(got["problems"]) >= 2
+
+
+@pytest.mark.parametrize("key", ["", "0" * 16, "../../../etc/passwd", "https://example.org/x"])
+def test_only_results_can_be_brought_in(key, take, run, prof, monkeypatch):  # noqa: F811
+    web = stand_in(monkeypatch)
+    with pytest.raises(RushesError, match="not among the results"):
+        find.get(take, run, prof, key, 1)
+    assert not web.asked
+
+
+@needs_ffmpeg
+def test_a_result_is_put_in(take, run, prof, tmp_path, monkeypatch):  # noqa: F811
+    web = stand_in(monkeypatch, make_film(tmp_path / "film.mp4", 12))
+    row = results(take, run, prof)["A glacier from the air"]
+    got = find.use(take, run, prof, row["id"], 2)
+    assert got["stretches"] and got["from"] == got["stretches"][0]["from"] and "NASA" in got["source"]["credit"]
+    part = next(p for p in steer.view(take, run, prof)["parts"] if p["id"] == B)
+    assert (
+        part["pictures"][0]["file"] == got["file"]
+        and "A glacier from the air" in part["shows"]
+        and part["pictures"][0]["seconds"] > 1
+    )
+    assert find.listing(take) == [{"file": got["file"], "known": True, "source": got["source"]}]
+    n = len(web.asked)
+    again = find.use(take, run, prof, row["id"], 1, start=1.5, seconds=2)
+    assert again["file"] == got["file"] and len(web.asked) == n and again["from"] == 1.5
+    assert results(take, run, prof)["A glacier from the air"]["file"] == got["file"]
+    sources.beside(sources.files(take)[0]).unlink()
+    assert find.listing(take) == [{"file": got["file"], "known": False, "source": None}]
+
+
+@needs_ffmpeg
+def test_the_command_line(take, tmp_path, monkeypatch, capsys):  # noqa: F811
+    from rushes.cli import main
+
+    stand_in(monkeypatch, make_film(tmp_path / "film.mp4", 8))
+
+    def rushes(*args):
+        with origin.acting(origin.PERSON):
+            code = main(["footage", *args, "--json"] if args[0] != "project" else [*args, "--json"])
+        return code, json.loads(capsys.readouterr().out)
+
+    code, words = rushes("words", str(take), "--part", "2")
+    assert code == 0 and words["data"]["words"]
+    code, found = rushes("find", str(take), "--part", "2")
+    assert code == 0 and found["data"]["words"] == words["data"]["words"] and found["data"]["results"]
+    code, used = rushes("use", str(take), "--part", "2", "--id", found["data"]["results"][0]["id"], "--seconds", "2")
+    assert code == 0 and used["data"]["change"]["changed"]
+    assert rushes("list", str(take))[1]["data"]["files"][0]["file"] == used["data"]["file"]
+    assert rushes("use", str(take))[0] == 2 and rushes("words", str(take))[0] == 2
+    assert rushes("project", "private", str(take), "--profile", "talking-head")[1]["data"]["private"] is True
+    assert rushes("find", str(take), "--words", "glacier")[0] == 2

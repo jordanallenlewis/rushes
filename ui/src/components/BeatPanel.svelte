@@ -5,7 +5,7 @@
   import type { BoardSession } from '../lib/boardSession.svelte';
   import { nameOf, seconds, seenLines, step, tokens } from '../lib/storyboard';
 
-  let { b, id, head = true, onremove, onback, onmove, onstep, onfootage }: {
+  let { b, id, head = true, onremove, onback, onmove, onstep, onfootage, onfind }: {
     b: BoardSession; id: string;
     /** false: the row above says the title already (a phone). */
     head?: boolean;
@@ -13,6 +13,8 @@
     onmove: (id: string, by: -1 | 1) => void;
     onstep: (id: string, side: 'start' | 'end', by: -1 | 1) => void;
     onfootage?: () => void;
+    /** Look for free footage for this part (#1100). */
+    onfind?: (id: string) => void;
   } = $props();
   const beat = $derived(b.beats.get(id)!);
   const part = $derived(b.now!.parts.find((p) => p.id === id)!);
@@ -23,6 +25,7 @@
   const unit = $derived(said?.words.length ? 'one word' : 'half a second');
   const asks = $derived(b.doc!.questions.filter((q) => b.doc!.beats[q.beat - 1]?.id === id && part.keep));
   const can = (side: 'start' | 'end', by: number) => step(beat, said, part, side, by) !== null;
+  const chosen = $derived(Object.hasOwn(b.entries, `beats/${id}/seen`));
   let touched = $state(false);
 </script>
 
@@ -49,6 +52,10 @@
           {/each}
           {#if asks.length && onfootage}
             <p class="ask"><span>Do you have it, or can you film it?</span><button class="btn sm" onclick={onfootage}><Icon name="upload" size={14} />Add footage</button></p>
+          {/if}
+          {#if part.keep && onfind}
+            <p class="find"><button class="btn sm" onclick={() => onfind(id)}><Icon name="search" size={14} />Find footage</button>
+              {#if chosen}<button class="btn sm ghost" onclick={() => b.edit(`“${nameOf(beat)}” shows the proposed picture`, { [`beats/${id}/seen`]: undefined })}>Take it off</button>{/if}</p>
           {/if}
         </dd></div>
     {/if}
@@ -93,6 +100,7 @@
   .need { display: flex; gap: var(--s-4); }
   .need :global(svg) { flex: none; margin-top: var(--s-2); color: var(--c-warning); }
   .ask { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-4); margin-top: var(--s-2); color: var(--c-muted); font-size: var(--fs-md); }
+  .find { display: flex; flex-wrap: wrap; gap: var(--s-3); margin-top: var(--s-2); }
   .tools, .steps { display: flex; flex-direction: column; gap: var(--s-2); }
   .steps { opacity: 0; transition: opacity var(--m-fast) var(--ease); }
   .panel-body:hover .steps, .steps:focus-within, .steps.touched { opacity: 1; }

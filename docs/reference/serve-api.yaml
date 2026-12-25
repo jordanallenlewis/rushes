@@ -1873,6 +1873,81 @@ paths:
         "200": {$ref: "#/components/responses/Envelope"}
         "400": {$ref: "#/components/responses/Error"}
         "404": {$ref: "#/components/responses/Error"}
+  /api/takes/{take}/footage:
+    get:
+      tags: [serve]
+      summary: "Find footage (#1100): {private, asked: [{id, name, site}], words, seconds, coming}. Asks nobody"
+      description: |
+        words: what to search with for ?part=<id>, from what is said there. coming: the file on its way or the last one,
+        {id, part, state: coming|done|failed|stopped, got, total, error, file}; file, once done: {id, file, kind:
+        clip|still, seconds, width, height, stretches: [{from, seconds, why}], source}. The page puts it on the part with
+        POST .../storyboard/edits. capabilities.footage says this is there.
+      parameters:
+        - {$ref: "#/components/parameters/take"}
+        - {$ref: "#/components/parameters/profile"}
+        - {name: part, in: query, schema: {type: string}}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /api/takes/{take}/footage/find:
+    post:
+      tags: [serve]
+      summary: "Ask the public libraries on the internet for words: {words, kind, asked, results, left_out, problems}"
+      description: |
+        Only the words are sent. Refused (400) in a private project and for words that look private. A result is {id, kind,
+        title, page, maker, terms: {id, label, url, credit, note}, library, seconds, width, height, bytes, people, picture,
+        preview, file}; file: its name when it is in the project. left_out: why -> how many. problems: libraries that did
+        not answer.
+      parameters: [{$ref: "#/components/parameters/take"}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [words]
+              properties: {profile: {type: string}, words: {type: string}, kind: {enum: [video, photo]}}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /api/takes/{take}/footage/get:
+    post:
+      tags: [serve]
+      summary: "Bring a result into the project in the background: {coming} (202); stop: true ends it"
+      description: One per project at a time (409 for another one). The file and its source go to <take>/found.
+      parameters: [{$ref: "#/components/parameters/take"}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties: {profile: {type: string}, id: {type: string}, part: {type: string}, words: {type: string}, stop: {type: boolean}}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "202": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+  /api/takes/{take}/private:
+    post:
+      tags: [serve]
+      summary: "Mark a project private, or take the mark off: rushes project private. {take, profile, private}"
+      parameters: [{$ref: "#/components/parameters/take"}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [private]
+              properties: {profile: {type: string}, private: {type: boolean}}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
   /api/takes/{take}/live:
     get:
       tags: [serve]
@@ -2231,6 +2306,20 @@ paths:
         - {name: level, in: path, required: true, schema: {type: string, enum: [small, big]}}
       responses:
         "200": {description: the font, content: {font/ttf: {}}}
+        "404": {$ref: "#/components/responses/Error"}
+  /media/{take}/@found/{id}/{what}:
+    get:
+      tags: [serve]
+      summary: "The small picture (picture.jpg) or the preview (preview.mp4, with Range) of a search result"
+      description: Fetched from its library the first time and checked, then kept. The browser never asks a library itself.
+      parameters:
+        - {$ref: "#/components/parameters/take"}
+        - {$ref: "#/components/parameters/profile"}
+        - {name: id, in: path, required: true, schema: {type: string, pattern: "^[0-9a-f]{16}$"}}
+        - {name: what, in: path, required: true, schema: {enum: [picture.jpg, preview.mp4]}}
+      responses:
+        "200": {description: the picture or the video}
+        "206": {description: a range of the video}
         "404": {$ref: "#/components/responses/Error"}
   /media/{take}/@light/{key}/still.jpg:
     get:

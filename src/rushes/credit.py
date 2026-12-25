@@ -6,6 +6,9 @@ it is on screen.
 ``screen`` span that hides the camera); ``when = "always"`` shows it for the whole video. The graphics stage draws the
 line once (`draw`) and registers one still overlay per interval; qa's ``credit_shown`` gate recomputes the credited
 intervals (`needed`) from work/broll.json and fails on any that no credit overlay covers (`uncovered`).
+
+With ``found = true`` a picture from a public library (``rushes.footage``) whose terms ask for credit shows a line of its
+own, made from its source (`found`). The credit in the description needs no setting (stages.package).
 """
 
 from __future__ import annotations
@@ -23,7 +26,7 @@ Z = 30  # above the cards (20) and the chapter label (25); captions are burned l
 FONT = REGULAR
 PLACES = ("top", "bottom")
 WHENS = ("always", "with_source")
-DEFAULTS = {"text": "", "place": "bottom", "size": SIZE_PX, "when": "with_source", "main": False}
+DEFAULTS = {"text": "", "place": "bottom", "size": SIZE_PX, "when": "with_source", "main": False, "found": False}
 
 Interval = tuple[float, float, tuple[str, ...]]  # out0, out1, the credited sources shown (insert names, "main")
 
@@ -73,6 +76,18 @@ def needed(spans: list[dict], inserts: dict, runtime: float, main: bool, gap: fl
         hidden = [(float(sp["out0"]), float(sp["out1"])) for sp in spans if sp.get("layout") == "screen"]
         parts += [(a, b, ("main",)) for a, b in _subtract(0.0, float(runtime), hidden)]
     return merge(parts, gap)
+
+
+def found(spans: list[dict], sources: dict) -> list[tuple[float, float, str, str]]:
+    """``(out0, out1, insert, line)`` for each span of a picture from a public library whose terms ask for credit
+    (``graphics.credit.found``): the line names its own maker and terms."""
+    from .footage import sources as S  # noqa: PLC0415
+
+    return [
+        (float(sp["out0"]), float(sp["out1"]), str(sp["insert"]), S.short(doc))
+        for sp in spans
+        if S.wants_credit(doc := sources.get(str(sp.get("insert"))))
+    ]
 
 
 def uncovered(need: list[Interval], shown: Iterable[tuple[float, float]], tol: float) -> list[dict]:

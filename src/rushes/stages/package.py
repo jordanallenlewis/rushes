@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
+from pathlib import Path
 
 from ..artifacts import read_artifact, write_artifact
 from ..copytext import ANGLES, Said, capital_names, clean, grounded_tag, titles_of, unsaid_names, words_in
@@ -103,6 +104,27 @@ def describe(template: str, lead: str, chapters: list[dict], links: dict, credit
     return d
 
 
+INPUTS = ["work/edl.json", "work/words.json", "work/trims.json", "work/plan.json", "work/graphics.json"]
+
+
+def _broll_sources(ctx: Ctx) -> dict:
+    p = ctx.w("broll.json")
+    return (read_artifact(p, "broll") if p.exists() else {}).get("sources") or {}
+
+
+def _inputs(ctx: Ctx) -> list[Path]:
+    """work/broll.json only while the video shows pictures with a source: every other package keeps its key."""
+    return [ctx.outdir / p for p in INPUTS] + ([ctx.w("broll.json")] if _broll_sources(ctx) else [])
+
+
+def found_credits(ctx: Ctx) -> str:
+    """The credit of every picture in the video that comes from a public library and whose terms ask for one."""
+    from ..footage import sources  # noqa: PLC0415
+
+    lines = sources.credits(_broll_sources(ctx))
+    return "Footage\n" + "\n".join(lines) if lines else ""
+
+
 def end_screen_meta(ctx: Ctx, edl: dict) -> dict | None:
     """``meta.json`` ``end_screen``: the YouTube end screen the graphics stage drew (``work/graphics.json``), in master
     time, with each element's box for YouTube Studio (the Data API cannot place end-screen elements). None without one."""
@@ -156,7 +178,8 @@ def checked_copy(data: dict, said: Said, good_title: Callable[[str], bool]) -> d
 @stage(
     "package",
     reads=["package", "llm", "brand_values", "publish", "lint", "platforms"],
-    inputs=["work/edl.json", "work/words.json", "work/trims.json", "work/plan.json", "work/graphics.json"],
+    inputs=_inputs,
+    needs=[*INPUTS, "work/broll.json"],
     outputs=["out/meta.json"],
     writes=["work/followed/package.json", "work/copy.json", "work/titles.json", "out/description.txt"],
     mem_gb=0.5,
@@ -291,12 +314,15 @@ def package(ctx: Ctx) -> None:
     for k, v in proper.items():
         title = re.sub(rf"\b{re.escape(k)}\b", v, title, flags=re.I)
         desc = re.sub(rf"(?<![/.\w]){re.escape(k)}\b", v, desc, flags=re.I)
+    ours = desc  # the word rules are for what Rushes writes, not for the names and titles of others
+    if owed := found_credits(ctx):
+        desc = f"{desc}\n\n{owed}"
     tags = list(dict.fromkeys((P.get("tags") or []) + copy.get("tags", []) + keywords[:5]))[:15]
     while tags and sum(len(t) + 1 for t in tags) > 480:
         tags.pop()
     errs = youtube_metadata(title, desc, tags)
     hard = []
-    for s in (title, desc, " ".join(tags)):
+    for s in (title, ours, " ".join(tags)):
         hard += lint_text(s, ctx.p("lint.banned") or [])[0]
     write_artifact(
         ctx.w("copy.json"),

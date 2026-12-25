@@ -1,0 +1,62 @@
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { afterEach, expect, it, vi } from 'vitest';
+import FindFootage from '../../../src/components/FindFootage.svelte';
+import { BoardSession } from '../../../src/lib/boardSession.svelte';
+import type { BoardAnswer } from '../../../src/lib/storyboard';
+
+afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+const asked = [{ id: 'nasa', name: 'NASA', site: '' }, { id: 'prelinger', name: 'Prelinger Archives', site: '' }];
+const row = { id: '0123456789abcdef', kind: 'video', title: 'Ice', page: 'https://example.org/ice', maker: 'Jane', library: 'NASA', terms: { id: 'CC-BY-4.0', label: 'CC BY 4.0', url: 'https://example.org/by', credit: true, note: '' }, seconds: 12, width: 640, height: 360, bytes: 5e6, people: true, picture: false, preview: false, file: null };
+const file = { id: row.id, file: 'nasa-ice.mkv', kind: 'clip', seconds: 12, stretches: [{ from: 3, seconds: 4, why: 'a steady shot' }, { from: 7, seconds: 4, why: 'a steady shot' }], source: { title: 'Ice', credit: '“Ice” by Jane' } };
+
+function open(more: object = {}) {
+  const panel = { private: false, asked, words: 'old ice', seconds: 4, coming: null, ...more };
+  const client = {
+    footage: vi.fn(async () => panel),
+    footageFind: vi.fn(async (_t: string, _p: string, words: string, kind: string) => ({ words, kind, asked: ['NASA'], results: [row], left_out: { 'its terms forbid paid use': 1 }, problems: ['Prelinger Archives is busy.'] })),
+    footageGet: vi.fn(async () => ({ coming: { id: row.id, part: 'b1', state: 'done', got: 1, total: 1, error: '', file } })),
+    footageStop: vi.fn(async () => ({ coming: null })),
+    footageLook: () => 'about:blank',
+    setPrivate: vi.fn(async (_t: string, _p: string, on: boolean) => ({ private: on })),
+  };
+  const b = new BoardSession(client as never, 'take', 'profile');
+  const beat = { id: 'b1', keep: true, at: { file: 'a.mov', t0: 0, t1: 4 }, rank: 1, why: '', heard: { text: 'The ice', trims: [] }, title: 'The ice', next: null };
+  b.answer = { state: 'ready', rev: 'r', newest: 'r', board: { title: '', beats: [beat], left_out: [], questions: [], problems: [] }, words: { b1: { words: [], before: null, after: null } }, files: {}, captions: {}, log: { start: {}, operations: [] } } as unknown as BoardAnswer;
+  const edit = vi.spyOn(b, 'edit').mockImplementation(() => {});
+  const onclose = vi.fn();
+  render(FindFootage, { b, id: 'b1', onclose });
+  return { client, edit, onclose };
+}
+
+it('asks nobody before Search is pressed, and says what is sent and where', async () => {
+  const { client } = open();
+  await waitFor(() => expect(screen.getByLabelText('Search words')).toHaveValue('old ice'));
+  expect(screen.getByText(/Only these words are sent, to NASA and Prelinger Archives/)).toBeInTheDocument();
+  expect(client.footageFind).not.toHaveBeenCalled();
+  await fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+  expect(client.footageFind).toHaveBeenCalledWith('take', 'profile', 'old ice', 'video');
+  await screen.findByText('Prelinger Archives is busy.');
+  expect(screen.getByText(/^0:12, 640 x 360, .*MB$/)).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: 'CC BY 4.0' })).toHaveAttribute('href', 'https://example.org/by');
+  expect(screen.getByText(/1 more is not shown/)).toBeInTheDocument();
+});
+it('puts the chosen seconds on the part', async () => {
+  const { edit, onclose } = open();
+  await waitFor(() => expect(screen.getByLabelText('Search words')).toHaveValue('old ice'));
+  await fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+  await fireEvent.click(await screen.findByRole('button', { name: 'Use Ice' }));
+  const second = (await screen.findAllByRole('radio'))[1];
+  expect(screen.getByText(/People may be recognised/)).toBeInTheDocument();
+  await fireEvent.click(second);
+  await fireEvent.click(screen.getByRole('button', { name: 'Put it in' }));
+  expect(edit).toHaveBeenCalledWith('“The ice” shows “Ice”', { 'beats/b1/seen': { seen: { kind: 'clip', file: 'nasa-ice.mkv', from: 7, hold: 4, shows: 'Ice' } } });
+  expect(onclose).toHaveBeenCalled();
+});
+it('has no search in a private project', async () => {
+  const { client } = open({ private: true });
+  await screen.findByText(/This project is private/);
+  expect(screen.queryByLabelText('Search words')).toBeNull();
+  await fireEvent.click(screen.getByRole('button', { name: 'Allow it for this project' }));
+  expect(client.setPrivate).toHaveBeenCalledWith('take', 'profile', false);
+  await screen.findByLabelText('Search words');
+});

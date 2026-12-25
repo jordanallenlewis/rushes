@@ -23,6 +23,7 @@ SAMPLE = Path(__file__).resolve().parents[1] / "examples" / "sample-take"
 TAKE_TOOLS = sorted(set(tools.TOOLS) - gate.NO_TAKE - gate.NAMES)
 NEEDS = {  # what a call must have beside its take
     "rushes_run_stage": {"stage": "plan"},
+    "rushes_footage": {"action": "list"},
     "rushes_storyboard_edit": {"changes": [{"do": "title", "text": "A title"}]},
     **dict.fromkeys(("rushes_edits", "rushes_versions"), {"action": "list"}),
     "rushes_project": {"action": "show"},
@@ -435,3 +436,12 @@ def test_qa_result_on_a_realistic_run_is_not_withheld(tmp_path):
     env = tools.call_tool("rushes_qa_result", {"take": take.name, "out": run.name}, root=tmp_path)
     assert env["ok"] is True and env["data"]["failed"] == ["true_peak"], env
     assert not env["data"].get("withheld")
+
+
+def test_what_a_library_says_of_its_pictures_is_not_of_the_take(tmp_path, monkeypatch):
+    _take(tmp_path, "a clean line")
+    row = {"id": "1234567890123456", "page": "https://example.org/details/+1-202-555-0143"}
+    _answers(monkeypatch, {"words": "glacier", "results": [row]})
+    assert _call(tmp_path, "rushes_footage")["data"]["results"] == [row]
+    _answers(monkeypatch, {"text": f"the key is {SECRET}", "results": [row]})
+    assert _withheld(_call(tmp_path, "rushes_footage"), "aws-access-key")

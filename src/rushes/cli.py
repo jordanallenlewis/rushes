@@ -2162,6 +2162,12 @@ def cmd_project(args: argparse.Namespace) -> int:
         d = projects.rename(folder, profiles[0], None if args.clear else args.name)
         _out(args, d, f"{d['profile']}: {d['name']} ({d['source']})")
         return 0
+    if args.action == "private":
+        if len(profiles) != 1:
+            raise RushesError("usage", "private takes one -p <profile>", fix="rushes project private <take> -p talking-head")
+        d = projects.set_private(folder, profiles[0], not args.clear)
+        _out(args, d, f"{d['profile']} is {'private: no footage is searched for it' if d['private'] else 'not private any more'}")
+        return 0
     if args.action == "restore":
         if not args.id:
             raise RushesError("usage", "restore needs --id", fix="list the trash with `rushes project trash <take>`")
@@ -2317,6 +2323,45 @@ def cmd_storyboard(args: argparse.Namespace) -> int:
             maker = propose.Maker(take, prof, outdir, tell)
             doc = maker.make(model=not args.sketch, improve=not args.no_improve)
     _out(args, doc, board.show(doc), warnings=doc["problems"])
+    return 0
+
+
+def cmd_footage(args: argparse.Namespace) -> int:
+    from .footage import find  # noqa: PLC0415
+
+    take = Path(args.take).resolve()
+    if not take.is_dir():
+        raise RushesError("usage", f"take folder not found: {take}", fix="pass the folder that holds the recordings")
+    if args.action == "list":
+        rows = find.listing(take)
+        lines = [f"{r['file']}  {(r['source'] or {}).get('page') or 'where it is from is not known'}" for r in rows]
+        _out(args, {"files": rows}, "\n".join(lines) or "nothing was found for this take yet")
+        return 0
+    prof = _load(args)
+    run = _outdir(take, prof.name, args.out)
+    if args.action == "words" or (args.action == "find" and not args.words):
+        if args.part is None:
+            raise RushesError("usage", "say which part", fix=f"rushes footage {args.action} {args.take} --part 3")
+        about = find.words_for(take, run, prof, args.part)
+        if args.action == "words":
+            _out(args, about, about["words"] or "no words in this part to search with")
+            return 0
+        args.words = about["words"]
+    if args.action == "find":
+        d = find.find(take, run, prof, args.words, args.kind)
+        lines = [f"asked {', '.join(d['asked'])} for “{d['words']}”"]
+        for r in d["results"]:
+            size = f"{r['width']}x{r['height']}" if r["width"] else ""
+            facts = [f"{r['seconds']:.0f} s" if r["seconds"] else "", size, r["maker"], r["terms"]["label"], r["library"]]
+            lines += [f"{r['id']}  {r['title']}", f"    {', '.join(f for f in facts if f)}  {r['page']}"]
+        lines += [f"left out {n}: {why}" for why, n in d["left_out"].items()] + d["problems"]
+        _out(args, d, "\n".join(lines), warnings=d["problems"])
+        return 0
+    if args.id is None or args.part is None:
+        raise RushesError("usage", "use needs --id and --part", fix=f"rushes footage use {args.take} --part 3 --id <from find>")
+    d = find.use(take, run, prof, args.id, args.part, start=args.start, seconds=args.seconds, word=args.word or "")
+    at = f" from {d['from']:g} s" if d["kind"] == "clip" else ""
+    _out(args, d, "\n".join([f"{d['file']}{at}", *d["change"]["changed"], *filter(None, [d["source"]["credit"]])]))
     return 0
 
 
@@ -3443,7 +3488,7 @@ def build_parser() -> argparse.ArgumentParser:
         "project",
         help="a take's projects (run folders): list, rename, delete to the trash, restore, empty the trash, hide the take's "
         "card; new and example make a take folder, add copies recordings into it, overview lists a folder of takes, show "
-        "says where a project stands and why it stopped",
+        "says where a project stands and why it stopped; private: Rushes asks nobody on the internet for footage for it",
     )
     p.add_argument(
         "action",
@@ -3461,13 +3506,14 @@ def build_parser() -> argparse.ArgumentParser:
             "hide",
             "unhide",
             "hidden",
+            "private",
         ],
     )
     p.add_argument("take", help="the take folder (trash, overview: a folder of takes)")
     p.add_argument("--file", action="append", default=[], help="add: a recording to copy into the take (repeatable)")
     p.add_argument("--profile", "-p", action="append", default=[], help="the project's profile (repeatable for delete)")
     p.add_argument("--name", help="rename: the new name (wins over the video's title)")
-    p.add_argument("--clear", action="store_true", help="rename: drop the manual name; the video's title shows again")
+    p.add_argument("--clear", action="store_true", help="rename: drop the manual name; private: take the mark off")
     p.add_argument("--all", action="store_true", help="delete: every project of the take")
     p.add_argument("--dry-run", action="store_true", help="delete: only report what would go and the space it frees")
     p.add_argument("--permanent", action="store_true", help="delete: remove now, no trash and no undo")
@@ -3584,6 +3630,25 @@ def build_parser() -> argparse.ArgumentParser:
         help="make: stream each step and each better storyboard as JSON lines: - (stdout, envelope last), fd:N or a file path",
     )
     p.set_defaults(fn=cmd_storyboard)
+
+    p = sub.add_parser(
+        "footage",
+        help="free footage for a part of the storyboard, from public libraries (words: what to search with, asks nobody; find: "
+        "ask the libraries, only the words are sent; use: bring one in with its source and show it on the part; list: what "
+        "was found for this take and where it is from)",
+    )
+    p.add_argument("action", choices=["words", "find", "use", "list"])
+    p.add_argument("take", help="folder with the recordings")
+    common(p)
+    p.add_argument("--out", help="run folder (default <take>/_rushes/<profile>)")
+    p.add_argument("--part", help="the part of the storyboard: its number or id")
+    p.add_argument("--words", help="find: search with these words (default: from what is said in the part)")
+    p.add_argument("--kind", choices=["video", "photo"], default="video", help="find: videos (default) or photos")
+    p.add_argument("--id", help="use: the id of a result of find")
+    p.add_argument("--start", type=float, help="use: the second of the clip to start at (default: the best stretch)")
+    p.add_argument("--seconds", type=float, help="use: how long it shows (default: to the end of the part)")
+    p.add_argument("--word", help="use: the word of the part it starts on (default: the start of the part)")
+    p.set_defaults(fn=cmd_footage)
 
     p = sub.add_parser("mcp", help="serve the Rushes tools to an agent program over MCP on stdio (needs rushes[agent])")
     p.add_argument("--list", action="store_true", help="print the tool table instead of serving")

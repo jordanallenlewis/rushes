@@ -1,0 +1,228 @@
+"""One file of a library, brought in once and checked (#1100).
+
+What arrives is untrusted. It lands in a folder nothing else reads, is looked at by content (its first bytes, then
+``ffprobe`` with the list of containers Rushes takes from other machines, ``media.MEDIA_INPUT``), and only its picture is
+copied into a new file, without a loss and without its sound, tags, attachments and links. Every later step reads that
+copy, never what was sent. A photo is drawn anew from its pixels in the same way.
+
+Invariants:
+- What is not a video or a photo by content is refused and nothing is left. Test: tests/test_footage_fetch.py::test_what_is_not_media_is_refused
+- The picture is copied, not encoded again, unless it does not lie as it is seen. Test: tests/test_footage_fetch.py::test_the_picture_keeps_its_quality
+- A file is brought in once. Test: tests/test_footage_fetch.py::test_a_file_comes_once
+- A found file is never there without its source. Test: tests/test_footage_fetch.py::test_never_a_file_without_its_source
+"""
+
+from __future__ import annotations
+
+import re
+import shutil
+import subprocess
+import warnings
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+from ..cache import file_lock, replace_shared
+from ..contract import RushesError
+from ..media import MEDIA_INPUT, format_duration, fps_of, probe, probe_media, video_stream
+from ..util import now
+from . import sources
+from . import terms as T
+from .libraries import PHOTO, Library
+from .net import Progress, Refused, download
+
+VIDEO_MOST, VIDEO_S = 2 << 30, 30 * 60.0
+PHOTO_MOST, PHOTO_S = 200 << 20, 5 * 60.0
+PREVIEW_MOST, PREVIEW_S = 120 << 20, 3 * 60.0
+PICTURE_MOST, PICTURE_S = 8 << 20, 30.0
+SIDE_MOST, PIXELS_MOST = 8192, 120_000_000
+STILL_SIDE = 7680  # a kept photo is at most this long
+WORK_S = 600.0  # a program that works on a file from outside ends after this
+OPENS_S = 60.0
+# the first bytes of the containers MEDIA_INPUT names; a text (a play list) never starts like one of these
+STARTS = (
+    (4, b"ftyp"), (4, b"moov"), (4, b"mdat"), (4, b"wide"), (4, b"free"), (4, b"skip"), (0, b"\x1aE\xdf\xa3"), (0, b"OggS"),
+    (0, b"RIFF"), (0, b"\x00\x00\x01\xba"), (0, b"\x00\x00\x01\xb3"), (0, b"G"), (0, b"FLV"), (0, b"\x30\x26\xb2\x75"),
+)  # fmt: skip
+BAD = "This file does not open as a {}. It was not kept."
+
+
+def _ffmpeg(args: list[str], seconds: float = WORK_S) -> bool:
+    cmd = ["ffmpeg", "-v", "error", "-nostdin", "-y", *args]
+    try:
+        return subprocess.run(cmd, capture_output=True, check=False, timeout=seconds).returncode == 0
+    except subprocess.TimeoutExpired:
+        return False
+
+
+def _is_media(path: Path) -> bool:
+    with open(path, "rb") as f:
+        head = f.read(16)
+    return any(head[at : at + len(mark)] == mark for at, mark in STARTS)
+
+
+def clean_video(src: Path, dst: Path, form: str = "matroska") -> dict[str, Any]:
+    """The picture of ``src`` alone in a new file: ``{seconds, width, height, fps}``."""
+    bad = Refused(BAD.format("video"), "choose another one")
+    if not _is_media(src):
+        raise bad
+    try:
+        found = probe_media(src)
+        vs = video_stream(found)
+    except (subprocess.CalledProcessError, ValueError, KeyError):
+        raise bad from None
+    if vs is None or not 16 <= int(vs.get("width") or 0) <= SIDE_MOST or not 16 <= int(vs.get("height") or 0) <= SIDE_MOST:
+        raise bad
+    n = int(vs["index"])
+    head = ["-fflags", "+genpts", *MEDIA_INPUT, "-i", str(src), "-map", f"0:{n}", "-map_metadata", "-1", "-map_chapters", "-1"]
+    tail = [*(["-movflags", "+faststart"] if form == "mp4" else []), "-f", form, str(dst)]
+    upright = _upright(vs)
+    same = not upright and _ffmpeg([*head, "-c", "copy", *tail]) and _opens(dst)
+    if not same:  # or an old container without times of its own: written once more, as near to it as the eye can tell
+        dst.unlink(missing_ok=True)
+        head += ["-vf", ",".join([*upright, "scale=trunc(iw/2)*2:trunc(ih/2)*2", "setsar=1"])]
+        if not (
+            _ffmpeg([*head, "-c:v", "libx264", "-crf", "12", "-preset", "veryfast", "-pix_fmt", "yuv420p", *tail]) and _opens(dst)
+        ):
+            dst.unlink(missing_ok=True)
+            raise bad
+    got = probe(dst)
+    kept = video_stream(got) or {}
+    seconds = format_duration(got, dst)
+    return {
+        "seconds": round(seconds, 3), "width": int(kept["width"]), "height": int(kept["height"]), "fps": round(fps_of(kept), 3),
+        "copied": same,
+    }  # fmt: skip
+
+
+def _upright(vs: dict) -> list[str]:
+    """What makes the picture lie as it is meant to be seen: square points, whole pictures, the right way up. The later
+    steps take a file's width and height as they are."""
+    out = []
+    if vs.get("field_order") in ("tt", "bb", "tb", "bt"):
+        out.append("bwdif=mode=send_frame:deint=interlaced")
+    wide, _, high = str(vs.get("sample_aspect_ratio") or "1:1").partition(":")
+    if wide.isdigit() and high.isdigit() and int(wide) and int(high) and abs(int(wide) / int(high) - 1) > 0.005:
+        out.append("scale=w='max(iw,iw*sar)':h='max(ih,ih/sar)'")
+    if any(int(float(d.get("rotation") or 0)) % 360 for d in vs.get("side_data_list") or []):
+        out.append("null")  # ffmpeg turns it by itself when it writes the picture again
+    return out
+
+
+def _opens(path: Path) -> bool:
+    """Whether pictures come out: one at the start and one in the middle."""
+    try:
+        seconds = format_duration(probe(path), path)
+    except (RushesError, subprocess.CalledProcessError, ValueError):
+        return False
+    if seconds < 0.2:
+        return False
+    for t in (0.0, seconds / 2):
+        cmd = ["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{t:.3f}", "-i", str(path), "-frames:v", "1"]
+        cmd += ["-vf", "scale=16:16", "-pix_fmt", "gray", "-f", "rawvideo", "-"]
+        try:
+            if len(subprocess.run(cmd, capture_output=True, check=False, timeout=OPENS_S).stdout) != 256:
+                return False
+        except subprocess.TimeoutExpired:
+            return False
+    return True
+
+
+def clean_photo(src: Path, dst: Path, side: int = STILL_SIDE, quality: int = 95) -> dict[str, Any]:
+    """The pixels of a JPEG or PNG in a new JPEG, upright, without its tags: ``{width, height}``."""
+    from PIL import Image, ImageOps  # noqa: PLC0415
+
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", Image.DecompressionBombWarning)
+            with Image.open(src, formats=("JPEG", "PNG")) as im:
+                if im.width * im.height > PIXELS_MOST or min(im.size) < 16:
+                    raise ValueError(im.size)
+                im.draft("RGB", (side, side))  # a JPEG far too large is decoded smaller at once
+                upright = ImageOps.exif_transpose(im).convert("RGB")
+        upright.thumbnail((side, side))
+        upright.save(dst, "JPEG", quality=quality, subsampling=0)
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError, Image.DecompressionBombWarning):
+        dst.unlink(missing_ok=True)
+        raise Refused(BAD.format("photo"), "choose another one") from None
+    return {"width": upright.width, "height": upright.height}
+
+
+def look(row: dict[str, Any], lib: Library, what: str, dst: Path) -> Path:
+    """The small picture or the preview of a search result, brought in and checked like the file itself, kept at ``dst``."""
+    if dst.is_file():
+        return dst
+    url = row["picture"] if what == "picture" else row["preview"]
+    if not url:
+        raise Refused("There is no preview of this one.", "look at it on its own page")
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    raw, new = (dst.with_name(f".{dst.stem}-{uuid4().hex[:8]}.{x}") for x in ("raw", "new"))
+    try:
+        if what == "picture":
+            download(url, lib.hosts, raw, most=PICTURE_MOST, seconds=PICTURE_S)
+            clean_photo(raw, new, side=640, quality=85)
+        else:
+            download(url, lib.hosts, raw, most=PREVIEW_MOST, seconds=PREVIEW_S)
+            clean_video(raw, new, "mp4")
+        replace_shared(new, dst)
+    finally:
+        raw.unlink(missing_ok=True)
+        new.unlink(missing_ok=True)
+    return dst
+
+
+def there(take: Path, row: dict[str, Any]) -> tuple[Path, dict] | None:
+    """The file of a search result when it is in the take already, with its source."""
+    for p in sources.files(take):
+        doc = sources.read(p)
+        if doc and (doc.get("library"), doc.get("key")) == (row["library"], row["key"]) and sources.known(p):
+            return p, doc
+    return None
+
+
+def name_of(row: dict[str, Any], digest: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", row["title"].lower()).strip("-")[:40].strip("-") or "picture"
+    return f"{row['library']}-{slug}-{digest[:8]}"
+
+
+def bring(
+    take: Path, row: dict[str, Any], lib: Library, scratch: Path, *, tell: Progress | None = None,
+    stop: Callable[[], bool] | None = None,
+) -> tuple[Path, dict]:  # fmt: skip
+    """The file of a search result in ``<take>/found`` with its source beside it: ``(path, source)``."""
+    if not T.allowed(row["terms"]):
+        raise Refused("The terms of this picture do not allow the use.", "choose another one")
+    root = sources.folder(take)
+    if root.is_symlink():
+        raise RushesError("usage", "The folder “found” of this project is a link.", fix="remove the link, then try again")
+    scratch.mkdir(parents=True, exist_ok=True)
+    with file_lock(scratch / "bring.lock"):
+        if (old := there(take, row)) is not None:
+            return old
+        photo = row["kind"] == PHOTO
+        most = PHOTO_MOST if photo else VIDEO_MOST
+        if 2 * (row.get("bytes") or 0) > shutil.disk_usage(scratch).free:
+            raise Refused("There is no room for this file on the disk.", "make room, then try again")
+        own = scratch / uuid4().hex  # a folder of its own: nothing else lies beside what arrives
+        own.mkdir()
+        try:
+            raw, new = own / "raw", own / "new"
+            got = download(row["best"], lib.hosts, raw, most=most, seconds=PHOTO_S if photo else VIDEO_S, tell=tell, stop=stop)
+            if row.get("sha1") and got["sha1"] != row["sha1"].lower():
+                raise Refused("The file is not the one the library describes. It was not kept.")
+            facts = clean_photo(raw, new) if photo else clean_video(raw, new)
+            digest = sources.sha256(new)
+            root.mkdir(exist_ok=True)
+            path = root / (name_of(row, digest) + (sources.STILL_END if photo else sources.VIDEO_END))
+            doc = {
+                "library": row["library"], "library_name": lib.name, "key": row["key"], "title": row["title"], "maker": row["maker"],
+                "page": row["page"], "address": row["best"], "licence": row["terms"], "got": now(), "kind": row["kind"],
+                "sha256": digest, "bytes": new.stat().st_size, **facts,
+                "original": {"sha256": got["sha256"], "bytes": got["bytes"]},
+            }  # fmt: skip
+            sources.write(path, doc)  # first the source, then the file: never a picture nobody knows
+            replace_shared(new, path)
+            return path, {"schema": sources.SCHEMA, **doc}
+        finally:
+            shutil.rmtree(own, ignore_errors=True)
