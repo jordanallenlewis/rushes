@@ -1231,3 +1231,60 @@ def test_the_sound_stays_too_when_the_rest_was_out_already(tmp_path, monkeypatch
     assert _played(edl, 2.0, 9.95) == pytest.approx(7.95, abs=0.1)
     assert _played(edl, 0.0, 1.8) + _played(edl, 10.1, 29.9) < 0.1
     assert any("the sound under them stays" in w for w in edl["warnings"])
+
+
+@pytest.mark.parametrize(
+    ("uh", "line", "loud", "duration"),
+    [((1.0, 1.25), 4.25, (3.95, 5.4), 13.0), ((25.0, 25.4), 16.0, (14.0, 18.0), 25.6)],
+    ids=["no piece is left", "its trim has no clean cut"],
+)
+def test_a_lone_hesitation_is_not_all_that_is_left_after_a_no(tmp_path, monkeypatch, uh, line, loud, duration):
+    import soundfile as sf
+
+    spec = sorted([("Uh.", *uh), *_said("Thanks for watching.", line, 0.3, 0.25)], key=lambda w: w[1])
+    monkeypatch.setattr("rushes.stages.cut.speech_spans", lambda _path: [uh])
+    ctx = _cut_ctx(tmp_path, spec, [], duration)
+    said = {"schema": "rushes.transcribe/1", "engine": "whisper.cpp", "timing": "aligned"}
+    ctx.w("transcribe.json").write_text(json.dumps(said), encoding="utf-8")
+    sf.write(ctx.w("voice.wav"), _noise([loud], duration, [uh]), RATE)
+    (asked,) = [u["sid"] for u in build_edl(ctx)["unsure"]]
+    (tmp_path / "edits.json").write_text(json.dumps({"schema": "rushes.edits/2", "cut": [asked]}), encoding="utf-8")
+    edl = build_edl(ctx)
+    assert edl["engine"] == "silence" and edl["runtime"] > 0.5 and _played(edl, line, line + 0.85) == 0
+
+
+@pytest.mark.parametrize("who", ["the scan", "a person"])
+def test_an_unfinished_last_line_that_is_out_is_not_called_the_trimmed_ending(tmp_path, monkeypatch, who):
+    count = [*_line("We are ready now.", 1.0), *_line("That is all.", 6.0)]
+    last = _said("And then we go up to the", 16.0, 0.4, 0.35)
+    refs = [f"word:main:{round(a * 1000)}-{round(b * 1000)}" for _, a, b in last] if who == "a person" else []
+    ctx, _ = _with_made_up(tmp_path, monkeypatch, last, count=count, heard=count, **{"cut.end_complete_within_s": 15.0})
+    (tmp_path / "edits.json").write_text(json.dumps({"schema": "rushes.edits/2", "cut_words": refs}), encoding="utf-8")
+    edl = build_edl(ctx, prohibit={2} if who == "the scan" else None)
+    assert edl["kept_sentences"] == [0, 1] and not any("ending trimmed" in w for w in edl["warnings"])
+
+
+def test_with_a_third_of_the_sound_left_the_lines_are_not_heard(tmp_path, monkeypatch):
+    line = _said("Thanks for watching this one with us today and always.", 14.0, 1.3, 1.25)  # 13 of 19 s
+    edits = {"schema": "rushes.edits/2", "cut": [0]}
+    _, edl = _with_made_up(tmp_path, monkeypatch, line, count=[], heard=[], edits=edits)
+    assert _played(edl, 14.0, line[-1][2]) == 0 and 5.0 < edl["runtime"] < 7.0
+
+
+def test_the_quiet_rest_is_not_called_quiet_because_of_a_setting(tmp_path, monkeypatch):
+    line = _line("Thanks for watching this one.", 12.0, 0.9, 0.85)
+    edits = {"schema": "rushes.edits/2", "cut": [0]}
+    _, edl = _with_made_up(tmp_path, monkeypatch, line, count=[], heard=[], loud=((12.0, 16.4),), edits=edits)
+    assert any("hold all the sound there is" in w for w in edl["warnings"])
+    assert not any("silence_db" in w for w in edl["warnings"])
+
+
+def test_the_hint_beside_lines_the_cut_took_does_not_stop_the_run(tmp_path, monkeypatch):
+    """Nothing else is left: the hint goes, its sound plays."""
+    from rushes.artifacts import write_artifact
+
+    words = _said(HINT, 16.0, 0.3, 0.25)
+    ctx, _ = _with_made_up(tmp_path, monkeypatch, words, count=COUNT[:1], heard=COUNT[:1])
+    write_artifact(ctx.w("flags.json"), "flags", {"flags": {"0": ["retake"]}})
+    edl = build_edl(ctx)
+    assert edl["engine"] == "silence" and _played(edl, 14.0, 33.0) > 15

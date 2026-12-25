@@ -28,7 +28,7 @@ Invariants:
   Test: tests/test_loud_moments.py::test_a_sentence_a_person_takes_out_is_not_heard
 - A "no" to words nobody may have said changes nothing beside them.
   Test: tests/test_loud_moments.py::test_a_no_leaves_the_launch_and_everything_else_as_it_was
-- Neither that "no" nor the scan's own drop takes another sentence along. Test: tests/test_compared_with_main.py::test_no_sentence_that_played_before_is_missing
+- Neither that "no" nor the scan's own drop takes another sentence along, but for a lone "uh" or "so" (named in a warning). Test: tests/test_compared_with_main.py::test_no_sentence_that_played_before_is_missing
 - A "no" to every line does not leave an empty edit. Test: tests/test_loud_moments.py::test_no_to_every_line_of_a_clip_that_is_loud_all_over_keeps_its_sound
 - Privacy and damage win over a loud moment. Test: tests/test_loud_moments.py::test_nothing_next_to_a_private_sentence_comes_in
 - Reject a piece that keeps only part of a required sentence. Test: tests/test_cut.py::test_validator_rejects_partial_sentence
@@ -2633,12 +2633,14 @@ def build_edl(
         elif not use_selector:
             # Each retry removes at least one whole sentence and preserves explicit keeps and scan drops.
             gone = {sid: f"{CUT_REPAIR}dropped sentence {sid}: {reason}" for sid, reason in conflicts if sid not in keep_ids}
-            if nobody_said:  # a lone "uh" beside a line nobody said stays, but not when the cut fails on its trim
+            if not_said:  # a lone "uh" beside a line nobody said stays, but not when the cut fails on its trim
                 plays = {sent_of[i] for i in sent_of.keys() - removed}
                 gone |= {
                     sid: f"{CUT_REPAIR}dropped sentence {sid}: there is no clean cut around its only word"
                     for sid in kept - plays - keep_ids
                 }
+            if not_said and board is None and not kept & plays and not sids <= (extra_cut or set()):
+                return build_edl(ctx, set(sids), _degraded, _selector, prohibit, extra_why)  # nothing said plays
             if gone and kept - gone.keys():
                 said = "there is no clean cut around the words"
                 extra_why = {**(extra_why or {}), said: (extra_why or {}).get(said, set()) | gone.keys()}

@@ -104,6 +104,16 @@ def test_a_private_phrase_that_cannot_open_the_video_is_not_told(tmp_path, capsy
     assert "no cold open" in text and (phrase in text) is not private
 
 
+@pytest.mark.parametrize(
+    ("phrase", "private"), [("the instrument works", "orbit"), ("call Bob", "bob")], ids=["in a private line", "private itself"]
+)
+def test_either_makes_an_opening_phrase_private(tmp_path, capsys, monkeypatch, phrase, private):
+    ctx = open_ctx(tmp_path, **{**ALL, "scan.words": [private], "cut.cold_open": phrase})
+    told = Told(ctx, capsys, monkeypatch)
+    text = told.text(open_build(ctx)[0])
+    assert "no cold open" in text and phrase not in text
+
+
 def test_a_sentence_the_scan_dropped_is_named_by_nothing_else(tmp_path):
     """It cannot be brought back, so no warning may say how, and none may say why else it is out."""
     ctx = _cut_ctx(tmp_path, TAKE, VOICE, 9.02)
