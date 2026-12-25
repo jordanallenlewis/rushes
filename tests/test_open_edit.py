@@ -283,6 +283,7 @@ def test_undo_after_an_update_brings_the_earlier_result_back(desk):
 
 def test_undo_finds_a_step_that_writes_over_its_own_input(desk):
     """As the scan does with the cut plan: its result is found by the plan as it was handed over."""
+    desk.values["review.signoff"] = False
     plain = desk.stages["captions"].fn
 
     def rewrites(ctx):
@@ -342,8 +343,9 @@ def test_a_project_of_an_unknown_version_says_that_it_starts_over(desk, monkeypa
     desk.update()
     assert "matte" in desk.begin()
     desk.forget()
+    desk.values["review.signoff"] = False
     desk.update("newer")
-    assert desk.go() == ["captions", "cut", "matte"]
+    assert desk.go() == ["captions", "cut", "matte", "render"]
     said = open_edit.OLDER
     assert [m for _, m in desk.notices()] == [said], "once, not for every step"
 
@@ -539,6 +541,7 @@ def test_a_finished_step_that_waits_for_a_signoff_is_named(desk):
 
 def test_an_edit_that_did_only_a_part_is_named_too(desk):
     """Neither running nor held: stopped, or asked for only a part. Its finished steps are as dear."""
+    desk.values["review.signoff"] = False
     run(desk.ctx(), stop="captions")
     (edit,) = open_edit.open_edits(desk.take.parent)
     assert edit["done"] == ["cut", "matte", "captions"] and not edit["running"]
@@ -642,6 +645,7 @@ def test_the_studio_notices_another_ffmpeg(desk, monkeypatch, tmp_path):
 
 def test_the_edits_of_an_edit_kept_elsewhere_count(desk, tmp_path):
     out = tmp_path / "elsewhere" / "t"
+    desk.values["review.signoff"] = False
     prof = desk.ctx().profile
     run(Ctx(take=desk.take, outdir=out, profile=prof), stop="matte")
     (desk.take / "edits.json").write_text('{"moves": [{"id": "x"}]}')
