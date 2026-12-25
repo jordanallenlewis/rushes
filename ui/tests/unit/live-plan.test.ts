@@ -282,8 +282,10 @@ describe('a cut under the camera', () => {
     expect(say('नमस्ते')[1]).toEqual(['How large the new text is set is chosen with the update.']);
   });
   it('says that a part that comes back can have large words, in an edit that has some', () => {
-    const large = { ...timedPlan, captions: { ...laidLetters, lay: { ...lay, large: [{ w0: 2, w1: 2, f0: 120, f1: 150 }] } } } as LivePlan;
-    expect(changed(large, timedPack, [], no('removed:x')).later).toContain('If the part that came back has large words, they are drawn with the update.');
+    for (const some of [{ large: [{ w0: 2, w1: 2, f0: 120, f1: 150 }] }, { large_on: true }]) { // some already, or switched on
+      const large = { ...timedPlan, captions: { ...laidLetters, lay: { ...lay, ...some } } } as LivePlan;
+      expect(changed(large, timedPack, [], no('removed:x')).later).toContain('If the part that came back has large words, they are drawn with the update.');
+    }
     expect(changed(timedPlan, timedPack, [], no('removed:x')).later ?? []).not.toContain('If the part that came back has large words, they are drawn with the update.');
   });
   it('says so when only the update can break a new text into two rows', () => {

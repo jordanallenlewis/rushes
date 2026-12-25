@@ -124,7 +124,7 @@ export function layLetters(letters: Letters, pack: ReviewPack, changes: Change[]
       const n = back.reduce((a, c) => a + c.words.length, 0);
       if (n * 2 < all.length || !n) continue;
       if (n < all.length) later.add(MANY);
-      if (lay.large?.length) later.add(LARGE); // the edit has some: which words of this part get them is not known yet
+      if (lay.large_on || lay.large?.length) later.add(LARGE); // which words of this part get them is not known yet
       cues.push(...back.filter((c) => c.words.length).map((c) => ({ ...c, rows: n < all.length ? undefined : c.rows })));
     }
     cues.sort((a, b) => a.words[0][0] - b.words[0][0]);

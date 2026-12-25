@@ -20,7 +20,7 @@ export interface Look { max_chars: number; lines: number; case: string; word: bo
 export interface Large { w0: number; w1: number; f0: number; f1: number }
 export interface CaptionLay {
   runtime: number | null; restarts?: number[]; pictures?: number[]; cues: LayCue[]; left: { sid: number; src0: number; src1: number; cues: LayCue[] }[];
-  large?: Large[]; rules: Reading; look: Look;
+  large?: Large[]; /** The edit shows words as large type. */ large_on?: boolean; rules: Reading; look: Look;
 }
 /** One caption as it is shown: on frames [f0, f1); `tail`: where it goes on over the next picture. */
 export interface Shown { cue: LayCue; words: Word[]; f0: number; f1: number; tail?: number; moved: boolean }

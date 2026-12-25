@@ -39,7 +39,7 @@ from ..compute import affinity_cpus
 from ..contract import RushesError
 from ..decision_id import rev_of
 from ..media import fps_rational, probe, video_stream
-from ..pipeline import Ctx, load_state, mezzanine_writer
+from ..pipeline import Ctx, load_state, mezzanine_writer, run_file_fp
 from ..render.moves_io import load_dissolves, load_segments
 from ..review_pack import stale_against_edl
 from ..source_tags import DROP
@@ -399,6 +399,13 @@ def caption_lay(path: Path, cfg: dict, fps: float) -> dict | None:
     return doc["lay"] | {"rules": doc["reading"] | {"flash": flash_frames(fps)}, "look": look}
 
 
+def _as_recorded(run: Path, state: dict, stage: str) -> bool:
+    """Whether what a step read is still what it was when it ran."""
+    had = ((state.get("stages") or {}).get(stage) or {}).get("inputs") or {}
+    files = state.get("files") or {}
+    return all((run / rel).is_file() and run_file_fp(run, files, run / rel, stage) == fp for rel, fp in had.items())
+
+
 class EarlyCtx(Ctx):
     """The captions step on a folder of its own: nothing it writes is the run's."""
 
@@ -526,9 +533,13 @@ class Plans:
         stand_ins: list[dict] = []
 
         # -- the picture plan: the frame, the fit and the colour
-        # the step does not read the cut: what it made before the last change of the cut is still the edit's own
-        looks["colour"] = "picture" in done and (work / "picture.json").is_file()
+        # the step does not read the cut: what it made before the last change of the cut is still the edit's own, for the
+        # same recording and the same shape of picture
+        looks["colour"] = "picture" in done and (work / "picture.json").is_file() and _as_recorded(run, state, "picture")
         plan = read_artifact(work / "picture.json", "picture") if looks["colour"] else {}
+        wanted = int(ctx.p("render.width")) / int(ctx.p("render.height"))
+        if plan.get("width") and abs(int(plan["width"]) / int(plan["height"]) / wanted - 1) > 0.02:
+            looks["colour"], plan = False, {}
         width, height = int(plan.get("width") or ctx.p("render.width")), int(plan.get("height") or ctx.p("render.height"))
         pre = _chain(list(plan.get("pre") or []))
         colour = grade(pre)
@@ -628,7 +639,7 @@ class Plans:
             brand = str(ctx.p("brand_values.font_dir") or "")
             letters = captions(ass, lambda family, bold: self.font(family, bold, brand), self.metrics)
             if lay := caption_lay(ass.with_name("captions.json"), caption_cfg(ctx, width, height) | {"W": width, "H": height}, f):
-                letters["lay"] = lay
+                letters["lay"] = lay | ({"large_on": True} if is_on(ctx.profile) else {})
 
         # -- everything laid over the picture
         layers = []

@@ -236,6 +236,16 @@ def test_the_colours_stay_after_the_cut_changed(sample_run):
     assert got["ready"]["colour"] and got["fit"] == "pad" and got["colour"]["curves"][0][8] < 0.45
 
 
+def test_the_colours_of_another_format_or_recording_do_not_count(sample_run):
+    wide = built(ctx_of(sample_run))
+    tall = built(ctx_of(sample_run, **{"render.width": 1080, "render.height": 1920}))
+    assert wide["ready"]["colour"] and wide["width"] > wide["height"]
+    assert not tall["ready"]["colour"] and tall["width"] < tall["height"]
+    path = sample_run.out / "work/analysis.json"  # what the step measured is not what is there now
+    path.write_text(path.read_text() + " ")
+    assert not built(ctx_of(sample_run))["ready"]["colour"]
+
+
 def test_an_overlay_clip_keeps_its_transparency(tmp_path):
     src = tmp_path / "card.mov"
     make = [
