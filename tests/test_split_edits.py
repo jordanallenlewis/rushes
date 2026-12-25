@@ -208,9 +208,11 @@ def edited(tmp_path, mode="subtle", faces=None, spec=SAID, voiced=VOICE, **more)
     return ctx, build_edl(ctx)
 
 
-def test_off_is_the_default_and_leaves_the_edit_as_it_was(tmp_path):
+def test_off_is_the_default_and_leaves_the_edit_as_it_was(tmp_path, monkeypatch):
     from rushes.profiles import load
+    from rushes.stages import cut
 
+    monkeypatch.setattr(cut.split_edits, "plan", lambda *a, **k: pytest.fail("nothing is planned while it is off"))
     assert load("talking-head", hardware="cpu").get("cut.split_edits") == "off"
     _, off = edited(tmp_path / "a", mode="off")
     assert "joins" not in off and not any("split" in p for p in off["pieces"])
@@ -574,6 +576,21 @@ def test_no_picture_shows_what_the_approved_storyboard_leaves_out(tmp_path, monk
     for a, b in (at[1], at[3]):
         for p in edl["pieces"]:
             assert min(b, p["src1"]) - max(a, p["src0"]) <= 0.001, (pause, edl["joins"])
+
+
+def test_the_words_taken_out_by_hand_reach_the_planner(tmp_path, monkeypatch):
+    from rushes.stages import cut
+
+    got, real = {}, split_edits.plan
+    monkeypatch.setattr(cut.split_edits, "plan", lambda *a, **k: got.update(k) or real(*a, **k))
+    spec = [*SAID[:2], ("Private", 2.6, 3.0), ("matter.", 3.1, 5.5), *SAID[2:]]
+    ctx = _cut_ctx(
+        tmp_path, spec, [*VOICE, (2.6, 5.5)], 12.0, edits={"cut_words": ["word:main:2600-3000", "word:main:3100-5500"]}
+    )
+    ctx.profile.values |= {"cut.split_edits": "strong"}
+    build_edl(ctx)
+    for a, b in ((2.6, 3.0), (3.1, 5.5)):
+        assert any(x <= a and b <= y for x, y in got["blocked"]), got["blocked"]
 
 
 def test_what_a_person_took_out_covers_whole_frames_and_not_what_was_kept_again():

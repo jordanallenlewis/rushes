@@ -8,7 +8,7 @@ next piece) the piece itself runs on to the end of the word, and the render hold
 A noise that starts on the cut is not the word (``rushes.same_sound``): where that is not sure, the piece ends on the cut.
 
 Invariants:
-- A kept part never ends inside a word that still sounds, also on a scene cut. Test: tests/test_word_over_scene.py::test_no_kept_part_ends_inside_a_word_that_still_sounds
+- A kept part never ends inside a word that surely still sounds, also on a scene cut. Test: tests/test_word_over_scene.py::test_no_kept_part_ends_inside_a_word_that_still_sounds
 - A noise that starts on a cut in the recording stays out. Test: tests/test_word_over_scene.py::test_a_noise_on_the_cut_is_no_end_of_the_word
 - No sound of a word the cut removes, and none the privacy scan dropped, comes in. Test: tests/test_word_over_scene.py::test_removed_and_private_speech_stays_out
 """
@@ -29,6 +29,7 @@ from .timeline import heard_pieces, sound_shift
 LEAST_S = 0.02  # less than this over the cut is not heard as missing
 MOST_S = 0.6  # the end of one word; a sound that goes on for longer belongs to something else
 DIP_DB = 6.0  # where a longer sound falls this far under the word, the word is over
+SHUT_S, LETTER_S = 0.09, 0.16  # the longest quiet before a last letter, and the longest such letter
 AIR_S = 0.03  # kept after the word's sound, for the fade
 TOLD_S = 0.06  # a shorter rest after a cut cannot be told from another sound, nor heard as one: it stays the word's
 WRITTEN_S = 0.06  # a word written to end this long after a cut goes on there, whatever its sound does
@@ -45,15 +46,26 @@ def sounds_until(
     the level alone): where what is heard after one of the ``cuts`` in it may well be another sound that starts there, the
     word is over on that cut, or where it is written to end if that is clearly later."""
     stop, written = _loud_until(env, word, end, floor, hi), float(word["t1"])
-    if stop - end > LEAST_S and stop < written <= min(hi, end + MOST_S):
-        # quiet for a moment before its last letter ("get"): the word is over where it is written to end, or later
-        stop = max(written, _loud_until(env, word, written, floor, hi))
+    if stop - end > LEAST_S and stop < written:
+        stop = _last_letter(env, stop, written, edges.local_floor(env, min(written, end), floor), min(hi, end + MOST_S))
     for c in sorted(cuts) if sound is not None else ():
         if stop - max(end, c) > TOLD_S and not goes_on(sound, env, written, c, stop):
             if written - c < WRITTEN_S:
                 return max(end, min(stop, c)), min(hi, max(end, c))
             return max(end, min(stop, written)), min(hi, max(end, written + AIR_S))
     return stop, hi
+
+
+def _last_letter(env: np.ndarray, stop: float, written: float, floor: float, hi: float) -> float:
+    """Where a word is over that is written to go on after its sound stops at ``stop``: a mouth is shut for a moment before
+    a last t, k or p, which is short itself. After a longer quiet, or when it goes on for longer, it is another sound."""
+    onset = edges.onset_after(env, stop, floor, within=SHUT_S)
+    if onset is not None and onset < written:
+        over = edges.voice_end(env, onset + edges.DIP_FRAMES * edges.HOP, floor, hi=hi)
+        stop = over if over - onset <= LETTER_S else stop
+    a, b = round(stop / edges.HOP), round(written / edges.HOP)
+    quiet = 0 < written - stop <= LETTER_S and written <= hi and bool(np.all(env[a:b] <= floor + edges.VOICED_DB))
+    return written if quiet else stop
 
 
 def _loud_until(env: np.ndarray, word: dict, end: float, floor: float, hi: float) -> float:

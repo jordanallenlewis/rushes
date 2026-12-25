@@ -81,3 +81,41 @@ def test_quiet_and_the_ends_of_the_recording_are_no_word(stop):
     )
     x, env = take(np.zeros(1), 16000, before=0.6)
     assert not asked(x, env, 16000, stop, spoken=0.6)
+
+
+def test_the_words_of_the_sample_take_go_on_and_a_noise_does_not():
+    """The sample take's own voice, cut in the middle of the last sound of its sentences, as recorded and with applause."""
+    import json
+    import subprocess
+    from pathlib import Path
+
+    from rushes import edges
+    from rushes.word_over_scene import _loud_until
+
+    from .conftest import has_ffmpeg
+
+    if not has_ffmpeg():
+        pytest.skip("needs ffmpeg")
+    take, rate = Path(__file__).parents[1] / "examples/sample-take", 16000
+    raw = subprocess.run(
+        ["ffmpeg", "-v", "error", "-i", str(take / "take.mp4"), "-ac", "1", "-ar", str(rate), "-f", "f32le", "-"],
+        capture_output=True,
+        check=True,
+    )
+    y, words = np.frombuffer(raw.stdout, np.float32), json.loads((take / "transcript.json").read_text())["words"]
+    env = envelope(y, rate, 0.01)
+    floor, kept, noisy = edges.speech_relative_floor(env), [], []
+    for w, after in zip(words, words[1:]):
+        end = edges.voice_end(env, w["t1"], floor, hi=after["t0"])
+        if after["t0"] - w["t1"] < 0.5 or end - w["t0"] < 0.3:
+            continue
+        cut = end - 0.15
+        kept.append(goes_on(lambda a, b: (y[int(a * rate) : int(b * rate)], rate), env, cut - 0.02, cut, end))
+        z = y.copy()
+        at = round(cut * rate)
+        z[at : at + 6400] = 0.1 * other("applause", 0.4, rate)[: len(z[at : at + 6400])]
+        level = envelope(z, rate, 0.01)
+        stop = _loud_until(level, {"t1": cut - 0.02}, cut, floor, cut + 1)
+        noisy.append(goes_on(lambda a, b, z=z: (z[int(a * rate) : int(b * rate)], rate), level, cut - 0.02, cut, stop))
+    assert len(kept) >= 8 and sum(noisy) == 0
+    assert sum(kept) >= len(kept) / 3, "not sure of every one: those end on the cut"

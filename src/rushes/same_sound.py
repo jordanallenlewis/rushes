@@ -5,8 +5,8 @@ a word that runs on. So the sound itself is compared: its pitch, its colour (how
 the others) and whether something new sets in. The colour is compared with the word's last letters too, because a transition
 sound often starts a moment before the cut.
 
-It says yes only when it is sure; else the edit ends on the cut in the recording. Measured on read speech of 38 people with
-a cut laid at most 0.3 s before the end of a phrase: six in ten of those ends are kept (nine by the level alone), and of whooshes,
+It says yes only when it is sure; else the edit ends on the cut in the recording. Measured once, outside the tests, on read speech of 38 people
+with a cut laid at most 0.3 s before the end of a phrase: six in ten of those ends are kept (nine by the level alone), and of whooshes,
 applause, engines, music and other voices that start on the cut or a little before it, 2 to 10 in a hundred pass for the
 word (40 to 70 by the level alone).
 

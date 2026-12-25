@@ -444,6 +444,21 @@ def test_a_short_quiet_before_the_last_letter_is_not_the_end(tmp_path, written, 
         assert timeline.heard_pieces(edl["pieces"])[0]["src1"] >= written - 0.035
 
 
+@pytest.mark.parametrize("written", [2.6, 2.8, 3.0])
+@pytest.mark.parametrize("last", [True, False], ids=["last word", "another piece follows"])
+@pytest.mark.parametrize("starts", [2.53, 2.55, 2.62, None])
+def test_a_word_written_to_end_too_late_brings_no_other_sound_in(tmp_path, starts, last, written):
+    """The word is over at 2.49, a little after the cut; the next shot starts to sound a moment later."""
+    said = [*SAID[:2], ("there.", 1.9, written), *([] if last else SAID[3:])]
+    voiced = [(1.0, 2.49), *([] if last else VOICE[1:])]
+    ctx, edl = noisy(
+        tmp_path, starts or 2.5, 3.3, 0.3 if starts else 0.0, spec=said, voiced=voiced, duration=6.0 if last else 10.0
+    )
+    assert not edl["reject"] and words_cut_off(final_check(ctx)) == []
+    p = timeline.heard_pieces(edl["pieces"])[0]
+    assert p["src1"] <= max(2.49 + 0.03 + 2 / FPS, written + 0.03 + 1 / FPS if written - 2.49 <= 0.16 and (not starts or starts >= written) else 0), p
+
+
 @pytest.mark.parametrize("seed", range(6))
 def test_the_last_check_agrees_with_what_the_cut_did(seed):
     """Random words, sounds, cuts and frame rates: what the cut gave back or could not give back is no fault later."""
