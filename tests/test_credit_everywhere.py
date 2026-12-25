@@ -852,8 +852,38 @@ def test_a_file_of_the_same_name_but_for_its_ending_is_another_one(tmp_path):
         owed.new_name(tmp_path / "reel.mov")
 
 
-def test_two_reels_written_at_once_to_one_place_do_not_mix(tmp_path):
+def test_a_renamed_reel_keeps_its_credits_when_the_next_one_takes_its_old_name(tmp_path):
+    for name in ("walk.mkv", "boat.mkv"):
+        reel = tmp_path / "reel.mp4"
+        reel.write_bytes(name.encode())
+        shown = _reel_of(reel, name)
+        owed.beside(reel).write_text(owed.block(shown), encoding="utf-8")
+        if name == "walk.mkv":
+            for f in (reel, reel.with_suffix(".json"), owed.beside(reel)):
+                f.rename(f.with_name(f.name.replace("reel", "opener")))
+    assert list(owed.of_file(tmp_path / "opener.mp4")) == ["walk.mkv"]
+    assert list(owed.of_file(reel)) == ["boat.mkv"]
+
+
+@pytest.mark.parametrize("said", ["/", "x" * 400 + ".mov", "a\0b", ["x"]])
+def test_a_list_that_names_nonsense_breaks_nothing(said, tmp_path):
+    reel = tmp_path / "reel.mp4"
+    reel.write_bytes(b"x")
+    jsave(reel.with_suffix(".json"), {"file": said, "sources_shown": {"walk": _doc("walk.mkv")}})
+    assert list(owed.of_file(reel)) == ["walk"]
+
+
+@pytest.mark.parametrize("ingest", [{}, {"clip_files": [None, 3]}, {"clips": ["a", {"t0": 1}]}, {"clips": 7, "main": ["x"]}])
+def test_a_run_right_below_the_root_and_a_damaged_ingest_break_nothing(ingest, monkeypatch):
+    monkeypatch.setattr(owed, "_json", lambda p: ingest)
+    assert owed.of_run(Path("/rushes-out-of-a-test"), {}.get) == {}
+
+
+def test_two_reels_written_at_once_to_one_place_do_not_mix(tmp_path, monkeypatch):
+    import tempfile
     import threading
+
+    monkeypatch.setattr(tempfile, "gettempdir", lambda: pytest.fail("a folder other people of this computer use too"))
 
     video, begun, order = tmp_path / "reel.mp4", threading.Event(), []
 

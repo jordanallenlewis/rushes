@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import tempfile
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -25,7 +24,7 @@ from uuid import uuid4
 from ..artifacts import read_artifact
 from ..cache import atomic_write, file_lock, read_text_shared
 from ..contract import RushesError
-from ..util import jsave
+from ..util import jsave, user_cache_dir
 from . import sources as S
 
 HEAD = "Footage"
@@ -84,9 +83,9 @@ def _listed(path: Path) -> Shown:
     damaged, somebody is owed a credit and nobody can say who."""
     doc = _json(path.with_suffix(".json"))
     doc = doc if isinstance(doc, dict) else {}
-    whose = Path(str(doc.get("clip") or doc.get("file") or path.name)).name
-    if whose != path.name and path.with_name(whose).is_file():
-        return {}  # of the file next to it, which has the same name but for its ending
+    whose = Path(str(doc.get("clip") or doc.get("file") or path.name))
+    if whose.stem == path.stem and whose.suffix.lower() != path.suffix.lower() and path.with_suffix(whose.suffix).is_file():
+        return {}  # it is the list of the file next to it, which has the same name but for its ending
     said = doc.get("sources_shown")
     if isinstance(said, dict):
         return {str(n): S.sound(d) for n, d in said.items()}
@@ -158,8 +157,11 @@ def files_with_a_source(run: Path, get: Get, seen: frozenset[Path] = frozenset()
     files = [Path(str(v)).expanduser() for k in ("render.intro", "render.outro") if (v := get(k))]
     files += [Path(str(ing[k])) for k in ("main", "cam", "audio_file") if ing.get(k)]
     # several recordings joined into the main one; an older ingest wrote only their names
-    beside_run = Path(run).resolve().parents[1]
-    files += map(Path, ing.get("clip_files") or [beside_run / str(c.get("file")) for c in ing.get("clips") or []])
+    take, joined, clips = Path(run).resolve().parent.parent, ing.get("clip_files"), ing.get("clips")
+    if isinstance(joined, list):
+        files += [Path(c) for c in joined if isinstance(c, str)]
+    elif isinstance(clips, list):
+        files += [take / str(c["file"]) for c in clips if isinstance(c, dict) and c.get("file")]
     return [p for p in dict.fromkeys(files) if p.is_file() and (of_file(p, seen) or S.beside(p).exists())]
 
 
@@ -314,7 +316,7 @@ def goes_along(video: Path, shown: Shown, manifest: dict[str, Any]) -> Iterator[
     refuse_unknown(shown)
     listed = video.with_suffix(".json")
     spot = hashlib.sha256(str(video.resolve()).encode()).hexdigest()[:32]
-    with file_lock(Path(tempfile.gettempdir()) / f"rushes-{spot}.lock"):  # two may write the same one at once
+    with file_lock(user_cache_dir() / "locks" / f"{spot}.lock"):  # two may write the same one at once
         old = {p: p.read_bytes() if p.is_file() else None for p in (beside(video), listed)}
         try:
             text = write_beside(video, shown)

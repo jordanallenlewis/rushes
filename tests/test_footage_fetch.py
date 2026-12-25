@@ -396,6 +396,16 @@ def test_damaged_tags_do_not_cost_the_photo(tmp_path, monkeypatch):
         assert _photo(tmp_path / "x.png").getpixel((9, 9))[0] > 240
 
 
+def test_a_photo_with_one_damaged_tag_is_still_turned(tmp_path, monkeypatch):
+    from PIL import Image, ImageOps
+
+    exif = Image.Exif()
+    exif[0x0112] = 6
+    Image.new("RGB", (64, 256), "red").save(tmp_path / "x.png", exif=exif)
+    monkeypatch.setattr(ImageOps, "exif_transpose", lambda im: (_ for _ in ()).throw(TypeError("another tag")))
+    _photo(tmp_path / "x.png")  # 256 wide, 64 high
+
+
 def test_a_sixteen_bit_colour_that_stands_for_nothing_is_white(tmp_path):
     import struct
     import zlib

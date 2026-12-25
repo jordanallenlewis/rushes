@@ -170,8 +170,8 @@ def clean_photo(src: Path, dst: Path, side: int = STILL_SIDE, quality: int = 95)
                 im.draft("RGB", (side, side))  # a JPEG far too large is decoded smaller at once
                 try:
                     turned = ImageOps.exif_transpose(im)
-                except SPOILT:  # damaged tags: the picture as it lies in the file
-                    turned = im
+                except SPOILT:  # damaged tags: of all of them only the one that says how it lies is of use
+                    turned = _turned(im)
                 upright = _eight_bits(turned)
         upright.thumbnail((side, side))
         upright = _our_colours(upright, im.info.get("icc_profile"))
@@ -185,6 +185,22 @@ def clean_photo(src: Path, dst: Path, side: int = STILL_SIDE, quality: int = 95)
             raise
         raise Refused(BAD.format("photo"), "choose another one") from None
     return {"width": upright.width, "height": upright.height}
+
+
+def _turned(im: Image) -> Image:
+    """The picture the right way up by that one tag; as it lies in the file where not even that can be read."""
+    from PIL import Image  # noqa: PLC0415
+
+    way = Image.Transpose
+    ways = {
+        2: way.FLIP_LEFT_RIGHT, 3: way.ROTATE_180, 4: way.FLIP_TOP_BOTTOM, 5: way.TRANSPOSE, 6: way.ROTATE_270,
+        7: way.TRANSVERSE, 8: way.ROTATE_90,
+    }  # fmt: skip
+    try:
+        lies = im.getexif().get(0x0112)
+    except (OSError, SyntaxError, *SPOILT):
+        return im
+    return im.transpose(ways[lies]) if isinstance(lies, int) and lies in ways else im
 
 
 def _eight_bits(im: Image) -> Image:
