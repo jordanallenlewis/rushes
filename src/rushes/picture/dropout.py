@@ -28,7 +28,7 @@ from __future__ import annotations
 import warnings
 from collections import deque
 from collections.abc import Callable, Iterable, Iterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
@@ -225,12 +225,19 @@ def find_dropout(alphas: Sequence[np.ndarray], rgbs: Sequence[np.ndarray], i: in
     return Dropout(out, share, loss, measured=still, missing=missing)
 
 
-def recovered(items: Iterable[tuple], note: Callable[[int, Dropout], None] | None = None) -> Iterator[tuple]:
-    """The pipeline's ``(alpha uint16 low-res, frame RGB, ...)`` items with every dropout put back, in order.
+def recovered(
+    items: Iterable[tuple],
+    note: Callable[[int, Dropout], None] | None = None,
+    settled: Callable[[int], None] | None = None,
+) -> Iterator[tuple]:
+    """The pipeline's ``(alpha uint16 low-res, frame RGB, ...)`` items with every dropout put back and every half
+    see-through patch made subject or room (`rushes.picture.pockets`), in order.
 
-    A frame is passed on at once unless its subject just shrank. Then up to `REACH` later frames are read first, so at
-    most ``REACH + 1`` full-size frames wait here; of earlier ones only the small grid is kept. ``note(frame, dropout)``
-    is told about each frame that was changed."""
+    A frame is passed on at once unless its subject just shrank or it has such a patch. Then up to `REACH` later frames
+    are read first, so at most ``REACH + 1`` full-size frames wait here; of earlier ones only the small grid is kept.
+    ``note(frame, dropout)`` is told about each frame a part was put back in, ``settled(frame)`` about each one with a
+    patch."""
+    from . import pockets  # noqa: PLC0415 - it reads this module's measurements
     from .plate import resize  # noqa: PLC0415
 
     source = iter(items)
@@ -253,6 +260,24 @@ def recovered(items: Iterable[tuple], note: Callable[[int, Dropout], None] | Non
 
     while waiting or pull():
         item, alpha, rgb = waiting[0]
+        where = None
+        if pockets.half_open(alpha) is not None:
+            while len(waiting) <= REACH and pull():
+                pass
+            decided = pockets.settle(
+                [a for a, _ in past] + [alpha] + [a for _, a, _ in list(waiting)[1:]],
+                [r for _, r in past] + [r for _, _, r in waiting],
+                len(past),
+            )
+            assert decided is not None
+            alpha, where = decided
+            low = item[0]
+            size = (low.shape[1], low.shape[0])
+            share = np.clip(2.0 * resize(where.astype(np.float32), size), 0.0, 1.0)
+            whole = low + share * (resize(alpha, size) * 65535.0 - low)
+            item = (np.rint(np.clip(whole, 0.0, 65535.0)).astype(low.dtype), *item[1:])
+            if settled is not None:
+                settled(index)
         area = _area(alpha)
         # Only reject losses below the absolute floor before lookahead. As in suspects(), find_dropout
         # applies the subject-relative limit to the smaller of the two peaks via _loss.
@@ -260,8 +285,14 @@ def recovered(items: Iterable[tuple], note: Callable[[int, Dropout], None] | Non
             while len(waiting) <= REACH and pull():
                 pass
             found = find_dropout(
-                [a for a, _ in past] + [a for _, a, _ in waiting], [r for _, r in past] + [r for _, _, r in waiting], len(past)
+                [a for a, _ in past] + [alpha] + [a for _, a, _ in list(waiting)[1:]],
+                [r for _, r in past] + [r for _, _, r in waiting],
+                len(past),
             )
+            if found is not None and found.alpha is not None and where is not None:
+                # a frame beside this one may still be half sure of the patch: what was decided here stays
+                part = np.where(where, 0.0, found.alpha).astype(np.float32)
+                found = replace(found, alpha=part) if np.any(part >= 0.5) else None
             if found is not None and found.alpha is not None:
                 low = item[0]
                 part = np.rint(resize(found.alpha, (low.shape[1], low.shape[0])) * 65535.0).astype(low.dtype)

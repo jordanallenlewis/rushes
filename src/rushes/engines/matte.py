@@ -14,7 +14,8 @@ context cannot fade a new subject region in from zero.
 Every core engine shares `run_matte`: decode the range at full size and ``infer`` low-resolution keyframe alphas (put
 on the 16-bit grid). With stride 2 or 3, intervening frames are DIS-flow reconstructed and high-disagreement frames
 are inferred adaptively. A part of the subject the model loses for a few frames while the camera still shows it (a
-motion-blurred hand) is put back (`rushes.picture.dropout`). The low alpha is lifted onto full-resolution luma (`rushes.picture.alpha.guided_upsample`), smooth it over
+motion-blurred hand) is put back (`rushes.picture.dropout`), and a patch inside the subject that it leaves half
+see-through becomes subject or room (`rushes.picture.pockets`). The low alpha is lifted onto full-resolution luma (`rushes.picture.alpha.guided_upsample`), smooth it over
 time (``temporal_filter``, strength ``params.temporal``), feather 0.8 px at 1920 px wide (scaled to the width) and
 encode. The stages overlap on a thread pool and the post-processing runs in tiles that skip provably constant regions
 (`rushes.picture.alpha.MattePost`, the same result as the three whole-frame functions within one 16-bit level); per
@@ -56,6 +57,7 @@ from ..ffpipe import Pipe
 from ..media import MEDIA_INPUT, cfr_filter, fps_rational, probe_media, video_stream
 from ..picture.alpha import TEMPORAL_VERSION
 from ..picture.dropout import DROPOUT_VERSION, recovered
+from ..picture.pockets import POCKET_VERSION
 from ..picture.strands import STRAND_VERSION, drop_strands
 from ..timeline import TAIL_CLONE
 from .face import display_size
@@ -110,6 +112,7 @@ class MatteReq:
         material = {"stride": int(self.stride), "tail_clone": int(self.tail_clone), "temporal": TEMPORAL_VERSION}
         material["dropout"] = DROPOUT_VERSION
         material["strands"] = STRAND_VERSION
+        material["pockets"] = POCKET_VERSION
         if self.stride > 1:  # the in-between frames' reconstruction: bump when its guard or blend changes
             material["reconstruct"] = RECONSTRUCT_VERSION
         return material
@@ -666,7 +669,8 @@ class Plan:
     def frames(self) -> int:
         """Full-resolution frames alive at most: the queues, the one the decoder holds, the one being post-processed
         and the previous one the temporal filter keeps. Not counted: up to `rushes.picture.dropout.REACH` more (100 MB
-        at 4K) that `recovered` holds only while it judges a frame whose subject just shrank."""
+        at 4K) that `recovered` holds only while it judges a frame whose subject just shrank or that has a half
+        see-through patch."""
         return self.decode + 1 + self.ahead + self.parallel + 1 + self.lift + self.post + 2
 
 
@@ -950,9 +954,10 @@ def _finish(
             return y, pre
 
         restored: list[int] = []
+        settled: list[int] = []
 
         def pushed() -> Iterator[tuple[np.ndarray, np.ndarray]]:
-            whole = recovered(lows(pool, t), lambda i, _found: restored.append(i))
+            whole = recovered(lows(pool, t), lambda i, _found: restored.append(i), settled.append)
             for i, (y, pre) in enumerate(omap(pool, prepared, whole, post_ahead)):
                 yield post.push(None, y, prepared=pre, reset=i == req.temporal_reset), y  # type: ignore[arg-type]
 
@@ -996,6 +1001,9 @@ def _finish(
     if restored:
         ctx.log(f"restored a part of the subject the model dropped on {len(restored)} frame(s): "
                 + ", ".join(str(req.f0 + i) for i in restored[:20]) + (" ..." if len(restored) > 20 else ""))  # fmt: skip
+    if settled:
+        ctx.log(f"settled a half see-through patch on {len(settled)} frame(s): "
+                + ", ".join(str(req.f0 + i) for i in settled[:20]) + (" ..." if len(settled) > 20 else ""))  # fmt: skip
     ctx.log(t.line(n, wall))
     return MatteRes(alpha=out, frames=n)
 

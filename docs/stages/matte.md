@@ -84,6 +84,14 @@ temporal filter. A hand that really went away shows the background and stays awa
 frame is judged, at most 4 more full-size frames (100 MB at 4K) are held beside the frame budget. The comparison needs a still camera; on a moving one only a part that rests can be
 put back. The log names the restored frames.
 
+**A gap the model is half sure about.** When the arm moves, the small gap between it and the body opens or closes within
+a few frames, and the model can answer "about half" for the whole patch, at every stride. Before the upsample the stage
+makes each such patch clearly subject or clearly room. A neighbouring frame that shows the same picture there and is sure
+decides, the frame before first, so the answer stays the same until the picture there changes. Else the colours decide: the
+room seen at that place on nearby frames against the subject beside the patch. Only a thick patch that the subject
+encloses is judged; hair, soft outlines and the soft rim of a real opening stay as the model made them. The log names the
+settled frames.
+
 **Refinement for coarse mattes** (`matte.refine`, default `off`; experimental). A low-resolution matte
 (`matte/mediapipe`) has a wide soft edge: a little alpha over plain background next to the person, too little inside
 the edge, and now and then a soft blob on a nearby object. Background blur over it leaves out-of-range pixels in that
