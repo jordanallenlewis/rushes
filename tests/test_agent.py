@@ -1056,7 +1056,14 @@ def test_fake_agent_matches_headless_run(sample_run, tmp_path):
     a = _normalised_tree(sample_run.out, {str(head): "<ROOT>"})
     b = _normalised_tree(base / "out", {str(agent): "<ROOT>"})
     assert json.loads(b.pop("project.json"))["started_by"] == "agent"
+    (asked,) = json.loads(b.pop("work/ai_jobs.json"))  # only this run has an agent, with the skills it read
+    assert asked["job"] == "agent" and {s["name"] for s in asked["skills"]} >= {"rushes"}
     assert a.keys() == b.keys(), sorted(set(a) ^ set(b))
+    for name in ("out/qa.json", "versions/1/out/qa.json"):  # the proof names the agent too; all else is the same
+        plain, asked_for = json.loads(a[name]), json.loads(b[name])
+        assert asked_for.pop("ai_jobs") == [asked] and not plain.pop("ai_jobs", None)
+        assert plain == asked_for
+        del a[name], b[name]
     differ = [k for k in a if a[k] != b[k]]
     first = next(iter(differ), None)
     detail = ""

@@ -101,6 +101,7 @@ def build_server(root: Path | None = None) -> Any:
         # Each Server.run creates a fresh lifespan. Failed reads earn no credit.
         page = {"task": task, "skills": {skill: text}, "house_rules": skill_guides.house(), "version": version}
         ctx.lifespan_context.setdefault("guides", set()).add((task, skill))
+        ctx.lifespan_context.setdefault("skills", {})[skill] = {k: version[k] for k in ("name", "form", "sha256")}
         return {**page, "parts": list(parts), "next": remaining(ctx, task)}
 
     async def list_resources(ctx: Any, params: Any) -> Any:
@@ -129,14 +130,15 @@ def build_server(root: Path | None = None) -> Any:
         started: list[Any] = []
         args = dict(params.arguments or {})
         task = required_guide(params.name, args)
+        skills = list(ctx.lifespan_context.get("skills", {}).values())
 
         def work() -> tuple[dict, str]:
             if params.name in studio_tools.SERVER_TOOLS:
                 data, text = jobs.call(params.name, args)
                 return envelope(params.name, True, data), text
             if params.name in BACKGROUND and args.get("background") is True:
-                return envelope(params.name, True, jobs.start(params.name, args)), ""
-            env = call_tool(params.name, args, root=root, on_start=started.append)
+                return envelope(params.name, True, jobs.start(params.name, args, skills)), ""
+            env = call_tool(params.name, args, root=root, on_start=started.append, skills=skills)
             if params.name == "rushes_look" and env.get("ok"):
                 shown.extend(pictures(args, env))
             return env, beside(params.name, args, env)

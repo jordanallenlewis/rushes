@@ -183,7 +183,11 @@ Every gate is a measurement against a number, so the same master always gets the
 | `subject_step` | Checks cuts within one known camera setup after correction. The limit is `qa.max_subject_step` (18 luma levels by default). With exposure off, violations warn. Under `auto`, a residual step at the correction cap also warns. An uncapped violation can still fail. `info.subject_step` gives the worst failing cut or, if none fails, the largest measured step. |
 | `subject_exposure` | Warn-only when the delivered master's camera subject remains low while its scene still has unused highlight range. `info.subject_exposure` records subject p75, scene p95/p99, sample count and the reason. A dark subject alone never fails this test. |
 
-How often the four practice warnings above (`rushes.practice`) were wrong, measured on finished runs before any of them may
+| `opens_on_content` | Warn-only. The first sentence is no greeting ("Hello and welcome back", also in German, French, Spanish, Italian, Portuguese and Dutch). |
+| `ends_on_thought` | Warn-only. The last sentence is no goodbye ("Thanks for watching", "See you in the next video"). |
+| `effects_vary` | Warn-only. No sound effect plays more than three times in a row. A sound family has its own check (`sfx_family`). |
+
+How often the first four practice warnings (`rushes.practice`) were wrong, measured on finished runs before any of them may
 fail a run (they never do today):
 
 | Warning | Measured on | Reported | Wrong |

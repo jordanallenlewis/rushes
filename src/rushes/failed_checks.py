@@ -31,6 +31,9 @@ _EDIT_TIMES = {
     "broll_overlays_fade": "broll_overlay_fades.0.t",
     "static_stretch": "static_stretch.stretches.0.t0",
     "graphics_on_word": "graphics_on_word.early.0.t",
+    "opens_on_content": "opens_on_content.time",
+    "ends_on_thought": "ends_on_thought.time",
+    "effects_vary": "effects_vary.t",
     "end_screen_captions": "end_screen_captions.hits.0.t",
     "words_audible": "words_audible.hidden.0.t",
 }
@@ -98,6 +101,7 @@ _MEASURES = {
     "card_reading_time": ("card_reading_time.short.0.seconds", "card_reading_time.short.0.need_s"),
     "end_card_music": ("end_card_music.card_dbfs", "end_card_music.floor_dbfs"),
     "starts_soon": ("starts_soon.first_word_s", "starts_soon.limit_s"),
+    "effects_vary": ("effects_vary.in_a_row", "effects_vary.limit"),
     "graphics_on_word": ("graphics_on_word.early.0.lead_s", "graphics_on_word.limit_s"),
 }
 

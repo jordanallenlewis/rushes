@@ -351,6 +351,27 @@ GATE_HELP: dict[str, GateHelp] = {
         "Lower cut.lead_in, or cut the opening in edits.json so the video starts on the first word or action.",
         rerun_from="cut",
     ),
+    "opens_on_content": GateHelp(
+        "The video opens with a greeting.",
+        None,
+        "The first sentence only greets. Viewers decide in the first seconds whether to stay.",
+        "Cut the greeting in Review (or its sentence id in edits.json cut), so the video starts on its first real sentence.",
+        rerun_from="cut",
+    ),
+    "ends_on_thought": GateHelp(
+        "The video ends with a goodbye.",
+        None,
+        "The last sentence only says goodbye. Viewers leave there.",
+        "Cut the goodbye in Review (or its sentence id in edits.json cut), so the video ends on its last thought.",
+        rerun_from="cut",
+    ),
+    "effects_vary": GateHelp(
+        "The same sound effect plays many times in a row.",
+        "sound.sfx_mute",
+        "One sound effect plays more than three times in a row.",
+        "Mute some of them with sound.sfx_mute, or lower sound.sfx_max_per_min.",
+        rerun_from="sfx",
+    ),
     "graphics_on_word": GateHelp(
         "A graphic appears before the words it belongs to.",
         "graphics.callouts",

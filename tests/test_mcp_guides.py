@@ -248,3 +248,40 @@ def test_stage_reminders(stage, names):
     for tool, args in [("rushes_run_stage", {"stage": stage}), ("rushes_run", {"only": [stage]}), ("rushes_run", {})]:
         text = standing.text(tool, args, {})
         assert all(skill_guides.short_form(n)[0] in text for n in names)
+
+
+def test_an_agents_edit_keeps_the_skills_it_was_given(tmp_path, transport):
+    """The finished edit says which editing skills the agent program had read, each with its version."""
+    from rushes import job_report
+
+    take = tmp_path / "take"
+    take.mkdir()
+    shutil.copy("examples/sample-take/take.mp4", take)
+    run = ("rushes_run", {"take": "take", "only": ["ingest"], "hardware": "cpu"})
+    result = FakeAgent([*edit_reads(), run]).run_session(tmp_path)
+    assert result.ok, result.error
+    (row,) = json.loads(next(take.rglob("ai_jobs.json")).read_text())
+    assert row["job"] == "agent" and [s["name"] for s in row["skills"]] == list(EDIT)
+    versions = {s["name"]: s["sha256"] for s in row["skills"]}
+    assert versions == {n: skill_guides.full_form(n)[1]["sha256"] for n in EDIT} and {s["form"] for s in row["skills"]} == {
+        "full"
+    }
+    assert job_report.agent_rows() == []  # a run nobody asked an agent for has no such row
+
+
+def test_a_later_run_keeps_the_record_of_the_agent(tmp_path, monkeypatch):
+    from rushes import job_report
+
+    from .test_plan_package_text import _ctx
+
+    ctx = _ctx(tmp_path)
+    skill = {k: skill_guides.full_form("rushes")[1][k] for k in ("name", "form", "sha256")}
+    monkeypatch.setenv(job_report.AGENT_SKILLS_ENV, json.dumps([skill]))
+    job_report.attempts(ctx)
+    job_report.attempts(ctx)
+    monkeypatch.delenv(job_report.AGENT_SKILLS_ENV)
+    assert [(r["job"], r["skills"]) for r in job_report.attempts(ctx)] == [("agent", [skill])]  # once, and it stays
+    monkeypatch.setenv(job_report.AGENT_SKILLS_ENV, "[]")  # another agent, which read nothing, gets no credit for it
+    assert job_report.attempts(ctx) == []
+    monkeypatch.setenv(job_report.AGENT_SKILLS_ENV, "not json")
+    assert job_report.agent_rows() == []

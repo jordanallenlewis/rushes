@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from rushes import practice as P
 from rushes import speech_check as SC
@@ -150,6 +151,7 @@ def test_the_checks_only_warn(ctx_factory, monkeypatch):
     r._arts["work/captions.json"] = {"placement": {"cues": [{"t0": 57.0, "t1": 58.0, "box": [0.0, 0.0, 1.0, 1.0]}]}}
     qa.practice_family(r)
     names = {"starts_soon", "graphics_on_word", "end_screen_captions"}
+    assert r.gates.pop("opens_on_content") is True  # the first words are no greeting
     assert set(r.gates) == names and not any(r.gates.values())
     assert names <= r.warn_only
     times = {c["id"]: c["time"] for c in failed_checks(sorted(names), r.info, offset=0.5)}
@@ -176,7 +178,7 @@ def test_no_end_screen_asked_for_no_check(ctx_factory):
     r = _qa(ctx_factory, first=0.2, master={"captions_burned": True})
     r._arts["work/captions.json"] = {"placement": {"cues": [{"t0": 57.0, "t1": 58.0, "box": [0.0, 0.0, 1.0, 1.0]}]}}
     qa.practice_family(r)
-    assert set(r.gates) == {"starts_soon"}
+    assert set(r.gates) == {"starts_soon", "opens_on_content"}
 
 
 def test_qa_reads_both_the_master_and_the_voice(ctx_factory, monkeypatch):
@@ -203,3 +205,65 @@ def test_unrendered_graphic_is_ignored(ctx_factory):
     r._arts["work/graphics.json"] = {"cues": [{**_card("Up", 4.0), "anchor": {"t": 8.0}}]}
     qa.practice_family(r)
     assert "graphics_on_word" not in r.gates
+
+
+# ---------------------------------------------------------------- how it opens, ends and sounds
+
+
+def _said(text):
+    return [[k * 0.4, k * 0.4 + 0.3, w] for k, w in enumerate(text.split())]
+
+
+@pytest.mark.parametrize(
+    "text, opens, ends",
+    [
+        ("Hello and welcome back. This boat was under water.", False, True),
+        ("Hey guys, what is going on? The bread rose.", False, True),
+        ("What is going on here? The pump leaks.", True, True),
+        ("Guten Tag zusammen. Das Brot ging auf.", False, True),
+        ("The bread rose. See you in the next one, take care!", True, False),
+        ("Il pane è cresciuto. Ciao!", True, False),
+        ("Hola a todos. El pan subió. ¡Hasta la próxima!", False, False),
+        ("Welcome to my channel. The bread rose.", False, True),
+        ("Hallo zusammen. Das Brot ging auf.", False, True),
+        ("This boat was under water. Thanks for watching!", True, False),
+        ("The bread rose. See you in the next video.", True, False),
+        ("The bread rose. Don't forget to subscribe.", True, False),
+        ("The bread rose. Bis zum nächsten Mal!", True, False),
+    ],
+)
+def test_a_greeting_and_a_goodbye_are_reported(text, opens, ends):
+    assert (P.opens_on_content(_said(text))[0], P.ends_on_thought(_said(text))[0]) == (opens, ends)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Hello is the first word a child learns. People say goodbye in many ways here.",
+        "High water came at night. I thank you for nothing, said the captain.",
+        "Welcome news arrived. They will see you as a friend of the house.",
+        "Heyday of the railway. That is how thanks were given.",
+        "The hey hay harvest is late. And then the bus said bye to the old road.",
+        "Hey, have you ever wondered why bread rises? After ten years I could finally see you.",
+        "Hi, I am Anna, and this pan costs nine dollars. She never even said thank you.",
+        "Good morning routines fail for one reason. The hardest word to say is goodbye.",
+        "What's up with the price of eggs? So that is the whole trick, and it works, thanks for watching.",
+        "Hola means hello in Spanish. Next time the seal has to hold.",
+    ],
+)
+def test_only_a_real_greeting_or_goodbye_counts(text):
+    assert P.opens_on_content(_said(text))[0] and P.ends_on_thought(_said(text))[0]
+
+
+def test_nothing_said_is_nothing_to_judge():
+    assert P.opens_on_content([])[0] is None and P.ends_on_thought(_said("Only one."))[0] is None
+    assert P.effects_vary([])[0] is None
+
+
+def test_the_same_effect_four_times_in_a_row_is_reported():
+    row = [{"t": t, "asset": f"whoosh-soft@{t}"} for t in range(4)]
+    ok, info = P.effects_vary(row)
+    assert ok is False and info["in_a_row"] == 4 and info["sound"] == "whoosh-soft"
+    assert P.effects_vary([*row[:3], {"t": 3.5, "asset": "click"}, *({"t": 4.0 + t, "asset": "whoosh-soft"} for t in range(3))])[
+        0
+    ]

@@ -415,18 +415,20 @@ def call_tool(
     timeout: float | None = None,
     on_start: Callable[[subprocess.Popen], None] | None = None,
     extra: tuple[str, ...] = (),
+    skills: list[dict] | None = None,
 ) -> dict:
     """Run one tool call as `rushes <argv>` (through ``rushes.agent.child``: the same ``cli.main`` with the agent
     session's profile search and guard) in ``root`` and return its envelope (an error envelope on a bad
     call, a timeout, a child that printed no envelope, or a result the agent may not see: ``rushes.agent.gate``).
-    Nothing starts unless the call passes ``checked_args``. ``extra``: options of the server's own (``jobs``)."""
+    Nothing starts unless the call passes ``checked_args``. ``extra``: options of the server's own (``jobs``).
+    ``skills``: the editing skills the agent program read in this session, for the record of the edit it makes."""
     root = (root or Path.cwd()).resolve()
     try:
         a = checked_args(tool, args, root)
         argv = [*TOOLS[tool].argv(a), *extra, "--json"]
     except RushesError as e:  # nothing ran: the message is about the agent's own arguments
         return envelope(tool, False, {}, e)
-    env = gate.hide_words(_run_child(argv, root, timeout, on_start, TOOLS[tool].stdin(a)))
+    env = gate.hide_words(_run_child(argv, root, timeout, on_start, TOOLS[tool].stdin(a), skills))
     if isinstance(env.get("data"), dict):
         env["data"].pop("utilization", None)  # how busy the processor was: long, and of no use to an agent
     why = gate.refusal(tool, a, env)
@@ -439,9 +441,19 @@ def _run_child(
     timeout: float | None,
     on_start: Callable[[subprocess.Popen], None] | None,
     stdin: str | None = None,
+    skills: list[dict] | None = None,
 ) -> dict:
     limit = timeout if timeout is not None else tool_timeout()
-    child = [sys.executable, "-m", "rushes.agent.child", "--parent", str(os.getpid()), *argv]
+    child = [
+        sys.executable,
+        "-m",
+        "rushes.agent.child",
+        "--parent",
+        str(os.getpid()),
+        "--skills",
+        json.dumps(skills or []),
+        *argv,
+    ]
     p = procs.popen(
         child,
         cwd=root,

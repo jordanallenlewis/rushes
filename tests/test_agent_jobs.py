@@ -23,7 +23,7 @@ def jobs(tmp_path, monkeypatch):
     made = Jobs(tmp_path, lambda tool, args, env: f"beside {tool}")
 
     def child(code: str) -> Jobs:
-        def call(tool, args, *, root, timeout, on_start, extra):
+        def call(tool, args, *, root, timeout, on_start, extra, skills=None):
             p = procs.popen([sys.executable, "-c", code])
             on_start(p)
             rc = p.wait()

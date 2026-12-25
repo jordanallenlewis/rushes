@@ -199,8 +199,14 @@ def test_the_next_allowed_service_does_it(tmp_path, monkeypatch):
     asked = _services(monkeypatch)
     ctx = _ctx(tmp_path)
     monkeypatch.setattr(llm, "tiers", lambda cfg: ([_tier("local", "openai-compatible"), _tier("cli", "cli:codex")], ""))
+    told = []
+    monkeypatch.setattr(ctx.events, "notice", lambda kind, text, **kw: told.append(text))
     with disclosure.bound(ctx):
+        llm.ask_tiers({"routing": "first", "job": "plan"}, "s", "u", SCHEMA)
+        ctx._shared["ai_jobs"].clear()
+        asked.clear()
         got = llm.ask_tiers({"routing": "first", "job": "plan"}, "s", "u", SCHEMA)
+    assert told == ["Content plan: done by cli:codex, because the editing skills do not fit."]  # said, and only once
     assert got.data == {} and asked == ["openai-compatible", "cli:codex"]
     assert [r["outcome"] for r in ctx._shared["ai_jobs"]] == ["no room", "accepted"]
     assert job_report.without_skills(ctx._shared["ai_jobs"]) == []
@@ -547,3 +553,33 @@ def test_rules_only_run_drops_inactive_draft_attempts(tmp_path):
     ctx = _ctx(tmp_path, **{"llm.provider": "none"})
     jsave(ctx.w("ai_jobs.json"), [_row(j, "none") for j in ("review", "copilot", "critic", "storyboard")])
     assert not job_report.known(ctx)
+
+
+def test_a_kept_answer_with_a_skill_that_was_taken_out_later_still_counts(monkeypatch):
+    old = skill_guides.guidance("storyboard")[1]
+    whole = [{**skill_guides.short_form(n)[1]} for n in skill_guides.JOBS["storyboard"]]
+    assert len(whole) > len(old)  # the measurement that ships leaves one out
+    row = {"job": "storyboard", "outcome": "accepted", "skills": whole}
+    assert job_report.without_skills([row]) == []
+    assert job_report.without_skills([{**row, "skills": whole[:2]}]) == ["storyboard"]
+
+
+def test_an_edit_that_was_killed_still_proves_who_made_its_plan(tmp_path, monkeypatch):
+    """The plan is done and the program dies later: the next run takes the plan as it is, with what the model had."""
+    from rushes import pipeline
+
+    ctx = _ctx(tmp_path)
+    monkeypatch.setattr(pipeline, "cache_key", lambda c, st, *a, **kw: st.name)
+    row = _row("plan", "short")
+    stages = pipeline.load_stages().copy()
+    stages["plan"] = pipeline.Stage("plan", lambda c: c._shared.setdefault("ai_jobs", []).append(row), [], [], [], "")
+    monkeypatch.setattr(pipeline, "load_stages", lambda: stages)
+    monkeypatch.setattr(job_report, "attempts", lambda _ctx: [])  # it never came to the end of the run
+    assert pipeline.run(ctx, only=["plan"])
+    monkeypatch.undo()
+    assert not ctx.w("ai_jobs.json").exists()
+    ctx._shared.clear()
+    assert [(r["job"], r["skills"]) for r in job_report.attempts(ctx)] == [("plan", row["skills"])]
+    pipeline.mark(ctx, "plan", "failed")  # made again, by nobody yet: the old proof is gone
+    ctx.w("ai_jobs.json").unlink()
+    assert job_report.known(ctx) == []

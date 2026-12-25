@@ -2640,6 +2640,12 @@ def practice_family(r: QARun) -> None:
         action = practice.picture_action(gray_frames(r.master, 0, round(practice.START_S * fps), fps, 160), fps)
     add("starts_soon", practice.starts_soon(first, action))
 
+    add("opens_on_content", practice.opens_on_content(words))
+    add("ends_on_thought", practice.ends_on_thought(words))
+    sfx = r.art("work/sfx.json", "sfx", {}) or {}
+    if r.master_json.get("mix") == sfx.get("mix") and not sfx.get("family"):  # a family repeats with its own small changes
+        add("effects_vary", practice.effects_vary(sfx.get("events") or []))
+
     graphics = r.art("work/graphics.json", "graphics", {}) or {}
     cues = graphics.get("cues") or []
     if (shown := r.master_json.get("overlay_ids")) is not None:

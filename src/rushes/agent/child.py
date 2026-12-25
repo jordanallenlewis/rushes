@@ -1,4 +1,4 @@
-"""Entry point of an agent tool child: `python -m rushes.agent.child --parent PID <rushes argv>`.
+"""Entry point of an agent tool child: `python -m rushes.agent.child --parent PID [--skills JSON] <rushes argv>`.
 
 It runs exactly `rushes <argv>` (``rushes.cli.main``), so a tool call and a headless run share one code path, with
 two session settings an agent cannot change:
@@ -57,14 +57,20 @@ def arm(parent: int) -> bool:
 
 def main(argv: list[str]) -> int:
     if len(argv) < 2 or argv[0] != "--parent":
-        sys.stderr.write("usage: python -m rushes.agent.child --parent PID <rushes argv>\n")
+        sys.stderr.write("usage: python -m rushes.agent.child --parent PID [--skills JSON] <rushes argv>\n")
         return 2
     signal.signal(signal.SIGTERM, _on_term)
     arm(int(argv[1]))
     os.environ.update(AGENT_ENV)
+    argv = argv[2:]
+    if argv[:1] == ["--skills"]:  # what the agent program has read, for the record of the edit (``rushes.job_report``)
+        from ..job_report import AGENT_SKILLS_ENV  # noqa: PLC0415
+
+        os.environ[AGENT_SKILLS_ENV] = argv[1]
+        argv = argv[2:]
     from ..cli import main as rushes_main  # noqa: PLC0415
 
-    return rushes_main(argv[2:])
+    return rushes_main(argv)
 
 
 if __name__ == "__main__":

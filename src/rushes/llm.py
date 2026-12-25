@@ -957,6 +957,10 @@ def ask_tiers(
             }  # fmt: skip
         )
         record(cfg, t.why, "accepted", t.provider.sent, t.provider.version or model, t.provider.skills, model)
+        if full is not None and cfg.get("job"):
+            from .skill_guides import passed_on  # noqa: PLC0415
+
+            passed_on(cfg["job"], full, t.why)
         why = f"{t.name} tier proposal passed validation ({t.why}; constraint {got.constraint['mode']}: {got.constraint['why']})"
         provider = str(t.provider.cfg.get("provider") or "")
         seed = t.provider.cfg.get("seed") if provider in SEEDED else None

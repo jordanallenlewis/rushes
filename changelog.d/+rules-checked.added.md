@@ -1,0 +1,1 @@
+The final check warns when a video opens with a greeting, ends with a goodbye or plays the same sound effect more than three times in a row; docs/reference/editing-rules.md lists every rule of the editing skills that is checked.

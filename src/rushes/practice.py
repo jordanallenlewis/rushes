@@ -5,12 +5,16 @@ out, with ``ok`` None when there is nothing to judge. The qa family ``practice_f
 - ``starts_soon``: someone speaks, or something moves, within ``START_S`` of the first frame.
 - ``graphics_on_word``: a graphic enters at most ``GRAPHIC_LEAD_S`` before the word it belongs to.
 - ``end_screen_captions``: no caption where the end screen puts its video and its subscribe button.
+- ``opens_on_content``: the first sentence is no greeting.
+- ``ends_on_thought``: the last sentence is no goodbye.
+- ``effects_vary``: no sound effect plays more than ``SAME_EFFECT`` times in a row.
 - ``words_audible``: every word the finished voice says alone is still heard in the mix.
 
 Invariants:
 - A silent, still opening is reported. Test: tests/test_practice.py::test_a_dead_opening_is_reported
 - A word the recogniser misses in the voice alone is never blamed on the mix. Test: tests/test_practice.py::test_a_word_missed_in_the_voice_alone_is_not_hidden
 - A stretch the recogniser skipped is read again before a word is blamed on the mix. Test: tests/test_practice.py::test_a_skipped_stretch_is_not_hidden
+- A greeting inside a sentence about something is no greeting. Test: tests/test_practice.py::test_only_a_real_greeting_or_goodbye_counts
 - Every check only warns. Test: tests/test_practice.py::test_the_checks_only_warn
 """
 
@@ -91,6 +95,90 @@ def graphics_on_word(cues: list[tuple[dict, float | None]], words: list) -> tupl
                 {"id": cue.get("id"), "t": round(float(cue["out0"]), 3), "word_s": round(said, 3), "lead_s": round(lead, 3)}
             )
     return (None, {}) if not looked else (not early, {"early": early[:50], "checked": looked, "limit_s": GRAPHIC_LEAD_S})
+
+
+SAME_EFFECT = 3
+_SENTENCE_END = re.compile(r"[.!?…]['\")\]»”]*$")
+# How people greet and leave, in the languages Rushes has word rules for. A sentence counts only when it holds nothing
+# else: one of the words at its heart and, around it, only what goes with a greeting.
+_GREET = re.compile(
+    r"\b(?:hi|hello|hey|welcome|good (?:morning|evening|afternoon)|what'?s up|hallo|hi|willkommen|servus"
+    r"|guten (?:tag|morgen|abend)|bonjour|salut|bienvenue|hola|bienvenid[oa]s|buenos días|ciao|benvenut[io]|buongiorno|olá"
+    r"|bem-vind[oa]s|bom dia|hoi|welkom|goedemorgen)\b"
+)
+_WITH_A_GREETING = frozenset(
+    "and to my our the this another a back again there you all everyone everybody guys friends folks people youtube internet "
+    "channel show video vlog podcast episode today it's me i'm here so what what's is going on well okay um uh "
+    "und zu zurück zusammen leute freunde alle ihr meinem unserem kanal video heute herzlich "
+    "et à tous sur ma chaîne et a todos amigos mi canal al de nuevo e tutti ragazzi sul mio canale "
+    "e pessoal gente ao meu no en op mijn kanaal allemaal vrienden bij".split()
+)
+_LEAVE = re.compile(
+    r"\b(?:(?:good ?)?bye|see (?:you|ya)|take care|next time|(?:thanks|thank you)(?: (?:so|very) much| again| all| everyone| guys)*"
+    r" for (?:watching|listening|tuning in|being here)|subscribe|tschüss|auf wiedersehen|bis (?:bald|dann|zum nächsten mal)"
+    r"|danke fürs zuschauen|au revoir|à bientôt|merci d'avoir regardé|adiós|hasta (?:luego|pronto|la próxima)"
+    r"|gracias por ver|ciao|arrivederci|alla prossima|grazie per aver guardato|tchau|até (?:logo|a próxima)|obrigad[oa] por assistir"
+    r"|tot (?:ziens|de volgende keer)|bedankt voor het kijken)\b"
+)
+_WITH_A_GOODBYE = frozenset(
+    "and so then okay well until in the next one video episode week time soon later there you all everyone everybody guys "
+    "friends folks thanks thank much very again for watching listening tuning being here please don't forget to like comment "
+    "share subscribe channel my our this have a good great nice day one i'll i will we we'll hope bye now "
+    "und dann vielen dank euch allen leute macht's gut et à tous la prochaine merci y muchas gracias a todos el vídeo video "
+    "e grazie a tutti il pessoal obrigado o allemaal dank jullie wel en".split()
+)
+
+
+def _only(sentence: str, heart: re.Pattern[str], around: frozenset[str]) -> bool:
+    said = " ".join(re.sub(r"[^\w' -]+", " ", sentence.casefold().replace("’", "'")).split())
+    rest, found = heart.subn(" ", said)
+    return bool(found) and all(word in around for word in rest.split())
+
+
+def _sentences(words: list) -> list[tuple[float, str]]:
+    """The words of the edit (``[t0, t1, word]``) as sentences, each with the time it starts."""
+    out: list[tuple[float, str]] = []
+    part: list = []
+    for k, w in enumerate(words):
+        part.append(w)
+        if _SENTENCE_END.search(str(w[2])) or k == len(words) - 1:
+            out.append((float(part[0][0]), " ".join(str(x[2]).strip() for x in part)))
+            part = []
+    return out
+
+
+def opens_on_content(words: list) -> tuple[bool | None, dict]:
+    if not (said := _sentences(words)):
+        return None, {}
+    t, first = said[0]
+    ok = not _only(first, _GREET, _WITH_A_GREETING)
+    return ok, {"time": round(t, 3), "said": "" if ok else first[:120]}
+
+
+def ends_on_thought(words: list) -> tuple[bool | None, dict]:
+    if len(said := _sentences(words)) < 2:
+        return None, {}
+    t, last = said[-1]
+    ok = not _only(last, _LEAVE, _WITH_A_GOODBYE)
+    return ok, {"time": round(t, 3), "said": "" if ok else last[-120:]}
+
+
+def effects_vary(events: list[dict]) -> tuple[bool | None, dict]:
+    """``events``: the effects in the video. One sound made anew each time still counts as the same (``whoosh-soft@…``)."""
+    rows = [(float(e["t"]), str(e["asset"]).split("@")[0]) for e in events if e.get("asset")]
+    if not rows:
+        return None, {}
+    longest: list = []
+    run: list = []
+    for row in sorted(rows):
+        run = [*run, row] if run and run[-1][1] == row[1] else [row]
+        longest = max(longest, run, key=len)
+    return len(longest) <= SAME_EFFECT, {
+        "in_a_row": len(longest),
+        "limit": SAME_EFFECT,
+        "sound": longest[0][1],
+        "t": longest[0][0],
+    }
 
 
 def _touch(a: tuple, b: tuple) -> bool:

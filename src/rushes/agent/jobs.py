@@ -36,6 +36,7 @@ class Job:
     tool: str
     args: dict
     events: Path
+    skills: list[dict] | None = None  # the editing skills the agent program has read
     started: float = field(default_factory=time.monotonic)
     ended: float | None = None
     state: str = "running"  # running | paused | done | waits for sign-off | failed | stopped
@@ -82,7 +83,7 @@ class Jobs:
         self._folder: Path | None = None
         self._lock = threading.Lock()
 
-    def start(self, tool: str, args: dict) -> dict:
+    def start(self, tool: str, args: dict, skills: list[dict] | None = None) -> dict:
         """Start the call; its arguments are checked now, so a wrong one is an answer and not a job."""
         a = {k: v for k, v in args.items() if k != "background"}
         tools.checked_args(tool, a, self.root)
@@ -90,7 +91,7 @@ class Jobs:
             if self._folder is None:
                 self._folder = Path(tempfile.mkdtemp(prefix="rushes-jobs-"))
             job_id = f"job-{len(self._jobs) + 1}"
-            job = self._jobs[job_id] = Job(job_id, tool, a, self._folder / f"{job_id}.ndjson")
+            job = self._jobs[job_id] = Job(job_id, tool, a, self._folder / f"{job_id}.ndjson", skills=skills)
             for old in [j for j in self._jobs.values() if j.ended is not None][:-KEEP]:
                 old.result = None  # the numbering goes on; only the newest results stay in memory
         threading.Thread(target=self._work, args=(job,), daemon=True, name=job_id).start()
@@ -105,7 +106,9 @@ class Jobs:
 
         # a draft has steps of its own and streams none: its view is the state and the time
         extra = () if job.args.get("tier") == "draft" else (f"--events={job.events}",)
-        env = tools.call_tool(job.tool, job.args, root=self.root, timeout=TIMEOUT_S, on_start=started, extra=extra)
+        env = tools.call_tool(
+            job.tool, job.args, root=self.root, timeout=TIMEOUT_S, on_start=started, extra=extra, skills=job.skills
+        )
         text = self.beside(job.tool, job.args, env)
         with job.lock:
             job.result, job.ended = (env, text), time.monotonic()

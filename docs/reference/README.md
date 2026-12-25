@@ -12,6 +12,7 @@ for a task the [how-to guides](../README.md#how-to-guides), for the reasons behi
 | `src/rushes/data/schema/profile.schema.json` | `rushes profile schema` | The same keys as JSON Schema (for editors and agents) |
 | [../components/](../components/README.md) | `rushes deps docs` | Every third-party component: licence tier, hardware backends, update source |
 | [storyboard-changes.md](storyboard-changes.md) | written by hand | Every change `rushes storyboard edit` and an agent can make to a storyboard |
+| [editing-rules.md](editing-rules.md) | `python -m rushes.skill_rules` | Every rule of the editing skills that a program checks, and the check |
 | [edits.md](edits.md) | `rushes edits table --markdown` | Every kind of edit and the steps it makes again |
 | [serve.md](serve.md), [serve-api.yaml](serve-api.yaml) | by hand (OpenAPI 3.1; a test checks every route is in it) | `rushes serve`: the local API and web UI, its endpoints and threat model |
 | [telemetry.md](telemetry.md) | by hand; schema `src/rushes/data/schema/telemetry.schema.json` (a test compares them) | The anonymous usage reports, not switched on yet: every field and why it is there |

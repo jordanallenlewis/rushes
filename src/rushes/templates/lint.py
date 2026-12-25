@@ -10,7 +10,8 @@
 - a missing composition root (``data-composition-id`` with ``data-width``, ``data-height``, ``data-duration``) or a
   missing engine file include;
 - eases: arrivals ``power4.out`` (or ``expo.out``), exits ``power4.in``; ``linear``/``none`` anywhere (params.json,
-  CSS timing functions, ``ease:``/``easing:`` in scripts, ``cubic-bezier(0,0,1,1)``);
+  CSS timing functions, ``ease:``/``easing:`` in scripts, ``cubic-bezier(0,0,1,1)``); one that bounces (``bounce``,
+  ``elastic``, ``back``, a ``cubic-bezier`` that overshoots);
 - durations and distances out of bounds: per-part arrival 0.08-0.30 s, exit 0.15-0.45 s, overlap 1-2 frames, travel at
   most 12 % of the frame, blur at most 10 px on text and 20 px on surfaces (18-20 px on a full-frame surface);
 - a hold window outside 0 < min <= max <= 60 s, a box outside the frame, an unknown anchor;
@@ -49,6 +50,14 @@ _LINEAR = [
     (re.compile(r"\b(?:ease|easing)\s*:\s*[\"'](?:linear|none)[\"']", re.I), "script ease"),
     (re.compile(r"cubic-bezier\(\s*0\s*,\s*0\s*,\s*1\s*,\s*1\s*\)", re.I), "linear cubic-bezier"),
 ]
+_BOUNCE = (
+    re.compile(
+        r"[\"'](?:bounce|elastic|back)\.(?:in|out|inOut)(?:\([^)]*\))?[\"']"
+        r"|\b(?:ease|easing)[\"']?\s*[:=]\s*[\"'](?:bounce|elastic|back)(?:\([^)]*\))?[\"']"
+    ),
+    re.compile(r"cubic-bezier\(\s*[\d.]+\s*,\s*(?:-[\d.]+|1\.0*[1-9]\d*|[2-9][\d.]*)\s*,[^)]*\)"),
+    re.compile(r"cubic-bezier\([^)]*,\s*(?:-[\d.]+|1\.0*[1-9]\d*|[2-9][\d.]*)\s*\)"),
+)  # an ease that goes past its end and comes back
 _FONT_FAMILY = re.compile(r"font-family\s*:\s*([^;}\"]+)", re.I)
 _FONT_FACE = re.compile(r"@font-face\s*{[^}]*?font-family\s*:\s*[\"']?([^;\"'}]+)", re.I)
 
@@ -82,6 +91,11 @@ def lint_template(d: Path) -> list[str]:
                     errs.append(
                         f"{p.name}: linear ease ({what}: {m.group(0).strip()!r}); use power4.out arrivals and power4.in exits"
                     )
+            errs += [
+                f"{p.name}: an ease with a bounce ({m.group(0).strip()!r}); use power4.out arrivals and power4.in exits"
+                for rx in _BOUNCE
+                for m in rx.finditer(txt)
+            ]
     if isinstance(spec, ValueError):
         return [*errs, f"params.json: not valid JSON: {spec}"]
     errs += _spec(spec if isinstance(spec, dict) else {}, accent_text=accent_is_text(html))
