@@ -96,7 +96,12 @@ def caption_pack(edits=None):
         if abs(o["t"] - 10 - CHUNKS[k][0][0]) < 1e-6
     )
     row = lambda c: next(
-        (o | {"row": o["t"]} for o in (edits or {}).get("captions", []) if abs(o["t"] - 10 - c[0][0]) < 1e-6), None
+        (
+            o | {"row": o["t"]} | ({"written": o["text"]} if "text" in o else {})
+            for o in (edits or {}).get("captions", [])
+            if abs(o["t"] - 10 - c[0][0]) < 1e-6
+        ),
+        None,
     )  # noqa: E731
     cues = cue_records(CHUNKS, list(range(9)), 40, 1, Reading(fps=30, moved=asked), 8.0, asked=[(c, row(c)) for c in CHUNKS])
     edl = {"out_fps": 30, "runtime": 8.0, "source_duration": 30.0, "pieces": pieces}
@@ -278,7 +283,10 @@ def test_a_caption_keeps_its_time_and_its_words_when_the_first_one_goes_out():
     asks = []
     got, _ = apply_overrides(chunks, src, words, ov, spans=chunk_spans(chunks, src), asks=asks, gone={3})
     assert [w[2] for w in got[1]] == ["fife", "six"] and got[0] == chunks[0] and got[2] == chunks[2]
-    assert asks[1] == {"text": "fife six", "shift": -0.5, "hold": 1.8, "row": 2.0} and asks[0] is asks[2] is None
+    assert (
+        asks[1] == {"text": "fife six", "shift": -0.5, "hold": 1.8, "row": 2.0, "written": "Four, fife six"}
+        and asks[0] is asks[2] is None
+    )
     assert moved_cues(chunks, asks, 30) == ((1, round((2.4 - 0.5) * 30), 54),)
     # one that has a change of its own keeps that, and a hidden one stays hidden only as far as it went
     own = [*ov, {"t": 2.4, "to": 2.8, "hold": 1.0}]
@@ -362,18 +370,24 @@ def test_a_word_put_back_beside_a_corrected_text_is_in_the_caption():
 def test_a_later_change_of_a_caption_with_a_word_put_back_keeps_that_word():
     """The row it is written in names its first and last word: with another last word the text is the one that is shown."""
     p = caption_pack()
-    p["captions"][1] |= {"text": "fore fife six"}  # "six" is back since
+    p["captions"][1] |= {"text": "fore fife six", "written": "fore fife"}  # "six" is back since
     old = {"captions": [{"t": 12.0, "to": 12.4, "text": "fore fife"}]}
     r = fb.apply(p, change(p["captions"][1], hold=2.0), old)
     assert r["edits"]["captions"] == [{"t": 12.0, "to": 12.8, "text": "fore fife six", "hold": 2.0}]
 
 
+def test_the_review_knows_which_text_a_caption_was_made_with():
+    p = caption_pack({"captions": [{"t": 12.0, "to": 12.4, "text": "fore fife"}]})
+    assert [c.get("written") for c in p["captions"]] == [None, "fore fife", None]
+
+
 def test_a_length_set_where_a_corrected_text_is_not_shown_keeps_that_text():
     """Every profile has the same edits.json: one that breaks its captions elsewhere, or has not run since, shows other words."""
     p = caption_pack()
-    old = {"captions": [{"t": 12.0, "to": 13.3, "text": "typed by hand"}]}
-    r = fb.apply(p, change(p["captions"][1], hold=2.0), old)
-    assert r["edits"]["captions"] == [{"t": 12.0, "to": 13.3, "text": "typed by hand", "hold": 2.0}]
+    for text in ("typed by hand", "four five"):  # the second only leaves a word out
+        old = {"captions": [{"t": 12.0, "to": 13.3, "text": text}]}
+        r = fb.apply(p, change(p["captions"][1], hold=2.0), old)
+        assert r["edits"]["captions"] == [{"t": 12.0, "to": 13.3, "text": text, "hold": 2.0}]
 
 
 @pytest.mark.parametrize("fps", [24.0, 30.0, 60.0])

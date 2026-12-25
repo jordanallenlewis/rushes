@@ -68,7 +68,7 @@ import threading
 import time
 from contextlib import nullcontext
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, NamedTuple
 
 from . import cut_spans, notes, word_cuts
 from .artifacts import read_artifact
@@ -350,11 +350,6 @@ def _graphic_anchor(a: dict | None) -> dict | None:
     return None
 
 
-def plain(text: str) -> str:
-    """The words of a caption without what a style does to them: marks and capitals."""
-    return " ".join(w for x in text.split() if (w := re.sub(r"[^\w']", "", x).lower()))
-
-
 def _map(sec: str, e: dict, entry: dict, ed: dict, pack: dict, graphics_anchors: dict) -> tuple[list[dict], str | None]:
     """Apply one reject/change to ``ed`` in place. Returns the changes (``path``, ``op``, ``value``) or, when the
     decision has nothing in take time to hold an edit, ``([], reason)``."""
@@ -425,13 +420,13 @@ def _map(sec: str, e: dict, entry: dict, ed: dict, pack: dict, graphics_anchors:
         else:  # new words keep the time set earlier, and the other way round; the time is kept from its first word on
             new |= {k: old[k] for k in ("shift", "hold") if k in old}
             if old.get("text"):
-                said, was = " ".join(str(e["text"]).split()), str(old["text"])
-                new["text"] = said if "row" in e else was  # without the words that went out since
-                if "row" not in e and None not in (old.get("to"), new.get("to")) and ms(float(old["to"])) != ms(new["to"]):
-                    if f" {plain(was)} " in f" {plain(said)} ":  # it is shown, with a word that came back beside it
-                        new["text"] = said
-                    elif "text" not in entry:  # not shown here (another profile): it stays the text of its own words
-                        new["to"] = old["to"]
+                shown = e.get("written") == old["text"] if "written" in e else "row" in e
+                if shown:  # without the words that went out since, and with the ones that came back
+                    new["text"] = " ".join(str(e["text"]).split())
+                else:  # not shown here (another profile, or no run since): it stays the text of its own words
+                    new["text"] = old["text"]
+                    if "text" not in entry and old.get("to") is not None:
+                        new |= {"t": old["t"], "to": old["to"]}
             if "text" in entry:
                 new["text"] = str(entry["text"])
             if "time" in entry:
@@ -1511,12 +1506,66 @@ def graphics_anchors(run: Path) -> dict[str, dict | None]:
     return {str(c.get("id", "")): c.get("anchor") for c in cues}
 
 
-def as_sent(take: Path, run: Path) -> tuple[dict, dict[str, str], set[str]]:
-    """The take's feedback file now, who made its entries, and which entries had left an earlier file: what an Apply that has
-    to wait is done from."""
-    lp = Path(run) / LOG_FILE
+class Sent(NamedTuple):
+    """What one Apply that has to wait asks for (``as_sent``)."""
+
+    doc: dict  # only what is new in it
+    by: dict[str, str]  # who made its entries
+    left: set[str]  # the entries that had left an earlier file: those are asked for anew
+    whole: dict  # the feedback file as it was
+    stands_for: dict[str, str]  # an entry of ``doc`` that has less in it -> the entry of the file it is a part of
+
+
+def as_sent(take: Path, run: Path, before: dict | None = None) -> Sent:
+    """The take's feedback file for an Apply that has to wait. The file also holds what an Apply before it has sent already
+    (``before``: the whole file then) and values the edit has: asking for them once more would undo what a message in between
+    asks, so only the rest is sent."""
+    take, lp = Path(take), Path(run) / LOG_FILE
     log = read_artifact(lp, "feedback_log") if lp.exists() else {}
-    return load(take), authors(take), {r["entry"] for r in log.get("applied") or [] if r.get("left")}
+    ep = take / "edits.json"
+    now = (read_artifact(ep, "edits") if ep.exists() else {}).get("profile") or {}
+    whole, by = load(take), dict(authors(take))
+    doc, stands_for = copy.deepcopy(whole), {}
+    sent = {d["id"]: d for d in (before or {}).get("decisions") or []}
+    doc["decisions"] = []
+    for d in whole.get("decisions") or []:
+        new = _new_in(sent[d["id"]], d) if d["id"] in sent else d
+        if new is None:
+            continue
+        doc["decisions"].append(new)
+        if new != d:
+            stands_for[entry_fp(new)] = entry_fp(d)
+            if who := by.get(entry_fp(d)):
+                by[entry_fp(new)] = who
+    values = (before or {}).get("profile") or {}
+    doc["profile"] = {
+        k: v for k, v in (whole.get("profile") or {}).items() if (k not in values or values[k] != v) and now.get(k) != v
+    }
+    return Sent(doc, by, {r["entry"] for r in log.get("applied") or [] if r.get("left")}, whole, stands_for)
+
+
+def _new_in(old: dict, new: dict) -> dict | None:
+    """What an entry asks for that ``old``, sent before it, did not; None when that is nothing."""
+    if {k: v for k, v in old.items() if k != "note"} == {k: v for k, v in new.items() if k != "note"}:
+        return None
+    if old["action"] != "change" or new["action"] != "change" or old.get("rev") != new.get("rev"):
+        return new
+    out = dict(new)
+    for f in ALL_CHANGE_FIELDS:
+        if f not in new or f not in old:
+            continue
+        rest = new[f]
+        if f in ("edges", "params"):
+            rest = {k: v for k, v in rest.items() if k not in old[f] or old[f][k] != v}
+        elif f == "words":
+            rest = {k: refs for k, all_ in rest.items() if (refs := [r for r in all_ if r not in (old[f].get(k) or [])])}
+        elif rest == old[f]:
+            rest = {}
+        if rest == {}:
+            out.pop(f)
+        else:
+            out[f] = rest
+    return out if any(f in out for f in ALL_CHANGE_FIELDS) else None
 
 
 def apply_to_run(
@@ -1531,7 +1580,7 @@ def apply_to_run(
     direction: dict | None = None,
     take_choice: tuple[int, int] | None = None,
     peek: bool = False,
-    sent: tuple[dict, dict[str, str], set[str]] | None = None,
+    sent: Sent | None = None,
 ) -> dict:
     """``rushes feedback apply``: read ``<take>/feedback.json``, build the current review pack of the run, apply,
     check the per-take profile values, then write ``<take>/edits.json`` (only when it changed) and append the
@@ -1554,13 +1603,13 @@ def apply_to_run(
     elif decisions is not None:
         doc = {"schema": schema_id("feedback"), "decisions": decisions}
     else:
-        doc = copy.deepcopy(sent[0]) if sent else load(take)
+        doc = copy.deepcopy(sent.doc) if sent else load(take)
     if decisions is not None or direction is not None:
         _check("feedback", doc, "feedback.json")
         # a scoped call applies what the co-pilot or its critic suggested: the model's, whoever pressed Apply
         by = dict.fromkeys(_entry_keys(doc), origin.AGENT if origin.guarded() else origin.MODEL)
     else:
-        by = sent[1] if sent else authors(take)
+        by = sent.by if sent else authors(take)
     agent = os.environ.get("RUSHES_AGENT_GUARD") == "1"
     if agent and any(n.get("scope") == "always" for n in doc.get("notes") or []):
         raise RushesError("usage", 'agent sessions cannot apply "always" notes', fix="apply them yourself in a terminal")
@@ -1619,7 +1668,7 @@ def apply_to_run(
                 doc["decisions"].append(decision)
         seen = log
         if sent:  # what left the file only after Apply was pressed was not asked for anew
-            seen = log | {"applied": [r if r["entry"] in sent[2] else {**r, "left": False} for r in log["applied"]]}
+            seen = log | {"applied": [r if r["entry"] in sent.left else {**r, "left": False} for r in log["applied"]]}
         sp = run / "work" / "sentences.json"
         sentences = list(read_artifact(sp, "sentences")) if sp.exists() else None
         locks = set(base_profile.get("locks") or [])
@@ -1685,6 +1734,8 @@ def apply_to_run(
             return {"edit": op} if op else {}
 
         recs = [{**r, "at": now(), **in_history(r["changes"])} for r in res["applied"] + res["approved"]]
+        if sent:  # what the file holds is done with it
+            recs = [{**r, "entry": sent.stands_for.get(r["entry"], r["entry"])} for r in recs]
         for applied in res["applied"]:
             applied.pop("previous", None)
         recs += [

@@ -141,6 +141,10 @@
             "type": "number",
             "description": "The t of the edits.json captions entry this cue follows."
           },
+          "written": {
+            "type": "string",
+            "description": "the text of the edits.json entry this caption was made with; what it shows can have more or fewer of its words"
+          },
           "set": {
             "type": "object",
             "description": "The start after its first word (shift, s) and the length (hold, s) a person asked for.",

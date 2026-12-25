@@ -664,6 +664,10 @@
             "type": "number",
             "description": "the t of the edits.json entry it follows, when that is another word's than its own first one"
           },
+          "written": {
+            "type": "string",
+            "description": "the text of the edits.json entry this caption was made with; what it shows can have more or fewer of its words"
+          },
           "long": {
             "type": "number",
             "minimum": 0,

@@ -72,13 +72,21 @@ class PickUp:
         return [{k: c.get(k) for k in ("id", "kind", "say", "state", "why", "result", "at", "changes")} for c in rows]
 
     def add(
-        self, run: Run, kind: str, say: str, touches: set[str], apply: Callable[[], dict], changes: list[dict] | None = None
+        self,
+        run: Run,
+        kind: str,
+        say: str,
+        touches: set[str],
+        apply: Callable[[], dict],
+        changes: list[dict] | None = None,
+        file: dict | None = None,
     ) -> dict:
         """Take a change for ``run``. ``apply`` writes it and returns its answer (``next``: the edit changed). ``changes``:
-        what a message was read as (``directions.parse``), for the page to show at once."""
+        what a message was read as (``directions.parse``), for the page to show at once. ``file``: the feedback file it was
+        sent with."""
         item: dict[str, Any] = {
             "id": uuid.uuid4().hex[:10], "take": run.take, "profile": run.profile, "kind": kind, "say": say, "at": time.time(),
-            "state": "waiting", "why": None, "result": None, "touches": set(touches), "apply": apply, "changes": changes or [],
+            "state": "waiting", "why": None, "result": None, "touches": set(touches), "apply": apply, "changes": changes or [], "file": file,
         }  # fmt: skip
         with self._lock:
             rows = self._all.setdefault(run.take, [])
@@ -91,6 +99,12 @@ class PickUp:
         if start:
             threading.Thread(target=self._work, args=(run.take, run), name=f"rushes-pickup-{run.take}", daemon=True).start()
         return {k: item[k] for k in ("id", "kind", "say", "state", "changes")}
+
+    def last_sent(self, take: str, profile: str) -> dict | None:
+        """The newest Apply that still waits."""
+        with self._lock:
+            rows = [c for c in self._all.get(take, []) if c["state"] == "waiting" and c["profile"] == profile and c["file"]]
+        return rows[-1] if rows else None
 
     def learn(self, take: str, item: str, changes: list[dict], touches: set[str]) -> None:
         """A message that took longer to read: what it changes, and the steps that makes again."""

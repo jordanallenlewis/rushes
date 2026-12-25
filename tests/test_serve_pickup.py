@@ -331,6 +331,34 @@ def test_a_text_that_was_there_before_can_be_asked_for_again_while_a_message_wai
     assert json.loads((box.take / "feedback.json").read_text())["decisions"][0]["text"] == "First"
 
 
+def test_a_value_for_the_whole_video_is_not_asked_for_again_by_an_apply_about_something_else(root):
+    box = Box(root, [["transcribe"], []])
+    c = box.c.get("/api/takes/take1/review-pack").json()["data"]["captions"][1]
+    box.start()
+    during(box, profile={"captions.position": 0.5})
+    say(box, "captions at the top")
+    during(box, hand(c, hold=1.5), profile={"captions.position": 0.5})
+    box.finish("transcribe")
+    box.until(lambda: {w["state"] for w in box.waiting()} == {"applied"})
+    assert box.edits()["profile"]["captions.position"] == 0.2 and box.edits()["captions"][0]["hold"] == 1.5
+
+
+def test_a_length_after_a_text_that_waits_does_not_ask_for_that_text_again(root):
+    box = Box(root, [["transcribe"], []])
+    c = box.c.get("/api/takes/take1/review-pack").json()["data"]["captions"][0]
+    box.start()
+    during(box, hand(c, text="Typed"))
+    during(box, hand(c, text="Typed"))  # pressed twice: it waits once
+    assert len(box.waiting()) == 1
+    say(box, 'change this caption to "Said later"', c["id"])
+    during(box, hand(c, text="Typed", hold=1.5))  # the studio still lists the text beside it
+    box.finish("transcribe")
+    box.until(lambda: {w["state"] for w in box.waiting()} == {"applied"})
+    got = box.edits()["captions"][0]
+    assert (got["text"], got["hold"]) == ("Said later", 1.5)
+    assert not left_to_do(box)["edits_changed"]
+
+
 def test_what_is_saved_after_apply_waits_for_the_next_apply(root):
     """Apply sends what was there when it was pressed; a later choice in the file is not applied behind your back."""
     box = Box(root, [["transcribe"], []])

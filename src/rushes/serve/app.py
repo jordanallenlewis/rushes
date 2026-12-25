@@ -752,20 +752,25 @@ def build_app(cfg: Config) -> Starlette:
             # a run works: it picks the decisions up, or the answer says why not
             from .. import feedback  # noqa: PLC0415
 
-            def look() -> tuple[dict, set, tuple]:
+            before = pickup.last_sent(take, prof)
+
+            def look() -> tuple[dict, set, feedback.Sent]:
                 ctx, base = history_mod.context(t, run, prof, profile_dirs())
-                sent = feedback.as_sent(t, run)  # a message that waits can write this file before it is its turn
+                # a message that waits can write this file before it is its turn
+                sent = feedback.as_sent(t, run, before["file"] if before else None)
                 return *pickup_mod.peek(ctx, base, pickup_mod.graph_of(ctx.profile), sent=sent), sent
 
             got, touches, sent = await anyio.to_thread.run_sync(look)
             if not got["edits_changed"]:
-                return _ok("feedback apply", got | {"waiting": None})
+                again = before and sent.doc["decisions"] != sent.whole["decisions"]  # it was sent already, and waits
+                item = {k: before[k] for k in ("id", "kind", "say", "state", "changes")} if before and again else None
+                return _ok("feedback apply", got | {"waiting": item}, 202 if item else 200)
 
             def write() -> dict:
                 ctx, base = history_mod.context(t, run, prof, profile_dirs())
                 return feedback.apply_to_run(ctx, base, sent=sent)
 
-            item = pickup.add(live, "review", f"{len(got['changes'])}", touches, write)
+            item = pickup.add(live, "review", f"{len(got['changes'])}", touches, write, file=sent.whole)
             return _ok("feedback apply", got | {"waiting": item}, 202)
         # edits.json is the take's: a run of any profile this server accepted holds it from the moment it is
         # registered (before its process takes its locks), and no run of the take starts while apply holds it

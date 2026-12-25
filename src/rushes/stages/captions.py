@@ -1445,7 +1445,7 @@ def cue_records(
     overrides changed the chunks. ``accent`` (the ``[captions]`` keys) adds ``accents``, the cue's words that
     ``captions.accent_numbers`` / ``accent_words`` paint, when there are any. ``asked``: each cue as it was planned and what
     a person asked of it (``apply_overrides``). From it come ``said_t0``, when the first word is said that a new text leaves
-    out, ``row``, the ``t`` the change is written under when that is another word's, ``set``, the start and the length asked for
+    out, ``row``, the ``t`` the change is written under when that is another word's, ``written``, the text somebody wrote for it, ``set``, the start and the length asked for
     (a cue that only gives way to another has none), and ``long``, the length (s) the cue
     would have with room for it, when it shows for another."""
     spans = spans if spans is not None else chunk_spans(chunks, src_idx)
@@ -1474,6 +1474,8 @@ def cue_records(
                 rec["said_t0"] = planned[0][0]
             if ask:
                 rec["row"] = ask["row"]
+                if "written" in ask:
+                    rec["written"] = ask["written"]
                 if by_hand := {n: ask[n] for n in ("shift", "hold") if n in ask}:
                     rec["set"] = by_hand
         if free and abs((long := holds.get(k, free[k][1] - free[k][0])) - (t1 - t0)) > 0.5 / rules.fps:
@@ -1520,7 +1522,7 @@ def laid_cues(
             | ({"rows": rows} if len(rows) > 1 else {})
             | ({"wrap": wrap} if wrap != int(C["max_chars"]) else {})
             | ({"marks": sorted(marks)} if marked and (marks := accent_marks(c, C)) else {})
-            | ({"ask": {n: v for n, v in a.items() if n != "row"}} if a else {})
+            | ({"ask": {n: v for n, v in a.items() if n not in ("row", "written")}} if a else {})
         )
     return out
 
@@ -1733,7 +1735,10 @@ def apply_overrides(
             text = " ".join([*(str(w[2]) for w in c[:first]), text, *(str(w[2]) for w in c[last:])])
         if asks is not None:
             asks.append(
-                {k: o[k] for k in ("hide", "shift", "hold") if k in o} | ({"text": text} if text else {}) | {"row": float(o["t"])}
+                {k: o[k] for k in ("hide", "shift", "hold") if k in o}
+                | ({"text": text} if text else {})
+                | {"row": float(o["t"])}
+                | ({"written": str(o["text"])} if o.get("text") else {})
             )
         if o.get("hide"):
             continue

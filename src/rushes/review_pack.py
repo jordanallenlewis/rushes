@@ -523,6 +523,7 @@ def pack(
             **({"word_t0": _r(_said(c))} if timed and not reason and c.get("word_t0") is not None else {}),
             **({"to": float(W[int(c["w1"])]["t0"])} if c.get("w1") is not None and int(c["w1"]) in W else {}),
             **({"row": float(c["row"])} if c.get("row") is not None and at is not None and ms(float(c["row"])) != at else {}),
+            **({"written": str(c["written"])} if c.get("written") else {}),
             **({"long": float(c["long"])} if c.get("long") else {}),
             stale="captions" in stale,
             _ord=[_r(c["t0"]), c.get("w0"), i],
