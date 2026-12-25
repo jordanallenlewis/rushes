@@ -121,7 +121,10 @@ export function leastFrames(m: LayMove, fps: number): number {
     if (was) fast = Math.max(fast, ...now.map((v, i) => Math.abs(v - was![i])));
     was = now;
   }
-  return Math.min(Math.max(n, half), Math.max(half, Math.ceil((n * fast) / MAX_RATE - 1e-9)));
+  const most = Math.max(n, half);
+  let least = Math.min(most, Math.max(half, Math.ceil((n * fast) / MAX_RATE - 1e-9)));
+  while (least < most && !smooth({ ...m, f0: 0, f1: least })) least++; // fewer frames take bigger steps than their share
+  return least;
 }
 
 /** Where a move asked for at frame `at` goes: `fit_span`. Both also run tests/fixtures/put_moves.json. */

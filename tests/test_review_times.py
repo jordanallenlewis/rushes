@@ -95,7 +95,10 @@ def caption_pack(edits=None):
         for k in range(3)
         if abs(o["t"] - 10 - CHUNKS[k][0][0]) < 1e-6
     )
-    cues = cue_records(CHUNKS, list(range(9)), 40, 1, Reading(fps=30, moved=asked), 8.0)
+    row = lambda c: next(
+        (o | {"row": o["t"]} for o in (edits or {}).get("captions", []) if abs(o["t"] - 10 - c[0][0]) < 1e-6), None
+    )  # noqa: E731
+    cues = cue_records(CHUNKS, list(range(9)), 40, 1, Reading(fps=30, moved=asked), 8.0, asked=[(c, row(c)) for c in CHUNKS])
     edl = {"out_fps": 30, "runtime": 8.0, "source_duration": 30.0, "pieces": pieces}
     return pack(edl, words=words, cues=cues)
 
@@ -320,3 +323,86 @@ def test_a_file_that_is_kept_never_writes_over_what_was_changed_since():
         assert not fb.mark_left(log, entry)
         r = fb.apply(p, entry, later, log=log)
         assert r["already"] and r["edits"] == later
+
+
+# ---------------------------------------------------------------------------------------------- faults of the second review
+def test_a_caption_that_gives_way_can_still_be_corrected():
+    """The rev of a caption goes by what was asked of it, not by a neighbour that was moved."""
+    first = caption_pack()
+    a, b = first["captions"][:2]
+    waits = change(a, text="one or two")
+    edits = fb.apply(first, change(b, time=1.4), {})["edits"]
+    now = caption_pack(edits)
+    assert now["captions"][0]["t1"] < a["t1"] and now["captions"][1]["rev"] != b["rev"]  # it got shorter; the other one is new
+    r = fb.apply(now, waits, edits)
+    assert not r["conflicts"] and r["applied"][0]["id"] == a["id"]
+    again = caption_pack({"captions": [{"t": 10.5, "to": 11.3, "hold": 0.9}]})
+    assert again["captions"][0]["rev"] != a["rev"]  # one that was changed itself is another one
+
+
+def test_a_word_put_back_beside_a_corrected_text_is_in_the_caption():
+    from rushes.stages.captions import apply_overrides, chunk_spans
+
+    flat = [w for c in CHUNKS for w in c]
+    words = [{"i": i, "w": w[2], "t0": w[0], "t1": w[1]} for i, w in enumerate(flat)]
+    src = list(range(9))
+    said = lambda asks: [a and a["text"] for a in asks]  # noqa: E731
+    for ov, text in (
+        ({"t": 2.4, "to": 2.8, "text": "fife sick"}, "four fife sick"),  # corrected while "four" was out
+        ({"t": 2.0, "to": 2.4, "text": "fore fife"}, "fore fife six"),  # while "six" was out
+        ({"t": 2.4, "to": 2.4, "text": "a new five"}, "four a new five six"),  # more words than were there, between two
+    ):
+        asks = []
+        got, spans = apply_overrides(CHUNKS, src, words, [ov], spans=chunk_spans(CHUNKS, src), asks=asks)
+        assert " ".join(w[2] for w in got[1]) == text and said(asks) == [None, text, None]
+        assert got[0] == CHUNKS[0] and got[2] == CHUNKS[2] and [w[0] for w in got[1]] == sorted(w[0] for w in got[1])
+        assert got[1][0][0] == 2.0 and got[1][-1][1] == CHUNKS[1][-1][1]
+
+
+def test_a_later_change_of_a_caption_with_a_word_put_back_keeps_that_word():
+    """The row it is written in names its first and last word: with another last word the text is the one that is shown."""
+    p = caption_pack()
+    p["captions"][1] |= {"text": "fore fife six"}  # "six" is back since
+    old = {"captions": [{"t": 12.0, "to": 12.4, "text": "fore fife"}]}
+    r = fb.apply(p, change(p["captions"][1], hold=2.0), old)
+    assert r["edits"]["captions"] == [{"t": 12.0, "to": 12.8, "text": "fore fife six", "hold": 2.0}]
+
+
+@pytest.mark.parametrize("fps", [24.0, 30.0, 60.0])
+def test_a_move_as_short_as_it_goes_passes_the_final_check(fps):
+    """Fewer frames take bigger steps than their share of a longer move, so the last frames count."""
+    for s1 in (1.04, 1.06, 1.1, 1.25, 1.5):
+        for long in (60, 157, 400):
+            m = eased(0, long, s1, out1=long / fps)
+            if not M.smoothness(m)[0]:
+                continue  # too short as it was planned
+            n = least_frames(m)
+            assert M.smoothness({**m, "f1": n})[0], (s1, long, n)
+            half = round(0.5 * fps)
+            assert n in (long, half) or not M.smoothness({**m, "f1": n - 1})[0]  # and not a frame longer than it has to be
+
+
+def test_a_push_in_dragged_as_short_as_it_goes_passes_the_final_check():
+    pieces = make_pieces([12.0, 6.0])
+    p = moves_pack(pieces, run(pieces))
+    e = next(x for x in p["moves"] if "least" in x)
+    for fields in ({"hold": 0.05}, {"hold": 0.05, "time": e["out0"] + 1}, {"hold": 0.05, "params": {"scale": 1.5}}):
+        doc = run(pieces, vetoes=fb.apply(p, change(e, **fields), {})["edits"]["moves"]).doc()
+        assert M.gates(doc)[0]["moves_smooth"], fields
+
+
+def test_one_changed_caption_does_not_slow_the_left_out_sentences(monkeypatch):
+    """A three-hour recording has thousands of them: each looks at its own words, not at the whole recording."""
+    from rushes.stages import captions as step
+
+    n = 400
+    words = [{"i": i, "w": "word", "t0": i * 0.4, "t1": i * 0.4 + 0.3} for i in range(5 * n)]
+    sents = [{"id": k, "w0": 5 * k, "w1": 5 * k + 4, "t0": words[5 * k]["t0"], "t1": words[5 * k + 4]["t1"]} for k in range(n)]
+    seen = []
+    real = step.apply_overrides
+    monkeypatch.setattr(step, "apply_overrides", lambda c, s, w, *a, **k: seen.append(len(w)) or real(c, s, w, *a, **k))
+    asked = [{"t": words[10]["t0"], "to": words[14]["t0"], "text": "other words"}]
+    C = style()["captions"]
+    got = step.left_cues(words, sents, set(), {}, C, Reading(fps=30), overrides=asked)
+    assert len(got) == n and max(seen) == 5
+    assert [s["sid"] for s in got if any(c.get("ask") for c in s["cues"])] == [2]

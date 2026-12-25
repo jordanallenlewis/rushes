@@ -1068,7 +1068,11 @@ def least_frames(m: dict) -> int:
         return half
     segs = [replace(g, f0=g.f0 - int(m["f0"]), f1=g.f1 - int(m["f0"])) for g in segments([{**m, "hold_to": None}])]
     fast = max(_rate(v) for v in sample(segs, n))
-    return min(max(n, half), max(half, math.ceil(n * fast / MAX_RATE - 1e-9)))
+    most = max(n, half)
+    least = min(most, max(half, math.ceil(n * fast / MAX_RATE - 1e-9)))
+    while least < most and not smoothness({**m, "f0": 0, "f1": least})[0]:
+        least += 1  # fewer frames take bigger steps than their share: the final check decides
+    return least
 
 
 def fit_span(at: int, long: int, taken: list[tuple[int, int]], frames: int, least: int) -> tuple[int, int] | None:

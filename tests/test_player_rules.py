@@ -299,7 +299,12 @@ def cases(root: Path) -> dict:
         lambda s: [ask(push(s), hold=3.0)],
         lambda s: [ask(push(s), time=2.0)],
     )
+    short = then(
+        lambda s: [ask(push(s), hold=0.05)],
+        lambda s: [ask(push(s), hold=0.05, time=2.0, params={"scale": 1.4})],
+    )
     camera = [
+        {"name": "as short as it goes", "rounds": camera_rounds(Camera(random.Random(4), [9.0, 7.0], [1.0, 1.0]), *short)},
         {"name": "onto a screen recording", "rounds": camera_rounds(screen, *onto)},
         {"name": "closer and shorter at once", "rounds": camera_rounds(Camera(random.Random(4), [9.0, 7.0], [1.0, 1.0]), *pick)},
     ]
@@ -388,6 +393,14 @@ def test_the_cases_are_what_they_say(tmp_path):
     said = {b - a for a, b, text, *_ in by["beside words in large type"][0]["after"] if "Then came" in text}
     assert by["beside words in large type"][0]["before"]["letters"]["lay"]["large"] and said
     assert any(len({tuple(c) for a, b, c in x["after"]}) > 3 for x in doc["shades"])
+    for r in next(c for c in doc["camera"] if c["name"] == "as short as it goes")["rounds"]:
+        push = next(m for m in r["after"] if m["ease"] != "hold")
+        assert (
+            push["f1"] - push["f0"] < 150
+            and M.smoothness(
+                {"kind": "push-in", "scale0": push["s0"], "scale1": push["s1"], "centre": [push["c0"], push["c1"]], **push}
+            )[0]
+        )
     views = doc["views"]
     assert any(v["view"][2] < 0.999 for v in views)
 
