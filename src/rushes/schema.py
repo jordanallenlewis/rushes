@@ -976,9 +976,17 @@ SPEC: dict[str, dict[str, tuple]] = {
             L,
             "Event groups allowed to carry SFX: graphics, transitions (camera-overlay entrances), moves "
             "(punch-ins and push-ins), moments (hits, fails, wins, reveals and scene changes in "
-            "work/moments.json), or jokes (punchlines from work/salience.json and laughter from work/moments.json). "
+            "work/moments.json), or jokes (punchlines from work/salience.json and laughter from work/moments.json). With sfx_family also scenes (the changes "
+            "of the drawn scenes) and type (the large spoken words). "
             "The default is graphics only; camera moves stay silent.",
-            {"items": {"type": S, "enum": ["graphics", "transitions", "moves", "jokes", "moments"]}, "uniqueItems": True},
+            {"items": {"type": S, "enum": ["graphics", "transitions", "moves", "jokes", "moments", "scenes", "type"]}, "uniqueItems": True},
+        ),
+        "sfx_family": (
+            S,
+            "Sounds that belong together: one sound for each kind of moment, louder for what matters more, each on its "
+            "frame, with quiet around the main message (soft, clean or deep). They replace the pack and generated "
+            "sounds. off = each sound is chosen on its own.",
+            {"enum": ["off", "soft", "clean", "deep"]},
         ),
         "sfx_density": (
             S,
