@@ -358,6 +358,39 @@ def test_a_piece_an_earlier_step_made_again(project, monkeypatch, tmp_path):
     _changed_only(p, last["out0"], last["out1"])
 
 
+@pytest.mark.parametrize("on", [{"render.watermark_start": 6.0}, {"render.watermark_end": 6.0}], ids=["from 6 s", "to 6 s"])
+def test_a_mark_that_is_not_always_on(project, on):
+    p = project()
+    p.ctx.profile.values.update(
+        {"render.watermark": True, "render.watermark_image": str(_dot(p)), "render.watermark_size": 0.4, **on}
+    )
+    p.render()
+    p.captions(c5=100)
+    _changed_only(p, 20, 22)
+
+
+def test_a_pause_hidden_by_a_faster_stretch_is_found(tmp_path):
+    from rushes.render.compose import SEEK_MARGIN_S, seek_margin
+
+    burst, steady = tmp_path / "burst.mp4", tmp_path / "steady.mp4"
+    still = "select='(lt(t,9)*not(mod(n,2))+gte(t,9))*not(between(t,16,27))'"
+    _ff(
+        "-f",
+        "lavfi",
+        "-i",
+        f"testsrc=s={W}x{H}:r=60:d=49",
+        "-vf",
+        still,
+        "-fps_mode",
+        "vfr",
+        "-video_track_timescale",
+        60000,
+        burst,
+    )
+    _ff("-f", "lavfi", "-i", f"testsrc=s={W}x{H}:r=30:d=9", steady)
+    assert seek_margin(str(burst)) >= SEEK_MARGIN_S + 11 and seek_margin(str(steady)) == SEEK_MARGIN_S
+
+
 @pytest.mark.parametrize("clip", [False, True], ids=["fast", "windows"])
 def test_a_recording_that_stores_nothing_while_nothing_moves(project, tmp_path, recording, clip):
     """A screen recording: no picture is stored for many seconds, so the one shown is an old one."""

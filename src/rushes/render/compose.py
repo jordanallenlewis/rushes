@@ -310,11 +310,12 @@ def seek_margin(path: str) -> float:
 
 @lru_cache(maxsize=4096)
 def _longest_pause(path: str, _ident: tuple) -> float:
-    """Seconds between two stored pictures at most; 0.0 when the file's own frame count says that none is missing."""
+    """Seconds between two stored pictures at most; 0.0 for a steady file. The header is believed only when its count
+    fits its rate to two pictures: a faster stretch can hide a pause, and then every picture's time is read, once."""
     try:
         v = video_stream(probe(path)) or {}
         rate, count = Fraction(v.get("r_frame_rate") or "0/1"), int(v.get("nb_frames") or 0)
-        if rate and count and float(v.get("duration") or 0) - count / rate < SEEK_MARGIN_S / 2:
+        if rate >= 1 and count and abs(float(v.get("duration") or 0) * rate - count) <= 2:
             return 0.0
         show = ("-select_streams", "v:0", "-show_entries", "packet=pts_time", "-of", "csv=p=0")
         said = out(["ffprobe", "-v", "error", *show, path])

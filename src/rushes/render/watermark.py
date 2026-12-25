@@ -78,9 +78,11 @@ def skip_ranges(parts: list[tuple[Path, int]], stings: list[Path], fps: float) -
     return out
 
 
-def chain(mark: Mark, W: int, H: int, skip: list[tuple[float, float]] | None = None) -> str:
+def chain(mark: Mark, W: int, H: int, skip: list[tuple[float, float]] | None = None, clock: float = 0.0) -> str:
     """A filter graph fragment from the pad ``[wm_in]`` to ``[wm_out]`` that lays ``mark`` over a ``W`` x ``H``
-    picture, on between ``mark.start`` and ``mark.end`` (seconds of the picture's timestamps) outside ``skip``."""
+    picture, on between ``mark.start`` and ``mark.end`` (seconds of the picture's timestamps) outside ``skip``.
+    ``clock``: the time of the first picture, when it is not 0. The mark starts there too: beside an older one ffmpeg
+    decides for the first picture whether the mark is on as if it were at 0."""
     short = min(W, H)
     w = max(2, round(mark.size * short))
     m = round(MARGIN * short)
@@ -89,8 +91,9 @@ def chain(mark: Mark, W: int, H: int, skip: list[tuple[float, float]] | None = N
     on = [f"gte(t,{mark.start:.6f})"] + ([f"lt(t,{mark.end:.6f})"] if mark.end > 0 else [])
     if skip:
         on.append(f"not({any_of([f'between(t,{a:.6f},{b - 1e-6:.6f})' for a, b in skip])})")
+    late = f",setpts={clock:.6f}/TB" if clock else ""
     alpha = f",colorchannelmixer=aa={mark.opacity:.4f}" if mark.opacity < 1 else ""
     return (
-        f"movie='{_esc(mark.image)}',format=rgba,scale={w}:-1:flags=lanczos{alpha}[wm_img];"
+        f"movie='{_esc(mark.image)}',format=rgba{late},scale={w}:-1:flags=lanczos{alpha}[wm_img];"
         f"[wm_in][wm_img]overlay=x={x}:y={y}:format=auto:enable='{'*'.join(on)}'[wm_out]"
     )

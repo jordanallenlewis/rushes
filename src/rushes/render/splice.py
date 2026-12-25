@@ -28,6 +28,7 @@ import shutil
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from fractions import Fraction
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -75,7 +76,7 @@ class Whole:
     spans: list[Span]
     frames: int
     fades: list[str]
-    mark: str | None
+    mark: Callable[[float], str] | None  # the filter that draws the brand mark, from the time of the first picture on
     mix: Path
     bitrate: str
     colour: Any
@@ -147,7 +148,7 @@ def whole_of(ctx: Ctx, scene: Scene, writer: str | None) -> Whole:
         spans=spans,
         frames=spans[-1].m1,
         fades=fades,
-        mark=watermark.chain(mark, S.width, S.height, skip) if mark else None,
+        mark=partial(watermark.chain, mark, S.width, S.height, skip) if mark else None,
         mix=mix,
         bitrate=str(ctx.p("render.audio_bitrate", "384k")),
         colour=S.col,
@@ -225,7 +226,7 @@ class Made:
         fonts = w.scene.sources.fontsdir
         said = [
             FORMAT, code_fingerprint("rushes.stages.render"), tool_fingerprint("ffmpeg"), str(w.rate), S.width, S.height,
-            w.scene.enc.cargs, w.scene.enc.pix_fmt, w.colour.args(), w.mark, self.captions.head,
+            w.scene.enc.cargs, w.scene.enc.pix_fmt, w.colour.args(), w.mark and w.mark(0.0), self.captions.head,
             [self.file(p) for p in sorted(Path(fonts).iterdir()) if p.is_file()] if fonts else None,
         ]  # fmt: skip
         if w.mark and (mark := watermark.from_ctx(ctx)):
@@ -524,7 +525,7 @@ def _make(ctx: Ctx, whole: Whole, choice: EncoderChoice, a: int, b: int, folder:
     first = f"trim=start_frame={skip}:end_frame={skip + n}," if skip or sum(k for _p, k in parts) != n else ""
     first += output_pts(stamp, a)
     if whole.mark:
-        first += f"[wm_in];{whole.mark};[wm_out]null"
+        first += f"[wm_in];{whole.mark(a / float(rate))};[wm_out]null"
     vf = ",".join([first, *whole.fades, "setpts=PTS-STARTPTS", "format=yuv420p", *choice.vf_tail])
     cmd = ["ffmpeg", "-v", "error", "-y", *choice.pre, "-f", "concat", "-safe", "0", "-i", str(listing), "-map", "0:v"]
     cmd += ["-vf", vf, *choice.cargs, *whole.colour.args(), "-r", stamp, "-frames:v", str(n), "-an"]
