@@ -225,7 +225,7 @@ def record(run: Path, take: Path | None = None, *, prune: bool = True) -> dict |
     since = int(last.get("log_n", 0)) if last else 0
     decisions = list(dict.fromkeys(str(a["id"]) for a in applied[since:] if ":" in str(a.get("id", ""))))
     n = _next_number(run, last)
-    turn = {"n": n, "run": run_id, "at": now(), "stages": ran, "decisions": decisions}
+    turn: dict[str, Any] = {"n": n, "run": run_id, "at": now(), "stages": ran, "decisions": decisions}
     turn |= {"outputs": cards, "log_n": len(applied)}
     turn["summary"] = summary(turn, first=last is None)
     if take is not None:

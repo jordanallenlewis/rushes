@@ -1351,7 +1351,7 @@ def build_app(cfg: Config) -> Starlette:
         """The take and a source file name directly in it (a video or audio extension), else 404."""
         take, name = request.path_params["take"], request.path_params["name"]
         take_dir(take)
-        if not safe_name(name, spaces=True) or Path(name).suffix.lower() not in SOURCE_TYPES:
+        if not guard.media_name_ok(name) or Path(name).suffix.lower() not in SOURCE_TYPES:
             raise _NotFound(f"source {name!r}", "list the take's files with GET /api/takes/{take}/files")
         return take, name
 
@@ -1648,7 +1648,7 @@ def build_app(cfg: Config) -> Starlette:
             pass
         files, other = [], 0
         for name, st in await anyio.to_thread.run_sync(guard.files_beneath, root, take):
-            if not safe_name(name, spaces=True):
+            if not guard.media_name_ok(name):
                 continue  # hidden (.x.part uploads), odd names: never listed or counted
             ext = Path(name).suffix.lower()
             if ext in VIDEO_EXT | AUDIO_EXT:
@@ -1671,7 +1671,7 @@ def build_app(cfg: Config) -> Starlette:
                 if not entry.name.startswith(".") or not entry.name.endswith(".resume"):
                     continue
                 name = entry.name[1:].removesuffix(".resume")
-                if not home.new_name_ok(name):
+                if not guard.media_name_ok(name):
                     continue
                 if (take, name) in resuming or Path(name).suffix.lower() not in VIDEO_EXT | AUDIO_EXT:
                     continue
@@ -1680,11 +1680,16 @@ def build_app(cfg: Config) -> Starlette:
                         folder.remove(entry.name)
 
     def _upload_name(name: str) -> None:
-        if not home.new_name_ok(name) or Path(name).suffix.lower() not in VIDEO_EXT | AUDIO_EXT:
+        kinds = " ".join(sorted(VIDEO_EXT | AUDIO_EXT))
+        if Path(name).suffix.lower() not in VIDEO_EXT | AUDIO_EXT:
+            raise RushesError(
+                "usage", f"{name!r} is not a video or audio file Rushes reads", fix=f"save it as one of these: {kinds}"
+            )
+        if not guard.media_name_ok(name):
             raise RushesError(
                 "usage",
-                f"{name!r} is not a video or audio file name",
-                fix=f"a plain file name ending in one of {' '.join(sorted(VIDEO_EXT | AUDIO_EXT))}",
+                f"not every computer can store the name {name!r}",
+                fix='rename the file: a shorter name, without / \\ : * ? " < > | and without a dot, dash or underscore in front',
             )
 
     @handle("serve upload")
@@ -1794,12 +1799,7 @@ def build_app(cfg: Config) -> Starlette:
     @handle("serve upload")
     async def upload_ep(request: Request) -> Response:
         take, name = request.path_params["take"], request.path_params["name"]
-        if not home.new_name_ok(name) or Path(name).suffix.lower() not in VIDEO_EXT | AUDIO_EXT:
-            raise RushesError(
-                "usage",
-                f"{name!r} is not a video or audio file name",
-                fix=f"a plain file name ending in one of {' '.join(sorted(VIDEO_EXT | AUDIO_EXT))}",
-            )
+        _upload_name(name)
         n = request.headers.get("content-length")
         if n is None or not n.isascii() or not n.isdigit():
             raise _Answer(411, "usage", "an upload needs a Content-Length", "send the file as the body with its length")

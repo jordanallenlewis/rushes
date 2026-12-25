@@ -8,6 +8,7 @@ import ipaddress
 import os
 import re
 import stat
+import unicodedata
 from collections.abc import Iterable
 from pathlib import Path
 
@@ -26,6 +27,7 @@ def cookie_name(port: int) -> str:
 
 # A take, profile, stage or file name: one segment, no leading dot or underscore (no `..`, no `_rushes`).
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+_JOINERS = "\u200c\u200d"  # inside emoji and in Persian and Indian words
 _NAME_SPACES = re.compile(r"[A-Za-z0-9][A-Za-z0-9._ -]{0,127}")
 
 # Bind targets besides loopback: private LAN ranges only (RFC 1918, IPv6 unique local). Link-local fe80::/10 is left
@@ -95,6 +97,29 @@ def token_ok(given: str | None, token: str) -> bool:
 
 def safe_name(s: str, *, spaces: bool = False) -> bool:
     return isinstance(s, str) and (_NAME_SPACES if spaces else _NAME).fullmatch(s) is not None
+
+
+WINDOWS_DEVICES = {"con", "prn", "aux", "nul", *(f"{d}{n}" for d in ("com", "lpt") for n in range(1, 10))}
+MEDIA_NAME_BYTES = 200  # a disk stores 255; what an upload adds while it runs must fit too
+
+
+def media_name_ok(name: object) -> bool:
+    """A name a recording directly in a take folder may have: what cameras, phones, browsers and people write, in every
+    language, such as ``clip (1).mp4``, ``it's café.mov`` or one with an emoji. One path segment every system can store:
+    no slash, none of the characters Windows refuses, nothing invisible that could change how a line reads, not hidden,
+    not ending in a dot or a space, not a Windows device name."""
+    if not isinstance(name, str) or not name or name[0] in "._-~ " or name[-1] in ". ":
+        return False
+    try:
+        if len(name.encode()) > MEDIA_NAME_BYTES:
+            return False
+    except UnicodeEncodeError:
+        return False
+    if any(
+        c in '/\\:*?"<>|' or (unicodedata.category(c) in ("Cc", "Cf", "Cs", "Co", "Zl", "Zp") and c not in _JOINERS) for c in name
+    ):
+        return False
+    return name.split(".", 1)[0].strip().lower() not in WINDOWS_DEVICES
 
 
 def confine(base: Path, *parts: str) -> Path:

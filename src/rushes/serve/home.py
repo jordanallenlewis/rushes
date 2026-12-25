@@ -21,7 +21,7 @@ from . import guard
 from .guard import Refused, safe_name
 
 # Device names Windows reserves in any folder, with or without an extension (CON.mp4 is the console there).
-_WINDOWS_DEVICES = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)), *(f"lpt{i}" for i in range(1, 10))}
+_WINDOWS_DEVICES = guard.WINDOWS_DEVICES
 _BINARY = getattr(os, "O_BINARY", 0)
 _LINK_AT = os.link in os.supports_dir_fd and os.unlink in os.supports_dir_fd
 

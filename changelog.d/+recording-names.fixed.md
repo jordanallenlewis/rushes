@@ -1,0 +1,1 @@
+The studio takes and shows recordings under the names they really have: "clip (1).mp4", "it's café.mov", names in any language and with emoji. It refused to upload them ("is not a video or audio file name"), and when such a file was copied into the project folder it kept waiting for footage.

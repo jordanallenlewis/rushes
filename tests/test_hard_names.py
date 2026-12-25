@@ -82,6 +82,67 @@ def test_only_such_a_name_is_an_error():
     assert name_error("/a/caf\u00e9 \U0001f3ac.mp4") is None
 
 
+CAMERA_NAMES = ["clip (1).mp4", "it's.mp4", "caf\u00e9.mov", "\u65e5\u672c.mkv", "\u05e9\u05dc\u05d5\u05dd.mp4", "\U0001f3ac take.mp4",
+                "Take, final & best #2 100%.mp4", "[HD] a+b=c.webm", "Screen Recording 2026-12-25 at 10.30.15\u202fPM.mov"]  # fmt: skip
+
+
+@pytest.fixture
+def studio(tmp_path, monkeypatch):
+    pytest.importorskip("starlette")
+    from .test_serve_api import make_client
+
+    monkeypatch.setenv("RUSHES_CONFIG_DIR", str(tmp_path / "cfg"))
+    (tmp_path / "root" / "take1").mkdir(parents=True)
+    return make_client(tmp_path / "root")
+
+
+@pytest.mark.parametrize("name", CAMERA_NAMES)
+def test_the_studio_takes_and_plays_a_recording_under_its_own_name(tmp_path, studio, video, name):
+    from urllib.parse import quote
+
+    from .test_serve_api import AUTH
+
+    url, data = f"/api/takes/take1/upload/{quote(name, safe='')}", video.read_bytes()
+    half = len(data) // 2
+    for a, b, status in ((0, half, 202), (half, len(data), 201)):  # in two parts, as over a bad connection
+        part = {**AUTH, "Content-Range": f"bytes {a}-{b - 1}/{len(data)}"}
+        assert studio.put(url, content=data[a:b], headers=part).status_code == status
+    assert (tmp_path / "root" / "take1" / name).read_bytes() == data
+    files = studio.get("/api/takes/take1/files", headers=AUTH).json()["data"]["files"]
+    assert [f["name"] for f in files] == [name]
+    assert studio.get("/api/takes", headers=AUTH).json()["data"][0]["videos"] == [name]
+    seen = studio.get(f"/media/take1/source/{quote(name, safe='')}", headers=AUTH)
+    assert seen.status_code == 200 and seen.content == data
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["a:b.mp4", "a*.mp4", "a?.mp4", 'a"b.mp4', "a|b.mp4", "a<b>.mp4", "a\nb.mp4", "a\u202eb.mp4", "a\u200bb.mp4", "x" * 300 + ".mp4", "nul.mp4",
+     "\udce9.mp4", ".a.mp4", "-a.mp4", "a.mp4 ", "a/b.mp4", "a\\b.mp4", ""],
+)  # fmt: skip
+def test_a_name_some_computer_cannot_store_is_refused(name):
+    from rushes.serve.guard import media_name_ok
+
+    assert not media_name_ok(name)
+
+
+@given(name=st.text(max_size=300))
+def test_a_name_that_is_taken_is_one_plain_part_of_a_path(name):
+    from rushes.serve.guard import media_name_ok
+
+    if media_name_ok(name):
+        assert Path(name).name == name and name not in (".", "..") and len(os.fsencode(name)) <= 200
+        assert not any(c < " " or "\x7f" <= c <= "\x9f" or "\u202a" <= c <= "\u202e" or "\u2066" <= c <= "\u2069" for c in name)
+
+
+def test_a_refused_upload_says_what_is_wrong(studio):
+    from .test_serve_api import AUTH
+
+    why = lambda n: studio.put(f"/api/takes/take1/upload/{n}", content=b"x", headers=AUTH).json()["error"]["message"]  # noqa: E731
+    assert "is not a video or audio file Rushes reads" in why("notes.txt")
+    assert "not every computer can store the name" in why("a%3Ab.mp4")
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows allows few of these names")
 def test_clips_with_every_kind_of_name_are_joined(tmp_path, video):
     take = tmp_path / "two\nlines"

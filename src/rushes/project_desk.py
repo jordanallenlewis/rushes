@@ -73,7 +73,7 @@ def new(folder: Path, *, example: bool = False) -> dict:
 
 def add(take: Path, files: list[str]) -> dict:
     """Copy recordings into a take. All are looked at before the first one is copied."""
-    from .serve import home  # noqa: PLC0415
+    from .serve import guard, home  # noqa: PLC0415
 
     take = Path(take)
     found = [Path(f).expanduser().resolve() for f in files]
@@ -82,10 +82,12 @@ def add(take: Path, files: list[str]) -> dict:
     for p in found:
         if not p.is_file():
             raise RushesError("usage", f"{p} is not a file", fix="name one recording per --file")
-        if _kind(p) is None or not home.new_name_ok(p.name):
+        if _kind(p) is None:
             raise RushesError(
                 "usage", f"{p.name} is not a video, a sound or a picture Rushes reads", fix="mp4, mov, wav, mp3, jpg ..."
             )
+        if not guard.media_name_ok(p.name):
+            raise RushesError("usage", f"not every computer can store the name {p.name!r}", fix="rename the file first")
         if (take / p.name).exists():
             raise RushesError("usage", f"{p.name} is already in {take.name}", fix="rename the file first; nothing was copied")
     if len({p.name for p in found}) < len(found):
