@@ -531,7 +531,7 @@ def _track(streams: list[dict], setting: object) -> int:
 def _regular(take: Path, name: str) -> Path | None:
     """``take/name`` when it is a regular file directly in the take folder (no link). Only used to choose a file:
     what is probed or decoded is always the descriptor ``open_src`` holds."""
-    if not guard.media_name_ok(name):
+    if not guard.media_name_seen(name):
         return None
     try:
         os.close(guard.open_beneath(take, name))
@@ -567,7 +567,7 @@ def source_audio(root: Path, take: str, prof: str, settings: dict) -> tuple[Path
     files = [
         tdir / name
         for name, _st in guard.files_beneath(root, take)
-        if guard.media_name_ok(name) and Path(name).suffix.lower() in VIDEO_EXT | AUDIO_EXT
+        if guard.media_name_seen(name) and Path(name).suffix.lower() in VIDEO_EXT | AUDIO_EXT
     ]
     videos = [f for f in files if f.suffix.lower() in VIDEO_EXT]
     audios = [f for f in files if f.suffix.lower() in AUDIO_EXT]
@@ -730,7 +730,7 @@ def poster(root: Path, take: str, name: str, at: float | None) -> bytes:
     from ..media import video_stream  # noqa: PLC0415
 
     tdir = Path(os.path.realpath(Path(root) / take))
-    if not guard.media_name_ok(name):
+    if not guard.media_name_seen(name):
         raise NotThere(f"not found: source {name!r}", "list the take's files with GET /api/takes/{take}/files")
     with contextlib.ExitStack() as stack:
         try:

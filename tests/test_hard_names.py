@@ -157,3 +157,16 @@ def test_clips_with_every_kind_of_name_are_joined(tmp_path, video):
     info = read_artifact(ctx.w("ingest.json"), "ingest")
     assert [c["file"] for c in info["clips"]] == names
     assert info["duration"] == pytest.approx(8.0, abs=0.3)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows allows few of these names")
+@pytest.mark.parametrize("name", ["aux.wav", "_DSC0001.MOV", "-1.mp4", "Interview 3:4.mp4", "What's next?.mp4", "\u200ea.mp4"])
+def test_a_file_that_is_already_there_is_shown_whatever_its_name(tmp_path, studio, video, name):
+    from urllib.parse import quote
+
+    from .test_serve_api import AUTH
+
+    shutil.copy(video, tmp_path / "root" / "take1" / name)
+    files = studio.get("/api/takes/take1/files", headers=AUTH).json()["data"]["files"]
+    assert [f["name"] for f in files] == [name]
+    assert studio.get(f"/media/take1/source/{quote(name, safe='')}", headers=AUTH).status_code == 200

@@ -1351,7 +1351,7 @@ def build_app(cfg: Config) -> Starlette:
         """The take and a source file name directly in it (a video or audio extension), else 404."""
         take, name = request.path_params["take"], request.path_params["name"]
         take_dir(take)
-        if not guard.media_name_ok(name) or Path(name).suffix.lower() not in SOURCE_TYPES:
+        if not guard.media_name_seen(name) or Path(name).suffix.lower() not in SOURCE_TYPES:
             raise _NotFound(f"source {name!r}", "list the take's files with GET /api/takes/{take}/files")
         return take, name
 
@@ -1648,7 +1648,7 @@ def build_app(cfg: Config) -> Starlette:
             pass
         files, other = [], 0
         for name, st in await anyio.to_thread.run_sync(guard.files_beneath, root, take):
-            if not guard.media_name_ok(name):
+            if not guard.media_name_seen(name):
                 continue  # hidden (.x.part uploads), odd names: never listed or counted
             ext = Path(name).suffix.lower()
             if ext in VIDEO_EXT | AUDIO_EXT:

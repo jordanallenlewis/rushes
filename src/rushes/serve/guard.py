@@ -122,6 +122,17 @@ def media_name_ok(name: object) -> bool:
     return name.split(".", 1)[0].strip().lower() not in WINDOWS_DEVICES
 
 
+def media_name_seen(name: object) -> bool:
+    """A name a recording that already lies in a take folder may have: whatever its own disk stores (``aux.wav``,
+    ``_DSC0001.MOV``, ``What's next?.mp4``) but hidden files, control characters and marks that turn a line round. A
+    new file gets a name every system can store (`media_name_ok`)."""
+    if not isinstance(name, str) or not name or name[0] == "." or "/" in name or "\\" in name:
+        return False
+    return not any(
+        unicodedata.category(c) in ("Cc", "Cs") or "\u202a" <= c <= "\u202e" or "\u2066" <= c <= "\u2069" for c in name
+    )
+
+
 def confine(base: Path, *parts: str) -> Path:
     """``base / parts`` resolved (symlinks followed), when every part is relative, has no empty, ``.`` or ``..``
     segment, no backslash or NUL, and the result stays inside the resolved base. Raises ``Refused`` otherwise. Parts
