@@ -121,6 +121,35 @@ def test_alignment_guard_takes_the_batched_frame_list():
     assert model.find_alignment(None, [[1]], None, 1) == [[]]
 
 
+def test_a_short_rest_of_a_recording_gets_no_more_text_than_fits_in_it():
+    """0.9 s of a cut-off word cost 48 s of guessing, up to 448 tokens each; a whole window is decoded as before."""
+    import dataclasses
+
+    @dataclasses.dataclass
+    class Options:
+        max_new_tokens: int | None = None
+
+    asked = []
+
+    class Base:
+        def encode(self, features):
+            return features.shape
+
+        def generate_with_fallback(self, encoder_output, prompt, tokenizer, options):
+            asked.append(options.max_new_tokens)
+
+    model = asr._aligned_model_class(Base)()
+    for frames in (0, 90, 999, 1000, 3000):
+        features = np.zeros((80, 3000), "float32")
+        features[3:, :frames] = 0.5
+        assert model.encode(features) == (80, 3000)
+        model.generate_with_fallback(None, [], None, Options())
+    assert asked == [24, 35, 144, None, None]
+    model.encode(np.zeros((80, 3000), "float32"))
+    model.generate_with_fallback(None, [], None, Options(max_new_tokens=5))
+    assert asked[-1] == 5
+
+
 def test_empty_vad_retries_sequentially(monkeypatch, tmp_path):
     wav, seen, run = _fake(monkeypatch, tmp_path)
     monkeypatch.setattr(asr, "speech_clips", lambda samples: [])
