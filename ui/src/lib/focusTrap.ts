@@ -46,23 +46,28 @@ export function focusTrap(node: HTMLElement, onclose: () => void): { destroy: ()
   };
   // A button that is disabled while it works loses the focus to the page itself: the keys are still this dialog's.
   const stray = (e: KeyboardEvent) => { if (e.target === document.body && open.at(-1) === node) keys(e); };
-  open.push(node);
-  node.addEventListener('keydown', keys);
-  document.addEventListener('keydown', stray, true);
-  (node.matches('[data-first]') ? node : node.querySelector<HTMLElement>('[data-first]') ?? node.querySelector<HTMLElement>('input, button'))?.focus();
+  let over = true;
+  const start = () => {
+    if (!over) return;
+    over = false;
+    open.push(node);
+    node.addEventListener('keydown', keys);
+    document.addEventListener('keydown', stray, true);
+    (node.matches('[data-first]') ? node : node.querySelector<HTMLElement>('[data-first]') ?? node.querySelector<HTMLElement>('input, button'))?.focus();
+  };
   // A dialog that fades out is over when it starts to: the next key is the page's again, not swallowed by what is left of it.
-  let over = false;
   const end = () => {
     if (over) return;
     over = true;
     open.splice(open.indexOf(node), 1);
     node.removeEventListener('keydown', keys);
-    node.removeEventListener('outrostart', fade);
     document.removeEventListener('keydown', stray, true);
   };
   const fade = () => { end(); if (node.contains(document.activeElement)) (document.activeElement as HTMLElement).blur(); giveBack(opener); };
   node.addEventListener('outrostart', fade);
-  return { destroy: () => { if (over) return; end(); requestAnimationFrame(() => giveBack(opener)); } };
+  node.addEventListener('introstart', start); // opened again before it was gone: it is the same element, and traps again
+  start();
+  return { destroy: () => { node.removeEventListener('outrostart', fade); node.removeEventListener('introstart', start); if (over) return; end(); requestAnimationFrame(() => giveBack(opener)); } };
 }
 /** Where the focus was before a dialog; when that is gone, or was nowhere, the page itself. */
 export function giveBack(opener: HTMLElement | null): void {

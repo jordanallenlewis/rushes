@@ -7,6 +7,7 @@
   import { app } from '../lib/app.svelte';
   import { commands } from '../lib/commands.svelte';
   import { dragOut, nativeShell } from '../lib/platform';
+  import { place } from '../lib/order';
   import { below, follows, shell } from '../lib/shell.svelte';
   import type { Session } from '../lib/session.svelte';
   import type { TakeRuns } from '../lib/takeRuns.svelte';
@@ -89,6 +90,9 @@
     if (focus) void tick().then(() => document.querySelector<HTMLElement>('.olist [aria-current="true"]')?.focus());
   }
   const oneColumn = follows(below(1099)); // then the files come after what they show
+  let files = $state<HTMLElement>();
+  let pane = $state<HTMLElement>();
+  $effect(() => { if (files && pane) place(files, pane.parentElement!, oneColumn.current ? null : pane); });
   /** In a narrow window the files are under what they show: a press brings that back into view. */
   async function show(id: string) {
     select(id);
@@ -291,7 +295,7 @@
   </div>
 {:else}
   <div class="outputs" aria-busy={!out}>
-    {#snippet files()}<nav class="olist" aria-label="Outputs">
+    <nav class="olist" bind:this={files} aria-label="Outputs">
       {#if live}<p class="live"><i></i>Still running: showing what exists so far</p>{/if}
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div class="scroll" onkeydown={listKey}>
@@ -334,10 +338,9 @@
           <ul>{#each qa.gates as [name, pass] (name)}<li class:failed={!pass}><Icon name={pass ? 'check' : 'x'} size={12} /><span class="mono">{name}</span>{#if !pass}<span class="sr-only">failed</span>{/if}</li>{/each}</ul>
         </details>
       {/if}
-    </nav>{/snippet}
-    {#if !oneColumn.current}{@render files()}{/if}
+    </nav>
 
-    <section class="pane" aria-label={current?.label ?? 'Preview'}>
+    <section class="pane" bind:this={pane} aria-label={current?.label ?? 'Preview'}>
       <header class="head">
         <h2>{current?.label ?? 'Outputs'}</h2>
         {#if file}<span class="fname mono">{fileName(file.path)}</span><span class="dim num">{bytes(file.size)}</span>{/if}
@@ -425,7 +428,6 @@
         </div>
       {/if}
     </section>
-    {#if oneColumn.current}{@render files()}{/if}
   </div>
 {/if}
 

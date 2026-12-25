@@ -9,6 +9,7 @@
   import { app } from '../lib/app.svelte';
   import type { Session } from '../lib/session.svelte';
   import { commands } from '../lib/commands.svelte';
+  import { place } from '../lib/order';
   import { below, follows, shell } from '../lib/shell.svelte';
   import { addNote, currentIndex, decisions, vote, type Decision, openRejects } from '../lib/reviewModel';
   import { filterDecisions, isUnsure, joinAgent, nextOpen, rowState, worthIds, type FilterId } from '../lib/reviewFilters';
@@ -52,6 +53,8 @@
 
   let { s }: { s: Session } = $props();
   const oneColumn = follows(below(859)); // then the decisions come after the picture
+  let top = $state<HTMLElement>();
+  $effect(() => { const [all, list, viewer] = [top, ...['.dl', '.viewer'].map((q) => top?.querySelector<HTMLElement>(`:scope > ${q}`))]; if (all && list && viewer) place(list, all, oneColumn.current ? null : viewer); });
 
   let dismissed = $state<DraftFinding[]>([]);
   function respond(f: DraftFinding, accept: boolean) {
@@ -967,9 +970,8 @@
         {/each}
       </details>
     {/if}
-    <div class="top">
-      {#snippet decisions()}<DecisionList {list} current={cur} fb={s.fb} bind:filter agent={joined} {worth} picture={pictureOf} onseek={pick} {onvote} />{/snippet}
-      {#if !oneColumn.current}{@render decisions()}{/if}
+    <div class="top" bind:this={top}>
+      <DecisionList {list} current={cur} fb={s.fb} bind:filter agent={joined} {worth} picture={pictureOf} onseek={pick} {onvote} />
 
       <div class="viewer">
         <div class="stagewrap">
@@ -1089,7 +1091,6 @@
         {/if}
         <ShapePanel bind:this={bar} folded={shell.phone && !toolsOpen} onunfold={() => (toolsOpen = true)} {s} {selected} at={t} bind:marking {takeMark} ondraft={() => { draftOk = true; draftN++; source = 'draft'; }} onseek={seek} />
       </div>
-      {#if oneColumn.current}{@render decisions()}{/if}
     </div>
   {/if}
 

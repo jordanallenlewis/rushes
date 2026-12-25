@@ -299,7 +299,7 @@
    * Enter or going on puts it down, Escape takes it back.
    */
   function layerKey(e: KeyboardEvent, m: Marker) {
-    if (!m.timed || !onlayer || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (!m.timed || !onlayer || clicked() || e.ctrlKey || e.metaKey || e.altKey) return;
     const held = dragging?.kind === 'layer' && dragging.keys && dragging.id === m.id ? dragging : null;
     const by = { ArrowLeft: -1, ArrowRight: 1, ArrowDown: -1, ArrowUp: 1 }[e.key];
     if (by) {
@@ -340,9 +340,11 @@
    * second), Enter or going on puts it down, Escape takes it back. Where it is now is said.
    */
   let said = $state('');
+  /** Somebody clicked it, to select it or to go there: the arrows stay the page's until Tab brings them here (theme.svelte.ts). */
+  const clicked = () => document.documentElement.dataset.focus === 'pointer';
   const carried = (i: number, edge: 'in' | 'out') => (dragging?.kind === 'cut' && dragging.keys && dragging.i === i && dragging.edge === edge ? dragging : null);
   function cutKey(e: KeyboardEvent, i: number, edge: 'in' | 'out', t: number) {
-    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (clicked() || e.ctrlKey || e.metaKey || e.altKey) return;
     const held = carried(i, edge);
     if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
       const by = (e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 0.5 : 0.1);
@@ -422,7 +424,7 @@
   }
   /** A press opened it and the focus is elsewhere: Tab goes to it first, or it would lie over whatever comes next. */
   function tabToNote(e: KeyboardEvent) {
-    if (!note || note.contains(document.activeElement)) return;
+    if (!note || note.contains(document.activeElement) || document.activeElement?.closest('[aria-modal="true"], dialog')) return;
     e.preventDefault();
     from = document.activeElement as HTMLElement | null;
     (note.querySelector<HTMLElement>('button') ?? note).focus();
