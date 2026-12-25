@@ -281,6 +281,10 @@ def test_the_words_of_a_recogniser_fit_the_recording_too(ctx_factory, monkeypatc
     assert [(w["t0"], w["t1"]) for w in words] == [(1.0, 2.0), (2.5, 3.0), (11.8, 12.0)]
 
 
+def test_words_that_lie_inside_each_other_are_put_in_order(tmp_path):
+    assert _read_well(_words(tmp_path, "transcript.json", _json(*ODD)))
+
+
 def test_the_footage_log_and_the_storyboard_read_a_transcript_by_the_same_rules(tmp_path):
     from rushes import footage_log
     from rushes.pipeline import Ctx

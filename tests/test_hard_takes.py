@@ -268,8 +268,6 @@ def test_a_run_killed_at_every_step_ends_with_the_same_film(tmp_path, film):
         "--hardware",
         "cpu",
         "--no-report",
-        "--to",
-        "qa",
     ]
 
     def started(events: Path) -> list[str]:
