@@ -470,16 +470,17 @@ def outline(face: tuple[float, float, float, float], w: int, h: int) -> np.ndarr
         255,
         -1,
     )
-    top, wide = (y + 1.05 * fh) * h, 1.75 * fw * w
+    top, wide = min(h, (y + 1.05 * fh) * h), 1.75 * fw * w
+    low = min(h, top + 0.6 * fh * h)
     body = [
         [cx - wide * 0.45, top],
         [cx + wide * 0.45, top],
-        [cx + wide, top + 0.6 * fh * h],
+        [cx + wide, low],
         [cx + wide * 1.15, h],
         [cx - wide * 1.15, h],
-        [cx - wide, top + 0.6 * fh * h],
+        [cx - wide, low],
     ]
-    cv2.fillPoly(out, [np.round(np.array(body)).astype(np.int32)], 255)
+    cv2.fillConvexPoly(out, np.round(np.array(body)).astype(np.int32), 255)
     return out  # fmt: skip
 
 
