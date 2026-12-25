@@ -1,0 +1,354 @@
+"""What a pull request leaves out of CI (scripts/ci/affected.py), and that what it leaves out cannot see the change."""
+
+import os
+import re
+import shutil
+import subprocess
+import sys
+import threading
+
+import pytest
+import yaml
+
+from . import outside
+from .outside import ROOT, affected
+
+PR = {"GITHUB_EVENT_NAME": "pull_request"}
+WORKFLOWS = ROOT / ".github" / "workflows"
+PARTS = ["tests", "ui", "installer", "newest"]
+
+
+def steps(workflow, job):
+    return yaml.safe_load((WORKFLOWS / workflow).read_text())["jobs"][job]["steps"]
+
+
+# ------------------------------------------------------------------------------------------------ the decision
+@pytest.mark.parametrize("part", PARTS)
+@pytest.mark.parametrize(
+    ("files", "env"),
+    [
+        (["docs/a.md"], {"GITHUB_EVENT_NAME": "push"}),  # main
+        (["docs/a.md"], {"GITHUB_EVENT_NAME": "schedule"}),
+        (["docs/a.md"], {"GITHUB_EVENT_NAME": "merge_group"}),
+        (["docs/a.md"], {}),
+        (["docs/a.md"], PR | {"FULL_CI": "true"}),
+        ([], PR),  # an empty answer is no answer
+        (None, PR),
+        (["docs/a.md", ".github/workflows/ci.yml"], PR),
+        (["scripts/ci/affected.py"], PR),
+    ],
+)
+def test_in_doubt_and_outside_a_pull_request_everything_runs(part, files, env):
+    line, _ = affected.decide(part, files, env)
+    assert line == ("only=all" if part == "tests" else "run=true")
+
+
+@pytest.mark.parametrize(
+    ("files", "runs"),
+    [
+        (["docs/how-to/a.md", "README.md", "changelog.d/+x.fixed.md"], set()),
+        (["ui/src/App.svelte"], {"ui"}),
+        (["ui/mock/server.mjs", "docs/a.md"], {"ui"}),
+        (["src/rushes/serve/app.py", "tests/test_serve_api.py"], {"tests"}),
+        (["src/rushes/cli.py", "ui/src/App.svelte"], {"tests", "ui"}),
+        (["desktop/core/src/lib.rs"], {"ui", "installer"}),  # the page's tests read the app's start page
+        (["pyproject.toml"], {"tests", "installer", "newest"}),
+        (["uv.lock"], {"tests", "installer", "newest"}),
+        (["components/registry.yaml"], {"tests"}),
+        (["examples/sample-take/take.mp4"], {"tests", "ui"}),
+        (["tests/fixtures/cut_edges.json"], {"tests", "ui"}),
+        (["docs/assets/brand/rushes-mark-white.svg"], {"installer"}),
+        (["documents.py"], {"tests"}),  # a name that only begins like a folder of OUTSIDE
+        (["README.md.py"], {"tests"}),
+        (["a new folder/x"], {"tests"}),  # what nobody has thought of yet
+        (["src/rushes/data/docs/x.md"], {"tests"}),
+    ],
+)
+def test_what_a_change_starts(files, runs):
+    got = {p for p in PARTS if affected.decide(p, files, PR)[0] in ("run=true", "only=all")}
+    assert got == runs
+
+
+def git(repo, *args):
+    who = [
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@example.com",
+        "-c",
+        "commit.gpgsign=false",
+        "-c",
+        "merge.directoryRenames=false",
+    ]
+    return subprocess.run(["git", "-C", str(repo), *who, *args], check=True, capture_output=True, text=True).stdout.strip()
+
+
+@pytest.fixture
+def repo(tmp_path):
+    r = tmp_path / "r"
+    r.mkdir()
+    git(r, "init", "-q", "-b", "main")
+    for name in ("src/a.py", "docs/a.md", "docs/old name ü.md"):
+        (r / name).parent.mkdir(exist_ok=True)
+        (r / name).write_text(name * 20)
+    git(r, "add", "-A")
+    git(r, "commit", "-qm", "one")
+    return r
+
+
+def merged(repo, change):
+    """The commit GitHub makes of a pull request: its branch merged into the tip of main, which has moved on."""
+    git(repo, "checkout", "-qb", "pr")
+    change(repo)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "change")
+    git(repo, "checkout", "-q", "main")
+    (repo / "src/on-main.py").write_text("x")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "main moved")
+    git(repo, "merge", "-q", "--no-ff", "-m", "merge", "pr")
+
+
+def test_the_changed_files_are_the_pull_requests_own(repo):
+    merged(repo, lambda r: (r / "docs/a.md").write_text("new"))
+    assert affected.changed(repo) == ["docs/a.md"], "what main did meanwhile is not the pull request's"
+
+
+def test_a_file_that_moves_or_goes_counts_where_it_was(repo):
+    merged(repo, lambda r: (r / "src/a.py").rename(r / "docs/a.py"))
+    assert sorted(affected.changed(repo)) == ["docs/a.py", "src/a.py"]
+    assert affected.decide("tests", affected.changed(repo), PR)[0] == "only=all"
+
+
+def test_a_name_with_spaces_and_letters_is_whole(repo):
+    merged(repo, lambda r: (r / "docs/old name ü.md").unlink())
+    assert affected.changed(repo) == ["docs/old name ü.md"]
+
+
+def test_no_merge_commit_no_repository_no_answer(repo, tmp_path):
+    assert affected.changed(repo) is None
+    assert affected.changed(tmp_path) is None
+
+
+def test_a_checkout_of_two_commits_is_enough(repo, tmp_path):
+    """The jobs fetch the merge commit and its parents, nothing older."""
+    merged(repo, lambda r: (r / "docs/a.md").write_text("new"))
+    shallow = tmp_path / "shallow"
+    subprocess.run(["git", "clone", "-q", "--depth", "2", repo.as_uri(), str(shallow)], check=True, capture_output=True)
+    assert affected.changed(shallow) == ["docs/a.md"]
+
+
+def test_the_command_writes_the_answer_and_the_reason(tmp_path):
+    out, summary = tmp_path / "out", tmp_path / "summary"
+    env = os.environ | {"GITHUB_OUTPUT": str(out), "GITHUB_STEP_SUMMARY": str(summary), "GITHUB_EVENT_NAME": "push"}
+    script = str(ROOT / "scripts/ci/affected.py")
+    subprocess.run([sys.executable, script, "ui"], env=env, check=True, capture_output=True)
+    assert out.read_text() == "run=true\n" and "everything runs" in summary.read_text()
+    assert subprocess.run([sys.executable, script, "uii"], env=env, capture_output=True).returncode
+
+
+# ------------------------------------------------------------------------------------------- why that is safe
+def test_the_studios_job_sees_only_what_it_says_it_reads():
+    """The proof for `ui`: a file it does not list is not in its checkout, on any run."""
+    first = steps("ci.yml", "ui")[0]["with"]
+    assert first["sparse-checkout-cone-mode"] is False  # cone mode would add every file of the root
+    assert first["sparse-checkout"].split() == [f"/{p}" for p in affected.UI_INPUTS]
+    assert all(
+        (ROOT / p).exists() for p in (*affected.UI_INPUTS, *affected.OUTSIDE, *affected.INSTALLER_INPUTS, *affected.NEWEST_INPUTS)
+    )
+
+
+@pytest.mark.parametrize(
+    ("workflow", "job", "condition"),
+    [
+        ("ci.yml", "ui", "outputs.run == 'true'"),
+        ("windows.yml", "studio", "outputs.run == 'true'"),
+        ("ci.yml", "shard", "outputs.skip != 'true'"),
+    ],
+)
+def test_a_job_leaves_out_its_steps_only_by_that_answer(workflow, job, condition):
+    names = [s.get("id") for s in steps(workflow, job)]
+    at = names.index("affected")
+    assert at == 1, "right after the checkout"
+    for s in steps(workflow, job)[at + 1 :]:
+        cond = str(s.get("if", ""))
+        same = "matrix.shard == 1" in cond or cond == "failure()"  # slice 1 always runs; failure() leaves out nothing
+        assert f"steps.affected.{condition}" in cond or same, s.get("name")
+
+
+def test_the_readers_run_in_slice_one():
+    script = steps("ci.yml", "shard")[1]["run"]
+    assert 'if [ "$SHARD" = 1 ]; then echo "RUSHES_TEST_ONLY=readers"' in script and 'else echo "skip=true"' in script
+
+
+@pytest.mark.parametrize("trigger", ["ci.yml", "windows.yml"])
+def test_a_push_to_main_has_no_path_filter(trigger):
+    on = yaml.safe_load((WORKFLOWS / trigger).read_text())[True]
+    assert on["push"] == {"branches": ["main"]} and "paths" not in on["pull_request"]
+
+
+@pytest.mark.parametrize(
+    ("workflow", "jobs", "part"), [("desktop-ci.yml", ["core", "msi"], "installer"), ("fresh-install.yml", ["fresh"], "newest")]
+)
+def test_a_job_is_left_out_only_when_the_plan_says_so(workflow, jobs, part):
+    doc = yaml.safe_load((WORKFLOWS / workflow).read_text())["jobs"]
+    assert doc["plan"]["steps"][-1]["run"] == f"python3 scripts/ci/affected.py {part}"
+    for job in jobs:  # also when the plan itself failed
+        assert doc[job]["if"].startswith("${{ !cancelled() && needs.plan.outputs.") and doc[job]["if"].endswith(" != 'false' }}")
+
+
+def test_every_reader_is_a_test_file_that_is_there():
+    assert outside.READERS and not [f for f in outside.READERS if not (ROOT / f).is_file()]
+
+
+def test_rushes_itself_names_no_folder_outside_the_package():
+    """A program `python -m rushes` counts as reading nothing outside (tests/outside.py), because it could be an installed
+    wheel. Its own code finds the checkout only through its parents: every place that does is known here."""
+    known = {
+        "newest.py": "docs/newest.toml of a checkout",
+        "examples.py": "examples/",
+        "serve/main.py": "ui/dist, built here",
+        "serve/spec.py": "examples/",
+        "deps.py": "components/registry.yaml",
+        "skills_install.py": "skills/",
+    }
+    src = ROOT / "src" / "rushes"
+    found = set()
+    for f in src.rglob("*.py"):
+        rel = f.relative_to(src).as_posix()
+        up = len(f.relative_to(src).parts)  # parents[up - 1] is the package, parents[up + 1] the checkout
+        if any(
+            int(n) > up for n in re.findall(r"parents\[(\d)\]", f.read_text(encoding="utf-8"))
+        ) or "pkg.parents[1]" in f.read_text(encoding="utf-8"):
+            found.add(rel)
+    assert found == set(known)
+
+
+# ------------------------------------------------------------------------------------------------ the watch
+@pytest.fixture
+def watch(tmp_path, monkeypatch):
+    """A watch of its own over a made-up repository; the session's own watch does not see it."""
+    for name in ("docs", "src", "ui/dist"):
+        (tmp_path / name).mkdir(parents=True)
+    (tmp_path / "docs/a.md").write_text("x")
+    (tmp_path / "src/a.py").write_text("x")
+    w = outside.Watch(tmp_path)
+    w.at = "tests/test_x.py"
+    return w
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the watch runs on Linux and macOS")
+@pytest.mark.parametrize(
+    ("event", "args", "seen"),
+    [
+        ("open", ("{root}/docs/a.md", "r", 0), "docs/a.md"),
+        ("open", ("{root}/src/../docs/a.md", "r", 0), "docs/a.md"),
+        ("open", ("{root}/src/a.py", "r", 0), None),
+        ("open", ("{root}/ui/dist/index.html", "r", 0), None),
+        ("open", (3, "r", 0), None),
+        ("os.scandir", ("{root}/docs",), "docs"),
+        ("os.listdir", ("{root}",), None),  # names only; Python's import lists it whenever the folder has changed
+        ("os.scandir", ("{root}/src",), None),
+        ("subprocess.Popen", ("git", ["git", "ls-files"], "{root}", None), "(a program that may read any file): git"),
+        ("subprocess.Popen", ("node", ["node", "{root}/x.mjs"], "/tmp", None), "(a program that may read any file): node"),
+        ("subprocess.Popen", ("sh", "sh -c true", "{root}/src", None), "(a program that may read any file): sh -c true"),
+        ("subprocess.Popen", ("git", ["git", "status"], "/tmp", None), None),
+        ("subprocess.Popen", ("ffmpeg", ["ffmpeg", "-i", "{root}/docs/a.mp4"], "{root}", None), "docs/a.mp4"),
+        ("subprocess.Popen", ("ffmpeg", ["ffmpeg", "-i", "/tmp/a.mp4"], "{root}", None), None),
+        ("subprocess.Popen", ("python", ["python", "-m", "rushes", "run"], "{root}", None), None),
+        ("subprocess.Popen", ("python", ["python", "-m", "rushes.devices", "sample"], "{root}", None), None),
+        (
+            "subprocess.Popen",
+            ("python", ["python", "-m", "rushesque"], "{root}", None),
+            "(a program that may read any file): python",
+        ),
+        ("subprocess.Popen", ("node", ["node", "--version"], "{root}", None), None),
+        ("subprocess.Popen", ("nice", ["nice", "-n", "10", "ffmpeg", "-i", "{root}/ui/a.mp4"], None, None), "ui/a.mp4"),
+        (
+            "subprocess.Popen",
+            ("nice", ["nice", "-n", "10", "git", "grep"], "{root}", None),
+            "(a program that may read any file): git",
+        ),
+        ("subprocess.Popen", ("python", ["python", "-c", "x"], "{root}", None), "(a program that may read any file): python"),
+    ],
+)
+def test_what_counts_as_reading_outside(watch, event, args, seen):
+    fill = lambda x: x.format(root=watch.root) if isinstance(x, str) else [fill(y) for y in x] if isinstance(x, list) else x  # noqa: E731
+    watch._event(event, tuple(fill(a) for a in args))
+    assert watch.undeclared("tests/test_x.py") == ({seen} if seen else set())
+    assert watch.undeclared("tests/test_x.py") == set(), "each is told once"
+
+
+def test_the_watch_and_the_planner_mean_the_same_places(watch):
+    assert all("/" not in place.rstrip("/") for place in affected.OUTSIDE), "the watch looks at the first part of a path"
+    for path in ("docs/a/b.md", "README.md", "ui/src/x.ts", "docsx/a", "README.md.py", "src/docs/a.md", "tests/ui/x"):
+        assert (watch.place(f"{watch.root}/{path}") is not None) == affected.within(path, affected.OUTSIDE), path
+
+
+def test_a_thread_left_behind_counts_for_the_file_that_started_it(watch):
+    """Else a server of one test, still running, would make another file's test fail now and then."""
+    go, done = threading.Event(), threading.Event()
+
+    def late():
+        go.wait(10)
+        watch._path(f"{watch.root}/docs/a.md")
+        done.set()
+
+    watch.begin("tests/test_first.py")
+    threading.Thread(target=late, daemon=True).start()
+    watch.begin("tests/test_second.py")
+    go.set()
+    assert done.wait(10)
+    assert watch.undeclared("tests/test_second.py") == set() and watch.undeclared("tests/test_first.py") == {"docs/a.md"}
+
+
+def test_a_reader_may(watch):
+    watch.at = file = sorted(outside.READERS)[0]
+    watch._path(f"{watch.root}/docs/a.md")
+    assert watch.undeclared(file) == set()
+
+
+PLANTED = """
+from pathlib import Path
+ROOT = Path({root!r})
+{module}
+
+def test_it():
+    {body}
+"""
+
+
+@pytest.fixture
+def small_repo(tmp_path):
+    """A repository with this suite's conftest, one document and one planted test: never a file in the real tests/."""
+    for name in ("conftest.py", "outside.py", "sharding.py", "programs.py", "access_recorder.py", "__init__.py", "times.json"):
+        (tmp_path / "tests").mkdir(exist_ok=True)
+        shutil.copy(ROOT / "tests" / name, tmp_path / "tests" / name)
+    (tmp_path / "scripts/ci").mkdir(parents=True)
+    shutil.copy(ROOT / "scripts/ci/affected.py", tmp_path / "scripts/ci")
+    (tmp_path / "docs").mkdir()
+    for name in ("README.md", "docs/profiles.md", "pyproject.toml"):
+        (tmp_path / name).write_text("[tool.pytest.ini_options]\n" if name.endswith("toml") else "x")
+    return tmp_path
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the watch runs on Linux and macOS")
+@pytest.mark.parametrize(
+    ("module", "body", "caught"),
+    [
+        ("", "(ROOT / 'README.md').read_text()", True),
+        ("", "assert (ROOT / 'docs' / 'gone.md').exists() is False", True),  # only looked up
+        ("", "try:\n        open(ROOT / 'docs/profiles.md')\n    except Exception:\n        pass", True),
+        ("import pytest\nTEXT = (ROOT / 'README.md').read_text()", "pass", True),  # read while the tests are collected
+        ("", "(ROOT / 'pyproject.toml').read_text()", False),
+    ],
+)
+def test_a_test_that_reads_outside_and_is_not_listed_fails(small_repo, module, body, caught):
+    """The planted fault, through tests/conftest.py."""
+    f = small_repo / "tests" / "test_planted.py"
+    f.write_text(PLANTED.format(root=str(small_repo), module=module, body=body))
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTEST_", "RUSHES_TEST_"))}
+    cmd = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "tests/test_planted.py"]
+    r = subprocess.run(cmd, cwd=small_repo, env=env, capture_output=True, encoding="utf-8")
+    assert bool(r.returncode) == caught, r.stdout[-2000:] + r.stderr[-2000:]
+    assert ("Add it to READERS in tests/outside.py" in r.stdout) == caught, r.stdout[-2000:]

@@ -1,0 +1,1 @@
+For contributors: the checks of a pull request take much less time. Each leaves out only what the change cannot reach, no test runs twice on one commit, and the tests no longer fight over the processor. Everything still runs on `main`.

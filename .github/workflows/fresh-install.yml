@@ -2,7 +2,8 @@ name: Fresh install
 # What a new user gets. Two parts:
 # - fresh: resolves every dependency to its newest allowed release (ignoring uv.lock), as a new user's
 #   `pip install "rushes[asr]"` would, so an upstream release that breaks a clean install shows up here before a user
-#   hits it. Runs the suite plus a real faster-whisper (tiny) transcription.
+#   hits it. Runs the suite plus a real faster-whisper (tiny) transcription. On a pull request only when it changes which
+#   releases are chosen (scripts/ci/affected.py, `newest`): ci.yml has the same tests on the same commit.
 # - wheel: builds the wheel once, then on Linux, macOS (arm64) and Windows, for every supported Python, installs it
 #   the three documented ways (a clean venv with pip, pipx, uvx) and runs `rushes --version`, `rushes doctor` and the
 #   README's first run on the CC0 sample take, CPU only.
@@ -67,7 +68,21 @@ concurrency:
   group: fresh-install-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
+  plan:
+    name: what this change can reach
+    runs-on: ubuntu-latest
+    permissions: {contents: read}
+    timeout-minutes: 5
+    outputs: {newest: "${{ steps.affected.outputs.run }}"}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false, fetch-depth: 2, sparse-checkout: scripts/ci}
+      - id: affected
+        run: python3 scripts/ci/affected.py newest
+
   fresh:
+    needs: plan
+    if: ${{ !cancelled() && needs.plan.outputs.newest != 'false' }}
     # In 3 slices like the main suite (ci.yml, RUSHES_TEST_SHARD): on one machine it took an hour.
     name: fresh (${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
