@@ -254,7 +254,7 @@ jobs:
       group: ci-ui-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}${{ github.event.action == 'labeled' && '-full-ci' || '' }}
       cancel-in-progress: true
     permissions: {contents: read}
-    timeout-minutes: 30
+    timeout-minutes: 45  # the browser tests alone take about 20 minutes, half of it the accessibility of every page
     defaults: {run: {working-directory: ui}}
     env: {DO_NOT_TRACK: "1", npm_config_fund: "false", npm_config_audit: "false", npm_config_update_notifier: "false"}
     steps:
