@@ -58,7 +58,7 @@ Alternatives:
 | `package.title_max` | `100` | Maximum title length. |
 | `publish.privacy` | `"private"` | Written to the status block. |
 | `publish.made_for_kids`, `publish.paid_placement` | `false` | Declarations written to the metadata. |
-| `publish.synthetic_media` | `"auto"` | `auto` marks the video when it has [generated media](#generated-media); `true` or `false` is written as it is. |
+| `publish.synthetic_media` | `"auto"` | `auto` answers whether the video has [generated media](#generated-media); `true` or `false` is written as it is. |
 | `publish.publish_at` | `""` | ISO 8601 time for a scheduled publish. |
 | `publish.playlist` | `""` | Playlist id. |
 | `brand_values.links`, `brand_values.credits` | from the brand file | Fill `{links}` and `{credits}`. |
@@ -78,9 +78,25 @@ The stage key holds the resolved local endpoint when `package.llm` is on, so sta
 
 ## Generated media
 
-Video sites ask whether a video holds generated media. With `publish.synthetic_media = "auto"` Rushes answers by itself: `status.containsSyntheticMedia` is `true` when the finished video shows a generated picture or clip (B-roll, or a drawn scene with made pictures) or has a voice made by `rushes voiceover`, or when the thumbnail that is uploaded (`thumbnail_1.jpg`) shows a generated picture. Music, sound effects, drawn graphics and drawn backgrounds do not count.
+Video sites ask whether a video holds generated media. With `publish.synthetic_media = "auto"` Rushes answers by itself, with one of three answers:
 
-`meta.json` `generated.text` says it in one sentence, for example "Marked as containing generated media: it has a generated clip and a generated picture in the thumbnail." The Studio shows it under "Title, description, tags", and `rushes publish --dry-run` prints it. The thumbnails are made after this step, so the runner fills it in when the run ends, and `rushes publish` checks it again.
+| Answer | When | `status.containsSyntheticMedia` |
+|---|---|---|
+| yes | the finished video shows a generated picture or clip, or has a generated voice, or the thumbnail that is uploaded (`thumbnail_1.jpg`) shows a generated picture | `true` |
+| no | Rushes looked at everything that went into both files and found nothing generated | `false` |
+| not known | something could not be read, found or matched, or the run has not finished | left out; `rushes publish` asks you and uploads nothing |
+
+**When it looks.** Once, when a file is finished: the render notes it in `out/master.json`, the Shorts step in `out/shorts.json` and the thumbnail step in `out/thumbnails.json`. Later only these notes are read. Switching a step off, moving the take or cleaning `work/` changes nothing about a video that is already made. If you replace one of the finished files yourself, the answer is "not known".
+
+**What it looks at.** Your recordings and the separate sound file, B-roll (made from a prompt, put in by hand or placed by the storyboard), drawn scenes with made pictures, the intro and outro, the mark in the corner, your own card templates, and for a thumbnail its frames, background and photo of the presenter. A file that Rushes generated is known by the `<file>.json` or `voiceover.json` beside it. It is still known under a new name in the same folder. A narrated video and a generated PNG also carry a note inside.
+
+**What does not count.** Drawn graphics, drawn backgrounds and sound effects. Generated music gives "not known", because video sites do not agree on it.
+
+**What it cannot see.** A file from another program, or a generated clip that you copied in without its `.json`, looks like your own. Set `publish.synthetic_media = true` for those.
+
+**Your own choice comes first.** `true` or `false` in the profile, or `rushes run --set publish.synthetic_media=true`, is kept in `out/meta.json`, and `rushes publish` sends it without being told again. A later full run without the setting starts from `auto` again. `rushes publish --set publish.synthetic_media=true`, `false` or `auto` decides for that upload.
+
+`out/meta.json` `generated` holds the answer, your choice and one plain sentence, for example "Marked as containing generated media: it has a generated clip and a generated picture in the thumbnail." The Studio shows it under "Title, description, tags", and `rushes publish --dry-run` prints it. A video from before Rushes looked is "not known" until you run it again, unless you had set the mark yourself.
 
 ## GPU and hardware
 

@@ -19,7 +19,7 @@ test('outputs: the words for the upload say what is generated in the video', asy
   const text = 'Marked as containing generated media: it has a generated clip and a generated picture in the thumbnail.';
   await page.route(/\/file\/meta\.json/, (route) => route.fulfill({ json: {
     snippet: { title: 'Welcome to the sample take', description: 'A short sample.', tags: ['talking head'] },
-    generated: { video: ['clip'], thumbnail: true, text },
+    generated: { answer: 'yes', asked: 'auto', video: ['clip'], thumbnail: true, text },
   } }));
   await page.goto('#/take/sample-take/talking-head/outputs');
   await page.getByRole('navigation', { name: 'Outputs' }).getByRole('button', { name: /^Title, description, tags/ }).click();

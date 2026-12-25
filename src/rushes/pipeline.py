@@ -1160,6 +1160,11 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
     kept.before_writing(ctx, st)  # the results this stage is about to write over, its own among them
     mark(ctx, st.name, "running")
     ctx._shared.setdefault("ran", set()).add(st.name)
+    if st.name in ("render", "thumbnails"):  # what is said about the files it replaces holds no longer
+        from . import generated_media  # noqa: PLC0415
+
+        with _still_made_by(ctx, "out/meta.json"):
+            generated_media.reopen(ctx)
     overlays.clear(ctx, st.name)  # the stage registers its overlays afresh: one it no longer places vanishes
     before = _snapshot(ctx)
     t = time.time()
@@ -2159,7 +2164,7 @@ def _run(
         ok = out.ok
         from . import generated_media, job_report  # noqa: PLC0415
 
-        with _still_made_by(ctx, "out/meta.json"):  # the thumbnails came after it: only now is everything known
+        with _still_made_by(ctx, "out/meta.json"):  # the video and the thumbnails came after it: now all is known
             generated_media.finish(ctx)
 
         jobs = not job_report.STAGE_JOBS.keys().isdisjoint(names)

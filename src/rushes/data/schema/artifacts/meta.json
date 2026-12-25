@@ -58,14 +58,31 @@
       "type": "number"
     },
     "generated": {
-      "description": "What is generated in the video and on its thumbnail (status.containsSyntheticMedia), or that a setting by hand decided, in one plain sentence. Missing when there is nothing to say.",
+      "description": "Whether the video or its thumbnail has generated media (status.containsSyntheticMedia, which is left out while it is not known), and the person's own choice (rushes.generated_media).",
       "type": "object",
       "required": [
+        "answer",
+        "asked",
         "video",
         "thumbnail",
         "text"
       ],
       "properties": {
+        "answer": {
+          "enum": [
+            "yes",
+            "no",
+            "not known"
+          ]
+        },
+        "asked": {
+          "enum": [
+            "auto",
+            true,
+            false
+          ],
+          "description": "publish.synthetic_media as the run was told: true or false comes before what was found."
+        },
         "video": {
           "type": "array",
           "items": {
@@ -77,10 +94,22 @@
           }
         },
         "thumbnail": {
-          "type": "boolean"
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Whether the thumbnail that is uploaded shows a generated picture; null: not known."
+        },
+        "unsure": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Why it cannot be said that there is none."
         },
         "text": {
-          "type": "string"
+          "type": "string",
+          "description": "The answer in one plain sentence; empty when there is nothing to say."
         }
       },
       "additionalProperties": false

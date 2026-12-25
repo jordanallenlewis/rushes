@@ -1,180 +1,707 @@
-"""Upload details say by themselves that a video or its thumbnail holds generated pictures, clips or a voice (#1063)."""
+"""The upload details say by themselves whether a video or its thumbnail holds generated pictures, clips or a voice, and
+never say no when nobody can know (#1063)."""
 
 from __future__ import annotations
 
 import json
 import shutil
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
+from PIL import Image
 
-from rushes import generated_media
+from rushes import generated_facts as F
+from rushes import generated_media as M
 from rushes.artifacts import read_artifact, write_artifact
+from rushes.cli import main
 from rushes.pipeline import Ctx
 from rushes.profiles import load
+from tests.test_voiceover import fake_voice  # noqa: F401 - a fixture
 
 ffmpeg_only = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
+YES, NO, NOT_KNOWN = M.YES, M.NO, M.NOT_KNOWN
 META = {
-    "video": "out/master.mp4",
     "thumbnail": "out/thumbnail_1.jpg",
     "snippet": {"title": "A title", "description": "d"},
-    "status": {"privacyStatus": "private", "containsSyntheticMedia": False},
+    "status": {"privacyStatus": "private"},
 }
 
 
-def _ctx(tmp_path, asked=None):
-    prof = load("talking-head", hardware="cpu")
-    if asked is not None:
-        prof.values["publish.synthetic_media"] = asked
-    take = tmp_path / "take"
-    take.mkdir(exist_ok=True)
-    ctx = Ctx(take=take, outdir=take / "_rushes" / "t", profile=prof)
-    write_artifact(ctx.o("meta.json"), "meta", META)
-    ctx.w("ingest.json").write_text(json.dumps({"main": str(take / "talk.mp4"), "duration": 5.0, "fps": 30.0}))
-    return ctx
+WORDS = {"tier": "rules", "model": None, "attempts": [], "flags": []}  # a thumbnail's words, as its schema wants them
 
 
-def _broll(ctx, *made):
-    """Spans with a clip that was filmed (None) or generated (its record)."""
-    spans = [{"id": f"b{k}", "file": str(ctx.take / f"b{k}.mp4"), **({"generated": m} if m else {})} for k, m in enumerate(made)]
-    ctx.w("broll.json").write_text(json.dumps({"reason": None, "spans": spans}))
+# ------------------------------------------------------------------------------------------- a run, step by step
+def _record(file: Path, capability: str, *, provider="x", **more) -> Path:
+    """What ``rushes.generate`` writes beside a file it made (records from before #1063 have no hash)."""
+    file.parent.mkdir(parents=True, exist_ok=True)
+    if not file.exists():
+        file.write_bytes(f"{capability} {file.name}".encode())
+    doc = {"schema": "rushes.generated-asset/1", "generated": True, "capability": capability, "provider": provider, **more}
+    Path(f"{file}.json").write_text(json.dumps(doc))
+    return file
 
 
-def _scene(ctx, pictures):
-    ctx.w("scenes.json").write_text(json.dumps({"reason": None, "skipped": [], "scenes": [{"id": "scene-01", **pictures}]}))
+def _known(file: Path) -> dict:
+    return {"bytes": file.stat().st_size, "sha256": F.sha256_of(file)}
 
 
-def _thumbs(ctx, *made):
-    rows = [{"file": str(ctx.o(f"thumbnail_{k}.jpg")), "generated": m} for k, m in enumerate(made, 1)]
-    ctx.o("thumbnails.json").write_text(json.dumps({"items": rows}))
+class Run:
+    """A take and its run folder. Every way in puts something into them; `make` then finishes the files with the same
+    functions the stages use."""
+
+    def __init__(self, tmp_path: Path, asked=None, **values):
+        self.take = tmp_path / "take"
+        self.take.mkdir(parents=True, exist_ok=True)
+        prof = load("talking-head", hardware="cpu")
+        if asked is not None:
+            prof.values["publish.synthetic_media"] = asked
+        prof.values.update(values)
+        self.ctx = Ctx(take=self.take, outdir=self.take / "_rushes" / "t", profile=prof)
+        self.out = self.ctx.outdir / "out"
+        (self.take / "talk.mp4").write_bytes(b"filmed")
+        self.ing = {"main": str(self.take / "talk.mp4"), "duration": 5.0, "fps": 30.0}
+        self.pieces = [{"src0": 0.0, "src1": 5.0, "f0": 0, "f1": 150}]
+        self.overlays: list[dict] = []
+        self.files: list[Path] = []
+        self.cards: list[dict] = [self.card()]
+        self.short_shows: set[str] | None = None  # the overlays the Short keeps; None: all
+
+    def card(self, **more) -> dict:
+        rest = {"brief": "b", "creative": WORDS, "compositor": {}, "gates": {}, "needs_a_look": False, "needs_a_look_reasons": []}
+        return {**rest, "generated": False, "source_t": 1.0, **more}
+
+    def broll(self, **span) -> None:
+        n = len(self.overlays)
+        self.overlays.append({"id": f"broll-{n:04d}", "owner": "broll", "clip": "x.mkv"})
+        path = self.ctx.w("broll.json")
+        spans = read_artifact(path, "broll")["spans"] if path.is_file() else []
+        path.write_text(json.dumps({"reason": None, "spans": [*spans, {"id": f"b{n}", "overlay": f"broll-{n:04d}", **span}]}))
+
+    def scene(self, **shown) -> None:
+        self.overlays.append({"id": "scene-00", "owner": "scenes", "clip": "s.mkv"})
+        self.ctx.w("scenes.json").write_text(json.dumps({"scenes": [{"id": "scene-00", **shown}]}))
+
+    def package(self) -> None:
+        meta = {**META, "video": str(self.out / "master.mp4"), "thumbnail": str(self.out / "thumbnail_1.jpg")}
+        write_artifact(self.ctx.o("meta.json"), "meta", M.pending(meta, self.ctx.p(M.KEY)))
+
+    def render(self) -> None:
+        master = self.ctx.o("master.mp4")
+        master.write_bytes(b"the finished video")
+        self.ctx.w("ingest.json").write_text(json.dumps(self.ing))
+        facts = F.in_video(self.ctx, self.overlays, *self.files, pieces=self.pieces)
+        write_artifact(
+            self.ctx.o("master.json"), "master", {"file": str(master), "runtime": 5.0, "generated": facts.record(master)}
+        )
+
+    def shorts(self) -> None:
+        short = self.ctx.o("short_1.mp4")
+        short.write_bytes(b"a short")
+        laid = [o for o in self.overlays if self.short_shows is None or o["id"] in self.short_shows]
+        facts = F.in_video(self.ctx, laid, pieces=self.pieces)
+        row = {"file": str(short), "t0": 0.0, "t1": 5.0, "title": "Short", "text": "s", "generated": facts.record(short)}
+        write_artifact(self.ctx.o("shorts.json"), "shorts", [row])
+
+    def thumbnails(self) -> None:
+        from rushes.stages.thumbnails import _noted
+
+        for k, card in enumerate(self.cards, 1):
+            self.ctx.o(f"thumbnail_{k}.jpg").write_bytes(b"picture %d" % k)
+            card["file"] = str(self.ctx.o(f"thumbnail_{k}.jpg"))
+        write_artifact(self.ctx.o("thumbnails.json"), "thumbnails", {"items": _noted(self.ctx, self.ing, self.cards)})
+
+    def make(self) -> Run:
+        self.package(), self.render(), self.shorts(), self.thumbnails(), M.finish(self.ctx)
+        return self
+
+    def meta(self) -> dict:
+        return read_artifact(self.ctx.o("meta.json"), "meta")
+
+    def state(self, **stages) -> None:
+        (self.ctx.outdir / "state.json").write_text(json.dumps({"stages": {k: {"status": v} for k, v in stages.items()}}))
 
 
-def _spoken(ctx, main="screen.mkv"):
-    (ctx.take / "voiceover.json").write_text(json.dumps({"schema": "rushes.voiceover/1", "generated": True}))
-    ctx.w("ingest.json").write_text(json.dumps({"main": str(ctx.take / main), "duration": 5.0, "fps": 30.0}))
+# ---------------------------------------------------------------------------------------------- the ways out
+@pytest.fixture
+def sent(monkeypatch, capsys):
+    """Every way a finished video leaves Rushes: ``sent(run)`` gives what each says, ``sent(run, "publish")`` one."""
+    bodies: list[dict] = []
+    monkeypatch.setattr("rushes.publish.gate.check_publishable", lambda _outdir: None)
+
+    def upload(meta, privacy=None, confirm_public=False):
+        from rushes.publish.youtube import build_body
+
+        bodies.append(build_body(meta, privacy, confirm_public)[0])
+        return {"video_id": "v", "requested": "private", "read_back": "private"}
+
+    monkeypatch.setattr("rushes.publish.youtube.upload", upload)
+    named = {True: YES, False: NO, None: NOT_KNOWN}
+
+    def publish(run, *more):
+        bodies.clear()
+        capsys.readouterr()
+        rc = main(["publish", str(run.take), "--profile", "talking-head", "--out", str(run.ctx.outdir), "--json", *more])
+        return rc, json.loads(capsys.readouterr().out)
+
+    def dry(run, *more):
+        rc, doc = publish(run, "--dry-run", *more)
+        assert rc == 0 and not bodies
+        doc = doc.get("data", doc)
+        said = named[doc["body"]["status"].get("containsSyntheticMedia")]
+        assert said == doc["generated"]["answer"]
+        return said
+
+    def real(run, *more):
+        rc, _doc = publish(run, *more)
+        if rc:  # it is asked, and nothing left the computer
+            assert rc == 4 and not bodies
+            return NOT_KNOWN
+        return named[bodies[0]["status"]["containsSyntheticMedia"]]
+
+    def by_hand(run, *_):  # out/meta.json and the page of the Studio, which shows its sentence
+        meta = run.meta()
+        assert (meta["generated"]["text"] != "") or meta["generated"]["answer"] == NO
+        assert named[meta["status"].get("containsSyntheticMedia")] == meta["generated"]["answer"]
+        return meta["generated"]["answer"]
+
+    ways = {"publish": real, "dry run": dry, "by hand": by_hand}
+    ways["target none"] = lambda run, *more: dry(run, "--set", "publish.target=none", *more)
+    ways["short"] = lambda run, *more: real(run, "--short", "1", *more)
+    ways["short, dry run"] = lambda run, *more: dry(run, "--short", "1", *more)
+
+    def ask(run, way=None, *more):
+        return ways[way](run, *more) if way else {name: go(run) for name, go in ways.items()}
+
+    return ask
 
 
-CLIP, STILL = {"provider": "x", "asset": "a.mp4"}, {"provider": "x", "asset": "a.mp4", "capability": "image"}
-SHOWN = {
-    "a clip": (lambda c: _broll(c, None, CLIP), "a generated clip"),
-    "a still": (lambda c: _broll(c, STILL), "a generated picture"),
-    "a scene of made pictures": (
-        lambda c: _scene(c, {"pictures": [{"file": "p.png", "generated": True}]}),
-        "a generated picture",
-    ),
-    "a voice": (_spoken, "a generated voice"),
-    "the thumbnail": (lambda c: _thumbs(c, True, False), "a generated picture in the thumbnail"),
-}
-NOT_SHOWN = {
-    "nothing": lambda c: None,
-    "filmed clips": lambda c: _broll(c, None, None),
-    "a scene drawn with icons": lambda c: _scene(c, {"style": "icons"}),
-    "a thumbnail that is not the one uploaded": lambda c: _thumbs(c, False, True),
-    "a voice-over of another recording": lambda c: _spoken(c, "talk.mp4"),
-}
+# ----------------------------------------------------------------------------------------------- the ways in
+def _renamed_voice(r, hashed: bool, name="demo.mkv"):
+    film = r.take / name
+    film.write_bytes(b"narrated")
+    r.ing["main"] = str(film)
+    files = {"files": {"screen.mkv": _known(film)}} if hashed else {}
+    (r.take / "voiceover.json").write_text(json.dumps({"schema": "rushes.voiceover/1", "generated": True, **files}))
 
 
-def _done(ctx):
-    generated_media.finish(ctx)
-    meta = read_artifact(ctx.o("meta.json"), "meta")
-    return meta["status"]["containsSyntheticMedia"], (meta.get("generated") or {}).get("text", "")
+def _narrated(r, name="screen.mkv"):
+    _renamed_voice(r, False, name)
 
 
-@pytest.mark.parametrize("case", list(SHOWN))
-def test_what_the_video_or_its_thumbnail_shows_is_declared_and_named(tmp_path, case):
-    put, name = SHOWN[case]
-    ctx = _ctx(tmp_path)
-    put(ctx)
-    assert _done(ctx) == (True, f"Marked as containing generated media: it has {name}.")
+def _own_sound(r, name="line.wav", capability="voice"):
+    r.ing["audio_file"] = str(_record(r.take / name, capability))
 
 
-@pytest.mark.parametrize("case", list(NOT_SHOWN))
-def test_what_nobody_sees_or_hears_is_not_declared(tmp_path, case):
-    ctx = _ctx(tmp_path)
-    NOT_SHOWN[case](ctx)
-    assert _done(ctx) == (False, "")
+def _main_is(r, file):
+    r.ing["main"] = str(file)
 
 
-def test_everything_is_named_in_one_sentence(tmp_path):
-    ctx = _ctx(tmp_path)
-    _spoken(ctx)
-    _broll(ctx, CLIP, STILL, STILL)
-    _thumbs(ctx, True)
-    assert _done(ctx)[1] == (
+def _clips(r, *, kept: bool):
+    _record(r.take / "two.mp4", "video_clip")
+    r.ing["clips"] = [{"file": "talk.mp4", "t0": 0.0, "t1": 5.0}, {"file": "two.mp4", "t0": 5.0, "t1": 9.0}]
+    if kept:
+        r.pieces.append({"src0": 6.0, "src1": 8.0, "f0": 150, "f1": 210})
+
+
+def _embedded(path: Path) -> Path:
+    """A made picture that was copied without its record: the note inside it is all there is."""
+    from PIL import PngImagePlugin
+
+    info = PngImagePlugin.PngInfo()
+    info.add_text("rushes.generate", json.dumps({"generated": True, "capability": "image", "provider": "x"}))
+    Image.new("RGB", (8, 8)).save(path, pnginfo=info)
+    return path
+
+
+def _montage(r, generated):
+    clip = r.take / "opener.mp4"
+    clip.write_bytes(b"wall")
+    doc = {"clip": str(clip), "steps": [], "gates": {}}
+    if generated is not None:
+        doc["generated"] = {"found": generated, "unsure": [], "bytes": clip.stat().st_size}
+    clip.with_suffix(".json").write_text(json.dumps(doc))
+    r.files.append(clip)
+
+
+def _templates(r):
+    r.ctx.profile.values["brand_values.templates_dir"] = str(r.take / "cards")
+    _record(r.take / "cards" / "stat-card" / "bg.png", "image")
+    r.overlays.append({"id": "stat", "owner": "graphics", "clip": "g.mov"})
+
+
+def _music(r):
+    r.ctx.w("audio.json").write_text(json.dumps({"generated_music": {"generated": True, "provider": "x"}}))
+
+
+def _still_of_presenter(r):
+    still = _record(r.take / "me.png", "image")
+    r.ctx.profile.values["thumbnails.subject_still"] = [str(still)]
+    r.cards = [r.card(source_t=None, subject_source={"kind": "still", "reason": "r", "path": str(still)})]
+
+
+A_CLIP, A_PICTURE, A_VOICE = "a generated clip", "a generated picture", "a generated voice"
+IN_THUMB = "a generated picture in the thumbnail"
+# way in -> (what puts it there, the answer for the video, for its Short, what the sentence names)
+WAYS_IN = {
+    "nothing generated": (lambda r: None, NO, NO, None),
+    "B-roll made from a prompt": (lambda r: r.broll(generated={"provider": "x", "asset": "a.mp4"}), YES, YES, A_CLIP),
+    "a still made from a prompt": (
+        lambda r: r.broll(generated={"provider": "x", "asset": "a.mp4", "capability": "image"}), YES, YES, A_PICTURE),
+    "a made clip put in by hand": (lambda r: r.broll(made="clip", file="a.mp4"), YES, YES, A_CLIP),
+    "a made still on the storyboard": (lambda r: r.broll(made="picture", file="still-00.mkv"), YES, YES, A_PICTURE),
+    "filmed B-roll": (lambda r: r.broll(made="none", file="a.mp4"), NO, NO, None),
+    "B-roll nobody could check": (lambda r: r.broll(made="unknown", file="a.mp4"), NOT_KNOWN, NOT_KNOWN, None),
+    "B-roll noted before this change, its file there": (
+        lambda r: r.broll(file=str(_record(r.take / "a.mp4", "video_clip"))), YES, YES, A_CLIP),
+    "B-roll noted before this change, its file gone": (lambda r: r.broll(file="/gone/a.mp4"), NOT_KNOWN, NOT_KNOWN, None),
+    "a scene of made pictures": (lambda r: r.scene(pictures=[{"file": "p.png", "generated": True}]), YES, YES, A_PICTURE),
+    "a scene drawn with icons": (lambda r: r.scene(style="icons"), NO, NO, None),
+    "a narrated screen recording": (_narrated, YES, YES, A_VOICE),
+    "a narrated recording, renamed": (lambda r: _renamed_voice(r, True), YES, YES, A_VOICE),
+    "an older narrated recording, renamed": (lambda r: _renamed_voice(r, False), NOT_KNOWN, NOT_KNOWN, None),
+    "a made voice as the separate sound": (_own_sound, YES, YES, A_VOICE),
+    "a made voice under the narrated recording's name": (lambda r: _own_sound(r, "narration.wav"), YES, YES, A_VOICE),
+    "the sound of a made clip": (lambda r: _own_sound(r, "a.mp4", "video_clip"), NOT_KNOWN, NOT_KNOWN, None),
+    "a made clip as the recording": (lambda r: _main_is(r, _record(r.take / "a.mp4", "video_clip")), YES, YES, A_CLIP),
+    "a made clip as the camera": (lambda r: r.ing.update(cam=str(_record(r.take / "a.mp4", "video_clip"))), YES, YES, A_CLIP),
+    "a made clip among joined ones": (lambda r: _clips(r, kept=True), YES, YES, A_CLIP),
+    "a made clip that was cut out": (lambda r: _clips(r, kept=False), NO, NO, None),
+    "a made clip as the outro": (lambda r: r.files.append(_record(r.take / "outro.mp4", "video_clip")), YES, NO, A_CLIP),
+    "a made picture as the mark": (lambda r: r.files.append(_embedded(r.take / "logo.png")), YES, NO, A_PICTURE),
+    "a montage of made pictures": (lambda r: _montage(r, ["picture"]), YES, NO, A_PICTURE),
+    "a montage from before this change": (lambda r: _montage(r, None), NOT_KNOWN, NO, None),
+    "a made picture in the card templates": (_templates, NOT_KNOWN, NOT_KNOWN, None),
+    "a made music bed": (_music, NOT_KNOWN, NOT_KNOWN, None),
+    "a drawn plate": (lambda r: r.files.append(_record(r.take / "plate.png", "image", provider="none")), NO, NO, None),
+    "a made picture in the thumbnail": (lambda r: r.cards.insert(0, r.card(generated=True)), YES, NO, IN_THUMB),
+    "a thumbnail nobody could check": (lambda r: r.cards.insert(0, r.card(generated=None)), NOT_KNOWN, NO, None),
+    "a made photo of the presenter": (_still_of_presenter, YES, NO, IN_THUMB),
+    "a made picture on another thumbnail": (lambda r: r.cards.append(r.card(generated=True)), NO, NO, None),
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("way", list(WAYS_IN))
+def test_every_way_in_and_out(tmp_path, sent, way):
+    """One table: each way a generated picture, clip, voice or thumbnail gets into a video, against each way it leaves."""
+    put, video, short, name = WAYS_IN[way]
+    run = Run(tmp_path)
+    put(run)
+    run.make()
+    assert sent(run) == {
+        **dict.fromkeys(("publish", "dry run", "by hand", "target none"), video),
+        **dict.fromkeys(("short", "short, dry run"), short),
+    }
+    if video == YES:
+        assert name in run.meta()["generated"]["text"]
+
+
+def test_it_is_all_named_in_one_sentence(tmp_path):
+    run = Run(tmp_path)
+    _narrated(run)
+    still = {"provider": "x", "capability": "image"}
+    run.broll(generated={"provider": "x"}, file="a.mp4")
+    run.broll(generated=still, file="b.mp4")
+    run.broll(generated=still, file="c.mp4")
+    run.broll(generated={"provider": "x"}, file="a.mp4")  # the same clip again is still one clip
+    run.cards.insert(0, run.card(generated=True))
+    assert run.make().meta()["generated"]["text"] == (
         "Marked as containing generated media: it has generated pictures, a generated clip, a generated voice and "
         "a generated picture in the thumbnail."
     )
 
 
-def test_a_setting_by_hand_comes_first(tmp_path):
-    ctx = _ctx(tmp_path, asked=False)
-    _broll(ctx, CLIP)
-    assert _done(ctx) == (False, "Not marked as containing generated media, because you set it so. It has a generated clip.")
-    (tmp_path / "other").mkdir()
-    ctx = _ctx(tmp_path / "other", asked=True)
-    assert _done(ctx) == (True, "Marked as containing generated media, because you set it so.")
+def test_another_thumbnail_with_a_generated_picture_is_named_for_who_uses_it(tmp_path):
+    run = Run(tmp_path)
+    run.cards.append(run.card(generated=True))
+    kept = run.make().meta()["generated"]
+    assert kept["answer"] == NO and kept["text"].startswith("thumbnail_2.jpg shows a generated picture")
 
 
-def test_a_later_run_without_it_takes_the_mark_back(tmp_path):
-    ctx = _ctx(tmp_path)
-    _thumbs(ctx, True)
-    assert _done(ctx)[0] is True
-    _thumbs(ctx, False)
-    assert _done(ctx) == (False, "")
-    before = ctx.o("meta.json").stat().st_mtime_ns
-    generated_media.finish(ctx)
-    assert ctx.o("meta.json").stat().st_mtime_ns == before  # nothing new: the file is left alone
+# ----------------------------------------------------------------------------------------- the person's choice
+@pytest.mark.parametrize("told", [True, False])
+def test_a_choice_by_hand_comes_first(tmp_path, sent, told):
+    """Also when only the run was told (``rushes run --set``), the profile says nothing, and publish is called plainly."""
+    run = Run(tmp_path, asked=told)
+    if not told:
+        run.broll(generated={"provider": "x"}, file="a.mp4")
+    run.make()
+    assert set(sent(run).values()) == {YES if told else NO}
+    text = run.meta()["generated"]["text"]
+    assert text == (
+        "Marked as containing generated media, because you set it so."
+        if told
+        else "Not marked as containing generated media, because you set it so. It has a generated clip."
+    )
+    say = "publish.synthetic_media="
+    assert sent(run, "publish", "--set", f"{say}{str(not told).lower()}") == (NO if told else YES)  # said again now
+    assert sent(run, "publish", "--set", f"{say}auto") == (NO if told else YES)  # taken back: what was found counts
+    run.ctx.profile.values["publish.synthetic_media"] = "auto"
+    M.finish(run.ctx)  # a later run of one other step was not told: the choice stays
+    assert run.meta()["generated"]["asked"] is told
 
 
-def test_a_step_that_was_switched_off_left_nothing_in_the_video(tmp_path):
-    ctx = _ctx(tmp_path)
-    _broll(ctx, CLIP)
-    (ctx.outdir / "state.json").write_text(json.dumps({"stages": {"broll": {"status": "skipped"}}}))
-    assert _done(ctx) == (False, "")
+def test_a_choice_by_hand_answers_what_nobody_can_know(tmp_path, sent):
+    run = Run(tmp_path)
+    run.broll(made="unknown", file="a.mp4")
+    run.make()
+    assert sent(run, "publish") == NOT_KNOWN
+    assert sent(run, "publish", "--set", "publish.synthetic_media=false") == NO
+    assert sent(run, "publish", "--set", "publish.synthetic_media=true") == YES
 
 
-def test_the_upload_is_checked_again_and_a_short_has_no_thumbnail(tmp_path):
-    ctx = _ctx(tmp_path)
-    _thumbs(ctx, True)
-    meta = read_artifact(ctx.o("meta.json"), "meta")
-    asked = ctx.p("publish.synthetic_media")
-    assert generated_media.declared(meta, ctx.take, ctx.outdir, asked)["status"]["containsSyntheticMedia"] is True
-    short = generated_media.declared({**meta, "thumbnail": None}, ctx.take, ctx.outdir, asked)
-    assert short["status"]["containsSyntheticMedia"] is False
-
-
-def test_publish_sends_and_says_it(tmp_path, monkeypatch, capsys):
-    from rushes.cli import main
-
-    ctx = _ctx(tmp_path)
-    _broll(ctx, CLIP)  # made after the last run ended: the file still says no
-    monkeypatch.setattr("rushes.publish.gate.check_publishable", lambda _outdir: None)
-    args = ["publish", str(ctx.take), "--profile", "talking-head", "--out", str(ctx.outdir), "--dry-run"]
-    assert main(args) == 0
+def test_the_question_says_what_to_do(tmp_path, sent, capsys):
+    run = Run(tmp_path)
+    run.broll(made="unknown", file="a.mp4")
+    run.make()
+    args = ["publish", str(run.take), "--profile", "talking-head", "--out", str(run.ctx.outdir)]
+    assert main(args) == 4
+    said = capsys.readouterr().err
+    assert "Not known whether it has generated media: nobody noted how a.mp4 was made." in said
+    assert "--set publish.synthetic_media=true" in said and "--set publish.synthetic_media=false" in said
+    assert main([*args, "--dry-run"]) == 0
     said = capsys.readouterr().out
-    assert '"containsSyntheticMedia": true' in said and "it has a generated clip." in said
+    assert "containsSyntheticMedia" not in said and "Nothing is uploaded until that is known" in said
+
+
+def test_an_upload_without_an_answer_is_refused(tmp_path):
+    from rushes.publish.youtube import PublishError, upload
+
+    with pytest.raises(PublishError, match="not known whether"):
+        upload({**META, "video": str(tmp_path / "x.mp4")}, service=SimpleNamespace())
+
+
+# --------------------------------------------------------------------------------------- unsure is never no
+def _broken(name, text='{"scenes": ['):
+    return lambda r: (r.ctx.w(name) if name != "voiceover.json" else r.take / name).write_text(text)
+
+
+def _changed_after(r, name):
+    file = r.take / name
+    file.write_bytes(b"made")
+    _record(file, "video_clip", **_known(file))
+    file.write_bytes(b"made, then edited")
+    _main_is(r, file)
+
+
+UNSURE = {
+    "a voice-over lies beside a recording that may use it": lambda r: _narrated(r, "talk.mp4"),
+    "the notes on the voice-over are damaged": lambda r: (_narrated(r), _broken("voiceover.json", '{"gen')(r)),
+    "the scenes file is damaged": lambda r: (r.scene(pictures=[]), _broken("scenes.json")(r)),
+    "the B-roll file is damaged": lambda r: (r.broll(made="none"), _broken("broll.json")(r)),
+    "the B-roll file is gone": lambda r: (r.broll(made="none"), r.ctx.w("broll.json").unlink()),
+    "the sound notes are damaged": lambda r: _broken("audio.json")(r),
+    "the record of a file is damaged": lambda r: (r.take / "talk.mp4.json").write_text("{"),
+    "a file was edited after it was generated": lambda r: _changed_after(r, "a.mp4"),
+    "a record is left whose file has another name now": lambda r: _record(r.take / "a.mp4", "video_clip").unlink(),
+    "the recording is gone": lambda r: r.ing.update(main="/gone/x.mp4"),
+}
+
+
+@pytest.mark.parametrize("case", list(UNSURE))
+def test_unsure_is_never_no(tmp_path, sent, case):
+    run = Run(tmp_path)
+    UNSURE[case](run)
+    run.make()
+    assert set(sent(run).values()) == {NOT_KNOWN}
+
+
+@pytest.mark.parametrize("name", ["master.json", "thumbnails.json", "shorts.json"])
+@pytest.mark.parametrize(
+    "text", ["", "{", "[]", "{}", '{"items": 3, "generated": 3}', '{"generated": {"found": ["x"], "unsure": []}}']
+)
+def test_damaged_notes_beside_the_finished_files_are_not_known(tmp_path, name, text):
+    run = Run(tmp_path).make()
+    run.ctx.o(name).write_text(text)
+    M.finish(run.ctx)
+    assert run.meta()["generated"]["answer"] == (NO if name == "shorts.json" else NOT_KNOWN)
+
+
+def test_a_damaged_file_never_ends_a_run(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr("rushes.util.QUIET", False)
+    run = Run(tmp_path)
+    (run.take / "voiceover.json").write_text("{")
+    run.scene()
+    _broken("scenes.json")(run)
+    run.make()  # nothing raised
+    assert "WARNING: could not check for generated media" in capsys.readouterr().err
+    run.package()
+    whole = run.ctx.o("meta.json").read_text()
+    run.ctx.o("meta.json").write_text(whole[:-9])
+    M.finish(run.ctx)
+    assert "WARNING: out/meta.json does not say" in capsys.readouterr().err
+
+
+def test_files_that_are_not_records_say_nothing(tmp_path, sent):
+    """The sidecars of other programs, the person's own notes and an unused made clip are no reason to ask."""
+    run = Run(tmp_path)
+    (run.take / "talk.mp4.json").write_text('{"lens": "35mm"}')
+    (run.take / "notes.json").write_text("not json")
+    (run.take / "list.mp4.json").write_text("[1, 2]")
+    _record(run.take / "unused.mp4", "video_clip")
+    _record(run.take / "old-plate.png", "image").unlink()  # a picture is no recording under another name
+    assert set(sent(run.make()).values()) == {NO}
+
+
+# --------------------------------------------------------------------------- half-finished, older, changed later
+def test_a_half_finished_run_is_not_known(tmp_path, sent):
+    run = Run(tmp_path)
+    run.package()
+    assert sent(run, "by hand") == NOT_KNOWN and "has not finished" in run.meta()["generated"]["text"]
+    M.finish(run.ctx)  # the run was asked to stop after the package step
+    assert sent(run, "by hand") == NOT_KNOWN
+    run.render()
+    M.finish(run.ctx)
+    assert sent(run, "by hand") == sent(run, "publish") == NOT_KNOWN  # its thumbnail is not made yet
+    run.ctx.o("thumbnail_1.jpg").write_bytes(b"x")  # the step was stopped after its first picture
+    M.finish(run.ctx)
+    assert sent(run, "by hand") == sent(run, "publish") == NOT_KNOWN
+    run.thumbnails()
+    M.finish(run.ctx)
+    assert sent(run, "by hand") == sent(run, "publish") == NO
+
+
+def test_a_run_without_thumbnails_is_complete(tmp_path, sent):
+    run = Run(tmp_path)
+    run.package(), run.render(), run.state(thumbnails="skipped"), M.finish(run.ctx)
+    assert sent(run, "by hand") == sent(run, "publish") == NO
+    run.cards = []
+    run.state(thumbnails="done")
+    run.thumbnails()
+    M.finish(run.ctx)
+    assert sent(run, "by hand") == sent(run, "publish") == NO
+
+
+OLD_CARDS = {
+    "a scene": ({"staged": {"concept": {}}}, YES),
+    "a scene, by its background": ({"plates": [{"id": "scene", "kind": "generated-scene"}]}, YES),
+    "a made background": ({"concept_key": {"plate": "provider + panel-1"}}, YES),
+    "a made background that was only offered": ({"plates": [{"kind": "provider"}], "concept_key": {"plate": "procedural"}}, NOT_KNOWN),
+    "anything else": ({"plates": [{"kind": "broll"}]}, NOT_KNOWN),
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("card", list(OLD_CARDS))
+def test_an_older_thumbnail_says_what_it_knows(tmp_path, sent, card):
+    fields, said = OLD_CARDS[card]
+    run = Run(tmp_path).make()
+    items = [{"file": r"C:\old\out\thumbnail_1.jpg", **fields}]  # written on another system
+    run.ctx.o("thumbnails.json").write_text(json.dumps({"schema": "rushes.thumbnails/1", "items": items}))
+    assert sent(run, "publish") == sent(run, "dry run") == said
+
+
+@pytest.mark.parametrize(("was", "said"), [(True, YES), (False, NOT_KNOWN)])
+def test_an_older_project_is_asked_about_unless_the_person_had_set_it(tmp_path, sent, was, said):
+    """Then the mark was true only when somebody set it, and false for everybody else."""
+    run = Run(tmp_path).make()
+    meta = {**run.meta(), "status": {"privacyStatus": "private", "containsSyntheticMedia": was}}
+    del meta["generated"]
+    write_artifact(run.ctx.o("meta.json"), "meta", meta)
+    write_artifact(run.ctx.o("master.json"), "master", {"file": "master.mp4", "runtime": 5.0})
+    run.ctx.o("shorts.json").write_text(
+        json.dumps({"schema": "rushes.shorts/2", "items": [{"file": "short_1.mp4", "t0": 0, "t1": 5, "title": "t", "text": "x"}]})
+    )
+    assert sent(run, "publish") == sent(run, "short") == said
+    M.finish(run.ctx)
+    assert sent(run, "by hand") == said
+
+
+def test_the_answer_is_only_read_later(tmp_path, sent):
+    """The finished video still shows the clip, whatever becomes of the step, the take or the working files."""
+    run = Run(tmp_path)
+    run.broll(made="clip", file=str(_record(run.take / "a.mp4", "video_clip")))
+    run.make()
+    before = run.ctx.o("meta.json").stat().st_mtime_ns
+    M.finish(run.ctx)
+    assert run.ctx.o("meta.json").stat().st_mtime_ns == before  # nothing new: the file is left alone
+    run.state(broll="skipped", thumbnails="done")
+    shutil.rmtree(run.ctx.w("x").parent)
+    for f in run.take.glob("*.*"):
+        f.unlink()
+    M.finish(run.ctx)
+    assert set(sent(run).values()) == {YES}
+    moved = run.take.rename(tmp_path / "moved")
+    run.take, run.ctx.outdir = moved, moved / "_rushes" / "t"
+    assert sent(run, "publish") == sent(run, "short") == YES
+
+
+def test_a_replaced_file_is_not_the_one_the_notes_speak_of(tmp_path, sent):
+    run = Run(tmp_path).make()
+    run.ctx.o("thumbnail_1.jpg").write_bytes(b"another picture")
+    assert sent(run, "publish") == NOT_KNOWN and sent(run, "short") == NO
+    _record(run.ctx.o("thumbnail_1.jpg"), "image")
+    assert sent(run, "publish") == YES
+    run.thumbnails()
+    assert sent(run, "publish") == NOT_KNOWN or run.ctx.o("thumbnail_1.jpg.json").unlink() is None
+    run.ctx.o("master.mp4").write_bytes(b"a video from another program")
+    run.ctx.o("short_1.mp4").write_bytes(b"cut again")
+    assert set(sent(run, way) for way in ("publish", "dry run", "short")) == {NOT_KNOWN}
+
+
+def test_a_step_that_replaces_the_video_takes_the_answer_back(tmp_path):
+    """A run that is killed after the render leaves no answer that was given for the video before."""
+    run = Run(tmp_path).make()
+    assert run.meta()["generated"]["answer"] == NO
+    M.reopen(run.ctx)
+    meta = run.meta()
+    assert meta["generated"]["answer"] == NOT_KNOWN and "containsSyntheticMedia" not in meta["status"]
+    assert meta["snippet"] == META["snippet"] and meta["status"]["privacyStatus"] == "private"
+
+
+# --------------------------------------------------------------------------------------------- one file (look)
+def test_a_file_is_known_again_under_another_name(tmp_path):
+    made = _record(tmp_path / "a.mp4", "video_clip")
+    shutil.copy(made, tmp_path / "copy.mp4")
+    assert F.look(tmp_path / "copy.mp4").found == {"copy.mp4": "clip"}  # an older record has no hash, but its file is there
+    (tmp_path / "a.mp4.json").write_text(json.dumps({"generated": True, "capability": "video_clip", **_known(made)}))
+    made.unlink()
+    assert F.look(tmp_path / "copy.mp4").found == {"copy.mp4": "clip"}
+    (tmp_path / "copy.mp4").write_bytes(b"something else")
+    assert F.look(tmp_path / "copy.mp4").generated is None
+
+
+def test_the_record_of_a_file_put_in_by_hand_survives_a_moved_take(tmp_path):
+    clip = _record(tmp_path / "new" / "take" / "b" / "a.mp4", "video_clip")
+    assert F.look("/old/take/b/a.mp4", tmp_path / "new" / "take").found == {"a.mp4": "clip"}
+    assert clip.is_file() and F.look("/old/take/b/other.mp4", tmp_path / "new" / "take").generated is None
+
+
+def test_a_muted_clip_has_no_voice_and_a_sound_has_no_picture(tmp_path):
+    (tmp_path / "screen.mkv").write_bytes(b"narrated")
+    (tmp_path / "voiceover.json").write_text(json.dumps({"generated": True}))
+    assert F.look(tmp_path / "screen.mkv").generated is False
+    assert F.look(tmp_path / "screen.mkv", heard=True).found == {"screen.mkv": "voice"}
+    run = Run(tmp_path / "x")
+    _narrated(run)
+    run.ing["audio_file"] = str(run.take.parent / "own.wav")  # another folder: the person spoke it again
+    (run.take.parent / "own.wav").write_bytes(b"spoken")
+    assert run.make().meta()["generated"]["answer"] == NO
+
+
+def test_a_finished_video_used_in_another_one_brings_its_answer_along(tmp_path):
+    first = Run(tmp_path / "1")
+    _narrated(first)
+    first.broll(made="clip", file="a.mp4")
+    first.make()
+    assert set(F.look(first.out / "master.mp4").found.values()) == {"clip"}  # laid over: its voice is muted
+    assert set(F.look(first.out / "master.mp4", heard=True).found.values()) == {"clip", "voice"}
+    assert set(F.look(first.out / "short_1.mp4").found.values()) == {"clip"}
+    assert F.look(first.out / "thumbnail_1.jpg").generated is False
+    (first.out / "contact.jpg").write_bytes(b"x")  # its pictures are the video's
+    assert set(F.look(first.out / "contact.jpg").found.values()) == {"clip"}
+    first.ctx.o("master.json").unlink()
+    first.ctx.o("master.json").write_text("{}")
+    assert F.look(first.out / "master.mp4").generated is None
+
+
+def test_the_frames_of_a_generated_recording_make_a_generated_thumbnail(tmp_path):
+    run = Run(tmp_path)
+    _main_is(run, _record(run.take / "a.mp4", "video_clip"))
+    run.cards = [run.card(), run.card(source_t=None), run.card(source_t=None, concept_key={"plate": "screen-1 + panel-1"})]
+    run.make()
+    assert [c["generated"] for c in read_artifact(run.ctx.o("thumbnails.json"), "thumbnails")] == [True, False, True]
+
+
+@pytest.mark.parametrize(
+    ("span", "said"), [({"made": "clip"}, True), ({"generated": {"provider": "x"}}, True), ({"made": "none"}, False), ({}, None)]
+)
+def test_a_thumbnail_from_broll_knows_what_the_broll_is(tmp_path, monkeypatch, span, said):
+    import numpy as np
+
+    from rushes.thumbs import context
+
+    clip = tmp_path / "a.mp4"
+    clip.write_bytes(b"x")
+    monkeypatch.setattr(context, "_grab_rgb", lambda *_: np.full((8, 8, 3), 90, np.uint8))
+    rows = context.broll_frames({"inserts": {"a": {"file": str(clip)}}, "spans": [{"insert": "a", "clip_f1": 30, **span}]})
+    assert [r["generated"] for r in rows] == [said]
+
+
+# ------------------------------------------------------------------------------------------------ the real steps
+@ffmpeg_only
+def test_the_storyboard_keeps_the_record_of_a_still_and_of_a_clip(tmp_path, monkeypatch):
+    from rushes.stages import broll as B
+    from tests.test_broll_stage import _aroll
+
+    run = Run(tmp_path)
+    Image.new("RGB", (64, 48)).save(run.take / "p.png")
+    _record(run.take / "p.png", "image")
+    Image.new("RGB", (64, 48), "white").save(run.take / "own.png")
+    _aroll(run.take / "c.mp4", 1.0)
+    _record(run.take / "c.mp4", "video_clip")
+    shows = [{"file": "p.png", "still": True}, {"file": "own.png", "still": True}, {"file": "c.mp4", "still": False}]
+    monkeypatch.setattr(B.pins, "asks", lambda _ctx, _stage: [{"key": "x", "shows": shows}])
+    found = B._board_found(run.ctx, 30.0)
+    assert {k: v["made"] for k, v in found.items()} == {"p.png": "picture", "own.png": "none", "c.mp4": "clip"}
 
 
 @ffmpeg_only
-def test_a_run_with_a_generated_still_says_so_and_the_next_run_keeps_its_results(tmp_path):
-    from rushes.cli import main
-    from rushes.generate import providers as GP
-    from tests.test_broll_generated_still import FakeIllustrator, _profile
-    from tests.test_generate_wangp import _gen_take
+def test_a_narrated_take_is_known_by_its_own_marks(tmp_path, fake_voice):  # noqa: F811
+    """``rushes voiceover`` for real: known by name, renamed beside its notes, and alone without them."""
+    from rushes import voiceover as V
+    from tests.test_voiceover import CTX, SCRIPT, _recording
+
+    rec, out = tmp_path / "demo-recording.mp4", tmp_path / "narrated"
+    _recording(rec)
+    V.build(rec, SCRIPT, out, ctx=CTX, cache_dir=tmp_path / "cache")
+    assert F.look(out / "screen.mkv", heard=True).found == {"screen.mkv": "voice"}
+    (out / "screen.mkv").rename(out / "demo.mkv")
+    assert F.look(out / "demo.mkv", heard=True).found == {"demo.mkv": "voice"}
+    alone = tmp_path / "alone"
+    alone.mkdir()
+    shutil.move(out / "demo.mkv", alone / "demo.mkv")
+    assert F.look(alone / "demo.mkv", heard=True).found == {"demo.mkv": "voice"}
+    (out / "narration.wav").rename(out / "sound.wav")
+    assert F.look(out / "sound.wav", shown=False, heard=True).found == {"sound.wav": "voice"}
+
+
+@ffmpeg_only
+def test_a_montage_says_what_its_pictures_are(tmp_path):
+    from rushes import montage
+
+    src = tmp_path / "src"
+    src.mkdir()
+    Image.new("RGB", (64, 36), (90, 20, 20)).save(src / "a.png")
+    _record(src / "a.png", "image")
+    files, roots = montage.collect(str(src), None)
+    plan = montage.plan(files, roots, width=64, height=36, fps=10.0, seed=0, max_tiles=1, tilt=False, mask=None)
+    montage.render(plan, tmp_path / "opener.mp4")
+    assert set(F.look(tmp_path / "opener.mp4").found.values()) == {"picture"}
+
+
+@pytest.mark.e2e
+@ffmpeg_only
+def test_a_real_run_notes_it_in_the_finished_files(tmp_path, sent):
+    """The real steps, from a clip put in by hand to the upload: rendered, a Short, a thumbnail, then B-roll switched off."""
+    from tests.test_broll_generated_still import _profile
+    from tests.test_generate_wangp import _ff, _gen_take
 
     take, out = _gen_take(tmp_path), tmp_path / "out"
-    args = ["run", str(take), "--profile", str(_profile(tmp_path)), "--hardware", "cpu", "--out", str(out)]
-    for s in ("cut.lead_in=0", "cut.tail=0", "qa.min_lead_s=0", "qa.min_tail_s=0", "thumbnails.count=0", "package.llm=false"):
+    _ff("-f", "lavfi", "-i", "color=c=red:s=320x176:r=30:d=3", "-pix_fmt", "yuv420p", take / "sky.mp4")
+    _record(take / "sky.mp4", "video_clip")
+    said = take / "transcript.json"
+    said.write_text(said.read_text().replace('"w23"', '"w23."'))  # a Short is made of whole sentences
+    profile = _profile(tmp_path)
+    text = profile.read_text()
+    profile.write_text(text.replace('generate_as = "still"', 'file = "sky*"\nkind = "footage"'))
+    args = ["run", str(take), "--profile", str(profile), "--hardware", "cpu", "--out", str(out)]
+    for s in ("audio.chain=simple", "cut.lead_in=0", "cut.tail=0", "qa.min_lead_s=0", "qa.min_tail_s=0", "package.llm=false", "thumbnails.count=1",
+              "shorts.count=1", "shorts.min_s=3", "shorts.max_s=20"):  # fmt: skip
         args += ["--set", s]
-    provider = GP.register(FakeIllustrator(), replace=True)
-    try:
-        assert main([*args, "--to", "broll"]) == 0
-        assert main([*args, "--only", "package"]) == 0
-        meta = read_artifact(out / "out" / "meta.json", "meta")
-        assert meta["status"]["containsSyntheticMedia"] is True and "a generated picture" in meta["generated"]["text"]
-        made_at = json.loads((out / "state.json").read_text())["stages"]["package"]["at"]
-        assert main([*args, "--from", "package", "--to", "package"]) == 0
-    finally:
-        GP.unregister(provider.id)
-    state = json.loads((out / "state.json").read_text())
-    assert state["stages"]["package"]["at"] == made_at  # completing the file did not make the step run again
-    assert read_artifact(out / "out" / "meta.json", "meta")["status"]["containsSyntheticMedia"] is True
+    args += ["--set"]
+    assert main([*args, 'stages.skip=["qa"]']) == 0  # a test tone is no voice: the sound checks would stop it
+    notes = lambda name: read_artifact(out / "out" / f"{name}.json", name)  # noqa: E731
+    assert notes("master")["generated"]["found"] == ["clip"]
+    assert [s["generated"]["found"] for s in notes("shorts")] == [["clip"]]
+    assert notes("thumbnails")[0]["sha256"]
+    run = SimpleNamespace(take=take, ctx=SimpleNamespace(outdir=out), meta=lambda: read_artifact(out / "out/meta.json", "meta"))
+    meta = run.meta()
+    assert meta["generated"]["answer"] == YES and "a generated clip" in meta["generated"]["text"]
+    assert sent(run, "publish") == YES
+    assert sent(run, "short") == YES
+    stages = lambda: json.loads((out / "state.json").read_text())["stages"]  # noqa: E731
+    made_at = {k: stages()[k]["at"] for k in ("render", "package", "thumbnails")}
+    assert main([*args, 'stages.skip=["qa"]', "--from", "render"]) == 0
+    assert {k: stages()[k]["at"] for k in made_at} == made_at  # completing meta.json made no step run again
+    assert main([*args, 'stages.skip=["qa", "broll"]', "--only", "broll"]) == 0
+    assert run.meta()["generated"]["answer"] == YES and sent(run, "publish") == YES  # the finished video still shows it

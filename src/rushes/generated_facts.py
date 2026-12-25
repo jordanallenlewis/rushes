@@ -1,0 +1,405 @@
+"""What a finished file shows and plays that was generated: looked up once, when the file is made (#1063).
+
+`look` answers for one file that goes into a video. Rushes writes a record beside everything it generates
+(``<file>.json``; ``voiceover.json`` for a narrated take) and a mark inside it where the format has room for one, so a
+file is known by its record, by its mark, or, under a new name, by its bytes. A file that may be a generated one but
+cannot be matched is *unsure*, never clean.
+
+The stages that finish a file ask for everything they put into it (`in_master`, `in_short`, `on_thumbnail`) and keep the
+answer in the file's own record: ``generated`` in ``out/master.json``, in each item of ``out/shorts.json`` and
+``out/thumbnails.json``. Nothing later looks at the take or at ``work/`` again (`rushes.generated_media` reads the records).
+
+Pictures, clips and voices count. What Rushes draws (graphics, backgrounds, icons) and sound effects do not. Generated
+music is unsure: sites differ on it, so the person is asked. A file without any trace of having been generated counts as
+the person's own; Rushes cannot see that another program made it.
+
+Invariants:
+- What cannot be read, found or matched is unsure and never clean. Test: tests/test_generated_media.py::test_unsure_is_never_no
+- Looking never fails the stage that asks. Test: tests/test_generated_media.py::test_a_damaged_file_never_ends_a_run
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from .media import AUDIO_EXT, VIDEO_EXT, probe
+from .util import jload, log
+
+if TYPE_CHECKING:
+    from .pipeline import Ctx
+
+KINDS = ("picture", "clip", "voice")
+MARK = "rushes.generate"  # the PNG text chunk of ``rushes.generate``, and how the comment of a narrated video starts
+VOICE_MARK = f"{MARK}: voice"
+STILL_EXT = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
+UNKNOWN = "unknown"
+MUSIC = "it plays generated music, and video sites do not agree on whether that counts"
+# Stages whose overlays Rushes draws itself, or that show a recording that is looked at on its own (the camera).
+DRAWN = frozenset({"graphics", "cards", "chapterstrip", "captions", "spokentype", "camoverlay", "layout"})
+_COUNTS = {"image": "picture", "video_clip": "clip", "voice": "voice", "music": "music", "sfx": "", "backdrop": ""}
+
+
+@dataclass
+class Facts:
+    """``found``: what it is (one of `KINDS`) by the thing itself, so one clip shown twice counts once. ``unsure``: why
+    nobody can say."""
+
+    found: dict[str, str] = field(default_factory=dict)
+    unsure: list[str] = field(default_factory=list)
+
+    def __iadd__(self, other: Facts) -> Facts:
+        self.found |= other.found
+        self.unsure += [why for why in other.unsure if why not in self.unsure]
+        return self
+
+    @property
+    def generated(self) -> bool | None:
+        """True, False, or None when nobody can say."""
+        return True if self.found else None if self.unsure else False
+
+    def record(self, file: Path) -> dict[str, Any]:
+        """What the finished ``file`` keeps of it; its size tells later whether it is still this file."""
+        return {"found": list(self.found.values()), "unsure": self.unsure, "bytes": Path(file).stat().st_size}
+
+
+def sha256_of(path: Path) -> str:
+    with Path(path).open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def safely(find: Callable[[], Facts]) -> Facts:
+    """``find()``; when it fails, a warning and an unsure answer: an upload detail never costs a finished video."""
+    try:
+        return find()
+    except Exception as e:  # noqa: BLE001
+        log(f"WARNING: could not check for generated media ({type(e).__name__}: {e})")
+        return Facts(unsure=["what went into it could not be read"])
+
+
+# ------------------------------------------------------------------------------------------------------- one file
+@dataclass(frozen=True)
+class _Record:
+    """A generated file as its record describes it. ``kind``: one of `KINDS`, ``music``, `UNKNOWN`, or "" (drawn)."""
+
+    kind: str
+    file: Path
+    size: int | None = None
+    sha: str | None = None
+
+
+def _class(path: Path) -> str:
+    ext = path.suffix.lower()
+    return "still" if ext in STILL_EXT else "sound" if ext in AUDIO_EXT else "video" if ext in VIDEO_EXT else ""
+
+
+def _kind_of(doc: dict, file: Path) -> str:
+    if doc.get("capability") == "image" and doc.get("provider") == "none":
+        return ""  # the plate Rushes draws itself when no image service is there
+    by_type = {"still": "picture", "video": "clip"}.get(_class(file), UNKNOWN)
+    return _COUNTS.get(str(doc.get("capability")), by_type)
+
+
+def _entry(row: dict | None, kind: str, file: Path) -> _Record:
+    row = row if isinstance(row, dict) else {}
+    return _Record(kind, file, row.get("bytes"), row.get("sha256"))
+
+
+def _records(folder: Path) -> list[_Record]:
+    """Every generated file that ``folder`` has a record of, whether the file is still there or not."""
+    out = []
+    for path in sorted(folder.glob("*.json")):
+        named = path.name == "voiceover.json"
+        file = path.with_suffix("")  # talk.wav.json -> talk.wav
+        if not named and not _class(file):
+            continue
+        try:
+            doc = jload(path)
+        except (OSError, ValueError):
+            doc = None  # there is a record, and nobody can read it
+        if named:
+            kind = UNKNOWN if not isinstance(doc, dict) else "voice" if doc.get("generated") is True else ""
+            files = (doc.get("files") if isinstance(doc, dict) else None) or {}
+            if kind:
+                out += [_entry(files.get(n), kind, folder / n) for n in ("screen.mkv", "narration.wav")]
+        elif doc is None:
+            out.append(_Record(UNKNOWN, file))
+        elif isinstance(doc, dict) and doc.get("generated") is True:
+            out.append(_entry(doc, _kind_of(doc, file), file))
+    return out
+
+
+def _marked(path: Path) -> str | None:
+    """The kind a mark inside the file names; None without one."""
+    kind = _class(path)
+    try:
+        if path.suffix.lower() == ".png":
+            from PIL import Image  # noqa: PLC0415
+
+            with Image.open(path) as image:
+                text = image.info.get(MARK)
+            doc = json.loads(text) if text else {}
+            return _kind_of(doc, path) if doc.get("generated") is True else None
+        if kind in ("video", "sound"):
+            tags = (probe(path).get("format") or {}).get("tags") or {}
+            said = next((str(v) for k, v in tags.items() if k.lower() == "comment"), "")
+            if said.startswith(f"{MARK}: "):
+                return _COUNTS.get(said.removeprefix(f"{MARK}: "), UNKNOWN)
+    except Exception:  # noqa: BLE001 - a file that does not open says nothing; the stage that uses it reports it
+        return None
+    return None
+
+
+def _same_bytes(path: Path, record: _Record) -> bool:
+    size = path.stat().st_size
+    if record.file.is_file():
+        return record.file.stat().st_size == size and sha256_of(record.file) == sha256_of(path)
+    return record.sha is not None and record.size in (None, size) and record.sha == sha256_of(path)
+
+
+def _finished(path: Path) -> Facts | None:
+    """For a file Rushes finished itself (an earlier master, Short or thumbnail, a montage): what its record says."""
+    made = path.with_suffix(".json")  # rushes montage writes opener.json beside opener.mp4
+    if _class(path) == "video" and made.is_file():
+        try:
+            doc = jload(made)
+        except (OSError, ValueError):
+            return Facts(unsure=[f"{made.name} cannot be read"])
+        if isinstance(doc, dict) and {"clip", "steps", "gates"} <= doc.keys():
+            return from_record(doc.get("generated"), path)
+    if path.parent.name != "out" or not (path.parent / "master.json").is_file():
+        return None
+    try:
+        if path.name.startswith("thumbnail_"):
+            rows = jload(path.parent / "thumbnails.json")["items"]
+            row = next(r for r in rows if file_name(r["file"]) == path.name)
+            said = card(row) if row.get("sha256") in (None, sha256_of(path)) else None
+            return Facts(
+                {str(path): "picture"} if said else {}, [f"nobody noted how {path.name} was made"] if said is None else []
+            )
+        if path.name.startswith("short_"):
+            rows = jload(path.parent / "shorts.json")["items"]
+            return from_record(next(r for r in rows if file_name(r["file"]) == path.name).get("generated"), path)
+        master = path.parent / "master.mp4"  # the other pictures of a run show the video
+        return from_record(jload(path.parent / "master.json").get("generated"), path if path == master else None)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, StopIteration):
+        return Facts(unsure=[f"nobody noted how {path.name} was made"])
+
+
+def file_name(path: object) -> str:
+    """The last part of a path that any system wrote."""
+    return str(path or "").replace("\\", "/").rpartition("/")[2]
+
+
+def from_record(doc: Any, file: Path | None) -> Facts:
+    """The facts a finished file's own record keeps, if it still is that file."""
+    name = file_name(file) or "the video"
+    if not isinstance(doc, dict) or not isinstance(doc.get("found"), list) or not isinstance(doc.get("unsure"), list):
+        return Facts(unsure=[f"nobody noted what went into {name}"])
+    if file is not None and (not file.is_file() or file.stat().st_size != doc.get("bytes")):
+        return Facts(unsure=[f"{name} was changed after Rushes made it"])
+    odd = [k for k in doc["found"] if k not in KINDS]
+    out = Facts({f"{file}#{n}": k for n, k in enumerate(doc["found"]) if k in KINDS}, [str(why) for why in doc["unsure"]])
+    if odd:
+        out += Facts(unsure=[f"the notes on {name} cannot be read"])
+    return out
+
+
+def _there(path: Path, take: Path | None) -> Path | None:
+    """``path``, or the same file where the take folder lies now (it was moved)."""
+    if path.is_file():
+        return path
+    if take is not None:
+        parts = path.parts
+        for n in range(1, len(parts)):  # the longest part of the path that the take still has
+            if (moved := Path(take).joinpath(*parts[n:])).is_file():
+                return moved
+    return None
+
+
+def _counted(kind: str, name: str, shown: bool, heard: bool) -> Facts:
+    if kind == "" or (kind == "voice" and not heard) or (kind == "music" and not heard):
+        return Facts()
+    if kind == "music":
+        return Facts(unsure=[MUSIC])
+    if kind == UNKNOWN:
+        return Facts(unsure=[f"the notes on {name} cannot be read"])
+    if kind != "voice" and not shown:
+        return Facts(unsure=[f"its sound comes from {name}, which was generated"])
+    return Facts({name: kind})
+
+
+def look(path: Path | str, take: Path | None = None, *, shown: bool = True, heard: bool = False) -> Facts:
+    """What was generated in one file of a video. ``shown``: its picture is seen. ``heard``: its sound is played."""
+    asked, name = Path(path), file_name(path)
+    file = _there(asked, take)
+    if file is None:
+        return Facts(unsure=[f"{name} is no longer there to check"])
+    if (made := _finished(file)) is not None:
+        kept = {k: v for k, v in made.found.items() if (heard if v == "voice" else shown)}
+        return Facts(kept, [why for why in made.unsure if heard or why != MUSIC])
+    return beside(file, name, shown=shown, heard=heard)
+
+
+def beside(file: Path, name: str = "", *, shown: bool = True, heard: bool = False) -> Facts:
+    """What the records in the file's own folder and the mark inside it say of it (it is there)."""
+    name = name or file.name
+    records = _records(file.parent)
+    for r in records:
+        if r.file.name == file.name:
+            counts = _counted(r.kind, name, shown, heard)
+            if counts.found and r.sha and r.sha != sha256_of(file):  # another file now; made from that one, perhaps
+                return Facts(unsure=[f"{name} was changed after it was generated"])
+            return counts
+    if (kind := _marked(file)) is not None:
+        return _counted(kind, name, shown, heard)
+    out = Facts()
+    for r in records:
+        counts = _counted(r.kind, name, shown, heard)
+        if counts.generated is False:
+            continue
+        if _same_bytes(file, r):  # it was copied or renamed
+            return counts
+        gone = not r.file.is_file() and _class(r.file) == _class(file)
+        if gone:
+            out += Facts(unsure=[f"{name} may be {r.file.name}, which was generated"])
+        elif r.kind == "voice":  # it may have been mixed into this one: only the person knows
+            out += Facts(unsure=[f"{name} may use the generated voice of {r.file.name}"])
+    return out
+
+
+def word(facts: Facts) -> str:
+    """One word for a record: what it is, ``none``, or ``unknown``."""
+    return next(iter(facts.found.values()), "none" if facts.generated is False else UNKNOWN)
+
+
+def from_word(said: Any, name: str) -> Facts:
+    if said in KINDS:
+        return Facts({name: said})
+    return Facts() if said == "none" else Facts(unsure=[f"nobody noted how {name} was made"])
+
+
+# ------------------------------------------------------------------------------------------------ a finished file
+def _doc(path: Path) -> dict:
+    doc = jload(path)
+    if not isinstance(doc, dict):
+        raise ValueError(f"{path.name} is not an object")
+    return doc
+
+
+def of_span(span: dict, take: Path) -> Facts:
+    """A B-roll span: what its stage noted, or the file itself for a span from before it did."""
+    name = file_name(span.get("file")) or str(span.get("insert") or span.get("id") or "a clip")
+    if isinstance(span.get("generated"), dict):
+        return Facts({name: _kind_of(span["generated"], Path("clip.mp4"))})
+    return from_word(span["made"], name) if "made" in span else look(str(span.get("file") or name), take)
+
+
+def of_recordings(ing: dict, take: Path, pieces: list[dict] | None = None) -> Facts:
+    """The person's own recordings: the picture of the main and camera files, and the one file the voice comes from.
+    Several clips joined into one count only where the edit keeps something of them."""
+    out = Facts()
+    sound = str(ing.get("audio_file") or "")
+    clips = ing.get("clips") or []
+    for c in clips:
+        kept = pieces is None or any(float(p["src0"]) < float(c["t1"]) and float(c["t0"]) < float(p["src1"]) for p in pieces)
+        if kept:
+            out += look(Path(take) / str(c["file"]), heard=not sound)
+    if not clips:
+        out += look(str(ing["main"]), take, heard=not sound)
+    if ing.get("cam"):
+        out += look(str(ing["cam"]), take)
+    if sound:
+        out += look(sound, take, shown=False, heard=True)
+    return out
+
+
+def pictures_of(ing: dict, take: Path, at: float | None = None) -> Facts:
+    """The recordings a thumbnail takes its frames from; of several joined clips the one at ``at`` (None: any)."""
+    joined = [c for c in ing.get("clips") or [] if at is None or float(c["t0"]) <= at <= float(c["t1"])]
+    clips = [str(Path(take) / str(c["file"])) for c in joined]
+    out = Facts()
+    for f in [*(clips or [str(ing["main"])]), *([str(ing["cam"])] if ing.get("cam") else [])]:
+        out += look(f, take)
+    return out
+
+
+def _of_overlays(ctx: Ctx, overlays: Iterable[dict]) -> Facts:
+    out = Facts()
+    laid = list(overlays)
+    of = lambda owner: [o for o in laid if o.get("owner") == owner]  # noqa: E731
+    if rolls := of("broll"):
+        spans = {s.get("overlay"): s for s in _doc(ctx.w("broll.json")).get("spans") or []}
+        for o in rolls:
+            span = spans.get(o["id"])
+            out += of_span(span, ctx.take) if span else Facts(unsure=[f"nobody noted where {o['id']} comes from"])
+    if drawn := of("scenes"):
+        scenes = (
+            {s.get("id"): s for s in _doc(ctx.w("scenes.json")).get("scenes") or []} if ctx.w("scenes.json").is_file() else {}
+        )
+        for o in drawn:
+            if scene := scenes.get(o["id"]):
+                out.found |= {str(p.get("file")): "picture" for p in scene.get("pictures") or [] if p.get("generated")}
+            elif o.get("reason") == "by hand" and o.get("clip"):
+                out += look(o["clip"], ctx.take)
+            else:
+                out += Facts(unsure=[f"nobody noted what {o['id']} shows"])
+    folder = str(ctx.p("brand_values.templates_dir", "") or "")
+    if folder and of("graphics"):
+        for f in sorted(p for p in Path(folder).rglob("*") if p.suffix.lower() in STILL_EXT):
+            if look(f).generated is not False:
+                out += Facts(unsure=[f"your card templates hold {f.name}, which was generated"])
+    for o in laid:
+        if o.get("owner") not in DRAWN | {"broll", "scenes"} and o.get("clip"):
+            out += look(o["clip"], ctx.take)
+    return out
+
+
+def _music(ctx: Ctx) -> Facts:
+    if not ctx.w("audio.json").is_file():
+        return Facts()
+    if (_doc(ctx.w("audio.json")).get("generated_music") or {}).get("generated") is True:
+        return Facts(unsure=[MUSIC])
+    own = Path(str(ctx.p("audio.music", "") or "")).expanduser()
+    return look(own, shown=False, heard=True) if own.is_file() else Facts()
+
+
+def in_video(ctx: Ctx, overlays: Iterable[dict], *files: Path, pieces: list[dict] | None = None) -> Facts:
+    """Everything a finished video shows and plays: the recordings, the music, ``overlays``, and other ``files`` (an
+    intro, an outro, the mark in the corner)."""
+
+    def find() -> Facts:
+        out = of_recordings(_doc(ctx.w("ingest.json")), ctx.take, pieces)
+        out += _of_overlays(ctx, overlays)
+        out += _music(ctx)
+        for f in files:
+            out += look(f, ctx.take, heard=_class(Path(f)) == "video")
+        return out
+
+    return safely(find)
+
+
+def of_files(files: Iterable[Path]) -> Facts:
+    """Several files whose pictures one new file shows (``rushes montage``)."""
+
+    def find() -> Facts:
+        out = Facts()
+        for f in files:
+            out += look(f)
+        return out
+
+    return safely(find)
+
+
+def card(row: dict) -> bool | None:
+    """Whether a thumbnail (an item of ``out/thumbnails.json``) shows a generated picture; None when nobody noted it.
+    One from before Rushes noted it still says so when its scene or its background was generated."""
+    if "generated" in row:
+        return row["generated"] if isinstance(row["generated"], bool) else None
+    plate = str((row.get("concept_key") or {}).get("plate") or "")
+    scene = any(p.get("kind") == "generated-scene" for p in row.get("plates") or [] if isinstance(p, dict))
+    return True if row.get("staged") or scene or plate == "provider" or plate.startswith("provider + ") else None

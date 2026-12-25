@@ -44,7 +44,7 @@ from pathlib import Path
 import numpy as np
 import pysubs2
 
-from .. import exposure_match, mezzanine, roles
+from .. import exposure_match, generated_facts, mezzanine, roles
 from .. import overlays as overlays_mod
 from .. import redact as redact_mod
 from ..artifacts import read_artifact, write_artifact
@@ -351,11 +351,21 @@ def shorts(ctx: Ctx) -> None:
             info = render_fit(ctx, k, T0, T1, aud)
         item = dict(win, **info, audio=loud, fit=S["fit"], title=(win["text"].split(".")[0][:90]).strip())
         item.update(_ids(win, by_id, item.get("crop"), S["fit"]))
+        item["generated"] = _generated(ctx, edl, item, S0, S1).record(Path(item["file"]))
         res.append(item)
         log(f"shorts: short_{k}.mp4 {T1 - T0:.1f}s (score {win['score']}, {S['fit']}, {loud['lufs']:.1f} LUFS)")
     if not wins:
         log(f"shorts: no window of whole sentences between {S['min_s']} and {S['max_s']} s")
     write_artifact(ctx.o("shorts.json"), "shorts", res)
+
+
+def _generated(ctx: Ctx, edl: dict, item: dict, f0: int, f1: int) -> generated_facts.Facts:
+    """What the Short of output frames ``[f0, f1)`` shows and plays that was generated."""
+    laid = {o["id"] for o in item.get("overlays") or []}  # what `render_reframe` drew; the other fits lay nothing over
+    overlays = [o for o in overlays_mod.composited(overlays_mod.load(ctx)) if o["id"] in laid] if laid else []
+    sting = _intro_run(ctx, edl, f0, f1)
+    pieces = [p for p in edl["pieces"] if "f0" not in p or (int(p["f0"]) < f1 and f0 < int(p["f1"]))]
+    return generated_facts.in_video(ctx, overlays, *([Path(sting[1].path)] if sting else []), pieces=pieces)
 
 
 def _face_band(samples: list[dict], sh: int, ch: int, H: int, y0: int = 0) -> tuple[int, int] | None:

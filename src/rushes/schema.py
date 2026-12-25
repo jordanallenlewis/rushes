@@ -2733,8 +2733,8 @@ SPEC: dict[str, dict[str, tuple]] = {
         "synthetic_media": (
             [B, S],
             "containsSyntheticMedia (realistic altered or generated content). auto = true when the video shows a generated "
-            "picture or clip or has a generated voice, or its thumbnail shows a generated picture; true or false is sent as "
-            "it is.",
+            "picture or clip or has a generated voice, or its thumbnail shows a generated picture; false when nothing in "
+            "them was; when Rushes cannot tell, `rushes publish` asks. true or false is sent as it is.",
             {"enum": ["auto", True, False]},
         ),
         "paid_placement": (B, "Declares paid product placement.", {}),

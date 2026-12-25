@@ -48,7 +48,7 @@ _CODE_FINGERPRINT_EXCLUDE = frozenset(
         "rushes.engines.room",
         "rushes.runplan",
         "rushes.wake",
-        "rushes.generated_media",  # looks at what the stages of a run made, after each run: no stage reads its answer
+        "rushes.generated_media",  # the upload detail, from what the stages noted (generated_facts): no stage reads its answer
         "rushes.agent_rights",  # who may sign: it holds a render back, and changes nothing in one
     }
 )

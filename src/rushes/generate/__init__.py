@@ -318,6 +318,11 @@ def was_made(path: Path) -> bool:
         return False
 
 
+def _identity(path: Path) -> dict[str, Any]:
+    """What knows the file again under another name (``rushes.generated_facts``)."""
+    return {"bytes": path.stat().st_size, "sha256": _hash_file(path)}
+
+
 def _write_metadata(path: Path, data: dict[str, Any]) -> list[str]:
     notices: list[str] = []
     text = json.dumps(data, sort_keys=True, separators=(",", ":"))
@@ -331,7 +336,7 @@ def _write_metadata(path: Path, data: dict[str, Any]) -> list[str]:
             pnginfo.add_text("rushes.generate", text)
             with atomic_write(path) as temp:
                 image.save(temp, format="PNG", pnginfo=pnginfo)
-        data = {**data, "sha256": _hash_file(path)}  # of the file as it is kept, with its record inside
+        data = {**data, **_identity(path)}  # of the file as it is kept, with its record inside
     except Exception as e:  # noqa: BLE001 - metadata failure is a result notice, never a generation failure
         notices.append(f"could not embed generation metadata in {path.name}: {e}")
     try:
@@ -718,6 +723,7 @@ def _generate_media(
                 "licence": provider.output_licence or f"the terms of {provider.id}",
                 "cache_key": digest,
                 "asset": _relative_asset(output, root),
+                **_identity(output),
             }
             metadata_notices: list[str] = []
             try:

@@ -1,123 +1,190 @@
-"""Whether a finished video or its thumbnail holds generated pictures, clips or a voice, for the upload details (#1063).
+"""The upload detail that says whether a video holds generated pictures, clips or a voice (#1063).
 
-Video sites ask for this when something generated looks real. What was made is written down where it was made: a B-roll
-span and a drawn scene name their generated clip or pictures, ``voiceover.json`` lies beside a recording that Rushes
-spoke, a thumbnail says whether its picture is generated. ``declared`` reads these and sets ``status.containsSyntheticMedia``
-of ``out/meta.json``, with ``generated``: what it is, and one plain sentence for the person who uploads it.
+Three answers: *yes* (and what), *no* (everything the finished files show and play was looked at, and nothing in it was
+generated) and *not known* (and why). What a file holds is noted once, when the file is made (`rushes.generated_facts`):
+in ``out/master.json``, ``out/shorts.json`` and ``out/thumbnails.json``. This module reads those notes and the person's
+own choice (``publish.synthetic_media``), and nothing else.
 
-The thumbnails are made after the package step wrote that file (they need its title), so the runner completes it at the
-end of a run (``finish``), and ``rushes publish`` looks once more. Music, sound effects and drawn graphics do not count.
+``out/meta.json`` keeps the answer for the person who uploads by hand: ``status.containsSyntheticMedia`` (left out while
+it is not known) and ``generated``: the answer, the person's choice, what was found and one plain sentence. The package
+step writes "not known yet", every step that replaces the video or its thumbnail takes the answer back (`reopen`), and the
+end of a run fills it in (`finish`). ``rushes publish`` answers from the same notes for the files it is about to send,
+and does not upload while the answer is not known.
 
 Invariants:
-- Only what is in the video, or on the thumbnail that is uploaded, counts. Test: tests/test_generated_media.py::test_what_nobody_sees_or_hears_is_not_declared
-- ``publish.synthetic_media`` true or false comes before what is found. Test: tests/test_generated_media.py::test_a_setting_by_hand_comes_first
-- Each look starts from what is there now, never from an earlier answer. Test: tests/test_generated_media.py::test_a_later_run_without_it_takes_the_mark_back
+- Not known is never sent as no. Test: tests/test_generated_media.py::test_unsure_is_never_no
+- The person's own choice comes first, also when only the run was told. Test: tests/test_generated_media.py::test_a_choice_by_hand_comes_first
+- Nothing that happens to the take or to ``work/`` after the file was made changes the answer. Test: tests/test_generated_media.py::test_the_answer_is_only_read_later
 """
 
 from __future__ import annotations
 
-import json
+import threading
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .artifacts import read_artifact, write_artifact
-from .util import jload
-from .voiceover import TAKE_VIDEO
+from .generated_facts import KINDS, Facts, beside, card, file_name, from_record, sha256_of
+from .util import jload, log
 
 if TYPE_CHECKING:
     from .pipeline import Ctx
 
+KEY = "publish.synthetic_media"
 AUTO = "auto"
-NARRATION = "narration.wav"  # the same voice as in ``TAKE_VIDEO``, as a file of its own (rushes.voiceover)
-KINDS = ("picture", "clip", "voice")
+YES, NO, NOT_KNOWN = "yes", "no", "not known"
+FIELD = "containsSyntheticMedia"
+SAY_IT = f"Say it yourself: --set {KEY}=true if it has generated pictures, clips or a voice, --set {KEY}=false if it has none."
+LOCK = threading.Lock()  # the package step may write out/meta.json while the render takes the answer back
 
 
-def _read(path: Path) -> dict:
-    doc = jload(path) if path.is_file() else {}
+def chosen(meta: dict, value: Any, by_hand_now: bool = False) -> bool | str:
+    """The person's choice: the profile's or ``--set`` true or false, else the one the run was told and wrote down.
+    ``by_hand_now``: this very command was given ``value``, so an ``auto`` takes the earlier choice back."""
+    if isinstance(value, bool):
+        return value
+    if by_hand_now:
+        return AUTO
+    kept = meta.get("generated")
+    if isinstance(kept, dict):
+        return kept["asked"] if isinstance(kept.get("asked"), bool) else AUTO
+    # before Rushes looked by itself, true could only come from the person; false was also what nobody had set
+    return True if (meta.get("status") or {}).get(FIELD) is True else AUTO
+
+
+def _sent(value: Any, outdir: Path) -> Path:
+    """The file an upload takes: as meta.json names it, or in this run folder when that was moved."""
+    path = Path(str(value))
+    return path if path.is_absolute() and path.is_file() else Path(outdir) / "out" / file_name(value)
+
+
+def _json(path: Path) -> dict:
+    try:
+        doc = jload(path)
+    except (OSError, ValueError):
+        return {}
     return doc if isinstance(doc, dict) else {}
 
 
-def _kind(record: dict) -> str:
-    return "picture" if record.get("capability") == "image" else "clip"
+def _video(meta: dict, outdir: Path, short: dict | None) -> Facts:
+    file = _sent((short or meta).get("file" if short else "video") or "master.mp4", outdir)
+    if not file.is_file():
+        return Facts(unsure=["the video is not finished yet"])
+    return from_record((short or _json(Path(outdir) / "out" / "master.json")).get("generated"), file)
 
 
-def _own_record(path: str) -> dict:
-    """The record beside a file that ``rushes.generate`` made (``<file>.json``), also when it was put in by hand."""
-    try:
-        doc = json.loads(Path(f"{path}.json").read_text(encoding="utf-8")) if path else {}
-    except (OSError, ValueError):
-        return {}
-    return doc if isinstance(doc, dict) and doc.get("generated") is True else {}
+def _cards(outdir: Path) -> list[dict]:
+    rows = _json(Path(outdir) / "out" / "thumbnails.json").get("items")
+    return [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
 
 
-def in_video(take: Path, outdir: Path) -> list[str]:
-    """One word of ``KINDS`` for each generated thing the video shows or plays."""
-    work = Path(outdir) / "work"
-    stages = _read(Path(outdir) / "state.json").get("stages") or {}
-    ran = lambda name: (stages.get(name) or {}).get("status") != "skipped"  # noqa: E731
-    found = []
-    for span in (_read(work / "broll.json").get("spans") or []) if ran("broll") else []:
-        if record := span.get("generated") or _own_record(str(span.get("file") or "")):
-            found.append(_kind(record))
-    for scene in (_read(work / "scenes.json").get("scenes") or []) if ran("scenes") else []:
-        found += ["picture" for p in scene.get("pictures") or [] if p.get("generated")]
-    ingest = _read(work / "ingest.json")
-    shot = [str(ingest.get("main") or ""), str(ingest.get("cam") or "")]
-    shot += [str(Path(take) / str(c.get("file") or "")) for c in ingest.get("clips") or []]
-    found += [_kind(record) for path in shot if (record := _own_record(path))]
-    heard = {Path(p).name for p in [*shot, str(ingest.get("audio_file") or "")] if p}
-    if heard & {TAKE_VIDEO, NARRATION} and _read(Path(take) / "voiceover.json").get("generated") is True:
-        found.append("voice")
-    return found
+def _noted(file: Path, row: dict | None) -> bool | None:
+    """Whether the thumbnail ``file`` shows a generated picture, by its note; a file the notes do not describe (the
+    person put their own there) by the record beside it. None: nobody can say."""
+    if row is None or (row.get("sha256") and row["sha256"] != sha256_of(file)):
+        return True if beside(file).found else None
+    return card(row)
 
 
-def on_thumbnail(outdir: Path, thumbnail: str | None) -> bool:
-    """Whether the thumbnail that goes with the upload shows a generated picture."""
-    if not thumbnail:
-        return False
-    name = Path(thumbnail).name
-    items = _read(Path(outdir) / "out" / "thumbnails.json").get("items") or []
-    return any(card.get("generated") is True for card in items if Path(str(card.get("file") or "")).name == name)
+def _thumbnail(meta: dict, outdir: Path) -> tuple[bool | None, str]:
+    if not meta.get("thumbnail"):
+        return False, ""
+    file, notes = _sent(meta["thumbnail"], outdir), Path(outdir) / "out" / "thumbnails.json"
+    if not file.is_file():
+        stages = _json(Path(outdir) / "state.json").get("stages")
+        step = stages.get("thumbnails") if isinstance(stages, dict) else None
+        off = isinstance(step, dict) and step.get("status") == "skipped"
+        return (False, "") if off or _json(notes) else (None, "its thumbnail is not made yet")
+    said = _noted(file, next((r for r in _cards(outdir) if file_name(r.get("file")) == file.name), None))
+    return said, "" if said is not None else "nobody noted how its thumbnail was made"
 
 
-def _named(video: list[str], thumbnail: bool) -> str:
-    names = []
-    for kind in KINDS:
-        if n := video.count(kind):
-            names.append(f"generated {kind}s" if n > 1 and kind != "voice" else f"a generated {kind}")
-    if thumbnail:
-        names.append("a generated picture in the thumbnail")
+def _others(meta: dict, outdir: Path) -> list[str]:
+    """The thumbnails to choose from that show a generated picture, besides the one that is uploaded."""
+    first = file_name(meta.get("thumbnail"))
+    return [
+        n for r in _cards(outdir) if card(r) and (n := file_name(r.get("file"))) != first and (Path(outdir) / "out" / n).is_file()
+    ]
+
+
+def _listed(names: list[str]) -> str:
     return " and ".join([", ".join(names[:-1]), names[-1]] if len(names) > 1 else names)
 
 
-def sentence(video: list[str], thumbnail: bool, asked: bool | str) -> str:
-    """What the package page says; empty when there is nothing to say."""
-    named = _named(video, thumbnail)
-    if asked is True:
-        return "Marked as containing generated media, because you set it so."
-    if asked is False:
-        return f"Not marked as containing generated media, because you set it so. It has {named}." if named else ""
-    return f"Marked as containing generated media: it has {named}." if named else ""
+def _named(found: list[str], thumbnail: bool | None) -> str:
+    names = []
+    for kind in KINDS:
+        if n := found.count(kind):
+            names.append(f"generated {kind}s" if n > 1 and kind != "voice" else f"a generated {kind}")
+    return _listed(names + (["a generated picture in the thumbnail"] if thumbnail else []))
 
 
-def declared(meta: dict, take: Path, outdir: Path, asked: Any) -> dict:
-    """``meta`` with the mark and its sentence. ``asked``: ``publish.synthetic_media``."""
+def answer(meta: dict, outdir: Path, asked: bool | str, short: dict | None = None) -> dict:
+    """``meta`` with the answer for the files it names. ``asked``: `chosen`. ``short``: the item of ``out/shorts.json``
+    that is uploaded in place of the video (it has no thumbnail)."""
+    video = _video(meta, outdir, short)
+    thumbnail, why = (False, "") if short else _thumbnail(meta, outdir)
+    found = list(video.found.values())
+    named, unsure = _named(found, thumbnail), video.unsure + ([why] if why else [])
+    if isinstance(asked, bool):
+        said = YES if asked else NO
+        text = f"{'Marked' if asked else 'Not marked'} as containing generated media, because you set it so."
+        text += f" It has {named}." if named and not asked else ""
+    elif named:
+        said, text = YES, f"Marked as containing generated media: it has {named}."
+    elif unsure:
+        said, text = NOT_KNOWN, f"Not known whether it has generated media: {unsure[0]}. Check it before you upload."
+    else:
+        said, text = NO, ""
+        if not short and (others := _others(meta, outdir)):
+            one = len(others) == 1
+            text = f"{_listed(others)} {'shows' if one else 'show'} a generated picture: say so on the video site if you use {'it' if one else 'one'}."
+    kept = {"answer": said, "asked": asked, "video": [k for k in KINDS if k in found], "thumbnail": thumbnail}
+    return _with(meta, kept | ({"unsure": unsure} if unsure else {}) | {"text": text})
+
+
+def _with(meta: dict, generated: dict) -> dict:
+    status = {k: v for k, v in (meta.get("status") or {}).items() if k != FIELD}
+    if generated["answer"] != NOT_KNOWN:
+        status[FIELD] = generated["answer"] == YES
+    return {**meta, "status": status, "generated": generated}
+
+
+def pending(meta: dict, asked: Any) -> dict:
+    """``meta`` before the video and its thumbnail are finished: only a choice by hand is known."""
     asked = asked if isinstance(asked, bool) else AUTO
-    video, thumbnail = in_video(take, outdir), on_thumbnail(outdir, meta.get("thumbnail"))
-    marked = asked if isinstance(asked, bool) else bool(video or thumbnail)
-    out = {k: v for k, v in meta.items() if k != "generated"}
-    out["status"] = {**(meta.get("status") or {}), "containsSyntheticMedia": marked}
-    if text := sentence(video, thumbnail, asked):
-        out["generated"] = {"video": [k for k in KINDS if k in video], "thumbnail": thumbnail, "text": text}
-    return out
+    said = NOT_KNOWN if asked == AUTO else YES if asked else NO
+    text = "Not known yet whether it has generated media: the run has not finished."
+    if asked != AUTO:
+        text = f"{'Marked' if asked else 'Not marked'} as containing generated media, because you set it so."
+    return _with(meta, {"answer": said, "asked": asked, "video": [], "thumbnail": None, "text": text})
+
+
+def reopen(ctx: Ctx) -> None:
+    """A step is about to replace the video or its thumbnail: until the run ends, the old answer is nobody's."""
+    with LOCK:
+        _rewrite(ctx, lambda meta: pending(meta, chosen(meta, ctx.p(KEY, AUTO), _by_hand(ctx))))
 
 
 def finish(ctx: Ctx) -> None:
     """Complete ``out/meta.json`` when the steps of a run have ended. A file that already says it is left alone."""
+    with LOCK:
+        _rewrite(ctx, lambda meta: answer(meta, ctx.outdir, chosen(meta, ctx.p(KEY, AUTO), _by_hand(ctx))))
+
+
+def _by_hand(ctx: Ctx) -> bool:
+    return ctx.profile.source.get(KEY) == "--set"
+
+
+def _rewrite(ctx: Ctx, change: Any) -> None:
+    """Never ends a run: a meta.json that cannot be completed keeps "not known yet" from the package step."""
     path = ctx.o("meta.json")
     if not path.is_file():
         return
-    meta = read_artifact(path, "meta")
-    done = declared(meta, ctx.take, ctx.outdir, ctx.p("publish.synthetic_media", AUTO))
-    if done != meta:
-        write_artifact(path, "meta", done)
+    try:
+        meta = read_artifact(path, "meta")
+        done = change(meta)
+        if done != meta:
+            write_artifact(path, "meta", done)
+    except Exception as e:  # noqa: BLE001 - an upload detail never costs finished work
+        log(f"WARNING: out/meta.json does not say whether the video has generated media ({type(e).__name__}: {e})")

@@ -22,6 +22,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 
+from .. import generated_media
 from ..artifacts import read_artifact, write_artifact
 from ..copytext import ANGLES, Said, capital_names, clean, grounded_tag, titles_of, unsaid_names, words_in
 from ..endscreen import MIN_VIDEO_S
@@ -319,7 +320,6 @@ def package(ctx: Ctx) -> None:
     status = {
         "privacyStatus": privacy,
         "selfDeclaredMadeForKids": bool(ctx.p("publish.made_for_kids")),
-        "containsSyntheticMedia": ctx.p("publish.synthetic_media") is True,  # "auto": rushes.generated_media, after the run
         "embeddable": True,
         "license": "youtube",
     }
@@ -345,7 +345,9 @@ def package(ctx: Ctx) -> None:
     }
     if (screen := end_screen_meta(ctx, edl)) is not None:
         meta["end_screen"] = screen
-    write_artifact(ctx.o("meta.json"), "meta", meta)
+    asked = ctx.p(generated_media.KEY, generated_media.AUTO)
+    with generated_media.LOCK:  # whether it has generated media is known when the run ends (rushes.generated_media)
+        write_artifact(ctx.o("meta.json"), "meta", generated_media.pending(meta, asked))
     ctx.o("description.txt").write_text(title + "\n\n" + desc + "\n", encoding="utf-8")
     log(f"package: '{title}' ({len(desc)} chars, {len(tags)} tags, privacy {privacy})")
     if errs or hard:

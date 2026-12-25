@@ -49,6 +49,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from . import generated_facts
 from .contract import RushesError
 from .ffpipe import Pipe
 from .util import put_in_place, restore_replaced
@@ -683,7 +684,9 @@ def render(plan: Plan, out: Path) -> dict:
     put_in_place(tmp, out)
     result = gates(plan, hold_hashes(out, plan.hold_start))
     manifest = out.with_suffix(".json")
+    shown = {t.source for s in plan.steps for t in s.tiles}
     data = {"clip": str(out), "frames": n, "seconds": round(n / fps, 6)} | plan.as_dict() | {"gates": result}
+    data["generated"] = generated_facts.of_files(sorted(Path(p) for p in shown)).record(out)
     manifest.write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
     return {
         "path": str(out),

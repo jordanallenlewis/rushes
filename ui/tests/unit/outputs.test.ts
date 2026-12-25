@@ -38,6 +38,11 @@ describe('the outputs list', () => {
   it('says what is generated in the video, and nothing for older or broken results', () => {
     expect(generatedNote('{"generated":{"video":["clip"],"thumbnail":false,"text":"Marked as containing generated media: it has a generated clip."}}')).toBe('Marked as containing generated media: it has a generated clip.');
     for (const text of [undefined, '', '{', 'null', '{}', '{"generated":null}', '{"generated":{"text":3}}']) expect(generatedNote(text)).toBe('');
+    expect(generatedNote('{"generated":{"answer":"no","text":""},"status":{"containsSyntheticMedia":false}}')).toBe('');
+  });
+  it('never calls an older video clean: only the person could have marked it', () => {
+    expect(generatedNote('{"status":{"containsSyntheticMedia":false}}')).toContain('Not known whether');
+    expect(generatedNote('{"status":{"containsSyntheticMedia":true}}')).toContain('because you set it so');
   });
   it('says why there are fewer thumbnails, and nothing for older or broken results', () => {
     expect(thumbnailSummary('{"items":[],"summary":"2 thumbnails: the other picture was too weak"}')).toBe('2 thumbnails: the other picture was too weak');

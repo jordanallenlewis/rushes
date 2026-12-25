@@ -10,6 +10,7 @@ Invariants:
 - Record the mix and overlays carried by the master. Test: tests/test_toolreport.py::test_master_must_carry_the_result
 - Record the overlays that play over the held last picture too. Test: tests/test_render_timing.py::test_an_end_card_after_the_edit_is_in_the_master_record
 - Fail rendering if the recorded effects mix is missing. Test: tests/test_sound_stage.py::test_sfx_master_missing_means_a_rerun_and_render_never_falls_back
+- Record whether anything in the master was generated. Test: tests/test_generated_media.py::test_every_way_in_and_out
 - Exclude the effects record from cache inputs when effects are off. Test: tests/test_sound_stage.py::test_render_key_ignores_sfx_record_and_code_when_sfx_is_off
 """
 
@@ -20,7 +21,7 @@ import shutil
 from dataclasses import replace
 from pathlib import Path
 
-from .. import exposure_match, mezzanine, nle
+from .. import exposure_match, generated_facts, mezzanine, nle
 from .. import join_style as J
 from .. import overlays as overlays_mod
 from .. import redact as redact_mod
@@ -291,6 +292,13 @@ def _bumpers(ctx: Ctx) -> list[tuple[str, Path]]:
                 )
             out.append((role, p))
     return out
+
+
+def _generated(ctx: Ctx, edl: dict) -> generated_facts.Facts:
+    """What the new master shows and plays that was generated, noted now, while everything that went in is there."""
+    mark = watermark.from_ctx(ctx)
+    files = [p for _, p in _bumpers(ctx)] + ([mark.image] if mark else [])
+    return generated_facts.in_video(ctx, load_overlays(ctx), *files, pieces=edl["pieces"])
 
 
 def window_path(
@@ -799,6 +807,7 @@ def render(ctx: Ctx) -> None:
         "colour": {"space": colour.space, "primaries": colour.primaries, "trc": colour.trc, "range": "tv"},
         **info,
     }
+    out["generated"] = _generated(ctx, edl).record(dst)
     write_artifact(ctx.o("master.json"), "master", out)
     if layered := nle.write_layered(ctx):  # render.export_timeline = "layered": every decision on its own track
         log(f"render: layered timeline {layered.name}")
