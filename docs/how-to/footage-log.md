@@ -1,7 +1,8 @@
 # Log a folder of rushes and find a line
 
 Before you edit, find out what you shot. `rushes log` reads every video in a folder (not its subfolders) and writes
-one page about them. Nothing leaves the computer.
+one page about them. It sends no video anywhere. Only the speech recognition can use the network: it downloads its model
+the first time, and when you have paired or named another computer, that one may get the sound of a clip to transcribe.
 
 ```bash
 rushes log ./rushes                                 # writes ./rushes/_rushes/log/log.md and log.json

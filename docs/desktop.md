@@ -1,7 +1,8 @@
 # The desktop app
 
 The [studio](how-to/gui.md) in a window of its own, for Windows, macOS and Linux. It starts the engine for you, so you
-need no terminal and no Python. Your footage stays where it is and is never uploaded.
+need no terminal and no Python. Your footage stays where it is. It leaves the computer only through something you set up or start: another
+computer of yours, a hosted AI service or an upload ([the full list](../SECURITY.md#what-can-use-the-network)).
 
 **Status:** new. The installers are in the test versions of Rushes 0.4, on the
 [releases page](https://github.com/jordanallenlewis/rushes/releases). They are marked Pre-release there.

@@ -106,7 +106,8 @@ To always start with it:
 place = "start"
 ```
 
-A clip that shows one flat colour fails the last check with `The picture briefly goes blank`. If your profile has a
+An outro that shows one flat colour, even for a moment, fails the last check with `The picture briefly goes blank`. So
+does such an intro when the video starts with it. After your opening line it passes. If your profile has a
 brand file, `rushes style sting` draws an intro from it ([profiles](../profiles.md)).
 
 ## Where next

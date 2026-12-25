@@ -4,8 +4,17 @@ Every built-in profile burns one line of captions into the video and lights up t
 how to change their look and place, correct a word, turn them off, and find the caption files.
 
 Try a setting with `--set` for one run. Keep it by putting it in
-[your own profile](first-run-profile.md#make-a-profile). A change to the captions does not repeat the cut or the picture
-work: only the captions, the last render and the check run again.
+[your own profile](first-run-profile.md#make-a-profile). 
+
+A change to the captions does not repeat the transcript, the cut or the sound. These steps run again:
+
+- the captions;
+- for a new size, place or length of line, everything that keeps clear of them, where your profile has it: extra footage,
+  source cards, the camera in the corner, cards, the chapter strip and drawn scenes;
+- the last render, the check, and what is made with the video: the Shorts and, after a change to what keeps clear, the
+  title text and the thumbnails.
+
+[What each edit makes again](../reference/edits.md) has the full list.
 
 ## Change the size and the look
 

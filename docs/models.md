@@ -1,7 +1,10 @@
 # Model weights
 
 Rushes never hosts weights. `components/registry.yaml` (the `models:` list) points each model at its upstream release
-file with a sha256 and a size. Downloading is a separate, explicit step: by default `rushes run` downloads no model.
+file with a sha256 and a size. Downloading these is a separate, explicit step: by default
+`rushes run` downloads none of them. Two models are not in this list and come by themselves: the speech model of
+faster-whisper, from Hugging Face the first time it is used, and an image model you name for
+[`local:diffusers`](generate.md) when it is not on the computer yet.
 
 ```
 rushes models list                  # id, tier, licence, size, status (fetched | missing | unavailable)
@@ -23,7 +26,8 @@ filler and false-start cuts need (`wav2vec2-base-960h-onnx`, 378 MB; it also nee
 all. `rushes models fetch --core` fetches all of them, and `rushes doctor` prints that command while any is missing
 (and whether filler cuts can run).
 
-`rushes run` still never downloads by default (runs stay offline-safe). When a stage degrades because a model is
+`rushes run` does not download any of these by default. It does fetch the speech model the first time it transcribes with
+faster-whisper; after that a run needs no network. When a stage degrades because a model is
 missing (analyze finds no face engine; transcribe cannot align the words for filler cuts; the thumbnail cut-out has no
 BiRefNet model and no remote worker offers it),
 the run logs one `WARNING` per run naming the command, and emits a `notice` event (`kind`, `message`, `fix`,

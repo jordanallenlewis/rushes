@@ -54,7 +54,7 @@ flowchart TD
     skin --> bokeh
     skin --> camoverlay --> graphics --> chapterstrip --> scenes --> spokentype --> captions
     audio --> sfx
-    graphics --> sfx
+    spokentype --> sfx
   end
   bokeh --> render
   captions --> render

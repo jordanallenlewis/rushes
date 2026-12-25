@@ -46,7 +46,7 @@ rushes run ./my-take --profile my-show
 
 | You have | Use | Cost on a 1080p take |
 |---|---|---|
-| An NVIDIA GPU with 10 GB or more (or a remote worker with one) | `matte/birefnet` (default), `model = "auto"` picks `portrait` | about 2 frames a second on an RTX 5080 over the LAN |
+| An NVIDIA GPU with 10 GB or more (or a remote worker with one) | `matte/birefnet` (default), `model = "auto"` picks `portrait`, or `hr-matting` with 24 GB or more | about 2 frames a second on an RTX 5080 over the LAN |
 | A smaller GPU, or a CPU and patience | `matte/birefnet`, `auto` picks `general-lite` | about 6.5 s a frame on CPU: fine for a short clip, hours for a long take |
 | A CPU and a long take | `matte.engine = "matte/mediapipe"` | about 0.25 s a frame, softer at hair |
 

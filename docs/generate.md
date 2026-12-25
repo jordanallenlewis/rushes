@@ -167,7 +167,7 @@ timeout_s = 600
 - `local:lumen`: the LUMEN shader studio (above); available once `rushes tools install lumen` has run and Playwright is
   installed.
 - `local:diffusers`: optional `generate-local` extra; imports Diffusers and Torch only when used and selects the best
-  detected local device.
+  detected local device. A `model` named by its address on Hugging Face is downloaded the first time.
 - `local:flux2-klein`: the thumbnail scene model, [FLUX.2 \[klein\] 4B](https://huggingface.co/black-forest-labs/FLUX.2-klein-4B)
   (Apache-2.0 weights) through Diffusers' `Flux2KleinPipeline`, 4 steps, guidance 1. It needs the `generate-local`
   extra, a CUDA or ROCm GPU with at least 10 GB (idle parts stay in system memory; the peak is about 9 GB) and the

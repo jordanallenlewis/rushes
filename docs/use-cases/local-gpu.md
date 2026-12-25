@@ -43,7 +43,7 @@ GPU when it passes a quick test, and on the CPU when it does not. No cloud servi
 | Job | Engine | Where it runs |
 |---|---|---|
 | Transcription | faster-whisper or whisper.cpp (`transcribe.engine`) | CUDA, Vulkan, Metal or ROCm when available, else CPU |
-| Subject matte (background blur, cut-out camera) | `matte/birefnet` on ONNX Runtime | CUDA, ROCm, DirectML, CoreML, OpenVINO or CPU |
+| Subject matte (background blur, cut-out camera) | `matte/birefnet` on ONNX Runtime | CUDA, ROCm, DirectML, CoreML or CPU |
 | Depth | `depth/flat` by default | CPU |
 | Audio finishing | ffmpeg filters, DeepFilterNet if installed | CPU |
 | Encoding | NVENC, VideoToolbox, QSV, VAAPI, AMF, or x264/x265/SVT-AV1 | GPU encoder if it passes its probe |

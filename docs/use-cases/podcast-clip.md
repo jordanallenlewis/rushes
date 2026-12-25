@@ -39,7 +39,8 @@ my-podcast/_rushes/podcast-2cam/
   out/qa.json             every gate
 ```
 
-The profile keeps restarted sentences (`retakes.enabled = false`), caps pauses at 1.0 s, de-esses, and uses a
+The profile keeps restarted sentences, and also sentences that are only "um" or talk to the editor (`retakes.enabled =
+false`). It caps pauses at 1.0 s, de-esses, and uses a
 steady level target of -14 LUFS (the YouTube reference). It adds no music, ambience or sound effects.
 
 ## Steer it

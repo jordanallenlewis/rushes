@@ -53,8 +53,8 @@ What each name means is in the table on [the qa page](../stages/qa.md#why-this-t
 
 ## Fix the usual ones
 
-Change the setting in your profile, or with `--set` for one run, and run again. Only the steps that read it are made
-again.
+Change the setting in your profile, or with `--set` for one run, and run again. Only the steps that read it, and
+the ones that use their results, are made again.
 
 | Name | What to do |
 |---|---|

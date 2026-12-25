@@ -1,7 +1,15 @@
 # Open the Rushes studio in your browser
 
 `rushes serve` starts the web studio: watch the edit take shape, see what the agent is considering and deciding,
-shape the cut, captions and look, then sign off. Everything stays on your machine.
+shape the cut, captions and look, then sign off.
+
+The studio runs on your machine, and your recordings stay there unless you set up or start something that sends them on:
+
+- a hosted AI service gets parts of the transcript, and pictures only when you allow it;
+- a computer you paired or named as a worker gets the recordings it works on;
+- publishing uploads the finished video, or a style you share.
+
+The [full list](../../SECURITY.md#what-can-use-the-network) also names what Rushes downloads and when.
 
 ## Start it
 

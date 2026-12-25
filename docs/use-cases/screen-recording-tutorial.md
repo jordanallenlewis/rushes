@@ -64,7 +64,7 @@ You can add your own blur boxes under `redact` in `edits.json` ([scan.md](../sta
 ## Steer it
 
 - Change any profile key without editing files: `--set cut.max_pause=0.7`, `--set camoverlay.style=circle`,
-  `--set captions.position=0.9`. Only the stages that read that key re-run.
+  `--set captions.position=0.9`. Only the stages that read that key and the ones that use their results re-run.
 - Pin the camera corner with `camoverlay.corner` (`bottom-left`, `bottom-right`, `top-left`, `top-right`).
 - Override single decisions in `my-tutorial/edits.json`: `{"cut": [12], "keep": [7]}` (sentence ids are in
   `work/transcript.txt`), plus `chapters` to rename chapters.

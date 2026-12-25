@@ -15,11 +15,13 @@ fix bugs. This page says what 1.0 means and where you can help. The live issue l
    deprecation period and a migration command.
 4. **Install and run on Linux, macOS and Windows**, documented, with `rushes doctor` output to compare against and the
    test suite green on all three in CI.
-5. **Private by default.** Nothing leaves your machine except to a model or worker you name, and that is tested.
+5. **Private by default.** Your footage and its transcript leave your machine only for something you set up or start: a hosted
+   model, a worker, a source card, an agent or an upload. A test finds every place in the code that uses the network
+   ([the list](../SECURITY.md#what-can-use-the-network)).
 6. **Documented**: every page follows [Diátaxis](https://diataxis.fr/), with a check that catches drift.
 
-Not part of 1.0: short-form action reels, planned for after it, and the [desktop app](desktop.md), which is in
-development and has no download yet. Neither blocks 1.0. Rushes Cloud, the hosted service at
+Not part of 1.0: short-form action reels, planned for after it, and the [desktop app](desktop.md), which is
+new: its installers come with the test versions of 0.4. Neither blocks 1.0. Rushes Cloud, the hosted service at
 [rushes.cloud](https://rushes.cloud), is opening soon; it is separate from this roadmap, and the open-source project
 never depends on it. How the three compare: [which one to use](explanation/surfaces.md).
 

@@ -1,0 +1,1 @@
+The guides now say what is true about the network, about what a change makes again, about clips of one colour and about keeping repeated sentences. A repeated sentence you keep can fail the last check, and the guide says how to allow it.

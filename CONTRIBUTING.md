@@ -289,6 +289,7 @@ Suggestions (the check passes, the comment notes them):
 
 CI runs on GitHub-hosted runners, on this repository and on your fork, so you can see CI results before opening the PR.
 That includes the macOS and Windows install checks and the Windows tests (`windows.yml`): a short set on every pull
-request, the whole suite after a merge. Most release and container image jobs, and the nightly dependency check, run on
-the maintainer's own Linux runners, which never take a pull-request job.
+request, the whole suite after a merge. The maintainer's own Linux runners check and build a
+release and write its page, make the container image and check the dependencies every night; they never take a
+pull-request job. The uploads to PyPI and the desktop app are made on GitHub's runners.
 Workflow changes in a pull request are reviewed with extra care, and every action is pinned by commit SHA.
