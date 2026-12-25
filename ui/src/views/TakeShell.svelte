@@ -343,7 +343,7 @@
           {#if app.caps.projects && row}<button role="menuitem" data-command="project.rename" onclick={() => { closeMore(false); renaming = true; }}>Rename project</button>
           <button class="danger" role="menuitem" data-command="project.delete" onclick={() => { closeMore(false); deleting = true; }}>Delete project…</button>{/if}
           <button class="phone-profile" role="menuitem" onclick={chooseProfile}>Change profile ({profileName(profile)})</button>
-          <button role="menuitem" data-command="help.shortcuts" onclick={() => { closeMore(); app.sheet = true; }}>Keyboard shortcuts</button>
+          <button role="menuitem" data-command="help.shortcuts" onclick={() => { closeMore(false); app.sheet = true; }}>Keyboard shortcuts</button>
           <button class="agent-toggle" role="menuitem" data-command="panel.inspector" onclick={() => { closeMore(); shell.toggleInspector(); }}>{inspectorOpen ? 'Hide' : 'Show'} agent panel</button>
           </div>
         </div>

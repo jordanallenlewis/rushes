@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { tabInside } from '../lib/focusTrap';
+  import { giveBack, tabInside } from '../lib/focusTrap';
 
   let { title, message, confirmLabel, cancelLabel = 'Keep running', destructive = false, onconfirm, oncancel }: {
     title: string; message: string; confirmLabel: string; cancelLabel?: string; destructive?: boolean;
@@ -15,7 +15,7 @@
     cancel.focus();
     return () => {
       const back = opener && opener.isConnected ? opener : document.querySelector<HTMLElement>('button[aria-haspopup="menu"]');
-      requestAnimationFrame(() => back?.focus());
+      requestAnimationFrame(() => giveBack(back));
     };
   });
   function key(e: KeyboardEvent) {

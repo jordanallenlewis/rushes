@@ -63,17 +63,23 @@ export function focusTrap(node: HTMLElement, onclose: () => void): { destroy: ()
     node.removeEventListener('keydown', keys);
     document.removeEventListener('keydown', stray, true);
   };
+  // What still has the focus in here lets go of it; what has it elsewhere by now keeps it.
+  const back = () => { if (node.contains(document.activeElement)) (document.activeElement as HTMLElement).blur(); giveBack(opener); };
   // (told late it may be open again by then: Svelte makes only what goes away inert)
-  const fade = () => { if (node.inert === false) return; end(); if (node.contains(document.activeElement)) (document.activeElement as HTMLElement).blur(); giveBack(opener); };
+  const fade = () => { if (node.inert === false) return; end(); back(); };
   node.addEventListener('outrostart', fade);
   node.addEventListener('introstart', start); // opened again before it was gone: it is the same element, and traps again
   start();
-  return { destroy: () => { node.removeEventListener('outrostart', fade); node.removeEventListener('introstart', start); if (over) return; end(); requestAnimationFrame(() => giveBack(opener)); } };
+  return { destroy: () => { node.removeEventListener('outrostart', fade); node.removeEventListener('introstart', start); if (over) return; end(); requestAnimationFrame(back); } };
 }
-/** Where the focus was before a dialog; when that is gone, or was nowhere, the page itself. */
+/**
+ * Where the focus was before a dialog; when that is gone, or was nowhere, the page itself. A focus that is somewhere by
+ * then stays: what the dialog led to (another dialog, a field) has it.
+ */
 export function giveBack(opener: HTMLElement | null): void {
+  if (!focusIsNowhere()) return;
   if (opener?.isConnected && opener !== document.body) opener.focus();
-  else if (focusIsNowhere()) focusPage();
+  else focusPage();
 }
 
 /**
