@@ -905,11 +905,11 @@ def test_what_a_file_still_asks_for():
     size = {"key": "captions.size", "value": 0.05}
     was = {"applied": [row(a), row(b)], "settings": [size]}
     edits = {"profile": {"captions.size": 0.04}}
-    assert fb.waits(doc(a), {"applied": []}, {}) == {"caption:1"} and not fb.waits(doc(a), {"applied": [row(a)]}, {})
+    assert fb.waits(doc(a), {"applied": []}, {}) == {"caption:1": False} and not fb.waits(doc(a), {"applied": [row(a)]}, {})
     assert not fb.waits(doc(a | {"action": "approve"}), {"applied": []}, {})
     assert not fb.waits(doc(a, **{"captions.size": 0.05}), was, edits)  # done once, and changed since
     since = (doc(b, **{"captions.size": 0.04}), was)
-    assert fb.waits(doc(a, **{"captions.size": 0.05}), was, edits, since) == {"caption:1", "profile.captions.size"}
+    assert fb.waits(doc(a, **{"captions.size": 0.05}), was, edits, since) == {"caption:1": True, "profile.captions.size": True}
     now = {"applied": [*was["applied"], row(a)], "settings": [size, size]}  # a message before this one did it
     assert not fb.waits(doc(a, **{"captions.size": 0.05}), now, edits, since)
 
@@ -919,6 +919,11 @@ def test_two_changes_of_one_decision_add_up_as_in_the_studio():
     one = change(words={"out": ["w1"], "back": ["w9"]}, edges={"src0": 1.0}, hold=1.0)
     two = change(words={"out": ["w2", "w9"], "back": ["w1"]}, edges={"src1": 3.0}, hold=2.0)
     assert fb.added(one, two) == change(words={"out": ["w2", "w9"], "back": ["w1"]}, edges={"src0": 1.0, "src1": 3.0}, hold=2.0)
+    assert fb.without(one, two) == change(edges={"src0": 1.0})
+    assert fb.without(two, one) == change(words={"out": ["w2"]}, edges={"src1": 3.0})
+    said = change(text="x", hold=1.0, note="Caption “x” · Caption lasts 1.0 s")
+    assert fb.without(said, change(text="y")) == change(hold=1.0, note="Caption lasts 1.0 s")
     no = {"id": "cut:1", "rev": "r", "action": "reject"}
+    assert fb.without(one, one) is fb.without(one, no) is fb.without(no, two) is None
     assert fb.added(one, no) == no and fb.added(no, two) == two
     assert fb.added(one | {"rev": "old"}, two) == two  # it was asked of another state

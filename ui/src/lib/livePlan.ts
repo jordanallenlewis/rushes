@@ -207,8 +207,8 @@ interface Listed { id: string; out0: number; out1: number }
 const OFF: Record<string, [string, unknown]> = { 'sound.music': ['music:', 'none'], 'sound.ambience': ['ambience:', 'none'], 'sound.sfx': ['sfx:', 'off'] };
 const turnedOff = (changes: Change[], id: string) => changes.some((c) => Object.entries(c.profile ?? {}).some(([k, v]) => !!OFF[k] && id.startsWith(OFF[k][0]) && v === OFF[k][1]));
 /** A change nothing on the picture stands for: the player cannot draw it, only the update shows it. */
-function undrawn(c: Change, sound: { id: string }[]): boolean {
-  if (Object.entries(c.profile ?? {}).some(([k, v]) => k !== 'captions.position' && !(OFF[k]?.[1] === v && sound.some((x) => x.id.startsWith(OFF[k][0]))))) return true;
+function undrawn(c: Change, sound: { id: string }[], captions: boolean): boolean {
+  if (Object.entries(c.profile ?? {}).some(([k, v]) => !(k === 'captions.position' && captions) && !(OFF[k]?.[1] === v && sound.some((x) => x.id.startsWith(OFF[k][0]))))) return true;
   if (c.id.startsWith(UNPLACED)) return true;
   if (!c.fb && !c.action) return false; // a note
   if (/^(chapter|cold_open|intro):/.test(c.id) || (c.id.startsWith('layout:') && !c.action)) return true;
@@ -528,8 +528,12 @@ export function notShown(pack: ReviewPack | null, plan: LivePlan | null, changes
   const some = (list: { id: string }[]) => list.some(silent) && !list.every(silent);
   const sound = pack.sound ?? [];
   const out: string[] = [];
-  if (some(sound.filter((x) => /^(music|ambience):/.test(x.id))) || some(sound.filter((x) => x.id.startsWith('sfx:')))) out.push('You hear this change after the update.');
-  if (changes.some((c) => undrawn(c, sound))) out.push('This change shows after the update.');
+  const effects = sound.filter((x) => x.id.startsWith('sfx:'));
+  const beds = sound.filter((x) => /^(music|ambience):/.test(x.id));
+  // the voice alone plays then, and the effects that stay are not in it
+  const alone = plan.sound.mix === 'mix_sfx.wav' && beds.length > 0 && beds.every(silent) && effects.some((x) => !silent(x));
+  if (alone || some(sound.filter((x) => /^(music|ambience):/.test(x.id))) || some(sound.filter((x) => x.id.startsWith('sfx:')))) out.push('You hear this change after the update.');
+  if (changes.some((c) => undrawn(c, sound, !!plan.captions))) out.push('This change shows after the update.');
   if (changes.some((c) => c.id.startsWith('graphic:') && c.fb?.params)) out.push('The new words of the card are drawn with the update.');
   const cut = pack.cuts.some((c) => gone(c.id) || changes.some((x) => x.id === c.id && (x.fb?.edges || x.fb?.words))) || pack.removed.some((r) => gone(r.id));
   // the cut looks for quiet around the words, and leaves them room: a few frames more or less than here

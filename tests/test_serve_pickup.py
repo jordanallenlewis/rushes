@@ -42,8 +42,10 @@ print(json.dumps({"rushes_json": 1, "command": "run", "ok": True, "data": {}, "e
 
 
 @pytest.fixture
-def root(tmp_path):
+def root(tmp_path, monkeypatch):
     from rushes.review_pack import build
+
+    monkeypatch.setenv("RUSHES_SETTINGS", str(tmp_path / "settings.toml"))  # the notes for Undo are kept beside it
 
     take = tmp_path / "root" / "take1"
     take.mkdir(parents=True)
@@ -245,6 +247,13 @@ def during(box, *decisions, **more):
     assert r.status_code == 202, r.text
 
 
+def left_to_do(box):
+    """What the saved file would still change, once the run that went on is over and lets go of the folder."""
+    ask = lambda: box.c.post("/api/takes/take1/feedback/apply", json={"dry_run": True})  # noqa: E731
+    box.until(lambda: len(box.starts()) == 2 and ask().status_code == 200)
+    return ask().json()["data"]
+
+
 def say(box, text, about=None):
     r = box.c.post("/api/takes/take1/thread", json={"mode": "change", "text": text, "id": about, "during": True})
     assert r.status_code == 202, r.text
@@ -257,43 +266,63 @@ def hand(e, **fields):
 
 def test_a_message_and_a_change_by_hand_to_one_caption_are_both_in_the_edit(root):
     """The message waits, and the hand change is sent meanwhile: each is applied as it was asked, in that order."""
-    box = Box(root, [["matte"], []])
+    box = Box(root, [["transcribe"], []])
     box.start()
     c = box.c.get("/api/takes/take1/review-pack").json()["data"]["captions"][0]
     say(box, 'change this caption to "Other words"', c["id"])
     during(box, hand(c, hold=1.5))
-    box.finish("matte")
+    box.finish("transcribe")
     box.until(lambda: [w["state"] for w in box.waiting()] == ["applied", "applied"])
     got = box.edits()["captions"][0]
     assert (got["text"], got["hold"]) == ("Other words", 1.5)
     assert box.waiting()[1]["result"]["applied"][0]["id"] == c["id"]  # it is told as done because it was done
-    again = box.c.post("/api/takes/take1/feedback/apply", json={"dry_run": True}).json()["data"]
+    again = left_to_do(box)
     assert not again["edits_changed"] and not again["conflicts"]  # and the file asks for nothing else now
 
 
 def test_what_was_asked_last_of_one_thing_is_what_the_edit_has(root):
-    box = Box(root, [["matte"], []])
+    box = Box(root, [["transcribe"], []])
     box.start()
     c = box.c.get("/api/takes/take1/review-pack").json()["data"]["captions"][0]
     say(box, 'change this caption to "Said first"', c["id"])
     say(box, "captions at the top")
     during(box, hand(c, text="Typed last"), profile={"captions.position": 0.5})
-    box.finish("matte")
+    box.finish("transcribe")
     box.until(lambda: {w["state"] for w in box.waiting()} == {"applied"})
     assert box.edits()["captions"][0]["text"] == "Typed last" and box.edits()["profile"]["captions.position"] == 0.5
-    again = box.c.post("/api/takes/take1/feedback/apply", json={"dry_run": True}).json()["data"]
+    again = left_to_do(box)
     assert not again["edits_changed"]
+
+
+@pytest.mark.parametrize("done_before", [True, False])
+def test_an_apply_about_something_else_never_brings_an_older_text_back(root, done_before):
+    box = Box(root, [["transcribe"], [], []])
+    a, b = box.c.get("/api/takes/take1/review-pack").json()["data"]["captions"][:2]
+    first = hand(a, text="First")
+    if done_before:
+        fb = {"schema": "rushes.feedback/1", "decisions": [first]}
+        assert box.c.post("/api/takes/take1/feedback", json=fb).status_code == 200
+        assert box.c.post("/api/takes/take1/feedback/apply", json={}).json()["data"]["edits_changed"]
+        box.start()
+    else:
+        box.start()
+        during(box, first)
+    say(box, 'change this caption to "Second"', a["id"])
+    during(box, first, hand(b, hold=1.5))
+    box.finish("transcribe")
+    box.until(lambda: {w["state"] for w in box.waiting()} == {"applied"})
+    assert [(c.get("text"), c.get("hold")) for c in box.edits()["captions"]] == [("Second", None), (None, 1.5)]
 
 
 def test_what_is_saved_after_apply_waits_for_the_next_apply(root):
     """Apply sends what was there when it was pressed; a later choice in the file is not applied behind your back."""
-    box = Box(root, [["matte"], []])
+    box = Box(root, [["transcribe"], []])
     box.start()
     c = box.c.get("/api/takes/take1/review-pack").json()["data"]["captions"][0]
     during(box, hand(c, hold=1.5))
     later = {"schema": "rushes.feedback/1", "decisions": [hand(c, hold=2.5)]}
     assert box.c.post("/api/takes/take1/feedback", json=later).status_code == 200
-    box.finish("matte")
+    box.finish("transcribe")
     box.until(lambda: box.waiting()[0]["state"] == "applied")
     assert box.edits()["captions"][0]["hold"] == 1.5
     saved = json.loads((box.take / "feedback.json").read_text())
@@ -310,7 +339,7 @@ def test_what_is_saved_after_apply_waits_for_the_next_apply(root):
     ],
 )
 def test_a_wish_the_phrasebook_reads_is_on_the_picture_before_the_run_has_it_too(root, text, what):
-    box = Box(root, [["matte"], []])
+    box = Box(root, [["transcribe"], []])
     box.start()
     at = box.graphic()["out0"] if "hold" in text else 0.05
     r = box.c.post("/api/takes/take1/thread", json={"mode": "change", "text": text, "at": at, "during": True})
@@ -320,7 +349,7 @@ def test_a_wish_the_phrasebook_reads_is_on_the_picture_before_the_run_has_it_too
     else:
         assert c["decision"]["action"] == what["decision"]
     assert not box.edits()
-    box.finish("matte")
+    box.finish("transcribe")
     box.until(lambda: box.waiting()[0]["state"] == "applied")
     assert box.waiting()[0]["result"]["shows"] == [c]
 

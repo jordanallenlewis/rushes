@@ -754,7 +754,7 @@ def build_app(cfg: Config) -> Starlette:
 
             def look() -> tuple[dict, set, tuple]:
                 ctx, base = history_mod.context(t, run, prof, profile_dirs())
-                sent = feedback.load(t), feedback.authors(t)  # a message that waits can write this file before it is its turn
+                sent = feedback.as_sent(t, run)  # a message that waits can write this file before it is its turn
                 return *pickup_mod.peek(ctx, base, pickup_mod.graph_of(ctx.profile), sent=sent), sent
 
             got, touches, sent = await anyio.to_thread.run_sync(look)

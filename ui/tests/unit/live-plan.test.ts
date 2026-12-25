@@ -479,6 +479,10 @@ describe('a change asked for in the chat', () => {
     expect(changed(plan, room, quiet, {}).sound.mix).toBe('mix.wav');
     expect(notShown(room, plan, quiet, {})).toMatch(/hear this change after the update/);
     for (const profile of [{ 'captions.size': 0.05 }, { 'cut.max_pause': 0.4 }, { 'sound.music': 'pack' }, { 'sound.music_under_db': 21 }]) expect(notShown(pack, plan, wish(profile), {})).toMatch(/after the update/);
+    // the effects stay in the edit, and the voice alone plays here
+    expect(notShown(pack, { ...plan, sound: { ...plan.sound, mix: 'mix_sfx.wav' } }, quiet, {})).toMatch(/hear this change after the update/);
+    const line = wish({ 'captions.position': 0.2 });
+    expect([notShown(pack, plan, line, {}), notShown(pack, { ...plan, captions: null }, line, {})]).toEqual([null, 'This change shows after the update.']);
     expect(notShown({ ...pack, sound: [] }, plan, quiet, {})).toMatch(/after the update/);
   });
   it('says so for what nothing on the picture stands for, whoever asked', async () => {

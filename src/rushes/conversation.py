@@ -190,6 +190,26 @@ def _restore(doc: dict, delta: dict) -> None:
         doc.update(old)
 
 
+def _put_back(doc: dict, delta: dict) -> None:
+    """The feedback file without what a message wrote into it. What Apply or a later choice took out of it is gone already:
+    whether the change can be undone is for the edit to say."""
+    for key, change in delta.items():
+        if key == "profile":
+            now = doc.setdefault(key, {})
+            for k, (old, new) in change.items():
+                if now.get(k) == new.get(k):
+                    now.pop(k, None)
+                    now.update(old)
+            if not now:
+                doc.pop(key)
+        elif key in ("decisions", "notes"):
+            old, new = (side.get(key) or [] for side in change)
+            rows = [r for r in doc.get(key) or [] if r not in new or r in old]
+            there = {r.get("id") for r in rows}
+            took = [r for r in old if r not in new and r not in rows and (key == "notes" or r["id"] not in there)]
+            doc[key] = [*rows, *took]
+
+
 def _undo(ctx: Any, reply: dict) -> None:
     receipt = _receipt(ctx.take, reply)
     if not receipt.is_file():
@@ -203,7 +223,7 @@ def _undo(ctx: Any, reply: dict) -> None:
         docs = {}
         for kind, delta in changes["delta"].items():
             doc = _read(files[kind], kind)
-            _restore(doc, delta)
+            (_put_back if kind == "feedback" else _restore)(doc, delta)
             _check(kind, doc, files[kind].name)
             docs[kind] = doc
         if set(changes["delta"]["edits"].get("profile", {})) & set(ctx.profile.get("locks") or []):

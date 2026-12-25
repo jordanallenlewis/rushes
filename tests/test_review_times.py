@@ -368,6 +368,14 @@ def test_a_later_change_of_a_caption_with_a_word_put_back_keeps_that_word():
     assert r["edits"]["captions"] == [{"t": 12.0, "to": 12.8, "text": "fore fife six", "hold": 2.0}]
 
 
+def test_a_length_set_where_a_corrected_text_is_not_shown_keeps_that_text():
+    """Every profile has the same edits.json: one that breaks its captions elsewhere, or has not run since, shows other words."""
+    p = caption_pack()
+    old = {"captions": [{"t": 12.0, "to": 13.3, "text": "typed by hand"}]}
+    r = fb.apply(p, change(p["captions"][1], hold=2.0), old)
+    assert r["edits"]["captions"] == [{"t": 12.0, "to": 13.3, "text": "typed by hand", "hold": 2.0}]
+
+
 @pytest.mark.parametrize("fps", [24.0, 30.0, 60.0])
 def test_a_move_as_short_as_it_goes_passes_the_final_check(fps):
     """Fewer frames take bigger steps than their share of a longer move, so the last frames count."""

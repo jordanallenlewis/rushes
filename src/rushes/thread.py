@@ -50,13 +50,13 @@ def _record(p: Path, kind: str) -> dict:
     return read_artifact(p, kind) if p.exists() else {}
 
 
-def _merge(
-    doc: dict, parsed: dict, note: dict | None, waits: set[str] | frozenset[str] = frozenset(), together: bool = False
-) -> dict:
+def _merge(doc: dict, parsed: dict, note: dict | None, waits: dict[str, bool] | None = None, together: bool = False) -> dict:
     """``feedback.json`` with the parsed direction's entries in it (one entry per decision id: the newest wins) or,
     when nothing read it, the note (once). ``waits`` (``feedback.waits``): what the file asks for that is not in the edit
-    yet. It is never lost to a message about the same thing: it stays as it is and the message is applied on its own, or,
-    with ``together`` (the whole file is applied next), the two become one entry."""
+    yet. The last one asked for counts: what was written after the message stays whole, and one that was there keeps what
+    the message does not name. The message is applied on its own, or, with ``together`` (the whole file is applied next),
+    the two become one entry."""
+    waits = waits or {}
     doc = {"schema": "rushes.feedback/1", **{k: v for k, v in doc.items() if k != "schema"}}
     decisions = list(doc.get("decisions") or [])
     profile = dict(doc.get("profile") or {})
@@ -65,12 +65,12 @@ def _merge(
             entry = c["decision"]
             old = next((d for d in decisions if d["id"] == entry["id"]), None)
             if old and entry["id"] in waits:
-                if not together:
+                if waits[entry["id"]]:
                     continue
-                entry = fb.added(old, entry)
+                entry = fb.added(old, entry) if together else fb.without(old, entry) or entry
             decisions = [d for d in decisions if d["id"] != entry["id"]] + [entry]
         else:
-            profile |= {k: v for k, v in c["profile"].items() if together or f"profile.{k}" not in waits}
+            profile |= {k: v for k, v in c["profile"].items() if not waits.get(f"profile.{k}")}
     doc["decisions"] = decisions
     if profile:
         doc["profile"] = profile

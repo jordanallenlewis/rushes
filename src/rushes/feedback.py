@@ -350,6 +350,11 @@ def _graphic_anchor(a: dict | None) -> dict | None:
     return None
 
 
+def plain(text: str) -> str:
+    """The words of a caption without what a style does to them: marks and capitals."""
+    return " ".join(w for x in text.split() if (w := re.sub(r"[^\w']", "", x).lower()))
+
+
 def _map(sec: str, e: dict, entry: dict, ed: dict, pack: dict, graphics_anchors: dict) -> tuple[list[dict], str | None]:
     """Apply one reject/change to ``ed`` in place. Returns the changes (``path``, ``op``, ``value``) or, when the
     decision has nothing in take time to hold an edit, ``([], reason)``."""
@@ -419,9 +424,14 @@ def _map(sec: str, e: dict, entry: dict, ed: dict, pack: dict, graphics_anchors:
             new["hide"] = True
         else:  # new words keep the time set earlier, and the other way round; the time is kept from its first word on
             new |= {k: old[k] for k in ("shift", "hold") if k in old}
-            if old.get("text"):  # without the words that went out since, and with the ones that came back
-                other = "row" in e or None not in (old.get("to"), new.get("to")) and ms(float(old["to"])) != ms(new["to"])
-                new["text"] = " ".join(str(e["text"]).split()) if other else old["text"]
+            if old.get("text"):
+                said, was = " ".join(str(e["text"]).split()), str(old["text"])
+                new["text"] = said if "row" in e else was  # without the words that went out since
+                if "row" not in e and None not in (old.get("to"), new.get("to")) and ms(float(old["to"])) != ms(new["to"]):
+                    if f" {plain(was)} " in f" {plain(said)} ":  # it is shown, with a word that came back beside it
+                        new["text"] = said
+                    elif "text" not in entry:  # not shown here (another profile): it stays the text of its own words
+                        new["to"] = old["to"]
             if "text" in entry:
                 new["text"] = str(entry["text"])
             if "time" in entry:
@@ -824,28 +834,55 @@ def mark_left(log: dict, *docs: dict) -> bool:
     return bool(new)
 
 
-def waits(doc: dict, log: dict, edits: dict, since: tuple[dict, dict] | None = None) -> set[str]:
+def waits(doc: dict, log: dict, edits: dict, since: tuple[dict, dict] | None = None) -> dict[str, bool]:
     """What a feedback file asks for that no apply has done: decision ids, and ``profile.<key>`` for a value. ``since``:
     the file and the applied-log as they were earlier; what was written into the file after that and not applied yet waits
-    too, also when the same was asked for and done before."""
+    too, also when the same was asked for and done before. The value says whether it was written after ``since``."""
     rows = [r["entry"] for r in log.get("applied") or []]
     values = [(r["key"], r["value"]) for r in log.get("settings") or []]
     old, then = since or ({}, {})
     had = [entry_fp(d) for d in old.get("decisions") or []]
     rows_then = [r["entry"] for r in then.get("applied") or []]
     values_then = [(r["key"], r["value"]) for r in then.get("settings") or []]
-    out = set()
+    out: dict[str, bool] = {}
     for d in doc.get("decisions") or []:
         fp = entry_fp(d)
         again = since is not None and fp not in had and rows.count(fp) <= rows_then.count(fp)
         if d["action"] != "approve" and (fp not in rows or again):
-            out.add(str(d["id"]))
+            out[str(d["id"])] = since is not None and fp not in had
     now, was = edits.get("profile") or {}, old.get("profile") or {}
     for k, v in (doc.get("profile") or {}).items():
         again = since is not None and was.get(k) != v and values.count((k, v)) <= values_then.count((k, v))
         if now.get(k) != v and ((k, v) not in values or again):
-            out.add(f"profile.{k}")
+            out[f"profile.{k}"] = since is not None and was.get(k) != v
     return out
+
+
+def without(old: dict, new: dict) -> dict | None:
+    """What a waiting change still asks for once a later one of the same decision is done: its fields the later one does not
+    name, key by key. None when nothing is left, or one of them is a reject."""
+    if old["action"] != "change" or new["action"] != "change":
+        return None
+    out = dict(old)
+    for f in ALL_CHANGE_FIELDS:
+        if f not in old or f not in new:
+            continue
+        left: dict = {}
+        if f in ("edges", "params"):
+            left = {k: v for k, v in old[f].items() if k not in new[f]}
+        elif f == "words":
+            named = {r for refs in new[f].values() for r in refs}
+            left = {k: rest for k, refs in old[f].items() if (rest := [r for r in refs if r not in named])}
+        if left:
+            out[f] = left
+        else:
+            out.pop(f)
+    left_over = [f for f in ALL_CHANGE_FIELDS if f in out]
+    if " · " in str(old.get("note") or "") and len(left_over) < sum(f in old for f in ALL_CHANGE_FIELDS):
+        timing = set(left_over) <= {"time", "hold"}  # the studio's line has a part of its own for the time (changes.ts)
+        parts = [x for x in old["note"].split(" · ") if bool(re.search(r" (starts at|lasts) \d", x)) == timing]
+        out["note"] = " · ".join(parts) or old["note"]
+    return out if left_over else None
 
 
 def added(old: dict, new: dict) -> dict:
@@ -1474,6 +1511,14 @@ def graphics_anchors(run: Path) -> dict[str, dict | None]:
     return {str(c.get("id", "")): c.get("anchor") for c in cues}
 
 
+def as_sent(take: Path, run: Path) -> tuple[dict, dict[str, str], set[str]]:
+    """The take's feedback file now, who made its entries, and which entries had left an earlier file: what an Apply that has
+    to wait is done from."""
+    lp = Path(run) / LOG_FILE
+    log = read_artifact(lp, "feedback_log") if lp.exists() else {}
+    return load(take), authors(take), {r["entry"] for r in log.get("applied") or [] if r.get("left")}
+
+
 def apply_to_run(
     ctx: Any,
     base_profile: Any,
@@ -1486,14 +1531,14 @@ def apply_to_run(
     direction: dict | None = None,
     take_choice: tuple[int, int] | None = None,
     peek: bool = False,
-    sent: tuple[dict, dict[str, str]] | None = None,
+    sent: tuple[dict, dict[str, str], set[str]] | None = None,
 ) -> dict:
     """``rushes feedback apply``: read ``<take>/feedback.json``, build the current review pack of the run, apply,
     check the per-take profile values, then write ``<take>/edits.json`` (only when it changed) and append the
     applied-log ``<run>/feedback_log.json`` (nothing is written with ``dry_run``). ``base_profile`` is the profile
     without the take's own values (they are checked again on top of it). ``peek`` (with ``dry_run``): look while a run
-    holds the folder, without its locks. ``sent``: the feedback file as it was when somebody pressed Apply, and who made
-    its entries (``authors``), where the file can have changed since. Returns the command's data."""
+    holds the folder, without its locks. ``sent``: what ``as_sent`` read
+    when somebody pressed Apply, where the file can have changed since. Returns the command's data."""
     from . import edit_history, edit_log, origin, review_pack  # noqa: PLC0415
     from .artifacts import _check, schema_id, write_artifact  # noqa: PLC0415
     from .cache import EditsLock, RunLock, file_lock  # noqa: PLC0415
@@ -1572,11 +1617,14 @@ def apply_to_run(
                 if section == "captions" and any(c["t"] == item.get("src") for c in edits.get("captions", [])):
                     continue
                 doc["decisions"].append(decision)
+        seen = log
+        if sent:  # what left the file only after Apply was pressed was not asked for anew
+            seen = log | {"applied": [r if r["entry"] in sent[2] else {**r, "left": False} for r in log["applied"]]}
         sp = run / "work" / "sentences.json"
         sentences = list(read_artifact(sp, "sentences")) if sp.exists() else None
         locks = set(base_profile.get("locks") or [])
         res = apply(
-            pack, doc, edits, graphics_anchors=anchors, log=log, force=force, where=str(path(take)),
+            pack, doc, edits, graphics_anchors=anchors, log=seen, force=force, where=str(path(take)),
             sentences=sentences, base=base_profile.get, bounds=_bounds, locks=locks, scoped=decisions is not None,
             by=by,
         )  # fmt: skip

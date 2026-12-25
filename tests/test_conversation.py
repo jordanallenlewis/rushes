@@ -87,6 +87,36 @@ def test_a_message_leaves_a_choice_that_was_saved_and_not_applied(ctx):
     assert (row["text"], row["hold"]) == ("Other words", 1.5)
 
 
+def test_what_a_message_says_counts_over_what_was_saved_before_it(ctx):
+    from rushes import feedback, review_pack
+
+    c = review_pack.build(ctx.outdir, take=ctx.take)["captions"][0]
+    mine = {"id": c["id"], "rev": c["rev"], "action": "change", "text": "Typed first", "hold": 1.5}
+    feedback.save(ctx.take, ctx.outdir, {"decisions": [mine], "profile": {"captions.position": 0.5}}, ctx.profile)
+    conversation.turn(ctx, "change", 'change this caption to "Said last"', None, c["id"], None)
+    conversation.turn(ctx, "change", "captions at the top", None, None, None)
+    top = read_artifact(ctx.take / "edits.json", "edits")["profile"]["captions.position"]
+    assert top != 0.5
+    feedback.apply_to_run(ctx, ctx.profile)
+    ed = read_artifact(ctx.take / "edits.json", "edits")
+    assert (ed["captions"][0]["text"], ed["captions"][0]["hold"]) == ("Said last", 1.5)
+    assert ed["profile"]["captions.position"] == top
+
+
+def test_a_message_can_be_undone_after_the_studio_cleared_its_list(ctx):
+    """Apply takes what is done out of the feedback file, and with it what the message wrote there."""
+    from rushes import feedback, review_pack
+
+    c = review_pack.build(ctx.outdir, take=ctx.take)["captions"][0]
+    conversation.turn(ctx, "change", 'change this caption to "Said"', None, c["id"], None)
+    conversation.turn(ctx, "change", "captions at the top", None, None, None)
+    feedback.save(ctx.take, ctx.outdir, {"decisions": []}, ctx.profile)
+    conversation.turn(ctx, "undo", "Undo", None, None, "m2")
+    conversation.turn(ctx, "undo", "Undo", None, None, "m4")
+    ed = read_artifact(ctx.take / "edits.json", "edits")
+    assert not ed.get("captions") and not ed.get("profile")
+
+
 def shown(ctx, text, at=None, about=None):
     said = conversation.turn(ctx, "change", text, at, about, None)
     assert said["reply"]["status"] == "applied", said["reply"]
