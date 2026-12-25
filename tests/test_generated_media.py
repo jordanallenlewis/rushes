@@ -204,12 +204,17 @@ def _clips(r, *, kept: bool):
         r.pieces.append({"src0": 6.0, "src1": 8.0, "f0": 150, "f1": 210})
 
 
-def _embedded(path: Path) -> Path:
+def _still_file(r):
+    r.ctx.w("broll").mkdir(parents=True, exist_ok=True)
+    r.ctx.w("broll/still-00.mkv").write_bytes(b"still")
+
+
+def _embedded(path: Path, text: str | None = None) -> Path:
     """A made picture that was copied without its record: the note inside it is all there is."""
     from PIL import PngImagePlugin
 
     info = PngImagePlugin.PngInfo()
-    info.add_text("rushes.generate", json.dumps({"generated": True, "capability": "image", "provider": "x"}))
+    info.add_text("rushes.generate", text or json.dumps({"generated": True, "capability": "image", "provider": "x"}))
     Image.new("RGB", (8, 8)).save(path, pnginfo=info)
     return path
 
@@ -232,6 +237,34 @@ def _templates(r):
 
 def _music(r):
     r.ctx.w("audio.json").write_text(json.dumps({"generated_music": {"generated": True, "provider": "x"}}))
+
+
+def _bed(made):
+    asset = {"kind": "music", "origin": "library", **({"made": made} if made else {})}
+    return lambda r: r.ctx.w("audio.json").write_text(
+        json.dumps({"sound": {"assets": [asset, {"kind": "music", "origin": "pack"}]}})
+    )
+
+
+def _source_card(**noted):
+    def put(r):
+        r.overlays.append({"id": "source-card-0000", "owner": "cards", "clip": "c.mov"})
+        r.ctx.w("cards.json").write_text(json.dumps({"cards": [{"overlay": "source-card-0000", **noted}]}))
+
+    return put
+
+
+def _linked(r):
+    _record(r.take.parent / "gen" / "a.mp4", "video_clip")
+    (r.take / "b.mp4").symlink_to(r.take.parent / "gen" / "a.mp4")
+    _main_is(r, r.take / "b.mp4")
+
+
+def _template_clip(r):
+    _templates(r)
+    for f in (r.take / "cards" / "stat-card").iterdir():
+        f.unlink()
+    _record(r.take / "cards" / "stat-card" / "bg.mp4", "video_clip")
 
 
 def _still_of_presenter(r):
@@ -269,10 +302,20 @@ WAYS_IN = {
     "a made clip that was cut out": (lambda r: _clips(r, kept=False), NO, NO, None),
     "a made clip as the outro": (lambda r: r.files.append(_record(r.take / "outro.mp4", "video_clip")), YES, NO, A_CLIP),
     "a made picture as the mark": (lambda r: r.files.append(_embedded(r.take / "logo.png")), YES, NO, A_PICTURE),
+    "a mark whose inner note is damaged": (
+        lambda r: r.files.append(_embedded(r.take / "logo.png", '{"generated": tr')), NOT_KNOWN, NO, None),
     "a montage of made pictures": (lambda r: _montage(r, ["picture"]), YES, NO, A_PICTURE),
     "a montage from before this change": (lambda r: _montage(r, None), NOT_KNOWN, NO, None),
     "a made picture in the card templates": (_templates, NOT_KNOWN, NOT_KNOWN, None),
     "a made music bed": (_music, NOT_KNOWN, NOT_KNOWN, None),
+    "a made track of the person's library": (_bed("music"), NOT_KNOWN, NOT_KNOWN, None),
+    "a track of the person's own": (_bed("none"), NO, NO, None),
+    "a track nobody noted": (_bed(None), NOT_KNOWN, NOT_KNOWN, None),
+    "a made picture on a source card": (_source_card(made="picture", capture_kind="screenshot"), YES, YES, A_PICTURE),
+    "a source card nobody noted": (_source_card(capture_kind="html"), NOT_KNOWN, NOT_KNOWN, None),
+    "a web page on a source card": (_source_card(capture_kind="network"), NO, NO, None),
+    "a link to a made clip": (_linked, YES, YES, A_CLIP),
+    "a made clip in the card templates": (_template_clip, NOT_KNOWN, NOT_KNOWN, None),
     "a drawn plate": (lambda r: r.files.append(_record(r.take / "plate.png", "image", provider="none")), NO, NO, None),
     "a made picture in the thumbnail": (lambda r: r.cards.insert(0, r.card(generated=True)), YES, NO, IN_THUMB),
     "a thumbnail nobody could check": (lambda r: r.cards.insert(0, r.card(generated=None)), NOT_KNOWN, NO, None),
@@ -424,6 +467,21 @@ UNSURE = {
     "the record of a file is damaged": lambda r: (r.take / "talk.mp4.json").write_text("{"),
     "a file was edited after it was generated": lambda r: _changed_after(r, "a.mp4"),
     "a record is left whose file has another name now": lambda r: _record(r.take / "a.mp4", "video_clip").unlink(),
+    "the record of a file is empty": lambda r: (r.take / "talk.mp4.json").write_text("[]"),
+    "the record of a file lost its words": lambda r: (r.take / "talk.mp4.json").write_text(
+        '{"schema": "rushes.generated-asset/1"}'
+    ),
+    "the notes on the voice-over are empty": lambda r: (_narrated(r), (r.take / "voiceover.json").write_text("{}")),
+    "damaged notes on a voice-over that lies beside": lambda r: (
+        _narrated(r),
+        _main_is(r, r.take / "talk.mp4"),
+        _broken("voiceover.json", "{")(r),
+    ),
+    "a music bed from before it was noted": lambda r: r.ctx.w("audio.json").write_text('{"steps": ["music bed a.wav, ducked"]}'),
+    "a still from before it was noted": lambda r: (
+        _still_file(r),
+        r.broll(insert="gone.png", file=str(r.ctx.w("broll/still-00.mkv"))),
+    ),
     "the recording is gone": lambda r: r.ing.update(main="/gone/x.mp4"),
 }
 
@@ -467,6 +525,7 @@ def test_files_that_are_not_records_say_nothing(tmp_path, sent):
     run = Run(tmp_path)
     (run.take / "talk.mp4.json").write_text('{"lens": "35mm"}')
     (run.take / "notes.json").write_text("not json")
+    (run.take / "talk.json").write_text('{"t": 1}\n{"t": 2}\n')  # lines, from another program
     (run.take / "list.mp4.json").write_text("[1, 2]")
     _record(run.take / "unused.mp4", "video_clip")
     _record(run.take / "old-plate.png", "image").unlink()  # a picture is no recording under another name
@@ -508,6 +567,7 @@ OLD_CARDS = {
     "a made background": ({"concept_key": {"plate": "provider + panel-1"}}, YES),
     "a made background that was only offered": ({"plates": [{"kind": "provider"}], "concept_key": {"plate": "procedural"}}, NOT_KNOWN),
     "anything else": ({"plates": [{"kind": "broll"}]}, NOT_KNOWN),
+    "damaged words": ({"plates": 5, "concept_key": "x"}, NOT_KNOWN),
 }  # fmt: skip
 
 
@@ -647,6 +707,38 @@ def test_a_thumbnail_from_broll_knows_what_the_broll_is(tmp_path, monkeypatch, s
     assert [r["generated"] for r in rows] == [said]
 
 
+def test_an_older_mark_by_hand_does_not_end_in_silence(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr("rushes.util.QUIET", False)
+    run = Run(tmp_path)
+    write_artifact(
+        run.ctx.o("meta.json"),
+        "meta",
+        {**META, "video": "v", "status": {"privacyStatus": "private", "containsSyntheticMedia": True}},
+    )
+    run.package()
+    assert "was true for the run before, not for this one" in capsys.readouterr().err
+
+
+def test_an_older_storyboard_still_is_known_by_the_picture_it_was_made_from(tmp_path):
+    picture = _record(tmp_path / "p.png", "image")
+    span = {"insert": picture.name, "file": "/run/work/broll/still-00.mkv"}
+    assert F.of_span(span, tmp_path).found == {"p.png": "picture"}
+
+
+def test_a_local_page_on_a_source_card_is_what_its_pictures_are(tmp_path):
+    _record(tmp_path / "img" / "a.png", "image")
+    (tmp_path / "own.html").write_text("<p>words</p>")
+    (tmp_path / "shows.html").write_text('<img src="img/a.png">')
+    assert F.page(tmp_path / "own.html") == "none" and F.page(tmp_path / "shows.html") == "picture"
+    assert F.page(tmp_path / "img" / "a.png") == "picture" and F.page(tmp_path / "gone.png") == "unknown"
+
+
+def test_a_music_file_is_noted_by_its_record(tmp_path):
+    (tmp_path / "own.wav").write_bytes(b"x")
+    assert F.track(tmp_path / "own.wav") == "none" and F.track(_record(tmp_path / "a.wav", "music")) == "music"
+    assert F.track(tmp_path / "gone.wav") == "unknown"
+
+
 # ------------------------------------------------------------------------------------------------ the real steps
 @ffmpeg_only
 def test_the_storyboard_keeps_the_record_of_a_still_and_of_a_clip(tmp_path, monkeypatch):
@@ -721,6 +813,8 @@ def test_a_montage_says_what_its_pictures_are(tmp_path):
     plan = montage.plan(files, roots, width=64, height=36, fps=10.0, seed=0, max_tiles=1, tilt=False, mask=None)
     montage.render(plan, tmp_path / "opener.mp4")
     assert set(F.look(tmp_path / "opener.mp4").found.values()) == {"picture"}
+    (tmp_path / "opener.mp4").rename(tmp_path / "intro.mp4")
+    assert set(F.look(tmp_path / "intro.mp4").found.values()) == {"picture"}
 
 
 @pytest.mark.e2e

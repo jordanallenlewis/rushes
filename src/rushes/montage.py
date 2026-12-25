@@ -42,6 +42,7 @@ import math
 import random
 import subprocess
 import tempfile
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -615,7 +616,7 @@ def _yuv420(im: Image.Image) -> bytes:
     return b"".join(np.clip(np.rint(p), 0, 255).astype(np.uint8).tobytes() for p in planes)
 
 
-def _encode(plan: Plan, pictures, n: int, out: Path) -> None:  # noqa: ANN001 - an iterable of yuv420p frames (bytes)
+def _encode(plan: Plan, pictures, n: int, out: Path, tags: Sequence[str] = ()) -> None:  # noqa: ANN001 - an iterable of yuv420p frames (bytes)
     """H.264 of ``n`` yuv420p ``pictures`` into ``out``, with a silent stereo track. Coding is causal (no B-frames, no
     lookahead, no scene-cut keyframes): each frame's bits depend only on the frames before it, so two encodes that share
     their first frames code them alike."""
@@ -627,7 +628,20 @@ def _encode(plan: Plan, pictures, n: int, out: Path) -> None:  # noqa: ANN001 - 
     cmd += [*colour, "-i", "-", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-map", "0:v", "-map", "1:a"]
     cmd += ["-c:v", "libx264", "-crf", "16", "-bf", "0", "-x264-params", "rc-lookahead=0:sync-lookahead=0:mbtree=0:scenecut=0"]
     cmd += ["-pix_fmt", "yuv420p", *colour]
-    cmd += ["-c:a", "aac", "-b:a", "128k", "-frames:v", str(n), "-t", f"{n / fps:.6f}", "-movflags", "+faststart", str(out)]
+    cmd += [
+        "-c:a",
+        "aac",
+        "-b:a",
+        "128k",
+        "-frames:v",
+        str(n),
+        "-t",
+        f"{n / fps:.6f}",
+        "-movflags",
+        "+faststart",
+        *tags,
+        str(out),
+    ]
     enc = Pipe(cmd, stdin=True)
     assert enc.stdin is not None
     try:
@@ -680,13 +694,13 @@ def render(plan: Plan, out: Path) -> dict:
         for k, im in enumerate(frames(plan)):
             yield _yuv420(im) if k <= h else rebuilt
 
-    _encode(plan, pictures(), n, tmp)
+    made = generated_facts.of_files(sorted({Path(t.source) for s in plan.steps for t in s.tiles}))
+    _encode(plan, pictures(), n, tmp, generated_facts.mark(made))  # known again without its manifest
     put_in_place(tmp, out)
     result = gates(plan, hold_hashes(out, plan.hold_start))
     manifest = out.with_suffix(".json")
-    shown = {t.source for s in plan.steps for t in s.tiles}
     data = {"clip": str(out), "frames": n, "seconds": round(n / fps, 6)} | plan.as_dict() | {"gates": result}
-    data["generated"] = generated_facts.of_files(sorted(Path(p) for p in shown)).record(out)
+    data["generated"] = made.record(out)
     manifest.write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
     return {
         "path": str(out),

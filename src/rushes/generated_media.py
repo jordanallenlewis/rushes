@@ -184,9 +184,10 @@ def start(path: Path, meta: dict, profile: Profile) -> None:
     """Write a new ``out/meta.json`` (the package step). A choice that only an earlier run was told ends here: said aloud."""
     now = told(profile)
     with LOCK:
-        before = _json(path).get("generated")
-        if now.value == AUTO and isinstance(before, dict) and before.get("by_run") is True:
-            log(f"package: {KEY} was {str(before.get('asked')).lower()} for the run before, not for this one: {AUTO}")
+        before = _json(path)
+        then = chosen(before, Choice())
+        if now.value == AUTO and then.value != AUTO and (then.run or "generated" not in before):
+            log(f"package: {KEY} was {str(then.value).lower()} for the run before, not for this one: {AUTO}")
         write_artifact(path, "meta", pending(meta, now))
 
 

@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from .. import privacy
+from .. import generated_facts, privacy
 from ..artifacts import read_artifact
 from ..contract import RushesError
 from ..decision_id import decision_key
@@ -260,7 +260,7 @@ def plan_beds(ctx: Ctx, A: dict, words: list[tuple[float, float]], edl: dict) ->
         rep["asked"] = ask
     if own.get("music"):  # the PF8 explicit bed: used as it is, its licence recorded and gated
         a = ss.read_asset(Path(str(own["music"])).expanduser(), "path", allowed_plugins(ctx), kind="music")
-        rep["assets"].append(a.record())
+        rep["assets"].append(a.record() | {"made": generated_facts.track(a.path)})
         if music != "none":
             rep["skipped"].append("sound.music: audio.music is set, that bed is used")
             music = "none"
@@ -311,7 +311,8 @@ def plan_beds(ctx: Ctx, A: dict, words: list[tuple[float, float]], edl: dict) ->
                 {"kind": "music", **{k: v for k, v in p.items() if k != "candidates"}, "candidates": p["candidates"]}
             )
         for aid in dict.fromkeys(p["chosen"] for p in picks if p["chosen"]):
-            rep["assets"].append(by_id[aid].record())
+            made = {} if by_id[aid].origin == "pack" else {"made": generated_facts.track(by_id[aid].path)}
+            rep["assets"].append(by_id[aid].record() | made)
     under_db, gap_db = float(S.get("music_under_db", 20.0)), float(S.get("music_gap_db", 12.0))
     if under_db < gap_db:  # the duck would raise the bed under speech: clamp, say so
         rep.setdefault("notices", []).append(

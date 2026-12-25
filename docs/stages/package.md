@@ -88,11 +88,11 @@ Video sites ask whether a video holds generated media. With `publish.synthetic_m
 
 **When it looks.** Once, when a file is finished: the render notes it in `out/master.json`, the Shorts step in `out/shorts.json` and the thumbnail step in `out/thumbnails.json`. Later only these notes are read. Switching a step off, moving the take or cleaning `work/` changes nothing about a video that is already made. If you replace one of the finished files yourself, the answer is "not known".
 
-**What it looks at.** Your recordings and the separate sound file, B-roll (made from a prompt, put in by hand or placed by the storyboard), drawn scenes with made pictures, the intro and outro, the mark in the corner, your own card templates, and for a thumbnail its frames, background and photo of the presenter. A file that Rushes generated is known by the `<file>.json` or `voiceover.json` beside it. It is still known under a new name in the same folder. A narrated video and a generated PNG also carry a note inside.
+**What it looks at.** Your recordings and the separate sound file, B-roll (made from a prompt, put in by hand or placed by the storyboard), drawn scenes with made pictures, the intro and outro, the mark in the corner, source cards, your own card templates, your own music, and for a thumbnail its frames, background and photo of the presenter. A file that Rushes generated is known by the `<file>.json` or `voiceover.json` beside it. It is still known under a new name in the same folder. A narrated video, a sting, a montage and a generated PNG also carry a note inside.
 
 **What does not count.** Drawn graphics, drawn backgrounds and sound effects. Generated music gives "not known", because video sites do not agree on it.
 
-**What it cannot see.** A file from another program, or a generated clip that you copied in without its `.json`, looks like your own. Set `publish.synthetic_media = true` for those.
+**What it cannot see.** A file from another program, a generated clip that you copied in without its `.json`, or a finished Rushes video copied into another project, looks like your own. Set `publish.synthetic_media = true` for those.
 
 **Your own choice comes first.** `true` or `false` in the profile, or `rushes run --set publish.synthetic_media=true`, is kept in `out/meta.json`, and `rushes publish` sends it without being told again. A later full run without the setting starts from `auto` again. `rushes publish --set publish.synthetic_media=true`, `false` or `auto` decides for that upload.
 

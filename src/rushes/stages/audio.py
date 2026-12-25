@@ -25,8 +25,8 @@ from pathlib import Path
 
 import numpy as np
 
+from .. import generated_facts, privacy
 from .. import join_style as J
-from .. import privacy
 from ..artifacts import read_artifact, write_artifact
 from ..audio import chain as voice_chain
 from ..audio import soundrun
@@ -921,6 +921,8 @@ def lay_music(ctx: Ctx, A: dict, voice: Path, mp: Path | None, words: list, edl:
             mixed,
         ]
     )
+    if "generated_music" not in rep:
+        rep["bed_made"] = generated_facts.track(mp)  # whether that music was generated (`rushes.generated_media`)
     rep["steps"] = [s for s in rep["steps"] if not s.startswith("music bed ")]
     rep["steps"].append(
         f"music bed {mp.name}{' (generated)' if 'generated_music' in rep else ''}, ducked, "

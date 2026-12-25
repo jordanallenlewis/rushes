@@ -16,7 +16,7 @@ from datetime import date
 from pathlib import Path
 
 from .. import cards as C
-from .. import closed, overlays
+from .. import closed, generated_facts, overlays
 from ..artifacts import read_artifact, schema_id, write_artifact
 from ..cache import read_text_shared
 from ..caption_band import KEYS as BAND_KEYS
@@ -374,6 +374,7 @@ def cards(ctx: Ctx) -> None:
                     "clip": str(clip),
                     "capture": str(capture["image"]),
                     "capture_kind": str(capture.get("kind") or "network"),
+                    **({"made": generated_facts.page(own)} if (own := card.get("_screenshot") or card.get("_html")) else {}),
                     "capture_cached": bool(capture.get("cached")),
                     "metadata": capture.get("metadata") or {},
                     "source_caption": params["source_caption"],
