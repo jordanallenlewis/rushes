@@ -20,6 +20,7 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from numbers import Real
 from pathlib import Path
+from tempfile import TemporaryFile
 
 import numpy as np
 import soundfile as sf
@@ -754,7 +755,15 @@ def _voice_track(ctx: Ctx, info: dict, src_audio: Path, src_streams: list[dict],
 
     def decode(how: list[str], dst: Path) -> str:
         cmd = ["ffmpeg", "-v", "error", "-y", "-i", src_audio, "-map", f"0:a:{track}", *how, "-ar", "48000", "-c:a", "pcm_f32le"]
-        return run([*cmd, dst], stderr=subprocess.PIPE, encoding="utf-8", errors="replace").stderr.strip()
+        with TemporaryFile() as told:
+            try:
+                run([*cmd, dst], stderr=told)
+            finally:
+                told.seek(0)
+                said = told.read().decode("utf-8", "replace").strip()
+                if said:
+                    log("ingest: " + said.splitlines()[0][:200])
+        return said
 
     def tell(msg: str) -> None:
         info["warnings"].append(msg)
@@ -777,7 +786,6 @@ def _voice_track(ctx: Ctx, info: dict, src_audio: Path, src_streams: list[dict],
         holes = sound_holes(src_audio, track)
         fill_holes(ctx.w("voice.wav"), holes)
         if said and holes:
-            log("ingest: " + said.splitlines()[0][:200])
             away = sum(s for _, s in holes)
             enough_left(away)
             at = ", ".join(f"{t:.1f}" for t, _ in holes[:5]) + (" and later" if len(holes) > 5 else "")
