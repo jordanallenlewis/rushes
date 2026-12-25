@@ -14,7 +14,8 @@ or a drawing. You choose one, and it is in the edit. Nothing changes before you 
 4. Next to the button stands who makes it, on which computer, about how long it takes and what it costs.
 5. Press **Make 3 clips**. Go on working: the progress stays at the top of the storyboard, and **Stop** ends it, at the
    service too. A version that is already finished stays. If the service gives no answer, the page says that it may still
-   work on the last one.
+   work on the last one. An image API, or a program such as Codex, cannot take a request back: the page says that it may
+   still finish the last version, and charge for it.
 6. Watch the versions side by side. A click makes one larger. **Use it** puts one on the part. **Make others** and **Change
    the request** ask again. Earlier versions stay until you delete them.
 
@@ -57,7 +58,10 @@ currency = "USD"
 
 Without a price the page says that it may cost money. The same goes for a WanGP on the internet.
 
-The time is measured on your computers: the first time Rushes only knows the longest it will wait (`timeout_s`).
+The time is measured on your computers, with the check of each version, and follows the length of the clip. The first time
+Rushes only knows the longest it will wait (`timeout_s`).
+
+Diffusers needs a model that you name: `model` under `[generate.providers."local:diffusers"]`. Without one it is not offered.
 
 ## What is checked
 
@@ -69,8 +73,10 @@ Rushes looks at each version before it offers it. A doubt stands under the pictu
 | Writing in it | A reader of letters, when one is installed (`rushes doctor`), and an AI model that sees pictures |
 | Logos, wrong hands or faces, things that cannot happen such as water that runs uphill, not what you asked for | An AI model that sees pictures |
 
-A model on this computer may always look, because these are no pictures of your footage. An AI service elsewhere looks only
-with `llm.frames = true`. When no model looked, the page and the terminal say so.
+A model on this computer may always look, because these are no pictures of your footage. A model anywhere else, also on
+another computer in your network, looks only with `llm.frames = true`, and only when the words of your recording passed the
+check for private information. When no model looked, the page and the terminal say so. A check that fails costs you nothing:
+the version stays, and stands there as not checked.
 
 Every request asks the service for no real person, no writing and no logos. That is a request, not a guarantee, and Rushes
 does not look for names in what you write: do not ask for a real person. Your footage is never sent. The request is, and
@@ -86,6 +92,11 @@ A made picture in the finished video is named with its service, request and seed
 `out/meta.json` and under **Title, description, tags** in Outputs. A service that takes no seed has none there. The upload details then say that the video holds
 generated pictures. `publish.synthetic_media` set by hand comes first. Tell the people who watch, where it could be taken
 for real.
+
+The mark follows the picture. A copy you put among your recordings, under any name, is still named as generated, also after
+you deleted the version. Rushes knows it by what is in the file, so a copy that another program saved again counts as a
+recording of yours. So does one that you use as a recording of its own, and not as a picture over the voice. Then set
+`publish.synthetic_media = true` yourself.
 
 ## In a terminal, and with an agent
 

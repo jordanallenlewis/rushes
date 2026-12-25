@@ -98,6 +98,8 @@ def insert_files(ctx: Ctx, ing: dict) -> dict[str, dict]:
                     detail="Choose a clip saved in this project.",
                 )
             rec = {**rec, "file": str(f)}
+        elif rec.get("file") and (record := made.same_as(ctx.take, Path(rec["file"]))):  # a copy among the recordings
+            rec = {**rec, "generated": made.provenance(record)}
         out[name] = rec
     return out
 
@@ -137,6 +139,7 @@ def _board_found(ctx: Ctx, fps: float) -> dict[str, dict]:
     for name, path in board_files(ctx).items():
         if path is None:
             continue
+        record = made.origin_of(ctx.take, path)
         if name in stills:
             clip = ctx.w(f"broll/still-{len(out):02d}.mkv")
             clip.parent.mkdir(parents=True, exist_ok=True)
@@ -154,7 +157,7 @@ def _board_found(ctx: Ctx, fps: float) -> dict[str, dict]:
         out[name] = {"file": str(path), "duration": format_duration(pr, path)} | (
             {} if name in stills else {"fps": fps_of(video_stream(pr) or {})}
         )
-        if (record := made.record_of(ctx.take, name)) and not (ctx.take / name).is_file():
+        if record:
             out[name]["generated"] = made.provenance(record)
     return out
 
@@ -554,6 +557,21 @@ def matched_seams(
     return sides
 
 
+def _say_generated(ctx: Ctx) -> None:
+    """``work/decisions.json`` names every picture made for the storyboard that shows now, and none that went. Also said
+    when an undone edit put an earlier result back (``Stage.restored``)."""
+    rows = {}
+    for sp in load_spans(ctx):
+        g = sp.get("generated") or {}
+        if g.get("file"):
+            key = decision_key("generated", [g["provider"], g["file"]])
+            rows[key] = {
+                "id": key, "generated": True, "of": "storyboard", "capability": g["capability"], "provider": g["provider"],
+                "model": g["model"], "prompt": g["prompt"], "request": g["request"], "seed": g["seed"], "asset": g["file"],
+            }  # fmt: skip
+    decisions.replace(ctx.work, lambda d: d.get("generated") is True and d.get("of") == "storyboard", list(rows.values()))
+
+
 @stage(
     "broll",
     pins=["broll"],
@@ -565,6 +583,7 @@ def matched_seams(
     tool="ffmpeg",
     needs=["work/ingest.json", "work/edl.json", "work/words.json", "work/sentences.json"],
     writes=["work/followed/broll.json", "work/broll/**", "work/overlays/broll.json", "work/edits_broll.json"],
+    restored=_say_generated,
 )
 def broll(ctx: Ctx) -> None:
     """B-roll inserts: spans where their phrases are spoken, a fitted clip per span, laid over the A-roll picture."""
@@ -573,20 +592,6 @@ def broll(ctx: Ctx) -> None:
     odd = _broll(ctx, wanted, bool(asked))
     _say_generated(ctx)
     pins.record(ctx, "broll", follow.answers(asked, odd, pins.row))
-
-
-def _say_generated(ctx: Ctx) -> None:
-    """``work/decisions.json`` names every picture made for the storyboard that shows now, and none that went."""
-    rows = {}
-    for sp in load_spans(ctx):
-        g = sp.get("generated") or {}
-        if g.get("file"):
-            key = decision_key("generated", [g["provider"], g["file"]])
-            rows[key] = {
-                "id": key, "generated": True, "of": "storyboard", "capability": g["capability"], "provider": g["provider"],
-                "model": g["model"], "prompt": g["prompt"], "request": g["request"], "seed": g["seed"], "asset": g["file"],
-            }  # fmt: skip
-    decisions.replace(ctx.work, lambda d: d.get("generated") is True and d.get("of") == "storyboard", list(rows.values()))
 
 
 def _broll(ctx: Ctx, wanted: list[dict], board: bool) -> dict[str, tuple[str, str]]:

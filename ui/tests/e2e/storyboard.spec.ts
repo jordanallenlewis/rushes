@@ -756,5 +756,10 @@ test('what is being made can be stopped, also on a phone, and a failure is said'
   await page.reload();
   await page.locator(`[data-part="${A}"]`).click();
   await expect(page.getByRole('alert')).toContainText('too little memory');
+  const goesOn = 'Paid pictures cannot take a request back. It may still finish the last version, and charge for it.';
+  Object.assign(p.jobs.at(-1)!, { state: 'stopped', error: '', problems: [goesOn] });
+  await page.reload();
+  await page.locator(`[data-part="${A}"]`).click();
+  await expect(page.getByText(`0 of 3 were made. ${goesOn}`)).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });

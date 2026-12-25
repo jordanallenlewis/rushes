@@ -21,7 +21,6 @@ import threading
 import time
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
 
 from .. import origin, procs
 from ..contract import RushesError
@@ -51,7 +50,7 @@ class Painters:
             for d in made.jobs(take):  # pressed twice: the same one
                 if d["part"] == part and d["state"] in made.GOING:
                     return d["id"]
-            job = uuid4().hex[:12]
+            job = made.new_job()
             own = [f"--{k}={v}" for k, v in given.items() if v not in (None, "")]
             argv = [*self.prefix, "storyboard", "picture", str(take), "--profile", prof, *flags, f"--part={part}", *own]
             # the page shows the work from now on, before its process has read the first file

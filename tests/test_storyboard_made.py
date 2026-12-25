@@ -97,7 +97,8 @@ def test_an_undo_brings_a_deleted_picture_back_whole(take):  # noqa: F811
     with pytest.raises(RushesError, match="in the video"):
         made.delete(take, a)
     steer.change(take, run, load("talking-head"), [{"do": "no_picture", "part": 1}])
-    assert made.records(take) == [] and made.restore(take, a) == {"file": a, "kept": True}
+    assert [r["file"] for r in made.records(take)] == [a]  # it came back, so it stays until somebody deletes it again
+    assert made.restore(take, a) == {"file": a, "kept": True}
     assert made.delete(take, a)["kept"]  # and it can be deleted again
 
 
@@ -218,3 +219,147 @@ def test_a_setting_by_hand_comes_first(tmp_path):
     mine.write_text('extends = "talking-head"\n[publish]\nsynthetic_media = false\n')
     assert package._set_by_hand(load("mine", [str(tmp_path)]), "publish.synthetic_media")
     assert not package._set_by_hand(load("talking-head"), "publish.synthetic_media")
+
+
+def _made_by(ctx, st, key):
+    """The files of ``st`` as they stand are its finished result under ``key``."""
+    from rushes import pipeline
+
+    with pipeline.as_runner():
+        pipeline.mark(ctx, st.name, "done", key=key, secs=1.0, inputs={})
+        pipeline._record_produced(ctx, st.name, key, {}, st)
+
+
+def test_the_decisions_follow_a_result_that_undo_brings_back(take, monkeypatch):  # noqa: F811
+    """An undone edit brings the b-roll step's files back without running it: the record names that picture again."""
+    from rushes import kept
+    from rushes.artifacts import write_artifact
+    from rushes.pipeline import load_stages
+
+    monkeypatch.setattr(kept, "FREE_GB", 0)
+    a, b = one(take), one(take, seed=8)
+    ctx, st = Ctx(take=take, outdir=take / "_rushes/talking-head", profile=load("talking-head")), load_stages()["broll"]
+
+    def shows(name):
+        span = {"id": "broll:0123456789", "key": ["x"], "insert": name, "phrase": "", "src": 0.0, "f0": 0, "f1": 30, "out0": 0.0,
+                "out1": 1.0, "layout": "screen", "playback": "restart", "overrun": "hold", "reason": "x"}  # fmt: skip
+        span["generated"] = made.provenance(made.record_of(take, name))
+        write_artifact(ctx.w("broll.json"), "broll", {"spans": [span]})
+
+    def named():
+        rows = json.loads((ctx.work / "decisions.json").read_text())["decisions"]
+        return [(r["asset"], r["seed"]) for r in rows if r.get("of") == "storyboard"]
+
+    shows(a)
+    broll._say_generated(ctx)
+    _made_by(ctx, st, "a" * 16)
+    kept.before_writing(ctx, st)
+    shows(b)
+    broll._say_generated(ctx)
+    _made_by(ctx, st, "b" * 16)
+    assert named() == [(b, 8)]
+    assert kept.bring_one(ctx, st, "a" * 16) and named() == [(a, 7)]
+    assert kept.bring_one(ctx, st, "b" * 16) and named() == [(b, 8)]  # and a redo
+
+
+@pytest.mark.parametrize("folder", ["own", "shared"])
+def test_a_made_picture_copied_among_the_recordings_keeps_its_mark(take, tmp_path, monkeypatch, folder):  # noqa: F811
+    """Under any name: what counts is what is in the file. A recording of the same length is none."""
+    from rushes.stages import ingest
+
+    a = one(take)
+    where = take if folder == "own" else tmp_path / "shared"
+    where.mkdir(exist_ok=True)
+    copy, other = where / "my forest.mp4", where / "real.mp4"
+    copy.write_bytes(made.file_of(take, a).read_bytes())
+    other.write_bytes(b"x" * copy.stat().st_size)
+    monkeypatch.setattr(ingest, "library_videos", lambda ctx: [copy, other] if folder == "shared" else [])
+    monkeypatch.setattr(
+        broll.pins, "asks", lambda ctx, stage: [{"shows": [{"file": p.name, "still": False} for p in (copy, other)]}]
+    )
+    monkeypatch.setattr(broll, "probe", lambda p: {"format": {"duration": "2.0"}, "streams": [{"codec_type": "video"}]})
+    ctx = Ctx(take=take, outdir=take / "_rushes/talking-head", profile=load("talking-head"))
+    found = broll._board_found(ctx, 30.0)
+    assert found[copy.name]["generated"]["seed"] == 7 and "generated" not in found[other.name]
+
+
+def test_a_copy_the_style_shows_by_its_words_keeps_its_mark_too(take):  # noqa: F811
+    a = one(take)
+    copy = take / "my forest.mp4"
+    copy.write_bytes(made.file_of(take, a).read_bytes())
+    ctx = Ctx(take=take, outdir=take / "_rushes/talking-head", profile=load("talking-head"))
+    found = broll.insert_files(ctx, {"broll": {"forest": {"file": str(copy), "duration": 2.0}}})
+    assert found["forest"]["generated"]["file"] == a
+    assert "generated" not in broll.insert_files(ctx, {"broll": {"x": {"file": str(take / "harbour.mov")}}})["x"]
+
+
+def test_a_made_picture_whose_record_is_damaged_is_still_marked(take, monkeypatch):  # noqa: F811
+    a = one(take)
+    (made.folder(take) / "made-001.json").write_text('{"file": "' + a + '"}')
+    monkeypatch.setattr(broll.pins, "asks", lambda ctx, stage: [{"shows": [{"file": a, "still": False}]}])
+    monkeypatch.setattr(broll, "probe", lambda p: {"format": {"duration": "2.0"}, "streams": [{"codec_type": "video"}]})
+    ctx = Ctx(take=take, outdir=take / "_rushes/talking-head", profile=load("talking-head"))
+    assert broll._board_found(ctx, 30.0)[a]["generated"]["file"] == a
+    assert made.records(take) == []  # and it breaks no list
+
+
+def test_one_brought_back_by_undo_stays_after_it_is_taken_off(take):  # noqa: F811
+    """Also when nobody looked at the list while it was in the video."""
+    from rushes.storyboard import steer
+
+    run, prof = take / "_rushes/talking-head", load("talking-head")
+    a, never = one(take), one(take)
+    show(take, a)
+    steer.change(take, run, prof, [{"do": "no_picture", "part": 1}])
+    off = next(row["op"] for row in reversed(edit_log.load(take)["operations"]) if "set" in row)
+    made.delete(take, a)
+    with origin.acting(origin.AGENT):
+        made.delete(take, never)
+    _undo(take, off)
+    steer.change(take, run, prof, [{"do": "no_picture", "part": 1}])
+    assert [r["file"] for r in made.records(take)] == [a]
+    assert made.delete(take, a)["kept"] and made.records(take) == []  # and it can be deleted again
+
+
+DAMAGED = [
+    '{"id": "0123456789ab"}',
+    '{"id": "0123456789ab", "state": 7, "started": "x"}',
+    '{"id": 7, "state": "running"}',
+    "[]",
+    "{",
+    "",
+]
+
+
+@pytest.mark.parametrize("text", DAMAGED)
+def test_a_damaged_file_breaks_no_list(take, capsys, text):  # noqa: F811
+    from rushes.cli import main
+
+    a = one(take)
+    path = made.job_path(take, "0123456789ab")
+    path.parent.mkdir(parents=True)
+    path.write_text(text)
+    (made.folder(take) / "made-002.json").write_text(text)
+    assert main(["storyboard", "pictures", str(take)]) == 0 and a in capsys.readouterr().out
+    assert made.stop(take) == [] and made.jobs(take) == []
+    made.tidy(take)
+
+
+def test_the_name_of_a_file_is_no_phone_number_by_chance(take):  # noqa: F811
+    """Its number and the numbers of a request side by side read like one, and then an agent's answer is held back."""
+    from rushes.detect import scan_text
+
+    for words in ("300 ships", "300, 1945: ships", "747 (1969) in the rain", "2024, 2025, 2026"):
+        _, path = made.new_place(take, words, ".mp4")
+        assert not scan_text(path.name) and made.NAME.fullmatch(path.name), path.name
+    assert made.new_place(take, "Ships in 1945", ".mp4")[1].name.endswith("-ships-in-1945.mp4")
+    assert scan_text(made.new_place(take, "call 415 555 0133", ".mp4")[1].name)  # what a person wrote stays what it is
+
+
+def test_the_name_of_a_job_never_reads_as_a_number_of_somebody():
+    """It stands in the folder a signed-in program is told to write to, and in every answer to an agent."""
+    from rushes.detect import scan_text
+
+    ids = [made.new_job() for _ in range(3000)]
+    assert len(set(ids)) == 3000 and all(made.JOB.fullmatch(i) for i in ids)
+    assert not [i for i in ids if scan_text(f"/tmp/{made.NEW}{i}-12345678/{i}")]

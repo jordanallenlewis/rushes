@@ -14,10 +14,10 @@ pytest.importorskip("starlette")
 from rushes import agent_services, generate, origin, profiles, settings, workers
 from rushes.agent import tools
 from rushes.contract import RushesError
-from rushes.storyboard import make_picture
+from rushes.storyboard import made, make_picture
 
 from .conftest import has_ffmpeg
-from .fake_pictures import FakePictures
+from .fake_pictures import FakePictures, no_own_models
 from .programs import set_home
 from .test_serve_api import AUTH, make_client
 from .test_serve_storyboard import take  # noqa: F401 - the fixture
@@ -28,6 +28,7 @@ pytestmark = pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
 @pytest.fixture
 def house(take, tmp_path, monkeypatch):  # noqa: F811
     """A person's own style with a service on this computer, a take, and the tools as an agent program calls them."""
+    no_own_models(monkeypatch)
     monkeypatch.setenv("RUSHES_CACHE", str(tmp_path / "cache"))
     set_home(monkeypatch, tmp_path / "home")
     for name in ("XDG_CONFIG_HOME", "RUSHES_SETTINGS"):
@@ -324,3 +325,33 @@ def test_a_model_inside_rushes_waits_for_a_person_too(house, monkeypatch):
     monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
     row = next(r for r in make_picture.services(profiles.load("talking-head"), "still") if r["id"] == "local:diffusers")
     assert row["ready"]
+
+
+DIGITS = "4155550133abcdefabcd"  # one light copy in some twenty has a name with such a run
+
+
+def test_the_name_of_a_light_copy_is_no_phone_number(house):
+    house.allow()
+    (row,) = house.make()["data"]["pictures"]
+    path = made.folder(house.take) / f"made-{row['n']:03d}.json"
+    record = json.loads(path.read_text())
+    path.write_text(json.dumps(record | {"key": f"{DIGITS}-r12"}))
+    got = house.call("list")
+    assert got["ok"] and got["data"]["pictures"][0]["key"] == f"{DIGITS}-r12", got["error"]
+    path.write_text(json.dumps(record | {"key": f"{DIGITS}-r12", "request": "call 415 555 0133"}))
+    assert house.call("list")["data"]["withheld"]  # the same number in words is private
+
+
+def test_the_names_rushes_gives_are_told_from_what_a_person_wrote():
+    from rushes.agent import gate
+    from rushes.detect import scan_text
+
+    hits = lambda **data: scan_text(gate.outgoing_text({"data": data}))  # noqa: E731
+    assert not hits(key=f"{DIGITS}-r1")
+    for data in (
+        {"key": DIGITS},
+        {"key": f"{DIGITS}-r1 call me"},
+        {"title": f"{DIGITS}-r1"},
+        {"file": "made-001-415-555-0133.mp4"},
+    ):
+        assert hits(**data), data

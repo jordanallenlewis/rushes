@@ -10,7 +10,7 @@ pytest.importorskip("httpx")
 from rushes.storyboard import made
 
 from .conftest import has_ffmpeg
-from .fake_pictures import FakePictures
+from .fake_pictures import FakePictures, no_own_models
 from .test_serve_api import AUTH, make_client
 from .test_serve_storyboard import A, B, change, take  # noqa: F401 - the fixture
 
@@ -20,6 +20,7 @@ URL = "/api/takes/harbour/storyboard/pictures"
 
 @pytest.fixture
 def client(take, tmp_path, monkeypatch):  # noqa: F811
+    no_own_models(monkeypatch)
     monkeypatch.setenv("RUSHES_CACHE", str(tmp_path / "cache"))
     service = FakePictures()
     folder = tmp_path / "root" / "profiles"

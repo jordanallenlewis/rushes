@@ -1,0 +1,1 @@
+Made pictures: Stop says when a service cannot take a request back and may still charge for it. The time shown counts the check and the length of the clip. A copy of a made picture among your recordings is still marked as generated. A deleted picture that an undo brought back stays in the list. A damaged file no longer stops the list.

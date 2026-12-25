@@ -25,7 +25,7 @@ from rushes.storyboard import made, make_picture, offers, steer
 
 from .conftest import has_ffmpeg
 from .fake_llm import FakeLLM
-from .fake_pictures import FakePictures
+from .fake_pictures import FakePictures, no_own_models
 from .test_serve_storyboard import A, B, take  # noqa: F401 - the fixture
 
 pytestmark = pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
@@ -50,6 +50,7 @@ class Style:
 
 @pytest.fixture
 def service(tmp_path, monkeypatch):
+    no_own_models(monkeypatch)
     monkeypatch.setenv("RUSHES_CACHE", str(tmp_path / "cache"))
     wangp._PROBES.clear()
     wangp._UNREACHABLE.clear()
@@ -633,3 +634,117 @@ def test_offers_leave_made_pictures_alone(it):
     it.make()
     t = steer.Table(it.take, it.run, it.prof)
     assert offers.find(t.doc, t.entries, t.said, it.prof, t.pictures()) == []
+
+
+def _judge(it, url, **own):
+    it.prof = Style(**{**it.prof.own, "llm.provider": "openai-compatible", "llm.base_url": url, "llm.model": "eyes", **own})
+
+
+ODD = [
+    {"role": "assistant", "content": [{"type": "image"}]}, {"content": 7}, {"content": {"doubts": []}}, {"content": None, "tool_calls": 7},
+    {"tool_calls": [7]}, {"content": '{"doubts": [{"kind": "body"}]}'}, {"content": "I would rather not."}, {},
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("reply", ODD)
+def test_a_check_that_answers_oddly_costs_no_picture(it, service, reply):
+    fake = FakeLLM()
+    fake.respond = lambda body: reply
+    try:
+        _judge(it, fake.url)
+        got = it.make(request="A stream", kind="still")
+        assert make_picture.suggest(it.take, it.run, it.prof, A)["by"] == "rules"  # nor does the first request break
+    finally:
+        fake.close()
+    assert got["state"] == "done" and fake.completions, got["error"]
+    assert [r["file"] for r in made.records(it.take)] == got["made"] and got["pictures"][0]["looked"]["model"] == ""
+
+
+def test_an_answer_in_parts_is_read(it, service):
+    fake = FakeLLM()
+    say = json.dumps({"doubts": [{"kind": "body", "say": "The left hand has six fingers."}]})
+    fake.respond = lambda body: {"content": [{"type": "text", "text": say[:20]}, {"type": "text", "text": say[20:]}]}
+    try:
+        _judge(it, fake.url)
+        (row,) = it.make(request="A stream", kind="still")["pictures"]
+    finally:
+        fake.close()
+    assert "The left hand has six fingers." in [d["say"] for d in row["doubts"]] and row["looked"]["model"] == "eyes"
+
+
+@pytest.mark.parametrize("step", ["_frames", "_letters", "_by_rule", "_by_model"])
+def test_no_part_of_the_check_costs_a_picture(it, service, monkeypatch, step):
+    def broken(*a, **k):
+        raise subprocess.TimeoutExpired("ffmpeg", 60)
+
+    monkeypatch.setattr(make_picture, step, broken)
+    got = it.make(request="A stream")
+    assert got["state"] == "done" and len(made.records(it.take)) == 1
+    (row,) = got["pictures"]
+    assert row["looked"]["model"] == "" and make_picture.looked_text(row).endswith(".")
+    said = make_picture.looked_text(row)
+    assert said.startswith("Checked for jumps only.") if step == "_frames" else "jumps" not in said or step != "_by_rule"
+
+
+def test_a_model_on_another_computer_looks_where_the_style_lets_it(it, service, elsewhere, monkeypatch):
+    """It is a picture Rushes made, so no words of the recording can be in it: only what is asked is checked."""
+    monkeypatch.setattr(make_picture, "_letters", lambda frames: ("", True))
+    fake = FakeLLM([json.dumps({"doubts": [{"kind": "body", "say": "The left hand has six fingers."}]})])
+    far = fake.url.replace("127.0.0.1", "picture-box.local")
+    _words(it, "a clean line")
+    try:
+        _judge(it, far, **{"llm.frames": True})
+        (row,) = it.make(request="A stream")["pictures"]
+        assert [d["say"] for d in row["doubts"]] == ["The left hand has six fingers."] and row["looked"]["model"] == "eyes"
+        parts = fake.completions[-1]["body"]["messages"][-1]["content"]
+        assert sum(p["type"] == "image_url" for p in parts) == 6 and len(fake.completions) == 1
+        _words(it, "write to anna.muster@" + "mail-example.org")  # what is private in the recording still closes the way
+        (row,) = it.make(request="A stream")["pictures"]
+        assert len(fake.completions) == 1 and row["looked"]["why"].startswith("Nothing was sent to the AI model: local discovery")
+        _words(it, "a clean line")
+        _judge(it, far, **{"llm.frames": False})
+        (row,) = it.make(request="A stream")["pictures"]
+        assert len(fake.completions) == 1 and row["looked"]["model"] == ""
+    finally:
+        fake.close()
+
+
+@pytest.fixture
+def diffusers(monkeypatch):
+    """`rushes[generate-local]` is installed, whatever this computer has."""
+    import importlib.util
+    from importlib.machinery import ModuleSpec
+
+    real = importlib.util.find_spec
+    mine = ("diffusers", "torch")
+    monkeypatch.setattr(importlib.util, "find_spec", lambda n, *a: ModuleSpec(n, None) if n in mine else real(n, *a))
+
+
+def test_diffusers_without_a_model_is_not_ready(it, service, diffusers):
+    it.prof = Style()  # a built-in style: nobody chose a model, so it is not worth a line
+    assert it.plan()["kinds"]["still"]["services"] == []
+    with pytest.raises(RushesError, match="No service for made pictures"):
+        it.make(kind="still")
+    for model in ("", "  ", None):
+        it.prof = Style(**{"generate.providers": {"local:diffusers": {"model": model, "timeout_s": 60.0}}})
+        (row,) = it.plan()["kinds"]["still"]["services"]
+        assert not row["ready"] and row["why"] == "It has no model yet."
+        with pytest.raises(RushesError, match="no model yet"):
+            it.make(kind="still")
+    it.prof = Style(**{"generate.providers": {"local:diffusers": {"model": "a/b"}}})
+    assert it.plan()["kinds"]["still"]["services"][0]["ready"]
+
+
+def test_the_time_counts_the_check_and_the_length(it, service, monkeypatch):
+    real = make_picture.look_over
+    monkeypatch.setattr(make_picture, "look_over", lambda *a: time.sleep(3) or real(*a))
+    it.make(seconds=2.0)
+    each = lambda s: make_picture.plan(it.take, it.run, it.prof, A, s)["kinds"]["clip"]["services"][0]["each_s"]  # noqa: E731
+    assert each(2.0) > 3.0
+    make_picture._remember("x", "", "clip", 40.0, 5.0, 2.0)
+    make_picture._remember("x", "", "still", 7.0, 1.0, None)
+    assert [make_picture._measured("x", "", "clip", s) for s in (2.0, 4.0)] == [45.0, 85.0]
+    assert make_picture._measured("x", "", "still", None) == 8.0
+    slot = make_picture._slot("x", "", "clip")
+    make_picture._times().write_text(json.dumps({slot: [7, "x", {"make": "x"}, {"make": 1.0, "look": 1.0, "of": 0}]}))
+    assert make_picture._measured("x", "", "clip", 2.0) is None  # another program's or an older file

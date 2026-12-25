@@ -344,6 +344,9 @@ class Gateway(OpenAICompatibleProvider):
 
 @pytest.fixture
 def gateway(monkeypatch):
+    from .fake_pictures import no_own_models
+
+    no_own_models(monkeypatch)
     mine = Gateway()
     before = generate.providers.get(mine.id)
     generate.register(mine, replace=True)
@@ -438,3 +441,30 @@ def test_a_paired_computer_by_its_name(monkeypatch):
     assert place_of("http://evil.example.com:8000")[0] == "online"  # a public name is not trusted for where it leads now
     shared = f"100.{64 + 36}.1.2"  # an address of an overlay network of one's own
     assert place_of(f"http://{shared}:8000")[0] == "network"
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize(("own", "says"), [({"price": 0.04}, "charge"), ({}, "charge"), ({"price": 0}, "may still finish")])
+def test_a_stopped_request_that_cannot_be_taken_back_says_so(gateway, take, own, says, monkeypatch, tmp_path):  # noqa: F811
+    """An image API has no way to cancel: what was asked for may still be made, and paid for."""
+    import threading
+    import time
+
+    from rushes import origin
+    from rushes.storyboard import made, make_picture
+
+    monkeypatch.setenv("RUSHES_CACHE", str(tmp_path / "cache"))
+    began = threading.Event()
+
+    def slow(request):
+        began.set()
+        time.sleep(30)
+
+    monkeypatch.setattr(gateway, "generate", slow)
+    threading.Thread(target=lambda: began.wait(20) and made.stop(take), daemon=True).start()
+    with origin.acting(origin.PERSON):
+        got = make_picture.make(
+            take, take / "_rushes/talking-head", _style(own), 1, kind="still", service="api:openai-compatible"
+        )
+    assert got["state"] == "stopped" and len(got["problems"]) == 1 and says in got["problems"][0]
+    assert ("charge" in got["problems"][0]) == (says == "charge")

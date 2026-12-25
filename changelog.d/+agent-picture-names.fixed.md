@@ -1,0 +1,1 @@
+An agent program no longer loses the list of generated pictures now and then because a name Rushes made itself looked like a phone number. A request to a signed-in program such as Codex is no longer refused for the same reason.

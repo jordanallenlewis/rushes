@@ -23,6 +23,7 @@ describe('what it takes, in words', () => {
     expect(costText({ kind: 'unknown' }, 3)).toBe('May cost money. Your style does not say how much');
     expect(checkedText({ model: '', letters: true, why: 'No AI model that sees pictures answered.' })).toBe('Checked for writing and jumps only. No AI model that sees pictures answered.');
     expect(checkedText({ model: '', letters: false, jumps: false, why: 'It was stopped before anything looked at it.' })).toBe('Not checked. It was stopped before anything looked at it.');
+    expect(checkedText({ model: '', letters: true, jumps: false, why: 'The AI model could not look at it.' })).toBe('Checked for writing only. The AI model could not look at it.');
   });
   it('says how far it is', () => {
     const j = { state: 'running', now: 2, versions: 3, share: 0.5, each_s: 60 } as MadeJob;

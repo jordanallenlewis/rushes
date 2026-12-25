@@ -19,6 +19,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 
+def no_own_models(monkeypatch) -> None:  # noqa: ANN001
+    """This computer has no model of its own that draws, whatever is installed on it: a test sees only the services it names."""
+    from rushes.generate import providers
+
+    monkeypatch.setattr(providers.get("local:flux2-klein"), "unavailable_reason", lambda settings=None: "It is not set up.")
+
+
 def _ff(*args: object) -> None:
     subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-y", *map(str, args)], check=True, capture_output=True)
 

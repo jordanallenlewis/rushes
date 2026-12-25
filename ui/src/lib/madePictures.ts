@@ -3,7 +3,7 @@
 import { addPicture, fileName, laidOver, seconds, swapPicture, type Beat, type Part, type PictureFile, type Said, type Seen } from './storyboard';
 
 export type MadeKind = 'clip' | 'still' | 'drawing';
-/** `jumps` is false where it was stopped before anything looked. */
+/** `jumps` is false where not even the rules looked: it was stopped, or that part of the check failed. */
 export interface Looked { model: string; letters: boolean; jumps?: boolean; why: string }
 export interface Doubt { kind: string; say: string }
 export interface MadePicture {
@@ -92,6 +92,9 @@ export function useVersion(b: Beat, p: Part, said: Said | undefined, v: MadePict
   return { rows: named(swapPicture(b, p, k, f)), instead: laid[k].seen.shows ?? fileName(laid[k].seen.file ?? '') };
 }
 /** What was looked for in a version no model saw. */
-export const checkedText = (l: Looked): string => (l.jumps === false ? 'Not checked. ' : `Checked for ${l.letters ? 'writing and jumps' : 'jumps'} only. `) + l.why;
+export function checkedText(l: Looked): string {
+  const what = [l.letters && 'writing', l.jumps !== false && 'jumps'].filter(Boolean).join(' and ');
+  return `${what ? `Checked for ${what} only.` : 'Not checked.'} ${l.why}`;
+}
 /** What stands under a version: how long a clip is. */
 export const sizeText = (v: MadePicture): string => (v.kind === 'clip' ? seconds(v.seconds) : v.kind === 'still' ? 'Photo' : 'Drawing');

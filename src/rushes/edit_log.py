@@ -535,16 +535,15 @@ def snapshot(take: Path) -> dict:
     return _update(take, read_only=True)[0]["entries"]
 
 
-def peek(take: Path) -> dict:
-    """The entries as the log has them now, without its lock and without a hand change it has not seen: for a question that
-    is asked while an edit is being checked, which holds the lock. The log only ever grows, so this is a state it had."""
+def peek(take: Path) -> tuple[dict, list[dict]]:
+    """The start and every operation since, oldest first, as ``add_up`` takes them: what the log has now, without its lock and
+    without a hand change it has not seen. For a question that is asked while an edit is being checked, which holds the lock.
+    The log only ever grows, so this is a state it had."""
     path = Path(take) / LOG
     if path.is_symlink() or not path.is_file():
-        return {}
+        return {}, []
     rows, _, _ = _read(path.read_bytes())
-    if not rows:
-        return {}
-    return add_up(rows[0].get("start") or {}, [r for r in rows[1:] if "wrote" not in r])["entries"]
+    return (rows[0].get("start") or {}, [r for r in rows[1:] if "wrote" not in r]) if rows else ({}, [])
 
 
 def load(take: Path) -> dict:

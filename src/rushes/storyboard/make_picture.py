@@ -14,6 +14,10 @@ Invariants:
   Test: tests/test_make_picture.py::test_stop_ends_the_work_and_keeps_what_is_there
 - That holds while the service still takes the request. Test: tests/test_make_picture.py::test_stop_while_it_is_asked
 - And while a version is looked at. Test: tests/test_make_picture.py::test_stop_during_the_check
+- A check that fails costs no picture: it is kept, and the page says that nobody looked.
+  Test: tests/test_make_picture.py::test_no_part_of_the_check_costs_a_picture
+- Work that cannot be taken back is said when it is stopped, with what it may cost.
+  Test: tests/test_made_safety.py::test_a_stopped_request_that_cannot_be_taken_back_says_so
 """
 
 from __future__ import annotations
@@ -32,13 +36,12 @@ import unicodedata
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
 
 from .. import origin
 from ..cache import atomic_write, file_lock
 from ..contract import RushesError
 from ..generate.places import FREE, OWN, PLACES, PLAN, PRICED, UNKNOWN, cost_of, place_of
-from ..generate.providers import StillWorking
+from ..generate.providers import ProviderKind, StillWorking
 from ..util import log, now, user_cache_dir
 from . import made
 from .strategy import clip as short
@@ -147,11 +150,11 @@ def _settings(prof: Any) -> dict:
     return profile_settings(prof)
 
 
-def services(prof: Any, kind: str) -> list[dict]:
+def services(prof: Any, kind: str, seconds: float | None = None) -> list[dict]:
     """Who could make a ``kind``, the preferred one first: ``{id, name, model, place, computer, local, ready, why, each_s,
-    most_s, cost, style}``. ``each_s``: about how long one version takes, measured here before (None: never yet)."""
+    most_s, cost, style}``. ``each_s``: about how long one version (a clip of ``seconds``) takes until it is offered, as
+    measured here before (None: never yet)."""
     from .. import agent_services, generate  # noqa: PLC0415
-    from ..generate import ProviderKind  # noqa: PLC0415
 
     cap, prof_settings, out = _capability(kind), _settings(prof), []
     for p, own in generate.used_by(prof_settings, cap):
@@ -171,7 +174,7 @@ def services(prof: Any, kind: str) -> list[dict]:
             {
                 "id": p.id, "name": _called(seen.get("name")) or p.title or p.name, "model": p.model(own, cap), "place": place,
                 "computer": computer, "local": place in OWN, "ready": bool(seen["ready"]), "why": seen["why"],
-                "each_s": _measured(p.id, address, kind), "most_s": float(own.get("timeout_s") or 300.0), "cost": cost,
+                "each_s": _measured(p.id, address, kind, seconds), "most_s": float(own.get("timeout_s") or 300.0), "cost": cost,
                 "style": p.limits.max_refs > 0,
             }
         )  # fmt: skip
@@ -235,11 +238,11 @@ def agent_way() -> str:
     return HOW if origin.guarded() else ""
 
 
-def services_for(take: Path, run: Path, prof: Any, kind: str) -> list[dict]:
+def services_for(take: Path, run: Path, prof: Any, kind: str, seconds: float | None = None) -> list[dict]:
     """``services`` for a part of this take. A service on another computer is only asked, also whether it is there, once
     the words of the take were checked: so the reason why nothing may go to it is said here, before anybody presses."""
     with _bound(take, run, prof):
-        return services(prof, kind)
+        return services(prof, kind, seconds)
 
 
 # ---------------------------------------------------------------------------------------------- how long it takes here
@@ -259,16 +262,22 @@ def _read_times() -> dict:
     return doc if isinstance(doc, dict) else {}
 
 
-def _measured(service: str, address: str, kind: str) -> float | None:
-    rows = [t for t in _read_times().get(_slot(service, address, kind)) or [] if isinstance(t, (int, float))]
-    return round(statistics.median(rows), 1) if rows else None
+def _measured(service: str, address: str, kind: str, seconds: float | None) -> float | None:
+    """The middle one of the last times. The work grows with the length of a clip, the look at it hardly does."""
+    rows = _read_times().get(_slot(service, address, kind))
+    took = []
+    for t in rows if isinstance(rows, list) else []:
+        with contextlib.suppress(TypeError, KeyError, ValueError, ZeroDivisionError):  # from another version of Rushes
+            took.append(t["make"] * (float(seconds) / t["of"] if seconds and t["of"] is not None else 1.0) + t["look"])
+    return round(statistics.median(took), 1) if took else None
 
 
-def _remember(service: str, address: str, kind: str, took: float) -> None:
+def _remember(service: str, address: str, kind: str, made_s: float, look_s: float, seconds: float | None) -> None:
     path = _times()
     with contextlib.suppress(OSError), file_lock(path.with_suffix(".lock")):
         doc, slot = _read_times(), _slot(service, address, kind)
-        doc[slot] = [*(doc.get(slot) or []), round(took, 1)][-TIMES_KEPT:]
+        before = doc[slot] if isinstance(doc.get(slot), list) else []
+        doc[slot] = [*before, {"make": round(made_s, 1), "look": round(look_s, 1), "of": seconds}][-TIMES_KEPT:]
         with atomic_write(path) as tmp:
             tmp.write_text(json.dumps(doc), encoding="utf-8")
 
@@ -298,9 +307,10 @@ def plan(take: Path, run: Path, prof: Any, part: Any, seconds: float | None = No
     used, _ = made.in_use(Path(take))
     there = made.records(take)
     like = next((r["file"] for r in reversed(there) if r["file"] in used), None)
-    clips, stills = services_for(take, run, prof, "clip"), services_for(take, run, prof, "still")
+    length = _length(row, seconds)
+    clips, stills = services_for(take, run, prof, "clip", length), services_for(take, run, prof, "still")
     return {
-        "part": row["id"], "request": words_for(beat, said), "seconds": _length(row, seconds), "like": like,
+        "part": row["id"], "request": words_for(beat, said), "seconds": length, "like": like,
         "versions": VERSIONS_USUAL,
         "kinds": {
             "clip": {"look": look_of(prof, "clip"), "services": clips},
@@ -332,9 +342,8 @@ def looked_text(r: dict) -> str:
     looked = r.get("looked") or {}
     if looked.get("model"):
         return ""
-    if looked.get("jumps") is False:
-        return f"Not checked. {looked['why']}"
-    return f"Checked for {'writing and jumps' if looked.get('letters') else 'jumps'} only. {looked.get('why', '')}".strip()
+    what = " and ".join(w for w, on in (("writing", looked.get("letters")), ("jumps", looked.get("jumps") is not False)) if on)
+    return f"{f'Checked for {what} only.' if what else 'Not checked.'} {looked.get('why', '')}".strip()
 
 
 def cost_text(cost: dict, versions: int) -> str:
@@ -444,7 +453,7 @@ def ask(
     length = _length(row, seconds)  # a wrong one is said, also where it plays no part
     length = length if kind == "clip" else None
     look = model_of.get("look") if model_of and (model_of["kind"] == "drawing") == (kind == "drawing") else look_of(prof, kind)
-    s = choose(services_for(take, run, prof, kind), service)
+    s = choose(services_for(take, run, prof, kind, length), service)
     size, fps = _size(t), float(prof.get("render.fps") or _first(t).get("fps") or 0.0)
     title = beat.get("title") or short(said, 40)
     return {
@@ -469,7 +478,7 @@ def make(
     a = ask(take, run, prof, part, kind=kind, request=request, like=like, versions=versions, seconds=seconds, service=service)
     s, how = a["s"], {"size": a["size"], "fps": a["fps"]}
     doc: dict[str, Any] = {
-        "schema": "rushes.made_job/1", "id": job or uuid4().hex[:12], "part": a["part"],
+        "schema": "rushes.made_job/1", "id": job or made.new_job(), "part": a["part"],
         "title": a["title"], "profile": prof.name, "kind": kind, "request": a["request"], "look": a["look"],
         "like": like, "seconds": a["seconds"], "versions": versions, "service": s["id"], "name": s["name"], "place": s["place"],
         "computer": s["computer"], "each_s": s["each_s"], "cost": s["cost"], "by": origin.who(), "started": round(time.time(), 2),
@@ -498,7 +507,7 @@ def make(
         put(state=state, share=None, error="" if doc["made"] else doc["problems"][-1] if doc["problems"] else "")
     except KeyboardInterrupt as e:
         if isinstance(e, StillWorking):
-            doc["problems"].append(f"{s['name']} did not answer when it was stopped. It may still work on the last version.")
+            doc["problems"].append(_still_working(s))
         put(state="stopped", share=None)
     except Exception as e:
         put(state="failed", share=None, error=str(e) if isinstance(e, RushesError) else "It could not be made.")
@@ -506,6 +515,19 @@ def make(
     finally:
         made.job_path(take, doc["id"]).with_suffix(".stop").unlink(missing_ok=True)
     return {**doc, "pictures": [made.record_of(take, f) for f in doc["made"]]}
+
+
+def _asked_elsewhere(service: str) -> bool:
+    """An image API and a signed-in program take a request and have no way to take it back."""
+    return _provider(service).kind in (ProviderKind.HTTP_API, ProviderKind.CLI)
+
+
+def _still_working(s: dict) -> str:
+    """What a person who pressed Stop is told when the service may go on."""
+    cost = {FREE: "", PLAN: ", and count it towards your plan"}.get(s["cost"]["kind"], ", and charge for it")
+    if _asked_elsewhere(s["id"]):
+        return f"{s['name']} cannot take a request back. It may still finish the last version{cost}."
+    return f"{s['name']} did not answer when it was stopped. It may still work on the last version{cost}."
 
 
 NOT_LOOKED = {"model": "", "letters": False, "jumps": False, "why": "It was stopped before anything looked at it."}
@@ -528,10 +550,15 @@ def _version(take: Path, prof: Any, s: dict, doc: dict, how: dict, put: Callable
     more: dict[str, Any] = {"ctx": {"generate": own}, "seed": seed, "refs": refs, "progress": progress}
     made.folder(take).mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=f"{made.NEW}{doc['id']}-", dir=made.folder(take)) as tmp:
-        if doc["kind"] == "clip":
-            got = generate.video_clip(prompt, how["size"], doc["seconds"], cache_dir=tmp, video_fps=how["fps"], **more)
-        else:
-            got = generate.image(prompt, how["size"], cache_dir=tmp, prompted=True, **more)
+        try:
+            if doc["kind"] == "clip":
+                got = generate.video_clip(prompt, how["size"], doc["seconds"], cache_dir=tmp, video_fps=how["fps"], **more)
+            else:
+                got = generate.image(prompt, how["size"], cache_dir=tmp, prompted=True, **more)
+        except KeyboardInterrupt as e:
+            if _asked_elsewhere(s["id"]):
+                raise StillWorking from e
+            raise
         if got.path is None or got.provider != s["id"]:
             for note in got.notices:
                 log(f"storyboard: made picture: {note}")
@@ -572,7 +599,8 @@ def _version(take: Path, prof: Any, s: dict, doc: dict, how: dict, put: Callable
                 },
             )  # fmt: skip
             address = generate._endpoint_identity(generate._provider_settings(own, _provider(s["id"])), _provider(s["id"]))  # noqa: SLF001
-            _remember(s["id"], address, doc["kind"], took)
+            if not cut_off:
+                _remember(s["id"], address, doc["kind"], took, time.monotonic() - started - took, doc["seconds"])
             put(made=[*doc["made"], dst.name])
         if cut_off:
             raise KeyboardInterrupt
@@ -659,13 +687,28 @@ SHARP = 0.8  # how sure the reader of letters has to be
 def look_over(prof: Any, kind: str, request: str, view: dict) -> tuple[list[dict], dict]:
     """``(doubts, looked)``. A doubt is ``{kind, say}``, the most certain first. ``looked``: ``{model, letters, why}``, the
     model that saw it, or why none did; without one only a jump, a picture that stands still and, where a reader of
-    letters is installed (``letters``), clear writing are found."""
-    frames = _frames(view, 6 if kind == "clip" else 1)
-    word, letters = _letters(frames)
-    doubts = _by_rule(kind, view, word)
-    found, who, why = _by_model(prof, kind, request, frames)
+    letters is installed (``letters``), clear writing are found; ``jumps`` is false where not even those were looked for.
+    A part of the check that fails is one that did not happen, never the end of a picture that is finished and paid for."""
+    frames = _tried(lambda: _frames(view, 6 if kind == "clip" else 1), [])
+    word, letters = _tried(lambda: _letters(frames), ("", False)) if frames else ("", False)
+    ruled = _tried(lambda: _by_rule(kind, view), None)
+    doubts = [{"kind": "writing", "say": f"There is writing in it: “{short(word, 40)}”."}] if word else []
+    doubts += ruled or []
+    odd = ([], "", "The AI model could not look at it.")
+    found, who, why = (
+        _tried(lambda: _by_model(prof, kind, request, frames), odd) if frames else ([], "", "It could not be opened for a look.")
+    )
     have = {d["kind"] for d in doubts}
-    return [*doubts, *(d for d in found if d["kind"] not in have)], {"model": who, "letters": letters, "why": why}
+    looked = {"model": who, "letters": letters, "why": why, **({"jumps": False} if ruled is None else {})}
+    return [*doubts, *(d for d in found if d["kind"] not in have)], looked
+
+
+def _tried(what: Callable[[], Any], otherwise: Any) -> Any:
+    try:
+        return what()
+    except Exception as e:  # noqa: BLE001 - other programs and other people's models: whatever they do, the picture stays
+        log(f"storyboard: a part of the check of a made picture did not work ({type(e).__name__})")
+        return otherwise
 
 
 def _frames(view: dict, n: int) -> list[Path]:
@@ -687,10 +730,8 @@ def _frames(view: dict, n: int) -> list[Path]:
     return out
 
 
-def _by_rule(kind: str, view: dict, word: str) -> list[dict]:
+def _by_rule(kind: str, view: dict) -> list[dict]:
     out = []
-    if word:
-        out.append({"kind": "writing", "say": f"There is writing in it: “{short(word, 40)}”."})
     if kind == "clip":
         from . import read  # noqa: PLC0415
 
@@ -727,6 +768,7 @@ def _by_model(prof: Any, kind: str, request: str, frames: list[Path]) -> tuple[l
     """What a model that sees pictures finds, who it was, and why none looked."""
     import base64  # noqa: PLC0415
 
+    from ..disclosure import pictures_made_here  # noqa: PLC0415
     from ..llm import ask_tiers  # noqa: PLC0415
 
     # it is a picture Rushes made: a model on this computer may always see it, any other only where the style lets it
@@ -746,9 +788,11 @@ def _by_model(prof: Any, kind: str, request: str, frames: list[Path]) -> tuple[l
     images = [base64.b64encode(f.read_bytes()).decode() for f in frames]
     cfg = {**prof.section("llm"), **allowed, "job": "storyboard", "images": images, "max_tokens": 400}
     user = f'Asked for: {request}\nReply: {{"doubts": [{{"kind": "writing", "say": "..."}}]}}, or {{"doubts": []}}'
-    got = ask_tiers(cfg, system, user, schema, label="storyboard made picture")
+    with pictures_made_here():
+        got = ask_tiers(cfg, system, user, schema, label="storyboard made picture")
     if got.data is None:
-        return [], "", "No AI model that sees pictures answered."
+        held = [why for a in got.attempts if (why := str(a.get("error")).partition("refused before any outbound call: ")[2])]
+        return [], "", f"Nothing was sent to the AI model: {held[0]}." if held else "No AI model that sees pictures answered."
     return (
         [{"kind": d["kind"], "say": sentence(d["say"], d["kind"])} for d in got.data["doubts"]],
         str(got.model or got.provider),
