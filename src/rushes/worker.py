@@ -1862,6 +1862,15 @@ def make_server(worker: Worker, host: str, port: int, tls: ssl.SSLContext | None
             if self.command != "HEAD":
                 self.wfile.write(body)
 
+        def _unread(self) -> None:
+            """Take the small body of a request that is answered without it: with some of it left, Windows ends the
+            connection before the other side has read the answer."""
+            n = self.headers.get("Content-Length") or "0"
+            if n.isdigit() and int(n) <= 4096:
+                self.rfile.read(int(n))
+            else:
+                self.close_connection = True
+
         def _err(self, code: int, e: EngineError) -> None:
             self._json(code, {"ok": False, "error": {"kind": e.kind, "message": fit(e.message), "fix": fit(e.fix)}})
 
@@ -2028,6 +2037,7 @@ def make_server(worker: Worker, host: str, port: int, tls: ssl.SSLContext | None
         def do_DELETE(self) -> None:  # noqa: N802
             if not self._gate():
                 return
+            self._unread()
             path, _ = self._route()
             if path == "/v1/pair" and worker.pairing is not None:  # the other device ends its own pair
                 try:
@@ -2048,9 +2058,11 @@ def make_server(worker: Worker, host: str, port: int, tls: ssl.SSLContext | None
                 return self._pair(path)
             heartbeat = re.fullmatch(r"/v1/jobs/([0-9a-f]{32})/heartbeat", path)
             if heartbeat:
+                self._unread()
                 ok = worker.heartbeat_job(heartbeat.group(1))
                 return self._json(200 if ok else 404, {"ok": ok})
             if path != "/v1/run":
+                self._unread()
                 return self._json(404, {"ok": False, "error": {"kind": "bad_input", "message": "not found"}})
             try:
                 n = int(self.headers.get("Content-Length") or 0)

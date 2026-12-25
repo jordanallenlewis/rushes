@@ -222,6 +222,7 @@ def test_when_the_wait_ends_the_rules_are_named_and_only_they_are_repeated(sleep
 
 def test_nothing_answers_is_said_at_once(project, monkeypatch):
     looks = record_looks(monkeypatch)
+    monkeypatch.setattr(wake, "QUIET_S", 20.0)  # Windows takes 2 s to refuse a connection: that is no model that loads
     ctx, plan, events = project(closed_port_url(), **{"llm.detect_timeout": 0.5, "llm.timeout": 300})()
     assert looks and len(looks) <= 6 and max(looks) <= 0.5, "a few brief looks, never the 300 s of a question"
     assert "endpoint down" in plan["text_tier"]["why"] and _model(events) == []
@@ -255,7 +256,7 @@ def test_a_model_left_idle_is_woken_again(sleeper, monkeypatch):
     cfg = {"provider": "openai-compatible", "base_url": server.url, "timeout": 0.3, "detect_timeout": 5}
     wake.start(cfg)
     assert wake.settle(server.url, 30) == "ready"
-    monkeypatch.setattr(wake, "IDLE_S", 0.0)
+    monkeypatch.setattr(wake, "IDLE_S", -1.0)  # below nothing: a clock of Windows stands still for 16 ms
     server.loaded.clear()
     ans = llm.ask_tiers(cfg, "s", "u", ONE)
     assert ans.data is None and "still loading" in ans.why
