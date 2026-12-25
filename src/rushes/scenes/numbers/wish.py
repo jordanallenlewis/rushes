@@ -34,11 +34,14 @@ _USED = {chr(0xE000 + k) for k in range(7)}
 SAY = "Say where the numbers come from, for example: source NASA GISTEMP v4"
 QUOTE_IT = 'Put the source in quotes: source "NASA GISTEMP v4"'
 
-# words that carry no wish of their own. "not", "only", "or", "by", "per", "over", "other", "every" and "without" do
+# words that carry no wish of their own, wherever they stand. A verb or a pronoun only does so in `_PHRASES`: "us" can be a
+# country, "let" and "draws" the end of a column's name. "not", "only", "or", "by", "per", "over", "other", "every" and "without" do
 SMALL = set(
-    "a an the this that these those there here it its i we you me us our my your they them is are was were be of in on for as with at and "
-    "from show shows showing shown draw draws drawing drawn display make makes create give let see use using please thanks also "
-    "can could chart charts graph graphs plot picture diagram".split()
+    "a an the this that these those here my our is are be of in on for as with at and from please thanks also chart graph plot picture diagram".split()
+)
+# and words that are small or a name: a column or a row that is called so is asked about, unless it is written as a name
+_EITHER = SMALL | set(
+    "us it its me you your we i them they there let see use using can could will was were show shows draw draws make makes give charts graphs".split()
 )
 # the few of them that say nothing more inside "mark ...": there "us" and "it" are no pronouns
 SMALL_IN_MARK = set("a an the and of in on at for with also please that".split())
@@ -499,7 +502,7 @@ _OTHERS = _KINDS | {"none", "all", "other", "others", "any", "no"}
 
 def _exactly(name: str) -> re.Pattern[str]:
     """A name as it stands in a text; "US" and "It" are no "us" and "it"."""
-    small = name.lower() in SMALL | _OTHERS or len(name) == 1
+    small = name.lower() in _EITHER | _OTHERS or len(name) == 1
     return re.compile(rf"(?<![\w.,-]){re.escape(name)}(?![\w%]|[.,]\d|-\w)", 0 if small else re.IGNORECASE)
 
 
@@ -513,7 +516,7 @@ def _small_names(rest: Rest, table: Table, x: str, by: str) -> None:
                 raise ValueError(f'"{m[0]}" can be the column {c!r} or a small word before another one. Write {c!r}')
     if m := re.search(r"\b(?:in|for|of|from|with)\s+(?:us|it|them|me|you)\b", rest.text):
         raise _not_understood(m[0])
-    for name in (n for n in names if n.lower() in SMALL | _OTHERS):
+    for name in (n for n in names if n.lower() in _EITHER | _OTHERS):
         for m in re.finditer(rf"(?<![\w]){re.escape(name)}(?![\w])", rest.text, re.IGNORECASE):
             before, after = rest.text[: m.start()], rest.text[m.end() :]
             if re.search(r"[\"\u201c]$", before) and re.match(r"[\"\u201d]", after):
@@ -874,6 +877,13 @@ def _take_x(rest: Rest, table: Table, x: str, pointed: list[tuple[int, int]]) ->
 
 
 # ------------------------------------------------------------------------------------------------------------ what is left
+_PHRASES = (  # what a wish is wrapped in; each has to go on with something
+    r"\b(?:can|could)\s+(?:you|we|I)\b(?=\s+(?:please\s+)?(?:show|draw|display|plot|create|make|give|see))",
+    r"(?:(?<=^)|(?<=[,;.\n(]))\s*(?:and\s+)?(?:please\s+)?(?:show|draw|display|plot|create|make|give|use|let\s+(?:me|us)\s+see)(?:\s+(?:me|us|it|them)(?!\s*(?:and\b|[,;.&]|$)))?\b(?=\s*\S)(?!\s*(?:and\b|[,;.&]))",
+    rf"(?<={DONE})\s+(?:please\s+)?(?:show|draw|display|plot|create|make|give|see)(?:\s+(?:me|us|it))?\b(?=\s+\S)(?!\s*(?:and\b|[,;.&]))",
+    rf"\band\s+(?:show|draw|display|plot|make|use)\s+(?:it\s+)?(?=(?:the\s+|a\s+|as\s+)*[{COLUMN}{KIND}{STRETCH}])",
+    r"\blet's\s+see\b",
+)
 _HARMLESS = (
     rf"\bthen\s+(?={DONE})",  # "then mark 2003"; "births, then deaths" would be one after the other
     r"\b(?:while|when|as)\s+(?:I|we)\s+(?:say|talk|speak|explain|read)(?:\s+(?:this|that|it))?\b",
@@ -1180,6 +1190,13 @@ def read(text: str, table: Table, raw: str = "") -> Wish:
         raise ValueError("this table holds places. Say what to draw: on a map, as bars, or as a line")
     if len(columns) > 1 and re.search(rf"{COLUMN}.*\b(?:only|just)\s+(?:the\s+)?{COLUMN}", rest.text, re.DOTALL):
         raise _not_understood("only", "Name the columns to show once")
+    for pattern in _PHRASES:
+        rest.take(pattern)
+    if m := re.search(
+        rf"(?:\band\b|[,&])\s+(?:the\s+)?([^\W{_MARKS}]+)(?=\s*(?:$|[,;.\n&{SOURCE}]|and\b))", rest.text, re.IGNORECASE
+    ):
+        if m[1].lower() in SMALL - {"please", "thanks", "also", "here"}:  # "vitamin C and A", "home wins and draws"
+            raise _not_understood(m[1], "Say the whole name of every column and row")
     for pattern in _HARMLESS:
         rest.take(pattern)
     _together(rest.text, spots, pointed, comparing)
@@ -1280,6 +1297,10 @@ def _one_or_many(named: list[Named], whole: str, text: str, sure: bool) -> None:
                 )
         if re.search(r"\b(?:most|least)$", whole[n.at : n.end].strip(), re.IGNORECASE) and used != COLUMN:
             raise _not_understood(whole[n.at : n.end].strip(), "Say the highest or the lowest")
+    for n in ways:  # "the years with the highest rain" are several
+        before = re.search(r"([^\W\d_]+s)\s+(?:with|of)\s*$", whole[: n.at], re.IGNORECASE)
+        if n.way and n.way[2] == 1 and before and text[before.start(1)] == X:
+            raise _not_understood(f"{before[1]} with {whole[n.at : n.end].strip()}", "Say how many: mark the two highest")
     for a, b in zip(ways, ways[1:]):
         if a.way and b.way and a.way[2] > 1 and b.way[2] == 1 and not re.match(r"the\b", whole[b.at :], re.IGNORECASE):
             raise _not_understood(whole[a.at : b.end], "Say how many of each: mark the two highest and the lowest")

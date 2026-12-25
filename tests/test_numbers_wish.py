@@ -299,7 +299,7 @@ def test_the_same_wish_as_somebody_reads_it(name):
 
 def test_what_is_made_is_what_was_asked_for():
     """Take any word away from a wish that was understood: it is no wish any more, or another one, or the word was small."""
-    said_twice = "as bars line chart yearly daily monthly by all countries over time year years so far compare average per lines death rate map 1960"
+    said_twice = "as bars line chart yearly daily monthly by all countries over time year years so far compare average per lines death rate map 1960 show me"
     small = wish.SMALL | set(f"{said_twice} rain gdp".split())  # what the table settles by itself
     for name, text in GOOD:
         doc = read(name, text)
@@ -373,9 +373,7 @@ def test_a_row_is_marked_under_its_whole_name():
 def test_the_small_words_are_these_and_no_others():
     """A word more in this list is a word that is left out in silence: ask what it could mean before you add one."""
     assert " ".join(sorted(wish.SMALL)) == (
-        "a also an and are as at be can chart charts could create diagram display draw drawing drawn draws for from give graph graphs here i in is it its "
-        "let make makes me my of on our picture please plot see show showing shown shows thanks that the them there these they this those us use using was "
-        "we were with you your"
+        "a also an and are as at be chart diagram for from graph here in is my of on our picture please plot thanks that the these this those with"
     )
     assert " ".join(sorted(wish.SMALL_IN_MARK)) == "a also an and at for in of on please that the with"
 
@@ -650,3 +648,51 @@ def test_whole_names_are_drawn():
         ("trade", "show US sales", ["US sales"]), ("trade", "number of customers", ["customers"]), ("poor", "GDP per capita, mark the highest GDP per capita", ["GDP per capita"]),
     ):  # fmt: skip
         assert read(name, f"{text}, source NASA")[0]["y"] == y, text
+
+
+TABLES |= {
+    "wins": "season,home wins,home draws,home losses\n2001,1,2,3\n2002,2,3,4\n2003,3,5,6\n",
+    "offices": "year,Sales UK,Sales US,Sales IT\n2001,1,2,3\n2002,2,3,4\n2003,3,5,6\n",
+    "flats": "year,flats sold,flats let\n2001,1,2\n2002,2,3\n2003,3,5\n",
+    "vitamins": "year,vitamin A,vitamin B,vitamin C\n2001,1,2,3\n2002,2,3,4\n2003,3,5,6\n",
+    "teams": "Team,Points\nTeam A,3\nTeam B,5\nTeam C,4\n",
+}
+
+
+@pytest.mark.parametrize(
+    "name, text",
+    [
+        ("lands", "show GDP in the us"), ("lands", "show the us GDP"), ("years", "rain in the us since 2000"), ("quakes", "a map of the us"), ("quakes", "map the us"),
+        ("quakes", "where were the quakes in the us"), ("offices", "show uk and us sales"), ("offices", "sales in the uk and the us"), ("offices", "show sales uk and it"),
+        ("wins", "show home wins and draws"), ("wins", "home wins, draws"), ("flats", "show flats sold and let"), ("vitamins", "show vitamin c and a"), ("teams", "points, mark team b and a"),
+        ("years", "mark the years with the most rain"), ("lands", "mark the countries with the highest GDP"), ("years", "rain and use"), ("years", "let rain"),
+    ],
+)  # fmt: skip
+def test_a_small_word_can_be_a_name(name, text):
+    assert read(name, f"{text}, source NASA") is None
+
+
+def test_ways_to_ask():
+    for lead in (
+        "show",
+        "please show me",
+        "can you show us",
+        "Could you please draw",
+        "let me see",
+        "let's see",
+        "I would like to see",
+        "I want to see",
+        "give me",
+        "make",
+        "plot",
+        "use",
+    ):
+        assert read("years", f"{lead} the rain as bars, source NASA"), lead
+    for text in (
+        "rain, and show it as bars",
+        "rain. Please draw it as a line",
+        "here is the rain, show it on bars",
+        "mark 2003 and use bars, rain",
+    ):
+        got = read("years", f"{text}, source NASA")
+        assert got is None or got[0]["y"] == ["rain"], text
