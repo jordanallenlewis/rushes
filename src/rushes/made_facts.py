@@ -381,9 +381,11 @@ def of_span(span: dict, take: Path) -> Facts:
     name = file_name(span.get("file")) or str(span.get("insert") or span.get("id") or "a clip")
     if isinstance(span.get("generated"), dict):
         return Facts({name: _kind_of(span["generated"], Path("clip.mp4"))})
-    if "made" in span:
-        return from_word(span["made"], name)
     file, own = Path(str(span.get("file") or name)), Path(take) / str(span.get("insert") or "")
+    if "made" in span:
+        if span["made"] == UNKNOWN and file.is_file() and (why := look(file, take)).generated is None:
+            return why  # the sentence for the person names the reason
+        return from_word(span["made"], name)
     if "broll" in file.parts and file.name.startswith("still-"):  # made from a picture of the take, which has the record
         return look(own) if own.is_file() else Facts(unsure=[f"nobody noted how {name} was made"])
     out = look(file, take)

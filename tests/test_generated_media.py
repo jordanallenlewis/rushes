@@ -824,6 +824,7 @@ def test_a_changed_copy_as_broll_is_asked_about(tmp_path, sent):
     (run.take / "sky.mp4").write_bytes(b"cut")
     run.broll(made=_made(run.take / "sky.mp4", run.ctx), file=str(run.take / "sky.mp4"))
     assert set(sent(run.make()).values()) == {NOT_KNOWN}
+    assert "sky.mp4 may be made from gen-full.mp4, which was generated" in run.meta()["generated"]["text"]
 
 
 def test_a_recording_that_plays_longer_is_no_copy_of_a_generated_clip(tmp_path, monkeypatch):
