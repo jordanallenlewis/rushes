@@ -105,7 +105,7 @@
   .sidebar.rail { width: var(--w-rail); }
   .head { flex: none; display: flex; align-items: center; height: var(--w-toolbar); padding: 0 var(--s-4); }
   .brand { display: inline-flex; align-items: center; gap: var(--s-4); color: var(--c-text); font-weight: 600; text-decoration: none; }
-  .beta { padding: 0 var(--s-3); border: 1px solid var(--c-line-strong); border-radius: 999px; color: var(--c-muted); font-size: var(--fs-micro); font-weight: 500; line-height: 16px; }
+  .beta { padding: 0 var(--s-3); border: 1px solid var(--c-line-strong); border-radius: var(--r-md); color: var(--c-muted); font-size: var(--fs-micro); font-weight: 500; line-height: 16px; }
   nav { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: var(--s-1); overflow-y: auto; overflow-x: hidden; }
   .grow { flex: 1; min-height: var(--s-5); }
   .row { position: relative; flex: none; display: flex; align-items: center; gap: var(--s-4); width: 100%; min-height: var(--h-sm); padding: 0 var(--s-4); border: 0; border-radius: var(--r-sm); background: transparent; color: var(--c-muted); font: inherit; text-align: left; text-decoration: none; cursor: pointer; }
