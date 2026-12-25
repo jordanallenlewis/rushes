@@ -81,6 +81,29 @@ def test_the_opening_line_is_not_told_when_it_is_private(tmp_path, capsys, monke
     assert edl["cold_open"]["text"] and edl["cold_open"]["text"] not in text and "something private" in text
 
 
+@pytest.mark.parametrize("private", [True, False], ids=["private", "nothing private"])
+def test_why_a_private_line_opens_the_video_is_not_told_either(tmp_path, capsys, monkeypatch, private):
+    """The reason names what makes the line strong, and that can be the number in it."""
+    ctx = open_ctx(tmp_path, **(ALL if private else {}))
+    path = ctx.w("salience.json")
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    for row in doc["sentences"]:
+        row["cues"] = ["number: 4711"]
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    told = Told(ctx, capsys, monkeypatch)
+    edl, _, _ = open_build(ctx)
+    assert "cold_open" in edl and ("4711" in told.text(edl)) is not private
+
+
+@pytest.mark.parametrize("private", [True, False], ids=["private", "nothing private"])
+def test_a_private_phrase_that_cannot_open_the_video_is_not_told(tmp_path, capsys, monkeypatch, private):
+    phrase = "the instrument works in orbit"  # it opens the edit already, so a warning says why not
+    ctx = open_ctx(tmp_path, **{**(ALL if private else {}), "cut.cold_open": phrase})
+    told = Told(ctx, capsys, monkeypatch)
+    text = told.text(open_build(ctx)[0])
+    assert "no cold open" in text and (phrase in text) is not private
+
+
 def test_a_sentence_the_scan_dropped_is_named_by_nothing_else(tmp_path):
     """It cannot be brought back, so no warning may say how, and none may say why else it is out."""
     ctx = _cut_ctx(tmp_path, TAKE, VOICE, 9.02)

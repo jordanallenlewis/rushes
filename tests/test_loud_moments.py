@@ -1024,3 +1024,126 @@ def test_a_filler_that_goes_with_a_no_is_named(tmp_path, monkeypatch):
     _, before, after = _before_and_after(tmp_path, monkeypatch, [], [1], count=spec, heard=[], loud=())
     assert before["kept_sentences"] == [0, 1, 2, 3] and after["kept_sentences"] == [0, 3]
     assert any(w.startswith("dropped sentence 2 ('So.')") and "keep: [2]" in w for w in after["warnings"])
+
+
+# ------------------------------------------------------------------------------------------------ nothing goes along
+KNOW = "The first thing you need to know is that."
+
+
+@pytest.mark.parametrize("loud", [((17.5, 34.0),), ()], ids=["over an engine", "in a quiet room"])
+def test_a_private_last_line_takes_no_finished_sentence_with_it(tmp_path, monkeypatch, loud):
+    """The voice runs on into the private line, so the full stop before it is no real pause. The scan dropped that line and
+    nothing else; the edit must not go back to an earlier ending because of it."""
+    last = _line(KNOW, 18.0)
+    count = [
+        *_line("We are ready now.", 1.0),
+        *_line("Here is the valve.", 8.0),
+        *last,
+        *_line("Call Bob again.", last[-1][2] + 0.1),
+    ]
+    _heard_everywhere(monkeypatch, [(a, b) for _, a, b in count])
+    ctx, _ = _with_made_up(tmp_path, monkeypatch, [], count=count, heard=count, loud=loud, **{"cut.end_complete_within_s": 15.0})
+    edl = build_edl(ctx, prohibit={3})
+    assert edl["kept_sentences"] == [0, 1, 2] and _played(edl, 18.0, last[-1][2]) == pytest.approx(last[-1][2] - 18.0, abs=0.05)
+    told = [w for w in edl["warnings"] if "restricted" not in w]  # why there is no editable timeline: it names the drop
+    assert not any("ending trimmed" in w or "sentence 3" in w or "Bob" in w for w in told)
+
+
+def test_a_no_to_the_intro_leaves_the_unfinished_sentence_after_it(tmp_path, monkeypatch):
+    """It was the only full stop in reach: without it the next sentence is no ending, but it is all the speech there is."""
+    intro = _line("Today we're here, and I'll show you what we do.", 1.0, 0.4, 0.35)
+    open_end = _line("And then we go up to the top of the", 8.0, 0.4, 0.35)
+    _heard_everywhere(monkeypatch, [(1.0, 13.0)])
+    _, before, after = _before_and_after(
+        tmp_path, monkeypatch, open_end, [0], count=intro, heard=[("", 1.0, 13.0)], loud=(), **{"cut.end_complete_within_s": 15.0}
+    )
+    assert [u["sid"] for u in before["unsure"]] == [0]
+    assert after["engine"] == "words" and after["kept_sentences"] == [1]
+    assert _played(after, 8.0, open_end[-1][2]) == pytest.approx(open_end[-1][2] - 8.0, abs=0.05)
+
+
+def test_a_no_does_not_let_the_last_word_go_as_a_leftover(tmp_path, monkeypatch):
+    """A lone word beside a line the cut took is left over, but not when it is the only one that plays."""
+    from rushes.artifacts import write_artifact
+
+    words = [*_line("Thanks for watching.", 16.0, 0.4, 0.35), ("Up.", 24.0, 24.4), *_line("Up we go again.", 28.0, 0.4, 0.35)]
+    ctx, _ = _with_made_up(tmp_path, monkeypatch, words, count=[], heard=[("", 24.0, 24.4)], loud=((14.0, 20.0),))
+    write_artifact(ctx.w("flags.json"), "flags", {"flags": {"2": ["retake"]}})
+    before = build_edl(ctx)
+    assert [u["sid"] for u in before["unsure"]] == [0] and before["kept_sentences"] == [0]  # beside other speech it goes
+    (tmp_path / "edits.json").write_text(json.dumps({"schema": "rushes.edits/2", "cut": [0]}), encoding="utf-8")
+    after = build_edl(ctx)
+    assert after["kept_sentences"] == [1] and _played(after, 24.0, 24.4) == pytest.approx(0.4, abs=0.05)
+
+
+def _all_the_way(duration, free=0.0):
+    """Made-up lines from start to end of a clip."""
+    out, t = [], free
+    while t + 1.6 < duration - free:
+        out += _said("Thanks for watching this.", round(t, 2), 0.36, 0.33)
+        t = out[-1][2] + 0.2
+    return out
+
+
+@pytest.mark.parametrize("by_words", [False, True], ids=["the line", "its words"])
+@pytest.mark.parametrize(("duration", "free"), [(16.0, 0.0), (40.0, 0.0), (18.0, 1.0)])
+def test_no_to_every_line_of_a_clip_that_is_loud_all_over_keeps_its_sound(tmp_path, monkeypatch, duration, free, by_words):
+    import soundfile as sf
+
+    from rushes.stages.captions import caption_stream
+
+    spec = _all_the_way(duration, free)
+    monkeypatch.setattr("rushes.stages.cut.speech_spans", lambda _path: [])
+    ctx = _cut_ctx(tmp_path, spec, [], duration)
+    sf.write(ctx.w("voice.wav"), _noise([(0.0, duration)], duration), RATE)
+    before = build_edl(ctx)
+    asked = [u["sid"] for u in before["unsure"]]
+    assert asked == [s["id"] for s in _sentences(ctx)]
+    refs = [f"word:main:{round(a * 1000)}-{round(b * 1000)}" for _, a, b in spec]
+    edits = {"schema": "rushes.edits/2", **({"cut_words": refs} if by_words else {"cut": asked})}
+    (tmp_path / "edits.json").write_text(json.dumps(edits), encoding="utf-8")
+    edl = build_edl(ctx)
+    assert edl["engine"] == "silence" and edl["runtime"] > 0.95 * duration
+    assert any("the sound under them stays" in w for w in edl["warnings"])
+    assert edl["kept_sentences"] == [] and all(not p["sids"] for p in edl["pieces"]) and "unsure" not in edl
+    words = json.loads(ctx.w("words.json").read_text(encoding="utf-8"))["words"]
+    assert caption_stream(words, edl, [])[0] == []  # the made-up words are gone all the same
+    assert sorted(r["sid"] for r in _pack(ctx, edl)["removed"] if "sid" in r) == asked
+
+
+def test_the_sound_that_is_kept_leaves_out_what_a_person_cut_for_itself(tmp_path, monkeypatch):
+    """A private line, and one the cut took, are not brought back by it."""
+    import soundfile as sf
+
+    from rushes.artifacts import write_artifact
+
+    spec = [*_all_the_way(16.0), *_said("Call Bob again now.", 16.5, 0.36, 0.33)]
+    monkeypatch.setattr("rushes.stages.cut.speech_spans", lambda _path: [])
+    ctx = _cut_ctx(tmp_path, spec, [], 18.5)
+    sf.write(ctx.w("voice.wav"), _noise([(0.0, 18.5)], 18.5), RATE)
+    ctx.profile.values.update({"scan.enabled": True, "scan.secrets": False, "scan.pii": False, "scan.words": ["bob"]})
+    write_artifact(ctx.w("flags.json"), "flags", {"flags": {"0": ["retake"]}})
+    sents = _sentences(ctx)
+    edits = {"schema": "rushes.edits/2", "cut": [s["id"] for s in sents[1:]]}
+    (tmp_path / "edits.json").write_text(json.dumps(edits), encoding="utf-8")
+    edl = build_edl(ctx)
+    assert edl["runtime"] > 10
+    for s in (sents[0], sents[-1]):
+        assert _played(edl, s["t0"], s["t1"]) == 0
+
+
+def test_a_no_that_leaves_only_a_hesitation_does_not_stop_the_run(tmp_path, monkeypatch):
+    """The cut takes "Uh." out as a filler, so nothing said is left."""
+    words = [*_said("Thanks for watching.", 16.0, 0.35, 0.3), ("Uh.", 20.0, 20.4)]
+    edits = {"schema": "rushes.edits/2", "cut": [0]}
+    _, edl = _with_made_up(tmp_path, monkeypatch, words, count=[], heard=[], edits=edits)
+    assert _played(edl, 16.0, 17.0) == 0 and _played(edl, 21.0, 33.0) > 11
+
+
+def test_a_doubted_hesitation_that_does_not_play_is_not_asked_about(tmp_path, monkeypatch):
+    """ "Did somebody say this?" about a sound the cut took out already."""
+    first = _said("Thanks for watching.", 15.0, 0.4, 0.3)
+    words = [*first, ("Uh.", 16.4, 16.7), *_said("Thanks for watching.", 20.0, 0.4, 0.3)]
+    ctx, edl = _with_made_up(tmp_path, monkeypatch, words)
+    assert _sentences(ctx)[4]["text"] == "Uh." and edl["trimmed_words"] == [6]  # its one word
+    assert [u["sid"] for u in edl["unsure"]] == [3, 5] and not any("3, 4" in w for w in edl["warnings"])

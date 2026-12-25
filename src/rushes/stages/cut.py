@@ -28,6 +28,8 @@ Invariants:
   Test: tests/test_loud_moments.py::test_a_sentence_a_person_takes_out_is_not_heard
 - A "no" to words nobody may have said changes nothing beside them.
   Test: tests/test_loud_moments.py::test_a_no_leaves_the_launch_and_everything_else_as_it_was
+- Neither that "no" nor the scan's own drop takes another sentence along. Test: tests/test_compared_with_main.py::test_no_sentence_that_played_before_is_missing
+- A "no" to every line does not leave an empty edit. Test: tests/test_loud_moments.py::test_no_to_every_line_of_a_clip_that_is_loud_all_over_keeps_its_sound
 - Privacy and damage win over a loud moment. Test: tests/test_loud_moments.py::test_nothing_next_to_a_private_sentence_comes_in
 - Reject a piece that keeps only part of a required sentence. Test: tests/test_cut.py::test_validator_rejects_partial_sentence
 """
@@ -85,6 +87,7 @@ from ..voice_activity import NOBODY, hinted, made_up, over_noise, speech_spans, 
 
 CUT_REPAIR = "Cut repair: "
 WORD_CUT = "word taken out: "
+LITTLE_LEFT = 0.25  # of the sound: with less left after a "no" to every line, the sound under those lines stays
 PAUSE_SLACK = 0.05  # s over the limit nobody hears: such a pause is not cut, and not reported when it stays
 PAUSE_NOTE = 0.15  # s over the limit that is a note in the review; a longer leftover is a silence the cut missed
 CUT_FLAGS = {"retake", "other_take", "filler", "editor", "fragment", "false_start", "tangent", "aside_to_editor", "scan"}
@@ -377,6 +380,10 @@ def add_loud_moments(
                 spanlib.insert(out, new | {"reason": loud_moments.WHY}, fps)
         rows += [{"src0": round(r0, 3), "src1": round(r1, 3), "why": why} for r0, r1, why in rest]
     return out, rows, notes
+
+
+def seconds(pieces: list[dict]) -> float:
+    return sum(p["src1"] - p["src0"] for p in pieces)
 
 
 def gone_spans(
@@ -1154,6 +1161,13 @@ class Quotes:
     def private(self, sid: int | None) -> bool:
         return sid is not None and sid in self.all_private()
 
+    def phrase(self, text: str) -> bool:
+        """Whether ``text`` is private by itself, or said in a private sentence."""
+        from .scan import private_sentences  # noqa: PLC0415
+
+        ids = cold_open.find_phrase(text, self.words, self.sents, set(self.by_id)) or []
+        return any(self.private(i) for i in ids) or bool(private_sentences(self.ctx, [{"id": 0, "text": text}]))
+
     def sentence(self, sid: int, last: int | None = None) -> str:
         """The sentence in quotation marks (``last``: only so many letters at its end)."""
         text = str(self.by_id[sid]["text"])
@@ -1811,6 +1825,8 @@ def lift_cold_open(
         str(ctx.p("cut.cold_open", "off")), by_id, words, sents, kept, at, total, length, salience, max_s
     )
     if ids is None:
+        if source == "phrase" and quotes is not None and quotes.phrase(str(ctx.p("cut.cold_open"))):
+            why = why.replace(str(ctx.p("cut.cold_open")), "(private)")
         if source == "auto":
             ctx.events.decided("cold open", why, chosen="off", rejected=["auto"], confidence=1.0)
         return pieces, None, {}, f"no cold open: {why}" if why else None
@@ -1886,7 +1902,9 @@ def _copy_in_front(
         return pieces, None, {}, f"no cold open: sentence {ids[0]} has no clean cut around it ({rej[0]})"
     out = place(copies + [dict(p) for p in pieces], out_fps)
     cold = cold_open.record(ids, why, source, sents, [p for p in out if p.get("cold_open")], out_fps)
-    text = "something private" if quotes is not None and any(quotes.private(quotes.of_word.get(i)) for i in own) else cold["text"]
+    text = cold["text"]
+    if quotes is not None and any(quotes.private(quotes.of_word.get(i)) for i in own):
+        text, why = "something private", "the reason is not written here: it may quote the line"
     decisions.record(ctx.work, {"id": cold["id"], "stage": "cut", "kind": "cold_open", "reason": why, "sids": ids, "text": text})
     ctx.events.decided("cold open", why, chosen=text, decision_id=cold["id"], rejected=["open on the first line"], confidence=1.0)
     keys = ("onset", "scene_start", "first_word_t0", "inpoint_clean", "inpoint_reason", "needs_fade_in")
@@ -2117,6 +2135,8 @@ def build_edl(
         cut |= set(extra_cut or ()) | selected
         for side, sid in frag.items():
             if sid is None or sid in (cut | prohibit) - keep_ids:  # it is out for another reason already
+                if side == "end" and sid is not None:
+                    cut.add(sid)  # and it is no ending: the recording breaks off in it
                 continue
             if side == "start":  # indeterminate: never dropped; edges_clean fails until keep says the first word is whole
                 warn_edges.append(
@@ -2144,24 +2164,32 @@ def build_edl(
                 f"dropped sentence {sid} (no_voice): {quotes.sentence(sid)} is the hint the speech recogniser was given, over "
                 f"something loud with no voice in it; keep it with edits.json keep: [{sid}]"
             )
+        spoken_out = set(cut)
         cut |= unsaid
-        out = cut | prohibit
         if eng == "words":  # never end mid-sentence when a complete sentence is in reach
-            trimmed = edgelib.incomplete_ending(
-                sents,
-                words,
-                within=float(ctx.p("cut.end_complete_within_s", 0)),
-                keep=keep_ids,
-                # one the scan dropped is out already: it is no ending, and no advice brings it back. A person's "no, nobody
-                # said this" leaves the ending where it was
-                cut=out - (turned_down - prohibit),
-                end_t=ing["duration"],
-                falls=falls,
-                pause=(lambda w: edgelib.pause_follows(env, w["t1"], floor)) if env is not None else None,
-            )
+
+            def open_end(gone: set[int]) -> set[int]:
+                return set(
+                    edgelib.incomplete_ending(
+                        sents,
+                        words,
+                        within=float(ctx.p("cut.end_complete_within_s", 0)),
+                        keep=keep_ids,
+                        cut=gone,
+                        end_t=ing["duration"],
+                        falls=falls,
+                        pause=(lambda w: edgelib.pause_follows(env, w["t1"], floor)) if env is not None else None,
+                    )
+                )
+
+            # Neither the scan's drops nor made-up words move the ending: looked for as if they played. A "no, nobody said
+            # this" takes no sentence along either: one goes only when it goes with that line in the edit and without it.
+            unfinished = open_end(spoken_out)
+            if turned_down:
+                unfinished &= open_end(spoken_out - turned_down)
             # a sentence with made-up words after it was no ending: the noise came over it
             noise = max((k for k, s in enumerate(sents) if s["id"] in unsaid - keep_ids), default=-1)
-            trimmed = [s["id"] for s in sents[noise + 1 :] if s["id"] in set(trimmed) - turned_down]
+            trimmed = [s["id"] for s in sents[noise + 1 :] if s["id"] in unfinished - turned_down - prohibit]
             if trimmed:
                 ending = quotes.sentence(trimmed[-1], last=40)
                 warn_edges.append(
@@ -2202,9 +2230,12 @@ def build_edl(
         left_over.clear()
         if eng == "words":
             lang = str(ctx.p("transcribe.language", "en"))
-            left_over.update(
-                single_words.reasons(words, sents, cut - (nobody_said - prohibit), keep_ids, E, lang, script=bool(script))
-            )
+            alone = lambda gone: single_words.reasons(words, sents, gone, keep_ids, E, lang, script=bool(script))  # noqa: E731
+            left_over.update(alone(cut - (nobody_said - prohibit)))
+            if nobody_said & cut and left_over:  # and only while something else plays
+                still = alone(cut)
+                for sid in left_over.keys() - still.keys():
+                    del left_over[sid]
             warn_edges += [
                 single_words.note(s["id"], quotes.sentence(s["id"]), left_over[s["id"]]) for s in sents if s["id"] in left_over
             ]
@@ -2252,12 +2283,16 @@ def build_edl(
         ended_by_hand, at_the_ends = False, set()
     excluded = prohibit if eng == "words" else prohibit | by_person
     drops = [(float(s["t0"]), float(s["t1"])) for s in every if s["id"] in excluded]
-    if eng == "words" and board is None and turned_down and sids <= cut:
+    not_said = unsaid | turned_down
+    if eng == "words" and board is None and not_said and sids <= cut:
         warn_edges.append("no sentence is left in the edit, so it is cut by its sound (silence engine)")
         eng, env, key_sids, nobody = "silence", None, set(), unsaid - by_person
         E["key_sids"] = key_sids
         drops = gone_spans(every, words, lambda i: quotes.of_word.get(i) not in nobody or i in asked_out)
-    frame_drops = [(math.floor(a * ing["fps"]) / ing["fps"], math.ceil(b * ing["fps"]) / ing["fps"]) for a, b in drops]
+    on_frames = lambda spans: [
+        (math.floor(a * ing["fps"]) / ing["fps"], math.ceil(b * ing["fps"]) / ing["fps"]) for a, b in spans
+    ]  # noqa: E731
+    frame_drops = on_frames(drops)
     joins = clip_joins(ing) if eng == "highlights" else []
     db = float(ctx.p("cut.silence_db", -35))
     sent_of = {i: s["id"] for s in sents for i in range(s["w0"], s["w1"] + 1)}
@@ -2286,7 +2321,8 @@ def build_edl(
     elif eng == "silence":
         pieces = silence_pieces(ctx.w("voice.wav"), ing["duration"], E, db)
         held: list[tuple[float, float]] = []
-        if turned_down:  # as in an edit by words, nothing loud beside a private sentence plays
+        emptied = False
+        if not_said:  # as in an edit by words, nothing loud beside a private sentence plays
             shy = [(float(s["t0"]), float(s["t1"])) for s in every if s["id"] in prohibit]
             held = [(p["src0"], p["src1"]) for p in pieces if any(near_private((p["src0"], p["src1"]), d) for d in shy)]
             pieces = [p for p in pieces if (p["src0"], p["src1"]) not in held]
@@ -2295,14 +2331,28 @@ def build_edl(
             ]
             if held and not pieces:  # the quiet around it is all that may play
                 pieces = privacy.without_spans([{"src0": 0.0, "src1": ing["duration"], "sids": []}], held)
-            left = privacy.without_spans(pieces, drops)
-            if not prohibit and sum(p["src1"] - p["src0"] for p in left) < loud_moments.LEAST_S:
-                pieces = []  # what they took out was all the sound there is
+            if not prohibit and seconds(privacy.without_spans(pieces, drops)) < loud_moments.LEAST_S:
+                pieces, emptied = [], bool(pieces)  # the lines that are out hold all the sound there is
         if not pieces and not held:  # a quiet take with no words: everything reads as silence; keep it rather than end empty
             pieces = [{"src0": 0.0, "src1": ing["duration"], "sids": [s["id"] for s in sents]}]
             warn_edges.append(
-                f"silence engine: nothing in the take is louder than cut.silence_db ({db:g} dB), so the whole take is "
+                "the sentences that are out hold all the sound there is, so the rest of the recording is kept"
+                if emptied
+                else f"silence engine: nothing in the take is louder than cut.silence_db ({db:g} dB), so the whole take is "
                 'kept; lower cut.silence_db, or set cut.engine = "highlights" to choose the best moments'
+            )
+        # They said that nobody said these lines, and with the sound under them next to nothing is left: the lines go, the
+        # sound stays. Never under a line with something private in it.
+        sound_only = not_said & (by_person | said_out.keys())
+        sound_only -= quotes.all_private() if sound_only else set()
+        if sound_only and seconds(privacy.without_spans(pieces, drops)) < LITTLE_LEFT * seconds(pieces):
+            nobody |= sound_only
+            asked_out -= {i for i in asked_out if quotes.of_word.get(i) in sound_only}
+            drops = gone_spans(every, words, lambda i: quotes.of_word.get(i) not in nobody or i in asked_out)
+            frame_drops = on_frames(drops)
+            warn_edges.append(
+                f"hardly anything would be left without the sentences you took out ({', '.join(map(str, sorted(sound_only)))}): "
+                "their words are gone, and the sound under them stays"
             )
     elif eng == "highlights":
         gone = [(float(s["t0"]), float(s["t1"])) for s in sents if s["id"] in on_damage - keep_ids]
@@ -2536,6 +2586,9 @@ def build_edl(
             current = set(transcript_hits(ctx, sents)) if cutting else set()
             if current != prohibit:
                 return build_edl(ctx, extra_cut, _degraded, _selector, current, extra_why)
+        if eng == "words" and board is None and not_said and not sids <= (extra_cut or set()):
+            # all that is left are hesitations, which the cut takes out: nothing said plays
+            return build_edl(ctx, set(sids), _degraded, _selector, prohibit, extra_why)
         raise StageFailed(
             "the edit is empty (everything was cut or shorter than one frame); check edits.json, [retakes] and the transcript",
             detail="The current cuts leave no video to play. Keep a longer section.",
@@ -2569,6 +2622,12 @@ def build_edl(
         elif not use_selector:
             # Each retry removes at least one whole sentence and preserves explicit keeps and scan drops.
             gone = {sid: f"{CUT_REPAIR}dropped sentence {sid}: {reason}" for sid, reason in conflicts if sid not in keep_ids}
+            if nobody_said:  # a lone "uh" beside a line nobody said stays, but not when the cut fails on its trim
+                plays = {sent_of[i] for i in sent_of.keys() - removed}
+                gone |= {
+                    sid: f"{CUT_REPAIR}dropped sentence {sid}: there is no clean cut around its only word"
+                    for sid in kept - plays - keep_ids
+                }
             if gone and kept - gone.keys():
                 said = "there is no clean cut around the words"
                 extra_why = {**(extra_why or {}), said: (extra_why or {}).get(said, set()) | gone.keys()}
@@ -2615,7 +2674,9 @@ def build_edl(
                 edge_info["tail_s"] = round(total - pieces[k]["out1"] + pieces[k]["src1"] - edge_info["last_word_t1"], 3)
             if any(b > edge_info["last_word_t1"] and pieces[-1]["src1"] <= a + 0.1 for a, b in spanlib.seconds(ed, "cut_spans")):
                 edge_info["override"] = True  # they took out what came after the last word: it ends there because they said so
-    unsure = [{"sid": sid, "why": why} for sid, why in doubted.items() if board is None and sid in kept - keep_ids]
+    # one whose words the cut took out (a lone "uh") does not play: nothing to ask about
+    heard_sids = {sent_of.get(i) for i in sent_of.keys() - removed} & (kept - keep_ids)
+    unsure = [{"sid": sid, "why": why} for sid, why in doubted.items() if board is None and sid in heard_sids]
     if unsure:
         say_unsure(ctx, sents, unsure)
         warn_edges += [
