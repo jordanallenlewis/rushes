@@ -31,6 +31,7 @@ describe('the words of a piece', () => {
     expect(out).toMatchObject([{ id: 'cut:3589f21b9f', stage: 'cut', fb: { words: { out: ['word:main:10800-11000'] } }, label: 'Take out “uh”' }]);
     expect(texts(cut(out))).toBe('We went home.');
     expect(setWords(out, [cut(out)[1]], false)).toEqual([]);
+    expect(setWords([], [cut()[1], cut()[3]], true)[0].label).toBe('Take out “uh”, “home”');
     const back = setWords([], [cut()[4]], false);
     expect(back[0]).toMatchObject({ fb: { words: { back: ['word:main:13020-13200'] } }, label: 'Put back “and”' });
     expect(setWords([], [cut()[4]], true)).toEqual([]);

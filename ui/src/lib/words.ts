@@ -54,7 +54,9 @@ export function wordsOf(pack: ReviewPack | null, d: { id: string; kind: string; 
   return mine.length ? all.slice(all.indexOf(mine[0]), all.indexOf(mine[mine.length - 1]) + 1) : [];
 }
 
-const quoted = (all: PackWord[], refs: string[]) => all.filter((w) => refs.includes(w.ref)).map((w) => w.text).join(' ').replace(/[,;:.]+$/, '');
+/** The words as they are said; words apart from each other in quotes of their own. */
+const quoted = (all: PackWord[], refs: string[]) =>
+  all.map((w) => (refs.includes(w.ref) ? w.text : '\n')).join(' ').split('\n').map((run) => run.trim().replace(/[,;:.]+$/, '')).filter(Boolean).join('”, “');
 const isWords = (part: string) => part.startsWith(TAKE) || part.startsWith(BACK);
 
 type Said = Partial<Record<'in' | 'out' | 'words', string>>;
