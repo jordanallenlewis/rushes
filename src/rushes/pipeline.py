@@ -2139,6 +2139,7 @@ def _run(
         serial=mode == "serial",
         on_state=on_state,
         rank=plan.rank if plan is not None else None,
+        background=[n for n in names if LAYERS.get(n) == "derived"],
         missing=lambda n, w: _missing_inputs(ctx, stages, n, w),
         thread_init=children.bind,
     )
