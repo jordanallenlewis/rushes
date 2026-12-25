@@ -198,3 +198,6 @@ def test_the_profile_puts_the_ending_on_the_last_sentence(ctx_factory, tmp_path)
     ctx = _stage_ctx(ctx_factory, x, words, **{"audio.chain": "voice", "audio.music": str(mine), "audio.music_start_s": 7.5})
     rep = _run_audio(ctx)
     assert rep["music_bed"]["start_s"] == 7.5 == rep["stages"]["music"]["start_s"] and not ctx.w("music_bed.wav").exists()
+
+    ctx = _stage_ctx(ctx_factory, x, words, **{"audio.chain": "voice", "audio.music": str(mine), "audio.music_start_s": -1.0})
+    assert _run_audio(ctx)["stages"]["music"].get("start_s", 0.0) == 0.0  # not set: from its beginning

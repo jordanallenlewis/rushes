@@ -450,6 +450,20 @@ def word_end_drops(
     return drops
 
 
+VOICE_OVER_DB = 25.0  # dB under the word: the voice is over
+
+
+def not_the_word(drops: list[dict], words: list, voice: np.ndarray) -> None:
+    """A fall at a join where the voice alone (its 10 ms levels, edit time) is already silent is the music's, a rest before
+    its last hit for one: no word ended there."""
+    for d in drops:
+        word = next((w for w in reversed(words) if w[0] < d["join_s"]), None)
+        k = round(d["join_s"] * 100)
+        said = voice[round(word[0] * 100) : k] if word else voice[:0]
+        if d["drop_db"] and len(said) > 4 and k <= len(voice) and said[-4:].max() < said.max() - VOICE_OVER_DB:
+            d["music_db"], d["drop_db"] = d["drop_db"], 0.0
+
+
 def source_levels(ctx: Ctx, pieces: list[dict]) -> Callable[[float, int], np.ndarray | None] | None:
     """``word_end_drops``' view of the unedited voice (work/voice.wav): edit time ``t`` -> the 10 ms levels of the
     ``n`` source frames from there, read through the piece that ends at or after ``t`` (past its end the source runs
@@ -533,6 +547,8 @@ def delivery_audio_gates(r: QARun, wav: Path, env: np.ndarray) -> None:
     joins = [p["out1"] for p in r.edl["pieces"][:-1] if not p.get("loud")]  # a loud moment fades out: no word ends there
     drops = word_end_drops(env[round(offset * 100) :], words, joins, source_levels(r.ctx, r.edl["pieces"]))
     if drops:
+        if (bus := r.ctx.w("voice_bus.wav")).exists():
+            not_the_word(drops, words, trimlib.envelope_file(bus, 0.01))
         r.info["word_end_drops"] = drops
         r.gates["word_endings"] = all(d["drop_db"] <= 15 for d in drops)
     sr = sf.info(wav).samplerate

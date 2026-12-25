@@ -54,6 +54,9 @@ timings, voice consistency is reported as not measured and a notice says that sp
 as 24 in a video at 30, has some pictures on screen twice as long. `qa` names each clip that moves and what to do about it. Rushes does
 not change your footage; a generated clip is played at a rate that fits instead.
 
+**A rest in the music is no clipped word** (`word_endings`). At a cut where the voice alone (`work/voice_bus.wav`) is
+already 25 dB under the word before it, a fall in the sound is the music's. It is noted as `music_db` and does not fail.
+
 **Music that disappears** (`info.music_silent`, a notice). The audio stage measures the music as it goes into the mix;
 `qa` names every stretch of more than 3 s in which it cannot be heard. The music's own ending (`audio.music_end`) and
 sections that get no music are left out.

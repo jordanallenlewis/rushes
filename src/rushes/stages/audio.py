@@ -503,8 +503,7 @@ def _voice(ctx: Ctx, A: dict, edit: Path, words: list[tuple[float, float]], edl:
         A = {**A, "music": str(track or "")}
     if dip := peak_dip(ctx, edl):
         A = {**A, "peak_dip": dip}
-    if start:
-        A = {**A, "music_start_s": start}
+    A = {**A, "music_start_s": start}  # never the profile's own value: -1 there means not set
     beds_fn, sound = soundrun.plan_beds(ctx, A, words, edl)
     lim = dict(
         min_crest=float(ctx.p("qa.min_crest", 9.0)),
