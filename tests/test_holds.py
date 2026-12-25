@@ -164,6 +164,45 @@ def test_a_start_on_the_scene_or_less_than_half_a_frame_before_it_is_not_held():
         assert holds.mark_holds([piece], 60.0, [4.0], faces((0.0, 3.99))) == [] and "hold" not in piece
 
 
+@ffmpeg_only
+@pytest.mark.parametrize(
+    ("rate", "fps"), [(60, 30), (50, 25), (60, 24), (24, 30), (25, 30), (60000 / 1001, 30000 / 1001), (30, 30)]
+)
+def test_no_frame_of_a_card_is_read_at_another_output_rate(tmp_path, rate, fps):
+    """What the decoder really shows, for pieces that start or end anywhere near the edge of a card. Its rate filter
+    rounds a half up; an odd frame of a 60 fps recording lies on a half at 30."""
+    from rushes.engines.matte import decode_range
+    from rushes.media import fps_rational
+
+    n = 150
+    y = np.repeat(np.arange(n, dtype=np.uint8) + 60, 32 * 32).tobytes()
+    clip = tmp_path / "count.mkv"
+    cmd = ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "gray", "-s", "32x32", "-r", str(fps_rational(rate))]
+    subprocess.run([*cmd, "-i", "-", "-c:v", "ffv1", str(clip)], input=y, check=True)
+    grey = lambda end, at: [int(f[16, 16, 0]) for f in decode_range(clip, 0, end, at, tail_clone=0)]  # noqa: E731
+    number = {code: i for i, code in enumerate(grey(n, rate))}
+    assert len(number) == n
+    of = [number[code] for code in grey(int(n / rate * fps), fps)]  # the recording's frame behind each output frame
+    seen = [{"t": t / 5, "box": [0.4, 0.1, 0.2, 0.3]} for t in range(35)]
+    leaks = []
+    for card in range(45, 57):  # the first frame of the person, or of the card at the end
+        t = round(card / rate, 4)  # as analysis.json keeps it
+        for step in range(-6, 13):
+            early, frames = step / 2 / rate, round(0.6 * fps)
+            for at_start in (True, False):
+                src0 = card / rate - early if at_start else card / rate + early - 0.6
+                piece = {"src0": round(src0, 4), "src1": round(src0 + 0.6, 4), "f0": 0, "f1": frames}
+                gone = [dict(s, box=None) if (s["t"] < t) == at_start else s for s in seen]
+                holds.mark_holds([piece], fps, [t], gone)
+                first = max(0, round(piece["src0"] * fps))
+                shows = [of[min(first + k, len(of) - 1)] for k in holds.donors(frames, piece.get("hold") or [])]
+                if any((s < card) == at_start for s in shows):
+                    leaks.append((card, at_start, step / 2))
+                held = sum(b - a for a, b in piece.get("hold") or [])
+                assert held <= max(0, early * fps) + 2, (card, at_start, step / 2)  # and no more is held than needed
+    assert not leaks, (len(leaks), leaks[:10])
+
+
 def test_split_holds_the_last_frame_before_and_the_first_after_at_the_start():
     assert holds.split(100, 10, [[3, 6]]) == [(0, 100, 3, False), (3, 102, 3, True), (6, 106, 4, False)]
     assert holds.split(100, 10, [[0, 4]]) == [(0, 104, 4, True), (4, 104, 6, False)]

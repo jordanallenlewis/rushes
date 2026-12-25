@@ -1,1 +1,1 @@
-A part that starts a few frames inside a title card no longer gets its cut-out and background blur from the card: they come from the picture of the person that is shown there.
+A part that starts a few frames inside a title card no longer gets its cut-out and background blur from the card: they come from the picture of the person that is shown there. The card itself no longer flashes up for a frame at the start or end of a part either, also when the video is made at another frame rate than the recording.

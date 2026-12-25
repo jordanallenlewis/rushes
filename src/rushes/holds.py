@@ -28,6 +28,7 @@ The cut keeps longer damage out of the pieces, so these are normally a few frame
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterable, Iterator, Sequence
 from typing import TypeVar
 
@@ -41,6 +42,7 @@ TRANSITION_ACTIVITY = 0.08  # mean luma change per sample over a whole second: a
 FACE_SHARE = 0.5  # a stretch shows the presenter when at least this share of its face samples has a face
 OWN_S = 0.05  # a presenter seen for less than this (a frame) is a sliver of a neighbouring shot, not the piece's own shot
 EARLY_S = 0.1  # a face sample shows a frame up to half of the 5 a second later: this close before a cut, maybe the next shot
+SCENE_S = 1e-4  # analysis.json keeps a scene's start to this
 EDGE_S = 0.001  # a scene cut this close to a piece edge is the edge itself; `piece_holds` says whether a frame shows it
 
 
@@ -55,9 +57,14 @@ def foreign_spans(
     scenes: Iterable[float],
     faces: Sequence[dict],
     activity: Sequence[dict] = (),
+    shown: tuple[float, float] | None = None,
 ) -> list[tuple[float, float, str]]:
-    """``(a, b, reason)`` source stretches of ``[src0, src1)`` that show another shot; empty without a face track."""
+    """``(a, b, reason)`` source stretches of ``[src0, src1)`` that show another shot; empty without a face track.
+    ``shown``: the wider stretch the piece's frames are read from (`shown_span`)."""
     scenes = list(scenes)
+    own0, own1 = src0, src1
+    if shown is not None:
+        src0, src1 = min(src0, shown[0]), max(src1, shown[1])
     cuts = interior_cuts(src0, src1, scenes)
     if not cuts or not faces:
         return []
@@ -86,21 +93,36 @@ def foreign_spans(
                 inside = [max(sure, key=lambda s: float(s["t"]))]
         share = sum(1 for s in inside if s.get("box")) / len(inside)
         kinds.append(None if share >= FACE_SHARE else "no presenter")
-    if sum(b - a for a, b, k in zip(bounds, bounds[1:], kinds) if k is None) < OWN_S:
+    if sum(max(0.0, min(b, own1) - max(a, own0)) for a, b, k in zip(bounds, bounds[1:], kinds) if k is None) < OWN_S:
         return []  # nothing of the presenter to hold
     return [(a, b, k) for (a, b), k in zip(zip(bounds, bounds[1:]), kinds) if k is not None]
+
+
+def shown_span(src0: float, frames: int, fps: float, offset: float = 0.0) -> tuple[float, float]:
+    """The source stretch the ``frames`` frames of a piece are read from: the render starts at the frame nearest to the
+    piece's start, and the decoder shows a picture from the output frame nearest to its time. So a cut less than half a
+    frame outside the piece can still be seen in it. A little wider than that: `piece_holds` counts the frames."""
+    first, more = max(0, round((src0 + offset) * fps)), EDGE_S + SCENE_S
+    return (first - 0.5) / fps - offset - more, (first + frames - 0.5) / fps - offset + more
 
 
 def piece_holds(
     src0: float, frames: int, fps: float, spans: Iterable[tuple[float, float, str]], offset: float = 0.0
 ) -> list[list[int]]:
     """Foreign source stretches -> merged ``[k0, k1)`` frame offsets inside a piece of ``frames`` frames, counted as the
-    render reads them: from the rush frame nearest to the piece's start (``offset``: rush time minus Take time)."""
+    render reads them: from the rush frame nearest to the piece's start (``offset``: rush time minus Take time).
+
+    The decoder's rate filter rounds a half up (`rushes.damage.near`; a 60 fps recording has one at every other frame of a
+    30 fps edit). A scene's stored time is rounded, so a half within that error counts as inside the stretch."""
+
+    def at(t: float, slack: float) -> int:
+        return math.floor((t + offset + slack) * fps + 0.5) - first
+
     first = max(0, round((src0 + offset) * fps))
     out: list[list[int]] = []
     for a, b, _why in spans:
-        k0 = 0 if a <= src0 else min(frames, max(0, round((a + offset) * fps) - first))
-        k1 = min(frames, max(0, round((b + offset) * fps) - first))
+        k0 = 0 if a <= src0 else min(frames, max(0, at(a, -SCENE_S)))
+        k1 = min(frames, max(0, at(b, SCENE_S)))
         if k1 <= k0:
             continue
         out.append([k0, k1])
@@ -183,7 +205,7 @@ def mark_holds(
     for i, p in enumerate(pieces):
         p.pop("hold", None)
         frames = int(p["f1"]) - int(p["f0"])
-        spans = [] if p.get("loud") else foreign_spans(float(p["src0"]), float(p["src1"]), scenes, faces, activity)
+        spans = _foreign(p, frames, fps, scenes, faces, activity, offset)
         bad = _damaged_offsets(p, fps, damaged, offset)
         hold = _merged([*piece_holds(float(p["src0"]), frames, fps, spans, offset), *bad], frames)
         if not hold:
@@ -200,6 +222,16 @@ def mark_holds(
             }
         )
     return decisions
+
+
+def _foreign(
+    p: dict, frames: int, fps: float, scenes: list[float], faces: Sequence[dict], activity: Sequence[dict], offset: float
+) -> list[tuple[float, float, str]]:
+    """`foreign_spans` of an EDL piece, over all the source its frames are read from; none for a loud moment."""
+    if p.get("loud"):
+        return []
+    src0, src1 = float(p["src0"]), float(p["src1"])
+    return foreign_spans(src0, src1, scenes, faces, activity, shown_span(src0, frames, fps, offset))
 
 
 def _damaged_offsets(p: dict, fps: float, damaged: Sequence[tuple[int, int]], offset: float) -> list[list[int]]:
@@ -222,13 +254,13 @@ def unheld_crossings(
     out: list[dict] = []
     for i, p in enumerate(pieces):
         frames = int(p["f1"]) - int(p["f0"])
-        shown = [] if p.get("loud") else foreign_spans(float(p["src0"]), float(p["src1"]), scenes, faces, activity)
-        want = piece_holds(float(p["src0"]), frames, fps, shown, offset)
+        want = piece_holds(float(p["src0"]), frames, fps, _foreign(p, frames, fps, scenes, faces, activity, offset), offset)
         want += _damaged_offsets(p, fps, damaged, offset)
         have = [(int(a), int(b)) for a, b in p.get("hold") or ()]
         loose = {k for k0, k1 in want for k in range(k0, k1) if not any(a <= k < b for a, b in have)}
         if loose:
-            cuts = interior_cuts(float(p["src0"]), float(p["src1"]), scenes)
+            a, b = shown_span(float(p["src0"]), frames, fps, offset)
+            cuts = interior_cuts(min(a, float(p["src0"])), max(b, float(p["src1"])), scenes)
             out.append({"piece": i, "cuts": [round(c, 3) for c in cuts], "frames": len(loose)})
     return out
 
