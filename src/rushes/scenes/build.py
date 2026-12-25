@@ -1083,8 +1083,8 @@ class Stage:
             half = len(far) // 2  # the first one waits in the first half of its way, the others in the second
             part = range(1, half) if k == 0 else range(half, len(far) - 1)
             near = [i for i in part if 0.8 * size < far[i] < 3.0 * size] or [half - 1 if k == 0 else half]
-            deep = {i: min(3.0, sea.room(*S.from_map(p.extra, self.w, self.h, *legs[leg][i]))) for i in near}
-            i = max(near, key=lambda i, deep=deep, far=far: deep[i] - 0.5 * far[i] / size)
+            deep = {i: min(2.2, sea.room(*S.from_map(p.extra, self.w, self.h, *legs[leg][i]))) for i in near}
+            i = max(near, key=lambda i, deep=deep, far=far: deep[i] - 0.9 * far[i] / size)
             out.append((leg, i, (float(legs[leg][i][0]), float(legs[leg][i][1]))))
         return out
 
@@ -1184,10 +1184,10 @@ class Stage:
         at = p.extra["full"]
         half = (box_[3] - box_[1]) / 2  # round ends: the distance to the line through the middle of the text
         mid = np.clip(at[:, 0], box_[0] + half, max(box_[0] + half, box_[2] - half))
-        far = np.hypot(at[:, 0] - mid, at[:, 1] - (box_[1] + box_[3]) / 2) - half
+        far = np.hypot(at[:, 0] - mid, at[:, 1] - (box_[1] + box_[3]) / 2) - 0.75 * half
         u = np.clip(far / wide, 0, 1)
-        u = np.where(u < 0.3, 0, u)  # no crumbs
-        return u * (2 - u)
+        u = np.where(u < 0.2, 0, u)  # no crumbs
+        return u
 
     def names(self, p: Pic, size: float) -> list[tuple[float, float, Box]]:
         """Where the names of a map stand, chosen together: left, baseline and box for each place in the order it is said.
