@@ -112,3 +112,11 @@ def test_only_lines_nobody_said_are_left_out(text, voice, stays):
     spans = [voice] if voice else [(0.0, 1.8), (9.0, 14.0)]
     assert " ".join(w["w"] for w in spoken(words, spans)) == stays
     assert spoken(words, None) == words
+
+
+def test_a_line_too_quiet_for_the_detector_stays_when_the_aligner_found_it():
+    words = [
+        {"w": w, "t0": k * 0.4, "t1": k * 0.4 + 0.3, "aligned": k != 1} for k, w in enumerate("There are other places.".split())
+    ]
+    assert spoken(words, [(20.0, 22.0)]) == words
+    assert spoken([w | {"aligned": False} for w in words], [(20.0, 22.0)]) == []

@@ -68,7 +68,8 @@ def near(words: list[dict], spans: list[tuple[float, float]] | None, pad: float 
 
 def spoken(words: list[dict], spans: list[tuple[float, float]] | None) -> list[dict]:
     """``words`` without what a recogniser made up where nobody speaks. That is a line of its own ("Look at that."). One or
-    two words in a sentence that goes on in the voice were said: their times are off, as they often are after a pause."""
+    two words in a sentence that goes on in the voice were said: their times are off, as they often are after a pause. So was
+    a line in which the aligner found the letters of most words: the voice was only too quiet for the detector."""
     if spans is None:
         return words
     there = {id(w) for w in near(words, spans)}
@@ -81,7 +82,8 @@ def spoken(words: list[dict], spans: list[tuple[float, float]] | None) -> list[d
             n += 1
         run = words[k:n]
         goes_on = (k > 0 and not ends(words[k - 1])) or (n < len(words) and not ends(run[-1]))
-        if id(run[0]) in there or (len(run) <= 2 and goes_on):
+        found = sum(bool(w.get("aligned")) for w in run) > len(run) / 2
+        if id(run[0]) in there or found or (len(run) <= 2 and goes_on):
             out += run
         k = n
     return out

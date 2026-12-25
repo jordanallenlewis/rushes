@@ -122,7 +122,8 @@ def test_alignment_guard_takes_the_batched_frame_list():
 
 
 def test_a_short_rest_of_a_recording_gets_no_more_text_than_fits_in_it():
-    """0.9 s of a cut-off word cost 48 s of guessing, up to 448 tokens each; a whole window is decoded as before."""
+    """0.9 s of a cut-off word cost 48 s of guessing, up to 448 tokens each. A guess that runs on is not taken; a whole
+    window, and another language, whose letters can need several tokens each, are decoded as before."""
     import dataclasses
 
     @dataclasses.dataclass
@@ -131,27 +132,40 @@ def test_a_short_rest_of_a_recording_gets_no_more_text_than_fits_in_it():
         best_of: int = 5
         temperatures: tuple = (0.0, 0.2, 0.4, 0.6, 0.8, 1.0)
 
-    asked, guesses = [], []
+    asked, lengths = [], []
 
     class Base:
         def encode(self, features):
             return features.shape
 
         def generate_with_fallback(self, encoder_output, prompt, tokenizer, options):
-            asked.append((options.max_new_tokens, options.best_of))
-            guesses.append(options.temperatures)
+            asked.append((options.max_new_tokens, options.best_of, len(options.temperatures)))
+            n = min(lengths.pop(0) if lengths else 5, options.max_new_tokens or 448)
+            return types.SimpleNamespace(no_speech_prob=0.0, sequences_ids=[[1] * n]), -0.5, options.temperatures[0], 1.0
 
     model = asr._aligned_model_class(Base)()
-    for frames in (0, 90, 999, 1000, 3000):
+    english, hindi = types.SimpleNamespace(language_code="en"), types.SimpleNamespace(language_code="hi")
+
+    def ask(frames, tokenizer=english, options=None):
         features = np.zeros((80, 3000), "float32")
         features[3:, :frames] = 0.5
         assert model.encode(features) == (80, 3000)
-        model.generate_with_fallback(None, [], None, Options())
-    assert guesses[0] == (0.0, 0.4, 0.8) and len(guesses[-1]) == 6
-    assert asked == [(24, 1), (35, 1), (144, 1), (None, 5), (None, 5)]
-    model.encode(np.zeros((80, 3000), "float32"))
-    model.generate_with_fallback(None, [], None, Options(max_new_tokens=5))
-    assert asked[-1] == (5, 5)
+        asked.clear()
+        return model.generate_with_fallback(None, [], tokenizer, options or Options())
+
+    for frames, limit in ((0, 24), (90, 35), (999, 144)):
+        assert len(ask(frames)[0].sequences_ids[0]) == 5 and asked == [(limit, 1, 3)]
+    for frames, tokenizer in ((1000, english), (3000, english), (90, hindi)):
+        ask(frames, tokenizer)
+        assert asked == [(None, 5, 6)]
+    ask(90, options=Options(max_new_tokens=5))
+    assert asked == [(5, 5, 6)]
+    lengths[:] = [448, 9]
+    got = ask(90)
+    assert len(got[0].sequences_ids[0]) == 9 and got[2] == 0.4 and len(asked) == 2
+    lengths[:] = [448, 448, 448]
+    result, logprob, _, _ = ask(90)
+    assert result.no_speech_prob == 1.0 and logprob < -1.0 and len(asked) == 3  # upstream leaves such a window out
 
 
 def test_empty_vad_retries_sequentially(monkeypatch, tmp_path):

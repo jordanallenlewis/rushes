@@ -181,7 +181,9 @@ def transcript(path: Path) -> dict | None:
             return None
         if not all(isinstance(g, dict) and g.get("speech_s") is not None for g in heard["gaps"]):
             return None
-        rows += [(heard["gaps"], ()), (heard.get("words", []), ("w",))]
+        if not isinstance(heard.get("left", []), list):
+            return None
+        rows += [(heard["gaps"], ()), *((heard.get(k, []), ("w",)) for k in ("words", "left"))]
     pairs = doc.get("unclear") or []
     if not isinstance(pairs, list) or not all(isinstance(p, list) and len(p) == 2 for p in pairs):
         return None
@@ -210,11 +212,28 @@ def _looked(ctx: Ctx) -> list[tuple[Path, float, float | None]]:
 def _placed(doc: dict, by: float, end: float | None) -> dict:
     """What was heard in one recording, on the take's clock. A last word never runs into the next clip."""
     heard = doc["heard"]
-    out = {k: moved(rows, by) for k, rows in (("words", heard.get("words", doc["words"])), ("gaps", heard["gaps"]))}
-    for row in [*out["words"], *out["gaps"]]:
+    lists = {"words": heard.get("words", doc["words"]), "gaps": heard["gaps"], "left": heard.get("left", [])}
+    out = {k: moved(rows, by) for k, rows in lists.items()}
+    for row in (row for rows in out.values() for row in rows):
         for k in ("t0", "t1"):
             row[k] = max(0.0, row[k] if end is None else min(row[k], end))
     return {**out, "record": heard["record"], "ran": heard["ran"]}
+
+
+# what is heard in a recording without a sound track
+SILENT: dict = {"words": [], "heard": {"gaps": [], "record": {}, "ran": {}}}
+
+
+def _heard(own: Path, key: str) -> dict | None:
+    """The kept transcript the full edit can take, or None: not listened to, damaged, or too little voice in it."""
+    doc = transcript(own / f"words-{key}.json")
+    if doc is not None and "heard" in doc:
+        return doc
+    try:
+        about = json.loads(read_text_shared(own / "file.json"))
+    except (OSError, ValueError):
+        return None
+    return SILENT if isinstance(about, dict) and about.get("sound") is False else None
 
 
 def kept(ctx: Ctx, wav16: Path, key: str, listen: Callable[[float, float | None], dict]) -> dict | None:
@@ -226,22 +245,25 @@ def kept(ctx: Ctx, wav16: Path, key: str, listen: Callable[[float, float | None]
     starts: list[float] = []
     by = 0.0  # each clip moves the ones after it
     for own, at, end in rows:
-        doc = transcript(own / f"words-{key}.json")
+        doc = _heard(own, key)
         got = None
-        if doc is not None and "heard" in doc:  # else not listened to, or too little voice in it for the storyboard
+        if doc is SILENT:
+            got = 0.0
+        elif doc is not None:  # else not listened to, or too little voice in it for the storyboard
             got = shift_of(wav16, own / "voice16.wav", at + by, None if end is None else end + by)
         by += got or 0.0
         starts.append(max(0.0, at + by))
         found.append(None if got is None or doc is None else _placed(doc, at + by, None if end is None else end + by))
-    if not any(found):
-        return None
-    out: dict[str, Any] = {"words": [], "gaps": [], "record": {}, "ran": {}, "again": []}
+    if not any(one and one["words"] for one in found):
+        return None  # a take in which the storyboard heard nobody is listened to as if there were none
+    out: dict[str, Any] = {"words": [], "gaps": [], "left": [], "record": {}, "ran": {}, "again": []}
     for n, (one, start) in enumerate(zip(found, starts)):
         if one is None:
             out["again"].append(n)
             one = listen(start, starts[n + 1] if n + 1 < len(starts) else None)
         out["words"] += one["words"]
         out["gaps"] += one["gaps"]
+        out["left"] += one["left"]
         out["record"], out["ran"] = one["record"] or out["record"], one["ran"] or out["ran"]
     return out
 
@@ -268,11 +290,11 @@ def said(words: list[dict]) -> str:
 def kept_said(ctx: Ctx, key: str) -> str | None:
     """``said`` of the transcript the storyboard kept for these settings, or None when it kept none. A clip it has no
     transcript of makes it another one."""
-    docs = [transcript(own / f"words-{key}.json") for own, _, _ in _looked(ctx)]
-    if not any(doc is not None and "heard" in doc for doc in docs):
+    docs = [_heard(own, key) for own, _, _ in _looked(ctx)]
+    if not any(doc["heard"].get("words", doc["words"]) for doc in docs if doc):
         return None
-    if any(doc is None or "heard" not in doc for doc in docs):
-        return vhash([said(doc["words"]) if doc else None for doc in docs])[:12]
+    if None in docs:
+        return vhash([said(doc["heard"].get("words", doc["words"])) if doc else None for doc in docs])[:12]
     return said([w for doc in docs if doc for w in doc["heard"].get("words", doc["words"])])
 
 

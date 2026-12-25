@@ -263,16 +263,43 @@ def test_no_words_without_a_voice_in_the_edit_either(take):
     _look(ctx)
     both, record = _edit(ctx, _voice(6, 1))
     assert record["from"] == "storyboard" and [w["w"] for w in both] == SAID[4:]
-    said["voice"] = []
+    said |= {"voice": [], "speech": []}
     notices = []
     ctx.events.notice = lambda kind, msg, **k: notices.append(msg)
-    assert _edit(ctx, _voice(6, 9))[0] == [] and "Nobody was heard speaking" in notices[0]
+    words, record = _edit(ctx, _voice(6, 9))
+    assert words == [] and " ".join(w["w"] for w in record["no_voice"]) == " ".join(SAID)
+    assert notices[0].startswith('Left out because nobody was heard speaking there: "The bridge was') and "at 0:00" in notices[0]
+    assert "Nobody was heard speaking" in notices[1]
+
+
+def test_what_was_left_out_is_told_from_the_storyboards_transcript_too(take):
+    ctx, _, said = take
+    said |= {"voice": [(2.05, 5.6)], "speech": [(1.7, 4.3)]}
+    _record(ctx, a=_voice(6, 1))
+    _look(ctx)
+    _, record = _edit(ctx, _voice(6, 1))
+    assert record["from"] == "storyboard" and [w["w"] for w in record["no_voice"]] == SAID[:4]
+
+
+def test_a_take_the_storyboard_heard_nobody_in_is_listened_to(take):
+    """Somebody sings, and the voice detector does not know it: the edit listens as it does without a storyboard."""
+    ctx, asked, said = take
+    said |= {"voice": []}
+    _record(ctx, a=_voice(6, 1))
+    _look(ctx)
+    assert not asked
+    _, record = _edit(ctx, _voice(6, 1))
+    assert asked and "from" not in record and record["no_voice"]
 
 
 def test_a_word_the_recogniser_repeats_in_no_time_is_not_heard_twice():
     row = [("and", 1.0, 1.2), ("The,", 1.3, 1.4), ("the,", 1.4, 1.5), ("the,", 1.5, 1.5), ("the.", 1.5, 1.5), ("end", 1.5, 1.5)]
     words = [{"w": w, "t0": a, "t1": b} for w, a, b in row]
-    assert [w["w"] for w in T._with_a_voice(words, None)] == ["and", "The,", "the,", "end"]
+    assert [w["w"] for w in T._in_time(words[:-1], 2.0)] == ["and", "The,", "the,"]
+    late = [{"w": w, "t0": 2.1, "t1": 2.2} for w in ("a", "little")]
+    once = [{"w": w, "t0": 1.9, "t1": 1.9} for w in ("um", "like", "a")]
+    two = [{"w": w, "t0": 1.7, "t1": 1.7} for w in ("we", "do")]
+    assert T._in_time([*two, *once, *late], 2.0) == two
 
 
 WORD = {"w": "a", "t0": 0.1, "t1": 0.2}
@@ -375,6 +402,54 @@ def test_an_approved_storyboard_with_the_same_words_changes_nothing(take):
     _look(ctx)
     _approve(ctx, "person")
     assert _key(ctx) == first
+
+
+def test_a_clip_without_a_transcript_is_no_reason_to_make_the_edit_again(take, monkeypatch):
+    ctx, _, _ = take
+    a, b = _voice(6, 1), _voice(5, 2)
+    clips = _clips(ctx, a, b)
+    little = lambda wav: [(0.4, 1.6)] if sf.info(wav).frames == 5 * RATE else [(0.4, 4.4)]  # noqa: E731
+    monkeypatch.setattr("rushes.voice_activity.speech_spans", little)
+    monkeypatch.setattr("rushes.transcript_fit.speech_spans", little)
+    _look(ctx)
+    _, record = _edit(ctx, np.concatenate([a, b]), clips=clips)
+    first = _key(ctx)
+    assert record["listened_to"] == ["b.wav"]
+    _approve(ctx, "person")
+    assert _key(ctx) == first
+
+
+def test_a_clip_without_a_sound_track_is_not_listened_to(take):
+    ctx, asked, _ = take
+    a, c = _voice(6, 1), _voice(6, 3)
+    clips = _clips(ctx, a, 0 * _voice(5, 2), c)
+    _look(ctx)
+    own = hearing.folder(ctx.take / "b.wav", ctx.take, ctx.take / "_rushes" / "hashes.json")
+    (own / "file.json").write_text(json.dumps({"kind": "video", "sound": False}))
+    for p in own.glob("w*"):
+        p.unlink()
+    (own / "voice16.wav").unlink()
+    asked.clear()
+    words, record = _edit(ctx, np.concatenate([a, np.zeros(5 * RATE, "float32"), c]), clips=clips)
+    assert not asked and "listened_to" not in record and len(words) == 2 * len(SAID)
+
+
+def test_an_older_or_damaged_record_never_stops_the_key(take):
+    ctx, _, _ = take
+    voice = _voice(6, 1)
+    _record(ctx, a=voice)
+    _edit(ctx, voice)
+    path = ctx.w("transcribe.json")
+    whole = json.loads(path.read_text())
+    path.write_text(json.dumps({k: v for k, v in whole.items() if k != "said"}))  # made before it was kept
+    first = _key(ctx)
+    _look(ctx)
+    _approve(ctx, "person")
+    assert _key(ctx) == first
+    for bad in ("", "[]", "{}", json.dumps(whole)[:200], "null"):
+        path.write_text(bad)
+        _key(ctx)
+    assert _edit(ctx, voice)[1]["from"] == "storyboard"
 
 
 def test_a_transcript_from_the_storyboard_keeps_its_key_when_the_light_read_goes(take):

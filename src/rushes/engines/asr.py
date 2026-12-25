@@ -32,6 +32,7 @@ import importlib.util
 import math
 import os
 import sys
+import types
 from collections.abc import Iterator
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -355,10 +356,19 @@ def _aligned_model_class(base: type) -> type:
             return super().encode(features, *args, **kwargs)
 
         def generate_with_fallback(self, encoder_output, prompt, tokenizer, options):
-            if self.window_s < SHORT_WINDOW_S and options.max_new_tokens is None:
-                fits = TOKENS_AT_LEAST + math.ceil(TOKENS_PER_S * self.window_s)
-                options = dataclasses.replace(options, max_new_tokens=fits, best_of=1, temperatures=options.temperatures[::2])
-            return super().generate_with_fallback(encoder_output, prompt, tokenizer, options)
+            # tokens in a second of speech: counted for English only, other scripts need several for one letter
+            if self.window_s >= SHORT_WINDOW_S or options.max_new_tokens is not None or tokenizer.language_code != "en":
+                return super().generate_with_fallback(encoder_output, prompt, tokenizer, options)
+            fits = TOKENS_AT_LEAST + math.ceil(TOKENS_PER_S * self.window_s)
+            guesses = list(options.temperatures[::2])
+            while guesses:
+                few = dataclasses.replace(options, max_new_tokens=fits, best_of=1, temperatures=guesses)
+                got = super().generate_with_fallback(encoder_output, prompt, tokenizer, few)
+                if len(got[0].sequences_ids[0]) < fits:
+                    return got
+                guesses = [t for t in guesses if t > got[2]]
+            # every guess ran on without an end: there is no such text, and the window counts as one without speech
+            return types.SimpleNamespace(no_speech_prob=1.0, sequences_ids=[[]], scores=[0.0]), -math.inf, 0.0, 0.0
 
         def find_alignment(self, tokenizer, text_tokens, encoder_output, num_frames, *args, **kwargs):
             if isinstance(num_frames, (list, tuple)):  # the batched pipeline: one frame count per clip in the batch

@@ -20,6 +20,7 @@ import subprocess
 import sys
 import threading
 import warnings
+from collections import Counter
 from collections.abc import Callable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from functools import partial
@@ -35,7 +36,7 @@ from ..pipeline import Ctx, StageFailed, stage
 from ..storyboard import pins
 from ..timeline import video_offset_s
 from ..trims import UNALIGNED_TOLD, is_filler, norm
-from ..util import jload, log, run, vhash, which
+from ..util import jload, log, mmss, run, vhash, which
 from ..vocab import shown_names, unique
 
 if TYPE_CHECKING:
@@ -281,10 +282,15 @@ def _storyboard_said(ctx: Ctx, engine: str, blocked: bool) -> str | None:
     """What the storyboard heard, for the key: when this transcript was taken from it, and when somebody approved a
     storyboard that heard other words than the run had by itself. The words that were approved are then the run's."""
     path = ctx.w("transcribe.json")
-    record = read_artifact(path, "transcribe") if path.is_file() else {}
+    record: dict = {}
+    with contextlib.suppress(RushesError, OSError, ValueError):  # a damaged one: the step writes it anew
+        got = read_artifact(path, "transcribe") if path.is_file() else {}
+        record = got if isinstance(got, dict) else {}
+    if record and "said" not in record:
+        return None  # made before this was kept: nothing says that the words were others
     if pins.approved_by_somebody(ctx):
         theirs = hearing.kept_said(ctx, hear_key(ctx, engine, _amode_now(ctx, blocked)))
-        if theirs is not None and theirs != record.get("said"):
+        if theirs is not None and theirs not in (record.get("said"), record.get("board_said")):
             return theirs
     return record.get("said") if record.get("from") == "storyboard" else None
 
@@ -839,16 +845,13 @@ def hear_key(ctx: Ctx, engine: str, amode: str) -> str:
 
 
 def hear(ctx: Ctx, wav16: Path, engine: str, amode: str, *, local: bool = False) -> dict:
-    """Listen to one sound: ``{words, gaps, record, ran}``. The storyboard and the full edit both listen with this, so
+    """Listen to one sound: ``{words, gaps, left, record, ran}``. The storyboard and the full edit both listen with this, so
     both have the same words. ``gaps``: speech that was not understood (``t0``, ``t1``, ``speech_s``). ``local``: on this
     computer only, not on a worker. Words are never taken from sound in which nobody speaks: a recogniser makes them up
-    there (engines, wind, music)."""
+    there (engines, wind, music); ``left`` are the words left out for this."""
     from ..engines.asr import kept_loaded  # noqa: PLC0415
 
     spans = voice_activity.speech_spans(wav16) if wav16.is_file() else None
-    if spans == []:
-        log("transcribe: nobody speaks in this sound, so there are no words to read")
-        return {"words": [], "gaps": [], "record": {}, "ran": {}}
     with kept_loaded(), _Letters(wav16) if amode == "ctc" and wav16.is_file() else contextlib.nullcontext() as letters:
         return _hear(ctx, wav16, engine, amode, local, spans, letters)
 
@@ -883,25 +886,38 @@ def _hear(
     words.sort(key=lambda w: w["t0"])  # the recogniser's order; alignment keeps it (never re-sorted after)
     if engine != "whisper.cpp":  # whisper.cpp has already joined its raw tokens, including DTW times
         words = join_words(words)
-    words = _with_a_voice(words, spans)
+    if wav16.is_file():
+        import soundfile as sf  # noqa: PLC0415
+
+        words = _in_time(words, sf.info(wav16).duration)
     if amode == "ctc" and words:
         words = align_ctc(ctx, wav16, words, *([partial(letters.part, 0)] if letters else []))
-    gaps: list[dict] = []
+    said = voice_activity.spoken(words, spans)  # after the aligner, which hears a voice too quiet for the detector
+    left = [{k: w[k] for k in ("w", "t0", "t1")} for w in _told_left_out(words, said, "nobody was heard speaking there")]
+    words, gaps = said, []
     if wav16.is_file():
         words, gaps = _check_transcript(ctx, wav16, words, engine, amode == "ctc", vocabulary, TRIES, local, spans, letters)
-    return {"words": words, "gaps": gaps, "record": record, "ran": ran}
+    return {"words": words, "gaps": gaps, "left": left, "record": record, "ran": ran}
 
 
-def _with_a_voice(words: list[dict], spans: list[tuple[float, float]] | None) -> list[dict]:
-    """``words`` without those the recogniser made up; the log names them: where nobody speaks, and one word again and again
-    in no time at all, which it writes at a cut-off end ("the, the, the")."""
-    again = {id(b) for a, b in zip(words, words[1:]) if b["t1"] <= b["t0"] and norm(a["w"]) == norm(b["w"])}
-    kept = [w for w in voice_activity.spoken(words, spans) if id(w) not in again]
-    if len(kept) < len(words):
-        there = {id(w) for w in kept}
-        gone = [w for w in words if id(w) not in there]
+def _told_left_out(words: list[dict], kept: list[dict], why: str) -> list[dict]:
+    """What ``kept`` has not of ``words``, in the log too."""
+    there = {id(w) for w in kept}
+    gone = [w for w in words if id(w) not in there]
+    if gone:
         said = ", ".join(f"'{w['w']}' at {w['t0']:.2f}s" for w in gone[:8]) + (" ..." if len(gone) > 8 else "")
-        log(f"transcribe: {len(gone)} words left out because nobody says them there: {said}")
+        log(f"transcribe: {len(gone)} words left out because {why}: {said}")
+    return gone
+
+
+def _in_time(words: list[dict], end: float) -> list[dict]:
+    """``words`` without those nobody can have said: after the ``end`` of the sound, three and more in one instant, and one
+    word again in no time at all. A recogniser writes them at a cut-off end ("the, the, the")."""
+    at_once = Counter(w["t0"] for w in words if w["t1"] <= w["t0"])
+    again = {id(b) for a, b in zip(words, words[1:]) if b["t1"] <= b["t0"] and norm(a["w"]) == norm(b["w"])}
+    late = {id(w) for w in words if w["t0"] >= end or (w["t1"] <= w["t0"] and at_once[w["t0"]] >= 3)}
+    kept = [w for w in words if id(w) not in again | late]
+    _told_left_out(words, kept, "nobody can say them in that time")
     return kept
 
 
@@ -916,7 +932,7 @@ def _hear_from(ctx: Ctx, wav16: Path, engine: str, amode: str, start: float, end
         x, rate = sf.read(str(wav16), start=round(start * 16000), stop=None if end is None else round(end * 16000), dtype="int16")
         sf.write(clip, x, rate)
         got = hear(ctx, clip, engine, amode)
-    return got | {k: hearing.moved(got[k], start) for k in ("words", "gaps")}
+    return got | {k: hearing.moved(got[k], start) for k in ("words", "gaps", "left")}
 
 
 def _voice_seconds(ctx: Ctx) -> float | None:
@@ -1068,12 +1084,17 @@ def transcribe(ctx: Ctx) -> None:
             got = hear(ctx, wav16, eng, amode)
         else:
             log("transcribe: this is the sound the storyboard was made from; its transcript is used")
-            from_board = {"from": "storyboard"}
+            from_board = {"from": "storyboard", "board_said": hearing.kept_said(ctx, hear_key(ctx, eng, amode))}
             if got["again"]:  # clips it kept no transcript of
                 from_board["listened_to"] = names = [hearing.sources(ctx)[n][0].name for n in got["again"]]
                 log(f"transcribe: listened to {', '.join(names)} here")
         words, gaps, language_record, ran = got["words"], got["gaps"], got["record"], got["ran"]
         from_board["said"] = hearing.said(words)
+        if got.get("left"):
+            from_board["no_voice"] = got["left"]
+            line = " ".join(w["w"] for w in got["left"][:12]) + (" ..." if len(got["left"]) > 12 else "")
+            message = f'Left out because nobody was heard speaking there: "{line}" at {mmss(got["left"][0]["t0"])}.'
+            ctx.events.notice("notice", message)
         if not words:
             ctx.events.notice("notice", "Nobody was heard speaking in the recording, so there are no words to read.")
         board = hearing.shown(ctx)
