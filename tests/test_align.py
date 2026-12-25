@@ -205,6 +205,20 @@ def test_srt_and_vtt_sidecars_are_not_exact_times(ctx_factory, tmp_path):
     assert mode == "none" and why != "not needed"
 
 
+def test_estimated_word_times_are_told_as_such(ctx_factory, capsys):
+    """A generated voice (its script comes as an .srt) without the aligner: one plain line says what suffers."""
+    from rushes.stages.transcribe import align_mode
+
+    want = {"transcribe.language": "en", "transcribe.align": "auto", "cut.fillers": "remove"}
+    assert align_mode(ctx_factory(**want), "sidecar", exact=False)[0] == "none"
+    told = capsys.readouterr()
+    text = told.out + told.err
+    assert text.count("word times are only estimated") == 1 and "false-start cuts stay in" not in text
+    assert align_mode(ctx_factory(**want), "whisper.cpp")[0] == "none"
+    told = capsys.readouterr()
+    assert "word times are only estimated" not in told.out + told.err  # a recogniser heard these words
+
+
 def test_transcribe_marks_srt_sidecar_timing_asr(ctx_factory, monkeypatch):
     from rushes.artifacts import read_artifact
     from rushes.stages import transcribe as tr
