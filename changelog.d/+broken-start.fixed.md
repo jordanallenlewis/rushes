@@ -1,1 +1,1 @@
-A sentence that was begun, broken off and begun again plays only once: the broken-off start is cut from the sound and the captions, also when the storyboard never showed it.
+A sentence that was begun, broken off and begun again plays only once: the broken-off start is cut from the sound and the captions, also when the storyboard never showed it. Real words with a hyphen ("a C- in chemistry", "T- shirt", "Vor- und Nachteile") stay, and so does a start you chose to keep.

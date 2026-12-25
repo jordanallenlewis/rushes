@@ -239,10 +239,14 @@ Rules first and deterministic (`src/rushes/trims.py`):
   including numbers and names, before the cut can drop them. The review pack marks kept items as `parallel_list`.
   A phrase that trails off on a function word ("we can open the, we can build the model") is a false start; only a number
   or a name in it is kept.
-- **Broken-off start.** A broken-off word that is said again whole within the next four words ("a fi- It's the fifth") goes,
-  with the articles and prepositions that led into it. When its whole sentence begins again ("This is a fi- It's the
-  fifth"), the small words in front go too. A start that only the full transcript heard, and the approved storyboard
-  never showed, is cut whatever `cut.false_starts` says; without room for a clean cut no caption shows it.
+- **Broken-off start.** A broken-off word goes when it is said again whole within the next four words and the speaker
+  really began again: the whole word follows at once ("fi- fifth"), the words before it are said again ("in the ho- in
+  the house"), or a new sentence starts ("a fi- It's the fifth", also "This is a fi- It's the fifth"). Only what is said
+  again goes with it, and small words that say nothing alone: articles and forms of "be". A similar word later on is no
+  proof, and a real word that the transcript wrote apart always stays: grades and letters ("C- in chemistry", "T-
+  shirt"), prefixes ("co- founder", "anti- war"), numbers ("twenty- five"), and "Vor- und Nachteile". In doubt the words
+  stay. A start that only the full transcript heard, and the approved storyboard never showed, is cut whatever
+  `cut.false_starts` says, unless `keep_trims` in `edits.json` keeps it; without room for a clean cut no caption shows it.
 - **Restarts without a break:** a run of at most `cut.max_restart_words` words restarted with the same first two or
   more words (English contractions expanded, so "we're seeing" restarts "we are seeing") counts as a false start with
   no comma or pause when the content words of the abandoned run come back just after the restart: "we are seeing the

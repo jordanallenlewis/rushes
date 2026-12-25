@@ -141,6 +141,121 @@ def test_lists_and_emphasis_are_not_stutters(said):
     assert trims.leftovers(take(said)) == {k: [] for k in ("fillers", "repeated", "false_starts", "repeats", "doubles")}
 
 
+# A recogniser writes "T- shirt" for "T-shirt": half a word before a hyphen is a word of its own here, never a stumble.
+# In each sentence a later word begins with the same letters.
+WORDS_WITH_A_HYPHEN = [
+    "I got a C- in chemistry class.",
+    "He got an A- at school and a B- but was happy.",
+    "She drove a C- class car.",
+    "They landed on D- Day at dawn.",
+    "We ran a t- test on the data.",
+    "The e- economy is growing.",
+    "I got a C- uh, in chemistry.",
+    "I wore a T- shirt that was too big.",
+    "The A- team at work won.",
+    "An X- ray of the xylophone.",
+    "The co- founder of the company left.",
+    "The co- founder uh, of the company left.",
+    "She met the co- uh, founder of it.",
+    "An anti- war film about antique ships.",
+    "She is very pro- She protests a lot.",
+    "I like the car- they carried it here.",
+    "We asked Rob- he robbed nobody.",
+    "We had to re- record it.",
+    "The pre- press work is done.",
+    "The ex- the only one, was an expert.",
+    "She is twenty- five and in her twenties.",
+    "He is six- sixteen at most.",
+    "He won by forty- uh, two points.",
+    "It was a well- uh, known place.",
+    "My mother- in- law and her motherhood.",
+    "We flew to New- uh, York that day.",
+    "Jean- Pierre lives in the Jeanne building.",
+    "Anne- Marie and the Annes met.",
+    "They play in Baden- Württemberg, not in Badenweiler.",
+    "Das sind die Vor- und Nachteile von Vorschlägen.",
+    "Das sind die Vor- äh, und Nachteile von Vorschlägen.",
+    "Es geht um die Nach- und Vor- und Vorsorge.",
+    "Im Ein- oder Einzelhandel ist das so.",
+    "Die Hin- bzw. Hinterseite ist blau.",
+    "Er ist fünf- bis fünfzehnmal gefahren.",
+    "Die U- Bahn und die Uhr.",
+    "För- och nackdelar med förslag.",
+    "In- en uitgang is hier.",
+    "De voor- en nadelen van een voordeel.",
+    "Le vice- président et ses vices.",
+    "C'est un ex- ministre très expert.",
+    "El vice- presidente y el vicio.",
+    "Un ex- alumno muy experto.",
+    "Il vice- direttore e i suoi vicini.",
+    "O pré- natal e o preço.",
+]
+
+
+@pytest.mark.parametrize("said", WORDS_WITH_A_HYPHEN)
+def test_a_word_with_a_hyphen_is_never_a_broken_start(said):
+    words = take(said)
+    fillers = {"uh", "äh", "er", "um"}  # the last two are words in German and sounds in English
+    for lang in ("en", "de", "fr", "es", "it", "pt", "nl", "sv"):
+        sent_of = {k: s["id"] for s in sentences_from_words(words) for k in range(s["w0"], s["w1"] + 1)}
+        gone = {w for t in trims.detect(words, lang, sent_of=sent_of) for w in t["words"]}
+        assert {trims.norm(w) for w in gone} <= fillers, lang
+        assert trims.broken_words(words, lang) == set(), lang
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "I got a C- in chemistry class.",
+        "Das sind die Vor- und Nachteile von Vorschlägen.",
+        "I wore a T- shirt that was too big.",
+        "The co- founder of the company left.",
+        "An anti- war film about antique ships.",
+        "She is twenty- five and in her twenties.",
+        "The A- team at work won.",
+    ],
+)
+def test_a_word_with_a_hyphen_is_heard_and_written(tmp_path, said):
+    edl, heard, shown, r = edit(tmp_path, said)
+    assert heard == shown == said and "caption_dropped_words" not in edl
+    assert all(r.gates.values())
+
+
+@pytest.mark.parametrize(
+    ("said", "kept", "lang"),
+    [
+        ("It's a fi- it's the fifth of them.", "it's the fifth of them.", "en"),
+        ("He lives in the ho- in the house.", "He lives in the house.", "en"),
+        ("He gave it a fi- uh, a fifth time.", "He gave it a fifth time.", "en"),
+        ("We saw the pre- the president there.", "We saw the president there.", "en"),
+        ("I love th- the sea.", "I love the sea.", "en"),
+        ("I w- want to go.", "I want to go.", "en"),
+        ("W- We went home.", "We went home.", "en"),
+        ("It fell a fi- So it's the fifth time.", "It fell So it's the fifth time.", "en"),
+        ("Er wohnt in der Schu- in der Schule.", "Er wohnt in der Schule.", "de"),
+        ("Das ist ein fün- Es ist der fünfte Tag.", "Das ist Es ist der fünfte Tag.", "de"),
+        ("Das ist das kleine Hau- das kleine Haus.", "Das ist das kleine Haus.", "de"),
+        ("On va à la mai- à la maison.", "On va à la maison.", "fr"),
+        ("Vamos en la ca- en la casa.", "Vamos en la casa.", "es"),
+        ("Hij zit in de scho- in de school.", "Hij zit in de school.", "nl"),
+        # nothing is lost with it: what was said once stays
+        ("What do I live for a fi- It's the fifth.", "What do I live for It's the fifth.", "en"),
+        ("This is for you a fi- It's the fifth of them.", "This is for you It's the fifth of them.", "en"),
+        ("It's not a fi- it's the fifth of them.", "It's not it's the fifth of them.", "en"),
+        ("He gave it to you in a ho- It has a hotel.", "He gave it to you in It has a hotel.", "en"),
+        ("He gave it to you ho- it has a hotel.", "He gave it to you ho- it has a hotel.", "en"),
+        ("That was a fi- It was the fifth.", "It was the fifth.", "en"),
+        ("That was it, a fi- It was the fifth.", "That was it, It was the fifth.", "en"),
+        ("I saw that fi- It's the fifth.", "I saw that It's the fifth.", "en"),
+    ],
+)
+def test_a_broken_start_goes_and_nothing_else(said, kept, lang):
+    words = take(said)
+    sent_of = {k: s["id"] for s in sentences_from_words(words) for k in range(s["w0"], s["w1"] + 1)}
+    gone = {k for t in trims.detect(words, lang, sent_of=sent_of) for k in range(t["w0"], t["w1"] + 1)}
+    assert " ".join(w["w"] for k, w in enumerate(words) if k not in gone) == kept
+
+
 def test_a_stutter_inside_a_list_is_still_found():
     assert found_in("We saw heat, we saw the, the rain, we saw wind.") == [("repeat", "the,")]
 

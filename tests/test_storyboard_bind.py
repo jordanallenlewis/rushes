@@ -5,6 +5,7 @@ import random
 import pytest
 
 from rushes import pauses, review_pack
+from rushes import trims as trimlib
 from rushes.artifacts import read_artifact, write_artifact
 from rushes.pipeline import cache_key, load_stages
 from rushes.stages.captions import caption_stream
@@ -226,15 +227,19 @@ def test_the_profile_never_trims_an_approved_word(tmp_path):
 BROKEN = ["Hello there everyone.", "It rose a lot a fi- It's the fifth of an ice age.", "And then it worked."]
 
 
-def _heard_again(tmp_path, shown, *, trims="keep", voice=True):
-    """The storyboard was made from quick words without the broken-off start; the full read hears it."""
+def _heard_again(tmp_path, shown, *, trims="keep", voice=True, keep=None, back=None, **values):
+    """The storyboard was made from quick words without the broken-off start (the words ``shown``); the full read hears it.
+    ``keep``: the first and the last word a person keeps (edits.json ``keep_trims``); ``back``: a line that is not in the
+    storyboard and that a person brought back."""
     spec, at = script(BROKEN)
     quick = [w for k, w in enumerate(spec) if k not in shown]
-    ctx = _cut_ctx(tmp_path, spec, [(a, b) for _, a, b in spec], at[-1][1] + 1.0)
-    ctx.profile.values.update({"cut.false_starts": trims, "captions.clean_repeats": False})
+    edits = {"keep_trims": [trimlib.anchor("main", spec[keep[0]][1], spec[keep[1]][2])]} if keep else None
+    edits = {"keep": [back]} if back is not None else edits
+    ctx = _cut_ctx(tmp_path, spec, [(a, b) for _, a, b in spec], at[-1][1] + 1.0, edits=edits)
+    ctx.profile.values.update({"cut.false_starts": trims, "captions.clean_repeats": False} | values)
     # word times that are only a guess allow no clean cut
     write_artifact(ctx.w("transcribe.json"), "transcribe", {"engine": "whisper.cpp", "timing": "aligned" if voice else "asr"})
-    doc = ctx.approved = approved([part(k + 1, *a) for k, a in enumerate(at)], quick)
+    doc = ctx.approved = approved([part(k + 1, *a) for k, a in enumerate(at) if k != back], quick)
     words = read_artifact(ctx.w("words.json"), "words")
     pins.write(ctx.work, bind.pins_of(doc, bind.fit(doc, words, read_artifact(ctx.w("ingest.json"), "ingest"))))
     edl = build_edl(ctx)
@@ -250,10 +255,39 @@ def test_a_broken_off_start_the_storyboard_does_not_show_is_not_heard(tmp_path, 
     assert "fi-" not in shown and said == captions == shown
 
 
+@pytest.mark.parametrize("trims", ["keep", "remove"])
+def test_a_broken_start_the_storyboard_shows_is_heard_and_written(tmp_path, trims):
+    shown, said, captions = _heard_again(tmp_path, set(), trims=trims)
+    assert said == captions == shown == " ".join(BROKEN)
+
+
 def test_what_the_storyboard_shows_of_a_broken_start_stays(tmp_path):
     """The quick read heard the "a": it is shown, so it plays; only the broken-off word goes."""
     shown, said, captions = _heard_again(tmp_path, {8})
     assert said == captions == shown and "a lot a It's" in said
+
+
+@pytest.mark.parametrize("clean", [True, False])
+@pytest.mark.parametrize("trims", ["keep", "remove"])
+def test_a_broken_start_a_person_keeps_is_heard_and_written(tmp_path, trims, clean):
+    """Whatever the style and the storyboard say: the later choice of a person stands, in the sound and in the captions."""
+    _, said, captions = _heard_again(tmp_path, {7, 8}, trims=trims, keep=(7, 8), **{"captions.clean_repeats": clean})
+    assert said == captions == " ".join(BROKEN)
+    assert read_artifact(tmp_path / "run" / "work" / "trims.json", "trims").get("unmatched_vetoes", []) == []
+
+
+@pytest.mark.parametrize("trims", ["keep", "remove"])
+def test_a_broken_start_kept_before_the_storyboard_showed_a_part_of_it_stays(tmp_path, trims):
+    """The entry names "a fi-"; the storyboard shows the "a" since, so only "fi-" is still in question."""
+    _, said, captions = _heard_again(tmp_path, {8}, trims=trims, keep=(7, 8))
+    assert said == captions == " ".join(BROKEN)
+
+
+@pytest.mark.parametrize(("trims", "left"), [("keep", " ".join(BROKEN)), ("remove", " ".join(BROKEN).replace(" a fi-", ""))])
+def test_a_sentence_a_person_brings_back_follows_the_style(tmp_path, trims, left):
+    """The storyboard never held that sentence, so what it did not show there says nothing."""
+    _, said, captions = _heard_again(tmp_path, set(), trims=trims, back=1)
+    assert said == captions == left
 
 
 def test_a_broken_word_is_in_no_caption_where_no_clean_cut_is_possible(tmp_path):
