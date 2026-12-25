@@ -149,6 +149,8 @@ class Provider:
             raise LLMError("local only")
         if self.cfg.get("images") and (not self.cfg.get("frames") or p in TEXT_PROGRAMS):
             raise LLMError("frames not allowed")
+        if schema is not None and p in TEXT_PROGRAMS:
+            user += in_words(schema)  # before the skills are fitted and the privacy check, so both see all that is sent
         if p not in ("none", "auto") and self.cfg.get("job") and not take_free:
             from .skill_guides import matches_assignment, select, with_talk  # noqa: PLC0415
 
@@ -387,6 +389,13 @@ def _openai_constraint(schema: dict, mode: str) -> dict[str, Any]:
             "tool_choice": {"type": "function", "function": {"name": REPLY_TOOL}},
         }
     return {}
+
+
+def in_words(schema: dict) -> str:
+    """The reply's shape as text, for a program that takes no constraint: untold, it guesses the names and the types."""
+    return "\n\nReply with one JSON value that follows this JSON schema exactly, and nothing else:\n" + json.dumps(
+        schema, ensure_ascii=False, separators=(",", ":")
+    )
 
 
 def schema_problems(data: Any, schema: dict) -> list[str]:
