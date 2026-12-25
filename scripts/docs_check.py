@@ -23,6 +23,7 @@ import functools
 import importlib.util
 import io
 import json
+import math
 import os
 import re
 import shlex
@@ -815,19 +816,32 @@ def _is_data(dotted: str, around: str) -> bool:
     return ".json" in around and all(f'"{part}"' in _code_text() for part in dotted.split(".")[1:])
 
 
-_DEFAULT_COLUMN = re.compile(r"defaults?(?: values?)?(?: \([^)]*\))?")
-# A cell that says one number, however it is dressed: `5`, 5 s, ~5, about 5 seconds between words. No second number.
+_DEFAULT_COLUMN = re.compile(r"(?:the |built-in |our )?defaults?(?: values?)?(?: in base| \((?P<of>[^)]*)\))?")
+
+
+def _default_of(heading: str) -> str | None:
+    """The built-in style whose values a column states; None for a column of something else."""
+    m = _DEFAULT_COLUMN.fullmatch(heading.strip("*_` ").lower())
+    of = ((m["of"] or "base") if m else "").strip("` ")
+    return of if of in _styles() else None
+
+
+# A cell that says one number, however it is dressed: `5`, 5 s, ~5, up to 5 seconds between words. No second number.
 _NUMBER_CELL = re.compile(
-    r"(?P<about>(?:about|around|roughly|nearly|approx\.|ca\.|~|≈)\s*)?`?(?P<number>-?\d+(?:\.\d+)?)`?"
-    r"(?:\s*(?P<unit>[A-Za-z%][A-Za-z%/]*)(?: [A-Za-z ]+)?)?",
+    r"(?P<about>(?:about|around|roughly|nearly|approx\.|ca\.|~|≈)\s*)?(?:(?:up to|at most|at least) )?`?(?P<number>-?\d+(?:\.\d+)?)`?"
+    r"\+?(?:\s*(?P<unit>[A-Za-z%/][A-Za-z%/]*)(?: [A-Za-z ]+)?)?(?: \([A-Za-z ]+\))?\.?",
     re.I,
 )
 
 
-def _rounds_to(said: str, value: object) -> bool:
-    """ "about 1 s" is true for 0.9: the value, rounded as the page rounds it."""
-    places = len(said.partition(".")[2])
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and round(float(value), places) == float(said)
+def _rounds_to(said: str, unit: str, value: object) -> bool:
+    """ "about 1 s" and "about 1000 ms" are true for 0.9: the value, rounded as the page rounds it."""
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    whole, _, part = said.partition(".")
+    step = 10.0 ** (-len(part) if part else len(whole) - len(whole.rstrip("0")) if whole.strip("-0") else 0)
+    scales = {float(form) / float(said) for form in _forms("", said, unit)} if float(said) else {1.0}
+    return any(math.isclose(round(value / k / step) * step, float(said), abs_tol=1e-9) for k in scales)
 
 
 def check_defaults(page: Page, root: Path) -> Iterator[Finding]:
@@ -837,7 +851,7 @@ def check_defaults(page: Page, root: Path) -> Iterator[Finding]:
     from rushes import profiles
 
     _, sections, base = _known()
-    flat = profiles.flatten(base)
+    held = profiles.flatten(base)
     cols: list[str] = []
     for no, line in page.prose:
         if not line.lstrip().startswith("|"):
@@ -847,7 +861,7 @@ def check_defaults(page: Page, root: Path) -> Iterator[Finding]:
         if not cols:
             cols = [c.lower() for c in cells]
             continue
-        at = next((i for i, c in enumerate(cols) if i and _DEFAULT_COLUMN.fullmatch(c.strip("*_` "))), 0)
+        at = next((i for i, c in enumerate(cols) if i and _default_of(c)), 0)
         if not at or len(cells) <= at or set(line) <= set("|-: "):
             continue
         names, stated = re.findall(r"`([^`]+)`", cells[0]), re.findall(r"`([^`]+)`", cells[at])
@@ -872,12 +886,14 @@ def check_defaults(page: Page, root: Path) -> Iterator[Finding]:
             if bad := wrong_setting(key):
                 yield Finding(page.name, no, "setting", bad)
                 continue
+            style = _default_of(cols[at]) or "base"
+            flat = held if style == "base" else _styles()[style]  # base as its file has it: "platform", not -14
             if key not in flat or not cells[at] or "](" in cells[at]:
                 continue
             if number := _NUMBER_CELL.fullmatch(cells[at].replace("**", "")):  # "about 5 s"
                 said = number["number"]
                 same = any(_same(f, flat[key]) for f in _forms(key, said, number["unit"] or "")) or (
-                    bool(number["about"]) and _rounds_to(said, flat[key])
+                    bool(number["about"]) and _rounds_to(said, number["unit"] or "", flat[key])
                 )
             elif not stated and "," not in cells[at] and not re.fullmatch(r"[\w.-]+", cells[at]):
                 continue  # told in words
@@ -927,7 +943,7 @@ _STATED = tuple(
         rf"\bdefault\s+(?:of|for)\s+{_KEY}\s+is\s+{_VALUE}",
     )
 )
-_UNITS = {"ms": 0.001, "mi": 60, "%": 0.01}
+_UNITS = {"ms": 0.001, "millisecond": 0.001, "min": 60, "minute": 60, "%": 0.01}
 
 
 def _forms(key: str, said: str, unit: str) -> set[str]:
@@ -936,8 +952,8 @@ def _forms(key: str, said: str, unit: str) -> set[str]:
         return {said} | _forms(key, m[1], m[2])
     if not unit or not re.fullmatch(r"-?[\d.]+", said):
         return {said}
-    unit = "ms" if unit.startswith(("ms", "milli")) else unit[:2]
-    if unit not in _UNITS or (unit == "ms" and key.endswith("_ms")):
+    unit = unit.removesuffix("s") if unit != "ms" else unit
+    if unit not in _UNITS or (_UNITS[unit] == 0.001 and key.endswith("_ms")):
         return {said}
     return {str(round(float(said) * _UNITS[unit], 6))} | ({said} if unit == "%" else set())
 
@@ -955,7 +971,10 @@ def check_told_defaults(page: Page, root: Path) -> Iterator[Finding]:
     if not page.held:
         return
     # In a table the sentence stands in the cell after the key: | `cut.max_pause` | the longest wait (default 0.9) |
-    text = "\n".join(re.sub(r"^\s*(?:>\s?)+|^\|\s*(?=`)|(?<=`) *\|(?= )", "", line) for _, line in page.prose)
+    text = "\n".join(
+        re.sub(r"(?<!\\)\|", " ", line) + "|" if re.match(r"\|\s*(?:\*\*)?`", line) else re.sub(r"^\s*(?:>\s?)+", "", line)
+        for _, line in page.prose
+    )
     for pattern in _STATED:
         for m in pattern.finditer(text):
             key, said = m["key"], m["said"] or m["text"]
@@ -1447,7 +1466,7 @@ def main(argv: list[str] | None = None) -> int:
         action="append",
         metavar="KIND",
         choices=kinds,
-        type=lambda k: k if k in kinds else k.removesuffix("s"),  # "links" is what a person types
+        type=lambda k: k.removesuffix("s") if k.removesuffix("s") in kinds else k,  # "links" is what a person types
         help=f"show only findings of this kind: {', '.join(kinds)}",
     )
     ap.add_argument("--urls", action="store_true", help="also ask every outside link")
@@ -1459,7 +1478,7 @@ def main(argv: list[str] | None = None) -> int:
     found = check(ROOT, names)
     if a.urls or "url" in (a.only or ()):
         found += check_urls([_page(ROOT, n) for n in names or page_names(ROOT)])
-    found = [f for f in found if not a.only or f.kind in a.only]
+    found = [f for f in found if not a.only or f.kind in a.only or (a.urls and f.kind == "url")]
     for f in found:
         print(f)
     print(f"{len(found)} to repair" if found else "docs check passed")

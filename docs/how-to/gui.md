@@ -6,12 +6,13 @@ shape the cut, captions and look, then sign off.
 The studio runs on your machine, and your recordings stay there unless you set up or start something that sends them on:
 
 - a hosted AI service, switched on in **Settings, AI services** or in a profile, gets the transcript and other text about
-  the video: captions, cuts, sound measurements, your notes and decisions, the names of your clips and, for the co-pilot
-  with `scan.ocr` on, text read from the screen ([which job sends what](../models.md#choosing-services-by-job)). Pictures
+  the video: captions, cuts, sound measurements, the names of your clips, your notes, messages, decisions and settings.
+  With `scan.ocr` on the co-pilot sends text read from the screen, and with pictures allowed the storyboard sends what
+  a model on your computer saw in the stills ([which job sends what](../models.md#choosing-services-by-job)). Pictures
   go only when you allow them;
 - an AI agent you connect gets what the Rushes tools tell it;
 - a computer you paired or named as a worker gets the recordings it works on;
-- publishing uploads the finished video, or a Short, with its texts and thumbnail, or a style you share.
+- publishing uploads the finished video with its texts and thumbnail, a Short with its text, or a style you share.
 
 The [full list](../../SECURITY.md#what-can-use-the-network) also names what Rushes downloads and when.
 

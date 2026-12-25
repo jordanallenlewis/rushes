@@ -99,8 +99,8 @@ rushes publish my-take --profile talking-head --short 1 --dry-run
 rushes publish my-take --profile talking-head --short 1
 ```
 
-Its title is the first sentence of the clip and its description the words of the clip. No thumbnail or caption file is
-sent. The number must be one of the clips in `out/shorts.json`.
+Its title is the first sentence of the clip and its description the words of the clip. The tags and the playlist are
+those of the long video. No thumbnail or caption file is sent. The number must be one of the clips in `out/shorts.json`.
 
 After a change to the edit, the Shorts must be made again as well: [let a run go to its end](#upload-it-as-private) first.
 
@@ -108,15 +108,16 @@ After a change to the edit, the Shorts must be made again as well: [let a run go
 
 | Reason | What to do |
 |---|---|
-| the run is not finished | `rushes run` to the end |
+| the video was not made, or not checked yet | `rushes run` to the end |
 | the video failed its checks, or was rendered again without them | repair it and run again |
 | public without `--confirm-public` | add it, or stay private |
 | a publish time with unlisted or public | use private |
 | `<` or `>` in the title or description, or no title | change the text |
 | no client file, or the extra is missing | the setup above |
 
-Nothing is uploaded in any of these cases. Texts, thumbnails and Shorts that are older than the video are **not** refused:
-[make them again](#upload-it-as-private) after every change.
+Nothing is uploaded in any of these cases. Texts, thumbnails and Shorts that are older than the video are **not**
+refused, also when their step failed or is in `stages.skip`: [make them again](#upload-it-as-private) after every
+change.
 
 ## Where next
 

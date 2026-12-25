@@ -74,6 +74,19 @@ def found(text: str, name: str = "docs/how-to/made-up.md") -> list[str]:
         ('Set `matte.engine = "no-such"`.', "1 setting"),
         ('Set `qa.warn_only = ["pauzes"]`.', "1 setting"),
         ("| Key | Default | What |\n|---|---|---|\n| `cut.max_pause` | 0.1 s | x |", "3 default"),
+        ("| Key | Default | What |\n|---|---|---|\n| `cut.max_pause` | 5 (longest) | x |", "3 default"),
+        ("| Key | Default | What |\n|---|---|---|\n| `cut.max_pause` | 5+ | x |", "3 default"),
+        ("| Key | Default | What |\n|---|---|---|\n| `cut.max_pause` | up to 5 | x |", "3 default"),
+        ("| Key | Default | What |\n|---|---|---|\n| `cut.max_pause` | at most 5 s | x |", "3 default"),
+        ("| Key | Default | What |\n|---|---|---|\n| `cut.max_pause` | 5 s. | x |", "3 default"),
+        ("| Key | Default | What |\n|---|---|---|\n| `cut.max_pause` | 5/video | x |", "3 default"),
+        ("| Key | Default | What |\n|---|---|---|\n| `cut.max_pause` | about 5000 ms | x |", "3 default"),
+        ("| Key | The default | What |\n|---|---|---|\n| `cut.max_pause` | `5` | x |", "3 default"),
+        ("| Key | Built-in default | What |\n|---|---|---|\n| `cut.max_pause` | `5` | x |", "3 default"),
+        ("| Key | Default in base | What |\n|---|---|---|\n| `cut.max_pause` | `5` | x |", "3 default"),
+        ("| Key | Default (vlog) | What |\n|---|---|---|\n| `cut.max_pause` | `5` | x |", "3 default"),
+        ("| Key | Type | What |\n|---|---|---|\n| `cut.max_pause` | number | the longest wait (default 5) |", "3 default"),
+        ("|Key|What|\n|---|---|\n|**`cut.max_pause`**|the longest wait (default 5)|", "3 default"),
         ("| Key | What |\n|---|---|\n| `cut.max_pause` | the longest wait (default 5) |", "3 default"),
         ("| Key | Defaults | What |\n|---|---|---|\n| `cut.max_pause` | `5` | x |", "3 default"),
         ("| Key | **Default** | What |\n|---|---|---|\n| `cut.max_pause` | `5` | x |", "3 default"),
@@ -190,6 +203,9 @@ def test_a_wrong_page_is_found(text, kind):
         "The list `a` holds a[0][1] and x[1][2].",
         "| Key | Defaults |\n|---|---|\n| `cut.max_pause` | about 0.9 s |\n| `audio.true_peak` | -1.5 dBTP |",
         "| Key | What |\n|---|---|\n| `cut.max_pause` | the longest wait (default 0.9 s) |",
+        "| Key | Default |\n|---|---|\n| `plan.min_chapters` | 3 minimum |\n| `cut.max_pause` | about 1000 ms |",
+        "| Key | Default (vlog) | Default (my own) |\n|---|---|---|\n| `cut.max_pause` | `1.1` | `7` |",
+        "| Key | What |\n|---|---|\n| `cut.max_pause` | the longest wait |\n| other | tries (default 5) |",
         "| Key | Default |\n|---|---|\n| `cut.max_pause` | about 1 s |\n| `audio.crossfade_ms` | 10 ms |",
         "| Key | Default |\n|---|---|\n| `cut.max_pause` | 900 ms |\n| `cut.pre_roll` | 1 or 2 |",
         "[the start](../README.md), [a part](../README.md#often-needed), [outside](https://example.com/gone)",
@@ -378,13 +394,16 @@ def test_one_kind_of_check_is_a_kind_that_exists(monkeypatch, capsys):
     asked = []
     monkeypatch.setattr(dc, "check_urls", lambda pages: asked.append(pages) or [])
     assert dc.main(["--only", "url"]) == 0 and asked  # asks them: without that it would pass whatever they hold
+    monkeypatch.setattr(dc, "check", lambda *_: [])
+    monkeypatch.setattr(dc, "check_urls", lambda _: [dc.Finding("docs/x.md", 1, "url", "HTTP 404")])
+    assert dc.main(["--only", "link", "--urls"]) == 1  # it was asked, so its answer counts
     capsys.readouterr()
-    for args in (["--only", "lnik"], ["--only", "told"], ["--only", "stale", "docs/README.md"]):
+    for args in (["--only", "status"], ["--only", "lnik"], ["--only", "told"], ["--only", "stale", "docs/README.md"]):
         with pytest.raises(SystemExit) as stop:
             dc.main(args)
         assert stop.value.code == 2
     said = capsys.readouterr().err
-    assert "'lnik'" in said and "link" in said and "stale" in said
+    assert "'lnik'" in said and "'status'" in said and "link" in said and "stale" in said
 
 
 def test_every_finding_has_a_kind_that_can_be_asked_for():
@@ -423,7 +442,17 @@ def test_the_pages_name_what_a_hosted_ai_gets():
     security = next(x for x in (ROOT / "SECURITY.md").read_text("utf-8").splitlines() if x.startswith("| A hosted AI service"))
     gui = (ROOT / "docs/how-to/gui.md").read_text("utf-8").partition("- a hosted AI service")[2].partition("\n- ")[0]
     for text in (security, " ".join(gui.split())):
-        for part in ("transcript", "text read from the screen", "sound", "decisions", "names of your clips", "ictures"):
+        for part in (
+            "transcript",
+            "text read from the screen",
+            "sound",
+            "decisions",
+            "names of your clips",
+            "messages",
+            "settings",
+            "stills",
+            "ictures",
+        ):
             assert part in text, part
         assert "models.md#choosing-services-by-job)" in text and "Settings" in text
     # tests/test_copilot.py sends the screen text with `scan.ocr` on and `llm.frames` off

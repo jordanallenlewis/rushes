@@ -101,10 +101,10 @@ no outbound call, in any of these cases:
 The stage then keeps its local or rules result, and the attempt record says why. A model on loopback is not a disclosure
 and is not checked. The scan writes coverage records (source digest, member, modality, interval, detector and version,
 policy revision, state) to `work/scan.json`, also when it is disabled. Every network call that Rushes makes itself is
-listed in `rushes.disclosure.OUTBOUND` (gated, or why it carries no take data); a test fails for one that is not. One
-way out has no check yet: the prompt for a picture that a signed-in program makes (`cli:codex` in `[generate]`), except
-for drawn scenes. The two model downloads that a library does (the speech model and `local:diffusers`) are not in that
-list; they carry no take data.
+listed in `rushes.disclosure.OUTBOUND` (gated, or why it carries no take data); a test fails for one that is not. A
+program you name with `cli:` in `[generate]` is not checked yet: it gets the wording of a picture (except for drawn
+scenes, which are checked) or the text to speak. The two model downloads that a library does (the speech model and
+`local:diffusers`) are not in that list; they carry no take data.
 
 A proposal that fails its checks (schema, ids, phrase and length rules, lint) gets one repair round, then the next
 tier is asked; with no valid proposal the rules result stands. A local endpoint is probed before each request, so a
@@ -171,7 +171,7 @@ Stage switches still apply. Saving job choices enables retake proposals unless y
 | `retakes` | Sentence batches | Take labels |
 | `package` | Transcript and chapters | Titles, description and tags |
 | `shorts` | Candidate transcript excerpts | First pick among valid windows |
-| `ideas` | Kept sentences | Card and B-roll suggestions in `work/plan.json` |
+| `ideas` | Kept sentences; for drawn scenes the words of a stretch and a first plan of its drawing | Card and B-roll suggestions in `work/plan.json`; the drawing of a scene |
 | `concept` | Title, transcript, the text of your cards, and what was measured of the frame | Thumbnail concepts and creative direction |
 | `judge` | Headlines, scores and, when you allow them, two frames | Pairwise thumbnail choice |
 | `copilot` | Transcript excerpts, scene times, up to 100 lines of text read from the screen (with `scan.ocr` on), draft cues, cuts, sound measurements, optional frames and review decisions | Edit brief and suggested changes |
@@ -180,11 +180,11 @@ Stage switches still apply. Saving job choices enables retake proposals unless y
 | `notes` | Your notes, rules and earlier messages, what you decided so far, settings, and the parts of the edit with their words | Proposed decisions and settings |
 | `review` | Caption text, cuts, sound measurements and up to 12 frames | Timed draft suggestions |
 
-Frame jobs need **Allow frames**. The text read from the screen is no picture: it goes without **Allow frames**. To keep
-it here, switch `scan.ocr` off or keep the job `copilot` on this computer. No raw audio is sent. The existing disclosure
-checks apply to every external request in this table. Sampled OCR cannot clear pictures, so a local vision model is the
-practical choice for frame jobs. Signed-in programs receive text only. A model server still needs a model that
-understands the requested input.
+Frame jobs need **Allow frames**. The text read from the screen is no picture: it goes without **Allow frames**. So does
+what a model on this computer saw and read in the stills of a storyboard. To keep both here, keep the jobs `copilot` and
+`storyboard` on this computer. No raw audio is sent. The existing disclosure checks apply to every external request in
+this table. Sampled OCR cannot clear pictures, so a local vision model is the practical choice for frame jobs. Signed-in
+programs receive text only. A model server still needs a model that understands the requested input.
 
 To try a draft review, enable frames, set **Draft review** to **Automatic**, save and render a draft.
 In Review, open **Draft suggestions**. Jump to a time, dismiss a finding, add a note, or propose a caption

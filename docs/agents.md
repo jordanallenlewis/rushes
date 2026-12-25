@@ -76,11 +76,11 @@ Profile imports cannot enable a program. Claude Code versions before 2.1.41 only
 
 The default stays local. When you opt in, Rushes tries the local server first unless detection is off. The program can
 send its vendor all the text that [the jobs share](models.md#choosing-services-by-job): the transcript or parts of it,
-titles, captions, cuts, sound measurements, your notes and decisions, clip names and, for the co-pilot with `scan.ocr`
-on, text read from the screen. Text requests exclude frames. The vendor's own terms and plan limits apply. Vendors
-recommend an API key for automation and set conditions for this use
-([what we found](design/adr/0023-agent-programs-and-vendor-terms.md)). **Test** sends a fixed sentence. Rushes checks
-sign-in by exit status and never reads or stores the login.
+titles, captions, cuts, sound measurements, your notes, messages, decisions and settings, clip names, text read from the
+screen (co-pilot, with `scan.ocr` on) and what a local model saw in stills (storyboard, with `llm.frames` on). Text
+requests exclude frames. The vendor's own terms and plan limits apply. Vendors recommend an API key for automation and
+set conditions for this use ([what we found](design/adr/0023-agent-programs-and-vendor-terms.md)). **Test** sends a
+fixed sentence. Rushes checks sign-in by exit status and never reads or stores the login.
 
 A text request runs in a temporary folder with no Rushes tools. Rushes disables Claude's built-in tools
 and MCP servers. For Codex it disables shell execution and search and requests filesystem permissions

@@ -79,10 +79,12 @@ the run waits for it for up to 30 minutes and then goes on here (`hardware.remot
 ## What leaves the machine
 
 No footage, unless you configure it ([SECURITY.md](../../SECURITY.md)). `rushes run` downloads the speech model at the
-first transcription. It contacts an LLM endpoint or a generation service your profile names, a model server on this
-computer, and the computers you paired or named in `RUSHES_REMOTE_URL`. Those computers can receive whole input files:
-paired ones over an encrypted connection, the one in `RUSHES_REMOTE_URL` over plain HTTP, so keep that one on a trusted
-network. Uploads are private by default and only happen with `rushes publish`.
+first transcription. It contacts an AI service only when you choose one, in **Settings** or in a profile; that service
+then gets [text about the video](../models.md#choosing-services-by-job), and pictures when you allow them. It also asks
+a model server on this computer, the pages of source cards when you turn those on, and the computers you paired or named
+in `RUSHES_REMOTE_URL`. Those computers can receive whole input files: paired ones over an encrypted connection, the one
+in `RUSHES_REMOTE_URL` over plain HTTP, so keep that one on a trusted network. Uploads are private by default and only
+happen with `rushes publish`.
 
 ## Limits today
 
