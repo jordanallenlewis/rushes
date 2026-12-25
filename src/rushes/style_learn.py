@@ -264,7 +264,7 @@ def rule_transitions(prof: Any, recs: list[dict], min_takes: int, min_share: flo
                 if c.get("path") == "transitions" and isinstance(v, dict) and v.get("join") and v.get("style"):
                     if stands is not None and v not in stands:
                         continue
-                    where = json.dumps([v["join"], v.get("t"), v.get("rush"), v.get("insert")])
+                    where = json.dumps([v["join"], v.get("t"), v.get("rush"), v.get("insert"), v.get("cold_open")])
                     last.pop(where, None)
                     last[where] = (join_kind(c), v, e["id"])
         mine: dict[str, dict[str, list[tuple[float | None, str]]]] = {}

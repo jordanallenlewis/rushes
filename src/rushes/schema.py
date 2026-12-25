@@ -1573,14 +1573,14 @@ SPEC: dict[str, dict[str, tuple]] = {
             D,
             "House default at every cut between two kept pieces of the recording: { style, duration_s }. none: always a "
             "straight cut (the framing may still change on it). dissolve: a dissolve of duration_s (0.25 s without one) "
-            "wherever the picture allows it; where the speaker is in another place after the cut, or a close-up starts, it "
-            "stays a straight cut. Empty: the moves stage decides per cut.",
+            "wherever the picture allows it; where the speaker is in another place after the cut, a close-up starts "
+            "or the intro plays in between, it stays a straight cut. Empty: the moves stage decides per cut.",
             _join(["none", "dissolve"], 1) | {"dependentRequired": {"duration_s": ["style"]}},
         ),
         "chapter": (
             D,
-            "House default at the cut a chapter starts on: { style, duration_s }, as transitions.cut. Empty: a cut like "
-            "any other (transitions.cut).",
+            "House default at the cut a chapter starts on: { style, duration_s }, as transitions.cut. A chapter that starts "
+            "in the middle of a piece has no cut, so none is touched. Empty: a cut like any other (transitions.cut).",
             _join(["none", "dissolve"], 1) | {"dependentRequired": {"duration_s": ["style"]}},
         ),
         "broll_in": (

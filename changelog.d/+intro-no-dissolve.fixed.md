@@ -1,0 +1,1 @@
+A video with an intro after the opening words is finished also when the cut there would have been blended. No dissolve is drawn or offered where the intro plays between two shots; before, the render could stop with “the base runs cover …”.

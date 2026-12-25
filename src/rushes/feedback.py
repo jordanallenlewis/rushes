@@ -223,9 +223,10 @@ def _usage(msg: str, fix: str, where: str = FILE) -> RushesError:
     return RushesError("usage", msg, fix=fix, file=where)
 
 
-def check_entry(entry: dict, index: dict[str, tuple[str, dict]]) -> list[str]:
+def check_entry(entry: dict, index: dict[str, tuple[str, dict]], edits: dict | None = None) -> list[str]:
     """What is wrong with one decision entry against the pack (empty when it can be applied): an unknown id, a pinned
-    key that no longer matches, a change field the decision does not take. Also used to validate LLM proposals."""
+    key that no longer matches, a change field the decision does not take. Also used to validate LLM proposals.
+    ``edits``: what was answered before."""
     i = str(entry.get("id", ""))
     if i not in index:
         return [f"unknown decision id {i!r}"]
@@ -275,7 +276,7 @@ def check_entry(entry: dict, index: dict[str, tuple[str, dict]]) -> list[str]:
         if not isinstance(entry["sid"], int) or isinstance(entry["sid"], bool) or entry["sid"] < 0:
             errs.append(f"decision {i}: sid must be a sentence id (work/transcript.txt)")
     if sec == "transitions" and act == "change":
-        errs += [f"decision {i}: {m}" for m in _join_errors(entry, e)]
+        errs += [f"decision {i}: {m}" for m in _join_errors(entry, e, edits)]
     if sec == "moves" and act == "change" and "params" in entry:
         errs += [f"decision {i}: {m}" for m in move_params_errors(entry["params"])]
     if sec == "overlays" and act == "change":
@@ -291,7 +292,32 @@ def check_entry(entry: dict, index: dict[str, tuple[str, dict]]) -> list[str]:
     return errs
 
 
-def _join_errors(entry: dict, e: dict) -> list[str]:
+def _join_place(e: dict) -> dict:
+    """Which join of the edit a transition of the pack is: the fields its entry in ``edits.json`` is found by."""
+    where = {"join": "cut" if e["join"] == "chapter" else e["join"], "t": round(float(e["src"]), 3)}
+    where |= {k: str(e[k]) for k in ("rush", "insert") if k in e}
+    return where | ({"cold_open": True} if e.get("cold_open") else {})
+
+
+def _same_join(x: dict, where: dict) -> bool:
+    return ms(float(x["t"])) == ms(float(where["t"])) and all(
+        x.get(k) == where.get(k) for k in ("join", "rush", "insert", "cold_open")
+    )
+
+
+def _join_now(e: dict, ed: dict | None) -> dict:
+    """``{style, duration_s}`` of a transition as it was answered last: the pack shows that only once it is drawn again."""
+    if e["join"] == "bumper":
+        said = ((ed or {}).get("profile") or {}).get("transitions.bumper") or {}
+    else:
+        said = next((x for x in (ed or {}).get("transitions") or [] if _same_join(x, _join_place(e))), {})
+    style = said.get("style")
+    if style in (None, "none"):  # nothing said yet, or taken out: a new answer goes by how it was drawn
+        return {"style": e["style"]}
+    return {k: said[k] for k in ("style", "duration_s") if k in said}
+
+
+def _join_errors(entry: dict, e: dict, ed: dict | None = None) -> list[str]:
     """What is wrong with a changed transition: a style this join cannot have, or a length it cannot last."""
     from .review_joins import STYLES, longest_s  # noqa: PLC0415
 
@@ -302,7 +328,7 @@ def _join_errors(entry: dict, e: dict) -> list[str]:
         v = entry["duration_s"]
         if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 < v <= most:
             errs.append(f"duration_s must be a number of seconds over 0, at most {most:g}")
-        elif entry.get("style", e["style"]) == "none":
+        elif entry.get("style", _join_now(e, ed)["style"]) == "none":
             errs.append("a straight cut has no length: give a style too")
     return errs
 
@@ -543,23 +569,20 @@ def _map(sec: str, e: dict, entry: dict, ed: dict, pack: dict, graphics_anchors:
         ed["layout"] = sorted([*items, veto], key=lambda x: (float(x.get("t", x.get("t0", 0.0))), canon(x)))
         return changes, None
     if sec == "transitions":
-        style = "none" if act == "reject" else str(entry.get("style", e["style"]))
+        now = _join_now(e, ed)
+        style = "none" if act == "reject" else str(entry.get("style", now["style"]))
         style = "dissolve" if style == "material" else style  # a matched seam with a length of its own is a dissolve
         how: dict[str, Any] = {"style": style}
         if style != "none" and "duration_s" in entry:
             how["duration_s"] = round(float(entry["duration_s"]), 3)
-        elif style != "none" and "style" not in entry:
-            how["duration_s"] = float(e["duration_s"])
+        elif style != "none" and "duration_s" in now:  # the length they gave before stays with another look
+            how["duration_s"] = float(now["duration_s"])
         if e["join"] == "bumper":  # the render joins the intro and the outro alike
             ed["profile"] = dict(sorted({**(ed.get("profile") or {}), "transitions.bumper": how}.items()))
             return [{"path": "profile.transitions.bumper", "op": "set", "value": how, "scope": "the intro and the outro"}], None
-        where = {"join": "cut" if e["join"] == "chapter" else e["join"], "t": round(float(e["src"]), 3)}
-        where |= {k: str(e[k]) for k in ("rush", "insert") if k in e}
+        where = _join_place(e)
         new = {**where, **how}
-        same = lambda x: (
-            ms(float(x["t"])) == ms(float(where["t"])) and all(x.get(k) == where.get(k) for k in ("join", "rush", "insert"))
-        )  # noqa: E731
-        items = [x for x in ed.get("transitions") or [] if not same(x)]
+        items = [x for x in ed.get("transitions") or [] if not _same_join(x, where)]
         ed["transitions"] = sorted([*items, new], key=lambda x: (float(x["t"]), canon(x)))
         chapter = {"scope": CHAPTER} if e["join"] == "chapter" else {}
         return [{"path": "transitions", "op": "set", "value": new, **chapter}], None
@@ -1017,7 +1040,7 @@ def apply(
                     break
             else:
                 continue
-        errs = check_entry(entry, index)
+        errs = check_entry(entry, index, edits)
         if errs:
             unknown = i not in index
             raise _usage(
@@ -1830,10 +1853,15 @@ def save(take: Path, run: Path, doc: object, base_profile: Any, since: str | Non
         index = _index(pack)
         lp = Path(run) / LOG_FILE  # an entry applied before is skipped, as apply skips it (a re-run renamed its piece)
         done = {r["entry"] for r in (read_artifact(lp, "feedback_log").get("applied") or [])} if lp.is_file() else set()
+        ep = Path(take) / "edits.json"
+        try:
+            edits = read_artifact(ep, "edits") if ep.is_file() else None
+        except RushesError:
+            edits = None  # apply says what is wrong with it
         for n, entry in enumerate(doc["decisions"]):
             if entry_fp(entry) in done:
                 continue
-            errs = check_entry(entry, index)
+            errs = check_entry(entry, index, edits)
             if errs:
                 raise _usage(
                     f"{where}: decisions/{n}: " + "; ".join(errs),

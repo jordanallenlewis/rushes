@@ -587,7 +587,7 @@ def _joins(beats: list[dict], groups: list[list[int]], by_n: dict[int, dict], pl
             taken = f"{gap:.0f} s taken out" if gap and gap >= 1 else "a pause taken out"
             join["why"] = f"{taken}: the picture is a little closer after it, so it does not jump" if b["camera"] else taken
         if join["join"] == "cut" and not into:
-            said = J.cut_join(prof.get, "chapter" if b.get("chapter") else "cut")
+            said = J.cut_join(prof.get, "chapter" if b.get("chapter") != a.get("chapter") else "cut")  # every part of one has it
             if said and said[0] == "dissolve":
                 join = {"join": "dissolve", "why": "your style dissolves here"}
         if note and note in (CLIP_JOINS if into else JOINS):

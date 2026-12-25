@@ -22,6 +22,7 @@ Invariants:
 - A missing entry or field gives exactly the value of the key it falls back to. Test: tests/test_transition_joins.py::test_entry_wins_over_the_existing_key
 - ``style = "none"`` gives a zero-length join whatever the durations say. Test: tests/test_transition_joins.py::test_entry_wins_over_the_existing_key
 - Without a ``cut`` and a ``chapter`` entry the moves are planned as before. Test: tests/test_transition_joins.py::test_no_entry_plans_the_same_moves
+- A chapter is a cut only where its first sentence is the first one after that cut. Test: tests/test_transition_joins.py::test_a_chapter_is_a_cut_only_where_it_starts_on_one
 """
 
 from __future__ import annotations
@@ -32,6 +33,7 @@ from typing import Any
 KINDS = ("broll_in", "broll_out", "layout", "bumper")  # the ones an older key holds the length of
 CUTS = ("cut", "chapter")  # the joins inside the recording, which the moves stage draws
 CUT_S = 0.25  # a dissolve at a cut without a length of its own
+CHAPTER_LEAD_S = 0.5  # at most this much before its first word a chapter's time counts from (cut.pre_roll)
 STYLES = ("none", "dissolve")
 BROLL_EFFECTS = ("dip", "whip", "zoom", "slide")
 FALLBACK = {
@@ -71,12 +73,44 @@ def cut_join(p: Callable[..., Any], kind: str) -> tuple[str, float] | None:
     return ("none", 0.0) if style == "none" or secs <= 0 else (style, secs)
 
 
+def apart(pieces: list[dict], k: int) -> bool:
+    """Whether something else plays between piece ``k`` and the one before it (the intro, placed after the hook): there
+    is no cut between the two, so nothing to blend."""
+    return int(pieces[k - 1]["f1"]) != int(pieces[k]["f0"])
+
+
+def chapter_cuts(pieces: list[dict], chapters: list[dict]) -> set[int]:
+    """The pieces whose first cut a chapter starts on. A chapter's ``t`` is a little before its first word (``cut.pre_roll``)
+    and the piece starts there too, or not quite: its sentence says which piece it is, and whether anything is said in
+    that piece before it. Without one of these pieces' sentences (a part of an approved storyboard) its time says it."""
+    out = set()
+    body = [k for k, p in enumerate(pieces) if not p.get("cold_open")]  # the copy at the head is no chapter
+    for c in chapters:
+        t, sid = float(c["t"]), c.get("id")
+        on = next((k for k in body if abs(float(pieces[k]["out0"]) - t) < 0.011), None)  # t has two decimals
+        first = next((k for k in body if sid is not None and sid in (pieces[k].get("sids") or ())), None)
+        if on is None and first is not None:
+            on = first if pieces[first]["sids"][0] == sid else None
+        elif on is None:
+            on = next((k for k in body if 0 <= float(pieces[k]["out0"]) - t <= CHAPTER_LEAD_S), None)
+        if on:
+            out.add(on)
+    return out
+
+
 def edited(items: list[dict] | None, join: str, t: float, **match: Any) -> dict | None:
     """The entry one join got in review: of kind ``join``, at take time ``t`` (s), with these other fields."""
     for x in items or []:
         if x["join"] == join and abs(float(x["t"]) - float(t)) < 0.0015 and all(x.get(k) == v for k, v in match.items()):
             return x
     return None
+
+
+def edited_cut(items: list[dict] | None, piece: dict) -> dict | None:
+    """The entry the cut into ``piece`` got in review. A cold open copies pieces: the copy's cut is one of its own."""
+    copy = bool(piece.get("cold_open"))
+    mine = [x for x in items or [] if bool(x.get("cold_open")) == copy]
+    return edited(mine, "cut", float(piece["src0"]), rush=str(piece.get("rush", "main")))
 
 
 def edited_s(entry: dict, seconds: float) -> float:

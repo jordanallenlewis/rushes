@@ -11,11 +11,13 @@ Invariants:
 
 - The id depends on the take time of the join only, never on its style or its place in the list. Test: tests/test_review_transitions.py::test_an_id_survives_another_style
 - A join nobody sees (a cut under a clip that fills the frame, a clip that cuts straight to the next one) is not listed. Test: tests/test_review_transitions.py::test_a_hidden_cut_is_not_listed
+- Where the intro plays between two pieces there is no cut to answer: the edges of the intro are the ``bumper``. Test: tests/test_review_transitions.py::test_the_place_of_the_intro_is_no_cut
 """
 
 from __future__ import annotations
 
 from .decision_id import ms
+from .join_style import apart, chapter_cuts
 
 CLIP_STYLES = ("none", "dissolve", "dip", "whip", "zoom", "slide")
 PLAIN_STYLES = ("none", "dissolve")
@@ -40,22 +42,28 @@ def cuts(pieces: list[dict], chapters: list[dict], moves: dict | None, fps: floa
     """The cuts between two kept pieces."""
     drawn = {int(d["f"]): d for d in (moves or {}).get("dissolves") or []}
     said = {int(c["f"]): c for c in (moves or {}).get("cuts") or []}
-    starts = [float(c["t"]) for c in chapters]
+    starts = chapter_cuts(pieces, chapters)
     out = []
-    for p in pieces[1:]:
+    for k, p in enumerate(pieces[1:], 1):
+        if apart(pieces, k):
+            continue
         f, src, rush = int(p["f0"]), float(p["src0"]), str(p.get("rush", "main"))
         c, d = said.get(f) or {}, drawn.get(f)
         why = str(c.get("exempt") or "")
         if d is None and why.startswith("hidden under"):
             continue
-        chapter = any(float(p["out0"]) - 1e-6 <= t < float(p["out1"]) for t in starts)
-        key = ["cut", rush, ms(src), *(["cold_open"] if p.get("cold_open") else [])]
+        chapter = k in starts
+        if why == "chapter start" and not chapter:  # the camera plan holds still for a chapter anywhere in the piece
+            why = "a straight cut"
+        copy = bool(p.get("cold_open"))
+        key = ["cut", rush, ms(src), *(["cold_open"] if copy else [])]
+        where = {"rush": rush, "src": round(src, 6), **({"cold_open": True} if copy else {})}
         if d is not None:
             style, secs, why, ref = "dissolve", int(d["frames"]) / fps, str(d["reason"]), str(d["id"])
         else:
             style, secs, ref = "none", 0.0, ""
             why = why or ("the framing changes on this cut" if c else "a straight cut")
-        out.append(_row("chapter" if chapter else "cut", key, p["out0"], style, secs, why, rush=rush, src=round(src, 6), ref=ref))
+        out.append(_row("chapter" if chapter else "cut", key, p["out0"], style, secs, why, **where, ref=ref))
     return out
 
 

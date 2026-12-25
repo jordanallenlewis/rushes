@@ -1465,6 +1465,7 @@
           "src": {"type": ["number", "null"], "description": "take time of its anchor; null for the bumper"},
           "rush": {"type": "string"},
           "insert": {"type": "string"},
+          "cold_open": {"const": true, "description": "a cut inside the cold open's copy at the head of the edit"},
           "reason": {"type": "string"},
           "ref": {"type": "string", "description": "the decision it belongs to: the cover:, broll: or layout: id"}
         },

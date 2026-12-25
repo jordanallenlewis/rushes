@@ -279,7 +279,8 @@ too; in between (or unmeasured) the picture crossfades for `layout.transition_s`
 **What the style says about cuts.** `transitions.cut` and `transitions.chapter` (`{ style, duration_s }`) decide the join
 instead: `none` is a straight cut everywhere (a reframe may still land on it), `dissolve` a dissolve of that length. They
 hold with `moves.style = "off"` and without a face finder too. A dissolve is left out, with the reason on the cut, where
-the face or the body is in another place after it, where a close-up starts and where the shot is too short. One cut can
+the face or the body is in another place after it, where a close-up starts, where the shot is too short and where the intro plays between the two shots (that place gets no
+dissolve of any other kind either). `chapter` counts only where a chapter starts on the cut. One cut can
 differ from the style: reject or change its `transition:` in review.
 
 ### Density: why these defaults

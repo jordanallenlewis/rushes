@@ -72,6 +72,24 @@ def test_a_hidden_cut_is_not_listed() -> None:
     assert "bumper" not in {r["join"] for r in _listed(master={**MASTER, "tail_pad_frames": 60})}
 
 
+def test_the_place_of_the_intro_is_no_cut() -> None:
+    """Where the intro plays between two pieces, a dissolve of theirs could not be rendered, so none is offered."""
+    edl = _edl(chapters=[])
+    for p in edl["pieces"][2:]:
+        p |= {"f0": p["f0"] + 30, "f1": p["f1"] + 30, "out0": p["out0"] + 1, "out1": p["out1"] + 1}
+    rows = RJ.listed(edl, FPS, None, None, None, MASTER)
+    assert [(r["join"], r["out"]) for r in rows] == [("bumper", 0.0), ("cut", 3.0), ("cut", 10.0)]
+
+
+def test_a_cut_is_into_a_chapter_only_where_the_chapter_starts() -> None:
+    inside = _edl(chapters=[{"t": 7.5, "title": "Two", "id": None}])
+    moves = {"cuts": [{"f": 180, "exempt": "chapter start"}], "dissolves": []}
+    rows = {r["out"]: r for r in RJ.listed(inside, FPS, moves, None, None, None)}
+    assert {r["join"] for r in rows.values()} == {"cut"} and rows[6.0]["reason"] == "a straight cut"
+    on = {r["out"]: r for r in RJ.listed(_edl(), FPS, moves, None, None, None)}
+    assert (on[6.0]["join"], on[6.0]["reason"], on[3.0]["join"]) == ("chapter", "chapter start", "cut")
+
+
 def _pack(**over) -> dict:
     return rp.pack(_edl(), joins=_listed(**over))
 
@@ -122,6 +140,69 @@ def test_what_a_cut_cannot_do_is_refused(bad: dict) -> None:
     pack = _pack()
     with pytest.raises(RushesError):
         _apply(pack, {"id": _of(pack, "cut")["id"], "action": "change", **bad})
+
+
+def test_two_answers_in_a_row_both_count() -> None:
+    """The second answer comes before anything is drawn again: the pack still shows how the join was."""
+    pack = _pack()
+    clip = _of(pack, "broll_in")["id"]
+    first = _apply(pack, {"id": clip, "action": "change", "duration_s": 0.5})["edits"]
+    both = _apply(pack, {"id": clip, "action": "change", "style": "whip"}, edits=first)["edits"]["transitions"]
+    assert both == [{"join": "broll_in", "t": 14.0, "insert": "map", "style": "whip", "duration_s": 0.5}]
+    first = _apply(pack, {"id": clip, "action": "change", "style": "whip"})["edits"]
+    assert _apply(pack, {"id": clip, "action": "change", "duration_s": 0.5}, edits=first)["edits"]["transitions"] == both
+    last = _apply(pack, {"id": clip, "action": "reject"}, edits=first)["edits"]["transitions"]
+    assert last == [{"join": "broll_in", "t": 14.0, "insert": "map", "style": "none"}]
+    again = _apply(pack, {"id": clip, "action": "change", "duration_s": 0.5}, edits={"transitions": last})["edits"]["transitions"]
+    assert again == [{"join": "broll_in", "t": 14.0, "insert": "map", "style": "dissolve", "duration_s": 0.5}]
+    straight = _of(pack, "broll_out")["id"]  # drawn as a straight cut: the length comes after its look was chosen
+    first = _apply(pack, {"id": straight, "action": "change", "style": "zoom"})["edits"]
+    out = _apply(pack, {"id": straight, "action": "change", "duration_s": 0.4}, edits=first)
+    assert out["edits"]["transitions"] == [{"join": "broll_out", "t": 14.0, "insert": "map", "style": "zoom", "duration_s": 0.4}]
+    ends = _of(pack, "bumper")["id"]
+    first = _apply(pack, {"id": ends, "action": "change", "duration_s": 0.6})["edits"]
+    out = _apply(pack, {"id": ends, "action": "change", "style": "dissolve"}, edits=first)
+    assert out["edits"]["profile"] == {"transitions.bumper": {"style": "dissolve", "duration_s": 0.6}}
+
+
+def _cold() -> dict:
+    """An edit that opens with a copy of sentence 3 and 4, played again in their place: the cut between them is there twice."""
+    body = _pieces()
+    copies = [{**p, "cold_open": True} for p in body[2:]]
+    pieces = [*copies, *body]
+    for k, p in enumerate(pieces):
+        p |= {"out0": 3.0 * k, "out1": 3.0 * k + 3, "f0": 90 * k, "f1": 90 * k + 90}
+    return _edl(pieces=pieces, chapters=[], runtime=18.0)
+
+
+def test_a_cut_in_the_cold_open_is_not_the_same_cut_later() -> None:
+    from rushes import join_style as J
+    from rushes.edit_log import _entries
+
+    edl = _cold()
+    pack = rp.pack(edl, joins=RJ.listed(edl, FPS, None, None, None, None))
+    head, later = (next(t for t in pack["transitions"] if t["out"] == at) for at in (3.0, 15.0))
+    assert head["src"] == later["src"] and head["id"] != later["id"]
+    got = _apply(pack, {"id": head["id"], "action": "change", "style": "dissolve"})["edits"]
+    assert got["transitions"] == [{"join": "cut", "t": 31.0, "rush": "main", "cold_open": True, "style": "dissolve"}]
+    both = _apply(pack, {"id": later["id"], "action": "reject"}, edits=got)["edits"]["transitions"]
+    assert len(both) == 2 and len(_entries({"transitions": both})) == 2
+    drawn = [J.edited_cut(both, p) for p in edl["pieces"]]
+    assert [d and d["style"] for d in drawn] == [None, "dissolve", None, None, None, "none"]
+    assert J.edited_cut(got["transitions"], edl["pieces"][5]) is None
+
+
+def test_the_planner_draws_an_answer_of_the_cold_open_there_only() -> None:
+    from rushes.picture import moves as M
+
+    pieces = _cold()["pieces"]
+    entry = {"join": "cut", "t": 31.0, "rush": "main", "style": "dissolve"}
+    for more, at in (({"cold_open": True}, 90), ({}, 450)):
+        plan = M.plan(pieces, [], None, FPS, {"style": "off", "headroom": 1.0, "join_edits": [entry | more]})
+        assert [d["f"] for d in plan.dissolves] == [at]
+        plan = M.plan(pieces, [], [], FPS, {"style": "subtle", "headroom": 1.0, "asked_dissolve": {"x/join": 1 if more else 5},
+                                              "join_edits": [entry | more | {"style": "none"}]})  # fmt: skip
+        assert plan.odd["x/join"][1] == "you took it out in Review"
 
 
 def test_only_the_stage_that_draws_it_runs_again() -> None:

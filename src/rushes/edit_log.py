@@ -283,7 +283,7 @@ _ANCHORS = {
     "overlays": ("sid", "kind"),
     "shorts": ("from",),
     "cards": ("url", "t", "phrase", "trigger"),
-    "transitions": ("join", "t", "rush", "insert"),
+    "transitions": ("join", "t", "rush", "insert", "cold_open"),
 }
 
 

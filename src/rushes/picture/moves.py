@@ -64,6 +64,7 @@ import re
 from collections.abc import Set
 from dataclasses import dataclass, field
 
+from ..join_style import CUT_S, apart, chapter_cuts, edited_cut, edited_s
 from ..render.camera import Seg, clamp_centre, ease, move_segments, sample, transform_at, zoom_box
 from .prosody import LIFT_WEIGHT, SAL_FLOOR, Z_FULL
 
@@ -719,7 +720,8 @@ def plan(
             clean.add(f)  # displaced faces, or a moved body (#695): no dissolve of any kind mixes the two
     face_cuts = {int(pieces[k]["f0"]) for k in range(1, len(pieces)) if info[k]["kind"] == info[k - 1]["kind"] == "face"}
     clean |= close_cuts & face_cuts  # a close-up lands as a cut, however small the face is
-    house = _house_joins(pieces, cfg, fps, {i["k"] for i in info if i["chapter"]})
+    house = _house_joins(pieces, cfg, fps, chapter_cuts(pieces, chapters or []))
+    split = {k for k in range(1, len(pieces)) if apart(pieces, k)}  # the intro plays there: no dissolve of any kind
     kept_d = []
     for d in dissolves:
         hid = opaque_cut(d["f"])
@@ -727,7 +729,9 @@ def plan(
             if h["style"] == "none":
                 out.considered.append(_skip(pieces[d["piece"]], "dissolve", h["why"]))
             continue  # else the dissolve asked for there takes its place
-        if hid is not None:
+        if d["piece"] in split:
+            seen[d["piece"]] = BEHIND_INTRO
+        elif hid is not None:
             owner = (
                 "a source card" if hid.startswith("card:") else "a face beat" if hid.startswith("layout:") else "a B-roll span"
             )
@@ -754,7 +758,7 @@ def plan(
             frames,
             opaque,
             vetoed,
-            vetoed_dissolve | set(house),
+            vetoed_dissolve | set(house) | split,
             rev_of,
             ms,
             min_step,
@@ -1338,7 +1342,7 @@ def _soften(out, pieces, tracks, moves, skip, fps, frames, opaque, vetoed, rev_o
     soft: list[dict] = []
     for k in range(1, len(pieces)):
         f = int(pieces[k]["f0"])
-        if f in have or not 0 < f < len(sc) or hidden_cut(opaque, f) is not None:
+        if f in have or not 0 < f < len(sc) or hidden_cut(opaque, f) is not None or apart(pieces, k):
             continue
         step = abs(sc[f] - sc[f - 1])
         if step < SOFT_FROM - 1e-9:
@@ -1660,13 +1664,12 @@ def _morph_cuts(
 
 def _asked_dissolves(out, pieces, cfg, clean, opaque, vetoed, fps, close_cuts=frozenset()) -> list[dict]:  # noqa: ANN001, PLR0913
     """The dissolves the approved storyboard has between two parts, where the picture allows one."""
-    from ..join_style import edited  # noqa: PLC0415
     from ..review_pack import assign_ids, ms, rev_of  # noqa: PLC0415
 
     made: dict[int, dict] = {}
     for key, k in (cfg.get("asked_dissolve") or {}).items():
         p = pieces[k] if k is not None else None
-        if p and (said := edited(cfg.get("join_edits"), "cut", float(p["src0"]), rush=str(p.get("rush", "main")))):
+        if p and (said := edited_cut(cfg.get("join_edits"), p)):
             if said["style"] == "none":
                 out.odd[key] = ("adjusted", "you took it out in Review")
                 continue  # another length: _house_dissolves draws it
@@ -1723,13 +1726,13 @@ def _dissolve_record(d: dict) -> dict:
 
 HARD_CUT = "a straight cut, as your style asks"
 TAKEN_OUT = "a straight cut, as you chose in Review"
+BEHIND_INTRO = "the intro plays between the two shots, so there is no cut to dissolve"
 
 
 def _house_joins(pieces: list[dict], cfg: dict, fps: float, chapters: set[int]) -> dict[int, dict]:
     """How the cut into a piece is asked to look (piece -> ``{style, frames, why, by}``), where someone said so: the entry
     this one cut got in review, else a dissolve of the approved storyboard (``_asked_dissolves`` draws it: not listed),
     else the profile's ``transitions.chapter`` / ``transitions.cut``. ``frames``: mixed frames, both sides together."""
-    from ..join_style import CUT_S, edited, edited_s  # noqa: PLC0415
 
     def frames(seconds: float) -> int:
         return max(DISSOLVE_FRAMES, 2 * round(seconds * fps / 2))
@@ -1738,7 +1741,7 @@ def _house_joins(pieces: list[dict], cfg: dict, fps: float, chapters: set[int]) 
     out: dict[int, dict] = {}
     for k in range(1, len(pieces)):
         p = pieces[k]
-        said = edited(cfg.get("join_edits"), "cut", float(p["src0"]), rush=str(p.get("rush", "main")))
+        said = edited_cut(cfg.get("join_edits"), p)
         if said is not None:
             style, secs = str(said["style"]), edited_s(said, CUT_S)
             why = TAKEN_OUT if style == "none" else "you chose a dissolve here in Review"
@@ -1755,6 +1758,8 @@ def _house_joins(pieces: list[dict], cfg: dict, fps: float, chapters: set[int]) 
 
 def _no_dissolve(pieces: list[dict], k: int, frames: int, clean: Set[int], opaque: list, close_cuts: Set[int]) -> tuple[int, str]:
     """``(mixed frames on each side, "")`` for a dissolve asked for at the cut into piece ``k``, or why there is none."""
+    if apart(pieces, k):
+        return 0, BEHIND_INTRO
     f = int(pieces[k]["f0"])
     side = min(frames // 2, *((int(x["f1"]) - int(x["f0"]) - 1) // 2 for x in pieces[k - 1 : k + 1]))  # room for the next one
     why = (
@@ -1803,9 +1808,7 @@ def _house_dissolves(
 
 def _plain_joins(out, pieces, faces, cfg, fps, chapters) -> None:  # noqa: ANN001, PLR0913
     """The joins asked for, where no camera moves are planned (``moves.style = off``, or nothing that finds a face)."""
-    chap = [float(c["t"]) for c in chapters]
-    first = {k for k, p in enumerate(pieces) if k and any(float(p["out0"]) - 1e-6 <= t < float(p["out1"]) for t in chap)}
-    house = _house_joins(pieces, cfg, fps, first)
+    house = _house_joins(pieces, cfg, fps, chapter_cuts(pieces, chapters))
     if not house:
         return
     clean = set()

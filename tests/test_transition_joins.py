@@ -218,3 +218,123 @@ def test_the_storyboard_proposes_what_the_style_does() -> None:
     beats = [beat("speaker"), beat("speaker"), beat("clip")]
     board._joins(beats, [[1], [2], [3]], by_n, board.Plan(by="rules"), prof)
     assert [b["next"]["join"] for b in beats] == ["dissolve", "whip", "end"]
+
+
+# ------------------------------------------------------------------------------------------------ the intro inside the edit
+def _with_intro(pieces: list[dict], k: int, frames: int = 30) -> list[dict]:
+    """``pieces`` with an intro of ``frames`` frames in front of piece ``k`` (``rushes.intro`` shifts what follows)."""
+    from .test_moves import FPS
+
+    for p in pieces[k:]:
+        p |= {"f0": p["f0"] + frames, "f1": p["f1"] + frames, "out0": p["out0"] + frames / FPS, "out1": p["out1"] + frames / FPS}
+    return pieces
+
+
+def _over_the_intro(kind: str) -> dict:
+    """A cut the intro stands in, in a take where every way to a dissolve finds a reason for one there."""
+    from rushes.picture import moves as M
+
+    from .test_moves import FPS, cfg, make_pieces, salience_for, sentences_for, words_for
+    from .test_moves_covers import box, track
+
+    pieces = _with_intro(make_pieces([3.0] * 4), 2)
+    # the face jumps 8 px at every cut, or there is none: a screen
+    faces = track(pieces, [box(0.004 * (k % 2)) for k in range(4)])
+    more: dict = {
+        "house": {"house_cut": ("dissolve", 0.4)},
+        "review": {"join_edits": [{"join": "cut", "t": pieces[2]["src0"], "rush": "main", "style": "dissolve"}]},
+        "storyboard": {"asked_dissolve": {"beat/join": 2}},
+        "cover": {},
+        "morph": {"min_cut_step": 0.12},
+        "screen": {"cover_screen_cuts": True, "transition_s": 0.4},
+        "plain": {"style": "off", "house_cut": ("dissolve", 0.4)},
+        "chapter": {"house_chapter": ("dissolve", 0.4)},
+    }[kind]
+    if kind == "screen":
+        faces = [{"t": i / 2, "box": None} for i in range(60)]
+    chapters = [{"t": pieces[2]["out0"], "title": "Two"}] if kind == "chapter" else []
+    plan = M.plan(pieces, words_for(pieces), faces, FPS, cfg(**more), chapters=chapters, sentences=sentences_for(pieces),
+                  salience=salience_for(pieces, [0.0] * 4))  # fmt: skip
+    return {"pieces": pieces, "plan": plan}
+
+
+@pytest.mark.parametrize("kind", ["house", "review", "storyboard", "cover", "morph", "screen", "plain", "chapter"])
+def test_no_dissolve_reaches_into_the_intro(kind: str) -> None:
+    """The intro plays between the two pieces there: a dissolve has no frames to mix, and the render would stop."""
+    from rushes.picture import moves as M
+
+    got = _over_the_intro(kind)
+    pieces, plan = got["pieces"], got["plan"]
+    assert pieces[2]["f0"] == pieces[1]["f1"] + 30
+    assert pieces[2]["f0"] not in _drawn(plan)
+    for d in plan.dissolves:  # every other one lies inside two pieces that touch
+        assert any(a["f1"] == b["f0"] == d["f"] and a["f0"] < d["f0"] and d["f1"] < b["f1"] for a, b in zip(pieces, pieces[1:]))
+    if kind == "storyboard":
+        assert plan.odd["beat/join"][0] == "not_possible" and "intro" in plan.odd["beat/join"][1]
+    if kind in ("house", "review", "plain", "chapter"):
+        assert "intro" in {c["f"]: c["exempt"] for c in plan.cuts}[pieces[2]["f0"]]
+    assert all(M.gates(plan.doc())[0].values())
+
+
+def test_a_soft_cut_does_not_reach_into_the_intro() -> None:
+    """A punch-in right after the intro keeps its step; the short dissolve that softens it has nothing to mix."""
+    from rushes.picture import moves as M
+
+    from .test_moves import FPS
+    from .test_moves_flow import _soften
+
+    pieces, plan, got = _soften()
+    k = got[0]["piece"]
+    track = [{"t": t / 10, "box": [0.45, 0.3, 0.05, 0.08], "frontal": True} for t in range(round(pieces[-1]["src1"] * 10) + 1)]
+
+    def soft() -> list[int]:
+        ds = M._soften(plan, pieces, {"main": track}, plan.moves, set(), FPS, pieces[-1]["f1"], [], lambda *_: False,
+                       lambda x: "r", lambda t: int(t * 1000))  # fmt: skip
+        return [d["piece"] for d in ds]
+
+    assert k in soft()
+    pieces[k - 1]["f1"] -= 30  # the intro takes the place of its last second
+    assert k not in soft()
+
+
+# ------------------------------------------------------------------------------------------------ where a chapter starts
+def _take(*sids: list[int], seconds: float = 3.0) -> list[dict]:
+    from .test_moves import make_pieces
+
+    return [p | {"sids": s} for p, s in zip(make_pieces([seconds] * len(sids)), sids, strict=True)]
+
+
+def test_a_chapter_is_a_cut_only_where_it_starts_on_one() -> None:
+    pieces = _take([1], [2, 3], [4], [5])
+    at = lambda *chapters: J.chapter_cuts(pieces, list(chapters))  # noqa: E731
+    assert at({"t": 4.6, "title": "x", "id": 3}) == set()  # inside a piece: no cut is the chapter's
+    assert at({"t": 2.75, "title": "x", "id": 2}) == {1}  # its time counts from a little before the first word (cut.pre_roll)
+    assert at({"t": 0.0, "title": "x", "id": 1}, {"t": 6.0, "title": "y", "id": 4}) == {2}
+    assert at({"t": 6.0, "title": "x"}, {"t": 7.5, "title": "y"}) == {2}  # a chapter without a sentence goes by its time
+    assert at({"t": 8.8, "title": "x", "id": 99}) == {3}  # of an approved part, whose sentence has another number here
+    split = _take([1], [2], [2, 3], [4])  # a word taken out inside its first sentence
+    assert J.chapter_cuts(split, [{"t": 2.75, "title": "x", "id": 2}]) == {1}
+
+
+def test_a_chapter_after_a_cold_open_starts_where_the_video_does() -> None:
+    pieces = _take([4], [1], [2, 3], [4])
+    pieces[0]["cold_open"] = True
+    chapters = [{"t": 3.0, "title": "One", "id": 1}, {"t": 8.75, "title": "Four", "id": 4}]
+    assert J.chapter_cuts(pieces, chapters) == {1, 3}  # sentence 4 plays first, its chapter starts in the body
+
+
+@pytest.mark.parametrize("off", [{}, {"style": "off"}, {"faces": False}])
+def test_a_chapter_inside_a_piece_dissolves_no_cut(off: dict) -> None:
+    pieces, plan = _cuts(house_cut=("none", 0.0), house_chapter=("dissolve", 0.2), chapters=[{"t": 7.5, "title": "Two"}], **off)
+    assert plan.dissolves == [] and {c.get("asked") for c in plan.cuts} == {"none"}
+
+
+def test_the_storyboard_dissolves_only_into_the_part_a_chapter_starts_with() -> None:
+    from rushes.storyboard import board
+
+    prof = load("base")
+    prof.values |= {"transitions.cut": {"style": "none"}, "transitions.chapter": {"style": "dissolve"}}
+    by_n = {n: {"n": n, "t0": 5.0 * n, "t1": 5.0 * n + 2, "file": "a.mp4", "shot": 1, "text": "words"} for n in range(1, 5)}
+    beats = [{"seen": {"kind": "speaker"}, "camera": None, "chapter": c} for c in ("one", "one", "two", "two")]
+    board._joins(beats, [[1], [2], [3], [4]], by_n, board.Plan(by="rules"), prof)
+    assert [b["next"]["join"] for b in beats] == ["cut", "dissolve", "cut", "end"]

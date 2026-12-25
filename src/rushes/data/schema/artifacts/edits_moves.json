@@ -134,6 +134,10 @@
             "type": "string",
             "description": "a clip over the voice: its insert name"
           },
+          "cold_open": {
+            "const": true,
+            "description": "a cut inside the cold open: the copy at the head of the edit, not the same cut later"
+          },
           "style": {
             "enum": [
               "none",
