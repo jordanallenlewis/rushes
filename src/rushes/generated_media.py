@@ -14,6 +14,7 @@ and does not upload while the answer is not known.
 Invariants:
 - Not known is never sent as no. Test: tests/test_generated_media.py::test_unsure_is_never_no
 - The person's own choice comes first, also when only the run was told. Test: tests/test_generated_media.py::test_a_choice_by_hand_comes_first
+- An answer that a person wrote into out/meta.json is theirs. Test: tests/test_generated_media.py::test_an_answer_written_into_the_file_is_the_persons
 - Nothing that happens to the take or to ``work/`` after the file was made changes the answer. Test: tests/test_generated_media.py::test_the_answer_is_only_read_later
 """
 
@@ -26,6 +27,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .artifacts import read_artifact, write_artifact
+from .contract import RushesError
 from .made_facts import KINDS, Facts, beside, card, file_name, from_record, safely, sha256_of
 from .util import jload, log
 
@@ -43,7 +45,8 @@ LOCK = threading.Lock()  # the package step may write out/meta.json while the re
 
 @dataclass(frozen=True)
 class Choice:
-    """What the person said: true, false or ``auto``. ``run``: to this one command (``--set``), not in the profile."""
+    """What the person said: true, false or ``auto``. ``run``: to this one command (``--set``)
+    or in ``out/meta.json`` itself, not in the profile."""
 
     value: bool | str = AUTO
     run: bool = False
@@ -57,16 +60,45 @@ def told(profile: Profile) -> Choice:
 
 def chosen(meta: dict, now: Choice) -> Choice:
     """The choice that counts for the finished files of ``meta``: this command's ``--set`` (``auto`` takes an earlier
-    choice back), else what the run that made them was told by ``--set``, else the profile, else what it said then."""
+    choice back), else what the person wrote into the file itself or told the run that made them by ``--set``, else the
+    profile, else what it said then."""
     kept = meta.get("generated")
     if now.run:
         return now
     if isinstance(kept, dict):
+        if (written := _written(meta.get("status"), kept)) is not None:
+            return Choice(written, run=True)
         then = Choice(kept["asked"], kept.get("by_run") is True) if isinstance(kept.get("asked"), bool) else Choice()
     else:  # before Rushes looked by itself, true could only come from the person; false was also what nobody had set
-        status = meta.get("status")
-        then = Choice(isinstance(status, dict) and status.get(FIELD) is True or AUTO)
+        then = Choice(True, run=True) if _mark(meta.get("status")) else Choice()
     return then if then.run or now.value == AUTO else now
+
+
+def _mark(status: Any) -> bool | None:
+    """What stands in ``status.containsSyntheticMedia``; None: nothing. Raises for a word that is no yes and no no."""
+    said = status.get(FIELD) if isinstance(status, dict) else None
+    if said is None or isinstance(said, bool):
+        return said
+    words = {"true": True, "yes": True, "1": True, "false": False, "no": False, "0": False}
+    if (word := str(said).strip().lower()) not in words:
+        raise RushesError("usage", f"out/meta.json: status.{FIELD} is {said!r}", fix=f"write true or false there. {SAY_IT}")
+    return words[word]
+
+
+def _written(status: Any, kept: dict) -> bool | None:
+    """The answer a person wrote into ``out/meta.json`` by hand: what `_with` wrote there no longer fits together. When
+    nobody can tell which part was changed, a yes among them counts. None: nothing was changed."""
+    sent = _mark(status)
+    said = {YES: True, NO: False}.get(str(kept.get("answer")))
+    was = kept.get("asked")
+    if not isinstance(was, bool):  # not told: it was what the notes said
+        shows = kept.get("thumbnail")
+        was = True if kept.get("video") or shows is True else None if kept.get("unsure") or shows is None else False
+    if sent is was and said is was:
+        return None
+    if said is not was and True in (sent, said, kept.get("asked")):
+        return True
+    return sent
 
 
 def _sent(value: Any, outdir: Path) -> Path:
@@ -110,8 +142,9 @@ def _thumbnail(meta: dict, outdir: Path) -> tuple[bool | None, str]:
     if not file.is_file():
         stages = _json(Path(outdir) / "state.json").get("stages")
         step = stages.get("thumbnails") if isinstance(stages, dict) else None
-        off = isinstance(step, dict) and step.get("status") == "skipped"
-        return (False, "") if off or _json(notes) else (None, "its thumbnail is not made yet")
+        step = step if isinstance(step, dict) else {}
+        none = step.get("status") == "skipped" or (step.get("status") == "failed" and step.get("kind") != "interrupted")
+        return (False, "") if none or _json(notes) else (None, "its thumbnail is not made yet")
     said = _noted(file, next((r for r in _cards(outdir) if file_name(r.get("file")) == file.name), None))
     return said, "" if said is not None else "nobody noted how its thumbnail was made"
 
@@ -186,7 +219,11 @@ def start(path: Path, meta: dict, profile: Profile) -> None:
     now = told(profile)
     with LOCK:
         before = _json(path)
-        then = chosen(before, Choice())
+        try:
+            then = chosen(before, Choice())
+        except RushesError as e:
+            log(f"package: {e}: it is made anew")
+            then = Choice()
         if not now.run and then.value not in (AUTO, now.value) and (then.run or "generated" not in before):
             log(f"package: {KEY} was {str(then.value).lower()} for the run before, not for this one: {str(now.value).lower()}")
         write_artifact(path, "meta", pending(meta, now))

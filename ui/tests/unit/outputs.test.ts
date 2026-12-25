@@ -40,6 +40,11 @@ describe('the outputs list', () => {
     for (const text of [undefined, '', '{', 'null', '{}', '{"generated":null}', '{"generated":{"text":3}}']) expect(generatedNote(text)).toBe('');
     expect(generatedNote('{"generated":{"answer":"no","text":""},"status":{"containsSyntheticMedia":false}}')).toBe('');
   });
+  it('says it when somebody changed the mark in the file by hand', () => {
+    expect(generatedNote('{"generated":{"answer":"no","text":""},"status":{"containsSyntheticMedia":true}}')).toBe('Marked as containing generated media, because you set it so.');
+    expect(generatedNote('{"generated":{"answer":"yes","text":"x"},"status":{"containsSyntheticMedia":false}}')).toBe('Not marked as containing generated media, because you set it so.');
+    expect(generatedNote('{"generated":{"answer":"yes","text":"x"},"status":{"containsSyntheticMedia":true}}')).toBe('x');
+  });
   it('never calls an older video clean: only the person could have marked it', () => {
     expect(generatedNote('{"status":{"containsSyntheticMedia":false}}')).toContain('Not known whether');
     expect(generatedNote('{"status":{"containsSyntheticMedia":true}}')).toContain('because you set it so');

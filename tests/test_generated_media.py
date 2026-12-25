@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -46,6 +47,13 @@ def _record(file: Path, capability: str, *, provider="x", **more) -> Path:
 
 def _known(file: Path) -> dict:
     return {"bytes": file.stat().st_size, "sha256": F.sha256_of(file)}
+
+
+@pytest.fixture(autouse=True)
+def _the_talk_has_a_length(monkeypatch):
+    """The made-up recording of `Run` plays five seconds, like its ingest.json says."""
+    real = F._length
+    monkeypatch.setattr(F, "_length", lambda path, *ident: 5.0 if path.name == "talk.mp4" else real(path, *ident))
 
 
 class Run:
@@ -211,7 +219,7 @@ def _main_is(r, file):
 
 
 def _clips(r, *, kept: bool):
-    _record(r.take / "two.mp4", "video_clip")
+    _record(r.take / "two.mp4", "video_clip", duration_s=4.0)
     r.ing["clips"] = [{"file": "talk.mp4", "t0": 0.0, "t1": 5.0}, {"file": "two.mp4", "t0": 5.0, "t1": 9.0}]
     if kept:
         r.pieces.append({"src0": 6.0, "src1": 8.0, "f0": 150, "f1": 210})
@@ -321,7 +329,7 @@ WAYS_IN = {
     "a made clip as the camera": (lambda r: r.ing.update(cam=str(_record(r.take / "a.mp4", "video_clip"))), YES, YES, A_CLIP),
     "a made clip among joined ones": (lambda r: _clips(r, kept=True), YES, YES, A_CLIP),
     "a made clip that was cut out": (lambda r: _clips(r, kept=False), NO, NO, None),
-    "a made clip as the outro": (lambda r: r.files.append(_record(r.take / "outro.mp4", "video_clip")), YES, NO, A_CLIP),
+    "a made clip as the outro": (lambda r: r.files.append(_record(r.take / "outro.mp4", "video_clip", duration_s=2.0)), YES, NO, A_CLIP),
     "a made picture as the mark": (lambda r: r.files.append(_embedded(r.take / "logo.png")), YES, NO, A_PICTURE),
     "a mark whose inner note is damaged": (
         lambda r: r.files.append(_embedded(r.take / "logo.png", '{"generated": tr')), NOT_KNOWN, NO, None),
@@ -471,6 +479,90 @@ def test_the_question_says_what_to_do(tmp_path, sent, capsys):
     assert "containsSyntheticMedia" not in said and "Nothing is uploaded until that is known" in said
 
 
+HAND = "publish.synthetic_media"
+
+
+@pytest.mark.parametrize("own_profile", [None, False], ids=["profile auto", "profile false"])
+@pytest.mark.parametrize("put", ["nothing generated", "a made clip put in by hand", "B-roll nobody could check"])
+@pytest.mark.parametrize("written", [True, False])
+def test_an_answer_written_into_the_file_is_the_persons(tmp_path, sent, put, written, own_profile):
+    """``status.containsSyntheticMedia`` changed by hand in out/meta.json is sent, also when more steps run later."""
+    run = Run(tmp_path)
+    WAYS_IN[put][0](run)
+    run.make()
+    meta = run.meta()
+    if meta["status"].get(M.FIELD) is written:
+        return  # nothing to change
+    meta["status"][M.FIELD] = written
+    write_artifact(run.ctx.o("meta.json"), "meta", meta)
+    more = []
+    if own_profile is not None:
+        mine = tmp_path / "mine.toml"
+        mine.write_text(f'extends = "talking-head"\n[publish]\nsynthetic_media = {str(own_profile).lower()}\n')
+        more = ["--profile", str(mine)]
+    said = YES if written else NO
+    assert sent(run, "publish", *more) == sent(run, "dry run", *more) == sent(run, "short", *more) == said
+    assert sent(run, "publish", "--set", f"{HAND}={str(not written).lower()}") == (NO if written else YES)  # said again now
+    M.finish(run.ctx)
+    assert sent(run, "by hand") == said and "because you set it so" in run.meta()["generated"]["text"]
+    M.reopen(run.ctx)  # the video is rendered again
+    M.finish(run.ctx)
+    assert sent(run, "by hand") == sent(run, "publish", *more) == said
+
+
+@pytest.mark.parametrize("asked", [None, True, False])
+@pytest.mark.parametrize("change", ["answer", "asked", "answer and status"])
+def test_a_yes_written_anywhere_in_the_file_never_becomes_a_no(tmp_path, sent, change, asked):
+    run = Run(tmp_path, asked=asked).make()
+    meta = run.meta()
+    if "answer" in change:
+        meta["generated"]["answer"] = YES
+    if "status" in change:
+        meta["status"][M.FIELD] = True
+    if change == "asked":
+        meta["generated"]["asked"] = True
+    write_artifact(run.ctx.o("meta.json"), "meta", meta)
+    assert sent(run, "publish") == YES
+
+
+@pytest.mark.parametrize("asked", [None, True, False])
+@pytest.mark.parametrize("put", ["nothing generated", "a made clip put in by hand", "B-roll nobody could check"])
+def test_what_rushes_wrote_itself_is_no_choice_by_hand(tmp_path, put, asked):
+    run = Run(tmp_path, asked=asked)
+    WAYS_IN[put][0](run)
+    for step in (run.package, run.make):
+        step()
+        assert M._written(run.meta()["status"], run.meta()["generated"]) is None
+
+
+def test_an_odd_word_in_place_of_yes_or_no_is_not_sent_as_no(tmp_path, sent):
+    run = Run(tmp_path).make()
+    path = run.ctx.o("meta.json")
+    clean = path.read_text()
+    path.write_text(clean.replace('"containsSyntheticMedia": false', '"containsSyntheticMedia": "Yes"'))
+    assert path.read_text() != clean and sent(run, "publish") == YES
+    path.write_text(clean.replace('"containsSyntheticMedia": false', '"containsSyntheticMedia": "perhaps"'))
+    before = path.read_text()
+    args = ["publish", str(run.take), "--profile", "talking-head", "--out", str(run.ctx.outdir)]
+    assert main(args) == 2
+    assert sent(run, "publish", "--set", f"{HAND}=true") == YES
+    M.finish(run.ctx)
+    assert path.read_text() == before  # what the person wrote stays, for them to put right
+    run.package()
+    assert run.meta()["generated"]["answer"] == NOT_KNOWN
+
+
+def test_an_older_mark_by_hand_beats_a_profile_that_says_false(tmp_path, sent):
+    """``rushes publish`` sent what the file said, before Rushes looked by itself."""
+    run = Run(tmp_path).make()
+    meta = {**run.meta(), "status": {"privacyStatus": "private", M.FIELD: True}}
+    del meta["generated"]
+    write_artifact(run.ctx.o("meta.json"), "meta", meta)
+    mine = tmp_path / "mine.toml"
+    mine.write_text('extends = "talking-head"\n[publish]\nsynthetic_media = false\n')
+    assert sent(run, "publish", "--profile", str(mine)) == YES
+
+
 def test_an_upload_without_an_answer_is_refused(tmp_path):
     from rushes.publish.youtube import PublishError, upload
 
@@ -565,7 +657,7 @@ def test_files_that_are_not_records_say_nothing(tmp_path, sent):
     (run.take / "list.mp4.json").write_text("[1, 2]")
     (run.take / ".#notes.json").symlink_to("me@host.1:2")  # an editor's lock
     (run.take / "deep.json").write_text("[" * 200_000)
-    _record(run.take / "unused.mp4", "video_clip")
+    _record(run.take / "unused.mp4", "video_clip", duration_s=4.0)  # shorter than the talk, which is no copy of it then
     _record(run.take / "old-plate.png", "image").unlink()  # a picture is no recording under another name
     assert set(sent(run.make()).values()) == {NO}
 
@@ -597,6 +689,17 @@ def test_a_run_without_thumbnails_is_complete(tmp_path, sent):
     run.thumbnails()
     M.finish(run.ctx)
     assert sent(run, "by hand") == sent(run, "publish") == NO
+
+
+def test_a_failed_thumbnail_step_leaves_a_video_without_one(tmp_path, sent):
+    """Nothing but the video is uploaded then. A step that was only interrupted will still make one."""
+    run = Run(tmp_path)
+    run.package(), run.render()
+    for more, said in (({"kind": "interrupted"}, NOT_KNOWN), ({"kind": "stage_failed"}, NO)):
+        state = {"stages": {"thumbnails": {"status": "failed", **more}}}
+        (run.ctx.outdir / "state.json").write_text(json.dumps(state))
+        M.finish(run.ctx)
+        assert sent(run, "by hand") == sent(run, "publish") == said
 
 
 OLD_CARDS = {
@@ -686,6 +789,106 @@ def test_a_file_is_known_again_under_another_name(tmp_path):
     assert F.look(tmp_path / "copy.mp4").found == {"copy.mp4": "clip"}
     (tmp_path / "copy.mp4").write_bytes(b"something else")
     assert F.look(tmp_path / "copy.mp4").generated is None
+
+
+COPIES = {  # the generated file, what a program made from it, how it is used
+    "a cut clip": ("gen.mp4", "video-clip", "sky.mp4", {}),
+    "a clip in another format": ("gen.mp4", "video-clip", "sky.mov", {}),
+    "a resized picture": ("gen.png", "image", "sky.png", {}),
+    "a picture as JPEG": ("gen.png", "image", "sky.jpg", {}),
+    "a picture out of a clip": ("gen.mp4", "video-clip", "sky.jpg", {}),
+    "music in another format": ("gen.wav", "music", "bed.mp3", {"shown": False, "heard": True}),
+    "a cut voice": ("gen.wav", "voice", "line.mp3", {"shown": False, "heard": True}),
+}
+
+
+@pytest.mark.parametrize("there", [True, False], ids=["original there", "original gone"])
+@pytest.mark.parametrize("hashed", [True, False])
+@pytest.mark.parametrize("case", list(COPIES))
+def test_a_changed_copy_beside_its_original_is_not_clean(tmp_path, case, hashed, there):
+    original, capability, copy, use = COPIES[case]
+    made = _record(tmp_path / original, capability)
+    _record(made, capability, **(_known(made) if hashed else {}))
+    (tmp_path / copy).write_bytes(b"other bytes")
+    if not there:
+        made.unlink()
+    said = F.look(tmp_path / copy, **use)
+    assert said.generated is None and original in said.unsure[0]
+
+
+def test_a_changed_copy_as_broll_is_asked_about(tmp_path, sent):
+    from rushes.stages.broll import _made
+
+    run = Run(tmp_path)
+    _record(run.take / "gen-full.mp4", "video-clip", duration_s=2.0)
+    (run.take / "sky.mp4").write_bytes(b"cut")
+    run.broll(made=_made(run.take / "sky.mp4", run.ctx), file=str(run.take / "sky.mp4"))
+    assert set(sent(run.make()).values()) == {NOT_KNOWN}
+
+
+def test_a_recording_that_plays_longer_is_no_copy_of_a_generated_clip(tmp_path, monkeypatch):
+    long = {"talk.mp4": 60.0, "short.mp4": 3.0, "gen.mp4": 5.0, "talk.wav": 60.0}
+    monkeypatch.setattr(F, "_length", lambda path, *_: long.get(path.name))
+    for name in ("talk.mp4", "short.mp4", "odd.mp4", "talk.wav", "me.jpg"):
+        (tmp_path / name).write_bytes(name.encode())
+    made = _record(tmp_path / "gen.mp4", "video-clip")
+    _record(tmp_path / "bed.wav", "music")
+    said = lambda name, **use: F.look(tmp_path / name, filmed=True, **use).generated  # noqa: E731
+    assert said("talk.mp4") is False and said("talk.wav", shown=False, heard=True) is False
+    assert said("short.mp4") is None and said("odd.mp4") is None  # may be cut from it, or nobody can say how long it is
+    assert F.look(tmp_path / "talk.mp4").generated is None  # put in as B-roll: slowed down or repeated, perhaps
+    made.unlink()
+    assert said("talk.mp4") is None  # its length is not known any more
+    _record(made, "video-clip", duration_s=5.0)
+    made.unlink()
+    assert said("talk.mp4") is False
+
+
+def test_a_template_that_may_be_a_copy_is_not_called_generated(tmp_path):
+    run = Run(tmp_path)
+    _templates(run)
+    (run.take / "cards" / "stat-card" / "a.png").write_bytes(b"own, perhaps")
+    unsure = run.make().meta()["generated"]["unsure"]
+    assert "your card templates hold bg.png, which was generated" in unsure
+    assert "a.png may be made from bg.png, which was generated" in unsure and len(unsure) == 2
+
+
+@ffmpeg_only
+@pytest.mark.parametrize("capability", ["video-clip", "music", "voice"])
+def test_a_copy_of_generated_media_keeps_its_mark(tmp_path, capability):
+    """Made by the real function of ``rushes.generate``, then cut or converted, and taken to a folder of its own."""
+    from rushes import generate as G
+    from rushes.media import probe
+    from tests.test_generate_wangp import _ff
+
+    video = capability == "video-clip"
+    pictures = ("-f", "lavfi", "-i", "testsrc=s=64x64:r=10:d=2")
+    source, out = tmp_path / f"in{'.mp4' if video else '.wav'}", tmp_path / f"out{'.mp4' if video else '.wav'}"
+    _ff(*(pictures if video else ()), "-f", "lavfi", "-i", "sine=d=2:r=48000", "-metadata", "comment=a prompt", source)
+    G._normalise_media(source, out, G.Capability(capability))
+    if video:  # the pictures and the sound are the ones that were delivered
+        hashes = [
+            subprocess.check_output(["ffmpeg", "-v", "error", "-i", f, "-map", "0", "-c", "copy", "-f", "streamhash", "-"])
+            for f in (source, out)
+        ]
+        assert hashes[0] == hashes[1] and len(probe(out)["streams"]) == 2
+    for ext in (".mp4", ".mov", ".mkv") if video else (".wav", ".mp3", ".m4a", ".ogg", ".flac"):
+        alone = tmp_path / ext[1:]
+        alone.mkdir()
+        _ff("-i", out, "-t", "1", alone / f"cut{ext}")
+        said = F.look(alone / f"cut{ext}", shown=video, heard=not video)
+        want = {"video-clip": ({f"cut{ext}": "clip"}, []), "voice": ({f"cut{ext}": "voice"}, []), "music": ({}, [F.MUSIC])}
+        assert (said.found, said.unsure) == want[capability]
+
+
+@ffmpeg_only
+def test_a_generated_clip_that_takes_no_mark_is_kept_as_delivered(tmp_path, monkeypatch):
+    from rushes import generate as G
+
+    source = tmp_path / "in.mp4"
+    source.write_bytes(b"plays, but cannot be copied")
+    G._normalise_media(source, tmp_path / "out.mp4", G.Capability.VIDEO_CLIP)
+    assert (tmp_path / "out.mp4").read_bytes() == source.read_bytes()
 
 
 def test_the_record_of_a_file_put_in_by_hand_survives_a_moved_take(tmp_path):
@@ -855,7 +1058,10 @@ def test_the_storyboard_keeps_the_record_of_a_still_and_of_a_clip(tmp_path, monk
     shows = [{"file": "p.png", "still": True}, {"file": "own.png", "still": True}, {"file": "c.mp4", "still": False}]
     monkeypatch.setattr(B.pins, "asks", lambda _ctx, _stage: [{"key": "x", "shows": shows}])
     found = B._board_found(run.ctx, 30.0)
-    assert {k: v["made"] for k, v in found.items()} == {"p.png": "picture", "own.png": "none", "c.mp4": "clip"}
+    assert {k: v["made"] for k, v in found.items()} == {"p.png": "picture", "own.png": "unknown", "c.mp4": "clip"}
+    for f in (*run.take.glob("p.png*"), *run.take.glob("c.mp4*")):  # nothing generated lies beside it now
+        f.unlink()
+    assert B._board_found(run.ctx, 30.0)["own.png"]["made"] == "none"
 
 
 @ffmpeg_only
@@ -893,12 +1099,14 @@ def test_a_voice_over_a_generated_clip_and_a_sting_with_a_generated_logo(tmp_pat
     (out / "voiceover.json").unlink()
     assert sorted(F.look(out / "screen.mkv", heard=True).found.values()) == ["clip", "voice"]
     assert list(F.look(out / "screen.mkv").found.values()) == ["clip"]
-    Image.new("RGB", (64, 32), "red").save(tmp_path / "logo.png")
+    (tmp_path / "brand").mkdir()
+    logo = tmp_path / "brand" / "logo.png"
+    Image.new("RGB", (64, 32), "red").save(logo)
     size = {"width": 64, "height": 36, "fps": 10.0, "seconds": 0.5}
-    sting.render({"logo": str(tmp_path / "logo.png")}, tmp_path / "s" / "own.mp4", **size)
+    sting.render({"logo": str(logo)}, tmp_path / "s" / "own.mp4", **size)
     assert F.look(tmp_path / "s" / "own.mp4").generated is False
-    _record(tmp_path / "logo.png", "image")
-    sting.render({"logo": str(tmp_path / "logo.png")}, tmp_path / "s" / "made.mp4", **size)
+    _record(logo, "image")
+    sting.render({"logo": str(logo)}, tmp_path / "s" / "made.mp4", **size)
     assert list(F.look(tmp_path / "s" / "made.mp4").found.values()) == ["picture"]
 
 

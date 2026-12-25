@@ -600,16 +600,17 @@ def _media_ok(path: Path, capability: Capability) -> float:
     return duration
 
 
+MEDIA_MARK = {Capability.VIDEO_CLIP: "clip", Capability.MUSIC: "music", Capability.VOICE: "voice"}
+
+
 def _normalise_media(source: Path, output: Path, capability: Capability) -> None:
-    """Video: an .mp4 as delivered (remuxed if it came in another container). Audio: 48 kHz PCM WAV."""
+    """Video: an .mp4 with the pictures and the sound as delivered, not encoded again. Audio: 48 kHz PCM WAV. Both get a
+    mark inside that says what they are, which a copy keeps when it is cut or converted (`rushes.made_facts`)."""
     output.parent.mkdir(parents=True, exist_ok=True)
-    if capability is Capability.VIDEO_CLIP and source.suffix.lower() == ".mp4":
-        with atomic_write(output) as temp:
-            shutil.copyfile(source, temp)
-        return
     with tempfile.TemporaryDirectory(prefix="rushes-media-", dir=output.parent) as temp_dir:
         temp = Path(temp_dir) / f"normalised{output.suffix}"
         codec = ["-c", "copy"] if capability is Capability.VIDEO_CLIP else ["-vn", "-ar", "48000", "-c:a", "pcm_s16le"]
+        codec += ["-metadata", f"comment=rushes.generate: {MEDIA_MARK[capability]}"]
         done = subprocess.run(
             ["ffmpeg", "-v", "error", "-y", "-i", str(source), *codec, str(temp)],
             capture_output=True,
@@ -618,6 +619,10 @@ def _normalise_media(source: Path, output: Path, capability: Capability) -> None
             errors="replace",
         )
         if done.returncode or not temp.is_file():
+            if capability is Capability.VIDEO_CLIP and source.suffix.lower() == ".mp4":  # it plays: keep it without a mark
+                with atomic_write(output) as kept:
+                    shutil.copyfile(source, kept)
+                return
             raise RuntimeError(f"could not normalise the output: {(done.stderr or '').strip()[-300:]}")
         shutil.move(str(temp), output)
 

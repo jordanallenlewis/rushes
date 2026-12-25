@@ -183,13 +183,16 @@ export function thumbnailSummary(text: string | undefined): string {
 }
 
 /** What `out/meta.json` says about generated pictures, clips and voices, in one sentence; empty when it says nothing. A
- *  video from before Rushes looked says that nobody did, unless the person had marked it. */
+ *  video from before Rushes looked says that nobody did, unless the person had marked it. A mark that somebody changed in
+ *  the file is the one that is sent. */
 export function generatedNote(text: string | undefined): string {
   try {
-    const meta = JSON.parse(text ?? '{}') as { generated?: { text?: unknown } | null; status?: { containsSyntheticMedia?: unknown } } | null;
+    const meta = JSON.parse(text ?? '{}') as { generated?: { answer?: unknown; text?: unknown } | null; status?: { containsSyntheticMedia?: unknown } } | null;
     const said = meta?.generated?.text;
-    if (typeof said === 'string') return said;
     const mark = meta?.status?.containsSyntheticMedia;
+    const answer = meta?.generated?.answer;
+    if (typeof answer === 'string' && typeof mark === 'boolean' && mark !== (answer === 'yes')) return `${mark ? 'Marked' : 'Not marked'} as containing generated media, because you set it so.`;
+    if (typeof said === 'string') return said;
     if (mark === true) return 'Marked as containing generated media, because you set it so.';
     return mark === false ? 'Not known whether it has generated media: it was made before Rushes looked. Check it before you upload.' : '';
   } catch {

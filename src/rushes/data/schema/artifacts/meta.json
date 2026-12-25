@@ -44,6 +44,10 @@
             "unlisted",
             "public"
           ]
+        },
+        "containsSyntheticMedia": {
+          "type": "boolean",
+          "description": "Left out while it is not known. A person may change it here: their answer then counts."
         }
       },
       "required": [
@@ -85,7 +89,7 @@
         },
         "by_run": {
           "type": "boolean",
-          "description": "The choice was given to this one run (--set), so a profile that says otherwise does not replace it."
+          "description": "The choice was given to this one run (--set) or written into this file, so a profile that says otherwise does not replace it."
         },
         "video": {
           "type": "array",

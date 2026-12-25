@@ -217,7 +217,7 @@ def build(
     sf.write(str(out / "narration.wav"), np.clip(track, -1.0, 1.0), SR, subtype="PCM_24")
     (out / "transcript.srt").write_text("\n".join(srt), encoding="utf-8")
 
-    under = safely(lambda: look(recording))  # its own sound is not used
+    under = safely(lambda: look(recording, filmed=True))  # its own sound is not used
     cmd = ["ffmpeg", "-v", "error", "-nostdin", "-y", "-i", str(recording), "-i", str(out / "narration.wav")]
     cmd += ["-filter_complex", hold_filter(plan["holds"], frames, fps), "-map", "[v]", "-map", "1:a", "-r", f"{fps:.6f}"]
     cmd += ["-c:v", "libx264", "-crf", "16", "-preset", "medium", "-pix_fmt", "yuv420p", "-c:a", "pcm_s24le"]

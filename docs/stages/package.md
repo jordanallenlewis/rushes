@@ -88,13 +88,23 @@ Video sites ask whether a video holds generated media. With `publish.synthetic_m
 
 **When it looks.** Once, when a file is finished: the render notes it in `out/master.json`, the Shorts step in `out/shorts.json` and the thumbnail step in `out/thumbnails.json`. Later only these notes are read. Switching a step off, moving the take or cleaning `work/` changes nothing about a video that is already made. If you replace one of the finished files yourself, the answer is "not known" (a video is told apart by its size).
 
-**What it looks at.** Your recordings and the separate sound file, B-roll (made from a prompt, put in by hand or placed by the storyboard), drawn scenes with made pictures, the intro and outro, the mark in the corner, source cards, your own card templates, your own music, and for a thumbnail its frames, background and photo of the presenter. A file that Rushes generated is known by the `<file>.json` or `voiceover.json` beside it. It is still known under a new name in the same folder. A narrated video and a generated PNG also carry a note inside, and so do a sting and a montage with something generated in them.
+**What it looks at.** Your recordings and the separate sound file, B-roll (made from a prompt, put in by hand or placed by the storyboard), drawn scenes with made pictures, the intro and outro, the mark in the corner, source cards, your own card templates, your own music, and for a thumbnail its frames, background and photo of the presenter. A file that Rushes generated is known by the `<file>.json` or `voiceover.json` beside it. It is still known under a new name in the same folder. A narrated video, a generated PNG, clip, voice or music file also carries a note inside, and so do a sting and a montage with something generated in them. A shorter or converted copy of a video or sound file keeps that note in most programs; a picture saved as JPEG loses it.
+
+**A changed copy without that note.** A cut, resized or converted copy cannot be matched with its original. When a picture, clip, sound or voice that Rushes generated lies in the same folder (or its record is left there), another file of the same type that you put into the video is "not known", and so is a picture beside a generated clip. A recording that plays longer than the generated clip is not asked about.
 
 **What does not count.** Drawn graphics, drawn backgrounds and sound effects. Generated music gives "not known", because video sites do not agree on it.
 
-**What it cannot see.** A file from another program, a generated clip that you copied in without its `.json`, or a finished Rushes video copied into another project, looks like your own. Set `publish.synthetic_media = true` for those.
+**What it cannot see.** These look like your own:
 
-**Your own choice comes first.** `true` or `false` in the profile, or `rushes run --set publish.synthetic_media=true`, is kept in `out/meta.json`, and `rushes publish` sends it without being told again. It lasts until the title and description are made anew: a later full run without it starts from the profile again, and the log says so. `rushes publish --set publish.synthetic_media=true`, `false` or `auto` decides for that upload.
+- a file from another program;
+- a generated picture that was saved in another format or edited, and lies in another folder than its original;
+- a generated clip, voice or music file that lies in another folder without its `.json`, when it was made before Rushes left a note inside or when a program removed that note;
+- a video that another program made from a generated picture or with a generated clip in it;
+- a finished Rushes video copied into another project.
+
+Set `publish.synthetic_media = true` for those. A `.json` that you put back later counts once the B-roll, the video and the thumbnails are made again: `rushes run ./take --from broll --force`.
+
+**Your own choice comes first.** `true` or `false` in the profile, or `rushes run --set publish.synthetic_media=true`, is kept in `out/meta.json`, and `rushes publish` sends it without being told again. It lasts until the title and description are made anew: a later full run without it starts from the profile again, and the log says so. `rushes publish --set publish.synthetic_media=true`, `false` or `auto` decides for that upload. If you change `status.containsSyntheticMedia` in `out/meta.json` by hand to `true` or `false`, that counts too, before the profile.
 
 `out/meta.json` `generated` holds the answer, your choice and one plain sentence, for example "Marked as containing generated media: it has a generated clip and a generated picture in the thumbnail." The Studio shows it under "Title, description, tags", and `rushes publish --dry-run` prints it. A video from before Rushes looked is "not known" until you run it again, unless you had set the mark yourself.
 

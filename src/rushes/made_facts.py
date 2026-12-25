@@ -2,8 +2,8 @@
 
 `look` answers for one file that goes into a video. Rushes writes a record beside everything it generates
 (``<file>.json``; ``voiceover.json`` for a narrated take) and a mark inside it where the format has room for one, so a
-file is known by its record, by its mark, or, under a new name, by its bytes. A file that may be a generated one but
-cannot be matched is *unsure*, never clean.
+file is known by its record, by its mark (a cut or converted copy keeps that in most programs), or, under a new name, by
+its bytes. A file that may be a generated one, or a copy made from one, but cannot be matched is *unsure*, never clean.
 
 The stages that finish a file ask for everything they put into it (`in_master`, `in_short`, `on_thumbnail`) and keep the
 answer in the file's own record: ``generated`` in ``out/master.json``, in each item of ``out/shorts.json`` and
@@ -15,6 +15,8 @@ the person's own; Rushes cannot see that another program made it.
 
 Invariants:
 - What cannot be read, found or matched is unsure and never clean. Test: tests/test_generated_media.py::test_unsure_is_never_no
+- A copy of a generated file that was cut, resized or converted is not clean while the original or its record lies beside
+  it. Test: tests/test_generated_media.py::test_a_changed_copy_beside_its_original_is_not_clean
 - Looking never fails the stage that asks. Test: tests/test_generated_media.py::test_a_damaged_file_never_ends_a_run
 """
 
@@ -24,6 +26,7 @@ import hashlib
 import json
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -91,6 +94,7 @@ class _Record:
     size: int | None = None
     sha: str | None = None
     speaks: bool = False  # a voice, or damaged notes that can only be about one
+    seconds: float | None = None
 
 
 def _class(path: Path) -> str:
@@ -107,7 +111,9 @@ def _kind_of(doc: dict, file: Path) -> str:
 
 def _entry(row: dict | None, kind: str, file: Path, speaks: bool = False) -> _Record:
     row = row if isinstance(row, dict) else {}
-    return _Record(kind, file, row.get("bytes"), row.get("sha256"), speaks or "voice" in kind)
+    long = row.get("duration_s")
+    seconds = float(long) if isinstance(long, int | float) else None
+    return _Record(kind, file, row.get("bytes"), row.get("sha256"), speaks or "voice" in kind, seconds)
 
 
 def _emptied(doc: Any) -> bool:
@@ -177,11 +183,12 @@ def _marked(path: Path) -> str | None:
                 return UNKNOWN
             return _kind_of(doc, path) if doc["generated"] else None
         if kind in ("video", "sound"):
-            tags = (probe(path).get("format") or {}).get("tags") or {}
-            said = next((str(v) for k, v in tags.items() if k.lower() == "comment"), "")
-            if said.startswith(f"{MARK}: "):
-                named = said.removeprefix(f"{MARK}: ").split("+")
-                return "+".join(k if k in KINDS else UNKNOWN for k in named)
+            info = probe(path)
+            for part in (info.get("format") or {}, *(info.get("streams") or [])):  # Ogg keeps it with the sound
+                said = next((str(v) for k, v in (part.get("tags") or {}).items() if k.lower() == "comment"), "")
+                if said.startswith(f"{MARK}: "):
+                    named = said.removeprefix(f"{MARK}: ").split("+")
+                    return "+".join(k if k in (*KINDS, "music") else UNKNOWN for k in named)
     except Exception:  # noqa: BLE001 - a file that does not open says nothing; the stage that uses it reports it
         return None
     return None
@@ -192,6 +199,33 @@ def _same_bytes(path: Path, record: _Record) -> bool:
     if record.file.is_file():
         return record.file.stat().st_size == size and sha256_of(record.file) == sha256_of(path)
     return record.sha is not None and record.size in (None, size) and record.sha == sha256_of(path)
+
+
+@lru_cache(maxsize=4096)
+def _length(path: Path, _size: int, _mtime_ns: int) -> float | None:
+    try:
+        return float(probe(path)["format"]["duration"])
+    except Exception:  # noqa: BLE001 - nobody can say how long it is
+        return None
+
+
+def _seconds(path: Path) -> float | None:
+    """How long a video or sound file plays; None when nobody can say."""
+    return _length(path, (s := path.stat()).st_size, s.st_mtime_ns) if path.is_file() else None
+
+
+def _may_come_from(file: Path, record: _Record, filmed: bool) -> bool:
+    """Whether ``file``, which is not the generated file of ``record``, may be a copy made from it: cut, resized,
+    converted, or a picture taken out of a clip. ``filmed``: a recording that the edit is cut from; one that plays longer
+    than the generated file is no cut copy of it."""
+    if (_class(record.file), _class(file)) not in (("still",) * 2, ("video",) * 2, ("sound",) * 2, ("video", "still")):
+        return False
+    if not filmed:
+        return True
+    if record.kind == "music":
+        return False
+    made, plays = record.seconds or _seconds(record.file), _seconds(file)
+    return made is None or plays is None or plays <= made + 0.5
 
 
 def _finished(path: Path) -> Facts | None:
@@ -282,8 +316,9 @@ def _counts(kind: str, name: str, key: str, shown: bool, heard: bool) -> Facts:
     return Facts({key: kind})
 
 
-def look(path: Path | str, take: Path | None = None, *, shown: bool = True, heard: bool = False) -> Facts:
-    """What was generated in one file of a video. ``shown``: its picture is seen. ``heard``: its sound is played."""
+def look(path: Path | str, take: Path | None = None, *, shown: bool = True, heard: bool = False, filmed: bool = False) -> Facts:
+    """What was generated in one file of a video. ``shown``: its picture is seen. ``heard``: its sound is played.
+    ``filmed``: it is a recording that the edit is cut from (`_may_come_from`)."""
     asked, name = Path(path), file_name(path)
     file = _there(asked, take)
     if file is None:
@@ -291,10 +326,10 @@ def look(path: Path | str, take: Path | None = None, *, shown: bool = True, hear
     if (made := _finished(file) or _finished(file.resolve())) is not None:
         kept = {k: v for k, v in made.found.items() if (heard if v == "voice" else shown)}
         return Facts(kept, [why for why in made.unsure if heard or why != MUSIC])
-    return beside(file, name, shown=shown, heard=heard)
+    return beside(file, name, shown=shown, heard=heard, filmed=filmed)
 
 
-def beside(file: Path, name: str = "", *, shown: bool = True, heard: bool = False) -> Facts:
+def beside(file: Path, name: str = "", *, shown: bool = True, heard: bool = False, filmed: bool = False) -> Facts:
     """What the records in the file's own folder and the mark inside it say of it (it is there)."""
     name = name or file.name
     home = file.resolve()  # a link in the take: the record lies beside the file itself
@@ -314,9 +349,9 @@ def beside(file: Path, name: str = "", *, shown: bool = True, heard: bool = Fals
             continue
         if _same_bytes(file, r):  # it was copied or renamed
             return counts
-        gone = not r.file.is_file() and _class(r.file) == _class(file)
-        if gone:
-            out += Facts(unsure=[f"{name} may be {r.file.name}, which was generated"])
+        if _may_come_from(file, r, filmed):
+            may = "be made from" if r.file.is_file() else "be"
+            out += Facts(unsure=[f"{name} may {may} {r.file.name}, which was generated"])
         elif r.speaks:  # it may have been mixed into this one: only the person knows
             out += Facts(unsure=[f"{name} may use the generated voice of {r.file.name}"])
     return out
@@ -366,13 +401,13 @@ def of_recordings(ing: dict, take: Path, pieces: list[dict] | None = None) -> Fa
     for c in clips:
         kept = pieces is None or any(float(p["src0"]) < float(c["t1"]) and float(c["t0"]) < float(p["src1"]) for p in pieces)
         if kept:
-            out += look(Path(take) / str(c["file"]), heard=not sound)
+            out += look(Path(take) / str(c["file"]), heard=not sound, filmed=True)
     if not clips:
-        out += look(str(ing["main"]), take, heard=not sound)
+        out += look(str(ing["main"]), take, heard=not sound, filmed=True)
     if ing.get("cam"):
-        out += look(str(ing["cam"]), take)
+        out += look(str(ing["cam"]), take, filmed=True)
     if sound:
-        out += look(sound, take, shown=False, heard=True)
+        out += look(sound, take, shown=False, heard=True, filmed=True)
     return out
 
 
@@ -382,7 +417,7 @@ def pictures_of(ing: dict, take: Path, at: float | None = None) -> Facts:
     clips = [str(Path(take) / str(c["file"])) for c in joined]
     out = Facts()
     for f in [*(clips or [str(ing["main"])]), *([str(ing["cam"])] if ing.get("cam") else [])]:
-        out += look(f, take)
+        out += look(f, take, filmed=True)
     return out
 
 
@@ -415,8 +450,8 @@ def _of_overlays(ctx: Ctx, overlays: Iterable[dict]) -> Facts:
     folder = str(ctx.p("brand_values.templates_dir", "") or "")
     if folder and (of("graphics") or of("cards")):
         for f in sorted(p for p in Path(folder).rglob("*") if _class(p) in ("still", "video")):
-            if look(f).generated is not False:
-                out += Facts(unsure=[f"your card templates hold {f.name}, which was generated"])
+            made = look(f)
+            out += Facts(unsure=[f"your card templates hold {f.name}, which was generated"] if made.found else made.unsure)
     for o in laid:
         if o.get("owner") not in DRAWN | {"broll", "scenes", "cards"} and o.get("clip"):
             out += look(o["clip"], ctx.take)
