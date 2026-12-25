@@ -177,13 +177,30 @@ def insert_wishes(look: dict, units: list[dict], prof: Any) -> dict[int, list[di
         found = _said(units, look, cfg.get("phrases") or []) if hit else None
         if hit and found:
             n, word, t = found
-            hold = min(float(cfg.get("max_s") or 6.0), hit["duration"] or 6.0)
-            start = max(0.0, hit["duration"] - hold) if cfg.get("window") == "end" or cfg.get("cumulative") else 0.0
+            start, hold = insert_window(cfg, hit["duration"])
             out.setdefault(n, []).append(
-                {"kind": "clip", "file": hit["name"], "from": round(start, 2), "hold": round(hold, 2),
+                {"kind": "clip", "file": hit["name"], "from": start, "hold": hold,
                  "start": {"word": word, "t": t}, "why": f'your profile shows it when "{word}" is said'}
             )  # fmt: skip
     return out
+
+
+def insert_window(cfg: dict, seconds: float | None) -> tuple[float, float]:
+    """Where in the file an insert of the profile starts, and how long it stays."""
+    hold = min(float(cfg.get("max_s") or 6.0), seconds or 6.0)
+    start = max(0.0, (seconds or 0.0) - hold) if cfg.get("window") == "end" or cfg.get("cumulative") else 0.0
+    return round(start, 2), round(hold, 2)
+
+
+def phrases_in(words: list[str], phrases: list[str]) -> Iterator[tuple[int, str]]:
+    """Where one of ``phrases`` is said: (its first word's place, the words as they are said)."""
+    toks = [broll.norm(w) for w in words]
+    for phrase in phrases:
+        want = broll.phrase_tokens(phrase)
+        for k in range(len(toks) if want else 0):
+            one = "".join(want) == toks[k]  # "heat waves" heard as "heatwaves"
+            if one or broll.matches(want, toks[k : k + len(want)]):
+                yield k, " ".join(words[k : k + (1 if one else len(want))]).strip(" ,.;:?!")
 
 
 def _said(units: list[dict], look: dict, phrases: list[str]) -> tuple[int, str, float] | None:
@@ -192,14 +209,8 @@ def _said(units: list[dict], look: dict, phrases: list[str]) -> tuple[int, str, 
         if u["flag"]:
             continue
         words = [rows[u["file"]][i] for i in u["idx"]]
-        toks = [broll.norm(w["w"]) for w in words]
-        for phrase in phrases:
-            want = broll.phrase_tokens(phrase)
-            for k in range(len(toks) if want else 0):
-                one = "".join(want) == toks[k]  # "heat waves" heard as "heatwaves"
-                if one or broll.matches(want, toks[k : k + len(want)]):
-                    said = " ".join(w["w"] for w in words[k : k + (1 if one else len(want))]).strip(" ,.;:?!")
-                    return u["n"], said, round(words[k]["t0"], 2)
+        if found := next(phrases_in([w["w"] for w in words], phrases), None):
+            return u["n"], found[1], round(words[found[0]]["t0"], 2)
     return None
 
 
@@ -1275,7 +1286,8 @@ class Maker:
         from ..artifacts import write_artifact  # noqa: PLC0415
         from .steer import style_of  # noqa: PLC0415
 
-        doc["made"] |= {"seconds": {**self.reader.seconds, **self.seconds}, **style_of(self.ctx)}
+        read = [r["name"] for r in self.reader.rows]  # a file that comes later is offered (``offers``)
+        doc["made"] |= {"seconds": {**self.reader.seconds, **self.seconds}, "files": read, **style_of(self.ctx)}
         write_artifact(self.dir / "proposal.json", "storyboard", doc)
         return doc
 

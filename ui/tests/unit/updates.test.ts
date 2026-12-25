@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiError } from '../../src/lib/api';
 import { app } from '../../src/lib/app.svelte';
 import { notices } from '../../src/lib/notices.svelte';
 import { shell } from '../../src/lib/shell.svelte';
@@ -203,4 +204,23 @@ it('an installation updated by hand hears of it before the command', async () =>
   await u.now();
   expect(u.standing.command).toBe('pip install -U rushes');
   losing.mockRestore();
+});
+
+describe('a server that does not tell versions', () => {
+  afterEach(() => vi.restoreAllMocks());
+  it('has no updates to show, and one that restarts still has', async () => {
+    const u = new Updates();
+    const engine = vi.spyOn(app.client, 'engine');
+    engine.mockRejectedValue(new TypeError('Failed to fetch'));
+    await u.look();
+    expect(u.shown).toBe(true);
+    engine.mockRejectedValue(new ApiError(404, null));
+    await u.look();
+    expect(u.shown).toBe(false);
+    expect(new Updates().shown).toBe(false); // the next visit does not draw it first and then take it away
+    engine.mockResolvedValue(here);
+    await u.look();
+    expect(u.shown).toBe(true);
+    expect(new Updates().shown).toBe(true);
+  });
 });
