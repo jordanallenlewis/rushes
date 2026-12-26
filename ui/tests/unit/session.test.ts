@@ -209,6 +209,7 @@ it('recognises a live confirmation on the first load after the render finished',
   const open = () => new Session('confirm', 'p', 'folder/confirm');
   open().apply({ stage: 'making', ids: ['a'], count: 1, before: 'previous', ticket: 'ticket' });
   const s = open();
+  s.fbAvailable = true;
   const end = ev(2, { type: 'run_end', ok: true, t: s.openedAt + 1 });
   s.run = reduceAll([ev(0, { type: 'run_start', stages: ['render'] }), ev(1, { type: 'done', stage: 'render', cache: 'miss' }), end] as never);
   s['endOf'](end as never);
@@ -231,5 +232,56 @@ it('a late confirmation cannot remove a newer correction to the same caption', a
   vi.spyOn(s, 'saveFeedback').mockResolvedValue(true);
   await s.written({ applied: [{ id, action: 'change' }], changes: [], conflicts: [], edits_changed: true, next: null, warnings: [] }, 'First');
   expect(s.changes[0]?.fb?.text).toBe('Second');
+  s.saver.close();
+});
+
+/** A caption applied during a run, then the page closed before the answer came and the render finished. */
+async function reopened(name: string, waiting: unknown[]) {
+  const { Session } = await import('../../src/lib/session.svelte');
+  const { app } = await import('../../src/lib/app.svelte');
+  const { reduceAll } = await import('../../src/lib/runModel');
+  const id = 'caption:1234567';
+  const file = (text: string) => ({ captions: { decisions: [] }, decisions: [{ id, action: 'change', text }] });
+  const { changesFrom } = await import('../../src/lib/changes');
+  const first = new Session(name, 'p', `folder/${name}`);
+  first.sent = first.changes = changesFrom(file('First') as never);
+  expect(first.changes).toHaveLength(1);
+  first.apply({ stage: 'making', ids: [id], count: 1, before: 'previous', ticket: 'ticket' });
+  const s = new Session(name, 'p', `folder/${name}`);
+  s.run = reduceAll([ev(0, { type: 'run_start', stages: ['render'] }), ev(1, { type: 'done', stage: 'render', cache: 'miss' }), ev(2, { type: 'run_end', ok: true })] as never);
+  vi.spyOn(app.client, 'planned').mockResolvedValue({ state: 'none', waiting } as never);
+  vi.spyOn(app.client, 'feedback').mockResolvedValue(file('First') as never);
+  vi.spyOn(s, 'saveFeedback').mockResolvedValue(true);
+  return { s, id, file, app, change: (text: string) => changesFrom(file(text) as never) };
+}
+const answer = { kind: 'review', id: 'ticket', say: '', state: 'applied', why: null, result: { applied: [{ id: 'caption:1234567', action: 'change' }], changes: [], conflicts: [] } };
+
+it.each(['live first', 'feedback first'])('after reopening, an applied correction is not offered again (%s)', async (order) => {
+  const { s, id } = await reopened(`order-${order}`, [answer]);
+  if (order === 'live first') { await s.live.refresh(); await s.loadFeedback(); }
+  else { await s.loadFeedback(); await s.live.refresh(); }
+  await vi.waitFor(() => expect(s.placeOf(id)).toBe('in'));
+  expect(s.waitingIds()).toEqual([]);
+  s.saver.close();
+});
+
+it('after reopening, a late answer keeps the newer correction', async () => {
+  const { s, id, change } = await reopened('newer', [answer]);
+  await s.loadFeedback();
+  s.changes = change('Second');
+  await s.live.refresh();
+  await vi.waitFor(() => expect(s.placeOf(id)).toBe('in'));
+  expect(s.waitingIds()).toEqual([id]);
+  s.saver.close();
+});
+
+it.each([true, false])('a server that started again says from the edit what became of a change (in the edit: %s)', async (there) => {
+  const { s, id, app } = await reopened(`restart-${there}`, []);
+  const preview = vi.spyOn(app.client, 'previewFeedback').mockResolvedValue({ applied: there ? [] : [{ id, action: 'change' }], already: there ? [{ id, action: 'change' }] : [] } as never);
+  await s.loadFeedback();
+  await s.live.refresh();
+  await vi.waitFor(() => expect(s.placeOf(id)).toBe(there ? 'in' : null));
+  expect(s.waitingIds()).toEqual(there ? [] : [id]);
+  preview.mockRestore();
   s.saver.close();
 });

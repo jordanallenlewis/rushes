@@ -26,7 +26,7 @@ export class LiveEdit {
   private asking: Promise<void> | null = null;
   private again = false;
 
-  constructor(private readonly ask: (rev?: string) => Promise<LiveAnswer>, private readonly settled: (w: Waiting, first: boolean) => void) {}
+  constructor(private readonly ask: (rev?: string) => Promise<LiveAnswer>, private readonly settled: (w: Waiting, first: boolean) => void, private readonly answered: () => void = () => {}) {}
 
   /** The changes the run has and the plan has not. */
   get held(): Change[] { return this.kept.map((k) => k.change); }
@@ -70,6 +70,7 @@ export class LiveEdit {
     this.seen = new Set(got.waiting.filter((w) => w.state !== 'waiting').map((w) => w.id));
     this.waiting = got.waiting;
     for (const w of got.waiting) if (w.state !== 'waiting' && !before?.has(w.id)) this.settled(w, !before);
+    this.answered();
   }
 
   /** Changes that were written to the edit: they stay on the picture until their step has run. */

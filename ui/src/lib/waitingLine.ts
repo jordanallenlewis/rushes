@@ -133,13 +133,13 @@ export class WaitingLine {
     const leave = () => { for (const turn of [...this.flying.values()]) this.release(turn); };
     const renew = setInterval(() => { for (const key of this.flying.keys()) { const t = this.stored(key); if (t?.by === me) this.sign({ ...t, at: Date.now() }); } }, RENEW_MS);
     window.addEventListener('storage', heard);
-    window.addEventListener('pagehide', leave);
-    const stop = () => { clearInterval(renew); window.removeEventListener('pagehide', leave); };
+    const page = window; // the last look below may come after the page is gone
+    page.addEventListener('pagehide', leave);
+    const stop = () => { clearInterval(renew); page.removeEventListener('pagehide', leave); };
     return () => {
       open.delete(this);
       this.changed = () => {};
       window.removeEventListener('storage', heard);
-      if (!this.flying.size) return stop();
       // a message on its way goes on without the panel
       const last = setInterval(() => { if (!this.flying.size) { clearInterval(last); stop(); } }, 1000);
     };

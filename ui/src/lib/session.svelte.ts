@@ -57,7 +57,9 @@ export function profileProblem(profile: string, e: ApiError): LoadError {
 const LAST_BYTES = 60_000;
 
 /** A live request is provisional until its own ticket comes back. */
-interface Progress { id: string; stage: 'making' | 'in' | 'failed'; before: string | null; reject: boolean; ticket?: string; video?: string }
+interface Progress { id: string; stage: 'making' | 'in' | 'failed'; before: string | null; reject: boolean; ticket?: string; video?: string; sent?: string }
+/** A change as it is stored, so that one read again compares with the one that was sent. */
+const stored = (c: Change | undefined): string | undefined => c && JSON.stringify([withChanges({}, [c]), Object.entries(c.fb ?? {}).sort()]);
 export interface Applying { stage: Progress['stage']; count: number; ids: string[]; rejects?: string[]; before: string | null; ticket?: string }
 
 /** A save that was sent: its name, and what was in it. */
@@ -215,7 +217,8 @@ export class Session {
     const rows = new Map(this.progress.map(c => [c.id, c]));
     for (const id of next.ids) {
       if (next.stage === 'failed' && rows.get(id)?.stage === 'in') continue;
-      rows.set(id, { id, stage: next.stage, before: next.before, reject: next.rejects?.includes(id) ?? false, ticket: next.ticket });
+      rows.set(id, { id, stage: next.stage, before: next.before, reject: next.rejects?.includes(id) ?? false, ticket: next.ticket,
+        sent: stored((this.sent ?? this.changes).find(c => c.id === id)) });
     }
     this.track([...rows.values()]);
     const answer = next.ticket && this.live.waiting.find(w => w.id === next.ticket && w.state !== 'waiting');
@@ -235,6 +238,22 @@ export class Session {
     // the whole answer: what is not in the edit any more is asked for again
     if (r.already) this.settleTo([...r.already.filter((x) => x.action === 'reject').map((x) => x.id), ...this.acceptedRejects]);
     this.remakes = r.effect ?? null;
+  }
+  /** The tickets the server was asked about, and its answers. They wait until the saved decisions were read. */
+  private expected: ReadonlySet<string> = new Set();
+  private unheard: Waiting[] = [];
+  private async hear(): Promise<void> {
+    if (this.fbAvailable === null) return;
+    for (const w of this.unheard.splice(0)) await this.pickedUp(w);
+    // A server that started again knows no tickets. What is in the edit says what became of them.
+    const known = new Set(this.live.waiting.map(w => w.id));
+    const lost = new Set(this.progress.flatMap(c => c.ticket && this.expected.has(c.ticket) && !known.has(c.ticket) ? [c.ticket] : []));
+    if (!lost.size || !this.canSend) return;
+    const r = await this.client.previewFeedback(this.take, this.profile, this.feedbackFile()).catch(() => null);
+    if (!r || !this.canSend) return; // the next look asks again
+    for (const ticket of lost) {
+      await this.written({ applied: [], already: r.already, conflicts: [], changes: [], edits_changed: false, next: null, warnings: [] }, ticket);
+    }
   }
   /** The run can finish before either the folder or a live confirmation arrives. */
   private reconcile(): number {
@@ -302,9 +321,12 @@ export class Session {
   ) {
     this.frames = new FrameHistory(take, profile);
     this.edits = new EditHistory(take, profile);
-    this.live = new LiveEdit((rev) => this.client.planned(take, profile, rev), (w, first) => {
-      if (!first || this.progress.some(c => c.ticket === w.id)) void this.pickedUp(w);
-    });
+    this.live = new LiveEdit((rev) => {
+      this.expected = new Set(this.progress.flatMap(c => c.ticket ?? []));
+      return this.client.planned(take, profile, rev);
+    }, (w, first) => {
+      if (!first || this.progress.some(c => c.ticket === w.id)) this.unheard.push(w);
+    }, () => void this.hear());
     this.edits.onstep = () => void this.board?.refresh();
     if (path) this.restore(path);
   }
@@ -738,6 +760,8 @@ export class Session {
       if (reading !== this.reading) return;
       this.fbFailed = true;
       if (e instanceof ApiError && e.notYet) this.fbAvailable = false; // one that failed later changes nothing about what was read
+    } finally {
+      void this.hear();
     }
   }
 
@@ -847,12 +871,12 @@ export class Session {
    * a reload nor the next save brings them back (a re-run gives kept pieces new ids, so an applied `cut:` change would
    * name a piece that no longer exists). Keep profile keys the backend skipped. Saved at
    * once; not an undo step (undo cannot take back an Apply). False when the save failed. */
-  async dropApplied(ids: Iterable<string>, applied: FeedbackApplied['changes'], scope: Set<string> | null = null): Promise<boolean> {
+  async dropApplied(ids: Iterable<string>, applied: FeedbackApplied['changes'], scope: Set<string> | null = null, base = new Map((this.sent ?? []).map(c => [c.id, stored(c)]))): Promise<boolean> {
     const done = new Set(ids);
     const keys = new Set(applied.filter((c) => c.source === 'profile').map((c) => c.path));
     const left: Change[] = [];
     // changed again since it was sent: that one is not in the edit yet
-    const newer = (c: Change) => { const was = this.sent?.find((x) => x.id === c.id); return !!was && JSON.stringify(was) !== JSON.stringify(c); };
+    const newer = (c: Change) => { const was = base.get(c.id); return !!was && was !== stored(c); };
     for (const c of this.changes) {
       if ((scope && !scope.has(c.id)) || newer(c)) left.push(c);
       else if (done.has(c.id)) continue;
@@ -888,6 +912,7 @@ export class Session {
   async written(r: FeedbackApplied, ticket?: string): Promise<void> {
     const scope = ticket ? new Set(this.progress.filter(c => c.ticket === ticket).map(c => c.id)) : null;
     if (scope?.size === 0) return;
+    const base = ticket ? new Map(this.progress.filter(c => c.ticket === ticket).map(c => [c.id, c.sent])) : undefined;
     const rows = [...(r.applied ?? []), ...(r.already ?? [])].filter(c => !scope || scope.has(c.id));
     const refused = new Set([...(r.conflicts ?? []), ...(r.for_agent?.unmapped ?? [])].map(c => c.id));
     if (ticket || refused.size) {
@@ -901,7 +926,7 @@ export class Session {
     }
     this.took(rows);
     const before = this.changes;
-    await this.dropApplied(rows.map(c => c.id), r.changes ?? [], scope);
+    await this.dropApplied(rows.map(c => c.id), r.changes ?? [], scope, base);
     this.live.keep(before.filter((c) => !this.changes.some((x) => x.id === c.id)));
   }
   /** A run took a change that was made while it worked, or could not. */
