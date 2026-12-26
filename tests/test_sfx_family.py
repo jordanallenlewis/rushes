@@ -297,6 +297,17 @@ def test_the_quiet_is_judged_at_the_level_a_counter_ends_up_with():
     assert all(kept.values()), info
 
 
+def test_quiet_sounds_over_loud_music_are_measured_whole():
+    """Music as loud as a voice, alike on both sides, and small low sounds: what runs against the music by chance is still
+    the sound."""
+    music = np.repeat(voiced(round(12 * SR), 8)[:, None], 2, 1) * np.float32(0.17)
+    events = [ev(round((1.0 + 0.7 * i) * FPS) / FPS, role, 0.3) for i, role in enumerate(["contact", "answer"] * 7)]
+    out, recs, hushes, _ = fam.compose(events, [], FPS, 99, 0.6, None, music, SR, "deep", -14.0, 16.0)
+    kept, info = fam.check(out, music, SR, {"events": recs, "hushes": hushes, "ref_m": -14.0, "family": "deep"}, [], FPS)
+    assert len(recs) == 14 and all(kept.values()), info
+    assert max(abs(e["M_max"] - r["level_lufs"]) for e, r in zip(recs, info["rows"], strict=True)) < 0.2
+
+
 def test_the_check_hears_whatever_was_added():
     base, out, doc, kept, _ = finished([ev(5.0, "sweep")], bed=0.001)
     assert all(kept.values())

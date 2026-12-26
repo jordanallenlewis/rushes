@@ -711,10 +711,11 @@ def check(
     n = min(len(done), len(base))
     hushes = doc.get("hushes") or []
 
-    def pieces(a: int, b: int) -> tuple[np.ndarray, np.ndarray]:
-        """What was added on ``[a, b)``, and what it was added to."""
+    def pieces(a: int, b: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """What was added on ``[a, b)`` without the trace of the limiter, what it was added to, and all of the difference."""
         under = hushed(np.asarray(base[a:b]), sr, hushes, a / sr, None if voice is None else voice[a:b])
-        return _less_limiter(np.asarray(done[a:b]).astype(np.float64) - under, under, sr), under
+        change = np.asarray(done[a:b]).astype(np.float64) - under
+        return _less_limiter(change, under, sr), under, change
 
     def loudness(y: np.ndarray) -> float:
         return float(db(np.sqrt(np.mean(np.asarray(y, np.float64) ** 2))))
@@ -729,7 +730,7 @@ def check(
             a = max(a, round((spans[k - 1][1] + e["span"][0]) / 2 * sr))
         if k + 1 < len(spans):
             b = min(b, round((e["span"][1] + spans[k + 1][0]) / 2 * sr))
-        fx, under = pieces(a, b)
+        fx, under, change = pieces(a, b)
         y, bed = fx.mean(1), under.mean(1)
         env = _envelope(y, sr)
         top = int(env.argmax())
@@ -737,7 +738,7 @@ def check(
         peak, start = (a + top) / sr, (a + int(heard[0])) / sr if heard.size else a / sr
         loud = added = float(momentary(np.pad(fx, ((0, max(0, round(0.4 * sr) - len(fx))), (0, 0))), sr).max())
         if doc.get("family"):
-            same, loud, first, most = _match(y, sr, e, str(doc["family"]))
+            same, loud, first, most = _match(change.mean(1), sr, e, str(doc["family"]))  # sees past that trace itself
             other |= not same
             if e["role"] not in HITS:  # the trace of the last limiter just before it is not its beginning
                 rough |= not LEAD[0] - 1.5 <= (peak - start) * fps <= LEAD[1] + 1.5
@@ -758,14 +759,16 @@ def check(
             "semis": e["semis"],
             "vary_db": e["vary_db"],
             "eased_db": e.get("eased_db", 0.0),
-            "pitch_hz": round(_tone(y, sr, e["role"]) if e["role"] in HITS else _centroid(y, sr), 1),
+            "pitch_hz": round(_tone(change.mean(1), sr, e["role"]) if e["role"] in HITS else _centroid(y, sr), 1),
         }
         if doc.get("ref_m") is not None:
             row["under_voice_db"] = round(doc["ref_m"] - loud, 1)
             row["all_under_voice_db"] = round(doc["ref_m"] - added, 1)  # whatever was added there
         met = [at for word in words if (at := _meets(e["span"], word, sr)) is not None]
         if met:
-            row["in_words_db"] = round(max(against(*(x.mean(1) for x in pieces(at.start, min(n, at.stop))), sr) for at in met), 1)
+            row["in_words_db"] = round(
+                max(against(*(x.mean(1) for x in pieces(at.start, min(n, at.stop))[:2]), sr) for at in met), 1
+            )
         for t in e.get("stressed") or []:
             touched += e["span"][0] < t + beginning(fps) - 1e-3 and e["span"][1] > t + 1e-3
             first = pieces(round(t * sr), min(n, round((t + beginning(fps)) * sr)))
