@@ -3,10 +3,12 @@
 A sentence is cut into groups of a few words (`split_groups`), each a block of 1 to ``MAX_LINES`` centred lines
 (`set_lines`). A word is ``quiet`` (articles, prepositions, auxiliaries), ``plain``, ``strong`` or ``big``; `levels`
 gives at most one ``big`` in a group, to the word that carries the most (`weights`: a figure, an absolute, a
-comparison, a negation, the end of the thought, a word the speaker stretched).
+comparison, a negation, a word set against another, the end of the thought, a word the speaker stretched).
 
 Invariants:
 - A line and a group never end inside a name or between a number and its unit. Test: tests/test_bigtype_words.py::test_names_and_numbers_stay_together
+- That holds for titles, "of" in a name, spoken numbers and "page 12" too. Test: tests/test_bigtype_words.py::test_names_and_numbers_of_every_kind_stay_on_one_line
+- A name has one size, and so has a number of several spoken words. Test: tests/test_bigtype_words.py::test_a_name_or_a_spoken_number_has_one_size
 - At most one big word in a group, so never two on a line. Test: tests/test_bigtype_words.py::test_one_big_word
 - Every word is set once, in order. Test: tests/test_bigtype_words.py::test_every_word_once_in_order
 """
@@ -25,19 +27,30 @@ from ..phrases import is_function
 MAX_LINES = 4
 MAX_WORDS = 10
 MAX_GROUP_S = 5.5
-SIZES = {"quiet": 0.86, "plain": 1.0, "strong": 1.26, "big": 2.15}  # times the block's base size
+SIZES = {"quiet": 0.86, "plain": 1.0, "strong": 1.18, "big": 2.4}  # times the block's base size: big is 2 to 3 times the rest
 LEADING = (0.27, 0.80)  # baseline to baseline: this much of the line above plus this much of the line below
 
 _NUMBER = re.compile(r"^[$£€]?\d[\d.,:]*(?:%|st|nd|rd|th|s|x|k|m|bn)?$", re.I)
 _NUMBER_WORDS = frozenset(
-    "two three four five six seven eight nine ten eleven twelve twenty thirty forty fifty sixty seventy eighty ninety "
-    "hundred hundreds thousand thousands million millions billion billions trillion half twice double triple zero".split()
+    "two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen "
+    "nineteen twenty thirty forty fifty sixty seventy eighty ninety hundred hundreds thousand thousands million millions billion billions trillion half twice double triple zero".split()
 )
 _UNITS = frozenset(
-    "percent % degree degrees celsius fahrenheit dollars euros pounds seconds minutes hours days weeks months years year "
-    "decades centuries kilometers kilometres miles meters metres feet tons tonnes gigatons people times points "
-    "hundred thousand million billion trillion per".split()
+    "percent % degree degrees celsius fahrenheit dollar dollars cent cents euro euros pound pounds bucks second seconds "
+    "minute minutes hour hours day days week weeks month months year years decade decades century centuries kilometer "
+    "kilometers kilometre kilometres mile miles meter meters metre metres centimeters centimetres inch inches foot feet "
+    "ton tons tonnes gigatons gram grams kilo kilos ounces liter liters litre litres watt watts kilowatts megawatts "
+    "gigabyte gigabytes megabytes terabytes mm cm m km kg g mg ml mph kph w kw gb mb tb fps am pm a.m p.m "
+    "people times points half thirds quarters fifths tenths hundred thousand million billion trillion per".split()
 )
+_TITLES = frozenset("dr mr mrs ms prof st mt ft gen sen rep lt sgt capt col rev fr".split())  # "Dr." ends no sentence
+_JOINERS = frozenset("of the da de del della der den di do dos du el la le van von ten ter bin al y".split())  # inside a name
+_COUNTED = frozenset(  # "page 12", "version 2.1"
+    "page chapter part step level day week year version number no figure volume episode season phase stage type room gate "
+    "route line lane track floor act scene section article question rule lesson game round".split()
+)
+_PARTS = frozenset("half thirds quarters fifths tenths".split())
+_MONTHS = frozenset("january february march april may june july august september october november december".split())
 _SAID_TOGETHER = frozenset(
     tuple(p.split())
     for p in ("little bit", "a little", "a lot", "lot of", "kind of", "sort of", "at least", "as well", "of course", "no one")
@@ -92,7 +105,18 @@ def _capital(text: str) -> bool:
 
 
 def ends_sentence(text: str) -> bool:
+    if text[:1].isupper() and text.endswith(".") and bare(text) in _TITLES:
+        return False
     return bool(re.search(r"[.!?…]['\"\u201d\u2019)]*$", text))
+
+
+def _initials(text: str) -> bool:
+    """ "J.", "U.S.": the full stop belongs to the letters."""
+    return bool(re.match(r"^\W*(?:[A-Z]\.)+$", text))
+
+
+def _digits(text: str) -> bool:
+    return bool(_NUMBER.match(bare(text)))
 
 
 def _comma(text: str) -> bool:
@@ -101,22 +125,72 @@ def _comma(text: str) -> bool:
 
 def ties(texts: Sequence[str], sentence_start: Sequence[bool] | None = None) -> list[bool]:
     """``ties[k]``: word ``k`` may not be parted from word ``k + 1`` (a number and its unit, the parts of a name)."""
-    out = []
-    for k in range(len(texts) - 1):
-        a, b = texts[k], texts[k + 1]
-        if _comma(a) or ends_sentence(a):
+    low = [bare(t) for t in texts]
+    n = len(texts)
+    out: list[bool] = []
+    for k in range(n - 1):
+        a, b, x, y = texts[k], texts[k + 1], low[k], low[k + 1]
+        if _comma(a) or (ends_sentence(a) and not (_initials(a) and _capital(b))):
             out.append(False)
             continue
         opens = (k == 0) if sentence_start is None else bool(sentence_start[k])
-        name = _capital(a) and _capital(b) and not (opens and is_function(bare(a)))
-        unit = bool(out and out[-1]) and bare(a) in _UNITS and bare(b) in _UNITS  # "1.5 degrees Celsius"
+        named = _named(a, x, opens)
+        name = named and _capital(b)
+        unit = bool(out and out[-1]) and x in _UNITS and y in _UNITS  # "1.5 degrees Celsius"
+        counted = _digits(b) and (x in _COUNTED or named or re.match(r"^[a-z]+[A-Z]", a) is not None)  # "page 12", "Apollo 11"
+        after = _digits(a) and _capital(b) and (y in _MONTHS or bool(out and out[-1]))  # "4 July", "iPhone 15 Pro"
         out.append(
             name
             or unit
-            or (bare(a), bare(b)) in _SAID_TOGETHER
-            or (is_number(a) and (bare(b) in _UNITS or is_number(b)))
-            or (bare(a) == "per" and bare(b) in _UNITS)
+            or counted
+            or after
+            or (x, y) in _SAID_TOGETHER
+            or (is_number(a) and (y in _UNITS or is_number(b)))
+            or (x == "one" and y in _NUMBER_WORDS and y in _UNITS)
+            or (x == "per" and y in _UNITS)
         )
+    # what stands between two halves: "Battle of Anghiari", "one hundred and ten", "three point five"
+    for k in range(1, n - 1):
+        if _comma(texts[k - 1]) or _comma(texts[k]):
+            continue
+        if low[k] in ("and", "point") and is_number(texts[k + 1]) and (is_number(texts[k - 1]) or low[k - 1] == "one"):
+            joined = low[k] == "point" or low[k - 1] in ("hundred", "thousand", "million")
+            if joined:
+                out[k - 1] = out[k] = True
+        end = next((j for j in range(k, min(n, k + 3)) if low[j] not in _JOINERS), k)
+        opens = (k == 1) if sentence_start is None else bool(sentence_start[k - 1])
+        if end > k and low[k] != "the" and _named(texts[k - 1], low[k - 1], opens) and _capital(texts[end]):
+            out[k - 1 : end] = [True] * (end - k + 1)
+    return out
+
+
+def _named(text: str, low: str, opens: bool) -> bool:
+    """Whether a word can be the first half of a name: a capital that is not only there because a sentence starts."""
+    return _capital(text) and low not in _JOINERS and not (opens and is_function(low)) and not ends_after(text)
+
+
+def ends_after(text: str) -> bool:
+    return ends_sentence(text) and not _initials(text)
+
+
+def wholes(ws: Sequence[Word]) -> list[tuple[int, int]]:
+    """The stretches ``[a, b)`` read as one thing and so set in one size: names, and numbers of several spoken words.
+    A figure stays apart from its unit: "25" may be large before "million"."""
+    texts = [w.text for w in ws]
+    tied = ties(texts)
+    spoken = lambda t: (is_number(t) or bare(t) in ("one", "and", "point") or bare(t) in _PARTS) and not _digits(t)  # noqa: E731
+    out, k = [], 0
+    while k < len(ws):
+        j = k
+        while j < len(tied) and tied[j]:
+            j += 1
+        part = texts[k : j + 1]
+        if len(part) > 1:
+            if sum(map(_capital, part)) >= 2 or _capital(part[0]) and _digits(part[-1]):
+                out.append((k, j + 1))
+            elif (n := next((q for q, t in enumerate(part) if not spoken(t)), len(part))) > 1:
+                out.append((k, k + n))
+        k = j + 1
     return out
 
 
@@ -125,16 +199,17 @@ def weights(ws: Sequence[Word], ends: Sequence[bool] | None = None) -> list[floa
     ends = ends or [ends_sentence(w.text) for w in ws]
     pace = [(w.t1 - w.t0) / max(2, len(bare(w.text))) for w in ws]
     usual = median(pace) if pace else 0.0
+    against = contrasted(ws)
     out = []
     for k, w in enumerate(ws):
         b = bare(w.text)
         negative = b in _NEGATIVE
         if is_number(b):
-            s = 0.75
-        elif not b or (is_function(b) and not negative and b not in _ABSOLUTE):
+            s = 0.2 if k and _digits(ws[k - 1].text) and b in _UNITS else 0.75  # "25 million": the figure
+        elif not b or (is_function(b) and not negative and b not in _ABSOLUTE and k not in against):
             out.append(0.0)
             continue
-        elif b in _WEAK:
+        elif b in _WEAK and k not in against:
             s = 0.08
         else:
             s = 0.25 + 0.03 * min(len(b), 10)
@@ -142,6 +217,7 @@ def weights(ws: Sequence[Word], ends: Sequence[bool] | None = None) -> list[floa
             s += 0.12
         if negative:
             s += 0.1
+        s += against.get(k, 0.0)
         if len(b) > 5 and b.endswith("est"):
             s += 0.2
         elif len(b) > 4 and b.endswith("er") and k + 1 < len(ws) and bare(ws[k + 1].text) == "than":
@@ -154,6 +230,24 @@ def weights(ws: Sequence[Word], ends: Sequence[bool] | None = None) -> list[floa
         if usual > 0 and len(b) > 3:  # the speaker leans on it
             s += 0.18 * min(1.0, max(0.0, pace[k] / usual - 1.25))
         out.append(round(s, 4))
+    return out
+
+
+def contrasted(ws: Sequence[Word]) -> dict[int, float]:
+    """The words set against each other, "not about the money, about the people": different words after the same ones,
+    with a "not", "but" or another negation in the sentence. The second carries the point."""
+    low = [bare(w.text) for w in ws]
+    if not any(b in _NEGATIVE or b in ("but", "instead", "never", "nothing") for b in low):
+        return {}
+    heavy = [k for k, b in enumerate(low) if b and (b in _WEAK or not is_function(b))]
+    out: dict[int, float] = {}
+    for q, k in enumerate(heavy):
+        for j in heavy[:q]:
+            n = 0
+            while n < min(j, k - j) and low[j - 1 - n] == low[k - 1 - n]:
+                n += 1
+            if low[j] != low[k] and (n >= 2 or n == 1 and low[k - 1] in ("more", "less", "a", "an", "can't", "won't", "don't")):
+                out[k], out[j] = max(out.get(k, 0.0), 0.45), max(out.get(j, 0.0), 0.1)
     return out
 
 
@@ -183,11 +277,12 @@ def split_groups(ws: Sequence[Word], max_words: int = MAX_WORDS) -> list[list[Wo
 
 
 def halfway(ws: Sequence[Word]) -> int:
-    """Where a group is best parted in two: after how many words."""
+    """Where a group is best parted in two: after how many words. 0: nowhere without tearing a name or a number."""
     tied = ties([w.text for w in ws])
     n = len(ws)
     edge = 2 if n >= 4 else 1  # never one word alone
-    return min(range(edge, n - edge + 1), key=lambda k: _break(ws, k - 1, tied) + 2.5 * abs(k - n / 2) / n)
+    free = [k for k in range(edge, n - edge + 1) if not tied[k - 1]]
+    return min(free, key=lambda k: _break(ws, k - 1, tied) + 2.5 * abs(k - n / 2) / n, default=0)
 
 
 def _break(ws: Sequence[Word], k: int, tied: Sequence[bool]) -> float:
@@ -198,7 +293,7 @@ def _break(ws: Sequence[Word], k: int, tied: Sequence[bool]) -> float:
     if ends_sentence(a.text):
         return -1.0
     gap = b.t0 - a.t1
-    cost = 1.6
+    cost = 1.6 + (0.6 if is_number(a.text) else 0.0)  # "ten | campuses" leaves the reader waiting
     if _comma(a.text):
         cost -= 1.3
     elif bare(b.text) in _OPENERS:
@@ -209,19 +304,33 @@ def _break(ws: Sequence[Word], k: int, tied: Sequence[bool]) -> float:
     return cost
 
 
+def leading(ws: Sequence[Word], score: Sequence[float]) -> float:
+    """What the heaviest word that can be large weighs: one that stands alone, not part of a name (`wholes`)."""
+    inside = {k for ab in wholes(ws) for k in range(*ab)}
+    return max((s for k, s in enumerate(score) if k not in inside), default=0.0)
+
+
 def levels(ws: Sequence[Word], score: Sequence[float], big: bool = True) -> list[Word]:
     """The group's words with their levels: the heaviest is ``big`` (with ``big``), the next clearly heavy one of a
-    longer group ``strong``. A figure takes its unit along when both are short ("2 degrees" stays one thing to read)."""
+    longer group ``strong``. A name or a number of several words has one size (`wholes`)."""
     out = [replace(w, level="quiet" if is_function(bare(w.text)) and s <= 0 else "plain") for w, s in zip(ws, score)]
     order = sorted(range(len(ws)), key=lambda k: (-score[k], -k))
     if not order or score[order[0]] < 0.2:
         return out
+    one = {k: ab for ab in wholes(ws) for k in range(*ab)}
     top = order[0]
+    if top in one:  # nothing inside a name is larger than the rest of it
+        for k in range(*one[top]):
+            out[k] = replace(out[k], level="strong")
+        top = next((k for k in order if k not in one and score[k] >= 0.48), -1)
+        if top < 0 or not big:
+            return out
     out[top] = replace(out[top], level="big" if big else "strong")
     if big and len(ws) >= 5:
-        second = next((k for k in order[1:] if score[k] >= 0.42 and abs(k - top) > 1), None)
+        second = next((k for k in order if score[k] >= 0.42 and abs(k - top) > 1), None)
         if second is not None:
-            out[second] = replace(out[second], level="strong")
+            for k in range(*one.get(second, (second, second + 1))):
+                out[k] = replace(out[k], level="strong")
     return out
 
 
@@ -280,7 +389,7 @@ def set_lines(
                     cost += 0.7 * (len(ln) - 1 - at) + 0.45 * max(0, at - 1) + (0.0 if at == 0 or ln[0].level == "quiet" else 0.3)
                 if q < len(lines) - 1:
                     last = bare(ln[-1].text)
-                    cost += 0.55 if last in _BOUND else 0.0
+                    cost += 0.55 if last in _BOUND else 0.3 if is_number(last) and ln[-1].level != "big" else 0.0
                     cost -= 0.25 if _comma(ln[-1].text) else 0.0
                 if len(ln) == 1 and at is None and n > 2:
                     cost += 0.5 if ln[0].level == "strong" else 0.9

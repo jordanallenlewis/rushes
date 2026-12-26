@@ -34,7 +34,9 @@ def test_every_pair_has_its_fonts(pair):
     assert (D.FONTS / D.PAIRS[pair].small).is_file() and (D.FONTS / D.PAIRS[pair].big).is_file()
     ws = [W.Word(0, 0, 1, "all", "quiet", 0), W.Word(1, 1, 2, "records", "big", 1)]
     a, b = D.lay_words(ws, pair, 50.0, (400.0, 300.0))
-    assert a["y"] < b["y"] and a["x"] + a["w"] / 2 == pytest.approx(400, abs=0.5) and b["size"] == pytest.approx(107.5)
+    assert (
+        a["y"] < b["y"] and a["x"] + a["w"] / 2 == pytest.approx(400, abs=0.5) and b["size"] == pytest.approx(50 * W.SIZES["big"])
+    )
 
 
 def test_paint_keeps_clear_of_somebody_in_front():

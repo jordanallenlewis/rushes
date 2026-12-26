@@ -88,3 +88,57 @@ def test_halfway_never_parts_a_name():
 
 def test_a_block_ends_without_a_comma():
     assert [w.text for w in W.shown(said("we don't know,"))] == ["we", "don\u2019t", "know"]
+
+
+WHOLE = [
+    ("Dr. Smith moved to St. Louis last year.", ["Dr. Smith", "St. Louis"]),
+    ("Leonardo da Vinci never finished the Battle of Anghiari on that wall.", ["Leonardo da Vinci", "Battle of Anghiari"]),
+    ("About two thirds of the Bank of America staff said no to it.", ["two thirds", "Bank of America"]),
+    ("They moved there in nineteen ninety nine with one hundred and ten people.", ["nineteen ninety nine", "one hundred and ten"]),
+    ("On July 4 1976 the Viking 1 lander was three point five hours late.", ["July 4 1976", "Viking 1", "three point five hours"]),
+    ("The iPhone 15 Pro has version 17.2 on it and weighs 187 g.", ["iPhone 15 Pro", "version 17.2", "187 g"]),
+    ("You have fifteen minutes to get from chapter 3 to page 12.", ["fifteen minutes", "chapter 3", "page 12"]),
+    ("It costs twenty five dollars and fifty cents a month.", ["twenty five dollars", "fifty cents"]),
+    ("The U.S. Army met J. R. Miller at the University of the West Indies.", ["U.S. Army", "J. R. Miller", "University of the West Indies"]),
+]  # fmt: skip
+
+
+def blocks(text: str) -> list[list[W.Word]]:
+    ws = said(text)
+    score = W.weights(ws, [False] * (len(ws) - 1) + [True])
+    return [W.set_lines(W.levels(g, [score[w.i] for w in g]), width, (9.0, 6.0), 1.0)[0] for g in W.split_groups(ws)]
+
+
+def test_names_and_numbers_of_every_kind_stay_on_one_line():
+    for text, kept in WHOLE:
+        rows = [ln for g in blocks(text) for ln in lines(g)]
+        for name in kept:
+            assert any(name in ln for ln in rows), (name, rows)
+
+
+def test_a_name_or_a_spoken_number_has_one_size():
+    """ "New York" small beside a large "City" reads as two things. Figures may be large before their unit."""
+    for text, name in [("We look at the sky above New York City.", "New York City"), ("He was born in nineteen ninety nine.", "nineteen ninety nine"),
+                       ("We met Mary Smith.", "Mary Smith")]:  # fmt: skip
+        ws = [w for g in blocks(text) for w in g]
+        part = [w.level for w in ws if W.bare(w.text) in name.lower().split()]
+        assert len(part) == len(name.split()) and set(part) == {"strong"}, (text, part)
+    ws = [w for g in blocks("We raised $25 million for it.") for w in g]
+    assert [w.level for w in ws if w.text in ("$25", "million")] == ["big", "plain"]
+
+
+def test_the_big_word_is_two_to_three_times_the_rest():
+    rest = [v for k, v in W.SIZES.items() if k != "big"]
+    assert all(2 <= W.SIZES["big"] / v <= 3 for v in rest)
+
+
+def test_the_word_that_is_set_against_another_is_the_big_one():
+    for text, big in [("You can't fix what you can't see.", "see"), ("It is not about the money, it is about the people.", "people"),
+                      ("We do not need more time, we need more courage.", "courage")]:  # fmt: skip
+        ws = said(text)
+        assert W.bare(next(w.text for w in W.levels(ws, W.weights(ws)) if w.level == "big")) == big, text
+
+
+def test_a_name_has_no_middle_to_break_at():
+    ws = said("New York City Hall")
+    assert W.halfway(ws) == 0
