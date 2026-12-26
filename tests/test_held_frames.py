@@ -183,6 +183,28 @@ def test_every_stage_asks_the_same_about_a_face_in_a_held_piece(ctx_factory, tmp
     assert _shows_face(None, piece, 0, 5, FPS, offset) is None
 
 
+@pytest.mark.parametrize("held", [True, False])
+def test_the_card_over_b_roll_is_drawn_from_a_short_held_piece(ctx_factory, tmp_path, asked, monkeypatch, held):
+    """The person is in the picture the piece shows, though the only face sample inside it is the title card's."""
+    from rushes.stages import camoverlay as stage_module
+
+    hold = [[0, 5]] if held else []
+    ctx, _ = _take(
+        ctx_factory,
+        tmp_path,
+        CARD - 5,
+        CARD + 1,
+        hold=hold,
+        **{"camoverlay.enabled": True, "camoverlay.style": "rounded", "render.width": 1280, "render.height": 720},
+    )
+    _faces(ctx, (CARD / FPS - 0.05, None), (CARD / FPS + 0.15, [0.4, 0.1, 0.2, 0.3]))
+    span = {"id": "broll:x", "layout": "screen+cam", "f0": 0, "f1": 6, "out0": 0.0, "out1": 6 / FPS}
+    monkeypatch.setattr(stage_module, "load_spans", lambda _ctx: [span | {"clip": str(tmp_path / "take.mkv")}])
+    load_stages()["camoverlay"].fn(ctx)
+    rec = read_artifact(ctx.w("camoverlay.json"), "camoverlay")["pieces"]["broll:x"]
+    assert ("no face" in str(rec.get("skipped"))) is not held, rec
+
+
 @pytest.mark.parametrize("face_after", [False, True])
 def test_a_held_piece_without_a_person_is_still_skipped(ctx_factory, tmp_path, asked, face_after):
     """A hold over damaged frames in a screen recording; a face in the next shot is not this one's."""
