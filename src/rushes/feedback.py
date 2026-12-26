@@ -879,21 +879,19 @@ def _mark_given(log: dict, doc: dict, file: dict, tokens: dict[str, str]) -> Non
             last[key]["left"] = True
 
 
-def standing_answers(log: dict, file: dict, take: Path) -> set[str]:
-    """The answers about transitions in the feedback file that were applied and only still stand there."""
-    log = copy.deepcopy(log)
-    _mark_given(log, file, file, _tokens(take))
-    return {k for k, r in _last_rows(log).items() if k in _join_answers(file) and not r.get("left")}
+def tokens_back(take: Path, before: dict[str, str], after: dict[str, str]) -> None:
+    """A message is taken back: the answers it put into the feedback file, or took out of it, were not given by it. ``before``
+    and ``after``: ``_tokens`` around the message. One that was given since keeps its token."""
+    from .artifacts import write_artifact  # noqa: PLC0415
 
-
-def put_back(log: dict, stood: dict[str, str | None], take: Path) -> None:
-    """What only stood in the feedback file before a message is not given anew by taking the message back. ``stood``: those
-    answers, with the token each had after the message; one that was given since has another."""
-    tokens = _tokens(take)
-    for key, r in _last_rows(log).items():
-        if key in stood and tokens.get(key) == stood[key]:
-            r.pop("left", None)
-            r |= {"given": stood[key]} if stood[key] else {}
+    with _SAVING:
+        tokens = _tokens(take)
+        for key in before.keys() | after.keys():
+            if before.get(key) != after.get(key) and tokens.get(key) == after.get(key):
+                tokens.pop(key, None)
+                tokens |= {key: before[key]} if key in before else {}
+        if tokens != _tokens(take):
+            write_artifact(Path(take) / BY_FILE, "feedback_by", {"entries": authors(take), "given": dict(sorted(tokens.items()))})
 
 
 def _applied_elsewhere(take: Path, run: Path, log: dict, tokens: dict[str, str]) -> dict[str, list[dict]]:

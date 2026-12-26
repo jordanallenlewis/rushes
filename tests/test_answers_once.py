@@ -233,6 +233,16 @@ def test_a_message_said_twice_and_taken_back_once_is_an_old_answer(video) -> Non
     assert after(v) == DISSOLVE
 
 
+def test_messages_taken_back_one_after_the_other_leave_an_old_answer(video) -> None:
+    v = video
+    replies = [v.chat(v.answer("cut", look)) for look in (NONE, SHORT, NONE)]
+    for reply in replies[:0:-1]:
+        conversation.turn(v.ctx, "undo", "Undo", None, None, reply["id"])
+    assert v.looks()["cut"] == NONE
+    v.by_hand("cut", DISSOLVE)
+    assert after(v) == DISSOLVE
+
+
 def test_an_answer_that_still_waits_outlives_a_message_that_is_taken_back(video) -> None:
     v = video
     v.studio(v.answer("cut", NONE))
@@ -386,7 +396,7 @@ class Person:
 
 def play(v: Video, rng: random.Random) -> list[str]:
     """One sequence of ``STEPS`` steps, checked after each against the model. Returns what was done."""
-    p, told, chat, hidden = Person(), [], None, set()
+    p, told, chats, hidden = Person(), [], [], set()
     versions: list[tuple[dict, dict]] = [({}, {})]
 
     def other() -> list[dict]:
@@ -414,7 +424,7 @@ def play(v: Video, rng: random.Random) -> list[str]:
 
     for _ in range(STEPS):
         join = rng.choice(list(IDS))
-        way = rng.choice(["studio"] * 3 + ["command"] * 3 + ["file", "chat", "chat", "unchat", "undo", "redo", "back", "version", "hand",
+        way = rng.choice(["studio"] * 3 + ["command"] * 3 + ["file", "chat", "chat", "chat", "unchat", "unchat", "undo", "redo", "back", "version", "hand",
                                                              "only", "only", "render"])  # fmt: skip
         told.append(way)
         if way in ("studio", "command", "file", "chat"):
@@ -426,7 +436,7 @@ def play(v: Video, rng: random.Random) -> list[str]:
             if way == "chat":
                 p.choose(chosen)
                 reply = v.chat(entry)
-                chat = reply["id"] if reply["status"] == "applied" else None
+                chats = [*chats, reply["id"]] if reply["status"] == "applied" else []
             else:
                 extra = other()
                 p.choose(chosen)
@@ -446,8 +456,8 @@ def play(v: Video, rng: random.Random) -> list[str]:
         elif way == "undo":
             edit_history.act(v.take, "undo", by="person")
             p.undo()
-        elif way == "unchat" and chat:
-            conversation.turn(v.ctx, "undo", "Undo", None, None, chat)
+        elif way == "unchat" and chats:
+            conversation.turn(v.ctx, "undo", "Undo", None, None, chats.pop())
             p.undo()
         elif way == "redo":
             edit_history.act(v.take, "redo", by="person")
@@ -470,8 +480,8 @@ def play(v: Video, rng: random.Random) -> list[str]:
         elif way == "render":
             v.render()
             versions.append((v.edits(), p.now))
-        if way != "chat":
-            chat = None
+        if way not in ("chat", "unchat"):
+            chats = []  # a message is taken back only while nothing came after it
         assert v.looks() == {k: x for k, x in p.now.items() if k in IDS}, "\n".join(told)
     return told
 

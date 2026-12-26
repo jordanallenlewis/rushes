@@ -174,11 +174,12 @@ def _restore(doc: dict, delta: dict) -> None:
                 for row in added:
                     at = now.index(row)
                     del now[at], doc[key][at]
-                if key == "applied":  # what this change took out of the feedback file is in it again
-                    here = {row["entry"] for row in old.get(key, []) if not row.get("left")}
-                    gone = {row["entry"] for row in new[key] if row.get("left")}
+                if key in ("applied", "settings"):  # what this change took out of the feedback file is in it again
+                    name = lambda row: row.get("entry") or feedback.setting_fp(row["key"], row["value"])  # noqa: E731
+                    here = {name(row) for row in old.get(key, []) if not row.get("left")}
+                    gone = {name(row) for row in new[key] if row.get("left")}
                     for row in doc[key]:
-                        if row["entry"] in here & gone:
+                        if name(row) in here & gone:
                             row.pop("left", None)
                 doc[key].extend(missing)
                 if not doc[key] and not old:
@@ -226,8 +227,6 @@ def _undo(ctx: Any, reply: dict) -> None:
             (_put_back if kind == "feedback" else _restore)(doc, delta)
             _check(kind, doc, files[kind].name)
             docs[kind] = doc
-        if "feedback_log" in docs:
-            feedback.put_back(docs["feedback_log"], changes.get("stood") or {}, ctx.take)
         if set(changes["delta"]["edits"].get("profile", {})) & set(ctx.profile.get("locks") or []):
             raise RushesError("usage", "This choice is locked.", fix="Check the profile locks.")
         with_take_values(ctx.profile, docs["edits"].get("profile") or {}, "edits.json")
@@ -236,6 +235,7 @@ def _undo(ctx: Any, reply: dict) -> None:
                 edit_history.become(ctx.take, doc, "Took back a change from the chat", origin.who(), undo=changes.get("history"))
             else:
                 write_artifact(files[kind], kind, doc)
+        feedback.tokens_back(ctx.take, *(changes.get("tokens") or ({}, {})))
         receipt.unlink()
 
 
@@ -303,7 +303,7 @@ def turn(
                 note = None
             files = _files(ctx)
             before = {k: _read(p, k) for k, p in files.items()}
-            stood = feedback.standing_answers(before["feedback_log"], before["feedback"], take)
+            tokens = feedback._tokens(take)
             scoped = thread._merge({}, parsed, note)
             if not pick and not unavailable and not refused:
                 asked = feedback._entry_keys(scoped)
@@ -332,8 +332,7 @@ def turn(
                     receipt = _receipt(take, reply)
                     receipt.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
                     told = {"profile": profile.name, "delta": diff, "history": result["history"]}
-                    tokens = feedback._tokens(take)
-                    jsave(receipt, told | {"stood": {k: tokens.get(k) for k in sorted(stood)}})
+                    jsave(receipt, told | {"tokens": [tokens, feedback._tokens(take)]})
         write_artifact(thread.path(take), "thread", {"messages": [*msgs, mine, reply][-thread.MAX_MESSAGES :]})
         if next_run:
             reply["undoable"] = True
