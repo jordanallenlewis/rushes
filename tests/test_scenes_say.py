@@ -49,17 +49,26 @@ def test_a_figure_that_begins_with_its_point_is_a_part_of_one(text, value):
     [
         "In 2018 - solar was seventeen percent.", "In 2018 it was \u2013 seventeen percent.", "It gives - and this is new - about seventeen beans.",
         "The negative trend stopped at seventeen percent.", "It got seventeen percent negative reviews.", "It was seventeen percent after years under zero.",
-        "It was ...17% then.", "It was ..17% then.", "At that point seventeen people left.", "A tree with negative roots makes seventeen acorns.",
+        "It was ...17% then.", "It was ..17% then.", "At that point seventeen people left.", "At some point seventeen ships left.", "At one point seventeen ships left.", "A tree with negative roots makes seventeen acorns.",
     ],
 )  # fmt: skip
 def test_a_dash_or_a_negative_trend_changes_no_number(text):
     words = timed(text)
-    got = next(a for i in range(len(words)) if (a := say.amount(words, i)) and a.value != 2018)
+    got = next(a for i in range(len(words)) if (a := say.amount(words, i)) and a.value not in (1, 2018))
     assert (got.value, got.below) == (17.0, False)
 
 
 def test_point_five_is_not_five():
-    for text in ("It was point five percent.", "It is about point five percent.", "It was two point five percent."):
+    for text in (
+        "It was point five percent.",
+        "It is about point five percent.",
+        "It was two point five percent.",
+        "It was up point five percent.",
+        "It weighs three point two five tons.",
+        "It costs two point seven five million dollars.",
+        "It weighs zero point zero five tons.",
+        "It gives three point one four kilos.",
+    ):
         words = timed(text)
         assert not any(say.amount(words, i) for i in range(len(words))), text
 

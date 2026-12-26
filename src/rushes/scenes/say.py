@@ -36,7 +36,7 @@ _HEDGE = _LESS | set(
     "exactly just more less than something like a full only over under at least most close to maybe perhaps even as much".split()
 )
 _BEFORE_POINT = _LESS | set(
-    "was is were are be of to at by just only hit reached minus negative from under over than exactly".split()
+    "was is were are be of to at by just only hit reached minus negative from under over than exactly up down then still mere another".split()
 )
 _MEASURE = set("degree degrees celsius fahrenheit centigrade kelvin percent c f points".split())
 _NOT = {"not", "no", "never", "isn't", "wasn't", "aren't", "without", "don't", "didn't", "doesn't"}
@@ -610,10 +610,18 @@ def _below(words: Sequence[Word], i: int, k: int) -> bool:
 
 
 def _of_a_point(words: Sequence[Word], i: int) -> bool:
-    """ "point five": the figure at ``i`` is a part of one, and not five."""
-    if i < 1 or bare(words[i - 1].text) != "point" or ends(words[i - 1].text):
+    """ "point five", "two point seven five": the figure at ``i`` is a part of one, and not five."""
+    p = i - 1
+    while p >= 0 and _ONES.get(bare(words[p].text), 10) < 10 and not ends(words[p].text):  # the digits before it
+        p -= 1
+    if p < 0 or bare(words[p].text) != "point" or ends(words[p].text):
         return False
-    return i < 2 or bare(words[i - 2].text) in _BEFORE_POINT or _figure(words, i - 2) is not None  # at that point five people
+    if p == 0:
+        return True
+    before = bare(words[p - 1].text)
+    if before == "some" or (before == "one" and p > 1 and bare(words[p - 2].text) in ("at", "to", "from", "up")):
+        return False  # at one point five people left
+    return before in _BEFORE_POINT or _figure(words, p - 1) is not None
 
 
 def amount(words: Sequence[Word], i: int) -> Amount | None:
