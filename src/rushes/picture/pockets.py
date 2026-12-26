@@ -11,13 +11,16 @@ still, it shows one thing, so what the model surely says there before or after t
 2. At least `ENOUGH` of its frames show the same picture as the frame in doubt, with no change on the way. A model that
    leans clearly the other way over the doubt is not overruled.
 3. **A doubt is decided once and as a whole**: every frame of it and all of the patch, or nothing. So a patch does not come
-   and go within a doubt, and no frame of it differs from its neighbours for the final check to stumble over.
+   and go within a doubt.
+4. **Nothing else is going on.** While a short sure answer lies at the same place within `REACH` frames of the doubt, or the
+   subject gets smaller and larger again elsewhere, `rushes.picture.dropout` may put a part back there. A settled patch
+   beside that would hide or change what it does, so the doubt is left alone.
 
 **On doubt nothing is done.** The patch stays as the model made it, to the last bit, and the final check reports it: a
 visible fault with a warning is better than a hole, or a filled gap, that nobody is told about. So a patch that is doubted
-for more than `AHEAD` frames, that moves, or behind which the picture moves (a moving camera, a screen), is left half
-see-through. What nothing here can tell is a model that is surely wrong for longer than `BLIP` frames, and a sleeve that has
-the colour of the room it uncovers, to within about 5 of 255 steps.
+for more than seven frames (`AHEAD` less a lasting answer; more only at the end of the recording), that moves, or behind which the picture moves (a moving camera, a screen), is left half
+see-through. What nothing here can tell is a model that is surely wrong for longer than `BLIP` frames, and the moment at
+which a sleeve covers or uncovers a room of its own colour, to within about 5 of 255 steps.
 
 Only a patch that is thick, well inside the subject's outline and closed off by it is judged. Hair, soft outlines and the
 thin soft rim of a real opening are left to the model. Works on the small grid of `rushes.picture.dropout`.
@@ -39,7 +42,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from .alpha_health import CLEAR_ALPHA, _silhouette, soft_components
-from .dropout import DIFF_HIGH, DIFF_LOW, REACH, STILL_DIFF, WIDTH, Box, _distance, _picture
+from .dropout import DIFF_HIGH, DIFF_LOW, REACH, STILL_DIFF, WIDTH, Box, _distance, _picture, suspects
 
 __all__ = ["AHEAD", "POCKET_VERSION", "Plan", "half_open", "plan"]
 
@@ -53,7 +56,7 @@ CUT_SHARE = 0.5  # more of the picture, or of the subject's place, than this dif
 BLIP = 2 * REACH - 1  # frames: the longest run `rushes.picture.dropout` can close, one part after the other
 ENOUGH = REACH + 1  # frames of a lasting answer that show the picture of the frame in doubt
 LEANS = 0.75  # no patch is opened above this mean alpha over the doubt, and none filled below 1 - this
-AHEAD = 5 + BLIP  # later frames read where a doubt begins: a gap that opens over five frames, then an answer that lasts
+AHEAD = 7 + BLIP  # later frames read where a doubt begins: up to seven of doubt, then an answer that lasts
 REST = 0.15  # a thin rest without an answer, up to this share of the patch, follows the pixels around it
 SPOT = 0.02  # ... unless more than this of the patch lies in a solid part of it: something else
 CREEP = 0.02  # a place that is this far from its averaged picture on the frames with an answer shows something else
@@ -217,7 +220,8 @@ def plan(
         answers = None
         # known to its end, within the shot, and not the rest of a doubt that was judged
         if k not in old and i + last < end and (last < len(stack) - 1 or ended):
-            answers = _decide(alphas[first:end], rgbs[first:end], i - first, doubt, bounds[1:])
+            open_ends = first > 0, end < len(alphas) or not ended
+            answers = _decide(alphas[first:end], rgbs[first:end], i - first, doubt, bounds[1:], open_ends)
         for t in range(last + 1):
             here = (plans[t].alpha[bounds[1:]], plans[t].where[bounds[1:]], plans[t].left[bounds[1:]])
             if answers is None:
@@ -228,9 +232,15 @@ def plan(
 
 
 def _decide(
-    alphas: Sequence[np.ndarray], rgbs: Sequence[np.ndarray], i: int, doubt: np.ndarray, bounds: tuple[slice, ...]
+    alphas: Sequence[np.ndarray],
+    rgbs: Sequence[np.ndarray],
+    i: int,
+    doubt: np.ndarray,
+    bounds: tuple[slice, ...],
+    open_ends: tuple[bool, bool],
 ) -> list[np.ndarray] | None:
-    """The answer for each frame of a doubt that begins on frame ``i``, in the box ``bounds``; None when one is missing."""
+    """The answer for each frame of a doubt that begins on frame ``i``, in the box ``bounds``; None when one is missing.
+    ``open_ends``: whether the recording goes on before the first and after the last frame."""
     from scipy import ndimage as ndi  # noqa: PLC0415
 
     h, w = alphas[i].shape
@@ -245,6 +255,22 @@ def _decide(
     says_room, says_subject = raw < CLEAR_ALPHA, raw >= SURE
     lasting = _lasting(says_room), _lasting(says_subject)
     if not (lasting[0] | lasting[1]).any():
+        return None
+    around = slice(max(0, i - REACH), i + len(doubt) + REACH)
+    place = np.zeros(raw.shape[1:], bool)
+    place[inner] = doubt.any(axis=0)
+    for says, lasts in zip((says_room, says_subject), lasting):
+        short = says & ~lasts
+        for on_end, frames in zip(open_ends, (short, short[::-1])):
+            if not on_end:  # nothing is put back on the first and the last frames of the recording
+                frames &= ~np.logical_and.accumulate(frames, axis=0)
+        if any(np.count_nonzero(_erode(frame, 1)) > SPOT * np.count_nonzero(place) for frame in short[around] & place):
+            return None  # a solid part of the place, not the wavering edge of a longer answer
+    outside = []
+    for a in alphas[around]:
+        b = a >= 0.5
+        outside.append((np.count_nonzero(b) - np.count_nonzero(b[box] & place)) / a.size)
+    if suspects(outside):
         return None
     lean = float(np.mean(raw[i : i + len(doubt)][(slice(None), *inner)][doubt]))
     out = []

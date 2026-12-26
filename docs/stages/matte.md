@@ -89,16 +89,18 @@ a few frames, and the model can answer "about half" for the whole patch, at ever
 makes such a patch clearly subject or clearly room, where the model itself says which just before or after: a sure answer that
 lasts at least 8 frames, 5 of them with the same, unchanged picture as the frame in doubt. A shorter sure answer is taken for a
 slip, so a few wrong frames open no hole and fill no gap, also at the start or end of a piece. A doubt is decided once: all
-its frames and the whole patch, or nothing.
+its frames and the whole patch, or nothing. With a short sure answer at that place within 4 frames, or while a part of the
+subject elsewhere comes and goes, it is left alone, so that putting lost parts back works as before.
 On doubt nothing is done: the patch stays half see-through, exactly as without this step, and the final check reports it.
-That is so when a doubt lasts longer than about 12 frames, when the model is not sure for long enough around it, when a hand
+That is so when a doubt lasts longer than about 7 frames, or 14 at the end of a piece, when the model is not sure for long enough around it, when a hand
 moves over the gap, when the camera moves or a screen plays behind the gap, when a shadow falls on the room, when sleeve and
 room have nearly the same colour, and in a very noisy picture. Two mistakes are left: if the model is surely wrong for 8 frames
-or more, the patch follows it, and a sleeve within about 5 of 255 steps of the room it uncovers can open early.
+or more, the patch follows it, and where sleeve and room are within about 5 of 255 steps, the gap can open or close some
+frames early or late.
 Only a thick patch that the subject encloses is judged; hair, soft outlines and the soft rim of a real opening
 stay as the model made them. A frame without such a patch costs a fraction of a millisecond more, one with a patch up to about
-0.1 s on one processor core, a large patch more. Where a doubt begins, up to 12 later full-size frames are read (300 MB at
-4K, 75 MB at 1080p) beside the frame budget. The log names the settled frames.
+0.1 s on one processor core, a large patch more. Where a doubt begins, up to 14 later full-size frames are read (350 MB at
+4K, 90 MB at 1080p) beside the frame budget. The log names the settled frames.
 
 **Refinement for coarse mattes** (`matte.refine`, default `off`; experimental). A low-resolution matte
 (`matte/mediapipe`) has a wide soft edge: a little alpha over plain background next to the person, too little inside

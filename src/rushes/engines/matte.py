@@ -670,7 +670,7 @@ class Plan:
         """Full-resolution frames alive at most: the queues, the one the decoder holds, the one being post-processed
         and the previous one the temporal filter keeps. Not counted: up to `rushes.picture.dropout.REACH` more (100 MB
         at 4K) that `recovered` holds only while it judges a frame whose subject just shrank, or
-        `rushes.picture.pockets.AHEAD` (300 MB) where a half see-through patch begins."""
+        `rushes.picture.pockets.AHEAD` (350 MB) where a half see-through patch begins."""
         return self.decode + 1 + self.ahead + self.parallel + 1 + self.lift + self.post + 2
 
 

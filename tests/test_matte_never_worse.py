@@ -184,6 +184,17 @@ def _two_at_once():
     return s
 
 
+def _hand_dropped():
+    """A gap in doubt; at the same time the model loses a hand on the other side, so weakly that only the last look finds it."""
+    s = _still([0.0] * 12 + [0.6] * 4 + [0.0] * 14, hole=True)
+    hand = (np.abs(X - 90) < 24) & (np.abs(Y - 150) < 26)
+    for i, p in enumerate(s.pictures):
+        p[hand] = SKIN
+        s.truth[i] = np.where(hand, 1.0, s.truth[i]).astype(np.float32)
+        s.model[i] = np.where(hand, {9: 0.3, 10: 0.4}.get(i, 1.0), s.model[i]).astype(np.float32)
+    return s
+
+
 def _lost_once():
     """Five wrong answers, then the whole subject is gone for one frame: that is no camera cut after which they count."""
     s = _still([0.6] * 10 + [0.02] * 5 + [0.6] * 11)
@@ -202,6 +213,20 @@ SCENES = {
     "gap, sure at both ends": lambda: _still([0.0, 0.01, 0.68, 0.65, 0.39, 0.65, 0.8, 0.3, 0.0], hole=True),
     "gap, sure for long at both ends": lambda: _still([0.0] * 10 + [0.68, 0.65, 0.39, 0.65, 0.8, 0.3] + [0.0] * 10, hole=True),
     "gap, one wrong answer after the doubt": lambda: _still([0.0] * 10 + [0.6] * 8 + [0.0] * 4 + [0.97] + [0.0] * 9, hole=True),
+    **{
+        f"gap, room flashes up in the doubt: {said}": lambda said=said: _still([0.0] * 12 + said + [0.0] * 14, hole=True)
+        for said in (
+            [0.7, 0, 0.7],
+            [0.7, 0, 0, 0.7],
+            [0.6, 0.6, 0, 0.6, 0.6],
+            [0.6, 0, 0.6, 0, 0.6],
+            [0.7] * 3 + [0] * 3 + [0.7] * 3,
+        )
+    },
+    "gap, flashes later than the look-ahead": lambda: _still(
+        [0.0] * 12 + [0.6] * 9 + [0.0] * 4 + [0.6] * 3 + [0.0] * 9, hole=True
+    ),
+    "a hand is dropped beside a gap": _hand_dropped,
     "gap, never sure": lambda: _still([0.6] * 20, hole=True),
     "gap, always 0.85": lambda: _still([0.85] * 20, hole=True),
     "subject, sure at both ends": lambda: _still([0.99, 1.0, 1.0, 0.52, 0.29, 0.26, 1.0]),
@@ -271,6 +296,13 @@ def worse(plain, new, truth, place):
     """What is worse in ``new`` than in ``plain``, as text; empty when nothing is."""
     out = []
     steps = []
+    told = [[interior_dips(a)["dip_fraction"] > DIP_FRACTION_LIMIT for a in mattes] for mattes in (plain, new)]
+    for i in (i for i in range(len(new)) if told[0][i] and not told[1][i]):
+        # the report that is gone also pointed at the frames around it: nothing may be left wrong there without one
+        for k in range(max(0, i - dropout.REACH), min(len(new), i + dropout.REACH + 1)):
+            left = np.count_nonzero(ndi.binary_opening((np.abs(new[k] - truth[k]) > 0.2) & place[k], iterations=2))
+            if left and not told[1][k]:
+                out.append(f"frame {i}: no report any more, and {left} px wrong on frame {k}")
     for i, (a, b, t, spot) in enumerate(zip(plain, new, truth, place)):
         changed = np.abs(a - b) > 0.02
         core = ndi.binary_erosion(spot, iterations=3)
@@ -281,10 +313,6 @@ def worse(plain, new, truth, place):
         lost = np.count_nonzero(ndi.binary_opening(changed & (off_b > off_a + 0.02), iterations=2))
         if lost:
             out.append(f"frame {i}: {lost} px farther from the truth")
-        if interior_dips(a)["dip_fraction"] > DIP_FRACTION_LIMIT >= interior_dips(b)["dip_fraction"]:
-            left = np.count_nonzero(ndi.binary_opening(off_b > 0.2, iterations=2))
-            if left:
-                out.append(f"frame {i}: no report any more, {left} px still wrong")
     path = [s for s in steps if s is not None]
     if len(path) > 1:  # it may not flicker more than the model does: one step into the settled stretch and one out of it
         moves = np.abs(np.diff(np.array(path), axis=0)).sum(axis=0)
@@ -298,6 +326,11 @@ def test_settling_is_never_worse_than_leaving_it(name, monkeypatch):
     s = SCENES[name]()
     plain, new = _plain(monkeypatch, s.model, s.pictures), _finished(s.model, s.pictures)
     assert not (bad := worse(plain, new, s.truth, s.place)), bad
+    decided: list[int] = []
+    out = list(dropout.recovered(zip(tp._low(s.model), s.pictures), settled=decided.append))
+    monkeypatch.setattr(pockets, "half_open", lambda _a: None)
+    for i, ((a, _), (b, _)) in enumerate(zip(out, dropout.recovered(zip(tp._low(s.model), s.pictures)))):
+        assert i in decided or np.array_equal(a, b), f"frame {i} was not settled and is another one"
 
 
 @pytest.mark.parametrize("name", [k for k in SCENES if k.split(":")[0] in ("solid", "print", "cup like the wall")])

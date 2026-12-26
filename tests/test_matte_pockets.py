@@ -311,11 +311,11 @@ def test_an_open_gap_stays_open_while_the_light_changes(what):
     window = (x < 110) | (x > 356)
     out = []
     for i, p in enumerate(pictures):
-        slow = min(1.0, max(0, i - 11) / 7)
+        slow = min(1.0, max(0, i - 7) / 7)
         gain = {"pumping": 1 + 0.08 * np.sin(i / 3), "drop": 1 - 0.3 * slow}.get(what)
         there = {"window darker": 1 - 0.15 * slow, "window brighter": 1 + 0.12 * slow}.get(what, 1.0)
         out.append(np.clip(p * np.where(window, gain or there, gain or 1.0)[..., None], 0, 255).astype(np.uint8))
-    model = [np.where(gaps[0], 0.6, m).astype(np.float32) if 9 < i < 20 else m for i, m in enumerate(mattes)]
+    model = [np.where(gaps[0], 0.6, m).astype(np.float32) if 9 < i < 15 else m for i, m in enumerate(mattes)]
     core = ndi.binary_erosion(gaps[0], iterations=2)
     shares = [round(float(np.mean(a[core] < 0.5)), 2) for a in _settled(model, out)]
     assert min(shares) > 0.97, shares
@@ -340,7 +340,7 @@ def test_a_print_that_comes_in_front_of_the_wall_is_no_hole(colour, said):
 
 @pytest.mark.parametrize("noise", [2.0, 8.0])
 @pytest.mark.parametrize("room", [CHAIR, WALL, (110, 75, 58)])
-@pytest.mark.parametrize("doubted", [8, 24])
+@pytest.mark.parametrize("doubted", [5, 24])
 def test_a_doubt_is_settled_on_all_its_frames_or_on_none(doubted, room, noise):
     """The gap is open and known, then doubted. A short doubt is settled from its first frame to its last; of one that is
     longer than the look-ahead every frame is left to the model. It never comes and goes."""
@@ -361,7 +361,7 @@ def test_an_opening_stays_open_while_the_picture_stands():
     pattern = (25 * np.sign(np.sin(x / 6) + np.sin(y / 9)))[..., None]
     pictures, mattes, gaps = _shot([40] * 29, room=WALL)
     pictures = [np.where(g[..., None], np.clip(p + pattern, 0, 255), p).astype(np.uint8) for p, g in zip(pictures, gaps)]
-    model = [np.where(gaps[0], 0.6, m).astype(np.float32) if 9 <= i < 19 else m for i, m in enumerate(mattes)]
+    model = [np.where(gaps[0], 0.6, m).astype(np.float32) if 9 <= i < 14 else m for i, m in enumerate(mattes)]
     first = ndi.binary_erosion(gaps[0], iterations=3)
     assert first.any() and all(a[first].max() < 0.5 for a in _settled(model, pictures))
 
