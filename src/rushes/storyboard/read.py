@@ -12,7 +12,8 @@ Invariants:
 - It hears what the full edit hears, which takes the words from here. Test: tests/test_hearing.py::test_the_full_edit_takes_the_storyboards_transcript
 - Speech that was not understood is named, never left out silently. Test: tests/test_storyboard_read.py::test_speech_nobody_understood_is_told
 - Where the video could not start or end is judged by the final check's own rule. Test: tests/test_storyboard_edges.py::test_the_read_says_where_the_video_cannot_start
-- Words are never taken from sound in which nobody speaks. Test: tests/test_storyboard_read.py::test_no_words_without_a_voice
+- Words nobody is heard saying at a loud moment are judged as the cut judges them. Test: tests/test_one_speech_rule.py::test_the_storyboard_shows_a_doubtful_line_and_the_moment_around_it
+- Words are never taken from sound in which nobody speaks and nothing loud can hide a voice. Test: tests/test_storyboard_read.py::test_no_words_without_a_voice
 """
 
 from __future__ import annotations

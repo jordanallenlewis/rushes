@@ -81,6 +81,14 @@ def test_a_chapter_that_is_out_leaves_the_next_ones_title_alone(tmp_path, monkey
     ]  # fmt: skip
 
 
+def test_a_renamed_chapter_is_still_the_one_of_the_plan(tmp_path, monkeypatch):
+    """It moved on to the next line that plays; what a person says about it in Review has to reach the right one."""
+    planned = [(0, "Rain every hour"), (1, "Before lunch arrived")]
+    got = _chapters(tmp_path, monkeypatch, planned, {"cut": [1]})
+    assert got[1]["id"] == 2 and "lunch" not in got[1]["title"].lower()
+    assert plan_sentence(got[1], [{"id": i, "title": t} for i, t in planned], {0, 2, 3}) == 1
+
+
 def test_words_cut_out_of_a_line_name_no_chapter(tmp_path, monkeypatch):
     refs = [f"word:main:{8000 + 500 * k}-{8400 + 500 * k}" for k in range(3)]  # "Secret merger numbers"
     refs += [f"word:main:{15000 + 500 * k}-{15400 + 500 * k}" for k in range(3)]

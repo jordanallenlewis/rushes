@@ -97,19 +97,48 @@ def test_a_no_to_the_first_line_is_no_ending_either(tmp_path, monkeypatch, by_wo
     assert after["edl"]["kept_sentences"] == [1, 2, 3]
 
 
+def _heard(edl, a, b):
+    """Seconds of ``a``..``b`` that the edit plays."""
+    return sum(max(0.0, min(b, p["src1"]) - max(a, p["src0"])) for p in edl["pieces"])
+
+
 def test_what_a_person_took_out_goes_with_its_waits(tmp_path, monkeypatch):
     """Words of no length cover nothing of their line: the waits between them are part of it."""
-    spec = [_line("We want more music.", 1.0), _line("Now we go up.", 2.96, 0.5, 0.0)]
-    _, after = _with_and_without(tmp_path, monkeypatch, _take(spec, 7.0, loud=[(0.5, 7.0)], heard=None), [1])
-    assert after["edl"]["kept_sentences"] == [0]
-    assert sum(max(0.0, min(4.46, p["src1"]) - max(2.96, p["src0"])) for p in after["edl"]["pieces"]) <= 1 / 30
+    spec = [
+        _line("Thanks for watching.", 0.0),
+        _line("Hold the line.", 1.65, 0.3, 0.2),
+        _line("Check the valve now.", 2.39, 0.4, 0.0),
+    ]
+    spec[1][-1] = ("line.", 2.25, 2.45)
+    take = _take(spec, 3.69, loud=[(0.0, 3.69)], heard=[(0.0, 1.4)], timing="asr")
+    before, after = _with_and_without(tmp_path, monkeypatch, take, [2])
+    assert _heard(before["edl"], 2.45, 3.59) > 1.1
+    assert after["edl"]["kept_sentences"] == [0, 1] and _heard(after["edl"], 2.45, 3.59) <= 1 / 30 + 1e-6
 
 
 def test_a_short_word_does_not_grow_into_the_line_that_is_out(tmp_path, monkeypatch):
-    spec = [_line("Right.", 1.0), [("Yes.", 4.1, 4.4)], _line("Check the valve now.", 4.38)]
-    _, after = _with_and_without(tmp_path, monkeypatch, _take(spec, 9.0), [2])
-    assert after["edl"]["kept_sentences"] == [0, 1]
-    assert max(p["src1"] for p in after["edl"]["pieces"]) <= 4.4 + 1 / 30 + 1e-6
+    """ "Yes." alone is shorter than ``cut.min_piece``, and the line after it starts before it is over."""
+    spec = [_line("We want more music.", 4.0, 0.4, 0.35), [("Yes.", 7.55, 8.0)], [("Yes.", 8.1, 8.4)]]
+    spec.append(_line("Check the valve on the left", 8.38, 0.4, 0.35))
+    take = _take(spec, 14.28, loud=[(1.0, 13.28)], timing="asr", private=[0, 1])
+    _, after = _with_and_without(tmp_path, monkeypatch, take, [3])
+    assert after["edl"]["kept_sentences"] == [2] and _heard(after["edl"], 8.4, 10.8) <= 1 / 30 + 1e-6
+
+
+def test_a_word_of_next_to_no_length_right_after_a_hesitation_keeps_its_line(tmp_path, monkeypatch):
+    spec = [_line("We want more music.", 1.0, 0.3, 0.2), [("Uh.", 7.1, 7.48)], _line("Now we go up.", 7.48, 0.4, 0.02)]
+    spec += [_line("Hold the line.", 8.75, 0.4, 0.38), _line("That is all.", 10.93, 0.3, 0.25)]
+    take = _take(spec, 14.0, loud=[(1.0, 13.0)], heard=None, by_words=True)
+    _, after = _with_and_without(tmp_path, monkeypatch, take, [0])
+    assert {2, 3, 4} <= set(after["edl"]["kept_sentences"])
+    assert _heard(after["edl"], 7.1, 7.46) <= 1 / 30 + 1e-6  # and nothing of the hesitation before it
+
+
+def test_a_lone_hesitation_beside_it_never_stops_the_run(tmp_path, monkeypatch):
+    """There is no clean cut around the "uh" between two lines that are out: it goes, and the rest plays."""
+    _, after = _with_and_without(tmp_path, monkeypatch, compared.take(271), [0])
+    assert after["edl"] is not None, after.get("why")
+    assert after["edl"]["kept_sentences"] == [3, 7]
 
 
 # ------------------------------------------------------------------------------------------------ random takes

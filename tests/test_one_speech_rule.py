@@ -92,6 +92,23 @@ def test_a_line_the_noise_hides_is_not_lost_on_the_way_to_the_cut(heard):
     assert _played(edl, 18.0, 21.1) == pytest.approx(3.1, abs=0.1)
 
 
+def test_a_line_heard_only_when_listened_to_again_is_judged_alike(heard, monkeypatch):
+    """The second listening goes by the same rule as the first."""
+    ctx, _ = heard(REAL)
+    first = [{"w": w, "t0": a, "t1": b} for w, a, b in COUNTDOWN]
+    again = [{"w": w, "t0": a - 17.9, "t1": b - 17.9} for w, a, b in REAL]
+    monkeypatch.setattr("rushes.transcript_fit.speech_spans", lambda _wav: [*VOICE, (17.9, 21.3)])
+    monkeypatch.setattr(
+        T, "faster_whisper", lambda _ctx, clip, **_k: [dict(w) for w in again] if sf.info(clip).duration < 5 else []
+    )
+
+    def listen(loud):
+        wav = ctx.w("voice16.wav")
+        return _text(T._check_transcript(ctx, wav, first, "faster-whisper", False, [], voice=VOICE, loud=loud)[0])
+
+    assert "tower" in listen([(14.0, 33.0)]) and "tower" not in listen([])
+
+
 def test_shouts_in_an_action_clip_in_which_nobody_is_heard_all_stay(heard):
     """There is no voice to measure the roar against; most of the clip is loud, and the start is quiet."""
     ctx, got = heard(REAL, spans=[], count=[])
