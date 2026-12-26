@@ -10,7 +10,7 @@
   import { forTheNextEdit } from '../lib/noticeSources.svelte';
   import { shell } from '../lib/shell.svelte';
   import { autonomy, runRequestFor } from '../lib/autonomy.svelte';
-  import { interrupted, runStatusText } from '../lib/runs';
+  import { interrupted, isWorking, runStatusText } from '../lib/runs';
   import { whileVisible } from '../lib/whileVisible';
   import { offerAnswer, summarize } from '../lib/runState';
   import { withSchedStatus } from '../lib/runModel';
@@ -167,7 +167,9 @@
     const stage = run.order.find((name) => run.stages[name]?.error?.kind === 'interrupted');
     return stage ? { stage, at: run.lastT, done: run.doneCount } : null;
   });
-  const stopped = $derived(!s.active && !(run.ended && run.ok) ? (interrupted(s.status) ?? interruptedEvent) : null);
+  // a run that was started in a terminal works on it: it is followed like any other, but only there it can be stopped
+  const elsewhere = $derived(!s.active && !!row?.elsewhere);
+  const stopped = $derived(!s.active && !elsewhere && !(run.ended && run.ok) ? (interrupted(s.status) ?? interruptedEvent) : null);
   const live = $derived(!!s.active);
   // The mode the live run really has: read from how it was started (any browser, the CLI), else what this page asked for.
   const runMode = $derived.by(() => {
@@ -179,13 +181,13 @@
   const paused = $derived(s.active?.state === 'paused');
   // steps were done, but the events that say how it ended have not come (yet): that is no project that never started
   const heard = $derived(s.heard && (!!run.run || s.conn === 'norun' || !Object.keys(s.status?.stages ?? {}).length));
-  const standing = $derived(row?.running ? undefined : row); // a list from while it ran says nothing of how it ended
+  const standing = $derived(isWorking(row) ? undefined : row); // a list from while it ran says nothing of how it ended
   // only a list from after this run started can say that what it waited for is over
-  const holdOver = $derived(!!row && !row.running && row.status === 'done' && !row.ready && (row.updated ?? 0) >= (run.started ?? Infinity));
+  const holdOver = $derived(!!row && !isWorking(row) && row.status === 'done' && !row.ready && (row.updated ?? 0) >= (run.started ?? Infinity));
   // Between a press and the first event of the build, what the page has is the end of the one before it (#1076).
   let asked = $state(false);
   const starting = $derived(s.active ? run.ended && (s.active.started ?? 0) > (run.lastT ?? Infinity) : asked);
-  const summary = $derived(summarize({ r: run, active: !!s.active, starting, paused: !!paused, lastSecs: s.lastSecs, now, signoff: s.signoff, renderHeld: s.status?.stages.render?.status === 'held', stopped, videoSecs: s.duration || null, master: row?.master, hasBoard: row?.storyboard, ready: standing?.ready, waitsFor: standing?.waits_for, holdOver, heard, standing: s.heard && row && row.status !== 'none' ? runStatusText(row) : undefined, activeSince: s.active?.started, activeRun: s.active && !s.active.argv?.includes('draft') ? s.active.events_run : undefined }));
+  const summary = $derived(summarize({ r: run, active: !!s.active || elsewhere, starting, paused: !!paused, lastSecs: s.lastSecs, now, signoff: s.signoff, renderHeld: s.status?.stages.render?.status === 'held', stopped, videoSecs: s.duration || null, master: row?.master, hasBoard: row?.storyboard, ready: standing?.ready, waitsFor: standing?.waits_for, holdOver, heard, standing: s.heard && row && row.status !== 'none' ? runStatusText(row) : undefined, activeSince: s.active?.started, activeRun: s.active && !s.active.argv?.includes('draft') ? s.active.events_run : elsewhere && run.ended && run.ok === false ? null : undefined }));
   const hasRun = $derived(!!run.run || !!s.status || run.ended);
   // #352: a run whose profile is not installed here shows, but nothing offers to run it again
   const readOnly = $derived(!!s.profileMissing);
@@ -370,7 +372,7 @@
     {:else if app.route.view === 'review'}<ReviewView {s} />
     {:else if app.route.view === 'outputs'}<OutputsView {s} {runs} {readOnly} onbuild={() => startRun()} onrepeat={readOnly ? undefined : () => void startRun({ retryModel: true })} />
     {:else}
-      <RunView oncontrol={() => canPause ? control(paused ? 'resume' : 'pause') : cancelRun()} controlling={busy} {s} {summary} {startRun} {readOnly} master={!!row?.master} />{/if}
+      <RunView oncontrol={elsewhere ? undefined : () => canPause ? control(paused ? 'resume' : 'pause') : cancelRun()} controlling={busy} {s} {summary} {startRun} {readOnly} master={!!row?.master} />{/if}
   </div>
   {#snippet conversation()}
     {#if summary.failure?.checks && !onBoard}<FinalCheck failure={summary.failure} master={!!row?.master} onwatch={() => app.go({ view: 'outputs' })} />{/if}
@@ -421,7 +423,7 @@
 </nav>
 
 {#if renaming && row}<RenameDialog current={named.name} title={row.title ?? null} manual={named.source === 'manual'} onsave={saveName} oncancel={() => (renaming = false)} />{/if}
-{#if deleting && row}<DeleteDialog items={[{ take, profile, name: named.name, running: !!row.running || !!s.active }]} onconfirm={confirmDelete} oncancel={() => (deleting = false)} />{/if}
+{#if deleting && row}<DeleteDialog items={[{ take, profile, name: named.name, running: isWorking(row) || !!s.active }]} onconfirm={confirmDelete} oncancel={() => (deleting = false)} />{/if}
 {#if !pastOpen}{@render question()}{/if}
 {#if confirmState}<ConfirmDialog title={confirmState.title} message={confirmState.message} confirmLabel={confirmState.confirmLabel} cancelLabel={confirmState.cancelLabel} destructive={confirmState.destructive} oncancel={() => closeConfirm()} onconfirm={() => closeConfirm(true)} />{/if}
 

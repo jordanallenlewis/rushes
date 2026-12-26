@@ -6,7 +6,7 @@ import { endKind } from './happenings';
 import { projectName } from './projects';
 import { emptyRun, headline, leadStage, overallProgress, reduce, runEta, type RunView } from './runModel';
 import { PHASES, currentPhase, phaseOf, phases } from './runState';
-import { runStatusText, waitText, type RunRow } from './runs';
+import { isWorking, runStatusText, waitText, type RunRow } from './runs';
 import { shell } from './shell.svelte';
 import type { Run, RushesEvent, Take } from './types';
 
@@ -48,7 +48,7 @@ const ENDED: Record<string, string> = { done: 'Finished', failed: 'Stopped', can
 /** How it ended, and what it still waits for: once the project went on, it says how that stands. */
 function ending(r: Run, row: RunRow | undefined): Pick<TaskRow, 'phase' | 'waits'> {
   const news = endKind(r);
-  if (news.waits && row && !row.running && row.status !== 'waiting') return { phase: runStatusText(row), waits: null };
+  if (news.waits && row && !isWorking(row) && row.status !== 'waiting') return { phase: runStatusText(row), waits: null };
   if (news.waits && row?.status === 'waiting' && row.waits_for) news.waits = row.waits_for; // a later run waits for something else
   return { phase: news.waits ? waitText(news.waits) : news.checks?.short ?? ENDED[r.state] ?? 'Ended', waits: news.waits };
 }

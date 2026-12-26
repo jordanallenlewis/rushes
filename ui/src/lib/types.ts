@@ -248,6 +248,8 @@ export interface TakeRun {
   master: boolean;
   draft: boolean;
   running: string | null;
+  /** A run that this studio did not start works on it now (a terminal, another program). */
+  elsewhere?: boolean;
   /** The project's display name (#256): the manual name, else the finished video's title, else the take's name. */
   name?: string;
   /** manual | title | take; take means no title yet (shown as untitled). Absent from older serves. */

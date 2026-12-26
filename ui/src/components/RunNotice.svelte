@@ -3,12 +3,13 @@
   // installed here (#352: the run shows read-only; re-running needs the profile).
   import { app } from '../lib/app.svelte';
   import { profileName } from '../lib/home';
+  import { isWorking } from '../lib/runs';
   import type { Session } from '../lib/session.svelte';
   import type { TakeRuns } from '../lib/takeRuns.svelte';
 
   let { s, runs, profile }: { s: Session; runs: TakeRuns; profile: string } = $props();
 
-  const other = $derived(runs.rows.find((r) => r.running && r.profile !== profile));
+  const other = $derived(runs.rows.find((r) => isWorking(r) && r.profile !== profile));
 </script>
 
 {#if s.profileMissing}

@@ -18,7 +18,7 @@
   import ResultCards from '../components/ResultCards.svelte';
   import VersionHistory from '../components/VersionHistory.svelte';
 
-  let { oncontrol, controlling, s, summary, startRun, master, readOnly = false }: { oncontrol: () => void; controlling: boolean; master: boolean; readOnly?: boolean; s: Session; summary: RunSummary; startRun: (opts?: { from?: string; set?: string[]; retryModel?: boolean }) => Promise<void> } = $props();
+  let { oncontrol, controlling, s, summary, startRun, master, readOnly = false }: { oncontrol?: () => void; controlling: boolean; master: boolean; readOnly?: boolean; s: Session; summary: RunSummary; startRun: (opts?: { from?: string; set?: string[]; retryModel?: boolean }) => Promise<void> } = $props();
   let names = $state<ComputerNames>();
   $effect(() => {
     if (app.caps.workers) void app.client.workers().then((result) => { names = result; }).catch(() => {});

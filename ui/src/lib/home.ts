@@ -1,6 +1,6 @@
 // The home page's model: what state a project is in, and the one next action that fits it.
 import type { Status } from './types';
-import { runStatusText, type RunRow } from './runs';
+import { isWorking, runStatusText, type RunRow } from './runs';
 
 export type ProjectKind = 'empty' | 'new' | 'running' | 'review' | 'waiting' | 'checks' | 'done' | 'stopped';
 export interface ProjectState {
@@ -18,7 +18,7 @@ export function statusProgress(st: Status | null | undefined): number | null {
 }
 
 export function projectState(files: number, run: RunRow | undefined, status?: Status | null): ProjectState {
-  if (run?.running) {
+  if (isWorking(run)) {
     const p = statusProgress(status);
     return { kind: 'running', label: p === null ? 'Running' : `Running ${Math.round(p * 100)}%`, progress: p, action: { id: 'watch', label: 'Watch progress' } };
   }

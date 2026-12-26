@@ -18,26 +18,29 @@ export function runTime(row: RunRow, status?: Status | null): number | null {
   return best;
 }
 
+/** Whether a run works on it now, wherever it was started: in the studio, or in a terminal. */
+export const isWorking = (row: Pick<TakeRun, 'running' | 'elsewhere'> | null | undefined): boolean => !!(row?.running || row?.elsewhere);
+
 /** Runs in the order to show them: the running one first, then newest first; unknown times keep serve's order. */
 export function orderRuns(rows: RunRow[], times: Record<string, number | null | undefined> = {}): RunRow[] {
   return rows
     .map((r, i) => ({ r, i, t: times[r.profile] ?? runTime(r) }))
-    .sort((a, b) => Number(!!b.r.running) - Number(!!a.r.running) || (b.t ?? -Infinity) - (a.t ?? -Infinity) || a.i - b.i)
+    .sort((a, b) => Number(isWorking(b.r)) - Number(isWorking(a.r)) || (b.t ?? -Infinity) - (a.t ?? -Infinity) || a.i - b.i)
     .map((x) => x.r);
 }
 
 /** The run a take view should open on: the running run, else the newest. */
 /** The view that shows a run best when its project is opened. */
 export function viewOf(run: RunRow): 'storyboard' | 'run' | 'review' {
-  if (!run.running && run.status === 'none' && run.storyboard) return 'storyboard';
-  if (!run.running && run.status === 'waiting') return run.waits_for === 'signoff' ? 'review' : 'storyboard';
-  return !run.running && run.status === 'done' && !run.ready ? 'review' : 'run';
+  if (!isWorking(run) && run.status === 'none' && run.storyboard) return 'storyboard';
+  if (!isWorking(run) && run.status === 'waiting') return run.waits_for === 'signoff' ? 'review' : 'storyboard';
+  return !isWorking(run) && run.status === 'done' && !run.ready ? 'review' : 'run';
 }
 
 export function leadRun(rows: RunRow[], times: Record<string, number | null | undefined> = {}): RunRow | undefined {
   const [first, ...rest] = orderRuns(rows, times);
   // nothing was run yet: the profile that has a storyboard says more than one that has nothing
-  return first?.status === 'none' && !first.running && !first.storyboard ? (rest.find((r) => r.status === 'none' && r.storyboard) ?? first) : first;
+  return first?.status === 'none' && !isWorking(first) && !first.storyboard ? (rest.find((r) => r.status === 'none' && r.storyboard) ?? first) : first;
 }
 
 export interface Interrupted {
@@ -66,7 +69,7 @@ export const waitText = (what: 'storyboard' | 'signoff' | null | undefined): str
 const READY_TEXT = { storyboard: 'Storyboard approved', signoff: ALL_SIGNED } as const;
 /** How a run that is over stands, in a few words: the same ones in the project list, the sidebar and the run switcher. */
 export function runStatusText(row: RunRow): string {
-  if (row.running) return 'Running';
+  if (isWorking(row)) return 'Running';
   if (row.status === 'waiting') return waitText(row.waits_for);
   if (row.ready) return READY_TEXT[row.ready];
   if (row.status === 'failed' && row.checks_failed) return checkVerdict({ failed: row.checks_failed, made: row.master }).short;
@@ -75,7 +78,7 @@ export function runStatusText(row: RunRow): string {
 }
 /** The dot beside it: moving, fine, a problem, a question for the person, or nothing to say. */
 export function runDot(row: RunRow | undefined): 'live' | 'done' | 'warning' | 'ask' | 'partial' | 'none' {
-  if (row?.running) return 'live';
+  if (isWorking(row)) return 'live';
   if (row?.ready && row.status !== 'waiting') return 'ask';
   return ({ done: 'done', failed: 'warning', waiting: 'ask', partial: 'partial' } as const)[row?.status ?? ''] ?? 'none';
 }

@@ -8,7 +8,7 @@
   import { commands } from '../lib/commands.svelte';
   import { readPref, writePref } from '../lib/prefs';
   import type { Status, Take, TrashEntry } from '../lib/types';
-  import { ago, leadRun, runTime, type RunRow } from '../lib/runs';
+  import { ago, isWorking, leadRun, runTime, type RunRow } from '../lib/runs';
   import { DOCS_URL, FIRST_VIDEO_URL, HOME_FILTERS, fmtBytes, homeLayout, inFilter, profileName, projectState, stateTone, type HomeFilter, type HomeLayout, type ProjectState } from '../lib/home';
   import { expiresText, projectName, tabTitle, visibleTakes, type ProjectName } from '../lib/projects';
   import { deleteProjects, hideTake, restoreProjects, type DeleteItem, type DeleteTarget } from '../lib/projectActions';
@@ -34,7 +34,7 @@
   async function load() {
     try {
       takes = await app.client.takes(); failed = false;
-      for (const t of takes) { const r = leadRun(t.runs, times[t.take]); if (r?.running) app.client.status(t.take, r.profile).then((s) => (live[t.take] = s)).catch(() => undefined); }
+      for (const t of takes) { const r = leadRun(t.runs, times[t.take]); if (r && isWorking(r)) app.client.status(t.take, r.profile).then((s) => (live[t.take] = s)).catch(() => undefined); }
     } catch (e) { failed = e instanceof ApiError && e.status !== 0 ? 'error' : 'away'; if (takes && failed === 'error') app.error(e, 'Could not list the projects'); } // not reachable is said above every page
   }
   const recall = readPref;
@@ -69,7 +69,7 @@
   let trash = $state<TrashEntry[]>([]);
   async function loadTrash() { if (!app.caps.projects) return; try { trash = (await app.client.trash()).trash.filter((e) => !e.expired); } catch { /* an older serve: no trash */ } }
   const refresh = () => { void load(); void loadTrash(); };
-  const itemsOf = (t: Take): DeleteItem[] => (t.runs as RunRow[]).map((r) => ({ take: t.take, profile: r.profile, name: projectName(t.take, r).name, running: !!r.running }));
+  const itemsOf = (t: Take): DeleteItem[] => (t.runs as RunRow[]).map((r) => ({ take: t.take, profile: r.profile, name: projectName(t.take, r).name, running: isWorking(r) }));
   function toggle(take: string) { selected = selected.includes(take) ? selected.filter((x) => x !== take) : [...selected, take]; }
   function stopSelecting() { selecting = false; selected = []; }
   function selectAll() { selecting = true; selected = shown.filter((r) => r.t.runs.length).map((r) => r.t.take); }
@@ -96,7 +96,7 @@
     return { t, run, state: projectState(t.videos.length, run, live[t.take]), profile: run?.profile ?? 'talking-head', named: projectName(t.take, run), when: (run && runTime(run)) || 0 };
   }));
   const counts = $derived(Object.fromEntries(HOME_FILTERS.map((f) => [f.id, rows.filter((r) => inFilter(f.id, r.state.kind)).length])) as Record<HomeFilter, number>);
-  const shown = $derived(rows.filter((r) => inFilter(filter, r.state.kind)).sort((a, b) => (sort === 'name' ? a.named.name.localeCompare(b.named.name) : Number(!!b.run?.running) - Number(!!a.run?.running) || b.when - a.when) || a.t.take.localeCompare(b.t.take)));
+  const shown = $derived(rows.filter((r) => inFilter(filter, r.state.kind)).sort((a, b) => (sort === 'name' ? a.named.name.localeCompare(b.named.name) : Number(isWorking(b.run)) - Number(isWorking(a.run)) || b.when - a.when) || a.t.take.localeCompare(b.t.take)));
   const layout = $derived<HomeLayout>(homeLayout(chosenLayout, rows.length));
   function setLayout(next: HomeLayout) { chosenLayout = next; keep('rushes.home.layout', next); }
   function setSort(next: string) { sort = next === 'name' ? 'name' : 'recent'; keep('rushes.home.sort', sort); }

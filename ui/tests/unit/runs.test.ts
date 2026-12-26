@@ -10,6 +10,7 @@ describe('runs (#16, #18)', () => {
     const fresh = row('talking-head', { updated: 200 });
     expect(leadRun([old, live, fresh])?.profile).toBe('walkthrough');
     expect(leadRun([old, fresh])?.profile).toBe('talking-head');
+    expect(leadRun([{ ...old, elsewhere: true }, fresh])?.profile).toBe('screen-tutorial'); // it runs in a terminal
     expect(orderRuns([old, fresh]).map((r) => r.profile)).toEqual(['talking-head', 'screen-tutorial']);
   });
 

@@ -2,7 +2,7 @@
   // The run folders of this take (one per profile): which one is shown, which is running, when each last ran (#16).
   import { profileName } from '../lib/home';
   import { app } from '../lib/app.svelte';
-  import { ago, runDot, runStatusText } from '../lib/runs';
+  import { ago, isWorking, runDot, runStatusText } from '../lib/runs';
   import type { TakeRuns } from '../lib/takeRuns.svelte';
   import Icon from './Icon.svelte';
 
@@ -47,7 +47,7 @@
             <b>{r.name && r.name_source !== 'take' ? r.name : profileName(r.profile)}</b>
             <small>{#if r.name && r.name_source !== 'take'}{profileName(r.profile)}{' · '}{/if}{runStatusText(r)}{#if runs.times[r.profile]}{` · ${ago(runs.times[r.profile])}`}{/if}{#if r.master}{' · master'}{/if}</small>
           </span>
-          {#if r.running}<span class="live-tag">Live</span>{/if}
+          {#if isWorking(r)}<span class="live-tag">Live</span>{/if}
         </button>
       {/each}
     </div>
