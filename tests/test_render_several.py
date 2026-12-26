@@ -178,7 +178,9 @@ def test_a_large_camera_beside_a_small_screen_counts_by_its_own_size(ctx):
     w = windows_of(8, 8)[0]
     alone = several.window_mb(w, S, {"": 1.0, "cam.mp4": 12.0}, 2)
     S.cam, S.pip = [(k * 30, Source("cam.mp4", k * 30, 30)) for k in range(8)], {"size": 0.3}
-    assert several.window_mb(w, S, {"": 1.0, "cam.mp4": 12.0}, 2) - alone == pytest.approx(8 * 12.0 * (9.0 + 2 * 2.2))
+    assert several.window_mb(w, S, {"": 1.0, "cam.mp4": 12.0}, 2) - alone == pytest.approx(
+        8 * 12.0 * (several.READ_PICTURES + 2 * several.THREAD_PICTURES)
+    )
 
 
 def test_free_memory_is_what_the_system_says(monkeypatch):

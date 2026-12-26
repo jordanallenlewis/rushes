@@ -839,6 +839,34 @@
     "message": "The edit heard words the storyboard does not have: \"we measured it\" at 0:12, \"twice\" at 0:20, and 2 more",
     "say": "The finished video has words that were not in the storyboard: “we measured it” at 0:12, “twice” at 0:20 and 2 more."
    }
+  ],
+  "render/compose.py::_say_held": [
+   {
+    "message": "the last picture of screen.mkv comes at 9.23 s; the edit needs it for longer, so it is held from there on",
+    "say": "The picture of screen.mkv ends early, so its last picture stays on screen until the sound ends."
+   }
+  ],
+  "stages/render.py::window_path": [
+   {
+    "message": "take.mp4 was cut without encoding it again, so it is read from its start for every piece, which takes longer. Converted once with a video program it is faster.",
+    "say": "take.mp4 was trimmed in a way that makes this step slower. Export it once from a video program, and it goes faster."
+   }
+  ],
+  "stages/ingest.py::hold_short_pictures": [
+   {
+    "message": "the main picture ends 1.50s before the take's sound; a kept line there shows the last picture held (a freeze frame) until the sound ends",
+    "say": "The picture of your recording ends 1.5 seconds before its sound. If those words stay in, the last picture stands still."
+   },
+   {
+    "message": "the cam picture ends 2.00s before the take's sound; a kept line there shows the last picture held (a freeze frame) until the sound ends",
+    "say": "The camera picture ends 2 seconds before the sound. If those words stay in, the last picture stands still."
+   }
+  ],
+  "workfiles.py::lack_of_space": [
+   {
+    "message": "This run is likely to need about 41.20 GB of working space, and 12.30 GB are free on its disk. It may stop before the video is done.",
+    "say": "Your disk may be too full for this video: it needs about 41 GB and 12 GB are free. Please make some room."
+   }
   ]
  },
  "relays": {
@@ -872,7 +900,8 @@
    "engines/remote.py::Ledger.idle"
   ],
   "pipeline.py::_run_stage": [
-   "toolreport.py::preflight"
+   "toolreport.py::preflight",
+   "workfiles.py::lack_of_space"
   ],
   "stages/cards.py::_notice": [
    "stages/cards.py::cards"
@@ -923,6 +952,15 @@
   ],
   "stages/transcribe.py::transcribe": [
    "hearing.py::told"
+  ],
+  "stages/render.py::window_path": [
+   "render/compose.py::_say_held"
+  ],
+  "stages/shorts.py::render_reframe": [
+   "render/compose.py::_say_held"
+  ],
+  "stages/ingest.py::ingest": [
+   "stages/ingest.py::hold_short_pictures"
   ]
  }
 }

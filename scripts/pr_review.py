@@ -66,6 +66,7 @@ AI_PATTERNS = [
     re.compile(r"\U0001f916 ?generated", re.I),
     re.compile(r"noreply@anthr" r"opic\.com", re.I),
 ]
+BOT_ENDING = re.compile(r" in the [\w.-]+ group(?: across \d+ director(?:y|ies))?$")
 PRIVATE_IP = re.compile(r"\b(10(\.\d{1,3}){3}|192\.168(\.\d{1,3}){2}|172\.(1[6-9]|2\d|3[01])(\.\d{1,3}){2}|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])(\.\d{1,3}){2})\b")
 # The reserved private ranges as a whole (RFC 1918, RFC 6598) name no computer: firewall code and its docs need them.
 PRIVATE_BLOCK = re.compile(r"(?<![\d.])(10\.0\.0\.0/8|172\.16\.0\.0/12|192\.168\.0\.0/16|100\.64\.0\.0/10)(?!\d)")
@@ -164,7 +165,9 @@ def review(pr: dict, files: list[dict], commits: list[dict], *, behind_by: int =
     tests = [n for n in names if n.startswith("tests/") or n.startswith("ui/tests/") or re.search(r"\.(test|spec)\.[jt]s$", n)]
 
     # title
-    tp = title_problems(pr.get("title") or "")
+    # Dependabot ends its titles by itself with the group and the folder, and writes them anew with every rebase
+    title = pr.get("title") or ""
+    tp = title_problems(BOT_ENDING.sub("", title) if is_bot else title)
     if tp:
         r.must.append("**PR title** is not a Conventional Commit subject (`type(scope): subject`); the squash merge uses it "
                       "as the commit message on main. " + "; ".join(tp) + ". Example: `fix(captions): keep cards clear of the chapter strip`.")
