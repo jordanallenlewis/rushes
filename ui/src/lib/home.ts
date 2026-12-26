@@ -1,5 +1,5 @@
 // The home page's model: what state a project is in, and the one next action that fits it.
-import type { Status } from './types';
+import type { Pace } from './pace';
 import { runStatusText, type RunRow } from './runs';
 
 export type ProjectKind = 'empty' | 'new' | 'running' | 'review' | 'waiting' | 'checks' | 'done' | 'stopped';
@@ -10,16 +10,10 @@ export interface ProjectState {
   action: { id: 'add' | 'start' | 'watch' | 'review' | 'open' | 'resume' | 'storyboard' | 'checks'; label: string };
 }
 
-export function statusProgress(st: Status | null | undefined): number | null {
-  const all = Object.entries(st?.stages ?? {}).filter(([name]) => !st?.unneeded?.[name]).map(([, row]) => row);
-  if (!all.length) return null;
-  const done = all.filter((s) => s.status === 'done' || s.status === 'skipped').length;
-  return Math.min(1, done / all.length);
-}
-
-export function projectState(files: number, run: RunRow | undefined, status?: Status | null): ProjectState {
+/** How a project stands. `pace` (lib/pace.ts) says how far a run is; without it the label has no number. */
+export function projectState(files: number, run: RunRow | undefined, pace?: Pace | null): ProjectState {
   if (run?.running) {
-    const p = statusProgress(status);
+    const p = pace?.progress ?? null;
     return { kind: 'running', label: p === null ? 'Running' : `Running ${Math.round(p * 100)}%`, progress: p, action: { id: 'watch', label: 'Watch progress' } };
   }
   if (!run || run.status === 'none') {

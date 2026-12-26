@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { HOME_FILTERS, LIST_FROM, cleanProfileDescription, compareProfiles, groupProfiles, fmtBytes, homeLayout, inFilter, profileName, projectState, stateTone, statusProgress, suggestTakeName, takeNameProblem } from '../../src/lib/home';
+import { HOME_FILTERS, LIST_FROM, cleanProfileDescription, compareProfiles, groupProfiles, fmtBytes, homeLayout, inFilter, profileName, projectState, stateTone, suggestTakeName, takeNameProblem } from '../../src/lib/home';
 
 import { hashFor, parseHash } from '../../src/lib/app.svelte';
 import type { RunRow } from '../../src/lib/runs';
@@ -32,12 +32,11 @@ describe('home project state', () => {
   it('chooses the next useful action', () => {
     expect(projectState(0, undefined).action.id).toBe('add');
     expect(projectState(2, undefined).action.id).toBe('start');
-    const status = { schema: 's', take: 't', profile: 'p', stages: { a: { status: 'done' }, b: { status: 'skipped' }, c: { status: 'running' }, d: { status: 'pending' } } };
-    expect(projectState(1, row({ running: 'r', status: 'partial' }), status)).toMatchObject({ kind: 'running', progress: .5, action: { id: 'watch' } });
+    expect(projectState(1, row({ running: 'r', status: 'partial' }), { progress: .5, left: 60, text: 'about 1 min left' })).toMatchObject({ kind: 'running', label: 'Running 50%', progress: .5, action: { id: 'watch' } });
+    expect(projectState(1, row({ running: 'r', status: 'partial' }))).toMatchObject({ kind: 'running', label: 'Running', progress: null });
     expect(projectState(1, row({ status: 'partial', draft: true })).kind).toBe('review');
     expect(projectState(1, row({ status: 'done', master: true }))).toMatchObject({ kind: 'done', action: { label: 'Open' } });
     expect(projectState(1, row({ status: 'failed' })).kind).toBe('stopped');
-    expect(statusProgress(null)).toBeNull();
     expect(projectState(1, row({ status: 'waiting', waits_for: 'storyboard', storyboard: true }))).toMatchObject({ kind: 'waiting', label: 'Waiting for your storyboard', action: { id: 'storyboard', label: 'Open storyboard' } });
     expect(projectState(1, row({ status: 'waiting', waits_for: 'storyboard', storyboard: false })).action.label).toBe('Make storyboard');
     expect(projectState(1, row({ status: 'waiting', waits_for: 'signoff', master: true }))).toMatchObject({ kind: 'waiting', label: 'Waiting for you', action: { id: 'review' } });

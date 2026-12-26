@@ -2,24 +2,28 @@
   // The project list. A display row filters and sorts it and switches between a grid of cards and 56 px rows; a
   // project's picture skims through its frames under the pointer. Footage dropped anywhere here starts a project.
   import { ApiError } from '../lib/api';
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { app } from '../lib/app.svelte';
   import { autonomy } from '../lib/autonomy.svelte';
   import { commands } from '../lib/commands.svelte';
   import { readPref, writePref } from '../lib/prefs';
-  import type { Status, Take, TrashEntry } from '../lib/types';
+  import type { Take, TrashEntry } from '../lib/types';
   import { ago, leadRun, runTime, type RunRow } from '../lib/runs';
-  import { DOCS_URL, FIRST_VIDEO_URL, HOME_FILTERS, fmtBytes, homeLayout, inFilter, profileName, projectState, stateTone, type HomeFilter, type HomeLayout, type ProjectState } from '../lib/home';
+  import { DOCS_URL, FIRST_VIDEO_URL, HOME_FILTERS, fmtBytes, homeLayout, inFilter, profileName, projectState, type HomeFilter, type HomeLayout, type ProjectState } from '../lib/home';
   import { expiresText, projectName, tabTitle, visibleTakes, type ProjectName } from '../lib/projects';
   import { deleteProjects, hideTake, restoreProjects, type DeleteItem, type DeleteTarget } from '../lib/projectActions';
   import { openBoard } from '../lib/openBoard';
   import { projectFromFiles } from '../lib/dropped';
   import { fmtTime } from '../lib/runModel';
   import { fonts } from '../lib/fonts.svelte';
+  import { shell } from '../lib/shell.svelte';
   import { takeSources } from '../lib/sources';
+  import { tasks } from '../lib/tasks.svelte';
   import { whileVisible } from '../lib/whileVisible';
   import DeleteDialog from '../components/DeleteDialog.svelte';
   import EmptyState from '../components/EmptyState.svelte';
+  import Mark from '../components/Mark.svelte';
+  import { openRequest } from '../lib/openRequest.svelte';
   import Icon from '../components/Icon.svelte';
   import ProjectMenu from '../components/ProjectMenu.svelte';
   import RenameDialog from '../components/RenameDialog.svelte';
@@ -31,11 +35,10 @@
   let { behind = false }: { behind?: boolean } = $props();
 
   let takes = $state<Take[] | null>(null); let failed = $state<false | 'away' | 'error'>(false); let starting = $state<string | null>(null); let trying = $state(false);
-  let live = $state<Record<string, Status>>({}); let times = $state<Record<string, Record<string, number | null>>>({});
+  let times = $state<Record<string, Record<string, number | null>>>({});
   async function load() {
     try {
       takes = await app.client.takes(); failed = false;
-      for (const t of takes) { const r = leadRun(t.runs, times[t.take]); if (r?.running) app.client.status(t.take, r.profile).then((s) => (live[t.take] = s)).catch(() => undefined); }
     } catch (e) { failed = e instanceof ApiError && e.status !== 0 ? 'error' : 'away'; if (takes && failed === 'error') app.error(e, 'Could not list the projects'); } // not reachable is said above every page
   }
   const recall = readPref;
@@ -53,6 +56,7 @@
     app.go({ view: 'setup', take: null });
   });
   onMount(() => { void load(); void loadTrash(); return whileVisible(() => void load(), 4000); });
+  onMount(() => shell.watch());
   // After an update of a Rushes that was set up before, the notice about usage reports opens once by itself. Nothing is
   // sent until it was answered there or in the settings. While nobody collects reports it never opens.
   let notice = $state(false);
@@ -94,10 +98,23 @@
   let chosenLayout = $state<string | null>(recall('rushes.home.layout'));
   const rows = $derived<Row[]>(visibleTakes([...(takes ?? [])], showHidden).map((t) => {
     const run = leadRun(t.runs, times[t.take]);
-    return { t, run, state: projectState(t.videos.length, run, live[t.take]), profile: run?.profile ?? 'talking-head', named: projectName(t.take, run), when: (run && runTime(run)) || 0 };
+    return { t, run, state: projectState(t.videos.length, run), profile: run?.profile ?? 'talking-head', named: projectName(t.take, run), when: (run && runTime(run)) || 0 };
   }));
+  /** The runs that are going, with how far they are now: only these are worked out again as time goes on. */
+  const live = $derived(Object.fromEntries(rows.filter((r) => r.run?.running).map((r) => {
+    const record = shell.running.find((x) => x.run_id === r.run!.running);
+    const pace = record && tasks.pace(record);
+    return [r.t.take, { state: projectState(r.t.videos.length, r.run, pace, record?.state === 'paused'), time: pace?.text ?? '' }];
+  })));
+  // How far each run is comes from its own events, followed only while this list shows a run that is going.
+  const going = $derived(rows.some((r) => r.run?.running));
+  $effect(() => { if (going) return untrack(() => tasks.show()); });
+  $effect(() => { const running = shell.running; if (going) untrack(() => tasks.sync(running)); });
+  // a run that this list knows and the list of runs does not yet: that one is asked for at once
+  const started = $derived(rows.map((r) => r.run?.running).filter((id) => id && !shell.running.some((x) => x.run_id === id)).join());
+  $effect(() => { if (started) untrack(() => void shell.refresh()); });
   const counts = $derived(Object.fromEntries(HOME_FILTERS.map((f) => [f.id, rows.filter((r) => inFilter(f.id, r.state.kind)).length])) as Record<HomeFilter, number>);
-  const shown = $derived(rows.filter((r) => inFilter(filter, r.state.kind)).sort((a, b) => (sort === 'name' ? a.named.name.localeCompare(b.named.name) : Number(!!b.run?.running) - Number(!!a.run?.running) || b.when - a.when) || a.t.take.localeCompare(b.t.take)));
+  const shown = $derived(rows.filter((r) => inFilter(filter, r.state.kind)).sort((a, b) => (sort === 'name' ? a.named.name.localeCompare(b.named.name) : Number(b.state.kind === 'waiting') - Number(a.state.kind === 'waiting') || Number(!!b.run?.running) - Number(!!a.run?.running) || b.when - a.when) || a.t.take.localeCompare(b.t.take)));
   const layout = $derived<HomeLayout>(homeLayout(chosenLayout, rows.length));
   function setLayout(next: HomeLayout) { chosenLayout = next; keep('rushes.home.layout', next); }
   function setSort(next: string) { sort = next === 'name' ? 'name' : 'recent'; keep('rushes.home.sort', sort); }
@@ -118,7 +135,7 @@
   function metaText(r: Row): string {
     const { t, run } = r;
     const length = takeSources(t).find((s) => s.duration)?.duration;
-    return [`${t.videos.length} file${t.videos.length === 1 ? '' : 's'}`, t.profiles.map(profileName).join(', '), length ? fmtTime(length) : '', run && runTime(run) ? ago(runTime(run)) : ''].filter(Boolean).join(' · ');
+    return [`${t.videos.length} file${t.videos.length === 1 ? '' : 's'}`, t.profiles.map(profileName).join(', '), length ? fmtTime(length) : '', run && !run.running && runTime(run) ? ago(runTime(run)) : ''].filter(Boolean).join(' · ');
   }
   function menuOf(r: Row) {
     const { t, run, named } = r;
@@ -157,16 +174,19 @@
   {#if app.caps.new_take && takes?.length}<button class="btn" class:primary={!behind} data-command="project.new" title="New project ({newKeys})" onclick={() => app.go({ view: 'new', take: null })}><Icon name="plus" />New project</button>{/if}
 {/snippet}
 {#snippet status(state: ProjectState)}
-  <span class="state {stateTone(state.kind)}"><i class="dot" aria-hidden="true"></i><span data-testid="project-status">{state.label}</span></span>
+  <span class="state {state.standing}"><Mark standing={state.standing} /><span data-testid="project-status">{state.label}</span></span>
 {/snippet}
 {#snippet title(r: Row, i: number)}
   <h2 id="take-{i}" title={r.named.name}>{r.named.name}</h2>{#if r.named.untitled && r.run}<span class="untitled" title="Rushes names the project after the video's title once it has one">Untitled</span>{/if}
 {/snippet}
 {#snippet meta(r: Row)}
-  <p class="meta">{#if !r.named.untitled}<span class="take-id">{r.t.take}{' · '}</span>{/if}{metaText(r)}</p>
+  {@const time = live[r.t.take]?.time}
+  {#if r.state.remark}<p class="meta"><button class="remark" onclick={() => { openRequest.checks = true; app.go({ view: 'outputs', take: r.t.take, profile: r.profile }); }}>{r.state.remark}</button></p>{/if}
+  <p class="meta">{#if time}<span class="time" data-testid="project-time">{time[0].toUpperCase() + time.slice(1)}</span>{' · '}{/if}{#if !r.named.untitled}<span class="take-id">{r.t.take}{' · '}</span>{/if}{metaText(r)}</p>
 {/snippet}
 {#snippet progress(r: Row)}
-  {#if r.state.kind === 'running'}<div class="bar" role="progressbar" aria-label="Progress of {r.t.take}" aria-valuemin="0" aria-valuemax="100" aria-valuenow={r.state.progress === null ? undefined : Math.round(r.state.progress * 100)}><i style="width:{(r.state.progress ?? 0) * 100}%"></i></div>{/if}
+  {@const p = live[r.t.take]?.state.progress ?? null}
+  {#if r.state.kind === 'running'}<div class="bar" role="progressbar" aria-label="Progress of {r.t.take}" aria-valuemin="0" aria-valuemax="100" aria-valuenow={p === null ? undefined : Math.round(p * 100)}><i style="width:{(p ?? 0) * 100}%"></i></div>{/if}
 {/snippet}
 {#snippet pick(r: Row)}
   {#if selecting}<label class="pick" title={r.t.runs.length ? '' : 'Nothing to delete: this project has not run'}><input type="checkbox" disabled={!r.t.runs.length} checked={selected.includes(r.t.take)} onchange={() => toggle(r.t.take)} aria-label="Select {r.named.name}" /></label>{/if}
@@ -232,7 +252,7 @@
             {@render pick(r)}
             <SkimThumb take={r.t} run={r.run} label="{r.state.action.label}: {r.named.name}" disabled={needsNew(r.state)} onclick={() => act(r)} />
             <div class="body">
-              <div class="head">{@render title(r, i)}{@render status(r.state)}</div>
+              <div class="head">{@render title(r, i)}{@render status(live[r.t.take]?.state ?? r.state)}</div>
               {@render meta(r)}
               {@render progress(r)}
               {#if r.t.videos.length > 1 || r.t.sources?.length}<div class="sources"><SourceList sources={takeSources(r.t)} compact /></div>{/if}
@@ -249,7 +269,7 @@
             <div class="small"><SkimThumb take={r.t} run={r.run} label="{r.state.action.label}: {r.named.name}" disabled={needsNew(r.state)} onclick={() => act(r)} /></div>
             <div class="body"><div class="head">{@render title(r, i)}</div>{@render meta(r)}{@render progress(r)}</div>
             <div class="actions">{@render actions(r)}</div>
-            {@render status(r.state)}
+            {@render status(live[r.t.take]?.state ?? r.state)}
           </article>
         {/each}
       </div>
@@ -311,15 +331,13 @@
   .card[data-state='waiting'] .state { flex-basis: 100%; margin-left: 0; }
   .untitled { flex: none; color: var(--c-faint); font-size: var(--fs-sm); font-style: italic; }
   .meta { overflow: hidden; color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); text-overflow: ellipsis; white-space: nowrap; }
+  .meta .time { color: var(--c-text); }
+  .remark { padding: 0; border: 0; background: none; color: var(--c-text); font-size: inherit; text-decoration: underline; text-underline-offset: 3px; }
   .take-id { font-family: 'JetBrains Mono Variable', monospace; }
   /* the state: a dot and a word, not a pill */
   .state { flex: none; display: inline-flex; align-items: center; gap: var(--s-3); margin-left: auto; color: var(--c-muted); font-size: var(--fs-sm); white-space: nowrap; }
-  .state .dot { width: 6px; height: 6px; }
-  .state.run { color: var(--c-text); }
-  .state.run .dot { background: var(--c-text); animation: pulse 1.6s var(--ease) infinite; }
-  .state.ok .dot { background: var(--c-success); }
-  .state.warn .dot { background: transparent; box-shadow: inset 0 0 0 1.5px var(--c-warning); }
-  .state.ask .dot { background: var(--c-text); }
+  .state.building, .state.planning { color: var(--c-text); }
+  .state.waiting { color: var(--c-text); font-weight: 600; }
   .bar { height: 2px; margin-top: var(--s-3); border-radius: var(--r-xs); background: var(--c-line); overflow: hidden; }
   .bar i { display: block; height: 100%; background: var(--c-text); transition: width var(--m-base) var(--ease); }
   .sources { margin-top: var(--s-4); }

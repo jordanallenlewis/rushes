@@ -25,6 +25,10 @@ export interface StageView {
   backend: string | null;
   engine: string | null;
   started: number | null;
+  /** Event time of its `done` (or of the error that ended it); null while it waits or works. */
+  finished?: number | null;
+  /** The last time it said how long it still needs, and what. "Nothing left" is not kept: another part can follow it. */
+  said?: { left: number; t: number } | null;
   frame: { path: string; kind: string; t_out: number | null; seq: number; captioned: boolean } | null;
   previews: { path: string; kind: string; seq: number }[];
   error: RunError | null;
@@ -180,6 +184,8 @@ export function reduce(s: RunView, ev: RushesEvent): RunView {
       st.layer = layerOf(ev.layer);
 
       st.started = ev.t;
+      st.finished = null;
+      st.said = null;
       st.fraction = 0;
       next.log = log(s, ev, `start (${st.index + 1} of ${next.order.length})`);
       break;
@@ -195,6 +201,7 @@ export function reduce(s: RunView, ev: RushesEvent): RunView {
       if (ev.eta_s != null) {
         st.eta_s = ev.eta_s;
         st.eta_updated = ev.t;
+        if (ev.eta_s > 0) st.said = { left: ev.eta_s, t: ev.t };
       }
       if (ev.message != null) st.message = ev.message;
       if (ev.piece != null && ev.pieces) next.log = log(s, ev, `piece ${ev.piece + 1}/${ev.pieces}`);
@@ -220,6 +227,7 @@ export function reduce(s: RunView, ev: RushesEvent): RunView {
       break;
     case 'done':
       st.status = 'done';
+      st.finished = ev.t;
       st.secs = ev.secs;
       st.cache = ev.cache;
       st.fraction = 1;
@@ -247,6 +255,7 @@ export function reduce(s: RunView, ev: RushesEvent): RunView {
       break;
     case 'error':
       st.status = 'failed';
+      st.finished = ev.t;
       st.error = { title: ev.title, detail: ev.detail, failed_checks: ev.failed_checks, reportable: ev.reportable, kind: ev.kind, message: ev.message, fix: ev.fix };
       if (ev.secs !== undefined) st.secs = ev.secs;
       next.log = log(s, ev, ev.title ?? 'The edit stopped');
@@ -318,13 +327,20 @@ export function runEta(s: RunView, lastSecs: Record<string, number>): number | n
     durations.set(n, secs);
   }
 
-  if (s.mode !== 'dag' || s.deps === null) return unfinished.reduce((sum, n) => sum + durations.get(n)!, 0);
+  return pathSecs(s, durations);
+}
+
+/**
+ * The seconds a set of steps takes from now: along the longest way through the schedule when the run says it works side
+ * by side, else one after the other. A step without an entry is over. Null: the schedule goes in a circle.
+ */
+export function pathSecs(s: Pick<RunView, 'mode' | 'deps' | 'unneeded'>, durations: Map<string, number>): number | null {
+  if (s.mode !== 'dag' || s.deps === null) return [...durations.values()].reduce((sum, v) => sum + v, 0);
 
   const deps = s.deps;
   const finish = new Map<string, number>();
   const visiting = new Set<string>();
   const completion = (name: string): number | null => {
-    if (s.stages[name]?.status === 'done') return 0;
     if (!durations.has(name) && !s.unneeded?.[name]) return 0;
     const known = finish.get(name);
     if (known != null) return known;
@@ -332,7 +348,6 @@ export function runEta(s: RunView, lastSecs: Record<string, number>): number | n
     visiting.add(name);
     let dependency = 0;
     for (const parent of deps[name] ?? []) {
-      if (!s.stages[parent] && !s.unneeded?.[parent]) continue;
       const parentDone = completion(parent);
       if (parentDone == null) return null;
       dependency = Math.max(dependency, parentDone);
@@ -343,7 +358,7 @@ export function runEta(s: RunView, lastSecs: Record<string, number>): number | n
     return value;
   };
   let total = 0;
-  for (const n of unfinished) {
+  for (const n of durations.keys()) {
     const value = completion(n);
     if (value == null) return null;
     total = Math.max(total, value);

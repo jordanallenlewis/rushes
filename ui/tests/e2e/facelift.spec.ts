@@ -845,9 +845,9 @@ test.describe('background tasks', () => {
     await expect.poll(async () => (await pop.boundingBox())!.width).toBe(360); // once it has come in
     expect((await row.boundingBox())!.height).toBe(48);
     await expect(row.locator('.meta')).toHaveText('Picture and sound · Planning the picture');
-    await expect(row.locator('.time')).toHaveText(/^\d:\d\d( · (~\d+ min|under 1 min) left)?$/);
+    await expect(row.locator('.time')).toHaveText(/^\d:\d\d( · (about \d+ min|under 1 min) left)?$/);
     const bar = row.getByRole('progressbar');
-    await expect(bar).toHaveAttribute('aria-valuenow', '40'); // 10 s of 100 done, and half of the 60 s step
+    await expect(bar).toHaveAttribute('aria-valuenow', /^(3[5-9]|[45]\d)$/); // 10 s of 100 done, and about half of the 60 s step: it goes on with the clock
     expect(await bar.evaluate((el) => el.getBoundingClientRect().height)).toBe(2);
     // the sidebar counts it too
     await expect(page.getByRole('button', { name: 'Tasks: 1 running' })).toBeVisible();

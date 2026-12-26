@@ -10,7 +10,7 @@
   import { taskRows, tasks, taskTime, type TaskRow } from '../lib/tasks.svelte';
   import Icon from './Icon.svelte';
 
-  const rows = $derived(taskRows(shell.runs, shell.takes, tasks.views, tasks.secs, tasks.now));
+  const rows = $derived(taskRows(shell.runs, shell.takes, tasks.now, { view: (r) => tasks.view(r), pace: (r) => tasks.pace(r), expected: (r) => tasks.expected(r) }));
   let root = $state<HTMLElement>();
   let confirming = $state<string | null>(null);
   let busy = $state<string | null>(null);
@@ -74,7 +74,7 @@
             <button class="btn sm danger" disabled={busy === t.id} onclick={() => control(t, 'cancel')}>Cancel run</button>
             <button class="btn sm ghost" onclick={() => (confirming = null)}>Keep</button>
           {:else}
-            <span class="time num">{taskTime(t.elapsed, t.left)}</span>
+            <span class="time num">{taskTime(t.elapsed, t.time)}</span>
             {#if app.caps.pause !== false}<button class="btn icon sm ghost" disabled={busy === t.id} aria-label="{t.state === 'paused' ? 'Resume' : 'Pause'} {t.name}" title={t.state === 'paused' ? 'Resume' : 'Pause'} onclick={() => control(t, t.state === 'paused' ? 'resume' : 'pause')}><Icon name={t.state === 'paused' ? 'play' : 'pause'} size={14} /></button>{/if}
             <button class="btn icon sm ghost" aria-label="Cancel {t.name}" title="Cancel" onclick={() => (confirming = t.id)}><Icon name="x" size={14} /></button>
           {/if}
@@ -115,7 +115,9 @@
   .name, .meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .name { font-weight: 550; line-height: var(--lh-md); }
   .meta { display: flex; align-items: center; gap: var(--s-3); color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); }
-  .time { flex: none; margin-right: var(--s-2); color: var(--c-muted); font-size: var(--fs-sm); }
+  .task:not(.over) .meta { display: block; } /* its end is a dot dot dot, not half a word */
+  /* the clock over what is left, so the name keeps its room; its place is as wide before the time is known */
+  .time { flex: none; max-width: 136px; margin-right: var(--s-2); text-align: right; text-wrap: balance; color: var(--c-muted); font-size: var(--fs-sm); }
   .task .btn { flex: none; }
   .bar { position: absolute; left: var(--s-6); right: var(--s-6); bottom: 0; height: 2px; background: var(--c-line); }
   .bar i { display: block; height: 100%; background: var(--c-text); transition: width var(--m-panel) var(--ease); }
@@ -127,7 +129,10 @@
   @media (pointer: coarse) {
     .tasks-pop { bottom: calc(var(--h-touch) + var(--s-6)); }
     .task { height: auto; min-height: 56px; gap: var(--s-4); padding-top: var(--s-3); padding-bottom: var(--s-3); }
-    .time { display: none; }
+    /* a phone has no room beside the name and two buttons: the time is a line of its own */
+    .task { flex-wrap: wrap; row-gap: 0; }
+    .task .open { min-height: var(--h-touch); }
+    .time { order: 1; flex: 0 0 100%; max-width: none; text-align: left; }
   }
   @media (max-width: 600px) { .tasks-pop { bottom: calc(72px + env(safe-area-inset-bottom, 0px)); } }
 </style>
