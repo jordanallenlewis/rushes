@@ -183,7 +183,8 @@ class Table:
         self.doc, self.rev, self.newest = got
         self.said = self.boards.said(self.take, self.doc, self.rev, self.files)
         self.beats = {b["id"]: b for b in [*self.doc["beats"], *self.doc["left_out"]]}
-        self.rows = edits.resolve(self.doc, self.said, self.entries)["parts"]
+        now = edits.resolve(self.doc, self.said, self.entries)
+        self.rows, self.unclean = now["parts"], [edits.edge_text(n, self.said) for n in now.get("edges", [])]
         self.tabled: dict[str, list[dict]] = {}  # part -> its pictures of numbers, once they were looked at
 
     def look_at_numbers(self) -> list[dict]:
@@ -331,6 +332,7 @@ def view(take: Path, run: Path, prof: Any) -> dict:
         notices.append(f"{what} not in this storyboard: {', '.join(of_style[:12])}.")
     if unused := [p["file"] for p in pictures if p["of"] == "the style" and p["file"] not in used]:
         notices.append(f"No part shows these clips of the style: {', '.join(unused[:12])}.")
+    notices += t.unclean
     notices += [f"This change does not fit the storyboard any more: {say}" for say in plan["unfit"]]
     notices += [
         f"The numbers on part {p['n']} are not shown: {r['problem']}."

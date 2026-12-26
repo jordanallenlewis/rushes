@@ -14,6 +14,7 @@ under their hands.
 
 Invariants:
 - The page and this module give the same result. Test: tests/test_storyboard_edits.py::test_examples
+- A first word the final check would refuse, and a last word that sounds cut off, are named at once, with the nearest better line. Test: tests/test_storyboard_edits.py::test_a_start_the_final_check_would_refuse_is_named
 - Undoing every edit gives the proposal's own order, parts and lengths. Test: tests/test_storyboard_edits.py::test_no_edits_is_the_proposal
 - A picture chosen by hand replaces the proposal's, and taking it back gives that one again. Test: tests/test_storyboard_steer.py::test_a_picture_is_added_swapped_and_removed
 - An edit never reaches outside the part the proposal chose, and at least one part stays. Test: tests/test_storyboard_edits.py::test_refused
@@ -22,6 +23,7 @@ Invariants:
 from __future__ import annotations
 
 import math
+import re
 from typing import Any
 
 from ..contract import RushesError
@@ -35,6 +37,9 @@ TITLE_MOST = 120
 CAPTION_CHARS = 32  # captions.max_chars of the built-in profiles
 CAPTION_CHARS_TALL = 18  # and of short-vertical
 BRIEF_MOST = 2000
+NEAR_WORDS = 6  # of a line that is named
+SAME_EDGE_S = 0.02
+_SENTENCE = re.compile(r"[.?!…][\"')\]]*$")
 PICTURES = ("clip", "still", "screen")  # what can be laid over a part
 SECTIONS = ("beats", "order", "title", "storyboard", "brief", "strategy", "sound", "scenes", "offers")
 
@@ -48,7 +53,9 @@ def resolve(doc: dict, words: dict[str, dict], entries: dict[str, Any]) -> dict:
     """The parts in playing order, removed ones among them where they would play.
 
     ``words``: part id -> ``{"words": [[text, t0, t1], ...], "before": s | None, "after": s | None}``: what is said in the
-    part, the end of the word before it and the start of the word after it."""
+    part, the end of the word before it and the start of the word after it. ``no_start`` and ``no_end`` in it are the word
+    edges with no clean start or end, ``[[time, why], ...]``: ``edges`` in the answer says so for the first and the
+    last part (only there when there is something to say)."""
     rows = []
     for b in [*doc["beats"], *doc["left_out"]]:
         key, at = b["id"], b["at"]
@@ -92,7 +99,63 @@ def resolve(doc: dict, words: dict[str, dict], entries: dict[str, Any]) -> dict:
         a["join"] = join
     known = {r["id"] for r in rows}
     lost = sorted(k for k in entries if k.startswith(("beats/", "order/")) and k.split("/")[1] not in known)
-    return {"title": entries.get("title", doc["title"]), "seconds": r3(clock), "parts": rows, "lost": lost}
+    notes = _edge_notes(doc, words, kept)
+    more = {"edges": notes} if notes else {}
+    return {"title": entries.get("title", doc["title"]), "seconds": r3(clock), "parts": rows, "lost": lost, **more}
+
+
+def _why_not(said: dict | None, side: str, t: float) -> str | None:
+    """Why there is no clean start or end at a word edge (``rushes.edges.unclean_words``), None where there is."""
+    return next((why for x, why in (said or {}).get(f"no_{side}", []) if abs(x - t) < SAME_EDGE_S), None)
+
+
+def _edge_notes(doc: dict, words: dict[str, dict], kept: list[dict]) -> list[dict]:
+    """``{side, id, why, near}`` for a video without a clean start or end by the rule of the final check. ``near``: the
+    nearest place that has one (``{id, t}``): a sentence of the same part, else the edge of another part of that recording."""
+    beats = {b["id"]: b for b in [*doc["beats"], *doc["left_out"]]}
+    out = []
+    for side, row in (("start", kept[0]), ("end", kept[-1])) if kept else ():
+        own, field, k = beats[row["id"]], "t0" if side == "start" else "t1", 1 if side == "start" else 2
+        t, said = row[field], words.get(row["id"])
+        if (why := _why_not(said, side, t)) is None:
+            continue
+        inside = [w for w in said["words"] if not taken_out(w[1], w[2], own["heard"]["trims"])] if said else []
+        spots = []
+        for i, w in enumerate(inside):
+            whole = i == 0 or _SENTENCE.search(inside[i - 1][0]) if side == "start" else _SENTENCE.search(w[0])
+            left = row["t1"] - w[1] if side == "start" else w[2] - row["t0"]
+            if whole and left >= PART_MIN_S and _why_not(said, side, w[k]) is None:
+                spots.append((w[k], row["id"]))
+        spots = spots or [
+            (b["at"][field], b["id"])
+            for b in beats.values()
+            if b["id"] != row["id"]
+            and b["at"]["file"] == own["at"]["file"]
+            and (words.get(b["id"]) or {}).get("words")
+            and _why_not(words[b["id"]], side, b["at"][field]) is None
+        ]
+        near = min(spots, key=lambda s: abs(s[0] - t), default=None)
+        out.append({"side": side, "id": row["id"], "why": why, "near": near and {"id": near[1], "t": near[0]}})
+    return out
+
+
+def edge_text(note: dict, words: dict[str, dict]) -> str:
+    """A note of ``resolve`` in words, the same as the page says it."""
+    start = note["side"] == "start"
+    if start:
+        said = "The video cannot start here: there is no pause before the first word."
+    elif note["why"] == "source_ends":
+        said = "The end may sound cut off: the recording stops right after the last word."
+    elif note["why"] == "unfinished":
+        said = "The end will sound cut off: the sentence is not finished."
+    else:  # an approved ending is made as it is: the final check does not stop it
+        said = "The end will sound cut off: there is no pause after the last word."
+    if (near := note["near"]) is None:
+        return said
+    line = [w[0] for w in words[near["id"]]["words"] if (w[1] >= near["t"] - EPS if start else w[2] <= near["t"] + EPS)]
+    line = [*line[:NEAR_WORDS], "…"] if start and len(line) > NEAR_WORDS else line
+    line = ["…", *line[-NEAR_WORDS:]] if not start and len(line) > NEAR_WORDS else line
+    return f"{said} The nearest line {'that can' if start else 'with a clean end'}: “{' '.join(line)}”"
 
 
 def filmed(seen: dict | None) -> dict:
@@ -222,16 +285,22 @@ def check_result(doc: dict, words: dict[str, dict], entries: dict[str, Any]) -> 
 
 
 # ------------------------------------------------------------------------------------------------- words and captions
-def words_of(doc: dict, files: dict[str, list[dict]]) -> dict[str, dict]:
-    """``words`` for ``resolve``: per part what is said in it and how close the next voice is. ``files``: file -> words."""
+def words_of(doc: dict, files: dict[str, list[dict]], unclean: dict[str, dict] | None = None) -> dict[str, dict]:
+    """``words`` for ``resolve``: per part what is said in it and how close the next voice is. ``files``: file -> words;
+    ``unclean``: file -> the words without a clean start or end (``read.edge_words``)."""
     out = {}
     for b in [*doc["beats"], *doc["left_out"]]:
         at, rows = b["at"], files.get(b["at"]["file"]) or []
-        inside = [w for w in rows if w["t0"] >= at["t0"] - 0.02 and w["t1"] <= at["t1"] + 0.02]
+        mine = [k for k, w in enumerate(rows) if w["t0"] >= at["t0"] - 0.02 and w["t1"] <= at["t1"] + 0.02]
+        inside = [rows[k] for k in mine]
+        bad = (unclean or {}).get(b["at"]["file"]) or {}
+        no = {f"no_{side}": [[r3(rows[k][t]), bad[f"{side}s"][str(k)]] for k in mine if str(k) in bad.get(f"{side}s", {})]
+              for side, t in (("start", "t0"), ("end", "t1"))}  # fmt: skip
         out[b["id"]] = {
             "words": [[w["w"], r3(w["t0"]), r3(w["t1"])] for w in inside],
             "before": max((r3(w["t1"]) for w in rows if w["t1"] <= at["t0"] + 0.02), default=None),
             "after": min((r3(w["t0"]) for w in rows if w["t0"] >= at["t1"] - 0.02), default=None),
+            **{key: spots for key, spots in no.items() if spots},
         }
     return out
 

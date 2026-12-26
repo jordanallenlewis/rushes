@@ -1,0 +1,389 @@
+# Broken-off words and real words with a hyphen: language|sentence. What stands in [ ] has to leave the sound, all else stays.
+# Read by tests/test_trims_stutters.py.
+
+# --- stutters
+en|I [c-] can't do this today.
+en|The [p-] problem is hard.
+en|The [t-] team won.
+en|I [d-] don't know.
+en|There was one [st-] student.
+en|The first [cli-] climate report.
+en|The [re-] result was clear.
+en|I [w-] want to go.
+en|[W-] We went home.
+en|[I-] It's a good day.
+en|[I-] it's a good day.
+en|And [I-] it's a good day.
+en|[Th-] The house is old.
+en|[T-] the house is old.
+en|We [b-] built it.
+en|He [g-] gave it back.
+en|She [k-] kept it.
+en|They [f-] found it.
+en|It was [a-] about nine.
+en|It is [e-] everywhere now.
+en|We [e-] even tried it.
+en|That is [e-] exactly right.
+en|We [u-] used it.
+en|It is [v-] very good.
+en|The [q-] question is simple.
+en|The [x-] xylophone is loud.
+en|It is [o-] over now.
+en|He [s-] said no.
+en|She [l-] likes it.
+en|[N-] Nobody knew.
+en|The [h-] house is old.
+en|We [m-] make it.
+en|He [j-] just left.
+en|A [y-] year ago.
+en|The [z-] zoo is open.
+en|The [r-] river is deep.
+en|The [n-] number is wrong.
+en|The [a-] animal ran.
+en|The [e-] elephant ran.
+en|The [b-] budget is small.
+en|The [d-] door is open.
+en|The [c-] car is red.
+en|She got a [b-] bike.
+en|I [go-] got it.
+en|The [pro-] problem is hard.
+en|The [pro-] project is done.
+en|The [co-] company left.
+en|The [co-] country is big.
+en|The [de-] decision is made.
+en|We [de-] decided it.
+en|The [ex-] example is good.
+en|I [ex-] expected it.
+en|The [pre-] president spoke.
+en|The [pre-] presentation is long.
+en|The [sub-] subject is hard.
+en|[No-] Nobody knew it.
+en|The [super-] supermarket is open.
+en|The [micro-] microphone is off.
+en|The [post-] postman came.
+en|It is [non-] nonsense.
+en|We [re-] really like it.
+en|We [re-] remember it.
+en|I [re-] recommend it.
+en|The [in-] interesting part.
+en|The [im-] important part.
+en|The [un-] university is old.
+en|The [inter-] internet is slow.
+en|The [over-] overall plan.
+en|The [under-] understanding is good.
+en|She is [six-] sixteen now.
+en|It cost [four-] fourteen dollars.
+en|About [seven-] seventy percent.
+en|We need two [l-] lights.
+en|We had three [st-] students.
+en|It has 5 [st-] steps.
+en|It took 10 [m-] months.
+en|It has 3 [p-] parts.
+en|The second [p-] point is this.
+en|Seven [d-] days ago.
+en|The [c-] [cl-] climate changed.
+en|The [cl-] [cli-] climate changed.
+en|We [w-] [wa-] want it.
+en|We were [go-] uh, going home.
+en|We were [th-] uh, thinking.
+en|We were [go-] uh, we left early.
+en|He saw the [scho-] uh, the building.
+en|We are [pla-] uh, thinking about it.
+en|It was [beca-] um, we lost.
+en|The [gov-] uh, the state paid.
+en|She lived in [New-] uh, Washington for a while.
+en|It is [s-] uh, we left.
+en|I [c-] uh, we left.
+en|It was a [b-] uh, small house.
+en|It is a [prob-] uh, big thing.
+en|I [t-] till the soil.
+en|He [don-] don't know.
+en|He [does-] doesn't know.
+en|They [could-] couldn't go.
+en|[Yes-] Yesterday it rained.
+en|The [some-] something is off.
+en|[S-] So we went.
+en|[B-] But we went.
+en|[A-] After that we left.
+en|[D-] Do you know it?
+en|[C-] Can you see it?
+en|[E-] Every day it rains.
+en|I think [t-] that is right.
+en|It is [th-] this one.
+en|It is [the-] these ones.
+en|The [str-] street is long.
+en|The [comp-] computer is slow.
+en|The [govern-] government paid.
+en|A [cha-] change came.
+en|The [t-] temperature rose.
+en|The [t-] train left.
+en|The [t-] tree fell.
+en|The [c-] city is big.
+en|The [s-] second one.
+en|The [s-] sea is cold.
+en|The [d-] data is old.
+en|We [u-] understand it.
+en|It rose 2 degrees a [fi-] fifth time.
+en|I saw [Wa-] Washington there.
+en|I met [J-] John there.
+en|I met [Jo-] John there.
+en|We flew to [G-] Greenland today.
+en|In [A-] April it rained.
+en|In [C-] California it rained.
+en|I live in [B-] Berlin now.
+en|It is [so-] sort of new.
+en|It [is-] isn't new.
+en|He [was-] wasn't there.
+en|You [ca-] can't see it.
+en|I [w-] won't go.
+en|I [wou-] would go.
+de|Ich habe [k-] keine Zeit.
+de|Ich [h-] habe Zeit.
+de|Das [i-] ist gut.
+de|Das ist [e-] ein Haus.
+de|Das ist [s-] sehr gut.
+de|Die [Sch-] Schule ist alt.
+de|Die [St-] Stadt ist alt.
+de|Der [V-] Vater kommt.
+de|Das [P-] Problem ist alt.
+de|Das [Pro-] Problem ist alt.
+de|Wir [w-] wollen gehen.
+de|Wir [u-] unterstützen das.
+de|Ich ging [u-] und dann kam er.
+de|Du [o-] oder ich.
+de|Es dauert [b-] bis morgen.
+de|Er kommt [so-] sowie sie.
+de|[E-] Es ist gut.
+de|[D-] Das ist gut.
+de|[A-] Aber das ist gut.
+de|Das ist [ge-] gestern passiert.
+de|Das ist [ver-] verboten.
+de|Die [Vor-] Vorstellung war gut.
+de|Er hat zwei [K-] Kinder.
+de|Er hat drei [Ki-] Kinder.
+de|Es waren [zwei-] zweihundert Leute.
+de|Ich [m-] möchte gehen.
+de|Der [T-] Tisch ist alt.
+de|Die [T-] Tür ist offen.
+de|Die [U-] Universität ist alt.
+de|Die [E-] Entscheidung ist gut.
+de|Die [Ent-] Entscheidung ist gut.
+de|Wir sind [ge-] äh, wir waren dort.
+de|Das ist die [Scho-] äh, die Straße.
+de|Er [g-] geht heim.
+de|Nur [n-] noch einer.
+fr|Je [v-] veux partir.
+es|No [q-] quiero ir.
+nl|Ik [w-] wil gaan.
+en|It was the [th-] the third one.
+en|The [t-] t- test is over.
+en|So [w-] we went and [th-] then we left.
+en|And [th-] they're here.
+en|You [sh-] shouldn't go.
+en|You [should-] shouldn't go.
+en|[We-] We're here.
+en|We went on the [inter-] uh, that net.
+en|We [tr-] um, uh, tried it.
+en|We saw [Gre-] uh, the ice there.
+en|He [thi-] uh, she thinks so.
+en|I [thi-] uh, think so.
+en|It was [unbe-] uh, very big.
+en|We [un-] uh, they understand.
+en|It was [a-] uh, an animal.
+en|I will [s-] [s-] [s-] say it.
+en|I will [s-] uh, [s-] say it.
+en|[Whe-] When we came.
+en|Is it [y-] you?
+en|Is it [y-] yours?
+en|My [br-] brother came.
+en|My [bro-] brother came.
+en|My [d-] dad came.
+en|My [d-] day was good.
+en|One [d-] day it rained.
+en|The [cl-] class is full.
+en|The [c-] class is full.
+en|The [s-] series is good.
+en|The [s-] shape is good.
+en|This [h-] hour is over.
+en|The [re-] reason is this.
+en|We [re-] returned home.
+en|A [pre-] pretty house.
+en|He is [an-] anti-war.
+en|The [self-] selfish man.
+en|The [high-] highest hill.
+en|The [new-] newest one.
+en|The [New-] newest one.
+en|[Over-] Overall it's fine.
+en|It's [well-] wellbeing.
+en|It's [so-] somehow fine.
+en|It's [one-] oneself.
+en|It's [ten-] tension.
+en|It's [on-] only one.
+en|It's [in-] into the box.
+en|It's [to-] today.
+en|It's [to-] together.
+en|It's [an-] another one.
+en|It's [be-] because of this.
+en|The [wor-] world, it changed.
+en|We [play-] played it.
+en|The [car-] carbon is up.
+en|I'm [tir-] uh, exhausted.
+de|Die [un-] und die andere.
+de|Sie [un-] und er.
+de|Er [mö-] möchte gehen.
+de|Ich gehe [i-] in die Schule.
+de|Ich gehe [in-] ins Haus.
+de|Er ist [ei-] ein Mann.
+de|Der [St-] Student ist da.
+de|Er ist [st-] stark.
+de|Er war [n-] nicht da.
+de|Er war [ni-] nicht da.
+de|Er war [da-] dabei.
+de|[W-] Wir gehen heim.
+de|[I-] Ich gehe heim.
+de|[Ic-] Ich gehe heim.
+de|[Wir-] Wirklich gut.
+de|Sie hat [v-] vier Kinder.
+de|Sie hat [vier-] vierzig Kinder.
+de|Das [Ha-] Haus ist alt.
+de|Das [H-] Haus ist alt.
+de|Die [Ge-] Geschichte ist alt.
+de|Die [Be-] Bedeutung ist klar.
+de|Die [Über-] Übersicht ist gut.
+de|Er [über-] übernimmt das.
+de|Er wohnt in der [Scho-] äh, in der Straße.
+de|Er ging [go-] äh, und dann kam er.
+en|The [pro-] uh, plan failed.
+en|We are [in-] uh, sure of it.
+en|The [super-] uh, market is open.
+en|The [t-] uh, bus left.
+en|They [e-] uh, left early.
+en|We saw [B-] uh, Paris.
+de|Der [Pro-] äh, Lehrer kam.
+de|Das [Ge-] äh, Haus ist alt.
+de|Er [e-] äh, ging heim.
+en|He is a [C-] canadian.
+en|The [A-] apple fell.
+de|Die [St-] äh, Leute kamen.
+en|We had two [g-] uh, cars.
+en|The second [s-] uh, trip was long.
+de|Wir sahen drei [s-] äh, Hunde.
+en|In Berlin [st-] uh, people wait.
+en|She [a-] uh, went home.
+en|Say hi [fi-] uh, everyone.
+
+# --- real words: nothing goes
+en|I got a C- in chemistry class.
+en|He got an A- at school and a B- but was happy.
+en|She got a D- during the exam.
+en|I wore a T- shirt that was too big.
+en|An X- ray of the xylophone.
+en|They landed on D- Day at dawn.
+en|We ran a t- test on the data.
+en|We ran two t- tests on it.
+en|The e- economy is growing.
+en|Send me an e- mail.
+en|The S- Series phones are new.
+en|She drove a C- class car.
+en|Use a C- clamp here.
+en|The road is S- shaped here.
+en|The D- dimer is high.
+en|At H- hour they left.
+en|The A- team at work won.
+en|We had to re- record it.
+en|The re- release sold well.
+en|Please re- read it.
+en|The pre- press work is done.
+en|Her co- counsel left.
+en|The co- conspirators fled.
+en|It was a no- nonsense approach.
+en|The co- founder of the company left.
+en|An anti- war film about antique ships.
+en|She is twenty- five and in her twenties.
+en|My mother- in- law and her motherhood.
+en|It is a day- to- day job.
+en|Both pre- and post- war houses.
+en|The short- and long- term plan.
+en|A two- to three- day trip.
+en|It is a well- uh, known place.
+en|It is user- uh, friendly.
+en|It is a long- uh, term plan.
+en|He won by forty- uh, two points.
+en|Turn on the Wi- uh, Fi.
+en|We flew to New- uh, York that day.
+en|Coca- uh, Cola is sweet.
+en|It is AI- uh, powered.
+en|I got a C- uh, in chemistry.
+en|She met the co- uh, founder of it.
+en|A self- uh, made man.
+en|A high- uh, speed train.
+en|The radius is r- It's really simple.
+en|The time is t- It's the total.
+en|The letter is n- it is not easy.
+en|I love my car- It carries five people.
+en|We bought the house- the household was happy.
+en|He is old- he is older than me.
+en|I love sci- fi- It's fiction.
+en|It took 24 h- it took 24 hours.
+en|It is 10 mb- it is 10 mbps.
+en|We do PR- It's pretty hard.
+en|I met Jo- She joined last year.
+en|He lives in the EU- It is European law.
+de|Die U- Bahn und die Uhr.
+de|Die S- Bahn ist spät.
+de|Die U- und Straßenbahn fährt.
+de|Die U- und S-Bahn fährt.
+de|Das sind die Vor- und Nachteile von Vorschlägen.
+de|Im Ein- oder Einzelhandel ist das so.
+de|Die Hin- und Rückfahrt war lang.
+de|Die Vor- äh, und Nachteile von Vorschlägen.
+de|Er ist fünf- bis fünfzehnmal gefahren.
+de|Das E- Auto ist neu.
+de|Eine E- Mail kam an.
+de|Das T- Shirt ist neu.
+de|Der T- Träger ist lang.
+de|Das Stück ist in D- Dur geschrieben.
+de|Die Haupt- und Nebenrolle.
+de|Das ist gut- das ist gute Arbeit.
+de|Wir nutzen KI- Es ist kinderleicht.
+de|Der Ex- Minister ist extra da.
+de|Die Nord- Süd- Achse.
+fr|Le vice- président et ses vices.
+es|Un ex- alumno muy experto.
+nl|De voor- en nadelen van een voordeel.
+en|She was in the play- in the playground.
+en|I love my car- It carries five.
+en|The state- uh, of the art plan.
+en|The third- uh, party tool.
+en|A real- uh, time view.
+en|It has e- uh, commerce in it.
+en|It is 24 h- uh, it runs all day.
+en|She has twenty- uh, they said.
+en|He has a PhD- uh, he studied.
+en|The Q- and A- team.
+en|We got B- and A- at school.
+en|An S- shaped road.
+de|Haupt- und Nebenrolle.
+de|Obst- und Gemüsehandel.
+de|Die O- oder X-Beine.
+de|Wir haben Nord- äh, Süd gesehen.
+de|Er hat zwanzig- äh, sie sagten es.
+de|Der i- Punkt fehlt.
+de|Die x- Achse und die y- Achse.
+en|I love sci fi- It's the final film.
+en|We need wi fi- It's the fifth floor.
+en|She lives on Main st- It is still there.
+en|He lives on 5th st- It is still there.
+en|He lives on elm st- It is still there.
+
+# --- captions only, with captions.clean_repeats: the speaker went back before the piece was said whole
+captions en|He is [in] [the] [scho-] in the school.
+captions en|We went [in] [the] [libr-] in the library.
+captions en|It was [a] [pla-] a plan of ours.
+captions en|She saw [the] [gov-] the government.
+captions en|It rose a lot [a] [scho-] It's a school.
+captions en|We need [a] [c-] a car.
+captions en|It was [the] [pro-] the project.
+captions en|We saw [the] [Gre-] the Greenland ice.
+captions en|It was in [the] [un-] the university.
+captions nl|Dat is [een] [hu-] een huis.

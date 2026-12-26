@@ -77,6 +77,12 @@ rushes profile diff my-show@2 my-show          # what changed since version 2
 rushes profile restore my-show@2               # put it back (the current file is kept first)
 ```
 
+An agent session cannot restore a version, or write a profile in the place of another, when that would change what you
+are asked (`[review]`: your level, the storyboard, the sign-off), in that profile or in one that builds on it. Do that
+yourself. The same holds for a profile of yours that no longer loads: an agent cannot tell what it asks, so put an earlier
+version back yourself. An agent may look first: over a profile that is there already, `rushes profile import` without
+`--yes` shows what would change and writes nothing.
+
 `rushes profile export my-show [-o my-show.rushes-profile.toml]` writes a style to share: your own layers merged over
 the built-in profile they extend (`extends = "builtin:talking-head"`), and beside it a lock file that keeps the look the
 same when a later Rushes changes its built-in profiles. Send both.
@@ -166,6 +172,8 @@ rushes profile explain my-show                                           # each 
 It also writes `<name>.tokens.json` with the palette roles, every font with its licence, and the provenance of each key.
 A name that already has any of these files is refused before anything is written. `--force` replaces them, after
 keeping each one as `<file>.bak-<UTC time>`.
+
+Like the look of a finished video? [Use the look of a video](how-to/copy-a-look.md) reads it and makes a profile.
 
 Want a finished look first? [Starter styles](styles/README.md) are ten ready files in `examples/styles`.
 

@@ -127,7 +127,7 @@ def _made(
     if f1 - f0 < fps:
         raise Refused("it is shorter than a second")
     on = [min(f1 - f0 - 1, max(0, round(w.t0 * fps) - f0)) for w in part]
-    on[s.doc["steps"][0]["word"]] = -max(1, round(AHEAD_S * fps))
+    on[D.opens(s.doc, part)] = -max(1, round(AHEAD_S * fps))
     off = [min(f1 - f0, max(1, round(w.t1 * fps) - f0)) for w in part]
     doc = D.resolve(s.doc, part)
     score = build.build(doc, build.Say(on, off, [w.text for w in part]), f1 - f0, fps, style, size, area_of(size, floor))

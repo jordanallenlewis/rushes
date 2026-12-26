@@ -1,10 +1,13 @@
-"""Build ``src/rushes/data/scenes/icons.json`` and ``world.json``, the drawing data of explainer scenes (#1048).
+"""Build the drawing data of explainer scenes (#1048) in ``src/rushes/data/scenes``: ``icons.json`` and ``world.json``, and
+for the maps of made scenes ``coast.json`` and ``relief.png``.
 
     node -e "import('./package/dist/index.mjs').then(m=>console.log(JSON.stringify(m.icons.map(i=>[i.name,i.categories,i.tags]))))" > names.json
-    uv run --with fonttools python scripts/scene_data.py <folder>
+    uv run --with fonttools --with scipy python scripts/scene_data.py <folder>
 
 ``<folder>`` holds ``package/`` (the npm package ``@phosphor-icons/core`` 2.1.1, MIT), its ``names.json`` and, from
-Natural Earth 5.1.2 (public domain), ``ne_110m_admin_0_countries.geojson`` and ``ne_10m_populated_places_simple.geojson``.
+Natural Earth 5.1.2 (public domain), ``ne_110m_admin_0_countries.geojson``, ``ne_50m_admin_0_countries.geojson`` and
+``ne_10m_populated_places_simple.geojson``. ``etopo.nc`` is every fifth point of NOAA's ETOPO1 (public domain):
+https://coastwatch.pfeg.noaa.gov/erddap/griddap/etopo180.nc?altitude[(-90):5:(90)][(-180):5:(180)]
 Curves become short straight lines on a 1024 grid, so the renderer and the storyboard's player need no path parser.
 """
 
@@ -146,10 +149,39 @@ def world(src: Path) -> dict:
     return {"lands": lands, "south": south, "cities": dict(sorted(cities.items()))}
 
 
+def coast(src: Path) -> dict:
+    """The countries as finely as a map that fills the picture shows them, in hundredths of a degree: a first point and
+    the steps from each to the next."""
+    lands = []
+    for f in json.loads((src / "ne_50m_admin_0_countries.geojson").read_text())["features"]:
+        p, g = f["properties"], f["geometry"]
+        rings = []
+        for part in [g["coordinates"]] if g["type"] == "Polygon" else g["coordinates"]:
+            for ring in part:
+                pts = [(round(x * 100), round(y * 100)) for x, y, *_ in ring]
+                pts = [q for k, q in enumerate(pts) if k == 0 or q != pts[k - 1]]
+                if len(pts) >= 4:
+                    rings.append([*pts[0], *(b - a for one, two in zip(pts, pts[1:]) for a, b in zip(one, two))])
+        names = sorted({p[k] for k in ("NAME", "NAME_LONG", "NAME_EN", "ADMIN") if p.get(k)})
+        lands.append({"names": [p["ADM0_A3"]] if p["ADM0_A3"] in GIVEN_NAMES else names, "rings": rings})
+    return {"lands": lands}
+
+
+def relief(src: Path) -> bytes:
+    """How high the land is, on quarter degrees from 90 north and 180 west: 255 times the root of its share of 8,000 m."""
+    import cv2  # noqa: PLC0415
+    import numpy as np  # noqa: PLC0415
+    from scipy.io import netcdf_file  # noqa: PLC0415
+
+    z = np.array(netcdf_file(str(src / "etopo.nc"), "r", mmap=False).variables["altitude"][:], np.float32)[::-1]
+    z = cv2.resize(np.clip(z[:-1, :-1], 0, 8000), (1440, 720), interpolation=cv2.INTER_AREA)
+    return cv2.imencode(".png", np.round(np.sqrt(z / 8000) * 255).astype(np.uint8), [cv2.IMWRITE_PNG_COMPRESSION, 9])[1].tobytes()
+
+
 if __name__ == "__main__":
     src = Path(sys.argv[1])
     OUT.mkdir(parents=True, exist_ok=True)
-    for name, doc in (("icons", icons(src)), ("world", world(src))):
+    for name, doc in (("icons", icons(src)), ("world", world(src)), ("coast", coast(src))):
         rows = doc.items() if name == "icons" else None
         if rows:
             text = "{\n" + ",\n".join(f"{json.dumps(k)}:{json.dumps(v, separators=(',', ':'))}" for k, v in rows) + "\n}\n"
@@ -157,3 +189,4 @@ if __name__ == "__main__":
             text = json.dumps(doc, separators=(",", ":"), ensure_ascii=False) + "\n"
         (OUT / f"{name}.json").write_text(text, encoding="utf-8")
         print(name, len(rows or doc["lands"]), len(text))
+    (OUT / "relief.png").write_bytes(relief(src))

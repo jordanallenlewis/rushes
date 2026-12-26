@@ -21,6 +21,7 @@ Invariants:
 from __future__ import annotations
 
 import math
+import os
 import shutil
 from collections import deque
 from collections.abc import Callable, Iterator
@@ -693,7 +694,7 @@ def faces_at(ctx: Ctx, frames: list[tuple[int, np.ndarray]]) -> list[tuple[int, 
     if not frames:
         return []
     h, w = frames[0][1].shape[:2]
-    clip = ctx.w("scratch") / "spokentype-look.mkv"
+    clip = ctx.w("scratch") / f"spokentype-look-{os.getpid()}.mkv"
     clip.parent.mkdir(parents=True, exist_ok=True)
     cmd = ["ffmpeg", "-v", "error", "-nostdin", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}", "-framerate", "5"]
     proc = Pipe([*cmd, "-i", "-", "-c:v", "ffv1", "-pix_fmt", "bgr0", str(clip)], stdin=True)

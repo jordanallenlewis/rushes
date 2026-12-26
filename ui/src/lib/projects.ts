@@ -19,6 +19,11 @@ export function projectName(take: string, run?: Pick<RunRow, 'name' | 'name_sour
   return { name, untitled: false, source };
 }
 
+/** The name people see for a whole take: the one somebody gave a run of it or its video's title, else the take's own. */
+export function takeName(t: Pick<Take, 'take' | 'runs'>): string {
+  return projectName(t.take, (t.runs?.find((r) => r.name_source && r.name_source !== 'take') ?? t.runs?.[0]) as RunRow | undefined).name;
+}
+
 /** The browser tab's title for a view. */
 export function tabTitle(name?: string | null): string {
   return name ? `${name} · Rushes` : 'Projects · Rushes';
