@@ -18,9 +18,14 @@ Uploads the passed master (or one of the shorts) to YouTube, then sets the thumb
 - Scheduled publishing (`publish.publish_at`) only works with `private`.
 - Titles and descriptions containing `<` or `>` are refused, as is an empty title.
 - It refuses to run unless `out/qa.json` passed and `out/meta.json` exists; a failed gate is refused with `kind: gate_failed`.
-- A Short (`--short N`) is sent only when it is current: `rushes run`, given the `--set` and `--hardware` of the newest run again, would leave it alone. The newest run counts also when it stopped or ended before the Shorts (`--to qa`, `--only`). So a Short is refused when its step is not finished, when the edit, the storyboard, the captions or a setting it is made from changed since, and after an update of Rushes that changes one of these steps. A Short that is still right stays right when only the main video is made again, and when a later run only switched the Shorts off (`shorts.enabled`, `shorts.count`, `stages.skip`): publish leaves such a setting out, and never prints it in a command. It is also right after an undone edit whose earlier results are kept, as long as the next run would find them again: with the same settings for the steps before the Shorts and the same files from outside, such as the music. Who set a value counts where it does for the step: a Short has its own caption style until you ask for another one, also when you ask for the one the profile has. When a step before it has to be made again, as after a draft with other settings, Rushes cannot know that the same comes out: it refuses until you run, and that run may leave the Short alone.
+- A Short (`--short N`) is sent only when it is current: `rushes run`, given the `--set` and `--hardware` of the newest run again, would leave it alone. The newest run counts also when it stopped or ended before the Shorts (`--to qa`, `--only`).
+  - Refused: a Short whose step is not finished; one made before a change to the edit, the storyboard, the captions or a setting it is made from; and one from before an update of Rushes that changes one of these steps.
+  - Still right: when only the main video is made again. Also when a later run only switched the Shorts off (`shorts.enabled`, `shorts.count`, `stages.skip`): publish leaves such a setting out, and never prints it in a command.
+  - After an undone edit: right when the next run would find the earlier results of every step before it, with the same settings and the same files from outside, such as the music.
+  - Asking for a value counts, even for the one the profile has: a Short has its own caption style until you set one (`--set captions.style=clean`).
+  - Not known: when a step before it has to be made again, as after a draft with other settings, Rushes cannot tell that the same comes out. It refuses until you run, and that run may leave the Short alone.
 - The refusal is `kind: gate_failed`, the same in a dry run, and names the command that makes the Shorts again. When Rushes cannot tell (a broken `edit-log.ndjson`, for example), publish refuses too, while `rushes run` and `rushes status` only say so.
-- Two things differ from what a run looks at: a clip that is not the file the step wrote is refused, and a step that ran on another device than planned is accepted. After `rushes version revert` a Short is refused until the command in the refusal has run.
+- Three things differ from what a run looks at: a clip that is not the file the step wrote is refused, a step that ran on another device than planned is accepted, and so are Shorts whose step the newest run skipped (a run that makes Shorts again makes the same ones). After `rushes version revert` a Short is refused until the command in the refusal has run.
 
 Not available through the API, so they stay manual: end screens, cards, and Test and Compare thumbnails.
 
@@ -78,7 +83,7 @@ rushes publish <take> --profile talking-head --privacy public --confirm-public
 rushes publish <take> --profile talking-head --short 1
 ```
 
-The profile you pass must match the one used for `rushes run`, because it decides which output folder is read. With `--short`, publish knows the `--set` and `--hardware` of the newest run. A path in such a `--set`, such as `audio.music=bed.wav`, is noted in full, so publish works from every folder. A project last run by an older Rushes has no such note: the answer then names the settings that differ, and you give them again. Your own come after them: a setting the Shorts were not made with counts as a change.
+The profile you pass must match the one used for `rushes run`, because it decides which output folder is read. With `--short`, publish knows the `--set` and `--hardware` of the newest run. Your own come after them: a setting the Shorts were not made with counts as a change. A path in a `--set`, such as `audio.music=bed.wav`, is noted in full, so publish works from every folder. A project last run by an older Rushes has no note of its flags: the answer then names the settings that differ, and you give them again.
 
 ## How to update the tool
 

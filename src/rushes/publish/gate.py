@@ -81,7 +81,7 @@ class Shorts:
         from ..profiles import from_anywhere  # noqa: PLC0415
 
         sets, hardware = newest_run(self.run)
-        self.sets = list(dict.fromkeys(reversed([*sets, *from_anywhere(self.sets)])))[
+        self.sets = list(dict.fromkeys(reversed([*sets, *from_anywhere(list(self.sets))])))[
             ::-1
         ]  # the last of two equal ones: the last one wins
         self.hardware = self.hardware or hardware
@@ -103,7 +103,7 @@ class Shorts:
     def outdated(self) -> dict[str, str] | None:
         """Why they are not the ones of the edit as it is now: ``why`` (one plain sentence) and ``fix``. None when they
         are, and when the finished step made none. Never fails: what cannot be read is an answer too."""
-        return self._judged(lambda state: not (_made(state) and self.items() == []))
+        return self._judged(lambda state: not _record(state) or self.items() != [])
 
     def _judged(self, asked: Callable[[dict], bool]) -> dict[str, str] | None:
         from ..pipeline import load_state  # noqa: PLC0415
@@ -117,8 +117,27 @@ class Shorts:
             why = " ".join(str(getattr(e, "message", e)).split()).rstrip(".") or type(e).__name__
             fix = getattr(e, "fix", "") or self.command
             if isinstance(e, ProfileError) and (self.sets or self.hardware):
-                fix = self._command()  # a setting that this Rushes no longer has: a run without it helps
+                fix = self._command(*self._known())  # a run without what this Rushes no longer has helps
             return {"why": f"Rushes cannot tell whether the Shorts are of this edit: {why}", "fix": fix}
+
+    def _known(self) -> tuple[list[str], str | None]:
+        """The settings and the hardware preset that still load, each by itself."""
+        from ..profiles import ProfileError, load  # noqa: PLC0415
+
+        def loads(sets: list[str], hardware: str | None) -> bool:
+            try:
+                return bool(load(self.profile, list(self.paths), hardware, sets))
+            except ProfileError:
+                return False
+
+        return [v for v in self.sets if loads([v], None)], self.hardware if loads([], self.hardware) else None
+
+    def _gone(self) -> list[str]:
+        """Files and folders that a --set names in full and that are not there any more."""
+        from ..profiles import PATH_KEYS, setting  # noqa: PLC0415
+
+        named = [str(v) for k, v in map(setting, self.sets) if k in PATH_KEYS and v]
+        return [v for v in named if not Path(v).expanduser().exists()]
 
     def _ctx(self) -> Ctx:
         from ..pipeline import Ctx  # noqa: PLC0415
@@ -137,7 +156,7 @@ class Shorts:
 
         ctx, self._first = self._ctx(), ""
         chosen, st = bool(chosen_shorts(ctx.take)), load_stages()["shorts"]
-        record = load_state(ctx)["stages"].get("shorts") or {}
+        record = _record(load_state(ctx))
 
         def like_these(c: Ctx) -> bool:
             return own_key(c, st, record) == record.get("own_key")
@@ -174,7 +193,7 @@ class Shorts:
         from ..project_desk import sources  # noqa: PLC0415
         from ..storyboard import approve  # noqa: PLC0415
 
-        if not _made(state):
+        if not _record(state):
             return {"why": "the Shorts are not finished", "fix": self._first + self.command}
         items, entries = self.items(), _entries(ctx)
         asks, waits = approve.wanted(ctx, entries)
@@ -182,6 +201,9 @@ class Shorts:
             if not sources(ctx.take):
                 why = "the recording is no longer in the project, so Rushes cannot tell whether the Shorts are of this edit"
                 return {"why": why, "fix": f"put the recording back into {ctx.take}, then try again"}
+            if gone := self._gone():
+                why = f"{gone[0]}, which the last run was told to use, is no longer there"
+                return {"why": why, "fix": "put it back and try again, or make the video again with another one"}
             why = "the Shorts are not up to date: the edit, the captions, the settings or Rushes itself changed since they were made"
             first = "look at the storyboard and approve it, then " if waits else ""  # a run stops there
             return {"why": why, "fix": self._first + first + self._unsaid(ctx) + self.command}
@@ -281,7 +303,7 @@ def _stands(ctx: Ctx, state: dict, asks: dict) -> bool:
 
     if not edit_log.settle(ctx.take):
         return False
-    records, stages, skip = state["stages"], load_stages(), set(ctx.p("stages.skip") or [])
+    records, stages, skip = {**state["stages"], "shorts": _record(state)}, load_stages(), set(ctx.p("stages.skip") or [])
     deps, todo, chain = stage_graph(ctx.profile, stages), ["shorts"], set()
     while todo:
         if (n := todo.pop()) not in chain | skip:
@@ -298,7 +320,7 @@ def _stands(ctx: Ctx, state: dict, asks: dict) -> bool:
 
     def comes_back(n: str, key: str | None) -> bool:
         if (n, key) not in owns:
-            record = (records.get(n) or {}) if n == "shorts" else finished_record(records.get(n))
+            record = records[n] if n == "shorts" else finished_record(records.get(n))
             record = record if key and record.get("key") == key else kept.record(ctx, n, key)
             owns[n, key] = bool(record.get("own_key")) and record["own_key"] == own_key(ctx, stages[n], record, asks)
         return owns[n, key]
@@ -318,22 +340,25 @@ def _stands(ctx: Ctx, state: dict, asks: dict) -> bool:
 def _finished(ctx: Ctx, st: Stage, record: dict) -> bool:
     """The runner's own answer (``kept.finished``). A step that ran on another device than planned (the worker or the
     graphics card was busy) is of this edit too: a run may repeat it on the better device, for no change to the edit.
-    Shorts that the newest run skipped are still the ones their key says."""
+    Shorts that the newest run skipped or held back are still the ones their key says."""
     from .. import kept  # noqa: PLC0415
     from ..pipeline import cache_key  # noqa: PLC0415
 
     if kept.finished(ctx, st):
         return True
-    if st.name == "shorts" and record.get("status") == "skipped":
-        return cache_key(ctx, st) == record.get("key")
+    if st.name == "shorts" and not record.get("planned_key"):
+        return bool(record) and cache_key(ctx, st) == record.get("key")
     planned = record.get("planned_key")
     return bool(planned and record.get("status") == "done" and cache_key(ctx, st) == planned)
 
 
-def _made(state: dict) -> bool:
-    """The step that makes the Shorts finished, also when a later run skipped it."""
+def _record(state: dict) -> dict:
+    """What is recorded of the Shorts that are there, also when a later run skipped them or held them back; {} when the
+    step that makes them has not finished."""
+    from ..pipeline import finished_record  # noqa: PLC0415
+
     record = state["stages"].get("shorts") or {}
-    return record.get("status") == "done" or (record.get("status") == "skipped" and bool(record.get("key")))
+    return record if record.get("status") == "skipped" and record.get("key") else finished_record(record)
 
 
 def _off(key: str, value: Any) -> bool:

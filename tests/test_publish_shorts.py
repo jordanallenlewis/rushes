@@ -530,6 +530,45 @@ def test_a_path_beside_the_run_is_found_from_every_folder(publish, repaired, pro
     assert whole in repaired(publish("--short", "1"))
 
 
+def test_a_hardware_file_beside_the_run_is_found_from_every_folder(publish, repaired, project, tmp_path, monkeypatch):
+    (tmp_path / "hw.toml").write_text('[hardware]\naccel = "cpu"\n')
+    monkeypatch.chdir(tmp_path)
+    with monkeypatch.context() as mp:
+        mp.setattr(pipeline, "run", lambda ctx, *a: pipeline._write_down(ctx) or True)
+        main(["run", str(project.take), "-p", P, "--no-report", "--hardware", "hw.toml"])
+    monkeypatch.chdir(project.take)
+    assert newest_run(project.run)[1] == str(tmp_path / "hw.toml")
+    project.finish(hardware=str(tmp_path / "hw.toml"))
+    assert publish("--short", "1") is None
+    project.edits(cut=[3])
+    assert "hw.toml" in repaired(publish("--short", "1"))
+
+
+def test_only_a_setting_that_is_unknown_is_left_out(publish, repaired, project):
+    project.finish(**{"captions.max_chars": 21})
+    project.state(lambda d: d["newest_run"].update(set=["captions.max_chars=21", "no.such=1"], hardware="gone"))
+    fix = repaired(publish("--short", "1"), "cannot tell")
+    assert "captions.max_chars=21" in fix and "no.such" not in fix and "gone" not in fix
+
+
+def test_a_file_of_the_settings_that_is_gone(publish, project, tmp_path):
+    """A run with the same settings would stop on it, so no such command is printed."""
+    (tmp_path / "m.wav").write_bytes(b"one")
+    project.finish(given=[f"audio.music={tmp_path / 'm.wav'}"])
+    (tmp_path / "m.wav").unlink()
+    assert "rushes run" not in refused(publish("--short", "1"), "no longer there")
+    (tmp_path / "m.wav").write_bytes(b"one")
+    assert publish("--short", "1") is None
+
+
+def test_held_back_for_the_storyboard_and_undone(publish, project):
+    """The next run lets the finished step be finished again."""
+    project.state(lambda d: d["stages"].update(shorts={"status": "held", "before": d["stages"]["shorts"]}))
+    assert publish("--short", "1") is None
+    project.edits(cut=[3])
+    refused(publish("--short", "1"))
+
+
 def test_a_project_of_a_rushes_that_noted_no_flags(publish, project):
     """Its settings cannot be told from changes to the profile since, so the answer names them and adds none."""
     project.finish(**{"captions.max_chars": 21})

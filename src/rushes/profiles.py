@@ -444,6 +444,11 @@ def from_anywhere(sets: list[str]) -> list[str]:
     return out
 
 
+def file_from_anywhere(name: str | None) -> str | None:
+    """The same for a preset that is a file beside this command, not the name of one."""
+    return str(Path(name).resolve()) if name and name.endswith(".toml") and Path(name).is_file() else name
+
+
 def load(
     name: str,
     extra: list[str] | None = None,

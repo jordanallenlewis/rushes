@@ -172,7 +172,7 @@ def _whose_project(take: Path, outdir: Path, prof: Any) -> None:
 
 def cmd_run(args: argparse.Namespace) -> int:
     from .pipeline import STAGE_NAMES, Ctx, load_state, run  # noqa: PLC0415
-    from .profiles import from_anywhere  # noqa: PLC0415
+    from .profiles import file_from_anywhere, from_anywhere  # noqa: PLC0415
 
     mode = getattr(args, "copilot", "off")
     if mode != "off" and (args.tier != "full" or args.only or args.from_ or args.to or args.replay):
@@ -203,7 +203,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     _whose_project(take, outdir, prof)
     ctx = Ctx(take=take, outdir=outdir, profile=prof, no_signoff=args.no_signoff, serial=args.serial)
     ctx.retry_model = args.retry_model
-    ctx._shared["given"] = {"set": from_anywhere(args.set), "hardware": args.hardware}
+    ctx._shared["given"] = {"set": from_anywhere(args.set), "hardware": file_from_anywhere(args.hardware)}
     # Status loads the saved profile without one-run flags (including the studio's sign-off mode).
     # Compare like with like. Changes to per-take overrides are covered by edits.json itself.
     from .profiles import load  # noqa: PLC0415
