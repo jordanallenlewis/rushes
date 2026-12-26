@@ -887,7 +887,8 @@ function shareNow(allow) {
   Object.assign(sharing, { on: true, declined: false, address: 'https://studio-pc.local:8792', restored: false, firewall: { ...NO_WALL, state: 'open', text: 'Windows Firewall lets devices on this network reach Rushes.', permission } });
   return true;
 }
-route('POST', '/mock/firewall', async (req, res) => { wall = (await body(req))?.wall ?? null; sharing.firewall = { ...NO_WALL }; send(res, 200, env('mock firewall', { wall })); });
+// {out: [names]}: paired devices that get no answer from this one, with what the firewall says then ("public" or lets others in)
+route('POST', '/mock/firewall', async (req, res) => { const b = await body(req); if (b?.out) { sharing.firewall = { ...(b.wall === 'public' ? PUBLIC : { ...sharing.firewall, state: 'open' }), reached: false, kept_out: b.out }; return send(res, 200, env('mock firewall', {})); } if (b?.undo) { sharing.firewall = { ...NO_WALL, undo: b.undo }; return send(res, 200, env('mock firewall', {})); } wall = b?.wall ?? null; sharing.firewall = { ...NO_WALL }; send(res, 200, env('mock firewall', { wall })); });
 function hostOf(text) {
   const t = String(text ?? '').trim();
   try { return new URL(/^[a-z]+:\/\//i.test(t) ? t : `https://${t}`).hostname; } catch { return ''; }
@@ -966,7 +967,7 @@ CAPS.readiness = CAPS.workers;
 const prepared = new Set();
 // What this device misses (POST /mock/readiness {missing: [{task, parts}]}); a download then takes a few looks.
 let lacking = null; let fetching = null; let added = [];
-route('POST', '/mock/readiness', async (req, res) => { const b = await body(req); lacking = b.missing ?? null; fetching = null; added = b.added ?? []; if (b.fails) lacking.fails = b.fails; send(res, 200, env('mock readiness', {})); });
+route('POST', '/mock/readiness', async (req, res) => { const b = await body(req); lacking = b.missing ?? null; fetching = null; added = b.added ?? []; if (b.fails) lacking.fails = b.fails; if (b.full) lacking.full = true; send(res, 200, env('mock readiness', {})); });
 const lackingParts = () => [...new Map(lacking.flatMap((t) => t.parts).map((p) => [p.id, p])).values()]; // two tasks may miss the same part
 function lackingReport() {
   const parts = lackingParts();
@@ -974,14 +975,17 @@ function lackingReport() {
   if (!fetching) return report;
   fetching.done = Math.min(fetching.total, fetching.done + fetching.total * 0.35);
   if (lacking.fails) return { ...report, job: { ...fetching, state: 'failed', message: lacking.fails } };
+  if (lacking.full) { fetching.done = fetching.total * 0.4; return { ...report, job: { ...fetching, state: 'paused', need: 160e6, message: 'Paused: the disk is full. Free 160 MB more on this computer, and it goes on by itself.' } }; }
   if (fetching.done < fetching.total) return { ...report, job: { ...fetching, state: 'downloading', message: '' } };
   return { tasks: lacking.map((t) => ({ id: t.task, name: t.task, state: 'ready', missing: [] })), parts: [], job: { ...fetching, state: 'done', message: '' } };
 }
 const readiness = (id) => {
   if (id === 'local' && lacking) return lackingReport();
   const ready = id === 'local' || prepared.has(id);
-  const part = { id: 'birefnet-general-lite', name: 'Person separation', size: 224005088, licence: 'MIT', download: true };
-  return { tasks: [{ name: 'Separate a person', state: ready ? 'ready' : 'missing', missing: ready ? [] : [part.id] }], parts: ready ? [] : [part] };
+  const part = { id: 'birefnet-general-lite', name: 'Person separation', does: 'Separates you from the background', size: 224005088, licence: 'MIT', download: true };
+  const summary = ready ? { state: 'ready', text: 'Ready to help. It can separate a person, smooth skin and export video.' } : { state: 'partly', text: 'Partly ready. It can smooth skin and export video. Parts are missing to separate a person.' };
+  const tasks = [{ id: 'matte/birefnet', name: 'Separate a person', state: ready ? 'ready' : 'missing', missing: ready ? [] : [part.id] }, { id: 'skin/torch', name: 'Smooth skin', state: 'ready', missing: [] }, { id: 'encode/ffmpeg', name: 'Export video', state: 'ready', missing: [] }];
+  return { summary, tasks, parts: ready ? [] : [part] };
 };
 liveRoute('GET', '/api/workers/{worker}/readiness', 'readiness', 'serve readiness', (_, p) => readiness(p.worker));
 liveRoute('POST', '/api/workers/{worker}/readiness', 'readiness', 'serve readiness', (b, p) => {

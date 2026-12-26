@@ -567,7 +567,9 @@ paths:
     parameters: [{name: worker, in: path, required: true, schema: {type: string}}]
     get:
       tags: [serve]
-      summary: Check local or a paired computer for missing parts and current download progress
+      summary: >-
+        Check local or a paired computer: whether it is ready and with what (`summary`), its missing parts by what they do
+        (`does`), and the download (`job.state`: waiting, downloading, paused with `need` bytes, done, failed or declined)
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "401": {$ref: "#/components/responses/Unauthorized"}
@@ -596,7 +598,7 @@ paths:
   /api/sharing/preparation:
     post:
       tags: [serve]
-      summary: Allow or decline one request, or change permission until sharing stops (loopback only)
+      summary: Allow or decline one request, or (`automatic`) every request of a paired device, also after a restart (loopback only)
       requestBody:
         required: true
         content:
@@ -709,7 +711,7 @@ paths:
   /api/sharing:
     get:
       tags: [serve]
-      summary: "Others may use this device: {on, address, code, code_s, about, jobs, error, restored, waiting, pairs: [{id, name, added, used, both}], paired, asks: [{id, name, address, number, left_s}], firewall: {state, text, steps, command, scope, reached, permission}, copies: {bytes, files, limit, about}}. both: this device may use that one too; declined: its owner switched sharing off; asks: paired devices whose owner offers the other direction, answered with .../answer. restored: it was on when Rushes closed and was switched on again at this start; waiting: the same, but the address, port, network or the firewall's permission is missing (error or firewall says which) and it is tried again; jobs is how many jobs of paired devices run here now; code is the pairing code to read out while one is open; pairs the devices paired with this one; paired the last new pair, announced, with reached: whether this device could reach that one (null: not tried). firewall.state is open, ask (the person must allow it: on with allow), blocked (a system setting: steps), check (Rushes cannot tell) or null (not looked yet); sharing does not start while it is ask or blocked. firewall.reached: another device has connected since sharing started. permission: Rushes' own Windows rule exists. copies: what the copies of footage from paired devices take on this disk, sharing on or off, and the most they may take now (limit; null: no folder yet)"
+      summary: "Others may use this device: {on, address, code, code_s, about, jobs, error, restored, waiting, pairs: [{id, name, added, used, both}], paired, asks: [{id, name, address, number, left_s}], firewall: {state, text, steps, command, scope, reached, kept_out, permission, undo}, copies: {bytes, files, limit, about}}. both: this device may use that one too; declined: its owner switched sharing off; asks: paired devices whose owner offers the other direction, answered with .../answer. restored: it was on when Rushes closed and was switched on again at this start; waiting: the same, but the address, port, network or the firewall's permission is missing (error or firewall says which) and it is tried again; jobs is how many jobs of paired devices run here now; code is the pairing code to read out while one is open; pairs the devices paired with this one; paired the last new pair, announced, with reached: whether this device could reach that one (null: not tried). firewall.state is open, ask (the person must allow it: on with allow), blocked (a system setting: steps), check (Rushes cannot tell) or null (not looked yet); sharing does not start while it is ask or blocked. firewall.reached: another device has connected since sharing started, and none is kept out. kept_out: the names of paired devices that tried and got no answer from this one. undo: the command that takes back a permission given in a terminal. permission: Rushes' own Windows rule exists. copies: what the copies of footage from paired devices take on this disk, sharing on or off, and the most they may take now (limit; null: no folder yet)"
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "401": {$ref: "#/components/responses/Unauthorized"}

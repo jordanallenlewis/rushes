@@ -165,6 +165,8 @@
     finally { sharingBusy = false; }
   }
   const firewall = $derived(sharing?.firewall);
+  /** The paired devices that tried and got no answer from this one, as the start of a sentence. */
+  const keptOut = $derived(sharing?.on && firewall?.kept_out?.length ? `${firewall.kept_out.join(' and ')} ${firewall.kept_out.length > 1 ? 'get' : 'gets'} no answer` : '');
   let asking = $state(false); // the system shows its own question now, perhaps behind this window
   async function share(on: boolean, ask = false) {
     if (sharingBusy) return;
@@ -507,7 +509,8 @@
           {#if firewall?.state && firewall.state !== 'open' && !firewall.reached}
             <div class="firewall" data-testid="sharing-firewall">
               <div role="status" aria-live="polite">
-                {#if !sharing.on}<p class="lead">Not shared yet</p>{/if}
+                {#if !sharing.on}<p class="lead">Not shared yet</p>
+                {:else if keptOut}<p class="lead">{keptOut} from this device</p>{/if}
                 <FirewallStep {firewall} {asking} />
               </div>
               {#if !sharing.on || firewall.state === 'ask'}
@@ -517,6 +520,9 @@
                 </div>
               {/if}
             </div>
+          {/if}
+          {#if keptOut && firewall?.state === 'open'}
+            <p class="note bad about" role="status" data-testid="sharing-kept-out"><Icon name="warn" size={12} /><span>{keptOut} from this device, although its firewall lets others in. Check that both are on the same network and that no other security program here blocks Rushes. This goes away by itself once it gets through.</span></p>
           {/if}
           {#if sharing.on}
             {@const request = sharing.preparation}
@@ -530,7 +536,7 @@
                 <div class="says">{#if sharing.code}<span data-testid="sharing-code" aria-live="polite"><b class="mono code">{sharing.code}</b> <span class="dim">for {sharing.code_s} s</span></span>{/if}<small data-testid="sharing-both">{sharing.code ? '' : 'Open one when the other device asks for it. '}Both devices may then use each other.</small></div>
                 <button class="btn" class:primary={!sharing.code && request?.state !== 'waiting' && firewall?.state !== 'ask'} data-testid="sharing-show-code" disabled={sharingBusy} onclick={showCode}>{sharing.code ? 'New code' : 'Show a code'}</button>
               </div>
-              {#if firewall && (firewall.reached || firewall.state === 'open')}
+              {#if firewall && !keptOut && (firewall.reached || firewall.state === 'open')}
                 <div class="srow" role="status" aria-live="polite" data-testid="sharing-firewall">
                   <span class="what">Firewall</span>
                   <div class="says">{#if firewall.reached}Lets others in<small>Another device has connected.</small>
@@ -540,20 +546,20 @@
               {#if app.caps.readiness}
                 <div class="srow">
                   <span class="what">Missing parts</span>
-                  <div class="says">Paired devices may add missing Rushes parts<small>Off: Rushes asks here each time.</small></div>
+                  <div class="says">Paired devices may add missing Rushes parts<small>{sharing.automatic ? 'On, also after a restart. They choose from Rushes’ own list of checked downloads, nothing else.' : 'Off: Rushes asks here each time.'}</small></div>
                   <button class="switch" role="switch" aria-checked={!!sharing.automatic} aria-label="Paired devices may add missing Rushes parts" disabled={sharingBusy} onclick={() => decide({ automatic: !sharing?.automatic })}></button>
                 </div>
                 {#if request?.state === 'waiting'}
                   <div class="srow" role="status">
                     <span class="what">Asked for now</span>
-                    <div class="says">{sharing.pairs?.find(p => p.id === request.pair)?.name || 'A paired device'} wants to download {request.parts.map(p => p.name + ' (' + p.licence + ')').join(', ')} · {(request.total / 1e6).toFixed(1)} MB</div>
+                    <div class="says">{sharing.pairs?.find(p => p.id === request.pair)?.name || 'A paired device'} wants to download {request.parts.map(p => p.name + ' (' + p.licence + ')').join(', ')} · {(request.total / 1e6).toFixed(1)} MB<small>{request.parts.map(p => p.does).filter(Boolean).join('. ')}</small></div>
                     <div class="acts">
                       <button class="btn" disabled={sharingBusy} onclick={() => decide({ key: request.key, allow: false })}>Not now</button>
                       <button class="btn primary" disabled={sharingBusy} onclick={() => decide({ key: request.key, allow: true })}>Allow</button>
                     </div>
                   </div>
-                {:else if request?.state === 'downloading'}
-                  <div class="srow"><span class="what"></span><div class="says"><progress aria-label="Adding parts" value={request.done} max={request.total}></progress></div></div>
+                {:else if request?.state === 'downloading' || request?.state === 'paused'}
+                  <div class="srow" role="status"><span class="what"></span><div class="says">{request.state === 'paused' ? request.message : ''}<progress aria-label="Adding parts" value={request.done} max={request.total}></progress></div></div>
                 {:else if request?.message}<div class="srow"><span class="what"></span><div class="says">{request.message}</div></div>{/if}
               {/if}
               {#if sharing.copies}{@render copiesRow(sharing.copies)}{/if}
@@ -569,6 +575,14 @@
             </div>
           {:else if sharing.copies?.files || (sharing.copies && cleared)}
             <div class="srows">{@render copiesRow(sharing.copies)}</div>
+          {/if}
+          {#if !sharing.on && firewall?.undo}
+            <div class="srows">
+              <div class="srow undo" data-testid="sharing-undo">
+                <span class="what">Firewall</span>
+                <div class="says">Nothing here listens now<small>If you opened the port for Rushes in a terminal, this closes it again:</small><pre class="mono">{firewall.undo}</pre></div>
+              </div>
+            </div>
           {/if}
           {#if sharing.pairs?.length}
             <div class="cols pcols" aria-hidden="true"><span>May use this device</span><span>Added</span><span>Last used</span></div>
@@ -615,6 +629,7 @@
   .computer > button { margin-left: auto; }
   .computer form { width: 100%; }
   .computer input { flex: 1 1 12rem; min-width: 0; }
+  .undo pre { margin: var(--s-2) 0 0; white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
   .said { overflow-wrap: anywhere; }
   .drow { position: relative; min-height: 56px; border-radius: var(--r-sm); }
   .drow + .drow::before { content: ''; position: absolute; top: 0; right: var(--s-5); left: var(--s-5); border-top: 1px solid var(--c-line); }

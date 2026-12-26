@@ -119,7 +119,10 @@
           </div>
         {/if}
       {/if}
+      <h3>{paired.name || paired.address}</h3>
       <Readiness id={paired.id} />
+      <h3>This device</h3>
+      <Readiness id="local" />
       <div class="actions end"><button type="button" class="btn" onclick={onclose}>Done</button></div>
     {:else if stopped && firewall}
       <div data-testid="pair-firewall">
@@ -193,6 +196,7 @@
   .found { white-space: normal; height: auto; min-height: var(--h-md); overflow-wrap: anywhere; }
   .add { max-height: 95dvh; overflow: auto; position: fixed; z-index: 61; top: 50%; left: 50%; translate: -50% -50%; width: min(480px, calc(100vw - var(--s-8))); padding: var(--s-7); }
   h2 { font-size: var(--fs-lg); line-height: var(--lh-lg); font-weight: var(--fw-lg); }
+  h3 { margin-top: var(--s-5); padding-top: var(--s-4); border-top: 1px solid var(--c-line); font-size: var(--fs-md); overflow-wrap: anywhere; }
   .about { margin-top: var(--s-2); color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); }
   .field { display: grid; gap: var(--s-2); margin-top: var(--s-6); }
   .field .input { width: 100%; border-color: var(--c-line-strong); }

@@ -23,7 +23,7 @@ it('recovers progress after the worker goes offline', async () => {
   const request = vi.spyOn(app.client, 'readiness')
     .mockResolvedValueOnce({ job: { state: 'downloading', done: 12e6, total: 100e6 } })
     .mockResolvedValueOnce({ message: 'Computer offline. Reconnect and try again.' })
-    .mockResolvedValue({ tasks: [{ id: 'skin', name: 'Smooth skin', state: 'ready', missing: [] }] });
+    .mockResolvedValue({ summary: { state: 'ready', text: 'Ready to help. It can smooth skin.' }, tasks: [{ id: 'skin', name: 'Smooth skin', state: 'ready', missing: [] }] });
   render(Readiness, { id: 'one' });
   expect(await screen.findByRole('progressbar')).toHaveAttribute('value', '12000000');
   await screen.findByText(/Computer offline/, {}, { timeout: 4000 });
@@ -85,4 +85,43 @@ it('names only what can be finished, and how', async () => {
   render(Readiness, { id: 'one' });
   expect(await screen.findByText(/Finish setup on the shared computer for Graphics filters. Open Rushes there/)).toBeVisible();
   request.mockRestore();
+});
+
+const summary = { state: 'partly' as const, text: 'Partly ready. It can export video. Parts are missing to separate a person.' };
+const person = { id: 'birefnet', name: 'Person separation', does: 'Separates you from the background', size: 224e6, download: true, finish: true, licence: 'MIT' };
+
+it('says whether a computer is ready and with what, and names a part by what it does', async () => {
+  const request = vi.spyOn(app.client, 'readiness').mockResolvedValue({ summary, parts: [person], tasks: [] });
+  render(Readiness, { id: 'one' });
+  expect(await screen.findByText(summary.text)).toBeVisible();
+  expect(screen.getByLabelText(/Separates you from the background/)).toBeChecked();
+  expect(screen.getByText('Person separation · 224.0 MB · MIT')).toBeVisible();
+  request.mockRestore();
+});
+
+it('shows a paused download as waiting for space, goes on by itself, and offers another try after a failure', async () => {
+  const message = 'Paused: the disk is full. Free 160 MB more on that computer, and it goes on by itself.';
+  const report = { summary, parts: [person], tasks: [] };
+  const request = vi.spyOn(app.client, 'readiness')
+    .mockResolvedValueOnce({ ...report, job: { state: 'paused', message, done: 90e6, total: 224e6, need: 160e6 } })
+    .mockResolvedValueOnce({ ...report, job: { state: 'downloading', done: 100e6, total: 224e6 } })
+    .mockResolvedValue({ ...report, job: { state: 'failed', message: 'Download failed.', done: 100e6, total: 224e6 } });
+  render(Readiness, { id: 'one' });
+  expect(await screen.findByText(/Free 160 MB more on that computer.*What has arrived is kept/)).toBeVisible();
+  expect(screen.getByRole('progressbar')).toHaveAttribute('value', '90000000');
+  expect(screen.queryByRole('button', { name: /Download what's missing/ })).toBeNull();
+  await screen.findByText(/Downloading 100.0 MB/, {}, { timeout: 4000 });
+  const again = await screen.findByRole('button', { name: 'Try again (224.0 MB)' }, { timeout: 4000 });
+  await fireEvent.click(again);
+  expect(request).toHaveBeenLastCalledWith('one', ['birefnet']);
+  request.mockRestore();
+});
+
+it('a paused download on this computer can be stopped', async () => {
+  const request = vi.spyOn(app.client, 'readiness').mockResolvedValue({ summary, parts: [person], tasks: [], job: { state: 'paused', message: 'Paused.', done: 1, total: 2 } });
+  const change = vi.spyOn(app.client, 'changeParts').mockResolvedValue({ summary, parts: [person], tasks: [] });
+  render(Readiness, { id: 'local' });
+  await fireEvent.click(await screen.findByRole('button', { name: 'Stop' }));
+  expect(change).toHaveBeenCalledWith({ stop: true });
+  request.mockRestore(); change.mockRestore();
 });

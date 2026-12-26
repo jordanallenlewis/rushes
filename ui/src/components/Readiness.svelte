@@ -4,6 +4,7 @@
   import { chrome, requestGraphicsInstall } from '../lib/platform';
   import { FILTERS } from '../lib/suggest';
   import type { Readiness } from '../lib/types';
+  import Icon from './Icon.svelte';
 
   const EULA = 'https://docs.nvidia.com/cuda/eula/index.html';
   let { id }: { id: string } = $props();
@@ -13,7 +14,7 @@
   let skipped = $state<string[]>([]);
   let asking = $state(false);
   const job = $derived(report?.job);
-  const active = $derived(job?.state === 'waiting' || job?.state === 'downloading');
+  const active = $derived(['waiting', 'downloading', 'paused'].includes(job?.state ?? ''));
   const parts = $derived(report?.parts ?? []);
   const here = $derived(id === 'local');
   const filters = $derived(parts.find(p => p.id === FILTERS && p.download));
@@ -51,8 +52,11 @@
   }
   onMount(() => {
     void refresh();
+    let ticks = 0;
     const timer = setInterval(() => {
-      if (active && !problem) void refresh();
+      if (problem || document.hidden) return;
+      // one that is off or has another version is asked again now and then: it may be back
+      if (active || (report?.message && ++ticks % 12 === 0)) void refresh();
     }, 1200);
     return () => clearInterval(timer);
   });
@@ -67,19 +71,20 @@
       {/if}
       <button class="btn sm" disabled={busy} onclick={() => refresh()}>Retry</button>
     {:else if !report}Checking what this computer can do…
-    {:else if job?.state === 'waiting'}Waiting for approval on the shared computer. Open Hardware there.
-    {:else if job?.state === 'downloading'}
-      Downloading {job.done ? size(job.done) : '0 MB'} of {size(job.total)}
-      <progress aria-label="Download progress" value={job.done} max={job.total}></progress>
-      {#if here && job.done >= job.total}Checking it on this computer. This can take a few minutes.{/if}
-    {:else if job?.message}{job.message}
-    {:else if !parts.length}
-      {report.tasks?.some(t => t.state === 'ready') ? 'Ready to help' : 'No supported work here'}
-      {#if report.tasks?.some(t => t.state === 'unavailable')} · Some work needs another computer{/if}
-    {:else if finish.length}Finish setup on {here ? 'this' : 'the shared'} computer for {finish.map(p => p.name).join(', ')}. {finish.length === 1 ? finish[0].fix : 'Details says how.'}
+    {:else}
+      {#if report.summary}<p class="sum {report.summary.state}"><Icon name={report.summary.state === 'ready' ? 'check' : 'chip'} size={14} /><span>{report.summary.text}</span></p>{/if}
+      {#if job?.state === 'waiting'}Waiting for approval on the shared computer. Its owner finds the question there, under Hardware.
+      {:else if job?.state === 'downloading' || job?.state === 'paused'}
+        {#if job.state === 'paused'}<p class="held"><Icon name="warn" size={14} /><span>{job.message} What has arrived is kept.</span></p>
+        {:else}Downloading {job.done ? size(job.done) : '0 MB'} of {size(job.total)}{/if}
+        <progress aria-label="Download progress" value={job.done} max={job.total}></progress>
+        {#if here && job.state === 'downloading' && job.done >= job.total}Checking it on this computer. This can take a few minutes.{/if}
+      {:else if job?.message}{job.message}
+      {:else if finish.length}Finish setup on {here ? 'this' : 'the shared'} computer for {finish.map(p => p.name).join(', ')}. {finish.length === 1 ? finish[0].fix : 'Details says how.'}
+      {/if}
     {/if}
   </div>
-  {#if here && job?.state === 'downloading' && !problem}
+  {#if here && (job?.state === 'downloading' || job?.state === 'paused') && !problem}
     <button class="btn sm" disabled={busy} onclick={() => change({ stop: true })}>Stop</button>
   {/if}
   {#if report && !report.message && !active}
@@ -106,10 +111,10 @@
     {#each downloads as p (p.id)}
       <label><input type="checkbox" value={p.id} checked={!skipped.includes(p.id)} disabled={busy}
         onchange={(e) => skipped = e.currentTarget.checked ? skipped.filter(i => i !== p.id) : [...skipped, p.id]} />
-        {p.name} · {size(p.size)} · {p.licence}</label>
+        <span>{p.does ?? p.name}<small>{p.does ? `${p.name} · ` : ''}{size(p.size)} · {p.licence}</small></span></label>
     {/each}
     {#if downloads.length}
-      <button class="btn primary" disabled={busy || !selected.length} onclick={() => refresh(selected.map(p => p.id))}>Download what's missing ({total ? size(total) : '0 MB'})</button>
+      <button class="btn primary" disabled={busy || !selected.length} onclick={() => refresh(selected.map(p => p.id))}>{job?.state === 'failed' ? 'Try again' : "Download what's missing"} ({total ? size(total) : '0 MB'})</button>
     {/if}
     <details>
       <summary>Details</summary>
@@ -117,7 +122,7 @@
         <p>{task.name} · {task.state === 'ready' ? 'Ready' : task.state === 'missing' ? 'Missing ' + task.missing.map(i => parts.find(p => p.id === i)?.name).join(', ') : 'Not possible here'}</p>
       {/each}
       {#each parts as part}
-        <p>{part.name} ({part.id}) · {part.licence} · {size(part.size)} {part.fix}
+        <p>{part.name} ({part.id}){part.does ? `: ${part.does[0].toLowerCase()}${part.does.slice(1)}` : ''} · {part.licence} · {size(part.size)} {part.fix}
           {#if part.id === 'nvidia-cuda-libraries'}<a href={EULA} target="_blank" rel="noreferrer">NVIDIA licence</a>{/if}
         </p>
       {/each}
@@ -132,6 +137,12 @@
   button { justify-self: start; white-space: normal; height: auto; min-height: var(--h-md); }
   summary, label { cursor: pointer; }
   details, p { color: var(--c-muted); margin-top: var(--s-2); }
+  .sum, .held { display: flex; align-items: start; gap: var(--s-3); margin: 0; }
+  .sum { color: var(--c-text); }
+  .sum.ready :global(svg) { color: var(--c-success); }
+  .held { color: var(--c-warning); }
+  .sum :global(svg), .held :global(svg) { flex: none; margin-top: 2px; }
+  label small { display: block; color: var(--c-muted); font-size: inherit; }
   .extra { display: grid; gap: var(--s-2); padding-block: var(--s-2); }
   .extra .what { margin: 0; max-width: 68ch; }
   .extra b { display: block; color: var(--c-text); }

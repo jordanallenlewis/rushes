@@ -463,3 +463,22 @@ test('the presence question goes to the paired devices only', async ({ page }) =
   await page.waitForTimeout(500);
   expect(asked.every((q) => q.includes('only=paired'))).toBe(true);
 });
+
+test('a question of a paired device reaches the owner on another page, on a phone too, and goes when it is answered', async ({ page }) => {
+  const post = (path: string, data: unknown) => page.request.post(path, { data, headers: { authorization: 'Bearer e2e' } });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await post('/api/sharing', { on: true });
+  try {
+    await post('/api/sharing/code', {}); // the mock's other device pairs at once and asks for a part
+    await page.goto('#/settings');
+    const c = card(page, 'Example laptop asks for missing parts');
+    await expect(c).toBeVisible();
+    await expect(c).toContainText('224 MB');
+    await c.getByRole('button', { name: 'Open Hardware' }).click();
+    await expect(page).toHaveURL(/#\/hardware$/);
+    await page.getByTestId('sharing').getByRole('button', { name: 'Allow', exact: true }).click();
+    await page.reload();
+    await page.waitForTimeout(800);
+    await expect(c).toHaveCount(0);
+  } finally { await post('/api/sharing', { on: false }); }
+});

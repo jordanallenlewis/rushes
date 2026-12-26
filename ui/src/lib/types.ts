@@ -172,17 +172,24 @@ export interface SharingPair { id: string; name: string; added: number | null; u
 export interface NewSharingPair extends SharingPair { reached?: boolean | null; }
 /** GET /api/sharing: this computer shared on the local network; `code` while a pairing code is open (opened here only,
  * POST /api/sharing/code); `pairs` the computers paired with it; `paired` the last one, announced. */
-export interface Part { id: string; name: string; licence: string; size: number | null; download: boolean; fix?: string;
+export interface Part { id: string; name: string;
+  /** What it is good for, in words ("Separates you from the background"). */
+  does?: string; licence: string; size: number | null; download: boolean; fix?: string;
   /** Something can be done about it on the computer that misses it. */
   finish?: boolean; }
-export interface Preparation { state: string; message?: string; done: number; total: number; }
+/** `state`: waiting (for the owner), downloading, paused (a full disk: `need` bytes more; it goes on by itself), done, failed
+ * or declined. */
+export interface Preparation { state: string; message?: string; done: number; total: number; need?: number; }
 export interface Readiness {
   message?: string; can_update?: boolean; step?: string; job?: Preparation; parts?: Part[];
+  /** Whether it is ready to help, and with what, in one or two sentences. */
+  summary?: { state: 'ready' | 'partly' | 'not' | 'none'; text: string };
   /** Parts added here that can be taken away again. */
   added?: { id: string; name: string; size: number }[];
   tasks?: { id: string; name: string; state: string; missing: string[] }[];
 }
 export interface Sharing {
+  /** The owner allowed every paired device to add missing parts; kept for the next start. */
   automatic?: boolean;
   preparation?: Preparation & { key: string; pair: string; parts: Part[] };
   on: boolean; address: string | null; code: string | null; code_s: number | null; about: string; error: string | null;
@@ -202,10 +209,11 @@ export interface Sharing {
 export interface SharingCleared extends Sharing { cleared: { freed: number; kept: number; locked: number; said: string }; }
 /** What this device's firewall does with others. `ask`: the person must allow it first (setSharing with ask, pair with
  * allow); `blocked`: only a system setting changes it. `reached`: another device has connected since sharing started.
- * `permission`: Rushes' Windows rule exists. */
+ * `permission`: Rushes' Windows rule exists. `kept_out`: paired devices that tried and got no answer from this one. `undo`: the
+ * command that takes back a permission given in a terminal. */
 export interface SharingFirewall {
   state: 'open' | 'ask' | 'blocked' | 'check' | null; text: string; steps: string[]; command: string; scope: string;
-  reached: boolean; permission: boolean;
+  reached: boolean; permission: boolean; kept_out?: string[]; undo?: string;
 }
 export interface Workers { local?: string; workers: PairedWorker[]; sharing: Sharing; }
 /** GET/POST /api/telemetry: `collecting` is false while Rushes has no address to send usage reports to. */

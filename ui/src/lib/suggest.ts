@@ -26,7 +26,7 @@ export type Hushed = Record<string, number>;
  * misses; when one of those cannot be downloaded here, the task would still not work and nothing is suggested.
  */
 export function suggestion(report: Readiness, wanted: readonly string[], hushed: Hushed, now: number): Suggestion | null {
-  if (report.job && ['waiting', 'downloading'].includes(report.job.state)) return null;
+  if (report.job && ['waiting', 'downloading', 'paused'].includes(report.job.state)) return null;
   const parts = new Map((report.parts ?? []).map((p) => [p.id, p]));
   for (const id of wanted) {
     const brings = BRINGS.find((b) => b.id.test(id));

@@ -1,0 +1,1 @@
+Each computer of the device mesh says whether it is ready to help and with what, right after pairing and under Hardware. Missing parts are listed by what they do. The owner allows a download once: a notice says that a device asks, and the permission can stay for every paired device.

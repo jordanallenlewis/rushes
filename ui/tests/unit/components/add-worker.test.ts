@@ -80,3 +80,13 @@ it('asks about the firewall before it pairs, and says No as one direction', asyn
   await fireEvent.click(await screen.findByRole('button', { name: 'Pair one way' }));
   expect(app.client.pair).toHaveBeenLastCalledWith('192.0.2.2', '123456', false, false);
 });
+
+it('after pairing says for both computers what each is ready for', async () => {
+  const says = vi.spyOn(app.client, 'readiness').mockImplementation(async (id) => ({ parts: [], tasks: [], summary: { state: 'ready' as const, text: id === 'local' ? 'Ready to help. It can export video.' : 'Ready to help. It can smooth skin.' } }));
+  await pairWith({ on: true }, { pair: { both: true, reached: true }, sharing: { ...off, on: true } });
+  expect(await screen.findByText('Ready to help. It can smooth skin.')).toBeVisible();
+  expect(await screen.findByText('Ready to help. It can export video.')).toBeVisible();
+  expect(screen.getByRole('heading', { name: 'Tower' })).toBeVisible();
+  expect(screen.getByRole('heading', { name: 'This device' })).toBeVisible();
+  expect(says.mock.calls.map((c) => c[0]).sort()).toEqual(['local', 'one']);
+});
