@@ -310,7 +310,7 @@
     lostFor: app.lost === 'away' ? app.lostFor : null, back: app.justBack, waited, summary, run, progress, time, canPause, readOnly,
     planning: own ? shell.doing : null, unmade: s.applying?.stage === 'failed' ? s.applying.count : 0,
     newVideo: s.newVideo && { ...s.newVideo, before: !!app.caps.versions && versions.length > 1 },
-    pending: app.caps.feedback ? s.toApply : 0, remakes: s.remakes?.say ?? null, after: live,
+    pending: app.caps.feedback ? s.toApply : 0, remakes: s.remakes?.say ?? null,
     behind: s.edits.view?.waiting ? s.edits.view.waiting.say : null, toCheck: summary.toCheck, onBoard,
   }));
   let failureOpen = $state(false);

@@ -1,6 +1,7 @@
 <script lang="ts">
   // The project list. A display row filters and sorts it and switches between a grid of cards and 56 px rows; a
   // project's picture skims through its frames under the pointer. Footage dropped anywhere here starts a project.
+  import { needsServer } from '../lib/needsServer.svelte';
   import { ApiError } from '../lib/api';
   import { onMount, untrack } from 'svelte';
   import { app } from '../lib/app.svelte';
@@ -219,7 +220,7 @@
   {#if selecting}<label class="pick" title={r.t.runs.length ? '' : 'Nothing to delete: this project has not run'}><input type="checkbox" disabled={!r.t.runs.length} checked={selected.includes(r.t.take)} onchange={() => toggle(r.t.take)} aria-label="Select {r.named.name}" /></label>{/if}
 {/snippet}
 {#snippet actions(r: Row)}
-  <button class="btn sm" disabled={starting === r.t.take || needsNew(r.state)} onclick={() => act(r)}>{r.state.action.label}</button>
+  <button use:needsServer class="btn sm" disabled={starting === r.t.take || needsNew(r.state)} onclick={() => act(r)}>{r.state.action.label}</button>
   {#if r.state.kind === 'done' && app.caps.outputs}<button class="btn sm ghost" onclick={() => app.go({ view: 'outputs', take: r.t.take, profile: r.profile })}>Outputs</button>{/if}
   {#if app.caps.projects && !selecting}<ProjectMenu label="More for {r.named.name}" items={menuOf(r)} />{/if}
 {/snippet}
@@ -304,7 +305,7 @@
     {#if trash.length}
       <details class="trash">
         <summary>Recently deleted <span class="num">{trash.length}</span></summary>
-        <ul>{#each trash as e (`${e.take}/${e.trash_id}`)}<li><span class="tn">{e.name}</span><span class="tm">{fmtBytes(e.bytes)} · {expiresText(e)}</span><button class="btn sm" onclick={() => restore(e)}><Icon name="undo" size={14} />Restore</button></li>{/each}</ul>
+        <ul>{#each trash as e (`${e.take}/${e.trash_id}`)}<li><span class="tn">{e.name}</span><span class="tm">{fmtBytes(e.bytes)} · {expiresText(e)}</span><button use:needsServer class="btn sm" onclick={() => restore(e)}><Icon name="undo" size={14} />Restore</button></li>{/each}</ul>
       </details>
     {/if}
   {/if}
@@ -315,7 +316,7 @@
   <div class="select-bar popover" role="region" aria-label="Selected projects">
     <span class="num">{picked.length ? `${picked.length} selected` : 'Select projects to delete'}</span>
     <button class="btn" onclick={stopSelecting}>Cancel</button>
-    <button class="btn danger" disabled={!picked.length} onclick={() => (deleting = picked.flatMap(itemsOf))}><Icon name="trash" />Delete…</button>
+    <button use:needsServer class="btn danger" disabled={!picked.length} onclick={() => (deleting = picked.flatMap(itemsOf))}><Icon name="trash" />Delete…</button>
   </div>
 {/if}
 {#if renaming}{@const n = projectName(renaming.take, renaming.run)}<RenameDialog current={n.name} title={renaming.run.title ?? null} manual={n.source === 'manual'} onsave={saveName} oncancel={() => (renaming = null)} />{/if}

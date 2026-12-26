@@ -566,6 +566,26 @@ def test_a_run_that_waits_for_a_person_is_waiting_not_failed(root, fake, monkeyp
     assert v["state"] == state and v["exit_code"] == rc
 
 
+def test_the_project_list_names_the_checks_a_finished_video_passed_with_a_remark(root):
+    run = root / "take1" / "_rushes" / "talking-head"
+    (run / "out").mkdir(parents=True)
+    (run / "out" / "master.mp4").write_bytes(b"x")
+    (run / "state.json").write_text(json.dumps({"stages": {"cut": {"status": "done", "at": "2026-01-01T10:00:00Z"}}}))
+    c = make_client(root)
+
+    def warned(text):
+        (run / "out" / "qa.json").write_text(text)
+        got = c.get("/api/takes", headers=AUTH).json()["data"][0]["runs"][0]
+        assert got["status"] == "done"
+        return got.get("warned")
+
+    assert warned(json.dumps({"pass": True, "warned": ["shot_rhythm"]})) == ["shot_rhythm"]
+    assert warned(json.dumps({"pass": True, "warned": ["shot_rhythm", "loudness"]})) == ["shot_rhythm", "loudness"]  # read again
+    # nothing to say, or a file nobody can read, is no reason to lose the list
+    for text in (json.dumps({"warned": []}), json.dumps({"warned": 3}), json.dumps({"warned": [1, None]}), "[]", "{", "null"):
+        assert warned(text) is None, text
+
+
 def test_the_project_list_says_what_a_project_waits_for(root):
     run = root / "take1" / "_rushes" / "talking-head"
     (run / "out").mkdir(parents=True)

@@ -1,6 +1,7 @@
 <script lang="ts">
   // Choose the Shorts by their first and last sentence (#1074). The sentences stand in the order of the finished video:
   // press the first one, then the last one, then add it. Each change is one step of the history; "Make the Shorts" builds.
+  import { needsServer } from '../lib/needsServer.svelte';
   import { onMount } from 'svelte';
   import { app } from '../lib/app.svelte';
   import { fmtTime } from '../lib/runModel';
@@ -82,7 +83,7 @@
         <h3>{chosen.length ? 'Your Shorts' : 'Rushes picks the Shorts'}</h3>
         {#if view.changed && makes && onbuild && !readOnly && !view.off}
           {#if s.active}<span class="note">In the next build</span>
-          {:else}<button class="btn primary" disabled={busy} onclick={() => void onbuild?.()}>Make the Shorts</button>{/if}
+          {:else}<button use:needsServer class="btn primary" disabled={busy} onclick={() => void onbuild?.()}>Make the Shorts</button>{/if}
         {/if}
       </header>
       {#if !chosen.length}<p class="note">Choose sentences below to make your own.</p>{/if}

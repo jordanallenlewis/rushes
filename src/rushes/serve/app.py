@@ -3401,7 +3401,8 @@ def _standing(od: Path) -> dict:
     """How a run folder stands: ``status``; ``waits_for`` while it waits for a person (``storyboard`` or ``signoff``);
     ``ready`` with the same words once that person has done it and the video can be made; with ``failed``, whether it was
     ``interrupted`` (a cancel, a restart), and ``checks_failed``, how many checks the finished video did not pass, when
-    nothing else failed; with ``done``, ``warned``, the checks it passed with a remark. A video that is newer than the check that failed has not been checked: ``partial``."""
+    nothing else failed; with ``done``, ``warned``, the checks it passed with a remark. A video that is newer than the
+    check that failed has not been checked: ``partial``."""
     p = _inside(od, "state.json")
     if p is None or not p.is_file():
         return {"status": "none"}

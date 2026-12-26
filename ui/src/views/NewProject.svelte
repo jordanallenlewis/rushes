@@ -2,6 +2,7 @@
   import CopilotChoice from '../components/CopilotChoice.svelte';
   import type { CopilotLevel } from '../lib/types';
   let copilot = $state<CopilotLevel>('off');
+  import { needsServer } from '../lib/needsServer.svelte';
   import { onMount, tick, untrack } from 'svelte';
   import { app } from '../lib/app.svelte';
   import { ApiError } from '../lib/api';
@@ -161,7 +162,7 @@
       <ol class="stepper" aria-label="Steps">{#each STEPS as item, i (item.id)}<li class:done={i < idx} class:current={i === idx} aria-current={i === idx ? 'step' : undefined}><span class="dot">{#if i < idx}<Icon name="check" />{:else}{i + 1}{/if}</span><span>{item.label}</span></li>{/each}</ol>
       {#if step === 'name'}
         <section class="panel step" aria-labelledby="h-name"><h2 id="h-name" tabindex="-1">Name your project</h2><p class="help">{take ? `Another name makes a new, empty folder. The footage stays in ${called}.` : 'This becomes the folder for your footage and everything the edit produces.'}</p>
-          <form class="name-row" onsubmit={(e) => { e.preventDefault(); void create(); }}><label>Project name<input bind:this={nameInput} bind:value={name} maxlength="128" autocomplete="off" spellcheck={false} aria-invalid={touched && !!problem} aria-describedby="name-msg" oninput={() => (exists = false)} /></label><button class="btn primary" type="submit" disabled={creating}>{creating ? 'Creating folder…' : take && name.trim() === take ? 'Keep this name' : 'Create folder'}<Icon name="next" /></button></form>
+          <form class="name-row" onsubmit={(e) => { e.preventDefault(); void create(); }}><label>Project name<input bind:this={nameInput} bind:value={name} maxlength="128" autocomplete="off" spellcheck={false} aria-invalid={touched && !!problem} aria-describedby="name-msg" oninput={() => (exists = false)} /></label><button use:needsServer class="btn primary" type="submit" disabled={creating}>{creating ? 'Creating folder…' : take && name.trim() === take ? 'Keep this name' : 'Create folder'}<Icon name="next" /></button></form>
           <p id="name-msg" class="message" class:error={touched && !!problem}>{touched && problem ? problem : 'Letters, digits, spaces, dots, dashes and underscores.'}</p>
           {#if arrived.length}<p class="help" role="status">{arrived.length === 1 ? `${arrived[0].name} is already in your account. You can use it in the next step.` : `${arrived.length} recordings are already in your account. You can use them in the next step.`}</p>{/if}
           {#if begun}<div class="exists" role="status"><p>You already started <b>{begun.take}</b>.</p><button class="btn" onclick={() => goOn(begun!)}>Continue it</button></div>{:else if exists}<div class="exists" role="alert"><p>A folder called <b>{name.trim()}</b> already exists.</p><button class="btn" onclick={() => create(true)}>Use it</button></div>{/if}
@@ -196,7 +197,7 @@
             {@render choice('Profile', profileName(profile), 'Change the profile', () => change('profile'))}
             {@render choice('How often to ask', autonomyName, 'Change how often to ask', () => change('profile', true), autonomy.lowered ? startsLower(autonomy.level, autonomy.lowered) : autonomyText, autonomy.lowered)}
             {#if take && app.caps.copilot}<div class="with-choice"><dt>Co-pilot</dt><dd><CopilotChoice named={false} {take} {profile} bind:level={copilot} /></dd></div>{/if}
-          </dl><p class="help">{boardFirst ? 'You see the video as a storyboard first. Nothing is rendered before you approve it.' : app.caps.storyboard ? 'The storyboard shows you the video before anything is rendered. The full run makes the finished video by itself.' : 'The run opens as soon as it starts, so you can watch its progress and decisions.'}</p><div class="nav"><button class="btn ghost" onclick={() => (step = 'profile')}><Icon name="back" />Choices</button>{#if !boardFirst}<button class="btn" class:primary={!app.caps.storyboard} disabled={startingRun || !files.length} onclick={startRun}><Icon name="play" />Start run</button>{/if}{#if app.caps.storyboard}<button class="btn primary" disabled={startingRun || !files.length} onclick={makeBoard}>Make storyboard</button>{/if}</div></section>
+          </dl><p class="help">{boardFirst ? 'You see the video as a storyboard first. Nothing is rendered before you approve it.' : app.caps.storyboard ? 'The storyboard shows you the video before anything is rendered. The full run makes the finished video by itself.' : 'The run opens as soon as it starts, so you can watch its progress and decisions.'}</p><div class="nav"><button class="btn ghost" onclick={() => (step = 'profile')}><Icon name="back" />Choices</button>{#if !boardFirst}<button use:needsServer class="btn" class:primary={!app.caps.storyboard} disabled={startingRun || !files.length} onclick={startRun}><Icon name="play" />Start run</button>{/if}{#if app.caps.storyboard}<button use:needsServer class="btn primary" disabled={startingRun || !files.length} onclick={makeBoard}>Make storyboard</button>{/if}</div></section>
       {/if}
     </div>
   {/if}

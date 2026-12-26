@@ -1,6 +1,7 @@
 <script lang="ts">
   // The storyboard (#849): the video as Rushes would make it, before anything is rendered. Watch it, change it, undo it.
   // The picture is a sketch drawn from the light copies; every change shows in it at once.
+  import { needsServer } from '../lib/needsServer.svelte';
   import { onMount, tick } from 'svelte';
   import BeatPanel from '../components/BeatPanel.svelte';
   import BoardHistory from '../components/BoardHistory.svelte';
@@ -276,15 +277,15 @@
     <div class="decide">
       <p class="approved"><Icon name="check" />Your video is ready</p>
       <p class="muted">Change a part here, and you can build it again.</p>
-      <button class="btn sm ghost" data-command="board.approve" disabled={deciding || !!s?.active} onclick={approve}>Build again from this storyboard</button>
+      <button use:needsServer class="btn sm ghost" data-command="board.approve" disabled={deciding || !!s?.active} onclick={approve}>Build again from this storyboard</button>
     </div>
   {:else if approval && deciding_}
     <div class="decide">
-      <button class="btn primary" data-command="board.approve" disabled={deciding || !!s?.active} onclick={approve}>{approval.state === 'changed' ? 'Approve and build again' : 'Approve and build'}</button>
+      <button use:needsServer class="btn primary" data-command="board.approve" disabled={deciding || !!s?.active} onclick={approve}>{approval.state === 'changed' ? 'Approve and build again' : 'Approve and build'}</button>
       <p class="muted">{s?.active ? 'A run is going. Approve when it is done, or stop it first.' : approval.state === 'changed' ? whyAgain(approval.changes) : 'Rushes makes the full video from these parts. Nothing is rendered before you approve them.'}</p>
     </div>
   {:else if approval?.state === 'approved'}
-    <div class="decide"><p class="approved"><Icon name="check" />{approval.by === 'profile' ? 'Approved by your profile' : approval.by === 'agent' ? 'Approved by your AI agent' : 'Approved'}{#if !readOnly}<button class="btn sm ghost" disabled={!!s?.active} onclick={takeBack}>Take it back</button>{/if}</p></div>
+    <div class="decide"><p class="approved"><Icon name="check" />{approval.by === 'profile' ? 'Approved by your profile' : approval.by === 'agent' ? 'Approved by your AI agent' : 'Approved'}{#if !readOnly}<button use:needsServer class="btn sm ghost" disabled={!!s?.active} onclick={takeBack}>Take it back</button>{/if}</p></div>
   {/if}
 {/snippet}
 {#snippet progress()}
@@ -317,7 +318,7 @@
       <h1>See your video before it is made</h1>
       <p>Rushes watches your footage, picks the parts worth keeping and lays them out as a story you can play. Change anything you like: nothing is rendered, and every change can be undone.</p>
       {#if trouble}<p class="trouble" role="alert"><Icon name="warn" /><span>{trouble}</span></p>{/if}
-      {#if !readOnly}<button class="btn primary" disabled={starting} data-command="board.make" onclick={make}>{b.making?.state === 'failed' ? 'Try again' : 'Make storyboard'}</button>{/if}
+      {#if !readOnly}<button use:needsServer class="btn primary" disabled={starting} data-command="board.make" onclick={make}>{b.making?.state === 'failed' ? 'Try again' : 'Make storyboard'}</button>{/if}
       <p class="faint">You see a first version early; it gets better for a few minutes. Your footage stays as it is.</p>
     </div>
   </div>

@@ -2710,6 +2710,7 @@ components:
               ready: {enum: [storyboard, signoff], description: "a person has approved the storyboard, or signed every part, and the video does not follow it yet: it can be made. Not there when the finished video already is the approved one"}
               interrupted: {type: boolean, description: "with status failed: the last step that did not finish was cancelled or cut short"}
               checks_failed: {type: integer, description: "with status failed: how many checks the finished video did not pass, when nothing else failed"}
+              warned: {type: array, items: {type: string}, description: "with status done: the checks the finished video passed with a remark (`warned` of out/qa.json). Not there when there are none"}
               master: {type: boolean}
               draft: {type: boolean}
               running: {type: [string, "null"], description: the run_id of this server's live run}

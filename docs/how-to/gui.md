@@ -118,6 +118,16 @@ Use the browser's **Add to Home Screen** action for a standalone window. Rushes 
 area spacing for notches and home indicators. It does not install a service worker or cache footage for offline use:
 the browser always reads current private data from `rushes serve`.
 
+## What is saved, and what the line at the top says
+
+There is no Save button. What you keep, reject, move or write is saved a moment after your last action, and the line
+under the toolbar says **Saving…**, **Saved** or **Not saved. Trying again…**. Until it is saved it is kept in your
+browser, also when you close the tab. The same goes for a note or a message you have not sent: it is there when you come back.
+
+The same line says on every page of a project what is happening and offers the one thing to do about it: how far the
+video is, **Pause** and **Resume**, a question that waits for you, why something failed, or that the new video is ready.
+When Rushes itself stops answering, it says so there. Buttons that need Rushes rest until it is back.
+
 ## Play and change the edit before it is made
 
 As soon as the cut is decided, **Review** plays the edit on **Live**: the cuts, camera moves, colours, captions, cards,

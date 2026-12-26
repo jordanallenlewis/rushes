@@ -23,7 +23,6 @@ test('the change goes into the next video, the video opens at the same second, a
   // stand somewhere else in the video before it is replaced
   await page.getByRole('slider', { name: 'Playhead' }).focus();
   for (let i = 0; i < 6; i++) await page.keyboard.press('Shift+ArrowRight');
-  const time = page.locator('.transport .time, .ctrl .time').first();
   const second = await video(page).evaluate((v: HTMLVideoElement) => v.currentTime);
   expect(second).toBeGreaterThan(3);
   const address = await video(page).getAttribute('src');
@@ -44,7 +43,6 @@ test('the change goes into the next video, the video opens at the same second, a
   await expect(apply(page)).not.toHaveClass(/primary/);
   await expect(video(page)).not.toHaveAttribute('src', address!);
   await expect.poll(() => video(page).evaluate((v: HTMLVideoElement) => v.currentTime)).toBeCloseTo(second, 1);
-  void time;
   // the same change is not offered again, also not after a reload; the line stays until it is closed
   await page.reload();
   await expect(runLine(page)).toContainText('New video ready');

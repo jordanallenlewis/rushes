@@ -70,7 +70,7 @@
   const during = $derived(!!app.caps.live_edit && !!s);
   /** another tab is sending one: the next waits for its turn */
   const elsewhere = $derived(queue.some(q => q !== sending && !!q.by));
-  const pending = $derived(nextTurn(queue, active || unknown || !!board?.busy, !!sending || elsewhere || phase !== 'ready' || !!failed, during && !unknown && !board?.busy));
+  const pending = $derived(nextTurn(queue, active || unknown || !!board?.busy, !!sending || elsewhere || !!app.lost || phase !== 'ready' || !!failed, during && !unknown && !board?.busy));
   const said = $derived(messages.length + queue.length > 0 || !!undecided);
   const confirm = $derived(!!undecided || !!minutes || !!failed);
   const target = $derived(!confirm && !point && answering?.id === replyId ? answering : null);

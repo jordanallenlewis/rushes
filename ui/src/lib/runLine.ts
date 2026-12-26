@@ -7,7 +7,7 @@ import type { NeedsYou, RunSummary } from './runState';
 import { readySays, WORDS } from './standing';
 
 export type LineId =
-  | 'blank' | 'still' | 'silent' | 'lost' | 'back' | 'starting' | 'running' | 'paused' | 'waiting' | 'unmade' | 'failed' | 'stopped' | 'planning' | 'new-video' | 'pending' | 'after' | 'changed' | 'ready' | 'new';
+  | 'blank' | 'still' | 'silent' | 'lost' | 'back' | 'starting' | 'running' | 'paused' | 'waiting' | 'unmade' | 'failed' | 'stopped' | 'planning' | 'new-video' | 'pending' | 'changed' | 'ready' | 'new';
 export type LineAct = 'again' | 'pause' | 'resume' | 'cancel' | 'sign' | 'change' | 'board' | 'review' | 'build' | 'remedy' | 'retry' | 'why' | 'watch' | 'compare' | 'close' | 'checks';
 export interface Act { id: LineAct; label: string; /** the one thing to do */ main?: boolean; /** shorter, on a phone */ short?: string }
 export interface Line { id: LineId; tone: 'plain' | 'going' | 'ask' | 'good' | 'bad'; text: string; more: string; acts: Act[]; /** 0 to 1 while something goes on; null: no bar */ bar: number | null }
@@ -34,10 +34,9 @@ export interface LineInput {
   /** changes that were sent and that the run that ended did not make */
   unmade: number;
   newVideo: NewVideo | null;
-  /** changes that Apply would send now, what they make again, and whether a run is going that they wait for */
+  /** changes that Apply would send now and what they make again */
   pending: number;
   remakes: string | null;
-  after: boolean;
   /** changes of the edit that the video does not show: what the next run makes; null when there are none */
   behind: string | null;
   /** the plain names of the checks that only warned */

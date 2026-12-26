@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import fc from 'fast-check';
 import pack from '../../mock/fixtures/root/sample-take/_rushes/talking-head/work/draft/review.json';
-import { addNote, currentIndex, decisions, emptyFeedback, fromFeedback, nextToSign, outdated, removeNote, signoffView, tally, toFeedback, vote, openRejects } from '../../src/lib/reviewModel';
+import { Session } from '../../src/lib/session.svelte';
+import { addNote, currentIndex, decisions, emptyFeedback, fromFeedback, nextToSign, outdated, removeNote, signoffView, tally, toFeedback, vote } from '../../src/lib/reviewModel';
 import type { ReviewPack, SignoffGroup } from '../../src/lib/types';
 
 const P = pack as unknown as ReviewPack;
@@ -38,9 +39,12 @@ describe('decision list', () => {
 
   it('a reject for a decision that is gone is not offered again', () => {
     const [d] = list;
-    const fb = { ...fromFeedback(null), votes: { [d.id]: { action: 'reject' as const, rev: d.rev }, gone: { action: 'reject' as const, rev: 'x' } } };
-    expect(openRejects(fb, list)).toBe(1);
-    expect(openRejects(fb, list.slice(1))).toBe(0);
+    const s = new Session('take', 'profile');
+    s.fb = { ...fromFeedback(null), votes: { [d.id]: { action: 'reject' as const, rev: d.rev }, gone: { action: 'reject' as const, rev: 'x' } } };
+    s.known = new Set(list.map((x) => x.id));
+    expect(s.toApply).toBe(1);
+    s.known = new Set(list.slice(1).map((x) => x.id));
+    expect(s.toApply).toBe(0);
   });
 
   it('of two removed lines at one cut, the one that was clicked is the current one', () => {

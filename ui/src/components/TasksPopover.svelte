@@ -2,6 +2,7 @@
   // Background tasks (the sidebar's foot, or Mod+9): a row for every run that is going, in any project, with its
   // phase, a thin bar for how far it is, the time it has taken and has left, and pause and cancel. Below them the
   // runs that ended in the last day, each with the way on to its review and its video.
+  import { needsServer } from '../lib/needsServer.svelte';
   import { onMount, untrack } from 'svelte';
   import { app } from '../lib/app.svelte';
   import { popIn, popOut } from '../lib/motion';
@@ -92,12 +93,12 @@
             <span class="meta">{confirming === t.id ? 'Cancel this run? The step it is on is lost.' : t.phase}</span>
           </button>
           {#if confirming === t.id}
-            <button class="btn sm danger" disabled={busy === t.id} onclick={() => control(t, 'cancel')}>Cancel run</button>
+            <button use:needsServer class="btn sm danger" disabled={busy === t.id} onclick={() => control(t, 'cancel')}>Cancel run</button>
             <button class="btn sm ghost" onclick={() => (confirming = null)}>Keep</button>
           {:else}
             <span class="time num">{taskTime(t.elapsed, t.time)}</span>
-            {#if app.caps.pause !== false}<button class="btn icon sm ghost" disabled={busy === t.id} aria-label="{t.state === 'paused' ? 'Resume' : 'Pause'} {t.name}" title={t.state === 'paused' ? 'Resume' : 'Pause'} onclick={() => control(t, t.state === 'paused' ? 'resume' : 'pause')}><Icon name={t.state === 'paused' ? 'play' : 'pause'} size={14} /></button>{/if}
-            <button class="btn icon sm ghost" aria-label="Cancel {t.name}" title="Cancel" onclick={() => (confirming = t.id)}><Icon name="x" size={14} /></button>
+            {#if app.caps.pause !== false}<button use:needsServer class="btn icon sm ghost" disabled={busy === t.id} aria-label="{t.state === 'paused' ? 'Resume' : 'Pause'} {t.name}" title={t.state === 'paused' ? 'Resume' : 'Pause'} onclick={() => control(t, t.state === 'paused' ? 'resume' : 'pause')}><Icon name={t.state === 'paused' ? 'play' : 'pause'} size={14} /></button>{/if}
+            <button use:needsServer class="btn icon sm ghost" aria-label="Cancel {t.name}" title="Cancel" onclick={() => (confirming = t.id)}><Icon name="x" size={14} /></button>
           {/if}
           <span class="bar" class:unknown={t.progress == null} role="progressbar" aria-label="Progress of {t.name}" aria-valuemin={0} aria-valuemax={100} aria-valuenow={t.progress == null ? undefined : Math.round(t.progress * 100)}><i style="width:{(t.progress ?? 0) * 100}%"></i></span>
         </li>

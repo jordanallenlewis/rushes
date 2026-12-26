@@ -7,7 +7,7 @@ import { MARKS, readySays, toCheck, WORDS } from '../../src/lib/standing';
 const sum = (more: Partial<RunSummary>): RunSummary => ({ kind: 'done', pill: { label: 'Ready', tone: 'success' }, headline: 'Finished', verdict: null, toCheck: [], eta: { text: '', finish: null }, warnings: 0, failure: null, finishing: false, needsYou: null, ...more });
 const at = (more: Partial<LineInput> = {}): LineInput => ({
   lostFor: null, back: false, waited: null, summary: sum({}), run: emptyRun(), progress: 0.4, time: 'about 1 min left', canPause: true, readOnly: false,
-  planning: null, unmade: 0, newVideo: null, pending: 0, remakes: null, after: false, behind: null, toCheck: [], onBoard: false, ...more,
+  planning: null, unmade: 0, newVideo: null, pending: 0, remakes: null, behind: null, toCheck: [], onBoard: false, ...more,
 });
 const says = (i: LineInput) => { const l = lineOf(i); return [l.text, l.more, l.acts.map((a) => a.label).join(' | ')]; };
 const running = sum({ kind: 'running', headline: 'Rendering the video' });

@@ -59,7 +59,7 @@ test('the profile editor sets reviewed keys on a copy (capability profile_keys, 
 test('run view connects to the event stream', async ({ page }) => {
   test.skip(!take, 'RUSHES_E2E_TAKE not set');
   await page.goto(`#/take/${take}/${profile}/run`);
-  await expect(page.getByRole('status')).toContainText(/Not started|Running|Paused|Done|Stopped|Failed|Waiting for you/);
+  await expect(page.locator('.run-line')).toContainText(/Not started|Building|Paused|Ready|Changed|Stopped|Failed|Waiting for you|Planning/);
   await page.locator('.phases button').first().click();
   await expect(page.locator('.run-view section .step').first()).toBeVisible();
 });
