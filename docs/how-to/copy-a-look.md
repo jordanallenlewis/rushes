@@ -42,11 +42,13 @@ Put the video in the session folder and ask for its look. The agent uses `rushes
 
 - Use a finished video with words on screen and at least four phrases, and a sharp copy in ordinary colours (SDR, not HDR). A small or blurry copy leads to more
   questions, also when Rushes finds no words in it.
-- **Scripts.** The reader was made with Latin letters. Captions in Arabic, Hebrew, Hindi, Thai, Chinese and Korean were tried as well, on
-  made clips. In every one tried, Rushes either found the captions or asked whether there are words; it did not say for sure that there
-  are none. In a very blurred copy, or where a single
-  short word is all there is, it may still say so, in any script. What it says about such letters is less reliable: their colour, weight and place can be wrong even without a question mark,
-  so look through these rows before you save. Other scripts were not tried.
+- **Scripts.** The reader was made with Latin letters. Captions in Arabic, Hebrew, Hindi, Thai, Chinese and Korean were tried as well,
+  on made clips: 26 for each script, in one font each. Rushes found the captions or asked whether there are words, and never said for
+  sure that there are none. Other scripts were not tried.
+  - It may still say so, in any script, in a very blurred copy, where one short word is all there is, where one line stands nearly the
+    whole time, or where captions in letters that join change only when the whole picture does.
+  - What it reads about these letters is less reliable. Their colour, weight and place can be wrong even without a question mark, so
+    look through these rows before you save.
 - The letters are matched to a free face that comes with Rushes: Inter, Instrument Serif, Anton or Abril Fatface.
 - What Rushes has no setting for yet, such as black bars, leaning letters or a box behind the word being said, is listed with what happens instead.
 - A video of over two minutes is read in pieces from start to end. An hour takes a minute or two on a computer with 4 cores.

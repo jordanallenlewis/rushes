@@ -13,6 +13,7 @@ import cv2
 import numpy as np
 import pytest
 
+from rushes.look import letters as L
 from rushes.look import passing, propose
 from rushes.look import read as R
 
@@ -107,15 +108,34 @@ def _drawn(tmp_path, spans: list[tuple[float, float]], seconds: float, cuts: boo
         {"spans": [(0, 2), (2, 4), (4, 6), (6, 8)], "seconds": 8, "cuts": True},  # they change with the picture
         {"spans": [(0.5, 9.5), (10, 19)], "seconds": 20},  # they stand long
         {"spans": [(0, 9)], "seconds": 10.5},  # one, there from the start
-        {"spans": [(0, 3), (3, 6)], "seconds": 6},  # one is there at the start, the other at the end
+        {"spans": [(5, 10)], "seconds": 10},  # one, there to the end
+        {"spans": [(0, 3), (3, 6)], "seconds": 6},  # they fill the video
         {"spans": [(0.5, 2), (2.5, 4), (4.5, 6), (6.5, 8)], "seconds": 9, "spots": [(300, 200), (700, 380), (250, 420), (600, 150)]},
     ],
-    ids=["on-cuts", "long", "from-the-start", "to-the-end", "single-words-in-many-places"],
+    ids=["on-cuts", "long", "from-the-start", "to-the-end", "all-of-it", "single-words-in-many-places"],
 )  # fmt: skip
 def test_however_words_come_and_go_no_words_is_not_sure(how, tmp_path):
     """What an independent check found: each of these was still "No words are on screen", 100 % sure."""
     kind = _drawn(tmp_path, **how)
-    assert kind["value"] != "none" or kind["sure"] < R.SURE, kind
+    assert kind["value"] != "none" or (kind["sure"] < R.SURE and kind["at"]), kind
+
+
+def test_captions_that_change_with_the_picture_leave_poor_rows():
+    """Where all of the picture changes with them, no thing in it comes or goes: the rows that were no writing are all there is."""
+
+    def track(t0: float, t1: float, x: int, n: int, base: int = 460) -> R.Track:
+        shapes = [
+            L.Letter(x + 30 * k, base - 26 - 14 * (k % 2), 12, 26 + 14 * (k % 2), np.ones((40, 12), bool), (250.0,) * 3)
+            for k in range(n)
+        ]
+        return R.Track([(t0, L.Row(shapes, True)), (t1, L.Row(shapes, True))])
+
+    on = [track(0, 1.8, 400, 4), track(2, 3.8, 340, 6), track(4, 5.8, 370, 5)]
+    assert all(0.3 <= L.worth(k.row) < R.WORDS for k in on)
+    assert R._on_one_line(on) and R._on_one_line(on)[0] == 0.9
+    same = [track(2 * k, 2 * k + 1.8, 400, 4) for k in range(3)]
+    away = [track(2 * k, 2 * k + 1.8, 400 - 20 * k, 4 + k, 460 - 60 * k) for k in range(3)]
+    assert R._on_one_line(same) == [] and R._on_one_line(away) == []  # one shape that comes back; rows here and there
 
 
 @pytest.mark.parametrize("ground", ["#808080", "soft", "busy", "cuts", "rocket-frost.webm", "weld-90.webm"])

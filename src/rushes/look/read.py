@@ -696,14 +696,14 @@ def _rows_in(pics: Iterator[np.ndarray], pool: ThreadPoolExecutor) -> Iterator[t
         yield pic, rows.result()
 
 
-def _on_one_line(tracks: list[Track]) -> bool:
-    """Whether rows that were not taken for writing follow each other on one line, in one colour and of one height, each from
-    another place to another: letters that join make poor rows, and captions that change with the picture leave no other trace."""
-    rows = [(k, k.row, _ink(k)) for k in tracks if L.worth(k.row) >= 0.8 and k.t1 - k.t0 >= 0.4]
+def _on_one_line(tracks: list[Track]) -> list[float]:
+    """The times at which rows that were not taken for writing follow each other on one line, in one colour and of one height, each
+    as wide as itself: letters that join make poor rows, and captions that change with the picture leave no other trace."""
+    rows = [(k, k.row, _ink(k)) for k in tracks if L.worth(k.row) >= 0.3 and k.t1 - k.t0 >= 0.4]
     for _, r, ink in rows:
         on = sorted(
             (
-                (k.t0, k.t1, round(o.x0 / r.cap), round(o.x1 / r.cap))
+                (k.t0, k.t1, L.worth(o), (round(o.x0 / r.cap), round(o.x1 / r.cap)))
                 for k, o, c in rows
                 if abs(o.base - r.base) <= 0.3 * r.cap
                 and 0.62 <= o.cap / r.cap <= 1.6
@@ -712,15 +712,16 @@ def _on_one_line(tracks: list[Track]) -> bool:
             ),
             key=lambda x: x[1],
         )
-        for lasts, need in ((0.4, 3), (1.2, 2)):
-            end, places = -1.0, []
-            for t0, t1, x0, x1 in on:
-                if t1 - t0 >= lasts and t0 >= end:
+        for lasts, need, least in ((0.4, 3, 0.8), (1.2, 2, 0.8), (1.6, 2, 0.3)):  # poor rows have to stand longer
+            end, places, times = -1.0, [], []
+            for t0, t1, worth, place in on:
+                if t1 - t0 >= lasts and t0 >= end and worth >= least:
                     end = t1
-                    places.append((x0, x1))
+                    places.append(place)
+                    times.append((t0 + t1) / 2)
             if len(places) >= need and len(set(places)) >= need:
-                return True
-    return False
+                return times
+    return []
 
 
 def _nothing(out: dict, tracks: list[Track], sharp: list[float], v: Video, left_out: list[L.Row] | None = None) -> None:
@@ -735,13 +736,11 @@ def _nothing(out: dict, tracks: list[Track], sharp: list[float], v: Video, left_
         sure, seen = min(sure, 0.6), "a long line stands there all the time and was taken for a sign"
     # rows of a few letters that come and go on one line: perhaps words the reader could not make out
     some = [k for k in tracks if L.worth(k.row) >= 1.5 and k.t1 - k.t0 < 5]
-    turns = max(
-        (len({round(o.row.x0 / o.row.cap) for o in some if abs(o.row.base - k.row.base) <= 0.3 * k.row.cap}) for k in some),
-        default=0,
-    )
-    if turns >= 3 or _on_one_line(tracks):
+    near = ([o for o in some if abs(o.row.base - k.row.base) <= 0.3 * k.row.cap] for k in some)
+    turns = max(({round(o.row.x0 / o.row.cap): (o.t0 + o.t1) / 2 for o in on} for on in near), key=len, default={})
+    if at := sorted(turns.values()) if len(turns) >= 3 else _on_one_line(tracks):
         sure, seen = min(sure, 0.55), "something on one line could be words"
-    _put(out, "text.kind", "none", sure, [], seen)
+    _put(out, "text.kind", "none", sure, at, seen)
 
 
 # how thick strokes have to be, in widths of their own edge, to be half and fully sure of a value
