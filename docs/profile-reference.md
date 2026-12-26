@@ -1,5 +1,7 @@
 # Style reference
 
+<a id="profile-reference"></a>
+
 Generated from `src/rushes/schema.py` by `rushes style schema --markdown`. Do not edit by hand.
 
 Every key below can be set in any style; unset keys inherit from the style named in `extends`, and finally from the

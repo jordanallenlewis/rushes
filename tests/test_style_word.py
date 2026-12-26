@@ -382,6 +382,30 @@ def test_a_shortened_option_means_what_it_meant():
         p.parse_args(["style", "list", "--style", "x"])
 
 
+@pytest.mark.parametrize(
+    "option", ["--profile", "--prof", "--style", "--sty", "--profile=vlog", "--style-path", "--profile-path"]
+)
+def test_a_brand_folder_takes_no_style(mine, capsys, option):
+    """There is nothing it could mean, so it is an error, as it was, and is not taken for --profile-path and left out."""
+    (mine / "kit").mkdir()
+    (mine / "kit/colors.json").write_text('{"accent": "#ff8800"}', encoding="utf-8")
+    try:
+        code = main(["style", "import", "kit", "--out", "o", option, *([] if "=" in option else ["vlog"])])
+    except SystemExit as e:
+        code = e.code
+    assert code == 2 and not (mine / "o").exists(), capsys.readouterr()
+
+
+def test_no_command_takes_the_whole_name_of_an_option_for_another():
+    p = build_parser()
+    for name in ("--style", "--profile", "--prof", "--sty"):
+        with pytest.raises((SystemExit, RushesError)):
+            p.parse_args(["style", "show", "vlog", name, "x"])
+    # as before there was `rushes style`: the old command read it as short for --profile-path
+    assert p.parse_args(["profile", "show", "vlog", "--profile", "x"]).profile_path == ["x"]
+    assert p.parse_args(["style", "show", "vlog", "--style-p", "x"]).profile_path == ["x"]
+
+
 def test_a_style_action_shows_only_its_own_options(capsys):
     with pytest.raises(SystemExit):
         main(["style", "notes", "--help"])
@@ -400,11 +424,68 @@ def mine(tmp_path, monkeypatch, capsys):
     return tmp_path
 
 
-def test_a_style_is_exported_under_the_new_ending_by_both_commands(mine, capsys):
+@pytest.mark.parametrize(("word", "ending"), [("style", ".rushes-style.toml"), ("profile", ".rushes-profile.toml")])
+def test_each_command_exports_the_ending_its_scripts_look_for(mine, capsys, word, ending):
+    code, env = call(capsys, word, "export", "my-show")
+    assert code == 0 and Path(env["data"]["path"]).name == f"my-show{ending}", env
+    assert [f.name for f in mine.glob("*.rushes-*")] == [f"my-show{ending}"]
+    assert call(capsys, "style", "import", env["data"]["path"], "--dir", str(mine / "got"))[0] == 0
+    code, env = call(capsys, word, "export", "my-show", "-o", "given.rushes-style.toml")
+    assert code == 0 and Path(env["data"]["path"]).name == "given.rushes-style.toml", env  # a name that was given counts
+
+
+def test_the_files_of_both_commands_lie_beside_each_other(mine, capsys):
+    """They share one lock: a second export of the same settings replaces nothing, so it needs no --yes."""
+    assert call(capsys, "style", "export", "my-show")[0] == call(capsys, "profile", "export", "my-show")[0] == 0
+    a, b = ((mine / f"my-show.rushes-{x}.toml").read_bytes() for x in ("style", "profile"))
+    assert a == b
+    assert call(capsys, "profile", "export", "my-show")[0] == 2  # but its own file is never replaced unasked
+
+
+@pytest.mark.parametrize("first", ["style", "profile"])
+@pytest.mark.parametrize("then", [["style"], ["profile"], ["style", "-o", "my-show.toml"]])
+def test_no_export_leaves_a_file_with_old_settings_beside_a_new_lock(mine, capsys, first, then):
+    assert call(capsys, first, "export", "my-show")[0] == 0
+    before = {f.name: f.read_bytes() for f in mine.iterdir() if f.is_file()}
+    source = mine / "profiles/my-show.toml"
+    source.write_text(source.read_text(encoding="utf-8").replace("0.5", "0.7"), encoding="utf-8")
+    word, *rest = then
+    code, env = call(capsys, word, "export", "my-show", *rest)
+    assert code == 2 and f"my-show.rushes-{first}.toml" in env["error"]["message"], env  # says what --yes replaces
+    assert before == {f.name: f.read_bytes() for f in mine.iterdir() if f.is_file()}
+    code, env = call(capsys, word, "export", "my-show", *rest, "--yes")
+    assert code == 0, env
+    files = [mine / f"my-show.rushes-{first}.toml", Path(env["data"]["path"])]
+    also = [str(files[0].resolve())] if files[0].name != files[1].name else []
+    assert env["data"]["also_replaced"] == also
+    for i, f in enumerate(files):
+        code, env = call(capsys, "style", "import", str(f), "--dir", str(mine / f"got{i}"))
+        assert code == 0 and env["data"]["lock"], env
+        assert profiles.load(env["data"]["file"]).get("cut.max_pause") == 0.7
+
+
+def test_a_link_to_the_exported_file_stays_a_link(mine, capsys):
+    assert call(capsys, "style", "export", "my-show")[0] == 0
+    link = mine / "my-show.rushes-profile.toml"
+    try:
+        link.symlink_to("my-show.rushes-style.toml")
+    except OSError:
+        pytest.skip("no links here")
+    (mine / "profiles/my-show.toml").write_text('extends = "talking-head"\n[cut]\nmax_pause = 0.7\n', encoding="utf-8")
+    code, env = call(capsys, "style", "export", "my-show", "--yes")
+    assert code == 0 and link.is_symlink() and env["data"]["also_replaced"] == [], env
+
+
+def test_the_export_says_what_an_older_rushes_can_open(mine, capsys):
+    assert main(["style", "export", "my-show"]) == 0
+    text = capsys.readouterr().out
+    assert "0.4.0b2" in text and "rushes profile export" in text
+    assert main(["profile", "export", "my-show"]) == 0
+    assert "do not know" not in capsys.readouterr().out
     for word in ("style", "profile"):
-        code, env = call(capsys, word, "export", "my-show", "--yes")
-        assert code == 0 and Path(env["data"]["path"]).name == "my-show.rushes-style.toml", env
-    assert not list(mine.glob("*.rushes-profile.toml"))
+        with pytest.raises(SystemExit):
+            main([word, "export", "--help"])
+        assert f"<name>.rushes-{word}.toml" in "".join(capsys.readouterr().out.split())
 
 
 @pytest.mark.parametrize("word", ["style", "profile"])

@@ -3050,6 +3050,8 @@ def reference_markdown(ports: list[Port] | None = None) -> str:
     lines = [
         "# Style reference",
         "",
+        '<a id="profile-reference"></a>',  # style_word: the old name, for links
+        "",
         "Generated from `src/rushes/schema.py` by `rushes style schema --markdown`. Do not edit by hand.",
         "",
         "Every key below can be set in any style; unset keys inherit from the style named in `extends`, and finally from the",

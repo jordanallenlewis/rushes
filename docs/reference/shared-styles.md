@@ -19,7 +19,7 @@ rushes style import my-show.rushes-style.toml     # checks both files, then writ
 | Flag | Command | What it does |
 |---|---|---|
 | `-o FILE` | export | The file to write. The lock goes beside it |
-| `--yes` | export, import | Replace files that exist. Import keeps the old style in its [history](../profiles.md#history-export-and-import) |
+| `--yes` | export, import | Replace files that exist. Export then also renews a file of the same name with the other ending, because both share one lock. Import keeps the old style in its [history](../profiles.md#history-export-and-import) |
 | `--lock FILE` | import | The lock, when it is not beside the file under its usual name |
 | `--keep made` | import | Write out every setting as it was made, the ones the author left alone in a table of their own (`[share.made]`). Later versions of Rushes do not change the look (default). What you write above that table wins |
 | `--keep today` | import | Settings the file does not name follow the installed Rushes, now and after each update |
@@ -35,8 +35,9 @@ Windows (`con`, `aux`, `lpt1`); or that is not made of plain letters, digits, da
 Import never replaces a style without asking. It names the settings of yours that would go, such as your own privacy
 words, because no style can bring them back. `--yes` is your answer in advance.
 
-The betas 0.4.0b2 and older know only the old ending. For one of them, rename the file to end in the old `.rushes-profile.toml`
-and import it with the old name of `rushes style`, `rushes profile import`.
+The betas 0.4.0b2 and older know only the old ending. For one of them, export with the old name of `rushes style`:
+`rushes profile export my-show` writes a file with the old ending, `my-show.rushes-profile.toml`. There,
+`rushes profile import my-show.rushes-profile.toml` opens it, with the old name of `rushes style` too.
 
 The rules hold without an import too: a file whose name ends in `.rushes-style.toml` (or in the old `.rushes-profile.toml`) is checked the same way when you
 use it directly, and Rushes does not edit it.

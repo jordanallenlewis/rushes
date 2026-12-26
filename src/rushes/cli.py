@@ -887,28 +887,54 @@ def _style_name(file: Path) -> str:
 
 
 def _profile_export(args: argparse.Namespace, prof) -> int:  # noqa: ANN001 - rushes.profiles.Profile
-    """``rushes profile export``: the shared file and its lock, and what stays on this computer."""
+    """``rushes style export``: the shared file and its lock, and what stays on this computer."""
+    from . import profiles as P  # noqa: PLC0415
     from . import share  # noqa: PLC0415
     from .cache import atomic_write  # noqa: PLC0415
 
     made = share.export(prof)
-    out = Path(args.output or f"{made.slug}{share.SUFFIX}")
-    lock = out.with_name(share.lock_name(_style_name(out), made.shared.share["version"]))
-    if there := [f for f in (out, lock) if f.exists()]:
-        if not args.yes:
-            raise RushesError("usage", f"{there[0]} exists", fix="pick another -o file, or add --yes to replace it")
-    for f, text in ((lock, made.lock), (out, made.shared.text())):
+    # `rushes profile export` writes the ending it always wrote: a script goes on with that file
+    out = Path(args.output or f"{made.slug}{P.OLD_SHARED_SUFFIX if args.cmd == 'profile' else P.SHARED_SUFFIX}")
+    name = _style_name(out)
+    lock = out.with_name(share.lock_name(name, made.shared.share["version"]))
+    # the same bytes on every system: the lock is checked by its hash
+    texts = {lock: made.lock.encode(), out: made.shared.text().encode()}
+
+    def differs(f: Path, text: bytes) -> bool:
+        return f.exists() and not (f.is_file() and f.read_bytes() == text)
+
+    # files with the other ending belong to the same lock: with a new lock they would hold old settings nobody can import
+    twins = [f for f in (out.with_name(name + ending) for ending in P.SHARED_SUFFIXES) if f != out]
+    there = [out] if out.exists() else []
+    there += [f for f in (lock, *twins) if differs(f, texts.get(f, texts[out]))]
+    if there and not args.yes:
+        said = " and ".join(str(f) for f in there)
+        raise RushesError(
+            "usage",
+            f"{said} {'exists' if len(there) == 1 else 'exist'}",
+            fix=f"pick another -o file, or add --yes to replace {'it' if len(there) == 1 else 'them'}",
+        )
+    for f, text in texts.items():
         with atomic_write(f) as tmp:
-            Path(tmp).write_bytes(text.encode())  # the lock is checked by its hash: the same bytes on every system
+            Path(tmp).write_bytes(text)
+    also = [f for f in twins if differs(f, texts[out])]  # asked again: one that is a link to the file is new already
+    for f in also:
+        with atomic_write(f) as tmp:
+            Path(tmp).write_bytes(texts[out])
     d = {
         "path": str(out.resolve()),
         "profile": prof.name,
         "lock": str(lock.resolve()),
+        "also_replaced": [str(f.resolve()) for f in also],
         "needs": share.NEEDS,
         "left_out": [{"key": x.key, "class": x.cls, "why": x.why} for x in made.left_out],
     }
     lines = [f"exported {prof.name} to {out}", f"its lock is {lock}: send both", f"needs Rushes {share.NEEDS} or newer"]
-    words = _style_name(out).replace("-", " ").replace("_", " ").replace(".", " ")
+    lines += [f"replaced {f} too: it belongs to the same lock" for f in also]
+    if out.name.endswith(P.SHARED_SUFFIX):
+        old = "rushes profile"  # style_word: the old name, the only one a beta knows
+        lines += [f"Rushes 0.4.0b2 and older do not know this ending: for them use {old} export, and there {old} import"]
+    words = name.replace("-", " ").replace("_", " ").replace(".", " ")
     if (share.text_problem(words, share.local_names()) or ("",))[0] == "name":
         lines += [f"{out.name} holds the name of this computer or of its user: rename both files if that is private"]
     lines += ["not in the file:"] if made.left_out else []
@@ -2971,9 +2997,12 @@ class _Parser(argparse.ArgumentParser):
     def _get_option_tuples(self, option_string: str) -> list:
         """A shortened option means what it meant before there was ``--style``: ``--s`` for ``--set``, for example."""
         found = super()._get_option_tuples(option_string)  # type: ignore[misc]
+        typed = option_string.partition("=")[0]
+        # where there is no such option it is wrong, never short for --style-path
+        if self.prog != "rushes profile":  # style_word: the old name
+            missing = [n for n in ("--style", "--profile") if n.startswith(typed) and n not in self._option_string_actions]
+            found = [x for x in found if not (missing and x[0].dest == "profile_path")]
         old = [x for x in found if not (x[0].dest in ("profile", "profile_path") and x[1].startswith("--style"))]
-        if option_string.partition("=")[0] == "--style":  # a whole name, never short for --style-path
-            return []
         return old if len(found) > 1 and old else found
 
     def error(self, message: str) -> None:  # type: ignore[override]
@@ -3008,8 +3037,8 @@ class _StyleParsers:
         self.old, self.actions = old, actions
         self.parsers = [old, *actions.values()]
 
-    def add_argument(self, *names: str, of: str = "", **kw: Any) -> None:
-        self.old.add_argument(*names, **kw)
+    def add_argument(self, *names: str, of: str = "", old_help: str = "", **kw: Any) -> None:
+        self.old.add_argument(*names, **kw | ({"help": old_help} if old_help else {}))
         said = self._said(kw.get("help") or "")
         for action, p in self.actions.items():
             if action in of.split() if of else not said or action in said:
@@ -3082,7 +3111,13 @@ def cmd_style_import(args: argparse.Namespace) -> int:
     file = path.is_file() or (path.suffix == ".toml" and not path.is_dir())
     wrong = {"--name": args.new_name, "--extends": args.extends, "--out": args.out, "--force": args.force}
     if not file:
-        wrong = {"--dir": args.dir, "--lock": args.lock, "--yes": args.yes, "--keep": args.keep != "made"}
+        wrong = {
+            "--style-path": args.profile_path,
+            "--dir": args.dir,
+            "--lock": args.lock,
+            "--yes": args.yes,
+            "--keep": args.keep != "made",
+        }
     if given := [k for k, v in wrong.items() if v]:
         raise RushesError(
             "usage",
@@ -3290,7 +3325,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="new: destination folder (default ./profiles, with --ask the folder of your styles); "
         "import: destination folder (default: the folder of your styles)",
     )
-    p.add_argument("-o", "--output", help="export: the file to write (default <name>.rushes-style.toml)")
+    p.add_argument(
+        "-o",
+        "--output",
+        help="export: the file to write (default <name>.rushes-style.toml)",
+        old_help="export: the file to write (default <name>.rushes-profile.toml)",  # style_word: the old name
+    )
     p.add_argument(
         "--yes",
         action="store_true",

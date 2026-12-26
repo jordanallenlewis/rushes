@@ -9,7 +9,7 @@ never code.
 
 Styles used to be called profiles, and what you have keeps working. `rushes style ...`, `--style` and `--style-path`
 are the commands of today. The old names of them, `rushes profile ...`, `--profile` and `--profile-path`, still work.
-Files that end in the old `.rushes-profile.toml` open as before, and the files and
+Files that end in the old `.rushes-profile.toml` open as before, and `rushes profile export` still writes them. The files and
 folders you have stay where they are (`~/.config/rushes/profiles`). Setting names and JSON fields have not changed.
 
 ## Layering
@@ -90,7 +90,8 @@ rushes style restore my-show@2                 # put it back (the current file i
 
 `rushes style export my-show [-o my-show.rushes-style.toml]` writes a style to share: your own layers merged over
 the built-in style they extend (`extends = "builtin:talking-head"`), and beside it a lock file that keeps the look the
-same when a later Rushes changes its built-in styles. Send both.
+same when a later Rushes changes its built-in styles. Send both. `--yes` replaces files that are there, also one of the
+same name with the old ending `.rushes-profile.toml`: both endings share one lock.
 `rushes style import my-show.rushes-style.toml [--dir DIR]` checks them, shows the diff against a style of the
 same name and asks before replacing it (`--yes` replaces without asking; the replaced file goes into the history).
 
