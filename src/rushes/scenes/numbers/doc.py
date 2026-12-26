@@ -4,6 +4,7 @@ on which word. No value is ever written in it: a row is named, and its figure is
 `problems` says in plain words what is wrong; `resolve` reads the rows it names from the table for the drawing.
 
 Invariants:
+- An average covers the whole stretch it names. Test: tests/test_numbers_doc.py::test_an_average_never_loses_rows_outside_the_picture
 - A unit is only written beside the column it belongs to. Test: tests/test_numbers_doc.py::test_a_unit_belongs_to_its_column
 - A number in a title, a note or a label is in the file or was said. Test: tests/test_numbers_doc.py::test_no_number_of_its_own
 - A file that is not the one the document was made for is refused. Test: tests/test_numbers_doc.py::test_a_changed_file_is_refused
@@ -652,12 +653,13 @@ def same(table: Table, row: int, column: str, x: Any) -> bool:
 def figures(text: str) -> list[set[float]]:
     """The numbers written in a text, each with all it can mean (1,234 can be two things, 1,5 only one); the 2 of CO2 is
     part of a name."""
+    text = re.sub(r"(?<=\d)(?:[-–]|\s+[-–]\s+)(?=\d)", " ", text)
     out = []
-    for found in re.findall(r"(?<![^\W\d_])\d[\d.,]*", text):
+    for found in re.findall(r"(?<![^\W\d_])(?:(?<!\d)[+−–-]\s*[$£€¥₹]?\s*)?(?:\d[\d.,]*|[.,]\d+)(?:[Ee][+-]?\d{1,3})?", text):
         if c := cell(found.rstrip(".,")):
             out.append({float(c.point), float(c.comma)})
         else:
-            out += [{float(v)} for v in re.findall(r"\d+", found)]
+            out += [{float(v)} for v in re.findall(r"[-+]?\d+", found.replace("−", "-"))]
     return out
 
 
@@ -666,12 +668,17 @@ def _all(texts: Iterable[str]) -> set[float]:
 
 
 def spoken(words: Sequence[Y.Word]) -> set[float]:
-    out = _all(w.text for w in words)
-    for i in range(len(words)):
+    out: set[float] = set()
+    for i, w in enumerate(words):
+        a = Y.amount(words, i)
+        if a and a.below:
+            out |= {-a.value, -a.size}
+            continue
+        out |= _all([w.text])
         if year := Y._year(words, i):  # noqa: SLF001
             out.add(float(year.value))
-        if a := Y.amount(words, i):
-            out |= {float(a.value), float(a.size)}
+        if a:
+            out |= {a.value, a.size}
     return out
 
 
@@ -680,7 +687,7 @@ def in_file(table: Table, columns: Iterable[str]) -> set[float]:
     out: set[float] = set()
     for c in columns:
         col = table.column(c)
-        out |= {abs(v) for v in col.values if v is not None}
+        out |= {v for v in col.values if v is not None}
         if col.kind != "number":
             out |= _all(col.names) | _all(table.text(r, c) for r in range(len(table.rows)))
     return out
@@ -766,14 +773,36 @@ def problems(doc: Any, table: Table | None, words: Sequence[Y.Word] = ()) -> lis
         | in_file(table, {x, *y, *([doc["name"]] if "name" in doc else [])})
     )
     texts = [
-        ("title", doc["title"]),
-        ("note", doc.get("note", "")),
-        *(("label", m.get("label", "")) for m in [*doc.get("marks", []), *doc.get("groups", [])]),
+        ("title", doc["title"], None),
+        ("note", doc.get("note", ""), None),
+        *(("label", m.get("label", ""), m.get("k")) for m in [*s.marks, *s.groups]),
     ]
-    for name, text in texts:
-        if strange := [v for v in figures(text) if not v & known]:
+    for name, text, k in texts:
+        amounts = figures(text)
+        if strange := [v for v in amounts if not v & known]:
             found.append(f"the {name} says {min(strange[0]):g}, which is neither in the file nor said here")
+        elif amounts and (why := _wrong_row(s, amounts, k)):
+            found.append(f"the {name} {why}")
     return found[:8]
+
+
+def _wrong_row(s: Series, amounts: list[set[float]], k: int | None) -> str:
+    """A figure beside one row cannot come from another row."""
+    if k is None:
+        if len(amounts) != 2 or s.table.kind(s.x) != "number":
+            return ""
+        named = [(i, v) for i, r in enumerate(s.rows) for v in amounts if s.table.number(r, s.x) in v]
+        if len(named) != 1:
+            return ""
+        ((k, label),) = named
+        amounts = [v for v in amounts if v != label]
+    actual = {s.value(k, c) for c in s.y}
+    for choices in amounts:
+        if choices & actual or s.table.number(s.rows[k], s.x) in choices:
+            continue
+        if any(-v in actual for v in choices) or any(choices.intersection(s.table.column(c).values) for c in s.y):
+            return f"gives the wrong value for {s.names[k]}"
+    return ""
 
 
 def _side_or_unit(table: Table, c: str) -> str:
@@ -925,6 +954,8 @@ def resolve(doc: dict, table: Table) -> Series:
         s.marks.append({**m, "k": there[0]})
     for g in doc.get("groups", []):
         a, b = called_so(g["from"], "groups")[0], called_so(g["to"], "groups")[-1]
+        if a < first or b > last:
+            raise ValueError(f"the average from {g['from']} to {g['to']} includes rows outside the picture")
         mine = [n for n, k in enumerate(kept) if a <= k <= b and s.value(n) is not None]
         if not mine:
             raise ValueError(f"groups: there is no value from {g['from']} to {g['to']}")

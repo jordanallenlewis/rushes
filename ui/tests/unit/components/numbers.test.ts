@@ -120,6 +120,32 @@ describe('numbers on a part', () => {
     await waitFor(() => expect(asked).toHaveLength(3), { timeout: 2000 });
     expect(asked[2].data).not.toHaveProperty('start');
   });
+  it('keeps a paste in the open dialog until Show it', async () => {
+    const pasted = { text: 'hour,metres,notes\n1,5,private\n2,4,internal' };
+    const { asked, sent } = open(false, () => ({ file: table.file, tables: [table], entry: ENTRY, row, scene: { score } }), '', []);
+    await fireEvent.click(screen.getByText('Show numbers here'));
+    await fireEvent.click(screen.getByText('Paste'));
+    await fireEvent.input(screen.getByLabelText('Paste a table'), { target: { value: pasted.text } });
+    await fireEvent.click(screen.getByText('Use this table'));
+    await fireEvent.input(await screen.findByLabelText('What should it show?'), { target: { value: 'bars, source Harbour' } });
+    await fireEvent.click(screen.getByText('Make the picture'));
+    await screen.findByLabelText('The picture as it will play');
+    expect(asked[1]).toMatchObject({ table: pasted, file: table.file });
+    expect(sent).toEqual([]);
+    await fireEvent.click(screen.getByText('Show it'));
+    expect(sent[0]).toMatchObject({ table: pasted, set: [{ entry: ENTRY, to: row }] });
+  });
+  it('sends the table beside the edit and keeps it out of the history', async () => {
+    const storyboardEdit = vi.fn(async (_t, _p, operations, _seen, _table) => ({ operations, total: operations.length }));
+    const b = new BoardSession({ storyboardEdit } as never, 'take', 'profile');
+    b.answer = { state: 'ready', rev: 'version', log: { start: {}, operations: [] } } as unknown as BoardAnswer;
+    const paste = { text: 'hour,metres,notes\n1,5,private\n2,4,internal' };
+    b.edit('High water', { [ENTRY]: row }, undefined, paste);
+    await b.sent;
+    expect(storyboardEdit.mock.calls[0][4]).toEqual(paste);
+    expect(b.operations).toHaveLength(2);
+    expect(JSON.stringify(b.operations)).not.toContain('private');
+  });
   it('sends a file as it is, whatever its letters', async () => {
     const { asked } = open(false, () => ({ tables: [table], file: 'tide.csv' }));
     await fireEvent.click(screen.getByText('Show numbers here'));

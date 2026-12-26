@@ -4,6 +4,7 @@ Making a storyboard is one child process (``rushes storyboard make``), because i
 edit never starts one: it is checked against the board and appended to the take's edit log inside this process.
 
 Invariants:
+- A new table is saved only with its picture. Test: tests/test_numbers_storyboard.py::test_a_table_is_private_until_show_it
 - An edit that is refused leaves the log as it was, byte for byte. Test: tests/test_serve_storyboard.py::test_a_refused_edit_changes_nothing
 - An edit is accepted while a run holds the take and its edits.json. Test: tests/test_serve_storyboard.py::test_an_edit_during_a_run_is_accepted
 - Every version of the proposal a page was given is kept, so an edit always finds the parts it was made on. Test: tests/test_serve_storyboard.py::test_a_better_version_never_moves_what_was_edited
@@ -12,6 +13,7 @@ Invariants:
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
@@ -20,6 +22,8 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -28,6 +32,7 @@ from .. import edit_log, hearing, origin, procs
 from ..cache import atomic_write, read_text_shared, rush_hashes
 from ..contract import RushesError
 from ..decision_id import rev_of
+from ..scenes.numbers import T
 from ..storyboard import approve, drawn, edits, films, large_type, numbers, offers, read, strategy
 from ..util import jsonable, log, now
 from . import guard
@@ -362,7 +367,9 @@ def playable(boards: Boards, take: Path, run: Path, prof: str) -> Any:
     return check
 
 
-def edit(boards: Boards, take: Path, run: Path, prof: str, body: dict) -> dict:
+def edit(
+    boards: Boards, take: Path, run: Path, prof: str, body: dict, dirs: list[str] | None = None, profile: Any = None
+) -> dict:
     """Append the page's operations, all or none. The answer holds every operation the page does not know yet."""
     given, seen = body.get("operations"), body.get("seen", 0)
     if not isinstance(given, list) or not 1 <= len(given) <= OPS_MOST or not isinstance(seen, int) or seen < 0:
@@ -375,7 +382,8 @@ def edit(boards: Boards, take: Path, run: Path, prof: str, body: dict) -> dict:
         if got is None:
             raise RushesError("usage", "There is no storyboard here yet.", fix="Make the storyboard first.")
         doc, rev, _ = got
-        said = boards.said(take, doc, rev, boards.files(take, prof))
+        files = boards.files(take, prof)
+        said = boards.said(take, doc, rev, files)
         by_op = {r["op"]: r for r in history["operations"]}
         for row in rows:
             edits.check(doc, said, row)
@@ -389,17 +397,58 @@ def edit(boards: Boards, take: Path, run: Path, prof: str, body: dict) -> dict:
                     raise RushesError("usage", "This version of the storyboard is not kept any more.", fix="Reload the page.")
         edits.check_result(doc, said, entries)
 
-    _, history, _ = edit_log.write(take, rows, check)
+        changed = {c["entry"] for row in rows for c in row.get("set", []) if c["entry"].startswith("scenes/") and "to" in c}
+        if changed:
+            p = profile or _profile(prof, dirs or [])
+            kept = {r["id"] for r in edits.resolve(doc, said, entries)["parts"] if r["keep"]}
+            for beat in doc["beats"] + doc["left_out"]:
+                if beat["id"] not in kept:
+                    continue
+                for entry, _ in numbers.of_part(entries, beat):
+                    if entry in changed:
+                        numbers.drawn(take, doc, said, entries, entry, p, _first(doc, files), _captions_on(prof, [], p))
+        if table:
+            charts = [entries[key]["scene"]["data"] for key in changed if key in entries]
+            if not any(d["file"] == table.name and d.get("sha256") == table.sha256 for d in charts):
+                raise RushesError("usage", "The table does not match the picture you saw.", fix="Look at the picture again.")
+            T.keep(take, table.name, T.contents(take, table.name))
+
+    with _table(take, body.get("table")) as table:
+        _, history, _ = edit_log.write(take, rows, check)
     return {"operations": history["operations"][seen:], "total": len(history["operations"])}
 
 
-def try_numbers(take: Path, run: Path, prof: str, body: dict, dirs: list[str]) -> dict:
-    """What showing numbers on a part would look like: the row to save as an edit and the scene to play. Nothing is
-    written but a new table (``table``: {text} of a pasted one, or {name, base64}: a file as it is), which goes into the take's
-    ``data`` folder."""
-    import base64  # noqa: PLC0415
+@contextmanager
+def _table(take: Path, new: Any) -> Iterator[T.Table | None]:
+    if new is None:
+        yield None
+        return
+    if (
+        not isinstance(new, dict)
+        or set(new) - {"name", "text", "base64"}
+        or not all(isinstance(v, str) for v in new.values())
+        or ("text" in new) == ("base64" in new)
+    ):
+        raise RushesError("usage", "This is not a table.", fix="Choose a file or paste a table.")
+    name = new.get("name", "")
+    try:
+        if "base64" in new:
+            raw = base64.b64decode(new["base64"], validate=True)
+        elif name:
+            raw = new["text"].encode("utf-8")
+        else:
+            name, raw = T.paste(new["text"])
+    except ValueError:
+        raise RushesError("usage", "This is not a table.", fix="Choose a file or paste a table.") from None
+    try:
+        with T.preview(take, name, raw) as table:
+            yield table
+    except T.BadTable as e:
+        raise RushesError("usage", f"{e}.", fix="Choose another file, or correct this one.") from None
 
-    from ..scenes.numbers import T  # noqa: PLC0415
+
+def try_numbers(take: Path, run: Path, prof: str, body: dict, dirs: list[str]) -> dict:
+    """What a picture would look like. A new table travels with each try and is saved only with the edit."""
     from ..storyboard import steer  # noqa: PLC0415
 
     known = {"profile", "part", "file", "text", "data", "word", "until", "table", "entry", "decimal", "letters"}
@@ -412,35 +461,20 @@ def try_numbers(take: Path, run: Path, prof: str, body: dict, dirs: list[str]) -
     except UnicodeEncodeError:  # half of a letter, which no file can hold
         raise RushesError("usage", "There is a damaged letter in this text.", fix="Type it again.") from None
     out: dict[str, Any] = {}
-    if (new := body.get("table")) is not None:
-        if (
-            not isinstance(new, dict)
-            or set(new) - {"name", "text", "base64"}
-            or not all(isinstance(v, str) for v in new.values())
-            or ("text" in new) == ("base64" in new)
-        ):
-            raise RushesError("usage", "This is not a table.", fix='{"table": {"name": "a.csv", "text": "..."}}')
-        try:
-            if "base64" in new:  # which letters it is written in is for the reader to say, not for the browser
-                kept = T.keep(take, new.get("name", ""), base64.b64decode(new["base64"], validate=True))
-            else:
-                kept = T.keep(take, new["name"], new["text"].encode("utf-8")) if new.get("name") else T.pasted(take, new["text"])
-        except T.BadTable as e:
-            raise RushesError("usage", f"{e}.", fix="Choose another file, or correct this one.") from None
-        except ValueError:  # no base64
-            raise RushesError("usage", "This is not a table.", fix="Reload the page and try again.") from None
-        out["file"] = kept.name
-    if "part" in body and ("text" in body or "data" in body):
-        p = _profile(prof, dirs)
-        if p is None:
-            raise RushesError("profile_invalid", "The style of this project cannot be read.", fix="Choose another style.")
-        if not isinstance(body.get("data", {}), dict) or len(body.get("text", "")) > steer.WORDS_MOST:
-            raise RushesError("usage", "This is not a request for numbers.", fix="Reload the page and try again.")
-        t = steer.Table(take, run, p)
-        c = {k: v for k, v in body.items() if k in ("file", "text", "data", "word", "until", "entry", "decimal", "letters")}
-        with origin.acting(origin.at_page()):
-            out |= steer.plan_numbers(t, c, t.part(body["part"]))
-    return out | {"tables": numbers.tables(take)}
+    with _table(take, body.get("table")) as table:
+        if table:
+            out["file"] = table.name
+        if "part" in body and ("text" in body or "data" in body):
+            p = _profile(prof, dirs)
+            if p is None:
+                raise RushesError("profile_invalid", "The style of this project cannot be read.", fix="Choose another style.")
+            if not isinstance(body.get("data", {}), dict) or len(body.get("text", "")) > steer.WORDS_MOST:
+                raise RushesError("usage", "This is not a request for numbers.", fix="Reload the page and try again.")
+            t = steer.Table(take, run, p, read_only=True)
+            c = {k: v for k, v in body.items() if k in ("file", "text", "data", "word", "until", "entry", "decimal", "letters")}
+            with origin.acting(origin.at_page()):
+                out |= steer.plan_numbers(t, c, t.part(body["part"]))
+        return out | {"tables": numbers.tables(take)}
 
 
 def _operation(x: Any) -> dict:

@@ -1961,8 +1961,12 @@ paths:
         pictures after it]} or {kind: filmed}}, offers/<id> {left: true}, brief (text), strategy/<decision> {choice, by: person|rushes} and
         storyboard/<profile> {rev}. A change is {entry, to} or {entry, drop: true}. An operation has set, or undo naming an earlier operation; redo is an undo of the
         undo. Who and when are written by the server. A refused edit (400, message in plain words) leaves the log
-        unchanged. Body at most 64 KiB (413).
-      parameters: [{$ref: "#/components/parameters/take"}, {$ref: "#/components/parameters/profile"}]
+        unchanged. The edit is at most 64 KiB (413). With table=1 the body can hold up to 5 MiB including the new table.
+        Send the table beside operations. It must match the file and checksum of a picture in this edit.
+      parameters:
+        - {$ref: "#/components/parameters/take"}
+        - {$ref: "#/components/parameters/profile"}
+        - {name: table, in: query, schema: {type: integer, enum: [1]}}
       requestBody:
         required: true
         content:
@@ -1971,6 +1975,7 @@ paths:
               type: object
               required: [operations]
               properties:
+                table: {type: object, properties: {name: {type: string}, text: {type: string}, base64: {type: string}}}
                 seen: {type: integer, minimum: 0, description: "how many operations the page has"}
                 operations:
                   type: array
@@ -2018,8 +2023,8 @@ paths:
       tags: [serve]
       summary: "How numbers from a table would look on a part: {entry, row, drop, scene, by, why, tables}; no edit is written"
       description: |
-        table keeps a new table in <take>/data and answers with its name as file: {name, base64} is a file as it is, {name, text} its text,
-        {text} a pasted one. A column of tables with asks has a number that can be read in two ways: send decimal ("." or ",") with text,
+        Send a new table with each preview. Rushes returns its name as file and keeps nothing until the edit is saved.
+        Use {name, base64} for the original bytes, {name, text} for text or {text} for a paste. A column of tables with asks has a number that can be read in two ways: send decimal ("." or ",") with text,
         or in data. found names the columns a picture takes when nobody does (x, y, lat, lon). A table with letters has a name that can: send letters, one of its keys, the same way.
         entry is the picture that is changed: it keeps the words it stands on. With part and
         data (a document, docs/stages/data-pictures.md) or text (a request in words, for file) the picture is drawn once: scene is

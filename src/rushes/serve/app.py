@@ -1470,8 +1470,13 @@ def build_app(cfg: Config) -> Starlette:
     async def storyboard_edits_ep(request: Request) -> Response:
         take, prof = request.path_params["take"], profile_of(request.query_params.get("profile"))
         t, run = run_dir(take, prof)
-        body = await _small_body(request)
-        return _ok("storyboard edit", await anyio.to_thread.run_sync(story_mod.edit, boards, t, run, prof, body))
+        if request.query_params.get("table") == "1":
+            body = _parse(await _bounded_body(request, TABLE_BODY, "the table", 413))
+            if len(json.dumps({k: v for k, v in body.items() if k != "table"}).encode()) > SMALL_BODY:
+                raise _Answer(413, "usage", "This edit is too large.", "Send fewer changes at a time.")
+        else:
+            body = await _small_body(request)
+        return _ok("storyboard edit", await anyio.to_thread.run_sync(story_mod.edit, boards, t, run, prof, body, profile_dirs()))
 
     @handle("storyboard numbers")
     async def storyboard_numbers_ep(request: Request) -> Response:

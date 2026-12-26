@@ -147,3 +147,13 @@ def test_a_dot_that_comes_before_its_year_is_found(faulty):
         form["_w"][:] = 0
 
     assert "before its time" in faulty(early, "map")
+
+
+@pytest.mark.parametrize("kind", ["bars", "averages"])
+def test_bars_stand_over_their_own_rows(faulty, kind):
+    def swap(nodes, score):
+        a, b, *_ = [nodes[d["node"]] for d in score["_drawn"] if d["how"] == "bar"]
+        for left, right in zip(a["pairs"][0], b["pairs"][0]):
+            left[::2], right[::2] = right[::2], left[::2]
+
+    assert "another row" in faulty(swap, kind)

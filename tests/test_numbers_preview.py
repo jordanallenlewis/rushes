@@ -1,6 +1,7 @@
 """What the storyboard shows of a picture of numbers is what the build draws, and what one refuses the other refuses."""
 
 import json
+from decimal import Decimal
 
 import pytest
 
@@ -135,3 +136,19 @@ def test_the_other_drawn_scenes_have_the_text_size_and_the_strip_of_the_profile(
     assert seen[-1] == (drawn.TALL_FLOOR, 33.0)  # an upright sketch of a wide film keeps clear of its own captions
     drawn._score.cache_clear()
     assert films.paint.__defaults__ == (30.0, False)
+
+
+@pytest.mark.parametrize("values", [("0.00001", "0.00002", "0.00003"), ("-3.125e-8", "-2e-8", "4e-8")])
+def test_the_player_gets_the_exact_record_for_each_year(tmp_path, values):
+    from rushes.scenes import play
+    from tests.test_numbers_build import small
+
+    raw = "year,change\n" + "".join(f"{2021 + k},{v}\n" for k, v in enumerate(values))
+    score = small(tmp_path, raw, "record")
+    for version in (score, json.loads(json.dumps(drawn.plain(score)))):
+        counter, year = [n for n in version["nodes"] if n["kind"] == "number"]
+        for f in range(score["frames"]):
+            want = Decimal(values[int(play.value(year["value"], f)) - 2021])
+            value = play.value(counter["value"], f)
+            assert value == float(want)
+            assert Decimal(play.digits(counter, value).replace("−", "-")) == want

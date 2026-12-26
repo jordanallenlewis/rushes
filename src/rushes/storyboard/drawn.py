@@ -5,6 +5,7 @@ A picture of numbers is drawn at the size of the film, above the strip of its ca
 here is what the build draws, and what the build would leave out is refused here with the same reason.
 
 Invariants:
+- The player gets every digit of a counter. Test: tests/test_numbers_preview.py::test_the_player_gets_the_exact_record_for_each_year
 - The storyboard and the build draw, or refuse, the same picture of numbers. Test: tests/test_numbers_preview.py::test_the_storyboard_and_the_build_agree
 - A scene follows its words when parts are cut or moved. Test: tests/test_scenes_storyboard.py::test_a_scene_follows_its_words
 - No scene, and no trouble, where the style asks for none. Test: tests/test_scenes_storyboard.py::test_none_unless_asked_for
@@ -145,12 +146,12 @@ def _table(take: Path | None, data: dict | None) -> tuple[str, str]:
 def plain(score: dict) -> dict:
     """The score as the page gets it: without what the drawing keeps beside it."""
 
-    def clean(x: Any) -> Any:
+    def clean(x: Any, exact: bool = False) -> Any:
         if isinstance(x, dict):
-            return {k: clean(v) for k, v in x.items() if not k.startswith("_")}
+            return {k: clean(v, k == "value") for k, v in x.items() if not k.startswith("_")}
         if isinstance(x, (list, tuple)):
-            return [clean(v) for v in x]
-        return round(x, 4) if isinstance(x, float) else x.item() if hasattr(x, "item") else x
+            return [clean(v, exact) for v in x]
+        return round(x, 4) if isinstance(x, float) and not exact else x.item() if hasattr(x, "item") else x
 
     return clean(score)
 

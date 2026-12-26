@@ -17,6 +17,7 @@ export interface TableInfo { file: string; problem?: string; rows?: number; colu
 export interface Found { x?: string; y?: string; lat?: string; lon?: string; places?: string[]; unsure?: string[] }
 export interface NumbersRow { file: string; t: number; until: number; scene: { data: NumbersDoc } }
 export interface NumbersAnswer { tables: TableInfo[]; parts: Record<string, { entry: string; t: number; until?: number; data: NumbersDoc; problem: string }[]> }
+export type NewTable = { name: string; base64: string } | { text: string };
 export interface NumbersTry {
   tables: TableInfo[]; file?: string; entry?: string; row?: NumbersRow; drop?: string[]; by?: string;
   scene?: { score: Score } | null;

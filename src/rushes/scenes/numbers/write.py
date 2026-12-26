@@ -6,6 +6,7 @@ and what the table holds. `write` lets a model improve that (``llm``: a local on
 answer passes the same check, and without one the rules' document stands.
 
 Invariants:
+- A spoken year keeps the position where it was heard. Test: tests/test_numbers_write.py::test_a_repeated_word_stays_on_the_year_it_names
 - What the request asked for in so many words stays as it was asked, whatever a model answers. Test: tests/test_numbers_write.py::test_a_model_cannot_change_what_was_asked_for
 - No model, no answer or a wrong one: the rules' document stays. Test: tests/test_numbers_write.py::test_a_wrong_answer_leaves_the_rules_document
 - A source is only ever the one the person or the file names. Test: tests/test_numbers_write.py::test_a_model_cannot_name_a_source
@@ -41,14 +42,14 @@ def source_of(text: str, raw: str = "") -> str:
     return wish.take_source(wish.Rest(text)) or wish.in_file(raw)
 
 
-def said_on(words: Sequence[Y.Word], name: str) -> str | None:
+def said_on(words: Sequence[Y.Word], name: str) -> int | None:
     """The word on which a row's name (a year, a day, a place) is said."""
     want = {w for w in re.findall(r"\w+", name.lower()) if len(w) > 2 or w.isdigit()}
     for i, w in enumerate(words):
         if (year := Y._year(words, i)) and str(year.value) in want:  # noqa: SLF001
-            return w.text
+            return i
         if set(re.findall(r"\w+", w.text.lower())) & want:
-            return w.text
+            return i
     return None
 
 
@@ -70,17 +71,13 @@ def _timed(got: wish.Wish, words: Sequence[Y.Word]) -> dict:
     return doc
 
 
-def _at(words: Sequence[Y.Word], word: str) -> int:
-    return next((i for i, w in enumerate(words) if w.text == word), len(words))
-
-
 def _on(words: Sequence[Y.Word], x: str, share: float = 0.72) -> dict:
     """A row that is pointed out: on the word that says it, else late in the words, and early enough to be read when
     something else needs the frame right after them."""
     out: dict[str, Any] = {"x": x}
     if words:
-        i = _at(words, said_on(words, day_of(x)) or "")
-        if i >= len(words):
+        i = said_on(words, day_of(x))
+        if i is None:
             i = min(len(words) - 1, int(share * len(words)))
             soon, late = words[0].t0 + BEFORE_S, words[-1].t1 - AFTER_S
             while i > 1 and words[i].t0 > late and words[i - 1].t0 > soon:
@@ -109,11 +106,12 @@ def _times(doc: dict, words: Sequence[Y.Word]) -> dict:
         m.pop("t", None)
         if "word" in m and words:
             want = Y.bare(str(m["word"]))
-            i = next((i for i, w in enumerate(words) if Y.bare(w.text) == want), None)
-            if i is None:
-                m |= {k: v for k, v in _on(words, str(m.get("x", ""))).items() if k != "x"}
+            name = str(m["x"]) if "x" in m else f"{m.get('from', '')} {m.get('to', '')}"
+            matches = [i for i, w in enumerate(words) if Y.bare(w.text) == want]
+            if len(matches) == 1:
+                m["t"] = words[matches[0]].t0
             else:
-                m["t"] = words[i].t0
+                m |= {k: v for k, v in _on(words, name).items() if k != "x"}
     return doc
 
 

@@ -1,6 +1,7 @@
 """From the words of a video to checked scores (#1048): what the ``scenes`` stage and the storyboard have in common.
 
 Invariants:
+- Consecutive pictures share the time available to read them. Test: tests/test_numbers_storyboard.py::test_two_charts_that_fit_can_be_saved_together
 - A scene that breaks a rule raises, with the rule in words. Test: tests/test_scenes_make.py::test_a_rule_that_is_broken_is_named
 - A scene opens and ends on a picture. Test: tests/test_scenes_make.py::test_a_scene_never_opens_or_ends_on_an_empty_stage
 - The storyboard and the render get the same score for the same words. Test: tests/test_scenes_make.py::test_same_words_same_score
@@ -72,12 +73,13 @@ def plans(
             continue
         mine.append(plan.scene_of(r["scene"], words, k, j, BY_HAND))
     # data pictures know their words by time, and may stand a little longer than these to be read
-    for r in sorted((r for r in rows if numbers.is_one(r.get("scene"))), key=lambda r: float(r["t"])):
-        near = [a for a in [*(a for a, _ in busy), *(s.t0 for s in mine)]]
-        got, why = numbers.place(r, words, took, take, BY_HAND, math.inf)
+    pictures = [(r, *numbers.place(r, words, took, take, BY_HAND, math.inf)) for r in rows if numbers.is_one(r.get("scene"))]
+    near = [*(a for a, _ in busy), *(s.t0 for s in mine), *(s.t0 for _, s, _ in pictures if s is not None)]
+    for r, got, why in sorted(pictures, key=lambda p: p[1].t0 if p[1] is not None else math.inf):
         if got is not None:
             stop = min((a for a in near if a > got.t0 + 0.1), default=math.inf)
-            got, why = numbers.place(r, words, took, take, BY_HAND, stop)
+            if words[got.i1].t1 <= stop:
+                got.t1 = min(got.t1, stop)
         if got is not None and any(got.t0 < s.t1 and s.t0 < got.t1 for s in mine):
             got, why = None, "another scene is drawn at the same time"
         if got is None:

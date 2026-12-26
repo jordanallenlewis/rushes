@@ -2,7 +2,7 @@
 // Every URL is relative to the page, so the UI works on 127.0.0.1, on a LAN address and behind a path prefix.
 // The session token comes from the page URL (`?t=`); it is sent as a Bearer header on API calls and as `t=` on
 // media and WebSocket URLs (serve sets a per-port session cookie and redirects the first load to drop ?t=, which covers those as well).
-import type { NumbersTry } from './numbers';
+import type { NewTable, NumbersTry } from './numbers';
 import type { LiveAnswer, LiveUrls } from './livePlan';
 import type { Going, VersionState } from './updateModel';
 import type {
@@ -564,8 +564,8 @@ export class Client {
   files(take: string): Promise<TakeFiles> { return this.get<TakeFiles>(`api/takes/${enc(take)}/files`); }
   storyboard(take: string, profile: string, query: { stamp?: string; rev?: string } = {}): Promise<BoardAnswer & { same?: boolean }> { return this.get(`api/takes/${enc(take)}/storyboard`, { profile, ...query }); }
   /** Edits of the storyboard, all or none; `seen`: how many operations of the log the page has. */
-  storyboardEdit(take: string, profile: string, operations: EditSent[], seen: number): Promise<{ operations: Operation[]; total: number }> { return this.request('POST', `api/takes/${enc(take)}/storyboard/edits`, { profile }, { operations, seen }); }
-  /** Keep a table, or draw how its numbers would look on a part; it writes no edit. */
+  storyboardEdit(take: string, profile: string, operations: EditSent[], seen: number, table?: NewTable): Promise<{ operations: Operation[]; total: number }> { return this.request('POST', `api/takes/${enc(take)}/storyboard/edits`, { profile, table: table ? 1 : undefined }, { operations, seen, table }); }
+  /** Preview a table or its picture without saving either. */
   storyboardNumbers(take: string, profile: string, body: Record<string, unknown>): Promise<NumbersTry> { return this.request('POST', `api/takes/${enc(take)}/storyboard/numbers`, { profile }, body); }
   storyboardMake(take: string, profile: string, stop = false): Promise<{ making: Making | null }> { return this.post(`api/takes/${enc(take)}/storyboard/make`, { profile, ...(stop ? { stop } : {}) }); }
   /** Approve exactly the version the page shows (`approval.seen`), or take the approval back. */

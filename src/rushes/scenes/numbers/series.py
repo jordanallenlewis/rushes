@@ -87,6 +87,16 @@ def _apart(at: list[float]) -> float:
     return min(b - a for a, b in zip(at, at[1:])) / (at[-1] - at[0])
 
 
+def bar_positions(s: Series, x0: float, x1: float) -> tuple[float, list[float]]:
+    """The space for one bar and the centre of each row, keeping gaps between dates."""
+    at = list(s.at)
+    if s.table.column(s.x).months:  # months are as wide as one another
+        at = [float(d.year * 12 + d.month) for d in (dt.date.fromordinal(int(a)) for a in at)]
+    near = _apart(at)
+    each = (x1 - x0) * near / (1 + near)
+    return each, [x0 + each / 2 + (a - at[0]) / (at[-1] - at[0]) * (x1 - x0 - each) for a in at]
+
+
 class Bars:
     """One bar a row, on a zero line. A year without a value keeps its empty place."""
 
@@ -94,23 +104,18 @@ class Bars:
         self.p, s = p, p.s
         self.values = [float(s.value(k) or 0.0) for k in range(len(s.rows))]
         x0, y0, x1, y1 = p.area
-        at = list(s.at)
-        if s.table.column(s.x).months:  # months are as wide as one another
-            at = [float(d.year * 12 + d.month) for d in (dt.date.fromordinal(int(a)) for a in at)]
-        near = _apart(at)
-        self.each = (x1 - x0) * near / (1 + near)
+        self.each, self.x = bar_positions(s, x0, x1)
         if self.each < THIN:
             raise ValueError(
-                f"{len(at)} rows are too many for bars, or some lie too close together. Show a part of them (from, to), or draw lines"
+                f"{len(self.x)} rows are too many for bars, or some lie too close together. Show a part of them (from, to), or draw lines"
             )
         self.wide = min(WIDEST, max(1.5, self.each - 3.0) if self.each < 12 else 0.76 * self.each)
-        self.x = [x0 + self.each / 2 + (a - at[0]) / (at[-1] - at[0]) * (x1 - x0 - self.each) for a in at]
         self.roles = roles
         self.role = lambda k: self.roles[self.values[k] < 0]
         self.faded: dict[int, float] = {}  # rows that begin stepped back
         self.nodes: list[dict] = []
         self.under = Names(p, self.each, 0.36 * (y1 - y0))
-        self.labels = [p.write(v) for v in self.values] if values and len(at) <= FEW else []
+        self.labels = [p.write(v) for v in self.values] if values and len(self.x) <= FEW else []
         if self.labels and max(p.wide(t, LABEL, True) for t in self.labels) > 0.98 * self.each:
             self.labels = []
 

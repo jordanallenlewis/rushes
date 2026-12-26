@@ -168,16 +168,19 @@ def style_changes(doc: dict, ctx: Any) -> list[str]:
 class Table:
     """One storyboard with its edits: what ``view`` prints and what the words of a change mean on it."""
 
-    def __init__(self, take: Path, run: Path, prof: Any):
+    def __init__(self, take: Path, run: Path, prof: Any, *, read_only: bool = False):
         from ..serve.storyboard import Boards  # noqa: PLC0415 - the page and this read one board the same way
 
         self.take, self.run, self.prof, self.boards = Path(take), Path(run), prof, Boards()
         self.history = {"start": {}, "operations": []}
         if (self.take / edit_log.LOG).exists() or (self.take / "edits.json").exists():
-            self.history = edit_log.load(self.take)
+            if read_only:
+                self.history["start"] = edit_log.snapshot(self.take)
+            else:
+                self.history = edit_log.load(self.take)
         self.start = len(self.history["operations"])
         self.files = self.boards.files(self.take, prof.name)
-        self.read()
+        self.read(read_only=read_only)
         self.blocks: dict[str, list[dict]] | None = {k: v["type"] for k, v in self.said.items() if "type" in v} or None
         # parts keep these numbers for a whole call, also after an earlier change of it moved them
         self.numbers = {str(r["n"]): r["id"] for r in self.rows if r["keep"]}
@@ -186,9 +189,9 @@ class Table:
     def entries(self) -> dict[str, Any]:
         return self.state["entries"]
 
-    def read(self) -> None:
+    def read(self, *, read_only: bool = False) -> None:
         self.state = edit_log.add_up(**self.history)
-        got = self.boards.board(self.run, self.prof.name, self.entries)
+        got = self.boards.board(self.run, self.prof.name, self.entries, read_only=read_only)
         if got is None:
             where = f"{self.take} --profile {self.prof.name}"
             raise RushesError("usage", "There is no storyboard here yet.", fix=f"rushes storyboard make {where}")
@@ -581,9 +584,14 @@ def plan_numbers(t: Table, c: dict, row: dict) -> dict:
             data["start"] = _moment(t, row, data["start"])
         tries.append((data, {"by": origin.who(), "why": ""}))
     else:
-        cfg = None if origin.who() == origin.AGENT else {**t.prof.section("llm"), "job": "ideas"}  # an agent is the model
+        from ..disclosure import bound  # noqa: PLC0415
+        from ..pipeline import Ctx  # noqa: PLC0415
+
+        ctx = Ctx(take=t.take, outdir=t.run / "work" / "storyboard", profile=t.prof)
+        cfg = None if origin.who() == origin.AGENT else {**ctx.profile.section("llm"), "job": "ideas"}
         told = {k: c[k] for k in ("decimal", "letters") if c.get(k)}
-        tries = numbers.asked(t.take, c["text"], c.get("file"), words, cfg, told)
+        with bound(ctx):
+            tries = numbers.asked(t.take, c["text"], c.get("file"), words, cfg, told)
     for n, (data, who) in enumerate(tries):
         try:
             entry, value = numbers.compose(t.take, file, words, data)
@@ -777,7 +785,7 @@ def change(take: Path, run: Path, prof: Any, given: Any) -> dict:
         rows.append({"op": uuid4().hex, "set": [{"entry": pin, "to": {"rev": rev}}]})
     rows.append({"op": uuid4().hex, "say": strategy.clip("; ".join(said), SAY_MOST - 1), "set": final})
     with origin.acting(by):
-        edit(t.boards, t.take, t.run, prof.name, {"operations": rows, "seen": t.start})
+        edit(t.boards, t.take, t.run, prof.name, {"operations": rows, "seen": t.start}, profile=prof)
     now = Table(take, run, prof)
     plan = strategy.view(now.doc, now.said, now.history, prof)
     return {

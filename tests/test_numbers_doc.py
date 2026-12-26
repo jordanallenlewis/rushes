@@ -902,3 +902,46 @@ def test_the_years_of_a_table_of_the_statistics_office_order_its_rows():
     raw = "geo,TIME_PERIOD,OBS_VALUE\nNorway,2002,3\nNorway,2003,5\nNorway,2001,4\n"
     _, s = numbers_of(raw)
     assert (s.x, s.y, s.at) == ("TIME_PERIOD", ["OBS_VALUE"], [2001.0, 2002.0, 2003.0])
+
+
+@pytest.mark.parametrize("window", [{"from": 2020}, {"to": 2023}, {"from": 2020, "to": 2023}])
+def test_an_average_never_loses_rows_outside_the_picture(window):
+    t = T.parse("rain.csv", b"year,rain\n2019,100\n2020,2\n2021,4\n2022,8\n2023,10\n2024,100\n")
+    groups = [{"from": 2019, "to": 2021}, {"from": 2022, "to": 2024}]
+    doc = {"kind": "averages", "file": t.name, "title": "Rain", "source": "Town", "groups": groups}
+    assert [g["mean"] for g in D.resolve(doc, t).groups] == [106 / 3, 118 / 3]
+    assert "outside" in " ".join(D.problems(doc | window, t))
+    with pytest.raises(ValueError, match="outside"):
+        D.resolve(doc | window, t)
+
+
+@pytest.mark.parametrize("value, other", [("-7", "+7"), ("7", "−7"), ("7", "-7"), ("-0.00001", "+0.00001"), ("1.5", "−1,5")])
+def test_a_number_keeps_its_sign(value, other):
+    t = T.parse("change.csv", f"year,change\n2022,4\n2023,{value}\n".encode())
+    doc = {"kind": "bars", "file": t.name, "title": "Change", "source": "Town"}
+    assert not D.problems(doc | {"title": f"Change in 2023 was {value}"}, t)
+    for field in [{"title": f"Change in 2023 was {other}"}, {"note": other}, {"marks": [{"x": 2023, "label": other}]}]:
+        assert D.problems(doc | field, t)
+
+
+def test_the_sign_of_a_number_in_the_words_counts_too():
+    for said in ("minus seven", "−7", "-7", "minus 7", "seven below zero"):
+        heard = D.spoken(timed(f"It was {said}"))
+        assert -7 in heard and 7 not in heard
+    assert D.figures("2021-2023, CO2, −.25 and +1e-5") == [{2021}, {2023}, {-0.25}, {0.00001}]
+
+
+def test_another_rows_measurement_cannot_supply_the_value():
+    t = T.parse("change.csv", b"year,change\n2021,-5\n2022,7\n2023,-7\n")
+    doc = {"kind": "bars", "file": t.name, "title": "Change", "source": "Town"}
+    for year, correct, wrong in [(2022, "+7", "-7"), (2023, "−7", "+7")]:
+        for value, ok in [(correct, True), (wrong, False), ("-5", False)]:
+            for field in [{"title": f"Change in {year} was {value}"}, {"marks": [{"x": year, "label": value}]}]:
+                assert (D.problems(doc | field, t) == []) == ok
+    assert D.problems(doc | {"title": "Change in 2022 – 2023"}, t) == []
+
+
+def test_a_measurement_that_needs_more_digits_is_refused():
+    t = T.parse("change.csv", b"year,change\n2021,1.3e-12\n2022,2e-12\n")
+    doc = {"kind": "record", "file": t.name, "title": "Change", "source": "Town"}
+    assert "exactly" in " ".join(D.problems(doc, t))

@@ -4,6 +4,7 @@ The values are measured from the finished score, node by node, and held against 
 bar's height, a figure's letters. What the drawing meant does not count, only what is there.
 
 Invariants:
+- Each bar stands over its own row. Test: tests/test_numbers_check.py::test_bars_stand_over_their_own_rows
 - A bar or a figure that is not the file's value is found. Test: tests/test_numbers_check.py::test_a_wrong_value_is_found
 - A picture without its source on every frame is found. Test: tests/test_numbers_check.py::test_the_source_is_on_every_frame
 """
@@ -20,6 +21,7 @@ from .. import play
 from .. import shapes as S
 from .base import TEXT_CONTRAST, contrast
 from .doc import Series
+from .series import bar_positions
 
 LATE = C.LATE
 REST_S = 1.2  # nothing changes any more for at least this long
@@ -137,7 +139,17 @@ def values(score: dict, s: Series, again: Series) -> list[str]:
     last = score["frames"] - 1
     if missing := _left_out(score, again):
         found.append(missing)
+    centres = []
     for d in score["_drawn"]:
+        if d["how"] == "bar":
+            if not centres:
+                _, centres = bar_positions(again, score["area"][0], score["area"][2])
+            n = nodes[d["node"]]
+            xs = n["pairs"][0][1][::2]
+            centre = (min(xs) + max(xs)) / 2 * play.value(n["s"], last) + play.value(n["x"], last)
+            k = _place(again, d["row"])
+            if abs(centre - centres[k]) > OFF:
+                found.append(f"the bar for {again.names[k]} stands over another row")
         want = again.table.number(d["row"], d["column"])
         shown = _MEASURE[d["how"]](score, nodes[d["node"]], d, want, last, again)
         if shown is not None:

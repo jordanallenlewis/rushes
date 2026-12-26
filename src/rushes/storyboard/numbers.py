@@ -6,6 +6,7 @@ memory: what cannot be drawn is refused with its reason before anything is writt
 An entry is ``scenes/{"file":<recording>,"t":<first word>}``. It belongs to the part that starts its words.
 
 Invariants:
+- A new picture cannot hide one already on the storyboard. Test: tests/test_numbers_storyboard.py::test_a_second_picture_cannot_hide_the_first
 - A document that cannot be drawn never reaches the history. Test: tests/test_numbers_storyboard.py::test_what_cannot_be_drawn_changes_nothing
 - The page, the command line and an agent write the same row. Test: tests/test_numbers_storyboard.py::test_one_document_everywhere
 """
@@ -124,7 +125,7 @@ def asked(
         raise _no("Say which table to show.", f"the tables here: {names}")
     try:
         table = T.read(take, file or have[0]).told(told.get("decimal"), told.get("letters"))
-        text_, ways = T.decode(T.path_of(take, table.name).read_bytes(), table.name)
+        text_, ways = T.decode(T.contents(take, table.name), table.name)
         raw = ways.get(told.get("letters", ""), text_)[:4000]
         got, who = write.write(cfg, text, table, _words(words), raw)
         rules = write.by_rule(text, table, _words(words), raw)
@@ -151,9 +152,20 @@ def drawn(
     from . import drawn as board  # noqa: PLC0415
 
     why: dict[str, str] = {}
-    mine = {k: v for k, v in entries.items() if not k.startswith("scenes/") or k == entry}
-    got = board.scenes_of(doc, said, mine, profile, first, captions, take=take, why=why)
+    got = board.scenes_of(doc, said, entries, profile, first, captions, take=take, why=why)
     found = next((s for s in got if s.get("entry") == entry), None)
+    clash = False
+    if why.keys() - {entry}:
+        others = {k: v for k, v in entries.items() if k != entry}
+        before = board.scenes_of(doc, said, others, profile, first, captions, take=take)
+        clash = any(s.get("entry") in why for s in before)
+    if found is None and not clash:
+        alone = {k: v for k, v in entries.items() if not k.startswith("scenes/") or k == entry}
+        if len(alone) < len(entries):
+            single = board.scenes_of(doc, said, alone, profile, first, captions, take=take)
+            clash = any(s.get("entry") == entry for s in single)
+    if clash:
+        raise _no("These pictures overlap or leave too little time to read one of them.", "choose words farther apart")
     if found is None:
         reason = why.get(entry) or "the step that draws scenes is switched off in this style"
         raise _no(f"This picture cannot be drawn: {reason}.", "change what it shows or the words it is shown on")

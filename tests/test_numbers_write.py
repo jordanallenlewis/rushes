@@ -345,3 +345,19 @@ def test_a_model_cannot_name_a_source(monkeypatch):
     _answers(monkeypatch, {**write.by_rule(ASK, table("temperature.csv"), words), "source": "A very serious institute"})
     doc, _ = write.write({}, ASK, table("temperature.csv"), words)
     assert doc["source"] == "NASA GISTEMP v4" and "serious" not in json.dumps(doc)
+
+
+@pytest.mark.parametrize("last", "two three four five".split())
+def test_a_repeated_word_stays_on_the_year_it_names(monkeypatch, last):
+    words = timed(
+        f"The first readings were taken in twenty twenty one and the warmest winter came later in twenty twenty {last} when we broke all the local records."
+    )
+    year = 2022 + "two three four five".split().index(last)
+    ask = f"bars, mark {year}, source NASA"
+    t = table("temperature.csv")
+    answer = write.by_rule(ask, t, words)
+    _answers(monkeypatch, answer)
+    for cfg in (None, {}):
+        doc, who = write.write(cfg, ask, t, words)
+        assert who["by"] == ("rules" if cfg is None else "model")
+        assert doc["marks"][0]["t"] == words[16].t0

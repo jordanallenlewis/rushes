@@ -30,7 +30,7 @@ Open the storyboard, choose a part and press **Show numbers here**.
    **Fill in the fields**.
 3. The picture plays at once. Change any field and it is drawn again; when something does not work, it says why. There is a field
    for everything in [the document](#the-document).
-4. Press **Show it**. Nothing is kept before that, and undo takes it back.
+4. Press **Show it** to save the picture and its table. Cancel keeps neither. Undo removes the picture and leaves its table in the project.
 
 The rest of this page does the same on the command line. An agent has the same change.
 
@@ -40,7 +40,7 @@ A table in plain text (`.csv` or `.tsv`): the first line names the columns, ever
 bars work between the cells, and so does what a spreadsheet saves on Windows in another language (when a name can be read in two ways, Rushes asks; "CSV UTF-8" is always sure). At most 2 MB, 20,000 rows and 60 columns.
 
 - **Numbers** may have a decimal point or a decimal comma, thousands with a comma, a point, a space or an apostrophe, an exponent
-  (`2.9E-08`), and one unit for the whole column (`14%`, `12 km`, `$1,200`), which is then shown.
+  (`2.9E-08`), and one unit for the whole column (`14%`, `12 km`, `$1,200`), which is then shown. Rushes can show up to 12 decimal places and asks for a change if a value would lose digits.
 - **`1,234` can be two numbers.** Rushes reads it from the rest of the file. When nothing settles it, it asks: it shows the line and
   both readings, and draws nothing before you have answered.
 - **Dates** like `2012-10-29`, `2012-10`, `29.10.2012`, `Mar 2021`, `01.2020` or `2021 Q2`, years, and seasons like `2008-09`. `2021-05` is a
@@ -128,7 +128,7 @@ A row that is pointed out comes on the word that says it. When nobody says it, i
 | `decimal` | `","` or `"."`: which mark has the decimals in the file. Only needed when Rushes asks. In words: "with a decimal comma" |
 | `letters` | which kind of letters an old file has. Only needed when Rushes asks which of two names is right |
 | `marks` | up to three rows that are pointed out (`globe`: one): `x`, `label`, and the `word` it happens on; on a map also a part of the `name`, when an `x` has several rows |
-| `groups` | `averages`: two stretches, each with `from`, `to`, the `word` it comes on and a `label`. Rushes works the average out |
+| `groups` | `averages`: two stretches, each with `from`, `to`, the `word` it comes on and a `label`. Rushes works the average out. Both stretches must fit inside the rows you chose to show |
 | `lat`, `lon`, `name` | `map`, `globe`: the columns of the place and of what it is called. `lat` and `lon` are found by their names |
 | `reach` | `globe`: the column of how far each place reaches, in km |
 | `stay`, `trail` | `map`, `globe`: how long a dot stays, counted in `x` (years, days; 0: to the end), and whether a small one is left |
@@ -161,7 +161,7 @@ something always moves a little while you speak. Bars with names are all named, 
 
 A picture that breaks a rule is refused where you ask for it, with the reason:
 
-- every bar, point, dot and figure is measured in the finished drawing and has to be the value of the file;
+- every bar, point, dot and figure is measured in the finished drawing and has to be the value of the file. Each bar must stand over its own row;
 - a number in a title, a note or a label is in the columns that are shown, or it was said. The `unit` and the `source` are yours;
 - the file is the one you looked at. When it was changed, look at the picture again;
 - a unit is the one the file gives its column, beside the values or in the name (`rain (mm)`): °C there is refused, and so are figures in a unit;
@@ -178,6 +178,6 @@ on the next one. When all of its words are cut it is not shown, and the storyboa
 
 ## Limits
 
-- One picture at a time, over the whole frame. Not carried into Shorts.
+- One picture at a time, over the whole frame. If two pictures leave too little time to read either one, Rushes says so before saving. Pictures do not carry over into Shorts.
 - It has to stand on words: a part in which nobody speaks shows no numbers.
 - No spreadsheet files (`.xlsx`): save them as CSV.

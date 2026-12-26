@@ -3,6 +3,7 @@
 import type { Client, EditSent } from './api';
 import { ApiError } from './api';
 import { addUp, undoes, type Change, type EditState, type Names, type Operation } from './editLog';
+import type { NewTable } from './numbers';
 import * as sb from './storyboard';
 
 const FAST = 700;
@@ -27,6 +28,7 @@ export class BoardSession {
   draft = $state.raw<Draft | null>(null);
   private known = $state.raw<Operation[]>([]);
   private waiting = $state.raw<Operation[]>([]);
+  private tables = new WeakMap<Operation, NewTable>();
   private sending = false;
   /** The edits on their way, and the look at what the server makes of them. */
   /** Done when every change made so far has reached the server. */
@@ -164,9 +166,9 @@ export class BoardSession {
   // ---- edits ----
 
   /** Set entries of the storyboard. `undefined` takes one away, so what was proposed stands again. */
-  edit(say: string, set: Record<string, unknown>, needs?: string[]): void {
+  edit(say: string, set: Record<string, unknown>, needs?: string[], table?: NewTable): void {
     this.settle();
-    this.push({ say, set: Object.entries(set).map(([entry, to]) => (to === undefined ? { entry, drop: true as const } : { entry, to })), ...(needs?.length ? { needs } : {}) });
+    this.push({ say, set: Object.entries(set).map(([entry, to]) => (to === undefined ? { entry, drop: true as const } : { entry, to })), ...(needs?.length ? { needs } : {}), ...(table ? { table } : {}) });
   }
   /** Read everything again although the storyboard is the same: what the profile says was changed. */
   async again(): Promise<void> {
@@ -199,11 +201,12 @@ export class BoardSession {
     if (by) this.push({ undo: by.op });
   }
 
-  private push(what: { say?: string; set: Change[]; needs?: string[] } | { undo: string }): void {
+  private push({ table, ...what }: ({ say?: string; set: Change[]; needs?: string[] } | { undo: string }) & { table?: NewTable }): void {
     if (!this.answer || this.answer.state !== 'ready') return;
     this.refused = null;
     const row = (x: typeof what): Operation => ({ schema: 'rushes.edit_log/1', op: newId(), by: 'person', at: new Date().toISOString(), ...x });
     const rows = [row(what)];
+    if (table) this.tables.set(rows[0], table);
     const pin = `storyboard/${this.profile}`;
     // the first edit notes which version it was made on, so that a later one never moves things under the person
     // what the video is for changes no part by itself: it asks for a new version
@@ -224,7 +227,7 @@ export class BoardSession {
       const quiet = 'set' in next && !next.say ? 2 : 1; // the note of the version goes with the edit it belongs to
       const rows = this.waiting.slice(0, quiet);
       try {
-        const got = await this.client.storyboardEdit(this.take, this.profile, rows.map(({ schema: _s, by: _b, at: _a, ...sent }) => sent as EditSent), this.known.length);
+        const got = await this.client.storyboardEdit(this.take, this.profile, rows.map(({ schema: _s, by: _b, at: _a, ...sent }) => sent as EditSent), this.known.length, this.tables.get(rows[rows.length - 1]));
         this.known = [...this.known, ...got.operations];
         const there = new Set(got.operations.map((r) => r.op));
         this.waiting = this.waiting.filter((r) => !there.has(r.op));

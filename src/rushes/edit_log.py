@@ -13,6 +13,7 @@ A row sets entries, undoes one or several earlier rows (``undo`` as a list is on
 name (a named version: a place in the log, never a copy). ``lists`` keeps the order of a section whose order counts.
 
 Invariants:
+- A preview creates neither a lock nor a history. Test: tests/test_numbers_storyboard.py::test_a_preview_leaves_existing_edits_alone
 - Each complete JSON record survives. Only an incomplete tail may be removed.
 - Operation ids are unique. Undo points backwards, including to another undo.
 - Keys are section/id (singletons use the section alone). Values replace whole
@@ -449,7 +450,7 @@ def _update(
     lock = take / ".edit-log.lock"
     if lock.is_symlink():
         raise _error("The edit log lock cannot be a link.")
-    with file_lock(lock):
+    with nullcontext() if read_only and not lock.exists() else file_lock(lock):
         if path.is_symlink() or (path.exists() and (not path.is_file() or path.stat().st_nlink != 1)):
             raise _error("The edit log must be a regular file with no links.")
         raw = path.read_bytes() if path.exists() else b""

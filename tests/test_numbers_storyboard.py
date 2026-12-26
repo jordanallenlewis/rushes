@@ -190,16 +190,18 @@ def test_a_models_picture_that_cannot_be_drawn_gives_way(board, monkeypatch):
 
 
 def test_the_page_tries_before_it_saves(board, client):  # noqa: F811
-    r = client.post(URL, json={"table": {"name": "tide.csv", "text": "hour,metres\n1,0.5\n2,1.5\n3,-0.5\n"}})
+    table = {"name": "tide.csv", "text": "hour,metres\n1,0.5\n2,1.5\n3,-0.5\n"}
+    r = client.post(URL, json={"table": table})
     assert r.status_code == 200 and r.json()["data"]["file"] == "tide.csv"
     assert "tide.csv" in [t["file"] for t in r.json()["data"]["tables"]]
-    r = client.post(URL, json={"part": A, "file": "tide.csv", "text": 'bars, source "the harbour office"'})
+    r = client.post(URL, json={"part": A, "table": table, "file": "tide.csv", "text": 'bars, source "the harbour office"'})
     got = r.json()["data"]
     assert got["scene"]["score"]["nodes"] and got["by"] == "rules" and rows(board.take) == {}  # nothing was written
     data = {**got["row"]["scene"]["data"], "title": "High and low water"}
-    got = client.post(URL, json={"part": A, "data": data}).json()["data"]
+    got = client.post(URL, json={"part": A, "table": table, "data": data}).json()["data"]
     sent = {"op": "n1", "say": "Numbers", "set": [{"entry": got["entry"], "to": got["row"]}]}
-    assert send(client, sent).status_code == 200
+    assert send(client, sent, table=table).status_code == 200
+    assert (board.take / "data" / table["name"]).read_text() == table["text"]
     assert show(client)["numbers"]["parts"][A][0]["data"]["title"] == "High and low water"
 
 
@@ -227,7 +229,12 @@ def test_a_file_as_windows_saves_it(board, client):  # noqa: F811
     raw = "Ort;Höhe\r\nKöln;1,5\r\nGießen;2,5\r\n".encode("cp1252")
     sent = {"table": {"name": "orte.csv", "base64": base64.b64encode(raw).decode()}}
     (got,) = [t for t in client.post(URL, json=sent).json()["data"]["tables"] if t["file"] == "orte.csv"]
-    assert (board.take / "data" / "orte.csv").read_bytes() == raw and got["first"][0] == ["Köln", "1,5"]
+    assert not (board.take / "data" / "orte.csv").exists() and got["first"][0] == ["Köln", "1,5"]
+    data = {**DATA, "file": "orte.csv", "title": "Height", "letters": "cp1252"}
+    preview = client.post(URL, json={**sent, "part": A, "data": data}).json()["data"]
+    edit = {"op": "save", "say": "Height", "set": [{"entry": preview["entry"], "to": preview["row"]}]}
+    assert send(client, edit, **sent).status_code == 200
+    assert (board.take / "data" / "orte.csv").read_bytes() == raw
     assert got["columns"][1] == {"name": "Höhe", "kind": "number", "least": 1.5, "most": 2.5, "gaps": 0}
 
 
@@ -240,6 +247,7 @@ def test_a_number_that_can_be_two_is_asked_everywhere(board, client):  # noqa: F
     table = {"name": "leute.csv", "text": "Jahr;Leute\n2001;1.234\n2002;2.345\n"}
     (got,) = [t for t in client.post(URL, json={"table": table}).json()["data"]["tables"] if t["file"] == "leute.csv"]
     assert got["columns"][1]["asks"]["cell"] == "1.234" and "least" not in got["columns"][1]
+    numbers.T.keep(board.take, table["name"], table["text"].encode())
     data = {**DATA, "file": "leute.csv", "title": "People"}
     with pytest.raises(RushesError) as e:
         board.do({**CHANGE, "data": data})
@@ -376,3 +384,91 @@ def numbers_view(take_, entries):
     ((_, row),) = entries.items()
     doc = {"beats": [{"id": "b", "at": {"file": row["file"], "t0": row["t"], "t1": row["until"] + 1}}], "left_out": []}
     return board_numbers.view(doc, entries, {}, take_)["b"][0]
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_a_second_picture_cannot_hide_the_first(board, reverse):
+    late = {**CHANGE, "part": 3, "data": {**DATA, "marks": [{"x": 2024, "word": "night"}]}}
+    next_part = {**CHANGE, "part": 4}
+    first, second = (next_part, late) if reverse else (late, next_part)
+    board.do(first)
+    before = rows(board.take)
+    with pytest.raises(RushesError, match="pictures overlap"):
+        board.do(second)
+    assert rows(board.take) == before
+
+
+def test_a_table_is_private_until_show_it(board, client):  # noqa: F811
+    table = {"text": "year,change,notes\n2021,1,internal\n2022,2,private\n"}
+    before = numbers.T.names(board.take)
+    files = set(board.take.rglob("*"))
+    name = client.post(URL, json={"table": table}).json()["data"]["file"]
+    data = {**DATA, "file": name}
+    got = client.post(URL, json={"part": A, "table": table, "data": data}).json()["data"]
+    assert got["scene"] and numbers.T.names(board.take) == before
+    assert set(board.take.rglob("*")) == files
+    assert "internal" not in json.dumps(show(client)["numbers"])
+    assert client.post(URL, json={"part": A, "data": data}).status_code == 400
+    sent = {"op": "keep", "say": "Numbers", "set": [{"entry": got["entry"], "to": got["row"]}]}
+    assert send(client, sent, table={"text": table["text"].replace("private", "other")}).status_code == 400
+    assert numbers.T.names(board.take) == before
+    assert send(client, sent, table=table).status_code == 200
+    assert (board.take / "data" / name).read_text() == table["text"]
+    assert "internal" not in json.dumps(board.ops())
+
+
+@pytest.mark.parametrize("provider", ["openai", "anthropic", "cli:claude-code", "cli:codex"])
+def test_the_provider_checks_the_storyboard_transcript(board, monkeypatch, provider):
+    from rushes import disclosure, llm, origin
+    from rushes.artifacts import write_artifact
+
+    sent = []
+    monkeypatch.setattr(llm, "detect_local", lambda cfg: (None, None, "off"))
+    monkeypatch.setitem(board.prof.values, "llm.provider", provider)
+    monkeypatch.setitem(board.prof.values, "llm.routing", "")
+    answer = {**DATA, "x": "year", "y": ["change"], "title": "Warmer"}
+    monkeypatch.setattr(
+        llm.Provider, "_send", lambda self, p, *args: sent.append((p, disclosure.current().take)) or json.dumps(answer)
+    )
+    work = board.run / "work/storyboard/work"
+    work.mkdir()
+    with origin.acting(origin.PERSON):
+        for text in ("contact@example.com", "It is getting warmer"):
+            write_artifact(work / "sentences.json", "sentences", [{"id": 0, "text": text, "t0": 0.0, "t1": 2.0}])
+            board.do({"do": "numbers", "part": 1, "file": DATA["file"], "text": "show the yearly change as bars, source NASA"})
+            assert disclosure.current() is None
+            assert sent == ([] if "@" in text else [(provider, board.take)])
+            (row,) = rows(board.take).values()
+            assert row["scene"]["data"]["title"] == ("Warmer" if sent else "Change")
+
+
+def test_two_charts_that_fit_can_be_saved_together(board, client):  # noqa: F811
+    board.do({**CHANGE, "part": 3}, {**CHANGE, "part": 4})
+    assert {s["entry"] for s in show(client)["scenes"]} == set(rows(board.take))
+
+
+def test_a_chart_save_checks_the_other_charts_again(board, client):  # noqa: F811
+    got = client.post(URL, json={"part": C, "data": {**DATA, "marks": [{"x": 2024, "word": "night"}]}}).json()["data"]
+    board.do({**CHANGE, "part": 4})
+    sent = {"op": "late", "say": "Numbers", "set": [{"entry": got["entry"], "to": got["row"]}]}
+    assert send(client, sent).status_code == 400
+    assert got["entry"] not in rows(board.take)
+
+
+def test_a_large_table_travels_with_the_edit_outside_the_log(board, client):  # noqa: F811
+    table = {"name": "rain.csv", "text": "# " + "rain " * 14000 + "\nyear,rain\n2019,10\n2020,20\n"}
+    got = client.post(URL, json={"part": A, "table": table, "data": {**DATA, "file": "rain.csv"}}).json()["data"]
+    sent = {"op": "rain", "say": "Rain", "set": [{"entry": got["entry"], "to": got["row"]}]}
+    assert not (board.take / "data" / "rain.csv").exists()
+    response = client.post(URL.replace("/numbers", "/edits?table=1"), json={"operations": [sent], "table": table})
+    assert response.status_code == 200 and len(response.content) < 5000
+    assert (board.take / "data" / "rain.csv").read_text() == table["text"]
+
+
+def test_a_preview_leaves_existing_edits_alone(board, client):  # noqa: F811
+    from rushes.artifacts import write_artifact
+
+    write_artifact(board.take / "edits.json", "edits", edit_log.document({}))
+    before = set(board.take.rglob("*"))
+    assert client.post(URL, json={"part": A, "data": DATA}).json()["data"]["scene"]
+    assert set(board.take.rglob("*")) == before

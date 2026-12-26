@@ -9,6 +9,7 @@ country: each column is read by what its own cells prove, then by what the rest 
 no number among numbers is never passed over: `Column.bad` says on which line it is.
 
 Invariants:
+- A measurement that would lose digits is refused. Test: tests/test_numbers_doc.py::test_a_measurement_that_needs_more_digits_is_refused
 - Only a plain file in the take's ``data`` folder is read. Test: tests/test_numbers_table.py::test_only_a_file_of_the_folder
 - What is no number is a gap and never a zero. Test: tests/test_numbers_table.py::test_a_gap_is_no_zero
 - What can be read in two ways is asked, not guessed. Test: tests/test_numbers_reader.py::test_what_is_unclear_is_asked
@@ -25,7 +26,9 @@ import io
 import math
 import re
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from pathlib import Path
@@ -425,13 +428,20 @@ def _numbers(t: Table, name: str, cells: list[str], full: list[int], got: dict[i
         elif ask is None or sure[r].clear:
             values[r] = f
     _missing(t, name, cells, values, bad)
-    small = min((abs(v) for v in values if v), default=1.0)
-    room = min(MOST_DECIMALS, max(6, 2 - math.floor(math.log10(small))))
-    most = max((max(0, -int(v.as_tuple().exponent)) for r, v in exact.items() if values[r] is not None), default=0)
+    most = 0
+    for r, v in exact.items():
+        if values[r] is None:
+            continue
+        if round(Decimal(str(values[r])), MOST_DECIMALS) != v:
+            bad[r] = f"{t.line(r)} has more digits in {name!r} than Rushes can show exactly"
+            values[r] = None
+            most = max(most, 6)
+        else:
+            most = max(most, -int(v.as_tuple().exponent))
     unit = next((c.unit for c in sure.values()), "")
     way = -1 if usual[1].upper() in ("BC", "BCE") else 1  # 500 BC comes before 300 BC
     return Column(
-        "number", tuple(values), tuple(None if v is None else v * way for v in values), tuple(cells), min(most, room), usual[0], unit.replace("\u00a0", " "), ask, bad
+        "number", tuple(values), tuple(None if v is None else v * way for v in values), tuple(cells), min(most, MOST_DECIMALS), usual[0], unit.replace("\u00a0", " "), ask, bad
     )  # fmt: skip
 
 
@@ -916,7 +926,30 @@ def path_of(take: Path, name: str) -> Path:
     return path
 
 
+_preview: ContextVar[tuple[Path, Table, bytes] | None] = ContextVar("table_preview", default=None)
+
+
+@contextmanager
+def preview(take: Path, name: str, raw: bytes) -> Iterator[Table]:
+    """Only this request may read the new table, including the drawing's second read."""
+    room(take, name, raw)
+    table = parse(name, raw)
+    token = _preview.set((take, table, raw))
+    try:
+        yield table
+    finally:
+        _preview.reset(token)
+
+
+def contents(take: Path, name: str) -> bytes:
+    if (draft := _preview.get()) and (take, name) == (draft[0], draft[1].name):
+        return draft[2]
+    return path_of(take, name).read_bytes()
+
+
 def read(take: Path, name: str) -> Table:
+    if (draft := _preview.get()) and (take, name) == (draft[0], draft[1].name):
+        return draft[1]
     path = path_of(take, name)
     st = path.stat()
     if st.st_size > MOST_BYTES:
@@ -928,7 +961,7 @@ def fresh(take: Path | None, name: str) -> Table:
     """The file read once more, whatever was kept of it."""
     if take is None:
         raise BadTable("there is no project to read the file from")
-    return parse(name, path_of(take, name).read_bytes())
+    return parse(name, contents(take, name))
 
 
 @functools.lru_cache(maxsize=32)
@@ -938,9 +971,12 @@ def _read(path: str, name: str, *_stamp: int) -> Table:
 
 def names(take: Path) -> list[str]:
     folder = Path(take) / FOLDER
-    if folder.is_symlink() or not folder.is_dir():
-        return []
-    return sorted(p.name for p in folder.iterdir() if name_ok(p.name) and p.is_file() and not p.is_symlink())
+    found = set()
+    if not folder.is_symlink() and folder.is_dir():
+        found.update(p.name for p in folder.iterdir() if name_ok(p.name) and p.is_file() and not p.is_symlink())
+    if (draft := _preview.get()) and draft[0] == take:
+        found.add(draft[1].name)
+    return sorted(found)
 
 
 def room(take: Path, name: str, raw: bytes) -> bool:
@@ -976,8 +1012,12 @@ def keep(take: Path, name: str, raw: bytes) -> Table:
     return table
 
 
-def pasted(take: Path, text: str) -> Table:
-    """A table somebody pasted, kept as a file named after what is in it."""
+def paste(text: str) -> tuple[str, bytes]:
     # an empty first name (a tab at the very start) is part of the table
     raw = text.strip("\r\n").rstrip().encode("utf-8", "replace") + b"\n"
-    return keep(take, f"table-{hashlib.sha256(raw).hexdigest()[:8]}.csv", raw)
+    return f"table-{hashlib.sha256(raw).hexdigest()[:8]}.csv", raw
+
+
+def pasted(take: Path, text: str) -> Table:
+    """A table somebody pasted, kept as a file named after what is in it."""
+    return keep(take, *paste(text))

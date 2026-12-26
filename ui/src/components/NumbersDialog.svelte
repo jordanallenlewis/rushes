@@ -5,7 +5,7 @@
   import Select from './Select.svelte';
   import type { BoardSession } from '../lib/boardSession.svelte';
   import { focusTrap } from '../lib/focusTrap';
-  import { blank, bytes, drawing, KINDS, ofKind, onMap, orderedBy, readIn, tidy, unitOf, withUnit, type NumbersDoc, type NumbersTry } from '../lib/numbers';
+  import { blank, bytes, drawing, KINDS, ofKind, onMap, orderedBy, readIn, tidy, unitOf, withUnit, type NewTable, type NumbersDoc, type NumbersTry } from '../lib/numbers';
   import { paintScene } from '../lib/scenePlayer';
 
   let { b, id, now, onclose }: { b: BoardSession; id: string; now: { entry: string; data: NumbersDoc } | null; onclose: () => void } = $props();
@@ -19,6 +19,7 @@
   let letters = $state(untrack(() => now?.data.letters ?? ''));
   let pasting = $state(false);
   let pasted = $state('');
+  let pending = $state.raw<NewTable>();
   let got = $state.raw<NumbersTry | null>(null);
   let problem = $state('');
   let busy = $state(false);
@@ -49,6 +50,8 @@
   }
   function pick(name: string): void {
     forget();
+    pending = undefined;
+    tables = b.answer?.numbers?.tables ?? [];
     file = name;
     doc = null;
     problem = '';
@@ -60,7 +63,7 @@
     busy = true;
     problem = '';
     try {
-      const answer = await b.client.storyboardNumbers(b.take, b.profile, body);
+      const answer = await b.client.storyboardNumbers(b.take, b.profile, pending ? { table: pending, ...body } : body);
       if (mine !== asked) return null;
       tables = answer.tables;
       return answer;
@@ -71,9 +74,10 @@
       if (mine === asked) busy = false;
     }
   }
-  async function add(new_: { name: string; base64: string } | { text: string }): Promise<void> {
+  async function add(new_: NewTable): Promise<void> {
     const answer = await send({ table: new_ });
     if (!answer?.file) return;
+    pending = new_;
     file = answer.file;
     doc = null;
     got = null;
@@ -128,7 +132,7 @@
   function keep(): void {
     if (!got?.entry || !got.row) return;
     const gone = Object.fromEntries((got.drop ?? []).map((e) => [e, undefined]));
-    b.edit(`Numbers: “${got.row.scene.data.title}”`, { ...gone, [got.entry]: got.row });
+    b.edit(`Numbers: “${got.row.scene.data.title}”`, { ...gone, [got.entry]: got.row }, undefined, pending);
     onclose();
   }
 
