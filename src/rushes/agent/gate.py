@@ -122,7 +122,7 @@ def _strings(value: Any, field: str = "") -> Iterator[str]:
                 if _RUN_ID.fullmatch(v):
                     continue
                 if (
-                    field == "inputs"
+                    field in ("inputs", "made_for")
                     or k
                     in {
                         "key",

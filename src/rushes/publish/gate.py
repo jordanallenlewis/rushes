@@ -23,16 +23,29 @@ def check_publishable(outdir: Path, video=None, command: str = "") -> None:
             "publish needs a passed run (out/qa.json pass); run `rushes run` first",
             fix="rushes run <take> with the same profile",
         )
-    qa = jload(qa_p)
     st_p = Path(outdir) / "state.json"
-    stages = jload(st_p).get("stages", {}) if st_p.exists() else {}
-    r, q = stages.get("render", {}), stages.get("qa", {})
+    try:
+        about = qa_p
+        qa = jload(qa_p)
+        failed = [str(x) for x in qa.get("failed") or []]
+        about = st_p
+        stages = jload(st_p).get("stages", {}) if st_p.exists() else {}
+        r, q = ({k: (stages.get(n) or {}).get(k) for k in ("status", "at")} for n in ("render", "qa"))
+    except (ValueError, AttributeError, TypeError, RecursionError):
+        again = command or "`rushes run`"
+        raise RushesError(
+            "gate_failed",
+            f"publish refused: {about.name} is damaged, so nothing says that the video passed its check. Delete {about}, then {again}",
+            stage="qa",
+            file=str(about.relative_to(outdir).as_posix()),
+            fix=f"delete {about}, then {again}",
+        ) from None
     why = ""
     if qa.get("pass") is not True:
-        why = f"the master failed its QA gates {qa.get('failed') or []}"
-    elif r.get("status") != "done" or q.get("status") != "done":
-        why = f"render is {r.get('status', 'not run')} and qa is {q.get('status', 'not run')} (both must be done)"
-    elif str(q.get("at", "")) < str(r.get("at", "")):
+        why = f"the master failed its QA gates {failed}"
+    elif r["status"] != "done" or q["status"] != "done":
+        why = f"render is {r['status'] or 'not run'} and qa is {q['status'] or 'not run'} (both must be done)"
+    elif str(q["at"] or "") < str(r["at"] or ""):
         why = "qa ran before the latest render: the master on disk was never gated"
     if not why and video is not None:
         from .in_step import outdated  # noqa: PLC0415

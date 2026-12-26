@@ -1,1 +1,1 @@
-A caption file you no longer want (`captions.srt = false` or `captions.vtt = false`) is removed by the next run that makes captions. The old file stayed in the outputs and `rushes publish` uploaded it.
+A caption file you no longer want (`captions.srt = false` or `captions.vtt = false`) is removed by the next run that makes captions. The old file stayed in the outputs, and `rushes publish` uploaded an old `captions.srt`.

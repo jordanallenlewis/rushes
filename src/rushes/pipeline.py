@@ -1139,6 +1139,8 @@ def mark(ctx: Ctx, name: str, status: str, **info: Any) -> None:
         importlib.import_module(".agent_rights", __package__).note_settings(
             st, name, status, s.get("key"), before, ctx.profile.values
         )
+        if name == "render" and status == "done":
+            s["made_for"] = _made_for(ctx, st["stages"])
         st["history"].append(
             {"at": now(), "stage": name, "status": status, **{k: v for k, v in info.items() if k in ("note", "error")}}
         )
@@ -1152,9 +1154,30 @@ def _edits_seen(ctx: Ctx, st: Stage) -> None:
     with STATE_LOCK:
         state, asked = load_state(ctx), edits_asked(ctx, st)
         record = state["stages"].get(st.name) or {}
-        if record.get("status") == "done" and record.get("edits") != asked:
-            record["edits"] = asked
+        if record.get("status") != "done":
+            return
+        new = {"edits": asked} | ({"made_for": _made_for(ctx, state["stages"])} if st.name == "render" else {})
+        if any(record.get(k) != v for k, v in new.items()):
+            record.update(new)
             write_artifact(state_path(ctx), "state", state)
+
+
+def _made_for(ctx: Ctx, records: dict) -> dict[str, str]:
+    """What the video that is made now answers: step -> the edits it was asked for, and ``storyboard/<step>`` -> what the
+    storyboard asked.
+    Their own records move on with a run that ends before the next video; ``publish`` asks what the video has."""
+    steps = STAGE_NAMES[: STAGE_NAMES.index("render") + 1]
+    edits = {n: str(r["edits"]) for n in steps if (r := finished_record(records.get(n))).get("edits")}
+    try:
+        asks = importlib.import_module("rushes.storyboard.approve").asked(ctx)
+    except (OSError, ValueError, LookupError, RushesError):  # a note for later, never a reason to fail a run
+        asks = {}
+    return edits | {f"storyboard/{n}": asked_rev(rows) for n, rows in asks.items()}
+
+
+def asked_rev(rows: Any) -> str:
+    """The version of what the storyboard asks of one step."""
+    return hashlib.sha256(json.dumps(rows, sort_keys=True, default=str).encode()).hexdigest()[:16]
 
 
 def add_note(ctx: Ctx, note: str) -> None:

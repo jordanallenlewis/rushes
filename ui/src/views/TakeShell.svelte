@@ -136,8 +136,8 @@
   // Off the list, a step says in one line what it did; the list says it itself.
   const listShown = $derived(shell.phone ? pastOpen : inspectorOpen && historyTab && shell.tab(undefined, 'agent') === 'history');
   let told = '';
-  // Outputs says which changes the video does not have: read again when the page opens and when they change.
-  const shownFor = $derived(onOutputs && !s.active ? JSON.stringify(s.edits.view?.waiting ?? null) : null);
+  // What publish says of the video: read again when a page that shows it opens, when a run ends and when the edit changes.
+  const shownFor = $derived((onOutputs || onRun) && !s.active ? JSON.stringify(s.edits.view?.waiting ?? null) : null);
   $effect(() => { if (shownFor !== null) untrack(() => void s.refreshStatus()); });
   $effect(() => {
     const line = s.edits.said;

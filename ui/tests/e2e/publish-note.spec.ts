@@ -6,6 +6,15 @@ const RUN = '#/take/sample-take/talking-head';
 const WHY = 'the title, the description, the chapters and the thumbnails are from a different edit than the finished video';
 const shot = async (page: Page, name: string) => { if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-${name}.png` }); };
 
+/** The mock approves no storyboard; a real server does, and a page that then asked for one would update nothing. */
+test.beforeEach(async ({ page }) => {
+  await page.route('**/api/contract', async (route) => {
+    const got = await (await route.fetch()).json();
+    got.data.serve.capabilities.storyboard_approval = true;
+    await route.fulfill({ json: got });
+  });
+});
+
 /** The server says it until `now()` is null. */
 async function says(page: Page, now: () => string | null) {
   await page.route(/\/api\/takes\/sample-take\/status/, async (route) => {

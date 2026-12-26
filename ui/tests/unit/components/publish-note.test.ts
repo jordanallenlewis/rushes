@@ -16,6 +16,11 @@ describe('PublishNote', () => {
     expect(onupdate).toHaveBeenCalledWith({ only: ['package'] });
   });
 
+  it('starts nothing twice', () => {
+    render(PublishNote, { status: old, live: false, busy: true, onupdate: vi.fn() });
+    expect((screen.getByRole('button') as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it('shows the command when a setting is in the way of the button', () => {
     render(PublishNote, { status: { publish_outdated: { why: 'x', fix: 'rushes run t --set a=b' } } as Status, live: false, onupdate: vi.fn() });
     expect(screen.queryByRole('button')).toBeNull();

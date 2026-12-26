@@ -54,7 +54,6 @@ UNKNOWN = "were made by an older Rushes, which did not note the edit they belong
 UNFINISHED = "are not finished"
 WISH = "were made before your last change to them"
 WAITS = "your last changes wait for the next run, so this video does not have them yet"
-PERHAPS = "parts of the edit were made again after this video, so it may not have your last changes"
 SAME_S = 0.25  # the length of the file and the length of the edit differ by less than this
 DAMAGED = (AttributeError, LookupError, TypeError, ValueError, RecursionError)  # by records that somebody changed
 
@@ -68,17 +67,23 @@ def outdated(ctx: Ctx, command: str) -> dict | None:
         return _outdated(ctx, command)
     except DAMAGED:
         why = f"{_listed([x for what in PARTS.values() for x in what])} cannot be compared with the video, because state.json is damaged"
-        return {"why": why, "fix": f"delete {ctx.outdir / 'state.json'}, then {command}"}  # a run stops at it as well
+        return {
+            "why": why,
+            "fix": f"delete {typed([str(ctx.outdir / 'state.json')])}, then {command}",
+        }  # a run stops at it as well
 
 
 def waits(ctx: Ctx, command: str) -> dict | None:
     """What publish says without refusing: a change of the edits is not in the finished video, because no run has made it
     yet. In the form of ``outdated``; None when there is none, and where an older Rushes did not record it."""
     try:
-        why = _waits(ctx)
+        found = _waits(ctx)
     except (*DAMAGED, OSError, RushesError):  # it is a note: what is wrong there is said by the step that needs it
         return None
-    return _with_storyboard(ctx, {"why": why, "fix": command, "run": {}}) if why else None
+    if not found:
+        return None
+    fix, run = (command + " --force", {"force": True}) if found["force"] else (command, {})
+    return _with_storyboard(ctx, {"why": found["why"], "fix": fix, "run": run})
 
 
 def before_publishing(ctx: Ctx, command: str) -> dict[str, dict]:
@@ -107,7 +112,7 @@ def _outdated(ctx: Ctx, command: str) -> dict | None:
     if not (out / FILES["package"]).is_file() and "package" not in faults:
         return None  # nothing is written about the video yet: publish says that itself
     known = [now, *_versions(out)]
-    film, film_known = _state_of(out, VIDEO, known)
+    film, film_known = _film(out, known)
     text_s, film_s = _runtime(out / FILES["package"]), _runtime(out / "out/master.json")
     same_length = text_s is None or film_s is None or abs(text_s - film_s) <= SAME_S
     if not film_known:  # a version that was kept without its records: the lengths say it
@@ -120,7 +125,7 @@ def _outdated(ctx: Ctx, command: str) -> dict | None:
     ):  # made by an older Rushes, of the cut that is there
         video = {rel: fp for rel in EDIT if (fp := _now(out, now, rel))}
     moved = EDL not in video or any(_now(out, now, rel) != video[rel] for rel in EDIT if rel in video)
-    force = burned_elsewhere = False
+    force = left = False  # `left`: the runner would leave the file of another version where it is
     for name, rel in FILES.items():
         if name in faults or not (out / rel).is_file():
             continue
@@ -138,43 +143,50 @@ def _outdated(ctx: Ctx, command: str) -> dict | None:
             faults[name] = why
             # where the runner itself would find nothing to do
             force = force or state is not now or not _inputs(_record(state, name))
-            burned_elsewhere = burned_elsewhere or (name == "captions" and state is not now)
+            left = left or (state is not now and kept.finished(ctx, pipeline.load_stages()[name]))
     if not faults:
         return None
     if whole := moved or "captions" in faults:  # the captions are in the picture: only a new video has the same
-        force = burned_elsewhere or ((film is not now or EDL not in video or "captions" in faults) and _stands(ctx))
+        force = left or ((film is not now or EDL not in video or "captions" in faults) and _stands(ctx))
     return _answer(ctx, {n: faults[n] for n in PARTS if n in faults}, command, only=not whole, force=force)
 
 
-def _waits(ctx: Ctx) -> str:
+def _waits(ctx: Ctx) -> dict | None:
     run, now = ctx.outdir, pipeline.load_state(ctx)
-    film, known = _state_of(run, VIDEO, [now, *_versions(run)])
-    if not known:
-        return ""
-    stages = pipeline.load_stages()
-    needed = _needed(ctx, stages)
-    if any(pipeline.still_asks(ctx, stages[n], film["stages"].get(n) or {}) for n in needed):
-        return WAITS
-    if film is not now:  # a version that was put back has its edits with it: the steps of the last run are not of them
-        return ""
-    if _storyboard_waits(ctx):
-        return WAITS
-    read = _inputs(now["stages"].get("render"))
-    if EDL in read and read[EDL] != _now(run, now, EDL):
-        return WAITS  # a run or a draft that ended before the video
-    files = now.get("files") or {}
-    made = {rel: f"{Path(rel).name}:{f.get('stage')}:" for rel, f in files.items() if rel in read}
-    # by the step's own key and not by the file: a copied project has new times
-    return (
-        PERHAPS if any(read[rel].startswith(m) and read[rel] != m + str(files[rel].get("key")) for rel, m in made.items()) else ""
-    )
+    known = [now, *_versions(run)]
+    film, known_film = _film(run, known)
+    if not known_film:
+        return None
+    # two versions can have the same video, made for different edits: it waits for nothing when one of them fits
+    films = _matching(run, VIDEO, known) or [film]
+    if all(_asks(ctx, state, state is now) for state in films):
+        # the runner goes by the steps and does not see that an earlier video was put back
+        return {"why": WAITS, "force": film is not now and _stands(ctx)}
+    return None
 
 
-def _storyboard_waits(ctx: Ctx) -> bool:
-    """The approved storyboard asks something else of the steps than the last run was asked."""
-    if not (approve.run_folder(ctx) / approve.FILE).is_file():
+def _asks(ctx: Ctx, state: dict, last: bool) -> bool:
+    """Whether the edits or the approved storyboard ask something that the video of the records ``state`` does not have.
+    ``last``: they are those of the last run, not of a version that was put back."""
+    stages, render = pipeline.load_stages(), _record(state, "render")
+    needed, made_for = _needed(ctx, stages), render.get("made_for")
+    if isinstance(made_for, dict):
+        edits = made_for
+    else:  # an older Rushes: as the steps are now, which a run that ended before the video has moved on
+        edits = {n: _record(state, n).get("edits") for n in needed}
+        read = _inputs(render)
+        if last and EDL in read and read[EDL] != _now(ctx.outdir, state, EDL):
+            return True
+    if any(pipeline.still_asks(ctx, stages[n], {"edits": e}) for n, e in edits.items() if n in needed):
+        return True
+    if not last or not (approve.run_folder(ctx) / approve.FILE).is_file():
         return False
-    return approve.wanted(ctx, edit_log.snapshot(Path(ctx.take)))[0] != approve.asked(ctx)
+    was = {n: pipeline.asked_rev(rows) for n, rows in approve.asked(ctx).items()}
+    if isinstance(made_for, dict):  # the text and the thumbnails are made after the video, and by themselves
+        after = {n: rev for n, rev in was.items() if n in ("package", "thumbnails")}
+        was = {n.partition("/")[2]: rev for n, rev in made_for.items() if n.startswith("storyboard/")} | after
+    asks = {n: pipeline.asked_rev(rows) for n, rows in approve.wanted(ctx, edit_log.snapshot(Path(ctx.take)))[0].items()}
+    return any(asks.get(n) != was.get(n) for n in (asks.keys() | was.keys()) - {"qa"})
 
 
 def _with_storyboard(ctx: Ctx, answer: dict) -> dict:
@@ -182,12 +194,11 @@ def _with_storyboard(ctx: Ctx, answer: dict) -> dict:
     try:
         mode = approve.mode_of(ctx)
         there = mode != "off" or (approve.run_folder(ctx) / approve.FILE).is_file()
-        closed = there and approve.Gate(ctx, mode).closed
+        gate = approve.Gate(ctx, mode) if there else None
+        first = gate._refusal(ctx) if gate and gate.closed else None
     except (*DAMAGED, OSError, RushesError):
-        closed = False
-    if not closed:
-        return answer
-    return {"why": answer["why"], "fix": f"approve the storyboard in the studio, then {answer['fix']}"}
+        first = None
+    return {"why": answer["why"], "fix": f"the storyboard comes first: {first.fix}; then {answer['fix']}"} if first else answer
 
 
 def _needed(ctx: Ctx, stages: dict) -> set[str]:
@@ -278,6 +289,13 @@ def _readable(doc: Any) -> bool:
     )
 
 
+def _film(run: Path, known: list[dict]) -> tuple[dict, bool]:
+    """The records that describe the video, and whether they do. A video that is of no run was changed by hand, and is
+    judged by the step that made it, unless it can be of a version that was kept without records."""
+    film, found = _state_of(run, VIDEO, known)
+    return film, found or len(known) > sum(1 for p in (run / "versions").glob("*") if (p / "out").is_dir())
+
+
 def _made(state: dict, rel: str) -> list[int] | None:
     return ((state.get("files") or {}).get(rel) or {}).get("id")
 
@@ -286,13 +304,14 @@ def _state_of(run: Path, rel: str, known: list[dict]) -> tuple[dict, bool]:
     """The records that describe the file ``rel`` as it is there now (`rushes version revert` puts an earlier one in its
     place), and whether they do. By size and time, then by the size alone: a copied project has new times. Else the
     records of the last run: it was changed by hand, or came back with a version without records."""
+    there = _matching(run, rel, known)
+    return (there[0], True) if there else (known[0], not _made(known[0], rel))
+
+
+def _matching(run: Path, rel: str, known: list[dict]) -> list[dict]:
     there = pipeline._file_id(run / rel) or [0, 0]
-    made = [_made(state, rel) for state in known]
-    for same in (lambda m: m == there, lambda m: m[0] == there[0]):
-        for state, m in zip(known, made):
-            if m and same(m):
-                return state, True
-    return known[0], not made[0]
+    made = [(state, m) for state in known if (m := _made(state, rel))]
+    return [state for state, m in made if m == there] or [state for state, m in made if m[0] == there[0]]
 
 
 def _record(state: dict, name: str) -> dict:
@@ -325,6 +344,8 @@ def _fault(ctx: Ctx, now: dict, film: dict, state: dict, name: str, video: dict[
     records: ``now`` of the last run, ``film`` of the video, ``state`` of the file. ``moved``: the project is at a later
     edit than the video by now."""
     record = _record(state, name)
+    if not state["stages"]:  # records in a form of long ago, which are begun anew
+        return UNKNOWN
     if record.get("status") not in ("done", "skipped"):  # skipped: an earlier run made it, and it can still be right
         return UNFINISHED
     made = _inputs(record)
@@ -345,6 +366,8 @@ def _fault(ctx: Ctx, now: dict, film: dict, state: dict, name: str, video: dict[
         text, _ = _state_of(ctx.outdir, FILES["package"], [now, *_versions(ctx.outdir)])
         if title.rpartition(":")[2] != _record(text, "package").get("key"):
             return "were made before the title"
+    if _wish(ctx, state, name, record):
+        return WISH
     if state is not now:
         return ""
     # what the video does not read itself: the topic, and what the storyboard asks of the step
@@ -353,22 +376,22 @@ def _fault(ctx: Ctx, now: dict, film: dict, state: dict, name: str, video: dict[
         return OTHER
     if not moved and made.get(pins) != _now(ctx.outdir, now, pins):
         return WISH
-    return WISH if _wish(ctx, now, name, record) else ""
+    return ""
 
 
-def _wish(ctx: Ctx, now: dict, name: str, record: dict) -> bool:
+def _wish(ctx: Ctx, state: dict, name: str, record: dict) -> bool:
     """Whether the edits ask something of the step itself that it has not made. A change it shares with the video (a blur,
     the layout) is not one: ``waits`` says that."""
     stages = pipeline.load_stages()
     if len(str(record.get("edits") or "")) > 32:
         return pipeline.still_asks(ctx, stages[name], record, alone=True)
     # an older Rushes did not record it apart: it is one when the video needs nothing
-    shared = any(pipeline.still_asks(ctx, stages[n], now["stages"].get(n) or {}) for n in _needed(ctx, stages))
+    shared = any(pipeline.still_asks(ctx, stages[n], state["stages"].get(n) or {}) for n in _needed(ctx, stages))
     return not shared and pipeline.still_asks(ctx, stages[name], record)
 
 
 def _runtime(p: Path) -> float | None:
     try:
         return float(jload(p)["runtime"])
-    except (OSError, ValueError, LookupError, TypeError):
+    except (OSError, *DAMAGED):
         return None

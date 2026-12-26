@@ -608,8 +608,7 @@ def cmd_status(args: argparse.Namespace) -> int:
     if previous and not missing:  # the stand-in defaults are not the run's profile: no claim that the inputs changed
         current = qa_inputs(take, prof)
         st["qa_inputs_changed"] = current is not None and current != previous
-    running = any(s.get("status") == "running" for s in st["stages"].values())  # also for ever after a run that was killed
-    if not missing and not (running and _lock_held(outdir)):
+    if not missing and not _lock_held(outdir):  # not by the steps: one is marked "running" for ever after a killed run
         st.update(before_publishing(ctx, _run_again(args)))
     # the lanes of the last (or the running) run, for the GUI (ADR 0020): lane, what it waits on, its schedule state
     from .work_report import work_report  # noqa: PLC0415

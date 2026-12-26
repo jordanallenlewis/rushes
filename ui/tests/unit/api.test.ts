@@ -64,5 +64,6 @@ describe('autonomy dial', () => {
     expect(updateRequestFor('p', what, 'guided')).toEqual({ profile: 'p', ...what });
     expect(updateRequestFor('p', what, 'hands-off')).toEqual({ profile: 'p', no_signoff: true, ...what });
     expect(updateRequestFor('p', { force: true }, 'hands-on')).toEqual({ profile: 'p', signoff: true, force: true });
+    expect(updateRequestFor('p', what, 'hands-on', false)).toEqual({ profile: 'p', ...what }); // an older serve
   });
 });
