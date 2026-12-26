@@ -54,13 +54,19 @@ def _steps(path: Path) -> dict:
     except OSError:
         return {}
     of, over, now = 0, set(), {}
+    packed = 0
     for line in lines:
         try:
             e = json.loads(line)
         except ValueError:
             continue  # the last line may be half written
         kind, name = e.get("type"), e.get("stage")
-        if kind == "run_start":
+        if kind == "export" and type(e.get("total")) is int and type(e.get("done")) is int:
+            of = e["total"]
+            if 0 <= e["done"] <= of:
+                now = {"export": {"step": "export", "part_done": round(e["done"] / max(1, of), 2)}}
+                packed = e["done"]
+        elif kind == "run_start":
             of, over, now = len(e.get("stages") or []), set(), {}
         elif name not in STAGE_NAMES:
             continue
@@ -74,7 +80,7 @@ def _steps(path: Path) -> dict:
             over.add(name)
         elif kind == "held":  # it waits for a person: neither under way nor over
             now.pop(name, None)
-    return {"steps_done": len(over), "steps": of, "now": list(now.values())}
+    return {"steps_done": packed or len(over), "steps": of, "now": list(now.values())}
 
 
 class Jobs:

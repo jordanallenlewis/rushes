@@ -2594,26 +2594,47 @@ def cmd_footage(args: argparse.Namespace) -> int:
 
 
 def cmd_export(args: argparse.Namespace) -> int:
-    from . import nle  # noqa: PLC0415
-    from .pipeline import Ctx  # noqa: PLC0415
+    from . import (
+        nle,  # noqa: PLC0415
+        origin,  # noqa: PLC0415
+    )
 
     take = Path(args.take).resolve()
-    prof = _load(args)
-    ctx = Ctx(take=take, outdir=_outdir(take, prof.name, args.out), profile=prof)
+    prof, _ = _load_to_read(args, take)
+    run = _outdir(take, prof.name, args.out)
+    if origin.guarded() and not all((run / name).resolve().is_relative_to(take) for name in ("work", "out")):
+        raise RushesError("usage", "The run folder is outside the project.", fix="Choose a run inside the project.")
+    ctx = nle.run_context(take, run, prof)
+    if args.check:
+        report = nle.preflight(ctx, args.format, root=take if origin.guarded() else None)
+        lines = [report["blocked"]] if report["blocked"] else [*report["limits"], *report["steps"]]
+        lines.extend(f"Missing file — {name}" for name in report["missing"])
+        _out(args, report, "\n".join(lines))
+        return 0
     if not ctx.w("edl.json").exists():
-        raise RushesError(
-            "usage", f"no cut yet: {ctx.w('edl.json')} is missing", fix=f"rushes run {args.take} --profile {prof.name}"
-        )
+        raise RushesError("usage", "There is no cut yet.", fix=f"rushes run {args.take} --profile {prof.name}")
     dst = Path(args.zip).resolve() if args.zip else ctx.o(f"timeline-{args.format}.zip")
-    info = nle.export_zip(ctx, args.format, dst)
-    tracks = ", ".join(f"{k} ({v})" for k, v in info["tracks"].items())
-    warn = f"; {len(info['missing'])} media file(s) missing, left offline" if info["missing"] else ""
-    if info["withheld"]:
-        names = ", ".join(Path(m).name for m in info["withheld"])
-        warn += f"; left out because the location and device data in it could not be removed (relink the original): {names}"
+    sink = None
+    if args.events:
+        from .events import open_target  # noqa: PLC0415
+
+        sink = open_target(args.events)
+
+    def progress(done: int, total: int) -> None:
+        if sink:
+            print(json.dumps({"type": "export", "done": done, "total": total}), file=sink, flush=True)
+
+    try:
+        info = nle.export_zip(ctx, args.format, dst, progress=progress, root=take if origin.guarded() else None)
+    finally:
+        if sink and sink is not sys.stdout:
+            sink.close()
+    lines = [f"Saved {dst} ({info['size']:,} bytes).", *info["steps"], *info["limits"], *info["notes"]]
+    lines.extend(f"Missing file — {Path(m).name}" for m in info["missing"])
+    lines.extend(f"Could not remove location and device data from {Path(m).name}. Relink the original." for m in info["withheld"])
     if info["credits"]:
-        warn += f"; {CREDITS_GO_ALONG.format('credits.txt in it')}"
-    _out(args, info, f"{args.format}: {dst} ({info['frames']} frames at {info['fps']:g} fps; tracks {tracks}){warn}")
+        lines.append(CREDITS_GO_ALONG.format("credits.txt in it"))
+    _out(args, info, "\n".join(lines))
     return 0
 
 
@@ -3969,12 +3990,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--json", action="store_true", help="machine-readable output")
     p.set_defaults(fn=cmd_bench)
 
-    p = sub.add_parser("export", help="a layered timeline for an NLE (every decision on its own track) as a zip with the media")
+    p = sub.add_parser("export", help="save the edit and its media in a zip for another editor")
     p.add_argument("take")
     common(p)
     p.add_argument("--format", required=True, choices=["premiere", "resolve", "fcp", "kdenlive"], help="the NLE to open it in")
     p.add_argument("--out", help="run folder (default <take>/_rushes/<profile>)")
     p.add_argument("--zip", help="where to write the zip (default <run>/out/timeline-<format>.zip)")
+    p.add_argument("--check", action="store_true", help="show limits and missing files without making a zip")
+    p.add_argument("--events", help="write the number of files packed and the total as JSON lines")
     p.set_defaults(fn=cmd_export)
 
     p = sub.add_parser("qa", help="the QA verdict of a take's run (out/qa.json): pass, failed and warned gates")

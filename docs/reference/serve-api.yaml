@@ -2355,6 +2355,28 @@ paths:
         "200": {$ref: "#/components/responses/Envelope"}
         "400": {$ref: "#/components/responses/Error"}
         "404": {$ref: "#/components/responses/Error"}
+  /api/takes/{take}/export:
+    parameters:
+      - {$ref: "#/components/parameters/take"}
+      - {$ref: "#/components/parameters/profile"}
+      - {name: format, in: query, required: true, schema: {type: string, enum: [premiere, resolve, fcp, kdenlive]}}
+    get:
+      tags: [serve]
+      summary: "Check the edit for missing files, restrictions and editor limits. With progress=1 return files done and total."
+      parameters:
+        - {name: progress, in: query, schema: {type: integer, enum: [1]}}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+    post:
+      tags: [serve]
+      summary: "Save the zip in out and return its name, size in bytes, missing and withheld files and opening steps."
+      requestBody:
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: false}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
   /api/takes/{take}/outputs:
     get:
       tags: [serve]

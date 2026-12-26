@@ -1023,6 +1023,62 @@ def build_app(cfg: Config) -> Starlette:
 
     # -------------------------------------------------------------------------------- outputs and frame history
 
+    packing: dict[tuple[Path, str], tuple[int, int]] = {}
+
+    def editor_context(take: str, prof: str):
+        from .. import nle  # noqa: PLC0415
+
+        t, run = run_dir(take, prof)
+        for rel in ("work", "out", "state.json"):
+            in_run(run, rel)
+        return nle.run_context(t, run, _load_profile(prof))
+
+    @handle("export")
+    async def editor_export_ep(request: Request) -> Response:
+        from .. import nle  # noqa: PLC0415
+
+        take = request.path_params["take"]
+        prof = profile_of(request.query_params.get("profile"))
+        fmt = request.query_params.get("format", "")
+        if fmt not in nle.FORMATS:
+            raise RushesError(
+                "usage", "Choose an editor.", fix="Choose Premiere Pro, DaVinci Resolve, Final Cut Pro or Kdenlive."
+            )
+        _, run = run_dir(take, prof)
+        key = run, fmt
+        if request.method == "GET" and request.query_params.get("progress"):
+            done, total = packing.get(key, (0, 0))
+            return _ok("export", {"done": done, "total": total})
+
+        def make() -> dict:
+            ctx = editor_context(take, prof)
+            if request.method == "GET":
+                return nle.preflight(ctx, fmt, root=root)
+            if nle.restricted(ctx):
+                raise RushesError(
+                    "usage", "The original recording contains hidden material.", fix="Save the finished video instead."
+                )
+            if not ctx.w("edl.json").is_file() or not ctx.w("ingest.json").is_file():
+                raise RushesError("usage", "The edit is missing.", fix="Run the project again.")
+            started = False
+
+            def progress(done: int, total: int) -> None:
+                nonlocal started
+                started = True
+                packing[key] = done, total
+
+            dst = ctx.o(f"timeline-{fmt}.zip")
+            try:
+                result = nle.export_zip(ctx, fmt, dst, progress=progress, root=root)
+            finally:
+                if started:
+                    packing.pop(key, None)
+            for key_name in ("missing", "withheld"):
+                result[key_name] = [Path(m).name for m in result[key_name]]
+            return result | {"file": dst.name}
+
+        return _ok("export", await anyio.to_thread.run_sync(make))
+
     @handle("serve outputs")
     async def outputs_ep(request: Request) -> Response:
         take = request.path_params["take"]
@@ -1042,6 +1098,12 @@ def build_app(cfg: Config) -> Starlette:
         if not safe_name(name) or name.startswith("."):
             raise _NotFound(f"file {name!r}", "a file name directly under out/")
         headers = {"Cache-Control": "no-store"}
+        if name.startswith("timeline-") and name.endswith(".zip"):
+            from .. import nle  # noqa: PLC0415
+
+            ctx = await anyio.to_thread.run_sync(editor_context, take, prof)
+            if nle.restricted(ctx):
+                raise _Answer(403, "usage", "This project hides part of the recording.", "Save the finished video instead.")
         if request.query_params.get("download"):
             headers["Content-Disposition"] = f'attachment; filename="{name}"'
         return _send_beneath(
@@ -3093,6 +3155,7 @@ def build_app(cfg: Config) -> Starlette:
         Route("/api/takes/{take}/versions/compare", versions_compare_ep),
         Route("/api/takes/{take}/versions/{n}/revert", versions_revert_ep, methods=["POST"]),
         Route("/api/takes/{take}/outputs", outputs_ep),
+        Route("/api/takes/{take}/export", editor_export_ep, methods=["GET", "POST"]),
         Route("/api/takes/{take}/frames", frames_ep),
         Route("/api/takes/{take}/compare", compare_ep),
         Route("/api/takes/{take}/keep", keep_ep, methods=["GET", "POST"]),

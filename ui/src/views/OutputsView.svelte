@@ -20,6 +20,7 @@
   import ProjectMenu from '../components/ProjectMenu.svelte';
   import FirstPicture from '../components/FirstPicture.svelte';
   import ShortsChooser from '../components/ShortsChooser.svelte';
+  import EditorExport from '../components/EditorExport.svelte';
   import Transport from '../components/Transport.svelte';
 
   let { s, runs, onrepeat, onbuild, readOnly = false }: { s: Session; runs: TakeRuns; onrepeat?: () => void; onbuild?: () => Promise<void>; readOnly?: boolean } = $props();
@@ -407,6 +408,9 @@
           <button class="btn icon ghost" aria-label={muted ? 'Turn the sound on' : 'Turn the sound off'} aria-pressed={muted} onclick={() => (muted = !muted)}><Icon name={muted ? 'sound-off' : 'sound'} /></button>
           <button class="btn icon ghost" aria-label="Full screen" onclick={() => void video?.requestFullscreen?.()}><Icon name="expand" /></button>
         </Transport>
+        {#if current.id === 'out/master.mp4' && !readOnly && !live}
+          {#key [take, profile].join('/')}<EditorExport {take} {profile} />{/key}
+        {/if}
         {#if shortBody}
           <div class="field owes"><span class="label">Description</span><p class="dim">This Short shows pictures whose terms ask for credit. Upload it with this text.</p><p class="pre">{shortBody}</p><button class="btn sm ghost copy" aria-label="Copy the description" onclick={copyShort}><Icon name="copy" size={12} />Copy</button></div>
         {/if}

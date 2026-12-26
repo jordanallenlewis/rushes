@@ -23,6 +23,7 @@ TOOL_OF: dict[tuple[str, str | None], tuple[str, dict[str, Any]]] = {
     ("contract", None): ("rushes_contract", {}),
     ("stages", None): ("rushes_stages", {}),
     ("doctor", None): ("rushes_doctor", {}),
+    ("export", None): ("rushes_editor_export", {}),
     ("run", None): ("rushes_run", {}),
     ("status", None): ("rushes_status", {}),
     ("qa", None): ("rushes_qa_result", {}),

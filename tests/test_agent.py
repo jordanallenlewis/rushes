@@ -78,6 +78,8 @@ def _args_for(tool: str):
         "height": st.sampled_from([480, 720]),
         "frames": st.integers(min_value=1, max_value=20),
         "dest": _name,
+        "check": st.booleans(),
+        "format": st.sampled_from(["resolve", "fcp", "premiere", "kdenlive"]),
         "background": st.booleans(),
         "hands_on": st.booleans(),
     }
@@ -558,6 +560,7 @@ def test_a_new_cli_option_reaches_agents_only_on_purpose():
         "rushes_run": run | {"from", "to", "only", "tier", "height", "hands_on"},
         "rushes_run_stage": run | {"stage"},
         "rushes_export": run,
+        "rushes_editor_export": {"take", "profile", "format", "check", "background"},
     }
     want |= {"rushes_review": where | {"frames"}, "rushes_review_pack": where | {"dest"}}
     want["rushes_feedback_apply"] = where | {"force", "dry_run", "draft", "height"}

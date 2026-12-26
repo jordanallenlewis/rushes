@@ -57,9 +57,12 @@ AGENT_SET_KEYS: frozenset[str] = SAFE_SET_KEYS
 
 
 # Transport flags, unsafe overrides and arguments for other CLI actions stay off the tool surface.
-BACKGROUND = frozenset({"rushes_run", "rushes_run_stage", "rushes_export", "rushes_storyboard_make"})  # take `background`
+BACKGROUND = frozenset(
+    {"rushes_run", "rushes_run_stage", "rushes_export", "rushes_editor_export", "rushes_storyboard_make"}
+)  # take `background`
 _OMIT = {
     "contract": {"markdown"},
+    "export": {"zip", "events", "set", "hardware", "out"},
     "doctor": {"run", "target", "rush", "landmarker", "accel", "profile", "wake_remote"},
     # The profile tools are read-only (show, validate): the arguments of notes/learn/suggest --style/history/restore/
     # export/import (writes, files, confirmations) never reach an agent.
@@ -260,6 +263,11 @@ _T: list[ToolSpec] = [
         "Apply decisions from the take's feedback.json to edits.json. Check data.conflicts even on success.",
         "feedback",
         "apply",
+    ),
+    ToolSpec(
+        "rushes_editor_export",
+        "Continue in another editor. Use check first to see limits and missing files. Then save the zip in the project. Use background for progress.",
+        "export",
     ),
     ToolSpec(
         "rushes_export",
