@@ -344,16 +344,21 @@ export function waitsForBoard(e: { kind?: string; title?: string } | null | unde
   return e?.kind === 'needs_answer' || (e?.kind === 'gate_failed' && e.title === 'The storyboard comes first');
 }
 export const BOARD_WAITS = 'Waiting for your storyboard';
+const MAKE_FIRST = 'There is no storyboard yet. It comes first, before anything heavy starts.';
+const LOOK_FIRST = 'The storyboard is waiting for your approval. Nothing heavy starts before that.';
 const NO_BOARD = /no storyboard yet/i;
-function boardHold(r: RunView, hasBoard?: boolean, approved = false): NeedsYou | null {
+function boardHold(r: RunView, hasBoard?: boolean, approved = false, waiting = false): NeedsYou | null {
+  // some steps were made on their own: the project still stands as the list says
+  if (r.ended && r.ok && approved) return build('The storyboard is approved');
+  if (r.ended && r.ok && waiting) return { title: BOARD_WAITS, covers: hasBoard === false ? MAKE_FIRST : LOOK_FIRST, group: null, board: hasBoard === false ? 'make' : 'open', steps: [] };
   if (!r.ended || r.ok !== false) return null;
   const error = (r.failed ? r.stages[r.failed]?.error : null) ?? r.endError; // the step the run ended at, by its own word
   if (!error || !waitsForBoard(error)) return null;
   if (approved) return build('The storyboard is approved');
   const board = (hasBoard ?? !NO_BOARD.test(error.message)) ? 'open' : 'make';
   // what the run said is from when it stopped: a storyboard can have been made since
-  const covers = board === 'make' ? 'There is no storyboard yet. It comes first, before anything heavy starts.'
-    : NO_BOARD.test(error.message) ? 'The storyboard is waiting for your approval. Nothing heavy starts before that.' : error.message;
+  const covers = board === 'make' ? MAKE_FIRST
+    : NO_BOARD.test(error.message) ? LOOK_FIRST : error.message;
   return { title: BOARD_WAITS, covers, group: null, board, steps: [] };
 }
 
@@ -416,7 +421,7 @@ export function summarize(i: {
   const r = i.active && i.r.ended && i.activeRun !== undefined && !own ? emptyRun() : i.r;
   // A failure seen in this run's own events outranks an older interruption read from persisted status.
   const failure = makeFailure(r, i.lastSecs, i.master);
-  const hold = boardHold(r, i.hasBoard, i.ready === 'storyboard') ?? signoffHold(r, i.signoff, !!i.renderHeld, i.ready === 'signoff', i.waitsFor === 'signoff');
+  const hold = boardHold(r, i.hasBoard, i.ready === 'storyboard', i.waitsFor === 'storyboard') ?? signoffHold(r, i.signoff, !!i.renderHeld, i.ready === 'signoff', i.waitsFor === 'signoff');
   const over = !!hold && !!i.holdOver;
   let kind: RunKind;
   let needsYou: NeedsYou | null = null;

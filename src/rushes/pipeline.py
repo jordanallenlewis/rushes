@@ -1056,7 +1056,6 @@ def mark(ctx: Ctx, name: str, status: str, **info: Any) -> None:
             "asked_key",
             "without_model",
             "since",
-            "follows",
         ):
             s.pop(attr, None)
         if status == "held":  # when this build began: what failed in it counts for more than the wait (project_desk)

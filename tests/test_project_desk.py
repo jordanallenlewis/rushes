@@ -270,6 +270,14 @@ def test_a_change_that_was_taken_back_leaves_a_finished_video_done(tmp_path):
         assert hold(made | other, tmp_path) == ("storyboard", True), other
     assert hold(made | {"broll": {"status": "skipped", "at": "2026-01-01T10:30:00Z"}}, tmp_path) == (None, False)
     assert hold(made | {"thumbnails": at(40)}, tmp_path) == (None, False), "made again beside the video, not in it"
+    # no step is held any more, but the video is from another approval than the one that stands
+    done = made | {"plan": at(2)}
+    old = {"render": at(9, follows={**follows, "rev": "another"})}
+    assert hold(done, tmp_path) == (None, False)
+    assert hold(done | old, tmp_path) == ("storyboard", True)
+    assert hold(done | {"render": at(9)}, tmp_path) == (None, False), "made by a version that did not say it"
+    broke = {"cut": {"status": "failed", "at": "2026-01-01T10:50:00Z"}}
+    assert hold(done | old | broke, tmp_path) == (None, False), "a failure counts for more"
     # a step made again on its own after the approval ends no hold while others are still held
     alone = {"plan": held, "render": {"status": "done", "key": "k", "at": "2026-01-01T11:30:00Z"}}
     assert hold(alone, tmp_path) == ("storyboard", True)

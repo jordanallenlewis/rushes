@@ -277,6 +277,15 @@ describe('run summaries', () => {
     });
   });
 
+  it('some steps that were made on their own do not finish what the storyboard asks for', () => {
+    seq = 0;
+    const some = { ...baseInput(fold([start(['render']), begin('render'), done('render'), end(true, null, { secs: 12 })])), hasBoard: true };
+    expect(summarize({ ...some, ready: 'storyboard' })).toMatchObject({ kind: 'needs-you', headline: 'The storyboard is approved', needsYou: { board: 'build' } });
+    expect(summarize({ ...some, waitsFor: 'storyboard' })).toMatchObject({ kind: 'needs-you', headline: 'Waiting for your storyboard', needsYou: { board: 'open' } });
+    expect(summarize({ ...some, hasBoard: false, waitsFor: 'storyboard' }).needsYou?.board).toBe('make');
+    expect(summarize(some).kind).toBe('done');
+  });
+
   it('a change of the storyboard that was taken back leaves the finished video done', () => {
     seq = 0;
     const r = fold([start(['plan']), begin('plan'), event('error', 'plan', { kind: 'needs_answer', message: 'The storyboard changed after you approved it: part 1.', fix: '' }), end(false, 'plan', { secs: 0.3 })]);

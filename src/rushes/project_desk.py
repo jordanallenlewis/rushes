@@ -166,7 +166,6 @@ def _follows(stages: dict[str, Any], run: Path) -> bool:
     followed this approval, every step it made is still finished (a held one: before it was held), and none was made
     again since."""
     from .pipeline import STAGE_NAMES  # noqa: PLC0415
-    from .storyboard import approve  # noqa: PLC0415
 
     done: dict[str, dict] = {}
     for n, s in stages.items():
@@ -177,13 +176,20 @@ def _follows(stages: dict[str, Any], run: Path) -> bool:
         elif s.get("status") != "skipped":
             return False
     built = done.get("render", {}).get("follows")
-    if not isinstance(built, dict) or not (run / "out/master.mp4").is_file():
+    if not _is_approved(built, run) or not (run / "out/master.mp4").is_file():
         return False
     after = STAGE_NAMES[STAGE_NAMES.index("render") + 1 :]  # made beside the video, not in it
     if any(not s.get("at") or str(s["at"]) > str(built.get("at") or "") for n, s in done.items() if n not in after):
         return False
+    return True
+
+
+def _is_approved(built: Any, run: Path) -> bool:
+    """Whether what a whole build followed (``render.follows``) is what is approved now."""
+    from .storyboard import approve  # noqa: PLC0415
+
     with contextlib.suppress(OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError, RushesError):
-        return built.get("rev") == approve.said_rev(approve.load(run) or {})
+        return built["rev"] == approve.said_rev(approve.load(run) or {})
     return False
 
 
@@ -201,10 +207,13 @@ def hold(stages: dict[str, Any], run: Path | None = None, take: Path | None = No
     with ``run``), so that the build can go on. ``take``: where the run folder is not in ``<take>/_rushes``."""
     if (held := _held(stages)) is None:
         # some steps were made on their own since: what was approved is made only once the held ones are done as well
-        rest = _held(stages, still=True) if run is not None else None
-        if rest and _approved(run, take or run.parent.parent) and not _follows(stages, run):
-            return "storyboard", True
-        return None, False
+        if run is None:
+            return None, False
+        built = stages.get("render", {}).get("follows")
+        rest = _held(stages, still=True) and not _follows(stages, run)
+        # or none is held any more, and the last whole build followed another approval than the one that stands
+        rest = rest or (isinstance(built, dict) and not failed_steps(stages) and not _is_approved(built, run))
+        return ("storyboard", True) if rest and _approved(run, take or run.parent.parent) else (None, False)
     name = held[1]
     if name == "render" and "review.signoff" in str(stages[name].get("error") or ""):
         return "signoff", run is not None and _signed(stages, run)

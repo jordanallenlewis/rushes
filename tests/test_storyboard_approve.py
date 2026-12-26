@@ -303,6 +303,8 @@ def test_a_board_changed_after_its_approval_waits_until_it_is_the_approved_one_a
     assert go(here, capsys)[0] == 6 and approve_cli(here) == 0
     assert go(here, capsys, "--only", "render", "--force")[0] == 0
     assert _standing(run) == {"status": "done", "ready": "storyboard"}, "the cut is still the one from before"
+    assert go(here, capsys, "--to", "captions")[0] == 0
+    assert _standing(run) == {"status": "done", "ready": "storyboard"}, "no step is held, and the video is the old one"
     edit(here, f"beats/{a['id']}/end", None, "eight")
     assert go(here, capsys)[0] == 6
     edit(here, f"beats/{a['id']}/end", {"t1": t1}, "nine")
