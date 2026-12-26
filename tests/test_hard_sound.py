@@ -85,9 +85,42 @@ def test_mono_never_loses_a_voice_both_channels_hold(left, right):
     """Whatever the two channels are of one voice, the mono sound keeps it within 10 dB of the louder one."""
     v = voice(1.0)
     pair = np.stack([left * v, right * v], axis=1)
-    k = media.lone_channel([pair])
+    k = media.lone_channel([pair], RATE)
     mono = pair[:, k] if k is not None else pair.mean(axis=1)
     assert _loud(mono) >= 0.3 * max(_loud(pair[:, 0]), _loud(pair[:, 1]))
+
+
+def _hum(n: int, level: float, tones: int = 7) -> np.ndarray:
+    """What a cable picks up from the mains: 50 Hz and its overtones."""
+    t = np.arange(n) / RATE
+    return level * sum(np.sin(2 * np.pi * 50 * k * t + k) / k for k in range(1, tones + 1))
+
+
+@pytest.mark.parametrize("tones", [1, 7, 40], ids=["50 Hz", "a hum", "a buzz"])
+@pytest.mark.parametrize("level", [0.05, 0.3])
+def test_a_hum_that_the_mix_takes_away_never_comes_back(tmp_path, tones, level):
+    """The voice is the same in both channels and only the hum lies upside down in one: the mix is the clean voice. It was
+    taken for a voice that cancels itself out, and one side alone was 54 dB worse."""
+    v = voice()
+    hum = _hum(len(v), level, tones)
+    ctx = _take(tmp_path, v + hum, v - hum)
+    heard = _heard(ctx)[::3][: len(v)]
+    v = v[: len(heard)] * float(heard @ v[: len(heard)] / (v[: len(heard)] @ v[: len(heard)]))  # the mix is a little louder
+    assert _loud(heard - v) < 0.1 * _loud(v) and jload(ctx.w("ingest.json"))["warnings"] == []
+
+
+@pytest.mark.parametrize("level", [0.01, 0.1])
+def test_a_voice_that_cancels_is_heard_through_a_hum(level):
+    v = voice()
+    hum = _hum(len(v), level)
+    assert media.lone_channel([np.stack([v + hum, hum - v], axis=1)], RATE) is not None  # the mix is only hum
+    assert media.lone_channel([np.stack([v + hum, -v - hum], axis=1)], RATE) is not None  # the mix is nothing
+
+
+def test_a_tone_that_never_pauses_is_not_lost_either():
+    t = np.arange(4 * RATE) / RATE
+    x = 0.2 * np.sin(2 * np.pi * 1000 * t)
+    assert media.lone_channel([np.stack([x, -x], axis=1)], RATE) is not None
 
 
 def test_the_storyboard_and_the_studio_hear_it_too(tmp_path):
@@ -458,7 +491,7 @@ def test_a_damaged_packet_does_not_choose_the_channel():
     v = voice(1.0)
     left = np.stack([v, 0 * v], axis=1)
     left[500:900, 0], left[500:900, 1] = 30.0, -30.0
-    assert media.lone_channel([left]) is None
+    assert media.lone_channel([left], RATE) is None
 
 
 def test_every_other_listener_hears_a_voice_whose_channels_cancel(tmp_path, monkeypatch):

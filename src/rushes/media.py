@@ -195,21 +195,35 @@ def audio_streams(pr: dict) -> list[dict]:
     return [s for s in pr["streams"] if s.get("codec_type") == "audio"]
 
 
-CANCELS = 0.3  # a mono mix this much quieter than one of its two channels (about 10 dB) lost what both of them hold
+CANCELS = 0.3  # a voice this much quieter in a mono mix than in one of its two channels (about 10 dB) is lost in it
+VOICE_BAND = (300.0, 3400.0)  # Hz: what makes a voice understood; under it lies the hum of a cable
 
 
-def lone_channel(blocks: Iterable[Any]) -> int | None:
-    """The channel to listen to alone when the two channels of a recording cancel each other out in a mono mix, else
-    None. A cable or an adapter that turns one side upside down does that: each side alone sounds right, their sum is
-    silence. ``blocks``: arrays of samples, two columns."""
+def lone_channel(blocks: Iterable[Any], rate: int = 8000) -> int | None:
+    """The channel to listen to alone when the voice in the two channels of a recording cancels itself out in a mono mix,
+    else None. A cable or an adapter that turns one side upside down does that: each side alone sounds right, their sum is
+    silence. Hum can lie upside down in one channel too, and there the mix is the cure: so only what comes and goes in the
+    band of speech counts. ``blocks``: arrays of samples, two columns."""
     import numpy as np  # noqa: PLC0415
+    from scipy.signal import butter, sosfilt  # noqa: PLC0415
 
-    power = np.zeros(3)
+    band = butter(4, [VOICE_BAND[0], min(VOICE_BAND[1], 0.45 * rate)], "bandpass", fs=rate, output="sos")
+    state, hop = np.zeros((len(band), 2, 3)), rate // 40
+    rest, levels = np.zeros((0, 3)), []
     for x in blocks:
         x = np.asarray(x, np.float64)
         x = np.where(np.abs(x) <= 4, x, 0)  # louder than a recording can be: a damaged packet, not a voice
-        power += [np.square(x[:, 0]).sum(), np.square(x[:, 1]).sum(), np.square(x.mean(axis=1)).sum()]
-    left, right, mixed = np.sqrt(np.nan_to_num(power))
+        y, state = sosfilt(band, np.column_stack([x, x.mean(axis=1)]), axis=0, zi=state)
+        y = np.concatenate([rest, y])
+        n = len(y) // hop
+        levels.append(np.square(y[: n * hop]).reshape(n, hop, 3).mean(axis=1))
+        rest = y[n * hop :]
+    level = np.concatenate(levels) if levels else np.zeros((0, 3))
+    if not len(level):
+        return None
+    steady = 2 * np.quantile(level, 0.1, axis=0)  # what is there between the words as well
+    spoken, whole = np.maximum(level - steady, 0).mean(axis=0), level.mean(axis=0)
+    left, right, mixed = np.sqrt(spoken if spoken.max() > 0.05 * whole.max() else whole)  # all of it, where nothing pauses
     if mixed >= CANCELS * max(left, right):
         return None
     return int(right > left)
