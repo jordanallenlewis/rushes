@@ -1228,17 +1228,60 @@ def test_a_small_patch_on_the_face_cannot_move_even_one_level_further_away():
     assert rec["steps"][0]["protected"] == "skin"
 
 
-@pytest.mark.parametrize("size", range(2, 7))
-@pytest.mark.parametrize("start", [0, 10, 20, 40])
-def test_a_print_visible_for_only_two_seconds_keeps_both_shades(start, size):
+def test_a_difference_already_lost_in_video_colour_does_not_stop_the_match():
     rgb = darker(0.55)
+    rgb[:60, 26:30, 72:76, 0] += 1
+    before = delivered(rgb, {})
+    assert np.array_equal(before[20, 26, 72], before[20, 26, 76])
+    rec, _ = planned(rgb)
+    assert apart(delivered(rgb, rec))["wall"] <= NEAR
+
+
+@pytest.mark.parametrize("dx,dy", [(1, 0), (-1, 0), (0, 1), (2, -1)])
+@pytest.mark.parametrize("width", range(2, 7))
+def test_a_moving_feature_on_the_face_does_not_stop_the_match(dx, dy, width):
+    rgb = darker(0.55)
+    rgb[:60, 26:29, 71 : 71 + width] = (36, 29, 25)
+    rgb[60:, 26 + dy : 29 + dy, 71 + dx : 71 + dx + width] = (54, 41, 36)
+    rec, _ = planned(rgb)
+    after = apart(delivered(rgb, rec))
+    assert max(after[k] for k in ("wall", "skin", "shirt")) <= NEAR
+
+
+def test_a_feature_missing_from_one_face_is_not_evidence_of_movement():
+    rgb = darker(0.55)
+    rgb[60:, 26:29, 67:69] = (54, 41, 36)
+    rec, _ = planned(rgb)
+    assert not rec["matched"]
+    assert rec["steps"][0]["protected"] == "skin"
+
+
+def printed_shirt(length, start, size):
+    rgb = film(lambda s: seen(s, 0.55), seen, (length, 2 * length))
     rgb[start : start + 20, 60 : 60 + size, 78:90] = 195
     rgb[start : start + 20, 60 + size : 60 + 2 * size, 78:90] = 215
-    rec, _ = planned(rgb)
+    return rgb
+
+
+@pytest.mark.parametrize("start", [0, 10, 20, 40])
+@pytest.mark.parametrize("size", range(2, 7))
+def test_a_print_left_out_does_not_stop_the_match(start, size):
+    rgb = printed_shirt(60, start, size)
+    _, rows = planned(rgb)
+    rec = plan_match(rows, "auto", 1, 0.9, 0, FPS, [{"t": 6.0}], left_out=[(start / FPS, start / FPS + 2)])
+    assert apart(delivered(rgb, rec), a=40 if start < 40 else 20)["wall"] <= NEAR
+    assert not rec["steps"]
+
+
+@pytest.mark.parametrize("size", range(2, 7))
+@pytest.mark.parametrize("length,start", [(60, 0), (60, 10), (60, 20), (60, 40), (120, 14), (150, 16), (180, 58), (240, 124)])
+def test_a_print_visible_for_only_two_seconds_keeps_both_shades(length, start, size):
+    rgb = printed_shirt(length, start, size)
+    rec, _ = planned(rgb, scenes=({"t": length / FPS},))
     out = delivered(rgb, rec)
     light, dark = out[start + 10, [60 + size + size // 2, 60 + size // 2], 82].astype(int)
     assert light.max() < 255 and (light - dark).min() >= 15
-    assert np.ptp(out[:60, 70, 40], axis=0).max() == 0
+    assert np.ptp(out[:length, 70, 40], axis=0).max() == 0
     assert rec["steps"][0]["protected"] == "shirt"
 
 
@@ -1296,6 +1339,20 @@ def test_a_window_with_one_full_channel_is_never_wall(width, colour):
     assert not rec["matched"]
     (step,) = rec["steps"]
     assert "window_tint" in step["differs"] and "room_tint" not in step["differs"] and "protected" not in step
+
+
+@pytest.mark.parametrize("size", range(2, 7))
+@pytest.mark.parametrize("colour", [(144, 174, 210), (210, 174, 144), (170, 210, 156), (160, 164, 213)])
+def test_a_reflection_cannot_hide_a_change_in_window_tint(size, colour):
+    rgb = film(seen, seen)
+    rgb[:, :, :28] = colour
+    rgb[60:, :, :28, np.argmax(colour)] = 255
+    rgb[:60, 8 : 8 + size, 110 : 110 + size] = 240
+    rgb[60:, 8 : 8 + size, 110 : 110 + size] = 250
+    rec, _ = planned(rgb)
+    assert not rec["matched"]
+    (step,) = rec["steps"]
+    assert "window_tint" in step["differs"]
 
 
 def test_the_whole_stretch_gets_the_earlier_curve_if_it_keeps_the_detail(monkeypatch):

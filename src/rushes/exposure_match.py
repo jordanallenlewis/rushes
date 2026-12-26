@@ -9,7 +9,9 @@ Invariants:
 - A part that is an evenly dimmed copy of the same view is lifted all the way back, and no brighter than that view already is. Test: tests/test_exposure_match.py::test_an_evenly_dimmed_part_comes_all_the_way_back
 - Nothing near white stops one plain gain that fits the whole picture; only a wall that is that bright itself brings nothing down for another person. Test: tests/test_light_match.py::test_a_white_shirt_before_a_light_wall_comes_all_the_way_back
 - A reflection cannot switch the correction inside a stretch of steady light. Test: tests/test_light_match.py::test_a_brief_reflection_never_changes_the_light
-- Every picture checked must keep detail on the person. Test: tests/test_light_match.py::test_a_print_visible_for_only_two_seconds_keeps_both_shades
+- Check for detail on the person at least every two seconds of steady light. Test: tests/test_light_match.py::test_a_print_visible_for_only_two_seconds_keeps_both_shades
+- Pictures left out by time cannot veto a correction. Test: tests/test_light_match.py::test_a_print_left_out_does_not_stop_the_match
+- A small movement with one clear match is no change of the light on the face. Test: tests/test_light_match.py::test_a_moving_feature_on_the_face_does_not_stop_the_match
 - A small highlight cannot hide matching skin or clothes. Test: tests/test_light_match.py::test_a_highlight_cannot_hide_a_steady_face_or_shirt
 - A change in the room cannot clip a face or shirt or pull apart two that match. Test: tests/test_light_match.py::test_the_room_cannot_lift_a_face_or_shirt_that_already_matches
 - No case of a review comes out worse than before windows and people were told apart, by the rule of the test; where a measure is unsure, the old way counts. Test: tests/test_light_against_main.py::test_no_case_is_worse_than_before
@@ -20,6 +22,7 @@ Invariants:
 - The room says what the light did: another person in it is never matched to the one before. Test: tests/test_light_match.py::test_another_person_in_the_same_room_changes_nothing
 - How bright skin or a shirt is never decides which part leads, and a short part never overrules a much longer one. Test: tests/test_light_match.py::test_a_short_part_never_changes_a_much_longer_one
 - Two colours are compared as a screen shows them, never past the end of red, green or blue. Test: tests/test_light_match.py::test_a_matched_window_of_any_colour_is_no_step
+- A reflection cannot hide a window with one colour at its limit. Test: tests/test_light_match.py::test_a_reflection_cannot_hide_a_change_in_window_tint
 - Wall colours are compared at the same coordinates outside every window. Test: tests/test_light_match.py::test_shade_and_a_board_cannot_hide_wall_tint
 - Without a common wall the light stays as recorded. Test: tests/test_light_match.py::test_without_a_common_wall_the_light_stays_and_the_step_is_named
 - The brightness and tint of a colour come from one place in the picture. Test: tests/test_light_match.py::test_a_whiteboard_cannot_hide_a_change_in_the_colour_of_the_wall
@@ -185,8 +188,7 @@ class _Places:
         # A shirt goes on beside and under the part that tells the exposure; its brightness is no window's.
         changes = lost & (self.seen >= 3)
         saturated = self.saturated >= 3
-        if not changes.any():
-            changes = saturated & (self.seen - self.saturated >= 3)
+        changes |= saturated & (self.seen - self.saturated >= 3)
         changes &= self.body * 4 <= self.boxes
         without = lost | bright | saturated | (self.black >= 3)
         return changes, window, self.side & ~without, window | ((bright | saturated) & nobody)
@@ -334,14 +336,15 @@ def _smooth(raw: np.ndarray) -> np.ndarray:
     return np.median(np.lib.stride_tricks.sliding_window_view(padded, 5, axis=0), axis=2)
 
 
-def _frames(rows: list) -> Iterable[int]:
-    """Keep up to five real pictures spread over each steady light, away from cuts."""
+def _frames(rows: list, fps: float) -> Iterable[int]:
+    """Spread five pictures over each steady light, more if they would be over two seconds apart."""
+    spacing = max(1, int(2 * fps))
     values = _smooth(np.array([r[1:-2] for r in rows]))
     trace = np.column_stack((_light(values), values[:, LEVELS : LEVELS + 3])) / [*TOLERANCE, 13, 13, 13, 6, 6]
     a = 0
     for b in range(1, len(rows) + 1):
         if b == len(rows) or np.max(abs(trace[b] - trace[a])) > SMALL:
-            n = min(5, b - a)
+            n = min(b - a, max(5, math.ceil((b - a) / spacing)))
             yield from (a + (2 * i + 1) * (b - a) // (2 * n) for i in range(n))
             a = b
 
@@ -393,7 +396,7 @@ def samples(frames: Iterable[np.ndarray], faces: list[dict], fps: float, offset:
             for i in visits:
                 _beside(out[i], picture(i), windows, boxes.get(i))
             walls = np.packbits(windows[2][:, _side(shape[1])]).tobytes()
-            for j in _frames([out[i] for i in visits]):
+            for j in _frames([out[i] for i in visits], fps):
                 i = visits[j]
                 data = picture(i).tobytes() + walls
                 out[i][-2] = [shape[:2], boxes.get(i), base64.b64encode(zlib.compress(data, 1)).decode()]
@@ -847,13 +850,33 @@ def _part(rgb: np.ndarray, box: list, shirt: bool) -> np.ndarray:
     return rgb[max(0, round((top + a * h) * rows)) : round((top + b * h) * rows), max(0, round(x * cols)) : round((x + w) * cols)]
 
 
+def _align_face(old: np.ndarray, want: np.ndarray) -> np.ndarray:
+    """Allow a small movement only when the recorded pattern of light and shade has one clear match."""
+    radius = max(1, round(min(old.shape[:2]) / 10))
+    padded = np.pad(want, ((radius, radius), (radius, radius), (0, 0)), mode="edge")
+    patches = np.lib.stride_tricks.sliding_window_view(_luma(padded), old.shape[:2])
+    face = _luma(old)
+    axes = (-2, -1)
+    contrast = np.maximum(FAINT, face.std()) * np.maximum(FAINT, patches.std(axis=axes))
+    correlation = ((face - face.mean()) * (patches - patches.mean(axis=axes, keepdims=True))).mean(axis=axes) / contrast
+    matches = np.argwhere(correlation >= STILL_VIEW)
+    if len(matches) != 1:
+        return want
+    y, x = matches[0]
+    return padded[y : y + len(old), x : x + old.shape[1]]
+
+
 def _check(pictures: list, target: tuple, params: tuple, other: bool, shifts: dict, limited: bool = False) -> str | None:
     """Try a whole stretch. Any loss on the person vetoes the correction, even in just one picture."""
     shifts.clear()
     ref, face, walls = target
     sides = _side(ref.shape[1])
     for rgb, box, _ in pictures:
-        after = _show(_preview(np.rint(_yuv(rgb)).astype(float), params, limited)) if params != IDENTITY else rgb
+        if params != IDENTITY:
+            video = np.rint(_yuv(rgb)).astype(float)
+            after = _show(_preview(video, params, limited))
+        else:
+            after = rgb
         if walls.any():
             diff = _yuv(after[:, sides][walls]) - _yuv(ref[:, sides][walls])
             tint = diff[:, 1:]
@@ -869,7 +892,7 @@ def _check(pictures: list, target: tuple, params: tuple, other: bool, shifts: di
         if not box or params == IDENTITY:
             continue
         region = _person(rgb.shape[:2], box)
-        before, now = rgb[region].astype(np.int16), after[region]
+        before, now = _show(video[region]), after[region]
         lost = ((before < 255) & (now == 255)).any(axis=2)
         for axis in (0, 1):
             gap = abs(np.diff(before, axis=axis)).max(axis=-1)
@@ -891,9 +914,13 @@ def _check(pictures: list, target: tuple, params: tuple, other: bool, shifts: di
                 if abs(tint).max() > STEP["tint"]:
                     shifts[name + "_tint"] = tint.astype(float).round(1).tolist()
             dist = np.linalg.norm(old - want, axis=-1)
-            same = (dist <= 9) | (not shirt and not other)
-            if np.any(same & (np.linalg.norm(new - want, axis=-1) > dist)):
+            away = np.linalg.norm(new - want, axis=-1) > dist
+            if np.any((dist <= 9) & away):
                 return name
+            if not shirt and not other and away.any():
+                aligned = _align_face(old, want)
+                if np.any(np.linalg.norm(new - aligned, axis=-1) > np.linalg.norm(old - aligned, axis=-1)):
+                    return name
     return None
 
 
@@ -1138,9 +1165,9 @@ def _plan_setup(
     corrections = []
     limited = set()
     protected, shifts = {}, {}
-    pictures = {i: p[-2] for i, p in enumerate(points) if p[-2] and sustained and mode != "off"}
+    pictures = {i: p[-2] for i, p in enumerate(points) if p[-2] and stays[i] and sustained and mode != "off"}
     if pictures and ref is not None:
-        near = min(pictures, key=lambda i: (not stays[i], np.max(abs(smooth[i, :4] - ref[:4]) / TOLERANCE)))
+        near = min(pictures, key=lambda i: np.max(abs(smooth[i, :4] - ref[:4]) / TOLERANCE))
         target = _unpack(pictures[near])
     for group in groups:
         row = np.median(smooth[group[0] : group[-1] + 1], axis=0)
