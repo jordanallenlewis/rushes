@@ -392,7 +392,8 @@ def test_undo_names_the_generated_picture_that_shows_again(approved_run, capsys,
         meta = json.loads((run.out / "out/meta.json").read_text())
         spans = json.loads((run.out / "work/broll.json").read_text())["spans"]
         said = [[(r["asset"], r["request"], r["seed"]) for r in rows if r.get("of") == "storyboard"]]
-        said.append([(r["file"], r["request"], r["seed"]) for r in meta.get("generated", [])])
+        said.append([(r["file"], r["request"], r["seed"]) for r in meta["generated"].get("details", [])])
+        assert meta["status"]["containsSyntheticMedia"] is True and "a generated clip" in meta["generated"]["text"]
         said.append([(s["insert"], s["generated"]["request"], s["generated"]["seed"]) for s in spans])
         return said
 

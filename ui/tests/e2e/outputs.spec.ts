@@ -15,6 +15,42 @@ test('outputs: a thumbnail that needs a look says so on its picture, and why bes
   await expect(page.getByText('No real frame: a drawn background was used')).toBeVisible();
 });
 
+test('outputs: the words for the upload say what is generated in the video', async ({ page }) => {
+  const text = 'Marked as containing generated media: it has a generated clip and a generated picture in the thumbnail.';
+  await page.route(/\/file\/meta\.json/, (route) => route.fulfill({ json: {
+    snippet: { title: 'Welcome to the sample take', description: 'A short sample.', tags: ['talking head'] },
+    generated: { answer: 'yes', asked: 'auto', video: ['clip'], thumbnail: true, text },
+  } }));
+  await page.goto('#/take/sample-take/talking-head/outputs');
+  await page.getByRole('navigation', { name: 'Outputs' }).getByRole('button', { name: /^Title, description, tags/ }).click();
+  await expect(page.getByTestId('generated-media')).toContainText('Generated media');
+  await expect(page.getByText(text)).toBeVisible();
+});
+
+// #1099: which pictures were made, from what request, by whom, stands below the one sentence, also when the person set the mark.
+for (const [name, status, text] of [
+  ['by itself', true, 'Marked as containing generated media: it has a generated clip and a generated picture.'],
+  ['by hand', false, 'Not marked as containing generated media, because you set it so. It has a generated clip and a generated picture.'],
+] as const) {
+  test(`outputs: the made pictures are listed below the mark set ${name}, once and in one place`, async ({ page }) => {
+    const known = { service: 'local:pictures', name: 'Pictures', model: 'm', at: [1.5] };
+    await page.route(/\/file\/meta\.json/, (route) => route.fulfill({ json: {
+      snippet: { title: 'Welcome to the sample take', description: 'A short sample.', tags: ['talking head'] },
+      status: { privacyStatus: 'private', containsSyntheticMedia: status },
+      generated: { answer: status ? 'yes' : 'no', asked: status ? 'auto' : false, video: ['picture', 'clip'], thumbnail: false, text, details: [
+        { ...known, file: 'made-001-fog.mp4', kind: 'clip', request: 'Fog over the harbour wall at first light', seed: 41 },
+        { ...known, file: 'made-002-pines.png', kind: 'still', request: 'A pine forest from above', seed: null },
+      ] },
+    } }));
+    await page.goto('#/take/sample-take/talking-head/outputs');
+    await page.getByRole('navigation', { name: 'Outputs' }).getByRole('button', { name: /^Title, description, tags/ }).click();
+    const field = page.getByTestId('generated-media');
+    await expect(field.locator('p')).toHaveText([text]);
+    await expect(field.getByRole('listitem')).toHaveText([/^Fog over the harbour wall at first light\s*Pictures, seed 41$/, /^A pine forest from above\s*Pictures$/]);
+    await expect(page.locator('section.pane').getByText(/generated|The upload details|Your style says/i)).toHaveCount(2); // the label and the sentence
+  });
+}
+
 // #29: everything the run made, in one place (mock with the outputs listing and file endpoint: GUI2 asks A1, A4).
 test('outputs: a list of what the run made; the selected one is shown, exported and its link copied', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);

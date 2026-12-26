@@ -10,7 +10,7 @@ import pytest
 
 pytest.importorskip("starlette")
 
-from rushes import decisions, edit_log, origin
+from rushes import decisions, edit_log, generated_media, made_facts, origin
 from rushes.contract import RushesError
 from rushes.pipeline import Ctx
 from rushes.profiles import load
@@ -159,14 +159,15 @@ def test_the_broll_step_says_it_at_the_end(take, monkeypatch):  # noqa: F811
 
 
 def test_the_package_page_and_the_upload_details_name_them(take, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(broll, "read_artifact", lambda p, kind: json.loads(p.read_text()))
+    """What the notes on the finished video keep of each, from the b-roll step's spans: each once, with every time it shows."""
     a, b = one(take), one(take, suffix=".png", kind="still")
-    ctx = _video(take, a, a, b, "harbour.mov")
-    rows = package.shown_generated(ctx)
+    ctx, facts = _video(take, a, a, b), made_facts.Facts()
+    for span in json.loads(ctx.w("broll.json").read_text())["spans"]:
+        facts += made_facts.of_span(span, take)
+    rows = facts.record(made.file_of(take, a))["details"]
     assert [(r["file"], r["kind"], r["seed"], len(r["at"])) for r in rows] == [(a, "clip", 7, 2), (b, "still", 7, 1)]
-    assert package.generated_note(rows) == "This video shows 1 generated clip and 1 generated picture."
-    assert ctx.w("broll.json") in package._inputs(ctx)
-    assert ctx.w("broll.json") not in package._inputs(_video(take, "harbour.mov"))  # nothing generated: the text stays as it is
+    assert [(r["request"], r["service"], r["model"]) for r in rows] == [("A pine forest", "local:pictures", "small")] * 2
+    assert generated_media._named(list(facts.found.values()), False) == "a generated picture and a generated clip"
 
 
 def test_the_broll_step_marks_what_was_made(take, monkeypatch):  # noqa: F811
@@ -206,20 +207,30 @@ def test_the_upload_says_by_itself_that_pictures_are_generated(ctx_factory, monk
     }
     lists = dict.fromkeys(("cut_sentences", "kept_sentences", "chapters", "reject", "warnings"), [])
     write_artifact(ctx.w("edl.json"), "edl", {**edl, **lists, "runtime": 4.0, "source_duration": 21.0})
-    row = {"file": "made-001-a.mp4", "kind": "clip", "name": "Pictures", "service": "local:pictures", "model": "m", "request": "A forest",
-           "seed": None, "at": [1.0]}  # fmt: skip
-    monkeypatch.setattr(package, "shown_generated", lambda ctx: [row] if made_here else [])
     package.package(ctx)
     meta = json.loads(ctx.o("meta.json").read_text())
+    if by_hand is None:  # what it shows is known when it is finished, and until then nothing is said
+        assert "containsSyntheticMedia" not in meta["status"] and meta["generated"]["answer"] == generated_media.NOT_KNOWN
+    provenance = {"provider": "local:pictures", "name": "Pictures", "model": "m", "prompt": "A forest.", "request": "A forest", "seed": None,
+                  "capability": "video-clip", "kind": "clip", "file": "made-001-a.mp4"}  # fmt: skip
+    ctx.o("master.mp4").write_bytes(b"the finished video")
+    facts = made_facts.of_span({"insert": "x", "out0": 1.0, "generated": provenance} if made_here else {"made": "none"}, ctx.take)
+    note = {"file": "master.mp4", "runtime": 4.0, "generated": facts.record(ctx.o("master.mp4"))}
+    write_artifact(ctx.o("master.json"), "master", note)
+    (ctx.outdir / "state.json").write_text('{"stages": {"thumbnails": {"status": "skipped"}}}')
+    generated_media.finish(ctx)
+    meta = json.loads(ctx.o("meta.json").read_text())
     assert meta["status"]["containsSyntheticMedia"] is says
-    assert meta.get("generated") == ([row] if made_here else None)
+    row = {"file": "made-001-a.mp4", "kind": "clip", "name": "Pictures", "service": "local:pictures", "model": "m", "request": "A forest",
+           "seed": None, "at": [1.0]}  # fmt: skip
+    assert meta["generated"].get("details") == ([row] if made_here else None)
 
 
 def test_a_setting_by_hand_comes_first(tmp_path):
     mine = tmp_path / "mine.toml"
     mine.write_text('extends = "talking-head"\n[publish]\nsynthetic_media = false\n')
-    assert package._set_by_hand(load("mine", [str(tmp_path)]), "publish.synthetic_media")
-    assert not package._set_by_hand(load("talking-head"), "publish.synthetic_media")
+    assert generated_media.told(load("mine", [str(tmp_path)])).value is False
+    assert generated_media.told(load("talking-head")).value == generated_media.AUTO
 
 
 def _made_by(ctx, st, key):

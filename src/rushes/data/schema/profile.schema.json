@@ -358,6 +358,11 @@
      "type": "number",
      "description": "Size cap, in GB, of the per-piece range cache that heavy engines (matte, depth, ...) share in the user cache folder; least-recently-used entries are pruned past it. `rushes cache gc` prunes on demand.",
      "minimum": 0
+    },
+    "take_ranges_max_gb": {
+     "type": "number",
+     "description": "Size cap, in GB, of the matte and depth ranges one project keeps in work/ranges/. At the start of a run the ones its current settings do not use are removed past it, oldest first; those in use always stay. `rushes cache gc <take>` clears them on demand.",
+     "minimum": 0
     }
    }
   },
@@ -4143,8 +4148,16 @@
      "description": "selfDeclaredMadeForKids."
     },
     "synthetic_media": {
-     "type": "boolean",
-     "description": "containsSyntheticMedia (realistic altered or generated content)."
+     "type": [
+      "boolean",
+      "string"
+     ],
+     "description": "containsSyntheticMedia (realistic altered or generated content). auto = true when the video shows a generated picture or clip or has a generated voice, or its thumbnail shows a generated picture; false when nothing in them was; when Rushes cannot tell, `rushes publish` asks. true or false is sent as it is.",
+     "enum": [
+      "auto",
+      true,
+      false
+     ]
     },
     "paid_placement": {
      "type": "boolean",

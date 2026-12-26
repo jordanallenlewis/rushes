@@ -29,6 +29,36 @@
       "type": "object",
       "additionalProperties": true
     },
+    "generated": {
+      "description": "What the finished file shows and plays that was generated, noted when it was made (rushes.made_facts). Missing in a file from before Rushes noted it.",
+      "type": "object",
+      "required": ["found", "unsure", "bytes"],
+      "properties": {
+        "found": {"type": "array", "items": {"enum": ["picture", "clip", "voice"]}},
+        "unsure": {"type": "array", "items": {"type": "string"}, "description": "Why it cannot be said that nothing was."},
+        "bytes": {"type": "integer", "minimum": 0, "description": "The file's size then: another size is another file."},
+        "details": {
+          "description": "What is known of the made pictures among them (rushes.made_facts). They never decide whether the video is marked.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["file", "kind"],
+            "properties": {
+              "file": {"type": "string", "description": "Which picture: its file, or the B-roll insert it was made for."},
+              "kind": {"enum": ["clip", "still", "drawing"]},
+              "request": {"type": ["string", "null"]},
+              "service": {"type": ["string", "null"]},
+              "name": {"type": ["string", "null"], "description": "How the service calls itself."},
+              "model": {"type": ["string", "null"]},
+              "seed": {"type": ["integer", "null"], "description": "null: the service takes none, or nobody noted it."},
+              "at": {"type": "array", "items": {"type": "number"}, "description": "Seconds in the whole edit, without an intro; for a Short too."}
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
     "captions_burned": {
       "type": "boolean"
     },

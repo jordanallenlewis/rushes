@@ -44,6 +44,9 @@
             "unlisted",
             "public"
           ]
+        },
+        "containsSyntheticMedia": {
+          "description": "true or false. Left out while it is not known. A person may change it here: their answer then counts."
         }
       },
       "required": [
@@ -56,6 +59,86 @@
     },
     "runtime": {
       "type": "number"
+    },
+    "generated": {
+      "description": "Whether the video or its thumbnail has generated media (status.containsSyntheticMedia, which is left out while it is not known), and the person's own choice (rushes.generated_media).",
+      "type": "object",
+      "required": [
+        "answer",
+        "asked",
+        "video",
+        "thumbnail",
+        "text"
+      ],
+      "properties": {
+        "answer": {
+          "enum": [
+            "yes",
+            "no",
+            "not known"
+          ]
+        },
+        "asked": {
+          "enum": [
+            "auto",
+            true,
+            false
+          ],
+          "description": "publish.synthetic_media as the run was told: true or false comes before what was found."
+        },
+        "by_run": {
+          "type": "boolean",
+          "description": "The choice was given to this one run (--set) or written into this file, so a profile that says otherwise does not replace it."
+        },
+        "video": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "picture",
+              "clip",
+              "voice"
+            ]
+          }
+        },
+        "thumbnail": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Whether the thumbnail that is uploaded shows a generated picture; null: not known."
+        },
+        "unsure": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Why it cannot be said that there is none."
+        },
+        "text": {
+          "type": "string",
+          "description": "The answer in one plain sentence; empty when there is nothing to say."
+        },
+        "details": {
+          "description": "What is known of the made pictures among them (rushes.made_facts). They never decide whether the video is marked.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["file", "kind"],
+            "properties": {
+              "file": {"type": "string", "description": "Which picture: its file, or the B-roll insert it was made for."},
+              "kind": {"enum": ["clip", "still", "drawing"]},
+              "request": {"type": ["string", "null"]},
+              "service": {"type": ["string", "null"]},
+              "name": {"type": ["string", "null"], "description": "How the service calls itself."},
+              "model": {"type": ["string", "null"]},
+              "seed": {"type": ["integer", "null"], "description": "null: the service takes none, or nobody noted it."},
+              "at": {"type": "array", "items": {"type": "number"}, "description": "Seconds in the whole edit, without an intro; for a Short too."}
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
     }
   },
   "additionalProperties": true

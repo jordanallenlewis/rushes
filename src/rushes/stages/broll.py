@@ -31,6 +31,7 @@ from .. import broll as B
 from .. import broll_focus as F
 from .. import decisions, overlays
 from .. import join_style as J
+from .. import made_facts as G
 from ..artifacts import read_artifact, schema_id, write_artifact
 from ..cache import read_text_shared
 from ..caption_band import KEYS as BAND_KEYS
@@ -132,6 +133,11 @@ def board_files(ctx: Ctx) -> dict[str, Path | None]:
     return {n: own if (own := ctx.take / n).is_file() else made.file_of(ctx.take, n) or shared.get(n) for n in sorted(names)}
 
 
+def _made(path: Path | str, ctx: Ctx) -> str:
+    """Whether an insert's file was generated, for work/broll.json (`rushes.made_facts`)."""
+    return G.word(G.safely(lambda: G.look(path, ctx.take)))
+
+
 def _board_found(ctx: Ctx, fps: float) -> dict[str, dict]:
     """``insert_files`` for the approved storyboard's files; a still becomes a clip of a second that holds."""
     out = {}
@@ -139,7 +145,10 @@ def _board_found(ctx: Ctx, fps: float) -> dict[str, dict]:
     for name, path in board_files(ctx).items():
         if path is None:
             continue
-        record = made.origin_of(ctx.take, path)
+        record, noted = (
+            made.origin_of(ctx.take, path),
+            _made(path, ctx),
+        )  # of the picture itself: the clip of a still has no record
         if name in stills:
             clip = ctx.w(f"broll/still-{len(out):02d}.mkv")
             clip.parent.mkdir(parents=True, exist_ok=True)
@@ -154,7 +163,7 @@ def _board_found(ctx: Ctx, fps: float) -> dict[str, dict]:
         pr = probe(path)
         if video_stream(pr) is None:
             continue
-        out[name] = {"file": str(path), "duration": format_duration(pr, path)} | (
+        out[name] = {"file": str(path), "duration": format_duration(pr, path), "made": noted} | (
             {} if name in stills else {"fps": fps_of(video_stream(pr) or {})}
         )
         if record:
@@ -715,10 +724,14 @@ def _broll(ctx: Ctx, wanted: list[dict], board: bool) -> dict[str, tuple[str, st
     screen_default = str(ctx.p("broll.screen", "flat") or "flat")
     max_tilt = float(ctx.p("broll.screen_max_tilt_deg", F.MAX_TILT_DEG))
     fills: dict[tuple, dict] = {}
+    placed = {sp["insert"] for sp in p.spans}  # a file the person put in may be a generated one too
+    noted = {k: v.get("made") or _made(v["file"], ctx) for k, v in found.items() if k in placed and not v.get("generated")}
     for n, sp in enumerate(p.spans):
         sp["file"] = found[sp["insert"]]["file"]
         if found[sp["insert"]].get("generated"):  # provenance: this span shows generated media (rushes#259)
             sp["generated"] = found[sp["insert"]]["generated"]
+        else:
+            sp["made"] = noted[sp["insert"]]
         frames, src_size = window_frames(sp, clip_frames[sp["insert"]], fps)
         dur = (int(sp["f1"]) - int(sp["f0"])) / fps
         sp["picture"] = B.picture_plan(B.bar_shares(frames), B.motion(frames, fps), dur, src_size, (W, H), look)

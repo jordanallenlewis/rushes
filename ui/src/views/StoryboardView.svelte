@@ -16,7 +16,7 @@
   import { jobText } from '../lib/madePictures';
   import { reducedMotion } from '../lib/motion';
   import { shell } from '../lib/shell.svelte';
-  import { clock, heard, nameOf, partOf, place, playBoard, promiseOf, seconds, step, TITLE_MOST, type Offer, type Part, whyAgain } from '../lib/storyboard';
+  import { clock, edgeText, heard, nameOf, partOf, place, playBoard, promiseOf, seconds, step, TITLE_MOST, type Offer, type Part, whyAgain } from '../lib/storyboard';
 
   let { s, take, profile, readOnly = false, onbuild }: { s?: import('../lib/session.svelte').Session; take: string; profile: string; readOnly?: boolean; onbuild?: () => Promise<void> } = $props();
   // svelte-ignore state_referenced_locally
@@ -326,6 +326,7 @@
           {#each b.made.fresh.filter((id) => id !== part?.id && b.beats.has(id)) as id (id)}<button class="btn sm ghost offered" onclick={() => toPart(id)}><Icon name="spark" size={14} />New pictures for “{b.names[id]}”</button>{/each}
           {#if ofFolder.length}<button class="btn sm ghost offered" onclick={() => toOffer(ofFolder)}><Icon name="plus" size={14} />{ofFolder.length === 1 ? '1 new file in your footage' : `${ofFolder.length} new files in your footage`}</button>{/if}
         </p>
+        {#each b.now!.edges ?? [] as e (e.side)}<p class="question edge" role="status"><Icon name="warn" /><span>{edgeText(e, b.answer!.words)}</span></p>{/each}
         {#each general as q (q.ask)}<p class="question"><Icon name="question" /><span>{q.ask}</span></p>{/each}
       </div>
       {#if thumb}<figure class="thumb"><img src={thumb.url} alt="Idea for the thumbnail" /><figcaption><b>Thumbnail idea</b> {thumb.idea}</figcaption></figure>{/if}

@@ -159,7 +159,8 @@ The envelope itself is unchanged.
 | `rushes_versions` | List finished versions, compare two, go back to one. |
 | **Styles** | |
 | `rushes_styles` | List and explain styles, and search the ones people share. |
-| `rushes_style_new`, `rushes_style_change` | Make a style of your own, in words or exact settings, and go back to an earlier version of it. |
+| `rushes_style_from_video` | Read the look of a finished video in the session folder and make a style of it; what could not be read well is a question for you. |
+| `rushes_style_new`, `rushes_style_change` | Make a style of your own, in words or exact settings, and go back to an earlier version of it (not to one that would change how much you are asked). |
 | `rushes_profile_show`, `rushes_profile_validate` | The effective settings of a style, and a check of them. |
 | **Rushes itself** | |
 | `rushes_guide` | Read the bundled skills for `storyboard`, `edit`, `feedback` or `export`, or an optional recipe (`recipes`: vlog, talking head). |

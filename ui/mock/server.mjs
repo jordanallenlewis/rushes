@@ -451,13 +451,16 @@ route('GET', '/api/profile/questions', (req, res) => send(res, 200, env('profile
 // sample piece at draft quality. `--no-profile-keys` and `--no-profile-preview`: a serve without them.
 CAPS.profile_keys = !argv.includes('--no-profile-keys');
 CAPS.profile_preview = !argv.includes('--no-profile-preview');
+// the person's own beside the reviewed keys: how much their profile asks at first (rushes.profile_builder)
+const LEVELS = ['', 'hands-off', 'guided', 'hands-on'];
 function takeSet(b) {
   if (!b || typeof b !== 'object' || Array.isArray(b) || !('set' in b)) return { set: {}, rest: b, error: null };
   const { set, ...rest } = b;
   if (!CAPS.profile_keys) return { error: "unknown profile field 'set'" };
   if (!set || typeof set !== 'object' || Array.isArray(set)) return { error: 'set must be an object of profile keys' };
   for (const [key, value] of Object.entries(set)) {
-    if (!MOCK_SAFE_SET.has(key)) return { error: `'${key}' is not a key the studio may set` };
+    if (key === 'review.level' && !LEVELS.includes(value)) return { error: `${key} must be one of ${LEVELS.filter(Boolean).join(', ')}` };
+    if (key !== 'review.level' && !MOCK_SAFE_SET.has(key)) return { error: `'${key}' is not a key the studio may set` };
     if (!['string', 'number', 'boolean'].includes(typeof value)) return { error: `${key} must be text, a number, or true or false` };
   }
   return { set, rest, error: null };
@@ -1581,6 +1584,12 @@ route('POST', '/api/takes/{take}/feedback', async (req, res, p, url) => {
   feedback.set(fbKey(p), fb);
   // like serve: the file is the take's own <take>/feedback.json
   send(res, 200, env('feedback save', { path: path.join(ROOT, p.take, 'feedback.json'), ...fb }));
+});
+// The mock's own, serve has nothing like it: the take as nobody has reviewed it. Saving empty feedback is not enough: what
+// was applied stays in the log and in the edits, and the same change applied again then changes nothing.
+route('POST', '/api/mock/forget/{take}', (req, res, p) => {
+  for (const kept of [feedback, appliedLog, edits]) kept.delete(fbKey(p));
+  send(res, 200, env('mock forget', { take: p.take }));
 });
 // Like serve (`rushes feedback apply`): maps the saved feedback onto edits.json and answers what changed; it starts
 // no run (the studio re-runs the take when edits.json changed; the cache picks the stages).

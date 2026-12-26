@@ -2,11 +2,18 @@
 
 from __future__ import annotations
 
+import functools
 import json
+import math
+import os
 import re
+import struct
+import subprocess
+from collections.abc import Iterator
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
+from typing import Any, BinaryIO
 
 from .contract import RushesError
 from .util import out, stderr_of
@@ -55,16 +62,55 @@ def video_stream(pr: dict) -> dict | None:
     )
 
 
-def picture_end(pr: dict) -> float | None:
+def picture_end(pr: dict, path: str | Path | None = None) -> float | None:
     """Seconds from the file's start (what a decode counts from) to the end of its picture: the video stream's start
-    plus its duration. None when the container does not say (the picture is then taken to run as long as the file)."""
+    plus its duration. None when the container does not say (the picture is then taken to run as long as the file).
+
+    With ``path`` the last picture itself is asked (`last_picture`), because the container may say too much: Matroska
+    keeps no length per stream (ffprobe answers with the file's, which the sound runs on to), and a screen recorder
+    writes a last picture and then nothing for as long as nothing changes. A picture that starts more than a frame and a
+    half before the said end ends there."""
     vs = video_stream(pr)
-    try:
-        dur = float((vs or {})["duration"])
-    except (KeyError, TypeError, ValueError):
+    if vs is None:
         return None
-    start = float(vs.get("start_time") or 0.0) - float((pr.get("format") or {}).get("start_time") or 0.0)
-    return round(max(0.0, start) + dur, 6)
+    file_start = _seconds((pr.get("format") or {}).get("start_time")) or 0.0
+    said = _seconds(vs.get("duration"))
+    if said is not None:
+        said = round(max(0.0, (_seconds(vs.get("start_time")) or 0.0) - file_start) + said, 6)
+    last = last_picture(path, pr) if path is not None else None
+    if last is None:
+        return said
+    frame = 1.0 / max(_rate(vs.get("r_frame_rate")), fps_of(vs))
+    end = round(max(0.0, last - file_start) + frame, 6)
+    return said if said is not None and said - end <= 0.5 * frame else end
+
+
+TAIL_READ_S = 10.0  # the last pictures are looked for in this much of the file's end (and back to the keyframe before)
+
+
+def last_picture(path: str | Path, pr: dict) -> float | None:
+    """The time stamp (seconds, as the container counts) of the last picture in the file, from its packets without a
+    decode; None when it cannot be told."""
+    fmt = pr.get("format") or {}
+    length = _seconds(fmt.get("duration"))
+    cmd = ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time", "-of", "csv=p=0"]
+    at = (_seconds(fmt.get("start_time")) or 0.0) + (length or 0.0) - TAIL_READ_S
+    for part in ([["-read_intervals", f"{at:.3f}%"]] if length and at > 0 else []) + [[]]:
+        try:
+            raw = out([*cmd, *part, path])
+        except (OSError, subprocess.CalledProcessError):
+            return None
+        times = [t for line in raw.splitlines() if (t := _seconds(line.strip().strip(","))) is not None]
+        if times:
+            return max(times)
+    return None
+
+
+def _seconds(v: Any) -> float | None:
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
 
 
 def audio_streams(pr: dict) -> list[dict]:
@@ -168,6 +214,238 @@ def cfr_filter(fps: float) -> str:
     """
     r = fps_rational(fps)
     return f"fps={r.numerator}/{r.denominator}"
+
+
+LEAST_SEEK_S = 1.0  # nearer to the start nothing is saved, and an AVI file may land on its second keyframe
+
+
+@dataclass(frozen=True)
+class _Clock:
+    """What a seek in a file has to know: where its own clock starts, whether it has an index, its video codec, and whether
+    it plays its pictures in one stretch (`_stretches`)."""
+
+    start: float
+    index: bool
+    codec: str
+    one: bool = True
+
+
+def _stretches(path: str) -> int:
+    """How many stretches of its recorded pictures an MP4 or MOV file plays, by its edit list: one, unless an editor took
+    something out without encoding again. Where two meet, FFmpeg drops and stamps pictures by what it decoded before, so
+    after a seek they come out otherwise than in a decode from the start."""
+
+    def boxes(f: BinaryIO, at: int, end: int) -> Iterator[tuple[bytes, int, int]]:
+        while at + 8 <= end:
+            f.seek(at)
+            size, kind = struct.unpack(">I4s", f.read(8))
+            head = 8
+            if size == 1:
+                size, head = struct.unpack(">Q", f.read(8))[0], 16
+            elif size == 0:
+                size = end - at
+            if size < head:
+                return
+            yield kind, at + head, min(at + size, end)
+            at += size
+
+    most = 1
+    with open(path, "rb") as f:
+        tracks = [t for k, a, b in boxes(f, 0, os.path.getsize(path)) if k == b"moov" for t in boxes(f, a, b) if t[0] == b"trak"]
+        for _, a, b in tracks:
+            parts = {k: (x, y) for k, x, y in boxes(f, a, b)}
+            media = {k: x for k, x, _y in boxes(f, *parts.get(b"mdia", (0, 0)))}
+            edits = {k: (x, y) for k, x, y in boxes(f, *parts.get(b"edts", (0, 0)))}
+            if b"hdlr" not in media:
+                continue
+            f.seek(media[b"hdlr"] + 8)
+            if f.read(4) != b"vide":
+                continue
+            x, y = edits.get(b"elst", (0, 0))
+            f.seek(x)
+            raw = f.read(y - x)
+            if len(raw) < 8:
+                break
+            step, form = (20, ">Qq") if raw[0] == 1 else (12, ">Ii")
+            count = min(struct.unpack_from(">I", raw, 4)[0], (len(raw) - 8) // step)
+            rows = [struct.unpack_from(form, raw, 8 + k * step) for k in range(count)]
+            most = max(1, sum(1 for length, begins in rows if length > 0 and begins >= 0))  # (-1: nothing is shown yet)
+            break  # the first video track is the one that is read
+    return most
+
+
+@functools.lru_cache(maxsize=64)
+def _clock(path: str, size: int, mtime_ns: int) -> _Clock:  # noqa: ARG001 - the last two: the same file still
+    """An MPEG stream (.mts, .ts, .mpg, whatever its name says) has no index: FFmpeg lands on any packet, and the first
+    picture it can decode may be seconds later. Every other container lands on a keyframe."""
+    entries = "format=format_name,start_time:stream=codec_name"
+    doc = json.loads(out(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", entries, "-of", "json", path]))
+    fmt, streams = doc["format"], doc.get("streams") or [{}]
+    index = not str(fmt.get("format_name")).startswith("mpeg")
+    one = not str(fmt.get("format_name")).startswith("mov") or _stretches(path) == 1
+    return _Clock(_seconds(fmt.get("start_time")) or 0.0, index, str(streams[0].get("codec_name")), one)
+
+
+def _keyframes(path: str | Path, interval: str) -> list[tuple[float, float]]:
+    """The keyframes in a stretch of the file (an ffprobe interval), from its packets: when each is shown and when it is
+    decoded. Where the file gives one of the two only (AVI), both are that one."""
+    cmd = ["ffprobe", "-v", "error", "-select_streams", "v:0", "-read_intervals", interval]
+    raw = out([*cmd, "-show_entries", "packet=pts_time,dts_time,flags", "-of", "csv=p=0", path])
+    found = []
+    for r in (line.split(",") for line in raw.splitlines()):
+        if len(r) > 2 and r[2].startswith("K"):
+            pts, dts = _seconds(r[0]), _seconds(r[1])
+            if (t := pts if pts is not None else dts) is not None:
+                found.append((t, dts if dts is not None else t))
+    return found
+
+
+def _lands_on(path: str, clock: _Clock, at: float) -> tuple[float, float, bool] | None:
+    """The keyframe a seek to ``at`` lands on: when it is shown, when it is decoded, and whether every picture from it on
+    is known to come out right. Not known: a keyframe the edit list hides, a file that does not say when a picture is shown (AVI), and an H.264 keyframe
+    that is no whole picture (a recorder that renews the picture strip by strip: the decoder drops all pictures until
+    every strip is new). None: no keyframe there."""
+    entries = "packet=pts_time,dts_time,flags" + (":frame=pict_type" if clock.codec == "h264" else "")
+    cmd = ["ffprobe", "-v", "error", "-select_streams", "v:0", "-read_intervals", f"{clock.start + at:.6f}%+#1"]
+    doc = json.loads(out([*cmd, "-show_entries", entries, "-of", "json", path]))
+    both = doc.get("packets_and_frames") or [
+        *(doc.get("packets") or []),
+        *({"type": "frame"} | f for f in doc.get("frames") or []),
+    ]
+    packet = next((x for x in both if x.get("type") != "frame"), {})
+    pts, dts = _seconds(packet.get("pts_time")), _seconds(packet.get("dts_time"))
+    shown, decoded = pts if pts is not None else dts, dts if dts is not None else pts
+    if not str(packet.get("flags")).startswith("K") or shown is None or decoded is None:
+        return None
+    whole = "D" not in str(packet.get("flags")) and (
+        clock.codec != "h264" or any(x.get("pict_type") == "I" for x in both if x.get("type") == "frame")
+    )
+    return shown - clock.start, min(shown, decoded) - clock.start, whole and pts is not None
+
+
+MOST_HELD = 16  # pictures an H.264 decoder may keep back to put them in order
+
+
+@functools.lru_cache(maxsize=64)
+def _settled_until(path: str, size: int, mtime_ns: int) -> float:  # noqa: ARG001 - the last two: the same file still
+    """When the last keyframe may be shown that a decode can start from: more pictures than a decoder keeps back follow it.
+    FFmpeg's H.264 decoder loses the last picture of a file when it starts from an open group of pictures nearer to the
+    end than that."""
+    fmt = probe(path).get("format") or {}
+    end = (_seconds(fmt.get("start_time")) or 0.0) + (_seconds(fmt.get("duration")) or 0.0)
+    cmd = ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time,dts_time", "-of", "csv=p=0"]
+    for back in (TAIL_READ_S, 12 * TAIL_READ_S, math.inf):
+        part = ["-read_intervals", f"{end - back:.3f}%"] if back < end else []
+        rows = ([_seconds(x) for x in line.split(",")] for line in out([*cmd, *part, path]).split())
+        times = sorted(t for row in rows if (t := next((x for x in row if x is not None), None)) is not None)
+        if len(times) > MOST_HELD:
+            return times[-MOST_HELD - 1]
+        if not part:
+            break
+    return -math.inf
+
+
+def _seek(at: float) -> list[str]:
+    return ["-noaccurate_seek", "-ss", f"{at:.6f}"] if at > 0 else []
+
+
+def _first_shown(path: str, at: float) -> float:
+    """When the first picture is shown that FFmpeg gives after a seek to ``at``, by doing it; infinite when none comes."""
+    cmd = ["ffmpeg", "-hide_banner", "-nostats", "-nostdin", "-v", "info", "-copyts", "-start_at_zero", *_seek(at), "-i", path]
+    said = stderr_of([*cmd, "-map", "0:v:0", "-an", "-vf", "showinfo", "-frames:v", "1", "-f", "null", "-"])
+    m = re.search(r"\] n: *0 .*?pts_time:(-?[\d.]+)", said)
+    return float(m[1]) if m else math.inf
+
+
+STEPS_BACK = 40  # keyframes asked, one before the other, until the file is read from its start
+
+
+@functools.lru_cache(maxsize=4096)
+def _landing(path: str, size: int, mtime_ns: int, at: float) -> float:
+    """Where to seek so that the picture standing at ``at`` is decoded, and as a decode from the start gives it: a place
+    before a keyframe that is shown at or before ``at``; 0, the start, when none is proven.
+
+    The place is not ``at`` itself: FFmpeg finds it in MP4, MOV and MPEG streams by when pictures are decoded. With
+    B-frames and long gaps that is seconds before they are shown, so the keyframe it lands on may be shown after ``at``."""
+    clock = _clock(path, size, mtime_ns)
+    latest = min(at, _settled_until(path, size, mtime_ns) - clock.start) if clock.codec == "h264" else at
+    if latest <= 0 or not clock.one:
+        return 0.0
+    if not clock.index:
+        for back in (15.0, 120.0):
+            here = _keyframes(path, f"{clock.start + max(0.0, latest - back):.3f}%{clock.start + latest:.3f}")
+            for shown, decoded in sorted((k for k in here if k[0] <= clock.start + latest), reverse=True)[:STEPS_BACK]:
+                t = min(shown, decoded) - clock.start - 0.5
+                if t <= 0:
+                    return 0.0
+                if _first_shown(path, t) <= at:
+                    return t
+            if latest <= back:
+                break
+        return 0.0
+    t = latest
+    for _ in range(STEPS_BACK):
+        key = _lands_on(path, clock, t)
+        if key is None:
+            break
+        shown, decoded, sure = key
+        if shown <= latest and (sure or _first_shown(path, t) <= at):
+            return t
+        t = min(t, decoded) - 0.002  # the keyframe before (two steps of a clock that counts in milliseconds)
+        if t <= 0:
+            break
+    return 0.0
+
+
+def read_from_the_start(path: str | Path) -> bool:
+    """Whether every read of this file starts at its beginning, because no other place is proven right (`_stretches`)."""
+    try:
+        st = Path(path).stat()
+        return not _clock(str(path), st.st_size, st.st_mtime_ns).one
+    except (OSError, ValueError, KeyError, IndexError, struct.error, subprocess.CalledProcessError):
+        return False
+
+
+def keyframe_gap_s(path: str | Path, look_s: float = 30.0) -> float:
+    """Seconds from one keyframe to the next at the start of the file; infinite when ``look_s`` holds only one, and for a
+    file that is always read from its start."""
+    try:
+        if read_from_the_start(path):
+            return math.inf
+        keys = sorted(t for t, _ in _keyframes(path, f"%+{look_s:g}"))
+    except (OSError, subprocess.CalledProcessError):
+        return math.inf
+    return max((b - a for a, b in zip(keys, keys[1:])), default=math.inf)
+
+
+def seek_args(path: str | Path, at: float) -> list[str]:
+    """Input options that start reading ``path`` early enough for `cfr_filter` to show the picture that stands ``at``
+    seconds into it: from a keyframe shown before it, with every picture from there on handed over. FFmpeg's default drops
+    those before ``at``; in a recording with uneven frame times the picture that stands there may be many seconds older,
+    and the next one would be shown for it."""
+    if at <= LEAST_SEEK_S:
+        return []
+    try:
+        st = Path(path).stat()
+        return _seek(_landing(str(path), st.st_size, st.st_mtime_ns, round(at, 6)))
+    except (OSError, ValueError, KeyError, IndexError, struct.error, subprocess.CalledProcessError):
+        return []  # a file ffprobe cannot read fails where it is decoded; from its start nothing is missed
+
+
+def grid_start_s(frame: int, fps: float) -> float:
+    """The last moment up to ``frame`` that is a whole second and a whole frame: where the conform's clock may start
+    (``fps=...:start_time=``). From anywhere else it rounds a picture that lies halfway between two frames the other way
+    than a decode from the file's start does."""
+    r = fps_rational(fps)
+    return float(max(0, frame) // r.numerator * r.denominator)
+
+
+def conformed_read(path: str | Path, f0: int, fps: float, preroll_s: float, tail_clone: int) -> tuple[list[str], str]:
+    """``(options before -i, start of the filter chain)`` to read ``path`` from frame ``f0`` of its constant-rate stream:
+    a seek ``preroll_s`` before it, and the conform on the file's own clock (``-copyts``), so frame ``k`` comes out with
+    time stamp ``k`` whatever was skipped. ``tail_clone``: how far past the picture's end the caller holds the last one."""
+    chain = f"{cfr_filter(fps)}:start_time={grid_start_s(f0 - tail_clone - 1, fps):.0f}"
+    return ["-copyts", "-start_at_zero", *seek_args(path, f0 / fps - preroll_s)], chain
 
 
 def conformed_frame_count(path: str | Path, fps: float) -> int:

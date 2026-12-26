@@ -43,7 +43,7 @@ from .child import AGENT_ENV
 
 NO_TAKE = frozenset(
     {"rushes_contract", "rushes_stages", "rushes_doctor", "rushes_profile_show", "rushes_profile_validate"}
-    | {"rushes_styles", "rushes_style_new", "rushes_style_change", "rushes_devices"}
+    | {"rushes_styles", "rushes_style_new", "rushes_style_change", "rushes_style_from_video", "rushes_devices"}
 )
 NAMES = frozenset({"rushes_projects"})  # of no single take: only names, numbers and states, and those are read
 STATE_TOOLS = frozenset({"rushes_run", "rushes_run_stage", "rushes_status", "rushes_project", "rushes_signoff"})

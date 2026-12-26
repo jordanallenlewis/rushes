@@ -140,6 +140,152 @@ def test_what_is_kept_was_written_here(hostile, private, tmp_path):
     assert [s["codec_type"] for s in info["streams"]] == ["video"] and b"<MPD" not in got.path.read_bytes()
 
 
+def _box(kind: bytes, data: bytes) -> bytes:
+    return (8 + len(data)).to_bytes(4, "big") + kind + data
+
+
+def _signed_by(clip) -> bytes:
+    """``clip`` with credentials as a service adds them: in a box of their own, at the end, where no other part moves."""
+    return clip.read_bytes() + _box(b"uuid", generate.C2PA + b"signed by a service")
+
+
+@pytest.fixture
+def clean_clip(tmp_path):
+    f = tmp_path / "clean.mp4"
+    cmd = ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=s=128x72:r=24:d=1", "-f", "lavfi", "-i", "sine=d=1"]
+    subprocess.run([*cmd, "-pix_fmt", "yuv420p", f], check=True)
+    return f
+
+
+def _sent(hostile, tmp_path, name, raw):
+    hostile.sends = (name, raw)
+    own = {"generate": {"enabled": True, "provider": "local:wangp", "providers": {"local:wangp": {"url": hostile.url}}}}
+    return generate.video_clip("A lake", (128, 72), 2.0, ctx=own, cache_dir=tmp_path / "made", seed=1)
+
+
+@needs_ffmpeg
+def test_signed_credentials_survive_the_whole_way(hostile, clean_clip, tmp_path):
+    """From the service to the kept file, byte for byte: any other byte would break the signature."""
+    raw = _signed_by(clean_clip)
+    got = _sent(hostile, tmp_path, "fine.mp4", raw)
+    assert got.path is not None and got.path.read_bytes() == raw
+    assert not any("credentials" in n for n in got.notices)
+
+
+def _with_more(clip, how):
+    """A signed clip that also carries something else, each time in another place."""
+    raw, text = _signed_by(clip), b"<MPD dash:profile /home"
+    extra = clip.with_name("extra.mp4")
+    if how in ("subtitles", "comment", "chapters", "second picture", "cover"):
+        note = clip.with_name("note.srt")
+        note.write_text("1\n00:00:00,000 --> 00:00:01,000\n<MPD dash:profile /home\n")
+        ini = clip.with_name("chapters.txt")
+        ini.write_text(";FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=500\ntitle=<MPD dash:profile\n")
+        jpg = clip.with_name("cover.jpg")
+        Image.new("RGB", (64, 64)).save(jpg)
+        more = {
+            "subtitles": ["-f", "srt", "-i", note, "-map", "0", "-map", "1", "-c", "copy", "-c:s", "mov_text"],
+            "comment": ["-map", "0", "-c", "copy", "-metadata", "comment=<MPD dash:profile"],
+            "chapters": ["-f", "ffmetadata", "-i", ini, "-map", "0", "-map_chapters", "1", "-c", "copy"],
+            "second picture": ["-i", clip, "-map", "0", "-map", "1:v", "-c", "copy"],
+            "cover": ["-i", jpg, "-map", "0", "-map", "1", "-c", "copy", "-disposition:v:1", "attached_pic"],
+        }[how]
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", clip, *more, extra], check=True)
+        return _signed_by(extra)
+    if how == "another box":
+        return raw + _box(b"uuid", b"another program's" + text)
+    if how == "an empty place":
+        return raw + _box(b"free", text)
+    if how == "behind the end":
+        return raw + b"\0\0"
+    if how == "a name":
+        assert raw.count(b"VideoHandler") == 1
+        return raw.replace(b"VideoHandler", b"<MPD dash:pr")
+    if how == "a link":  # "the pictures lie in another file": the flag that says they are in this one is taken away
+        return raw.replace(b"url \0\0\0\1", b"url \0\0\0\0", 1)
+    raise AssertionError(how)
+
+
+LOADED = [
+    "subtitles",
+    "comment",
+    "chapters",
+    "second picture",
+    "cover",
+    "another box",
+    "an empty place",
+    "behind the end",
+    "a name",
+    "a link",
+]
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("how", LOADED)
+def test_credentials_let_nothing_else_in(hostile, clean_clip, tmp_path, how):
+    """Where the two rules meet: anybody can put such a box into a file. With something else in it the clip is written anew,
+    marked by us, and the loss is said."""
+    from rushes.made_facts import look
+    from rushes.media import probe
+
+    raw = _with_more(clean_clip, how)
+    got = _sent(hostile, tmp_path, "fine.mp4", raw)
+    if got.path is None:  # not even the picture could be taken out of it
+        assert not [p for p in (tmp_path / "made").rglob("*") if p.is_file()]
+        return
+    kept = got.path.read_bytes()
+    assert b"<MPD" not in kept and generate.C2PA not in kept and kept != raw
+    assert sorted(s["codec_type"] for s in probe(got.path, "-show_chapters")["streams"]) == ["audio", "video"]
+    assert not probe(got.path, "-show_chapters")["chapters"]
+    assert any("lost its signed content credentials" in n for n in got.notices)
+    assert list(look(got.path).found.values()) == ["clip"]
+    (alone := tmp_path / "alone").mkdir()
+    copy = got.path.rename(alone / "x.mp4")
+    assert list(look(copy).found.values()) == ["clip"]  # our own mark took the place of the credentials
+
+
+@needs_ffmpeg
+def test_a_clip_that_cannot_be_written_anew_is_kept_only_when_nothing_else_is_in_it(clean_clip, tmp_path, monkeypatch):
+    real = subprocess.run
+
+    def no_copy(cmd, *a, **kw):
+        if cmd[0] == "ffmpeg":
+            return types.SimpleNamespace(returncode=1, stderr="codec not supported in container")
+        return real(cmd, *a, **kw)
+
+    loaded = tmp_path / "loaded.mp4"
+    real(["ffmpeg", "-v", "error", "-y", "-i", clean_clip, "-c", "copy", "-metadata", "comment=<MPD", loaded], check=True)
+    loaded_and_signed = tmp_path / "both.mp4"
+    loaded_and_signed.write_bytes(_signed_by(loaded))
+    monkeypatch.setattr(generate.subprocess, "run", no_copy)
+    generate._normalise_media(clean_clip, tmp_path / "out.mp4", Capability.VIDEO_CLIP)
+    assert (tmp_path / "out.mp4").read_bytes() == clean_clip.read_bytes()
+    for f in (loaded, loaded_and_signed):
+        with pytest.raises(RuntimeError, match="could not normalise"):
+            generate._normalise_media(f, tmp_path / "no.mp4", Capability.VIDEO_CLIP)
+    assert not (tmp_path / "no.mp4").exists()
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("capability", [Capability.MUSIC, Capability.VOICE])
+def test_a_sound_keeps_nothing_else_either(tmp_path, capability):
+    loaded, out = tmp_path / "in.wav", tmp_path / "out.wav"
+    cmd = ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=d=1", "-metadata", "title=<MPD", "-metadata", "comment=<MPD"]
+    subprocess.run([*cmd, loaded], check=True)
+    assert b"<MPD" in loaded.read_bytes()
+    assert generate._normalise_media(loaded, out, capability) == []
+    assert b"<MPD" not in out.read_bytes() and b"rushes.generate: " in out.read_bytes()
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("flags", ["", "+faststart", "+frag_keyframe+empty_moov", "+frag_keyframe+default_base_moof+global_sidx"])
+def test_the_usual_ways_to_write_a_clip_hold_nothing_else(clean_clip, tmp_path, flags):
+    f = tmp_path / "written.mp4"
+    more = ["-movflags", flags] if flags else []
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", clean_clip, "-c", "copy", *more, f], check=True)
+    assert generate.credentials.besides(f, generate.MADE_INPUT) == ""
+
+
 @pytest.mark.parametrize("kind", ["EPS", "PPM"])
 def test_a_picture_that_starts_a_program_is_not_opened(hostile, tmp_path, kind, monkeypatch):
     raw = io.BytesIO()

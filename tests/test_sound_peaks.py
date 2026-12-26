@@ -117,3 +117,40 @@ def test_a_sound_that_kept_its_peaks_is_left_alone(tmp_path, monkeypatch):
     assert sound_peaks.hold(out, mix, 2.0, "384k") is False
     assert out.read_bytes() == before
     assert sound_peaks.hold(out, tmp_path / "none.wav", 2.0, "384k") is False  # nothing to compare with: qa judges it
+
+
+def test_a_long_sound_is_turned_down_in_pieces(tmp_path, monkeypatch):
+    """Two hours of sound are 3 GB: the dips are laid over it block by block, with the numbers of the whole."""
+    import soundfile as sf
+
+    sound = np.random.default_rng(1).uniform(-0.9, 0.9, (RATE * 5 - 1234, 2)).astype(np.float32)
+    n, mix, out = RATE * 5, tmp_path / "mix.wav", tmp_path / "out.wav"
+    sf.write(mix, sound, RATE, subtype="FLOAT")
+    over, gains = np.array([0, 98, 99, 100, 101, 250, 499]), np.array([0.5, 0.9, 0.6, 0.7, 0.8, 0.4, 0.3], np.float32)
+    whole = np.pad(sound, ((0, n - len(sound)), (0, 0))) * sound_peaks._dips(over, gains, n, RATE)[:, None]
+    monkeypatch.setattr(sound_peaks, "_CHUNK_S", 1)
+    sound_peaks._turned_down(mix, out, over, gains, n)
+    assert np.array_equal(sf.read(out, dtype="float32")[0], whole)
+
+
+def test_room_air_after_a_long_film_reads_it_in_pieces(tmp_path):
+    import tracemalloc
+
+    import soundfile as sf
+
+    from rushes.stages.render import fill_tail
+
+    src = tmp_path / "mix.wav"
+    with sf.SoundFile(src, "w", RATE, 2, "FLOAT") as f:
+        tone = np.repeat(0.2 * np.sin(np.arange(RATE) / 20), 2).reshape(-1, 2).astype(np.float32)
+        for _ in range(600):
+            f.write(tone)
+        f.write(np.zeros((RATE, 2), np.float32))
+    tracemalloc.start()
+    out = fill_tail(src, tmp_path / "filled.wav")
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    assert out != src and peak < 0.35 * src.stat().st_size
+    a, b = sf.read(src, dtype="float32")[0], sf.read(out, dtype="float32")[0]
+    live = 600 * RATE
+    assert a.shape == b.shape and np.array_equal(a[:live], b[:live]) and 0 < np.abs(b[live + RATE // 10 :]).max() < 0.02

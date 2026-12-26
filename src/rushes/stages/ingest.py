@@ -271,7 +271,7 @@ def fit_rate(clip: Path, video_fps: float) -> tuple[Path, dict | None]:
         with atomic_write(out) as temp:
             run(
                 ["ffmpeg", "-v", "error", "-nostdin", "-y", "-i", clip, "-map", "0:v:0", "-c", "copy", "-bsf:v", scale]
-                + ["-f", "mp4", temp]
+                + ["-metadata", "comment=rushes.generate: clip", "-f", "mp4", temp]  # one with signed credentials had no mark
             )
     return out, {"made_fps": round(made, 3), "plays_fps": round(rate, 3), "speed": round(rate / made, 3)}
 
@@ -330,6 +330,7 @@ def _generated_still(ctx: Ctx, name: str, prompt: str, size: tuple[int, int], se
         cmd = ["ffmpeg", "-v", "error", "-nostdin", "-y", "-loop", "1", "-framerate", str(fps), "-i", str(res.path)]
         cmd += ["-frames:v", str(max(1, round(seconds * fps))), "-c:v", "libx264", "-tune", "stillimage", "-crf", "16"]
         cmd += ["-pix_fmt", "yuv420p", "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2"]
+        cmd += ["-metadata", "comment=rushes.generate: picture"]  # known again where somebody copies it (`made_facts`)
         try:
             with atomic_write(clip) as temp:
                 subprocess.run(
@@ -894,21 +895,27 @@ def ingest(ctx: Ctx) -> None:
     else:
         info["offsets"] = {k: 0.0 for k, f in extras.items() if f}
     info["video_delays"] = video_delays(ctx, main, cam, float(info["fps"]))
-    hold_short_pictures(info, {"main": pr} | ({"cam": probe(cam)} if cam else {}))
+    for message in hold_short_pictures(info, {"main": (pr, main)} | ({"cam": (probe(cam), cam)} if cam else {})):
+        ctx.events.notice("warning", message)
     write_artifact(ctx.w("ingest.json"), "ingest", info)
 
 
-def hold_short_pictures(info: dict, probes: dict[str, dict]) -> None:
+SEEN_S = 0.5  # a shorter freeze at the very end is no news: most recorders stop sound and picture a few frames apart
+
+
+def hold_short_pictures(info: dict, probes: dict[str, tuple[dict, Path]]) -> list[str]:
     """Record where each picture rush's video ends (``picture_end``, rush seconds). A picture that stops before the
     take's sound does (a final line spoken after the last video frame) has its last frame held to the take's end by
-    every picture read (``timeline.video_tail_clone_frames``); say so, so the freeze is never a surprise."""
+    every picture read (``timeline.video_tail_clone_frames``); say so, so the freeze is never a surprise. Returns what is
+    worth telling the user while the run goes on: a freeze of ``SEEN_S`` or longer."""
     from ..media import picture_end  # noqa: PLC0415
     from ..timeline import video_offset_s  # noqa: PLC0415
 
-    ends = {role: end for role, pr in probes.items() if (end := picture_end(pr)) is not None}
+    ends = {role: end for role, (pr, path) in probes.items() if (end := picture_end(pr, path)) is not None}
     if not ends:
-        return
+        return []
     info["picture_end"] = ends
+    told = []
     for role, end in ends.items():
         gap = float(info["duration"]) + video_offset_s(info, role) - end
         if gap > 1.0 / float(info["fps"]):
@@ -918,3 +925,5 @@ def hold_short_pictures(info: dict, probes: dict[str, dict]) -> None:
             )
             info["warnings"].append(msg)
             log("ingest: WARNING: " + msg)
+            told += [msg] if gap >= SEEN_S else []
+    return told

@@ -84,18 +84,23 @@ for a service on another computer, or a program such as Codex that is signed in 
 private information as everything else that leaves this one.
 
 What comes back is not trusted either. Only a picture, or a clip that holds its own picture and sound, is opened, and Rushes
-writes it again before it keeps it.
+writes it again before it keeps it. One kind of clip stays exactly as it came: one with signed content credentials, a proof
+of who made it that any change would break. It stays only when nothing else is in the file and
+its pictures per second fit your video. Otherwise it is written again too, and the proof is lost.
 
 ## Marked as generated
 
-A made picture in the finished video is named with its service, request and seed in `work/decisions.json`, in
-`out/meta.json` and under **Title, description, tags** in Outputs. A service that takes no seed has none there. The upload details then say that the video holds
-generated pictures. `publish.synthetic_media` set by hand comes first. Tell the people who watch, where it could be taken
-for real.
+When the finished video shows a made picture, the upload details are marked as containing generated media, like for
+[everything else that was generated](../stages/package.md#generated-media). The page **Title, description, tags** in Outputs
+says so in one sentence. Below it stands what is known of each made picture: your request, the service and the seed. The same
+is in `out/meta.json` and `work/decisions.json`. A service that takes no seed has none there. This is filled in when the run
+ends. `publish.synthetic_media` set by hand comes first: then the sentence says that you set it, and the list stays. Tell the
+people who watch, where it could be taken for real.
 
-The mark follows the picture within its project. A copy you put among the recordings of this project, under any name, is still named as generated, also after
-you deleted the version. Rushes knows it by what is in the file, so a copy that another program saved again, or one in another project, counts as a
-recording of yours. So does one that you use as a recording of its own, and not as a picture over the voice. Then set
+The mark follows the picture within its project. A copy you put among the recordings of this project, under any name, is
+still known as generated, also after you deleted the version, and also when you use it as a recording of its own. Rushes
+knows it by what is in the file. What it [cannot see](../stages/package.md#generated-media) is, for example, a copy that
+another program saved again without the note inside and that lies in another project. Then set
 `publish.synthetic_media = true` yourself.
 
 ## In a terminal, and with an agent

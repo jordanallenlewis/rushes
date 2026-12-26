@@ -25,6 +25,7 @@ from ..decisions import record as record_decision
 from ..llm import is_loopback
 from ..media import MEDIA_INPUT
 from ..util import user_cache_dir
+from . import credentials
 from .builtin import install_builtin_providers, install_configured_providers
 from .providers import (
     PICTURES,
@@ -320,6 +321,11 @@ def was_made(path: Path) -> bool:
         return False
 
 
+def _identity(path: Path) -> dict[str, Any]:
+    """What knows the file again under another name (``rushes.made_facts``)."""
+    return {"bytes": path.stat().st_size, "sha256": _hash_file(path)}
+
+
 def _write_metadata(path: Path, data: dict[str, Any]) -> list[str]:
     notices: list[str] = []
     text = json.dumps(data, sort_keys=True, separators=(",", ":"))
@@ -333,7 +339,7 @@ def _write_metadata(path: Path, data: dict[str, Any]) -> list[str]:
             pnginfo.add_text("rushes.generate", text)
             with atomic_write(path) as temp:
                 image.save(temp, format="PNG", pnginfo=pnginfo)
-        data = {**data, "sha256": _hash_file(path)}  # of the file as it is kept, with its record inside
+        data = {**data, **_identity(path)}  # of the file as it is kept, with its record inside
     except Exception as e:  # noqa: BLE001 - metadata failure is a result notice, never a generation failure
         notices.append(f"could not embed generation metadata in {path.name}: {e}")
     try:
@@ -604,15 +610,51 @@ def _media_ok(path: Path, capability: Capability) -> float:
     return duration
 
 
-def _normalise_media(source: Path, output: Path, capability: Capability) -> None:
-    """Video: its picture and sound as delivered, in an .mp4 that ffmpeg wrote here, so that nothing else in the file
-    reaches the steps that open it later. Audio: 48 kHz PCM WAV."""
+MEDIA_MARK = {Capability.VIDEO_CLIP: "clip", Capability.MUSIC: "music", Capability.VOICE: "voice"}
+
+
+C2PA = credentials.CONTENT
+
+
+def _signed(path: Path) -> bool:
+    """Whether an MP4 brings content credentials: writing it anew would lose them."""
+    with path.open("rb") as f:
+        while len(head := f.read(8)) == 8:
+            size, start = int.from_bytes(head[:4], "big"), f.tell() - 8
+            if size == 1:
+                size = int.from_bytes(f.read(8), "big")
+            if head[4:] == b"uuid" and f.read(16) == C2PA:
+                return True
+            if size < 8:
+                return False
+            f.seek(start + size)
+    return False
+
+
+def _normalise_media(source: Path, output: Path, capability: Capability) -> list[str]:
+    """Video: its picture and its sound as delivered, not encoded again, in an .mp4 that ffmpeg wrote here, so that nothing
+    else in the file reaches the steps that open it later. Audio: 48 kHz PCM WAV, the same way. Both get a mark inside that
+    says what they are, which a copy keeps when it is cut or converted (`rushes.made_facts`).
+
+    Signed content credentials are the one thing that cannot be taken over: the signature is made over the whole file, so any
+    other file, also one with the same credentials put back in, counts as forged. So a signed clip stays exactly as it came,
+    without our mark, but only when nothing else is in it (`credentials.besides`). When there is, safety comes first: it is
+    written anew like any other and loses them, because everybody can put such a box into a file to get the rest past this
+    door. Returns a notice then. The same holds for a clip that ffmpeg cannot write anew."""
     output.parent.mkdir(parents=True, exist_ok=True)
+    mp4 = capability is Capability.VIDEO_CLIP and source.suffix.lower() == ".mp4"
+    besides, signed = "", mp4 and _signed(source)
+    if signed and not (besides := credentials.besides(source, MADE_INPUT)):
+        with atomic_write(output) as kept:
+            shutil.copyfile(source, kept)
+        return []
     with tempfile.TemporaryDirectory(prefix="rushes-media-", dir=output.parent) as temp_dir:
         temp = Path(temp_dir) / f"normalised{output.suffix}"
-        codec = ["-map", "0:V:0", "-map", "0:a:0?", "-map_metadata", "-1", "-map_chapters", "-1", "-c", "copy"]
+        codec = ["-map", "0:V:0", "-map", "0:a:0?", "-c", "copy"]
         if capability is not Capability.VIDEO_CLIP:
             codec = ["-vn", "-ar", "48000", "-c:a", "pcm_s16le"]
+        codec += ["-map_metadata", "-1", "-map_chapters", "-1"]
+        codec += ["-metadata", f"comment=rushes.generate: {MEDIA_MARK[capability]}"]
         done = subprocess.run(
             ["ffmpeg", "-v", "error", "-nostdin", "-y", *MADE_INPUT, "-i", str(source), *codec, str(temp)],
             capture_output=True,
@@ -621,8 +663,13 @@ def _normalise_media(source: Path, output: Path, capability: Capability) -> None
             errors="replace",
         )
         if done.returncode or not temp.is_file():
+            if mp4 and not (besides or credentials.besides(source, MADE_INPUT)):  # it plays: keep it without a mark
+                with atomic_write(output) as kept:
+                    shutil.copyfile(source, kept)
+                return []
             raise RuntimeError(f"could not normalise the output: {(done.stderr or '').strip()[-300:]}")
         shutil.move(str(temp), output)
+    return [f"the clip lost its signed content credentials, because it also holds {besides}"] if signed else []
 
 
 def _cached_media(path: Path, prompt: str, seed: int | None, notices: list[str], ctx: Any) -> GenResult | None:
@@ -718,7 +765,7 @@ def _generate_media(
                     raise RuntimeError("provider returned no file")
                 if _media_ok(generated.path, capability) > MAX_MEDIA_S:
                     raise RuntimeError(f"output is longer than {MAX_MEDIA_S:.0f} seconds")
-                _normalise_media(generated.path, output, capability)
+                generated.notices += _normalise_media(generated.path, output, capability)
             actual = _media_ok(output, capability)
             metadata = {
                 "schema": "rushes.generated-asset/1",
@@ -737,6 +784,7 @@ def _generate_media(
                 "licence": provider.output_licence or f"the terms of {provider.id}",
                 "cache_key": digest,
                 "asset": _relative_asset(output, root),
+                **_identity(output),
             }
             metadata_notices: list[str] = []
             try:

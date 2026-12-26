@@ -198,9 +198,10 @@
             "minimum": 1,
             "description": "the window's end (exclusive clip frame): past it the clip holds, slows or loops"
           },
+          "made": {"enum": ["picture", "clip", "none", "unknown"], "description": "Whether the file the person put in was itself generated (rushes.made_facts)."},
           "generated": {
             "type": "object",
-            "description": "only when the span shows generated media (an insert with a generate prompt, rushes#259): provider, model, prompt, asset; such a span keeps the speaker on screen (layout screen+cam)"
+            "description": "only when the span shows generated media (an insert with a generate prompt, rushes#259, or a picture made for the storyboard or a copy of one, rushes#1099): provider, model, prompt and asset, or file, kind, name, request and seed; an insert made from a prompt keeps the speaker on screen (layout screen+cam)"
           },
           "picture": {
             "type": "object",

@@ -25,6 +25,7 @@ from PIL import Image, ImageDraw, ImageFont
 from .contract import RushesError
 from .ffpipe import Pipe
 from .fonts import BOLD
+from .made_facts import Facts, look, mark, safely
 from .templates.lint import MIN_CONTRAST, surface_contrast
 from .util import put_in_place
 
@@ -136,7 +137,9 @@ def render(brand: dict, out: Path, *, width: int, height: int, fps: float = 30.0
     cmd += ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-map", "0:v", "-map", "1:a"]
     cmd += ["-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p", "-c:v", "libx264", "-crf", "16"]
     cmd += ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv"]
-    cmd += ["-c:a", "aac", "-b:a", "128k", "-frames:v", str(n), "-t", f"{n / fps:.6f}", "-movflags", "+faststart", str(tmp)]
+    cmd += ["-c:a", "aac", "-b:a", "128k", "-frames:v", str(n), "-t", f"{n / fps:.6f}", "-movflags", "+faststart"]
+    logo = str(brand.get("logo") or "")  # one that was generated is known again in the video that opens with it
+    cmd += [*mark(safely(lambda: look(logo)) if logo else Facts()), str(tmp)]
     enc = Pipe(cmd, stdin=True)  # stderr to a file: it can never fill a pipe and stall the stream
     assert enc.stdin is not None
     try:
