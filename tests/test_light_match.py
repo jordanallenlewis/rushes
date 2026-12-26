@@ -1209,7 +1209,7 @@ def test_a_tint_of_a_wall_beside_a_board_is_still_named(wall, board, tone):
 def test_naming_a_step_changes_nothing_in_the_record():
     from rushes.exposure_match import _differs
 
-    after, ref = (dict(subject=100.0, background=200.0, u=u, v=0.0) for u in (60.0, 30.0))
+    after, ref = (dict(subject=100.0, background=200.0, u=u, v=0.0) for u in (60.0, 10.0))
     kept = dict(after), dict(ref)
     _differs(after, ref)
     assert (after, ref) == kept
