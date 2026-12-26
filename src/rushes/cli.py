@@ -2701,6 +2701,13 @@ def _look_match(take: Path, prof: Any, out: str | None) -> dict:
     from .look import match, read, save  # noqa: PLC0415
 
     look = save.load(prof.path, prof.get)
+    held = save.look_file(Path(prof.path))
+    if look is None and held.is_file():
+        raise RushesError(
+            "usage",
+            f"what was read from the video for {prof.name} is damaged, or belongs to another profile ({held.name})",
+            fix="read the video again: rushes profile suggest <video> --look --as my-look",
+        )
     if look is None:
         raise RushesError(
             "usage",

@@ -94,7 +94,7 @@ def load(profile: Path, now: Callable[[str], Any] | None = None) -> dict | None:
     try:
         doc = json.loads(look_file(profile).read_text(encoding="utf-8"))
         said = " ".join(map(str, tomllib.loads(profile.read_text(encoding="utf-8")).get("changelog") or []))
-    except (OSError, ValueError, TypeError):
+    except (OSError, ValueError, TypeError, RecursionError):
         return None
     if not _sound(doc) or doc["id"] not in said:
         return None
@@ -103,20 +103,59 @@ def load(profile: Path, now: Callable[[str], Any] | None = None) -> dict | None:
     return doc
 
 
+def _number(v: Any) -> bool:
+    return isinstance(v, int | float) and not isinstance(v, bool) and abs(v) < 1e6  # "not a number" and infinity are none
+
+
+def _colour(v: Any) -> bool:
+    return isinstance(v, str) and bool(propose.COLOUR.fullmatch(v))
+
+
+# what `rushes.look.match` counts with, by what it has to be
+KINDS: dict[Callable[[Any], bool], str] = {
+    _number: "frame.shape text.size text.y text.pen text.big.pen text.box text.outline text.lines rhythm.cuts_per_min sound.under_db",
+    _colour: "colour.ink text.plate text.edge_colour",
+    lambda v: v == "" or _colour(v): "colour.accent",
+    lambda v: isinstance(v, bool): "text.serif text.narrow text.italic text.big.serif text.big.narrow text.big.italic text.upper text.single sound.music sound.hits",
+    lambda v: isinstance(v, str): "text.side text.entrance colour.job change.kind",
+    lambda v: v in ("none", "captions", "large"): "text.kind",
+}  # fmt: skip
+
+
+def _values(values: Any) -> bool:
+    """Whether the comparison can count with these: every value it uses is of its kind, and none is missing."""
+    if not isinstance(values, dict) or not all(
+        isinstance(v, dict) and "value" in v and _number(v.get("sure")) for v in values.values()
+    ):
+        return False
+    if not all(ok(values[k]["value"]) for ok, names in KINDS.items() for k in names.split() if k in values):
+        return False
+    needs = {"text.kind", "frame.shape"}
+    if "text.kind" in values and values["text.kind"]["value"] != "none":
+        needs |= {"colour.ink", "text.entrance"} | ({"text.y"} if values["text.kind"]["value"] == "captions" else set())
+    return needs <= set(values)
+
+
 def _sound(doc: Any) -> bool:
-    """Whether a look file is as `save` wrote it: somebody may have changed or cut it."""
+    """Whether a look file is as `save` wrote it: somebody may have changed or cut it.
+    Test: tests/test_look_match.py::test_no_damage_to_a_look_file_stops_the_comparison"""
     if not isinstance(doc, dict) or doc.get("schema") != SCHEMA or not isinstance(doc.get("id"), str) or len(doc["id"]) < 8:
         return False
-    values = doc["reading"].get("values") if isinstance(doc.get("reading"), dict) else None
     kept, was = doc.get("kept"), doc.get("set")
     return (
-        isinstance(values, dict)
-        and {"text.kind", "frame.shape"} <= set(values)
-        and all(isinstance(v, dict) and "value" in v and isinstance(v.get("sure"), int | float) for v in values.values())
+        isinstance(doc.get("reading"), dict)
+        and _values(doc["reading"].get("values"))
         and isinstance(kept, list)
-        and all(isinstance(k, dict) and {"what", "why"} <= set(k) for k in kept)
+        and all(
+            isinstance(k, dict)
+            and "part" in k
+            and isinstance(k["part"], str | None)
+            and isinstance(k.get("what"), str)
+            and isinstance(k.get("why"), str)
+            for k in kept
+        )
         and isinstance(was, dict)
-        and all(isinstance(x, dict) and "title" in x and isinstance(x.get("keys"), dict) for x in was.values())
+        and all(isinstance(x, dict) and isinstance(x.get("title"), str) and isinstance(x.get("keys"), dict) for x in was.values())
     )
 
 

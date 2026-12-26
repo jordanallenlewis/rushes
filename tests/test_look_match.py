@@ -182,3 +182,74 @@ def test_one_word_at_a_time_is_another_look_than_whole_lines():
     word["values"]["text.single"], two["values"]["text.lines"] = _v(True), _v(2)
     assert compare(CAPTIONS, word)["score"] < 90 and compare(CAPTIONS, two)["score"] < compare(CAPTIONS, CAPTIONS)["score"]
     assert next(p for p in compare(CAPTIONS, word)["parts"] if p["part"] == "amount")["score"] == 0
+
+
+def test_a_look_that_is_mostly_unknown_gives_no_score_though_its_words_are_known():
+    """`ENOUGH`: that the words stand as captions and are cream says too little to give 100."""
+    look = _unread(*(k for k in CAPTIONS["values"] if k not in ("text.kind", "colour.ink")))
+    got = compare(look, CAPTIONS)
+    assert {p["part"] for p in got["parts"] if p["score"] is not None} == {"words", "ink", "shape"}
+    assert got["score"] is None and "Too little" in got["why"]
+    most = _unread("text.entrance", "colour.accent", "sound.music")
+    assert compare(most, CAPTIONS)["score"] == 100
+
+
+def test_no_damage_to_a_look_file_stops_the_comparison(tmp_path):
+    """Wrong types and a missing `part` stopped it with an error of the program. Whatever stands there: no look, or a score."""
+    import json
+
+    save.save(CAPTIONS, "mine", answers={"ink": "#3060ff"}, directory=tmp_path)
+    file, held = tmp_path / "mine.toml", tmp_path / "mine.look.json"
+    good, now = json.loads(held.read_text()), _settings(file)
+    good["reading"]["values"] |= {"text.plate": _v("#ffe14a"), "text.edge_colour": _v("#101010"), "text.big.pen": _v(0.2)}
+    assert good["kept"] and good["set"]
+    odd = [None, True, 7, -1.5, float("nan"), float("inf"), 10**400, "", "x", "#12", "#zzzzzz", [], [1], {}, {"a": 1}]
+
+    def tried(doc) -> None:
+        held.write_text(json.dumps(doc))
+        look = save.load(file, now)
+        if look is not None:
+            for a, b in ((look["reading"], CAPTIONS), (look["reading"], OTHER)):
+                assert text_report(compare(a, b, look["kept"]))
+
+    def spots(node, way=()):
+        yield way
+        for k in list(node) if isinstance(node, dict) else range(len(node)) if isinstance(node, list) else ():
+            yield from spots(node[k], (*way, k))
+
+    ways = [w for w in spots(good) if w]
+    assert len(ways) > 200
+    for *way, last in ways:
+        for new in [*odd, KeyError]:
+            doc = copy.deepcopy(good)
+            node = doc
+            for k in way:
+                node = node[k]
+            if new is KeyError:
+                del node[last]
+            else:
+                node[last] = new
+            try:
+                tried(doc)
+            except Exception as e:  # noqa: BLE001 - the test says where
+                raise AssertionError(f"{[*way, last]} = {str(new)[:20]}: {e!r}") from e
+    for text in ("", "[]", "7", "null", "[" * 100_000, '{"schema"'):
+        held.write_text(text)
+        assert save.load(file, now) is None
+
+
+def test_a_damaged_look_file_is_named_as_such(tmp_path):
+    import pytest
+
+    from rushes import cli
+    from rushes.contract import RushesError
+
+    save.save(CAPTIONS, "mine", directory=tmp_path)
+    prof = profiles.load("mine", [str(tmp_path)])
+    held = tmp_path / "mine.look.json"
+    held.write_text(held.read_text()[:200])
+    with pytest.raises(RushesError, match="damaged"):
+        cli._look_match(tmp_path, prof, None)
+    held.unlink()
+    with pytest.raises(RushesError, match="not made from the look"):
+        cli._look_match(tmp_path, prof, None)
