@@ -90,7 +90,7 @@ WAS: dict[str, str] = {
 }
 _RANK = {code: n for n, code in enumerate(CUT)}
 _KIND = {**{says: code for code, says in reversed(CUT.items())}, **WAS}
-INTERNAL = re.compile(r"^not wholly inside|[A-Za-z0-9]_[A-Za-z0-9]|\w\.(?:json|toml|py)\b")
+INTERNAL = re.compile(r"^not wholly inside|\w_|_\w|\w\.(?:json|toml|py)\b")
 
 
 def kind(reason: str) -> str:

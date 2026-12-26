@@ -33,7 +33,7 @@ def history(take: Path) -> dict:
         if m.get("status") == "applied" and _receipt(take, m).is_file():
             m["undoable"] = True
         # like an undo, an offer counts only while this installation holds the change it stands for
-        if (m.get("offer") or {}).get("state") == "open" and not _receipt(take, m, OFFERS).is_file():
+        if (m.get("offer") or {}).get("state") == "open" and _held(take, m) is None:
             del m["offer"]
     return doc
 
@@ -41,13 +41,19 @@ def history(take: Path) -> dict:
 OFFERS = "thread-offers"
 
 
+def _held(take: Path, m: dict) -> dict | None:
+    """What this installation keeps for an offer; None when it made none, or the words in the thread are not its own."""
+    file = _receipt(take, m, OFFERS)
+    held = json.loads(file.read_text(encoding="utf-8")) if file.is_file() else None
+    return held if held and held["say"] == m["offer"]["say"] else None
+
+
 def offered(take: Path, key: str | None, profile: str, doc: dict | None = None) -> tuple[dict, dict]:
     """The message ``key`` with an open offer, and what it offers: ``{"profile", "by", "changes"}``."""
     msgs = (doc or thread.load(take))["messages"]
     target = next((m for m in msgs if m["id"] == key and (m.get("offer") or {}).get("state") == "open"), None)
-    if target is None or not (file := _receipt(take, target, OFFERS)).is_file():
+    if target is None or (held := _held(take, target)) is None:
         raise RushesError("usage", "This suggestion is no longer available.", fix="Ask again.")
-    held = json.loads(file.read_text(encoding="utf-8"))
     if held["profile"] != profile:
         raise RushesError("usage", "This suggestion belongs to another profile.", fix="Open the original profile.")
     return target, held
@@ -91,14 +97,17 @@ def _answer(ctx: Any, text: str, messages: list, at: float | None, selected: str
     board_part = bool(selected and selected.startswith("board:"))
     pack = pack if board_part else why_answer.cuts_now(ctx, pack)
     found = None if board_part else why_answer.about(pack, at, selected)
-    asks_why = bool(why_answer.ASKS_WHY.search(text))
+    section = next((k for k in feedback.KINDS if any(e["id"] == selected for e in pack.get(k) or [])), None) if selected else None
+    if found and not selected and not why_answer.about_the_cut(text, None):
+        found = None  # the playhead is always near something: this question is about something else
+    reason = found.reason if found and why_answer.about_the_cut(text, section) else ""
 
     def by_rules() -> tuple[str, dict | None] | None:
         """The answer without a model: the recorded reason, and the change that takes the cut back."""
-        if not (found and asks_why and found.reason):
+        if not (found and reason):
             return None
         changes = why_answer.offer(ctx, found, None, pack, at, selected)
-        return found.reason, {"by": origin.PERSON, "changes": changes} if changes else None
+        return reason, {"by": origin.PERSON, "changes": changes} if changes else None
 
     kept = standing.standing(ctx.take, ctx.outdir, pack, ctx.profile, messages)
     provider = Provider({**ctx.profile.section("llm"), "job": "notes", "talk": kept.talk})
@@ -163,13 +172,24 @@ def _answer(ctx: Any, text: str, messages: list, at: float | None, selected: str
             said = ask_json(provider, system, payload, schema)
             words = str(said.get("change") or "").strip()
             changes = why_answer.offer(ctx, found, words, pack, at, selected) if found and words else []
-            return why_answer.answer(found, text, said["answer"]), ({"by": origin.MODEL, "changes": changes} if changes else None)
+            return why_answer.answer(reason, said["answer"]), ({"by": origin.MODEL, "changes": changes} if changes else None)
         except NoRoom:
             raise
         except LLMError:
             return by_rules() or ("I couldn’t answer. Check your service and privacy settings.", None)
         finally:
             job_report.keep_notes(ctx)
+
+
+def _left(messages: list[dict], say: str, at: float | None, selected: str | None) -> bool:
+    """Whether the person left this change for this very decision (or this moment) before."""
+    asked = {m["id"]: m for m in messages}
+    for m in messages:
+        if (m.get("offer") or {}) == {"say": say, "state": "left"}:
+            q = asked.get(m.get("reply_to", ""), {})
+            if q.get("decision") == selected and (selected or abs((q.get("t") or 0) - (at or 0)) <= why_answer.NEAR_S):
+                return True
+    return False
 
 
 def _files(ctx: Any) -> dict:
@@ -299,11 +319,11 @@ def turn(
                 reply["text"], suggestion = _answer(ctx, text, msgs, at, selected)
                 if suggestion:
                     say = "; ".join(dict.fromkeys(c["say"].rstrip(".") for c in suggestion["changes"]))
-                    if not any((m.get("offer") or {}) == {"say": say, "state": "left"} for m in msgs):  # a no stays a no
+                    if not _left(msgs, say, at, selected):  # a no stays a no
                         reply["offer"] = {"say": say, "state": "open"}
                         file = _receipt(take, reply, OFFERS)
                         file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-                        jsave(file, {"profile": profile.name, **suggestion})
+                        jsave(file, {"profile": profile.name, "say": say, **suggestion})
             except NoRoom as error:
                 reply.update(status="noted", text=error.notice)
         elif mode == "undo":

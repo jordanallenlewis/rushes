@@ -154,6 +154,66 @@ def test_the_history_says_whose_idea_it_was(it):
     )
 
 
+def test_a_question_about_something_else_is_not_answered_with_a_cut(it):
+    near = next(g for g in it.pack["gaps"] if g["of"])["out0"] + 0.5
+    for text in ("Why is the music so quiet?", "Why is the caption yellow?", "Why does this take so long to load for me?"):
+        said = it.turn("ask", text, at=near)
+        assert "Cut:" not in said["text"] and "offer" not in said, text
+    um = next(t for t in it.pack["trims"] if t["reason"] == "filler")["id"]
+    assert "Cut:" not in it.turn("ask", "Why is the music so quiet?", selected=um)["text"]
+    for text in ("Why?", "Why this cut?", "Why was this left out?", "Warum ist das weg?"):
+        assert it.turn("ask", text, at=near)["text"].startswith("Cut: "), text
+
+
+@pytest.mark.parametrize(
+    "text", ["Explain this cut", "What was wrong with this?", "почему это вырезано?", "なぜカットした?", "Neden kesildi?"]
+)
+def test_a_selected_cut_is_asked_about_in_any_words(it, text):
+    it.model({"answer": "It was boring."})
+    said = it.turn("ask", text, selected=it.pack["removed"][1]["id"])["text"]
+    assert said == "Cut: talks about the recording, not to the viewer. It was boring."
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "do not put this back",
+        "keep this out",
+        "keep the music lower",
+        "make the captions bigger and keep the rest",
+        "put the music back",
+    ],
+)
+def test_the_opposite_of_what_a_model_says_is_never_offered(it, change):
+    it.model({"answer": "Better so.", "change": change})
+    assert "offer" not in it.turn("ask", WHY, selected=it.pack["removed"][0]["id"])
+
+
+@pytest.mark.parametrize("change", ["put this back", "Bring it back.", "restore the sentence", "put back “We are seeing the”"])
+def test_the_ways_to_say_put_it_back(it, change):
+    it.model({"answer": "It is short.", "change": change})
+    assert it.turn("ask", WHY, selected=it.pack["removed"][0]["id"])["offer"]["say"] == "Put back “We are seeing the”"
+
+
+def test_a_no_is_for_that_cut_only(it):
+    um, the = (next(t["id"] for t in it.pack["trims"] if t["reason"] == r) for r in ("filler", "repeat"))
+    it.turn("leave", "x", offer=it.turn("ask", WHY, selected=the)["id"])
+    assert "offer" not in it.turn("ask", WHY, selected=the) and "offer" in it.turn("ask", WHY, selected=um)
+    msgs = thread.load(it.ctx.take)["messages"]
+    assert conversation._left(msgs, "Put back “the”", None, the) and not conversation._left(msgs, "Put back “the”", None, um)
+
+
+def test_words_changed_in_the_thread_file_are_no_offer(it):
+    said = it.turn("ask", WHY, selected=it.pack["removed"][0]["id"])
+    path = it.ctx.take / "thread.json"
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    doc["messages"][-1]["offer"]["say"] = "Make the music louder"
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    assert "offer" not in conversation.history(it.ctx.take)["messages"][-1]
+    with pytest.raises(RushesError):
+        it.turn("accept", "x", offer=said["id"])
+
+
 @pytest.mark.parametrize("change", ["paint it green", "", "remove piece 99", "keep this", "rm -rf /", "set sound.music to none"])
 def test_what_the_steer_tools_do_not_know_is_not_offered(it, change):
     it.model({"answer": "Fine as it is.", "change": change})
@@ -221,12 +281,6 @@ def test_it_works_with_a_local_model(it, monkeypatch):
 def test_the_thread_file_stays_valid(it):
     it.turn("ask", WHY, selected=it.pack["removed"][0]["id"])
     assert thread.load(it.ctx.take)["messages"][-1]["offer"]["state"] == "open"
-
-
-def test_a_question_in_other_languages_is_about_the_reason():
-    for text in ("Warum ist das weg?", "Pourquoi cette coupe ?", "¿Por qué?", "What is the reason?", "How come?"):
-        assert why_answer.ASKS_WHY.search(text), text
-    assert not why_answer.ASKS_WHY.search("Make it shorter")
 
 
 def test_nothing_is_written_to_look_up_a_reason(it):

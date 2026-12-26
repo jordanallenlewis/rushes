@@ -421,7 +421,7 @@ stay. The same goes for a sentence-opening “and” or “so,” that a removed
 | `id` | the review pack's id (`rushes review-pack`, section `trims`): `trim:` + 10 hex digits of SHA-256 over the key `[rush, ms0, ms1]` (longer only on a hash clash) |
 | `reason` | `filler`, `repeat` or `false_start` |
 | `words`, `w0`, `w1`, `t0`, `t1` | the removed words and their indices and times |
-| `action`, `why` | `cut`, or `keep` with `veto`, `profile`, `min_trim`, `min_piece`, `tight` or `unaligned` |
+| `action`, `why`, `says` | `cut` with the kind of cut (`filler`, `repeat`, `false_start`, `broken_word`, `opener`, or `hand` for a word a person took out), or `keep` with `veto`, `profile`, `min_trim`, `min_piece`, `tight`, `unaligned`, `approved` or `parallel_list`; `says` is the same in one plain sentence (`src/rushes/why_cut.py`). A file of an older run has no `says` and an empty `why` on a cut |
 | `cut0`, `cut1` | the source span actually removed (cut only) |
 | `vetoed_by` | the `keep_trims` entry that kept it when the words had moved (below) |
 

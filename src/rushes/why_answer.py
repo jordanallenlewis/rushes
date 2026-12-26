@@ -19,12 +19,28 @@ from typing import Any, NamedTuple
 
 from . import directions, feedback, review_pack, thread, why_cut
 
+# another part of the video than the cut: a "why" about it is not answered with the reason of the cut
+_ELSE = re.compile(
+    r"\b(?:music|songs?|sounds?|volume|noise|quiet|loud|voice|captions?|subtitles?|titles?|chapters?|zoom\w*|cameras?|colou?rs?|"
+    r"blur\w*|background|graphics?|cards?|thumbnails?|fonts?|pictures?|musik|untertitel|musique|sous-titres|música|musica)\b",
+    re.I,
+)
+_CUTS = re.compile(
+    r"\b(?:cuts?|cutting|trim\w*|left out|leave out|take out|took out|taken out|removed?|removing|gone|missing|jumps?|"
+    r"geschnitten|schnitte?|weg|raus|coup[eé]e?s?|cort\w+|tagli\w*)\b",
+    re.I,
+)
+_COUNTS = re.compile(r"\b(?:how (?:long|many|much)|when|where)\b", re.I)
 ASKS_WHY = re.compile(
     r"\b(?:why|reasons?|how come|what for|warum|wieso|weshalb|pourquoi|por qu[eé]|perch[eé]|waarom|dlaczego|varf[öo]r)\b", re.I
 )
 NEAR_S = 1.0  # a moment this close to a join is about that join
 CUTS = ("cuts", "removed", "trims", "gaps")
-_BACK = re.compile(r"\b(?:put|bring|restore|keep|undo)\b", re.I)
+_BACK = re.compile(
+    r"(?:please )?(?:(?:put|bring) (?P<a>.+?) back(?: in)?|(?:put|bring) back (?P<b>.+)|restore (?P<c>.+)|undo (?:the|this) cut)",
+    re.I,
+)
+_IT = re.compile(r"(?:it|this|that|them|(?:the|this|that|these|those) (?:words?|sentence|line|part|cut))", re.I)
 
 
 class About(NamedTuple):
@@ -32,6 +48,27 @@ class About(NamedTuple):
     what: str
     reason: str  # what was written down, whole sentences; empty when nothing was
     offer: list[dict]  # the change that takes the cut back, as ``directions.parse`` returns it; empty when there is none
+
+
+def about_the_cut(text: str, section: str | None) -> bool:
+    """Whether a question asks for the reason of the decision it points at. ``section``: of a selected one; None: only the
+    playhead is there, which is always somewhere, so the words have to say that a cut is meant."""
+    cut, other, why = _CUTS.search(text), _ELSE.search(text), ASKS_WHY.search(text)
+    if section is None:
+        return bool(cut and not other) or bool(why and not other and len(text.split()) <= 3)
+    if section in ("removed", "trims"):  # what is selected is a cut: whatever language the question is in
+        return not (other and not cut) and (bool(why) or not _COUNTS.search(text))
+    return bool(why) and not (section == "cuts" and other and not cut)
+
+
+def _takes_back(words: str, found: About) -> bool:
+    """Whether a model's words ask for the change that takes this cut back, and nothing else."""
+    m = _BACK.fullmatch(" ".join(words.split()).rstrip(".! "))
+    if not m or not found.offer:
+        return False
+    what = (m["a"] or m["b"] or m["c"] or "it").strip()
+    bare = lambda s: re.sub(r"\W+", " ", s).casefold().strip()  # noqa: E731
+    return bool(_IT.fullmatch(what)) or any(bare(what) == bare(c["say"].partition(" back ")[2]) for c in found.offer)
 
 
 def cuts_now(ctx: Any, pack: dict) -> dict:
@@ -105,9 +142,8 @@ def _back(pack: dict, key: str) -> list[dict]:
     return next((_words(pack, t) for t in pack.get("trims") or [] if t["id"] == key), [])
 
 
-def answer(found: About | None, text: str, said: str | None) -> str:
+def answer(reason: str, said: str | None) -> str:
     """The recorded reason first, then what a model ``said`` about it; without a repeat."""
-    reason = found.reason if found and ASKS_WHY.search(text) else ""
     said = (said or "").strip()
     bare = lambda s: re.sub(r"\W+", " ", s).casefold().strip()  # noqa: E731
     if not reason or bare(reason) in bare(said):
@@ -121,7 +157,7 @@ def offer(ctx: Any, found: About, words: str | None, pack: dict, at: float | Non
     """The changes to offer: what ``words`` (a model's) ask for, or without them the one that takes the cut back. Empty when
     they are not understood or would change nothing."""
     changes = found.offer
-    if words is not None and not (found.offer and _BACK.search(words)):
+    if words is not None and not _takes_back(words, found):
         scene = lambda moves_camera: directions.caption_scene(ctx, moves_camera=moves_camera)  # noqa: E731
         read = directions.parse(words, pack, at=at, selected=selected, scene=scene)
         changes = read["changes"] if read["understood"] else []

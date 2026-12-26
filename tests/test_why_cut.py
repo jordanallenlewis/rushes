@@ -335,7 +335,9 @@ def _gaps(engine: str = "words", **more: object) -> list[str]:
 
 def test_a_stretch_without_words_says_what_it_is():
     assert _gaps() == ["Cut: nobody speaks here"]
-    assert _gaps(damaged=[(4.0, 5.0)]) == ["Cut: the picture is damaged here"]
+    assert _gaps(damaged=[(2.0, 7.0)]) == ["Cut: the picture is damaged here"]
+    assert _gaps(damaged=[(4.0, 5.0)]) == ["Cut: the picture is damaged here; nobody speaks here"]  # not all of the wait
+    assert _gaps(damaged=[(8.49, 9.5)]) == ["Cut: nobody speaks here"]
     assert _gaps("silence") == ["Cut: too quiet to be meant for the video"]
     assert _gaps("highlights") == ["Cut: other moments were chosen"]
     assert _gaps(cut_out=["main:3000-6000"]) == ["Cut: you took it out"]
@@ -353,3 +355,102 @@ def test_parts_that_play_in_another_order_have_their_reasons():
     pieces = place([{"src0": 6.0, "src1": 8.0, "sids": []}, {"src0": 1.0, "src1": 3.0, "sids": []}], 30.0)
     got = rp.pack({"engine": "words", "fps": 30.0, "pieces": pieces, "source_duration": 9.0})["gaps"]
     assert sorted((g["src0"], g["src1"]) for g in got) == [(0.0, 1.0), (3.0, 6.0), (8.0, 9.0)]
+
+
+# ------------------------------------------------------------------------------------------------ the words that stayed
+def _stays(*texts: str, why: str = "retake", lang: str = "en") -> str | None:
+    """What a removed first sentence names of the others, which all play."""
+    words, sents, t = [], [], 1.0
+    for sid, text in enumerate(texts):
+        ws = _w(text, t)
+        sents.append(
+            {"id": sid, "w0": len(words), "w1": len(words) + len(ws) - 1, "t0": ws[0]["t0"], "t1": ws[-1]["t1"], "text": text}
+        )
+        words += [w | {"i": len(words) + k} for k, w in enumerate(ws)]
+        t = ws[-1]["t1"] + 1.0
+    pieces = place([{"src0": s["t0"] - 0.1, "src1": s["t1"] + 0.1, "sids": [s["id"]]} for s in sents[1:]], 30.0)
+    edl = {"engine": "words", "fps": 30.0, "pieces": pieces, "kept_sentences": [s["id"] for s in sents[1:]], "source_duration": t}
+    got = rp.pack(edl, words=words, sentences=sents, flags={0: [why]}, lang=lang)["removed"][0].get("stays")
+    return got and got["text"]
+
+
+def test_a_retake_links_to_the_sentence_that_says_the_same_or_to_none():
+    engine = "We are going to look at the engine."
+    assert _stays(engine, "We are going to drive home first.", "We are going to look at the engine now.") == engine.rstrip(".")
+    assert _stays("This is the engine.", "This is the wheel.") is None
+    assert _stays("I want to talk about brakes.", "I want to thank our sponsor.", why="false_start") is None
+    assert _stays("I want to talk about", "I want to talk about brakes.") == "I want to talk about"
+    assert _stays("We're seeing floods.", "We are seeing floods.") == "We are seeing floods"
+
+
+def test_a_take_from_far_away_is_found():
+    others = [f"Line number {k} speaks of thing{k} and place{k}." for k in range(60)]
+    assert (
+        _stays("The harbour opens at seven sharp.", *others, "The harbour opens at seven.", why="other_take")
+        == "The harbour opens at seven"
+    )
+
+
+def test_the_words_of_another_language_are_no_english_fillers():
+    assert _stays("Er ist gestern gekommen.", "Er ist gestern gekommen.", lang="de") == "Er ist gestern gekommen"
+    trim = {
+        "rush": "main",
+        "reason": "false_start",
+        "why": "false_start",
+        "action": "cut",
+        "w0": 0,
+        "w1": 1,
+        "t0": 1.0,
+        "t1": 1.7,
+        "words": ["er", "ist,"],
+    }
+    trim |= {"anchor": "trim:main:1000-1700", "cut0": 1.0, "cut1": 1.8}
+    words = [w | {"i": i} for i, w in enumerate(_w("er ist, er ist hier.", 1.0))]
+    sents = [{"id": 0, "w0": 0, "w1": 4, "t0": 1.0, "t1": words[-1]["t1"], "text": "er ist, er ist hier."}]
+    edl = {
+        "engine": "words",
+        "fps": 30.0,
+        "pieces": place([{"src0": 1.8, "src1": 3.0, "sids": [0]}], 30.0),
+        "kept_sentences": [0],
+        "trimmed_words": [0, 1],
+    }
+    assert rp.pack(edl, words=words, sentences=sents, trims=[trim], lang="de")["trims"][0]["stays"]["text"] == "er ist"
+
+
+def test_a_gap_says_every_reason_in_it_and_whose_it_was(tmp_path):
+    take, run, p = _edit(tmp_path)
+    write_artifact(take / "edits.json", "edits", {"cut": [0, 3]})
+    by = {"cut/0": "agent", "cut/3": "agent"}
+    read = lambda n: json.loads((run / f"work/{n}.json").read_text())  # noqa: E731
+    more = {"words": read("words")["words"], "sentences": read("sentences")["sentences"]}
+    got = rp.pack(read("edl"), **more, trims=read("trims")["items"], edits_cut={0, 3}, made_by=by)
+    says = {i: g["says"] for g in got["gaps"] for i in g["of"]}
+    assert [says[r["id"]] for r in got["removed"]] == ["Cut: the agent took it out"] * 2 == [r["says"] for r in got["removed"]]
+    # a word taken out by hand right beside a false start: both are said
+    last = more["words"][9]
+    ref = f"word:main:{round(last['t0'] * 1000)}-{round(last['t1'] * 1000)}"
+    edl = read("edl")
+    edl["pieces"][0]["src1"] = last["t0"] - 0.05
+    hand = [{"ref": ref, "words": [last["w"]], "t0": last["t0"], "t1": last["t1"], "w0": 9, "w1": 9}]
+    for who, words in (("person", "you took it out"), ("agent", "the agent took it out")):
+        got = rp.pack(edl, **more, trims=read("trims")["items"], hand=hand, made_by={f"cut_words/{ref}": who})
+        assert f"Cut: {words}; starts the sentence again" in [g["says"] for g in got["gaps"]]
+
+
+def test_a_long_script_recording_is_read_quickly():
+    """Every take of every line of three hours: what stayed is looked up by the words, not in every pair of sentences."""
+    import time
+
+    words, sents = [], []
+    for sid in range(2400):
+        line = sid // 2
+        ws = _w(f"Now line {line} tells you about topic{line} in the town{line % 97} of place{line % 89} today.", sid * 4.5)
+        sents.append(
+            {"id": sid, "w0": len(words), "w1": len(words) + len(ws) - 1, "t0": ws[0]["t0"], "t1": ws[-1]["t1"], "text": ""}
+        )
+        words += ws
+    pieces = place([{"src0": s["t0"], "src1": s["t1"], "sids": [s["id"]]} for s in sents if s["id"] % 2], 30.0)
+    found = rp.Stayed(words, {s["id"]: s for s in sents}, rp.from_dicts(pieces, 30.0), set())
+    start = time.process_time()
+    got = [found.sentence(s, ["other_take"]) for s in sents if not s["id"] % 2]
+    assert all(got) and time.process_time() - start < 6  # 1200 takes; every pair of sentences took over twice as long

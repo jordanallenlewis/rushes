@@ -35,6 +35,7 @@ from __future__ import annotations
 import bisect
 import math
 import re
+from collections import Counter
 from pathlib import Path
 from typing import Callable
 
@@ -239,6 +240,7 @@ def why_removed(s: dict, edl: dict, pieces: list[Piece], noted: dict[int, str], 
 STAYS_WORDS = 8  # as many of them are named
 NEAR_WORDS = 4  # a restart begins at most this many words after what was cut
 NEAR_SENTENCES = 8  # a retake is said again within this many sentences
+SAME_SHARE = 0.6  # of the words of a sentence that is cut, so many are in the one that stayed
 _AGAIN = {"retake", "other_take", "false_start"}
 
 
@@ -246,11 +248,13 @@ class Stayed:
     """The words that stayed for a repeat, a false start or a take that is cut, and when they are said (#1107). None where
     nothing in the edit clearly says the same: a wrong link is worse than none."""
 
-    def __init__(self, words: list[dict], sentences: dict[int, dict], pieces: list[Piece], gone: set[int]):
+    def __init__(self, words: list[dict], sentences: dict[int, dict], pieces: list[Piece], gone: set[int], lang: str = "en"):
+        self.lang = lang or "en"
         self.words, self.sentences, self.pieces = words, sentences, [p for p in pieces if not p.copy]
         self.gone = gone
         self.ids = sorted(sentences, key=lambda k: float(sentences[k]["t0"]))
         self.at = {sid: n for n, sid in enumerate(self.ids)}
+        self._where: dict[str, list[int]] | None = None  # word -> the sentences that say it
         self._read: dict[int, tuple[list[int], list[str]]] = {}  # sentence -> its words that are heard, and what they say
         # the parts of the edit in the order of the recording, to look a word up in a long take
         self.main = sorted((p for p in self.pieces if p.rush == "main"), key=lambda p: p.src0)
@@ -290,7 +294,7 @@ class Stayed:
         out: list[int] = []
         k = 0
         for i in heard:
-            t = trimlib.tokens(self.words[i]["w"])
+            t = trimlib.tokens(self.words[i]["w"], self.lang)
             if not t or k >= len(said) or said[k : k + len(t)] != t[: len(said) - k]:
                 break
             out.append(i)
@@ -305,8 +309,8 @@ class Stayed:
         a, b = int(t["w0"]), int(t["w1"])
         if not 0 <= a <= b < len(self.words):
             return None
-        cut = [i for i in range(a, b + 1) if not trimlib.is_filler(self.words[i]["w"])]
-        said = [x for i in cut for x in trimlib.tokens(self.words[i]["w"])]
+        cut = [i for i in range(a, b + 1) if not trimlib.is_filler(self.words[i]["w"], self.lang)]
+        said = [x for i in cut for x in trimlib.tokens(self.words[i]["w"], self.lang)]
         if not said:
             return None
         after = self._playing(b + 1, 1, NEAR_WORDS + STAYS_WORDS)
@@ -317,7 +321,7 @@ class Stayed:
                     return self._of(run)
         if t["reason"] == "repeat":  # the second copy went: the first one stayed
             before = self._playing(a - 1, -1, len(cut))[::-1]
-            if before and [x for i in before for x in trimlib.tokens(self.words[i]["w"])] == said:
+            if before and [x for i in before for x in trimlib.tokens(self.words[i]["w"], self.lang)] == said:
                 return self._of(before)
         piece = trimlib.norm(self.words[b]["w"])  # a word broken off, and where it is said whole
         for n, i in enumerate(after[: NEAR_WORDS + 2]):
@@ -326,58 +330,80 @@ class Stayed:
                 return self._of(after[: n + 1])
         return None
 
+    def _content(self, s: dict) -> list[int]:
+        """The words of a sentence without the fillers before it."""
+        row = list(range(int(s["w0"]), min(int(s["w1"]) + 1, len(self.words))))
+        while row and trimlib.is_filler(self.words[row[0]]["w"], self.lang):
+            row = row[1:]
+        return row
+
+    def _tokens(self, row: list[int]) -> list[str]:
+        return [x for i in row for x in trimlib.tokens(self.words[i]["w"], self.lang)]
+
+    def _heard(self, sid: int) -> tuple[list[int], list[str]]:
+        """The words of a sentence that play, and what they say."""
+        if sid not in self._read:
+            row = [i for i in self._content(self.sentences[sid]) if self._out(i) is not None]
+            self._read[sid] = row, self._tokens(row)
+        return self._read[sid]
+
+    def _anywhere(self, said: set[str]) -> list[int]:
+        """The sentences that share the most of ``said``, from the whole recording (another take of a script line)."""
+        if self._where is None:
+            self._where = {}
+            for sid in self.ids:
+                for word in set(self._heard(sid)[1]):
+                    self._where.setdefault(word, []).append(sid)
+        often = max(20, len(self.ids) // 10)  # a word this common says nothing about which line it is
+        hits = Counter(sid for word in said for sid in self._where.get(word, ()) if len(self._where[word]) <= often)
+        return [sid for sid, _ in hits.most_common(20)]
+
     def sentence(self, s: dict, why: list[str]) -> dict | None:
         if not _AGAIN & set(why) or "w0" not in s:
             return None
-
-        def content(x: dict) -> list[int]:
-            row = [i for i in range(int(x["w0"]), min(int(x["w1"]) + 1, len(self.words)))]
-            while row and trimlib.is_filler(self.words[row[0]]["w"]):
-                row = row[1:]
-            return row
-
-        def tokens(row: list[int]) -> list[str]:
-            return [x for i in row for x in trimlib.tokens(self.words[i]["w"])]
-
-        said = tokens(content(s))
+        said = self._tokens(self._content(s))
         if len(said) < 2:
             return None
-        ids, at = self.ids, self.at[int(s["id"])]
-        near = ids[at + 1 : at + 1 + NEAR_SENTENCES]
-        if "other_take" in why:  # of a script the take that plays can be anywhere
-            near = [*near, *ids[at + 1 + NEAR_SENTENCES :], *reversed(ids[:at])]
+        n = self.at[int(s["id"])]
+        near = self.ids[n + 1 : n + 1 + NEAR_SENTENCES]
+        if "other_take" in why:
+            near = list(dict.fromkeys([*near, *self._anywhere(set(said))]))
         best: tuple[float, list[int]] = (0.0, [])
         for sid in near:
-            if sid not in self._read:
-                heard = [i for i in content(self.sentences[sid]) if self._out(i) is not None]
-                self._read[sid] = heard, tokens(heard)
-            row, says = self._read[sid]
-            run = self._same(said, row)
-            alike = len(run) if len(tokens(run)) >= min(3, len(said)) else 0
-            if not alike:
-                theirs = set(says)
-                share = len(set(said) & theirs) / max(1, len(set(said) | theirs))
-                alike, run = (share, row) if share >= 0.6 and len(theirs) >= 3 else (0, [])
-            if alike > best[0]:
-                best = (alike, run)
-                if "other_take" not in why:
-                    break
+            if sid == int(s["id"]):
+                continue
+            row, says = self._heard(sid)
+            both = set(said) & set(says)
+            share = len(both) / len(set(said))
+            # most of it is said there, and not only words like "this is the"
+            if share < SAME_SHARE or (both <= trimlib.FUNCTION_WORDS and share < 1):
+                continue
+            if share > best[0]:
+                run = self._same(said, row)
+                best = (share, run if len(run) > 1 else row)
         return self._of(best[1])
 
 
 GAP_S = 0.02  # pieces closer than this in the recording are one stretch
 
 
-def gaps(p: dict, pieces: list[Piece], engine: str, damaged: list[tuple[float, float]], board: bool) -> list[dict]:
+def gaps(
+    p: dict, pieces: list[Piece], engine: str, damaged: list[tuple[float, float]], board: bool, by: set[str] = frozenset()
+) -> list[dict]:
     """Every stretch of the recording between two parts of the edit, before the first and after the last, with why it is
-    not in the video: what was cut in it, and where nothing is said in it the wait itself."""
+    not in the video: what was cut in it, and where nothing is said in it the wait itself. ``by``: the edits an agent made."""
     out = []
     end = {"main": float(p["source_duration"])}
     inside = [(e["src0"], e["src1"], e) for e in p["removed"]]
     inside += [(e["cut0"], e["cut1"], e) for e in p["trims"] if e["action"] == "cut"]
     inside.sort(key=lambda x: x[0] + x[1])
     mids = [(a + b) / 2 for a, b, _ in inside]
-    said = sorted(((w["src0"] + w["src1"]) / 2, w["out"]) for c in p["cuts"] for w in c.get("words") or [] if w.get("out"))
+    said = sorted(
+        ((w["src0"] + w["src1"]) / 2, w["out"], w.get("entry", ""))
+        for c in p["cuts"]
+        for w in c.get("words") or []
+        if w.get("out")
+    )
     for rush in dict.fromkeys(x.rush for x in pieces):
         row = sorted((x for x in pieces if x.rush == rush and not x.copy), key=lambda x: x.src0)
         if not row:
@@ -389,19 +415,19 @@ def gaps(p: dict, pieces: list[Piece], engine: str, damaged: list[tuple[float, f
                 continue
             lo, hi = bisect.bisect_left(mids, a - 1e-6), bisect.bisect_right(mids, b + 1e-6)
             here = [e for _, _, e in inside[lo:hi] if e.get("rush", "main") == rush]
-            codes = [r for e in here for r in (e.get("reasons") or [e.get("why") or e.get("reason")])]
+            codes = [r for e in here for r in e["_codes"]]
             stays = next((e["stays"] for e in here if e.get("stays")), None)
-            if not here:
-                lost = {o for _, o in said[bisect.bisect_left(said, (a, "")) : bisect.bisect_right(said, (b, "~"))]} - {"trim"}
-                if rush == "main" and "hand" in lost:
-                    codes = ["hand"]
-                elif rush == "main" and "left" in lost:
-                    codes = ["storyboard" if board else "unknown"]
-                elif rush == "main" and any(x < b and a < y for x, y in damaged):
-                    codes = ["damaged"]
-                else:
-                    codes = [{"highlights": "not_chosen", "silence": "quiet", "auto-editor": "quiet"}.get(engine, "pause")]
-            says = here[0]["says"] if len(here) == 1 else why_cut.cut(codes)
+            if rush == "main":
+                lost = said[bisect.bisect_left(said, (a, "", "")) : bisect.bisect_right(said, (b, "~", ""))]
+                codes += ["agent" if f"cut_words/{ref}" in by else "hand" for _, o, ref in lost if o == "hand"]
+                if any(o == "left" for *_, o, _ in lost) and (board or not codes):
+                    codes.append("storyboard" if board else "unknown")
+                bad = sum(max(0.0, min(b, y) - max(a, x)) for x, y in damaged)
+                if not codes and bad > GAP_S:
+                    codes = ["damaged"] if bad >= (b - a) / 2 else ["damaged", "pause"]
+            if not codes:
+                codes = [{"highlights": "not_chosen", "silence": "quiet", "auto-editor": "quiet"}.get(engine, "pause")]
+            says = here[0]["says"] if len(here) == 1 and codes == here[0]["_codes"] else why_cut.cut(codes)
             row_ = {"rush": rush, "src0": _r(a), "src1": _r(b), "out0": _r(at), "says": says, "of": [e["id"] for e in here]}
             out.append(row_ | ({"stays": stays} if stays else {}))
     return sorted(out, key=lambda e: (e["out0"], e["src0"]))
@@ -445,6 +471,7 @@ def pack(
     joins: list[dict] | None = None,
     made_by: dict[str, str] | None = None,
     damaged: list[tuple[float, float]] | None = None,
+    lang: str = "en",
 ) -> dict:
     """The review pack of one edit (pure: no file access). ``master``: ``master.json`` (what the render joined in front of
     the edit; every time in the pack is edit time, ``master_offset_s`` is what a player adds).
@@ -458,7 +485,7 @@ def pack(
     ``cut_out``: the stretches it leaves out (``cut_spans``);
     ``hand``: what became of the words a person took out (``trims.json`` ``hand``); ``tight``: the ones that run into a neighbour (``tight_words``);
     ``made_by``: who made each edit of the history that is in force (its entry -> ``origin``); ``damaged``: the stretches of the
-    recording with a damaged picture;
+    recording with a damaged picture; ``lang``: the language that is spoken;
     ``shortened``: the sentences ``selection.json`` left out to keep the video short; ``scanned``: the ones the
     privacy scan dropped; ``board``: ``board_reasons`` of an approved storyboard, which decided instead of the flags; ``stale``: the sections whose source file is older than the EDL (``captions``, ``graphics``, ``overlays:<owner>``)."""
     from .stages.cut import CUT_FLAGS, CUT_REPAIR, WORD_CUT, plan_sentence  # noqa: PLC0415
@@ -529,7 +556,7 @@ def pack(
     # removed: every sentence not in the kept list (the words engine keeps all but the cut ones; the silence and
     # auto-editor engines keep a sentence only when it lies wholly inside a piece), with why it is out
     by = {k for k, who in (made_by or {}).items() if who in ("agent", "model")}
-    stayed = Stayed(words, {k: s for k, s in S.items() if "w0" in s}, pieces, gone) if words else None
+    stayed = Stayed(words, {k: s for k, s in S.items() if "w0" in s}, pieces, gone, lang) if words else None
     kept = {int(x) for x in edl.get("kept_sentences") or []}
     out_sids = sorted(set(S) - kept) if "kept_sentences" in edl else sorted(int(x) for x in edl.get("cut_sentences") or [])
     removed = []
@@ -548,6 +575,7 @@ def pack(
                 why = [board.get(sid, "unknown")]
             else:
                 why = [why_removed(s, edl, pieces, noted, shortened or set(), scanned or set())]
+        codes = ["agent" if r == "edits.json" and f"cut/{sid}" in by else r for r in why]
         removed.append(
             entry(
                 [ms(float(s["t0"])), ms(float(s["t1"]))],
@@ -558,9 +586,8 @@ def pack(
                 src1=_r(s["t1"]),
                 text=str(s.get("text", "")),
                 reasons=why,
-                says=why_cut.cut(
-                    ["agent" if r == "edits.json" and f"cut/{sid}" in by else r for r in why], len(str(s.get("text", "")).split())
-                ),
+                says=why_cut.cut(codes, len(str(s.get("text", "")).split())),
+                _codes=codes,
                 **({"stays": found} if stayed and (found := stayed.sentence(s, why)) else {}),
                 stale=False,
                 **({"chosen_by": "model"} if by_model.get(sid, set()) & set(why) else {}),
@@ -573,6 +600,7 @@ def pack(
         t0, t1 = a / 1000, b / 1000
         if any(p.rush == rush and p.src0 <= (t0 + t1) / 2 < p.src1 for p in pieces):
             continue  # asked for since the cut ran: it is still in this edit
+        code = "agent" if f"cut_spans/{cut_spans.name(rush, a, b)}" in by else reason
         removed.append(
             entry(
                 [rush, a, b],
@@ -583,7 +611,8 @@ def pack(
                 src1=_r(t1),
                 text="",
                 reasons=[reason],
-                says=why_cut.cut(["agent" if f"cut_spans/{cut_spans.name(rush, a, b)}" in by else reason]),
+                says=why_cut.cut([code]),
+                _codes=[code],
                 stale=False,
             )
         )
@@ -594,6 +623,8 @@ def pack(
     trim_entries = []
     for t in trims or []:
         cut = t.get("action") == "cut"
+        whose = [h for h in hand or [] if h["w0"] <= int(t["w0"]) <= h["w1"]] if t.get("why") == "hand" and "w0" in t else []
+        code = "agent" if any(f"cut_words/{h['ref']}" in by for h in whose) else t.get("why") or str(t["reason"])
         trim_entries.append(
             entry(
                 [str(t["rush"]), ms(float(t["t0"])), ms(float(t["t1"]))],
@@ -609,7 +640,8 @@ def pack(
                 text=" ".join(str(w) for w in t.get("words") or []),
                 action=str(t.get("action")),
                 why=t.get("why"),
-                says=why_cut.trim(t),
+                says=why_cut.trim(t | {"why": code}) if cut else why_cut.trim(t),
+                _codes=[code],
                 **({"stays": found} if stayed and (found := stayed.trim(t)) else {}),
                 src0=_r(t["t0"]),
                 src1=_r(t["t1"]),
@@ -975,6 +1007,7 @@ def pack(
             str(edl.get("engine", "words")),
             damaged or [],
             board is not None,
+            by,
         ),
         "warnings": warnings,
     }
@@ -988,7 +1021,7 @@ _FIRST = ("id", "rev", "n", "anchor", "key")
 
 
 def _order(e: dict) -> dict:
-    return {**{k: e[k] for k in _FIRST}, **{k: v for k, v in e.items() if k not in _FIRST and k != "_ord"}}
+    return {**{k: e[k] for k in _FIRST}, **{k: v for k, v in e.items() if k not in _FIRST and not k.startswith("_")}}
 
 
 # ------------------------------------------------------------------------------------------------ files
@@ -1120,6 +1153,12 @@ def made_by(take: Path) -> dict[str, str]:
     rows = edit_log._update(Path(take), read_only=True)[1]["operations"]
     off = edit_history._undone(rows)
     return {c["entry"]: r["by"] for r in rows if r["op"] not in off for c in r.get("set", []) if "to" in c}
+
+
+def spoken_language(work: Path) -> str:
+    """The language of the transcript; English where no step wrote one down, as the profile's own default."""
+    p = work / "transcribe.json"
+    return str(read_artifact(p, "transcribe").get("language") or "en") if p.exists() else "en"
 
 
 def damaged_spans(work: Path) -> list[tuple[float, float]]:
@@ -1348,6 +1387,7 @@ def build(
         joins=split_joins(edl, brs, lay) or None,
         made_by=made_by(take) if take is not None else None,
         damaged=damaged_spans(work),
+        lang=spoken_language(work),
     )
     if cuts_only:
         return p
