@@ -36,6 +36,7 @@
   const size = $derived(got?.size ? fmtBytes(got.size) : '');
 </script>
 
+{#if got?.transcript_problem}<p role="status">{got.transcript_problem}</p>{/if}
 {#if got?.transcript}
   <div class="speech" data-testid="transcript"><p><b>Rushes uses your transcript</b><small>{got.transcript}</small></p><OwnTranscript {take} onused={look} again /></div>
 {:else if got && got.state !== 'ready' && got.state !== 'none'}
@@ -46,11 +47,11 @@
       <progress max={got.total || 1} value={got.total ? (got.done ?? 0) : undefined} aria-label="The speech model on its way"></progress>
     {:else if got.state === 'failed'}
       <p role="alert"><span class="icon"><Icon name="warn" size={14} /></span>{got.message}</p>
-      <div class="acts"><button class="btn sm" disabled={pressed} onclick={fetch_}>Try again</button>{#if one}<OwnTranscript {take} onused={look} />{/if}</div>
+      <div class="acts"><button class="btn sm" disabled={pressed} onclick={fetch_}>Try again</button>{#if got.one ?? one}<OwnTranscript {take} onused={look} />{/if}</div>
     {:else}
       <p><b>Rushes needs its speech model once{size ? `, ${size}` : ''}</b><small>It turns what is said into words, on the computer that runs Rushes. “Make storyboard” gets it first.</small></p>
       <button class="btn sm" disabled={pressed} onclick={fetch_}>Get it now</button>
-      {#if one}<div class="acts own"><OwnTranscript {take} onused={look} /></div>{/if}
+      {#if got.one ?? one}<div class="acts own"><OwnTranscript {take} onused={look} /></div>{/if}
     {/if}
   </div>
 {/if}

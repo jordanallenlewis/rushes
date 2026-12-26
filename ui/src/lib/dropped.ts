@@ -2,7 +2,7 @@
 // first file; the files go up by themselves (lib/uploads.svelte.ts) while the start page is open or not.
 import { ApiError } from './api';
 import { app } from './app.svelte';
-import { MEDIA, plainFileName, uploads } from './uploads.svelte';
+import { refusedFile, plainFileName, uploads } from './uploads.svelte';
 
 /** A new project called after a recording. An older server names nothing itself: the first free name is found by asking. */
 async function named(file: string): Promise<string> {
@@ -16,9 +16,19 @@ async function named(file: string): Promise<string> {
 let starting = false;
 /** Start a project from files and open its page. What is no recording is named, and starts nothing. */
 export async function projectFromFiles(files: File[]): Promise<void> {
-  const good = files.filter((f) => MEDIA.test(f.name));
-  if (files.length && !good.length) app.toast('error', files.length === 1 ? `${files[0].name} is not a kind of file Rushes can read` : 'Rushes cannot read any of these files', 'Choose a recording, for example an MP4 or MOV file.');
-  if (!good.length || !app.caps.new_take || starting) return;
+  const refused: string[] = [];
+  const good = files.filter((f) => {
+    const reason = refusedFile(f);
+    if (reason) refused.push(reason);
+    return !reason;
+  });
+  if (refused.length) app.toast('error', refused.join(' '));
+  if (!good.length) return;
+  if (!app.caps.new_take || starting) {
+    const why = starting ? 'another project is starting' : 'this server cannot start projects';
+    app.toast('error', good.map((f) => `${f.name} was left out because ${why}.`).join(' '));
+    return;
+  }
   starting = true;
   // the longest picture is what the project is about; its own list keeps the order the files were chosen in
   const lead = good.filter((f) => !/\.(wav|flac|m4a|mp3|aac|ogg|opus)$/i.test(f.name)).sort((a, b) => b.size - a.size)[0] ?? good[0];

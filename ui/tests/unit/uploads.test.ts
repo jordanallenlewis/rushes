@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ApiError } from '../../src/lib/api';
 import { app } from '../../src/lib/app.svelte';
+import * as look from '../../src/lib/firstLook';
 import { markOf } from '../../src/lib/mark';
 import { uploads, warnOnClose } from '../../src/lib/uploads.svelte';
 
@@ -29,14 +30,14 @@ it('takes a recording that is there already for what it is', async () => {
   expect(before).toHaveBeenCalledWith('a', 'cut.mp4', await markOf(file()));
 });
 
-it('takes a copy in the folder for what it is, and no other file of that name and size', async () => {
+it('keeps both files when there is no mark for a copy in the folder', async () => {
   const there = [{ name: 'copied.mp4', size: 4, mtime: 0.001, kind: 'video' as const }, { name: 'song.wav', size: 4, mtime: 900, kind: 'audio' as const }];
   vi.spyOn(app.client, 'files').mockResolvedValue({ take: 'a', path: '', other: 0, files: there });
   vi.spyOn(app.client, 'sentBefore').mockResolvedValue('');
   vi.spyOn(app.client, 'upload').mockImplementation(async (_t, f) => { if (there.some((x) => x.name === f.name)) throw new ApiError(409, null); return { file: f.name, size: f.size }; });
   uploads.add('a', [file('copied.mp4'), file('song.wav')]);
   await settled();
-  expect(uploads.of('a').map((u) => [u.as, u.state])).toEqual([['copied.mp4', 'here'], ['song 2.wav', 'done']]);
+  expect(uploads.of('a').map((u) => [u.as, u.state])).toEqual([['copied 2.mp4', 'done'], ['song 2.wav', 'done']]);
 });
 
 it('knows a file by what is in it, not only by its name and size', async () => {
@@ -113,7 +114,7 @@ it('stops at once when it is cancelled, and the next one goes on', async () => {
   expect(uploads.of('a').map((u) => [u.as, u.state])).toEqual([['short.mp4', 'done']]);
 });
 
-const boat = { take: 'a', name: 'our boat (1).mp4', as: 'our boat 1.mp4', size: 4, key: 'our boat (1).mp4/4/1' };
+const boat = { take: 'a', name: 'our boat (1).mp4', as: 'our boat 1.mp4', size: 4, mark: '' };
 const other = (at: number, closed?: true) => localStorage.setItem('rushes.uploads.other', JSON.stringify({ at, closed, rows: [boat] }));
 async function reloaded() {
   vi.resetModules();
@@ -122,6 +123,7 @@ async function reloaded() {
   return { next, again };
 }
 it('says after a reload what was not finished, and goes on when that very file is chosen again', async () => {
+  boat.mark = await markOf(file(boat.name));
   other(Date.now(), true);
   const { next, again } = await reloaded();
   expect(next.of('a')).toMatchObject([{ name: 'our boat (1).mp4', state: 'lost' }]);
@@ -135,11 +137,12 @@ it('says after a reload what was not finished, and goes on when that very file i
 });
 
 it('knows that another window sends it, and says when that window is gone', async () => {
+  boat.mark = await markOf(file(boat.name));
   other(Date.now());
   const { next } = await reloaded();
   expect(next.of('a')).toMatchObject([{ state: 'elsewhere' }]);
   next.add('a', [file('our boat (1).mp4')]); // not sent twice
-  expect(next.of('a')).toHaveLength(1);
+  await vi.waitFor(() => expect(next.of('a')).toHaveLength(1));
   other(Date.now() - 100_000);
   await vi.advanceTimersByTimeAsync(6000);
   expect(next.of('a')).toMatchObject([{ state: 'lost' }]);
@@ -159,4 +162,43 @@ it('asks before the tab closes only while something is on its way', async () => 
   done(); await settled();
   expect(closing()).toBe(false);
   off();
+});
+
+it('compares contents even when every file detail matches, including after the list refreshes', async () => {
+  const sent: string[] = [];
+  vi.spyOn(app.client, 'upload').mockImplementation(async (_take, f) => {
+    sent.push(f.name);
+    return { file: f.name, size: f.size };
+  });
+  const clips = Array.from({ length: 20 }, (_, i) => new File([String(i).padStart(2, '0')], 'Park.mp4', { lastModified: 1 }));
+  uploads.add('a', [...clips, clips[0]]);
+  await settled();
+  expect(new Set(sent).size).toBe(20);
+  uploads.settle('a', await Promise.all(sent.map(async (name, i) => ({ name, mark: await markOf(clips[i]) }))));
+  expect(uploads.of('a')).toMatchObject([{ state: 'here', as: 'Park.mp4' }]);
+  uploads.cancel(uploads.of('a')[0].id);
+  uploads.add('a', [clips[4]]);
+  await settled();
+  uploads.add('a', [new File(['xx'], 'Park.mp4', { lastModified: 1 })]);
+  await settled();
+  expect(sent).toHaveLength(21);
+  expect(uploads.of('a').map((u) => [u.as, u.state])).toEqual([['Park 5.mp4', 'here'], ['Park 21.mp4', 'done']]);
+});
+
+it('matches each preview to the mark the server lists, even when all the names change', async () => {
+  vi.spyOn(look, 'firstLook').mockImplementation(async (f) => ({
+    duration: f.size, width: 640, height: 360, still: null,
+  }));
+  vi.spyOn(app.client, 'upload').mockImplementation(async (_t, f) => ({ file: f.name, size: f.size }));
+  const clips = Array.from({ length: 20 }, (_, i) => file('Park.mp4', i + 1));
+  uploads.add('a', clips);
+  await settled();
+  const rows = await Promise.all(clips.map(async (f, i) => ({
+    name: `Park ${20 - i}.mp4`, size: f.size, mtime: 1, kind: 'video' as const, mark: await markOf(f),
+  })));
+  uploads.settle('a', rows);
+  for (const row of rows) {
+    expect(uploads.recording('a', row).duration).toBe(row.size);
+    expect(uploads.recording('a', { ...row, mark: undefined }).duration).toBeUndefined();
+  }
 });

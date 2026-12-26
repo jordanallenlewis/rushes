@@ -7,7 +7,9 @@ storyboard has: the words somebody wrote about the video, and beats whose length
 Invariants:
 - Only whole sentences go, and none stays without the one it leans on. Test: tests/test_storyboard_length.py::test_only_whole_sentences_go_and_none_is_left_hanging
 - What the person wrote decides before any other value; what they do not want goes first. Test: tests/test_storyboard_length.py::test_the_words_about_the_video_decide_what_stays
-- A plan that is about as long as wanted, or shorter, is not touched. Test: tests/test_storyboard_length.py::test_material_no_longer_than_wanted_is_left_alone
+- Exclusions apply even without a length. Test: tests/test_storyboard_length.py::test_exclusions_come_before_length
+- If exclusions leave nothing, the plan stays and says why. Test: tests/test_storyboard_length.py::test_rejecting_everything_leaves_the_story_alone_and_says_why
+- After exclusions, a plan that is about as long as wanted, or shorter, is not touched. Test: tests/test_storyboard_length.py::test_material_no_longer_than_wanted_is_left_alone
 """
 
 from __future__ import annotations
@@ -32,9 +34,38 @@ TRIES = 12
 
 _OF_A_VIDEO = {"video", "clip", "film", "movie", "short", "secon", "minut", "about", "pleas", "want", "show", "focus"}
 _TIME = re.compile(r"\b\d+(?:[.,]\d+)?[\s-]*(?:s|secs?|seconds?|m|mins?|minutes?)\b", re.I)
-_CLAUSES = re.compile(r"[.;!?,\n]+|\b(?:but|instead)\b", re.I)
+_CLAUSES = re.compile(r"[.;!?,\n]+|\b(?:but|instead|and\s+(?=keep|include|show|focus))\b", re.I)
 _WITHOUT = re.compile(r"\b(?:not(?! only)|no|never|without|don['’]t|do not|avoid|skip|leave out|cut out|except)\b", re.I)
-_LEAVE_OUT = re.compile(r"\b(?:avoid|skip|leave out|cut out)\b", re.I)  # a wish wherever it stands; "not" only in front
+# What is taken out is named in one of these forms at the start of a clause. Any other "not" takes nothing out.
+_LEAD = r"^\W*(?:(?:please|and|also|then|just|maybe|so|but|can|could|would|you|we|i|i['’]d|want|like|to|let['’]s|make|it|a|video|clip|film|show|use|keep|everything|all)\W+)*"
+_NOT = r"(?:don['’]t|do not|never|without)"
+_OUT = r"(?:skip(?:ping)?|avoid|omit|exclude|remove|drop(?:ping)?|(?:leav(?:e|ing)|cut(?:ting)?|tak(?:e|ing)) out)"
+_STAYS = re.compile(rf"{_LEAD}{_NOT} (?:{_OUT}|cut(?:ting)?|los(?:e|ing)|forget(?:ting)?|miss(?:ing)?)\b", re.I)
+_GOES = re.compile(
+    rf"{_LEAD}(?:{_OUT}|{_NOT} (?:mention|includ|show|us|keep|talk about|say|want(?! (?:it|to|you|this|that|them)\b))(?:e|ing)?|without|except|no)\b(?P<what>.*)",
+    re.I,
+)
+_GOES_ROUND = re.compile(rf"{_LEAD}(?:leave|cut|take) (?P<what>.+?) out\b", re.I)
+# "skip the welcome, the thanks and the logo"
+_ONE_MORE = re.compile(
+    r"^\W*(?:and |or )?(?:the|my|our|your|any|all)(?: [\w'’-]+){1,3}(?: (?:and|or)(?: [\w'’-]+){1,3})?\W*$", re.I
+)
+_SAYS = re.compile(r"\b(?:is|are|was|were|should|must|can|has|have|needs?|matters?|stays?|goes|keep|include|show)\b", re.I)
+_PART = re.compile(
+    r"\b(?:parts?|bits?|sections?|sentences?|scenes?|mentions?|talk|stuff|things?|anything|everything|mention(?:ing)?)\b", re.I
+)
+_TAIL = re.compile(
+    r"\b(?:because|since|if|as|so that|for now|at the (?:start|beginning|end)|(?:in|from) (?:it|(?:the|this|my) (?:video|clip|film)))\b.*",
+    re.I,
+)
+# Words about how a video is made or feels: they name nothing that is said in it.
+_MADE_OF = {
+    w[:5]
+    for w in "music song sound sounds noise caption captions subtitle subtitles text title titles cut cuts jump transition transitions "
+    "effect effects zoom zooms filter filters pause pauses silence silences filler fillers um ums uh uhs boring slow long short fast "
+    "quick loud quiet bright dark flashy first last next start beginning end middle repeat repeats repetition mistake mistakes logo "
+    "watermark voiceover animation animations b-roll broll".split()
+}
 
 
 def wanted(prof: Any, speech: bool) -> float:
@@ -58,26 +89,60 @@ def leaves(old: Plan, new: Plan, by_n: dict[int, dict], target: float) -> bool:
     return bool(target) and near(seconds(old, by_n), target) and not near(seconds(new, by_n), target)
 
 
-def about_words(about: str) -> tuple[set[str], set[str]]:
-    """Stems of what the person wants in the video and of what they do not. "It is not original" is no wish: what follows
-    a "not" in the middle counts for neither."""
+def about_words(about: str) -> tuple[set[str], list[set[str]]]:
+    """Stems of what the person wants in the video, and per thing to leave out the stems a sentence about it has. "It is
+    not original" is no wish: what follows a "not" in the middle counts for neither. "Don't cut the robot" wants it in."""
     from .promise import stems  # noqa: PLC0415
 
-    yes, no = set(), set()
+    yes, no, out = set(), [], False
     for clause in _CLAUSES.split(_TIME.sub(" ", about)):
-        cut = _WITHOUT.search(clause)
-        yes |= stems(clause[: cut.start()] if cut else clause)
-        if cut and (_LEAVE_OUT.search(clause) or clause[: cut.start()].strip().lower() in ("", "please", "and")):
-            no |= stems(clause[cut.end() :])
-    return yes - no - _OF_A_VIDEO, no - _OF_A_VIDEO
+        if m := _STAYS.search(clause):
+            yes |= stems(clause[m.end() :])
+            out = False
+        elif (m := _GOES_ROUND.search(clause) or _GOES.search(clause)) or (
+            out and _ONE_MORE.match(clause) and not _SAYS.search(clause)
+        ):
+            for what in re.split(r"\b(?:and|or|nor)\b", _TAIL.sub("", m["what"] if m else clause)):
+                named = stems(_PART.sub(" ", what)) - _OF_A_VIDEO
+                if named and not named & _MADE_OF:
+                    no.append(named)
+            out = True
+        elif clause.strip():
+            cut = _WITHOUT.search(clause)
+            yes |= stems(clause[: cut.start()] if cut else clause)
+            out = False
+    return yes - set().union(*no) - _OF_A_VIDEO, no
 
 
 def hold(plan: Plan, by_n: dict[int, dict], target: float, about: str = "") -> bool:
-    """Take sentences out of ``plan`` until it is about ``target`` seconds long. False: it was already, or nothing can go."""
-    if not target or seconds(plan, by_n) <= (1 + BAND) * target:
+    """Leave out rejected sentences first, then fit the rest to the target. True if the plan changed."""
+    yes, no = about_words(about)
+    if not no and (not target or seconds(plan, by_n) <= (1 + BAND) * target):
         return False
     rows = _sentences(plan, by_n)
-    base = _section(rows, about)
+    if not rows:
+        return False
+    base = _section(rows, yes)
+    removed = False
+    if no:
+        from .promise import stems  # noqa: PLC0415
+
+        out = {u.id for r, u in zip(rows, base.units) if any(what <= stems(r["text"]) for what in no)}
+        while more := {r.unit for r in base.relations if isinstance(r, Requires) and r.needs in out} - out:
+            out.update(more)
+        if len(out) == len(rows):
+            plan.problem = "Rushes kept the parts you asked to skip because nothing else would be left."
+            return False
+        if out:
+            plan.drop.update(
+                {n: "you asked to leave this out" for r, u in zip(rows, base.units) if u.id in out for n in r["parts"]}
+            )
+            removed = True
+        if not target or seconds(plan, by_n) <= (1 + BAND) * target:
+            return removed
+        if removed:
+            rows = _sentences(plan, by_n)
+            base = _section(rows, yes)
     best: tuple[float, Plan] | None = None
     # the first and the last sentence and what is so loud stay; only when that cannot have the length do they compete too
     for fixed in ("all", "ends", "none"):
@@ -87,7 +152,7 @@ def hold(plan: Plan, by_n: dict[int, dict], target: float, about: str = "") -> b
         if best and best[0] <= BAND * target:
             break
     if best is None:
-        return False
+        return removed
     plan.drop = best[1].drop
     return True
 
@@ -108,7 +173,7 @@ def _sentences(plan: Plan, by_n: dict[int, dict]) -> list[dict]:
     return out
 
 
-def _section(rows: list[dict], about: str) -> Section:
+def _section(rows: list[dict], yes: set[str]) -> Section:
     """The sentences with their worth and what each needs beside it."""
     from ..stages.plan import keywords_of  # noqa: PLC0415
     from .promise import leans, stems  # noqa: PLC0415
@@ -117,10 +182,9 @@ def _section(rows: list[dict], about: str) -> Section:
     salience = rules_salience(rows, set(), keywords_of([r["text"] for r in rows]))
     section = sections(rows, ids, salience=salience, keep=set(), chapter_starts=set(), density=DENSITY)[0]
     said = [stems(r["text"]) for r in rows]
-    yes, no = about_words(about)
     # a word in nearly every sentence tells none of them apart (nor does a small word of a language we have no list for)
     yes = {w for w in yes if 0 < sum(w in s for s in said) <= max(2, 0.5 * len(rows))}
-    value = {u.id: u.value + ABOUT * (min(3, len(s & yes)) - 3 * bool(s & no)) for u, s in zip(section.units, said)}
+    value = {u.id: u.value + ABOUT * min(3, len(s & yes)) for u, s in zip(section.units, said)}
     # said twice, the weaker telling earns nothing. As a value and not as a relation: a talk recorded twice would leave the
     # search with a hundred open pairs
     for r in section.relations:

@@ -50,11 +50,18 @@
   const mine = $derived(take ? uploads.of(take).filter((u) => u.state !== 'done') : []);
   const sending = $derived(!!take && uploads.busy(take));
   /** Every recording with what is known of it: from the server, else from the look at it in this page. */
-  const all = $derived<TakeFile[]>([...serverFiles, ...(take ? uploads.of(take) : []).filter((u) => !['failed', 'lost', 'elsewhere'].includes(u.state) && !serverFiles.some((f) => f.name === u.as)).map((u) => ({ name: u.as, size: u.size, mtime: 0, kind: /\.(wav|flac|m4a|mp3|aac|ogg|opus)$/i.test(u.as) ? 'audio' as const : 'video' as const, ...uploads.look(take!, u.as) }))]
-    .map((f) => { const seen = take ? uploads.look(take, f.name) : null; return { ...f, duration: f.duration ?? seen?.duration, width: f.width ?? seen?.width, height: f.height ?? seen?.height }; }));
+  const all = $derived.by(() => {
+    const here = serverFiles.map((f) => uploads.recording(take!, f));
+    const coming = take ? uploads.of(take).filter((u) => ['waiting', 'sending', 'paused', 'done'].includes(u.state)) : [];
+    return [...here, ...coming.map((u) => ({
+      name: u.as, size: u.size, mtime: 0,
+      kind: /\.(wav|flac|m4a|mp3|aac|ogg|opus)$/i.test(u.as) ? 'audio' as const : 'video' as const,
+      ...uploads.look(u.id),
+    }))];
+  });
   const main = $derived(all.filter((f) => f.kind === 'video').sort((a, b) => (b.duration ?? 0) - (a.duration ?? 0) || b.size - a.size)[0] ?? all[0]);
   const footage = $derived(main?.duration ?? null);
-  const still = $derived(!main || !take || main.kind !== 'video' ? null : uploads.look(take, main.name)?.still ?? (app.caps.source_media && serverFiles.some((f) => f.name === main.name) ? app.client.poster(take, main.name) : null));
+  const still = $derived(!main || !take || main.kind !== 'video' ? null : main.still ?? (app.caps.source_media && main.mtime ? app.client.poster(take, main.name) : null));
   let noStill = $state<string | null>(null); // a picture that did not open
   const picture = $derived(still && still !== noStill ? still : null);
   const facts = $derived([all.length === 1 && main!.name !== s?.name ? main!.name : '', longText(footage), main ? fmtBytes(all.reduce((n, f) => n + f.size, 0)) : '', all.length > 1 ? `${all.length} files` : ''].filter(Boolean).join(', '));
@@ -66,9 +73,8 @@
       const r = await app.client.files(take);
       filesFailed = false; folder = r.path; other = r.other;
       // a file that somebody copies into the folder is ready when it no longer grows; one that this page sent is whole
-      const sent = new Set(uploads.of(take).map((u) => u.as));
       const sig = (f: TakeFile) => `${f.size}:${f.mtime}`;
-      growing = new Set(r.files.filter((f) => !sent.has(f.name) && listed && before.get(f.name) !== sig(f)).map((f) => f.name));
+      growing = new Set(r.files.filter((f) => !uploads.sentHere(take!, f) && listed && before.get(f.name) !== sig(f)).map((f) => f.name));
       before = new Map(r.files.map((f) => [f.name, sig(f)]));
       serverFiles = r.files;
       uploads.settle(take, r.files);
@@ -123,7 +129,8 @@
   function saveName() { nameOn = false; const t = nameText.replace(/\s+/g, ' ').trim(); if (s && t && t !== s.name) s.choose({ name: t }); nameText = s?.name ?? ''; }
 
   /** Another project that is called the same: most likely the one that was meant. */
-  const clash = $derived(s?.named === 'person' ? (shell.takes.find((t) => t.take !== take && !t.hidden && takeName(t).toLowerCase() === s.name.toLowerCase()) ?? null) : null);
+  const requested = $derived(s?.requestedName || s?.name);
+  const clash = $derived(requested ? (shell.takes.find((t) => t.take !== take && !t.hidden && takeName(t).toLowerCase() === requested.toLowerCase()) ?? null) : null);
   function toClash() {
     const run = clash?.runs[0];
     if (clash) app.go(run ? { view: run.master ? 'review' : 'run', take: clash.take, profile: run.profile, section: undefined } : { view: 'new', take: clash.take });
@@ -182,16 +189,21 @@
         </div>
         <h1 class="sr-only">{s.name}</h1>
         <div class="named"><input class="name" aria-label="Project name" maxlength="120" autocomplete="off" spellcheck="false" bind:value={nameText} onfocus={() => (nameOn = true)} onblur={saveName} onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); } else if (e.key === 'Escape') { nameText = s.name; e.currentTarget.blur(); } }} readonly={!app.caps.start} />{#if app.caps.start}<span aria-hidden="true"><Icon name="pencil" size={14} /></span>{/if}</div>
-        {#if clash}<p class="clash" role="status"><span>You already have a project called {s.name}.</span><button class="btn sm" onclick={toClash}>{clash.runs.length ? 'Open it' : 'Continue it'}</button></p>{/if}
+        {#if clash}<p class="clash" role="status"><span>You already have a project called {requested}.</span><button class="btn sm" onclick={toClash}>{clash.runs.length ? 'Open it' : 'Continue it'}</button></p>{/if}
         <p class="facts num">{facts || (listed ? 'No footage yet' : ' ')}</p>
         {@render recordings()}
-        {#if !forBoard && app.caps.start && all.length}<SpeechLine take={s.take} profile={s.styleNow} one={all.length === 1} bind:blocked />{/if}
+        {#if !forBoard && app.caps.start && all.length}
+          {#key JSON.stringify(serverFiles.map((f) => [f.name, f.size, f.mtime, f.mark]))}
+            <SpeechLine take={s.take} profile={s.styleNow} one={all.length === 1} bind:blocked />
+          {/key}
+        {/if}
       </section>
       {#if !forBoard}
         <section class="wish" aria-label="Your video">
           {#if app.caps.start}
             <label class="about" for="about">What should this video be?<small>Leave it empty and Rushes decides.</small></label>
             <textarea id="about" class="input" rows="3" maxlength={ABOUT_MOST} placeholder={'For example: a 30 second video for my family about our day at the beach. Keep the part where everybody laughs.'} value={s.about} oninput={(e) => s.choose({ about: e.currentTarget.value })}></textarea>
+            {#if s.unclearLength}<p role="status">Rushes could not tell how long you want the video, so it left the length unchanged.</p>{/if}
             <ShapeLength still={picture} shape={s.shapeNow} length={s.lengthNow} lengths={lengthChoices(footage, s.lengthNow || null)} told={{ shape: !!s.shapeSaid, length: !!s.lengthSaid }} mine={{ shape: !!s.shape, length: s.length !== null }} over={s.over} onshape={(shape) => s.choose({ shape })} onlength={(length) => s.choose({ length })} />
           {/if}
           <StylePick styles={s.styles} picked={s.styleNow} mine={!!s.style} shape={app.caps.start ? s.shapeNow : 'wide'} failed={stylesFailed} take={s.take} onpick={(style) => s.choose({ style })} onagain={loadStyles} />

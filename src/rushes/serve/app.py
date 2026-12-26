@@ -1594,8 +1594,21 @@ def build_app(cfg: Config) -> Starlette:
                 speech.stop()
             elif request.method == "POST":
                 speech.start(loaded)
-            own = next((n for n in start_mod.TRANSCRIPTS if t is not None and (t / n).is_file()), "")
-            return speech.view(loaded, t) | {"tools": _tools_missing(), "transcript": own}
+            result = speech.view(loaded, t) | {"tools": _tools_missing(), "transcript": ""}
+            if t is not None:
+                from ..storyboard.read import material  # noqa: PLC0415
+
+                found = material(t)
+                sides = speech_model.transcripts(t, found)
+                result["one"] = len(sides) == 1
+                own = next((t / n for n in start_mod.TRANSCRIPTS if (t / n).is_file()), None)
+                if own and own in sides.values() and all(sides.values()):
+                    result["transcript"] = own.name
+                elif own:
+                    result["transcript_problem"] = (
+                        "Rushes cannot tell which recording this transcript belongs to, so it will not use it."
+                    )
+            return result
 
         return _ok("serve speech", await anyio.to_thread.run_sync(answer))
 
@@ -1834,6 +1847,7 @@ def build_app(cfg: Config) -> Starlette:
         with open_take(take):  # a link to a folder (inside the root or not) is not listed
             pass
         files, other = [], 0
+        marks = await anyio.to_thread.run_sync(start_mod.upload_marks, t)
         for name, st in await anyio.to_thread.run_sync(guard.files_beneath, root, take):
             if not safe_name(name, spaces=True):
                 continue  # hidden (.x.part uploads), odd names: never listed or counted
@@ -1842,6 +1856,8 @@ def build_app(cfg: Config) -> Starlette:
                 kind = "video" if ext in VIDEO_EXT else "audio"
                 seen = await anyio.to_thread.run_sync(_probe, t / name)
                 facts = {k: seen[k] for k in ("duration", "width", "height")}
+                if name in marks:
+                    facts["mark"] = marks[name]
                 if seen.get("broken") or not st.st_size:
                     facts["broken"] = True  # it does not open: an unfinished copy, or no recording at all
                 files.append({"name": name, "size": st.st_size, "mtime": round(st.st_mtime, 3), "kind": kind, **facts})
@@ -1999,12 +2015,16 @@ def build_app(cfg: Config) -> Starlette:
             raw = await _bounded_body(request, start_mod.TRANSCRIPT_MOST, "the transcript", 413)
 
             def put() -> bytes:
-                seconds = [
-                    _probe(root / take / n)["duration"]
-                    for n, _ in guard.files_beneath(root, take)
-                    if Path(n).suffix.lower() in VIDEO_EXT | AUDIO_EXT and n[0] != "."
-                ]
-                text = start_mod.transcript(raw, name, max(seconds) if seconds and all(seconds) else None)
+                folder_path = take_dir(take)
+                files = [folder_path / n for n, _ in guard.files_beneath(root, take) if n[0] != "."]
+                sides = speech_model.transcripts(folder_path, files)
+                if len(sides) > 1:
+                    raise RushesError(
+                        "usage",
+                        "Rushes cannot tell which recording this transcript belongs to, so it kept your files as they were.",
+                    )
+                seconds = _probe(next(iter(sides)))["duration"] if sides else None
+                text = start_mod.transcript(raw, name, seconds)
                 with open_take(take) as folder:
                     if any(folder.lexists(old) and not folder.regular(old) for old in start_mod.TRANSCRIPTS):
                         raise RushesError("locked", "The transcript in this project is a link.", fix="Remove the link by hand.")

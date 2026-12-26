@@ -98,3 +98,55 @@ it('offers a file again that did not arrive', async () => {
   await waitFor(() => expect(upload).toHaveBeenCalledTimes(2));
   await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
 });
+
+it('keeps the long recording and its picture together when a shorter namesake arrives', async () => {
+  server();
+  const look = await import('../../../src/lib/firstLook');
+  vi.spyOn(look, 'firstLook').mockResolvedValue({ duration: 5, still: 'short.jpg', width: 1920, height: 1080 });
+  vi.spyOn(app.client, 'upload').mockRejectedValueOnce(new ApiError(409, null)).mockResolvedValue({ file: 'cut 2.mp4', size: 3 });
+  vi.spyOn(app.client, 'sentBefore').mockResolvedValue('');
+  render(NewProject, { take: 'take' });
+  await screen.findByText(/1:00/);
+  await fireEvent.change(screen.getByLabelText('Video files'), { target: { files: [new File(['abc'], 'cut.mp4')] } });
+  await waitFor(() => expect(uploads.of('take')[0]).toMatchObject({ as: 'cut 2.mp4', state: 'done' }));
+  expect(screen.getByTestId('recording').querySelector('img')?.getAttribute('src')).not.toBe('short.jpg');
+  expect(screen.getByText(/1:00, .*2 files/)).toBeVisible();
+});
+
+it('names every refused file on Home and starts only for a recording', async () => {
+  const toast = vi.spyOn(app, 'toast').mockImplementation(() => {});
+  const start = vi.spyOn(app.client, 'newProject').mockResolvedValue({ take: 'take', name: 'take', path: '', created: true });
+  vi.spyOn(app, 'go').mockImplementation(() => {});
+  vi.spyOn(app.client, 'setupDone').mockResolvedValue({ done: true });
+  vi.spyOn(app.client, 'upload').mockResolvedValue({ file: 'cut.mp4', size: 3 });
+  const { projectFromFiles } = await import('../../../src/lib/dropped');
+  const rejected = [new File(['a'], 'old.3gp'), new File([], 'empty.mp4'),
+    ...Array.from({ length: 18 }, (_, i) => i % 2 ? new File([], `clip ${i}.mov`) : new File(['x'], `notes ${i}.txt`))];
+  await projectFromFiles(rejected);
+  expect(start).not.toHaveBeenCalled();
+  await projectFromFiles([...rejected, new File(['abc'], 'cut.mp4')]);
+  expect(start).toHaveBeenCalledWith('cut.mp4');
+  expect(toast).toHaveBeenCalledTimes(2);
+  for (const call of toast.mock.calls) {
+    for (const file of rejected) expect(call.join(' ')).toContain(`${file.name} is ${file.size ? 'not a kind of file Rushes can read' : 'empty'}.`);
+  }
+});
+
+it('checks the transcript again when another file arrives', async () => {
+  server();
+  vi.spyOn(app.client, 'speech').mockResolvedValueOnce({ state: 'ready', transcript: 'transcript.srt' })
+    .mockResolvedValue({ state: 'ready', transcript_problem: 'Rushes cannot tell which recording this transcript belongs to.' });
+  render(NewProject, { take: 'take' });
+  await screen.findByText('Rushes uses your transcript');
+  vi.spyOn(app.client, 'files').mockResolvedValue({ take: 'take', path: '', files: [cut, { ...cut, name: 'new.mp4' }], other: 0 });
+  expect(await screen.findByText(/which recording/, {}, { timeout: 4000 })).toBeVisible();
+  expect(screen.queryByText('Rushes uses your transcript')).toBeNull();
+});
+
+it('leaves the length alone and says why when a clock has no length wording', async () => {
+  server();
+  render(NewProject, { take: 'take' });
+  await fireEvent.input(screen.getByLabelText(/What should this video be/), { target: { value: 'Make it 2:30' } });
+  expect(screen.getByText(/could not tell how long/)).toBeVisible();
+  expect(screen.getByRole('radio', { name: /As needed/ })).toBeChecked();
+});

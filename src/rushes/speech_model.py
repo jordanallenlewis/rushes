@@ -42,7 +42,7 @@ from .util import log
 
 REASON = "speech_model"  # ``error.reason`` of the JSON envelope, by which a page knows this failure
 SAFE = "Your footage is safe."
-NO_NETWORK = f"The speech model could not be downloaded. Check the internet connection of the computer that runs Rushes. {SAFE}"
+NO_NETWORK = "Your footage is safe, but Rushes could not download the speech model, so check your internet connection."
 OTHER = f"The speech model could not be downloaded. Try again later. {SAFE}"
 ANOTHER = "Another speech model is being downloaded. Try again when it is finished."
 FIX = "connect to the internet and try again, or put a transcript.srt, transcript.vtt or transcript.json in the take folder"
@@ -155,18 +155,17 @@ def _has_sound(p: Path) -> bool:
     return _SOUND.get(key, True)
 
 
-def _written_down(take: Path) -> bool:
-    """Whether the storyboard finds the words of every recording in a file, as its reader does (``storyboard.read``)."""
+def transcripts(take: Path, files: list[Path], sound: set[Path] | None = None) -> dict[Path, Path | None]:
+    """The transcript for each recording with sound, using the reader's probes when available."""
     from .footage_log import sidecar_of  # noqa: PLC0415
     from .media import AUDIO_EXT, VIDEO_EXT  # noqa: PLC0415
     from .stages.transcribe import _sidecar  # noqa: PLC0415
-    from .storyboard.read import material  # noqa: PLC0415
 
-    found = material(take) if take.is_dir() else []
-    recorded = [p for p in found if p.suffix.lower() in VIDEO_EXT | AUDIO_EXT and _has_sound(p)]
-    if len(recorded) == 1 and _sidecar(take) is not None:
-        return True
-    return bool(found) and all(sidecar_of(p) is not None for p in recorded)
+    recorded = [
+        p for p in files if p.suffix.lower() in VIDEO_EXT | AUDIO_EXT and (p in sound if sound is not None else _has_sound(p))
+    ]
+    own = _sidecar(take) if len(recorded) == 1 else None
+    return {p: sidecar_of(p) or own for p in recorded}
 
 
 def _model(prof: Any) -> str:
@@ -182,8 +181,12 @@ def state(prof: Any, take: Path | None = None) -> dict:
 
     model = _model(prof)
     out = {"state": "ready", "size": None, "name": "English speech model" if model.endswith(".en") else "Speech model"}
-    if take is not None and _written_down(Path(take)):
-        return out
+    if take is not None:
+        from .storyboard.read import material  # noqa: PLC0415
+
+        found = material(take) if take.is_dir() else []
+        if found and all(transcripts(take, found).values()):
+            return out
     ctx: Any = SimpleNamespace(p=prof.get, take=take)
     if T.asr_engine(ctx, sidecar=False) == "whisper.cpp":
         return out

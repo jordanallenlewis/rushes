@@ -328,6 +328,7 @@ def test_a_model_that_cannot_be_had_is_told_and_tried_again(waiting):
     w.speech.now = {"state": "failed", "message": speech_model.NO_NETWORK}
     got = w.making(lambda m: m["state"] == "failed")
     assert (got["error"], got["needs"]) == (speech_model.NO_NETWORK, "speech-model") and "safe" in got["error"]
+    assert got["error"].count(".") == 1
     assert not w.ran.exists()
     w.speech.now = {"state": "ready"}
     post(w.c, f"{w.url}/make", profile="talking-head")
@@ -503,7 +504,8 @@ def test_the_storyboard_is_drawn_in_the_shape_the_video_gets(own, seen, want):
     assert (got or {}).get("width") == want
 
 
-def test_a_transcript_of_ones_own_can_be_sent(waiting):
+def test_a_transcript_of_ones_own_can_be_sent(waiting, root):
+    (root / "a" / "talk.mp4").touch()
     w = waiting
     url = w.url.replace("storyboard", "upload")
     assert w.c.put(f"{url}/transcript.srt", content=b"1\n00:00:00,000 --> 00:00:01,000\nHello\n", headers=AUTH).status_code == 201
@@ -545,3 +547,33 @@ def test_what_was_chosen_is_what_the_finished_video_is(tmp_path):
     assert int(size["height"]) > 1.7 * int(size["width"])
     # the pauses at the joins make it longer than the storyboard says (issue 1147): never by half
     assert seconds * 0.9 <= float(seen["format"]["duration"]) <= seconds * 1.5
+
+
+def test_typed_and_automatic_names_share_one_list(beach):
+    start.save(beach.take, {"name": "Sunset"})
+    made = start.create(beach.root, "Sunset.mp4")
+    assert made["name"] == "Sunset 2"
+    take = beach.root / made["take"]
+    assert start.save(take, {"name": "SUNSET"})["name"] == "SUNSET 2"
+    assert start.save(take, {"name": "Sunset 2"})["name"] == "Sunset 2"
+    assert start.create(beach.root, "sunset.mov")["name"] == "sunset 3"
+
+
+def test_numbered_names_fit_and_stay_distinct(root):
+    name = "山" * projects.NAME_MAX
+    with ThreadPoolExecutor(4) as pool:
+        names = list(pool.map(lambda _: start.create(root, f"{name}.mp4")["name"], range(20)))
+    assert len(set(names)) == 20 and max(map(len, names)) <= projects.NAME_MAX
+
+
+def test_an_ambiguous_transcript_is_not_promised(beach, monkeypatch):
+    monkeypatch.setattr(speech_model, "_has_sound", lambda p: p.stem != "view")
+    (beach.take / "transcript.srt").write_text(SRT)
+    for name, used in [("talk", True), ("view", True), ("interview", False)]:
+        (beach.take / f"{name}.mp4").touch()
+        got = beach.c.get("/api/speech?take=Beach%20day", headers=AUTH).json()["data"]
+        assert bool(got["transcript"]) == used
+        if not used:
+            assert "which recording" in got["transcript_problem"]
+            put = beach.c.put(f"{beach.url}/upload/transcript.vtt", content=SRT.encode(), headers=AUTH)
+            assert put.status_code == 400 and (beach.take / "transcript.srt").read_text() == SRT

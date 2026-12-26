@@ -1578,7 +1578,7 @@ paths:
   /api/speech:
     get:
       tags: [serve]
-      summary: "The speech model a profile needs: {state: ready|missing|downloading|failed|none, name, size, done, total, left, message, tools, transcript}. transcript: a transcript.srt or .vtt of the person's own in the take, which is used instead. tools: what this computer lacks altogether, in words, else empty"
+      summary: "The speech model a profile needs: {state: ready|missing|downloading|failed|none, name, size, done, total, left, message, tools, transcript, one, transcript_problem}. With a take, one says whether exactly one recording has sound. transcript names the .srt or .vtt in use and transcript_problem explains why a supplied file cannot be matched. tools: what this computer lacks altogether, in words, else empty"
       parameters:
         - {name: profile, in: query, schema: {type: string}}
         - {name: take, in: query, schema: {type: string}, description: a transcript beside the recording makes the model unnecessary}
@@ -1606,9 +1606,10 @@ paths:
   /api/takes/{take}/files:
     get:
       tags: [serve]
-      summary: "The video and audio files directly in a take folder: {take, path, files: [{name, size, mtime, kind}], other}"
+      summary: "The video and audio files directly in a take folder: {take, path, files: [{name, size, mtime, kind, mark?}], other}"
       description: |
-        kind is video | audio. Regular files only (links and folders left out); hidden names (an upload in progress
+        kind is video | audio. Unchanged uploads include the content mark supplied with the file.
+        Regular files only (links and folders left out). Hidden names (an upload in progress
         is .<name>.<hex>.part) are never listed or counted. other counts the remaining visible files. Works for an
         empty folder (GET /api/takes lists a take only once it has a video or a run). 404 for an unknown take or a
         take folder that is a link.

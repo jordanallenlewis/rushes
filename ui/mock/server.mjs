@@ -579,6 +579,12 @@ route('GET', '/api/profiles', (req, res) => {
   const facts = (name) => (new URL(req.url, 'http://x').searchParams.get('facts') === '1' ? { facts: { 'render.width': name === 'short-vertical' ? 1080 : 1920, 'render.height': name === 'short-vertical' ? 1920 : 1080, 'captions.max_chars': name === 'short-vertical' ? 18 : 32, 'captions.size': name === 'short-vertical' ? 0.056 : 0.078, 'captions.position': name === 'short-vertical' ? 0.708 : 0.879, 'captions.style': name === 'short-vertical' ? 'highlight' : 'clean', 'cut.max_pause': { gameplay: 0.4, 'short-vertical': 0.45, vlog: 0.6 }[name] ?? 0.9 } } : {});
   send(res, 200, env('profile list', [...base.map((name) => ({ name, description: descriptions[name] ?? '', ...facts(name) })), ...[...mockProfiles.keys()].map((name) => ({ name, description: abouts.get(name) ?? 'Saved profile' }))]));
 });
+function freeName(name, self) {
+  const used = new Set([...created].filter(([take]) => take !== self).flatMap(([take, c]) => [take, c.start?.name ?? take]).map((n) => n.toLowerCase()));
+  let shown = name;
+  for (let n = 2; used.has(shown.toLowerCase()); n++) shown = `${name} ${n}`;
+  return shown;
+}
 route('POST', '/api/takes', async (req, res) => {
   if (NO_NEW) return fail(res, 405, 'serve', 'usage', 'not found', 'update the server to create projects in Studio');
   const b = await body(req); if (!b) return fail(res, 400, 'serve take new', 'usage', 'bad JSON', 'send a JSON body');
@@ -586,7 +592,7 @@ route('POST', '/api/takes', async (req, res) => {
     if (!CAPS.start) return fail(res, 400, 'serve take new', 'usage', "unknown field 'file'", '');
     const called = b.file.replace(/\.[^.]*$/, '').trim(); const plain = called.normalize('NFKD').replace(/[^A-Za-z0-9._ -]+/g, ' ').replace(/\s+/g, ' ').replace(/^[ ._-]+|[ ._]+$/g, '') || `Video ${new Date().toISOString().slice(0, 10)}`;
     let n = 1; while (takeExists(n === 1 ? plain : `${plain} ${n}`)) n++;
-    const take = n === 1 ? plain : `${plain} ${n}`; const name = n === 1 ? called || plain : `${called || plain} ${n}`;
+    const take = n === 1 ? plain : `${plain} ${n}`; const name = freeName(called || plain, take);
     created.set(take, { files: new Map(), start: { name, named: 'file' }, at: Date.now() / 1000 });
     return send(res, 201, env('serve take new', { take, path: path.join(SHOWN, take), created: true, name }));
   }
@@ -613,6 +619,7 @@ route('POST', '/api/takes/{take}/start', async (req, res, p) => {
   const odd = Object.keys(b ?? {}).find((k) => !['name', 'style', 'shape', 'length', 'about', 'likely'].includes(k)); if (!b || odd) return fail(res, 400, 'serve start', 'usage', `unknown field ${odd}`, '');
   const old = startOf(p.take); const picked = (b.likely ?? []).filter((k) => old[k] != null && !(old.likely ?? []).includes(k)); // picked on another page: it stays
   for (const k of picked) delete b[k]; if (b.likely) b.likely = b.likely.filter((k) => !picked.includes(k));
+  if (b.name) b.name = freeName(b.name, p.take);
   Object.assign(startOf(p.take), { likely: (startOf(p.take).likely ?? []).filter((k) => !(k in b)) }, b, b.name ? { named: 'person' } : {}); send(res, 200, env('serve start', startView(p.take)));
 });
 route('POST', '/api/takes/{take}/discard', (req, res, p) => {
@@ -623,7 +630,7 @@ const speech = { state: { missing: 'missing', offline: 'missing' }[opt('--speech
 const SPEECH = 486_000_000, SPEECH_MS = 4000;
 function speechView() {
   const base = { state: speech.state, name: 'English speech model', size: speech.state === 'ready' ? null : SPEECH, tools: '', transcript: speech.own ?? '' };
-  if (speech.state !== 'downloading') return speech.state === 'failed' ? { ...base, message: 'The speech model could not be downloaded. Check the internet connection of the computer that runs Rushes. Your footage is safe.', reason: 'network' } : base;
+  if (speech.state !== 'downloading') return speech.state === 'failed' ? { ...base, message: 'Your footage is safe, but Rushes could not download the speech model, so check your internet connection.', reason: 'network' } : base;
   const share = (Date.now() - speech.since) / SPEECH_MS;
   if (speech.offline && share > 0.05) { speech.state = 'failed'; return speechView(); }
   if (share >= 1) { speech.state = 'ready'; return speechView(); }
@@ -696,7 +703,7 @@ route('PUT', '/api/takes/{take}/upload/{name}', async (req, res, p) => {
     size = total;
   }
   partials.delete(key); sentAs.set(`${p.take}/${p.name}`, markOf(req));
-  const file = { name: p.name, size, mtime: Date.now() / 1000, kind: kindOf(p.name) };
+  const file = { name: p.name, mark: markOf(req), size, mtime: Date.now() / 1000, kind: kindOf(p.name) };
   if (created.has(p.take)) created.get(p.take).files.set(p.name, file); else overlay.set(p.take, [...(overlay.get(p.take) ?? []), file]);
   send(res, 201, env('serve upload', { take: p.take, file: p.name, size }));
 });

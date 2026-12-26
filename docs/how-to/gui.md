@@ -27,12 +27,13 @@ up first; Rushes picks the hardware and the AI service by itself, and **Settings
 projects, the page lists them (each is a folder under `--root`) with the state each one is in. Drop a video anywhere on
 it, or press **New project** (or `N`).
 
-The project is called after its file; click the name to change it. One page then holds everything, each with a likely
-answer already:
+Rushes names the project after its file. Click the name to change it. If another project has that name, Rushes adds
+the first free number. The same page shows your choices.
 
 - **What should this video be?** is free text, for example "a 30 second video for my family, keep the harbour". It goes
-  to the storyboard and stays readable there. A shape or a length named in it is chosen for you. With an AI service the
-  whole text steers the story; without one it decides which parts stay when the video has to become shorter.
+  to the storyboard and stays readable there. “9:16 and 30 seconds long” chooses Upright and 30 seconds. Write
+  “1:30 long” for a minute and a half. Your picks take priority. Rushes leaves out sentences about subjects you
+  ask it to skip before fitting the rest to the length. If nothing would be left, it keeps the sentences and says why.
 - **Shape** (wide or upright), **Length** and **Style**. They count for this video only, not for the style.
 - **More** has how often to ask, the co-pilot and the project's folder, for files you would rather copy in by hand.
 
@@ -43,7 +44,8 @@ an upload; **Tasks** and the project's card show how far it is, and after a lost
 
 The first storyboard needs a speech model once, a download of about 460 MB for English. The page offers it beforehand;
 otherwise **Make storyboard** fetches it first and goes on by itself. Without a network, **Use my own transcript** takes
-an `.srt` or `.vtt` file instead, and **Nobody speaks in it** goes on without words. **Change** beside your words on the
+an `.srt` or `.vtt` file when just one recording has a sound track. You can include silent clips alongside it.
+**Nobody speaks in it** goes on without words. **Change** beside your words on the
 storyboard leads back to the page.
 
 In a source checkout, **Try the example** adds the bundled CC0 sample take. The studio is light or dark like your

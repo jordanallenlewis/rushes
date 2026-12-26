@@ -54,3 +54,26 @@ it('keeps what the network lost while it sends the choices one by one', async ()
   expect(s.saving).toBe('Saved');
   expect(said).toHaveBeenCalledTimes(1);
 });
+
+it('saves the ratio and length separately unless picked by hand', async () => {
+  vi.spyOn(app.client, 'start').mockResolvedValue(none);
+  const save = vi.spyOn(app.client, 'saveStart').mockResolvedValue(none);
+  const s = new StartSession('a');
+  await s.load();
+  s.choose({ about: 'Make it 9:16 and 30 seconds long.' });
+  await s.settle();
+  expect(save).toHaveBeenCalledWith('a', expect.objectContaining({ shape: 'upright', length: 30 }));
+  s.choose({ shape: 'wide', length: 0 });
+  await s.settle();
+  expect(save).toHaveBeenLastCalledWith('a', expect.objectContaining({ shape: 'wide', length: 0 }));
+});
+
+it('shows the free name returned by the server', async () => {
+  vi.spyOn(app.client, 'start').mockResolvedValue(none);
+  vi.spyOn(app.client, 'saveStart').mockResolvedValue({ ...none, named: 'person', name: 'Sunset 2' });
+  const s = new StartSession('a');
+  await s.load();
+  s.choose({ name: 'Sunset' });
+  await vi.advanceTimersByTimeAsync(50);
+  expect(s.name).toBe('Sunset 2');
+});

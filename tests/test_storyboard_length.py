@@ -98,7 +98,48 @@ def test_the_words_about_the_video_decide_what_stays():
 
 def test_what_a_wish_says_of_the_boat_is_not_taken_for_a_wish():
     yes, no = fit_length.about_words("A 30 second video about the keel, which is not original. No jokes")
-    assert yes == {"keel"} and no == {"jokes"}
+    assert yes == {"keel"} and no == [{"jokes"}]
+
+
+@pytest.mark.parametrize(
+    ("about", "gone"),
+    [
+        ("Skip the engine.", ["engine"]),
+        ("Can you leave out the engine please?", ["engine"]),
+        ("Leave the engine out", ["engine"]),
+        ("I don't want the engine in it", ["engine"]),
+        ("Please don't mention the engine", ["engine"]),
+        ("Show everything except the engine", ["engine"]),
+        ("30 seconds without the engine", ["engine"]),
+        ("Skip the welcome, the engine and the river. Keep the bike", ["welco", "engine", "river"]),
+        ("Skip the welcome, the engine is what matters", ["welco"]),
+        ("Avoid the part where I drop the engine", ["drop engine"]),
+        ("Skip the welcome but keep the engine", ["welco"]),
+    ],
+)
+def test_what_is_named_is_left_out(about, gone):
+    from rushes.storyboard.promise import stems
+
+    assert fit_length.about_words(about)[1] == [stems(g) for g in gone]
+
+
+@pytest.mark.parametrize(
+    "about",
+    ["Don't cut the engine", "Do not leave out the engine", "Never skip the engine", "Don't forget the engine"]
+    + ["without losing the engine", "Not only the engine"],
+)
+def test_do_not_cut_it_wants_it_in(about):
+    assert fit_length.about_words(about) == ({"engin"}, [])
+
+
+@pytest.mark.parametrize(
+    "about",
+    ["Not too long please", "Make it 30 seconds, not too fast", "Don't make it boring", "No music please", "no captions"]
+    + ["Please don't use loud music", "no jump cuts", "Remove the pauses", "Skip the boring parts", "Don't start with the engine"]
+    + ["I don't want it to feel rushed", "Not a sales video", "My dad used to skip the engine check", "cut out the ums"],
+)
+def test_words_about_the_making_take_nothing_out(about):
+    assert fit_length.about_words(about)[1] == []
 
 
 def test_no_wanted_length_changes_nothing():
@@ -224,3 +265,35 @@ def test_a_take_may_set_its_length_within_bounds():
     for key, value in (("render.width", 100000), ("render.height", 100000), ("cut.target_s", 0), ("cut.selector_target_s", -1)):
         with pytest.raises(RushesError):
             with_take_values(prof, {key: value}, "edits.json")
+
+
+def test_a_rejected_subject_stays_out():
+    _, units, plan, _ = planned(20, "Skip the engine.")
+    assert "engine" not in kept_text(units, plan)
+
+
+@pytest.mark.parametrize("target", [0, 15, 20, 45, 180])
+@pytest.mark.parametrize("subject", ["welcome and thanks", "engine", "oak", "sails"])
+def test_exclusions_come_before_length(subject, target):
+    look, units, plan, prof = planned(target, f"Skip the {subject}.")
+    text = kept_text(units, plan).lower()
+    assert text and not any(w[:5] in text for w in subject.replace(" and ", " ").split())
+    if subject == "engine":
+        assert "number plate" not in text
+    if subject == "sails":
+        assert "four weeks" not in text
+    assert not board.lay_out(look, units, plan, prof)["problems"]
+
+
+def test_rejecting_everything_leaves_the_story_alone_and_says_why():
+    look, units, plan, prof = planned(10, "Skip the river.", texts=[TALK[0], TALK[10]])
+    assert not plan.drop
+    assert board.lay_out(look, units, plan, prof)["problems"] == [
+        "Rushes kept the parts you asked to skip because nothing else would be left."
+    ]
+
+
+def test_a_request_to_keep_something_ends_an_exclusion():
+    _, units, plan, _ = planned(20, "Skip the welcome and keep the engine.")
+    text = kept_text(units, plan)
+    assert "Welcome" not in text and "engine" in text

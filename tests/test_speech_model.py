@@ -289,7 +289,7 @@ def test_pressing_twice_is_one_download(server):
 
 def _plain(text: str) -> None:
     assert not re.search(r"\d{3}\b(?! MB)|https?:|Forbidden|Error|hub", text), text
-    assert "Your footage is safe." in text
+    assert "Your footage is safe" in text
 
 
 @pytest.mark.parametrize("where", ["list", "file", "offline"])
@@ -308,6 +308,7 @@ def test_a_refused_connection_is_told_in_plain_words(monkeypatch, server, where)
     view = _ended(fetch)
     assert (view["state"], view["reason"], view["message"]) == ("failed", "network", S.NO_NETWORK)
     _plain(view["message"])
+    assert len(re.findall(r"[.!?]", view["message"])) == 1
     if where == "offline":
         assert not server.revisions and not server.ask
     server.code = 0

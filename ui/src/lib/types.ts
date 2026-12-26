@@ -233,7 +233,7 @@ export interface ProfileRow { name: string; description: string; level?: string;
 export interface SpeechModel {
   state: 'ready' | 'missing' | 'downloading' | 'failed' | 'none';
   name?: string; size?: number | null; done?: number; total?: number | null; left?: number | null; message?: string; reason?: string; tools?: string;
-  /** The person's own words with times, which are used instead: the file's name. */ transcript?: string;
+  /** The person's own words with times, which are used instead: the file's name. */ transcript?: string; one?: boolean; transcript_problem?: string;
 }
 export interface ProfileQuestion {
   id: string; label: string; kind: 'text' | 'choice' | 'boolean' | 'colour' | 'file' | string;
@@ -247,7 +247,7 @@ export interface ProfilePreview {
   picture: { take: string; profile: string; stage: string; at: number } | null; message?: string;
 }
 export interface NewTake { take: string; path: string; created: boolean; name?: string; }
-export interface TakeFile { name: string; size: number; mtime: number; kind: 'video' | 'audio'; duration?: number | null; width?: number | null; height?: number | null; /** It does not open. */ broken?: boolean; }
+export interface TakeFile { name: string; mark?: string; size: number; mtime: number; kind: 'video' | 'audio'; duration?: number | null; width?: number | null; height?: number | null; /** It does not open. */ broken?: boolean; }
 /** `path` is empty where the project has no folder to copy files into; `title`: its name, when that is not the folder's. */
 export interface TakeFiles { take: string; path: string; files: TakeFile[]; other: number; title?: string; }
 

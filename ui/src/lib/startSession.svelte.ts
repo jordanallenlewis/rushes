@@ -1,7 +1,7 @@
 // One start page: what the person chose, saved as it is chosen, and what the page works out by itself until then.
 import { app } from './app.svelte';
 import { ApiError } from './api';
-import { lengthInWords, likelyStyle, shapeInWords, shapeOf, shapeOfFiles, type Shape, type StartChoices } from './start';
+import { lengthRequest, likelyStyle, shapeInWords, shapeOf, shapeOfFiles, type Shape, type StartChoices } from './start';
 import type { ProfileRow, TakeFile } from './types';
 
 type Some = Partial<Pick<StartChoices, 'name' | 'style' | 'shape' | 'length' | 'about'>>;
@@ -15,6 +15,7 @@ const local = { // what is typed survives a closed tab, also before it was sent
 
 export class StartSession {
   loaded = $state(false);
+  requestedName = $state('');
   name = $state(''); named = $state<StartChoices['named']>('folder');
   style = $state<string | null>(null);
   shape = $state<Shape | null>(null);
@@ -37,9 +38,11 @@ export class StartSession {
   private readonly styleShape = $derived(shapeOf(this.styles?.find((p) => p.name === this.styleNow)?.facts));
   readonly shapeSaid = $derived(this.shape ? null : shapeInWords(this.about));
   readonly shapeNow = $derived<Shape>(this.shape ?? this.shapeSaid ?? (this.style && this.styleShape === 'upright' ? 'upright' : shapeOfFiles(this.files)) ?? this.styleShape);
-  readonly lengthSaid = $derived(this.length !== null ? null : lengthInWords(this.about));
+  private readonly request = $derived(lengthRequest(this.about));
+  readonly lengthSaid = $derived(this.length !== null ? null : this.request.seconds);
+  readonly unclearLength = $derived(this.length === null && this.request.unclear);
   /** The words ask for something else than what was picked by hand: the pick counts. */
-  readonly over = $derived({ shape: !!this.shape && ![null, this.shape].includes(shapeInWords(this.about)), length: this.length !== null && ![null, this.length].includes(lengthInWords(this.about)) });
+  readonly over = $derived({ shape: !!this.shape && ![null, this.shape].includes(shapeInWords(this.about)), length: this.length !== null && ![null, this.length].includes(this.request.seconds) });
   readonly styleLength = $derived(this.styles?.find((p) => p.name === this.styleNow)?.length ?? 0); // some styles have one of their own
   readonly lengthNow = $derived(this.length ?? this.lengthSaid ?? this.styleLength);
 
@@ -80,7 +83,7 @@ export class StartSession {
   }
 
   /** A choice, saved at once; words a moment after the last letter. */
-  choose(some: Some): void { Object.keys(some).forEach((k) => this.touched.add(k)); this.show(some); if (some.name) this.named = 'person'; this.put(some, 'about' in some ? TYPING_MS : 0); }
+  choose(some: Some): void { Object.keys(some).forEach((k) => this.touched.add(k)); this.show(some); if (some.name) { this.named = 'person'; this.requestedName = some.name; } this.put(some, 'about' in some ? TYPING_MS : 0); }
   private put(some: Some, wait: number): void {
     this.unsent = { ...this.unsent, ...some };
     local.write(this.take, this.unsent);
@@ -97,13 +100,12 @@ export class StartSession {
     this.sending = (async () => {
       if (this.saving !== 'Not saved, trying again') this.saving = 'Saving';
       try {
-        await app.client.saveStart(this.take, now);
-        this.sent(now);
+        this.sent(now, await app.client.saveStart(this.take, now));
       } catch (e) {
         this.saving = 'Not saved, trying again';
         if (e instanceof ApiError && e.status >= 400 && e.status < 500) { // it will never be taken: say which, and keep the others
           const fields = Object.keys(now) as (keyof Some)[];
-          if (fields.length > 1) { for (const k of fields) { try { await app.client.saveStart(this.take, { [k]: now[k] }); this.sent({ [k]: now[k] }); } catch (x) { if (x instanceof ApiError && x.status >= 400 && x.status < 500) { app.error(x, 'This could not be saved'); this.sent({ [k]: now[k] }); } } } if (Object.keys(this.unsent).length) this.put({}, AGAIN_MS[0]); return; }
+          if (fields.length > 1) { for (const k of fields) { try { this.sent({ [k]: now[k] }, await app.client.saveStart(this.take, { [k]: now[k] })); } catch (x) { if (x instanceof ApiError && x.status >= 400 && x.status < 500) { app.error(x, 'This could not be saved'); this.sent({ [k]: now[k] }); } } } if (Object.keys(this.unsent).length) this.put({}, AGAIN_MS[0]); return; }
           this.sent(now); throw e;
         }
         this.timer = setTimeout(() => void this.send(), AGAIN_MS[Math.min(this.fails++, AGAIN_MS.length - 1)]);
@@ -113,7 +115,8 @@ export class StartSession {
     if (Object.keys(this.unsent).length && this.saving === 'Saving') await this.send();
   }
   /** These are with the server; what was typed meanwhile is still to be sent. */
-  private sent(now: Some): void {
+  private sent(now: Some, saved?: StartChoices): void {
+    if (now.name && now.name === this.name && saved?.name) this.name = saved.name;
     this.unsent = Object.fromEntries(Object.entries(this.unsent).filter(([k, v]) => now[k as keyof Some] !== v));
     local.write(this.take, this.unsent);
     this.fails = 0;
@@ -132,7 +135,7 @@ export class StartSession {
     const likely = (['style', 'shape', 'length'] as const).filter((k) => this[k] === null);
     try {
       const there = await app.client.saveStart(this.take, { ...mine, likely, ...Object.fromEntries(likely.map((k) => [k, now[k]])) });
-      this.sent(mine);
+      this.sent(mine, there);
       if (there?.likely) this.show(Object.fromEntries(likely.filter((k) => !there.likely!.includes(k) && there[k] !== null).map((k) => [k, there[k]]))); // picked on another page meanwhile: that holds
     } catch (e) { if (Object.keys(this.unsent).length) this.put({}, AGAIN_MS[0]); throw e; }
   }

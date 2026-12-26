@@ -71,7 +71,7 @@ test('a drop on the first screen starts a project; what is no recording starts n
     await page.getByTestId('drop-zone').dispatchEvent('drop', { dataTransfer: data });
   };
   await drop('notes.pdf', 'application/pdf');
-  await expect(page.getByText('notes.pdf is not a kind of file Rushes can read', { exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Notices' }).getByText('notes.pdf is not a kind of file Rushes can read.', { exact: true })).toBeVisible();
   await expect(page.getByTestId('drop-zone')).toBeVisible();
   await drop('Übung am See (1).mp4', 'video/mp4');
   await expect(page.getByLabel('Project name')).toHaveValue('Übung am See (1)');
@@ -233,6 +233,7 @@ test('a name that another project has leads to that one', async ({ page }) => {
     await expect(page.getByTestId('saved')).toHaveText('Saved');
     const first = page.url();
     if (!again) { await expect(page.getByText('You already have a project called Shoot.')).toHaveCount(0); continue; }
+    await expect(page.getByLabel('Project name')).toHaveValue('Shoot 2');
     await expect(page.getByText('You already have a project called Shoot.')).toBeVisible({ timeout: 8000 });
     await page.getByRole('button', { name: 'Continue it' }).click();
     expect(page.url()).not.toBe(first);
@@ -350,7 +351,7 @@ test.describe('without a network', () => {
     await make(page).click();
     await expect(page.getByRole('heading', { name: 'Rushes needs its speech model' })).toBeVisible();
     const said = page.getByRole('alert').filter({ hasText: 'speech model' });
-    await expect(said).toHaveText('The speech model could not be downloaded. Check the internet connection of the computer that runs Rushes. Your footage is safe.');
+    await expect(said).toHaveText('Your footage is safe, but Rushes could not download the speech model, so check your internet connection.');
     await expect(page.locator('main, .centre').first()).not.toContainText(/403|Forbidden|http|Error/i);
     await expect(page.getByRole('button', { name: 'Try again' })).toBeVisible();
     expect(await white(page)).toBe(1);
@@ -607,4 +608,45 @@ test('keyboard only: file, words, shape, button', async ({ page }) => {
   await expect(make(page)).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(page.getByTestId('asked')).toHaveText('Our boat');
+});
+
+test('a mixed drop on Home explains each refusal and keeps the ratio out of the length', async ({ page }) => {
+  await page.goto('');
+  await page.getByLabel('Video files').setInputFiles([
+    { name: 'old.3gp', mimeType: 'video/3gpp', buffer: Buffer.from('abc') },
+    { name: 'empty.mp4', mimeType: 'video/mp4', buffer: Buffer.alloc(0) },
+    { name: 'Park.mp4', mimeType: 'video/mp4', buffer: Buffer.from('abc') },
+  ]);
+  await expect(page.getByLabel('Project name')).toHaveValue('Park');
+  await expect(page.getByRole('region', { name: 'Notices' }).getByText(/old\.3gp is not .*empty\.mp4 is empty/)).toBeVisible();
+  await page.getByLabel('What should this video be?').fill('Make it 9:16 and 30 seconds long.');
+  const saved = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/start') && !!r.postDataJSON().likely);
+  await make(page).click();
+  expect((await saved).postDataJSON()).toMatchObject({ shape: 'upright', length: 30 });
+});
+
+test('a new recording cannot take a name someone typed', async ({ page }) => {
+  await page.goto('');
+  await choose(page, TAKE);
+  const name = page.getByLabel('Project name');
+  await name.fill('Sunset');
+  await name.press('Enter');
+  await expect(page.getByTestId('saved')).toHaveText('Saved');
+  await page.getByRole('link', { name: 'Finish later' }).click();
+  await page.goto('#/new');
+  await page.getByLabel('Video files').setInputFiles({ name: 'Sunset.mp4', mimeType: 'video/mp4', buffer: Buffer.from('abc') });
+  await expect(name).toHaveValue('Sunset 2');
+});
+
+test('two recordings with identical file details both reach the project', async ({ page }) => {
+  await page.goto('');
+  const data = await page.evaluateHandle(() => {
+    const drop = new DataTransfer();
+    for (const bytes of ['one', 'two']) drop.items.add(new File([bytes], 'Park.mp4', { type: 'video/mp4', lastModified: 1 }));
+    return drop;
+  });
+  await page.getByTestId('drop-zone').dispatchEvent('drop', { dataTransfer: data });
+  const files = page.getByTestId('take-files').locator('.file');
+  await expect(files).toHaveCount(2);
+  for (const name of ['Park.mp4', 'Park 2.mp4']) await expect(files.getByText(name, { exact: true })).toBeVisible();
 });

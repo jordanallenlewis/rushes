@@ -35,7 +35,7 @@ class Starting {
   private async chosen(take: string): Promise<string> {
     const s = new StartSession(take);
     const [{ files }, styles] = await Promise.all([app.client.files(take), app.client.stylesDrawn(), s.load()]);
-    s.files = files.map((f) => { const seen = uploads.look(take, f.name); return { ...f, duration: f.duration ?? seen?.duration, width: f.width ?? seen?.width, height: f.height ?? seen?.height }; });
+    s.files = files.map((f) => uploads.recording(take, f));
     s.styles = styles.filter((p) => p.name !== 'base');
     await s.settle();
     return s.styleNow;
@@ -51,7 +51,7 @@ class Starting {
         const coming = !!app.caps.imports && (await app.client.imports(take)).files.some(copying);
         const { files } = await app.client.files(take);
         const now = JSON.stringify(files.map((f) => [f.name, f.size, f.mtime]));
-        const sent = files.every((f) => uploads.sentHere(take, f.name)); // whole, or somebody may still copy it into the folder
+        const sent = files.every((f) => uploads.sentHere(take, f)); // whole, or somebody may still copy it into the folder
         if (!coming && files.length && (sent || now === before)) return true;
         if (!coming && !files.length && came) return false; // its only recording was cancelled
         if (!coming && !files.length) throw new Error('There is no recording in it.');

@@ -362,3 +362,18 @@ def test_more_threads_never_change_what_is_asked(tmp_path, monkeypatch):
     assert seeds == [42, 42]  # its random guesses are the same every time
     (load, ask), (load_all, ask_all) = seen[:2], seen[2:]
     assert ask == ask_all and load_all == load | {"cpu_threads": 1}
+
+
+def test_only_the_recording_with_sound_gets_the_transcript(tmp_path, monkeypatch, heard):
+    from rushes import speech_model
+
+    ctx = _ctx(tmp_path)
+    _clip(ctx.take / "view.mp4", tone=False)
+    _clip(ctx.take / "talk.mp4")
+    (ctx.take / "transcript.srt").write_text("1\n00:00:00,000 --> 00:00:01,000\nWelcome aboard.\n")
+    assert speech_model.state(ctx.profile, ctx.take)["state"] == "ready"
+    reader, _ = _reader(ctx, monkeypatch)
+    talk, view = reader.files()
+    reader.words()
+    assert not heard and talk["timing"] == "sidecar" and not view["words"]
+    assert talk["words"][0]["w"] == "Welcome"

@@ -167,6 +167,8 @@ def test_two_files_of_one_name_are_never_joined(root):
     assert (at(b)["done"], at(b)["there"], at(a)["there"]) == (True, "C0001.mp4", "")  # known again after a reload
     assert c.put(f"/api/takes/take1/upload/C0001 2.mp4?mark={a}", content=one, headers=AUTH).status_code == 201
     assert at(a)["there"] == "C0001 2.mp4"  # under whatever name it is
+    files = c.get("/api/takes/take1/files", headers=AUTH).json()["data"]["files"]
+    assert {f["name"]: f.get("mark") for f in files if f["name"].startswith("C0001")} == {"C0001.mp4": b, "C0001 2.mp4": a}
     (root / "take1" / "C0001.mp4").write_bytes(one)
     assert at(b)["there"] == ""  # replaced since
     assert c.get(f"{url}?mark=../x", headers=AUTH).status_code == 400

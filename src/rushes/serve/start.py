@@ -8,6 +8,7 @@ run and the history read them from there and never from this file.
 Invariants:
 - A project without footage stays in the list. Test: tests/test_start.py::test_a_project_without_footage_is_listed
 - Two recordings of one name make two projects, whoever is faster. Test: tests/test_start.py::test_each_recording_gets_a_name_of_its_own
+- Typed and automatic names share the same list. Test: tests/test_start.py::test_typed_and_automatic_names_share_one_list
 - What the storyboard was made with is never overwritten by an older choice. Test: tests/test_start.py::test_words_changed_later_stay
 - Removing never deletes a recording. Test: tests/test_start.py::test_only_a_project_without_footage_is_removed
 """
@@ -20,9 +21,9 @@ import json
 import os
 import re
 import tempfile
+import threading
 import time
 import unicodedata
-from collections.abc import Iterator
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -135,19 +136,39 @@ def folder_name(name: str, today: date | None = None) -> str:
     return plain
 
 
-def _numbered(name: str) -> Iterator[str]:
-    yield name
-    yield from (f"{name} {n}" for n in itertools.count(2))
+_names = threading.Lock()
+
+
+def _free_name(take: Path, name: str) -> str:
+    def key(text: str) -> str:
+        return unicodedata.normalize("NFC", text).casefold()
+
+    used = set()
+    for other in take.parent.iterdir():
+        if other == take:
+            continue
+        used.add(key(other.name))
+        if other.is_symlink() or not other.is_dir():
+            continue
+        used.add(key(str(read(other).get("name") or other.name)))
+        runs = other / "_rushes"
+        if not runs.is_symlink() and runs.is_dir():
+            for run in runs.iterdir():
+                if not run.is_symlink() and run.is_dir() and profiles.name_problem(run.name) is None:
+                    used.add(key(projects.display_name(other.name, run)["name"]))
+    if key(name) not in used:
+        return name
+    for n in itertools.count(2):
+        suffix = f" {n}"
+        candidate = name[: projects.NAME_MAX - len(suffix)].rstrip() + suffix
+        if key(candidate) not in used:
+            return candidate
 
 
 def create(root: Path, file: str) -> dict:
-    """A new project for one recording. The first free name wins, by the ``mkdir`` itself."""
+    """A new project for one recording. The first free folder wins, by the ``mkdir`` itself."""
     name = called(_text(file))
     base = folder_name(name)
-    plain = folder_name(name) == name  # the folder's own number is the name's, too
-    names = (
-        set() if plain else {(name_of(d) or {}).get("name", d.name) for d in root.iterdir() if d.is_dir() and not d.is_symlink()}
-    )
     for n in range(1, 1000):
         folder = base if n == 1 else f"{base} {n}"
         if home.is_link(root, folder):
@@ -157,8 +178,9 @@ def create(root: Path, file: str) -> dict:
                 continue
         except home.Exists:
             continue
-        shown = folder if plain or not name else next(x for x in _numbered(name) if x not in names)
-        _write(root / folder, {"schema": SCHEMA, "created": now(), "name": shown, "named": "file"})
+        with _names:
+            shown = _free_name(root / folder, name or folder)
+            _write(root / folder, {"schema": SCHEMA, "created": now(), "name": shown, "named": "file"})
         return {"take": folder, "path": str(root / folder), "created": True, "name": shown}
     raise RushesError("locked", "There are too many projects with this name.", fix="Rename the recording and add it again.")
 
@@ -237,7 +259,9 @@ def save(take: Path, body: dict) -> dict:
     new = {k: _checked(k, v) for k, v in body.items()}
     path = _path(take)
     path.parent.mkdir(exist_ok=True)
-    with file_lock(path.with_suffix(".lock")):
+    with file_lock(path.with_suffix(".lock")), _names if new.get("name") else contextlib.nullcontext():
+        if new.get("name"):
+            new["name"] = _free_name(take, new["name"])
         doc = read(take) or {"schema": SCHEMA, "created": now()}
         # worked out by a page that has not seen what the person picked on another one: the pick stays
         held = [k for k in new.get("likely") or () if doc.get(k) is not None and k not in (doc.get("likely") or ())]
@@ -348,14 +372,22 @@ def remember(take: Path, name: str, mark: str) -> None:
                 tmp.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
 
 
+def upload_marks(take: Path) -> dict[str, str]:
+    """Content marks of uploads that have not changed since they arrived."""
+    marks = {}
+    for name, row in _sent(take).items():
+        if not home.new_name_ok(name) or not isinstance(row, list) or len(row) != 3:
+            continue
+        with contextlib.suppress(OSError):
+            st = (take / name).lstat()
+            if row[1:] == [st.st_size, st.st_mtime_ns] and isinstance(row[0], str) and MARK.fullmatch(row[0]):
+                marks[name] = row[0]
+    return marks
+
+
 def sent_before(take: Path, mark: str) -> str:
     """The name under which the file ``mark`` stands for was sent; "" when it was not, or was changed since."""
-    for name, row in _sent(take).items():
-        with contextlib.suppress(OSError):
-            st = (take / name).stat()
-            if row == [mark, st.st_size, st.st_mtime_ns]:
-                return name
-    return ""
+    return next((name for name, got in upload_marks(take).items() if mark == got), "")
 
 
 # -------------------------------------------------------------------------------------------------------------- remove
