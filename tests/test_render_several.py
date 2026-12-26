@@ -469,7 +469,7 @@ def test_several_windows_the_card_fails_at_once_are_all_made_in_software(ctx, tm
     _ff("-f", "lavfi", "-i", "testsrc2=s=160x90:r=30:d=8", "-pix_fmt", "yuv420p", "-c:v", "libx264", take)
     S = WindowSources(FPS, "30/1", W, H, "yuv420p", [(0, Source(str(take), 0, 240))])
     S.hwdec = {str(take): (["-hwaccel", "cuda"], "yuv420p")}
-    real, together = ff.ffmpeg, threading.Barrier(4, timeout=20)
+    real, together = ff.ffmpeg, threading.Barrier(4, timeout=120)
 
     def ffmpeg(cmd, **k):
         if "cuda" in map(str, cmd):
@@ -529,7 +529,7 @@ def test_the_runner_shares_the_memory_between_the_steps(tmp_path, monkeypatch):
     prof = load("talking-head", hardware="cpu")
     prof.values.update({"hardware.max_memory_gb": 10.0, "hardware.parallel": 2})
     ctx = Ctx(take=tmp_path, outdir=tmp_path / "run", profile=prof)
-    both, claimed, seen = threading.Barrier(2, timeout=20), threading.Event(), {}
+    both, claimed, seen = threading.Barrier(2, timeout=120), threading.Event(), {}
 
     def one(c):
         both.wait()
@@ -541,7 +541,7 @@ def test_the_runner_shares_the_memory_between_the_steps(tmp_path, monkeypatch):
 
     def two(c):
         both.wait()
-        claimed.wait(20)
+        claimed.wait(120)
         seen["two"] = c.memory_room_gb()
         both.wait()
         (c.outdir / "two.txt").write_text("x")

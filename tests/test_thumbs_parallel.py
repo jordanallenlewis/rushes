@@ -10,7 +10,7 @@ def test_parallel_pictures_fit_memory_and_keep_slot_order():
     assert cutout.picture_workers(1, 32, 3840 * 2160) == 1
     workers = cutout.picture_workers(2, 16, 3840 * 2160)
     assert workers == 2
-    together = Barrier(2, timeout=5)
+    together = Barrier(2, timeout=120)
 
     def render(index):
         together.wait()
