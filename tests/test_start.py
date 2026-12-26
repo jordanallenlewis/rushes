@@ -298,9 +298,11 @@ def test_the_storyboard_waits_for_the_speech_model(waiting):
     assert (got["state"], got["step"], got["waits"]["done"], got["waits"]["total"]) == ("running", "speech-model", 10, 100)
     post(w.c, f"{w.url}/make", profile="talking-head")
     assert w.speech.started == 1 and not w.ran.exists()
+    assert w.c.get("/api/takes", headers=AUTH).json()["data"][0]["making"] == "talking-head"  # the list says so, too
     w.speech.now = {"state": "ready"}
     got = w.making(lambda m: m["state"] != "running")
     assert got["state"] == "done" and "waits" not in got and w.ran.exists()
+    assert "making" not in w.c.get("/api/takes", headers=AUTH).json()["data"][0]
 
 
 def test_a_model_that_cannot_be_had_is_told_and_tried_again(waiting):

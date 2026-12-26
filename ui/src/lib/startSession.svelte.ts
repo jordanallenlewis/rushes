@@ -38,6 +38,8 @@ export class StartSession {
   readonly shapeSaid = $derived(this.shape ? null : shapeInWords(this.about));
   readonly shapeNow = $derived<Shape>(this.shape ?? this.shapeSaid ?? (this.style && this.styleShape === 'upright' ? 'upright' : shapeOfFiles(this.files)) ?? this.styleShape);
   readonly lengthSaid = $derived(this.length !== null ? null : lengthInWords(this.about));
+  /** The words ask for something else than what was picked by hand: the pick counts. */
+  readonly over = $derived({ shape: !!this.shape && ![null, this.shape].includes(shapeInWords(this.about)), length: this.length !== null && ![null, this.length].includes(lengthInWords(this.about)) });
   readonly styleLength = $derived(this.styles?.find((p) => p.name === this.styleNow)?.length ?? 0); // some styles have one of their own
   readonly lengthNow = $derived(this.length ?? this.lengthSaid ?? this.styleLength);
 

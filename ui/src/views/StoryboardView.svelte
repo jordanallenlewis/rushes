@@ -305,7 +305,7 @@
     <div class="read">
       <h1>{doing}</h1>
       {#if b.making?.step === 'speech-model'}
-        <p class="muted num">{fetching ? `${fmtBytes(fetching.done ?? 0)} of ${fmtBytes(fetching.total ?? 0)}${fetching.left != null ? `, ${leftText(fetching.left)}` : ''}. ` : ''}This is needed once. The storyboard starts by itself after it, and your footage stays on this computer.</p>
+        <p class="muted num">{fetching ? `${fmtBytes(fetching.done ?? 0)} of ${fmtBytes(fetching.total ?? 0)}${fetching.left != null ? `, ${leftText(fetching.left)}` : ''}. ` : ''}This is needed once. The storyboard starts by itself after it. Your footage stays where it is.</p>
         <progress max={fetching?.total ?? 1} value={fetching ? (fetching.done ?? 0) : undefined} aria-label="The speech model on its way"></progress>
       {:else}<p class="muted">The first parts show up here as soon as there are any.</p>{/if}
       <ul>

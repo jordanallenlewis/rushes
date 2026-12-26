@@ -521,6 +521,11 @@ class Makers:
         with self._lock:
             return sum(not made.over for made in self._all.values())
 
+    def going(self) -> dict[str, str]:
+        """Take -> the profile whose storyboard is being made, or waits for something to begin."""
+        with self._lock:
+            return {take: prof for (take, prof), m in self._all.items() if not m.over and not m.stopped}
+
     def waiting(self) -> int:
         """How many storyboards wait for something before they can begin."""
         with self._lock:

@@ -12,6 +12,7 @@
   import { takeName } from '../lib/projects';
   import { copying, type HereFile } from '../lib/imports';
   import { serviceInUse } from '../lib/aiServices';
+  import { reducedMotion } from '../lib/motion';
   import { shell } from '../lib/shell.svelte';
   import { ABOUT_MOST, lengthChoices, longText } from '../lib/start';
   import { starting } from '../lib/starting.svelte';
@@ -49,7 +50,7 @@
   const mine = $derived(take ? uploads.of(take).filter((u) => u.state !== 'done') : []);
   const sending = $derived(!!take && uploads.busy(take));
   /** Every recording with what is known of it: from the server, else from the look at it in this page. */
-  const all = $derived<TakeFile[]>([...serverFiles, ...(take ? uploads.of(take) : []).filter((u) => u.state !== 'failed' && !serverFiles.some((f) => f.name === u.as)).map((u) => ({ name: u.as, size: u.size, mtime: 0, kind: /\.(wav|flac|m4a|mp3|aac|ogg|opus)$/i.test(u.as) ? 'audio' as const : 'video' as const, ...uploads.look(take!, u.as) }))]
+  const all = $derived<TakeFile[]>([...serverFiles, ...(take ? uploads.of(take) : []).filter((u) => u.state !== 'failed' && u.state !== 'lost' && !serverFiles.some((f) => f.name === u.as)).map((u) => ({ name: u.as, size: u.size, mtime: 0, kind: /\.(wav|flac|m4a|mp3|aac|ogg|opus)$/i.test(u.as) ? 'audio' as const : 'video' as const, ...uploads.look(take!, u.as) }))]
     .map((f) => { const seen = take ? uploads.look(take, f.name) : null; return { ...f, duration: f.duration ?? seen?.duration, width: f.width ?? seen?.width, height: f.height ?? seen?.height }; }));
   const main = $derived(all.filter((f) => f.kind === 'video').sort((a, b) => (b.duration ?? 0) - (a.duration ?? 0) || b.size - a.size)[0] ?? all[0]);
   const footage = $derived(main?.duration ?? null);
@@ -103,7 +104,7 @@
   const waits = $derived(!!take && starting.is(take));
   const waitsFor = $derived(sending ? 'your file' : growing.size || importing ? 'the copy' : '');
   const broken = $derived(serverFiles.filter((f) => f.broken && !growing.has(f.name)));
-  const why = $derived(blocked ? blocked : broken.length && broken.length === all.length ? 'Rushes cannot open this recording. Is the file whole?' : !all.length ? (importing ? 'Your recording is being copied.' : 'Add a recording first.') : '');
+  const why = $derived(blocked ? blocked : broken.length && broken.length === all.length ? 'Rushes cannot open this recording. Is the file whole?' : !all.length ? (importing ? 'Your recording is being copied.' : mine.some((u) => u.state === 'lost') ? 'Choose your recording again first.' : 'Add a recording first.') : '');
   const left = $derived(leftText(mine.reduce<number | null>((n, u) => (u.left === null ? n : (n ?? 0) + u.left), null)));
   async function go(what: 'board' | 'run') {
     if (!take || !s || why || waits || saving) return;
@@ -148,7 +149,7 @@
     {#each all.length > 1 || growing.size || broken.length ? serverFiles : [] as f (f.name)}
       <p class="file"><Icon name={f.kind === 'audio' ? 'sound' : 'film'} size={14} /><span title={f.name}>{f.name}</span><small class="num">{growing.has(f.name) ? 'being copied' : f.broken ? 'cannot be opened' : [longText(f.duration), fmtBytes(f.size)].filter(Boolean).join(', ')}</small></p>
     {/each}
-    {#each mine as u (u.id)}<UploadRow {u} />{/each}
+    {#each mine as u (u.id)}<UploadRow {u} onchoose={() => picker?.click()} />{/each}
     {#if filesFailed && !all.length}<p role="alert">The recordings could not be listed. <button class="btn sm" onclick={poll}>Try again</button></p>{/if}
     {#if refused}<p class="refused" role="alert">{refused}</p>{/if}
   </div>
@@ -179,18 +180,18 @@
         {#if clash}<p class="clash" role="status"><span>You already have a project called {s.name}.</span><button class="btn sm" onclick={() => clash && app.go({ view: 'new', take: clash })}>Continue it</button></p>{/if}
         <p class="facts num">{facts || (listed ? 'No footage yet' : ' ')}</p>
         {@render recordings()}
-        {#if !forBoard && app.caps.start}<SpeechLine take={s.take} profile={s.styleNow} one={all.length === 1} bind:blocked />{/if}
+        {#if !forBoard && app.caps.start && all.length}<SpeechLine take={s.take} profile={s.styleNow} one={all.length === 1} bind:blocked />{/if}
       </section>
       {#if !forBoard}
         <section class="wish" aria-label="Your video">
           {#if app.caps.start}
             <label class="about" for="about">What should this video be?<small>Leave it empty and Rushes decides.</small></label>
             <textarea id="about" class="input" rows="3" maxlength={ABOUT_MOST} placeholder={'For example: a 30 second video for my family about our day at the beach. Keep the part where everybody laughs.'} value={s.about} oninput={(e) => s.choose({ about: e.currentTarget.value })}></textarea>
-            <ShapeLength still={picture} shape={s.shapeNow} length={s.lengthNow} lengths={lengthChoices(footage, s.lengthNow || null)} told={{ shape: !!s.shapeSaid, length: !!s.lengthSaid }} mine={{ shape: !!s.shape, length: s.length !== null }} onshape={(shape) => s.choose({ shape })} onlength={(length) => s.choose({ length })} />
+            <ShapeLength still={picture} shape={s.shapeNow} length={s.lengthNow} lengths={lengthChoices(footage, s.lengthNow || null)} told={{ shape: !!s.shapeSaid, length: !!s.lengthSaid }} mine={{ shape: !!s.shape, length: s.length !== null }} over={s.over} onshape={(shape) => s.choose({ shape })} onlength={(length) => s.choose({ length })} />
           {/if}
           <StylePick styles={s.styles} picked={s.styleNow} mine={!!s.style} shape={app.caps.start ? s.shapeNow : 'wide'} failed={stylesFailed} take={s.take} onpick={(style) => s.choose({ style })} onagain={loadStyles} />
           {#if autonomy.lowered}<p class="lowered" data-testid="asks-less"><span>{startsLower(autonomy.level, autonomy.lowered).replace('This profile', 'This style')}</span><button class="btn sm" onclick={() => autonomy.lowered && autonomy.set(autonomy.lowered)}>Work {autonomy.lowered}</button></p>{/if}
-          <details class="more"><summary>More<Icon name="chevron-down" size={14} /></summary>
+          <details class="more" ontoggle={(e) => { if (e.currentTarget.open) e.currentTarget.scrollIntoView({ block: 'nearest', behavior: reducedMotion() ? 'auto' : 'smooth' }); }}><summary>More<Icon name="chevron-down" size={14} /></summary>
             <div class="rows">
               <div><div><b>How often to ask</b><p data-testid="autonomy-says">{describeAutonomy(autonomy.level, null).text}</p></div><ModeChip inline={shell.phone} /></div>
               {#if app.caps.copilot}<div><div><b>Co-pilot</b><p>Looks at the finished edit and suggests changes.</p></div><CopilotChoice named={false} take={s.take} profile={s.styleNow} bind:level={copilot} /></div>{/if}
@@ -203,9 +204,9 @@
     </div>
     <footer class="nav">
       <p class="quiet" role="status">
-        {#if waits && waitsFor}<span>It starts by itself when {waitsFor} is here{left ? `, ${left}` : ''}. You can leave this page.</span> <button class="btn sm ghost" onclick={() => take && starting.takeBack(take)}>Don’t start yet</button>
+        {#if waits && waitsFor}<span>It starts by itself when {waitsFor} is here{left ? `, ${left}` : ''}. You can look around meanwhile.</span> <button class="btn sm ghost" onclick={() => take && starting.takeBack(take)}>Don’t start yet</button>
         {:else if why}{why}
-        {:else if noService && s.about.trim()}Without an AI service, your words set the shape, the length and which parts stay. <a href="#/ai">Choose a service</a>
+        {:else if noService && s.about.trim()}An AI service follows your words better. <a href="#/ai">Choose one</a>
         {:else if noService}An AI service finds a better story. <a href="#/ai">Choose one</a>{/if}
       </p>
       <span class="saved" data-testid="saved">{s.saving}</span>

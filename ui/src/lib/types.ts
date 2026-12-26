@@ -315,6 +315,8 @@ export interface Take {
   name_source?: 'manual' | 'file';
   /** When it was last worked on, before it has a run. */
   updated?: number | null;
+  /** The profile whose storyboard is being made now. */
+  making?: string;
 }
 
 export type SourceRole = 'main' | 'cam' | 'screen' | 'program' | 'audio' | 'other';

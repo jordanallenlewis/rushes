@@ -2723,6 +2723,9 @@ components:
         path: {type: string}
         hidden: {type: boolean, description: "the card was removed from the project list (POST /hide); the take itself is untouched"}
         videos: {type: array, items: {type: string}}
+        making: {type: string, description: "the profile whose storyboard is being made now; absent when none is"}
+        name: {type: string, description: "what the project is called before it has a run: typed by a person (name_source manual) or its recording's name (file)"}
+        updated: {type: number, description: when the choices of the start page last changed}
         sources:
           type: array
           description: "every video and audio file of the take with its role (multi-file takes such as an OBS recording)"

@@ -63,7 +63,7 @@ export function lengthChoices(footage: number | null, wanted: number | null): Le
   const near = wanted && !sensible.includes(wanted) ? [...sensible].sort((a, b) => Math.abs(a - wanted) - Math.abs(b - wanted))[0] : null;
   const all = [...sensible.filter((s) => s !== near), ...(wanted && !sensible.includes(wanted) ? [wanted] : [])].sort((a, b) => a - b);
   return [{ id: 0, label: 'As needed', says: 'Rushes decides', share: 1 },
-    ...all.map((s) => ({ id: s, label: clock(s), says: footage && s >= footage ? 'All there is' : 'The best parts', share: footage ? Math.min(1, Math.max(0.05, s / footage)) : 0.4 }))];
+    ...all.map((s) => ({ id: s, label: clock(s), says: footage && s >= footage ? 'All of it' : 'The best parts', share: footage ? Math.min(1, Math.max(0.05, s / footage)) : 0.4 }))];
 }
 
 /** The shape of what was filmed; null while nothing is known about its picture. */

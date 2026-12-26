@@ -15,6 +15,8 @@
   import { projectFromFiles } from '../lib/dropped';
   import { fmtTime } from '../lib/runModel';
   import { takeSources } from '../lib/sources';
+  import { shell } from '../lib/shell.svelte';
+  import { starting as early } from '../lib/starting.svelte';
   import { uploads } from '../lib/uploads.svelte';
   import { whileVisible } from '../lib/whileVisible';
   import DeleteDialog from '../components/DeleteDialog.svelte';
@@ -87,7 +89,7 @@
   let chosenLayout = $state<string | null>(recall('rushes.home.layout'));
   const rows = $derived<Row[]>(visibleTakes([...(takes ?? [])], showHidden).map((t) => {
     const run = leadRun(t.runs, times[t.take]);
-    return { t, run, state: arriving(t.take) ?? projectState(t.videos.length || (t.sources?.length ?? 0), run, live[t.take]), profile: run?.profile ?? 'talking-head', named: projectName(t.take, run, t), when: (run && runTime(run)) || t.updated || 0 };
+    return { t, run, state: arriving(t.take) ?? projectState(t.videos.length || (t.sources?.length ?? 0), run, live[t.take]), profile: t.making ?? run?.profile ?? 'talking-head', named: projectName(t.take, run, t), when: (run && runTime(run)) || t.updated || 0 };
   }));
   const counts = $derived(Object.fromEntries(HOME_FILTERS.map((f) => [f.id, rows.filter((r) => inFilter(f.id, r.state.kind)).length])) as Record<HomeFilter, number>);
   const shown = $derived(rows.filter((r) => inFilter(filter, r.state.kind)).sort((a, b) => (sort === 'name' ? a.named.name.localeCompare(b.named.name) : Number(!!b.run?.running) - Number(!!a.run?.running) || b.when - a.when) || a.t.take.localeCompare(b.t.take)));
@@ -100,12 +102,27 @@
   /** A recording is on its way to it: the card shows how far, wherever the upload was started. */
   function arriving(take: string): ProjectState | null {
     const p = uploads.progress(take);
-    return p === null ? null : { kind: 'running', label: uploads.of(take).some((u) => u.state === 'paused') ? 'Paused' : `${Math.round(p * 100)}% here`, progress: p, action: { id: 'add', label: 'Open' } };
+    const t = takes?.find((x) => x.take === take);
+    const board = (label: string): ProjectState => ({ kind: 'running', label, progress: null, action: { id: 'storyboard', label: 'Open' } });
+    if (p === null) {
+      if (t?.making) return board('Making the storyboard');
+      if (early.is(take) || uploads.of(take).some((u) => u.state === 'done' && !t?.videos.includes(u.as) && !t?.sources?.some((s) => s.file === u.as))) return { ...board('Starting'), action: { id: 'add', label: 'Open' } };
+      return uploads.of(take).some((u) => u.state === 'lost') && !t?.sources?.length ? { kind: 'empty', label: 'Not finished sending', progress: null, action: { id: 'add', label: 'Continue' } } : null;
+    }
+    return { kind: 'running', label: uploads.of(take).some((u) => u.state === 'paused') ? 'Paused' : `${Math.round(p * 100)}% here`, progress: p, action: { id: 'add', label: 'Open' } };
   }
   async function discard(t: Take, name: string) {
-    uploads.forget(t.take);
-    try { await app.client.discard(t.take); app.toast('info', `Deleted ${name}`, 'It had no footage in it.'); } catch (e) { app.error(e, `Could not delete ${name}`); }
-    refresh();
+    try {
+      const { name: called, style, shape, length, about, likely } = await app.client.start(t.take); // what Undo puts back
+      uploads.forget(t.take);
+      await app.client.discard(t.take);
+      const back = async () => {
+        try { await app.client.newTake(t.take); await app.client.saveStart(t.take, { name: called, style, shape, length, about, likely }); } catch (e) { app.error(e, `Could not bring back ${name}`); }
+        refresh(); void shell.refresh();
+      };
+      app.toast('ok', `Deleted ${name}`, undefined, { label: 'Undo', run: () => void back() });
+    } catch (e) { app.error(e, `Could not delete ${name}`); }
+    refresh(); void shell.refresh();
   }
   const needsNew = (state: ProjectState) => (state.action.id === 'add' || state.action.id === 'start') && !app.caps.new_take;
   /** The whole card opens the project; its own buttons and the marks of select mode keep what they do. */
@@ -128,7 +145,7 @@
     const { t, run } = r;
     const length = run?.length ?? takeSources(t).find((s) => s.duration)?.duration; // the video's own, once there is one
     const n = t.sources?.length ?? t.videos.length;
-    return [arriving(t.take) ? 'On its way' : n ? `${n} file${n === 1 ? '' : 's'}` : 'No footage yet', t.profiles.map(profileName).join(', '), length ? fmtTime(length) : '', run && runTime(run) ? ago(runTime(run)) : ''].filter(Boolean).join(' · ');
+    return [uploads.busy(t.take) ? 'On its way' : n ? `${n} file${n === 1 ? '' : 's'}` : 'No footage yet', t.profiles.map(profileName).join(', '), length ? fmtTime(length) : '', run && runTime(run) ? ago(runTime(run)) : ''].filter(Boolean).join(' · ');
   }
   function menuOf(r: Row) {
     const { t, run, named } = r;

@@ -107,6 +107,7 @@ test('the likely choice follows the recording and the words, and a choice of the
   await page.getByRole('radio', { name: /Upright/ }).check();
   await about.fill('A wide video of 20 seconds for the TV');
   await expect(page.getByRole('radio', { name: /Upright/ })).toBeChecked();
+  await expect(page.getByText('your pick, not your words')).toHaveCount(1);
   await expect(page.getByRole('radio', { name: /^20 sec/ })).toBeChecked();
   // and that is what the storyboard is made from
   const saved = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/start') && !!r.postDataJSON().likely);
@@ -218,6 +219,7 @@ test('Finish later keeps the project, also without footage, and it can be delete
   await expect(page.getByText('Add a recording first.')).toBeVisible();
   await expect(make(page)).toHaveAttribute('aria-disabled', 'true');
   await page.getByLabel('Project name').fill('Shoot'); await page.getByLabel('Project name').press('Enter');
+  await page.getByLabel('What should this video be?').fill('A day at sea');
   await expect(page.getByTestId('saved')).toHaveText('Saved');
   await page.getByRole('link', { name: 'Finish later' }).click();
   const card = page.locator('[data-take]');
@@ -232,6 +234,11 @@ test('Finish later keeps the project, also without footage, and it can be delete
   await expect(page.getByRole('menuitem', { name: 'Rename' })).toBeVisible();
   await page.getByRole('menuitem', { name: 'Delete' }).click();
   await expect(page.getByTestId('drop-zone')).toBeVisible();
+  await expect(page.locator('.recent a, .recent .row')).toHaveCount(0);
+  // what was written in it comes back
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await card.getByRole('heading').click();
+  await expect(page.getByLabel('What should this video be?')).toHaveValue('A day at sea');
 });
 
 test.describe('without the speech model', () => {
@@ -331,7 +338,7 @@ test.describe('a recording that takes long', () => {
     await choose(page, join(dir, 'long day.mp4'));
     await expect(page.getByLabel('Project name')).toHaveValue('long day');
     await make(page).click();
-    await expect(page.getByText(/starts by itself when your file is here.*You can leave this page/)).toBeVisible();
+    await expect(page.getByText(/starts by itself when your file is here.*You can look around meanwhile/)).toBeVisible();
     await expect(page.getByRole('button', { name: 'Approve and build' })).toBeVisible({ timeout: 20_000 });
   });
   test('it starts by itself also when the page was left', async ({ page }) => {
@@ -340,6 +347,11 @@ test.describe('a recording that takes long', () => {
     await expect(page.getByLabel('Project name')).toHaveValue('long day');
     await make(page).click();
     await page.getByRole('link', { name: 'Finish later' }).click();
+    // whatever the moment, the card never says that there is nothing
+    const said = page.locator('[data-take="long day"]').getByTestId('project-status');
+    const seen = new Set<string>();
+    await expect(async () => { seen.add(await said.innerText()); expect([...seen].at(-1)).toBe('Storyboard'); }).toPass({ timeout: 25_000, intervals: [60] });
+    expect([...seen].filter((x) => !/^(\d+% here|Starting|Making the storyboard|Storyboard)$/.test(x))).toEqual([]);
     await expect(page.getByText('Making the storyboard of long day', { exact: true })).toBeVisible({ timeout: 20_000 });
     await expect(page.getByText(/could not be started/)).toHaveCount(0);
     await expect(page.locator('[data-take="long day"]').getByRole('button', { name: 'Open storyboard', exact: true })).toBeVisible({ timeout: 10_000 });
@@ -350,8 +362,12 @@ test.describe('a recording that takes long', () => {
     await choose(page, join(dir, 'big day.mp4'));
     await expect(page.locator('.up')).toContainText(/ of 38 MB/);
     await page.reload();
-    await expect(page.locator('.up')).toContainText('It was not finished when the page closed. Choose it again and it goes on from there.');
-    await choose(page, join(dir, 'big day.mp4'));
+    await expect(page.locator('.up')).toContainText('It was not finished when the page closed. It goes on from there when you choose it again.');
+    await expect(make(page)).toHaveAttribute('aria-disabled', 'true');
+    await expect(page.getByText('Choose your recording again first.')).toBeVisible();
+    const picker = page.waitForEvent('filechooser');
+    await page.getByRole('button', { name: 'Choose it again' }).click();
+    await (await picker).setFiles(join(dir, 'big day.mp4'));
     await expect(page.getByRole('progressbar', { name: 'big day.mp4 on its way' })).toBeVisible();
   });
   test('a lost connection says Paused, and it goes on by itself', async ({ page }) => {

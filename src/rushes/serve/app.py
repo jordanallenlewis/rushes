@@ -1163,7 +1163,8 @@ def build_app(cfg: Config) -> Starlette:
         argv = _run_argv(t, body)
         prof = argv[argv.index("--profile") + 1]
         _, outdir = run_dir(take, prof)
-        await anyio.to_thread.run_sync(lambda: start_mod.apply(t, _load_profile(prof)))  # chosen, and no storyboard made yet
+        if start_mod.read(t):  # chosen on the start page, and maybe no storyboard was made yet
+            await anyio.to_thread.run_sync(lambda: start_mod.apply(t, _load_profile(prof)))
         events = "--tier" not in argv  # the draft tier takes no --events (it runs its own stage set)
         run = await anyio.to_thread.run_sync(runs.start, take, prof, outdir, argv, events)
         return _ok("serve run", run.view(), 202)
@@ -1206,7 +1207,9 @@ def build_app(cfg: Config) -> Starlette:
 
     @handle("serve takes")
     async def takes_ep(request: Request) -> Response:
-        return _ok("serve takes", await anyio.to_thread.run_sync(_takes, root, runs))
+        rows = await anyio.to_thread.run_sync(_takes, root, runs)
+        going = makers.going()
+        return _ok("serve takes", [r | {"making": going[r["take"]]} if r["take"] in going else r for r in rows])
 
     # -------------------------------------------------------------------------------- projects: name, delete, restore
 

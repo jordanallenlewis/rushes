@@ -2,11 +2,11 @@
   // The shape and the length, as pictures: the person's own recording in the frame it would get, and a bar that shows
   // how much of it stays.
   import { SHAPES, type LengthChoice, type Shape } from '../../lib/start';
-  let { still, shape, length, lengths, told, mine, onshape, onlength }: { still: string | null; shape: Shape; length: number; lengths: LengthChoice[]; /** Which of them were read from the person's own words. */ told: { shape: boolean; length: boolean }; /** Picked by the person, not only likely: only that is gold. */ mine: { shape: boolean; length: boolean }; onshape: (s: Shape) => void; onlength: (s: number) => void } = $props();
+  let { still, shape, length, lengths, told, mine, over, onshape, onlength }: { still: string | null; shape: Shape; length: number; lengths: LengthChoice[]; /** Which of them were read from the person's own words. */ told: { shape: boolean; length: boolean }; /** Picked by the person, not only likely: only that is gold. */ mine: { shape: boolean; length: boolean }; /** The words say something else than the pick. */ over: { shape: boolean; length: boolean }; onshape: (s: Shape) => void; onlength: (s: number) => void } = $props();
 </script>
 
 <div class="two">
-  <fieldset><legend>Shape{#if told.shape}<small>from your words</small>{/if}</legend>
+  <fieldset><legend>Shape{#if told.shape}<small>from your words</small>{:else if over.shape}<small>your pick, not your words</small>{/if}</legend>
     <div class="options">
       {#each SHAPES as s (s.id)}
         <label class="option"><input type="radio" name="shape" value={s.id} class:mine={mine.shape} checked={shape === s.id} onchange={() => onshape(s.id)} />
@@ -14,7 +14,7 @@
       {/each}
     </div>
   </fieldset>
-  <fieldset><legend>Length<small>about</small>{#if told.length}<small>from your words</small>{/if}</legend>
+  <fieldset><legend>Length{#if !told.length && !over.length}<small>about</small>{/if}{#if told.length}<small>from your words</small>{:else if over.length}<small>your pick, not your words</small>{/if}</legend>
     <div class="options lengths">
       {#each lengths as l (l.id)}
         <label class="option"><input type="radio" name="length" value={l.id} class:mine={mine.length} checked={length === l.id} onchange={() => onlength(l.id)} />
