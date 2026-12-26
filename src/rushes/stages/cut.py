@@ -350,7 +350,7 @@ NEAR_PRIVATE_S = 1.0  # a loud stretch this close to a sentence with something p
 
 
 def sound_spans(wav: Path, duration: float, get: Callable) -> list[tuple[float, float]]:
-    """Keep the cut by sound where the sound itself lasts a second, including time under doubtful words."""
+    """Keep the cut by sound where the sound itself adds up to a second, including time under doubtful words."""
     settings = {k: float(get(f"cut.{k}", v)) for k, v in (("pre_roll", 0.35), ("post_roll", 0.45), ("max_pause", 0.9))}
     db = float(get("cut.silence_db", -35))
     level = trimlib.envelope_file(wav, edgelib.HOP)
@@ -358,8 +358,7 @@ def sound_spans(wav: Path, duration: float, get: Callable) -> list[tuple[float, 
     for p in silence_pieces(wav, duration, settings, db):
         a, b = p["src0"], p["src1"]
         loud = level[round(a / edgelib.HOP) : round(b / edgelib.HOP)] >= db
-        quiet = np.flatnonzero(~loud)
-        if (np.diff(quiet, prepend=-1, append=len(loud)).max() - 1) * edgelib.HOP >= loud_moments.LEAST_S:
+        if loud.sum() * edgelib.HOP >= loud_moments.LEAST_S:  # all of it together: a crowd or an engine dips now and then
             out.append((a, b))
     return out
 

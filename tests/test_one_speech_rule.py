@@ -246,6 +246,21 @@ READY = _said("Get ready for the big jump. Three. Two. One.", 1.0, 0.65, 0.5)
 READY_VOICE = [(a, b) for _, a, b in READY]
 
 
+BURSTS = [(float(a), a + 0.95) for a in range(14, 20)]
+
+
+@pytest.mark.parametrize("gap", [0.05, 0.3])
+def test_action_that_dips_now_and_then_stays(tmp_path, heard, gap):
+    """No second of it is loud all through, and it is still the moment the clip was filmed for."""
+    line = _said("Here they come!", 5.0, 0.45, 0.4)
+    bursts = [(a, a + 1 - gap) for a, _ in BURSTS]
+    ctx, _ = heard(line, spans=[], count=[], loud=[(4.0, 7.0), *bursts])
+    ordinary = build_edl(ctx)
+    approved = _approved(ctx, *_storyboard(ctx.take, ctx, "video"))
+    for cut in (ordinary, approved):
+        assert _played(cut, 14.0, 19.7) > 5.0
+
+
 def test_automatic_language_detection_gives_no_hint(tmp_path, heard):
     line = _said("Today we're here, and I'll show you what we do.", 23.0, 0.4, 0.35)
     ctx, _ = heard(line, count=READY, spans=READY_VOICE, loud=[(10.0, 32.0)], lang="auto")
@@ -280,6 +295,17 @@ def test_the_room_around_a_doubtful_line_stays_out_of_black_video(tmp_path, hear
     for cut in (ordinary, _approved(ctx, r, doc)):
         assert _played(cut, 12.0, 15.0) == 0
         assert _played(cut, 10.0, 11.95) == pytest.approx(1.95, abs=0.04)
+
+
+def test_sound_that_dips_does_not_bring_back_black_video(tmp_path, heard, monkeypatch):
+    line = _said("It's coming!", 12.5, 0.4, 0.4)
+    ctx, _ = heard(line, spans=[], count=[], loud=[(float(a), a + 0.95) for a in range(10, 25)])
+    for module in ("rushes.media", "rushes.stages.cut"):
+        monkeypatch.setattr(module + ".black_runs", lambda *_: [(12.0, 15.0)])
+    ordinary = build_edl(ctx)
+    for cut in (ordinary, _approved(ctx, *_storyboard(tmp_path, ctx, "video"))):
+        assert _played(cut, 12.0, 15.0) == 0
+        assert _played(cut, 10.0, 12.0) > 1.5
 
 
 @pytest.mark.parametrize("count", [READY, []], ids=["countdown", "action-only"])
