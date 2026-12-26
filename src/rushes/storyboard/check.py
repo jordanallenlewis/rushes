@@ -24,6 +24,7 @@ from typing import Any
 import numpy as np
 
 from .. import holds
+from ..broll import FLASH_S
 from ..timeline import video_offset_s
 from ..trims import envelope
 from . import bind, follow
@@ -110,6 +111,14 @@ def _voice_band(x: np.ndarray) -> np.ndarray:
     wave, hz = np.fft.rfft(x.astype(np.float64)), np.fft.rfftfreq(len(x), 1 / RATE)
     wave[(hz < VOICE_HZ[0]) | (hz > VOICE_HZ[1])] = 0
     return np.fft.irfft(wave, len(x))
+
+
+def _starts(span: dict, want: dict, fps: float) -> float:
+    """The second of its file a picture has to play from: as approved, or a moment earlier where it ends with its file and
+    its part plays a little longer than was thought (``follow.pictures``)."""
+    got = int(span.get("clip_f0") or 0)
+    ends = got + int(span["f1"]) - int(span["f0"]) >= int(span.get("clip_f1") or 1e9) - 1
+    return got / fps if ends and 0 < want["from"] - got / fps <= follow.HOLD_SLACK_S + FLASH_S + 1 / fps else want["from"]
 
 
 def _still(path: Path, t: float | None, size: tuple[int, int] | None) -> np.ndarray | None:
@@ -529,14 +538,18 @@ class _Look:
             if [s["insert"] for s in mine] != names:
                 return f"{', '.join(s['insert'] for s in mine) or 'no extra picture'} is shown, not {', '.join(names)}"
             for s, want in zip(mine, a["shows"]):
-                if not want["still"] and abs(int(s.get("clip_f0") or 0) / fps - want["from"]) > START_S:
+                if not want["still"] and abs(int(s.get("clip_f0") or 0) / fps - _starts(s, want, fps)) > START_S:
                     return f"{want['file']} plays from {int(s.get('clip_f0') or 0) / fps:.1f} s, not from {want['from']:.1f} s"
                 f0 = rows[0][2] if want["at"] is None else self.clock.frame(rows, want["at"])
                 if abs(int(s["f0"]) - f0) / fps > max(START_S, follow.EDGE_S) + 1 / fps:
                     return f"{want['file']} starts {(int(s['f0']) - f0) / fps:+.1f} s from where it was approved"
+                if want.get("layout") and s.get("layout") != want["layout"]:
+                    stays = "is not" if want["layout"] == "screen+cam" else "is"
+                    return f"the speaker {stays} over {want['file']}, which was approved the other way"
             for side, s in (("in", mine[0]), ("out", mine[-1])):
                 want, got = a[side], (s.get("joins") or {}).get(side)
                 near = s.get(f"join_{side}") or int(s["f0"]) == 0 or int(s["f1"]) >= int(self.clock.pieces[-1]["f1"])
+                near = near or s.get("transition_s") == 0  # the profile cuts to and from this clip
                 if want is not None and got is not None and not near and got != ("cut" if want in follow.HARD else want):
                     return f"the picture {'comes in' if side == 'in' else 'goes out'} with a {got}, not a {want}"
         return self._shown(a, mine)
@@ -556,7 +569,7 @@ class _Look:
             f0, n = int(s["f0"]), int(s["f1"]) - int(s["f0"])
             for share in (0.5, 0.25, 0.75):  # one clear look is enough: a flash or a fast move may spoil a frame
                 seen = self.film.frame(f0 + round(n * share))
-                still = _still(path, None if want["still"] else want["from"] + round(n * share) / fps, None)
+                still = _still(path, None if want["still"] else _starts(s, want, fps) + round(n * share) / fps, None)
                 page = (s.get("picture") or {}).get("page")
                 if still is not None and page and round(n * share) >= page["still"]:  # it went to the part that was chosen
                     x, y, w, h = (round(v) for v in page["end"])

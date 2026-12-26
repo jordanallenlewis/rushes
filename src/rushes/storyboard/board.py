@@ -28,6 +28,7 @@ from ..cut_spans import minus
 from ..decision_id import decision_key, ms, rev_of
 from ..edges import SOURCE_ENDS
 from ..phrases import is_function
+from . import in_time
 
 BEAT_MIN_S, BEAT_GOOD_S, BEAT_MAX_S = 4.0, 9.0, 12.0
 BEAT_LONG_S = 6.5  # from here on two beats are better than one, where the words allow a break
@@ -595,8 +596,9 @@ def lay_out(
     _run_on(beats, [*look["files"], *look.get("library", [])])
     _joins(beats, groups, by_n, plan, prof)
     _ranks(beats, groups, by_n)
+    place = in_time.settle(beats, look, prof)
     if mend is not None and speaks(units):
-        mend(beats, [*look["files"], *look.get("library", [])])
+        mend(beats, [*look["files"], *look.get("library", [])], place)
     for b in beats:
         if b.get("again"):
             b["why"] = f"{b['why']} It plays first here and again in its own place.".strip()

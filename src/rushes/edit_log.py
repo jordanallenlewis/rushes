@@ -49,6 +49,9 @@ SCHEMA = schema_id("edit_log")
 LOG = "edit-log.ndjson"
 
 
+AUTOMATIC = re.compile(r"beats/[^/]+/fit")  # written with an edit, by Rushes: two edits that both write it do not meet there
+
+
 def _error(message: str) -> RushesError:
     return RushesError("usage", message, file=LOG, fix="Check the edit and try again.")
 
@@ -91,13 +94,54 @@ def _picture(seen: object) -> bool:
     """One picture, by the bare name of its file."""
     if not isinstance(seen, dict) or seen.get("kind") not in ("clip", "still", "screen"):
         return False
-    if seen.keys() - {"kind", "file", "from", "hold", "start", "shows", "why"} or not {"file", "from", "hold"} <= seen.keys():
+    if (
+        seen.keys() - {"kind", "file", "from", "hold", "start", "shows", "why", "layout", "insert", "placed", "runs_on"}
+        or not {"file", "from", "hold"} <= seen.keys()
+    ):
         return False
     file, start = seen["file"], seen.get("start")
     named = isinstance(file, str) and bool(file) and not file.startswith(".") and not set(file) & set("/\\\0")
     timed = _number(seen["from"]) and seen["from"] >= 0 and _number(seen["hold"]) and seen["hold"] > 0
     said = start is None or (isinstance(start, dict) and isinstance(start.get("word"), str) and _number(start.get("t")))
-    return named and timed and said and all(isinstance(seen.get(k, ""), str) for k in ("shows", "why"))
+    over = seen.get("layout", "screen") in ("screen+cam", "screen")  # whether the speaker stays over it
+    over = over and isinstance(seen.get("runs_on", True), bool)  # the picture of the part before goes on
+    over = over and seen.get("placed", "hand") in ("words", "hand")  # who chose the part of the clip that shows
+    return named and timed and said and over and all(isinstance(seen.get(k, ""), str) for k in ("shows", "why", "insert"))
+
+
+def _fit(clips: object) -> bool:
+    """What decides which part of each clip shows (``storyboard.in_time.follow``): file -> its row."""
+    small = lambda x: _number(x) and abs(x) < 1e9  # noqa: E731 - seconds and years
+
+    def one(fit: object) -> bool:
+        if not isinstance(fit, dict) or fit.keys() - {"run", "read", "at_s", "window", "cumulative"}:
+            return False
+        run = fit.get("run", [[0, 0]])
+        pairs = (
+            isinstance(run, list) and bool(run) and all(isinstance(p, list) and len(p) == 2 and all(map(small, p)) for p in run)
+        )
+        plain = small(fit.get("at_s", 0)) and fit.get("window", "end") in ("start", "end")
+        return pairs and plain and all(isinstance(fit.get(k, False), bool) for k in ("cumulative", "read"))
+
+    def insert(x: object) -> bool:
+        if not isinstance(x, dict) or x.keys() != {"insert", "phrases", "fit"} or not isinstance(x["phrases"], list):
+            return False
+        said = all(isinstance(p, list) and all(isinstance(w, str) for w in p) for p in x["phrases"])
+        return isinstance(x["insert"], str) and said and one(x["fit"])
+
+    def clip(c: object) -> bool:
+        if not isinstance(c, dict) or not {"seconds", "fit"} <= c.keys() <= {"seconds", "fit", "fits"}:
+            return False
+        rows = c.get("fits", [])
+        return small(c["seconds"]) and c["seconds"] > 0 and one(c["fit"]) and isinstance(rows, list) and all(map(insert, rows))
+
+    return isinstance(clips, dict) and bool(clips) and all(map(clip, clips.values()))
+
+
+def _noted(rows: object) -> bool:
+    """The pictures the words placed, of an edit that does not say it itself: [file, second of its word, start in the clip]."""
+    one = lambda x: isinstance(x, list) and len(x) == 3 and isinstance(x[0], str) and (x[1] is None or _number(x[1]))  # noqa: E731
+    return isinstance(rows, list) and all(one(x) and _number(x[2]) for x in rows)
 
 
 def _check_value(entry: str, value: object) -> None:
@@ -106,9 +150,12 @@ def _check_value(entry: str, value: object) -> None:
     if section == "order":
         valid = _number(row.get("rank"))
     elif section == "beats":
-        valid = bool(row.keys() & {"keep", "t0", "t1", "camera", "seen", "type"}) and isinstance(row.get("keep", True), bool)
+        valid = bool(row.keys() & {"keep", "t0", "t1", "camera", "seen", "type", "fit"}) and isinstance(
+            row.get("keep", True), bool
+        )
         valid &= row.get("camera", "still") in ("still", "push-in")
         valid &= "seen" not in row or _seen(row["seen"])
+        valid &= "fit" not in row or _fit(row["fit"]) and _noted(row.get("free", []))
         valid &= "type" not in row or isinstance(row["type"], dict) and bool(row["type"])
         valid &= all(_number(row[k]) and row[k] >= 0 for k in ("t0", "t1") if k in row)
     elif section == "sound":
@@ -256,7 +303,7 @@ def add_up(start: dict, operations: list[dict]) -> dict:
         for change in row.get("set", []):
             key = change["entry"]
             later = winners.get(key, -1)
-            if later > i:
+            if later > i and not AUTOMATIC.fullmatch(key):
                 changed.setdefault(row["op"], {})[key] = operations[later]["op"]
 
     ranks = [(v["rank"], k[6:]) for k, v in entries.items() if k.startswith("order/")]

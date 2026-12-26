@@ -1955,10 +1955,17 @@ paths:
         loses, show, hear}], handed, clear, ...}. set, handed ("You decide") and rest ("Decide the rest for me") are changes to
         send to .../edits as they are; offer: {what, times, keys, own, name}|null: ask once whether this answer goes into
         the profile (POST /api/profiles/{profile}/learn); again: a new brief is worth making the storyboard again for.
-        pictures: every file that can be laid over a part, [{file, kind: clip|still, seconds, of: this take|the style}].
+        pictures: every file that can be laid over a part, [{file, kind: clip|still, seconds, of: this take|the style,
+        fit?: {run?: [[share of the clip, year]], read?, at_s?, window?, cumulative?, layout?: screen|screen+cam},
+        fits?: [{insert, phrases: [[word]], fit}], looked?}]. fit decides which part of a clip shows and whether the speaker stays
+        over it. read: the years were read in its picture; looked: its picture was looked at for years. fits is there where several inserts of the style show one file: for each picture the insert it names holds,
+        else the one whose phrase its first words are, else fit. words[<part>].times: the times named there, [[second, sentence start, sentence end, first
+        year, last year]], 9999 is now. speaker: whether the speaker can stay over a clip.
         offers: pictures the storyboard could show and does not (src/rushes/storyboard/offers.py), [{id, of:
         style|folder, file, kind, part, n, word, from, hold, seconds, instead, set}]. set is what taking it sends to
         .../edits, empty where it has no part yet or no time to be seen; offers/<id> {left: true} leaves it out.
+        board.beats[].seen is what shows now: a clip the words placed starts where it fits them in the part as it is.
+        board.beats[].proposed: what was first proposed, where somebody chose pictures or a clip starts elsewhere now.
       parameters:
         - {$ref: "#/components/parameters/take"}
         - {$ref: "#/components/parameters/profile"}
@@ -1975,11 +1982,14 @@ paths:
       description: |
         In process, also while a run holds the take. Entries: beats/<id>/keep {keep}, beats/<id>/start {t0},
         beats/<id>/end {t1} (inside the part's own times), order/<id> {rank}, title (text, at most 120 characters),
-        beats/<id>/camera {camera: push-in|still}, beats/<id>/seen {seen: {kind, file, from, hold, start, more: [the
-        pictures after it]} or {kind: filmed}}, beats/<id>/type@<ms> {type: a change to the large words}, offers/<id> {left: true},
+        beats/<id>/camera {camera: push-in|still}, beats/<id>/seen {seen: {kind, file, from, hold, start, layout, insert, placed, more: [the
+        pictures after it]} or {kind: filmed}}, beats/<id>/fit {fit: {<file>: {seconds, fit, fits?}}, free?} (what decides which part of
+        each clip shows, as in pictures; only the server writes it; an empty fit: the style said something before and does not any more), beats/<id>/type@<ms> {type: a change to the large words}, offers/<id> {left: true},
         sound {music, place}, brief (text, at most 2000 characters), strategy/<decision> {choice, by: person|rushes} and
         storyboard/<profile> {rev}. A change is {entry, to} or {entry, drop: true}. An operation has set, or undo naming an earlier operation; redo is an undo of the
-        undo. Who and when are written by the server. A refused edit (400, message in plain words) leaves the log
+        undo. Who and when are written by the server, and so are two things an edit asks for besides itself: beats/<id>/fit of a
+        part it shortens, lengthens or lays clips on, or that another version of the storyboard shows, with seen.placed (words: the words chose the part of the clip, and from
+        is then worked out; hand: a person did. Leave it out when you send another from, and the server decides), and offers/<id> for a picture it took off. The answer has them. A refused edit (400, message in plain words) leaves the log
         unchanged. The edit is at most 64 KiB (413). With table=1 the body can hold up to 5 MiB including the new table.
         Send the table beside operations. It must match the file and checksum of a picture in this edit.
       parameters:
@@ -2375,7 +2385,7 @@ paths:
   /api/takes/{take}/edits/compare:
     get:
       tags: [serve]
-      summary: "What is different between two places in the history: {differences: [{entry, say, was, now}]}"
+      summary: "What somebody changed between two places in the history: {differences: [{entry, say, was, now}]}. What Rushes notes with a change by itself (beats/<id>/fit, who placed a clip, which picture was taken off, which storyboard the first edit was made on) is left out, and so is an edit of the storyboard that shows nothing else"
       parameters:
         - {$ref: "#/components/parameters/take"}
         - {name: a, in: query, required: true, schema: {type: string}, description: "a named version, a change, or `start`"}

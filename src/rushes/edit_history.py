@@ -10,15 +10,17 @@ rows, one for each decision, with what each needs.
 Invariants:
 - Undoing a change that a later one needs asks first. Test: tests/test_edit_history.py::test_undo_asks_when_a_later_change_needs_it
 - Two people at once: neither step is lost, and one undone twice is undone once. Test: tests/test_edit_history.py::test_two_people_at_once
+- Two versions differ only where somebody changed something, not in what Rushes notes with a change. Test: tests/test_clips_in_time.py::test_comparing_versions_names_only_what_somebody_changed
 - An undo while a run reads the edits is kept, and reaches edits.json afterwards. Test: tests/test_edit_history.py::test_undo_while_a_run_reads_the_edits
 """
 
 from __future__ import annotations
 
 import bisect
+import re
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 from uuid import uuid4
 
 from . import cut_spans, edit_log
@@ -30,6 +32,17 @@ START = "start"  # ``back`` to before the first change
 ACTIONS = ("undo", "redo", "back", "name", "forget")
 MOST_NAME = 80
 SAY_MOST = 160
+
+
+class Shows(Protocol):
+    """What a storyboard shows (``serve.storyboard.Showing``), for ``compare``."""
+
+    def state(self, entries: dict) -> dict | None:
+        """What one sees and hears with these edits: style -> its title and its parts in order, with their pictures. None:
+        there is no storyboard to ask, or not every one the edits were made on can be opened."""
+
+    def own_note(self, entry: str) -> bool:
+        """Whether an ``offers/<id>`` is the note of a picture somebody took off a part, which Rushes writes with that change."""
 
 
 def _usage(message: str, fix: str) -> RushesError:
@@ -55,6 +68,11 @@ def quiet(row: dict) -> bool:
 
 def _keys(row: dict) -> set[str]:
     return {c["entry"] for c in row.get("set", [])}
+
+
+def _changed(row: dict) -> set[str]:
+    """The entries a change is about, without those Rushes writes with it: two changes of one part do not meet there."""
+    return {k for k in _keys(row) if not edit_log.AUTOMATIC.fullmatch(k)}
 
 
 def latest(operations: list[dict]) -> tuple[str | None, str | None]:
@@ -135,11 +153,11 @@ def with_it(start: dict, operations: list[dict], op: str) -> dict[str, list[str]
         found = {}
         for r in operations:
             if r["op"] in chosen:
-                touched |= _keys(r)
+                touched |= _changed(r)
             elif r["op"] not in off and "set" in r:
                 if gone := [k for k in after["waiting"].get(r["op"], []) if r["op"] not in before["waiting"]]:
                     found[r["op"]] = [f"It needs {edit_log.plain(k)}, which this change made." for k in gone]
-                elif again := _again(_keys(r), touched):
+                elif again := _again(_changed(r), touched):
                     found[r["op"]] = [f"It changed {edit_log.plain(k)} again." for k in again]
         if not found:
             order = [r["op"] for r in operations]
@@ -314,26 +332,87 @@ def view(history: dict, names: dict[str, str] | None = None) -> dict:
     return {"changes": changes, "versions": versions, "undo": undo, "redo": redo, "total": len(operations)}
 
 
-def entries_at(history: dict, op: str | None) -> dict:
-    """The entries as they were at a named version or just after a change; None: now; ``start``: before everything."""
+def _until(history: dict, op: str | None) -> list[dict]:
+    """The rows up to a named version or a change, with it; None: all of them; ``start``: none."""
     operations = history["operations"]
     if op == START:
-        return dict(history["start"])
+        return []
     if op is not None:
         at = next((i for i, r in enumerate(operations) if r["op"] == op), None)
         if at is None:
             raise _usage("This version is not in the history.", "Reload the page.")
         operations = operations[: at + 1]
-    return edit_log.add_up(history["start"], operations)["entries"]
+    return operations
 
 
-def compare(history: dict, a: str | None, b: str | None) -> list[dict]:
-    """What is different in ``b`` against ``a``, each in plain words: ``{"entry", "say", "was", "now"}``."""
+def entries_at(history: dict, op: str | None) -> dict:
+    """The entries as they were at a named version or just after a change; None: now; ``start``: before everything."""
+    return edit_log.add_up(history["start"], _until(history, op))["entries"]
+
+
+def _pictures(value: dict, *without: str) -> list[dict]:
+    """The pictures of a ``beats/<id>/seen``, one after the other, without these fields."""
+    first = value["seen"]
+    return [{k: v for k, v in s.items() if k not in ("more", *without)} for s in (first, *first.get("more", []))]
+
+
+_SEEN_ON_THE_BOARD = re.compile(r"beats/[^/]+/(?:start|end|seen|camera|keep)|order/.+|title")
+
+
+def _with(entries: dict, key: str, other: dict) -> dict:
+    """``entries`` with this one as ``other`` has it, or without it."""
+    return {k: v for k, v in entries.items() if k != key} | ({key: other[key]} if key in other else {})
+
+
+def _same_to_see(key: str, was: dict, now_: dict, shows: Shows | None, states: tuple[dict | None, dict | None]) -> bool:
+    """Whether an entry that is not the same makes no difference anybody sees: both show the same, or neither
+    would show anything else with the entry of the other one (``states``: what they show). A clip the words placed starts
+    where they say now, whatever start is written down."""
+    if shows is not None and states[0] is not None and states[1] is not None:
+        return (
+            states[0] == states[1]
+            or shows.state(_with(was, key, now_)) == states[0]
+            and shows.state(_with(now_, key, was)) == states[1]
+        )
+    if not (key.endswith("/seen") and key in was and key in now_):
+        return False
+    # no storyboard to ask: only a note that is missing in one of the two says nothing
+    who = [(a.get("placed"), b.get("placed")) for a, b in zip(_pictures(was[key]), _pictures(now_[key]))]
+    known = all(a == b or None in (a, b) for a, b in who)
+    return known and _pictures(was[key], "placed") == _pictures(now_[key], "placed")
+
+
+def _chosen_boards(history: dict, op: str | None) -> set[str]:
+    """The ``storyboard/<style>`` entries that somebody changed up to this version, not only the first edit by its note."""
+    operations = _until(history, op)
+    off = _undone(operations)
+    said_ = {k for r in operations if "set" in r and r["op"] not in off and not quiet(r) for k in _keys(r)}
+    return {k for k in said_ | set(history["start"]) if k.startswith("storyboard/")}
+
+
+def compare(history: dict, a: str | None, b: str | None, shows: Shows | None = None) -> list[dict]:
+    """What is different in ``b`` against ``a``, each in plain words: ``{"entry", "say", "was", "now"}``. What Rushes notes
+    with a change, by itself, is no difference, and neither is an edit of the storyboard that shows nothing else (``shows``)."""
     was, now_ = entries_at(history, a), entries_at(history, b)
-    out = []
+    chosen = _chosen_boards(history, a) | _chosen_boards(history, b)
+    boards = {k: v for e in (now_, was) for k, v in e.items() if k.startswith("storyboard/")}  # which one each was made on
+    was_, new = boards | was, boards | now_
+    states = (shows.state(was_), shows.state(new)) if shows is not None else (None, None)
+    told, unseen = [], []
     for key in [*was, *(k for k in now_ if k not in was)]:
-        if key in was and key in now_ and was[key] == now_[key]:
+        both = key in was and key in now_
+        if edit_log.AUTOMATIC.fullmatch(key) or (both and was[key] == now_[key]):
             continue
+        if not both and key.startswith("storyboard/") and key not in chosen:
+            continue  # which storyboard the first edit was made on: nobody chose another one
+        if key.startswith("offers/") and shows is not None and shows.own_note(key):
+            continue
+        same = _SEEN_ON_THE_BOARD.fullmatch(key) and _same_to_see(key, was_, new, shows, states)
+        (unseen if same else told).append(key)
+    if unseen and states[0] != states[1] and not any(_SEEN_ON_THE_BOARD.fullmatch(k) for k in told):
+        told += unseen  # each of them alone changes nothing, all of them together do
+    out = []
+    for key in told:
         what = edit_log.plain(key)
         how = "only in the first" if key not in now_ else "only in the second" if key not in was else "different"
         out.append({"entry": key, "say": f"{what[0].upper()}{what[1:]}: {how}", "was": was.get(key), "now": now_.get(key)})

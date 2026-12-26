@@ -2,7 +2,7 @@
 // An edit is shown first and sent after; when the server refuses it, it is taken back and the page says why.
 import type { Client, EditSent } from './api';
 import { ApiError } from './api';
-import { addUp, undoes, type Change, type EditState, type Names, type Operation } from './editLog';
+import { addUp, undoes, type Change, type EditState, type Entries, type Names, type Operation } from './editLog';
 import type { NewTable } from './numbers';
 import * as sb from './storyboard';
 
@@ -55,10 +55,10 @@ export class BoardSession {
   readonly entries = $derived.by(() => {
     const d = this.draft;
     if (!d) return this.state.entries;
-    return { ...this.state.entries, [`beats/${d.id}/${d.side}`]: { [d.side === 'start' ? 't0' : 't1']: d.t } };
+    return this.with([{ entry: `beats/${d.id}/${d.side}`, to: { [d.side === 'start' ? 't0' : 't1']: d.t } }]).entries;
   });
-  readonly doc = $derived(this.answer?.state === 'ready' ? sb.pictured(this.answer.board, this.state.entries) : null);
-  readonly offers = $derived(sb.openOffers(this.answer?.offers ?? [], this.state.entries));
+  readonly doc = $derived(this.answer?.state === 'ready' ? sb.fitted(sb.pictured(this.answer.board, this.entries), this.answer.words, this.entries) : null);
+  readonly offers = $derived(sb.openOffers(this.answer?.offers ?? [], this.entries));
   readonly now: sb.Resolved | null = $derived(this.doc && this.answer ? sb.resolve(this.doc, this.answer.words, this.entries) : null);
   readonly beats = $derived(new Map(this.doc ? sb.beatsOf(this.doc).map((b) => [b.id, b]) : []));
   readonly names: Names = $derived(Object.fromEntries([...this.beats].map(([id, b]) => [id, sb.nameOf(b)])));
@@ -74,7 +74,7 @@ export class BoardSession {
     voice: (key) => this.client.light(this.take, key, 'voice24.wav'),
     music: (mood) => this.client.music(this.take, this.profile, mood),
     font: (pair, level) => this.client.typeFont(this.take, pair, level),
-    still: (key, at) => this.client.light(this.take, key, 'still.jpg', Math.round(at * 10) / 10),
+    still: (key, at) => this.client.light(this.take, key, 'still.jpg', at),
   };
 
   poster(id: string): string | null {
@@ -201,9 +201,22 @@ export class BoardSession {
     if (by) this.push({ undo: by.op });
   }
 
+  /** The entries after a change, and the change with what fits the clips over its parts to the words. */
+  private with(set: Change[]): { entries: Entries; set: Change[] } {
+    const add = (to: Entries, rows: Change[]) => {
+      const out = { ...to };
+      for (const c of rows) if ('to' in c) out[c.entry] = c.to; else delete out[c.entry];
+      return out;
+    };
+    const was = this.state.entries, a = this.answer, now = add(was, set);
+    const more = a?.state === 'ready' ? sb.follow(a.board, a.words, a.pictures ?? [], was, now) : [];
+    const own = new Set(more.map((c) => c.entry));
+    return { entries: add(now, more), set: [...set.filter((c) => !own.has(c.entry)), ...more] };
+  }
   private push({ table, ...what }: ({ say?: string; set: Change[]; needs?: string[] } | { undo: string }) & { table?: NewTable }): void {
     if (!this.answer || this.answer.state !== 'ready') return;
     this.refused = null;
+    if ('set' in what) what = { ...what, set: this.with(what.set).set };
     const row = (x: typeof what): Operation => ({ schema: 'rushes.edit_log/1', op: newId(), by: 'person', at: new Date().toISOString(), ...x });
     const rows = [row(what)];
     if (table) this.tables.set(rows[0], table);

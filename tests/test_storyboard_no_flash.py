@@ -158,9 +158,10 @@ def test_no_picture_runs_on_for_a_moment_only(tmp_path, seed):
             clips.append(clip(f"{name}.mp4", rnd.choice([2.0, 9.0])))
             inserts[name] = insert(f"{name}.*", phrase, seconds)
     look, doc = made(tmp_path, [" ".join(w) + " ." for w in words], inserts, clips)
-    length, beats = {c["name"]: c["duration"] for c in clips}, {b["id"]: b for b in doc["beats"]}
+    rows = {c["name"]: {"file": c["name"], "kind": "clip", "seconds": c["duration"]} for c in clips}
+    beats = {b["id"]: b for b in doc["beats"]}
     for r in rows_of(look, doc):
-        for pic, seen in zip(steer._laid(beats[r["id"]], r, length), bind._shown(beats[r["id"]])):
+        for pic, seen in zip(steer._laid(beats[r["id"]], r, rows, False), bind._shown(beats[r["id"]])):
             assert not (seen.get("runs_on") and "no time" in pic.get("note", "")), pic
     spans, odd = built(look, doc)
     assert broll.flashes(spans, FPS) == [] and not any("no time" in why for _, why in odd.values())

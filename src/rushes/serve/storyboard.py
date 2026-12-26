@@ -31,11 +31,12 @@ from pathlib import Path
 from typing import Any
 
 from .. import edit_log, hearing, origin, pages, procs
+from ..broll import INSERT_DEFAULTS
 from ..cache import atomic_write, read_text_shared, rush_hashes
 from ..contract import RushesError
 from ..decision_id import digest, rev_of
 from ..scenes.numbers import T
-from ..storyboard import approve, drawn, edits, films, large_type, numbers, offers, read, strategy
+from ..storyboard import approve, drawn, edits, films, in_time, large_type, numbers, offers, read, strategy
 from ..storyboard import pages as named
 from ..util import jsonable, log, now
 from . import guard
@@ -44,6 +45,7 @@ KEY = re.compile(r"[0-9a-f]{20}-r\d{1,4}")
 PART = re.compile(r"light/\d{3}\.(?:mp4|webm)|voice24\.wav|picture\.(?:png|jpe?g|webp)")
 REV = re.compile(r"[0-9a-f]{8}")
 STILL_WIDTH = 480
+YEARS = -1  # no piece of a clip is missing, only a look for a year counter in it
 KEEP_BOARDS = 40
 LIBRARY_MOST = 60  # clips of the style's folder
 OPS_MOST = 20
@@ -60,6 +62,7 @@ class Boards:
         self._docs: dict[str, tuple[tuple, dict, str]] = {}  # path -> (stat, document, rev)
         self._library: dict[tuple[str, str], dict[str, str]] = {}  # (take, profile) -> clip name -> light copy folder
         self._busy: set[tuple[str, str]] = set()
+        self._todo: dict[tuple[str, str], list[tuple[Path, set[int]]]] = {}
         self._tried: set[tuple] = set()  # files that were prepared, or could not be: not tried with every poll
         self._length: dict[tuple, float | None] = {}  # (path, size, time) -> seconds; None: it does not open
         self.films = films.Films()
@@ -111,17 +114,29 @@ class Boards:
                 p.unlink(missing_ok=True)
 
     def board(
-        self, run: Path, prof: str, entries: dict, rev: str | None = None, *, read_only: bool = False
+        self, run: Path, prof: str, entries: dict, rev: str | None = None, *, read_only: bool = False, take: Path | None = None
     ) -> tuple[dict, str, str] | None:
-        """(document, its rev, the newest rev): the version asked for, else the one the person works on, else the newest."""
+        """(document, its rev, the newest rev): the version asked for, else the one the person works on, else the newest.
+        ``take``: its clips are fitted to the words of their parts as they are now (``in_time.fitted``); who only reads the
+        words of a storyboard leaves it out."""
         new = self._doc(run / "work/storyboard/proposal.json") if read_only else self.newest(run)
         if new is None:
             return None
         want = rev or (entries.get(f"storyboard/{prof}") or {}).get("rev")
+        doc, shown = new
         if want and want != new[1] and REV.fullmatch(want):
             if got := self._doc(run / "work" / "storyboard" / "boards" / f"{want}.json"):
-                return edits.pictured(got[0], entries), want, new[1]
-        return edits.pictured(new[0], entries), new[1], new[1]
+                doc, shown = got[0], want
+        doc = edits.pictured(doc, entries)
+        if take is not None:
+            doc = in_time.fitted(doc, entries, self.said(take, doc, shown, self.files(take, prof)))
+        return doc, shown, new[1]
+
+    def runs_on(self, run: Path) -> bool:
+        """Whether a clip runs on into the next part (``run_on``) in one of the storyboards kept here."""
+        kept = [run / "work/storyboard/proposal.json", *(run / "work/storyboard/boards").glob("*.json")]
+        docs = (got[0] for p in kept if (got := self._doc(p)) is not None)
+        return any((b.get("seen") or {}).get("runs_on") for doc in docs for b in doc["beats"])
 
     # -- the material behind it
     def files(self, take: Path, prof: str) -> dict[str, dict]:
@@ -145,7 +160,30 @@ class Boards:
                 "fps": read.copy_fps(row["fps"]) if row.get("fps") else None, "voice": (folder / "voice24.wav").is_file(),
                 "light": [(folder / "light" / f"{k:03d}.json").is_file() for k in range(pieces)],
             }  # fmt: skip
+            if row.get("fps") and row["fps"] != out[name]["fps"]:
+                out[name]["source_fps"] = row["fps"]
+            if (run := in_time.kept_counter(folder)) is not None:
+                out[name] |= {"looked": True, **({"run": run} if run else {})}
         return out
+
+    def recall(self, take: Path, run: Path, prof: Any) -> None:
+        """Find the light copies of the style's clips that were made before this process started, by the hashes kept then."""
+        if prof is None:
+            return
+        spot, rushes = (str(take), prof.name), take / "_rushes"
+        known = self._library.get(spot, {})
+        there = {n: p for n, (p, whose) in self._there(take, run, prof).items() if whose == "the style" and n not in known}
+        if not there:
+            return
+        try:
+            kept = json.loads(read_text_shared(rushes / "hashes.json"))
+        except (OSError, ValueError):
+            return
+        for name, p in there.items():
+            hit = kept.get(str(p.resolve())) if isinstance(kept, dict) else None
+            st = p.stat()
+            if hit and hit.get("id") == [st.st_size, st.st_mtime_ns, st.st_ino]:
+                self._library.setdefault(spot, {})[name] = f"{hit['hash'][:20]}-r{read.RECIPE}"
 
     @staticmethod
     def words(take: Path, files: dict[str, dict]) -> dict[str, list[dict]]:
@@ -188,7 +226,8 @@ class Boards:
         return {n: (take / pages.FOLDER / n, "a page") for n in pages.shots(take)} | out
 
     def pictures(self, take: Path, run: Path, prof: Any, files: dict[str, dict]) -> list[dict]:
-        """Every picture there is, whether somebody looked at it yet or not: ``{file, kind, seconds, of}``."""
+        """Every picture there is, whether somebody looked at it yet or not: ``{file, kind, seconds, of}``, and as ``fit``
+        what decides which part of a clip shows and whether the speaker stays over it, if anything (``in_time.ways``)."""
         there = self._there(take, run, prof)
         out = [
             {"file": n, "kind": "still" if r["kind"] == "still" else "clip", "seconds": r["duration"], "of": "this take"}
@@ -203,6 +242,9 @@ class Boards:
             seconds = 0.0 if still else self._seconds(path)
             if seconds is not None:
                 out.append({"file": name, "kind": "still" if still else "clip", "seconds": seconds, "of": whose})
+        for row in out:
+            known = files.get(row["file"]) or {}
+            row |= in_time.ways(row["file"], prof, known.get("run")) | ({"looked": True} if known.get("looked") else {})
         return out
 
     def _seconds(self, path: Path) -> float | None:
@@ -217,22 +259,45 @@ class Boards:
                 self._length[key] = None
         return self._length[key]
 
-    def prepare(self, take: Path, run: Path, prof: Any, wanted: set[str], files: dict[str, dict]) -> None:
-        """Light copies of pictures the board shows or offers and nobody looked at yet, made once in the background."""
-        there = self._there(take, run, prof) if wanted - set(files) else {}
+    def prepare(
+        self, take: Path, run: Path, prof: Any, wanted: set[str], files: dict[str, dict], plays: dict[str, set[int]] | None = None
+    ) -> None:
+        """Light copies of pictures the board shows or offers and nobody looked at yet, made once in the background, and the
+        years in them read (``in_time.counter``).
+        ``plays``: file -> the half minutes of it that are shown; without it the first."""
+        missing: dict[str, set[int]] = {}
+        for n in wanted:
+            need, light = (plays or {}).get(n) or {0}, files.get(n, {}).get("light")
+            if n not in files:
+                missing[n] = need
+            elif light and (lacks := {k for k in need if k < len(light) and not light[k]}):
+                missing[n] = lacks
+            elif files[n].get("kind") == "video" and not files[n].get("looked"):
+                missing[n] = {YEARS}
+        there = self._there(take, run, prof) if missing else {}
         spot = (str(take), prof.name if prof is not None else "")
         with self._lock:
-            todo = [there[n][0] for n in sorted(wanted - set(files)) if n in there]
-            todo = [p for p in todo if (spot, _ident(p)) not in self._tried]
-            if not todo or spot in self._busy:
+            todo = [(there[n][0], ks) for n, ks in sorted(missing.items()) if n in there]
+            todo = [(p, left) for p, ks in todo if (left := {k for k in ks if (spot, _ident(p), k) not in self._tried})]
+            if not todo:
+                return
+            self._tried |= {(spot, _ident(p), k) for p, ks in todo for k in ks}
+            row = self._todo.setdefault(spot, [])
+            row += todo
+            row.sort(key=lambda t: t[1] == {YEARS})  # a picture that cannot be shown yet comes before the years in one that can
+            if spot in self._busy:
                 return
             self._busy.add(spot)
-            self._tried |= {(spot, _ident(p)) for p in todo}
-        threading.Thread(target=self._prepare, args=(take, spot, todo), daemon=True).start()
+        threading.Thread(target=self._prepare, args=(take, spot), daemon=True).start()
 
-    def _prepare(self, take: Path, spot: tuple[str, str], todo: list[Path]) -> None:
+    def _prepare(self, take: Path, spot: tuple[str, str]) -> None:
         rushes = take / "_rushes"
-        for p in todo:
+        while True:
+            with self._lock:
+                if not self._todo.get(spot):
+                    self._busy.discard(spot)
+                    return
+                p, wanted = self._todo[spot].pop(0)
             try:
                 if p.parent == take / pages.FOLDER:
                     shot = pages.shot_of(p)
@@ -254,12 +319,14 @@ class Boards:
                 else:
                     row = read.look_at_file(p, take, rushes / "hashes.json", rushes / read.LOOK_DIR)
                 if row["kind"] == "video":
-                    read.light_copy(row, read.pieces_of(row)[0], 2)  # a clip plays its first half minute at most
+                    pieces = read.pieces_of(row)
+                    for k in sorted(k for k in wanted if 0 <= k < len(pieces)):
+                        read.light_copy(row, pieces[k], 2)
+                    in_time.counter(p, Path(row["dir"]), float(row["duration"]))  # does it run through years?
                 if p.parent != take and row["kind"] in ("video", "still"):
                     self._library.setdefault(spot, {})[p.name] = Path(row["dir"]).name
             except Exception as e:  # noqa: BLE001 - the page shows the still and says that the picture is on its way
                 log(f"storyboard: {p.name} could not be prepared ({type(e).__name__}: {e})")
-        self._busy.discard(spot)
 
 
 def _ident(path: Path) -> tuple:
@@ -295,11 +362,12 @@ def view(
         there = (run / "work" / "storyboard" / "proposal.json").is_file()
         problem = "This storyboard was made by another version of Rushes and cannot be opened here." if there else ""
         return {"state": "none", "stamp": "", "making": making, "problem": problem}
+    p = _profile(prof, dirs)
+    boards.recall(take, run, p)
     files = boards.files(take, prof)
     painted = boards.films.done
     tables = numbers.stamp(take)
     measured = boards.edges_ident(take, new[0], files)
-    p = _profile(prof, dirs)
     have = boards.pictures(take, run, p, files)
     style = rev_of(jsonable([have, p.section("broll") if p is not None else None]))  # what can be offered
     now_ = rev_of([new[1], rev, _log_stamp(take, run), files, painted, measured, style, tables])
@@ -308,11 +376,16 @@ def view(
     history = edit_log.load(take) if (take / edit_log.LOG).exists() or (take / "edits.json").exists() else {}
     history = history or {"start": {}, "operations": []}
     entries = edit_log.add_up(**history)["entries"]
-    doc, shown, newest = boards.board(run, prof, entries, rev)  # type: ignore[misc]
+    doc, shown, newest = boards.board(run, prof, entries, rev, take=take)  # type: ignore[misc]
     said = boards.said(take, doc, shown, files)
     offered = offers.find(doc, entries, said, p, have)
-    laid = {s["file"] for b in doc["beats"] for s in _shown(b["seen"]) if s.get("file")}
-    boards.prepare(take, run, p, laid | {o["file"] for o in offered}, files)
+    plays: dict[str, set[int]] = {}
+    for s in [*(s for b in doc["beats"] for s in _shown(b["seen"]) if s.get("file")), *offered]:
+        a = float(s.get("from") or 0.0)
+        plays.setdefault(s["file"], set()).update(
+            range(int(a // read.PIECE_S), int((a + float(s.get("hold") or 0.0)) // read.PIECE_S) + 1)
+        )
+    boards.prepare(take, run, p, set(plays), files, plays)
     large, said = boards.large.view(take, run, p, doc, said, entries, files)
     captions = _captions_on(prof, dirs)
     why: dict[str, str] = {}
@@ -332,16 +405,28 @@ def view(
         "numbers": {"tables": numbers.tables(take), "parts": numbers.view(doc, entries, why, take)},
         "files": files,
         "pictures": have,
+        "speaker": speaker_over(run, p),
         "offers": offered,
         "pages": {
             "offers": named.suggest(doc, entries, said, p, take),
             "can": pages.reachable(),
-            "shots": {n: {k: x[k] for k in SHOT} for n, x in pages.shots(take).items() if n in laid},
+            "shots": {n: {k: x[k] for k in SHOT} for n, x in pages.shots(take).items() if n in plays},
         },
         "log": history,
         "approval": approve.state(run, doc, entries, said),
         "strategy": strategy.view(doc, said, history, p),
     }
+
+
+def speaker_over(run: Path, prof: Any) -> bool:
+    """Whether the speaker can stay over a clip in this video: the style puts them there, and no second camera already
+    shows them all the time (then a clip has no say in it)."""
+    if prof is None or not prof.get("camoverlay.enabled", False):
+        return False
+    try:
+        return not json.loads(read_text_shared(run / "work" / "ingest.json")).get("cam")
+    except (OSError, ValueError, AttributeError):
+        return True
 
 
 def _tall(doc: dict, files: dict[str, dict]) -> bool:
@@ -387,25 +472,125 @@ def playable(boards: Boards, take: Path, run: Path, prof: str) -> Any:
     """The check of a step in the history: whatever it takes back, the storyboard can still be played."""
 
     def check(state: dict, history: dict) -> None:
-        if (got := boards.board(run, prof, state["entries"])) is not None:
+        if (got := boards.board(run, prof, state["entries"], take=take)) is not None:
             doc, rev, _ = got
             edits.check_result(doc, boards.said(take, doc, rev, boards.files(take, prof)), state["entries"])
 
     return check
 
 
+def _styles(entries: dict) -> list[str]:
+    return [k.partition("/")[2] for k in sorted(entries) if k.startswith("storyboard/")]
+
+
+def _seen_now(beat: dict, prof: Any) -> Any:
+    """The pictures over a part, without who placed them and why, and with what the style says about the speaker where nobody
+    decided it; else what the part shows instead, as a shot that is needed."""
+    seen, rows = beat.get("seen") or {"kind": "speaker"}, offers.pictures(beat)
+    for s in rows if prof is not None else []:
+        fit = in_time.facts(s["file"], prof, None, (s.get("start") or {}).get("word", ""), s.get("insert", ""))
+        s["layout"] = s.get("layout") or fit.get("layout") or INSERT_DEFAULTS["layout"]
+    return [{k: v for k, v in s.items() if k not in ("placed", "why", "shows")} for s in rows] or {
+        k: seen.get(k) for k in ("kind", "say", "shot", "start")
+    }
+
+
+class _Once(Boards):
+    """The boards of one answer: what is known of the files is read once."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._read: dict[tuple[Path, str], dict[str, dict]] = {}
+
+    def files(self, take: Path, prof: str) -> dict[str, dict]:
+        if (take, prof) not in self._read:
+            self._read[take, prof] = super().files(take, prof)
+        return self._read[take, prof]
+
+
+class Showing:
+    """What the storyboards of a take show with other edits, for ``edit_history.compare``."""
+
+    def __init__(self, take: Path, history: dict, dirs: list[str]):
+        self.take, self.history, self.dirs, self.boards = take, history, dirs, _Once()
+        self._profiles: dict[str, Any] = {}
+        self._notes: set[str] | None = None
+
+    def _docs(self, entries: dict) -> Iterator[tuple[str, dict, str]]:
+        for prof in _styles(entries):
+            run = self.take / "_rushes" / prof
+            if guard.safe_name(prof) and (got := self.boards.board(run, prof, entries, read_only=True, take=self.take)):
+                yield prof, got[0], got[1]
+
+    def state(self, entries: dict) -> dict | None:
+        """Style -> its title, its parts in order, each with what plays of it, its camera and what it shows, and the same of
+        the parts that are left out. None where one of the storyboards the edits were made on cannot be opened: then nothing
+        can be said."""
+        out = {}
+        for prof, doc, rev in self._docs(entries):
+            said = self.boards.said(self.take, doc, rev, self.boards.files(self.take, prof))
+            beats, now_ = {b["id"]: b for b in [*doc["beats"], *doc["left_out"]]}, edits.resolve(doc, said, entries)
+            if prof not in self._profiles:
+                self._profiles[prof] = _profile(prof, self.dirs)
+            rows = [
+                [r["id"], r["t0"], r["t1"], r.get("camera") or (beats[r["id"]].get("camera") or {}).get("kind"),
+                 _seen_now(beats[r["id"]], self._profiles[prof])]
+                for r in now_["parts"]
+            ]  # fmt: skip
+            keep = {r["id"] for r in now_["parts"] if r["keep"]}
+            out[prof] = [now_["title"], [r for r in rows if r[0] in keep], sorted(r for r in rows if r[0] not in keep)]
+        return out if out and len(out) == len(_styles(entries)) else None
+
+    def own_note(self, entry: str) -> bool:
+        """Whether this is what Rushes writes when somebody takes a picture off a part (``offers.taken_off``)."""
+        if self._notes is None:
+            rows = [c for r in self.history["operations"] for c in r.get("set", [])]
+            laid = [c["to"]["seen"] for c in rows if c["entry"].endswith("/seen") and c.get("to")]
+            parts, files = set(), {s["file"] for x in laid for s in offers.pictures({"seen": x})}
+            for change in [c for c in rows if c["entry"].startswith("storyboard/") and c.get("to")]:
+                for _, doc, _ in self._docs({change["entry"]: change["to"]}):
+                    both = [*doc["beats"], *doc["left_out"]]
+                    parts |= {b["id"] for b in both}
+                    files |= {s["file"] for b in both for s in offers.pictures(b)}
+            self._notes = {offers.off_entry(f, part) for f in files for part in parts}
+        return entry in self._notes
+
+
+def _and_so(doc: dict, history: dict, row: dict, said: dict[str, dict], clips: dict[str, dict] | None) -> list[dict]:
+    """What an edit writes down besides itself: what fits the clips of a part it shortens or lays pictures on to the words
+    again (``in_time.follow``), and a picture it takes off is remembered (``offers.taken_off``)."""
+    n = history["operations"].index(row)
+    was, now_ = (edit_log.add_up(history["start"], history["operations"][:k])["entries"] for k in (n, n + 1))
+    more = in_time.follow(doc, was, now_, said, lambda: clips, believe=True) if clips is not None else []
+    left = {"left": True}
+    return [*more, *({"entry": e, "to": left} for e in offers.taken_off(doc, was, now_))]
+
+
 def edit(
     boards: Boards, take: Path, run: Path, prof: str, body: dict, dirs: list[str] | None = None, profile: Any = None
 ) -> dict:
-    """Append the page's operations, all or none. The answer holds every operation the page does not know yet."""
+    """Append the page's operations, all or none. The answer holds every operation the page does not know yet. ``dirs``: where
+    profiles are; without them the clips were fitted to the words before (``steer.change``)."""
     given, seen = body.get("operations"), body.get("seen", 0)
     if not isinstance(given, list) or not 1 <= len(given) <= OPS_MOST or not isinstance(seen, int) or seen < 0:
         raise RushesError("usage", "send one or more edits", fix='{"operations": [{"op": "id", "set": [...]}], "seen": 0}')
     rows = [_operation(x) for x in given]
+    if dirs is not None:
+        _only_ours(rows)
+    # which parts play and in what order says something about a clip only where one runs on into the next part
+    about = re.compile(
+        r"beats/[^/]+/(?:start|end|seen)|storyboard/.+" + (r"|beats/[^/]+/keep|order/.+" if boards.runs_on(run) else "")
+    )
+    touch = [r for r in rows if any(about.fullmatch(str(c.get("entry"))) for c in r.get("set") or [] if isinstance(c, dict))]
+    clips: dict[str, dict] | None = None
+    if touch and dirs is not None:  # before the log is locked: looking for the style's clips reads the log as well
+        p = _profile(prof, dirs)
+        boards.recall(take, run, p)
+        clips = {r["file"]: r for r in boards.pictures(take, run, p, boards.files(take, prof))}
 
     def check(state: dict, history: dict) -> None:
         entries = state["entries"]
-        got = boards.board(run, prof, entries)
+        got = boards.board(run, prof, entries, take=take)
         if got is None:
             raise RushesError("usage", "There is no storyboard here yet.", fix="Make the storyboard first.")
         doc, rev, _ = got
@@ -422,6 +607,10 @@ def edit(
                 want = (change.get("to") or {}).get("rev") if change["entry"].startswith("storyboard/") else None
                 if want and not (REV.fullmatch(want) and (run / "work/storyboard/boards" / f"{want}.json").is_file()):
                     raise RushesError("usage", "This version of the storyboard is not kept any more.", fix="Reload the page.")
+        for row in touch:
+            more = {c["entry"]: c for c in _and_so(doc, history, row, said, clips)}
+            row["set"] = [*(c for c in row["set"] if c["entry"] not in more), *more.values()]
+        entries = edit_log.add_up(**history)["entries"] if touch else entries
         edits.check_result(doc, said, entries)
 
         changed = {c["entry"] for row in rows for c in row.get("set", []) if c["entry"].startswith("scenes/") and "to" in c}
@@ -504,6 +693,16 @@ def try_numbers(take: Path, run: Path, prof: str, body: dict, dirs: list[str]) -
         return out | {"tables": numbers.tables(take)}
 
 
+def _only_ours(rows: list[dict]) -> None:
+    """What fits the clips of a part to its words is worked out here: a page's own idea of it is left out."""
+    ours = lambda c: isinstance(c, dict) and edit_log.AUTOMATIC.fullmatch(str(c.get("entry")))  # noqa: E731
+    for row in rows:
+        if isinstance(row.get("set"), list) and any(map(ours, row["set"])):
+            row["set"] = [c for c in row["set"] if not ours(c)]
+            if not row["set"]:
+                raise RushesError("usage", "This change does not belong to the storyboard.", fix="Nothing was changed.")
+
+
 def _operation(x: Any) -> dict:
     """What the page sent, with who and when from here."""
     if not isinstance(x, dict) or set(x) - {"op", "say", "set", "needs", "undo"} or not NAME.fullmatch(str(x.get("op", ""))):
@@ -567,22 +766,32 @@ def _open(doc: dict, size: tuple[int, int]) -> dict:
 
 # --------------------------------------------------------------------------------------------------------------- media
 def still(take: Path, key: str, at: float) -> bytes:
-    """A small JPEG of a recording at ``at`` seconds, from its light copy (or the picture file itself), kept beside it."""
+    """A small JPEG of a recording at ``at`` seconds, from its light copy unless the copy skips frames."""
     rel = f"_rushes/{read.LOOK_DIR}/{key}"
-    at = round(at, 1)
-    dst = take / rel / "stills" / f"at-{round(at * 1000):09d}.jpg"
+    with os.fdopen(guard.open_beneath(take, f"{rel}/file.json"), "rb") as f:  # Refused: no such folder, or a link
+        row = json.loads(f.read(1 << 20))
+    n = frame = 0
+    original = row["kind"] == "still"
+    rate = 1.0
+    if not original:
+        if not row.get("fps"):
+            raise guard.Refused(key)
+        rate = row["fps"]
+        original = rate != read.copy_fps(rate)
+        if not original:
+            n = min(int(at // read.PIECE_S), len(read.pieces_of(row)) - 1)
+        frame = int((at - n * read.PIECE_S) * rate + 1e-6)
+    dst = take / rel / "stills" / f"frame-{n}-{frame}.jpg"
     try:
         with os.fdopen(guard.open_beneath(take, f"{rel}/stills/{dst.name}"), "rb") as f:
             return f.read(4 << 20)
     except guard.Refused:
         pass
-    with os.fdopen(guard.open_beneath(take, f"{rel}/file.json"), "rb") as f:  # Refused: no such folder, or a link
-        row = json.loads(f.read(1 << 20))
     guard.confine(take, rel)
     crop = ""
-    if row["kind"] == "still":
+    if original:
         src = None if row.get("page") else next((p for p in read.material(take) if p.name == row["name"]), None)
-        if src is None:
+        if src is None and row["kind"] == "still":
             src = pages.file_of(take, row["name"])
             if src is None or not (shot := pages.shot_of(src)):
                 raise guard.Refused(key)
@@ -590,11 +799,11 @@ def still(take: Path, key: str, at: float) -> bytes:
             crop = f"crop={right - x}:{bottom - y}:{x}:{y}:exact=1,"
         if src is None or src.is_symlink():
             raise guard.Refused(key)
-        cmd = ["-i", str(src)]
     else:
-        n = int(at // read.PIECE_S)
         os.close(guard.open_beneath(take, f"{rel}/light/{n:03d}.mp4"))
-        cmd = ["-ss", f"{at - n * read.PIECE_S:.3f}", "-i", str(take / rel / "light" / f"{n:03d}.mp4")]
+        src = take / rel / "light" / f"{n:03d}.mp4"
+    seek = ["-ss", f"{frame / rate:.6f}"] if frame else []
+    cmd = [*seek, "-i", str(src)]
     dst.parent.mkdir(exist_ok=True)
     with atomic_write(dst) as tmp:
         scale = f"{crop}scale={STILL_WIDTH}:{STILL_WIDTH}:force_original_aspect_ratio=decrease"

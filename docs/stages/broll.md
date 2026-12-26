@@ -118,17 +118,30 @@ footage shown `screen+cam` and labelled `generated`; with no provider that can m
    `info.broll_flash_frames` lists zero-based master indices including the intro.
    A storyboard never proposes such a gap (`src/rushes/storyboard/run_on.py`): the first clip runs on until the second
    one comes, also over the start of the next part. (Where only a moment of that part would be left, less than
-   0.5 s, the second clip starts with the part instead.) Where its file is too short for that, or a shot still to be filmed or a very short part lies between, the second clip is left out. The part
+   0.5 s, the second clip starts with the part instead.) A clip whose years follow the words starts earlier in its
+   file when it runs on, so it still ends with the year that is meant, and in the next part it goes on where it was. Where its file is too short for that, or a shot still to be filmed or a very short part lies between, the second clip is left out. The part
    says which of the two happened, and why. Pictures chosen by hand on the storyboard page run up to each other the
    same way, on the page and in the video, but where the file is too short, the second one starts earlier and is not left out.
 
 6. **Window.** Each kept span picks the part of the clip that matches what is said, in this order:
    - `at_s`: a clip-time hint in the insert; the window starts there.
-   - `years = [first, last]`: the years the clip runs through (the GISTEMP map: `[1880, 2023]`). The latest year or
-     decade spoken in the span ("2023", "the 1950s") sets where the window ends (`clip_f1`); with two years spoken
-     ("from 1880 to 1950"), the earlier one is where it starts at the latest. An early year bounds the window: the
-     clip plays up to it and then holds (or slows), never past it. Only a bare four-digit word counts ("2,000" and
-     "2.5" do not).
+   - `years = [first, last]`: the years the clip runs through (the GISTEMP map: `[1880, 2023]`). The latest
+     time spoken in the span, or else in the same sentence, sets where the window ends (`clip_f1`): a year ("2023",
+     "nineteen fifty"), a decade ("the 1950s"), a century ("the 20th century"), a time counted back ("forty years ago"),
+     or the clip's end for words about now ("today", "this decade", "in recent years"). "Since 1950" and "from 1950 on"
+     run to the clip's end too, and so does a year later than the clip's last ("by 2100"). "After 1950" shows the thirty
+     years that came next. With two years
+     spoken ("from 1880 to 1950"), it starts no earlier than the first. An early year bounds the window: the
+     clip plays up to it and then holds (or slows), never past it.
+   - Words that are not clear choose nothing, and the clip plays as if no time were named: a number of things ("2000
+     people", but "in 2012 people noticed" is a year), an age ("in her early thirties"), and "now", "today" or "so far"
+     about the video ("now you see how", "I uploaded this today"). A year something is compared with does not count
+     either: "warmer today than in 1950" is about now. The words are read in English (`rushes.clip_time`)
+     and by rules, so a sentence can be missed; `at_s` and `window` in the insert, or **Earlier part** and **Later part** on
+     the storyboard, settle it by hand.
+   - A year that is named comes before words about now: "in 1950 there was more ice than today" shows 1950. So does "in
+     1950 it was cool. Today it is hot." for a clip that shows during both sentences. Both count where they are joined
+     ("from 1950 to today", "between 1950 and now") or set against each other ("in 1950 it was cool, but now it is hot").
    - `window = "end"`, or `"auto"` with `cumulative = true` (an animation that builds up, such as a map of warming
      over time): the window ends at the clip's end, where the data is latest.
    - Otherwise the clip plays from its `playback` position.
@@ -136,6 +149,37 @@ footage shown `screen+cam` and labelled `generated`; with no provider that can m
    A window shorter than the span holds its last frame (`overrun = "hold"`), slows down to fill the span
    (`"slow"`, never below half speed, then holds) or loops (`"loop"`). The span records `window`
    (`mode`, `clip_f0`, `speed`, `reason`), and its reason ends with the window choice.
+
+### With an approved storyboard
+
+An approved storyboard says where each picture shows, for how long and which part of the clip. A clip that an insert
+names (its `file` matches) keeps the insert's other settings: `layout`, `transition_s`, `min_s`, `kind`, `focus` and
+`screen`. Whether the speaker stays over a clip can be changed on the storyboard, and that comes before the insert.
+Every other clip is shown `screen+cam`, unless you hide the speaker on the storyboard. A new storyboard notes the `layout` when it is made. When several inserts show one file, each picture follows the insert it was chosen
+by, or else the one whose phrase is said there. When two inserts have a phrase on the same word, the storyboard shows the
+first by name and offers the other in its place.
+
+A clip with `min_s` that would be too short after its own word comes in on an earlier word. It leaves the picture before it
+that one's own `min_s`, or else `broll.min_on_screen_s`, and `min_s` never asks for more than the clip's own length. Where
+there is no room it shows for as long as there is.
+
+The storyboard reads the words the same way. Without `at_s` or `window = "start"`, its part of a clip ends at the last year that is meant and is as long as the
+clip shows, so it can start before the first of two years, and a year right at the start of the clip is followed by later
+ones. It knows the years a clip runs through from the
+insert (`years`), from a year counter in the picture (this needs the `ocr` extra or Tesseract) or from the file name
+("warming_1880-2023.mp4"). It chooses the part again when you shorten or lengthen a part of the video, or add, move or
+remove a picture beside the clip. A part of a clip you chose by hand stays, unless it is the one the words had chosen, or the
+clip's start where they choose none.
+
+Rushes reads the counter in a clip once: when it makes the storyboard, or when the storyboard page shows or offers the clip.
+Until then a clip you add starts at its beginning. **It does not follow the words by itself when its years become known**, so
+nothing you approved changes without you, and it can stay at its beginning after later changes too. The storyboard then
+names the years it shows. If they do not fit, remove the clip and add it again, or choose **Later part**. When you work with
+commands only, no page reads the counter: set `years` in the insert, or give the start (`from`) with the change.
+
+When you take `years` (or `at_s`, `window`, `cumulative`) out of an insert, they no longer count from the next change of a
+part on: the clip then starts where the last change of its pictures, or else the storyboard, had laid it. Years from its
+file name or from the counter in its picture still count. Until you change the part, it stays as it is.
 
 Ids are R2 decision ids, `broll:<hash>`, hashed over the insert name and the take time of the anchor word (key
 `[insert, ms]`). The length and window choices never change the id, so a veto still finds its span after either

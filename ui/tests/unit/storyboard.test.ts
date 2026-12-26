@@ -1,3 +1,7 @@
+import { render } from '@testing-library/svelte';
+import BeatPictures from '../../src/components/BeatPictures.svelte';
+import { Client } from '../../src/lib/api';
+import { BoardSession } from '../../src/lib/boardSession.svelte';
 import { describe, expect, it } from 'vitest';
 import { boardDuration, soundPieces } from '../../src/lib/boardPlayer';
 import { addUp, type Operation } from '../../src/lib/editLog';
@@ -67,6 +71,41 @@ describe('playing', () => {
     expect(kinds(near)).toContain('harbour.mov');
     const short = lay({ from: files['low-water.mp4'].duration - 0.6 }, 0.5); // its file ends: the next one starts early
     expect(short.filter((r) => r[0] === 'low-water.mp4').at(-1)![2]).toBeCloseTo(0.6, 1);
+  });
+  it('keeps the spoken year on the page and in playback when Shorter leaves half a second', () => {
+    const map: sb.PictureFile = { file: 'map.mp4', kind: 'clip', seconds: 20, of: 'the style', fit: { run: [[0, 1880], [1, 2023]] } };
+    const said: sb.Said = { ...words[A], times: [[2.4, 2, 5.5, 1950, 1950]] };
+    const first: sb.Seen = { kind: 'clip', file: map.file, from: 7.8, hold: 2, placed: 'words', start: { word: 'boat', t: 2.4 } };
+    const boat: sb.Seen = { kind: 'clip', file: 'low-water.mp4', from: 0, hold: 1, start: { word: 'for', t: 4.4 } };
+    const b = sb.pictured(board, sb.lay(A, [first, boat])).beats[0], p = sb.resolve(board, words, {}).parts.find((part) => part.id === A)!;
+    const less = sb.holdPicture(b, p, [map], 0, -0.5)!;
+    const doc = sb.pictured(board, sb.lay(A, sb.inTime(b, p, said, [map], less, 0, 0)));
+    const row = sb.laidOver(doc.beats[0], p)[0];
+    const page = sb.partShown(row, [map], 30)!;
+    const all = { ...files, [map.file]: { ...files['low-water.mp4'], duration: 20 } };
+    const shots = sb.playBoard(doc, sb.resolve(doc, words, {}), { files: all, captions: {} }, media).shots;
+    const shot = shots.find((s) => s.picture.source === map.file)!;
+    expect(shot.picture.from! + shot.dur).toBeCloseTo(9.8, 2);
+    expect(row.end - row.at).toBeCloseTo(shot.dur);
+    expect(page.first).toBe(shot.picture.from);
+    expect(page.years![1]).toBe(1950);
+  });
+  it.each([10, 24, 25, 30, 60])('asks for the centre of the last frame at %i fps', (fps) => {
+    const seen: sb.Seen = { kind: 'clip', file: 'map.mp4', from: 6, hold: 4 };
+    const map: sb.PictureFile = { file: 'map.mp4', kind: 'clip', seconds: 10, of: 'the style', fit: { run: [[0, 1900], [1, 1999]] } };
+    const b = new BoardSession(new Client({ base: location.href }), 'take', 'profile');
+    const doc = structuredClone(board);
+    doc.beats[0].at.t1 = 6;
+    doc.beats[0].seen = { ...seen, otherwise: { kind: 'speaker' } };
+    b.answer = {
+      state: 'ready', board: doc, words: {}, log: { start: {}, operations: [] }, pictures: [map],
+      files: { ...files, [map.file]: { ...files['low-water.mp4'], duration: 10, fps: Math.min(30, fps), source_fps: fps } },
+    } as unknown as sb.BoardAnswer;
+    const view = render(BeatPictures, { b, id: A });
+    const asked = (alt: string) => Number(new URL((view.getByAltText(alt) as HTMLImageElement).src).searchParams.get('at'));
+    expect(asked('First picture, 1960')).toBe(6);
+    expect(asked('Last picture, 1999')).toBe(10 - 0.5 / fps);
+    view.unmount();
   });
   it('lays a missing shot over the speaker, who stays visible', () => {
     const { got } = play();
@@ -237,6 +276,24 @@ describe('the pictures of a part', () => {
     expect(got).toHaveLength(2);
     expect(sb.inPart(p, got[1].start!.t)).toBeGreaterThanOrEqual(1);
     expect(sb.addPicture(at([pic('m.png', 'one', starts[0], 60)]).b, p, data.words[id], files[1])).toBeNull();
+  });
+  it('answers for each picture on its own where two inserts of the style show one file', () => {
+    const say = (k: number) => data.words[id].words[k][0].toLowerCase().replace(/[^a-z']/g, '');
+    const run: [number, number][] = [[0, 1900], [1, 2000]];
+    const map: sb.PictureFile = { file: 'm.mp4', kind: 'clip', seconds: 20, of: 'the style', fit: { layout: 'screen' }, fits: [
+      { insert: 'alone', phrases: [['nobody']], fit: { layout: 'screen' } }, { insert: 'both', phrases: [[say(3), say(4)]], fit: { layout: 'screen+cam', run, window: 'end' } }] };
+    const { b, p } = at([pic('m.mp4', 'one', starts[0], 0.6), { ...pic('m.mp4', 'x', starts[3], 0.6), insert: 'both' }]);
+    const shown = sb.laidOver(b, p);
+    expect(shown.map((x) => sb.speakerStays(x.seen, [map]))).toEqual([false, true]);
+    expect(shown.map((x) => sb.partShown(x, [map])!.years)).toEqual([null, [1900, 1903]]);
+    // added by hand over the words of the second: it is that one, and starts where that one says
+    const one = at([pic('a.mp4', 'one', starts[0], 1)]);
+    const said = { ...data.words[id], words: data.words[id].words.filter((w: [string, number, number]) => w[1] <= starts[0] || w[1] >= starts[3]) };
+    const rows = sb.addPicture(one.b, one.p, said, map)!;
+    expect(rows[1].insert).toBe('both');
+    const got = sb.inTime(one.b, one.p, said, [map], rows, 1);
+    expect(got[1].from! + got[1].hold!).toBeCloseTo(20, 1);
+    expect(sb.swapPicture(at([pic('a.mp4', 'x', starts[3], 1)]).b, one.p, 0, map, data.words[id])[0].insert).toBe('both');
   });
   it('taking the last one away shows what was filmed', () => {
     expect(sb.lay(id, [])).toEqual({ [`beats/${id}/seen`]: { seen: { kind: 'filmed' } } });

@@ -5,6 +5,7 @@ import type { PlacedBlock, TypeBlock, TypeStyle } from './boardType';
 import type { Card, Join, PlayBoard, Shot, Source } from './boardPlayer';
 import type { NumbersAnswer } from './numbers';
 import type { Score } from './scenePlayer';
+import { fit, fitOf, heard as named, insertSaid, yearAt, type ClipFit, type InsertFit, type Layout, type Mark, type Run } from './clipTime';
 import { undoes, type Change, type Entries, type Operation } from './editLog';
 
 export interface At { file: string; t0: number; t1: number; words?: string[]; end?: string[] }
@@ -12,6 +13,12 @@ export interface Seen {
   kind: 'speaker' | 'scene' | 'sound' | 'clip' | 'still' | 'screen' | 'missing';
   file?: string; from?: number; hold?: number; shows?: string; say?: string; why?: string; shot?: number;
   start?: { word: string; t: number };
+  /** Whether the speaker stays over it, where somebody or the style decided it. */
+  layout?: Layout;
+  /** The entry of the style it was chosen by. */
+  insert?: string;
+  /** Who chose the part of the clip that shows, where an edit laid it there: the words over it, or a person. */
+  placed?: 'words' | 'hand';
   more?: Seen[]; otherwise?: Seen; until_then?: Seen; then?: string[];
   /** The picture of the part before goes on here, until the next one comes (src/rushes/storyboard/run_on.py). */
   runs_on?: boolean;
@@ -20,7 +27,7 @@ export interface BeatCard { kind: 'title-card' | 'end-card' | 'callout'; text: s
 export interface Beat {
   id: string; keep: boolean; at: At; rank: number; why: string;
   heard: { text: string; trims: [number, number][] };
-  title?: string; seen?: Seen; next?: { join: string; why?: string; hide?: boolean } | null;
+  title?: string; seen?: Seen; /** What Rushes proposed, where somebody chose other pictures. */ proposed?: Seen; next?: { join: string; why?: string; hide?: boolean } | null;
   cards?: BeatCard[]; camera?: { kind: string } | null; from?: string; open?: string[];
 }
 export interface BoardDoc {
@@ -35,9 +42,9 @@ export interface BoardDoc {
   thumbnail?: { file: string; time: number; idea: string } | null;
 }
 export type NoEdge = 'runs_on' | 'unfinished' | 'source_ends';
-export interface Said { words: [string, number, number][]; before: number | null; after: number | null; /** Word edges without a clean start or end, and why. */ no_start?: [number, NoEdge][]; no_end?: [number, NoEdge][]; /** Its words set as large type, where the profile does that. */ type?: TypeBlock[] }
+export interface Said { words: [string, number, number][]; before: number | null; after: number | null; /** Word edges without a clean start or end, and why. */ no_start?: [number, NoEdge][]; no_end?: [number, NoEdge][]; /** Its words set as large type, where the profile does that. */ type?: TypeBlock[]; /** The times that are named. */ times?: Mark[] }
 export type Words = Record<string, Said>;
-export interface FileInfo { key: string; kind: string; duration: number; width?: number | null; height?: number | null; fps?: number | null; voice: boolean; light: boolean[] }
+export interface FileInfo { key: string; kind: string; duration: number; width?: number | null; height?: number | null; fps?: number | null; source_fps?: number; voice: boolean; light: boolean[]; run?: Run }
 export interface Making {
   state: 'running' | 'done' | 'failed' | 'stopped';
   step: 'files' | 'reading' | 'sketch-pictures' | 'read' | 'sketch' | 'story' | 'done';
@@ -59,6 +66,8 @@ export interface BoardAnswer {
   strategy?: Strategy;
   /** Every file that can be laid over a part, and the pictures to take or to leave (src/rushes/storyboard/offers.py). */
   pictures?: PictureFile[]; offers?: Offer[]; pages?: PagesAnswer;
+  /** The speaker can stay over a clip in this video. */
+  speaker?: boolean;
   /** How the large words look; absent: the profile has none. `making`: their places are being worked out. */
   type?: TypeStyle;
 }
@@ -78,7 +87,7 @@ export interface WebPage {
 }
 export interface PageShot { file: string; address: string; title: string; day: string; look: 'dark' | 'light'; kind: 'page' | 'screenshot'; from: { id: string; area: number[]; line: number | null; sent?: string }; sharp: boolean }
 export interface PagesAnswer { offers: PageOffer[]; can: { ok: boolean; why: string; fix: string }; shots: Record<string, PageShot> }
-export interface PictureFile { file: string; kind: 'clip' | 'still'; seconds: number; of: string }
+export interface PictureFile { file: string; kind: 'clip' | 'still'; seconds: number; of: string; /** What decides which part of it shows. */ fit?: ClipFit; /** The same for each insert of the style, where several show this file. */ fits?: InsertFit[]; /** Its picture was looked at for years. */ looked?: boolean }
 export interface Offer {
   id: string; of: 'style' | 'folder'; file: string; kind: 'clip' | 'still';
   /** null: a new file that has no place yet; it is shown on the part the person chooses. */
@@ -185,6 +194,8 @@ export interface Part {
   join?: string;
   /** Only when somebody decided it: the camera of the proposal holds otherwise. */
   camera?: 'push-in' | 'still';
+  /** Its last picture goes on in the next part, for so many seconds (`_runs_on` in edits.py). */
+  on?: number;
 }
 /** The video has no clean start or end by the rule of the final check; `near`: the nearest line that has one. */
 export interface EdgeNote { side: 'start' | 'end'; id: string; why: NoEdge; near: { id: string; t: number } | null }
@@ -231,10 +242,32 @@ export function resolve(doc: BoardDoc, words: Words, entries: Entries): Resolved
     const join = joins.get(p.id) ?? 'cut';
     p.join = !next ? 'end' : join === 'end' || (join === 'none' && follows.get(p.id) !== next.id) ? 'cut' : join;
   });
+  runsOn(doc, kept);
   const known = new Set(parts.map((p) => p.id));
-  const lost = Object.keys(entries).filter((k) => /^(beats|order)\//.test(k) && !known.has(k.split('/')[1])).sort();
+  const lost = Object.keys(entries).filter((k) => /^(beats|order)\//.test(k) && !k.endsWith('/fit') && !known.has(k.split('/')[1])).sort();
   const edges = edgeNotes(doc, words, kept);
   return { title: (entries.title as string | undefined) ?? doc.title, seconds: r3(clock), parts, lost, ...(edges.length && { edges }) };
+}
+
+/** How long the last picture of a part goes on in the next one, over every part it fills; the same as `_runs_on` in edits.py. */
+function runsOn(doc: BoardDoc, kept: Part[]): void {
+  if (!doc.beats.some((b) => b.seen?.runs_on)) return;
+  const pics = new Map(beatsOf(doc).map((b) => [b.id, picturesOf(b)]));
+  const at = (p: Part, s: Seen) => (s.start ? inPart(p, s.start.t) : 0);
+  for (let i = kept.length - 2; i >= 0; i--) {
+    const a = kept[i], b = kept[i + 1], last = pics.get(a.id)!.at(-1), then = pics.get(b.id)!, [first] = then;
+    if (!last || !first?.runs_on || first.start || first.file !== last.file || at(a, last) + (last.hold || a.s) < a.s - 0.05) continue;
+    const on = Math.min(b.s, first.hold || b.s, ...then.slice(1, 2).map((s) => at(b, s)));
+    a.on = r3(on + (then.length === 1 && on >= b.s - 0.05 ? b.on ?? 0 : 0));
+  }
+}
+
+/** The pictures over a part, as they come one after the other. */
+function picturesOf(b: Beat): Seen[] {
+  const s = b.seen;
+  // a part of a recording nobody speaks in shows that recording itself: nothing lies over it
+  if (!s || !['clip', 'still', 'screen'].includes(s.kind) || (s.file === b.at.file && !s.otherwise && !s.more)) return [];
+  return [s, ...(s.more ?? [])];
 }
 
 const SAME_EDGE_S = 0.02;
@@ -438,16 +471,24 @@ const JOINS: Record<string, Join> = {
   zoom: { style: 'zoom', s: 0.4 }, slide: { style: 'slide', s: 0.4 },
 };
 
-interface Shown { seen: Seen; at: number; end: number }
-/** The clips over the voice of a part, in seconds from its start. */
-const shownOver = (b: Beat, p: Part): Shown[] => laidOver(b, p).filter((x) => x.end - x.at > 0.2);
-/** Every picture laid over a part, also one that has no time to be seen. */
-export function laidOver(b: Beat, p: Part): Shown[] {
-  const s = b.seen;
-  // a part of a recording nobody speaks in shows that recording itself: nothing lies over it
-  if (!s || !['clip', 'still', 'screen'].includes(s.kind) || (s.file === b.at.file && !s.otherwise && !s.more)) return [];
-  const all = [s, ...(s.more ?? [])].map((x) => ({ seen: x, at: x.start ? inPart(p, x.start.t) : 0 }));
+export interface Shown { seen: Seen; at: number; end: number }
+const FLASH_S = 1;
+/** The part of the file that plays after filling a short gap, as in storyboard/run_on.py. */
+function clipWindow<T extends number | null>(start: T | ((shown: number) => T), hold: number, gap: number, length: number) {
+  const shown = Math.min(length, hold + (gap > 0 && gap < FLASH_S - 1e-6 ? gap : 0));
+  const first = typeof start === 'function' ? start(shown) : start;
+  return { first, end: Math.min(length, (first ?? 0) + shown) };
+}
+function requested(b: Beat, p: Part): Shown[] {
+  const all = picturesOf(b).map((x) => ({ seen: x, at: x.start ? inPart(p, x.start.t) : 0 }));
   return all.map(({ seen, at }, i) => ({ seen, at, end: Math.min(p.s, at + (seen.hold ?? p.s), all[i + 1]?.at ?? Infinity) }));
+}
+const shownOver = (b: Beat, p: Part): Shown[] => requested(b, p).filter((x) => x.end - x.at > 0.2);
+/** Every picture of the part, including one with no time to show. */
+export function laidOver(b: Beat, p: Part, files: PictureFile[] = []): Shown[] {
+  const rows = requested(b, p);
+  closeGaps(rows, (file) => files.find((f) => f.file === file)?.seconds);
+  return rows;
 }
 
 // ---- the pictures of a part ----
@@ -457,9 +498,10 @@ const PICTURE_MIN_S = 0.5;
 export function pictured(doc: BoardDoc, entries: Entries): BoardDoc {
   const part = (b: Beat): Beat => {
     const seen = (entries[`beats/${b.id}/seen`] as { seen?: Seen | { kind: 'filmed' } } | undefined)?.seen;
-    if (!seen) return b;
-    const own = b.seen?.otherwise ?? b.seen?.until_then ?? b.seen ?? { kind: 'speaker' as const };
-    return { ...b, seen: seen.kind === 'filmed' ? own : { ...seen, otherwise: own } };
+    const { proposed, ...rest } = b, first = 'proposed' in b ? proposed : b.seen;
+    if (!seen) return 'proposed' in b ? { ...rest, seen: first } : b;
+    const own = first?.otherwise ?? first?.until_then ?? first ?? { kind: 'speaker' as const };
+    return { ...b, seen: seen.kind === 'filmed' ? own : { ...seen, otherwise: own }, proposed: first };
   };
   return { ...doc, beats: doc.beats.map(part), left_out: doc.left_out.map(part) };
 }
@@ -469,8 +511,8 @@ export function openOffers(offers: Offer[], entries: Entries): Offer[] {
   return offers.filter((o) => !Object.hasOwn(entries, `offers/${o.id}`) && !(o.set.length && o.set.every(set)));
 }
 /** A picture as an edit holds it. */
-function bare({ kind, file, from, hold, start, shows, why }: Seen): Seen {
-  return { kind, file, from: from ?? 0, hold: hold ?? 6, ...(start && { start }), ...(shows && { shows }), ...(why && { why }) };
+function bare({ kind, file, from, hold, start, shows, why, layout, insert, placed, runs_on }: Seen): Seen {
+  return { kind, file, from: from ?? 0, hold: hold ?? 6, ...(start && { start }), ...(shows && { shows }), ...(why && { why }), ...(layout && { layout }), ...(insert && { insert }), ...(placed && { placed }), ...(runs_on && { runs_on }) };
 }
 /** The entry that lays these pictures over a part, in the order they start. */
 export function lay(id: string, rows: Seen[]): Record<string, unknown> {
@@ -494,18 +536,25 @@ export function startPicture(b: Beat, p: Part, said: Said | undefined, i: number
   return put(all, i, { ...one.seen, start: { word, t } });
 }
 /** The pictures with one of them shown longer or shorter; null when it cannot be. */
-export function holdPicture(b: Beat, p: Part, files: PictureFile[], i: number, by: number): Seen[] | null {
-  const all = laidOver(b, p), one = all[i];
+export function holdPicture(b: Beat, p: Part, files: PictureFile[], i: number, by: number, said?: Said): Seen[] | null {
+  const all = requested(b, p), one = all[i];
   if (!one) return null;
-  const room = Math.min((all[i + 1]?.at ?? p.s) - one.at, secondsOf(files, one.seen));
+  // a part that was chosen to fit the words starts earlier when it shows longer, so all of the clip is there to show
+  const free = said && one.seen.placed !== 'hand' && byItself(b, p, said, files, i) ? { ...one.seen, from: 0 } : one.seen;
+  const room = Math.min((all[i + 1]?.at ?? p.s) - one.at, secondsOf(files, free));
   const now = one.end - one.at, to = r3(Math.min(room, Math.max(PICTURE_MIN_S, now + by)));
   return Math.abs(to - now) < 0.05 || to < PICTURE_MIN_S ? null : put(all, i, { ...one.seen, hold: to });
 }
+/** Of several inserts of a file the one whose words are said from second `t` on; the build then keeps to it. */
+function insertAt(f: PictureFile, said: Said | undefined, t: number): { insert?: string } {
+  const hit = f.fits && insertSaid(f.fits, (said?.words ?? []).filter((w) => w[1] >= t - 0.02).map((w) => w[0]).join(' '));
+  return hit ? { insert: hit.insert } : {};
+}
 /** The pictures with another file in place of one of them, at the same word. */
-export function swapPicture(b: Beat, p: Part, i: number, f: PictureFile): Seen[] {
+export function swapPicture(b: Beat, p: Part, i: number, f: PictureFile, said?: Said): Seen[] {
   const all = laidOver(b, p), { seen } = all[i];
   const hold = Math.max(PICTURE_MIN_S, all[i].end - all[i].at);
-  return put(all, i, { kind: f.kind, file: f.file, from: 0, hold: r3(f.kind === 'still' ? hold : Math.min(hold, f.seconds || hold)), ...(seen.start && { start: seen.start }) });
+  return put(all, i, { kind: f.kind, file: f.file, from: 0, hold: r3(f.kind === 'still' ? hold : Math.min(hold, f.seconds || hold)), ...(seen.start && { start: seen.start }), ...insertAt(f, said, seen.start?.t ?? p.t0) });
 }
 /** New pages need a second. A page being changed can always keep its exact start. */
 export function wordsToStart(b: Beat, p: Part, said: Said | undefined, old?: Seen | null): { word: string; t: number }[] {
@@ -554,27 +603,233 @@ export function addPicture(b: Beat, p: Part, said: Said | undefined, f: PictureF
     const at = inPart(p, t), next = Math.min(p.s, ...all.filter((x) => x.at >= at - EPS).map((x) => x.at));
     if (all.some((x) => at >= x.at - EPS && at < x.end - EPS) || next - at < 1) continue;
     const word = said?.words.find((w) => Math.abs(w[1] - t) < 0.02)?.[0].replace(/[.,;:!?]+$/, '') ?? '';
-    return [...all.map((x) => x.seen), { kind: f.kind, file: f.file, from: 0, hold: r3(Math.min(next - at, most, f.kind === 'still' ? most : f.seconds || most)), start: { word, t } }];
+    return [...all.map((x) => x.seen), { kind: f.kind, file: f.file, from: 0, hold: r3(Math.min(next - at, most, f.kind === 'still' ? most : f.seconds || most)), start: { word, t }, ...insertAt(f, said, t) }];
   }
   return null;
 }
 
-const FLASH_S = 1; // less of the speaker than this between two pictures is a flash (rushes.broll.FLASH_S)
+/** What the style says about this picture. */
+const fitFor = (s: Seen, files: PictureFile[]): ClipFit => fitOf(files.find((f) => f.file === s.file), s.start?.word, s.insert);
+/** The second of its clip that fits what is said over a picture; null: nothing says which part. */
+function fits(b: Beat, p: Part, said: Said | undefined, files: PictureFile[], i: number): number | null {
+  const rows = requested(b, p), one = rows[i], f = files.find((x) => x.file === one?.seen.file);
+  if (!one || one.seen.kind !== 'clip' || f?.kind !== 'clip' || !f.seconds) return null;
+  const shown = Math.min(one.end - one.at, f.seconds), own = one.seen.start?.t;
+  if (shown < 0.2 || (one.seen.runs_on && !one.seen.start)) return null; // one that runs on goes on where the part before leaves it
+  const next = rows[i + 1], on = next ? 0 : p.on ?? 0;
+  const t0 = own !== undefined && own >= p.t0 && own <= p.t1 ? own : heardAt(p, one.at);
+  const choose = (seconds: number) => fit(f.seconds, seconds + on, fitFor(one.seen, files), named(said?.times ?? [], t0, heardAt(p, one.at + seconds)));
+  return clipWindow(choose, shown, next ? next.at - one.end : 0, f.seconds).first;
+}
+/** The second of the recording that is heard `s` seconds into a part (`moment` in in_time.py). */
+function heardAt(p: Part, s: number): number {
+  for (const [a, c] of p.spans) { if (s <= c - a + 1e-6) return a + s; s -= c - a; }
+  return p.spans.at(-1)?.[1] ?? s;
+}
+const byItself = (b: Beat, p: Part, said: Said | undefined, files: PictureFile[], i: number) => {
+  const to = fits(b, p, said, files, i);
+  return to !== null && Math.abs(to - (laidOver(b, p)[i].seen.from ?? 0)) < 0.06;
+};
+/** Whether the words may choose another part of the clip: as the edit says (`placed`), else because they chose this one, or
+ *  none and it plays from its start. */
+const isFree = (b: Beat, p: Part, said: Said | undefined, files: PictureFile[], i: number) => {
+  const { placed, from } = laidOver(b, p)[i].seen;
+  return placed ? placed === 'words' : Math.abs((fits(b, p, said, files, i) ?? 0) - (from ?? 0)) < 0.06;
+};
+/** `rows` after picture `i` was added or changed, with the part of its clip that fits the words now. A part somebody chose by
+ *  hand stays (`was`: which picture of `b` it was before). */
+export function inTime(b: Beat, p: Part, said: Said | undefined, files: PictureFile[], rows: Seen[], i: number, was?: number): Seen[] {
+  if (was !== undefined && laidOver(b, p)[was]?.seen.file === rows[i].file && !isFree(b, p, said, files, was)) return rows;
+  const order = [...rows].sort((x, y) => (x.start?.t ?? -1) - (y.start?.t ?? -1));
+  const [first, ...more] = order;
+  const to = fits({ ...b, seen: { ...first, more, otherwise: b.seen?.otherwise ?? b.seen } }, p, said, files, order.indexOf(rows[i]));
+  return to === null ? rows : rows.map((s, k) => (k === i ? { ...s, from: to } : s));
+}
+/** The pictures of a part as an edit holds them. */
+const pics = (b: Beat | undefined, p: Part): Seen[] => (b ? laidOver(b, p).map((x) => bare(x.seen)) : []);
+const inOrder = (_: string, v: unknown) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1))) : v);
+const same = (a: unknown, b: unknown) => JSON.stringify(a, inOrder) === JSON.stringify(b, inOrder);
+type Clips = Record<string, Pick<PictureFile, 'seconds' | 'fit' | 'fits'>>;
+/** What an edit wrote down about the clips over a part (`known` in in_time.py). */
+const knownClips = (entries: Entries, id: string): Clips => (entries[`beats/${id}/fit`] as { fit?: Clips } | undefined)?.fit ?? {};
+type Note = [string, number | null, number];
+const noteOf = (s: Seen): Note => [s.file!, s.start?.t ?? null, s.from ?? 0];
+/** The pictures the words placed, of an edit that does not say it itself (`_noted` in in_time.py). */
+const notedIn = (entries: Entries, id: string): Note[] => (entries[`beats/${id}/fit`] as { free?: Note[] } | undefined)?.free ?? [];
+const isNoted = (all: Note[], s: Seen) => all.some((x) => same(x, noteOf(s)));
+const asFiles = (clips: Clips): PictureFile[] => Object.entries(clips).map(([file, c]) => ({ file, kind: 'clip', of: '', ...c }));
+/** What of a file decides which part of it shows; null: nothing does. */
+function deciding(f: PictureFile): Clips[string] | null {
+  if (f.kind !== 'clip' || !f.seconds) return null;
+  const only = ({ run, read, at_s, window, cumulative }: ClipFit = {}): ClipFit => ({ ...(run && { run }), ...(read && { read }), ...(at_s !== undefined && { at_s }), ...(window && { window }), ...(cumulative && { cumulative }) });
+  const one = only(f.fit), rows = (f.fits ?? []).map((x) => ({ ...x, fit: only(x.fit) }));
+  if (![one, ...rows.map((x) => x.fit)].some((x) => Object.keys(x).length)) return null;
+  return { seconds: f.seconds, fit: one, ...(rows.length && { fits: rows }) };
+}
+const ROUNDED_S = 0.1; // the length of a file nobody looked at yet is only known to a tenth
+/** What decides which part of a clip shows, after an edit that knew `old` (`_now` in in_time.py): what the style says no more
+ *  does not count, but years that were read in the picture still hold while they cannot be found, not once it was looked at since. */
+function afterwards(now: Clips[string] | null, old: Clips[string], f: PictureFile): Clips[string] {
+  const c = now ?? { seconds: f.seconds || old.seconds, fit: {} };
+  if (f.looked || Math.abs(c.seconds - old.seconds) > ROUNDED_S) return c;
+  const still = (fit: ClipFit = {}, was: ClipFit = {}): ClipFit => (was.read && !fit.run ? { ...fit, run: was.run, read: true } : fit);
+  return { ...c, fit: still(c.fit, old.fit), ...(c.fits && { fits: c.fits.map((x) => ({ ...x, fit: still(x.fit, (old.fits?.find((o) => o.insert === x.insert) ?? old).fit) })) }) };
+}
+const says = (c: Pick<PictureFile, 'fit' | 'fits'>) => [c.fit ?? {}, ...(c.fits ?? []).map((x) => x.fit)].some((x) => Object.keys(x).length > 0);
+interface State { b: Beat; p: Part; /** The part as it was proposed. */ whole: Part; pics: Seen[] }
+function states(doc: BoardDoc, words: Words, entries: Entries): Map<string, State> {
+  const rows = (d: BoardDoc, e: Entries) => new Map(resolve(d, words, e).parts.map((p) => [p.id, p]));
+  const now = rows(doc, entries), all = rows(pictured(doc, {}), {});
+  return new Map(beatsOf(doc).map((b) => [b.id, { b, p: now.get(b.id)!, whole: all.get(b.id)!, pics: pics(b, now.get(b.id)!) }]));
+}
+/** A part with these pictures over it. */
+const under = (b: Beat, [first, ...more]: Seen[]): Beat => ({ ...b, seen: { ...first, more, otherwise: b.seen?.otherwise ?? b.seen } });
+/** A storyboard with its edits, each clip from the second that fits the words of its part as it is now. Worked out here every
+ *  time and never written down, so nothing can take it for a choice; the same sum as `fitted` in
+ *  src/rushes/storyboard/in_time.py, and tests/data/clip-refit.json holds the examples both must agree on. */
+export function fitted(doc: BoardDoc, words: Words, entries: Entries): BoardDoc {
+  if (!Object.keys(entries).some((k) => /^beats\/[^/]+\/fit$/.test(k))) return goingOn(doc, words, entries);
+  const all = states(doc, words, entries);
+  const part = (b: Beat): Beat => {
+    const files = asFiles(knownClips(entries, b.id)), { p, whole, pics: rows } = all.get(b.id)!, said = words[b.id];
+    if (!files.length || !rows.length) return b;
+    const chosen = Object.hasOwn(entries, `beats/${b.id}/seen`), beat = under(b, rows), noted = notedIn(entries, b.id);
+    const from = rows.map((s, i) => {
+      // Rushes placed what it proposed itself, for the whole part; an edit says of each clip whether the words placed it
+      const usual = chosen ? null : fits(beat, whole, said, files, i), free = chosen ? (s.placed ? s.placed === 'words' : isNoted(noted, s)) : isFree(beat, whole, said, files, i);
+      const to = free ? fits(beat, p, said, files, i) : null;
+      return to === null || to === usual ? s.from : to;
+    });
+    if (rows.every((s, i) => s.from === from[i])) return b;
+    let k = 0;
+    const put = (s: Seen): Seen => (['clip', 'still', 'screen'].includes(s.kind) && s.file ? { ...s, from: from[k++] } : s);
+    const { more, ...first } = b.seen!, one = put(first);
+    return { ...b, seen: { ...one, ...(more && { more: more.map(put) }) }, proposed: 'proposed' in b ? b.proposed : b.seen };
+  };
+  return goingOn({ ...doc, beats: doc.beats.map(part), left_out: doc.left_out.map(part) }, words, entries);
+}
+/** A picture that runs on into the next part starts there where the one before stops, whatever moved that one, and the speaker
+ *  stays over it or not as before, where nobody chose the pictures of that next part (`_going_on` in in_time.py). */
+function goingOn(doc: BoardDoc, words: Words, entries: Entries): BoardDoc {
+  if (!doc.beats.some((b) => b.seen?.runs_on)) return doc;
+  const beats = new Map(doc.beats.map((b) => [b.id, b])), kept = resolve(doc, words, entries).parts.filter((p) => p.keep);
+  kept.slice(1).forEach((p, i) => {
+    const a = kept[i], one = beats.get(a.id), beat = beats.get(p.id);
+    if (a.on === undefined || !one || !beat) return;
+    const last = laidOver(one, a).at(-1)!, first = beat.seen!;
+    const stops = r3((last.seen.from ?? 0) + Math.min(last.seen.hold || a.s, a.s - last.at));
+    const from = first.kind !== 'still' && Math.abs(stops - (first.from ?? 0)) >= 0.06;
+    const layout = !Object.hasOwn(entries, `beats/${p.id}/seen`) && last.seen.layout !== first.layout;
+    if (!from && !layout) return;
+    const { layout: own, ...rest } = first, over = layout ? last.seen.layout : own;
+    beats.set(p.id, { ...beat, seen: { ...rest, ...(from && { from: stops }), ...(over && { layout: over }) }, proposed: 'proposed' in beat ? beat.proposed : first });
+  });
+  return { ...doc, beats: doc.beats.map((b) => beats.get(b.id)!) };
+}
+/** The pictures an edit lays on a part, each clip with `placed` (`_placed` in in_time.py). `was`: those that showed before, and
+ *  whether the words may choose another part of each. */
+function placed(b: Beat, p: Part, said: Said | undefined, rows: Seen[], was: { seen: Seen; free: boolean }[], files: PictureFile[]): Seen[] {
+  const known = (s: Seen) => s.kind === 'clip' && files.some((f) => f.file === s.file);
+  const plain = rows.map((s) => { const { placed: _, ...rest } = s; return files.some((f) => f.file === s.file) ? rest : s; });
+  const stays = plain.map((s) => was.findIndex((x) => x.seen.file === s.file && x.seen.start?.t === s.start?.t && x.seen.from === s.from));
+  return plain.map((s, i) => {
+    if (!known(s)) return s;
+    // one that went to another word; not the start of another picture of the same file, which is still there
+    const k = stays[i] >= 0 ? stays[i] : was.findIndex((x, n) => !stays.includes(n) && x.seen.file === s.file && x.seen.from === s.from);
+    return { ...s, placed: (k >= 0 ? was[k].free : isFree(under(b, plain), p, said, files, i)) ? 'words' : 'hand' };
+  });
+}
+/** What an edit writes down besides itself, so that `fitted` can fit the clips over the parts it shortens, lengthens or lays
+ *  pictures on. Never a picture nobody chose. `was` and `now`: the entries before and after it; the same as `follow` in
+ *  src/rushes/storyboard/in_time.py. What another version of the storyboard shows is only known to the server. */
+export function follow(doc: BoardDoc, words: Words, files: PictureFile[], was: Entries, now: Entries): Change[] {
+  const touched = new Set([...Object.keys(was), ...Object.keys(now)].filter((k) => /^beats\/[^/]+\/(start|end|seen)$/.test(k) && !same(was[k], now[k])).map((k) => k.split('/')[1]));
+  const runs = doc.beats.some((b) => b.seen?.runs_on || b.proposed?.runs_on);
+  if (!touched.size && !runs) return [];
+  const first = states(pictured(doc, {}), words, {}), after = states(pictured(doc, now), words, now), before = states(fitted(pictured(doc, was), words, was), words, was);
+  // a part whose last picture runs on for another time now, or no more, because of what changed in the next one
+  if (runs) for (const [id, x] of after) if (x.p.on !== before.get(id)?.p.on) touched.add(id);
+  // and one that was proposed to, with every such change: an undo can bring it back after the next one went
+  if (runs && [...Object.keys(was), ...Object.keys(now)].some((k) => /^(beats\/[^/]+\/(start|end|seen|keep)|order\/.+)$/.test(k) && !same(was[k], now[k])))
+    for (const [id, x] of first) if (x.p.on !== undefined) touched.add(id);
+  const stored = states(pictured(doc, was), words, was);
+  const out: Change[] = [];
+  for (const id of [...touched].sort()) {
+    const old = before.get(id), next = after.get(id), own = first.get(id), entry = `beats/${id}/seen`, said = words[id];
+    if (!old || !next || !own) continue;
+    const clips: Clips = { ...knownClips(was, id) };
+    for (const f of files) { const c = deciding(f), old = clips[f.file]; if (c || old) clips[f.file] = old ? afterwards(c, old, f) : c!; }
+    const rows = asFiles(clips);
+    if (!rows.length) continue;
+    // who placed a clip before is judged by what was known then
+    const written = knownClips(was, id), then = asFiles({ ...clips, ...Object.fromEntries(Object.entries(written).filter(([, c]) => says(c))) });
+    const lost = (file?: string) => file! in written && !says(then.find((x) => x.file === file)!);
+    let noted = notedIn(was, id);
+    if (Object.hasOwn(now, entry) && next.pics.length) {
+      const [from, on] = Object.hasOwn(was, entry) ? [old, old.p] : [own, own.whole]; // what was proposed was made for the whole part
+      const raw = Object.hasOwn(was, entry) ? stored.get(id)!.pics : [];
+      const free = from.pics.map((_, i) => (raw.length > 0 && !raw[i].placed && isNoted(noted, raw[i])) || (!raw.length && !Object.hasOwn(was, entry) && lost(from.pics[i].file)) || isFree(under(from.b, from.pics), on, said, then, i));
+      for (const [i, s] of raw.entries()) if (free[i] && !s.placed && s.file! in clips && !isNoted(noted, s)) noted = [...noted, noteOf(s)];
+      if (!same(was[entry], now[entry])) {
+        const got = placed(next.b, next.p, said, next.pics, old.pics.map((seen, i) => ({ seen, free: free[i] })), rows);
+        if (!same(got.map(bare), next.pics)) out.push({ entry, to: lay(id, got)[entry] });
+      }
+    }
+    out.push({ entry: `beats/${id}/fit`, to: { fit: clips, ...(noted.length && { free: noted }) } });
+  }
+  return out;
+}
+/** Whether somebody chose the pictures of a part: not where only the part of a clip followed a change of the words. */
+export function chosenByHand(b: Beat, p: Part, said: Said | undefined, files: PictureFile[], entries: Entries): boolean {
+  if (!Object.hasOwn(entries, `beats/${b.id}/seen`)) return false;
+  const now = pics(b, p), first = pics({ ...b, seen: b.proposed }, p), what = (rows: Seen[]) => rows.map(({ placed: _, ...s }) => ({ ...s, from: 0 }));
+  return !same(what(now), what(first)) || !now.every((s, i) => s.from === first[i].from || (s.runs_on && !s.start) || (s.placed ? s.placed === 'words' : byItself(b, p, said, files, i))) || !now.length;
+}
+/** The pictures with one of them showing an earlier or a later part of its clip; null when there is no more of it. */
+export function shiftPicture(b: Beat, p: Part, files: PictureFile[], i: number, by: -1 | 1): Seen[] | null {
+  const all = laidOver(b, p), one = all[i], f = files.find((x) => x.file === one?.seen.file);
+  if (!one || one.seen.kind !== 'clip' || !f?.seconds) return null;
+  const from = one.seen.from ?? 0, to = r3(Math.max(0, Math.min(f.seconds - (one.end - one.at), from + by * Math.max(0.5, f.seconds / 20))));
+  return (to - from) * by < 0.05 ? null : put(all, i, { ...one.seen, from: to, runs_on: undefined }); // somebody chose this part of it
+}
+/** Whether the speaker stays over a picture: as decided here, else as the style has it for this picture. */
+export const speakerStays = (s: Seen, files: PictureFile[]): boolean => (s.layout ?? fitFor(s, files).layout ?? 'screen+cam') === 'screen+cam';
+/** The first and the last moment of its clip that shows, and the years there when it runs through some. */
+export function partShown(x: Shown, files: PictureFile[], fps?: number | null): { first: number; last: number; years: [number, number] | null } | null {
+  if (x.seen.kind !== 'clip' || x.end - x.at < 0.2) return null;
+  const f = files.find((y) => y.file === x.seen.file);
+  const { first, end } = clipWindow(x.seen.from ?? 0, x.end - x.at, 0, f?.seconds || Infinity);
+  const run = fitFor(x.seen, files).run, all = f?.seconds || end;
+  const last = Math.max(first, Math.min(end, all) - (fps ? 0.5 / fps : 0));
+  if (!run?.length) return { first, last, years: null };
+  const year = (t: number) => {
+    if (!fps) return yearAt(run, t / all);
+    const count = Math.max(1, Math.round(all * fps)), frame = Math.min(count - 1, Math.floor(t * fps + 1e-6));
+    if (run.length !== 2) return yearAt(run, frame / count);
+    return run[0][1] + Math.floor(frame * (run[1][1] - run[0][1] + 1) / count);
+  };
+  return { first, last, years: [year(first), year(last)] };
+}
+
 /** The clips over every part, `at` and `end` in seconds from the part's own start. As the build lays them, the speaker
  *  never flashes up between two of them: the first runs on as far as its file goes, also into the next part, and the
  *  next one starts early for the rest (src/rushes/storyboard/run_on.py `close`). */
 function shownParts(kept: Part[], byId: Map<string, Beat>, files: Record<string, FileInfo>): Shown[][] {
   const all = kept.flatMap((p) => shownOver(byId.get(p.id)!, p).map((x) => ({ seen: x.seen, at: p.from + x.at, end: p.from + x.end })));
-  all.forEach((b, i) => {
-    const a = all[i - 1];
-    const gap = a ? b.at - a.end : 0;
-    if (gap <= EPS || gap >= FLASH_S) return;
-    const f = files[a.seen.file ?? ''];
-    const left = a.seen.kind === 'still' ? gap : Math.min(gap, Math.max(0, (f?.duration ?? 0) - (a.seen.from ?? 0) - (a.end - a.at)));
-    b.at -= gap - left;
-    a.end = b.at;
-  });
+  closeGaps(all, (file) => files[file]?.duration);
   return kept.map((p) => all.filter((x) => x.end > p.from + EPS && x.at < p.from + p.s - EPS).map((x) => ({ seen: x.seen, at: r3(x.at - p.from), end: r3(x.end - p.from) })));
+}
+
+function closeGaps(all: Shown[], duration: (file: string) => number | undefined) {
+  all.forEach((a, i) => {
+    const b = all[i + 1], gap = b ? b.at - a.end : 0;
+    if (gap <= EPS || gap >= FLASH_S) return;
+    const length = a.seen.kind === 'still' ? Infinity : duration(a.seen.file ?? '') ?? Infinity;
+    const { first, end } = clipWindow(a.seen.from ?? 0, a.end - a.at, gap, length);
+    a.end = b.at = r3(Math.max(a.end, Math.min(b.at, a.at + end - first)));
+    const from = b.seen.from ?? 0, over = b.seen.kind === 'still' ? 0 : from + b.end - b.at - (duration(b.seen.file ?? '') ?? Infinity);
+    if (over > 1e-6) b.seen = { ...b.seen, from: Math.max(0, from - over) };
+  });
 }
 
 /** The still that stands for a part on its card. */
@@ -609,7 +864,7 @@ export function playBoard(doc: BoardDoc, now: Resolved, answer: Pick<BoardAnswer
     const f = files[file];
     if (f?.kind === 'still') return { kind: 'still', url: media.still(f.key, 0) };
     if (f && f.kind !== 'video') return { kind: 'still' };
-    return { kind: 'video', source: file, from: Math.max(0, from), still: f && media.still(f.key, Math.min(from, Math.max(0, f.duration - 0.2))) };
+    return { kind: 'video', source: file, from: Math.max(0, from), still: f && media.still(f.key, Math.min(from, Math.max(0, f.duration - (f.fps ? 0.5 / f.fps : 0)))) };
   };
   const over_ = shownParts(kept, byId, files);
   kept.forEach((p, i) => {
@@ -636,7 +891,7 @@ export function playBoard(doc: BoardDoc, now: Resolved, answer: Pick<BoardAnswer
       const clipNow = over.find((x) => at >= x.at - EPS && at < x.end - EPS) ?? null;
       const shot: Shot = {
         at: p.from + at, dur: end - at, voice: files[b.at.file]?.voice ? { source: b.at.file, from } : undefined,
-        picture: clipNow?.seen.file ? picture(clipNow.seen.file, (clipNow.seen.from ?? 0) + at - clipNow.at) : picture(b.at.file, from),
+        picture: clipNow?.seen.file ? picture(clipNow.seen.file, (clipNow.seen.from ?? 0) + (at - clipNow.at)) : picture(b.at.file, from),
       };
       if (shots.length && last === undefined) shot.join = clipNow && clipNow.at < -EPS ? undefined : JOINS[kept[i - 1]?.join ?? ''];
       else if (last !== undefined && last !== clipNow) shot.join = { style: 'dissolve', s: 0.3 };
