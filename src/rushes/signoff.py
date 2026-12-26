@@ -50,7 +50,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
 }
 # What else makes the video. It is noted with the last sign-off (``beside``) and holds only an agent session, which has to
 # make exactly what was signed: the other steps, the sound effects, the settings and the blurred areas (``agent_rights.steps``).
-BESIDE: tuple[str, ...] = ("broll", "cards", "layout", "moves", "effects", "settings", "redactions")
+BESIDE: tuple[str, ...] = ("broll", "cards", "layout", "moves", "effects", "settings", "vertical cuts", "redactions")
 DRAFTS: dict[str, tuple[str, ...]] = {"package": ("package", "thumbnails")}  # after the master: recorded, not gating
 GATED_STAGE = "render"
 VIDEOS = ("render", "shorts")  # what an agent session makes only when it is signed; a person's sign-off holds the first
@@ -108,6 +108,10 @@ def fingerprints(stages: dict) -> dict[str, str | None]:
 def _differs(rec: dict, group: str, fps: dict, strict: bool = False) -> list[str]:
     signed, beside = rec.get("stages") or {}, rec.get("beside") or {}
     more = [n for n in BESIDE if beside.get(n) != fps.get(n)] if strict and group == ORDER[-1] else []
+    if "vertical cuts" in more and "vertical cuts" not in fps:
+        more.remove("vertical cuts")  # this is about the final video
+    if "effects" in more and beside and "effects" not in beside and fps.get("effects made with") == beside.get("settings"):
+        more.remove("effects")  # signed before that step ran, which was then made with the signed settings
     return [*(n for n in GROUPS[group] if signed.get(n) != fps.get(n)), *more]
 
 
@@ -388,18 +392,20 @@ def standing(ctx: Ctx, doc: dict | None = None) -> tuple[dict, list[dict]]:
     back = agent_rights.put_back_steps(ctx.outdir)
     doc = counted(ctx, load(ctx.outdir)) if doc is None else doc
     if back is None:
-        written = agent_rights.recorded(ctx.outdir, "state.json").get("profile_values")
+        written = agent_rights.recorded(ctx.outdir, "state.json").get("made_with")
         fps = agent_rights.steps(ctx.outdir, ctx.take, None if written else ctx.profile.values)
-        return fps, group_status(doc, fps)
+        return fps, group_status(doc, {n: k for n, k in fps.items() if n != "vertical cuts"})
     fps = {**fingerprints({}), **back}
     return fps, group_status(doc if back else {}, fps)
 
 
-def holding(ctx: Ctx) -> list[dict]:
+def holding(ctx: Ctx, stage: str = GATED_STAGE) -> list[dict]:
     """The sign-offs that are not signed for the current stage keys (enforcement and ``--no-signoff`` aside)."""
     from . import agent_rights  # noqa: PLC0415
 
     now = agent_rights.steps(ctx.outdir, ctx.take, ctx.profile.values)
+    if stage == GATED_STAGE:
+        now.pop("vertical cuts", None)
     rows = group_status(counted(ctx, load(ctx.outdir)), now)
     return [r for r in rows if r["state"] != "signed"]
 
@@ -417,7 +423,7 @@ def gate(ctx: Ctx, *, override: bool = True, stage: str = GATED_STAGE) -> Rushes
     ``override=False``), or all three signed for the current stage keys."""
     if not enforced(ctx, stage) or (override and getattr(ctx, "no_signoff", False)):
         return None
-    bad = holding(ctx)
+    bad = holding(ctx, stage)
     if not bad:
         return None
     first = bad[0]["group"]

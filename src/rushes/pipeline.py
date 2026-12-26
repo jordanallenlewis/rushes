@@ -1060,7 +1060,11 @@ def mark(ctx: Ctx, name: str, status: str, **info: Any) -> None:
         if status == "done":
             for attr in ("error", "kind", "fix"):
                 s.pop(attr, None)
+        before = s.get("key")
         s.update(status=status, at=now(), **info)
+        importlib.import_module(".agent_rights", __package__).note_settings(
+            st, name, status, s.get("key"), before, ctx.profile.values
+        )
         st["history"].append(
             {"at": now(), "stage": name, "status": status, **{k: v for k, v in info.items() if k in ("note", "error")}}
         )

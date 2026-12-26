@@ -198,14 +198,41 @@ def hands_on_fits(prof: Any) -> bool:
 
 
 # ------------------------------------------------------------------------------------------ which video is a signed one
-_NOT_IN_IT = ("thumbnails.", "package.", "hardware.", "qa.")  # settings that change no picture and no sound of a video
+# What says nothing about the picture or the sound of a video: where and how it is made, checked and shared, and words
+# about the style itself. Every other setting counts, also one no agent may set: another style of the person can have it.
+_NOT_IN_IT = tuple(
+    f"{s}."
+    for s in (
+        "thumbnails", "package", "hardware", "qa", "publish", "review", "llm", "models", "cache", "scan", "lint", "style",
+        "provenance", "share", "plugins", "keep", "notify",
+    )
+)  # fmt: skip
+_ABOUT_IT = frozenset({"name", "description", "changelog", "locks", "extends", "brand"})
+
+
+def settings(values: dict[str, Any]) -> dict[str, str]:
+    """The settings that make the final video, and those of the vertical cuts alone, each as one digest."""
+    rows = {k: v for k, v in values.items() if k not in _ABOUT_IT and not k.startswith(_NOT_IN_IT)}
+    main = {k: v for k, v in rows.items() if not k.startswith("shorts.")}
+    return {"settings": _digest(main), "vertical cuts": _digest({k: v for k, v in rows.items() if k not in main})}
+
+
+def note_settings(state: dict[str, Any], stage: str, status: str, key: Any, before: Any, values: dict[str, Any]) -> None:
+    """Keep in ``state.json`` what a sign-off given now is about: the settings of the person's last run, or of the run that
+    last made a step they look at anew. An agent's run that was only held changes nothing of it."""
+    from . import signoff  # noqa: PLC0415
+
+    if stage == "sfx" and status == "done":
+        state["stages"][stage]["settings"] = settings(values)["settings"]
+    looked_at = any(stage in g for g in signoff.GROUPS.values())
+    if not origin.guarded() or looked_at and status == "done" and key != before:
+        state["made_with"] = settings(values)
 
 
 def steps(run: Path, take: Path | None, values: dict[str, Any] | None = None) -> dict[str, str | None]:
     """What the last run made, step by step (``signoff.fingerprints``), and what else makes a video of it
-    (``signoff.BESIDE``). ``values``: the settings of the run that asks, else those of the last run."""
+    (``signoff.BESIDE``). ``values``: the settings of the run that asks, else those of ``note_settings``."""
     from . import signoff  # noqa: PLC0415
-    from .setkeys import SAFE_SET_KEYS  # noqa: PLC0415
 
     state, stages, out = recorded(run, "state.json"), _stages(run), {}
     for n in ("broll", "cards", "layout", "moves"):
@@ -213,11 +240,13 @@ def steps(run: Path, take: Path | None, values: dict[str, Any] | None = None) ->
         out[n] = (
             str(s["key"]) if s.get("status") == "done" and s.get("key") else "skipped" if s.get("status") == "skipped" else None
         )
-    # by what was placed: the key of the step also depends on which other steps a run has
-    out["effects"] = _digest(recorded(run, "work/sfx.json").get("events") or [])
-    now = state.get("profile_values") if values is None else values
-    now = now if isinstance(now, dict) else {}
-    out["settings"] = _digest({k: now.get(k) for k in SAFE_SET_KEYS if not k.startswith(_NOT_IN_IT)})
+    sound = stages.get("sfx") or {}
+    # by what was placed: the key of the step also depends on which other steps a run has. Not known before it ran
+    ran = sound.get("status") in ("done", "skipped") and not _made_after(stages, str(sound.get("at") or ""))
+    out["effects"] = _digest(recorded(run, "work/sfx.json").get("events") or []) if ran else None
+    out["effects made with"] = sound.get("settings")
+    noted = state.get("made_with")
+    out |= settings(values) if values is not None else noted if isinstance(noted, dict) else {}
     out["redactions"] = _digest(recorded(take, "edits.json").get("redact") or [] if take else [])
     return {**signoff.fingerprints(stages), **out}
 
@@ -274,7 +303,10 @@ def video_steps(run: Path, take: Path | None = None, kind: str = "main") -> dict
     made = stages.get("render" if kind == "main" else "shorts") or {}
     if made.get("status") != "done" or _made_after(stages, str(made.get("at") or "")):
         return {}
-    return {n: k for n, k in steps(run, take).items() if k}
+    made_of = steps(run, take)
+    if kind == "main":
+        made_of.pop("vertical cuts", None)
+    return {n: k for n, k in made_of.items() if k}
 
 
 def put_back_steps(run: Path) -> dict[str, str] | None:

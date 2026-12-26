@@ -313,11 +313,54 @@ def test_an_agent_makes_exactly_what_was_signed(three, monkeypatch, stage, chang
         (three.take / "edits.json").write_text(
             '{"schema": "rushes.edits/2", "redact": [{"rush": "main", "t0": 0, "t1": 1, "x": 0, "y": 0, "w": 0.5, "h": 0.5}]}'
         )
-    assert three.render(*flags.get(change, []), only=stage) == "held"
-    assert three.show()["signoff"][-1]["state"] == "stale"
+    held = (change, stage) != ("shorts", "render")  # a setting of the vertical cuts alone is not about the final video
+    assert three.render(*flags.get(change, []), only=stage) == ("held" if held else "done")
+    if not held:
+        return
+    if change not in flags:  # settings of a run that was held are not what is there
+        assert three.show()["signoff"][-1]["state"] == "stale"
     _as_agent(monkeypatch, False)
     if change != "redactions":
         assert three.signed_by() == ["person"] * 3 and three.render(ASK) == "done"  # a person is held for none of it
+
+
+def test_a_try_that_was_held_is_not_what_the_person_signs(desk, monkeypatch):
+    assert desk.render(ASK) == "held"
+    _as_agent(monkeypatch)
+    odd = "--set=captions.burn=false"
+    assert desk.render(odd) == "held"
+    _as_agent(monkeypatch, False)
+    desk.sign()
+    _as_agent(monkeypatch)
+    assert desk.render(odd) == "held" and desk.render() == "done"
+
+
+def test_another_style_of_the_person_makes_another_video(three, tmp_path, monkeypatch):
+    """No agent may set an intro; a style of the person that has one is sent to the folder of the signed video."""
+    from .test_signoff import _styles
+
+    _styles(tmp_path, monkeypatch, withintro='[render]\naudio_bitrate = "64k"\n')
+    _as_agent(monkeypatch)
+    for stage in ("render", "shorts"):
+        assert three.render("--profile", "withintro", "--out", str(three.run), only=stage) == "held"
+
+
+def test_signed_before_the_sound_effects_were_placed(desk, monkeypatch):
+    """The person signs after the captions; the agent finishes the edit with the signed settings, and with no others."""
+    monkeypatch.setattr(
+        pipeline.REGISTRY["sfx"], "fn", lambda ctx: (ctx.outdir / "work" / "sfx.json").write_text('{"events": [{"t": 1}]}')
+    )
+    _state(desk)
+    state = json.loads((desk.run / "state.json").read_text())
+    del state["stages"]["sfx"]
+    (desk.run / "state.json").write_text(json.dumps(state))
+    desk.sign()
+    assert "effects" not in signoff.load(desk.run)["signoffs"]["package"]["beside"]
+    signoff.remember(desk.take, "talking-head", True)
+    _as_agent(monkeypatch)
+    assert desk.render("--set=sound.sfx=energetic", only="sfx") == "done"
+    assert desk.render() == "held"
+    assert desk.render(only="sfx") == "done" and desk.render() == "done"
 
 
 def test_the_other_steps_of_a_run_hold_nobody(desk):

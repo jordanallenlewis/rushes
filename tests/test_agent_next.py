@@ -818,6 +818,14 @@ def test_a_run_with_other_settings_than_signed_says_so():
     assert "sign package in the studio" in say(rows)
 
 
+def test_a_run_held_for_its_settings_goes_on_without_them(ways):
+    data = {"stages": {"render": "held"}, "error": "... package (stale: settings changed)"}
+    env = {**envelope("run", False, data), "error": {"kind": "gate_failed", "message": "...", "stage": "render", "fix": "x"}}
+    args = {"take": "harbour", "set": ["captions.burn=false"]}
+    first = next(s for s in ways().after("rushes_run", args, env) if s.get("tool") == "rushes_run")
+    assert "set" not in first["args"] and "they signed" in first["why"]
+
+
 def test_only_the_person_goes_back_to_what_they_did_not_sign(ways, monkeypatch):
     compared = {k: {"n": n, "may_go_back": n == 2} for k, n in (("a", 1), ("b", 2))}
     steps = ways().after("rushes_versions", {"take": "harbour", "action": "compare", "versions": [1, 2]}, _good(compared))

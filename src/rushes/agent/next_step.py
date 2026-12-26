@@ -910,6 +910,15 @@ class Guide:
 
     def _held(self, args: dict, data: dict) -> list[dict]:
         """A run that waits for somebody is no failure."""
+        if "held" in (data.get("stages") or {}).values() and "(stale: settings changed)" in str(data.get("error") or ""):
+            own = {k: v for k, v in self._run(args, "")["args"].items() if k != "set"}
+            self.memory.run_args.pop(self._key(args), None)
+            return [
+                step("rushes_run", own, "The person signed this edit with other settings. This makes the video they signed."),
+                ask(
+                    "Or tell the person which settings you would change, and ask them to run it with those and to sign it again."
+                ),
+            ]
         return self._stand(args) if "held" in (data.get("stages") or {}).values() else []
 
     def _without(self, tool: str, args: dict, bad: list[str], given: dict) -> list[dict]:
