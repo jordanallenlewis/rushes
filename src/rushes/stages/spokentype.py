@@ -107,6 +107,7 @@ DEEPEST = 0.96  # as deep as it may get where the words need it
 SOFTER = 0.75  # words this much smaller are taken to keep the softer shade
 WASH_S = 0.3  # it moves from one block to the next over this long
 LIT, LIT_SOFT = 0.75, 0.055  # over a shot with no framed speaker this much light stays on people, falling off this softly
+GONE = 0.85  # of the shade: whoever stands deeper in it is not seen any more
 SKIN = 0.24  # how much of the shade falls on the person's own dark side
 INK = (247, 245, 240)
 SHADE = (17, 16, 15)
@@ -596,7 +597,7 @@ def look(ctx: Ctx, under: Under, sc: Scene, size: tuple[int, int]) -> Maps:
             if not cut[k]:
                 f = sc.f0 + k
                 seen = np.clip(under.warp(_unit(m), f, shot_at(f).view, size, soft=False) * 255, 0, 255).astype(np.uint8)
-                people[k], known[k] = cv2.dilate(seen, ROUND), True
+                people[k], known[k] = cv2.dilate(not_in_the_dark(seen, shot_at(f), size), ROUND), True
     for s in sc.shots:
         a, b = max(s.f0, sc.f0) - sc.f0, min(s.f1, sc.f1) - sc.f0
         if b <= a or all(cut[a:b]) or not s.face:
@@ -635,6 +636,22 @@ def look(ctx: Ctx, under: Under, sc: Scene, size: tuple[int, int]) -> Maps:
             for m in (people, stand) if o.get("owner") == "camoverlay" else (people,):  # that one shows a person
                 _mark(m[max(0, a - sc.f0) : max(0, b - sc.f0)], (box["x"], box["y"], box["w"], box["h"]))
     return Maps(people, grey, cut, stand)
+
+
+def not_in_the_dark(seen: np.ndarray, s: Shot, size: tuple[int, int]) -> np.ndarray:
+    """Who is in the way beside a framed speaker (a mask of bytes, map size): the speaker with every arm, and others where
+    the light still falls. Passers-by who are gone in the shade leave its side free: whoever is apart from the speaker,
+    upright and larger than a face. An arm the mask tears off is none of that and stays in the way."""
+    if not s.speaker:
+        return seen
+    w, h = size
+    face = s.view.box(s.face)  # type: ignore[arg-type]
+    n, parts, size_of, _ = cv2.connectedComponentsWithStats((seen > 76).astype(np.uint8))
+    own = set(np.unique(parts[outline(face, w, h, False) > 0])) - {0}
+    wide, high = size_of[:, cv2.CC_STAT_WIDTH], size_of[:, cv2.CC_STAT_HEIGHT]
+    own |= {k for k in range(1, n) if high[k] < 1.2 * wide[k] or high[k] < face[3] * h}
+    dark = P.falloff(w, h, face, s.side, h > w, s.view, False) > GONE
+    return np.where(dark & ~np.isin(parts, list(own)), 0, seen).astype(np.uint8) if n > 1 else seen
 
 
 def quick_cut(ctx: Ctx, clip: Path, frames: int, fps: float) -> Path | None:

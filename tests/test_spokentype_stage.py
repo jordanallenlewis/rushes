@@ -403,7 +403,7 @@ def test_a_drawn_scene_has_the_picture_to_itself(run, a, b):
 def person(sc, boxes):  # noqa: ANN001, ANN201
     m = np.zeros((180, 320), np.float32)
     for x, y, w, h in boxes:
-        m[int(y * 180) : int((y + h) * 180), int(x * 320) : int((x + w) * 320)] = 1
+        m[max(0, int(y * 180)) : int((y + h) * 180), max(0, int(x * 320)) : int((x + w) * 320)] = 1
     return [m] * (sc.f1 - sc.f0)
 
 
@@ -793,3 +793,19 @@ def test_the_smallest_words_can_be_read_on_a_phone():
         px = st.SMALLEST[tall] * (w if tall else h) * min(st.W.SIZES.values()) * 360 / w
         assert px >= check.PHONE_PX, (tall, px)
     assert check.PHONE_PX >= 10
+
+
+def test_a_passer_by_in_the_shade_leaves_the_dark_side_free(run, monkeypatch):
+    """Somebody far behind the speaker is not seen in the shade; an arm of the speaker is in the way there too."""
+    _, usual = run()
+    x, y, w, h = usual["groups"][0]["box"]
+    vx, vy, k = usual["scenes"][0]["shots"][0]["view"]
+    body, far = (0.4, 0.15, 0.2, 0.85), ((x / k + vx), (y / k + vy), 0.3 * w / k, 0.9 * h / k)
+    monkeypatch.setattr(st, "quick_people", lambda _ctx, _under, sc: person(sc, [body, far]))
+    _, doc = run()
+    assert doc["groups"][0]["box"] == pytest.approx(usual["groups"][0]["box"], abs=0.03)
+    arm = (max(0.0, far[0]), far[1], 0.45 - max(0.0, far[0]), far[3])
+    monkeypatch.setattr(st, "quick_people", lambda _ctx, _under, sc: person(sc, [body, arm]))
+    _, doc = run()
+    shown = st.P.View(vx, vy, k).box(arm)
+    assert doc["groups"] and not any(crosses(g["box"], shown) for g in doc["groups"])

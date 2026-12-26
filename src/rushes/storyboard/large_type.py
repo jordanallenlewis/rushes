@@ -38,7 +38,7 @@ from .board import spell
 FILE = "type.json"
 FPS = 15.0  # the light copies are looked at this often
 EDIT = "type@"  # ``beats/<id>/type@<ms of the first word in the recording>`` {type: what the hand changed}
-RULES = 3  # raised when the same storyboard gives other sizes or places: what was kept is then made anew
+RULES = 4  # raised when the same storyboard gives other sizes or places: what was kept is then made anew
 KEYS = {"text", "words", "big", "lines", "size", "place", "shift", "off"}
 _LOCK = threading.Lock()
 
@@ -417,7 +417,10 @@ def look(soft: bool, under: Sketch, sc: T.Scene, size: tuple[int, int], seen: li
         if a is not None:
             m = under.warp(cv2.resize(a, small, interpolation=cv2.INTER_AREA), f, T._shot(sc, f).view, size, soft=False)
             known[f] = True
-            people[f], cut[f] = cv2.dilate(np.clip(m * 255, 0, 255).astype(np.uint8), T.ROUND), soft
+            people[f], cut[f] = (
+                cv2.dilate(T.not_in_the_dark(np.clip(m * 255, 0, 255).astype(np.uint8), T._shot(sc, f), size), T.ROUND),
+                soft,
+            )
     for s in sc.shots:
         if s.face and not all(cut[s.f0 : s.f1]):
             guess = T.outline(s.view.box(s.face), w, h, not all(known[s.f0 : s.f1]))
