@@ -10,7 +10,7 @@
 <dl class="rows">
   {#each shown as r (r.key)}
     <div><dt>{r.what}{#if keys}<span class="mono key">{r.key === 'shape' ? 'render.width, render.height' : r.key}</span>{/if}</dt>
-      <dd>{#if r.yours !== null}<b>yours stays: {r.yours}</b>{:else}<span class="from">{r.from}</span><span class="sr-only"> becomes </span><span class="arrow"><Icon name="next" size={12} /></span><b>{r.to}</b>{/if}</dd></div>
+      <dd>{#if r.yours !== null}<b>yours stays: {r.yours}</b>{:else}<span class="from">{r.from}</span><span class="sr-only">{' becomes '}</span><span class="arrow"><Icon name="next" size={12} /></span><b>{r.to}</b>{/if}</dd></div>
   {/each}
 </dl>
 {#if rows.length}

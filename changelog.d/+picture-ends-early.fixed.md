@@ -1,0 +1,1 @@
+Where the picture of a recording ends before its file does, the video holds the last picture and says so while it is made. A plan that asks for more than the recording holds, for example after it was replaced by a shorter one, stops with a clear message.

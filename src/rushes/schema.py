@@ -181,6 +181,13 @@ SPEC: dict[str, dict[str, tuple]] = {
             "folder; least-recently-used entries are pruned past it. `rushes cache gc` prunes on demand.",
             {"minimum": 0},
         ),
+        "take_ranges_max_gb": (
+            F,
+            "Size cap, in GB, of the matte and depth ranges one project keeps in work/ranges/. At the start of a run the "
+            "ones its current settings do not use are removed past it, oldest first; those in use always stay. "
+            "`rushes cache gc <take>` clears them on demand.",
+            {"minimum": 0},
+        ),
     },
     "generate": {
         "enabled": (B, "Allow configured media generators. Off uses only the deterministic local plate.", {}),
@@ -546,6 +553,19 @@ SPEC: dict[str, dict[str, tuple]] = {
             "negative: the new picture comes first and the voice finishes over it. Replaces broll.lead_s and "
             "broll.join_guard_s there. 0 = off.",
             {"minimum": -12, "maximum": 12},
+        ),
+        "split_edits": (
+            S,
+            "J-cuts and L-cuts: at a cut the sound may start a few frames before the picture, or run on a few frames after "
+            "it. off; subtle (4 frames at 30 fps, 6 into and out of B-roll and other pictures); strong (7 and 10). Only at a new "
+            "thought and between the speaker and another picture, only inside the pause, and never where the picture that "
+            "stays shows a moving mouth. No word moves and the length stays the same. cut.voice_lead_frames wins at B-roll.",
+            {"enum": ["off", "subtle", "strong"]},
+        ),
+        "straight_joins": (
+            L,
+            'Joins that cut.split_edits leaves straight, by decision id (from the review pack, e.g. "split:0123456789").',
+            {"items": {"type": S, "pattern": "^split:[0-9a-f]{10,64}(-[0-9]+)?$"}},
         ),
         "max_pause": (F, "Pauses longer than this (s) are tightened.", {"minimum": 0.1}),
         "loud_moments": (

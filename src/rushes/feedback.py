@@ -23,6 +23,7 @@ decision            reject                                               change
 ``move:``           ``moves`` ``{kind, t, hide}`` (the moves stage       ``moves`` ``{kind, t, centre, scale}`` (``params``:
                     leaves that move, or a ``cover:`` cut cover, out)    the framing: crop centre and scale; not a cover)
 ``sfx:``            ``profile["sound.sfx_mute"]`` gets the id            (not supported)
+``split:``          ``profile["cut.straight_joins"]`` gets the id        (not supported)
 ``music:``          ``profile["sound.music"] = "none"`` (every section)  (not supported: swap with ``sound.music``)
 ``ambience:``       ``profile["sound.ambience"] = "none"``               (not supported: ``sound.ambience``)
 ``broll:``          ``broll`` ``{insert, t, hide}`` (the broll stage     ``broll`` ``{insert, t, hold, time}``: the span's
@@ -94,6 +95,8 @@ SECTION["card"] = "cards"
 SECTION["intro"] = "intro"
 SECTION["layout"] = "layout"
 SECTION["cold_open"] = "cold_open"
+SECTION["split"] = "joins"
+ID_LISTS = ("sound.sfx_mute", "cut.straight_joins")  # per-take profile values that are lists of decision ids left out
 CHANGE_FIELDS = {
     "cuts": ("edges", "words"),
     "removed": (),
@@ -108,6 +111,7 @@ CHANGE_FIELDS = {
     "intro": (),
     "layout": ("move",),
     "cold_open": ("sid",),
+    "joins": (),
 }
 ALL_CHANGE_FIELDS = ("text", "title", "params", "hold", "place", "time", "move", "edges", "words", "sid")
 COPY = "the piece is the cold open's copy of a line: reject or change the cold_open decision"
@@ -458,6 +462,11 @@ def _map(sec: str, e: dict, entry: dict, ed: dict, pack: dict, graphics_anchors:
         prof[k] = v
         ed["profile"] = dict(sorted(prof.items()))
         return [{"path": f"profile.{k}", "op": "set", "value": v, "scope": scope}], None
+    if sec == "joins":  # the cut, B-roll and layout steps leave that join straight
+        prof = ed.setdefault("profile", {})
+        prof["cut.straight_joins"] = sorted({*(prof.get("cut.straight_joins") or []), e["id"]})
+        ed["profile"] = dict(sorted(prof.items()))
+        return [{"path": "profile.cut.straight_joins", "op": "set", "value": prof["cut.straight_joins"]}], None
     if sec == "intro":
         ed.setdefault("profile", {})["intro.place"] = "start"
         ed["profile"] = dict(sorted(ed["profile"].items()))
@@ -834,7 +843,7 @@ def _undo_scoped(ed: dict, log: dict, decision: dict, locks: set) -> list[dict]:
             target, field = (ed, key) if key == "cold_open" else (ed.get("profile", {}), key[8:])
             if field in locks:
                 raise conflict
-            if field == "sound.sfx_mute":
+            if field in ID_LISTS:
                 current = target.get(field, [])
                 if row["id"] not in current:
                     raise conflict
@@ -889,7 +898,7 @@ def _redo_scoped(ed: dict, log: dict, decision: dict, locks: set) -> list[dict] 
             target, field = (ed, key) if key == "cold_open" else (ed.setdefault("profile", {}), key[8:])
             if field in locks:
                 raise conflict
-            if field == "sound.sfx_mute":
+            if field in ID_LISTS:
                 target[field] = sorted({*(target.get(field) or []), row["id"]})
             elif target.get(field) != old:
                 raise conflict
@@ -1179,7 +1188,7 @@ def model_keys(profile: Any) -> list[str]:
     from .setkeys import SAFE_SET_KEYS  # noqa: PLC0415
 
     choose = set(profile.get("style.choose") or []) or set(SAFE_SET_KEYS)
-    choose -= {"sound.sfx_mute"}  # rejecting a sound writes it
+    choose -= {"sound.sfx_mute", "cut.straight_joins"}  # rejecting a sound or a split join writes them
     if str(profile.get("sound.sfx") or "off") == "off":
         choose -= {"sound.sfx_family"}  # there are no effects to belong together
     if not (profile.get("audio.music") or profile.get("audio.music_generate")):
@@ -1254,8 +1263,8 @@ def propose(
         "action is approve, reject or change; change takes text (captions), title (chapters), params/hold/place "
         "(graphics), params (overlays), move {out0, out1} (face beats, layout: ids), hold/time (a B-roll span's length "
         "in seconds and start in output seconds, broll: ids) or edges {src0, src1} (a kept piece's new start or end in "
-        "take seconds, cut: ids) or words {out, back} (single words of a kept piece to take out or put back, cut: ids, by the "
-        "word: refs listed with it). Removed sentences, camera moves and source cards take only approve or reject. "
+        "take seconds, cut: ids) or words {out, back} (single words to take out or put back, cut: ids, by the word: refs "
+        "listed). Removed sentences, camera moves and source cards take only approve or reject. "
     )
     settings = ""
     if profile is not None:

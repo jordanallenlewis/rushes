@@ -37,7 +37,7 @@ def machine(cfg: Cfg, section: Callable[[str], dict] | None = None) -> Ready:
     def gen(*names: str, how: str) -> tuple[bool, str]:
         return any(p["available"] for i, p in generators.items() if any(n in i for n in names)), how
 
-    matte = tools.birefnet_model(cfg("hardware.accel", "auto"), cfg("matte.params.model", "auto"))
+    matte = tools.birefnet_model(cfg("hardware.accel", "auto"), cfg("matte.params.model", "auto"), downloaded=True)
     have_ort = importlib.util.find_spec("onnxruntime") is not None
     fetched = {m["id"] for m in models.listing() if m["status"] == "fetched"}
     blocked = align.readiness()

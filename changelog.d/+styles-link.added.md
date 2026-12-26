@@ -1,0 +1,1 @@
+`rushes://style/<handle>/<name>` opens the page of a shared style in the desktop app, and a style's web address pasted into the search does so in every studio. A link only shows the page; it never adds or starts anything.

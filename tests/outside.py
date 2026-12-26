@@ -103,14 +103,17 @@ READERS = frozenset(
         "tests/test_starter_styles.py",
         "tests/test_step_names.py",
         "tests/test_storyboard_steer.py",
+        "tests/test_studio_tools.py",
         "tests/test_telemetry.py",
         "tests/test_text_and_commands.py",
         "tests/test_thumbs_creative.py",
         "tests/test_thumbs_score.py",
         "tests/test_tooling.py",
         "tests/test_ui_mock_keys.py",
+        "tests/test_style_look.py",
         "tests/test_wait_for_hub.py",
         "tests/test_wheel_ui.py",
+        "tests/test_workfiles.py",
     }
 )
 TOP = frozenset(place.rstrip("/") for place in affected.OUTSIDE)  # each is a folder or file of the repository's root
@@ -171,8 +174,8 @@ class Watch:
             path = os.path.abspath(path)
         if not path.startswith(self.near):
             return None
-        rel = path[len(self.near) :]
-        if rel.split(os.sep, 1)[0] not in TOP or rel.startswith(UNTRACKED):
+        rel = path[len(self.near) :].replace(os.sep, "/")
+        if rel.split("/", 1)[0] not in TOP or rel.startswith(UNTRACKED):
             return None
         return rel
 

@@ -71,6 +71,8 @@ export interface Capabilities {
   profile_keys?: boolean;
   /** POST /api/profile/preview: one sample piece at draft quality for a profile that is not saved yet. */
   profile_preview?: boolean;
+  /** "Use the look of a video": PUT /api/look/video/{name}, POST /api/look/picture and /save; style-match?look=1 (#1049). */
+  look?: boolean;
   /** The style panel: GET /api/takes/{take}/style-match and /api/profiles/{profile}/explain|history|learn, POST .../notes. */
   style?: boolean;
   /** GET / POST /api/takes/{take}/keep, its two pictures, and POST /api/profiles/{profile}/restore (#906). */
@@ -1000,7 +1002,15 @@ export interface StyleTarget {
   metric: string; what: string; value: number; tolerance: number; weight: number;
   measured: number | null; error: number | null; score: number | null; direction: 'lower' | 'higher' | null; keys: string[];
 }
-export interface StyleMatch { score: number | null; targets: StyleTarget[]; measured: Record<string, number | null>; unmeasured: string[]; profile: string }
+export interface StyleMatch { score: number | null; targets: StyleTarget[]; measured: Record<string, number | null>; unmeasured: string[]; profile: string; /** The profile was made from the look of a video. */ has_look?: boolean; look?: LookMatch }
+/** One thing read from a video. ask: it could not be read well; guess is what it looks like, pick stays null until answered. */
+export interface LookRow {
+  id: string; part: string; title: string; says: string; sure: number; ask: boolean; at: number[]; seen: string;
+  guess: string; pick: string | null; choices: { id: string; label: string }[]; custom?: 'colour' | 'accent'; colour?: string;
+}
+export interface LookRead { id: string; rows: LookRow[]; cannot: { part: string | null; what: string; instead: string }[]; not_read: string[]; summary: string }
+export interface LookSaved { name: string; path: string; open: string[]; kept: { part: string | null; what: string; why: string }[] }
+export interface LookMatch { score: number | null; parts: { part: string; title: string; score: number | null; on_purpose: boolean; why?: string }[]; kept: { part: string | null; what: string; why: string; /** Asked and not answered: nobody knows whether it differs. */ unknown?: boolean }[]; /** Why there is no score. */ why?: string }
 /** `rushes profile explain --json`: from names the file (ends in " [locked]" for a key in locks). */
 export interface ExplainRow { key: string; value: unknown; from: string; /** The key in plain words, and what it does (servers since 0.4). */ label?: string; about?: string }
 /** sure: the phrase says exactly this; false for what the AI suggested. */
@@ -1041,6 +1051,7 @@ export interface ProfileHistory { profile: string; versions: ProfileVersion[] }
 export type StyleKind = 'camera' | 'screen' | 'narrated' | 'vertical';
 export type StylePace = 'tight' | 'natural' | 'loose';
 export type StyleSort = 'best' | 'new' | 'name';
+export type StyleScreen = 'wide' | 'upright' | 'square';
 export type StyleFacts = Record<string, string | number | boolean>;
 /** `confirm`: the site says that the account is `handle`'s, and nothing is saved before the person says that this is them. */
 export interface HubSignin { state: 'waiting' | 'confirm' | 'done' | 'failed'; code: string; link: string; handle?: string; message: string; why?: string; offline?: boolean }
@@ -1049,23 +1060,35 @@ export interface HubAccount { handle: string; may_write: boolean; /** What keeps
 /** GET /api/hub: asks nobody. `profiles`: a profile of yours -> `handle/name@version`; `back`: the version an update can be undone to.
  * `here`: false on another device and through a proxy, where nothing is told about the account; `account`: false where the
  * server was started without it. `ending`: signed out here, and the site has not heard of it yet. */
-export interface HubState { enabled: boolean; address: string; account_page?: string; here?: boolean; account?: boolean; ending?: boolean; handle: string; profiles: Record<string, string>; back?: Record<string, number>; shared?: Record<string, { style: string; version: number }>; signin: HubSignin | null }
+export interface HubState { enabled: boolean; address: string; account_page?: string; here?: boolean; account?: boolean; ending?: boolean; handle: string; profiles: Record<string, string>; back?: Record<string, number>; shared?: Record<string, { style: string; version: number }>; signin: HubSignin | null; look?: StyleLook | null }
+/** A quick look at a style: the start of a project, drafted in it. `step`: the one it is at; `part`: 0 to 1. `seconds`: how much of the recording. */
+export interface StyleLook { id: string; style: string; take: string; state: 'running' | 'done' | 'failed' | 'stopped'; step: string; part: number; seconds: number; started: number; error: { message: string; fix: string } | null }
 export interface StyleCard {
   id: string; handle: string; name: string; version: number; description: string; kind: StyleKind | ''; pace: StylePace | '';
   rating: { count: number; average: number | null }; comments: number; published_at: string; updated_at: string;
   facts: StyleFacts; poster: boolean; clip: boolean;
+  /** What it is drawn from while it has no sample: a few settings as they really are. */ drawn?: StyleFacts;
 }
+/** A row of the first page: what the people who run the site picked, or a kind of video. `more`: there are others of that kind. */
+export interface StyleShelf { id: 'featured' | StyleKind; styles: StyleCard[]; more: boolean }
 /** `copy_of`: the date of the copy on this computer when the site could not be asked.
  * `list_old`: the date of the signed list when no newer one came for days. */
-export interface StyleList { styles: StyleCard[]; page: number; more: boolean; copy_of: string | null; copy_because?: string; list_old?: string | null }
+export interface StyleList { styles: StyleCard[]; shelves?: StyleShelf[]; page: number; more: boolean; copy_of: string | null; copy_because?: string; list_old?: string | null }
 export interface StyleVersion { version: number; changes: string; changed_settings: string[]; published_at: string }
-export interface StyleRating { id: string; handle: string; stars: number; version: number; aspects: Record<string, string>; good: string; better: string; rated_at: string }
+export interface StyleRating { id: string; handle: string; stars: number; version: number; aspects: Record<string, string>; good: string; better: string; /** What kind of video it was used for, '' when the person did not say. */ kind?: StyleKind | ''; rated_at: string }
 export interface SharedStyle extends StyleCard {
   good_for: string; not_for: string; licence: string; versions: StyleVersion[]; videos?: { title: string; url: string; site: string }[];
-  ratings: StyleRating[]; aspects: { aspect: string; well: number; 'so-so': number; badly: number }[]; yours: string[]; your_versions?: Record<string, number>; copy_of: string | null; copy_because?: string; list_old?: string | null;
+  ratings: StyleRating[]; aspects: { aspect: string; well: number; 'so-so': number; badly: number }[]; yours: string[]; your_versions?: Record<string, number>;
+  /** What was measured on the sample, by its name. */ measured?: Record<string, number>;
+  /** Your own use of it, known on this computer only: finished videos, whether you tried it, and the version you used last (0 for none): a rating of yours is about that one. */ used?: { videos: number; tried: boolean; version?: number };
+  /** What the site takes now. */ takes?: { writing: boolean; rating_kind: boolean; videos: boolean };
+  copy_of: string | null; copy_because?: string; list_old?: string | null;
 }
 export interface StyleChange { key: string; label: string; from: unknown; to: unknown; yours?: unknown; yours_wins?: boolean }
-export interface StyleCompare { style: string; version: number; with: string; changes: StyleChange[]; works_best_with: string[]; not_carried: string[] }
+export interface StyleSetting { key: string; label: string; about?: string; value: unknown; usual: unknown }
+/** Made from the style's own files. `settings`: all it does differently from the built-in style it starts from; `facts` and
+ * `drawn`: the settings of a card as they really are; `gone`: what this Rushes does not know. */
+export interface StyleCompare { style: string; version: number; with: string; changes: StyleChange[]; settings?: StyleSetting[]; facts?: StyleFacts; drawn?: StyleFacts; gone?: string[]; works_best_with: string[]; not_carried: string[] }
 export interface StyleComment { id: string; handle: string | null; author: boolean; text: string | null; at: string | null }
 export interface StyleThread extends StyleComment { replies: StyleComment[] }
 export interface StyleUpdate { profile: string; style: string; from: number; to: number | null; current: boolean; changes?: StyleChange[]; yours?: Record<string, unknown>; done: boolean; blocked: string | null }

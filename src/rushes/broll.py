@@ -49,6 +49,7 @@ from __future__ import annotations
 
 import math
 import re
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 
 from . import voice_lead as VL
@@ -430,6 +431,9 @@ def plan(
     clip_ids: dict[str, str] | None = None,
     voice_lead: int = 0,
     xfade_out: float | None = None,
+    split: bool = False,
+    straight: Collection[str] = (),
+    late: Callable[[float], float] = VL.written,
 ) -> Plan:
     """Place the B-roll spans of ``inserts`` (name -> settings) on the output of ``pieces`` (see the module rules).
 
@@ -441,7 +445,8 @@ def plan(
     (``detail``), which lengthens its on-screen floor; ``clip_ids``: the clip file each insert shows (inserts of one
     file are one clip, shown once per video unless ``repeat``; by default each insert is its own clip); ``voice_lead``:
     ``cut.voice_lead_frames``, which then places a span's start instead of ``lead_s`` and ``join_guard_s``
-    (``rushes.voice_lead``)."""
+    (``rushes.voice_lead``); ``split``: the lead comes from ``cut.split_edits``, so the way back leads as well and every
+    lead has an id and a reason, ``straight`` the ids a person took back."""
     c = {**DEFAULTS, **{k: v for k, v in (cfg or {}).items() if v is not None}}
     guard, lead, merge_gap = float(c["join_guard_s"]), float(c["lead_s"]), float(c["merge_gap_s"])
     min_gap, per_min = float(c["min_gap_s"]), float(c["max_per_min"])
@@ -485,10 +490,11 @@ def plan(
                 w = kept[k]
                 c0 = clause_start(kept, k, sent_of)
                 t0 = kept[c0].out0 - lead
-                onset, before = kept[c0].out0, kept[c0 - 1].out1 if c0 else None
+                onset, before = kept[c0].out0 + late(kept[c0].src), kept[c0 - 1].out1 if c0 else None
                 if before is not None and any(before <= a / fps + 1e-6 and b / fps <= onset + 1e-6 for a, b in gaps):
                     before = None  # an inserted intro lies between: nothing said before it finishes here
-                at = VL.switch(before, onset, voice_lead, fps)
+                told = VL.overlay_row(["broll", name, ms(w.src), "in"], INTO) if split else {}
+                at = None if told.get("id") in straight else VL.switch(before, onset, voice_lead, fps)
                 f0 = _guard(max(0, round(t0 * fps)), joins, guard, fps) if at is None else at
                 end = _sentence_end(kept, k + len(pt) - 1, sent_of)
                 own_end = end  # a later match merged into an earlier span extends it to this sentence's end only
@@ -578,7 +584,7 @@ def plan(
                     if ic["max_s"] > ic["max_s_set"] + 1e-9:
                         cand["length"] += f"; max_s {ic['max_s_set']:g} s raised to its read time"
                 if at is not None:
-                    cand["voice"] = VL.record(at, voice_lead, onset, before)
+                    cand["voice"] = VL.record(at, voice_lead, onset, before) | told
                 cand["key"] = [name, ms(w.src)]
                 cand["id"] = decision_key("broll", cand["key"])
                 if against:
@@ -587,6 +593,8 @@ def plan(
                     out.dropped.append(cand | {"reason": why})
                     continue
                 stopped = end >= stop - 1e-9  # the words moving on set its end
+                if split:
+                    cand["stopped"] = stopped
                 if f1 - f0 < round(floor * fps):
                     why = "the chapter, a section break or the video ends" if f0 < total else "no clean start before the end"
                     out.dropped.append(
@@ -741,6 +749,22 @@ def plan(
         x |= {"f0": f0, "f1": f1, "out0": round(f0 / fps, 6), "out1": round(f1 / fps, 6), "own_f": f1}
         x["max_f"] = max(int(x["max_f"]), f1 - f0)
         x["reason"] += f"; set in review: {(f1 - f0) / fps:g} s from {f0 / fps:g} s{stop}"
+    if split and voice_lead > 0:
+        _lead_back(
+            spans,
+            kept,
+            gaps,
+            voice_lead,
+            fps,
+            total,
+            inserts,
+            clip_frames or {},
+            xfade if xfade_out is None else xfade_out,
+            straight,
+            late,
+        )
+    for x in spans:
+        x.pop("stopped", None)
     # 5b: butt joins. A sliver of A-roll (under FLASH_S) between two spans flashes the speaker:
     # the earlier span runs on to the next one's first frame, unless an output gap (a section break) lies between.
     for a, b in zip(spans, spans[1:]):
@@ -850,6 +874,42 @@ def opaque_frames(span: dict, fps: float) -> tuple[int, int] | None:
     a = max(f0, math.ceil((out0 + fade) * fps - 1e-4) + 2)
     b = min(f1, math.floor((out1 - fade) * fps + 1e-4) + 1)
     return (a, b) if b > a else None
+
+
+INTO = "the voice names it before its picture comes"
+BACK = "the speaker is heard again before his picture comes back"
+BACK_PAUSE_S = 0.2  # the way back lies in a pause at least this long, never inside running speech
+BACK_MOST_S = 1.6  # a picture stays at most this much longer: the longest pause an edit keeps, the lead and a fade
+
+
+def _lead_back(  # noqa: PLR0913
+    spans: list[dict], kept: list[Kept], gaps: list[tuple[int, int]], lead: int, fps: float, total: int, inserts: dict[str, dict],
+    clip_frames: dict[str, int], fade_s: float, straight: Collection[str], late: Callable[[float], float] = VL.written,
+) -> None:  # fmt: skip
+    """``cut.split_edits`` on the way back: a picture that ends in a pause stays until the next words have led it by
+    ``lead`` frames (its fade out starts there). Not where the words moved on to something else, where its clip or the video
+    ends, or where another picture comes."""
+    for k, x in enumerate(spans):
+        told = VL.overlay_row(["broll", x["insert"], ms(x["src"]), "out"], BACK)
+        i = next((i for i, w in enumerate(kept) if w.out0 * fps >= x["f1"] - 1), None)
+        if x.get("stopped") or "set in review" in x["reason"] or told["id"] in straight or not i:
+            continue
+        onset, before = kept[i].out0 + late(kept[i].src), kept[i - 1].out1
+        if onset - before < BACK_PAUSE_S:
+            continue
+        own = insert_cfg(inserts[x["insert"]])["transition_s"]
+        fade = round((fade_s if own is None or own < 0 else float(own)) * fps)
+        at = VL.switch(before, onset, lead, fps)
+        f1 = (at or 0) + fade
+        n, nxt = int(clip_frames.get(x["insert"]) or 0), spans[k + 1]["f0"] if k + 1 < len(spans) else total
+        if at is None or not x["f1"] < f1 <= x["f1"] + round(BACK_MOST_S * fps) or f1 > nxt - round(FLASH_S * fps):
+            continue
+        if any(x["f1"] <= a < f1 for a, _b in gaps) or (n and x["playback"] != "continue" and f1 - x["f0"] > n):
+            continue
+        x["f1"], x["out1"] = f1, round(f1 / fps, 6)
+        x["max_f"] = max(int(x["max_f"]), f1 - x["f0"])
+        x["voice_out"] = VL.record(at, lead, onset, before) | told
+        x["reason"] += f"; stays {lead} frames into the next words"
 
 
 def flashes(spans: list[dict], fps: float, gaps: list[tuple[int, int]] | None = None) -> list[dict]:

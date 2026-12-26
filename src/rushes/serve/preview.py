@@ -6,41 +6,20 @@ from __future__ import annotations
 
 import io
 import math
-import re
 import time
 from functools import lru_cache
 
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageDraw, ImageFilter
 
 from .. import profile_builder, profiles
 from ..contract import RushesError
+from ..look import sketch
 from . import media, spec
 
 
 @lru_cache(maxsize=1)
 def _frame() -> bytes:
     return media.frame_png(spec.example_source() / "take.mp4", 1.8, 360)
-
-
-def _caption(image: Image.Image, profile: profiles.Profile) -> None:
-    if not profile.get("captions.burn") or profile.get("captions.mode") == "off":
-        return
-    draw = ImageDraw.Draw(image)
-    size = max(10, min(60, int(image.height * profile.get("captions.size"))))
-    font = ImageFont.load_default(size=size)
-    words = ["sample"] if profile.get("captions.show") == "word" else "Welcome to this short sample take.".split()
-    case = profile.get("captions.case")
-    words = [w.upper() if case == "upper" else w.lower() if case == "lower" else w for w in words]
-    x = (image.width - draw.textlength(" ".join(words), font=font)) / 2
-    y = image.height * profile.get("captions.position")
-    accent = str(profile.get("brand_values.accent_color", ""))
-    if not re.fullmatch("#[a-fA-F0-9]{6}", accent):
-        accent = "#f2c14e"
-    for word in words:
-        active = profile.get("captions.style") == "highlight" and word.lower() == "sample"
-        colour = accent if active else "white"
-        draw.text((x, y), word, fill=colour, font=font, anchor="lm", stroke_width=2, stroke_fill="black")
-        x += draw.textlength(word + " ", font=font)
 
 
 def render(body: dict, paths: list[str]) -> tuple[float, dict]:
@@ -71,7 +50,7 @@ def render(body: dict, paths: list[str]) -> tuple[float, dict]:
     inset = {"subtle": 12, "energetic": 32}.get(profile.get("moves.style"), 0)
     if inset:
         after = after.crop((inset * 16 // 9, inset, 640 - inset * 16 // 9, 360 - inset)).resize(before.size)
-    _caption(after, profile)
+    after = sketch.words(after, profile.get)
     frames = {}
     for view, frame in (("before", before), ("after", after)):
         buf = io.BytesIO()

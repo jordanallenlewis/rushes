@@ -2,7 +2,7 @@
   // One of your profiles that builds on this style: which version it has, what a newer one changes, and the way back.
   import { app } from '../../lib/app.svelte';
   import { hub } from '../../lib/hub.svelte';
-  import { sayChanges, sayLabel, trouble } from '../../lib/styleWords';
+  import { codeOf, sayChanges, sayLabel, trouble } from '../../lib/styleWords';
   import type { StyleUpdate } from '../../lib/types';
   import Icon from '../Icon.svelte';
   import ChangeRows from './ChangeRows.svelte';
@@ -13,15 +13,24 @@
   // what of yours stays is said below, not among what changes
   const news = $derived(sayChanges((plan?.changes ?? []).filter((c) => !c.yours_wins)));
   async function act(what: () => Promise<void>) { busy = true; bad = ''; try { await what(); } catch (e) { const t = trouble(e); bad = `${t.title}. ${t.text}`; } finally { busy = false; } }
-  const look = () => act(async () => { plan = await app.client.styleUpdate(profile, false); });
+  let box = $state<HTMLElement>(); let since = $state(0);
+  const look = () => act(async () => { since = 0; plan = await app.client.styleUpdate(profile); requestAnimationFrame(() => box?.scrollIntoView({ block: 'nearest' })); });
   $effect(() => { if (hub.showUpdate === profile && newest > version && !offline) { hub.showUpdate = ''; void look(); } });
-  const update = () => act(async () => { const d = await app.client.styleUpdate(profile, true); plan = null; await onchanged(); said = `Updated to version ${d.to}.`; });
+  /** Exactly the version whose changes are shown. When there is another one since, nothing is changed: its changes are shown, and somebody is asked again. */
+  const update = () => act(async () => {
+    const seen = plan?.to; if (!seen) return;
+    try { const d = await app.client.styleUpdate(profile, seen); plan = null; since = 0; await onchanged(); said = d.to ? `Updated to version ${d.to}.` : `It has version ${seen} already.`; } catch (e) {
+      if (codeOf(e) !== 'changed') throw e;
+      const now = await app.client.styleUpdate(profile); plan = now.to ? now : null; since = now.to ?? 0; await onchanged();
+      if (!now.to) said = 'Nothing was changed: the newer version was taken back.';
+    }
+  });
   const undo = () => act(async () => { const d = await app.client.styleBack(profile); await onchanged(); said = `Back to version ${d.version}. Your own changes stayed.`; });
 </script>
 
-<section class="have" data-testid="style-yours" aria-label="Your copy: {profile}">
+<section class="have" bind:this={box} data-testid="style-yours" aria-label="Your copy: {profile}">
   <p><Icon name="check" size={14} /><span>You have it as <a href="#/profiles/{encodeURIComponent(profile)}">{profile}</a>, version {version}.</span></p>
-  <div role="status">{#if said}<p>{said}</p>{/if}{#if bad}<p class="bad">{bad}</p>{/if}</div>
+  <div role="status">{#if said}<p>{said}</p>{/if}{#if since && plan}<p>Version {since} came out meanwhile, so nothing was changed. These are its changes.</p>{/if}{#if bad}<p class="bad">{bad}</p>{/if}</div>
   {#if plan?.changes}
     <h3>What version {plan.to} changes</h3>
     {#if news.length}<ChangeRows rows={news} first={4} />{:else}<p class="quiet">Nothing you would see in your videos.</p>{/if}

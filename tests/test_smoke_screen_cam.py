@@ -395,6 +395,8 @@ def test_smoke_screen_camera_whole_pipeline(tmp_path: Path, monkeypatch: pytest.
     fake_whisper_module = types.ModuleType("faster_whisper")
     fake_whisper_module.__spec__ = importlib.machinery.ModuleSpec("faster_whisper", loader=None)
     monkeypatch.setitem(sys.modules, "faster_whisper", fake_whisper_module)
+    # the voice here is a tone: a detector that another test has loaded hears nobody
+    monkeypatch.setitem(sys.modules, "faster_whisper.vad", None)
     stdout = io.StringIO()
     args = ["run", str(take), "--profile", str(profile), "--hardware", "cpu", "--out", str(out), "--json"]
     with _engines(_words()), contextlib.redirect_stdout(stdout):

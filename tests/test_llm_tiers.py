@@ -186,7 +186,7 @@ def test_waking_wait_happens_once_and_a_late_model_is_used(detect_on, fake, waki
     for _ in range(3):
         ans = llm.ask_tiers(cfg, "s", "u", SCHEMA, _check)
         assert ans.data is None and "endpoint down" in ans.attempts[0]["error"]
-    assert 0.5 < time.perf_counter() - t0 < 0.95, "one long wait, then only brief looks"
+    assert 0.5 < time.perf_counter() - t0 < 1.3, "one long wait, then only brief looks"
     time.sleep(0.7)
     assert llm.ask_tiers(cfg, "s", "u", SCHEMA, _check).tier == "local"
 

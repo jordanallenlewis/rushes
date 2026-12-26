@@ -140,8 +140,11 @@ def mark_holds(
     decisions: list[dict] = []
     for i, p in enumerate(pieces):
         p.pop("hold", None)
+        over = p.pop("over", None)  # the end of a word over a scene cut (``rushes.word_over_scene``): always held
         frames = int(p["f1"]) - int(p["f0"])
         spans = [] if p.get("loud") else foreign_spans(float(p["src0"]), float(p["src1"]), scenes, faces, activity)
+        if over:
+            spans += [(float(over[0]), float(over[1]), "the next shot, while a word ends")]
         bad = _damaged_offsets(p, fps, damaged, offset)
         hold = _merged([*piece_holds(float(p["src0"]), frames, fps, spans), *bad], frames)
         if not hold:
