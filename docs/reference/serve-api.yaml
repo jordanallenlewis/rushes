@@ -1971,6 +1971,7 @@ paths:
         a run and refuses a conflicting later edit. The three modes return message, reply, rerun_from, next and run.
         The optional undoable flag on a reply is computed from a local undo record beside the Studio settings.
         With during: true a change or an undo said while a run works answers 202 with `waiting`; the run picks it up,
+        as it was meant when it was sent (undone: true in its result when it took a change back),
         and GET .../thread lists it under `waiting` until then; waiting.changes is what it was read as (see GET .../live).
         shows: what an applied change did, in the form of feedback parse's changes, also for a plain wish such as "no music";
         never empty when the edit changed. Questions can read the latest snapshots during a run.

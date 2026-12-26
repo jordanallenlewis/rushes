@@ -102,7 +102,7 @@ class PickUp:
         held: set[str] | None = None,
         there: Callable[[], set[str]] | None = None,
     ) -> dict:
-        """Take a change for ``run``. ``apply`` writes it and returns its answer (``next``: the edit changed). ``changes``:
+        """Take a change for ``run``. ``apply`` writes it and returns its answer (``next`` or ``undone``: the edit changed). ``changes``:
         what a message was read as (``directions.parse``), for the page to show at once. ``held``: what the feedback file asked
         for when it was sent (``feedback.choices``); a choice that leaves the file is taken out of it (``seen``). ``there``
         reads that now, so that no save falls between the two."""
@@ -346,7 +346,7 @@ class PickUp:
     def _settle(self, c: dict, result: dict | None, why: list[str]) -> bool:
         c["result"] = result
         said = "; ".join(dict.fromkeys([*why, *([r] if result and (r := reasons(result)) else [])])) or None
-        changed = bool(result and result.get("next"))
+        changed = bool(result and (result.get("next") or result.get("undone")))
         c.update(state="refused" if said and not changed else "applied", why=said)
         return changed
 

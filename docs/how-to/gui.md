@@ -150,7 +150,9 @@ plays with the music of the old one until the update is there, and the studio sa
 
 When you ask for two things that touch each other, by hand and in the chat, the last one counts. New words for a caption
 in the chat and a new length by hand are both kept. To ask again for a value you had set before a message,
-say it in the chat. When an update fails, the picture goes on showing what is in the edit
+say it in the chat. A message counts from the moment you send it, and means what was there then: "cut this sentence" cuts
+the sentence you saw, also when a run cuts the video anew meanwhile, and a caption you moved stays that far from its words.
+**Undo** in the chat during a run is made by that run too. When an update fails, the picture goes on showing what is in the edit
 and was not made yet, until you load the page again.
 
 An edit you plan on the command line or with an agent opens here as fast as one planned in the studio. Safari does

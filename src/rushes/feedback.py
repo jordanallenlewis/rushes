@@ -1845,6 +1845,11 @@ def apply_to_run(
         if direction is not None and not dry_run:  # who says a thing twice means it twice: the edit can have changed between
             asked = {entry_fp(d) for d in doc.get("decisions") or []}
             seen = log | {"applied": [{**r, "left": True} if r["entry"] in asked else r for r in log["applied"]], "settings": []}
+        value = base_profile.get
+        if direction is not None:  # "captions bigger" said again means larger than they are now
+            told, mine = {note_fp(n) for n in doc.get("notes") or []}, edits.get("profile") or {}
+            seen = seen | {"applied": [r for r in seen["applied"] if r["entry"] not in told]}
+            value = lambda k: mine[k] if k in mine else base_profile.get(k)  # noqa: E731
         if sent:  # what left the file only after Apply was pressed was not asked for anew
             again = {entry_fp(d) for d in sent.doc.get("decisions") or []} if sent.anew else set()
             rows: list[dict] = [{**r, "left": r["entry"] in sent.left} for r in log["applied"] if r["entry"] not in again]
@@ -1856,7 +1861,7 @@ def apply_to_run(
         locks = set(base_profile.get("locks") or [])
         res = apply(
             pack, doc, edits, graphics_anchors=anchors, log=seen, force=force, where=str(path(take)),
-            sentences=sentences, base=base_profile.get, bounds=_bounds, locks=locks, scoped=decisions is not None,
+            sentences=sentences, base=value, bounds=_bounds, locks=locks, scoped=decisions is not None,
             by=by, known=by.keys() if direction is None and decisions is None else frozenset(),
         )  # fmt: skip
         res["conflicts"] += gone

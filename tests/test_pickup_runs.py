@@ -436,3 +436,35 @@ def test_a_start_goes_with_what_it_lies_on():
     }
     assert "on" not in fb.added(both, {"id": move["id"], "action": "change", "time": 1.0})
     assert fb.check_entry({"id": move["id"], "action": "change", "hold": 1.0, "on": {"take": 1.0}}, index)
+
+
+@pytest.mark.parametrize("during_a_run", [True, False])
+def test_captions_bigger_means_larger_than_they_are_now(root, during_a_run):  # noqa: F811
+    box = Box(root, [["transcribe"]])
+    size = lambda: box.edits()["profile"]["captions.size"]  # noqa: E731
+    now(box, "captions bigger")
+    first = size()
+    save(box, profile={"captions.size": round(first * 1.2, 4)})
+    assert box.c.post("/api/takes/take1/feedback/apply", json={}).json()["data"]["edits_changed"]
+    save(box)
+    by_hand = size()
+    if during_a_run:
+        box.start()
+        shown = say(box, "captions bigger")["changes"][0]["profile"]["captions.size"]
+        finished(box)
+        assert shown == size()
+    else:
+        now(box, "captions bigger")
+    assert size() == pytest.approx(by_hand * 1.15, abs=1e-3)
+
+
+def test_a_change_taken_back_in_the_chat_is_in_the_next_video_too(root):  # noqa: F811
+    """Undo during a step it does not touch, and that run ends by itself: the video is made again without the change."""
+    box = Box(root, [["matte"]])
+    c = pack_of(box)["captions"][0]
+    said = now(box, 'change this caption to "One"', c["id"])
+    box.start()
+    undo(box, said)
+    finished(box, "matte")
+    quiet(box)
+    assert len(box.starts()) == 2 and not seen_by_the_last_run(box).get("captions") and told(box)[-1]["text"] == "Undone."

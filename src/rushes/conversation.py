@@ -297,7 +297,9 @@ def turn(
             back = _undo(ctx, target)
             if held is not None:
                 held |= back
-            reply["text"] = "Undone. Run again to update the video."
+            reply["text"] = (
+                "Undone. Run again to update the video." if held is None else "Undone."
+            )  # else the run goes on with it
         elif selected and selected.startswith("board:"):
             reply.update(status="unchanged", text="I can't change that yet. The storyboard has not changed.")
         elif not (ctx.outdir / "work/edl.json").is_file():
@@ -390,5 +392,6 @@ def turn(
             "rerun_from": reply.get("rerun_from"),
             "next": next_run,
             "run": None,
+            "undone": mode == "undo",
             "shows": shows,
         }

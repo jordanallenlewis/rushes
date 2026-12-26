@@ -866,7 +866,7 @@ def test_propose_schema_reuses_the_feedback_decision_schema():
     assert {k: v for k, v in got["properties"].items() if k != "why"} == {
         k: v
         for k, v in item["properties"].items()
-        if k != "words"  # a model is not shown the words' refs
+        if k not in ("words", "on")  # a model is not shown the words' refs, and code says what a start lies on
     }
     assert "proposal_schema" in inspect.getsource(fb.propose)
 

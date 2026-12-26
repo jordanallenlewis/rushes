@@ -35,8 +35,10 @@ edits = pathlib.Path(argv[argv.index("run") + 1]) / "edits.json"
 steps = [*json.loads((here / "plan.json").read_text()), *([[]] * 99)][len(starts) - 1]
 say(type="run_start", stage=None)
 for stage in steps:
+    stage, _, secs = stage.partition(":")  # "render:0.4": it takes that long
     say(type="start", stage=stage)
-    while not (here / f"finish-{stage}").exists():
+    over = time.time() + float(secs or 1e9)
+    while not (here / f"finish-{stage}").exists() and time.time() < over:
         time.sleep(0.02)
     say(type="done", stage=stage)
 print(json.dumps({"rushes_json": 1, "command": "run", "ok": True, "data": {}, "error": None, "warnings": []}))
