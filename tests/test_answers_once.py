@@ -234,6 +234,15 @@ def test_a_message_said_twice_and_taken_back_once_is_an_old_answer(video) -> Non
     assert after(v) == DISSOLVE
 
 
+def test_a_page_that_saves_a_message_does_not_keep_it_from_being_taken_back(video) -> None:
+    v = video
+    v.by_hand("cut", SHORT)
+    reply = v.chat(v.answer("cut", DISSOLVE))
+    v.write([*(e | {"note": "change"} for e in v.file()), {"id": v.captions[0], "action": "approve"}])
+    conversation.turn(v.ctx, "undo", "Undo", None, None, reply["id"])
+    assert after(v) == SHORT
+
+
 def test_messages_taken_back_one_after_the_other_leave_an_old_answer(video) -> None:
     v = video
     replies = [v.chat(v.answer("cut", look)) for look in (NONE, SHORT, NONE)]

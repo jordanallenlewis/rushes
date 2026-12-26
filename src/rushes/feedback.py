@@ -1563,13 +1563,14 @@ def apply_to_run(
 
     take, run = Path(ctx.take), Path(ctx.outdir)
     # A scoped tool call must never apply unrelated pending feedback (especially "always" notes).
-    tokens = _tokens(take)  # before the file: a save in between then waits for the next Apply
-    if direction is not None:
-        doc = direction
-    elif decisions is not None:
-        doc = {"schema": schema_id("feedback"), "decisions": decisions}
-    else:
-        doc = load(take)
+    with _SAVING:  # one look at both; a save of another program in between then waits for the next Apply
+        tokens = _tokens(take)
+        if direction is not None:
+            doc = direction
+        elif decisions is not None:
+            doc = {"schema": schema_id("feedback"), "decisions": decisions}
+        else:
+            doc = load(take)
     if decisions is not None or direction is not None:
         _check("feedback", doc, "feedback.json")
         # a scoped call applies what the co-pilot or its critic suggested: the model's, whoever pressed Apply

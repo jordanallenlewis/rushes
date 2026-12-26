@@ -205,9 +205,11 @@ def _put_back(doc: dict, delta: dict) -> None:
                 doc.pop(key)
         elif key in ("decisions", "notes"):
             old, new = (side.get(key) or [] for side in change)
-            rows = [r for r in doc.get(key) or [] if r not in new or r in old]
+            same = feedback.entry_fp if key == "decisions" else feedback.note_fp  # a page may have added a note to it
+            was, is_, now = ({same(r) for r in side} for side in (old, new, doc.get(key) or []))
+            rows = [r for r in doc.get(key) or [] if same(r) not in is_ or same(r) in was]
             there = {r.get("id") for r in rows}
-            took = [r for r in old if r not in new and r not in rows and (key == "notes" or r["id"] not in there)]
+            took = [r for r in old if same(r) not in is_ | now and (key == "notes" or r["id"] not in there)]
             doc[key] = [*rows, *took]
 
 

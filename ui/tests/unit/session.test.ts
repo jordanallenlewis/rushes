@@ -174,6 +174,38 @@ describe('an answer about a transition leaves with the Apply that did it (#394)'
     expect(s.fb.dirty).toBe(false);
   });
 
+  it('keeps what was given again through a note, an undo of something else, a reload and half a save', async () => {
+    const { app } = await import('../../src/lib/app.svelte');
+    const { Session } = await import('../../src/lib/session.svelte');
+    sessionStorage.clear();
+    const { s, save } = await open();
+    const old = { ...no(T), note: 'no' };
+    vi.spyOn(app.client, 'feedback').mockImplementation(async () => ({ ...(save.mock.calls.at(-1)?.[2] ?? { decisions: [old], notes: [] }), rev: 'r0' }) as never);
+    await s.loadFeedback();
+    s.edit((fb, changes) => ({ fb: { ...fb, votes: {} }, changes }));
+    reject(s, T);
+    reject(s, C);
+    s.undo();
+    s.redo();
+    s.undo();
+    expect(s.fb.dirty).toBe(true);
+    const reloaded = new Session('t', 'p');
+    await reloaded.loadFeedback();
+    expect(reloaded.fb.dirty).toBe(true);
+    save.mockResolvedValueOnce({}).mockRejectedValueOnce(new Error('gone'));
+    vi.spyOn(app, 'error').mockImplementation(() => {});
+    expect(await reloaded.saveFeedback()).toBe(false);
+    save.mock.calls.pop(); // the second half never arrived
+    const again = new Session('t', 'p');
+    await again.loadFeedback();
+    expect(again.feedbackFile().decisions).toMatchObject([no(T)]);
+    save.mockResolvedValue({});
+    expect(await again.saveFeedback()).toBe(true);
+    expect(save.mock.calls.map((c) => (c[2].decisions ?? []).map((d) => d.id))).toEqual([[], [T]]);
+    expect(again.fb.dirty).toBe(false);
+    sessionStorage.clear();
+  });
+
   it('keeps a look that was picked while the reject before it was on its way', async () => {
     const { s, send } = await open();
     reject(s, T);
