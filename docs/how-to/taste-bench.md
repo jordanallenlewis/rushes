@@ -30,10 +30,12 @@ You get three things in the folder it names at the end:
    the places swapped; an opinion that changes with the order counts as a tie. More than half of the judges decide a recording.
 4. **The judges are checked.** Between the real pairs are pairs whose answer is known: a result of either version beside a
    deliberately spoiled copy. The spoiled one has to lose at least 8 times out of 10 and may never win. The copies are
-   spoiled in ten ways that pull in opposite directions: one is brighter, one darker, one longer, one shorter. So a judge
+   spoiled in many ways that pull in opposite directions: one is brighter, one darker, one longer, one shorter. So a judge
    that only goes by something plain (light, colour, contrast, detail, length, the number of cuts, words or pictures)
-   prefers some of them and is not believed. If nothing rules such a thing out, the report names it. The judges also get
-   the same thing twice; that has to be answered, and to be a tie. If any of this fails, there is **no verdict**.
+   prefers some of them and is not believed. At least six copies are nonsense that measures the same as the original:
+   shaken words, pictures upside down. More than half of those have to be found, so a liking for a usual amount of
+   something does not help either. If nothing rules a plain thing out, the report names it. The judges also get the same
+   thing twice; that has to be answered, and to be a tie. If any of this fails, there is **no verdict**.
 5. **It is counted.** A recording counts once. The report gives the exact 90 % range of the share of decided recordings the
    new version wins. It is "clearly better" only when that whole range is above one half: 5 wins and no loss, 7 and 1, 9 and 2.
 
@@ -56,7 +58,8 @@ uv run python scripts/taste_bench.py thumbnails main my-branch --judge provider=
 You get the judge you name or none. If you name none and the first connected model cannot judge, the next one does; the
 report then says which one and why. A key is used only for the service your settings have it for: name the variable that
 holds another one with `--judge api_key_env=NAME`. When your settings say that nothing leaves this computer
-(`llm.routing = local`), that holds for the judge as well, unless you add `--judge routing=`.
+(`llm.routing = local`), that holds for the judge as well, unless you add `--judge routing=`. And when Rushes picks a
+service per job, only services you approved there (`llm.services`) are asked.
 
 **Pictures are shown only when you allow it**: with `llm.frames` in your settings, or for the judge alone with `--judge
 frames=true`. Signed-in programs get words only, as everywhere in Rushes, until you add that to the command. Then it is
@@ -78,7 +81,7 @@ The model that *makes* the storyboards is the same for both versions. Set it wit
 `--set llm.provider=none` compares the built-in rules alone. The judge stays the connected model whatever you set here;
 only what you forbid (`llm.frames=false`, `llm.routing=local`, `llm.detect=false`) holds for it as well.
 
-Ten recordings need up to about 180 short questions. A model on your computer gets them one at a time, a service four at a
+Ten recordings need up to about 210 short questions. A model on your computer gets them one at a time, a service four at a
 time (`--at-once`). `--judges 1` asks a third. Stopped half way, or a limit reached? The same command goes on where it was.
 
 Recordings, frozen versions and results are kept in the `taste-bench` folder of the Rushes cache (`--work` names another
@@ -93,7 +96,7 @@ the page. At the end it shows a short line with your votes:
 uv run python scripts/taste_bench.py count FOLDER a1b2c3-lrslrrlrllsr
 ```
 
-Several people can vote: give all their lines at once. A recording is won by more than half of them. Four to six of the
+Several people can vote: give all their lines at once. A recording is won by more than half of them. Four to eight of the
 known pairs are on the page as well. Who prefers a spoiled copy, or misses more than one in five of them, is not counted.
 Without anybody left there is no verdict, and the command ends with 3. After your last vote you can look at what the judges
 said.
@@ -101,7 +104,7 @@ said.
 ## Your own recordings
 
 `--recordings FILE` takes a list like [`examples/taste/recordings.toml`](../../examples/taste/recordings.toml), with `folder`
-instead of `url`. Each has to be another recording: the same film under two names is refused.
+instead of `url`. Each has to be another recording: two that hold the same film or sound file are refused.
 
 Your own recordings are **judged** only by a model on this computer, never by a service. **Making** the storyboards or
 thumbnails is something else: that is done by the model your Rushes is connected to, as always. If that is a service, it
@@ -116,4 +119,6 @@ with `CC0` or `public domain`.
   version twice to see what chance does.) The range allows for that, a glance at the wins does not: believe the sentence,
   not the count.
 - A storyboard is judged as a plan and thumbnails as pictures, not the finished video.
+- The check finds judges that go by something plain. It cannot find every liking a model may have: when all winners have
+  such a thing in common, the report says so.
 - A model has its own taste. When much depends on it, let a few people vote as well.

@@ -19,7 +19,7 @@ from . import plain
 from .views import Side, Storyboard, _clock, _fit, _no_picture, jpeg
 
 VOTES = {"l": 0, "r": 1, "s": None}
-KNOWN_ON_PAGE, KNOWN_MOST = 4, 6  # a person is checked too, with little extra work
+KNOWN_ON_PAGE, KNOWN_MOST = 4, 8  # a person is checked too, with little extra work
 ASK = {"storyboards": "Which video would you rather watch?", "thumbnails": "Which set would you rather click?"}
 
 
@@ -50,17 +50,24 @@ def _judges(pair: dict, sides: tuple[str, str]) -> str:
 
 
 def _checks(known: list[dict], needed: set[str], rng: random.Random) -> list[dict]:
-    """The few known pairs a person sees: as few as leave no plain thing (``plain.py``) by which all of them are found."""
-    best, left = [], len(needed) + 1
-    for count in range(min(KNOWN_ON_PAGE, len(known)), min(KNOWN_MOST, len(known)) + 1):
-        for _ in range(400):
-            some = rng.sample(known, count)
-            open_ = len(needed.difference(*(p.get("traps", ()) for p in some)))
-            if open_ < left:
-                best, left = some, open_
-            if not left:
-                return best
-    return best
+    """The few known pairs a person sees: as few as leave no plain thing (``plain.py``) by which all of them are found. Two
+    of them are the same in every plain thing."""
+    alike = [p for p in known if p.get("alike")]
+    alike = rng.sample(alike, min(2, len(alike)))
+    known = [p for p in known if all(p is not x for x in alike)]
+    traps = {p["id"]: needed & set(p.get("traps", ())) for p in known}
+    tries = []
+    for _ in range(40):  # each time the one that covers most of what is open, or the next best
+        some, open_ = [], set(needed)
+        while len(some) + len(alike) < min(KNOWN_MOST, len(known) + len(alike)) and (
+            open_ or len(some) + len(alike) < KNOWN_ON_PAGE
+        ):
+            rest = rng.sample([p for p in known if all(p is not x for x in some)], len(known) - len(some))
+            rest.sort(key=lambda p, left=open_: -len(left & traps[p["id"]]))
+            some.append(rng.choice(rest[:2]))
+            open_ -= traps[some[-1]["id"]]
+        tries.append((len(open_), len(some), some))
+    return min(tries, key=lambda t: t[:2])[2] + alike
 
 
 def write(what: str, pairs: list[dict], seed: int, dst: Path, believed: bool = True) -> dict:

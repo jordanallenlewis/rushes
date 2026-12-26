@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import io
 import json
 import os
 import random
@@ -110,7 +111,7 @@ def real_pairs(what: str, made: list[dict], kept: Path) -> list[dict]:
         elif views.same(sides["new"], sides["old"]):
             pair |= {"settled": "both made exactly the same", "outcome": "same"}
         if not pair["settled"]:
-            pair["differ"] = plain.differ(plain.measure(sides["new"]), plain.measure(sides["old"]), 0.25)
+            pair["differ"] = plain.differ(plain.measure(sides["new"]), plain.measure(sides["old"]))
         if pair["settled"]:
             pair["why"] = pair["settled"][:1].upper() + pair["settled"][1:] + "."
         pairs.append(pair)
@@ -129,12 +130,15 @@ def known_pairs(what: str, pairs: list[dict], seed: int) -> list[dict]:
 
     def spoiled(pair: dict, k: str, way: int) -> dict:
         name, good, copy = views.worse(what, pair[k], way)
-        traps = plain.differ(plain.measure(copy), plain.measure(good))
+        spoilt, whole = plain.measure(copy), plain.measure(good)
+        traps, alike = plain.differ(spoilt, whole), not plain.differ(spoilt, whole, 0.1)
         return {"kind": pair["kind"], "about": pair["about"], "credit": pair["credit"], "told": "a known pair", "known": name, "expect": "new",
-                "settled": None, "new": good, "old": copy, "from": pair["id"], "traps": traps}  # fmt: skip
+                "settled": None, "new": good, "old": copy, "from": pair["id"], "traps": traps, "alike": alike}  # fmt: skip
 
     for n in range(max(KNOWN_LEAST, len(ways), len(there)) if there else 0):
         out.append(spoiled(*there[n % len(there)], n))  # another way each time
+    for n in range(max(0, plain.ALIKE - len(views.ALIKE[what])) if there else 0):
+        out.append(spoiled(*there[-1 - n % len(there)], list(ways).index(views.ALIKE[what][n % len(views.ALIKE[what])])))
     open_ = {s: plain.TRAPS - sum(s in p["traps"] for p in out) for s in plain.needed(pairs)}
     more = [(p, k, w) for p, _ in there for k in ("new", "old") if p[k] for w in range(len(ways))]
     for choice in rng.sample(more, min(len(more), 60)) if any(n > 0 for n in open_.values()) else ():
@@ -144,10 +148,11 @@ def known_pairs(what: str, pairs: list[dict], seed: int) -> list[dict]:
             open_ = {s: n - (s in row["traps"]) for s, n in open_.items()}
         if not any(n > 0 for n in open_.values()):
             break
-    out = [{"id": f"known-{n}", **p} for n, p in enumerate(out, 1)]
+    # no recording can have such an id: a point is not allowed there
+    out = [{"id": f"known.{n}", **p} for n, p in enumerate(out, 1)]
     both = there + [(p, "old" if k == "new" else "new") for p, k in there if p["old"] and p["new"]]
     for n, (pair, k) in enumerate(both[:TWICE]):
-        out.append({"id": f"twice-{n + 1}", "kind": pair["kind"], "about": pair["about"], "credit": pair["credit"], "told": "a known pair", "from": pair["id"],
+        out.append({"id": f"twice.{n + 1}", "kind": pair["kind"], "about": pair["about"], "credit": pair["credit"], "told": "a known pair", "from": pair["id"],
                     "known": "the same thing twice", "expect": "same", "settled": None, "new": pair[k], "old": pair[k]})  # fmt: skip
     return out
 
@@ -160,11 +165,19 @@ def check_of(pairs: list[dict], pictures: bool = True) -> dict:
     picked = [a["place"] for x in looks for a in x["answers"] if a["place"] != "same"]
     right, wrong = (sum(p.get("outcome") == k for p in worse) for k in ("new", "old"))
     twice_same, open_ = sum(p.get("outcome") == "same" for p in twice), plain.unproven(pairs, pictures)
-    found = bool(worse) and not wrong and right >= RIGHT_LEAST * len(worse) and bool(twice) and twice_same == len(twice)
+    alike = [p.get("outcome") == "new" for p in worse if p.get("alike")]
+    found = (
+        bool(worse)
+        and (not alike or sum(alike) * 2 > len(alike))
+        and not wrong
+        and right >= RIGHT_LEAST * len(worse)
+        and bool(twice)
+        and twice_same == len(twice)
+    )
     return {
         "worse": len(worse), "right": right, "wrong": wrong, "twice": len(twice), "twice_same": twice_same,
         "agreed": sum(x["agreed"] for x in looks), "looks": len(looks), "first_place": picked.count("P"), "picked": len(picked),
-        "open": [plain.told(s) for s in open_], "trusted": found and not open_,
+        "alike": len(alike), "alike_right": sum(alike), "open": [plain.told(s) for s in open_], "trusted": found and not open_,
     }  # fmt: skip
 
 
@@ -236,6 +249,8 @@ def report(doc: dict) -> str:
                 else "ruled out for everything measured"
                 + ("." if doc.get("judge_sees", True) else " in the words; it saw no pictures.")
             ),
+            f"- Pairs that are the same in all of that, one side being nonsense: found in {check['alike_right']} of {check['alike']}. "
+            "More than half have to be.",
             f"- The same thing twice: a tie in {check['twice_same']} of {check['twice']}. All have to be, and answered.",
             f"- Same opinion in both orders: {check['agreed']} of {check['looks']}. An opinion that changed counts as a tie.",
             f"- Chose the one shown first: {check['first_place']} of {check['picked']} (about half is right).",
@@ -377,7 +392,9 @@ def _compare(
         notes.append(
             f"Not everything was made by the same model: {', '.join(sorted(makers))}. The table says which one made what."
         )
-    kept = recordings.load(out / "seed.json") or {"seed": secrets.randbelow(2**32)}  # the page stays the same when a run goes on
+    kept = recordings.load(out / "seed.json")  # the page stays the same when a run goes on
+    if not isinstance(kept, dict) or not isinstance(kept.get("seed"), int):
+        kept = {"seed": secrets.randbelow(2**32)}
     recordings.store(out / "seed.json", kept)
     pairs += known_pairs(args.what, pairs, kept["seed"])
 
@@ -416,7 +433,8 @@ def _compare(
     }  # fmt: skip
     code = _result(doc, judge is not None, stopped, bool(open_))
     doc = clean.everywhere(doc, tidy)
-    if (old := recordings.load(out / "votes.json")) and old.get("id") == key["id"]:
+    old = recordings.load(out / "votes.json")
+    if isinstance(old, dict) and old.get("id") == key["id"] and isinstance(old.get("lines"), list):
         doc["votes"] = _count_votes(old["lines"], key, doc)
     recordings.store(out / "result.json", doc)
     _write(out / "report.md", report(doc))
@@ -476,6 +494,10 @@ def _distrust(c: dict) -> str:
     said = [f"Of {c['worse']} deliberately worse ones it found {c['right']} and preferred {c['wrong']}."]
     if c["twice_same"] < c["twice"] or not c["twice"]:
         said.append(f"Of {some(c['twice'], 'pair')} of the same thing twice {c['twice_same']} were ties.")
+    if c.get("alike", 0) and c["alike_right"] * 2 <= c["alike"]:
+        said.append(
+            "It may only go by something plain: it missed nonsense that is as bright, as long and as colourful as the original."
+        )
     if c["open"]:
         said.append(f"It may only go by which side is {' or '.join(c['open'][:4])}.")
     return " ".join(said)
@@ -547,10 +569,11 @@ def count_votes(args: argparse.Namespace) -> int:
 
 def _add_votes(args: argparse.Namespace) -> int:
     doc, key = recordings.load(args.run / "result.json"), recordings.load(args.run / "key.json")
-    if not doc or not key:
-        raise SystemExit(f"{args.run} has no finished comparison")
     lines = [v.strip().lower() for v in args.votes]  # two people may well vote the same
-    doc["votes"] = _count_votes(lines, key, doc)
+    try:
+        doc["votes"] = _count_votes(lines, key, doc)
+    except (KeyError, TypeError, AttributeError, IndexError):  # not finished, or changed by hand
+        raise SystemExit(f"{args.run} has no finished comparison") from None
     recordings.store(args.run / "votes.json", {"id": key["id"], "lines": lines})
     recordings.store(args.run / "result.json", doc)
     _write(args.run / "report.md", report(doc))
@@ -619,12 +642,17 @@ def parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
+    for stream in (sys.stdout, sys.stderr):  # a console may not know every letter; that is no reason to end
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(errors="replace")
     if threading.current_thread() is threading.main_thread():
         signal.signal(signal.SIGTERM, signal.default_int_handler)  # a stopped job ends like Ctrl-C: with everything it started
     try:
         return args.fn(args)
     except (RushesError, profiles.ProfileError) as e:
         raise SystemExit(clean.cleaner()(str(e))) from None
+    except OSError as e:  # a file where a folder belongs, a full disk, a name no file can have
+        raise SystemExit(clean.cleaner()(f"stopped: {str(e)[:400]}")) from None
     except KeyboardInterrupt:
         say("\nstopped; the same command goes on from here")
         return 130

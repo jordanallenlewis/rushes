@@ -103,7 +103,8 @@ Side = Storyboard | Thumbnails
 
 def _one_line(text: object, most: int = 600) -> str:
     """Words of a version or a recording on one line, unable to look like the frame around them."""
-    return re.sub(r"={3,}", "=", " ".join(str(text or "").split()))[:most]
+    whole = str(text or "").encode("utf-8", "replace").decode()  # half a letter cannot be sent
+    return re.sub(r"={3,}", "=", " ".join(whole.split()))[:most]
 
 
 def _clock(t: float) -> str:
@@ -259,7 +260,8 @@ def same(a: Side, b: Side) -> bool:
 # Each of these is worse whatever it starts from. A changed order is not among them, nor is anything that was left out put
 # back: with a poor storyboard either can be a repair. And each one has more of something that is easy to measure and says
 # nothing about quality: one is brighter, one darker, one longer, one shorter. So nobody who only goes by such a thing can
-# find them all (``plain.py`` checks that for the pairs of a run). A new way needs its opposite.
+# find them all (``plain.py`` checks that for the pairs of a run). A new way needs its opposite. Who likes a usual amount of
+# something finds all that is overdone: for that there are the ways of ``ALIKE``, which change nothing that can be measured.
 STRANGE = (
     "Please hold the line, somebody will be with you shortly.",
     "And that is how you get the stain out of the carpet.",
@@ -310,6 +312,14 @@ def _in_pieces(im: Image.Image) -> Image.Image:
     for (x, y), (to_x, to_y) in zip(spots, random.Random(7).sample(spots, len(spots)), strict=True):
         out.paste(im.crop((x, y, x + w, y + h)), (to_x, to_y))
     return out
+
+
+def _upside_down(im: Image.Image) -> Image.Image:
+    return im.transpose(Image.Transpose.ROTATE_180)
+
+
+def _mirrored_down(im: Image.Image) -> Image.Image:
+    return im.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
 
 
 def _corner(im: Image.Image) -> Image.Image:
@@ -379,6 +389,13 @@ def _run_together(s: Storyboard) -> Storyboard:
         replace(p[-1], heard=" ".join(x.heard for x in p).strip(), seconds=sum(x.seconds for x in p) * 2) for p in pairs))  # fmt: skip
 
 
+def _all_words_shaken(s: Storyboard) -> Storyboard:
+    """Every line is as long as it was, with words from anywhere."""
+    words = [w for p in s.parts for w in p.heard.split()]
+    left = iter(random.Random(len(words)).sample(words, len(words)))
+    return replace(s, parts=tuple(replace(p, heard=" ".join(next(left) for _ in p.heard.split())) for p in s.parts))
+
+
 def _strangers_in(s: Storyboard) -> Storyboard:
     """Lines and pictures that belong to other recordings stand between its own."""
     parts = list(s.parts)
@@ -441,6 +458,10 @@ def worse(what: str, s: Side, number: int) -> tuple[str, Side, Side]:
     raise AssertionError("every way left it as it was")
 
 
+ALIKE = {
+    "storyboards": ("the words are shaken", "the words of all lines are mixed up"),
+    "thumbnails": ("upside down", "upside down and mirrored"),
+}
 MORE = "one poor picture three times"
 WORSE: dict[str, dict[str, Callable[[Any], Any]]] = {
     "storyboards": {
@@ -448,7 +469,8 @@ WORSE: dict[str, dict[str, Callable[[Any], Any]]] = {
         "parts come twice": lambda s: _tones(_parts_twice(s), _dark_and_blurred),
         "sentences are cut off": lambda s: _tones(_cut_off(s), _wrong_colours),
         "lines of another recording are in": lambda s: _tones(_strangers_in(s), _in_noise),
-        "the words are shaken": lambda s: _tones(_words_shaken(s), _in_pieces),
+        "the words are shaken": lambda s: _tones(_words_shaken(s), _upside_down),
+        "the words of all lines are mixed up": lambda s: _tones(_all_words_shaken(s), _mirrored_down),
         "it drags and makes no sense": lambda s: _run_together(_lines_mixed(s)),
         "it races and makes no sense": lambda s: _tones(_at_pace(_words_shaken(s), 0.4), _hard),
         "strange words and pictures are on the screen": lambda s: _tones(_loud_screen(_lines_mixed(s)), _burnt_out),
@@ -462,6 +484,8 @@ WORSE: dict[str, dict[str, Callable[[Any], Any]]] = {
         "words nobody can read": _each(_tiny_words),
         "a corner without a subject": _each(_corner),
         "cut into pieces": _each(_in_pieces),
+        "upside down": _each(_upside_down),
+        "upside down and mirrored": _each(_mirrored_down),
         "huge words over everything": _each(_huge_words),
         "covered with noise": _each(_in_noise),
         MORE: _one_three_times,

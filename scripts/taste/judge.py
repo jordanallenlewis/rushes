@@ -182,7 +182,8 @@ class Judge:
         service, url = str(cfg["provider"]), str(cfg.get("base_url") or "")
         self.here = service == "openai-compatible" and is_loopback(url)
         where = service + (", on this computer" if self.here else "")
-        self.name = f"{cfg['model']} ({where})" if cfg.get("model") else where
+        model = cfg.get("model") or cfg.get("served")
+        self.name = f"{model} ({where})" if model else where
         self.at_once = at_once or (1 if self.here else 4)
         self.pictures = False  # whether it is shown pictures: only after it has proved that it sees them
         self.notes: list[str] = []  # what the report has to say about it
@@ -211,7 +212,7 @@ class Judge:
             try:
                 got = extract_json(self._raw(system, "Which number is in the first picture, which one in the second?",
                                              [_number(n) for n in numbers], EYE_TEST))  # fmt: skip
-            except (llm.LLMError, ValueError, OSError) as e:
+            except Exception as e:  # noqa: BLE001 - whatever comes back: it is no judge, and the reason is told
                 why = self.said(e, 200)
                 continue
             if isinstance(got, dict) and [str(got.get(k)).strip() for k in ("first", "second")] == numbers:
@@ -225,19 +226,20 @@ class Judge:
                 self._raw("You check a connection.", 'Reply with {"why": "it works well", "better": "same"}.', [], ANSWER)
             )
             return None if isinstance(got, dict) and got.get("better") == "same" else "it does not answer in the shape asked for"
-        except (llm.LLMError, ValueError, OSError) as e:
+        except Exception as e:  # noqa: BLE001 - as in ``sees``
             return self.said(e, 200)
 
     def said(self, e: BaseException, most: int) -> str:
-        return " ".join(self.clean(str(e)).split())[:most]
+        return " ".join(self.clean(str(e) or type(e).__name__).split())[:most]
 
     def ask(self, system: str, user: str, pictures: list[bytes], number: int, turn: int = 0) -> dict:
         """``{better, why}``. Kept, so that a start after a stop reads it back; ``turn`` keeps the two questions of a
         judge apart even when both sides are the same."""
-        who = {k: self.cfg.get(k) for k in ("provider", "base_url", "model", "seed", "thinking", "max_tokens")}
+        who = {k: self.cfg.get(k) for k in ("provider", "base_url", "model", "served", "seed", "thinking", "max_tokens")}
+        named = who["model"] or who["served"] or who["provider"] in detect.TEXT_PROGRAMS
         shown = [digest(p) for p in pictures]
         file = self.kept / f"{digest(json.dumps([who, system, user, shown, ANSWER, number, turn]).encode())}.json"
-        if not llm.schema_problems(old := load(file), ANSWER):
+        if named and not llm.schema_problems(old := load(file), ANSWER):  # else it may be another model by now
             with self._lock:
                 self.reused += 1
             return old
@@ -245,7 +247,7 @@ class Judge:
         for _ in range(4):
             try:
                 reply = self._raw(system, asked, pictures, ANSWER, seed=number)
-            except (llm.LLMError, OSError) as e:
+            except Exception as e:  # noqa: BLE001 - also a reply in a shape no service should send
                 failed += 1
                 gone = GONE.search(str(e))
                 if REFUSED.search(str(e)) and not gone:  # this one question, not the service: the next start asks it again
@@ -263,12 +265,14 @@ class Judge:
             try:
                 got = extract_json(reply)
                 found = llm.schema_problems(got, ANSWER)
-            except ValueError:
+            except (ValueError, RecursionError):
                 got, found = {}, ["that was no JSON"]
             problem = found[0] if found else sentence_problem(got["why"]) or ""
             if not problem:
-                doc = {"better": got["better"], "why": " ".join(got["why"].split())}
-                store(file, doc)
+                why = self.clean(got["why"]).encode("utf-8", "replace").decode()  # half a letter cannot be written
+                doc = {"better": got["better"], "why": " ".join(why.split())}
+                if named:
+                    store(file, doc)
                 return doc
             if asked != user:
                 break
@@ -382,14 +386,19 @@ def named(cfg: dict[str, Any], usual: dict[str, Any], given: list[str]) -> dict[
     out["named"] = True
     if "base_url" in keys:
         out["local_urls"] = []
-        if "provider" not in keys:
+        if "provider" not in keys or out["provider"] == "auto":  # an address is somebody, never "whoever answers"
             out["provider"] = "openai-compatible"
-        elif out["provider"] not in ("auto", "openai-compatible"):
+        elif out["provider"] != "openai-compatible":
             raise SystemExit(f"--judge base_url belongs to provider=openai-compatible, not to {out['provider']}")
     if out["provider"] != usual.get("provider") or "base_url" in keys and out["base_url"] != usual.get("base_url"):
         out |= {k: "" for k in ("api_key_env", "model", "local_model") if k not in keys}
     if "model" in keys:
         out["local_model"] = out["model"]
+    elif "local_model" in keys:  # a model on this computer: nobody else can be meant
+        out |= {
+            "model": out["local_model"],
+            "provider": "openai-compatible" if out["provider"] == "openai-compatible" else "auto",
+        }
     return out
 
 
@@ -406,8 +415,16 @@ def services(cfg: dict[str, Any]) -> tuple[list[dict], str]:
             out.append({**llm.local_cfg(plain, url, model)})
     if provider != "auto":
         out.append({**plain, "provider": provider})
-    if cfg.get("routing") in ("first", "best") and not cfg.get("named"):  # programs the person allowed in the settings
-        names = [s for s in cfg.get("services") or [] if s in detect.TEXT_PROGRAMS and s != provider]
+    if cfg.get("routing") in ("first", "best") and not cfg.get("named"):  # only services the person approved in the settings
+        # a job the person pinned to this computer, or switched off, goes to no service
+        approved = [] if {"judge=local", "judge=off"} & set(cfg.get("pins") or []) else cfg.get("services") or []
+        out = [
+            r
+            for r in out
+            if r["provider"] in approved or is_loopback(str(r.get("base_url") or "")) and r["provider"] == "openai-compatible"
+        ]
+        why = why or "llm.services approves none"
+        names = [s for s in approved if s in detect.TEXT_PROGRAMS and s != provider]
         out += [{**plain, "provider": s, "model": "", "base_url": "", "api_key_env": ""} for s in names]
     if cfg.get("routing") == "local":  # the person's rule: nothing leaves this computer
         here = [c for c in out if c["provider"] == "openai-compatible" and is_loopback(str(c.get("base_url") or ""))]
@@ -437,6 +454,9 @@ def find(cfg: dict[str, Any], kept: Path, own: bool, pictures: bool, at_once: in
     rows, nobody = services(cfg)
     reasons: list[str] = []
     for row in rows:
+        there = _models(row) if row["provider"] == "openai-compatible" and is_loopback(str(row.get("base_url") or "")) else []
+        if there and not row.get("model"):
+            row = {**row, "served": there[0]}
         judge = Judge(row, kept, at_once)
         if not judge.may_see(own):
             reasons.append(f"{judge.name} is not on this computer, and your own recordings are judged here only")
@@ -446,8 +466,8 @@ def find(cfg: dict[str, Any], kept: Path, own: bool, pictures: bool, at_once: in
             judge.pictures = pictures
             if reasons:
                 judge.notes.append(f"{judge.name} judged, because another one could not: {'; '.join(reasons)}.")
-            if cfg.get("named") and judge.here and (there := _models(row)) and row.get("model") not in there:
-                judge.notes.append(f"The server on this computer does not list {row.get('model') or 'a model'}, only {', '.join(there[:5])}: "
+            if cfg.get("named") and there and row.get("model") and row["model"] not in there:
+                judge.notes.append(f"The server on this computer does not list {row['model']}, only {', '.join(there[:5])}: "
                                    "it may have answered with another model than the one you named.")  # fmt: skip
             tell(f"judge: {judge.name}" + (", and it can see pictures" if pictures else ""))
             return judge

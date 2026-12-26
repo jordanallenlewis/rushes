@@ -96,6 +96,16 @@ def test_plain_judges_fail_their_own_proof(what, seed):
                 felt = sign * step + noise * np.abs(step).mean() * rough.normal(size=len(step)) * (step != 0)
                 if trusted(["new" if x > 0 else "old" if x < 0 else "same" for x in felt]):
                     passed.append((name, sign, noise))
+        good, spoiled = (np.array([row[k][name] for row in seen], float) for k in (0, 1))
+        for target in np.quantile(good, (0, 0.25, 0.5, 0.75, 1)):  # "neither much nor little of it"
+            felt = np.abs(spoiled - target) - np.abs(good - target)
+            if trusted(
+                [
+                    "new" if x > 0 else "old" if x < 0 else "same"
+                    for x in np.where(np.abs(felt) < 1e-3 * np.abs(good).mean(), 0, felt)
+                ]
+            ):
+                passed.append((name, "usual", target))
     assert not passed
     assert trusted([p["expect"] for p in known])  # and who finds them all is believed
 
@@ -149,6 +159,41 @@ def test_a_plain_thing_no_known_pair_covers_is_named_and_gives_no_verdict():
     got = bench.check_of([real, *known])
     assert not got["trusted"] and got["open"] == ["brighter"]
     assert bench.check_of([real, *known], pictures=False)["trusted"]  # what it was not shown, it cannot go by
+
+
+def test_nonsense_that_measures_the_same_has_to_be_found():
+    looks = [{"vote": "new", "agreed": True, "answers": [{"place": "P"}]}]
+    row = lambda outcome, **more: {"known": "x", "expect": "new", "outcome": outcome, "settled": None, "looks": looks} | more  # noqa: E731
+    twice = [row("same", expect="same")] * 2
+    assert bench.check_of([row("new")] * 16 + [row("new", alike=True)] * 4 + twice)["trusted"]
+    got = bench.check_of([row("new")] * 16 + [row("new", alike=True)] * 2 + [row("same", alike=True)] * 2 + twice)
+    assert not got["trusted"] and got["right"] == 18 and "only go by something plain" in bench._distrust(got)
+
+
+@pytest.mark.parametrize("what", ["storyboards", "thumbnails"])
+def test_there_is_enough_nonsense_that_measures_the_same(what):
+    rng = random.Random(8)
+    known = bench.known_pairs(what, [pair(a_side(what, rng), a_side(what, rng), f"r{k}") for k in range(5)], 1)
+    alike = [p for p in known if p.get("alike")]
+    assert len(alike) >= bench.plain.ALIKE and not any(p["traps"] for p in alike)
+
+
+def test_a_difference_too_small_to_notice_does_not_refuse_a_good_judge():
+    """One word on the screen more: no spoiled copy could ever have clearly less than that."""
+    rows = [pair(board(GOOD), board(GOOD[::-1]), f"r{k}") for k in range(5)]
+    part = rows[0]["new"].parts[0]
+    rows[0]["new"] = views.Storyboard((views.replace(part, words="Look"), *rows[0]["new"].parts[1:]))
+    for p in rows:
+        p["differ"] = bench.plain.differ(bench.plain.measure(p["new"]), bench.plain.measure(p["old"]))
+    known = bench.known_pairs("storyboards", rows, 1)
+    assert bench.check_of(rows + [{**p, "outcome": p["expect"]} for p in known])["trusted"]
+
+
+def test_a_recording_cannot_take_the_place_of_a_known_pair():
+    rows = [pair(board([f"New {k}.", *GOOD]), board(GOOD), f"known-{k + 1}") for k in range(5)]
+    for p in bench.known_pairs("storyboards", rows, 1):
+        with pytest.raises(SystemExit, match="letters, digits"):
+            recordings._row({"id": p["id"], "kind": "k", "profile": "p", "about": "A.", "folder": "."}, Path())
 
 
 def test_what_all_winners_have_in_common_is_told():
@@ -530,6 +575,15 @@ def test_local_only_holds_for_a_named_judge_too(mine):
     ]
 
 
+def test_only_approved_services_are_asked(mine):
+    """With per-job routing Rushes asks no service that is not in ``llm.services``, and none for a job kept here."""
+    names = lambda **usual: [
+        r["provider"] for r in judge.services(settings_for((), provider="openai", routing="first", **usual))[0]
+    ]  # noqa: E731
+    assert names(services=[]) == ["openai-compatible"] and set(names(services=["openai"])) == {"openai", "openai-compatible"}
+    assert names(services=["openai"], pins=["judge=local"]) == ["openai-compatible"]
+
+
 def test_settings_for_making_by_rules_do_not_drop_a_restriction(mine, monkeypatch, tmp_path):
     """``--set llm.provider=none`` leaves the judge connected; every other ``--set llm.`` still holds for it."""
     got = {}
@@ -553,6 +607,10 @@ def test_a_named_judge_is_never_replaced(mine, tmp_path):
     assert (row["provider"], row["model"], row["api_key_env"]) == ("anthropic", "big", "K")
     (row,) = judge.services(settings_for(["model=big"], provider="auto", local_model="small"))[0]
     assert row["model"] == "big"
+    (row,) = judge.services(settings_for(["local_model=big"], provider="openai-compatible", model="small"))[0]
+    assert row["model"] == "big"
+    (row,) = judge.services(settings_for(["provider=auto", "base_url=http://judge.example.com/v1"], provider="auto"))[0]
+    assert "judge.example.com" in row["base_url"]
     with pytest.raises(SystemExit, match="base_url belongs to"):
         settings_for(["provider=openai", "base_url=http://judge.example.com/v1"])
 
@@ -708,7 +766,68 @@ def test_clean_finds_every_form(text):
     assert clean.cleaner({"base_url": "http://sk-abcdef@h/v1"})("no sk-abcdef") == "no ***"
 
 
+def test_kept_answers_and_results_belong_to_what_made_them(tmp_path, monkeypatch):
+    """Another model, or other settings, never get the answers or the results of the ones before; and no key is kept."""
+    monkeypatch.setenv("MY_KEY", "k3y-value")
+    said = json.dumps({"why": "P has k3y-value in its first line.", "better": "P"})
+    cfg = {"provider": "openai-compatible", "base_url": "http://127.0.0.1:9/v1", "api_key_env": "MY_KEY"}
+    for change, asked in (({"model": "a"}, 1), ({"model": "a"}, 0), ({"model": "b"}, 1), ({"served": "c"}, 1), ({"served": "d"}, 1),
+                          ({"model": "a", "base_url": "http://127.0.0.1:8/v1"}, 1), ({}, 1), ({}, 1)):  # fmt: skip
+        one = judge.Judge(cfg | change, tmp_path / "answers")
+        monkeypatch.setattr(one, "_raw", lambda *_a, **_k: said)
+        one.ask("s", "u", [], 0)
+        assert one.asked == asked, change
+    assert not [p for p in (tmp_path / "answers").iterdir() if "k3y" in p.read_text()]
+
+    monkeypatch.setenv("RUSHES_SETTINGS", str(tmp_path / "settings.toml"))
+    version = versions.freeze(str(stand_in(tmp_path / "v", GOOD)), tmp_path / "w", QUIET)
+    (tmp_path / "own").mkdir()
+    for content, settings_text, times in ((b"x", "", 1), (b"x", "", 1), (b"y", "", 2), (b"y", "[llm]\nframes = true\n", 3)):
+        (tmp_path / "own" / "take.mp4").write_bytes(content)
+        (tmp_path / "settings.toml").write_text(settings_text)
+        versions.make("storyboards", version, tmp_path / "own", "p", [], tmp_path / "w", 1)
+        assert len((tmp_path / "w/made/started.txt").read_text().split()) == times
+
+
 # ------------------------------------------------------------------------------------------------------------ odd results
+@pytest.mark.parametrize("reply", [
+    '{"why": "P opens with \\ud83d at once.", "better": "P"}', "[" * 100000, AttributeError("'list' object has no attribute 'strip'"), KeyError("choices"),
+])  # fmt: skip
+def test_an_odd_answer_ends_nothing(tmp_path, monkeypatch, reply):
+    monkeypatch.setattr(judge.time, "sleep", lambda _s: None)
+    one = judge.Judge(
+        {"provider": "openai-compatible", "base_url": "http://127.0.0.1:9/v1", "model": "m", "frames": True}, tmp_path
+    )
+
+    def raw(*_a, **_k):
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+    monkeypatch.setattr(one, "_raw", raw)
+    assert one.sees() and one.answers()
+    try:
+        got = one.ask("s", "u", [], 0)
+    except judge.Stopped:
+        assert isinstance(reply, Exception)
+    else:
+        assert got.get("unusable") or json.loads(json.dumps(got).encode())["better"] == "P"
+
+
+def test_odd_files_of_an_earlier_start_and_odd_places_end_plainly(run, tmp_path):
+    (tmp_path / "out").mkdir()
+    for name in ("seed.json", "votes.json"):
+        (tmp_path / "out" / name).write_text("[1]")
+    assert run("storyboards", "--no-judge")[0] == bench.NO_VERDICT
+    (tmp_path / "out" / "key.json").write_text('{"id": "abc", "pairs": [{}]}')
+    with pytest.raises(SystemExit, match="no finished comparison"):
+        bench.main(["count", str(tmp_path / "out"), "abc-l"])
+    with pytest.raises(SystemExit):
+        run("storyboards", "--no-judge", "--out", str(tmp_path / "own.toml"))
+    with pytest.raises(SystemExit):
+        bench.main(["storyboards", "x" * 5000, "y", "--work", str(tmp_path / "w")])
+
+
 def test_odd_results_are_not_measured(tmp_path):
     good = made_by(tmp_path / "good")
     long = "x" * 3000
@@ -778,7 +897,9 @@ def test_one_recording_under_two_names_is_refused(run, tmp_path):
     (tmp_path / "own1" / "take.mp4").rename(tmp_path / "own1" / "other.mp4")
     (tmp_path / "own1" / "other.mp4").write_bytes((tmp_path / "own" / "take.mp4").read_bytes())
     (tmp_path / "own1" / "take.json").write_text("{}")
-    with pytest.raises(SystemExit, match="r0 and r1 are the same recording"):
+    (tmp_path / "own1" / "beside.mp4").write_bytes(b"something larger that is not the recording")
+    (tmp_path / "own1" / "notes.pdf").write_bytes(b"larger still" * 99)
+    with pytest.raises(SystemExit, match="r0 and r1 hold the same recording"):
         run("storyboards", "--no-judge")
 
 

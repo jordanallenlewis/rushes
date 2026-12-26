@@ -3,7 +3,9 @@
 A judge that only goes by one of them (the brighter one, the longer one, the one with more cuts) can agree with itself,
 find many of the spoiled copies and still know nothing about taste. So the known pairs are measured: for every plain thing
 in which the real pairs differ there have to be pairs whose spoiled side has clearly more of it, and pairs whose spoiled
-side has clearly less. Who goes by it alone prefers a spoiled side there. ``unproven`` names what is left open.
+side has clearly less. Who goes by it alone prefers a spoiled side there. ``unproven`` names what is left open. And there are
+pairs in which both sides have the same of everything here, and one of them is nonsense: whatever rule somebody makes of
+these numbers, also "neither much nor little of it", it finds nothing there.
 """
 
 from __future__ import annotations
@@ -16,6 +18,7 @@ from PIL import Image
 
 from .views import JOINS, Side, Storyboard, _no_picture
 
+ALIKE = 6  # known pairs whose sides are the same in every plain thing; more than half have to be found
 TRAPS = 2  # known pairs for each plain thing and direction, where there can be that many
 
 
@@ -112,7 +115,7 @@ def of_all_winners(pairs: list[dict]) -> list[str]:
 
 
 def needed(pairs: list[dict]) -> set[str]:
-    """Everything a judge could go by in the real pairs, in both directions. A small difference is enough here."""
+    """Everything a judge could go by in the real pairs, in both directions."""
     return {s + d[1:] for p in pairs if not p.get("known") and not p.get("settled") for d in p.get("differ", ()) for s in "+-"}
 
 

@@ -127,23 +127,30 @@ def digest(folder: Path) -> str:
     return h.hexdigest()
 
 
-def _film(folder: Path) -> str:
-    """The checksum of the largest film of a take (or sound, or picture), whatever its name: that is the recording."""
-    beside = (".json", ".toml", ".txt", ".md", ".srt", ".vtt")
-    files = [p for p in folder.iterdir() if p.is_file() and not p.name.startswith(".") and p.suffix.lower() not in beside]
-    if not files:
-        return ""
-    pictures = (".jpg", ".jpeg", ".png", ".webp", ".gif", ".heic")
-    with max(files, key=lambda p: (p.suffix.lower() not in pictures, p.stat().st_size, p.name)).open("rb") as f:
-        return hashlib.file_digest(f, "sha256").hexdigest()
+FILMS = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v", ".mts", ".m2ts", ".mpg", ".mpeg", ".wmv", ".flv", ".ts", ".3gp",
+         ".wav", ".mp3", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".aif", ".aiff"}  # fmt: skip
+
+
+def _films(folder: Path) -> dict[str, str]:
+    """{checksum: name} of every film and sound of a take, or of its other files when there is none."""
+    files = [p for p in folder.iterdir() if p.is_file() and not p.name.startswith(".")]
+    out = {}
+    for p in [p for p in files if p.suffix.lower() in FILMS] or [
+        p for p in files if p.suffix.lower() not in (".json", ".toml", ".txt")
+    ]:
+        with p.open("rb") as f:
+            out[hashlib.file_digest(f, "sha256").hexdigest()] = p.name
+    return out
 
 
 def twice(takes: list[tuple[Recording, Path]]) -> str | None:
     """Why these are fewer recordings than they seem: one that is counted twice would be proof out of nothing."""
     seen: dict[str, str] = {}
     for rec, folder in takes:
-        if (film := _film(folder)) and seen.setdefault(film, rec.id) != rec.id:
-            return f"{seen[film]} and {rec.id} are the same recording, and each one counts once: take one of them out of the list"
+        for film, name in _films(folder).items():
+            if seen.setdefault(film, rec.id) != rec.id:
+                return (f"{seen[film]} and {rec.id} hold the same recording ({name}), and each one counts once: "
+                        "take one of them out of the list")  # fmt: skip
     return None
 
 
