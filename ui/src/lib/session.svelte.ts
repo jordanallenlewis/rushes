@@ -141,7 +141,9 @@ export class Session {
   private settled = $state.raw<ReadonlySet<string>>(new Set());
   /** Kept in this browser: while a run works nobody can ask the server, and a reload must not offer them again. */
   private settleTo(ids: Iterable<string>): void {
-    this.settled = new Set(ids);
+    const next = new Set(ids);
+    if (next.size === this.settled.size && [...next].every((id) => this.settled.has(id))) return; // the same: nobody has to ask again
+    this.settled = next;
     this.keep('settled', this.settled.size ? [...this.settled] : null);
   }
   /** The decisions the edit has now, once Review has read them: a reject of one that is gone asks for nothing. */

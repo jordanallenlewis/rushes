@@ -73,6 +73,10 @@ test('before Apply, the page says what is made again and about how long', async 
   await page.keyboard.press('r');
   const line = page.locator('.run-line');
   await expect(line).toContainText(/1 change not in the video yet\s*Makes \d+ steps again\. Time: about/);
+  let asked = 0;
+  page.on('request', (r) => { if (/feedback\/apply/.test(r.url())) asked++; });
+  await page.waitForTimeout(1600);
+  expect(asked).toBeLessThanOrEqual(1); // asked once the hand rests, not again and again
   await page.keyboard.press('Control+z'); // the decision goes first, the applied changes stay
   await expect(line).toHaveAttribute('data-line', 'changed');
   await expect(line).not.toContainText('1 change');
