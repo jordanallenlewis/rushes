@@ -133,6 +133,11 @@ def test_captions_that_change_with_the_picture_leave_poor_rows():
     on = [track(0, 1.8, 400, 4), track(2, 3.8, 340, 6), track(4, 5.8, 370, 5)]
     assert all(0.3 <= L.worth(k.row) < R.WORDS for k in on)
     assert R._on_one_line(on) and R._on_one_line(on)[0] == 0.9
+    out = {"text.kind": {"value": "none", "sure": 1.0, "at": [], "seen": ""}}
+    poorer = [track(0, 1.8, 400, 4), track(2, 3.8, 340, 4), track(4, 5.8, 370, 3)]
+    assert all(L.worth(k.row) < 1.5 for k in poorer)  # the rule for better rows does not see them
+    R._nothing(out, poorer, [0.7], R.Video(None, (1280, 720), 25.0, 6.0, False, ""))  # type: ignore[arg-type]
+    assert out["text.kind"]["sure"] < R.SURE and out["text.kind"]["at"]
     same = [track(2 * k, 2 * k + 1.8, 400, 4) for k in range(3)]
     away = [track(2 * k, 2 * k + 1.8, 400 - 20 * k, 4 + k, 460 - 60 * k) for k in range(3)]
     assert R._on_one_line(same) == [] and R._on_one_line(away) == []  # one shape that comes back; rows here and there
