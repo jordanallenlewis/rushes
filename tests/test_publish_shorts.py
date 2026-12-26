@@ -877,6 +877,58 @@ def test_still_right_when_no_whole_run_made_it(publish, project):
     assert "shorts" not in project.finish() and publish("--short", "1") is None
 
 
+def test_another_result_during_an_edit_that_was_undone(publish, project):
+    """The cut from before the edit is still kept, but it was made from other words than the retakes hold now."""
+    project.edits(cut=[3])
+    project.says["retakes"] = "sentence 8 is filler"
+    project.finish("retakes")
+    project.finish(but=QA)
+    (project.take / "edits.json").unlink()
+    refused(publish("--short", "1"))
+    assert "shorts" in project.finish() and publish("--short", "1") is None
+
+
+def test_a_file_only_the_undone_edit_had(publish, project):
+    """The next run takes it away with the result it belongs to."""
+    project.edits(cut=[3])
+    project.also["broll"] = ("work/overlays/broll.json", '{"schema": "rushes.overlays/1", "overlays": []}')
+    project.finish(but=QA)
+    project.also.clear()
+    (project.take / "edits.json").unlink()
+    assert (project.run / "work/overlays/broll.json").exists() and publish("--short", "1") is None
+    assert "shorts" not in project.finish() and not (project.run / "work/overlays/broll.json").exists()
+
+
+@pytest.mark.parametrize("keeps", [True, False])
+def test_skipped_shorts_are_still_the_ones_their_key_says(publish, project, monkeypatch, keeps):
+    if not keeps:
+        monkeypatch.setenv("RUSHES_UNDO_CACHE_GB", "0")
+        shutil.rmtree(project.run / ".stages")
+    skip = ['stages.skip=["shorts"]']
+    project.finish(given=skip)
+    assert publish("--short", "1") is None
+    project.edits(cut=[3])
+    project.finish(but=("package", "thumbnails"), given=skip)
+    refused(publish("--short", "1"))
+    (project.take / "edits.json").unlink()
+    if keeps:
+        assert publish("--short", "1") is None
+    else:  # every step has to be made again: what comes out is not known
+        refused(publish("--short", "1"))
+
+
+def test_the_command_keeps_what_else_the_profile_skips(project, tmp_path):
+    (tmp_path / "talking-head.toml").write_text('extends = "talking-head"\n[stages]\nskip = ["shorts", "broll"]\n')
+    shorts = Shorts(str(project.take), project.run, P, [str(tmp_path)])
+    assert shorts.outdated() and shorts.sets == ['stages.skip=["broll"]']
+
+
+def test_the_page_says_what_helps_when_a_run_does_not(project):
+    (project.take / "take.mp4").unlink()
+    listed = Shorts(str(project.take), project.run, P).outdated_files(["short_1.mp4"])["short_1.mp4"]
+    assert "put the recording back" in listed and "Run again" not in listed
+
+
 def test_a_cut_plan_that_was_half_written(publish, project):
     """The scan writes into the plan the cut made. Stopped while it did, its earlier result is not found again."""
     project.stop_in = "scan"
