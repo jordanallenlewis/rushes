@@ -84,7 +84,7 @@ const RULES: Rule[] = [
   { on: /^the sound of .+ is damaged ((?:from [\d.]+ to [\d.]+ s(?:, )?)+)(?: and later)? \(louder than any recording can be\): silenced there$/, say: (m) => `Some of the sound is damaged, so I made it silent there. Listen to the recording at ${moments([...m[1].matchAll(/from ([\d.]+)/g)].map((x) => x[1]).join(', '))}.` },
   { on: /^the sound of .+ may not fit its picture: the two differ by [\d.]+ s at the end$/, say: 'The sound and the picture of this recording run at different speeds. Check that the lips fit the voice.' },
   { on: /^(?!Storyboard: |expected feature ).+ is damaged inside: some of its pictures could not be read\. The rest is used\.$/, say: 'Some pictures of the recording are damaged, so the last good one stays on the screen there.' },
-  { on: /^(\d+) of \d+ words in .+ lie outside the recording \([\d.]+ s\) and are left out\.$/, say: (m) => `I left out ${many(m[1], 'word')} of your transcript, because the recording ends before ${m[1] === '1' ? 'it' : 'them'}. Check that it belongs to this recording.` },
+  { on: /^(\d+) of \d+ words in .+ lie outside the recording \([\d.]+ s\) and are left out\.$/, say: (m) => `I left out ${many(m[1], 'word')} of your transcript, because ${m[1] === '1' ? 'it lies' : 'they lie'} outside the recording. Check that it belongs to this recording.` },
   // the picture
   { on: /^no face track on piece \d+/, say: 'I lost track of your face, so the camera stays still here.' },
   { on: /^no face track/, say: 'I couldn’t follow your face, so I skipped the camera moves that depend on it.' },

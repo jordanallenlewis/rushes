@@ -871,7 +871,7 @@
   "stages/transcribe.py::_fitting": [
    {
     "message": "3 of 40 words in transcript.srt lie outside the recording (12.0 s) and are left out.",
-    "say": "I left out 3 words of your transcript, because the recording ends before them. Check that it belongs to this recording."
+    "say": "I left out 3 words of your transcript, because they lie outside the recording. Check that it belongs to this recording."
    }
   ]
  },
