@@ -261,6 +261,13 @@ def silent_edit(r: QARun) -> bool:
     return bool((r.art("work/audio.json", "audio", {}) or {}).get("nothing_to_level"))
 
 
+def no_speech(r: QARun) -> bool:
+    """Whether nobody is heard in this edit: nothing is said, or its voice track is silent and the words are only read."""
+    return soundrun.no_speech(r.transcript, r.speech_words) or bool(
+        (r.art("work/audio.json", "audio", {}) or {}).get("no_speech")
+    )
+
+
 def audio_offset_check(r: QARun, wav: Path) -> None:
     """The ``audio_offset`` gate on the delivered audio ``wav`` against the spliced source voice. With an intro/outro
     joined it is measured after the intro, and ``info`` says the bumpers' own audio is not checked; when it cannot be
@@ -271,7 +278,7 @@ def audio_offset_check(r: QARun, wav: Path) -> None:
         r.info["audio_offset_ms"] = "not checked (the edit has no sound)"
         return
     voice = r.ctx.w("voice_edit.wav")
-    if soundrun.no_speech(r.transcript, r.speech_words) and r.ctx.w("mix.wav").exists():
+    if no_speech(r) and r.ctx.w("mix.wav").exists():
         if soundrun.has_music(r.art("work/audio.json", "audio", {}) or {}):
             voice = r.ctx.w("mix.wav")
     skip = audio_offset_skip(r.master_json, r.fps)
@@ -375,7 +382,7 @@ def harshness_check(r: QARun, wav: Path) -> None:
     with no spliced voice, no voice bus or too little speech they are recorded as not checked."""
     import soundfile as sf  # noqa: PLC0415
 
-    if soundrun.no_speech(r.transcript, r.speech_words):
+    if no_speech(r):
         r.info["harshness"] = r.info["tone"] = "not checked (no speech in this edit)"
         return
     voice, bus = r.ctx.w("voice_edit.wav"), r.ctx.w("voice_bus.wav")
@@ -657,7 +664,7 @@ def sound_gates(r: QARun) -> None:
             r.info["loudness"]["floor_pause_master"] = m.get("floor_pause")
             m = {**m, "floor_pause": vf}
             r.info["loudness"]["floor_pause"] = vf
-        silent = soundrun.no_speech(r.transcript, r.speech_words)
+        silent = no_speech(r)
         gates = dynamics_gates(m, share, float(Q["min_crest"]), float(Q["max_limiter_share"]), float(Q["max_pause_floor"]))
         if silent:  # crest and pause floor judge a voice; the limiter share stays gated
             gates = {"limiter": gates["limiter"]}
@@ -5209,7 +5216,7 @@ def _uses_asr(ctx: Ctx) -> bool:
 
 @stage(
     "qa",
-    edits=("overlays", "graphics"),
+    edits=("overlays", "graphics", "cut_spans"),
     version=16,
     reads=[
         *("qa", "audio.target_lufs", "render.width", "render.height", "lint", "platforms"),

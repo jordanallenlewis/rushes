@@ -846,6 +846,8 @@ def _audio(ctx: Ctx) -> None:
             privacy.prohibited_spans(ctx),
         )
     words = _edit_times(source, edl["pieces"], set(edl.get("trimmed_words") or []))
+    if soundrun.mute(edit):  # the words are only read: the music plays as in a film where nobody speaks
+        source, words = [], []
     no_speech = soundrun.no_speech(source, words)
     if no_speech or A.get("chain", "simple") == "voice":
         return _voice(ctx, A, edit, words, edl, no_speech=no_speech)

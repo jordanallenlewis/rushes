@@ -466,6 +466,9 @@ class _Look:
         for a in self.words if self.film is not None and inks else []:
             rows, fps = self.at(a), self.clock.fps
             mine = [c for c in cues if any(c["t0"] * fps < f1 and f0 < c["t1"] * fps for _, _, f0, f1 in rows)]
+            large = (self.docs.get("type") or {}).get("groups") or []  # words that stand large have no caption, on purpose
+            if not mine and any(g["at"] * fps < f1 and f0 < g["f1"] for g in large for _, _, f0, f1 in rows):
+                continue
             if not mine:
                 if a["words"] and sum(self._spoken(x, y) for x, y, _, _ in rows) >= SPOKEN_S:
                     self.doubt(a, "The captions", "it has no captions")

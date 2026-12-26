@@ -53,6 +53,13 @@ def no_speech(source: list[dict] | None, edited: list) -> bool:
     return source == [] and not edited
 
 
+def mute(voice: Path) -> bool:
+    """Whether a voice track holds no sound at all: the words are read, not heard (a video from an idea without a voice)."""
+    import soundfile as sf  # noqa: PLC0415
+
+    return not any(block.any() for block in sf.blocks(str(voice), blocksize=1 << 18, dtype="float32"))
+
+
 def has_music(rep: dict) -> bool:
     """Whether the audio stage's mix (``work/audio.json``) holds a music bed, explicit or from the soundscape."""
     chosen = any(d.get("kind") == "music" and d.get("chosen") for d in (rep.get("sound") or {}).get("decisions") or [])
