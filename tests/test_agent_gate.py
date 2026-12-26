@@ -383,6 +383,27 @@ def test_ids_and_keys_rushes_makes_are_not_phone_numbers():
     assert "2125551234" in gate.outgoing_text({"data": {"id": "call me: 2125551234"}})
 
 
+def test_a_hash_in_state_json_is_not_a_phone_number(tmp_path, monkeypatch):
+    """The hash that held back a clean run (#1022), where state.json has it; a phone number beside it still counts."""
+    from rushes.detect import scan_text
+
+    digest = "5c7964702545133f"
+    assert scan_text(digest, True, True, []), "it must read as a phone number, or this proves nothing"
+    _take(tmp_path, "A clean sentence.")
+
+    def status(**record) -> dict:
+        _answers(monkeypatch, {"stages": {"scan": {"status": "done", **record}}})
+        return _call(tmp_path, "rushes_status")
+
+    for field in ("asked_key", "key", "planned_key"):
+        env = status(**{field: digest})
+        assert env["ok"] and env["data"]["stages"]["scan"][field] == digest, (field, env["error"])
+        _withheld(status(**{field: "call 212-555-1234"}), "personal data")
+    for field in ("note", "error", "asked", "message"):
+        _withheld(status(asked_key=digest, **{field: "call 212-555-1234"}), "personal data")
+        _withheld(status(**{field: digest}), "personal data")
+
+
 def test_the_name_of_a_storyboard_change_is_not_a_phone_number():
     """About one part in a hundred has a name of digits only; the undo of its change was withheld from the agent."""
     from rushes.detect import scan_text
