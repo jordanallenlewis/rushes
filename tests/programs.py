@@ -23,6 +23,29 @@ STUBBORN = (
     "    open(pidfile, 'w').write(str(p.pid))\n"
 )  # fmt: skip
 
+# A run with a program of its own (as ffmpeg is) that ends at once on a polite stop, and notes in ``asked`` that it got one.
+# The run is slower to hear of it: a stop that reaches both makes the program end first, and its step count as failed.
+RUN_WITH_PROGRAM = """
+import pathlib, signal, subprocess, sys, time
+ready, asked = map(pathlib.Path, sys.argv[1:3])
+helper = '''
+import pathlib, signal, sys, time
+def stop(*_):
+    pathlib.Path(sys.argv[2]).touch()
+    sys.exit(255)
+signal.signal(signal.SIGTERM, stop)
+pathlib.Path(sys.argv[1]).touch()
+time.sleep(300)
+'''
+quiet = {k: subprocess.DEVNULL for k in ("stdin", "stdout", "stderr")}
+def stop(*_):
+    time.sleep(0.5)
+    sys.exit(143)
+signal.signal(signal.SIGTERM, stop)
+subprocess.Popen([sys.executable, "-c", helper, str(ready), str(asked)], **quiet)
+time.sleep(300)
+"""
+
 
 def fake_program(folder: Path, name: str, body: str) -> Path:
     """A program ``name`` in ``folder`` (made if missing) that runs the Python source ``body``; its path. On Windows it
