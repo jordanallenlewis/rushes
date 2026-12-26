@@ -40,7 +40,7 @@ minor release.
 | `feedback` | beta | `action` `take` | `--at` `--draft` `--dry-run` `--file` `--force` `--hardware` `--height` `--id` `--json` `--out` `--profile` `--profile-path` `--propose` `--set` `--text` `-p` | apply <take>/feedback.json (approve / reject / change by decision id) to edits.json, each change with its id; a decision changed since review is a conflict: exit 0, listed in data.conflicts (check it). save --file checks a feedback document and writes it; show prints the current one; parse --text turns a typed direction about a decision (--id) or the playhead (--at) into a proposed change; it writes no feedback or edits, only the review pack it reads (--propose hands what it does not understand to the profile's language model; without one it says it was not applied) |
 | `thread` | beta | `action` `take` | `--at` `--hardware` `--id` `--json` `--out` `--profile` `--profile-path` `--propose` `--set` `--text` `-p` | steer the edit in plain words: say --text applies a message as feedback (a direction, else a note at --at) and records it and the answer in <take>/thread.json; show prints the thread. It never runs or signs off: data.next is the run that re-renders, its cache keeps every stage before data.rerun_from |
 | `version` | beta | `action` `take` `n` | `--hardware` `--json` `--out` `--profile` `--profile-path` `--set` `-p` | kept copies of out/ and edits.json in <run>/versions/<n>: list, compare two, or revert to one. RUSHES_VERSION_LIMIT defaults to 10 copies (0 keeps all). Add .pinned inside a copy to keep it. |
-| `edits` | beta | `action` `take` `what` | `--dry-run` `--hardware` `--json` `--markdown` `--out` `--profile` `--profile-path` `--set` `--together` `-p` | the history of every edit of a take: list, undo (the last change, or one by its id), redo, back (to a change, a named version or `start`), name a version, compare two, forget a name, or table (what each edit makes again) |
+| `edits` | beta | `action` `take` `what` | `--dry-run` `--hardware` `--json` `--markdown` `--out` `--profile` `--profile-path` `--set` `--together` `-p` | the history of every edit of a take: list, undo (the last change, or one by its id), redo, back (to a change, a named version or `start`), name a version, compare two, forget a name, shorts (the sentences in the order of the finished video; choose the Shorts by first and last sentence), or table (what each edit makes again) |
 | `project` | beta | `action` `take` | `--all` `--clear` `--days` `--dry-run` `--empty` `--file` `--hide` `--id` `--json` `--name` `--permanent` `--profile` `-p` | a take's projects (run folders): list, rename, delete to the trash, restore, empty the trash, hide the take's card; new and example make a take folder, add copies recordings into it, overview lists a folder of takes, show says where a project stands and why it stopped |
 | `cache` | beta | `action` | `--hardware` `--json` `--max-gb` `--profile` `--profile-path` `--set` `-p` | per-piece range cache of heavy engines: info, or gc (prune least recently used) |
 | `bench` | beta | `stage` | `--backend` `--clip` `--crop` `--engines` `--frame` `--json` `--no-remote` `--out` `--runs` `--seconds` `--seed-mask` `--sheet` `--start` `--utilization` | benchmark every engine and backend of a stage on a clip (matte: speed, memory, stability, halo), or structured LLM calls over finished runs (llm: share valid on the first try per tier) |
@@ -70,7 +70,7 @@ After a failed check, `status` reports `qa_inputs_changed` when a comparison is 
 |---|---|---|
 | `bad_input` | 2 | an input file, manifest or downloaded file failed validation |
 | `engine_unavailable` | 1 | no backend of the chosen engine can run here |
-| `gate_failed` | 1 | a quality gate failed; nothing is derived from the master |
+| `gate_failed` | 1 | a quality gate failed; nothing is derived from the master. With `waits_for` in `data` nothing failed: a person signs off, or approves the storyboard |
 | `internal` | 1 | a bug: please report it |
 | `interrupted` | 130 | stopped by Ctrl-C |
 | `licence_blocked` | 1 | an engine's licence needs `plugins.allow` |
@@ -100,9 +100,10 @@ With `--events -` stdout holds the events, then the envelope as the last line, o
 | `decided` | agent mind: the choice: `message`, `reason`, `candidates` (script takes include source, start, duration), `chosen`, `rejected`, `confidence`, `decision_id` (R2 id) |
 | `done` | terminal: `secs`, optional `nothing_to_do` (stage to reason), `cache` (`hit`, `miss` or `skip`) |
 | `error` | terminal: `kind` (an error kind above), `message`, `fix`, `secs`, optional `failed_checks` |
+| `held` | terminal: the stage waits for a person and nothing failed: `waits_for` (`signoff` or `storyboard`), `group` (cut, look or package), `message`, `fix`, `secs` |
 | `frame` | a live frame: `path` (work/live/<stage>.jpg), `kind` (frame / matte / overlay), `t_out`, `piece` |
 | `device` | where the stage's engine runs: `backend` (cpu, gpu:<backend>, remote:<machine>), `engine` |
 | `notice` | the stage goes on degraded: `kind` (warning / notice), `message`, `fix` (one command), `models`, optional output seconds `video_t` |
 | `waiting` | a stage cannot start yet: `waits_on` (missing inputs, `slot:<lane>`, `memory` or `placement`), `lane` |
 | `model` | the local model at the start of a run: `state` (`loading`, `ready` or `down`), `secs` waited so far |
-| `run_end` | `ok`, `failed` (the stage, or null), `secs`; a run that could not start (`locked`): `kind`, `message`, `fix` |
+| `run_end` | `ok`, `failed` (the stage, or null), `secs`; a run that waits for a person: `ok` false, `failed` null, `waits_for`, `group`, `message`, `fix`; a run that could not start (`locked`): `kind`, `message`, `fix` |

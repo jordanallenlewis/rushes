@@ -42,7 +42,7 @@ run_start
   start  ingest      ... done (cache hit | miss | skip)
   start  transcribe  ... done
   ...
-  start  render      progress* preview  done
+  start  render      progress* preview  done | error | held
   start  qa          gate* preview      done | error
 run_end  (ok, failed)
 ```
@@ -51,12 +51,28 @@ In a `dag` run (the default, ADR 0020) stages overlap: their events interleave, 
 its `start` and its terminal event, and a stage starts only after every stage `run_start.deps` lists for it has ended.
 A stage that cannot start yet may say so with `waiting` (`waits_on`: the missing inputs such as `work/words.json`, or
 `slot:<lane>` / `memory` / `placement`). A failure cancels only the stages that depend on it: they never start. In a `serial` run
-(`rushes run --serial`) every `start` has exactly one terminal event, `done` or `error`, before the next stage starts. `progress`, `preview`,
-`gate`, `frame`, `device`, `notice`, `considering` and `decided` appear only between a stage's `start` and its terminal event. `seq` counts from 0 with no gaps, and every
+(`rushes run --serial`) every `start` has exactly one terminal event, `done`, `error` or `held`, before the next stage starts. `progress`, `preview`,
+`gate`, `frame`, `device`, `considering` and `decided` appear only between a stage's `start` and its terminal event; a `notice` may also
+come before the `start`, to warn ahead of a slow step. `seq` counts from 0 with no gaps, and every
 event of a run carries the same `run` id. A stage that fails ends with `error`; a serial run stops there. `run_end` has
 `ok: false` and `failed` names the stage. An interruption (Ctrl-C) or an unexpected exception still gives the open
 stage its `error` event (`interrupted` or `internal`) and the run its `run_end`. `rushes.events.check_sequence(events)`
 checks all of this. It returns an empty list for a well-formed run.
+
+### A run that waits for a person
+
+A run can stop because a person decides first: `review.signoff` holds the render until cut, look and package are signed,
+and `review.storyboard = "ask"` holds every heavy step until the storyboard is approved. Nothing failed, so there is no
+`error`. The stage ends with `held` and the run with
+
+```json
+{"type": "run_end", "ok": false, "failed": null, "waits_for": "signoff", "group": "look",
+ "message": "...", "fix": "review, then `rushes signoff look ...`"}
+```
+
+`waits_for` is `signoff` (`group` names the sign-off that comes next) or `storyboard`. When another stage of the same run
+did fail, `failed` names it and `waits_for` is absent. The envelope of `rushes run --json` keeps `ok: false`, the kind
+`gate_failed` and exit code 1, and has `waits_for` and `group` in `data`.
 
 ## Reporting progress
 
@@ -90,8 +106,9 @@ Every event has `schema`, `type`, `seq`, `t` (Unix seconds), `run` and `stage` (
 | `decided` | agent mind: `message`, `reason`, `chosen` (null: nothing placed), `rejected`, `confidence` (0-1), `decision_id` (the R2 id, e.g. `move:0123456789`), optional `candidates` |
 | `done` | optional `nothing_to_do`, `secs`, `cache`: `hit` (cached result reused), `miss` (the stage ran), `skip` (the profile leaves the stage off); `note`: why, when known: `stages.skip`, `profile: <stage>.enabled = false` (a stage switched off in its section, such as `profile: matte.enabled = false`; it still writes its empty record, so its `secs` is not zero), `take store` (a hit copied from another profile's run of the take); `lane` |
 | `error` | `kind` (an [error kind](cli.md#error-kinds-and-exit-codes)), `message`, `fix`, `secs`, `lane`, and optional `title` and `detail` (the same in plain words), `reportable` (it looks like a fault in Rushes) and [`failed_checks`](cli.md#commands) with the full list of failed checks |
+| `held` | the stage did not start, it waits for a person and nothing failed: `waits_for` (`signoff` or `storyboard`), `group` (`cut`, `look` or `package`, for a sign-off), `message`, `fix`, `secs` |
 | `model` | the local model the run will ask, `stage` null: `state` (`loading`: its server loads it again after a sleep; then `ready`, or `down` when it did not come), `secs` since it was asked. Nothing is sent for a model that is awake |
-| `run_end` | `ok`, `failed` (the stage, or `null`), `secs`; when the run could not start: `kind` (`locked`, or the error kind of an engine or model that is missing), `message`, `fix` |
+| `run_end` | `ok`, `failed` (the stage, or `null`), `secs`; when the run waits for a person: `waits_for`, `group`, `message`, `fix`; when the run could not start: `kind` (`locked`, or the error kind of an engine or model that is missing), `message`, `fix` |
 
 An optional `video_t` gives the output video time in seconds for a notice or decision. Event time `t` measures run time and cannot locate a video frame.
 
