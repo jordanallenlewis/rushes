@@ -39,8 +39,8 @@ or another order, and it handed over whatever was left. Making it again put the 
 ## Consequences
 - A storyboard takes minutes and some 40 to 150 questions with a model that is not on this computer, against about 20 before.
   The first version shows as early as before.
-- The rules still hold: whole sentences, no answer before its question, at least 60 % of what can be used stays when no
-  length is asked for.
+- The rules still hold: whole sentences, no answer before its question. An idea keeps at least 60 % of what can be used when
+  no length is asked for. A repair may take out up to 35 % of what plays, as before, and has to win for it.
 - A title or a line that is not true is mended by a comparison in which the judges are told what the recordings say. A written
   reason, which nobody who watches the video sees, is mended without one.
 - With a text-only model the pictures are judged by their names, and the storyboard says that nobody saw them.

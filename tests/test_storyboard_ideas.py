@@ -203,3 +203,16 @@ def test_lines_that_play_twice_keep_their_own_copies(boat):
     a, b = st.again([1, 2]), st.again([2, 3])
     assert st.again([1, 2]) == a and st.again([2, 3]) == b and not set(a) & set(b)
     assert all(st.by_n[x[-1]]["last"] for x in (a, b))
+
+
+def test_a_repair_may_go_below_what_an_idea_has_to_keep(boat, monkeypatch):
+    st, plan = boat
+    plan.drop |= dict.fromkeys((1, 3, 6), "a detour")
+    st.settle(plan)
+    fewer = {"change": "Straight to the letter", "point": plan.point, "runs": run((2, 2), (4, 5), (8, 8), (10, 10))}
+    assert ideas.arrange(st, fewer["runs"], plan)[0] is None  # an idea keeps most of what there is
+    answers(monkeypatch, fewer, fewer)
+    got = ideas.rework(st, plan, "mend", [], [])
+    assert got is not None and ideas.told_order(st, got[0]) == [2, 4, 5, 8, 10]
+    answers(monkeypatch, *[fewer | {"runs": run((2, 2))}] * 2)
+    assert ideas.rework(st, plan, "mend", [], []) is None  # but not nearly everything at once

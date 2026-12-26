@@ -415,10 +415,8 @@ class Work:
             for f in pictures
             if story.set_picture(shown, groups[f["beat"] - 1], f["better"], "", "", story.options(), story.source())
         ]
-        titled = [f for f in faults if f.get("where") == "title"]
-        shown, short = self._without_flashes(
-            shown, [f for f in faults if f["lens"] == "code" and f["what"].startswith("it is over")]
-        )
+        titled = [f for f in faults if f.get("where") == "title" or (f["lens"] == "code" and f["check"] == "promise")]
+        shown, short = self._without(shown, [f for f in faults if f["lens"] == "code" and f["what"].startswith("it is over")])
         rest = [f for f in faults if f not in written and f not in pictures and f not in titled and f not in short]
         what = (
             ["another title"] * bool(titled) + ["another picture"] * bool(done) + ["without what is over at once"] * bool(short)
@@ -435,6 +433,19 @@ class Work:
                 return Version(self.dress(st, new), {}, " and ".join(what), mends=[*titled, *done, *short])
 
             jobs.append(small)
+        away = [
+            f for f in rest if f["lens"] == "editor" and f["check"] in ("one point", "repeats", "earns its place") and f["beat"]
+        ]
+        cut, gone = self._without(plan, away)
+        if gone:
+
+            def shorter(st: Story) -> Version:
+                new = cut.copy()
+                if promise.mismatch(st, new):
+                    self._name(st, new)
+                return Version(self.dress(st, new), {}, "without what leads away from it", mends=gone)
+
+            jobs.append(shorter)
         ways = self.ways(rest, misses) if rest else []
         jobs += [lambda st, w=w: self.anew(st, plan, w, rest) for w in ways]
         got = self.together(jobs)
@@ -450,8 +461,9 @@ class Work:
             self.lost |= {self._spot(f) for f in pictures}
         return won
 
-    def _without_flashes(self, plan: Plan, faults: list[dict]) -> tuple[Plan, list[dict]]:
-        """A part that is over before it is heard and has no neighbour to join (``review.tidy``) may go."""
+    def _without(self, plan: Plan, faults: list[dict]) -> tuple[Plan, list[dict]]:
+        """The video without the parts these faults name, and the faults it takes care of: a detour, or a part that is over
+        before it is heard and has no neighbour to join (``review.tidy``)."""
         groups, gone = board.group(self.story.by_n, self.best.plan), []
         for f in faults:
             part = groups[f["beat"] - 1]

@@ -33,6 +33,7 @@ MOST, LEAST = 4, 3  # ideas in one storyboard, the plain one among them
 BLOCKS = 14  # what a small model puts in an order
 RUNS_MOST = 40
 SAME_POINT, SAME_ORDER = 0.7, 0.85  # from here on two points, two orders count as the same
+GONE_MOST = 0.35  # of what plays, in one repair
 NOT_NEEDED = "this way of telling it does not need it"
 
 
@@ -62,9 +63,12 @@ def total_of(story: Story) -> float:
     return sum(u["s"] for u in story.recorded if u["flag"] is None)
 
 
-def arrange(story: Story, runs: list[dict], like: Plan, why: dict[int, str] | None = None) -> tuple[Plan | None, list[str]]:
+def arrange(
+    story: Story, runs: list[dict], like: Plan, why: dict[int, str] | None = None, least: float | None = None
+) -> tuple[Plan | None, list[str]]:
     """The plan that plays ``runs`` ({first, last}, numbers of parts) in this order, or None and what is wrong with them.
-    ``like``: whose left-out parts keep their reasons; ``why``: part -> why it is left out here."""
+    ``like``: whose left-out parts keep their reasons; ``why``: part -> why it is left out here; ``least``: seconds that have
+    to stay, when it is not what any idea has to keep."""
     by_n, real = story.by_n, [u["n"] for u in story.recorded]
     flagged = {n for n in real if by_n[n]["flag"]}
     wrong: list[str] = []
@@ -115,10 +119,9 @@ def arrange(story: Story, runs: list[dict], like: Plan, why: dict[int, str] | No
         elif line is None or not promise.stands(by_n, first) or not board.opens([by_n[n] for n in line]):
             wrong.append(f"part {first} cannot open the video: it is not clear with nothing before it")
     seconds = sum(by_n[n]["s"] for n in row)
-    if seconds < story.least(total, target) - 0.5:
-        wrong.append(
-            f"only {seconds:.0f} s of {total:.0f} s would be left; at least {story.least(total, target):.0f} s have to stay"
-        )
+    least = story.least(total, target) if least is None else least
+    if seconds < least - 0.5:
+        wrong.append(f"only {seconds:.0f} s of {total:.0f} s would be left; at least {least:.0f} s have to stay")
     if target and seconds > 1.3 * target:
         wrong.append(f"{seconds:.0f} s are too long; about {target:.0f} s are wanted")
     if wrong:
@@ -399,14 +402,16 @@ def rework(story: Story, plan: Plan, way: str, faults: list[dict], tried: list[s
     its titles, pictures and reasons."""
     from .review import board_text  # noqa: PLC0415
 
-    total = total_of(story)
+    total, now_ = total_of(story), sum(board._length(story.by_n, g) for g in board.group(story.by_n, plan))
+    # as every repair (``review.repair``): a third of what plays may go at once, and it has to win for it
+    least = min(story.least(total, story.target()), max((1 - GONE_MOST) * now_, 0.7 * min(story.target(), total)))
     out = [u["n"] for u in story.recorded if u["n"] in plan.drop and not u["flag"]]
     parts = "".join(f"\nAnother storyboard, which lost against it:\n{o}\n" for o in others)
     base = REWORK_TASK.format(
         point=plan.point or "not decided", video=board_text(story, plan), out=", ".join(map(str, out)) or "none", others=parts,
         faults=f"\nSomebody who saw it for the first time stumbled here:\n{said_of(faults)}\n" if faults else "",
         tried="\nThese were tried and were no better:\n" + "\n".join(f"- {t}" for t in tried[-6:]) + "\n" if tried else "",
-        way=WAYS[way], least=story.least(total, story.target()) + 2, total=total, length=_length_wish(story),
+        way=WAYS[way], least=least + 1, total=total, length=_length_wish(story),
     )  # fmt: skip
     schema = _obj(change=_text(220), point=_text(260), runs=_runs(_numbers(story)))
     wrong: list[str] = []
@@ -415,7 +420,7 @@ def rework(story: Story, plan: Plan, way: str, faults: list[dict], tried: list[s
         got = story.ask(f"rework {way}", f"{story.material()}\n\n{base}{note}", schema, most=900)
         if not got:
             return None
-        new, wrong = arrange(story, got["runs"], plan)
+        new, wrong = arrange(story, got["runs"], plan, least=least)
         if new is None:
             continue
         point = " ".join(got["point"].split())

@@ -530,3 +530,21 @@ def test_silent_clips_somebody_saw_are_not_ordered_blind_later(again, monkeypatc
         for s in r["shots"]:
             s["shows"] = f"A boat in {r['name']} at {s['t0']}"
     assert made(look, (4, 1, 2)) == made(silent(), (1, 2, 4))
+
+
+def test_a_detour_the_editor_names_may_go(make):
+    """However much was kept when the ideas were made: a repair may take out a third of what plays, if that wins."""
+    detours = [fault(k, w, check="one point") for k, w in ((2, "two summers"), (4, "numbered by my sister"))]
+    shorter = lambda t: t.split("Which one would")[0].count("heard:")  # noqa: E731
+
+    def judged(req):
+        a, b = req["user"].split("VIDEO 1")[1].split("VIDEO 2")
+        x, y = ((0 if 'heard: "Hello' in t[:240] else 1, shorter(t)) for t in (a, b))
+        return {"difference": "d", "better": "same" if x == y else "1" if x < y else "2"}
+
+    title = {"titles": ["The boat and the letter in its cabin", "The boat and its cabin", "The boat and a letter"], "best": 1}
+    _, _, asked, doc = make(Model(finds=[detours, []], comparison=judged, title=title))
+    text = " ".join(b["heard"]["text"] for b in doc["beats"])
+    assert "numbered by my sister" not in text and "Hello and welcome" in text and doc["made"]["ended"] == "bar"
+    row = next(r for r in doc["review"] if r["check"] == "one point" and r["kept"])
+    assert row["did"] == "without what leads away from it"
