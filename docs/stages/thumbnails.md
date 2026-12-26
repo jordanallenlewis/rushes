@@ -551,7 +551,8 @@ face/matte, or unavailable requested panel/plate makes `needs_a_look` true with 
 | Key | Default | Meaning |
 | --- | ---: | --- |
 | `thumbnails.count` | `3` | Number of candidates; fewer are written when the take has fewer distinct usable frames or the others are far weaker. |
-| `thumbnails.style` | `face` | `face`, `band`, `poster` or `auto`, see above. |
+| `thumbnails.style` | `auto` | `auto` designs them from ideas; `face`, `band` and `poster` keep a fixed look, see above. |
+| `thumbnails.formats` | `auto` | The layouts of designed thumbnails: `auto`, `off` or a list of names, see above. |
 | `thumbnails.width`, `height` | `1280`, `720` | Output canvas. |
 | `thumbnails.presenter_source` | `auto` | Prefer a face-bearing camera rush, or explicitly select `main`/`cam`. |
 | `thumbnails.subject_still` | `[]` | Approved stills of the presenter, preferred over take frames when they pass the same gates. A still that passes keeps `style = "auto"` on the face-led design; `style = "band"` does not use them. |
