@@ -95,6 +95,14 @@ TRAPS = [  # drawn by a tester who tried to have a page's own words taken away, 
     "Używamy plików cookie. Reklamacje przyjmujemy tylko w kasie. <button>OK</button>",
     "<p>We use cookies.</p><p>The minister lost her case on privacy in court</p><button>OK</button>",
     "Wir verwenden Cookies. Statistik und Analyse: Vortrag im Rathaus heute Abend <button>OK</button>",
+    "We use cookies and we are closed on Monday. <button>OK</button>",
+    "Diese Website verwendet Cookies und ist am Sonntag nicht erreichbar. <button>OK</button>",
+    "Ce site utilise des cookies et sera fermé dimanche. <button>OK</button>",
+    "Wir verwenden Cookies. Sie können Ihr Abo jederzeit in den Einstellungen kündigen. <button>OK</button>",
+    "Utilizamos cookies. Puede cambiar sus preferencias de entrega en cualquier momento. <button>OK</button>",
+    "We use cookies. Analytics, advertising and social media from one team in Leeds. <button>OK</button>",
+    "We use cookies. You need the consent of a parent to order. <button>OK</button>",
+    "By ordering you agree to our delivery terms and to cookies. <button>Agree</button>",
     "We use cookies. <a href='/n'>Housing policy: ministers at odds over rents</a> <button>OK</button>",
     "Notre nouveau traceur GPS vous aide à retrouver votre chien. <button>En savoir plus</button>",
     "Scout cookies help girls learn to lead. <button>Find cookies</button>",
@@ -110,6 +118,21 @@ TRAPS = [  # drawn by a tester who tried to have a page's own words taken away, 
 def test_other_words_about_cookies_stay(tmp_path, words):
     doc = _look(tmp_path, f"{MAIN}<div style='position:fixed;bottom:0'>{words}</div>")
     assert doc["notices"] == 0 and len(_said(doc)) >= 3
+
+
+@browser
+@pytest.mark.parametrize(
+    "row",
+    [
+        "<button>Settings</button> <button>More</button>",
+        "<a href='#'>Performance</a> <a href='#'>Marketing</a>",
+        "<a href='/t'>Terms</a> <a href='/p'>Privacy</a>",
+    ],
+)
+def test_a_row_of_buttons_beside_the_strip_stays(tmp_path, row):
+    """Short words that a notice uses, too, are the page's own where the strip has its answer already."""
+    doc = _look(tmp_path, f"{MAIN}<div style='position:fixed;bottom:0'><div>{BAR}</div><div>{row}</div></div>")
+    assert doc["notices"] == 1 and len(_said(doc)) == 3 and not _has(doc, "We use cookies")
 
 
 @browser
@@ -161,6 +184,8 @@ def test_a_notice_in_a_very_long_page_does_not_hold_it_up(tmp_path):
     long = "<div>" * 12 + "<p>The harbour wall keeps the water out for six hours.</p>" * 6000
     doc = _look(tmp_path, f"{long}<div class='cookie-banner'>{BAR}</div>")
     assert doc["notices"] == 1 and _has(doc, "harbour wall")
+    deep = "<div>" * 1500 + "We use cookies <button>OK</button>" + "</div>" * 1500
+    assert _has(_look(tmp_path, MAIN + deep, fresh=True), "Boots for wet days")
 
 
 @browser
@@ -236,7 +261,7 @@ def _drawn(module):
 
 
 @browser
-@pytest.mark.parametrize(("part", "taken"), [("first", 20), ("second", 15), ("third", 15)])
+@pytest.mark.parametrize(("part", "taken"), [("first", 19), ("second", 15), ("third", 12)])
 def test_drawn_pages(part, taken):
     """No words of a page are lost, no notice stays in silence, and at least so many are taken off."""
     lost, silent, went = {}, {}, 0

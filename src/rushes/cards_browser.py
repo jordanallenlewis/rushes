@@ -336,9 +336,10 @@ _SIGN_IN_JS = r"""
   if (!says.test(title + ' ' + head)) return secret ? 'also' : '';
   // called that and little more: "Sign in", "Sign in to Bay Notes", not "How to sign in without a password"
   const called = new RegExp(`^\\W*(${word})(?![\\p{Script=Latin}\\p{Script=Cyrillic}\\p{N}])(\\s+(to|with|bei|op|en|à|a|på|til|do)\\s.*|\\s*[|·:–-].*|\\W*)$`, 'iu');
-  // an address to write to is asked for by a course and a newsletter, too: there the page has more to say, or to ask
-  const little = there.length < 4 && [...document.querySelectorAll('p')].filter(p => (p.innerText || '').length > 80).length < 3;
-  const name = there.some(e => e.form && ((e.type === 'email' && little) || /username|email/.test(e.autocomplete || '') || /user|login|identifier/i.test(e.name + ' ' + e.id)));
+  // an address to write to is asked for by a course and a newsletter, too: there the page says a lot before it, or asks more
+  const long = [...document.querySelectorAll('p')].filter(p => (p.innerText || '').length > 80), typed = there.filter(e => !['checkbox', 'radio', 'submit', 'button'].includes(e.type));
+  const little = e => typed.length < 4 && long.filter(p => p.compareDocumentPosition(e) & 4).length < 3;
+  const name = there.some(e => e.form && ((e.type === 'email' && little(e)) || /username|email/.test(e.autocomplete || '') || /user|login|identifier/i.test(e.name + ' ' + e.id)));
   const only = (called.test(head.trim()) || called.test(title.trim())) && head.length < 80 && (secret || !document.querySelector('article'));
   return only && (secret || name) ? 'only' : secret || asks ? 'also' : '';
 }

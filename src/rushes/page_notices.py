@@ -54,7 +54,7 @@ COOKIE = {
 }
 USE = {
     "en": "‹(us(e|es|ing|age)|sets?|stor(e|es|ed|ing)|plac(e|es|ing)|need(s)?|run(s)? on|works? with|rel(y|ies) on)›",
-    "de": "verwend|helfen uns|speicher|‹nutz|einsatz|einsetz|‹setz(t|en)›|gebrauch",
+    "de": "verwend|benutz|helfen uns|speicher|‹nutz|einsatz|einsetz|‹setz(t|en)›|gebrauch",
     "fr": "utilis|‹nous aide(nt)?›|stock|‹dépos|recour|‹emploi",
     "es, pt, ca": "utiliz|utilitz|almacena|guarda|armazena|‹nos ayudan?›|‹nos ajudam?›|ajudam?-nos|‹usa(mos|n|r|ndo)?›|‹uso›|emplea|recorre",
     "it": "utilizz|memorizz|archivia|ci aiutano|‹usa(no|re)?›|‹usiamo›|‹uso›|impieg",
@@ -178,7 +178,7 @@ TALK = {
     "he": "הגדרות|בכל עת|פרטיות|חוויי?ת (ה)?(משתמש|גלישה|שימוש)|גלישה|סטטיסטי|התאמה אישית|מותאמ\\p{L}* אישית|פרסומ|תעבור|לנתח|ניתוח|צד שלישי|צדדים שלישיים|מכשיר(ך|כם)|מידע אישי|הכרחי|דפדפן|(לשפר|שיפור).{0,40}(אתר|שירות|חווי)|בחירת(ך|כם)|העדפות",
 }
 # whole phrases that only a notice says: one of them is enough
-SURE = "^\\W*before you continue(?!\\p{L}).{0,40}$|‹change your mind›|‹opt.?out›|‹(no|never sell your) (\\p{L}+ )?data( is sold)?›|‹(is that|are you) (ok(ay)?|all right|alright|fine|happy) with (that|this|you)›|‹if you (decline|refuse|reject)›|unter 16 jahre|(mit|per) klick auf|stimm(st|en) .{0,20}‹zu›|votre choix est|kies .{0,12}instellen|privacy (policy|notice|statement)|cookie policy|datenschutzerklärung|politique de confidentialité|política de privaci|informativa (sulla )?privacy|privacy(beleid|verklaring)|integritetspolicy|personvernerklæring|privatlivspolitik|tietosuojaseloste|polity\\p{L}+ prywatno|zásad\\p{L}* ochrany|adatvédelmi (tájékoztató|nyilatkozat|szabályzat)|gizlilik politika|aydınlatma metni|(політик|политик)\\p{L} конф|πολιτικ\\p{L} απορρ|プライバシーポリシー|隐私政策|隱私政策|개인정보 ?처리방침|سياسة الخصوصية|מדיניות ה?פרטיות"
+SURE = '(si|al) (continúas?|sigues|seguir|continuar) naveg|considera\\p{L}* que acepta|chiudendo (il|questo) banner|klik op akkoord|(натиск|нажим)\\p{L}+ [«"„]|بالنقر على|dalsze (korzystanie|przeglądanie)|^\\W*you decide\\W*$|^\\W*some( of them)? are (strictly )?(necessary|essential)|con (su|tu) permiso|com a sua permissão|precisamos da sua autoriz|‹(we and our|nosotros y nuestros|wir und unsere|nous et nos|noi e i nostri|wij en onze|my i nasi) (\\p{L}+ )?(partner|socios|parten)|^\\W*before you continue(?!\\p{L}).{0,40}$|‹change your mind›|‹opt.?out›|‹(no|never sell your) (\\p{L}+ )?data( is sold)?›|‹(is that|are you) (ok(ay)?|all right|alright|fine|happy) with (that|this|you)›|‹if you (decline|refuse|reject)›|unter 16 jahre|(mit|per) klick auf|stimm(st|en) .{0,20}‹zu›|votre choix est|kies .{0,12}instellen|privacy (policy|notice|statement)|cookie policy|datenschutzerklärung|politique de confidentialité|política de privaci|informativa (sulla )?privacy|privacy(beleid|verklaring)|integritetspolicy|personvernerklæring|privatlivspolitik|tietosuojaseloste|polity\\p{L}+ prywatno|zásad\\p{L}* ochrany|adatvédelmi (tájékoztató|nyilatkozat|szabályzat)|gizlilik politika|aydınlatma metni|(політик|политик)\\p{L} конф|πολιτικ\\p{L} απορρ|プライバシーポリシー|隐私政策|隱私政策|개인정보 ?처리방침|سياسة الخصوصية|מדיניות ה?פרטיות'
 FOOD = (
     "‹(bak(e|es|ed|er|ery|ing)|butter|chocolate|oats?|oatmeal|dough|recipes?|flour|sugar|oven|jars?|tins?|dozen|eat|delicious|crumbs?|biscuits?|vanilla|cinnamon|ginger|almonds?|nuts?|raisins?|gluten|vegan|"
     "b[aä]ck(en|t|e|er|erei)|gebacken|schoko\\p{L}*|rezepte?|zucker|mehl|lecker|teig|recettes?|beurre|farine|sucre|chocolat|recetas?|horno|harina|azúcar|receitas?|forno|farinha|"
@@ -201,6 +201,20 @@ PURPOSE = "^\\P{L}*(in order to|to|so (that )?|for|like|as|with|when|if|by|um|we
 COUNTS = "\\d[\\d.,]*\\+?[\\s-]*((\\p{L}+[\\s-]){0,2}(partner|vendor|anbieter|dienst|service|socio|proveedor|partenair|fournisseur|fornitor|terz|parceir|fornecedor|leverancier|leverantör|leverandør|udbyder|kumppan|partnerů|cookie)|(months?|days?|monate?n?|tage?n?|mois|jours|meses|días|mesi|giorni|maand(en)?|dagen|månader|måneder|dagar|dage|miesi|dni|měsíc)(?!\\p{L}))|unter 16|under 1[368]|(art|§|2016/|eu|lgpd|rgpd|gdpr)\\.? ?\\d+"
 
 
+# what a shop, a paper or a club says with the same words: "change your delivery preferences at any time". Never a notice
+TRADE = (
+    "‹(deliver(y|ies)|(?<!in )order(s|ed|ing)?|subscri(be|ption|ptions|bers?)|shipping|shipped|booking|bookings|menu|member(s|ship)?|club|parents?|clinic|doctor|patients?|e-?mails?|newsletter|gifts?|rules|seats?|tickets?|cancel(l?ed)?|"
+    "abo(s|nnement|nnements|nnementet)?|bestell\\p{L}*|liefer\\p{L}*|geschenk\\p{L}*|kündig\\p{L}*|verein\\p{L}*|eltern|termine?|commandes?|livraison|cadeaux?|résilier|réservation|"
+    "pedidos?|entregas?|suscripci\\p{L}*|assinatura|encomendas?|regalos?|reservas?|consegn\\p{L}*|ordin[ei]|abbonament\\p{L}*|regal[oi]|bezorg\\p{L}*|bestelling\\p{L}*|cadeaus?|opzeg\\p{L}*|"
+    "levering\\p{L}*|leverans\\p{L}*|beställ\\p{L}*|bestilling\\p{L}*|prenumer\\p{L}*|toimitu\\p{L}*|tilau\\p{L}*|zamówie\\p{L}*|dostaw\\p{L}*|objednáv\\p{L}*|doručen\\p{L}*|předplat\\p{L}*|rendelés\\p{L}*|szállítás\\p{L}*|előfizet\\p{L}*|"
+    "sipariş\\p{L}*|teslimat\\p{L}*|abonelik\\p{L}*|заказ\\p{L}*|замовлен\\p{L}*|достав\\p{L}*|подписк\\p{L}*|підписк\\p{L}*|παραγγελ\\p{L}*|συνδρομ\\p{L}*)›|注文|配送|定期購読|订单|訂單|订阅|訂閱|주문|배송|구독|طلبك|توصيل|اشتراك|הזמנ|משלוח|מנוי"
+)
+# two of the words above make a notice only with one of these: whose data, whose choice, whose site
+ABOUT = "consent|privacy|prefer|setting|choice|personal data|device|browser|third.part|partner|help(s)? us|allow us|let us|by (continuing|using|clicking|browsing)|(this|our|the) (site|website|page)|einwillig|zustimm|jederzeit|einstellung|daten|dritt|endgerät|helfen|widerruf|(diese|unsere|die)[rs]? (website|webseite|seite)|confidentialité|consentement|préférences|choix|données|tiers|appareil|(ce|notre|du|le) site|aident|consentimi|preferenc|preferênc|datos|dados|terceros|terceiros|dispositivo|(este|nuestr[oa]|noss[oa]|el|la|o) (sitio|site|web)|ayudan|ajudam|momento|consenso|preferenze|dati|terze|(questo|nostro|il) sito|aiutano|toestemming|voorkeur|gegevens|derden|apparaat|(deze|onze|de) (site|website)|helpen|moment|samtyck|samtyk|inställning|innstilling|indstilling|uppgifter|opplysning|oplysning|tredje|enhet|enhed|webbplats|nettsted|hjemmeside|välja|nödvänd|nødvend|hjälper|hjelper|hjælper|när som helst|når som helst|suostumu|asetu|tiedo|kolman|laitte|sivusto|milloin|zgod|ustawie|dan(e|ych)|trzeci|urządze|stron|serwis|pomaga|chwili|momencie|souhlas|nastaven|údaj|třetí|zařízení|webu|webov|stránk|pomáhaj|kdykoli|hozzájárul|beállít|adat|harmadik|eszköz|oldal|honlap|bármikor|consimț|setări|date\\p{L}* pers|sitemiz|onay|izin|ayar|veri|üçüncü|cihaz|zaman|соглас|згод|настрой|налашт|данн|дан[иі]|треть|устрой|пристр|сайт|помога|допомаг|любой|будь|συγκατ|ρυθμ|δεδομ|τρίτ|συσκευ|ιστ|βοηθ|στιγμή|同意|設定|データ|情報|第三者|サイト|端末|いつでも|设置|设定|設置|数据|數據|资料|資料|第三方|网站|網站|设备|裝置|随时|隨時|설정|동의|데이터|정보|제3자|사이트|기기|언제든지|موافق|إعداد|بيانات|أطراف|جهاز|الموقع|موقعنا|تساعد|وقت|הסכמ|הגדר|מידע|צד שלישי|מכשיר|האתר|עוזר|עת"
+# a clause of its own, joined to a sentence about cookies: "and we are closed on Monday"
+CLAUSE = "‹(is|are|was|were|will|has|have|had|closes?|opens?|starts?|ends?|begins?|ist|sind|wird|werden|hat|haben|est|sont|sera|seront|ferme|es|está|están|estará|son|cerramos|abrimos|è|sono|sarà|siamo|zijn|wordt|gaat|är|er|blir|bliver|har|jest|są|będzie|je|jsou|bude|van|lesz|este|sunt)›"
+
+
 def _any(words: dict[str, str]) -> str:
     return "|".join(words.values())
 
@@ -213,7 +227,7 @@ def words() -> dict[str, str]:
     """What ``NOTICE_JS`` is called with."""
     rows = {
         "cookie": _any(COOKIE), "use": _any(USE), "answer": _any(ANSWER), "consent": CONSENT, "track": TRACK,
-        "policy": _any(POLICY), "talk": _any(TALK), "food": FOOD, "asks": ASKS, "may_we": MAY_WE, "denies": DENIES, "sure": SURE,
+        "policy": _any(POLICY), "talk": _any(TALK), "food": FOOD, "asks": ASKS, "may_we": MAY_WE, "denies": DENIES, "sure": SURE, "trade": TRADE, "about": ABOUT, "clause": CLAUSE,
         "purpose": PURPOSE, "counts": COUNTS, "shows": SHOWS,
     }  # fmt: skip
     return {**{k: _whole(v) for k, v in rows.items()}, "short": f"^[^\\p{{L}}]*({_any(SHORT)})[^\\p{{L}}]*$"}
@@ -277,19 +291,23 @@ rows => {
   const known = (t, apart) => {
     if (blank(t)) return true;
     if (numbers(t)) return false;
-    if (short(t)) return true;
-    if (say.cookie.test(t) && !say.denies.test(t) && (!say.food.test(t) || states(t))) return true;
+    // an answer in a few words is a label: "I agree", not "You need the consent of a parent"
+    if (short(t) && (t.trim().split(/\s+/).length < 5 || say.short.test(t) || say.cookie.test(t))) return true;
+    if (say.cookie.test(t) && !say.denies.test(t) && (!say.food.test(t) || states(t)) && !say.trade.test(t)) return true;
     if (say.food.test(t)) return false;
     // one word of a notice stands in other sentences, too: "The bridge is closed to traffic". It takes two of them, or one
     // about consent, or the reader's own privacy
-    return say.sure.test(t) || often(t) || title(t) || (!apart && say.consent.test(t)) || (say.denies.test(t) && say.cookie.test(t)) || (private_.test(t) && (t.length < 32 || yours.test(t)));
+    if (say.trade.test(t)) return false;
+    return say.sure.test(t) || (often(t) && say.about.test(t)) || title(t) || (!apart && say.consent.test(t)) || (say.denies.test(t) && say.cookie.test(t)) || (private_.test(t) && (t.length < 32 || yours.test(t)));
   };
   // a sentence about something else that goes on with cookies: "We close on Sunday, and this site uses cookies"
   const mixed = t => {
+    if (say.trade.test(t) && say.answer.test(t)) return true;  // "you agree to our delivery terms and to cookies"
     const part = t.split(/\s[–—-]+\s|;|,/), at = part.findIndex(x => say.cookie.test(x));
-    const own = x => x.trim().length < 12 || say.purpose.test(x) || known(x) || (say.talk.test(x) && !numbers(x));
+    const own = x => x.trim().length < 12 || say.purpose.test(x) || known(x) || (say.talk.test(x) && !numbers(x) && !say.trade.test(x));
     if (at > 0 && !part.slice(0, at).every(own)) return true;
-    if (english(t)) return !t.split(/\s[–—-]+\s|;|,\s(?:and|but|so)\s/i).every(x => own(x) || (x.length < 60 && !/\b(is|are|was|were|will|has|have|had|can|closes?|opens?|starts?|ends?|begins?)\b/i.test(x)));
+    if (english(t)) return !t.split(/\s[–—-]+\s|;|,?\s(?:and|but)\s/i).every(x => own(x) || !say.clause.test(x));
+    if (t.split(/,?\s(?:und|et|y|e|en|och|og|i|a|ja|и|та)\s/iu).some(x => say.clause.test(x) && !say.cookie.test(x) && !own(x))) return true;
     return !t.split(/\s[–—-]+\s|;|,\s(?:and|und|et|y|e|og|och|en|и|та)\s/iu).every(own);
   };
   const sentences = t => {
@@ -307,7 +325,9 @@ rows => {
 
   // ---- what a box holds: null when anything in it is not the notice's own, else {states, answers, links, size}
   const other = 'main, article, nav, video, audio, iframe, object, embed, canvas, textarea, select, [contenteditable]';
-  const read = (box, foot) => {
+  const held_by = [new Map(), new Map()];  // a box is asked about more than once
+  const read = (box, foot) => { const m = held_by[foot ? 1 : 0]; if (!m.has(box)) m.set(box, look_into(box, foot)); return m.get(box); };
+  const look_into = (box, foot) => {
     const got = {states: false, answers: false, links: false, agrees: false, picks: 0, size: 0};
     let runs = [], fine = true;
     const leads = a => { const t = label(a), to = a.getAttribute('href') || ''; return t ? short(t) || (t.length < 45 && !numbers(t) && say.policy.test(t)) || (t.length < 45 && /cookie|consent|privacy|datenschutz/i.test(to)) : !to || to[0] === '#'; };
@@ -388,6 +408,8 @@ rows => {
     got.answers ||= !!(got.asks && got.yes);
     return fine && got.size <= 4000 ? got : null;
   };
+
+  const near = new Set();  // every box around a word about cookies
 
   // ---- where a box stands
   // fixed to a part of the page that is drawn smaller or turned, a box is an example in it, not a layer over the page
@@ -474,17 +496,20 @@ rows => {
     if (page(box)) return flow();  // the whole page stands in a box: this one is in its flow
     return !shows && !up(e, p => p.matches(text) && box.contains(p)) && (!up(box, p => p.matches(text)) || !under(e));
   };
+  // a strip inside with an answer of its own is the notice where the rest of the box is a row of other buttons and links:
+  // "Settings", "More" and "Privacy" may be the page's own
+  const strip = e => [...e.querySelectorAll('*')].some(d => near.has(d) && (g => g?.states && g.answers)(read(d))
+    && [...e.querySelectorAll(`a, ${press}`)].some(b => !d.contains(b) && seen(b) && !/^[×✕✖✗]?$/.test(label(b)) && !say.answer.test(label(b)) && !say.cookie.test(label(b))));
   const only = e => {
     if (!shown(e) || e.matches('body, h1, ' + text.split(', ').slice(0, 4).join(', '))) return false;
     const got = read(e, (e.matches(foot) || up(e, p => p.matches(foot))) && !e.closest('header'));
     if (!got || !got.states) return false;
     // without a button: it has to say how to agree ("by going on you accept"), and no other box may hold its buttons
     const quiet = () => got.agrees && (over(e) || edge(e)) && ![...document.querySelectorAll(`a, ${press}`)].some(b => !e.contains(b) && seen(b) && say.answer.test(label(b)) && (over(b.parentElement) || up(b, over)));
-    return (got.answers || got.links || quiet()) && !page(e) && stands(e, got);
+    return (got.answers || got.links || quiet()) && !strip(e) && !page(e) && stands(e, got);
   };
 
   // ---- the boxes around every word about cookies, the outermost first
-  const near = new Set();
   const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   for (let n; (n = walk.nextNode());) {
     if (!say.cookie.test(n.nodeValue) && !say.consent.test(n.nodeValue) && !/partner/i.test(n.nodeValue)) continue;
@@ -496,6 +521,7 @@ rows => {
   // a layer that held a notice and a few words more is nearly empty now: that is said
   const held_ = go.map(e => up(e, over)).filter(Boolean);
   go.forEach(hide);
+  held_by.forEach(m => m.clear());
   const alone = e => over(e) && shown(e) && (closes((e.innerText || '').trim()) || read(e)?.size > 0);  // its cross, its second panel
   const rest_ = held_.some(b => { const t = (b.innerText || '').trim(); return t && t.length < 80 && !b.matches(foot); }) || (go.length > 0 && all.some(alone));
   if (go.length) {
