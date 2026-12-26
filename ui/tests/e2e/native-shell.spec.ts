@@ -34,7 +34,7 @@ test('the native menu bar is the command registry, and a menu item runs its comm
   await stand(page);
   await home(page);
   expect((await menus(page)).map((m) => m.menu)).toEqual(expect.arrayContaining(['File', 'View', 'Window', 'Help']));
-  expect(await item(page, 'project.new')).toMatchObject({ menu: 'File', title: 'New project', keys: 'N', accelerator: 'CmdOrCtrl+N', enabled: true });
+  expect(await item(page, 'project.new')).toMatchObject({ menu: 'File', title: 'New project', keys: 'Mod+N', accelerator: 'CmdOrCtrl+N', enabled: true });
   expect(await item(page, 'view.sidebar')).toMatchObject({ menu: 'View', accelerator: 'CmdOrCtrl+\\' });
   // a bare key stays the page's: as a menu accelerator it would take typing away from every field
   expect((await item(page, 'help.shortcuts'))?.accelerator).toBeUndefined();

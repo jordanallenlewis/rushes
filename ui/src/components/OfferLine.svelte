@@ -29,7 +29,7 @@
 {/if}
 
 <style>
-  .offer-line { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-2) var(--s-4); min-height: var(--h-touch); padding: var(--s-2) var(--s-4) var(--s-2) var(--s-6); color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); outline: none; }
+  .offer-line { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-2) var(--s-4); min-height: var(--h-touch); padding: var(--s-2) var(--s-6); color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); outline: none; }
   p { flex: 1 1 auto; }
   .num { font-variant-numeric: tabular-nums; }
   @media (pointer: coarse) { .btn { min-height: var(--h-touch); } }
