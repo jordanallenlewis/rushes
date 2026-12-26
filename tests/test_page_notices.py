@@ -65,6 +65,8 @@ ARTICLE = "<article><h1>How to write a cookie banner</h1><p>Say what you do in o
         ARTICLE.format(f"<div style='position:sticky;top:0'>{BAR}</div>"),
         ARTICLE.format(f"<div style='transform:scale(1);height:200px'><div style='position:fixed;bottom:0'>{BAR}</div></div>"),
         f"{MAIN}<div style='position:fixed;bottom:0'><p>The autumn sale ends on Sunday.</p>{BAR}</div>",
+        f"{MAIN}<div style='position:fixed;bottom:0'>{BAR}<b>0555 010 188</b></div>",
+        f"{MAIN}<div style='position:fixed;bottom:0'>{BAR}<button>€ 12</button></div>",
         f"{MAIN}<div style='position:fixed;bottom:0'>{BAR}<input type=email><button>Send me the letter</button></div>",
         f"{MAIN}<dialog open><h2>The tide study</h2><p>You give your consent. We keep your personal data for two years.</p><button>I agree</button></dialog>",
     ],
@@ -76,6 +78,66 @@ def test_what_may_be_the_page_itself_stays_whole(tmp_path, body):
     assert _has(doc, "We use cookies") == bool(before)
     if BAR in body:  # it could not be told for sure, so the person hears of it
         assert doc["notice_left"]
+
+
+TRAPS = [  # drawn by a tester who tried to have a page's own words taken away, or a notice passed over
+    "New: web analytics without cookies. <button>Learn more</button>",
+    "Browsers now block third-party cookies by default. <button>Learn more</button>",
+    "Workshop: the end of third-party cookies, and what comes next. <button>More info</button>",
+    "Orders placed after Friday will ship in January, and this site uses cookies. <a href='#'>Dismiss</a>",
+    "The café is closed until Monday – we use cookies to remember your basket. <button>OK</button>",
+    "<p>We use cookies.</p><p>The service to the island may be late because of heavy traffic.</p><button>OK</button>",
+    "<p>Your browser is out of date and this shop will stop working in May.</p><p>We use cookies.</p><button>OK</button>",
+    "We use cookies. <a href='/n'>Housing policy: ministers at odds over rents</a> <button>OK</button>",
+    "Notre nouveau traceur GPS vous aide à retrouver votre chien. <button>En savoir plus</button>",
+    "Scout cookies help girls learn to lead. <button>Find cookies</button>",
+    "A sütihez csak házi vajat használunk. <button>Tovább</button>",
+    "Permission is needed to walk on the track between the lake and the hut. <a href='#x'>Close</a>",
+    "With your consent we track the courier and tell you when your parcel is near. <button>Allow</button>",
+    "You cannot sign in because cookies are blocked in your browser. <button>Learn more</button>",
+]
+
+
+@browser
+@pytest.mark.parametrize("words", TRAPS)
+def test_other_words_about_cookies_stay(tmp_path, words):
+    doc = _look(tmp_path, f"{MAIN}<div style='position:fixed;bottom:0'>{words}</div>")
+    assert doc["notices"] == 0 and len(_said(doc)) >= 3
+
+
+@browser
+def test_the_links_in_the_foot_of_a_page_stay(tmp_path):
+    line = "This site uses cookies. <a href='/privacy'>Privacy</a> <a href='/terms'>Terms of sale</a> <button>Cookie settings</button>"
+    doc = _look(tmp_path, f"{MAIN}<footer><div>{line}</div><p>Harbour Boots</p></footer>")
+    assert doc["notices"] == 0 and doc["notice_left"] and _has(doc, "Terms of sale")
+
+
+@browser
+@pytest.mark.parametrize(
+    "notice",
+    [
+        "Diese Webseite nutzt Website-Tracking-Technologien von Dritten. Ich kann meine Einwilligung jederzeit widerrufen. <button>Ablehnen</button> <button>Alles akzeptieren</button>",
+        "We use cookies to remember your favourite recipes. <button>Accept all</button> <button>Reject all</button>",
+        "Accept cookies and read for free, or subscribe for €3 a month. <button>Accept</button> <button>Subscribe</button>",
+        "Nous respectons votre vie privée et mesurons l'audience. <button>Tout accepter</button> <button>Tout refuser</button>",
+        "نحن نقدر خصوصيتك. <button>أوافق</button> <button>رفض</button>",
+        "Is it OK if we use cookies? <button>Yes</button> <button>No</button>",
+        "Utilitzem galetes per millorar el web. <button>D'acord</button>",
+        "Cookies help us count readers. <a href='#y'>OK</a>",
+        "<h3>Hungry?</h3><div><p>We use cookies.</p><a href='/c'>Learn more</a></div><button>Got it</button>",
+        "<form><input type=hidden name=matches>We use cookies.<button>Accept</button></form>",
+    ],
+)
+def test_no_notice_stays_in_silence(tmp_path, notice):
+    doc = _look(tmp_path, f"{MAIN}<div style='position:fixed;bottom:0'>{notice}</div>")
+    assert _has(doc, "Boots for wet days") and (doc["notice_left"] or doc["notices"] == 1 and len(_said(doc)) == 2)
+
+
+@browser
+def test_a_notice_in_a_very_long_page_does_not_hold_it_up(tmp_path):
+    long = "<div>" * 12 + "<p>The harbour wall keeps the water out for six hours.</p>" * 6000
+    doc = _look(tmp_path, f"{long}<div class='cookie-banner'>{BAR}</div>")
+    assert doc["notices"] == 1 and _has(doc, "harbour wall")
 
 
 @browser
@@ -121,7 +183,7 @@ def test_a_page_that_scrolls_in_a_box_says_that_its_end_is_missing(tmp_path, bod
 @browser
 def test_a_small_box_that_scrolls_is_not_the_page(tmp_path):
     side = "<div style='height:100vh;width:260px;overflow:auto'><p>Men</p><div style='height:3000px'></div></div>"
-    code = "<pre style='height:200px;overflow:auto'>one<div style='height:3000px'></div></pre>"
+    code = "<pre style='height:400px;overflow:auto'>one<div style='height:3000px'></div></pre>"
     assert not _look(tmp_path, MAIN + side + code)["cut_off"]
 
 
@@ -144,7 +206,7 @@ def _drawn(module):
 
 
 @browser
-@pytest.mark.parametrize(("part", "taken"), [("first", 21), ("second", 18), ("third", 17)])
+@pytest.mark.parametrize(("part", "taken"), [("first", 21), ("second", 15), ("third", 15)])
 def test_drawn_pages(part, taken):
     """No words of a page are lost, no notice stays in silence, and at least so many are taken off."""
     lost, silent, went = {}, {}, 0

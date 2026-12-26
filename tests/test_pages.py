@@ -948,6 +948,8 @@ def test_a_form_to_sign_in_is_no_page(tmp_path, body):
         "<article><h1>Boats for sale</h1><p>{law}</p><aside><h2>Sign in</h2><form><input type=password></form></aside></article>",
         "<h1>Sign in sheets for the harbour</h1><p>{law}</p><form><input type=email><button>Get our letter</button></form>",
         "<h1>Connexion des bateaux</h1><p>{law}</p><form><input type=email></form>",
+        "<h1>Sign in with passkeys</h1><p>{law}</p><p>{law}</p><p>{law}</p><form><input type=email><button>Get our letter</button></form>",
+        "<h1>Anmeldung</h1><p>{law}</p><form><input name=kind><input name=alter><input type=email><input name=kurs></form>",
     ],
 )
 def test_a_page_with_a_small_form_on_it_is_a_page(tmp_path, body):

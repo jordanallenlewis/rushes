@@ -336,7 +336,9 @@ _SIGN_IN_JS = r"""
   if (!says.test(title + ' ' + head)) return secret ? 'also' : '';
   // called that and little more: "Sign in", "Sign in to Bay Notes", not "How to sign in without a password"
   const called = new RegExp(`^\\W*(${word})(?![\\p{Script=Latin}\\p{Script=Cyrillic}\\p{N}])(\\s+(to|with|bei|op|en|à|a|på|til|do)\\s.*|\\s*[|·:–-].*|\\W*)$`, 'iu');
-  const name = there.some(e => e.form && (e.type === 'email' || /username|email/.test(e.autocomplete || '') || /user|login|identifier/i.test(e.name + ' ' + e.id)));
+  // an address to write to is asked for by a course and a newsletter, too: there the page has more to say, or to ask
+  const little = there.length < 4 && [...document.querySelectorAll('p')].filter(p => (p.innerText || '').length > 80).length < 3;
+  const name = there.some(e => e.form && ((e.type === 'email' && little) || /username|email/.test(e.autocomplete || '') || /user|login|identifier/i.test(e.name + ' ' + e.id)));
   const only = (called.test(head.trim()) || called.test(title.trim())) && head.length < 80 && (secret || !document.querySelector('article'));
   return only && (secret || name) ? 'only' : secret || asks ? 'also' : '';
 }
@@ -346,10 +348,10 @@ _SIGN_IN_JS = r"""
 # Whether the page scrolls in a box of its own, which holds more than it shows: the picture has only what it shows.
 _INNER_JS = r"""
 () => {
-  const most = [innerWidth / 2, innerHeight / 2], html = getComputedStyle(document.documentElement);
+  const most = [innerWidth * 0.4, innerHeight * 0.7], html = getComputedStyle(document.documentElement);
   const turns = s => /auto|scroll|overlay/.test(s.overflowY);
   return [...document.querySelectorAll('body, body *')].slice(0, 60000).some(e => {
-    if (e.scrollHeight < e.clientHeight + 40 || e.clientWidth < most[0] || e.clientHeight < most[1] || e.matches('textarea, select')) return false;
+    if (e.scrollHeight < e.clientHeight + 40 || e.clientWidth < most[0] || e.clientHeight < most[1] || e.matches('textarea, select, pre')) return false;
     if (e === document.body && html.overflowY === 'visible') return false;  // the window scrolls, not the body
     return turns(getComputedStyle(e)) && e.checkVisibility({visibilityProperty: true, opacityProperty: true});
   });
