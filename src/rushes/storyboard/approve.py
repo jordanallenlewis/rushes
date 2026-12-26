@@ -14,6 +14,7 @@ Invariants:
 - Changing one part keeps the approval of the others. Test: tests/test_storyboard_approve.py::test_one_changed_part_keeps_the_other_approvals
 - Full words that do not support a part hold the run until a person has seen which part and why. Test: tests/test_storyboard_bind.py::test_a_part_the_recording_does_not_say_holds_the_run
 - What an agent asks for itself is no request of the person. Test: tests/test_signoff.py::test_an_agents_own_hands_on_is_no_request_of_the_person
+- An agent run keeps the person's request to see the storyboard first. Test: tests/test_storyboard_approve.py::test_only_a_person_can_turn_off_storyboard_review
 - An agent approves only what ``agent_rights`` lets it, naming the version it looked at, and is recorded as the agent. Test: tests/test_storyboard_approve.py::test_an_agent_cannot_approve_a_persons_storyboard
 """
 
@@ -327,8 +328,10 @@ def remember(take: Path, prof: str, mode: str, *, own: bool = False) -> None:
     asks for itself; that takes the place of nothing a person said."""
     with _LOCK:
         modes = _modes(take)
+        if (own or origin.guarded()) and modes.get(prof) in ("ask", "auto"):
+            return
         if own:
-            if asked_by_person(take, prof) is not None or mode != "ask":
+            if mode != "ask":
                 return
             mode = OWN
         new = {k: v for k, v in modes.items() if k != prof} | ({prof: mode} if mode != "off" else {})
@@ -337,11 +340,16 @@ def remember(take: Path, prof: str, mode: str, *, own: bool = False) -> None:
                 tmp.write_text(json.dumps(new, indent=1), encoding="utf-8")
 
 
+def _keeps_request(ctx: Ctx) -> bool:
+    """The person wants to see the storyboard even though this agent run would skip review."""
+    return origin.guarded() and ctx.p("review.storyboard") != "ask" and asked_by_person(ctx.take, ctx.profile.name) == "ask"
+
+
 def mode_of(ctx: Ctx) -> str:
     value = str(ctx.p("review.storyboard", "off") or "off")
     source = ctx.profile.source.get("review.storyboard", "")
     if value != "off" or (source and Path(source).name != "base.toml"):
-        return value
+        return "ask" if _keeps_request(ctx) else value
     mode = _modes(ctx.take).get(ctx.profile.name, "off")
     return mode if mode != OWN else "ask" if origin.guarded() else "off"
 
@@ -415,6 +423,8 @@ class Gate:
         fix = f"look at it in the studio and press Approve and build, or `rushes storyboard approve {where}`"
         if make:
             fix = f"make it in the studio, or `rushes storyboard make {where}`, then approve it"
+        if _keeps_request(ctx):
+            fix += ". To stop reviewing storyboards, the person can start a Hands-off run in the studio."
         return RushesError("gate_failed", message, fix=fix)
 
     def _by_profile(self, ctx: Ctx) -> None:

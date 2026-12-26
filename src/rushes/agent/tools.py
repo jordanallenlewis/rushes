@@ -375,6 +375,8 @@ def _finite(v: object) -> bool:
 
 
 def _other_key(key: str) -> str:
+    if key == "review.storyboard":
+        return "Only the person can change storyboard review by starting a Guided or Hands-off run in the studio."
     near = difflib.get_close_matches(short(key), sorted(AGENT_SET_KEYS), n=3, cutoff=0.6)
     own = sorted(k for k in AGENT_SET_KEYS if k.partition(".")[0] == key.partition(".")[0])[:12]
     said = f"did you mean {' or '.join(near)}? " if near else f"of this section you may set {', '.join(own)}. " if own else ""

@@ -75,6 +75,11 @@ give yours. So each one records who gave it (`by`: `person` or `agent`), the stu
 - `all`: those of your projects too.
 - `none`: nothing, and the final video of the agent waits for you.
 
+If you ask to see the storyboard first, Rushes remembers that choice for this take and profile. An agent session
+cannot turn it off, even with `--sign-off all`. To let the profile approve the storyboard, start a **Hands-off** run
+in the studio. To stop asking for a storyboard, run `rushes run <take> --profile <profile> --set review.storyboard=off`
+yourself. Rushes still follows any storyboard you already approved.
+
 Nothing goes round a sign-off: `rushes run --no-signoff` is not a tool, and what you asked for once (a run with Hands-on, or
 `--set review.signoff=true`) holds for each later run of an agent on that project, until you take it back
 ([how](../how-to/sign-off.md#turn-it-on)). One rule (`rushes/agent_rights.py`) answers three questions: who may sign, which

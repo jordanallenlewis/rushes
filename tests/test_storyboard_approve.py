@@ -137,6 +137,56 @@ def test_what_was_asked_for_stays_for_a_run_that_says_nothing(sample_run, capsys
     assert go(sample_run, capsys, ask=None)[0] == 0
 
 
+@pytest.mark.parametrize("setting", ["off", "auto"])
+def test_only_a_person_can_turn_off_storyboard_review(sample_take, monkeypatch, capsys, setting):
+    run = ["run", str(sample_take), "--hardware", "cpu", "--json"]
+    assert main([*run, "--only", "ingest", "--set", "review.storyboard=ask"]) == 0
+    capsys.readouterr()
+    with monkeypatch.context() as agent:
+        agent.setenv("RUSHES_AGENT_GUARD", "1")
+        assert main([*run, "--only", "cut", "--set", f"review.storyboard={setting}"]) == 1
+        held = json.loads(capsys.readouterr().out)
+        assert held["data"].get("waits_for") == "storyboard", held
+        assert "Hands-off" in held["error"]["fix"]
+    assert approve.asked_by_person(sample_take, PROF) == "ask"
+    assert main([*run, "--only", "cut"]) == 1
+    assert json.loads(capsys.readouterr().out)["data"]["waits_for"] == "storyboard"
+    assert main([*run, "--only", "ingest", "--set", "review.storyboard=off"]) == 0
+    assert approve.asked_by_person(sample_take, PROF) is None
+
+
+def test_an_agent_running_an_automatic_style_keeps_the_persons_request(sample_take, tmp_path, monkeypatch):
+    from rushes.agent.tools import call_tool
+
+    from .test_signoff import _styles
+
+    _styles(tmp_path, monkeypatch, mine='[review]\nstoryboard = "auto"\n')
+    approve.remember(sample_take, "mine", "ask")
+    args = {"take": str(sample_take), "profile": "mine", "stage": "ingest"}
+    result = call_tool("rushes_run_stage", args, root=tmp_path)
+    assert result["ok"], result
+    assert approve.asked_by_person(sample_take, "mine") == "ask"
+
+
+def test_a_hands_on_run_only_asks_for_approval(tmp_path, monkeypatch):
+    approve.remember(tmp_path, PROF, "ask")
+    monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
+    ctx = Ctx(take=tmp_path, outdir=tmp_path / "_rushes" / PROF, profile=load(PROF, overrides=["review.storyboard=ask"]))
+    fix = approve.open_run(ctx).hold(ctx, "cut").fix
+    assert "storyboard make" in fix and "Hands-off" not in fix
+
+
+def test_storyboard_tool_tells_the_person_how_to_change_review(sample_take):
+    from rushes.agent.tools import call_tool
+
+    approve.remember(sample_take, PROF, "ask")
+    args = {"take": str(sample_take), "set": ["review.storyboard=off"]}
+    result = call_tool("rushes_run", args, root=sample_take.parent)
+    assert result["error"]["kind"] == "usage"
+    assert "Hands-off" in result["error"]["fix"]
+    assert approve.asked_by_person(sample_take, PROF) == "ask"
+
+
 def test_the_draft_waits_too(sample_run, capsys, started):
     board(sample_run, capsys)
     capsys.readouterr()
