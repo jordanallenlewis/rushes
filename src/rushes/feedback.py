@@ -919,6 +919,11 @@ def _superseded(fp: str, decisions: list[dict], log: dict | None) -> bool:
     return False
 
 
+def _gone(entry: dict) -> dict:
+    """A decision about a place the run has planned anew since: it cannot be made."""
+    return {"id": entry["id"], "action": entry["action"], "pinned": entry.get("rev"), "now": None, "message": CONFLICT}
+
+
 def _overruled(values: dict, decisions: list[dict], changes: list[dict], index: dict, settings: list[dict]) -> list[str]:
     """The values of this file that were done before one of its decisions set the same thing another way: the file still
     lists the older one, and the later one counts."""
@@ -1110,6 +1115,7 @@ def apply(
     locks: set[str] | frozenset[str] = frozenset(),
     scoped: bool = False,
     by: dict[str, str] | None = None,
+    known: set[str] | frozenset[str] = frozenset(),
 ) -> dict:
     """Map ``feedback`` (``rushes.feedback/1``) onto ``edits`` (pure). ``graphics_anchors``: the graphics stage's
     anchor per cue ``ref`` (``graphics.json``); ``log``: the applied-log, whose entries are skipped as ``already``.
@@ -1117,12 +1123,14 @@ def apply(
     Usage errors (nothing is applied): an unknown id, a pinned ``key`` that differs from the pack's (the error names
     the decision), the same id twice, a change field the decision does not take. A pinned ``rev`` that differs from
     the pack's is a conflict, reported and not applied unless ``force``. ``where`` names the feedback file in errors.
-    ``by``: who made each entry (``authors``)."""
+    ``by``: who made each entry (``authors``). ``known``: the entries that were checked when they were saved: when the run has
+    planned that place anew since, such a one is a conflict of its own and stops nothing else."""
     index = _index(pack)
     done = {r["entry"]: r for r in (log or {}).get("applied") or []}
     missed = {r["entry"]: r["result"] for r in (log or {}).get("unresolved") or []}
     decisions = list(feedback.get("decisions") or [])
     seen: dict[str, int] = {}
+    gone: list[dict] = []
     for n, entry in enumerate(decisions):
         i = str(entry["id"])
         if i in seen:
@@ -1146,6 +1154,9 @@ def apply(
                 continue
             del done[fp]
         errs = check_entry(entry, index)
+        if errs and fp in known:
+            gone.append(entry)
+            continue
         if errs:
             unknown = i not in index
             raise _usage(
@@ -1158,9 +1169,11 @@ def apply(
                     else "re-read the decision in the current pack (rushes review-pack <take>) and update the entry"
                 ),
             )
+    decisions = [d for d in decisions if d not in gone]
     ed = copy.deepcopy(edits or {})
     ga = graphics_anchors or {}
-    applied, approved, already, conflicts, unmapped, warnings, changes = [], [], [], [], [], [], []
+    applied, approved, already, unmapped, warnings, changes = [], [], [], [], [], []
+    conflicts = [_gone(d) for d in gone if d["action"] != "approve"]
     by, settings = by or {}, []
 
     def author(key: str) -> dict:
@@ -1654,7 +1667,7 @@ def _turn(sent: Sent, pack: dict, edits: dict, anchors: dict, done: set[str], ta
             continue
         if entry_fp(d) not in done and check_entry(d, index):  # it was right when it was sent
             if d["action"] != "approve":
-                gone.append({"id": d["id"], "action": d["action"], "pinned": d.get("rev"), "now": None, "message": CONFLICT})
+                gone.append(_gone(d))
             continue
         # what is changed after a message took it out comes back with all that is set for it, as the picture shows it
         back = _stands({"id": d["id"], "action": "reject"}, pack, edits, anchors) if d["action"] == "change" else False
@@ -1816,7 +1829,7 @@ def apply_to_run(
         res = apply(
             pack, doc, edits, graphics_anchors=anchors, log=seen, force=force, where=str(path(take)),
             sentences=sentences, base=base_profile.get, bounds=_bounds, locks=locks, scoped=decisions is not None,
-            by=by,
+            by=by, known=by.keys() if direction is None and decisions is None else frozenset(),
         )  # fmt: skip
         res["conflicts"] += gone
         if take_choice:
@@ -1919,7 +1932,9 @@ def apply_to_run(
                 still_warns = note_still.write(run, res["for_agent"]["notes"])
             else:
                 still_warns = []
-    conflicts = [f"{c['id']}: {c['message']} (rev {c['pinned']} -> {c['now'] or 'gone'}); not applied" for c in res["conflicts"]]
+    conflicts = [
+        f"{c['id']}: {c['message']} (rev {c['pinned'] or '?'} -> {c['now'] or 'gone'}); not applied" for c in res["conflicts"]
+    ]
     stage = rerun_from(res["changes"], ctx) if changed else None  # a reject or a restore re-runs too, from its stage
     return {
         "applied": res["applied"],
@@ -2146,7 +2161,7 @@ def save(take: Path, run: Path, doc: object, base_profile: Any, since: str | Non
     if index is not None:
         lp = Path(run) / LOG_FILE  # an entry applied before is skipped, as apply skips it (a re-run renamed its piece)
         done = {r["entry"] for r in (read_artifact(lp, "feedback_log").get("applied") or [])} if lp.is_file() else set()
-        done |= {entry_fp(d) for d in (kept or {}).get("decisions") or []}
+        done |= {entry_fp(d) for doc_ in (kept or {}, read_doc(take)) for d in doc_.get("decisions") or []}
         for n, entry in enumerate(doc["decisions"]):
             if entry_fp(entry) in done:
                 continue
