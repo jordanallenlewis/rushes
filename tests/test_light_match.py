@@ -1163,6 +1163,35 @@ def test_what_can_be_shown_is_kept_and_the_rest_is_cut_off():
         return 16 + 219 * y, (blue - y) * 224 / 1.8556, (red - y) * 224 / 1.5748
 
     for rgb in itertools.product((0.0, 0.3, 1.0), repeat=3):
-        assert _visible(*codes(*rgb)) == pytest.approx(codes(*rgb), abs=1e-6)
-    assert _visible(*codes(0.6, 0.9, 1.4)) == pytest.approx(codes(0.6, 0.9, 1.0), abs=1e-6)
-    assert _visible(*codes(-0.1, 0.5, 0.2)) == pytest.approx(codes(0.0, 0.5, 0.2), abs=1e-6)
+        assert _visible(*codes(*rgb))[0] == pytest.approx(codes(*rgb), abs=1e-6)
+    assert _visible(*codes(0.6, 0.9, 1.4))[0] == pytest.approx(codes(0.6, 0.9, 1.0), abs=1e-6)
+    assert _visible(*codes(-0.1, 0.5, 0.2))[0] == pytest.approx(codes(0.0, 0.5, 0.2), abs=1e-6)
+
+
+def beside_a_board(wall, board, exposure=1.0, tone=(1, 1, 1)):
+    """A bright board covers 26 of the 64 columns at the sides: it gives the room its level, and the wall its tint."""
+    light = dict(LIGHT, wall=wall, window=wall, card=wall, dark=wall)
+    of = lambda x, e, t: np.clip(255 * np.clip(1.099 * np.power(np.array(x) * e, 0.45) - 0.099, 0, 1) * t, 0, 255)  # noqa: E731
+    rgb = film(lambda s: of(light[s], exposure, tone), lambda s: of(light[s], 1, 1))
+    rgb[:60, :, :26], rgb[60:, :, :26] = (np.rint(of(board, *how)) for how in ((exposure, tone), (1, 1)))
+    return rgb
+
+
+@pytest.mark.parametrize("exposure", [0.7, 0.5])
+@pytest.mark.parametrize(("wall", "board"), [((0.5, 0.62, 0.85), (0.88,) * 3), ((0.85, 0.6, 0.45), (0.92, 0.9, 0.88))])
+def test_a_board_beside_a_coloured_wall_brings_no_tint(wall, board, exposure):
+    """The level of one and the tint of the other are no colour that could be cut off anywhere."""
+    rgb = beside_a_board(wall, board, exposure)
+    rec, _ = planned(rgb)
+    after = apart(delivered(rgb, rec))
+    assert max(after[k] for k in ("wall", "skin", "shirt")) <= NEAR and rec["steps"] == []
+
+
+@pytest.mark.parametrize(
+    ("wall", "board", "tone"),
+    [((0.5, 0.62, 0.85), (0.9,) * 3, (1, 0.97, 0.85)), ((0.8, 0.55, 0.6), (0.9,) * 3, (0.8, 0.95, 1))],
+)
+def test_a_tint_of_a_wall_beside_a_board_is_still_named(wall, board, tone):
+    rgb = beside_a_board(wall, board, tone=tone)
+    rec, _ = planned(rgb)
+    assert apart(delivered(rgb, rec))["wall"] > 15 and "room_tint" in rec["steps"][0]["differs"]

@@ -84,6 +84,7 @@ OUTSHINES = 1.2  # a window is this much brighter than the room, also where it i
 OUTRUN = (120.7, 142.2)
 OWN = 3  # times as fast where the colour is blue or red itself: that one passed the end before the light did
 NEAR_WHITE = 0.95  # of the range: from here to white a tint for the room fades out, or it would tint what is white
+TWO_SURFACES = 0.04  # of the range: noise and a wall that is not evenly lit take a measured colour this far outside of it
 ALIKE = 0.35  # of the logarithm of light: two factors this close are one
 COOL = (1, -1)  # the side of grey on which U (blue) and V (green and cyan) are cool
 BLOCKS = 6  # stretches of one graph that are corrected by themselves; more of them share one, with what lies between
@@ -733,8 +734,9 @@ def _undim(row: np.ndarray, ref: np.ndarray, strength: float, limit: float, by_r
     # The same gain brings the colour back. Measured on the whole side strips, a tint of this part alone can be told only
     # where nothing in the reference is blown out: such areas look like any other wall in the faded part.
     told = _comparable(row, ref) or want.max() < 219 * BLOWN / 255
-    lifted = _visible(16 + 219 * min(1.0, gain * share[1] ** bend), *(row[2:4] * gain))[1:]
-    tint = _tint(ref[2:4] - lifted if told else (0, 0), strength)
+    lifted = (16 + 219 * min(1.0, gain * share[1] ** bend), *(row[2:4] * gain))
+    shown, wanted = _as_shown(lifted, tuple(ref[1:4]))
+    tint = _tint(np.subtract(wanted, shown)[1:] if told else (0, 0), strength)
     return (0.0, round(bend * 200) / 200, *tint, round(gain * 200) / 200, round(top * 100) / 100)
 
 
@@ -793,15 +795,22 @@ def _over(level: float, params: tuple) -> float:
     return lost + _outrun(params) * q * q * (3 - 2 * q)
 
 
-def _visible(level: float, u: float, v: float) -> tuple[float, float, float]:
-    """A colour as a screen shows it, with red, green and blue each within the range. A lift takes a blue sky past the end
-    of blue: that looks just like the sky whose blue the camera cut off there."""
+def _visible(level: float, u: float, v: float) -> tuple[tuple[float, float, float], float]:
+    """A colour as a screen shows it, with red, green and blue each within the range, and how far one of them was outside."""
     y = (level - 16) / 219
     red, blue = y + v * 1.5748 / 224, y + u * 1.8556 / 224
-    green = (y - 0.2126 * red - 0.0722 * blue) / 0.7152
-    red, green, blue = (min(1.0, max(0.0, float(c))) for c in (red, green, blue))
+    rgb = (red, (y - 0.2126 * red - 0.0722 * blue) / 0.7152, blue)
+    red, green, blue = (min(1.0, max(0.0, float(c))) for c in rgb)
     y = 0.2126 * red + 0.7152 * green + 0.0722 * blue
-    return 16 + 219 * y, (blue - y) * 224 / 1.8556, (red - y) * 224 / 1.5748
+    return (16 + 219 * y, (blue - y) * 224 / 1.8556, (red - y) * 224 / 1.5748), max(0.0, float(max(rgb)) - 1, -float(min(rgb)))
+
+
+def _as_shown(after: tuple, ref: tuple) -> tuple[tuple, tuple]:
+    """Two colours (level, u, v) as a screen shows them. A lift takes a blue sky past the end of blue: that looks just like
+    the sky whose blue the camera cut off there. A reference was recorded, so it cannot be out there itself: where its
+    numbers are, its level and its tint come from two surfaces, and both stay as they are."""
+    (shown, _), (wanted, outside) = _visible(*after), _visible(*ref)
+    return (after, ref) if outside > TWO_SURFACES else (shown, wanted)
 
 
 def _stats(row: np.ndarray, params: tuple = IDENTITY) -> dict:
@@ -1152,10 +1161,11 @@ def _differs(after: dict, ref: dict, person: str | None = None) -> dict:
     Both sides are compared as a screen shows them."""
     out: dict = {}
     after, ref = dict(after), dict(ref)
-    for look in (after, ref):
-        for keys in (("background", "u", "v"), ("window", "window_u", "window_v")):
-            if keys[0] in look:
-                look.update(zip(keys, _visible(*(look[k] for k in keys)), strict=True))
+    for keys in (("background", "u", "v"), ("window", "window_u", "window_v")):
+        if keys[0] in after and keys[0] in ref:
+            shown = _as_shown(*(tuple(look[k] for k in keys) for look in (after, ref)))
+            for look, colour in zip((after, ref), shown, strict=True):
+                look.update(zip(keys, colour, strict=True))
     for what, key in (("person", "subject"), ("room", "background"), ("window", "window")):
         if key in ref and key in after and abs(after[key] - ref[key]) > STEP[key] and (what, person) != ("person", "other"):
             out[what] = round(after[key] - ref[key], 1)
