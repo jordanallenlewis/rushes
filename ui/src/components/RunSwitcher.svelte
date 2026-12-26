@@ -6,8 +6,11 @@
   import type { TakeRuns } from '../lib/takeRuns.svelte';
   import Icon from './Icon.svelte';
   import Mark from './Mark.svelte';
+  import { shell } from '../lib/shell.svelte';
+  import type { Run } from '../lib/types';
 
-  let { profile, runs }: { profile: string; runs: TakeRuns } = $props();
+  let { profile, runs, active }: { profile: string; runs: TakeRuns; active: Run | null } = $props();
+  const paused = (id: string | null | undefined) => !!id && (active?.run_id === id ? active : shell.running.find((r) => r.run_id === id))?.state === 'paused';
   let open = $state(false);
   let root = $state<HTMLElement | null>(null);
   const cur = $derived(runs.row(profile));
@@ -30,25 +33,27 @@
 <svelte:window onpointerdown={outside} onkeydown={key} />
 
 <div class="sw" bind:this={root}>
-  <button class="cur" aria-haspopup="listbox" aria-expanded={open} aria-label="Run: {profileName(profile)}{cur ? `, ${runStatusText(cur)}` : ''}. Choose another run of this project" onclick={() => (open = !open)}>
-    <Mark standing={runStanding(cur)} />
+  <button class="cur" aria-haspopup="listbox" aria-expanded={open} aria-label="Run: {profileName(profile)}{cur ? `, ${runStatusText(cur, paused(cur.running))}` : ''}. Choose another run of this project" onclick={() => (open = !open)}>
+    <Mark standing={runStanding(cur, paused(cur?.running))} />
     <span class="p" title={profile}>{profileName(profile)}</span>
     {#if runs.rows.length > 1}<span class="n num">{runs.rows.length} runs</span>{/if}
     <Icon name="down" size={14} />
   </button>
   {#if open}
     <div class="pop panel" role="listbox" aria-label="Runs of this project">
-      {#if !runs.rows.length}
+      {#if !runs.loaded}
+        <p class="empty">Loading runs…</p>
+      {:else if !runs.rows.length}
         <p class="empty">No runs yet. Press Start to make the first one.</p>
       {/if}
       {#each runs.ordered as r (r.profile)}
         <button role="option" aria-selected={r.profile === profile} class:on={r.profile === profile} onclick={() => pick(r.profile)}>
-          <Mark standing={runStanding(r)} />
+          <Mark standing={runStanding(r, paused(r.running))} />
           <span class="txt">
             <b>{r.name && r.name_source !== 'take' ? r.name : profileName(r.profile)}</b>
-            <small>{#if r.name && r.name_source !== 'take'}{profileName(r.profile)}{' · '}{/if}{runStatusText(r)}{#if runs.times[r.profile]}{` · ${ago(runs.times[r.profile])}`}{/if}{#if r.master}{' · master'}{/if}</small>
+            <small>{#if r.name && r.name_source !== 'take'}{profileName(r.profile)}{' · '}{/if}{runStatusText(r, paused(r.running))}{#if runs.times[r.profile]}{` · ${ago(runs.times[r.profile])}`}{/if}{#if r.master}{' · master'}{/if}</small>
           </span>
-          {#if r.running}<span class="live-tag">Live</span>{/if}
+          {#if r.running && !paused(r.running)}<span class="live-tag">Live</span>{/if}
         </button>
       {/each}
     </div>

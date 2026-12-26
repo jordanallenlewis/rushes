@@ -9,6 +9,7 @@ export class TakeRuns {
   times = $state<Record<string, number | null>>({});
   statuses = $state<Record<string, Status | null>>({});
   loaded = $state(false);
+  path = $state('');
   private stop: (() => void) | null = null;
 
   constructor(readonly take: string) {}
@@ -23,6 +24,7 @@ export class TakeRuns {
   async refresh(): Promise<void> {
     try {
       const t = (await app.client.takes()).find((x) => x.take === this.take);
+      if (t?.path) this.path = t.path;
       this.rows = (t?.runs ?? []) as RunRow[];
       this.loaded = true;
     } catch {

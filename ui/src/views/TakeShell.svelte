@@ -15,9 +15,11 @@
   import { offerAnswer, summarize, type RemedyAction } from '../lib/runState';
   import { emptyRun, withSchedStatus } from '../lib/runModel';
   import { lineOf, type Act } from '../lib/runLine';
+  import { addUp } from '../lib/editLog';
+  import { beatsOf, nameOf, resolve } from '../lib/storyboard';
   import { openBoard } from '../lib/openBoard';
   import { WORDS } from '../lib/standing';
-  import { tasks, taskTime } from '../lib/tasks.svelte';
+  import { tasks, taskTime, worked } from '../lib/tasks.svelte';
   import { openRequest } from '../lib/openRequest.svelte';
   import RunLine from '../components/RunLine.svelte';
   import { profileName } from '../lib/home';
@@ -209,7 +211,8 @@
 
   // A direct link mounts the take before the server has reported its capabilities.
   $effect(() => {
-    if (app.caps.feedback) untrack(() => void s.loadFeedback());
+    if (runs.path) untrack(() => s.restore(runs.path));
+    if (s.project && app.caps.feedback) untrack(() => void s.loadFeedback());
   });
   onMount(() => {
     s.open(); runs.open(); mounted = now;
@@ -224,12 +227,12 @@
       { id: 'panel.history', title: 'Show or hide the history of the edit', group: 'Project', keys: 'H', icon: 'clock', menu: 'View', aliases: ['changes', 'versions', 'undo older'], when: () => hasHistory, run: () => toggleHistory() },
       { id: 'edits.undo', title: 'Undo the last change of the edit', group: 'Project', keys: 'Mod+Z / U', icon: 'undo', menu: 'Edit', when: () => hasHistory && !onReview && !readOnly && s.canUndoAny, run: () => void s.undoAny() },
       { id: 'edits.redo', title: 'Redo', group: 'Project', keys: 'Mod+Shift+Z / Mod+Y', icon: 'redo', menu: 'Edit', when: () => hasHistory && !onReview && !readOnly && s.canRedoAny, run: () => void s.redoAny() },
-      { id: 'run.start', get title() { return hasRun ? (run.ended ? 'Run again' : 'Run from the start') : 'Start the run'; }, group: 'Run', icon: 'play', menu: 'Run', aliases: ['render', 'go', 'restart'], when: () => !s.active && !s.loadError && !readOnly, run: () => void startFromHeader() },
-      { id: 'run.pause', get title() { return paused ? 'Resume this run' : 'Pause this run'; }, group: 'Run', keys: 'P', icon: 'pause', menu: 'Run', when: () => !!s.active && canPause, run: () => void confirmKeyControl() },
-      { id: 'run.cancel', title: 'Cancel this run', group: 'Run', icon: 'stop', menu: 'Run', aliases: ['stop', 'abort'], when: () => !!s.active, run: () => cancelRun() },
-      { id: 'run.open-folder', title: 'Open the output folder', group: 'Run', keys: 'O', icon: 'folder', menu: 'File', aliases: ['reveal', 'finder', 'explorer', 'files'], when: () => !!app.caps.open_folder, run: () => void openOut() },
-      { id: 'project.rename', title: 'Rename project', group: 'Project', icon: 'pencil', menu: 'File', when: () => !!app.caps.projects && !!row, run: () => (renaming = true) },
-      { id: 'project.delete', title: 'Delete project…', group: 'Project', icon: 'trash', menu: 'File', aliases: ['remove', 'trash'], when: () => !!app.caps.projects && !!row, run: () => (deleting = true) },
+      { id: 'run.start', get title() { return hasRun ? (run.ended ? 'Run again' : 'Run from the start') : 'Start the run'; }, group: 'Run', icon: 'play', menu: 'Run', aliases: ['render', 'go', 'restart'], when: () => !off && !s.active && !s.loadError && !readOnly, run: () => void startFromHeader() },
+      { id: 'run.pause', get title() { return paused ? 'Resume this run' : 'Pause this run'; }, group: 'Run', keys: 'P', icon: 'pause', menu: 'Run', when: () => !off && !!s.active && canPause, run: () => void confirmKeyControl() },
+      { id: 'run.cancel', title: 'Cancel this run', group: 'Run', icon: 'stop', menu: 'Run', aliases: ['stop', 'abort'], when: () => !off && !!s.active, run: () => cancelRun() },
+      { id: 'run.open-folder', title: 'Open the output folder', group: 'Run', keys: 'O', icon: 'folder', menu: 'File', aliases: ['reveal', 'finder', 'explorer', 'files'], when: () => !off && !!app.caps.open_folder, run: () => void openOut() },
+      { id: 'project.rename', title: 'Rename project', group: 'Project', icon: 'pencil', menu: 'File', when: () => !off && !!app.caps.projects && !!row, run: () => (renaming = true) },
+      { id: 'project.delete', title: 'Delete project…', group: 'Project', icon: 'trash', menu: 'File', aliases: ['remove', 'trash'], when: () => !off && !!app.caps.projects && !!row, run: () => (deleting = true) },
     ], 'project');
     return () => { clearInterval(timer); unbind(); unlend(); s.close(); runs.close(); shell.status = null; };
   });
@@ -237,14 +240,18 @@
   // a part that would make the next edit better, while none is going
   $effect(() => { if (s.status && !s.active && !readOnly && !s.loadError) void forTheNextEdit(run.notices.flatMap((n) => n.models ?? [])); });
 
+  const noSignoff = () => app.toast('info', 'Rushes could not check the remaining sign-offs, so the run did not start.');
   /** `stay`: asked for in the one line, which says on every page how it goes. */
-  async function startRun(opts?: { from?: string; set?: string[]; retryModel?: boolean; stay?: boolean }) {
+  async function startRun(opts?: { from?: string; set?: string[]; retryModel?: boolean; stay?: boolean; signed?: boolean }) {
+    if (app.away) return;
+    const continuing = opts?.signed || !!summary.needsYou?.group || run.waitsFor?.waits_for === 'signoff' || standing?.waits_for === 'signoff' || standing?.ready === 'signoff';
+    if (continuing && !app.caps.signoff) return noSignoff();
     busy = asked = true;
     try {
       await Promise.all([autonomy.ready(app.client), stageDevices.ready]);
-      startedMode = autonomy.level;
+      startedMode = continuing ? 'hands-on' : autonomy.level;
       const set = [...(app.caps.stage_devices ? deviceSet(take) : []), ...(opts?.set ?? [])];  // the devices chosen per step (#93)
-      await app.client.run(take, { ...runRequestFor(profile, autonomy.level, app.caps.signoff, opts?.from || opts?.retryModel ? 'off' : copilot, app.caps.storyboard_approval), ...(opts && typeof opts.from === 'string' ? { from: opts.from } : {}), ...(set.length ? { set } : {}), ...(opts?.retryModel ? { retry_model: true } : {}) });
+      await app.client.run(take, { ...runRequestFor(profile, startedMode, app.caps.signoff, opts?.from || opts?.retryModel ? 'off' : copilot, app.caps.storyboard_approval), ...(opts && typeof opts.from === 'string' ? { from: opts.from } : {}), ...(set.length ? { set } : {}), ...(opts?.retryModel ? { retry_model: true } : {}) });
       await s.refreshRun(); void runs.refresh(); void shell.refresh(); if (!opts?.stay) app.go({ view: 'run' });
       if (s.applying?.stage === 'failed') s.apply({ ...s.applying, stage: 'making' }); // these changes are in this one
     } catch (error) { app.error(error, 'Could not start the run'); }
@@ -263,20 +270,25 @@
     untrack(() => {
       s.afterRun = false;
       if (!s.toApply) return; // taken back meanwhile
-      const sent = { count: s.toApply, ids: s.waitingIds(), before: s.run.run };
+      const ids = s.waitingIds(), before = s.run.run;
+      s.sent = s.changes;
       void (async () => {
         try {
           if (s.fb.dirty && !(await s.saveFeedback())) return;
           const r = await app.client.applyFeedback(take, profile);
-          if (r) await s.written(r);
-          if (!r?.edits_changed) return;
-          s.apply({ ...sent, stage: 'failed' }); // until it has started
+          if (!r) return;
+          const accepted = s.confirmed(ids, r);
+          if (accepted.count < ids.length) app.toast('info', 'Some changes could not be applied and are still waiting for review.');
+          await s.written(r);
+          if (!r.edits_changed) return;
+          s.apply({ ...accepted, before, stage: 'failed' }); // until it has started
           await startRun({ stay: true });
         } catch (error) { app.error(error, 'Your change is saved but not applied'); }
       })();
     });
   });
   async function startFromHeader() {
+    if (off) return;
     if (hasRun) {
       confirmState = { title: 'Run from the start?', message: `Run “${named.name}” again? A new full run may replace its videos for the profile ${profileName(profile)}.${copilot === 'off' ? '' : copilot === 'advise' ? ' The co-pilot will suggest changes.' : ' The co-pilot will apply changes automatically.'}`, confirmLabel: 'Run again', cancelLabel: 'Cancel', action: () => void startRun() };
       return;
@@ -284,7 +296,7 @@
     await startRun();
   }
   async function control(action: 'pause' | 'resume' | 'cancel') {
-    if (!s.active) return;
+    if (!s.active || off) return;
     busy = true;
     try {
       const next = await app.client.control(s.active.run_id, action);
@@ -298,12 +310,12 @@
   // a server that cannot hold a run (Windows, a run on a hosted GPU) says so: Cancel stands where Pause would
   const canPause = $derived(app.caps.pause !== false);
   function confirmKeyControl() {
-    if (!s.active) return;
+    if (!s.active || off) return;
     const action = paused ? 'resume' : 'pause';
     confirmState = { title: `${paused ? 'Resume' : 'Pause'} this run?`, message: `${paused ? 'Resume' : 'Pause'} this run? Finished steps are kept.`, confirmLabel: paused ? 'Resume' : 'Pause', cancelLabel: paused ? 'Cancel' : 'Keep running', action: () => void control(action) };
   }
   function cancelRun() {
-    if (!s.active) return;
+    if (!s.active || off) return;
     const current = run.current ? run.stages[run.current] : null;
     const lost = current?.fraction != null ? `${Math.round(current.fraction * 100)}% of the current step has run and will be lost.` : 'Work already completed in the current stage may be lost.';
     confirmState = { title: 'Cancel this run?', message: `Cancel the run for ${take}? ${lost}`, confirmLabel: 'Cancel run', cancelLabel: 'Keep running', destructive: true, action: () => void control('cancel') };
@@ -312,6 +324,7 @@
     const action = confirmState?.action; confirmState = null; if (runAction) action?.();
   }
   async function openOut() {
+    if (off) return;
     try { const result = await app.client.openFolder(take, profile, 'out'); app.toast('ok', `Opened ${result.path}`); }
     catch (error) {
       const path = (error as { envelope?: { error?: { file?: string } } }).envelope?.error?.file;
@@ -340,8 +353,7 @@
   const progress = $derived(pace?.progress ?? null);
   const time = $derived.by(() => {
     if (!s.active || paused) return '';
-    const worked = Math.max(0, tasks.now - (s.active.started ?? tasks.now));
-    return taskTime(worked, pace?.text ?? '');
+    return taskTime(worked(s.active, tasks.now), pace?.text ?? '');
   });
   /** Nothing that needs the server can be done while it is gone. */
   const off = $derived(busy || app.away);
@@ -351,7 +363,7 @@
     planning: own ? shell.doing : null, showsBefore: s.showsBefore, mute: s.mute && !app.lost, unmade: s.applying?.stage === 'failed' ? s.applying.count : 0,
     newVideo: s.newVideo && { ...s.newVideo, before: !!app.caps.versions && versions.length > 1 },
     pending: app.caps.feedback ? s.toApply : 0, promised: s.afterRun, remakes: s.remakes?.say ?? null,
-    behind: s.edits.view?.waiting ? s.edits.view.waiting.say : null, toCheck: summary.toCheck, onBoard,
+    behind: s.edits.view?.waiting ? s.edits.view.waiting.say : null, toCheck: summary.toCheck, onBoard, canApprove: app.caps.storyboard_approval,
   }));
   let failureOpen = $state(false);
   const runId = $derived(run.run); // a new event is no new run
@@ -371,6 +383,7 @@
         if (onReview) return shell.talk();
         window.addEventListener('hashchange', () => void tick().then(() => shell.talk()), { once: true }); // once Review is there
         return app.go({ view: 'review' }); // the words for it go in the message box
+      case 'approve': return void reviewBoard();
       case 'board': return void openBoard(take, profile, summary.needsYou?.board === 'make');
       case 'review': return app.go({ view: 'review' });
       case 'build': case 'retry': return void startRun({ stay: true });
@@ -385,13 +398,38 @@
   async function remedy(action: RemedyAction) {
     await startRun({ from: action.from, set: action.set, stay: true });
   }
+  async function reviewBoard() {
+    busy = true;
+    try {
+      const b = await app.client.storyboard(take, profile);
+      const seen = b.approval?.seen;
+      if (!seen || b.state !== 'ready' || b.making?.state === 'running') return app.toast('info', 'The storyboard is not ready for approval.');
+      const shown = resolve(b.board, b.words, addUp(b.log.start, b.log.operations).entries);
+      const names = new Map(beatsOf(b.board).map((beat) => [beat.id, nameOf(beat)]));
+      const parts = shown.parts.filter((p) => p.keep).map((p) => `${p.n}. ${names.get(p.id)}`);
+      if (!parts.length || shown.lost.length) return app.toast('info', 'Open the storyboard to check its parts before approving it.');
+      confirmState = { title: 'Approve this storyboard?', message: [shown.title, ...parts].join(' · '), confirmLabel: 'Approve and build', cancelLabel: 'Cancel', action: () => void approveBoard(seen) };
+    } catch (error) { app.error(error, 'Could not read the storyboard'); }
+    finally { busy = false; }
+  }
+  async function approveBoard(seen: string) {
+    if (off || s.active) return;
+    busy = true;
+    try {
+      const result = await app.client.storyboardApprove(take, profile, seen);
+      if (!result.approved) return app.toast('info', 'The storyboard was not approved, so the run did not start.');
+      await startRun({ stay: true });
+    } catch (error) { app.error(error, 'Could not approve the storyboard'); }
+    finally { busy = false; }
+  }
   async function signOff() {
     const group = summary.needsYou?.group;
     if (!group || off) return;
+    if (!app.caps.signoff) return noSignoff();
     busy = true;
     try {
       s.signoff = await app.client.sign(take, profile, group, '');
-      await startRun({ stay: true });
+      await startRun({ stay: true, signed: true });
     } catch (error) { app.error(error, `Could not sign off the ${group}`); }
     finally { busy = false; }
   }
@@ -425,7 +463,7 @@
 <svelte:window onpointerdown={outside} />
 
 <Toolbar label="Project" crumbs={[{ label: 'Projects', href: '#/' }, { label: named.name, title: `${named.name} (take ${take}, profile ${profile})`, testid: 'project-name' }]}>
-  {#snippet tail()}{#if named.untitled && row && !onBoard}<span class="untitled" title="Rushes names the project after the video's title once it has one">Untitled</span>{/if}<RunSwitcher {profile} {runs} />{/snippet}
+  {#snippet tail()}{#if named.untitled && row && !onBoard}<span class="untitled" title="Rushes names the project after the video's title once it has one">Untitled</span>{/if}<RunSwitcher {profile} {runs} active={s.active} />{/snippet}
   {#snippet badge()}{#if !s.loadError}<span class="status-pill {gone ? 'danger' : altered ? 'neutral' : summary.pill.tone}"><Icon name={statusIcon} size={13} />{pill.main}</span>{/if}{/snippet}
   {#snippet centre()}
     <div class="seg tabs" role="tablist" aria-label="Views of this project">
@@ -454,13 +492,13 @@
           {/if}
           {#if hasHistory}<button role="menuitem" data-command="panel.history" onclick={() => { closeMore(false); toggleHistory(); }}>History of the edit</button>{/if}
           <!-- where the view has the toolbar's actions (Review), pausing and starting the run are here -->
-          {#if s.active && canPause}<button role="menuitem" data-command="run.pause" disabled={busy} onclick={() => { closeMore(); void control(paused ? 'resume' : 'pause'); }}>{paused ? 'Resume run' : 'Pause run'}</button>{/if}
-          {#if !hasRun && viewHasActions && !s.active && !readOnly}<button role="menuitem" data-command="run.start" onclick={() => { closeMore(false); void startFromHeader(); }}>Start the run</button>{/if}
-          {#if s.active}<button role="menuitem" data-command="run.cancel" onclick={() => { closeMore(false); cancelRun(); }}>Cancel run</button>{/if}
-          {#if hasRun && !readOnly && !s.active}<button role="menuitem" data-command="run.start" onclick={() => { closeMore(false); void startFromHeader(); }}>{run.ended ? 'Run again' : 'Run from the start'}</button>{/if}
-          {#if app.caps.open_folder}<button role="menuitem" data-command="run.open-folder" onclick={() => { closeMore(); void openOut(); }}>Open output folder</button>{/if}
-          {#if app.caps.projects && row}<button role="menuitem" data-command="project.rename" onclick={() => { closeMore(false); renaming = true; }}>Rename project</button>
-          <button class="danger" role="menuitem" data-command="project.delete" onclick={() => { closeMore(false); deleting = true; }}>Delete project…</button>{/if}
+          {#if s.active && canPause}<button role="menuitem" disabled={off} data-command="run.pause" onclick={() => { closeMore(); void control(paused ? 'resume' : 'pause'); }}>{paused ? 'Resume run' : 'Pause run'}</button>{/if}
+          {#if !hasRun && viewHasActions && !s.active && !readOnly}<button role="menuitem" disabled={off} data-command="run.start" onclick={() => { closeMore(false); void startFromHeader(); }}>Start the run</button>{/if}
+          {#if s.active}<button role="menuitem" disabled={off} data-command="run.cancel" onclick={() => { closeMore(false); cancelRun(); }}>Cancel run</button>{/if}
+          {#if hasRun && !readOnly && !s.active}<button role="menuitem" disabled={off} data-command="run.start" onclick={() => { closeMore(false); void startFromHeader(); }}>{run.ended ? 'Run again' : 'Run from the start'}</button>{/if}
+          {#if app.caps.open_folder}<button role="menuitem" disabled={off} data-command="run.open-folder" onclick={() => { closeMore(); void openOut(); }}>Open output folder</button>{/if}
+          {#if app.caps.projects && row}<button role="menuitem" disabled={off} data-command="project.rename" onclick={() => { closeMore(false); renaming = true; }}>Rename project</button>
+          <button class="danger" role="menuitem" disabled={off} data-command="project.delete" onclick={() => { closeMore(false); deleting = true; }}>Delete project…</button>{/if}
           <button class="phone-profile" role="menuitem" onclick={chooseProfile}>Change profile ({profileName(profile)})</button>
           <button role="menuitem" data-command="help.shortcuts" onclick={() => { closeMore(); app.sheet = true; }}>Keyboard shortcuts</button>
           <button class="agent-toggle" role="menuitem" data-command="panel.inspector" onclick={() => { closeMore(); shell.toggleInspector(); }}>{inspectorOpen ? 'Hide' : 'Show'} agent panel</button>
@@ -478,6 +516,8 @@
   <div class="view" class:run={onRun} class:flush={onReview || onOutputs || (onBoard && !shell.phone)}>
     {#if s.loadError}
       <div class="panel missing"><EmptyState icon="warn" title={s.loadError.title}><p class="why">{s.loadError.text}</p><button class="btn primary" onclick={() => app.go({ view: 'takes', take: null })}>Back to projects</button></EmptyState></div>
+    {:else if !s.project && !onOutputs && !onRun}
+      <p>{runs.loaded ? 'Rushes could not identify the project folder, so it left your drafts alone.' : 'Loading the project…'}</p>
     {:else if onBoard}<StoryboardView plain={lineAsks} {s} {take} {profile} {readOnly} finished={row?.status === 'done' && row.master && !row.draft && !s.active ? runTime(row) : null} title={called.untitled ? '' : called.name} onbuild={() => startRun()} />
     {:else if app.route.view === 'review'}<ReviewView {s} />
     {:else if app.route.view === 'outputs'}<OutputsView plain={lineAsks} {s} {runs} {readOnly} onbuild={() => startRun()} onrepeat={readOnly ? undefined : () => void startRun({ retryModel: true })} />
@@ -486,7 +526,7 @@
   </div>
   {#snippet conversation()}
     {#if summary.failure?.checks && !onBoard}<FinalCheck failure={summary.failure} master={!!row?.master} onwatch={() => app.go({ view: 'outputs' })} />{/if}
-    <div class="agent-panel"><AgentPanel bind:this={panel} bind:count bind:blocking bind:copilot tabbed={!shell.phone && (onReview || onOutputs) && !!shell.slots.item} {s} {readOnly} {summary} onclose={shell.phone ? () => sheet?.close() : undefined} /></div>
+    <div class="agent-panel">{#if s.project}<AgentPanel bind:this={panel} bind:count bind:blocking bind:copilot tabbed={!shell.phone && (onReview || onOutputs) && !!shell.slots.item} {s} {readOnly} {summary} onclose={shell.phone ? () => sheet?.close() : undefined} />{/if}</div>
   {/snippet}
   {#snippet past()}<EditHistory {s} {readOnly} onupdate={() => { pastSheet?.close(); void startRun(); }} onclose={shell.phone ? () => pastSheet?.close() : undefined} />{/snippet}
   {#if shell.phone}

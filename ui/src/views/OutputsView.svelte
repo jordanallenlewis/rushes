@@ -4,7 +4,7 @@
   // grid with Peek, the words as text you can copy. "Export…" saves; the row can be dragged out of the window.
   // A run still going shows what exists so far and keeps looking.
   import { whenBack } from '../lib/whenBack.svelte';
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { app } from '../lib/app.svelte';
   import { commands } from '../lib/commands.svelte';
   import { dragOut, nativeShell } from '../lib/platform';
@@ -134,9 +134,20 @@
   const videoUrl = $derived(
     current?.kind !== 'video' ? null : current.id === 'out/master.mp4' ? app.client.media(take, profile, 'master', { v: s.videoOf ?? undefined }) : current.id === 'draft' ? app.client.media(take, profile, 'draft') : fileUrl(app.client, take, profile, current.id),
   );
-  $effect(() => { void videoUrl; playing = false; t = 0; duration = 0; untouched = true; });
-  // until somebody plays or moves, a video that fades up from black shows its first frame that can be seen
   let untouched = $state(true);
+  const videoId = $derived(current?.id);
+  let previous: string | undefined;
+  let resume = 0;
+  $effect.pre(() => {
+    void videoUrl;
+    resume = videoId === 'out/master.mp4' && videoId === previous ? untrack(() => video?.currentTime ?? t) : 0;
+    previous = videoId;
+    playing = false;
+    t = resume;
+    duration = 0;
+    untouched = !resume;
+  });
+  // until somebody plays or moves, a video that fades up from black shows its first frame that can be seen
   $effect(() => { if (playing || t > 0) untouched = false; });
   function toggle() { if (!video) return; if (video.paused) video.play().catch(() => undefined); else video.pause(); }
   function seek(x: number) { if (video) { video.currentTime = x; t = x; } }
@@ -386,7 +397,13 @@
             <!-- svelte-ignore a11y_media_has_caption -->
             <video bind:this={video} src={videoUrl} playsinline preload="metadata" aria-label={current.label} {muted}
               onclick={toggle} onplay={() => (playing = true)} onpause={() => (playing = false)} ontimeupdate={() => (t = video?.currentTime ?? 0)}
-              onloadedmetadata={() => { duration = video?.duration ?? 0; if (video && current) dims[file?.path ?? current.id] = { w: video.videoWidth, h: video.videoHeight }; }}></video>
+              onloadedmetadata={() => {
+                if (!video || !current) return;
+                duration = video.duration;
+                if (resume > 0) seek(Math.min(resume, duration));
+                resume = 0;
+                dims[file?.path ?? current.id] = { w: video.videoWidth, h: video.videoHeight };
+              }}></video>
             <FirstPicture src={videoUrl} shown={untouched} />
           {/key}
         </div>

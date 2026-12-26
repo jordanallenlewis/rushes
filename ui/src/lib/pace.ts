@@ -7,7 +7,7 @@
 // - Progress is worked out again from the run's events, the expectation and the clock alone, so a page that is opened in
 //   the middle of a run gets what the others have. On top of that a Pacer never lets it go back within a run.
 // - Time in which the run was paused counts for nothing.
-// - Once a time was said, some time is said until the run ends; only a pause is silent.
+// - The time left never rises within a run. Only a pause is silent.
 import { emptyRun, pathSecs, reduceAll, type RunView, type StageView } from './runModel';
 import stepNames from './step-names.json';
 import type { Run, RushesEvent } from './types';
@@ -205,8 +205,9 @@ export class Pacer {
       const e = estimate(run, k.expected, k.now, i.pauses ?? k.seen);
       const known = e.known || k.mins !== null;
       k.progress = Math.min(0.99, Math.max(k.progress, known ? e.progress : Math.min(e.progress, e.careful)));
-      if (known && !e.late) k.mins = minutes(e.left, k.mins);
-      k.last = { progress: k.progress, left: known ? e.left : null, text: e.late ? LATE : known ? timeText(k.mins ?? 0) : FIRST_RUN };
+      const left = Math.min(e.left, k.last.left ?? Infinity);
+      if (known && !e.late) k.mins = minutes(left, k.mins);
+      k.last = { progress: k.progress, left: known ? left : null, text: e.late ? LATE : known ? timeText(k.mins ?? 0) : FIRST_RUN };
     }
     return i.paused ? { progress: k.progress, left: null, text: '' } : k.last;
   }

@@ -52,3 +52,13 @@ it('the main part is the page after its toolbar', () => {
   $('#main').remove(); focusHome();
   expect(document.activeElement).toBe($('#content'));
 });
+
+it('returns to More when the focused menu item becomes disabled', async () => {
+  $('#row1 div').insertAdjacentHTML('beforeend', '<div role="menu"><button id="undo">Undo</button></div>');
+  const undo = $('#undo');
+  undo.focus();
+  undo.blur();
+  undo.setAttribute('disabled', '');
+  await settled();
+  expect(document.activeElement).toBe($('#more1'));
+});

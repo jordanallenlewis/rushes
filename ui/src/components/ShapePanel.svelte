@@ -40,7 +40,7 @@
   } = $props();
 
   // a note that is not added yet is kept with its time: it is open again after another page, a reload or in a new tab
-  const noteKey = untrack(() => typedKey(s.take, s.profile, 'note'));
+  const noteKey = untrack(() => typedKey(s.project, s.profile, 'note'));
   const kept = readTyped<{ text: string; at: number }>(noteKey);
   let text = $state(kept?.text ?? '');
   let editing = $state(!!kept);

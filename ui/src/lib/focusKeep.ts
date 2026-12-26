@@ -1,5 +1,5 @@
 // The keyboard focus is never lost. A browser puts it on the page itself (`body`) when the element that has it is taken
-// away: a deleted row, a dialog that closes, a button that has become another one. Somebody with a keyboard or a screen
+// away or disabled: a deleted row, a dialog that closes, a button that has become another one. Somebody with a keyboard or a screen
 // reader then starts again at the top of the page.
 //
 // Invariants
@@ -75,10 +75,11 @@ export function keepFocus(doc: Document = document): () => void {
   const seen = new MutationObserver((records) => {
     if (!last || !lost()) return;
     const { el, place } = last;
-    for (const r of records) for (const gone of r.removedNodes) {
-      if (!(gone instanceof HTMLElement) || !gone.contains(el)) continue;
+    for (const r of records) {
+      const gone = [...r.removedNodes].find((node) => node instanceof HTMLElement && node.contains(el)) as HTMLElement | undefined;
+      if (!gone && !(r.type === 'attributes' && r.target.contains(el) && el.matches(':disabled'))) continue;
       last = null;
-      const dialog = [...(gone.matches(DIALOG) ? [gone] : []), ...gone.querySelectorAll(DIALOG)].find((d) => d.contains(el));
+      const dialog = gone && [...(gone.matches(DIALOG) ? [gone] : []), ...gone.querySelectorAll(DIALOG)].find((d) => d.contains(el));
       const opener = dialog && openers.get(dialog);
       setTimeout(() => {
         if (!lost()) return;
@@ -91,6 +92,6 @@ export function keepFocus(doc: Document = document): () => void {
 
   doc.addEventListener('focusin', into);
   doc.addEventListener('focusout', outOf);
-  seen.observe(doc.body, { childList: true, subtree: true });
+  seen.observe(doc.body, { childList: true, subtree: true, attributeFilter: ['disabled'] });
   return () => { doc.removeEventListener('focusin', into); doc.removeEventListener('focusout', outOf); seen.disconnect(); };
 }

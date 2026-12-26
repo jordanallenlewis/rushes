@@ -1,3 +1,8 @@
+import ReviewView from '../../../src/views/ReviewView.svelte';
+import { Session } from '../../../src/lib/session.svelte';
+import { app } from '../../../src/lib/app.svelte';
+import pack from '../../../mock/fixtures/root/sample-take/_rushes/talking-head/work/draft/review.json';
+
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import DecisionList from '../../../src/components/DecisionList.svelte';
@@ -50,4 +55,23 @@ describe('DecisionList', () => {
     await fireEvent.click(screen.getByRole('tab', { name: 'Captions' }));
     expect([...document.querySelectorAll<HTMLElement>('li.dec')].map((li) => li.dataset.id)).toEqual(['cap:1']);
   });
+});
+
+it('waits for feedback before counting and keeps the handle of an applied camera move', async () => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  const s = new Session('take', 'profile');
+  const camera = { id: 'overlay:camoverlay:1234567', rev: 'a', owner: 'camoverlay', kind: 'camera', box: { x: 0.1, y: 0.7, w: 0.2, h: 0.2 }, out0: 0, out1: 10 };
+  vi.spyOn(app.client, 'reviewPack').mockResolvedValue({ ...pack, overlays: [camera] } as never);
+  try {
+    render(ReviewView, { s });
+    await vi.waitFor(() => expect(document.querySelector('.dl li[data-id]')).toBeTruthy());
+    expect.soft(document.querySelector('.tally')).toHaveTextContent(/^$/);
+    s.apply({ stage: 'making', count: 1, ids: [camera.id], before: null });
+    vi.spyOn(app.client, 'previewFeedback').mockResolvedValue({ already: [] } as never);
+    await s.preview();
+    s.apply({ stage: 'in', count: 1, ids: [camera.id], before: null });
+    await fireEvent.click(screen.getByText('Arrange'));
+    expect(document.querySelector('.box .move')).toBeTruthy();
+  } finally { vi.restoreAllMocks(); vi.unstubAllGlobals(); }
 });

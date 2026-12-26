@@ -57,6 +57,25 @@ describe('ThreadPanel', () => {
       rerun_from: null, next: null, run: null,
     });
 
+    it('never brings a queued question to a different folder with the same project name', async () => {
+      const { Session } = await import('../../../src/lib/session.svelte');
+      const before = app.caps.thread;
+      app.caps.thread = true;
+      try {
+        vi.spyOn(app.client, 'thread').mockResolvedValue({ messages: [] });
+        const open = (folder: string) => render(ThreadPanel, { take: 't', profile: 'p', active: true, s: new Session('t', 'p', folder + '/t') });
+        const first = open('first');
+        await screen.findByText(/Say what to change/);
+        await write('No music');
+        first.unmount();
+        const other = open('second');
+        expect(screen.queryByText('Queued')).toBeNull();
+        other.unmount();
+        open('first');
+        expect(screen.getByText('Queued')).toBeTruthy();
+      } finally { app.caps.thread = before; }
+    });
+
     it('survive a reload in their order, and go out when the run has ended', async () => {
       vi.spyOn(app.client, 'thread').mockResolvedValue({ messages: [] });
       const say = vi.spyOn(app.client, 'say').mockImplementation(async (_, body) => said(body.text) as never);

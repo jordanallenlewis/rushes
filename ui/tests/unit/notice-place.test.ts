@@ -1,4 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { notices } from '../../src/lib/notices.svelte';
+import Stack from '../../src/components/NoticeStack.svelte';
+import { render, cleanup } from '@testing-library/svelte';
+import { tick } from 'svelte';
+import { describe, expect, it, vi } from 'vitest';
 import { choose, gaps, spot, type Ask, type Box, type Field, type Strip } from '../../src/lib/noticePlace';
 
 const strip = (left: number, right: number, more: Partial<Strip> = {}): Strip => ({ left, right, top: 52, bottom: 800, ...more });
@@ -50,4 +54,21 @@ describe('one line when there is no room for a card', () => {
     expect(spot(field({ hard: [full] }), ask())).toBeNull();
     expect(spot(field({ hard: [full] }), ask({ answer: true }))).toMatchObject({ slim: true, place: { left: 60 } });
   });
+});
+
+it('never places a card over clickable rows, even when there is nowhere else', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false }));
+  vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(390);
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(110);
+  const row = document.createElement('button');
+  row.className = 'orow';
+  row.checkVisibility = () => true;
+  row.getBoundingClientRect = () => new DOMRect(0, 0, 390, innerHeight);
+  document.body.append(row);
+  try {
+    notices.post({ key: 'edit', weight: 'card', text: 'Saved' });
+    const { container } = render(Stack);
+    await tick();
+    expect(container.querySelector('.notices')).toHaveClass('unplaced');
+  } finally { cleanup(); row.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
 });

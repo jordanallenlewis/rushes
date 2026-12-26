@@ -1,1 +1,1 @@
-Adding a file that is already in the project says "Already here" instead of an error, and sends nothing twice.
+Rushes checks that files with the same name have the same contents before saying "Already here" and skipping the upload.

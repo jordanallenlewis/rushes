@@ -217,3 +217,11 @@ it('no page works out the time or the progress for itself', () => {
   const asks = files.filter((f) => /\b(runEta|overallProgress|statusProgress)\b/.test(readFileSync(`src/${f}`, 'utf8').replace(/^\s*(\/\/|\*|\/\*).*$/gm, '')));
   expect(asks.filter((f) => !/lib\/runModel\.ts$/.test(f))).toEqual([]);
 });
+
+it('never increases the time shown when a step revises its estimate', () => {
+  const seen = watch([begin(['render', 'qa']), ev(0, 'start', 'render'),
+    ...Array.from({ length: 20 }, (_, i) => ev(i + 1, 'progress', 'render', { eta_s: 100 + 130 * i, fraction: 0.1 }))],
+    { render: 100, qa: 10 }, { every: 1 });
+  expect(new Set(seen.map((x) => x.text))).toEqual(new Set(['about 2 min left']));
+  expect(seen.every((x) => x.left! <= 110)).toBe(true);
+});

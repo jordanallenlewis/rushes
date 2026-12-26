@@ -27,7 +27,8 @@ Press **New project** (or `Ctrl+N`, `Cmd+N` on a Mac):
 
 1. **Name** it: Rushes makes a folder with that name under the root.
 2. **Add footage**: drop video or audio files on the page, or copy them into the folder it shows (**Copy path**). Files
-   appear as they arrive; a file still being copied shows as *copying*.
+   appear as they arrive. A file still being copied shows as *copying*. If the name is taken, Rushes checks
+   the contents before saying **Already here**. Give a different recording a new name and add it again.
 3. **Pick a profile**, or **Make your own** by answering a few questions (it is saved for every video after this one).
 4. Check the short list of your choices: project, footage, profile and how often to ask. **Change** beside a choice
    goes to it and back. Then **Start run**, watch the preview and review the choices that affect your video.
@@ -122,10 +123,13 @@ the browser always reads current private data from `rushes serve`.
 
 There is no Save button. What you keep, reject, move or write is saved a moment after your last action, and the line
 under the toolbar says **Saving…**, **Saved** or **Not saved. Trying again…**. Until it is saved it is kept in your
-browser, also when you close the tab. The same goes for a note or a message you have not sent: it is there when you come back.
+browser, even when you close the tab. Unsent notes and messages stay with that project folder in this browser.
+A message keeps the time, decision or storyboard part you picked.
 
 The same line says on every page of a project what is happening and offers the one thing to do about it: how far the
 video is, **Pause** and **Resume**, a question that waits for you, why something failed, or that the new video is ready.
+When the storyboard needs approval, **Review and approve** shows the parts in order without leaving the page.
+Continuing a run that paused for sign-off keeps the remaining sign-offs, even in another browser.
 When Rushes itself stops answering, it says so there. Buttons that need Rushes rest until it is back.
 
 ## Play and change the edit before it is made
@@ -160,10 +164,10 @@ or focus it (Tab) and use the arrow keys (on the band and a crop, Shift takes bi
 | A punch-in or push-in | seek into it, then drag the crop to move it, pinch (or the wheel, or `+` / `-`) to zoom | the move's framing: centre and scale |
 | The preview | pinch or Ctrl+wheel to zoom, two fingers to pan; `0` or the zoom label fits it again | nothing: only your view |
 
-A change shows at once on the picture and joins the proposed edits. **Apply and re-run from <stage>** saves your
+A change shows at once on the picture and joins the proposed edits. **Apply** saves your
 feedback, applies it and runs the take again; the run redoes every stage that is out of date, starting at the
 earliest one the change touches (for example `captions` for the band, `moves` for a crop), or earlier when an earlier
-Apply's run did not finish. What was applied leaves the proposed edits. When nothing in the edit changed (only
+Apply's run did not finish. Only changes Rushes accepts count toward the new video. Refused changes stay in the list. When nothing in the edit changed (only
 approvals, or every change was refused or had changed since you reviewed it), nothing re-runs and the studio says so. The same feedback can be written by hand: see [Give feedback on a draft](feedback.md).
 
 ## Lengthen or shorten a piece of the cut
@@ -180,7 +184,7 @@ and the studio says so. A sentence split over two pieces counts by its part insi
 passes no sentence's middle would change nothing, so the studio leaves the edge where it is and tells you; a drag that
 would leave out every sentence of the piece is refused too (reject the piece instead). In a video without speech there
 are no sentences, so an edge goes exactly where you drag it. Dragging a grip back to where it was drops the change.
-**Apply and re-run from cut** writes the change (a `cut:` decision with `edges`, see [Give feedback on a
+**Apply** writes the change (a `cut:` decision with `edges`, see [Give feedback on a
 draft](feedback.md)) and runs the take again; the captions, sound, B-roll and graphics follow the new cut. What was
 applied leaves the proposed edits, so after the run you can drag the new piece again, or drag it back: Rushes then
 undoes the earlier change in `edits.json` instead of adding the opposite.

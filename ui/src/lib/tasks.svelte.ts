@@ -100,7 +100,7 @@ export function taskRows(
 
 /** "2:14 · about 3 min left": the time a row shows. */
 /** How long a run has worked: the time it was paused is not counted. */
-const worked = (r: Run, until: number): number => Math.max(0, until - (r.started ?? until) - (r.pauses ?? []).reduce((n, [from, to]) => n + Math.max(0, (to ?? until) - from), 0));
+export const worked = (r: Run, until: number): number => Math.max(0, until - (r.started ?? until) - (r.pauses ?? []).reduce((n, [from, to]) => n + Math.max(0, (to ?? until) - from), 0));
 
 export function taskTime(elapsed: number | null, time: string): string {
   const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;

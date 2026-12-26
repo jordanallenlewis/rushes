@@ -8,7 +8,7 @@ import { readySays, WORDS } from './standing';
 
 export type LineId =
   | 'blank' | 'still' | 'silent' | 'lost' | 'back' | 'starting' | 'running' | 'paused' | 'waiting' | 'unmade' | 'failed' | 'stopped' | 'planning' | 'new-video' | 'pending' | 'changed' | 'ready' | 'new';
-export type LineAct = 'again' | 'pause' | 'resume' | 'cancel' | 'sign' | 'change' | 'board' | 'review' | 'build' | 'remedy' | 'retry' | 'why' | 'watch' | 'compare' | 'close' | 'checks';
+export type LineAct = 'again' | 'pause' | 'resume' | 'cancel' | 'sign' | 'change' | 'board' | 'approve' | 'review' | 'build' | 'remedy' | 'retry' | 'why' | 'watch' | 'compare' | 'close' | 'checks';
 export interface Act { id: LineAct; label: string; /** the one thing to do */ main?: boolean; /** shorter, on a phone */ short?: string }
 export interface Line { id: LineId; tone: 'plain' | 'going' | 'ask' | 'good' | 'bad'; text: string; more: string; acts: Act[]; /** 0 to 1 while something goes on; null: no bar */ bar: number | null }
 
@@ -51,6 +51,7 @@ export interface LineInput {
   toCheck: string[];
   /** this page is the storyboard, which has its own approval */
   onBoard: boolean;
+  canApprove?: boolean;
 }
 
 export const LOST_AFTER = 2;
@@ -71,7 +72,10 @@ function waits(n: NeedsYou, i: LineInput): Line {
   if (n.next === 'review') return say('look at the edit', n.covers, [{ id: 'review', label: 'Review', main: true }]);
   if (n.next === 'build') return say(lower(n.title), n.covers, [{ id: 'build', label: 'Make the video', main: true }]);
   if (i.onBoard) return say(n.board === 'make' ? 'the storyboard comes first' : 'is the storyboard right?', n.board === 'make' ? '' : 'Approve it and the video is made.', []);
-  return n.board === 'make' ? say('the storyboard comes first', '', [{ id: 'board', label: 'Make the storyboard', short: 'Make it', main: true }]) : say('is the storyboard right?', '', [{ id: 'board', label: 'Open the storyboard', short: 'Open', main: true }]);
+  if (n.board === 'make') return say('the storyboard comes first', '', [{ id: 'board', label: 'Make the storyboard', short: 'Make it', main: true }]);
+  const acts: Act[] = [{ id: 'board', label: 'Open the storyboard', short: 'Open', main: !i.canApprove }];
+  if (i.canApprove) acts.unshift({ id: 'approve', label: 'Review and approve', short: 'Approve…', main: true });
+  return say('is the storyboard right?', '', acts);
 }
 
 export function lineOf(i: LineInput): Line {
@@ -109,7 +113,7 @@ export function lineOf(i: LineInput): Line {
   if (i.planning) return line('planning', 'going', WORDS.planning, `${i.planning}…`);
   if (sum.kind === 'needs-you' && sum.needsYou) return waits(sum.needsYou, i);
   if (sum.kind === 'failed' && sum.failure) {
-    if (i.unmade) return line('unmade', 'bad', `Your ${i.unmade === 1 ? 'change is' : 'changes are'} saved. The video was not made.`, sum.failure.title, i.readOnly ? [] : [{ id: 'retry', label: 'Try again', main: true }, { id: 'why', label: 'See why', short: 'Why' }]);
+    if (i.unmade && !sum.failure.verdict) return line('unmade', 'bad', `Your ${i.unmade === 1 ? 'change is' : 'changes are'} saved. The video was not made.`, sum.failure.title, i.readOnly ? [] : [{ id: 'retry', label: 'Try again', main: true }, { id: 'why', label: 'See why', short: 'Why' }]);
     const fix = i.readOnly || sum.finishing ? null : sum.failure.remedy ? { id: 'remedy' as const, label: sum.failure.remedy.primary.label, short: sum.failure.remedy.primary.label.replace(/^(Re-run)\b.*/, '$1'), main: true } : sum.failure.checks ? null : { id: 'retry' as const, label: 'Try again', main: true };
     return line('failed', 'bad', sum.failure.title, '', [...(fix ? [fix] : []), { id: 'why', label: 'See why', short: 'Why' }]);
   }

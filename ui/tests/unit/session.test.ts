@@ -115,3 +115,25 @@ it('keeps a change that was made again after it was sent to the run (#1050)', as
     read.mockRestore();
   }
 });
+
+it('counts only confirmed changes from a mixed Apply', async () => {
+  const { Session } = await import('../../src/lib/session.svelte');
+  const s = new Session('mixed', 'talk');
+  s.apply({ stage: 'making', ids: ['caption:a', 'caption:b'], count: 2, before: null });
+  await s.written({ applied: [{ id: 'caption:a', action: 'change' }], conflicts: [{ id: 'caption:b', message: 'Changed elsewhere' }], changes: [], edits_changed: true, next: null, warnings: [] });
+  expect(s.placeOf('caption:b')).toBeNull();
+  expect(s.applying).toMatchObject({ count: 1, ids: ['caption:a'] });
+});
+
+it('shows the fresh render even when the final check failed', async () => {
+  const { Session } = await import('../../src/lib/session.svelte');
+  const { reduceAll } = await import('../../src/lib/runModel');
+  const s = new Session('checks', 'talk');
+  s.apply({ stage: 'making', ids: ['cut:a'], count: 1, before: null });
+  const end = ev(4, { type: 'run_end', t: s.openedAt + 10, ok: false, failed: 'qa' });
+  s.run = reduceAll([ev(0, { type: 'run_start', stages: ['render', 'qa'] }), ev(1, { type: 'done', stage: 'render', cache: 'miss', secs: 2 }), end] as never);
+  s['endOf'](end as never);
+  expect(s.placeOf('cut:a')).toBe('in');
+  expect(s.videoOf).toBe('r1');
+  expect(s.newVideo).toBeNull();
+});

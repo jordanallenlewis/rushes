@@ -41,11 +41,11 @@ def build(tmp_path, monkeypatch):
             if first:
                 raise error or RushesError("stage_failed", "no picture could be made")
 
-        def signoffs(c):
-            if first == "thumbnails":
+        def signoffs(c, stage):
+            if first == "thumbnails" and stage.name == "render":
                 _until(ctx, "thumbnails", "failed")
                 time.sleep(1.1)  # times are kept in whole seconds: the hold is the later one in the file too
-            return gate(c)
+            return gate(c, stage)
 
         monkeypatch.setattr(pipeline.REGISTRY["thumbnails"], "fn", thumbnails)
         monkeypatch.setattr(pipeline, "_signoff_gate", signoffs)

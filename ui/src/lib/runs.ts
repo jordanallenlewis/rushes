@@ -67,8 +67,8 @@ export const waitText = (what: 'storyboard' | 'signoff' | null | undefined): str
 /** What it waited for is done: the video can be made. */
 const READY_TEXT = { storyboard: 'Storyboard approved', signoff: ALL_SIGNED } as const;
 /** How a run that is over stands, in a few words: the same ones in the project list, the sidebar and the run switcher. */
-export function runStatusText(row: RunRow): string {
-  if (row.running) return WORDS.building;
+export function runStatusText(row: RunRow, paused = false): string {
+  if (row.running) return paused ? WORDS.paused : WORDS.building;
   if (row.status === 'waiting') return waitText(row.waits_for);
   if (row.ready) return READY_TEXT[row.ready];
   if (altered.has(row)) return WORDS.changed;
@@ -84,7 +84,7 @@ export function runDot(row: RunRow | undefined): 'live' | 'done' | 'warning' | '
 }
 
 /** The state of a run folder, for its mark. */
-export const runStanding = (row: RunRow | undefined): StandingId => altered.has(row) && !row?.ready ? 'changed' : ({ live: 'building', done: 'ready', warning: row?.checks_failed ? 'checks' : 'stopped', ask: 'waiting', partial: 'stopped', none: 'new' } as const)[runDot(row)];
+export const runStanding = (row: RunRow | undefined, paused = false): StandingId => paused ? 'paused' : altered.has(row) && !row?.ready ? 'changed' : ({ live: 'building', done: 'ready', warning: row?.checks_failed ? 'checks' : 'stopped', ask: 'waiting', partial: 'stopped', none: 'new' } as const)[runDot(row)];
 
 /** "just now", "5 min ago", "3 h ago", "2 days ago", or a date. */
 export function ago(t: number | null | undefined, now = Date.now() / 1000): string {

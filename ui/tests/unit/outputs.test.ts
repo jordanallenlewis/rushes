@@ -1,4 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { jobSkills } from '../../src/lib/outputs';
+import { render, cleanup, fireEvent } from '@testing-library/svelte';
+import { tick } from 'svelte';
+import Outputs from '../../src/views/OutputsView.svelte';
+import { Session } from '../../src/lib/session.svelte';
+import { TakeRuns } from '../../src/lib/takeRuns.svelte';
+import { app } from '../../src/lib/app.svelte';
+import { describe, expect, it, vi } from 'vitest';
 import { Client } from '../../src/lib/api';
 import { diskPath, exportChoices, fileUrl, gateLine, generatedNote, thumbnailInfo, thumbnailSummary, grouped, groupOf, itemSize, loadOutputs, outputItems, shareLink, srtCues, type OutputFile, folderName } from '../../src/lib/outputs';
 
@@ -121,7 +128,6 @@ describe('outputs', () => {
 });
 
 it('shows the version and form of each skill with its job, once across retries', async () => {
-  const { jobSkills } = await import('../../src/lib/outputs');
   const row = { job: 'plan', skills: [{ name: 'hook-writing', form: 'short', sha256: '123456789abcdef' }] };
   expect(jobSkills([row, row, { job: 'review' }])).toEqual(['Content plan: hook writing (short version)']);
   expect(jobSkills([{ job: "plan", skills: [{ ...row.skills[0], form: "none", reason: "insufficient context" }] }])[0]).toBe("Content plan: no skills used, the local model's context is too small");
@@ -146,4 +152,25 @@ it('names the folder of an output without the folders of the person around it', 
   expect(folderName('/srv/videos/takes/launch/_rushes/talking-head', 'out/master.mp4')).toBe('talking-head/out');
   expect(folderName('D:\\videos\\takes\\_rushes\\vlog\\', 'out/shorts/one.mp4')).toBe('vlog/out/shorts');
   expect(folderName(null, 'out/master.mp4')).toBe('out');
+});
+
+it('keeps the playhead when a new master replaces the one being watched', async () => {
+  const s = new Session('clip', 'talk');
+  vi.spyOn(app.client, 'get').mockResolvedValue({ files: [RUN[1]] });
+  vi.spyOn(app.client, 'qa').mockResolvedValue({});
+  try {
+    const { container } = render(Outputs, { s, runs: new TakeRuns('clip') });
+    await vi.waitFor(() => expect(container.querySelector('video')).toBeTruthy());
+    for (let i = 1; i <= 20; i++) {
+      const before = container.querySelector('video')!;
+      before.currentTime = i / 2;
+      await fireEvent.timeUpdate(before);
+      s.videoOf = 'render' + i;
+      await tick();
+      const after = container.querySelector('video')!;
+      Object.defineProperty(after, 'duration', { value: 9 });
+      await fireEvent.loadedMetadata(after);
+      expect(after.currentTime).toBe(Math.min(i / 2, 9));
+    }
+  } finally { cleanup(); vi.restoreAllMocks(); }
 });

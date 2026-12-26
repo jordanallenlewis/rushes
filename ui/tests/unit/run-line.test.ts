@@ -81,3 +81,9 @@ it('a finished run names the checks that only warned, from the list or else from
   expect(summarize({ ...base, warned: ['pauses'] }).toCheck).toEqual(['long pauses']);
   expect(summarize({ ...base, warned: [] }).pill.label).toBe('Ready · checks passed');
 });
+
+it('keeps the final check verdict even when an earlier run failed to start', () => {
+  const verdict = { text: 'The video is made, but 1 check failed', short: '1 check failed' };
+  const summary = sum({ kind: 'failed', failure: { ...failure, title: verdict.text, verdict }, verdict });
+  expect(says(at({ summary, unmade: 1 }))[0]).toBe(verdict.text);
+});

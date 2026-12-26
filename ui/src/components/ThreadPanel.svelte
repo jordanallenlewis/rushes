@@ -44,11 +44,11 @@
   let problem = $state('');
   let replyId = $state('');
   // The messages that wait, the same in every tab of this project.
-  const line = untrack(() => new WaitingLine(take, profile));
+  const line = untrack(() => new WaitingLine(s?.project ?? take, profile));
   const kept = line.read();
   let queue = $state<Turn[]>(kept);
   /** a request phrased as a question, waiting for "do it" or "explain it" */
-  const undecidedKey = untrack(() => typedKey(take, profile, 'undecided'));
+  const undecidedKey = untrack(() => typedKey(s?.project ?? take, profile, 'undecided'));
   let undecided = $state<{ text: string; point: Point | null } | null>(readTyped(undecidedKey));
   let sending = $state<Turn | null>(null);
   let failed = $state<Turn | null>(null);

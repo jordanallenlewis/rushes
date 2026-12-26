@@ -3,7 +3,7 @@
 //
 // Invariants
 // - One file is sent at a time, in the order they were added; the next one starts when it is done, failed or cancelled.
-// - A file is never sent twice: the same name and size, here or on its way, is `already`. Another file under a taken name
+// - A file is never sent twice: only matching bytes, here or on the way, mean `already`. Another file under a taken name
 //   is refused with what to do about it, and nothing of it is sent.
 // - While the server is away an upload is paused, never failed, for however long that is. It fails only when the server
 //   answers and says no, or answers and still takes no byte of the file.
@@ -119,6 +119,31 @@ const ANSWER_MS = 10_000;
 
 interface Work { file: File; stop: AbortController; attempt: AbortController | null; samples: { at: number; sent: number }[]; calm: Calm; moved: number; known: Promise<unknown> }
 
+const uncertain = (name: string) => `Rushes could not compare the two files named ${name}, so it left both alone.`;
+
+/** Compare in bounded pieces, even for recordings that do not fit in memory. */
+async function identical(file: File, other: File | string, signal: AbortSignal): Promise<boolean | null> {
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  try {
+    if (typeof other === 'string') {
+      const response = await inTime(fetch(other, { signal, cache: 'no-store' }));
+      if (response.status !== 200 || !response.body) return null;
+      reader = response.body.getReader();
+    }
+    for (let at = 0; at < file.size;) {
+      if (signal.aborted) return null;
+      const bytes = typeof other === 'string' ? (await inTime(reader!.read())).value : new Uint8Array(await other.slice(at, at + CHUNK).arrayBuffer());
+      if (!bytes?.length || at + bytes.length > file.size) return null;
+      const local = new Uint8Array(await file.slice(at, at + bytes.length).arrayBuffer());
+      if (local.length !== bytes.length) return null;
+      for (let i = 0; i < bytes.length; i++) if (bytes[i] !== local[i]) return false;
+      at += bytes.length;
+    }
+    return !reader || (await inTime(reader.read())).done ? true : null;
+  } catch { return null; }
+  finally { void reader?.cancel().catch(() => {}); }
+}
+
 class Uploads {
   rows = $state<UploadRow[]>([]);
   /** What a screen reader hears: the last file that arrived, stopped or was there already. */
@@ -156,18 +181,38 @@ class Uploads {
     for (const file of files) {
       const same = (u: UploadRow) => u.take === take && u.name === file.name;
       const going = this.rows.find((u) => same(u) && isActive(u));
-      if (going && going.size === file.size) { going.again = true; this.said = `${file.name} is already here`; continue; }
+      delete this.here[`${take}/${file.name}`];
       this.rows = this.rows.filter((u) => !(same(u) && (u.state === 'failed' || u.state === 'cancelled' || u.state === 'done')));
       const id = this.next++;
-      this.rows.push({ id, take, name: file.name, size: file.size, sent: 0, state: 'waiting', rate: null, left: null, error: null, taken: false, again: false, checking: !going, listed: false });
+      const next: UploadRow = { id, take, name: file.name, size: file.size, sent: 0, state: 'waiting', rate: null, left: null, error: null, taken: false, again: false, checking: !going, listed: false };
+      if (going) {
+        const w = this.work.get(going.id)!;
+        const finish = (match: boolean | null) => {
+          if (w.stop.signal.aborted) return;
+          if (match && going.state !== 'failed') {
+            if (going.state === 'done') this.here[`${take}/${file.name}`] = true;
+            else going.again = true;
+            this.said = `${file.name} is already here`;
+            return;
+          }
+          this.refuse(next, match === null ? uncertain(file.name) : `Another ${file.name} is already on its way. Rename this one, then add it again.`);
+          this.rows.push(next);
+        };
+        if (going.size !== file.size) finish(false);
+        else void identical(file, w.file, w.stop.signal).then(finish);
+        continue;
+      }
+      this.rows.push(next);
       const row = this.rows.at(-1)!;
-      if (going) { this.refuse(row, `Another ${file.name} is already on its way. Rename this one, then add it again.`); continue; }
       this.work.set(id, { file, stop: new AbortController(), attempt: null, samples: [], calm: { step: null, at: 0, higher: null }, moved: 0, known: Promise.resolve() });
       added.push(row);
     }
     if (added.length) {
-      const looked = this.files(take).then((there) => added.forEach((u) => this.compare(u, there)), () => added.forEach((u) => (u.checking = false)));
-      for (const u of added) { const w = this.work.get(u.id); if (w) w.known = looked; }
+      const listed = this.files(take);
+      for (const u of added) {
+        const w = this.work.get(u.id)!;
+        w.known = listed.then((there) => this.compare(u, there), () => (u.checking = false));
+      }
       setTimeout(() => added.forEach((u) => (u.checking = false)), 1000); // a slow answer hides no row
     }
     this.watch();
@@ -225,7 +270,7 @@ class Uploads {
       try {
         // nothing is sent before the project was looked at: the file may be there, also from a try whose answer was lost
         const there = await this.files(u.take);
-        if (gone() || this.compare(u, there, w.attempt !== null)) return;
+        if (gone() || await this.compare(u, there, w.attempt !== null)) return;
         w.attempt = new AbortController();
         this.moving(u, w);
         await app.client.upload(u.take, w.file, (sent) => { if (gone()) return; if (u.state !== 'sending') this.moving(u, w); this.step(u, w, sent); }, w.attempt.signal, (sent) => { if (!gone()) this.pause(u, w, sent); });
@@ -236,7 +281,7 @@ class Uploads {
         const status = e instanceof ApiError ? e.status : -1;
         if (status === 409) { // it came in meanwhile, from another window
           const there = await this.files(u.take).catch(() => null);
-          if (gone() || (there && this.compare(u, there))) return;
+          if (gone() || (there && await this.compare(u, there))) return;
           return this.refuse(u, `Another ${u.name} is already on its way. Rename this one, then add it again.`);
         }
         if (![0, 416, 429, 503].includes(status)) return this.fail(u, uploadError(e, u.name));
@@ -266,12 +311,16 @@ class Uploads {
   }
 
   /** Look for the file among the project's: true when that settles it (it is here, or another one has its name). */
-  private compare(u: UploadRow, there: TakeFile[], mine = false): boolean {
-    u.checking = false;
-    if (!isActive(u)) return true;
+  private async compare(u: UploadRow, there: TakeFile[], mine = false): Promise<boolean> {
+    const w = this.work.get(u.id);
+    if (!w || !isActive(u)) return true;
     const f = there.find((x) => x.name === u.name);
-    if (!f) return false;
-    if (f.size !== u.size) this.refuse(u, `Another ${u.name} is already in this project. Rename this one, then add it again.`);
+    if (!f) { u.checking = false; return false; }
+    const same = f.size === u.size && await identical(w.file, app.client.source(u.take, u.name), w.stop.signal);
+    if (w.stop.signal.aborted) return true;
+    u.checking = false;
+    if (same === null) { w.stop.abort(); this.refuse(u, uncertain(u.name)); }
+    else if (!same) this.refuse(u, `Another ${u.name} is already in this project. Rename this one, then add it again.`);
     else if (mine) this.arrived(u); // its own last bytes, whose answer was lost
     else {
       this.here[`${u.take}/${u.name}`] = true;

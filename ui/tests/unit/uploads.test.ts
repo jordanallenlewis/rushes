@@ -35,6 +35,7 @@ afterEach(async () => {
   for (const u of uploads.rows) uploads.cancel(u.id);
   await vi.advanceTimersByTimeAsync(20_000);
   uploads.rows = [];
+  vi.unstubAllGlobals();
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
@@ -132,9 +133,10 @@ describe('uploads', () => {
   });
 
   it('is done when the file is there and only the last answer was lost', async () => {
-    uploads.add('Shoot', [big('big.mp4', MB)]);
+    vi.stubGlobal('fetch', async () => new Response('clip'));
+    uploads.add('Shoot', [new File(['clip'], 'big.mp4')]);
     await settle();
-    there = [here('big.mp4', MB)];
+    there = [here('big.mp4', 4)];
     sends[0].drop();
     await vi.advanceTimersByTimeAsync(2000);
     expect(row().state).toBe('done');
@@ -206,14 +208,15 @@ describe('uploads', () => {
   });
 
   it('sends the same file once: here already, or on its way', async () => {
-    there = [here('big.mp4', 57 * MB)];
-    uploads.add('Shoot', [big('big.mp4', 57 * MB)]);
+    vi.stubGlobal('fetch', async () => new Response('clip'));
+    there = [here('big.mp4', 4)];
+    uploads.add('Shoot', [new File(['clip'], 'big.mp4')]);
     await settle();
     expect(uploads.already('Shoot', 'big.mp4')).toBe(true);
     expect(uploads.of('Shoot')).toEqual([]);
-    uploads.add('Shoot', [big('new.mp4', MB)]);
+    uploads.add('Shoot', [new File(['clip'], 'new.mp4')]);
     await settle();
-    uploads.add('Shoot', [big('new.mp4', MB)]);
+    uploads.add('Shoot', [new File(['clip'], 'new.mp4')]);
     await settle();
     expect(uploads.of('Shoot').map((u) => [u.name, u.again])).toEqual([['new.mp4', true]]);
     expect(sends.map((s) => s.name)).toEqual(['new.mp4']);
@@ -241,4 +244,48 @@ describe('uploads', () => {
     sends[0].drop(507); await settle();
     expect(toast).toHaveBeenCalledWith('error', 'There is not enough space for big.mp4. Free some space on the disk, then try again.');
   });
+});
+
+it('distinguishes recordings with identical names, sizes and dates, even while sending', async () => {
+  for (let i = 0; i < 20; i++) {
+    const name = 'take' + i + '.avi';
+    const file = (body: string) => new File([body], name, { lastModified: 123 });
+    const body = 'a'.repeat(20);
+    const other = file(body.slice(0, i) + 'b' + body.slice(i + 1));
+    uploads.add('Shoot', [file(body)]);
+    await settle();
+    uploads.add('Shoot', [other]);
+    await settle();
+    expect(row(name)).toMatchObject({ state: 'failed', taken: true });
+    sends[i].done();
+    await settle();
+    vi.stubGlobal('fetch', async () => new Response(body));
+    uploads.add('Shoot', [other]);
+    await settle();
+    expect(uploads.already('Shoot', name)).toBe(false);
+    expect(row(name)).toMatchObject({ state: 'failed', taken: true });
+    uploads.add('Shoot', [file(body)]);
+    await settle();
+    expect(uploads.already('Shoot', name)).toBe(true);
+    expect(sends).toHaveLength(i + 1);
+  }
+});
+
+it('leaves both files alone when it cannot compare them', async () => {
+  there = [here('old.mp4', 4)];
+  vi.stubGlobal('fetch', async () => new Response(null, { status: 404 }));
+  uploads.add('Shoot', [new File(['clip'], 'old.mp4')]);
+  await settle();
+  expect(row('old.mp4').error).toContain('could not compare');
+  expect(sends).toHaveLength(0);
+  expect(uploads.already('Shoot', 'old.mp4')).toBe(false);
+});
+
+it('does not hold the queue when a comparison stops answering', async () => {
+  there = [here('old.mp4', 4)];
+  vi.stubGlobal('fetch', () => new Promise(() => {}));
+  uploads.add('Shoot', [new File(['clip'], 'old.mp4'), new File(['next'], 'new.mp4')]);
+  await vi.advanceTimersByTimeAsync(11_000);
+  expect(row('old.mp4').error).toContain('could not compare');
+  expect(sends.map((s) => s.name)).toEqual(['new.mp4']);
 });

@@ -27,7 +27,7 @@
       .filter((t) => !t.hidden)
       .map((t) => {
         const run = leadRun(t.runs as RunRow[]);
-        const state = projectState(t.videos.length, run, null, t.sources?.length);
+        const state = projectState(t.videos.length, run, null, t.sources?.length, shell.running.some((r) => r.run_id === run?.running && r.state === 'paused'));
         const profile = run?.profile ?? 'talking-head';
         const href = run ? `#/take/${encodeURIComponent(t.take)}/${encodeURIComponent(profile)}/${state.action.id === 'storyboard' ? 'storyboard' : run.running ? 'run' : state.action.id === 'review' || state.kind === 'done' ? 'review' : 'run'}` : app.caps.new_take ? `#/new/${encodeURIComponent(t.take)}` : `#/take/${encodeURIComponent(t.take)}/${profile}/run`;
         return { take: t.take, name: projectName(t.take, run).name, state: state.kind === 'empty' && uploads.progress(t.take) ? 'Sending footage' : state.label, standing: state.standing, href, at: (run && runTime(run)) || t.started_at || 0, live: !!run?.running };

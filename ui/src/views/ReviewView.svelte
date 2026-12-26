@@ -186,7 +186,7 @@
   const fromBefore = $derived(source === 'master' && s.applying?.stage === 'making');
   const activeBoxes = $derived(boxes.filter((b) => {
     if (source === 'live' && s.fb.votes[b.id]?.action === 'reject') return false;
-    if (source === 'master' && s.placeOf(b.id) === 'in') return false; // this video was made without it
+    if (source === 'master' && s.placeOf(b.id) === 'in' && s.applying?.rejects?.includes(b.id)) return false;
     const at = placeNow(b, s.changes);
     return arrange ? !!b.ar : t >= at.t0 && t < at.t1;
   }));
@@ -466,10 +466,10 @@
   }
   // #601: a note drawn on the paused frame. The drawing waits for the picture to stop; a note added with nothing
   // drawn points at the decision picked in the list (the keyboard way).
-  let marking = $state(untrack(() => !!readTyped(typedKey(s.take, s.profile, 'mark'))));
+  let marking = $state(untrack(() => !!readTyped(typedKey(s.project, s.profile, 'mark'))));
   type Drawn = Pick<NoteMark, 'shape' | 'x0' | 'y0' | 'x1' | 'y1'>;
   // what is drawn for a note that is not added yet is kept like its words
-  const drawnKey = untrack(() => typedKey(s.take, s.profile, 'mark'));
+  const drawnKey = untrack(() => typedKey(s.project, s.profile, 'mark'));
   const drawnBefore = readTyped<Drawn>(drawnKey);
   let markShape = $state<NoteShape>(drawnBefore?.shape ?? 'circle');
   let markDraft = $state<Drawn | null>(drawnBefore);
@@ -537,7 +537,6 @@
     const ids = s.waitingIds();
     const sending = { stage: 'sending' as const, count: pending, ids, before };
     const had = s.applying;
-    const making = () => s.apply({ ...sending, stage: 'making', ...(had?.stage === 'making' && activeId ? { count: had.count + sending.count, ids: [...had.ids, ...ids], before: had.before } : {}) });
     s.apply(sending);
     try {
       s.sent = s.changes;
@@ -545,30 +544,40 @@
       if (s.fb.dirty && !(await s.saveFeedback())) return;
       const during = app.caps.live_edit; // the server knows whether a run works right now; this page looks every few seconds
       const r = await app.client.applyFeedback(s.take, s.profile, during ? { during } : undefined);
-      if (during && r?.waiting !== undefined) {
+      if (!r) return;
+      const accepted = s.confirmed(ids, r);
+      const making = { ...sending, ...accepted, stage: 'making' as const };
+      if (during && r.waiting !== undefined) {
         // the run picks it up; the picture shows it already
-        if (r.waiting) { sent = as; making(); }
+        if (r.waiting) {
+          sent = as;
+          if (had?.stage === 'making' && activeId) {
+            making.ids = [...new Set([...had.ids, ...accepted.ids])];
+            making.count = making.ids.length;
+            making.rejects = [...(had.rejects ?? []), ...accepted.rejects];
+            making.before = had.before;
+          }
+          s.apply(making);
+        }
         else await s.written(r);
         const why = notApplied(r);
         if (why) app.toast('info', `Not applied: ${why}`);
         else if (!r.waiting) app.toast('ok', 'Nothing in the edit changes.');
         return void (await s.live.refresh());
       }
-      if (r?.conflicts?.length) app.toast('info', `${r.conflicts.length} decision(s) changed since you reviewed them; not applied: ${r.conflicts.map((c) => c.id).join(', ')}`);
-      const unmapped = r?.for_agent?.unmapped ?? [];
-      if (unmapped.length) app.toast('info', `Not applied: ${unmapped.map((u) => u.reason).join('; ')}`);
+      const refused = r.conflicts?.length || r.for_agent?.unmapped?.length;
+      if (refused) app.toast('info', 'Some changes could not be applied and are still waiting for review.');
       // what was applied leaves the pending list and the feedback file (a re-run renames the pieces it touched)
-      if (r) await s.written(r);
-      if (r?.applied?.length && app.caps.style) learnAsk++; // corrections repeated across takes: offer them as the style (#392)
+      await s.written(r);
+      if (r.applied?.length && app.caps.style) learnAsk++; // corrections repeated across takes: offer them as the style (#392)
       // re-run only when edits.json changed (a reject or a restore too, #454), with no --from: the cache re-runs every
       // stage that is out of date, also one an earlier Apply left behind; rerun_from only says where this one starts
-      if (r?.edits_changed) {
+      if (r.edits_changed) {
         await autonomy.ready(app.client);
         // as hands-on as every other build: the sign-off asks about what this one makes (#1076)
-        making();
-        try { await app.client.run(s.take, runRequestFor(s.profile, autonomy.level, app.caps.signoff)); } catch (e) { s.apply({ ...sending, stage: 'failed' }); throw e; }
-      } else if (r?.conflicts?.length || unmapped.length) app.toast('info', 'Nothing was applied, so nothing is made again.');
-      else app.toast('ok', 'The edit has this already, so nothing is made again.');
+        s.apply(making);
+        try { await app.client.run(s.take, runRequestFor(s.profile, autonomy.level, app.caps.signoff)); } catch (e) { s.apply({ ...making, stage: 'failed' }); throw e; }
+      } else if (!refused) app.toast('ok', 'The edit has this already, so nothing is made again.');
       await s.refreshRun();
       void s.edits.refresh();
     } catch (e) {
@@ -984,7 +993,7 @@
       </details>
     {/if}
     <div class="top">
-      <DecisionList unread={!!app.caps.feedback && s.fbAvailable === null && !s.fbFailed} {list} loading={!pack && !packError} placeOf={(id) => s.placeOf(id)} current={cur} fb={s.fb} bind:filter agent={joined} {worth} picture={pictureOf} onseek={pick} {onvote} />
+      <DecisionList unread={!app.known || (!!app.caps.feedback && s.fbAvailable !== true)} {list} loading={!pack && !packError} placeOf={(id) => s.placeOf(id)} current={cur} fb={s.fb} bind:filter agent={joined} {worth} picture={pictureOf} onseek={pick} {onvote} />
 
       <div class="viewer">
         <div class="stagewrap">

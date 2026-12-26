@@ -17,7 +17,7 @@
   const EDGE = 12;
   const USUAL = 130;
   /** What a card never lies on: every control, picture and player, and the parts that say what is happening. */
-  const HARD = 'button, a[href], input, select, textarea, summary, [role="tab"], [role="slider"], [role="switch"], [role="separator"], video, canvas, img, .stage, .frame, .tl, .ctrl, .transport, .status-strip, .run-line, .phone-bar, .select-bar, .statusbar, .pair, .conversation form';
+  const HARD = 'button, a[href], input, select, textarea, summary, [role="button"], [role="option"], [role="tab"], [role="slider"], [role="switch"], [role="separator"], video, canvas, img, .stage, .frame, .tl, .ctrl, .transport, .status-strip, .run-line, .phone-bar, .select-bar, .statusbar, .pair, .conversation form';
   /** The rows of a list, with the pictures in them: a card may lie on those when nothing else is free, never on their buttons. */
   const ROW = '.dec .body, .orow, .prow .pick, [role="option"]';
   /** What nobody reads or presses for a moment: the toolbar without its buttons. */
@@ -48,8 +48,8 @@
     }
     return box.right > box.left && box.bottom > box.top ? box : null;
   }
-  const boxes = (what: string, but = ''): Box[] => [...document.querySelectorAll(what)]
-    .filter((el) => !el.closest('.notices, [role="dialog"], [role="menu"], .skip') && !(but && el.closest(but)) && el.checkVisibility({ visibilityProperty: true })).map(seen).filter((b) => b !== null);
+  const boxes = (what: string): Box[] => [...document.querySelectorAll(what)]
+    .filter((el) => !el.closest('.notices, [role="dialog"], [role="menu"], .skip') && el.checkVisibility({ visibilityProperty: true })).map(seen).filter((b) => b !== null);
 
   let stands = false;
   /** How high each card is as a whole: one that is a line now says only the line's height. */
@@ -76,7 +76,7 @@
     // beside a right-hand pane there are two more: the free part of the pane, and next to it
     if (pane?.width) card.splice(0, 1, { ...wide, corner: true }, strip(pane.left + GAP, right), strip(Math.max(EDGE, pane.left - EDGE - 360), pane.left - EDGE), wide);
     // one line: in the free part of the toolbar, then at the edges of the page, narrower where it has to be
-    const hard = boxes(HARD, ROW);
+    const hard = boxes(HARD);
     const title = boxes(TITLE);
     const row = b?.height ? free(b, hard, line) : [];
     const narrow = shell.phone ? [280, 220] : [280];

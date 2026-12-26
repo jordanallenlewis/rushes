@@ -560,6 +560,7 @@ const kindOf = (name) => (/\.(wav|flac|m4a|mp3|aac|ogg|opus)$/i.test(name) ? 'au
 const created = new Map();
 const overlay = new Map();
 const adopted = new Set(); // folders that were there and that somebody chose with "Use it"
+const uploaded = new WeakMap(); // small whole files the studio can read back to compare
 const partials = new Map(); // take/file -> bytes of a resumable upload that have arrived
 const writing = new Set(); // take/file of the chunks that are arriving now
 // How fast an upload arrives, in bytes a second (0: at once): `--upload-rate 4000000`, or POST /__mock/upload {rate}.
@@ -581,7 +582,7 @@ async function arriving(req, got) {
   try {
     for await (const piece of req) {
       size += piece.length;
-      got?.(size);
+      got?.(size, piece);
       if (uploadRate) await new Promise((done) => setTimeout(done, (piece.length / uploadRate) * 1000));
     }
   } catch { return { size, whole: false }; }
@@ -660,6 +661,7 @@ route('PUT', '/api/takes/{take}/upload/{name}', async (req, res, p, url) => {
   const key = `${p.take}/${p.name}`;
   const range = req.headers['content-range'];
   let size = Number(req.headers['content-length'] ?? 0);
+  const pieces = !range && size <= 8 * 1024 * 1024 ? [] : null;
   if (range) {
     const match = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(range);
     if (!match) return fail(res, 400, 'serve upload', 'usage', 'bad range', 'send bytes first-last/total');
@@ -677,12 +679,13 @@ route('PUT', '/api/takes/{take}/upload/{name}', async (req, res, p, url) => {
     if (last + 1 < total) return send(res, 202, env('serve upload', { take: p.take, file: p.name, offset: last + 1, size: total }));
     size = total;
   } else {
-    const got = await arriving(req);
+    const got = await arriving(req, (_, piece) => pieces?.push(piece));
     if (!got.whole) return;
     size = got.size;
   }
   partials.delete(key); owners.delete(key);
   const file = { name: p.name, size, mtime: Date.now() / 1000, kind: kindOf(p.name) };
+  if (pieces) uploaded.set(file, Buffer.concat(pieces));
   if (created.has(p.take)) created.get(p.take).files.set(p.name, file); else overlay.set(p.take, [...(overlay.get(p.take) ?? []), file]);
   keepState(); send(res, 201, env('serve upload', { take: p.take, file: p.name, size }));
 });
@@ -742,6 +745,8 @@ route('GET', '/media/{take}/source/{name}/poster.jpg', (req, res, p) => {
 });
 route('GET', '/media/{take}/source/{name}', (req, res, p) => {
   if (!CAPS.source_media || !takeOk(res, p.take)) return;
+  const bytes = uploaded.get(filesOf(p.take).find((f) => f.name === p.name));
+  if (bytes) return res.end(bytes);
   const file = path.join(REPO, 'examples', 'sample-take', 'take.mp4');
   if (p.take !== 'sample-take' || p.name !== 'take.mp4' || !exists(file)) return fail(res, 404, 'serve media', 'usage', `no source ${p.name}`, 'use a source file from the take');
   sendFile(req, res, file, { 'Cache-Control': 'no-store' });
