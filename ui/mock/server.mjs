@@ -1206,7 +1206,26 @@ route('POST', '/api/takes/{take}/thread', async (req, res, { take }) => {
   const removal = input.id && /^remove (this|zoom at \d+:\d\d)$/.test(low);
   const field = caption ? 'captions.mode' : pick ? 'line 3' : removal ? input.id : low === 'no music' ? 'sound.music' : null;
   const value = caption ? caption[1] : pick ? pick[1] : 'removed';
-  if (input.mode === 'ask') reply.text = 'I used the recorded edit to check the timing.';
+  const asked = input.mode === 'ask' && /\bwhy\b/.test(low) && (() => {
+    const f = path.join(runDir(take, input.profile), 'work', 'draft', 'review.json');
+    return exists(f) ? readJson(f).removed.find(r => r.id === input.id) : null;
+  })();
+  const suggested = ['accept', 'leave'].includes(input.mode) ? messages.find(m => m.id === input.offer && m.offer?.state === 'open') : null;
+  if (['accept', 'leave'].includes(input.mode) && !suggested) return fail(res, 400, 'thread say', 'usage', 'This suggestion is no longer available.', 'Ask again.');
+  if (input.mode === 'leave') {
+    suggested.offer = { ...suggested.offer, state: 'left' };
+    return send(res, 200, env('thread say', { message: null, reply: suggested, rerun_from: null, next: null, run: null }));
+  }
+  if (asked) { // like serve: the recorded reason first, and the change that takes the cut back
+    const stays = asked.stays ? ` (what stays: “${asked.stays.text}” at 0:${String(Math.floor(asked.stays.out0)).padStart(2, '0')})` : '';
+    reply.text = `${asked.says}${stays}.`;
+    reply.offer = { say: `Put back “${asked.text}”`, state: 'open' };
+  } else if (input.mode === 'accept') {
+    suggested.offer = { ...suggested.offer, state: 'taken' };
+    message.text = suggested.offer.say;
+    undoEdits.set(key + '/' + reply.id, { field: 'offer', before: undefined });
+    Object.assign(reply, { status: 'applied', undoable: true, rerun_from: 'cut', text: `Changed: ${suggested.offer.say}.` });
+  } else if (input.mode === 'ask') reply.text = 'I used the recorded edit to check the timing.';
   else if (input.mode === 'undo') {
     const prior = messages.find(m => m.id === input.undo && m.undoable);
     const undo = undoEdits.get(key + '/' + input.undo);

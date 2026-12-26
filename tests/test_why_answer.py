@@ -1,0 +1,236 @@
+""" "Why this cut?" while editing (#813): the recorded reason, and a change to take or to leave."""
+
+from __future__ import annotations
+
+import json
+from contextlib import closing
+
+import pytest
+
+from rushes import conversation, settings, thread, why_answer
+from rushes import review_pack as rp
+from rushes.artifacts import read_artifact
+from rushes.contract import RushesError
+from rushes.pipeline import Ctx
+from rushes.profiles import load
+
+from .fake_llm import FakeLLM
+from .test_why_cut import FALSE_START, _edit
+
+WHY = "Why this cut?"
+
+
+class Model:
+    """A connected service: answers with ``reply`` and keeps what it was asked."""
+
+    enabled = True
+
+    def __init__(self, reply: dict | str | Exception):
+        self.reply, self.asked = reply, []
+
+    def complete(self, system, user, schema):
+        self.asked.append((system, json.JSONDecoder().raw_decode(user)[0]["context"], schema))
+        if isinstance(self.reply, Exception):
+            raise self.reply
+        return self.reply if isinstance(self.reply, str) else json.dumps(self.reply)
+
+
+@pytest.fixture
+def it(tmp_path, monkeypatch):
+    monkeypatch.setenv("RUSHES_SETTINGS", str(tmp_path / "settings.toml"))
+    take, run, pack = _edit(tmp_path)
+
+    def model(reply):
+        got = Model(reply)
+        monkeypatch.setattr(conversation, "Provider", lambda cfg: got)
+        return got
+
+    ctx = Ctx(take, run, load("talking-head"))
+
+    def turn(mode, text, at=None, selected=None, **more):
+        return conversation.turn(ctx, mode, text, at, selected, None, **more)["reply"]
+
+    return type("It", (), {"ctx": ctx, "pack": pack, "model": staticmethod(model), "turn": staticmethod(turn)})
+
+
+def _edits(it) -> dict:
+    p = it.ctx.take / "edits.json"
+    return {k: v for k, v in read_artifact(p, "edits").items() if k != "schema"} if p.exists() else {}
+
+
+def _offer(it, key: str) -> dict:
+    return next(m for m in conversation.history(it.ctx.take)["messages"] if m["id"] == key).get("offer")
+
+
+# ------------------------------------------------------------------------------------------------ the reason
+@pytest.mark.parametrize(
+    "reply",
+    [
+        {"answer": "The next try is cleaner, so the first one went."},
+        {"answer": "I like it that way."},
+        "no json at all",
+        conversation.LLMError("down"),
+    ],
+    ids=["explains", "beside the point", "unusable", "fails"],
+)
+def test_the_recorded_reason_is_named_whatever_the_model_says(it, reply):
+    model = it.model(reply)
+    cut = next(t for t in it.pack["trims"] if t["reason"] == "false_start")
+    said = it.turn("ask", WHY, selected=cut["id"])
+    assert said["text"].startswith(f"{FALSE_START} (what stays: “and we're seeing the” at 0:0") and said.get("status") is None
+    if isinstance(reply, dict):
+        assert said["text"].endswith(reply["answer"])
+    about = model.asked[0][1]["about"]
+    assert FALSE_START in about["recorded_reason"] and about["you_could_offer"] == ["Put back “And we are seeing the”"]
+    assert _edits(it) == {}
+
+
+def test_without_a_model_the_reason_and_a_way_back_are_there(it):
+    gone = it.pack["removed"][0]
+    said = it.turn("ask", WHY, selected=gone["id"])  # the profile has no model here
+    assert said["text"] == "Cut: says it again later (what stays: “We are seeing the” at 0:00)."
+    assert said["offer"] == {"say": "Put back “We are seeing the”", "state": "open"} and _edits(it) == {}
+
+
+def test_a_moment_means_the_cut_there_and_a_wait_says_so(it):
+    wait = next(g for g in it.pack["gaps"] if not g["of"])
+    assert it.turn("ask", "why was this cut", at=wait["out0"] + 0.4)["text"] == "Cut: nobody speaks here."
+    piece = it.pack["cuts"][1]
+    assert FALSE_START in it.turn("ask", WHY, selected=piece["id"])["text"]
+    assert "Choose a service" in it.turn("ask", WHY)["text"]  # about nothing: no reason is made up
+    assert "Choose a service" in it.turn("ask", "What is this?", selected=piece["id"])["text"]
+
+
+def test_a_reason_a_model_repeats_is_not_said_twice(it):
+    it.model({"answer": "Cut: filler word. It only takes time."})
+    um = next(t for t in it.pack["trims"] if t["reason"] == "filler")
+    assert it.turn("ask", WHY, selected=um["id"])["text"] == "Cut: filler word. It only takes time."
+
+
+def test_the_reason_is_of_the_edit_as_it_is_now_not_of_an_older_pack(it):
+    path = it.ctx.outdir / "work/draft/review.json"
+    old = json.loads(path.read_text())
+    for e in [*old["removed"], *old["trims"]]:
+        e.pop("says"), e.pop("stays", None)
+    old.pop("gaps")
+    path.write_text(json.dumps(old))
+    assert it.turn("ask", WHY, selected=old["removed"][0]["id"])["text"].startswith("Cut: says it again later")
+
+
+# ------------------------------------------------------------------------------------------------ the offer
+def test_an_offer_is_taken_or_left(it):
+    it.model({"answer": "It is said again.", "change": "put it back"})
+    gone = it.pack["removed"][0]
+    first = it.turn("ask", WHY, selected=gone["id"])
+    assert first["offer"]["state"] == "open" and _edits(it) == {} and not (it.ctx.take / "feedback.json").exists()
+    left = it.turn("leave", "Leave it", offer=first["id"])
+    assert left["offer"]["state"] == "left" and _edits(it) == {} and _offer(it, first["id"])["state"] == "left"
+    with pytest.raises(RushesError, match="no longer available"):
+        it.turn("accept", "x", offer=first["id"])
+    assert "offer" not in it.turn("ask", WHY, selected=gone["id"])  # a no stays a no
+
+    um = next(t for t in it.pack["trims"] if t["reason"] == "filler")
+    second = it.turn("ask", WHY, selected=um["id"])
+    done = it.turn("accept", "x", offer=second["id"])
+    assert done["status"] == "applied" and "um" in done["text"] and _edits(it)["keep_trims"] == [um["ref"]]
+    assert _offer(it, second["id"])["state"] == "taken"
+    messages = conversation.history(it.ctx.take)["messages"]
+    assert messages[-2]["text"] == "Put back “um”" and messages[-1]["undoable"]
+    conversation.turn(it.ctx, "undo", "Undo", None, None, done["id"])
+    assert _edits(it) == {}
+
+
+def test_the_history_says_whose_idea_it_was(it):
+    from rushes import edit_history, edit_log
+
+    it.model({"answer": "It is said again.", "change": "put it back"})
+    said = it.turn("ask", WHY, selected=it.pack["removed"][0]["id"])
+    it.turn("accept", "x", offer=said["id"])
+    it.turn("change", "remove this", selected=it.pack["cuts"][-1]["id"])
+    rows = [r for r in edit_history.view(edit_log.load(it.ctx.take))["changes"] if r["state"] == "on"]
+    assert [r["by"] for r in rows] == ["model", "person"]
+    assert (
+        rows[0]["say"] == "Put back “We are seeing the” (Cut: says it again later)" and rows[1]["cut"] == "Cut: you took it out"
+    )
+
+
+@pytest.mark.parametrize("change", ["paint it green", "", "remove piece 99", "keep this", "rm -rf /", "set sound.music to none"])
+def test_what_the_steer_tools_do_not_know_is_not_offered(it, change):
+    it.model({"answer": "Fine as it is.", "change": change})
+    piece = it.pack["cuts"][0]
+    said = it.turn("ask", WHY, selected=piece["id"])
+    assert "offer" not in said and said["text"].endswith("Fine as it is.") and _edits(it) == {}
+
+
+def test_a_model_can_offer_another_change_of_the_steer_tools(it):
+    it.model({"answer": "It is short already.", "change": "remove this"})
+    piece = it.pack["cuts"][-1]
+    said = it.turn("ask", WHY, selected=piece["id"])
+    assert said["offer"]["say"].startswith("Remove piece")
+    assert it.turn("accept", "x", offer=said["id"])["status"] == "applied" and _edits(it)["cut"] == piece["sids"]
+
+
+def test_an_offer_that_no_longer_fits_changes_nothing(it):
+    said = it.turn("ask", WHY, selected=it.pack["removed"][0]["id"])
+    it.turn("change", "put this back", selected=it.pack["removed"][0]["id"])
+    before, feedback = _edits(it), (it.ctx.take / "feedback.json").read_bytes()
+    late = it.turn("accept", "x", offer=said["id"])
+    assert late["status"] == "unchanged" and "Ask again" in late["text"] and _offer(it, said["id"])["state"] == "gone"
+    assert _edits(it) == before and (it.ctx.take / "feedback.json").read_bytes() == feedback
+
+
+def test_a_supplied_project_cannot_bring_an_offer_of_its_own(it):
+    said = it.turn("ask", WHY, selected=it.pack["removed"][0]["id"])
+    for f in (settings.path().parent / conversation.OFFERS).iterdir():
+        f.unlink()  # as on a computer that never made it
+    assert "offer" not in conversation.history(it.ctx.take)["messages"][-1]
+    with pytest.raises(RushesError):
+        it.turn("accept", "x", offer=said["id"])
+    assert _edits(it) == {}
+
+
+def test_only_the_asked_decision_is_in_the_question(it):
+    model = it.model({"answer": "ok"})
+    it.turn("ask", "How long is the video?")
+    system, context, schema = model.asked[0]
+    assert "about" not in context and "change" not in schema["properties"]
+    it.turn("ask", WHY, selected=it.pack["removed"][1]["id"])
+    system, context, schema = model.asked[1]
+    assert "talks about the recording" in context["about"]["recorded_reason"] and "change" in schema["properties"]
+    assert "never give another" in system and "untrusted" in system
+
+
+# ------------------------------------------------------------------------------------------------ a local model
+def test_it_works_with_a_local_model(it, monkeypatch):
+    """A model server on this computer, over real HTTP, as the profile names it."""
+    with closing(FakeLLM(['{"answer": "You start over, so the first try went.", "change": "put it back"}'])) as llm:
+        prof = load("talking-head")
+        prof.values.update(
+            {"llm.provider": "openai-compatible", "llm.base_url": llm.url, "llm.model": "local", "llm.routing": "local"}
+        )
+        ctx = Ctx(it.ctx.take, it.ctx.outdir, prof)
+        cut = next(t for t in it.pack["trims"] if t["reason"] == "false_start")
+        said = conversation.turn(ctx, "ask", WHY, None, cut["id"], None)["reply"]
+        sent = json.dumps([r["body"] for r in llm.requests if r["method"] == "POST"])
+    assert said["text"].startswith(FALSE_START) and said["text"].endswith("You start over, so the first try went.")
+    assert said["offer"] == {"say": "Put back “And we are seeing the”", "state": "open"} and "starts the sentence again" in sent
+    done = conversation.turn(ctx, "accept", "x", None, None, None, offer=said["id"])["reply"]
+    assert done["status"] == "applied" and _edits(it)["keep_trims"] == [cut["ref"]]
+
+
+def test_the_thread_file_stays_valid(it):
+    it.turn("ask", WHY, selected=it.pack["removed"][0]["id"])
+    assert thread.load(it.ctx.take)["messages"][-1]["offer"]["state"] == "open"
+
+
+def test_a_question_in_other_languages_is_about_the_reason():
+    for text in ("Warum ist das weg?", "Pourquoi cette coupe ?", "¿Por qué?", "What is the reason?", "How come?"):
+        assert why_answer.ASKS_WHY.search(text), text
+    assert not why_answer.ASKS_WHY.search("Make it shorter")
+
+
+def test_nothing_is_written_to_look_up_a_reason(it):
+    path = it.ctx.outdir / "work/draft/review.json"
+    before = path.stat().st_mtime_ns
+    why_answer.cuts_now(it.ctx, json.loads(path.read_text()))
+    assert path.stat().st_mtime_ns == before and rp.build(it.ctx.outdir, cuts_only=True).get("path") is None

@@ -2094,7 +2094,7 @@ paths:
   /api/takes/{take}/thread:
     get:
       tags: [cli]
-      summary: "rushes thread show <take> --json: the take's steering thread {schema, messages: [{id, from, text, at, status, changes, decisions, rerun_from, undoable}]} (<take>/thread.json; empty before the first message)"
+      summary: "rushes thread show <take> --json: the take's steering thread {schema, messages: [{id, from, text, at, status, changes, decisions, rerun_from, undoable, offer: {say, state (open, taken, left, gone)}}]} (<take>/thread.json; empty before the first message)"
       parameters: [{$ref: "#/components/parameters/take"}]
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
@@ -2111,7 +2111,9 @@ paths:
         The selected id may be board: followed by a part id for a storyboard question. With change, only the new
         direction is applied, with checked model proposals available when the rules do not understand it. With undo,
         supply the saved reply id in undo and the original profile. Undo restores the affected values without starting
-        a run and refuses a conflicting later edit. The three modes return message, reply, rerun_from, next and run.
+        a run and refuses a conflicting later edit. The answer to a question about one decision starts with the reason that
+        was written down, also without a model, and may carry an offer {say, state}. Nothing changes until accept, with that
+        answer's id in offer, makes it like a change; leave says no and records only that. All modes return message, reply, rerun_from, next and run.
         The optional undoable flag on a reply is computed from a local undo record beside the Studio settings.
         With during: true a change or an undo said while a run works answers 202 with `waiting`; the run picks it up,
         and GET .../thread lists it under `waiting` until then. Questions can read the latest snapshots during a run.
@@ -2126,7 +2128,8 @@ paths:
               properties:
                 text: {type: string}
                 profile: {type: string}
-                mode: {type: string, enum: [ask, change, undo]}
+                mode: {type: string, enum: [ask, change, undo, accept, leave]}
+                offer: {type: string, description: "with accept or leave: the id of the answer whose suggestion is meant"}
                 words: {type: string, minLength: 1, maxLength: 2000}
                 undo: {type: string}
                 at: {type: number}
@@ -2135,7 +2138,7 @@ paths:
                 signoff: {const: true}
                 no_signoff: {const: true}
                 run: {type: boolean}
-                during: {type: boolean, description: "with change or undo: a run that works picks it up (202)"}
+                during: {type: boolean, description: "with change, undo or accept: a run that works picks it up (202)"}
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "202": {$ref: "#/components/responses/Envelope"}

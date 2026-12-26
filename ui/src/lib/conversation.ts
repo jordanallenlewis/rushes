@@ -10,7 +10,7 @@ import type { Decided, Uncertain } from './agentModel';
 
 export interface Point { at: number; label?: string; id?: string; part?: string }
 export interface Pending {
-  text: string; words?: string; point: Point | null; mode: 'ask' | 'change' | 'undo'; undo?: string; cancel?: () => void;
+  text: string; words?: string; point: Point | null; mode: 'ask' | 'change' | 'undo' | 'accept' | 'leave'; undo?: string; /** the answer whose suggestion is taken or left */ offer?: string; cancel?: () => void;
   /** the question this answers, so it is not asked again while the answer waits */
   about?: string;
   /** set when it goes out: how many messages the conversation had then */
@@ -113,7 +113,7 @@ export function nextTurn(queue: Pending[], active: boolean, sending: boolean, du
   if (sending) return undefined;
   const open = queue.filter(turn => !turn.held && !turn.why);
   if (!active) return open[0];
-  return open.find(turn => turn.mode === 'ask' || (during && !turn.point?.part));
+  return open.find(turn => turn.mode === 'ask' || turn.mode === 'leave' || (during && !turn.point?.part));
 }
 
 /** What one message box does with a message: answer it, make the change, or (a request phrased as a question, "could you
@@ -369,7 +369,7 @@ const waitingKey = (take: string, profile: string) => `rushes.waiting.${take}/${
 export function readWaiting(take: string, profile: string): Waiting {
   try {
     const saved = JSON.parse(sessionStorage.getItem(waitingKey(take, profile)) ?? 'null') as Partial<Waiting> | null;
-    const queue = Array.isArray(saved?.queue) ? saved.queue.filter(q => typeof q?.text === 'string' && ['ask', 'change', 'undo'].includes(q.mode)) : [];
+    const queue = Array.isArray(saved?.queue) ? saved.queue.filter(q => typeof q?.text === 'string' && ['ask', 'change', 'undo', 'accept', 'leave'].includes(q.mode)) : [];
     return { queue, undecided: typeof saved?.undecided?.text === 'string' ? saved.undecided : null };
   } catch {
     return { queue: [], undecided: null };
@@ -386,6 +386,7 @@ export function keepWaiting(take: string, profile: string, { queue, undecided }:
 /** Whether a message that was on its way when the page closed is in the conversation now. */
 export function arrived(turn: Pending, messages: ThreadMessage[]): boolean {
   if (turn.sent === undefined) return false;
+  if (turn.offer) return messages.some(m => m.id === turn.offer && m.offer?.state !== 'open');
   if (turn.undo) return messages.some(m => m.id === turn.undo && !m.undoable);
   return messages.slice(turn.sent).some(m => m.from === 'you' && m.text.trim() === (turn.words ?? turn.text).trim());
 }

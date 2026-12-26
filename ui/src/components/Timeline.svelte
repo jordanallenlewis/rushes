@@ -661,6 +661,8 @@
   .src .blocks { pointer-events: auto; }
   .blk span { position: absolute; left: 3px; bottom: 1px; color: var(--c-muted); font-size: var(--fs-micro); line-height: var(--lh-micro); white-space: nowrap; opacity: 0; transition: opacity var(--m-panel) var(--ease); }
   .src .blk span { opacity: 1; }
+  .blk.gone { container-type: inline-size; }
+  @container (max-width: 4.5rem) { .blk span { display: none; } }  /* a few letters say nothing: a press does */
   .why { position: fixed; z-index: 60; display: grid; gap: var(--s-3); justify-items: start; width: max-content; max-width: min(320px, calc(100vw - 16px)); padding: var(--s-4) var(--s-5); transform: translateX(-50%); border: 1px solid var(--c-line-strong); border-radius: var(--r-sm); background: var(--c-surface); font-size: var(--fs-sm); line-height: var(--lh-sm); }
   .why p { margin: 0; }
   .why .num, .why .said { color: var(--c-muted); }

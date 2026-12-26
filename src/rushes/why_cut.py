@@ -90,7 +90,7 @@ WAS: dict[str, str] = {
 }
 _RANK = {code: n for n, code in enumerate(CUT)}
 _KIND = {**{says: code for code, says in reversed(CUT.items())}, **WAS}
-_INTERNAL = re.compile(r"^not wholly inside|[A-Za-z0-9]_[A-Za-z0-9]|\w\.(?:json|toml|py)\b")
+INTERNAL = re.compile(r"^not wholly inside|[A-Za-z0-9]_[A-Za-z0-9]|\w\.(?:json|toml|py)\b")
 
 
 def kind(reason: str) -> str:
@@ -105,7 +105,7 @@ def clause(reason: str, words: int = 1) -> str:
     if code in CUT:
         return MANY.get(code, CUT[code]) if words > 1 else CUT[code]
     # words somebody wrote stand as they are; a word of the program that has no sentence is not shown
-    plain = " " in code and not _INTERNAL.search(code)
+    plain = " " in code and not INTERNAL.search(code)
     return code.rstrip(" .") if plain else CUT["unknown"]
 
 

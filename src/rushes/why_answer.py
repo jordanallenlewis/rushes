@@ -1,0 +1,135 @@
+"""The answer to "why this cut?" (#813): what was written down when the decision was made, and one change to offer.
+
+``about`` finds the decision a question is about, its recorded reason in the words every place shows (``rushes.why_cut``)
+and the change that takes it back. The conversation (``rushes.conversation``) puts that reason first in its answer whatever a
+language model says, so an answer never invents one, and works without a model. ``offer`` turns the words a model would offer
+into a change of the edit by the grammar of the steer tools (``rushes.directions``) and tries it without writing: what would
+change nothing, or does not fit the edit, is never offered.
+
+Invariants:
+- The recorded reason is in the answer whatever the model says. Test: tests/test_why_answer.py::test_the_recorded_reason_is_named_whatever_the_model_says
+- An offer changes nothing until it is taken. Test: tests/test_why_answer.py::test_an_offer_is_taken_or_left
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+from typing import Any, NamedTuple
+
+from . import directions, feedback, review_pack, thread, why_cut
+
+ASKS_WHY = re.compile(
+    r"\b(?:why|reasons?|how come|what for|warum|wieso|weshalb|pourquoi|por qu[eé]|perch[eé]|waarom|dlaczego|varf[öo]r)\b", re.I
+)
+NEAR_S = 1.0  # a moment this close to a join is about that join
+CUTS = ("cuts", "removed", "trims", "gaps")
+_BACK = re.compile(r"\b(?:put|bring|restore|keep|undo)\b", re.I)
+
+
+class About(NamedTuple):
+    id: str | None  # the decision; None for a wait between two parts
+    what: str
+    reason: str  # what was written down, whole sentences; empty when nothing was
+    offer: list[dict]  # the change that takes the cut back, as ``directions.parse`` returns it; empty when there is none
+
+
+def cuts_now(ctx: Any, pack: dict) -> dict:
+    """``pack`` with what is cut in the edit as it is now, and why. Nothing is written."""
+    if not (Path(ctx.outdir) / "work/edl.json").is_file():
+        return pack
+    now = review_pack.build(ctx.outdir, take=ctx.take, cuts_only=True)
+    return {**pack, **{k: now[k] for k in CUTS if k in now}}
+
+
+def _said(entry: dict) -> str:
+    return why_cut.line(entry) + "."
+
+
+def _words(pack: dict, trim: dict) -> list[dict]:
+    """The change that puts the words of a trim back, or takes them out when they stayed."""
+    cut = trim["action"] == "cut"
+    for piece in pack.get("cuts") or []:
+        if piece.get("cold_open"):
+            continue
+        there = [w for w in piece.get("words") or []]
+        if cut:
+            refs = [w["ref"] for w in there if w.get("trim") == trim["ref"]]
+        else:
+            mid = lambda w: (w["src0"] + w["src1"]) / 2  # noqa: E731
+            refs = [w["ref"] for w in there if not w.get("out") and trim["src0"] <= mid(w) <= trim["src1"]]
+        if refs:
+            entry = {"id": piece["id"], "rev": piece["rev"], "action": "change", "words": {"back" if cut else "out": refs}}
+            say = f"{'Put back' if cut else 'Take out'} “{trim['text']}”"
+            return [{"decision": entry, "say": say, "stage": "cut", "t": float(piece["out0"])}]
+    return []
+
+
+def about(pack: dict, at: float | None, selected: str | None) -> About | None:
+    """What a question means: the ``selected`` decision, else the cut nearest to ``at`` (output seconds)."""
+    gaps = pack.get("gaps") or []
+    if selected:
+        for sec in feedback.KINDS:
+            e = next((x for x in pack.get(sec) or [] if x["id"] == selected), None)
+            if e is None:
+                continue
+            if sec == "removed":
+                got = directions.parse("put this back", pack, selected=selected)
+                return About(selected, directions.name(sec, e), _said(e), got["changes"])
+            if sec == "trims":
+                return About(selected, f"“{e['text']}”", _said(e), _words(pack, e))
+            if sec == "cuts":
+                before = next(
+                    (g for g in gaps if g["rush"] == e["rush"] and abs(g["src1"] - e["src0"]) < review_pack.GAP_S), None
+                )
+                after = next((g for g in gaps if g["rush"] == e["rush"] and abs(g["src0"] - e["src1"]) < review_pack.GAP_S), None)
+                said = [f"{where}: {_said(g)}" for where, g in (("Before this part", before), ("After it", after)) if g]
+                own = [f"{e['reason']}."] if e.get("reason") else []
+                return About(selected, directions.name(sec, e), " ".join([*own, *said]), [])
+            reason = str(e.get("reason") or "").strip().rstrip(".")
+            shown = f"{reason[0].upper()}{reason[1:]}." if " " in reason and not why_cut.INTERNAL.search(reason) else ""
+            return About(selected, directions.name(sec, e), shown, [])
+        return None
+    if at is None:
+        return None
+    near = min(gaps, key=lambda g: abs(g["out0"] - at), default=None)
+    if near is None or abs(near["out0"] - at) > NEAR_S:
+        return None
+    back = [x for i in near["of"] for x in _back(pack, i)]
+    return About(near["of"][0] if len(near["of"]) == 1 else None, "the cut here", _said(near), back)
+
+
+def _back(pack: dict, key: str) -> list[dict]:
+    if key.startswith("removed:"):
+        return directions.parse("put this back", pack, selected=key)["changes"]
+    return next((_words(pack, t) for t in pack.get("trims") or [] if t["id"] == key), [])
+
+
+def answer(found: About | None, text: str, said: str | None) -> str:
+    """The recorded reason first, then what a model ``said`` about it; without a repeat."""
+    reason = found.reason if found and ASKS_WHY.search(text) else ""
+    said = (said or "").strip()
+    bare = lambda s: re.sub(r"\W+", " ", s).casefold().strip()  # noqa: E731
+    if not reason or bare(reason) in bare(said):
+        return said
+    if bare(said) in bare(reason):
+        return reason
+    return f"{reason} {said}"
+
+
+def offer(ctx: Any, found: About, words: str | None, pack: dict, at: float | None, selected: str | None) -> list[dict]:
+    """The changes to offer: what ``words`` (a model's) ask for, or without them the one that takes the cut back. Empty when
+    they are not understood or would change nothing."""
+    changes = found.offer
+    if words is not None and not (found.offer and _BACK.search(words)):
+        scene = lambda moves_camera: directions.caption_scene(ctx, moves_camera=moves_camera)  # noqa: E731
+        read = directions.parse(words, pack, at=at, selected=selected, scene=scene)
+        changes = read["changes"] if read["understood"] else []
+    if not changes:
+        return []
+    index = feedback._index(pack)
+    if any(feedback.check_entry(c["decision"], index) for c in changes if "decision" in c):
+        return []
+    direction = thread._merge({}, {"changes": changes}, None)
+    tried = feedback.apply_to_run(ctx, ctx.profile, dry_run=True, peek=True, direction=direction)
+    return changes if tried["edits_changed"] and not tried["conflicts"] else []

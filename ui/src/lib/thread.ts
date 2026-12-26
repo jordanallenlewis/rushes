@@ -6,8 +6,10 @@ import { stepInSentence } from './stepNames';
 import type { RunRequest, ThreadMessage } from './types';
 
 export interface ThreadSay {
-  mode?: 'ask' | 'change' | 'undo';
+  mode?: 'ask' | 'change' | 'undo' | 'accept' | 'leave';
   undo?: string;
+  /** With accept or leave: the answer whose suggestion is meant. */
+  offer?: string;
   words?: string;
   profile: string;
   text: string;
@@ -43,7 +45,7 @@ export function statusWord(m: ThreadMessage): string {
 }
 
 /** Messages after a new pair, without a duplicate when the list was reloaded meanwhile. */
-export function appendPair(list: ThreadMessage[], mine: ThreadMessage, reply: ThreadMessage): ThreadMessage[] {
+export function appendPair(list: ThreadMessage[], mine: ThreadMessage | null, reply: ThreadMessage): ThreadMessage[] {
   const seen = new Set(list.map((m) => m.id));
-  return [...list, ...[mine, reply].filter((m) => !seen.has(m.id))];
+  return [...list.map((m) => (m.id === reply.id ? reply : m)), ...[mine, reply].flatMap((m) => (m && !seen.has(m.id) ? [m] : []))];
 }

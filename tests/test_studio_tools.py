@@ -214,7 +214,8 @@ def test_every_choice_of_an_action_is_one_of_the_tools():
     run = body("/api/takes/{take}/run")
     assert set(run["tier"]["enum"]) == set(schemas["rushes_run"]["tier"]["enum"])
     assert run["storyboard"]["enum"] == ["ask", "auto"]  # hands_on is ask; an agent never asks for auto
-    assert set(body("/api/takes/{take}/thread")["mode"]["enum"]) == {"ask", "change", "undo"}  # FIELDS says who does which
+    # FIELDS says who does which: accept and leave answer a suggestion that the conversation made to the person
+    assert set(body("/api/takes/{take}/thread")["mode"]["enum"]) == {"ask", "change", "undo", "accept", "leave"}
     assert set(body("/api/takes/{take}/feedback/apply")["action"]["enum"]) == {"apply", "undo"}
     verdicts = json.loads((SCHEMA_DIR / "feedback.json").read_text(encoding="utf-8"))
     one = verdicts["properties"]["decisions"]["items"]["properties"]["action"]["enum"]

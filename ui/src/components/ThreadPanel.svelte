@@ -220,6 +220,11 @@
     else queue.push({ text: clean, point: reference(mode, point), mode });
     if (s && !(s.review && point?.id)) s.point = null;
   }
+  const ends = (t: string) => t[0].toLowerCase() + t.slice(1) + (/[.!?]”?$/.test(t) ? '' : '.');
+  /** The person takes or leaves the change an answer offers. */
+  function suggest(m: ThreadMessage, mode: 'accept' | 'leave') {
+    if (m.offer) queue.push({ mode, offer: m.id, text: mode === 'accept' ? m.offer.say : 'Leave it', point: null });
+  }
   function decide(mode: 'ask' | 'change') {
     if (!undecided) return;
     queue.push({ text: undecided.text, point: reference(mode, undecided.point), mode });
@@ -271,18 +276,25 @@
           }
         }
       }
+      if (turn.mode === 'accept' && !confirmed && seconds >= 60 && s && !active) {
+        understood = '';
+        unsure = false;
+        minutes = Math.ceil(seconds / 60);
+        return;
+      }
       turn.sent = messages.length;
-      const said = await app.client.say(take, { ...body, mode: turn.mode, undo: turn.undo, words: turn.words, ...(during && active && turn.mode !== 'ask' ? { during } : {}) });
+      const said = await app.client.say(take, { ...body, mode: turn.mode, undo: turn.undo, offer: turn.offer, words: turn.words, ...(during && active && turn.mode !== 'ask' && turn.mode !== 'leave' ? { during } : {}) });
       if (said.waiting) {
         turn.held = said.waiting.id;
         void s?.live.refresh();
         return;
       }
       messages = appendPair(messages, said.message, said.reply);
+      if (turn.offer) messages = messages.map(m => m.id === turn.offer && m.offer?.state === 'open' ? { ...m, offer: { ...m.offer, state: said.reply.status === 'applied' ? 'taken' : 'gone' } } : m);
       if (turn.undo) messages = messages.map(m => m.id === turn.undo ? { ...m, undoable: false } : m);
       done(turn);
       if (said.run) await onrun?.();
-      if (turn.mode !== 'ask') await s?.loadFeedback(turn.point?.id);
+      if (turn.mode !== 'ask' && turn.mode !== 'leave') await s?.loadFeedback(turn.point?.id);
     } catch {
       if (!queue.includes(turn)) {
         app.toast('info', 'Message delivered. Reload to see the latest edit.');
@@ -321,6 +333,19 @@
           <div class="msg enter" class:you={m.from === 'you'} data-testid="thread-message">
             <p>{#if m.from === 'you'}{m.text}{:else if timed}{@render timed(plain(m.text))}{:else}{plain(m.text)}{/if}</p>
             {#if m.status === 'noted'}<small>Not applied · kept as a note</small>{/if}
+            {#if m.offer}
+              {@const offer = m.offer}
+              <div class="offer" data-testid="thread-offer">
+                <p>{offer.state === 'open' ? `I can change it: ${ends(offer.say)}` : offer.state === 'taken' ? `Done: ${ends(offer.say)}` : offer.state === 'left' ? 'Left as it is.' : 'The edit has changed since.'}</p>
+                {#if offer.state === 'open' && !readOnly}
+                  {@const sent = queue.some(q => q.offer === m.id)}
+                  <div class="acts">
+                    <button class="btn sm" disabled={sent} aria-label="Do it: {offer.say}" onclick={() => suggest(m, 'accept')}>Do it</button>
+                    <button class="btn sm ghost" disabled={sent} aria-label="Leave it: {offer.say}" onclick={() => suggest(m, 'leave')}>Leave it</button>
+                  </div>
+                {/if}
+              </div>
+            {/if}
             {#if (m.undoable && !readOnly) || m.status || (m.from !== 'you' && plain(m.text) !== m.text)}
               <div class="acts">
                 {#if m.undoable && !readOnly}

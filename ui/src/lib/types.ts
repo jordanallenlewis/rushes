@@ -831,6 +831,8 @@ export interface DirectionAnswer {
 /** One message of a take's steering thread (`<take>/thread.json`, #40). */
 export interface ThreadMessage {
   undoable?: boolean;
+  /** A change the answer offers; nothing changes before the person takes it. */
+  offer?: { say: string; state: 'open' | 'taken' | 'left' | 'gone' };
   id: string;
   from: 'you' | 'rushes';
   text: string;
@@ -848,7 +850,8 @@ export interface ThreadMessage {
 export interface Thread { messages: ThreadMessage[]; waiting?: { id: string; state: string }[] }
 /** POST /api/takes/{take}/thread: the message, the answer and the run it started (null: nothing to re-run). */
 export interface ThreadSaid {
-  message: ThreadMessage;
+  /** null when a suggestion was left: only its answer changed. */
+  message: ThreadMessage | null;
   reply: ThreadMessage;
   /** Said while a run works: the run picks it up, and the message and its answer come then. */
   waiting?: { id: string } | null;

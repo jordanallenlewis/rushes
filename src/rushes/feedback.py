@@ -1385,7 +1385,8 @@ def apply_to_run(
     if decisions is not None or direction is not None:
         _check("feedback", doc, "feedback.json")
         # a scoped call applies what the co-pilot or its critic suggested: the model's, whoever pressed Apply
-        by = dict.fromkeys(_entry_keys(doc), origin.AGENT if origin.guarded() else origin.MODEL)
+        # and a direction is of whoever said it, or of the model that read something into it (``origin.acting``)
+        by = dict.fromkeys(_entry_keys(doc), origin.MODEL if direction is None and not origin.guarded() else origin.at_page())
     else:
         by = authors(take)
     agent = os.environ.get("RUSHES_AGENT_GUARD") == "1"

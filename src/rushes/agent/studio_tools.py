@@ -669,6 +669,7 @@ FIELDS: dict[str, dict[str, str]] = {
     "POST /api/takes/{take}/thread": {
         "text": "rushes_say:text", "at": "rushes_say:at", "id": "rushes_say:id", "undo": "rushes_edits:what",
         "words": "rushes_feedback:decisions", "mode": "the agent answers questions about the edit itself, from the review pack",
+        "offer": "a suggestion to the person; an agent asks for its own change",
         "propose": _ASKS_ITSELF, "signoff": "rushes_run:hands_on", "no_signoff": "nothing an agent does goes round a sign-off",
         "run": "the agent starts the run that makes the change", "during": _ONE_AT_A_TIME,
     },

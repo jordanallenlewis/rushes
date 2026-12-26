@@ -69,6 +69,16 @@
             ],
             "description": "applied: edits.json changed; noted: kept as a note for whoever drives Rushes; unchanged: understood, but the edit already was so"
           },
+          "offer": {
+            "type": "object",
+            "description": "a change the answer to a question offers; the person takes it or leaves it, and nothing is changed before",
+            "required": ["say", "state"],
+            "properties": {
+              "say": {"type": "string", "minLength": 1, "description": "the change in plain words"},
+              "state": {"enum": ["open", "taken", "left", "gone"], "description": "gone: the edit had changed when it was taken, so it was not made"}
+            },
+            "additionalProperties": false
+          },
           "changes": {
             "type": "array",
             "items": {

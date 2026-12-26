@@ -36,6 +36,16 @@ your first message. An open question leaves the box free for ordinary conversati
 Each model request includes the editing skills, your profile rules and your earlier choices. Only older
 messages drop out as the conversation grows. Answers can quote footage and earlier replies. For a change,
 the model gets only your side of the conversation and decision references, actions and values you chose.
+
+### Why this cut?
+
+Select a cut in Review, or move the playhead to one, and ask “Why this cut?”. The answer starts with the reason that was
+written down when the cut was made, in the same sentence Review shows, and names the words that stayed. A connected service or a
+model on your computer adds an explanation; it cannot change the reason. Without a model you get the reason alone.
+
+The answer can offer one change, such as putting the words back. **Do it** makes the change like any other, with **Undo**.
+**Leave it** keeps the edit as it is, and the same change is not offered again. Nothing changes before you choose.
+
 If the essentials cannot fit, the question stays in the thread or the change request is saved as a note.
 The video stays as it was.
 

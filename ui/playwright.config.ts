@@ -21,7 +21,7 @@ export default defineConfig<MockOptions>({
   projects: real
     ? [{ name: 'real', testMatch: /real\.spec\.ts/, use: { baseURL: real } }]
     : [
-        { name: 'mock', testIgnore: /(soon|real|run-failed|run-hold|run-states|home\.empty|new-project\.no-capability|projects|setup|review|facelift|hardware-settings|profiles|styles|account|storyboard-player|storyboard|keep-style|usage-reports|first-look|calm|edit-history|five-pages|first-picture|notices|imports)\.spec\.ts/, use: { mock: STUDIO } },
+        { name: 'mock', testIgnore: /(soon|real|run-failed|run-hold|run-states|home\.empty|new-project\.no-capability|projects|setup|review|facelift|hardware-settings|profiles|styles|account|storyboard-player|storyboard|keep-style|usage-reports|first-look|calm|edit-history|five-pages|first-picture|notices|imports|why-cut)\.spec\.ts/, use: { mock: STUDIO } },
         // it reads the recorded run and its decisions from start to end: a run another file starts would change both.
         // Its colour check reads screenshot pixels: text is drawn in greyscale, since subpixel (LCD) text, which
         // fontconfig turns on for some machines (GitHub's Ubuntu runners), gives every glyph blue and red edges.
@@ -37,7 +37,7 @@ export default defineConfig<MockOptions>({
         { name: 'projects', testMatch: /projects\.spec\.ts/, use: { mock: [] } },
         // Apply is refused while a run holds the take: a run another file starts on the shared mock would refuse it.
         // first-look and calm look at finished and empty pages, which such a run would change too.
-        { name: 'review', testMatch: /(?<![\w.-])(review|first-look|first-picture|calm|five-pages)\.spec\.ts/, use: { mock: STUDIO } },
+        { name: 'review', testMatch: /(?<![\w.-])(review|first-look|first-picture|calm|five-pages|why-cut)\.spec\.ts/, use: { mock: STUDIO } },
         // the first run changes the hardware and AI choice, which other files read
         { name: 'setup', testMatch: /setup\.spec\.ts/, use: { mock: ['--empty'] } },
         // the Hardware screen drops the worker and turns devices off, and the settings turn AI off

@@ -87,7 +87,7 @@
         <li class="dec" class:current={d.id === currentId} data-id={d.id} data-state={state} aria-current={d.id === currentId ? 'true' : undefined} animate:flip={{ duration: reducedMotion() ? 0 : 200 }}>
           {#if still}<img class="still" src={still} alt="" loading="lazy" />{/if}
           <!-- Space plays (a key of the view): it must not also press the row -->
-          <button class="body" title={d.says ? `${d.text}\n${d.says}` : d.text} onclick={() => onseek(d)} onkeyup={(e) => { if (e.key === ' ') e.preventDefault(); }}>
+          <button class="body" class:told={!!d.says} title={d.says ? `${d.text}\n${d.says}` : d.text} onclick={() => onseek(d)} onkeyup={(e) => { if (e.key === ' ') e.preventDefault(); }}>
             <span class="top">
               <span class="kind">{d.label}</span>
               <span class="tc mono num">{fmtTime(d.t0)}</span>
@@ -132,6 +132,7 @@
   .dec.current { background: var(--c-hover); }
   .body { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: var(--s-1); padding: 0 var(--s-5) 0 var(--s-6); border: 0; background: none; color: inherit; text-align: left; }
   .body:focus-visible { outline-offset: -2px; }
+  .body.told { padding-block: var(--s-3); }
   .still { flex: none; align-self: center; width: 64px; height: 36px; margin-left: var(--s-6); border-radius: var(--r-xs); background: var(--c-raised); object-fit: cover; }
   .still + .body { padding-left: var(--s-4); }
   .top { display: flex; align-items: center; gap: var(--s-3); min-width: 0; color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); white-space: nowrap; }

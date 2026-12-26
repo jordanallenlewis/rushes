@@ -27,7 +27,7 @@ def test_answer_never_edits(ctx, monkeypatch):
 
     monkeypatch.setattr(conversation, "Provider", lambda cfg: Service())
     reply = conversation.turn(ctx, "ask", "Why this cut?", 1, None, None)
-    assert reply["reply"]["text"] == "remove this"
+    assert reply["reply"]["text"] == "Cut: says it again later. remove this"  # the recorded reason first (#813)
     assert not (ctx.take / "feedback.json").exists()
     assert not (ctx.take / "edits.json").exists()
 
