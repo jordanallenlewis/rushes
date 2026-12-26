@@ -7,6 +7,7 @@ LUT (ffmpeg lut3d) and an eq grade. The heavy per-frame work once reserved as ``
 Invariants:
 - Never measure the screen as a camera when a separate camera is configured. Test: tests/test_exposure.py::test_screen_led_main_role_is_never_measured_as_camera
 - Keep the take-wide automatic exposure filter for steady lighting. Test: tests/test_exposure_match.py::test_picture_uses_proxy_and_preserves_steady_filter
+- A whole-take lift cannot override a decision to protect the face or shirt. Test: tests/test_light_match.py::test_a_room_gain_that_would_clip_red_on_the_face_leaves_the_take_alone
 """
 
 from __future__ import annotations
@@ -87,7 +88,8 @@ def _say_steps(ctx: Ctx, steps: list[dict], fps: float) -> None:
     longest = sorted(steps, key=lambda s: s["src0"] - s["src1"])[:STEPS_SAID]
     for step in sorted(longest, key=lambda s: s["src0"]):
         more = len(steps) - len(longest) if step is longest[0] else 0
-        message = f"{step_text(step)}. Where the two meet in the video, the change shows." + (
+        message = step_text(step) + ("." if step.get("protected") else ". Where the two meet in the video, the change shows.")
+        message += (
             f" {more} shorter part{'s' if more > 1 else ''} of the recording also differ{'s' if more == 1 else ''}."
             if more
             else ""
@@ -161,7 +163,8 @@ def picture(ctx: Ctx) -> None:
 
         result = plan(mode)
         record = None
-        if mode == "auto" and (not result.get("matched") or result.pop("slight", False)):
+        protected = any(s.get("protected") for s in result.get("stretches", []))
+        if mode == "auto" and not protected and (not result.get("matched") or result.pop("slight", False)):
             # Nothing to match: the take-wide lift, exactly as without matching. It also goes before a match nobody would see.
             good = without_spans(whole, take_spans(track, pad=0.05))
             record = measure(path, good, track, offset, mode, strength)
@@ -173,11 +176,12 @@ def picture(ctx: Ctx) -> None:
             report_static(result, record)
         else:
             active = bool(result.get("matched"))
-            reason = (
-                result["reference_reason"]
-                if active
-                else ("picture.exposure = off" if mode == "off" else "no sustained light change")
-            )
+            if active:
+                reason = result["reference_reason"]
+            elif protected:
+                reason = "unchanged to protect the face or shirt"
+            else:
+                reason = "picture.exposure = off" if mode == "off" else "no sustained light change"
             record = dict(
                 mode=mode,
                 strength=strength,

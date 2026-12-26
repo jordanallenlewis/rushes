@@ -1112,6 +1112,74 @@ def test_another_person_before_a_light_wall_is_matched_by_the_wall(one, two, win
     assert max(after[k] for k in ("window", "wall", "card")) <= NEAR and rec["steps"] == []
 
 
+@pytest.mark.parametrize("fixed", ["skin", "shirt"])
+@pytest.mark.parametrize("skin", ["light", "dark"])
+def test_the_room_cannot_lift_a_face_or_shirt_that_already_matches(fixed, skin, monkeypatch):
+    wears(monkeypatch, skin, "white")
+    for surface in ("wall", "window"):
+        monkeypatch.setitem(LIGHT, surface, (0.86,) * 3)
+    rgb = film(lambda s: seen(s, 1 if s == fixed else 0.55), seen)
+    rec, _ = planned(rgb)
+    out = delivered(rgb, rec)
+    assert colours(out[20])[fixed].max() < 255
+    assert apart(out)[fixed] <= 2
+    assert not rec["matched"]
+    (step,) = rec["steps"]
+    assert (step["src0"], step["src1"]) == (0, 6.0) and step["differs"]["room"] < -13
+
+
+def test_small_colour_differences_do_not_hide_a_steady_face(monkeypatch):
+    wears(monkeypatch, "dark", "white")
+    for surface in ("wall", "window"):
+        monkeypatch.setitem(LIGHT, surface, (0.86,) * 3)
+    rgb = film(lambda s: (65, 41, 26) if s == "skin" else seen(s, 0.55), lambda s: (66, 42, 32) if s == "skin" else seen(s))
+    rec, _ = planned(rgb)
+    assert not rec["matched"] and "room" in rec["steps"][0]["differs"]
+
+
+def test_a_small_bright_detail_on_a_shirt_does_not_turn_white():
+    rgb = darker(0.55)
+    rgb[:, 60:64, 78:82] = (209, 220, 214)
+    rec, _ = planned(rgb)
+    out = delivered(rgb, rec)
+    assert out[20, 62, 80].max() < 255 and np.array_equal(out[20, 62, 80], out[150, 62, 80])
+    assert "room" in rec["steps"][0]["differs"]
+
+
+def test_a_shirt_clipped_in_the_reference_keeps_its_detail_in_the_lift(monkeypatch):
+    monkeypatch.setitem(LIGHT, "shirt", (1.25, 0.7, 1.05))
+    rgb = darker(0.7)
+    out = delivered(rgb, planned(rgb)[0])
+    assert colours(out[20])["shirt"].max() < 255
+    assert apart(out)["shirt"] <= 10
+    assert max(apart(out)[s] for s in ("skin", "wall", "card")) <= NEAR
+
+
+def test_a_room_gain_that_would_clip_red_on_the_face_leaves_the_take_alone(ctx_factory, monkeypatch):
+    from rushes.artifacts import read_artifact
+    from rushes.stages import picture as stage
+
+    wears(monkeypatch, "light", "white")
+    rgb = film(lambda s: seen(s, 0.9 if s == "skin" else 0.55), seen)
+    rec, rows = planned(rgb)
+    assert colours(delivered(rgb, rec)[20])["skin"].max() < 255
+    track = dict(faces=[dict(t=0.0, box=BOX)], light=rows)
+    inputs = dict(ingest=dict(main="x.mp4", duration=18, fps=FPS), analysis=dict(rushes=dict(main=track)))
+    monkeypatch.setattr(stage, "read_artifact", lambda path, name: inputs[name])
+    monkeypatch.setattr(stage, "measure", lambda *_: pytest.fail("a whole-take lift would change the face too"))
+    values = {"layout": "single", "fit": "pad", "denoise": "off", "lut": "", "eq": "", "exposure": "auto"}
+    ctx = ctx_factory(**{f"picture.{k}": v for k, v in values.items()}, **{"render.width": 160, "render.height": 90})
+    ctx.work.mkdir(parents=True, exist_ok=True)
+    ctx.w("analysis.json").touch()
+    said = []
+    monkeypatch.setattr(ctx.events, "notice", lambda kind, message, **k: said.append(message))
+    stage.picture(ctx)
+    record = read_artifact(ctx.w("picture.json"), "picture")["exposure"]["roles"]["main"]
+    assert not record["applied"] and "protect" in record["reason"]
+    (message,) = said
+    assert "0:06" in message and "room" in message and "face" in message and message.count(".") == 1
+
+
 def test_a_lamp_on_the_person_before_a_light_wall_does_not_leave_them_dark(monkeypatch):
     """The same person in a darker room and in less light of their own: a wall this bright does not overrule them."""
     wears(monkeypatch, "light", "white")
@@ -1204,6 +1272,39 @@ def test_a_tint_of_a_wall_beside_a_board_is_still_named(wall, board, tone):
     rgb = beside_a_board(wall, board, tone=tone)
     rec, _ = planned(rgb)
     assert apart(delivered(rgb, rec))["wall"] > 15 and "room_tint" in rec["steps"][0]["differs"]
+
+
+@pytest.mark.parametrize("channel", [2, 0])
+@pytest.mark.parametrize(("left", "right"), [(26, 0), (23, 9)])
+def test_a_whiteboard_cannot_hide_a_change_in_the_colour_of_the_wall(channel, left, right):
+    def look(level):
+        wall = [level] * 3
+        wall[channel] = 230
+        return lambda s: seen(s) if s in ("skin", "shirt") else wall
+
+    rgb = film(look(170), look(210))
+    rgb[:, :, :left] = rgb[:, :, W - right :] = 240
+    rgb[:60] = np.rint(rgb[:60] * 0.75)
+    rec, _ = planned(rgb)
+    out = delivered(rgb, rec)
+    wall = colours(out[20])["wall"] - colours(out[150])["wall"]
+    shift = (wall[channel] - wall @ [0.2126, 0.7152, 0.0722]) * (0.473 if channel == 2 else 0.558)
+    assert shift > 6
+    (step,) = rec["steps"]
+    assert (step["src0"], step["src1"]) == (0, 6.0)
+    assert step["differs"]["room_tint"][0 if channel == 2 else 1] == pytest.approx(shift, abs=2)
+
+
+def test_a_whiteboard_cannot_hide_a_change_in_wall_brightness():
+    def look(level):
+        return lambda s: seen(s) if s in ("skin", "shirt") else (level, level, level + 20)
+
+    rgb = film(look(170), look(195))
+    rgb[:, :, :26] = 240
+    rec, _ = planned(rgb)
+    assert not rec["matched"]
+    (step,) = rec["steps"]
+    assert step["src1"] == 6.0 and step["differs"] == {"room": pytest.approx(-25 * 219 / 255, abs=1)}
 
 
 def test_naming_a_step_changes_nothing_in_the_record():
