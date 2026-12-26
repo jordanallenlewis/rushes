@@ -53,7 +53,7 @@ def test_a_planted_personal_brand_asset_fails(tmp_path, what):
 
 OWNER = "jor" + "danallenlewis"
 OWNER_CELL = (
-    f'<td><a href="https://github.com/{OWNER}"><img src="https://github.com/{OWNER}.png?size=100" width="100px;" alt="{OWNER}"/>'
+    f'<td align="center" valign="top" width="20%"><a href="https://github.com/{OWNER}"><img src="https://github.com/{OWNER}.png?size=100" width="100px;" alt="{OWNER}"/>'
     f"<br /><sub><b>Jor" + 'dan Allen Lewis</b></sub></a><br /><a href="https://github.com/' + OWNER + "/rushes/pulls"
     f'?q=is%3Apr+is%3Amerged+author%3A{OWNER}" title="Code">code</a></td>\n'
 )
@@ -74,6 +74,9 @@ def test_the_owners_contributor_cell_passes_in_the_readme(tmp_path):
         ("README.md", OWNER_CELL.replace("</td>", f" {OWNER}@example.com</td>")),
         ("README.md", OWNER_CELL.replace("</td>", " /ho" + "me/someone/x</td>")),
         ("README.md", f"https://example.com/?q=is%3Apr+is%3Amerged+author%3A{OWNER}2\n"),
+        ("README.md", f'<a href="https://example.com/?q=is%3Apr+is%3Amerged+author%3A{OWNER}" title="Code">x</a>\n'),
+        ("README.md", OWNER_CELL[OWNER_CELL.index("<img") :]),
+        ("README.md", OWNER_CELL.replace(f"{OWNER}/rushes/pulls", "someone/else/pulls")),
     ],
 )
 def test_the_owners_handle_fails_anywhere_else(tmp_path, name, text):

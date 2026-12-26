@@ -326,7 +326,7 @@ def test_funding_yml_owner_handle_passes_but_elsewhere_fails():
 def test_the_owners_contributor_cell_passes_in_the_readme_only():
     handle = "jor" + "danallenlewis"
     cell = (
-        f'<td><a href="https://github.com/{handle}"><img src="https://github.com/{handle}.png?size=100" width="100px;" alt="{handle}"/>'
+        f'<td align="center" valign="top" width="20%"><a href="https://github.com/{handle}"><img src="https://github.com/{handle}.png?size=100" width="100px;" alt="{handle}"/>'
         f'</a><a href="https://github.com/{handle}/rushes/pulls?q=is%3Apr+is%3Amerged+author%3A{handle}" title="Code">code</a></td>'
     )
     for name, line, private in (
@@ -335,6 +335,9 @@ def test_the_owners_contributor_cell_passes_in_the_readme_only():
         ("README.md", cell + " " + handle, True),
         ("README.md", f'<a href="https://github.com/{handle}">x</a>', True),
         ("README.md", f"?q=is%3Apr+is%3Amerged+author%3A{handle}2", True),
+        ("README.md", f'<a href="https://example.com/?q=is%3Apr+is%3Amerged+author%3A{handle}" title="Code">x</a>', True),
+        ("README.md", cell[cell.index("<img") :], True),
+        ("README.md", cell.replace(f"{handle}/rushes/pulls", "someone/else/pulls"), True),
     ):
         got = run(files=GOOD_FILES + [f(name, patch="@@ -0,0 +1 @@\n+" + line + "\n")])
         assert ("**Private data:**" in joined(got.must)) is private, (name, line)

@@ -54,7 +54,11 @@ for f in "${files[@]}"; do
     hits=$(grep -nIiE "$pat" "$f" | own | sed -E "s,@${HANDLE}([[:space:]]|$),@<owner>\\1,Ig" | grep -iE "$pat" || true)
   fi
   if [[ "$f" == README.md ]]; then  # the owner's own cell in the Contributors table (scripts/contributors.py writes it): exact form only
-    hits=$(grep -nIiE "$pat" "$f" | own | sed -E "s,<a href=\"https://github\.com/${HANDLE}\"><img src=\"https://github\.com/${HANDLE}\.png\?size=100\" width=\"100px;\" alt=\"${HANDLE}\"/>,<owner's picture>,g; s,\?q=is%3Apr\+is%3Amerged\+author%3A${HANDLE}\",?q=<owner's work>\",g" | grep -iE "$pat" || true)
+    cell="<td align=\"center\" valign=\"top\" width=\"20%\"><a href=\"https://github\.com/${HANDLE}\"><img src=\"https://github\.com/${HANDLE}\.png\?size=100\" width=\"100px;\" alt=\"${HANDLE}\"/>"
+    work="<a href=\"https://github\.com/${HANDLE}/rushes/pulls\?q=is%3Apr\+is%3Amerged\+author%3A${HANDLE}\" title="
+    hits=$(grep -nIiE "$pat" "$f" || true)
+    hits=$(sed -E "\\|^[0-9]+: *${cell}|{ s|${cell}|<owner's picture>|; s|${work}|<owner's work>|g; }" <<<"$hits")  # on its own: an error here stops the check
+    hits=$(own <<<"$hits" | grep -iE "$pat" || true)
   fi
   if [[ "$f" == .github/FUNDING.yml ]]; then  # the Sponsor button names the account's handle: allowed there, exact form only
     hits=$(grep -nIiE "$pat" "$f" | own | sed -E "s,^([0-9]+:github: \\[)${HANDLE}\\]$,\\1<owner>],I" | grep -iE "$pat" || true)
