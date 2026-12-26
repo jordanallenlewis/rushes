@@ -641,18 +641,22 @@ def look(ctx: Ctx, under: Under, sc: Scene, size: tuple[int, int]) -> Maps:
 
 def not_in_the_dark(seen: np.ndarray, s: Shot, size: tuple[int, int]) -> np.ndarray:
     """Who is in the way beside a framed speaker (a mask of bytes, map size): the speaker with every arm, and others where
-    the light still falls. Passers-by who are gone in the shade leave its side free: whoever is apart from the speaker,
-    upright and larger than a face. An arm the mask tears off is none of that and stays in the way."""
+    the light still falls. Passers-by who are gone in the shade leave its side free. The speaker's is what hangs together
+    with the head, and what lies within a face's width of that: a mask may tear an arm off. Where the mask misses the
+    head nobody can tell, and all of it stays in the way."""
     if not s.speaker:
         return seen
     w, h = size
     face = s.view.box(s.face)  # type: ignore[arg-type]
-    n, parts, size_of, _ = cv2.connectedComponentsWithStats((seen > 76).astype(np.uint8), connectivity=8)
-    own = set(np.unique(parts[outline(face, w, h, False) > 0])) - {0}
-    wide, high = size_of[:, cv2.CC_STAT_WIDTH], size_of[:, cv2.CC_STAT_HEIGHT]
-    own |= {k for k in range(1, n) if high[k] < 1.2 * wide[k] or high[k] < face[3] * h}
+    _, parts, _, _ = cv2.connectedComponentsWithStats((seen > 76).astype(np.uint8), connectivity=8)
+    head = set(np.unique(parts[outline(face, w, h, False) > 0])) - {0}
+    if not head:
+        return seen
+    reach = 2 * max(1, round(face[2] * w)) + 1
+    near = cv2.dilate(np.isin(parts, list(head)).astype(np.uint8), np.ones((reach, reach), np.uint8)) > 0
+    own = np.isin(parts, list(set(np.unique(parts[near])) - {0}))
     dark = P.falloff(w, h, face, s.side, h > w, s.view, False) > GONE
-    return np.where(dark & ~np.isin(parts, list(own)), 0, seen).astype(np.uint8) if n > 1 else seen
+    return np.where(dark & ~own, 0, seen).astype(np.uint8)
 
 
 def quick_cut(ctx: Ctx, clip: Path, frames: int, fps: float) -> Path | None:
@@ -1600,7 +1604,7 @@ def too_bright(
         shade = P.falloff(w, h, s.view.box(s.face), s.side, size[1] > size[0], s.view, cut) * dark  # type: ignore[arg-type]
         top = maps.grey[a - sc.f0 : b - sc.f0].max(axis=0).astype(np.float32)
         out = np.maximum(out, (top * (1 - shade) + float(np.mean(SHADE)) * shade > limit).astype(np.float32))
-    return out
+    return cv2.dilate(out, ROUND)  # a letter's end reaches a little further than its box on this small map
 
 
 def brightest(ink: float) -> float:
