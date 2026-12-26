@@ -144,7 +144,6 @@ def scenes(ctx: Ctx) -> None:
 
         look = LOOKS[chosen]
     taken = sorted([t for t, _ in busy(ctx)] + [s.t0 for s in plans])
-    icons_why = ""
     done: list[dict] = []
     for n, s in enumerate(plans):
         part = words[s.i0 : s.i1 + 1]
@@ -161,16 +160,22 @@ def scenes(ctx: Ctx) -> None:
                     _draw(ctx, (film.film.frame, film.f1 - film.f0), clip, size, fps, (n, len(plans)), most=3)
                     f0, f1, facts, text_px = film.f0, film.f1, film.facts, film.text_px
                 except Exception as e:  # noqa: BLE001 - the whole scene with icons, never a mix
-                    icons_why = str(e)[:400] or type(e).__name__
-                    more = {"style": ICONS, "style_why": icons_why}
-                    log(f"scenes: the scene at {s.t0:.1f} s is drawn with icons: {icons_why[:300]}")
+                    more = {"style": ICONS, "style_why": str(e)[:400] or type(e).__name__}
+                    log(f"scenes: the scene at {s.t0:.1f} s is drawn with icons: {more['style_why'][:300]}")
             if more["style"] == ICONS:
                 _draw(ctx, (draw.Painter(made.score, *size).frame, f1 - f0), clip, size, fps, (n, len(plans)))
+                if icons_why := more.get("style_why"):  # said once the icons are there
+                    ctx.events.notice(
+                        "notice", f"A scene is drawn with icons, not with made pictures: {icons_why[:200]}", video_t=round(f0 / fps, 3),
+                        fix='Set up an image service (docs/generate.md), or scenes.style = "icons" to keep the icons.',
+                    )  # fmt: skip
         except Exception as e:  # noqa: BLE001 - one scene never costs the edit
             clip.unlink(missing_ok=True)
             skipped.append(about | {"why": str(e)[:400] or type(e).__name__})
             log(f"WARNING: scenes: left out the scene at {s.t0:.1f} s: {str(e)[:200] or type(e).__name__}")
-            ctx.events.notice("warning", "One drawn scene was left out.", fix="Its reason is in work/scenes.json.")
+            ctx.events.notice(
+                "warning", "One drawn scene was left out.", fix="Its reason is in work/scenes.json.", video_t=round(s.t0, 3)
+            )
             continue
         id_ = f"scene-{n:02d}"
         overlays.register(
@@ -187,11 +192,6 @@ def scenes(ctx: Ctx) -> None:
             }
         )  # fmt: skip
         ctx.events.decided(f"scene at {s.t0:.1f} s", s.why, chosen=id_)
-    if icons_why:
-        ctx.events.notice(
-            "notice", f"A scene is drawn with icons, not with made pictures: {icons_why[:200]}",
-            fix='Set up an image service (docs/generate.md), or scenes.style = "icons" to keep the icons.',
-        )  # fmt: skip
     reason = None if done else "no stretch of the words names enough to draw" if not skipped else "no scene could be drawn"
     _record(ctx, reason, done, skipped, fps=fps, width=size[0], height=size[1], palette=style.palette)
     log(f"scenes: {len(done)} drawn, {len(skipped)} left out")

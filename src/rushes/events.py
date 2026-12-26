@@ -687,7 +687,8 @@ class Events:
     ) -> None:
         """Something the user should know or fix while the running stage goes on in a degraded way (a missing model):
         ``kind`` warning or notice, ``message``, ``fix`` (one command, for the GUI to offer), ``models`` it names.
-        ``stage`` names the stage when the caller is a thread it started (a remote worker's warning, relayed)."""
+        ``stage`` names the stage when the caller is a thread it started (a remote worker's warning, relayed).
+        A new wording needs its plain sentence for the studio: tests/data/notices.json, ui/src/lib/noticeLines.ts."""
         with self._lock:
             stage = self._current(stage)
             if stage is None:

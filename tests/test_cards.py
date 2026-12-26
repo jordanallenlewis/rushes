@@ -1526,7 +1526,7 @@ def test_cards_edits_copy_never_persists_a_url_query_token(ctx_factory, monkeypa
     ]
 
 
-@pytest.mark.parametrize("local_html", [False, True])
+@pytest.mark.parametrize("local_html", [False, True, "gone", "twice"])
 def test_missing_playwright_skips_with_exact_notice(ctx_factory, tmp_path, monkeypatch, local_html):
     from rushes.artifacts import read_artifact, write_artifact
     from rushes.pipeline import load_stages, run_stage
@@ -1536,8 +1536,11 @@ def test_missing_playwright_skips_with_exact_notice(ctx_factory, tmp_path, monke
     source = {"phrase": "field note", "url": "https://example.com/note"}
     if local_html:
         html = tmp_path / "note.html"
-        html.write_text("<html><body>field note</body></html>")
+        if local_html != "gone":
+            html.write_text("<html><body>field note</body></html>")
         source["html"] = str(html)
+        if local_html == "twice":
+            source["screenshot"] = str(html)
     ctx = ctx_factory(**{"cards.enabled": True, "cards.sources": [source]})
     words = _words("the field note is useful for this example today", start=1.0)
     pieces = [{"src0": 0.0, "src1": 8.0, "sids": [0]}]
@@ -1576,9 +1579,16 @@ def test_missing_playwright_skips_with_exact_notice(ctx_factory, tmp_path, monke
         },
     )
     monkeypatch.setattr(stage, "browser_info", lambda: {"playwright": "missing", "chromium_exists": False})
-    assert not run_stage(ctx, load_stages()["cards"])
+    told, say = [], ctx.events.notice
+    monkeypatch.setattr(ctx.events, "notice", lambda *a, **kw: (told.append((a[1], kw.get("video_t"))), say(*a, **kw)))
+    done = run_stage(ctx, load_stages()["cards"])
     doc = read_artifact(ctx.w("cards.json"), "cards")
     assert doc["cards"] == []
+    ((message, at),) = told
+    assert "skipped" in message and at == doc["dropped"][0]["out0"] > 0  # and where, for the studio's Watch
+    assert done == (local_html in ("gone", "twice"))
+    if done:
+        return
     assert doc["notice"]["fix"] == "pip install 'rushes[cards]' && playwright install chromium"
 
 

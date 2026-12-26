@@ -697,7 +697,7 @@ def cmd_profile(args: argparse.Namespace) -> int:
 
             answers = _profile_builder_answers(args)
             dest = Path(args.dir).expanduser() if args.dir else user_profiles_dir()
-            p = save_profile(answers, directory=dest)
+            p = save_profile(answers, directory=dest, search=args.profile_path)
             _out(args, {"path": str(p)}, str(p))
             return 0
         if not args.name:
@@ -707,7 +707,7 @@ def cmd_profile(args: argparse.Namespace) -> int:
             from .profile_builder import user_profiles_dir  # noqa: PLC0415
 
             dest = user_profiles_dir()
-        p = P.new(args.name, args.extends or "talking-head", dest, args.description or "")
+        p = P.new(args.name, args.extends or "talking-head", dest, args.description or "", args.profile_path)
         _out(args, {"path": str(p)}, str(p))
         return 0
     if not args.name:
@@ -859,6 +859,7 @@ def _profile_history(args: argparse.Namespace, a: str) -> int:
     """``rushes profile history | restore``."""
     from . import profile_history as H  # noqa: PLC0415
     from . import profiles as P  # noqa: PLC0415
+    from .profile_proposal import keep_what_is_asked  # noqa: PLC0415
 
     if a == "history":
         path = P.find(args.name, args.profile_path)
@@ -874,6 +875,8 @@ def _profile_history(args: argparse.Namespace, a: str) -> int:
     path = P.find(name, args.profile_path)
     if P.BUILTIN.resolve() in path.resolve().parents:
         raise RushesError("usage", f"{name} is a built-in profile", fix="restore a version of your own profile")
+    then = {path: H.version_file(path, n).read_bytes()}
+    keep_what_is_asked(then, args.profile_path, f"restore it yourself: rushes profile restore {name}@{n}")
     H.restore(path, n)
     P.load(name, args.profile_path)  # the restored file still loads
     _out(args, {"profile": name, "restored": n, "file": str(path)}, f"restored {name}@{n} into {path}")
@@ -889,8 +892,11 @@ def _style_name(file: Path) -> str:
 
 def _profile_export(args: argparse.Namespace, prof) -> int:  # noqa: ANN001 - rushes.profiles.Profile
     """``rushes profile export``: the shared file and its lock, and what stays on this computer."""
+    from . import profile_history as H  # noqa: PLC0415
+    from . import profiles as P  # noqa: PLC0415
     from . import share  # noqa: PLC0415
     from .cache import atomic_write  # noqa: PLC0415
+    from .profile_proposal import keep_what_is_asked  # noqa: PLC0415
 
     made = share.export(prof)
     out = Path(args.output or f"{made.slug}{share.SUFFIX}")
@@ -898,6 +904,9 @@ def _profile_export(args: argparse.Namespace, prof) -> int:  # noqa: ANN001 - ru
     if there := [f for f in (out, lock) if f.exists()]:
         if not args.yes:
             raise RushesError("usage", f"{there[0]} exists", fix="pick another -o file, or add --yes to replace it")
+    keep_what_is_asked({out: made.shared.text()}, args.profile_path)  # the file may be a profile, or take the name of one
+    if not P.shared_file(out):
+        H.snapshot(out, f"before rushes profile export {prof.name}")
     for f, text in ((lock, made.lock), (out, made.shared.text())):
         with atomic_write(f) as tmp:
             Path(tmp).write_bytes(text.encode())  # the lock is checked by its hash: the same bytes on every system
@@ -942,6 +951,7 @@ def _profile_import(args: argparse.Namespace) -> int:
     from . import profiles as P  # noqa: PLC0415
     from . import share  # noqa: PLC0415
     from .profile_builder import user_profiles_dir  # noqa: PLC0415
+    from .profile_proposal import changes_what_is_asked, keep_what_is_asked  # noqa: PLC0415
 
     src = Path(args.name).expanduser()
     dest_dir = Path(args.dir).expanduser() if args.dir else user_profiles_dir()
@@ -1004,13 +1014,17 @@ def _profile_import(args: argparse.Namespace) -> int:
             if not (sys.stdin.isatty() and not args.json):
                 d = {"profile": name, "file": str(dest), "written": False, "diff": [list(r) for r in rows], **checked}
                 lines = [f"{k}: {json.dumps(x)} -> {json.dumps(y)}" for k, x, y in rows] or ["identical"]
-                lines = [*said, f"{dest} exists; it would change:", *lines, "nothing written: add --yes to replace it"]
+                why = changes_what_is_asked({dest: text}, args.profile_path)
+                how = f"{why}; do it yourself" if why else "add --yes to replace it"
+                lines = [*said, f"{dest} exists; it would change:", *lines, f"nothing written: {how}"]
                 _out(args, d, "\n".join(lines))
                 return 0
             print("\n".join([*said, *([f"{k}: {json.dumps(x)} -> {json.dumps(y)}" for k, x, y in rows] or ["identical"])]))
             if input(f"replace {dest}? [y/N] ").strip().lower() not in ("y", "yes"):
                 _out(args, {"profile": name, "written": False}, "nothing written")
                 return 0
+    keep_what_is_asked({dest: text}, args.profile_path)
+    if dest.exists():
         H.snapshot(dest, f"before rushes profile import {src.name}")
     dest_dir.mkdir(parents=True, exist_ok=True)
     from .cache import atomic_write  # noqa: PLC0415
