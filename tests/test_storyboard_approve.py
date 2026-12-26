@@ -308,6 +308,19 @@ def test_a_board_changed_after_its_approval_waits_until_it_is_the_approved_one_a
     assert _standing(run) == {"status": "done", "ready": "storyboard"}, "the cut is still the one from before"
     assert go(here, capsys, "--to", "captions")[0] == 0
     assert _standing(run) == {"status": "done", "ready": "storyboard"}, "no step is held, and the video is the old one"
+    # a build that failed beside the video, and only that step tried again: the video is the approved one
+    broken = pytest.MonkeyPatch()
+    broken.setattr(pipeline.REGISTRY["thumbnails"], "fn", lambda c: 1 / 0)
+    assert go(here, capsys, "--force")[0] == 1 and _standing(run)["status"] == "failed"
+    broken.undo()
+    assert go(here, capsys, "--from", "thumbnails")[0] == 0 and _standing(run) == {"status": "done"}
+    # another one is approved, made up to the render only, and then the first is approved again without a run
+    edit(here, f"beats/{a['id']}/end", None, "eight a")
+    assert approve_cli(here) == 0 and go(here, capsys, "--to", "render", "--force")[0] == 0
+    assert _standing(run) == {"status": "done"}
+    edit(here, f"beats/{a['id']}/end", {"t1": t1}, "eight b")
+    assert approve_cli(here) == 0
+    assert _standing(run) == {"status": "done", "ready": "storyboard"}
     edit(here, f"beats/{a['id']}/end", None, "eight")
     assert go(here, capsys)[0] == 6
     edit(here, f"beats/{a['id']}/end", {"t1": t1}, "nine")

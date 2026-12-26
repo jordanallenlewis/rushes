@@ -162,35 +162,31 @@ def _approved(run: Path, take: Path) -> bool:
     return False
 
 
-def _follows(stages: dict[str, Any], run: Path) -> bool:
-    """Whether the finished video already follows the storyboard as it is approved: the last whole build that ended well
-    followed this approval, every step it made is still finished (a held one: before it was held), and none was made
-    again since."""
+def _follows(stages: dict[str, Any], run: Path) -> bool | None:
+    """Whether the finished video follows the storyboard as it is approved: every step up to the render is finished (a
+    held one: before it was held) and answered this approval (``board``). None: the render does not say, it was made by a
+    version of before or without a storyboard."""
     from .pipeline import STAGE_NAMES  # noqa: PLC0415
+    from .storyboard import approve  # noqa: PLC0415
 
-    done: dict[str, dict] = {}
+    late = STAGE_NAMES[STAGE_NAMES.index("render") + 1 :]  # made beside the video, not in it
+    boards = {}
     for n, s in stages.items():
         if s.get("status") == "held":
             s = s["before"] if isinstance(s.get("before"), dict) else {}  # noqa: PLW2901
-        if s.get("status") == "done":
-            done[n] = s
-        elif s.get("status") != "skipped":
+        if s.get("status") == "skipped" or n in approve.LIGHT:
+            continue
+        if s.get("status") != "done":
             return False
-    built = done.get("render", {}).get("follows")
-    if not _is_approved(built, run) or not (run / "out/master.mp4").is_file():
+        if n not in late:
+            boards[n] = s.get("board")
+    if not isinstance(boards.get("render"), str):
+        return None
+    if not (run / "out/master.mp4").is_file():
         return False
-    after = STAGE_NAMES[STAGE_NAMES.index("render") + 1 :]  # made beside the video, not in it
-    if any(not s.get("at") or str(s["at"]) > str(built.get("at") or "") for n, s in done.items() if n not in after):
-        return False
-    return True
-
-
-def _is_approved(built: Any, run: Path) -> bool:
-    """Whether what a whole build followed (``render.follows``) is what is approved now."""
-    from .storyboard import approve  # noqa: PLC0415
-
     with contextlib.suppress(OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError, RushesError):
-        return built["rev"] == approve.said_rev(approve.load(run) or {})
+        now = approve.said_rev(approve.load(run) or {})
+        return all(b == now for b in boards.values())
     return False
 
 
@@ -210,10 +206,10 @@ def hold(stages: dict[str, Any], run: Path | None = None, take: Path | None = No
         # some steps were made on their own since: what was approved is made only once the held ones are done as well
         if run is None:
             return None, False
-        built = stages.get("render", {}).get("follows")
-        rest = _held(stages, still=True) and not _follows(stages, run)
-        # or none is held any more, and the last whole build followed another approval than the one that stands
-        rest = rest or (isinstance(built, dict) and not failed_steps(stages) and not _is_approved(built, run))
+        follows = _follows(stages, run)
+        rest = _held(stages, still=True) and not follows
+        # or none is held any more, but the video was made for another approval than the one that stands
+        rest = rest or (follows is False and not failed_steps(stages) and "render" in stages)
         return ("storyboard", True) if rest and _approved(run, take or run.parent.parent) else (None, False)
     name = held[1]
     if name == "render" and "review.signoff" in str(stages[name].get("error") or ""):

@@ -1089,6 +1089,7 @@ def mark(ctx: Ctx, name: str, status: str, **info: Any) -> None:
             "asked_key",
             "without_model",
             "since",
+            "board",
         ):
             s.pop(attr, None)
         if status == "held":  # when this build began: what failed in it counts for more than the wait (project_desk)
@@ -1105,6 +1106,19 @@ def mark(ctx: Ctx, name: str, status: str, **info: Any) -> None:
         st["history"] = st["history"][-500:]
         st["schema"] = STATE_SCHEMA
         write_artifact(state_path(ctx), "state", st)
+
+
+def _board_seen(ctx: Ctx, name: str) -> None:
+    """A step that was made or reused is the answer to the storyboard this run follows (``board``, the version of its
+    approval): the project list compares it with the one that is approved (``project_desk``)."""
+    if not (rev := getattr(ctx._shared.get("storyboard"), "follows", None)):
+        return
+    with STATE_LOCK:
+        state = load_state(ctx)
+        record = state["stages"].get(name) or {}
+        if record.get("status") == "done" and record.get("board") != rev:
+            record["board"] = rev
+            write_artifact(state_path(ctx), "state", state)
 
 
 def _edits_seen(ctx: Ctx, st: Stage) -> None:
@@ -1152,6 +1166,7 @@ def _stage_done(ctx: Ctx, st: Stage, cache: str, note: str | None = None) -> Non
     the note, as a ``stages.skip`` stage does: consumers tell "off" from "ran" without reading the profile (#77)."""
     if not stage_enabled(ctx, st):
         cache, note = "skip", f"profile: {st.name}.enabled = false"
+    _board_seen(ctx, st.name)
     report = importlib.import_module(".work_report", __package__)
     ctx.events.done(cache, note=note, nothing_to_do=report.nothing_to_do(ctx, st.name))
 
@@ -1426,10 +1441,6 @@ def run(ctx: Ctx, start: str | None = None, stop: str | None = None, force: bool
             ctx._shared.pop("qa_heal", None)
             ran = ctx._shared["ran"] = set()
             ok = _run(ctx, start, stop, force, only)
-            whole = not only and start in (None, STAGE_NAMES[0]) and stop in (None, STAGE_NAMES[-1])
-            follows = _follows(ctx)
-            if ok and whole:
-                _note_follows(ctx, follows)
             if ok:
                 first, last = STAGE_NAMES.index(start or STAGE_NAMES[0]), STAGE_NAMES.index(stop or STAGE_NAMES[-1])
                 importlib.import_module(".kept", __package__).remember(ctx, only or STAGE_NAMES[first : last + 1])
@@ -1452,10 +1463,7 @@ def run(ctx: Ctx, start: str | None = None, stop: str | None = None, force: bool
                 "notice",
                 f"QA repaired {', '.join(sorted(heal))} automatically and is re-checking once",
             )
-            ok = _run(ctx, restart, retry_stop, False, None, force_audio=bool(heal.get("audio")))
-            if ok and whole and follows == _follows(ctx):
-                _note_follows(ctx, follows)
-            return ok
+            return _run(ctx, restart, retry_stop, False, None, force_audio=bool(heal.get("audio")))
     finally:
         _release_when_done(lock, [ctx])
         with contextlib.suppress(OSError, RushesError):  # an edit made meanwhile reaches edits.json now, or with the next
@@ -2041,21 +2049,6 @@ def write_features(ctx: Ctx) -> None:
     for row in rows:
         if row["status"] == "best" or row in issues:
             log(f"tools: {toolreport.line(row)}")
-
-
-def _follows(ctx: Ctx) -> str | None:
-    """The version of the approved storyboard that the last ``_run`` was bound to, or None."""
-    return getattr(ctx._shared.get("storyboard"), "follows", None)
-
-
-def _note_follows(ctx: Ctx, rev: str | None) -> None:
-    """A whole build ended well: its video follows this version of the approved storyboard. A run of some steps never says
-    so, because the steps before them may be from another one."""
-    with STATE_LOCK:
-        st = load_state(ctx)
-        if rev and (render := st["stages"].get("render", {})).get("status") == "done":
-            render["follows"] = {"rev": rev, "at": now()}
-            write_artifact(state_path(ctx), "state", st)
 
 
 def _run(

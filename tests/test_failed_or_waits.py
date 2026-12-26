@@ -105,26 +105,3 @@ def test_what_failed_since_the_build_began_wins():
     assert project_desk.waits_for({"render": held, "thumbnails": cut}) is None
     assert project_desk.waits_for({"render": held, "thumbnails": {**cut, "at": "2026-01-01T09:59:59Z"}}) == "signoff"
     assert project_desk.waits_for({"render": {**held, "since": 7}}) == "signoff", "a damaged file"
-
-
-@pytest.mark.parametrize("newer", [False, True])
-def test_a_build_that_repaired_itself_once_is_a_whole_build(build, monkeypatch, newer):
-    """The second pass starts in the middle; it counts when it followed the same approval as the first one."""
-    from types import SimpleNamespace
-
-    ctx, passes = build.ctx, []
-
-    def one_pass(c, start, stop, force, only, **more):
-        passes.append(start)
-        c._shared["storyboard"] = SimpleNamespace(follows="b" if newer and len(passes) == 2 else "a")
-        if len(passes) == 1:
-            c._shared["qa_heal"] = {"audio": True}
-        return len(passes) == 2
-
-    monkeypatch.setattr(pipeline, "_run", one_pass)
-    monkeypatch.setattr(pipeline, "_useful_heal", lambda c, heal, ran: heal)
-    monkeypatch.setattr(pipeline, "_repair_changes_the_edit", lambda *a: True)
-    ctx.profile = load("talking-head", None, None, None)
-    assert pipeline.run(ctx) and passes == [None, "audio"]
-    follows = pipeline.load_state(ctx)["stages"]["render"].get("follows")
-    assert follows is None if newer else follows["rev"] == "a"

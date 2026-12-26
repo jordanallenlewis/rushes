@@ -242,47 +242,44 @@ def test_a_state_file_nested_without_end_is_no_state(tmp_path):
     assert _state(tmp_path) == {}
 
 
-def test_a_change_that_was_taken_back_leaves_a_finished_video_done(tmp_path):
+def test_a_video_is_done_when_every_step_followed_the_approved_storyboard(tmp_path):
     from rushes.project_desk import hold
     from rushes.storyboard.approve import said_rev
 
-    at = lambda minute, **more: {"status": "done", "key": "k", "at": f"2026-01-01T10:{minute:02}:00Z", **more}  # noqa: E731
+    rev = said_rev(json.loads(APPROVED))
+    at = lambda minute, board=rev: {"status": "done", "at": f"2026-01-01T10:{minute:02}:00Z", "board": board}  # noqa: E731
     held = {"status": "held", "at": "2026-01-01T11:00:00Z", "error": "The storyboard changed after you approved it: part 1."}
-    follows = {"rev": said_rev(json.loads(APPROVED)), "at": "2026-01-01T10:20:00Z"}  # a whole build ended well
-    made = {"ingest": at(1), "plan": {**held, "before": at(2)}, "cut": at(3), "render": at(9, follows=follows), "qa": at(10)}
+    made = {"ingest": at(1, None), "plan": {**held, "before": at(2)}, "cut": at(3), "render": at(9), "qa": at(10)}
+    nothing, ready = (None, False), ("storyboard", True)
     (tmp_path / "storyboard.json").write_text(APPROVED)
-    assert hold(made, tmp_path) == ("storyboard", True), "there is no video"
+    assert hold(made, tmp_path) == ready, "there is no video"
     (tmp_path / "out").mkdir()
     (tmp_path / "out/master.mp4").write_bytes(b"x")
-    assert hold(made, tmp_path) == (None, False)
+    assert hold(made, tmp_path) == nothing, "a change that was made and taken back"
     for other in (
         {"plan": held},  # it was never finished
-        {"cut": at(30)},  # made again since, on its own
-        {"cut": {"status": "failed", "at": "2026-01-01T10:20:00Z"}},
-        {"render": at(9)},  # no whole build
-        {"render": at(9, follows={**follows, "rev": "another"})},
-        {"render": at(9, follows=3)},
+        {"cut": at(3, "another")},  # the video is made of steps of two storyboards
+        {"cut": at(3, None)},
+        {"render": at(9, "another")},
+        {"render": at(9, None)},  # made by a version that did not say it
+        {"render": at(9, 3)},
         {"render": {**held, "before": None}},
-        {"thumbnails": held},
         {"plan": {**held, "before": 3}},
-        {"plan": {**held, "before": {"status": "done", "at": None}}},
     ):
-        assert hold(made | other, tmp_path) == ("storyboard", True), other
-    assert hold(made | {"broll": {"status": "skipped", "at": "2026-01-01T10:30:00Z"}}, tmp_path) == (None, False)
-    assert hold(made | {"thumbnails": at(40)}, tmp_path) == (None, False), "made again beside the video, not in it"
-    # no step is held any more, but the video is from another approval than the one that stands
+        assert hold(made | other, tmp_path) == ready, other
+    assert hold(made | {"broll": {"status": "skipped"}, "thumbnails": at(40, None)}, tmp_path) == nothing
+    # no step is held any more
     done = made | {"plan": at(2)}
-    old = {"render": at(9, follows={**follows, "rev": "another"})}
-    assert hold(done, tmp_path) == (None, False)
-    assert hold(done | old, tmp_path) == ("storyboard", True)
-    assert hold(done | {"render": at(9)}, tmp_path) == (None, False), "made by a version that did not say it"
-    broke = {"cut": {"status": "failed", "at": "2026-01-01T10:50:00Z"}}
-    assert hold(done | old | broke, tmp_path) == (None, False), "a failure counts for more"
+    assert hold(done, tmp_path) == nothing
+    assert hold(done | {"cut": at(3, "another")}, tmp_path) == ready
+    assert hold(done | {"render": at(9, None)}, tmp_path) == nothing, "nobody can say that it is another one"
+    broke = {"thumbnails": {"status": "failed", "at": "2026-01-01T10:50:00Z"}}
+    assert hold(done | {"cut": at(3, "another")} | broke, tmp_path) == nothing, "a failure counts for more"
     # a step made again on its own after the approval ends no hold while others are still held
-    alone = {"plan": held, "render": {"status": "done", "key": "k", "at": "2026-01-01T11:30:00Z"}}
-    assert hold(alone, tmp_path) == ("storyboard", True)
+    alone = {"plan": held, "render": {**at(9, None), "at": "2026-01-01T11:30:00Z"}}
+    assert hold(alone, tmp_path) == ready
     (tmp_path / "storyboard.json").unlink()
-    assert hold(alone, tmp_path) == (None, False), "it was made without asking for a storyboard"
+    assert hold(alone, tmp_path) == nothing, "it was made without asking for a storyboard"
 
 
 def test_the_next_step_is_to_make_a_storyboard_that_is_not_there():
