@@ -11,6 +11,7 @@ from .media import probe, video_stream
 from .util import filter_script_flag, log
 
 SCREEN_SAMPLE_W = 960
+STREAMS, STREAM_BACK_S = (".ts", ".mts", ".m2ts"), 12.0
 # Scale from source pixels. Resizing the RGB PNG used for OCR changes the edges used for framing.
 PROXY_FILTER = f"scale='min({SCREEN_SAMPLE_W},iw)':-2:flags=area,format=rgb24"
 
@@ -41,10 +42,11 @@ def clock(src: str) -> tuple[int, tuple[int, int]]:
 
 
 def decode_frames(
-    src: str, groups: dict[str, tuple[set[float], str]], d: Path, timing: tuple[int, tuple[int, int]]
+    src: str, groups: dict[str, tuple[set[float], str]], d: Path, timing: tuple[int, tuple[int, int]], near: bool = False
 ) -> dict[str, dict[float, tuple[float, Path]]]:
     """Decode all (seeks, filter) groups in one pass. Map each seek to the actual PTS and PNG in the caller's
-    temporary directory. A seek past EOF has no entry. The same frame can satisfy several seeks."""
+    temporary directory. A seek past EOF has no entry. The same frame can satisfy several seeks.
+    ``near``: the seeks lie close together, so the decode stops a second after the last one."""
     result: dict[str, dict[float, tuple[float, Path]]] = {name: {} for name in groups}
     targets = {name: {s: seek_time(s, *timing) for s in seeks} for name, (seeks, _) in groups.items() if seeks}
     if not targets:
@@ -53,8 +55,14 @@ def decode_frames(
     if len(targets) > 1:
         graph.append(f"[0:v:0]split={len(targets)}" + "".join(f"[in{name}]" for name in targets))
     first = min(min(group) for group in targets.values())
+    if Path(src).suffix.lower() in STREAMS:
+        # a transport stream has no index: a seek can land on the next key frame, behind the frame it should start at
+        first = max(0.0, first - STREAM_BACK_S)
     gf, err = d / "select.txt", d / "select.log"
-    cmd = ["ffmpeg", "-hide_banner", "-nostats", "-loglevel", "info", "-copyts", "-ss", f"{max(0.0, first):.6f}", "-i", src]
+    cmd = ["ffmpeg", "-hide_banner", "-nostats", "-loglevel", "info", "-copyts", "-ss", f"{first:.6f}"]
+    if near:
+        cmd += ["-t", f"{max(max(group) for group in targets.values()) - max(0.0, first) + 1:.6f}"]
+    cmd += ["-i", src]
     cmd += [filter_script_flag(), str(gf)]
     for name, at in targets.items():
         source = f"in{name}" if len(targets) > 1 else "0:v:0"

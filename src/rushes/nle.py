@@ -295,6 +295,7 @@ def build(ctx: Ctx, *, bake_moves: bool = False) -> Layered:
     W = int((master or {}).get("width") or ctx.p("render.width") or 1920)
     H = int((master or {}).get("height") or ctx.p("render.height") or 1080)
     cut = _cut(ctx, edl, ing, fps, off)
+    heard_at = {i: (round(p.sound0 * fps), round(p.sound1 * fps)) for i, p in enumerate(from_dicts(edl["pieces"], fps))}
     runtime = round(float(edl["runtime"]) * fps)
     if master and master.get("frames"):
         # The renderer holds a composited picture. Reuse exactly those frames, without its mixed audio.
@@ -330,8 +331,9 @@ def build(ctx: Ctx, *, bake_moves: bool = False) -> Layered:
     voice = ctx.w("voice_bus.wav")
     bus = voice.exists()
     dialogue = [
-        Clip(c.name, c.media, c.start, c.frames, c.src_in, dict(c.meta))
+        Clip(c.name, c.media, c.start + a, c.frames - a + b, c.src_in + a, dict(c.meta))
         for c in cut
+        for a, b in [heard_at.get(c.meta.get("piece"), (0, 0))]  # where a join is split the sound changes beside the picture
         if "hold" not in c.meta and (not bus or c.meta.get("intro") == "start" or c.meta.get("outro"))
     ]
     if bus:

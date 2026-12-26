@@ -182,9 +182,9 @@ markers = [
 
 [dependency-groups]
 # Optional libraries for the desktop ONNX Runtime CUDA 13 and faster-whisper wheels.
-# cuBLAS 12.9.3 has no wheel for Windows; scripts/desktop_stage.py refuses such a version.
+# cuBLAS 12.9.3 and 13.4.2 have no wheel for Windows; scripts/desktop_stage.py refuses such a version.
 desktop-cuda = [
-  "nvidia-cublas; sys_platform == 'linux' or sys_platform == 'win32'",
+  "nvidia-cublas<13.4.2; sys_platform == 'linux' or sys_platform == 'win32'",
   "nvidia-cublas-cu12<12.9.3; sys_platform == 'linux' or sys_platform == 'win32'",
   "nvidia-cuda-nvrtc; sys_platform == 'linux' or sys_platform == 'win32'",
   "nvidia-cuda-runtime; sys_platform == 'linux' or sys_platform == 'win32'",

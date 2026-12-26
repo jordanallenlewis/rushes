@@ -53,6 +53,37 @@ class Children:
         for p in procs:
             _kill(p)
 
+    def stopped(self) -> bool:
+        """No new process may start from a bound thread."""
+        return self.cancelled
+
+    def alive(self) -> list[subprocess.Popen]:
+        """The recorded processes nobody has seen end yet."""
+        with self._lock:
+            return [p for p in self.started if p.returncode is None]
+
+
+class Group(Children):
+    """The processes of one part of a stage's work that runs beside others: they can be stopped alone, and they go with
+    the run (``of``: its registry, None outside one)."""
+
+    def __init__(self, of: Children | None) -> None:
+        super().__init__()
+        self.of = of
+
+    def _add(self, proc: subprocess.Popen) -> None:
+        super()._add(proc)
+        if self.of is not None:
+            self.of._add(proc)
+
+    def stopped(self) -> bool:
+        return self.cancelled or (self.of is not None and self.of.stopped())
+
+
+def current() -> Children | None:
+    """The registry the calling thread is bound to: what a stage hands on to the threads it starts."""
+    return getattr(_local, "children", None)
+
 
 def unbind() -> None:
     _local.children = None
@@ -77,7 +108,7 @@ def _kill(proc: subprocess.Popen) -> None:
 class _TrackedPopen(_BasePopen):  # type: ignore[misc, valid-type]
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         reg: Children | None = getattr(_local, "children", None)
-        if reg is not None and reg.cancelled:
+        if reg is not None and reg.stopped():
             raise OSError("the run was cancelled: no new process starts")
         super().__init__(*args, **kwargs)
         if reg is not None:

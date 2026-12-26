@@ -453,6 +453,10 @@ class Ctx:
     # ``park(why)``: a context manager the runner sets for a running stage that waits for something outside the run (a
     # GPU another run holds, ``rushes.lease``); the stage gives up its lane slot and memory claim meanwhile
     park: Callable[[str], contextlib.AbstractContextManager] | None = field(default=None, repr=False)
+    # ``room_gb()``: the memory the run's other stages leave this one, set by the runner for a running stage
+    room_gb: Callable[[], float] | None = field(default=None, repr=False)
+    # ``claim_gb(gb)``: a running stage says what it takes now, when that is more than its placement claimed
+    claim_gb: Callable[[float], None] | None = field(default=None, repr=False)
     # set while ``finished_key`` checks a finished stage's record: the engine that record names, for ``key_values``
     chosen_engine: str | None = field(default=None, repr=False)
     own: dict = field(default_factory=dict, repr=False)  # this video's own settings in force, as edits.json has them
@@ -521,6 +525,28 @@ class Ctx:
         compute = importlib.import_module(".compute", __package__)
         host = compute.thread_count(self.p("hardware.threads", 0), reserve=self.p("hardware.reserve_cores", 1))
         return min(host, int(compute.share(default=host)))
+
+    def memory_room_gb(self) -> float:
+        """The memory this stage may take now, in GB: ``hardware.max_memory_gb`` less what the run gave to the stages
+        beside it (they come and go, so a stage that starts work bit by bit asks again)."""
+        if self.room_gb is not None:
+            return self.room_gb()
+        hardware = importlib.import_module(".hardware", __package__)  # like the threads: no part of a stage's result
+        return hardware.max_memory_gb(self.p("hardware.max_memory_gb", 0))
+
+    @contextmanager
+    def stage_worker(self, children: Any = None) -> Iterator[None]:
+        """Inside a thread this stage started: what it does counts as the stage's (events, file access), and the programs
+        it starts belong to ``children`` (`rushes.procs.Group`)."""
+        before, was = running_stage(), procs.current()
+        _RUNNING.stage = self.stage
+        if children is not None:
+            children.bind()
+        try:
+            with self.events.stage_thread(self.stage):
+                yield
+        finally:
+            _RUNNING.stage, procs._local.children = before, was
 
     def remote_utilization(self, worker: str, sample: dict) -> None:
         recorder = self._shared.get("utilization_recorder")
@@ -1097,7 +1123,11 @@ def mark(ctx: Ctx, name: str, status: str, **info: Any) -> None:
                 s.pop(attr, None)
             if name in REGISTRY:
                 s["edits"] = edits_asked(ctx, REGISTRY[name])
+        before = s.get("key")
         s.update(status=status, at=now(), **info)
+        importlib.import_module(".agent_rights", __package__).note_settings(
+            st, name, status, s.get("key"), before, ctx.profile.values
+        )
         st["history"].append(
             {"at": now(), "stage": name, "status": status, **{k: v for k, v in info.items() if k in ("note", "error")}}
         )
@@ -1159,6 +1189,8 @@ def _stage_done(ctx: Ctx, st: Stage, cache: str, note: str | None = None) -> Non
 def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
     # every return below emits the terminal event (or run aborts it)
     ctx.events.stage_start(st.name, LAYERS.get(st.name), lane=lane)
+    if short := ctx._shared.pop("space_notice", None):
+        ctx.events.notice("warning", short, fix="rushes cache gc <take>", stage=st.name)
     if ready := ctx._shared.get("tool_ready"):
         from . import toolreport  # noqa: PLC0415
 
@@ -1199,12 +1231,12 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
         return True
     if st.share and not force and _from_store(ctx, st, key):
         return True
+    if not _signoff_gate(ctx, st):
+        return False
     kept = importlib.import_module(".kept", __package__)
     if not force and kept.bring_one(ctx, st, key):
         _stage_done(ctx, st, "hit", note="brought back")
         return True
-    if st.name == "render" and not _signoff_gate(ctx):
-        return False
     asked = cache_key(ctx, st, asked=True) if kept.wanted(ctx) else None
     kept.before_writing(ctx, st)  # the results this stage is about to write over, its own among them
     mark(ctx, st.name, "running")
@@ -1237,6 +1269,8 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
     )
     heartbeat.start()
     run_token = RUN.set(ctx)  # disclosure checks (rushes.privacy) are made against this run
+    workfiles = importlib.import_module(".workfiles", __package__)
+    workfiles.step_begins(ctx.outdir, st.name)
     try:
         st.fn(ctx)
         ok, err, info = True, None, {}
@@ -1281,6 +1315,7 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
         if asked is not None and asked != key:
             info = {**info, "asked_key": asked}
         mark(ctx, st.name, "done", key=key, secs=secs, inputs=_run_inputs(ctx, st), **info)
+        workfiles.step_done(ctx.outdir, st.name)
         _record_produced(ctx, st.name, key, before, st)
         if st.share:
             from . import stage_store  # noqa: PLC0415
@@ -1355,6 +1390,8 @@ def _bring_back(ctx: Ctx, stages: dict[str, Stage], names: list[str], deps: dict
     """Earlier results in place of steps that would make them again (``rushes.kept``). What the storyboard asks of a step
     is part of its key, so it is settled first, as soon as the light steps stand."""
     kept, gate = importlib.import_module(".kept", __package__), ctx._shared.get("storyboard")
+    signoff = importlib.import_module(".signoff", __package__)
+    wait = frozenset(n for n in signoff.VIDEOS if signoff.enforced(ctx, n))  # an earlier video is a video to sign, too
     if gate is not None:
         light = [n for n in names if n in importlib.import_module("rushes.storyboard.approve").LIGHT]
         kept.bring_back(ctx, stages, light, deps)
@@ -1363,7 +1400,7 @@ def _bring_back(ctx: Ctx, stages: dict[str, Stage], names: list[str], deps: dict
             return  # each step looks for its own once it may start (``_run_stage``)
         for n in heavy:
             _unhold(ctx, n)
-    kept.bring_back(ctx, stages, names, deps)
+    kept.bring_back(ctx, stages, names, deps, wait=wait)
 
 
 def _storyboard_gate(ctx: Ctx, name: str) -> bool:
@@ -1381,13 +1418,13 @@ def _storyboard_gate(ctx: Ctx, name: str) -> bool:
     return True
 
 
-def _signoff_gate(ctx: Ctx) -> bool:
-    """The render is about to run: with ``review.signoff`` on it needs cut, look and package signed for the current
+def _signoff_gate(ctx: Ctx, st: Stage) -> bool:
+    """The render is about to run or to bring back an earlier video (in an agent session also the vertical cuts): with ``review.signoff`` on it needs cut, look and package signed for the current
     stage keys (``rushes.signoff``), unless ``--no-signoff`` (noted, with what the gate would have said). A refusal
     marks the render ``held`` and keeps its recorded key: the master on disk is still the one that key made."""
     from . import signoff  # noqa: PLC0415
 
-    if not signoff.enforced(ctx):
+    if st.name not in signoff.VIDEOS or not stage_enabled(ctx, st) or not signoff.enforced(ctx, st.name):
         return True
     if ctx.no_signoff:
         bad = signoff.holding(ctx)
@@ -1399,12 +1436,12 @@ def _signoff_gate(ctx: Ctx) -> bool:
         add_note(ctx, f"{now()} render: started with --no-signoff; {said}")
         log(f"render: --no-signoff; {said}")
         return True
-    err = signoff.gate(ctx)
+    err = signoff.gate(ctx, stage=st.name)
     if err is None:
         return True
-    mark(ctx, "render", "held", error=err.message, kind=err.kind, fix=err.fix)
-    log(f"render: held: {err.message}")
-    ctx.events.held("signoff", err.message, err.fix, group=signoff.holding(ctx)[0]["group"])
+    mark(ctx, st.name, "held", error=err.message, kind=err.kind, fix=err.fix)
+    log(f"{st.name}: held: {err.message}")
+    ctx.events.held("signoff", err.message, err.fix, group=signoff.holding(ctx, st.name)[0]["group"])
     return False
 
 
@@ -1733,10 +1770,13 @@ def _plan_candidate(ctx: Ctx, bound: Any, backend: str) -> tuple[dict, tuple[str
 
 
 def _ensure_preflight_models(ctx: Ctx, stage_name: str, candidates: list[tuple[dict, tuple[str, ...]]]) -> None:
-    """Verify/fetch every registry model a possible local fallback needs, before stage threads start."""
+    """Verify/fetch every registry model a possible local fallback needs, before stage threads start. Where this
+    computer has the model for its best device, one that only the next device would need (the smaller model of the CPU
+    behind a graphics card) does not stop the run: it is named, and the step stops there should the first one fail."""
     from . import models  # noqa: PLC0415
 
     checked: set[str] = set()
+    first = next((c["backend"] for c, _ in candidates if not c["backend"].startswith("remote:")), None)
     for candidate, ids in candidates:
         if candidate["backend"].startswith("remote:"):
             continue
@@ -1749,27 +1789,41 @@ def _ensure_preflight_models(ctx: Ctx, stage_name: str, candidates: list[tuple[d
                 continue
             except RushesError:
                 pass
-            fix = f"rushes models fetch {model}"
-            if not ctx.p("models.auto_fetch_core", False):
-                err = StageFailed(
-                    f"{stage_name} preflight: model {model} is not downloaded",
-                    kind="missing_tool",
-                    fix=fix,
-                )
-                err.stage = stage_name
-                raise err
-            try:
-                models.fetch(model)
-                candidate["fetched"] = True
-                log(f"{stage_name} preflight: fetched {model} (models.auto_fetch_core)")
-            except RushesError as e:
-                err = StageFailed(
-                    f"{stage_name} preflight: could not fetch model {model}: {e.message}",
-                    kind=e.envelope_kind,
-                    fix=e.fix or fix,
-                )
-                err.stage = stage_name
-                raise err from e
+            fix, kind, cause = f"rushes models fetch {model}", "missing_tool", None
+            why = f"model {model} is not downloaded"
+            if ctx.p("models.auto_fetch_core", False):
+                try:
+                    models.fetch(model)
+                    candidate["fetched"] = True
+                    log(f"{stage_name} preflight: fetched {model} (models.auto_fetch_core)")
+                    continue
+                except RushesError as e:
+                    why, kind, fix, cause = f"could not fetch model {model}: {e.message}", e.envelope_kind, e.fix or fix, e
+            if candidate["backend"] != first:
+                candidate.update(available=False, reason=why, fix=fix)
+                log(f"{stage_name} preflight: no fallback to {candidate['backend']}, {why} ({fix})")
+                continue
+            err = StageFailed(f"{stage_name} preflight: {why}", kind=kind, fix=fix)
+            err.stage = stage_name
+            raise err from cause
+
+
+def _with_better_model(sctx: Ctx, name: str, bound: Any) -> Any:
+    """With ``models.auto_fetch_core`` the best model that fits is fetched, also when a smaller one is there to go on
+    with. A fetch that fails (no network) costs the run nothing: it goes on with that one, and its notice."""
+    better = next((n for n in getattr(bound, "notices", None) or () if n.get("kind") == "better_model"), None)
+    if better is None or not sctx.p("models.auto_fetch_core", False):
+        return bound
+    from . import models  # noqa: PLC0415
+
+    try:
+        for model in better["models"]:
+            models.fetch(model)
+            log(f"{name} preflight: fetched {model} (models.auto_fetch_core)")
+    except RushesError as e:
+        log(f"{name} preflight: {e.message}; going on with the {better['to']} model")
+        return bound
+    return sctx.engines.select(bound.manifest.family)
 
 
 def _check_chosen_devices(ctx: Ctx, stages: dict[str, Stage], names: list[str]) -> None:
@@ -1845,7 +1899,7 @@ def preflight_plan(ctx: Ctx, stages: dict[str, Stage], names: list[str]) -> dict
         if st.engine not in HEAVY_ENGINE_FAMILIES or not engine_in_use(ctx, st):
             continue
         sctx = ctx.for_stage(name)
-        bound = sctx.engines.select(st.engine)
+        bound = _with_better_model(sctx, name, sctx.engines.select(st.engine))
         bound, rejected = _without_the_model(sctx, name, st.engine, bound)
         candidates = [_plan_candidate(sctx, bound, backend) for backend in bound.backends]
         if bound.local is not None:
@@ -2055,6 +2109,8 @@ def _run(
         deps = {n: d if n in light else d | light for n, d in deps.items()}
         if gate.closed:  # nothing is fetched or woken up for steps that may not start
             now_names = sorted(light, key=names.index)
+    workfiles = importlib.import_module(".workfiles", __package__)
+    workfiles.before_run(ctx)  # what stopped and older runs left; the caller holds the folder's lock
     ctx.failed = None
     ctx.model_notices.clear()  # run-scoped: notices told, failed auto-fetches, what transcribe's aligner found
     ctx._shared.pop("cancelled", None)  # a Ctx reused for another run (serve) starts uncancelled
@@ -2065,6 +2121,7 @@ def _run(
     ctx._shared.pop("utilization_warning", None)
     ctx._shared.pop("tool_ready", None)
     ctx._shared.pop("said_left_out", None)
+    ctx._shared.pop("space_notice", None)
     if "qa" in names and "qa" not in (ctx.p("stages.skip") or []):
         from . import toolreport  # noqa: PLC0415
 
@@ -2117,6 +2174,9 @@ def _run(
             )
         ctx.events.end_run(False, ctx.failed, kind=e.envelope_kind, message=e.message, fix=e.fix, **fields)
         return False
+    if short := workfiles.lack_of_space(ctx, [n for n in names if n not in done]):
+        log(f"WARNING: {short}")
+        ctx._shared["space_notice"] = short  # told on the event stream too, by the first step (a notice needs one)
     sched = Schedule(ctx, names, deps, mode, plans)
     ctx.events.start_run(
         ctx.outdir,
@@ -2151,9 +2211,10 @@ def _run(
     else:
         ctx.w("utilization.json").unlink(missing_ok=True)
     slots = cpu_slots(ctx)
+    budget_gb = max_memory_gb(ctx.p("hardware.max_memory_gb", 0))
     rules = {
         "slots": lambda lane: slots if lane_kind(lane) == "cpu" else 1,
-        "budget_gb": max_memory_gb(ctx.p("hardware.max_memory_gb", 0)),
+        "budget_gb": budget_gb,
     }
     # only of steps that may start: a run that waits for the storyboard promises no time or device for the others
     plan = runplan.begin(ctx, stages, now_names, deps, done, plans, inventory, sched.set_plan, serial=mode == "serial", **rules)
@@ -2184,6 +2245,8 @@ def _run(
                 _without_the_model(sctx, n, stages[n].engine, sctx.engines.select(stages[n].engine))
         sctx.on_backend = on_backend
         sctx.park = lambda why: ex.parked(n, why)  # a GPU wait frees the stage's slot and memory claim
+        sctx.claim_gb = lambda gb: ex.claim(n, max(gb, pl.mem_gb))
+        sctx.room_gb = lambda: budget_gb - sum(p.mem_gb for m, p in ex.running().items() if m != n and not p.free)
         try:
             compute = importlib.import_module(".compute", __package__)
             with compute.share(pl.threads or ctx.compute_threads()):
@@ -2193,6 +2256,8 @@ def _run(
         finally:
             sctx.on_backend = None
             sctx.park = None
+            sctx.room_gb = None
+            sctx.claim_gb = None
 
     children = procs.Children()  # what the stage and placement threads start (an interruption stops them)
     ex = Executor(

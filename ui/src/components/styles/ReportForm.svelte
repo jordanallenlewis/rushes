@@ -5,12 +5,12 @@
   import { REASONS, trouble } from '../../lib/styleWords';
   import SignIn from './SignIn.svelte';
   import ToAccount from './ToAccount.svelte';
-  let { style, what, onclose }: { style: string; what: { type?: 'comment' | 'rating'; id?: string; name: string }; onclose: () => void } = $props();
+  let { style, version, what, onclose }: { style: string; /** The one on the page: what was wrong with it may be gone in the next. */ version?: number; what: { type?: 'comment' | 'rating'; id?: string; name: string }; onclose: () => void } = $props();
   let reason = $state(''); let note = $state(''); let busy = $state(false); let bad = $state(''); let you = $state(false);
   async function send(e: SubmitEvent) {
     e.preventDefault(); if (!reason || busy) return;
     busy = true; bad = ''; you = false;
-    try { await app.client.styleReport(style, { reason, note: note.trim(), ...(what.type ? { type: what.type, id: what.id } : {}) }); app.toast('ok', 'Reported. A person will look at it.'); onclose(); } catch (err) { const t = trouble(err); you = t.kind === 'you'; bad = `${t.title}. ${t.text}`; } finally { busy = false; }
+    try { await app.client.styleReport(style, { reason, note: note.trim(), ...(what.type ? { type: what.type, id: what.id } : version ? { version } : {}) }); app.toast('ok', 'Reported. A person will look at it.'); onclose(); } catch (err) { const t = trouble(err); you = t.kind === 'you'; bad = `${t.title}. ${t.text}`; } finally { busy = false; }
   }
 </script>
 
