@@ -10,9 +10,9 @@ The last lines say what is wrong, where, and what to do next. This is a pause th
 
 ```text
 The final check failed
-There is a long pause between words that the edit did not plan at 0:03.
+There is a long pause between words that the edit did not plan at 0:04.
 Watch the video: my-take/_rushes/talking-head/out/master.mp4
-Next step: Listen to the pause of 0.25 s at 0:03, between "I want to" and "show you how". To have it cut, lower
+Next step: Listen to the pause of 0.22 s at 0:04, between "show you how" and "a raw recording". To have it cut, lower
 cut.max_pause; [...] To allow it, raise qa.max_pause, the limit for a pause that was not planned.
 Full report: my-take/_rushes/talking-head/out/qa.json
 ```
@@ -29,7 +29,7 @@ This reads the last result and measures nothing:
 
 ```text
 qa FAIL (my-take/_rushes/talking-head/out/qa.json); warned ['shot_rhythm']
-There is a long pause between words that the edit did not plan at 0:03.
+There is a long pause between words that the edit did not plan at 0:04.
 ```
 
 It prints the names after `warned` too. A warning never stops a video. Look at the part it names, and leave it when you

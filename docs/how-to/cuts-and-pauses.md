@@ -14,7 +14,7 @@ The log says how much is left:
 
 ```text
 retakes: 4 sentences flagged {'retake': 2, 'filler': 1, 'editor': 1}
-cut (words): 7 pieces, 51.0s -> 30.6s, 5 sentences cut, 0 chapters
+cut (words): 6 pieces, 51.0s -> 32.6s, 4 sentences cut, 0 chapters
 ```
 
 `my-take/_rushes/talking-head/work/draft/review.md` lists every piece that stays and every sentence that went, with the
@@ -40,8 +40,10 @@ These lines go in [your own profile](first-run-profile.md#make-a-profile). Try a
 rushes run my-take --profile talking-head --set cut.max_pause=0.5 --to cut
 ```
 
-The sample take is 30.6 seconds long with the default, 29.6 with 0.5 and 31.4 with 1.5. After an important line a pause
-may last up to `key_pause` (1.1 seconds). A wait in which something much louder than your voice happens stays in too;
+After an important line a pause may last up to `key_pause` (1.1 seconds), whatever `max_pause` says. A line counts as
+important when it asks something, ends with a colon, or a pause and a stressed word follow it. Someone who speaks slowly has
+many of these, so lower `key_pause` too. The sample take is 32.6 seconds long with the defaults, 32.5 with `max_pause` at
+0.5, and 29.4 with both at 0.5. A wait in which something much louder than your voice happens stays in too;
 set `loud_moments = false` to close it.
 
 ## Keep or remove fillers
@@ -55,6 +57,9 @@ fillers = "keep"
 repeats = "keep"
 false_starts = "keep"
 ```
+
+With an approved storyboard, a broken-off start that it did not show ("a fi- It's the fifth") is cut all the same.
+`keep_trims` in `edits.json` keeps it.
 
 If you lean on a word, add it: `filler_words = ["basically"]`. Removing fillers needs the exact place of every word,
 which works in English with [the speech tools installed](words-and-names.md#install-speech-recognition). Without them
@@ -88,8 +93,8 @@ again", and sentences of filler words, such as "okay, right". An "um" still goes
 You can also say it. `--id` takes a name from `review.md`:
 
 ```bash
-rushes thread say my-take --profile talking-head --text "remove this" --id cut:85de3a2697
-rushes thread say my-take --profile talking-head --text "put this back" --id removed:f0cf6a53be
+rushes thread say my-take --profile talking-head --text "remove this" --id cut:bb187e5014
+rushes thread say my-take --profile talking-head --text "put this back" --id removed:a60dc490a3
 ```
 
 Rushes answers what it changed, and writes it into `edits.json`. Run the take again to see it.
@@ -101,7 +106,7 @@ rushes thread say my-take --profile talking-head --text "take out the raw at 0:0
 ```
 
 ```text
-rushes: Changed: Take out “raw” at 0:05.0. The re-run starts at cut; the stages before it are kept.
+rushes: Changed: Take out “raw” at 0:05.1. The re-run starts at cut; the stages before it are kept.
 ```
 
 The time is the time in the edited video. When the word runs into the one beside it, the next run says "listen to it

@@ -11,6 +11,7 @@ some of them describe things that were built in another way or not at all. How R
 | [PLAN.md](PLAN.md) | The plan that came from it, in phases |
 | [GLOSSARY.md](GLOSSARY.md) | The project's words. This one is kept up to date |
 | [desktop-app.md](desktop-app.md) | The plan of the desktop app |
+| [look-copy.md](look-copy.md) | How the look of a video is read, and how often that is right |
 | [review-loop.md](review-loop.md) | The plan of the review loop |
 | [demo-plan.md](demo-plan.md) | The plan of the demo film |
 | [plans/README.md](plans/README.md) | Notes written before single tasks |

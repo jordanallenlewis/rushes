@@ -171,7 +171,7 @@ Stage switches still apply. Saving job choices enables retake proposals unless y
 | `retakes` | Sentence batches | Take labels |
 | `package` | Transcript and chapters | Titles, description and tags |
 | `shorts` | Candidate transcript excerpts | First pick among valid windows |
-| `ideas` | Kept sentences; for drawn scenes the words of a stretch and a first plan of its drawing | Card and B-roll suggestions in `work/plan.json`; the drawing of a scene |
+| `ideas` | Kept sentences; for drawn scenes the words of a stretch, a first plan of its drawing and, when you allow frames, the made picture of a thing that travels over a map | Card and B-roll suggestions in `work/plan.json`; the drawing of a scene |
 | `concept` | Title, transcript, the text of your cards, and what was measured of the frame | Thumbnail concepts and creative direction |
 | `judge` | Headlines, scores and, when you allow them, two frames | Pairwise thumbnail choice |
 | `copilot` | Transcript excerpts, scene times, up to 100 lines of text read from the screen (with `scan.ocr` on), draft cues, cuts, sound measurements, optional frames and review decisions | Edit brief and suggested changes |

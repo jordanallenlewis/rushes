@@ -99,10 +99,12 @@ def test_first_video(tmp_path):
     walk(page, home)
     text = page.read_text("utf-8")
     run = home / "first-video/_rushes/talking-head"
-    # What the page says in words: the sentences left out (before the reader takes 11 back), and the length.
+    # What the page says in words: the sentences left out (before the reader takes 8 out as well), and the length.
     said = {int(n) for n in re.findall(r"^- (\d+) is ", text, re.M)}
     now = edl(run)
-    assert said - {11} == set(now["cut_sentences"]) and 11 in said and 11 in now["kept_sentences"]
+    assert said | {8} == set(now["cut_sentences"]) and 8 not in said
+    made = json.loads((run / "out/master.json").read_text())  # the draft of the last step has a cut of its own
+    assert 26.5 < made["runtime"] < 27.5  # "about 27 seconds long"
     assert json.loads((run / "out/qa.json").read_text())["pass"] is True
     assert json.loads((run / "out/meta.json").read_text())["status"]["privacyStatus"] == "private"
     for name in re.findall(r"^\| (`[^|]+) \|", text, re.M):
@@ -119,7 +121,8 @@ def test_your_own_style(tmp_path):
     walk(ROOT / "docs/tutorials/your-own-style.md", home)
     usual, mine = (home / "style-test/_rushes" / name for name in ("talking-head", "my-style"))
     assert (usual / "work/draft/draft.mp4").is_file() and (mine / "work/draft/draft.mp4").is_file()
-    assert 0.5 < edl(usual)["runtime"] - edl(mine)["runtime"] < 1.5  # "about a second shorter"
+    assert 2.5 < edl(usual)["runtime"] - edl(mine)["runtime"] < 3.5  # "about three seconds shorter"
+    assert max(p["s"] for p in edl(mine)["pauses"]) <= 0.5  # "no pause is longer than half a second"
     cues = [(run / "work/draft/captions.srt").read_text("utf-8").count("-->") for run in (usual, mine)]
     assert cues[1] > cues[0]  # "its captions change more often"
     assert (mine / "out/master.mp4").is_file()

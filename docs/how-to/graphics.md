@@ -211,8 +211,8 @@ Each card tries its template's anchors, best corner first, and takes the first t
 a face (from the analyze face track during the card's window) nor any box an earlier stage registered (the camera
 overlay). Cards are not compared with each other: two cards on screen at the same time can land in the same corner, and
 qa's `overlay_overlap` gate then fails the run. Move or drop one of them with feedback.
-A bottom anchor whose box would reach into the caption band (the fixed strip the
-captions keep for the whole video, `captions.place = "band"`) is lifted to sit just above it, or slid beside it when
+A bottom anchor whose box would reach into the caption band (the strip
+reserved for the captions, `captions.place = "band"`) is lifted to sit just above it, or slid beside it when
 it fits there; the move is a `decided` event. A card with no clear box is skipped with the reason in
 `work/graphics.json`. Captions never move for a card; qa's `caption_band`, `overlay_captions` and `overlay_overlap`
 gates check the master.

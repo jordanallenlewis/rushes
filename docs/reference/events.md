@@ -122,7 +122,7 @@ New optional fields may be added within version 1. A change to an existing field
 | Stage | Progress | Previews | Gates |
 |---|---|---|---|
 | matte, skin, bokeh | every piece (skipped pieces too), with frames, and inside a long piece; a live `frame` of the frame just made (matte: `kind: matte`) | - | - |
-| render | every window (the first 80 %, with a live `frame`) and inside it, then the delivery encode as it runs; the single-pass fast path as its encode runs | `out/master.mp4` | its own failures (`render.frame_count`, `render.av_duration`) |
+| render | every window, or part of a long one (the first 80 %, with a live `frame`), and inside it; several are made at once and reported in the order of the edit; then the delivery encode as it runs; the single-pass fast path as its encode runs | `out/master.mp4` | its own failures (`render.frame_count`, `render.av_duration`) |
 | moves, broll, cards, layout | one per option weighed (also a `considering` + `decided` pair each, with the decision id) | - | - |
 | qa | - | `out/contact.jpg` | every gate, `warn_only` flagged |
 | audio | - | - | only a gate that failed |
@@ -138,7 +138,8 @@ different lengths.
 ### Inside a piece
 
 A piece can take minutes (a CPU matte of a long shot), so the long stages also report while a piece runs: `progress`
-with `fraction` and `frames` (and the derived `fps` / `eta_s`) but **no** `piece`, at most every 0.75 s, and a live
+with `fraction` and `frames` (and the derived `fps` / `eta_s`) but **no** `piece`, at most every 0.75 s for each piece that
+is being made (render can make several at once), and a live
 `frame` of the frame just made (with `t_out` and `piece`) at most every 1.5 s. Where the count comes from:
 
 - matte: the engine's frame loop (`rushes.engines.matte.run_matte`, every core engine); a remote worker sends its

@@ -1,0 +1,1 @@
+The tutorials and guides show what the bundled sample gives now, and the pages say what the newest changes do: made maps and charts in drawn scenes, the mark for generated media, captions that move clear of a clip, and render parts made side by side.

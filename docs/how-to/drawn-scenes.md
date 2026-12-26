@@ -26,15 +26,20 @@ one that was left out.
 
 ## Choose icons or made pictures
 
-`paper` (the default) and `ink` use pictures from an image service, one for each thing. Set one up as
-[generate.md](../generate.md) says. Without one, the scene is drawn with line icons instead and the log says why:
+`paper` (the default) and `ink` use pictures from an image service, one for each thing. Rushes draws maps,
+charts and most vehicles itself. Set a service up as [generate.md](../generate.md) says. Without one, a scene that needs
+such a picture is drawn with line icons instead and the log says why:
 
 ```text
 scenes: the scene at 9.7 s is drawn with icons: no service that makes pictures is ready (generate.enabled is false)
 ```
 
-With `style = "icons"` no service is asked and there is no such line. Made pictures are for videos in 16:9. Scenes with
-people, maps or charts are always drawn with icons.
+With `style = "icons"` no service is asked and there is no such line. Made pictures are for videos in 16:9 and
+9:16. With `ink`, a scene with a map is drawn with icons. A scene that shows people always is
+([all cases](../stages/scenes.md#made-pictures-or-icons)).
+
+A video with pictures from an image service is marked as containing generated media when you publish it. Icons, and the
+maps, charts and vehicles that Rushes draws, do not count.
 
 ## Drop one drawing
 

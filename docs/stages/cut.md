@@ -158,7 +158,7 @@ Alternatives:
 | `cut.max_cuts_per_min` | `12.0` | Warn when there are more jump cuts per minute than this. Joins a word-level trim made are counted apart (`trims.json` `joins`, and the cut's log line), not here. |
 | `cut.fillers` | `"keep"` | `remove`: cut filler sounds (uh, um, er; per language) inside kept sentences. `keep`: list them in `work/trims.json` only. `talking-head`, `short-vertical`, `screen-tutorial`, `news-explainer` and `voiceover-essay` set `remove` (with `cut.false_starts` and `cut.repeats`); `vlog` and the rest keep. |
 | `cut.repeats` | `"keep"` | Immediate repeats ("the the", "we're, we're, we're"): `keep` or `remove`. |
-| `cut.false_starts` | `"keep"` | An abandoned phrase restarted ("if you are, if you have"), or a word broken off ("New- uh, Washington"): `keep` or `remove`. |
+| `cut.false_starts` | `"keep"` | An abandoned phrase restarted ("if you are, if you have"), or a word broken off ("New- uh, Washington"): `keep` or `remove`. With an approved storyboard, a broken-off start it did not show goes even with `keep`. |
 | `cut.filler_words` | `[]` | Extra words that count as fillers for this speaker (the built-in lists hold sounds only). |
 | `cut.max_false_start_words` | `5` | Longest abandoned run (words) that counts as a false start. |
 | `cut.max_restart_words` | `8` | Longest abandoned run (words) that counts as a false start without a break, when the restart repeats its first words and its content. |
@@ -333,7 +333,7 @@ extracts each piece and concatenates them losslessly, as for any cut. Captions l
 (`trimmed_words` in the EDL). A filler the profile removes but the cut had to keep (`why: tight`, `unaligned`,
 `min_trim` or `min_piece`) is still heard but never written: the EDL lists it in `caption_dropped_words` and the
 captions leave it out. A repeat or false start the cut had to keep is heard, so the captions show it (unless
-`captions.clean_repeats = true`), and qa reports it from the words that are heard, whatever the captions show. The validator rejects an EDL in which a removed word lies half or more inside the
+`captions.clean_repeats = true`, or it is a broken-off word that the approved storyboard did not show), and qa reports it from the words that are heard, whatever the captions show. The validator rejects an EDL in which a removed word lies half or more inside the
 pieces, beyond the same slack (two frames, at most a quarter of the word): what passes refine passes here.
 
 An English “and” or “so,” alone in a piece under one second immediately before a removed false start goes with the
@@ -365,7 +365,8 @@ Keep one (veto) in `edits.json` by its anchor or id; only the cut and later stag
 A new transcription can move the words a little, and with them the anchor and id. An entry that names no candidate
 then falls back to a candidate of the same reason, with words in common, whose ends moved by at most 150 ms from the
 item it named in the last `trims.json` (the item with that anchor or id, or the one the entry kept before,
-`vetoed_by`). Without that item nothing says which words or kind the entry meant, so there is no fallback. An entry
+`vetoed_by`). Without that item nothing says which words or kind the entry meant, so there is no fallback, with
+one exception: an entry that names a broken-off word by its times also keeps the longer broken-off start that holds it now. An entry
 that still names nothing is logged and listed in `trims.json` `unmatched_vetoes`; it is never silently dropped.
 
 ### One word at a time

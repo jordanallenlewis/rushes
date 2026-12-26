@@ -80,7 +80,9 @@ No frames of your footage are sent. Prompts that ask for a known person's likene
 Each result is checked (decodable, the right kind of stream), cached under `work/generate/local-wangp/` by prompt,
 settings and seed (a re-run does not generate again), and labelled as generated: a `.json` sidecar, a
 `work/decisions.json` entry, `generated` on the insert in `ingest.json` and on each span in `broll.json`, and
-`generated_music` in `audio.json`.
+`generated_music` in `audio.json`. The file also carries a note inside that says so. `rushes publish` marks a video with a
+generated clip, picture or voice as containing generated media. With generated music it stops and asks you, because video
+sites do not agree on it ([generated media](../stages/package.md#generated-media)).
 
 **Generated media never replaces the speaker.** A generated insert always uses `layout = "screen+cam"`, so your own
 camera stays on screen in its card while the clip plays, and its kind defaults to `footage`. Rushes does not generate a

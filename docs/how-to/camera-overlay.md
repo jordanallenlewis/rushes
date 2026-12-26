@@ -55,7 +55,7 @@ face fills), `shadow` and `morph_s` (the pop in and out) are in the [stage page]
 
 ## How it stays out of the way
 
-Cards keep clear of the camera box and of faces. Captions keep one fixed place for the whole video. A rounded or circle
+Cards keep clear of the camera box and of faces. Captions keep one fixed place, except over a B-roll clip with something of its own under them. A rounded or circle
 card that would reach into the captions is lifted above them. A cut-out always stands on the bottom edge: captions that
 would run into it move to the side or get narrower while it shows, and a very wide cut-out is made smaller.
 

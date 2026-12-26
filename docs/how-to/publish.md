@@ -25,7 +25,8 @@ is kept in `~/.config/rushes/youtube-token.json`, readable only by you. Keep bot
 rushes publish my-take --profile talking-head --dry-run
 ```
 
-This prints the title, the description, the tags and the privacy that would be sent. It uploads nothing and needs no
+This prints the title, the description, the tags and the privacy that would be sent. It also says whether
+the video is marked as containing generated media, or that this is not known. It uploads nothing and needs no
 sign-in. Use the same profile as for the run: it decides which run folder is read.
 
 To change the text, see [titles and thumbnails](titles-and-thumbnails.md).
@@ -78,12 +79,14 @@ from a project it has not checked as private.
 ```toml
 [publish]
 publish_at = "2027-01-08T16:00:00Z"   # the video stays private until then
-synthetic_media = true                # realistic altered or generated content
+synthetic_media = true                # only to decide yourself; the default is "auto"
 made_for_kids = false
 paid_placement = false
 ```
 
-These are written by the `package` step. After a change, run it again and look at the dry run:
+`publish_at`, `made_for_kids` and `paid_placement` are written by the `package` step. After a change, run it again and
+look at the dry run. `synthetic_media` needs no new run. Leave it out: Rushes then
+[finds out by itself](../stages/package.md#generated-media) whether the video has generated pictures, clips or a voice.
 
 ```bash
 rushes run my-take --profile my-show --only package
@@ -112,6 +115,7 @@ After a change to the edit, the Shorts must be made again as well: [let a run go
 | the video failed its checks, or was rendered again without them | repair it and run again |
 | public without `--confirm-public` | add it, or stay private |
 | a publish time with unlisted or public | use private |
+| Rushes cannot tell whether the video has generated media | look, then add `--set publish.synthetic_media=true` or `false` |
 | `<` or `>` in the title or description, or no title | change the text |
 | no client file, or the extra is missing | the setup above |
 

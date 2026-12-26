@@ -46,7 +46,7 @@ Alternatives:
 
 ## Inputs and outputs
 
-- Input: `out/meta.json`, `out/qa.json`, `out/master.mp4`, and optionally `out/thumbnail_1.jpg` and `out/captions.srt`. With `--short N`, `out/shorts.json` and the Nth clip: its title and description come from the words of the Short, and no thumbnail or caption file is sent.
+- Input: `out/meta.json`, `out/qa.json`, `out/master.mp4`, `out/master.json` and `out/thumbnails.json` (what was generated in the files), and optionally `out/thumbnail_1.jpg` and `out/captions.srt`. With `--short N`, `out/shorts.json` and the Nth clip: its title and description come from the words of the Short, and no thumbnail or caption file is sent.
 - Output: a line with the video id, the privacy read back and the privacy requested (or JSON with `--json`). `--dry-run` prints the request body and uploads nothing.
 - Exit codes: 0 on success, 1 (`gate_failed`) when the master failed its gates or was not checked after its latest render, 2 when there is no finished run or no Short of that number, 4 (`publish_refused`) when the upload is refused, when it is not known whether the video has generated media, or when the privacy read-back differs.
 

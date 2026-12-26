@@ -77,7 +77,7 @@ transcribe: 107 words, 12 sentences
 - **JSON** gives the time of every word in seconds, and Rushes takes those times as exact:
 
 ```json
-[{"w": "Welcome", "t0": 0.56, "t1": 0.59}, {"w": "to", "t0": 0.59, "t1": 0.76}]
+[{"w": "Welcome", "t0": 0.9, "t1": 1.28}, {"w": "to", "t0": 1.34, "t1": 1.38}]
 ```
 
 To listen to the recording again, take the file out of the folder.
@@ -88,8 +88,8 @@ Open `my-take/_rushes/talking-head/work/transcript.txt`. Each line is a sentence
 text:
 
 ```text
-[0] 0.6-2.4 Welcome to this short sample take.
-[1] 3.9-8.5 Today I want to show you how a raw recording becomes a finished video.
+[0] 0.9-2.6 Welcome to this short sample take.
+[1] 4.2-8.7 Today I want to show you how a raw recording becomes a finished video.
 ```
 
 You need these numbers to keep a sentence, cut one, or start a chapter.

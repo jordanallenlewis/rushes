@@ -189,7 +189,8 @@ is the weighted mean. A target that is off names the profile keys that move it. 
 graphics file, no caption cues) is shown as not measured and left out of the score.
 
 `--json` gives the same result for scripts and agents: `score`, `targets` (metric, value, tolerance, weight, measured,
-error, score, direction, keys), `measured` (every metric), `unmeasured`, and `pack`. The command rebuilds the run's
+error, score, direction, keys), `measured` (every metric), `unmeasured`, `pack`, `has_look` (the profile was made from the look of a video) and, with
+`--look`, `look`. The command rebuilds the run's
 review pack (`work/draft/review.json`) first, because that is what it measures.
 
 ## 5. Adjust and re-run
@@ -203,7 +204,8 @@ the edit.
 - **Locks.** List the keys you own in the profile's top-level `locks` (an "always" note adds one). No proposal
   (style notes, corrections, reference videos, a model) changes a locked key; such rows are listed as
   `blocked_by_lock`. An agent's `set` on a locked key is refused with `blocked_by_lock` (your own `--set` still
-  applies).
+  applies). The [look of a video](copy-a-look.md) goes into a new profile, and there it does replace a locked setting of the
+  profile it builds on; `--answer size=leave`, for example, keeps one.
 - **What the AI may choose.** `style.choose` lists the keys a model may set per take when you ask it to
   (`rushes feedback apply --propose`); every other key stays as the profile sets it. Empty means every key a take may
   set.

@@ -37,7 +37,7 @@ nothing fits, the run goes on and the log says:
 shorts: no window of whole sentences between 20.0 and 45.0 s
 ```
 
-A short take needs a lower `min_s`. The sample take is about 30 seconds long. It gives one clip with the defaults and
+A short take needs a lower `min_s`. The edited sample take is about 33 seconds long. It gives one clip with the defaults and
 two with these values:
 
 ```bash
@@ -55,8 +55,9 @@ Rushes picks the moments by rule. A clip:
 - ends on a sentence with a full stop or an exclamation mark;
 - scores higher with a strong first sentence, few filler words, no "as I said" or "earlier", and a middling length.
 
-There is no setting that names the moment. The list `shorts` in `edits.json` is accepted, but the stage does not use it
-today. What you can do:
+To choose the moment yourself, open **Outputs**, **Choose the Shorts** in the studio, or run `rushes edits shorts my-take`
+to see the sentences with their numbers and `rushes edits shorts my-take 3-10` to choose
+([details](../stages/shorts.md#choose-them-yourself)). To steer the automatic choice:
 
 - Change `min_s` and `max_s`: other lengths give other moments.
 - Ask for more clips with `count` and use the one you like.

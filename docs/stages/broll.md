@@ -269,13 +269,15 @@ ramp can lag that long) through the last frame at or before `out1 - fade`. A tes
   busy/calm rules the camera overlay uses. A span without a face in the A-roll gets no card. With
   `layout = "screen"`, the B-roll plays alone. A take that has a camera rush keeps the camera card as before.
 - **captions** do not avoid the A-roll face in the opaque part of a span (it is off screen there), but still avoid it
-  in the crossfades. A cue that touches a span keeps the bottom baseline (`captions.position`): the B-roll is the
-  content, so a cue never moves up over it, even when the picture is busy. If the speaker's card, or the A-roll face
+  in the crossfades. A cue that touches a span keeps the bottom baseline (`captions.position`), also when the picture
+  is busy. It moves up, or to the top, only when the clip has text, a drawing or a face under it
+  ([captions](captions.md#placement)). If the speaker's card, or the A-roll face
   still showing through a crossfade, blocks the centred cue, the cue steps sideways clear of it (inside a 5% side
   margin); if no step clears it, it rewraps narrower onto one more row and steps again. If only the face cannot be
   cleared, the cue keeps clear of the card (a qa gate) with a warning. Only when nothing clears the card does it stay
   centred at the bottom, with a warning.
-- **thumbnails** never pick from B-roll frames. They use the analyzed camera presenter automatically for a
+- **thumbnails** take the presenter from the recording, never from B-roll. B-roll frames can be a background or, in the
+  `band` and `poster` styles, the whole picture. They use the analyzed camera presenter automatically for a
   screen-main take and the main-rush presenter otherwise.
 - **shorts** cut from the master and may include B-roll spans.
 

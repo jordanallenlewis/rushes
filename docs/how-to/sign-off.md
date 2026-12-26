@@ -66,7 +66,7 @@ render settings and the last check are not part of any sign-off either.
 
 The audio stage checks the mix against the QA loudness thresholds, so its key holds `qa.loudness_tolerance`,
 `qa.max_true_peak`, `qa.min_crest`, `qa.max_limiter_share`, `qa.max_pause_floor`, `qa.max_boom` and `qa.warn_only`: changing one of
-those re-opens `look`.
+those re-opens `look`. The captions stage reads `qa.caption_legible_contrast`: changing it re-opens `package`.
 
 ## Rules
 

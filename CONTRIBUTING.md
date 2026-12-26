@@ -249,7 +249,8 @@ Security problems are never reported in a public issue or pull request: follow [
    ([below](#what-a-pull-request-leaves-out)). To run the full tier on a PR before that, a maintainer adds the label
    `full-ci`: a PR opened with it, and every later push, runs the full tier as its one CI run; on a PR whose CI ran the
    fast tier it starts the rest at once (the edits, the smoke tests, the budgets and the coverage limit), with checks named
-   `full-ci / <job>` beside the PR's own. What the fast tier of the commit runs is not run again. Other labels start and cancel nothing.
+   `full-ci / <job>` beside the PR's own. What the fast tier of the commit runs is not run again, unless it failed or was cancelled, ran only some
+   of the Python tests, or its coverage data is gone (kept one day): then everything runs. Other labels start and cancel nothing.
 7. **A maintainer reviews it** against [the bar](#the-bar-for-a-contribution) (a code owner's approval is required). Answer or resolve every conversation; a new push
    after an approval needs a fresh approval.
 8. **A maintainer merges it** once every required check is green. Each PR lands as its own squash commit with the PR
@@ -286,14 +287,16 @@ GitHub runs about 20 jobs at once for all pull requests together, so a job nobod
   or the desktop app changed. A test that reads such a file and is not in that list fails, and the message says what to add (a file read only by a library
   in C is found by its path in the text of the test or of a helper module it imports: write such a path as `ROOT / "docs/a.png"`, because one put together
   in another way is not found);
-- the studio's own job (`ui`) when none of its inputs changed. The job checks out nothing but those inputs, so a test that
+- the studio's own job (`ui`), and its unit tests on Windows, when none of its inputs changed. The job checks out nothing but those inputs, so a test that
   starts to need another file fails until you add it to `UI_INPUTS` and to the job;
 - the Windows installer and the desktop core's tests when neither the desktop app nor its packaging changed;
 - in `Fresh install`, which repeats the suite with every dependency's newest release, the unit tests while the dependencies
   did not change. The real transcriptions, the edits and the budgets always run there.
 
 A required check still starts, says why and ends green. On `main`, every night and whenever the script is in doubt,
-nothing is left out; a PR that runs the full tier leaves out none of the tests.
+nothing is left out. A PR that has the label `full-ci` when its CI starts leaves out nothing in `ci.yml`; `Fresh install`,
+the desktop app's checks and the studio's tests on Windows still leave out what the change cannot reach. When the label
+comes later, a studio job (`ui`) that the fast tier left out stays left out.
 
 ### What the PR bot checks
 

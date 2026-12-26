@@ -71,7 +71,8 @@ Check `shorts.json` and run `rushes review` before posting.
 
 ## Limits today
 
-- There is no key to name a window or to rank by topic; you steer through length range, count and the edit itself.
+- No profile key names a window or ranks by topic; [choose the passage yourself](../stages/shorts.md#choose-them-yourself)
+  by its first and last sentence.
 - The selection looks at wording, not at how the moment looks or sounds.
 - `reframe` follows one face; with several people it may crop to one.
 - The platform files carry safe zones for the interface; confirm them with a test upload.

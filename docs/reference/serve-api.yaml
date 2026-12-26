@@ -218,7 +218,7 @@ paths:
       summary: "Read the look of a finished video (raw body), as rushes profile suggest <video> --look: {id, rows, cannot, not_read, summary}"
       description: |
         The video streams to a private temporary folder, is read on this computer and deleted before the answer. Rows with
-        ask true could not be read well: pick is null until the person answers. The last eight readings stay in memory.
+        ask true could not be read well: pick is null until the person answers. The last eight readings stay in memory. At most 8 GiB, or the server's upload limit when that is smaller (413).
       parameters:
         - {name: name, in: path, required: true, schema: {type: string}, description: "only its ending is used"}
       requestBody:
@@ -258,7 +258,7 @@ paths:
   /api/look/save:
     post:
       tags: [cli]
-      summary: "Save a look as a new profile, as rushes profile suggest <video> --look --as NAME: {name, path, open, kept, settings}. A profile that exists is never replaced"
+      summary: "Save a look as a new profile, as rushes profile suggest <video> --look --as NAME: {name, path, open, kept, settings, brand (the parts a brand file of the base profile decides instead)}. A profile that exists is never replaced"
       requestBody:
         required: true
         content:
@@ -1336,7 +1336,7 @@ paths:
         "403": {$ref: "#/components/responses/Error"}
     post:
       tags: [serve]
-      summary: "Keep a style, or take it out {styles: [card]}. Tells nobody"
+      summary: "Keep a style, or take it out {styles: [card]}. Nobody is told; the hub is asked for the style only when this server has not shown it since it started"
       requestBody: {required: true, content: {application/json: {schema: {type: object, additionalProperties: false, required: [style, saved], properties: {style: {type: string}, saved: {type: boolean}}}}}}
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
@@ -1345,6 +1345,7 @@ paths:
         "403": {$ref: "#/components/responses/Error"}
         "404": {$ref: "#/components/responses/Error"}
         "409": {$ref: "#/components/responses/Error"}
+        "502": {$ref: "#/components/responses/Error"}
         "503": {$ref: "#/components/responses/Error"}
   /api/hub/styles/{handle}/{name}/try:
     post:

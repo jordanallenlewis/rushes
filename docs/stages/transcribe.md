@@ -50,7 +50,8 @@ Whisper models tend to drop fillers and repeats, so filler handling does not rel
 The storyboard and this stage listen with the same function (`rushes.stages.transcribe.hear`): the same sound, recogniser,
 model, prompt, alignment and checks. The storyboard keeps what it heard in
 `<take>/_rushes/.look/<file>/words-<key>.json`. This stage takes that transcript when the sound and the settings are the
-same (`transcribe.json` `from: "storyboard"`). Otherwise it listens itself. Either way it names the words the storyboard
+same (`transcribe.json` `from: "storyboard"`). Otherwise it listens itself. The storyboard always listens on this computer,
+never on a worker. Either way it names the words the storyboard
 does not have, apart from an "uh" or a word heard as another one, in a notice and in `transcribe.json` `heard_more`.
 
 - **What counts as the same sound.** Mono, stereo and 5.1, at any sample rate; the level does not matter. A clip of a joined
@@ -61,7 +62,7 @@ does not have, apart from an "uh" or a word heard as another one, in a notice an
   empty one. If one clip has none (its kept file is damaged, or there was too little voice in it for the storyboard), only
   that clip is listened to here; `listened_to` names it. If the sound of one clip is not found, the whole take is listened
   to. So is a take in which the storyboard heard nobody.
-- **A storyboard made after the edit.** When a person approves a storyboard that heard other words than the finished
+- **A storyboard made after the edit.** When a person or an agent approves a storyboard that heard other words than the finished
   transcript, the next run takes the storyboard's words, so the parts fit what was approved. With the same words nothing is
   made again; a joined take of which the storyboard skipped a clip is transcribed once more, because the two cannot be
   compared.

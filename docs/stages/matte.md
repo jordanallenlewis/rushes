@@ -42,8 +42,9 @@ its colour lies inside the range of the visible background within 12 px; the mor
 background, stays. The soft edge beside the core and the core itself are never changed. The work runs at 960 px wide.
 
 A piece must lie on the camera rush: one that starts before the rush does (a camera started after the main
-recording) or ends more than 2 frames after its last frame is **skipped** with a reason. Up to 2 frames past the end
-are clones of the last frame, as render clones them.
+recording) or ends after its last frame by more than the hold is **skipped** with a reason. The hold is 2 frames, plus
+the picture delay or the time the sound runs on past the picture, whichever is longer. Those frames are clones of the
+last one, as render clones them.
 
 Every engine's raw matte goes through the same steps: inference at low resolution, a guided-filter upsample against the
 full-resolution luma that may only move the edge inside the low-resolution matte's own 3x3 band (no dark-hair smear),

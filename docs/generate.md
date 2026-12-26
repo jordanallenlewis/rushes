@@ -39,7 +39,7 @@ the top-level `generate.timeout_s` remains the fallback timeout for all provider
 Clips, beds and voice lines: `video_clip(prompt, (w, h), seconds, ctx=...)`, `music(style, seconds, ctx=...)` and
 `voice(text, voice_description=..., ctx=...)` return the same `GenResult`, with `path = None` and notices when no
 provider could make the asset. Their sidecar is `<asset>.json` (`generated: true`, capability, provider, model, prompt,
-seed, duration), and they are listed in `work/decisions.json` like images.
+seed, duration, size and SHA-256), and they are listed in `work/decisions.json` like images.
 
 From Python:
 
@@ -105,12 +105,17 @@ With a pipeline context, assets live below `work/generate`; callers can pass `ca
 not invoke the provider.
 
 [Drawn scenes](stages/scenes.md#made-pictures-or-icons) with `scenes.style = "paper"` or `"ink"` make a picture of each
-thing and keep it beside the recording in `_rushes/.scene-pictures`.
+thing that Rushes does not draw itself (it draws maps, charts and most vehicles) and keep it beside the recording in
+`_rushes/.scene-pictures`.
 
 Every PNG contains a `rushes.generate` text chunk and has a neighboring `.png.json` sidecar. Both identify the provider,
 model, prompt, seed or generation id, cache key, native size, whether resizing occurred, and `generated: true`. Asset
 paths are relative to the run or cache directory. With a pipeline context, the same provenance is listed in
 `work/decisions.json`. A metadata-write failure becomes a result notice rather than being silently ignored.
+
+A generated clip, music or voice file carries a short note inside too (`comment=rushes.generate: clip`, `music` or
+`voice`), except a clip that came with signed content credentials. From these records Rushes answers whether a video has
+[generated media](stages/package.md#generated-media).
 
 Every provider result, including the deterministic fallback, is centre cover-cropped to the requested aspect ratio and
 Lanczos-resized to the exact requested dimensions before caching.

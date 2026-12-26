@@ -106,7 +106,7 @@ The JSON proposes the titled voice track, output frame rate and resolution. If i
 `analysis.json` beside the video or under a sibling `_rushes/<profile>/work/` folder, it also proposes the camera side
 from the median detected face position. Every proposal includes a confidence and a reason.
 
-This command never creates or changes a profile. Copy the proposals you want into `answers.json`, review them, and run
+In this form the command never creates or changes a profile ([with `--look --as`](copy-a-look.md) it makes one). Copy the proposals you want into `answers.json`, review them, and run
 `profile new --answers` to confirm them. It makes no network request and uses no new model.
 
 ## Share a profile

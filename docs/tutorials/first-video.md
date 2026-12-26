@@ -27,13 +27,14 @@ ls first-video
 ```text
 MANIFEST.md
 take.mp4
+take.mp4.json
 transcript.json
 ```
 
 `take.mp4` is 51 seconds of a made-up voice with mistakes put in on purpose: a sentence said twice, an "um", "let me say
 that again" and long pauses. Rushes calls such a folder a **take**: one folder per video, with your recordings in it.
 `transcript.json` holds the words. For your own recordings Rushes writes the words down itself, once `rushes[asr]` is
-installed.
+installed. `take.mp4.json` says that the voice is made up, for the upload details.
 
 ## 3. Run it
 
@@ -71,7 +72,7 @@ thumbnail_1.jpg
 | `short_1.mp4` | An upright clip |
 | `qa.json` | Every check, with what was measured |
 
-Open `master.mp4`. It is about 31 seconds long. The repeated sentence, the "um" and the long pauses are gone, and the
+Open `master.mp4`. It is about 33 seconds long. The repeated sentence, the "um" and the long pauses are gone, and the
 captions follow the words.
 
 ## 4. See why it cut what it cut
@@ -81,25 +82,25 @@ cat first-video/_rushes/talking-head/work/transcript.txt
 ```
 
 ```text
-[0] 0.6-2.4 Welcome to this short sample take.
-[1] 3.9-8.5 Today I want to show you how a raw recording becomes a finished video.
-[2] 9.4-11.1 The first thing you need to know is that.
-[3] 12.9-17.4 The first thing you need to know is that every cut lands on a word boundary.
-[4] 18.7-18.7 Um.
-[5] 20.8-25.4 Long silences are tightened, so the pacing feels natural instead of rushed.
-[6] 27.9-29.2 Oops, let me say that again.
-[7] 31.0-34.3 Long silences are tightened, so the pacing stays natural.
+[0] 0.9-2.6 Welcome to this short sample take.
+[1] 4.2-8.7 Today I want to show you how a raw recording becomes a finished video.
+[2] 9.4-11.2 The first thing you need to know is that.
+[3] 13.4-17.8 The first thing you need to know is that every cut lands on a word boundary.
+[4] 18.8-18.9 Um.
+[5] 21.2-25.8 Long silences are tightened, so the pacing feels natural instead of rushed.
+[6] 28.3-29.7 Oops, let me say that again.
+[7] 31.0-34.6 Long silences are tightened, so the pacing stays natural.
+[8] 35.5-40.3 Captions come from the same words, and the audio is leveled to a loudness target.
 ...
-[11] 48.3-49.0 Thanks for watching.
+[11] 48.3-49.2 Thanks for watching.
 ```
 
-Every sentence has a number and its place in the recording. Rushes left out five of them:
+Every sentence has a number and its place in the recording. Rushes left out four of them:
 
 - 2 is a false start.
 - 4 is only a filler.
 - 5 is the first try of a sentence that was said again.
 - 6 is talk aimed at the editor.
-- 11 is the last line. Rushes took it for a sentence that breaks off, and ended on the one before.
 
 Now make a page that shows this:
 
@@ -112,24 +113,26 @@ check, and the transcript with each sentence marked as kept or cut.
 
 ## 5. Change one decision
 
-The goodbye was fine. Take it back. A file called `edits.json` in the take holds your own decisions.
+Say you do not want the sentence about captions, number 8. Take it out. A file called `edits.json` in the take holds your own decisions.
 On Windows, make the file in a text editor instead of with `echo`:
 
 ```bash
-echo '{"keep": [11]}' > first-video/edits.json
+echo '{"cut": [8]}' > first-video/edits.json
 rushes run first-video --profile talking-head
 ```
 
 This run is shorter. The words and the analysis of the picture did not change, so Rushes takes them from the first run and
-makes again only what depends on the cut. The video now ends with "Thanks for watching."
+makes again only what depends on the cut. Sentence 8 is gone, and the video is now about
+27 seconds long.
 
-`"cut": [8]` in the same file would leave sentence 8 out. Delete `edits.json` to go back to what Rushes chose.
+`"keep": [2]` in the same file would bring sentence 2 back. Delete `edits.json` to go back to what Rushes chose.
 
-You can also change a rule instead of one sentence. This allows no pause longer than half a second. `rushes draft` makes a
+You can also change a rule instead of one sentence. This allows no pause longer than half a second, also after an
+important line, where Rushes leaves more time (`key_pause`). `rushes draft` makes a
 small, quick version to look at, and leaves the finished video as it is:
 
 ```bash
-rushes draft first-video --profile talking-head --set cut.max_pause=0.5
+rushes draft first-video --profile talking-head --set cut.max_pause=0.5 --set cut.key_pause=0.5
 ```
 
 Open `first-video/_rushes/talking-head/work/draft/draft.mp4`.

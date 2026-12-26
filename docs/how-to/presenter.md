@@ -24,9 +24,9 @@ under both `[layout]` (you large) and `[camoverlay]` (you in the corner). Withou
 The log lists every time you are shown large, with the reason:
 
 ```text
-layout: layout:90cc4b8378 0.00-8.20 s: face for the hook
-layout: layout:80e6815e24 23.43-30.60 s: face for the close
-layout: 2 appearance(s), face 50% of the runtime (target 33%)
+layout: layout:44e7e91ba2 0.00-8.17 s: face for the hook
+layout: layout:aca41b4da3 28.97-32.60 s: face for the close
+layout: 2 appearance(s), face 36% of the runtime (target 33%)
 ```
 
 Rushes changes only between sentences, so in a short video the share can be far from the target. With the `face` extra

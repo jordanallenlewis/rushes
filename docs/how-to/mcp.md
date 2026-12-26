@@ -146,7 +146,7 @@ The envelope itself is unchanged.
 | `rushes_qa_result` | Read the latest quality checks and whether they cover the current master. |
 | `rushes_review` | Write a contact sheet, cut previews and a table of checks. |
 | `rushes_review_pack` | Write a review with a stable ID for each decision. |
-| `rushes_style_match` | How close the video is to the targets of its style. |
+| `rushes_style_match` | How close the video is to the targets of its style. With `look`, also how close it is to the video the style was read from. |
 | **Changes and versions** | |
 | `rushes_say` | Ask for a change in plain words. |
 | `rushes_feedback` | Write a verdict on decisions by their stable ID. |

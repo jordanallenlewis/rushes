@@ -92,7 +92,7 @@ Video sites ask whether a video holds generated media. With `publish.synthetic_m
 
 **A changed copy without that note.** A cut, resized or converted copy cannot be matched with its original. When a picture, clip, sound or voice that Rushes generated lies in the same folder (or its record is left there), another file of the same type that you put into the video is "not known", and so is a picture beside a generated clip. A recording that plays longer than a generated clip is not asked about because of it, and no recording is because of generated music. Beside a generated voice, any file whose sound is used is "not known", because the voice may be mixed into it.
 
-**What does not count.** Drawn graphics, drawn backgrounds and sound effects. Generated music gives "not known", because video sites do not agree on it.
+**What does not count.** Drawn graphics, the backgrounds Rushes draws itself, a shader backdrop behind a card, and sound effects. A shader picture as the background of a thumbnail does count. Generated music gives "not known", because video sites do not agree on it.
 
 **What it cannot see.** These look like your own:
 
@@ -104,7 +104,7 @@ Video sites ask whether a video holds generated media. With `publish.synthetic_m
 
 Set `publish.synthetic_media = true` for those. A `.json` that you put back later counts once the B-roll, the video and the thumbnails are made again: `rushes run ./take --from broll --force`.
 
-**Your own choice comes first.** `true` or `false` in the profile, or `rushes run --set publish.synthetic_media=true`, is kept in `out/meta.json`, and `rushes publish` sends it without being told again. It lasts until the title and description are made anew or an earlier version of them is brought back: a later full run without it starts from the profile again, and the log says so. `rushes publish --set publish.synthetic_media=true`, `false` or `auto` decides for that upload. If you change `status.containsSyntheticMedia` in `out/meta.json` by hand to `true` or `false`, that counts too, before the profile, and lasts as long as a choice given to `rushes run`.
+**Your own choice comes first.** `true` or `false` in the profile, or `rushes run --set publish.synthetic_media=true`, is kept in `out/meta.json`, and `rushes publish` sends it without being told again. It lasts until the title and description are made anew or an earlier version of them is brought back: a later full run without it starts from the profile again, and the log says so. `rushes publish --set publish.synthetic_media=true`, `false` or `auto` decides for that upload. With `--short N` the answer is about that Short alone. If you change `status.containsSyntheticMedia` in `out/meta.json` by hand to `true` or `false`, that counts too, before the profile, and lasts as long as a choice given to `rushes run`.
 
 `out/meta.json` `generated` holds the answer, your choice and one plain sentence, for example "Marked as containing generated media: it has a generated clip and a generated picture in the thumbnail." The Studio shows it under "Title, description, tags", and `rushes publish --dry-run` prints it. A video from before Rushes looked is "not known" until you run it again, unless you had set the mark yourself.
 

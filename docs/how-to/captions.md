@@ -36,8 +36,9 @@ box = 0.6              # a dark box behind the words, 0 to 1; 0 is none
 animate = "pop"        # none, fade, pop, bounce, rise: how a caption comes in
 ```
 
-The caption files keep the words as spoken, whatever `case` says. The default letter is Inter. Your own font comes from
-a [brand file](../profiles.md#a-brand-file).
+The caption files keep the words as spoken, whatever `case` says. The default letter is Inter. Instrument Serif, Anton
+and Abril Fatface come with Rushes too: name one as `font` in a [brand file](../profiles.md#a-brand-file). For a font of
+your own, give its folder there as well.
 
 ## Show fewer or more words at a time
 
@@ -59,7 +60,8 @@ For one word at a time, set `captions.show = "word"`.
 rushes run my-take --profile talking-head --set captions.position=0.2
 ```
 
-All captions stay on that line for the whole video, and cards keep out of it. When they cover a face too long, the check
+Captions stay on that line, and cards keep out of it. Only over extra footage with text, a drawing or a face under them
+do they move up, or to the top, while it shows. That needs `rushes[ocr]` and the Tesseract program. When they cover a face too long, the check
 `captions_clear_of_faces` warns or fails. In the [studio](gui.md) you can drag the line instead.
 
 ## Change the colour of the spoken word
@@ -72,7 +74,8 @@ rushes run my-take --profile talking-head --set captions.highlight=none
 ```
 
 The second line turns the light off: every word keeps one colour. A colour that would be hard to read on the dark edge
-or too close to the text is made lighter or darker.
+or too close to the text is made lighter or darker. Where the picture under a caption has nearly the same colour, that
+caption keeps the plain text colour when it reads clearly better.
 
 ## Fix a wrong word
 
@@ -100,8 +103,8 @@ It writes `work/draft/review.json` in the run folder. Take the `src` time of the
 {
  "schema": "rushes.edits/2",
  "captions": [
-  {"t": 35.5, "text": "Captions use the same words,"},
-  {"t": 1.52, "hide": true}
+  {"t": 35.48, "text": "Captions use"},
+  {"t": 1.94, "hide": true}
  ]
 }
 ```
@@ -128,7 +131,8 @@ video. `rushes publish` sends the `.srt` file to YouTube with the video.
 
 The captions are in the language you speak. Set it with `transcribe.language`, for example `de`; the default is `en`.
 Set `package.language` to the same code, so that YouTube gets the right language with the file. Rushes does not
-translate captions. The rules for commas, capital letters and repeated words work for English only. For letters the
+translate captions. The rules for commas, capital letters and repeated words work for English only; broken-off words are found in
+other languages too. For letters the
 default font does not have, your computer needs a font that has them.
 
 ## Where next

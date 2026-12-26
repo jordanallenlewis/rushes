@@ -58,14 +58,15 @@ keys move it.
 
 The score is deterministic: the same run and targets always give the same number. That is why it reads the review pack
 and not the video. It is cheap, it needs no model, and it measures the decisions Rushes made, which are the ones a
-profile can change.
+profile can change. `rushes style-match --look` is a second comparison with a score of its own: it reads the finished
+video and holds it against the look [the profile was made from](../how-to/copy-a-look.md).
 
 Targets never change an edit. No stage reads them, so setting one re-runs nothing. They are the yardstick the other
 parts aim at.
 
-## Four ways the profile learns
+## How the profile learns
 
-Every proposal, whatever its source, takes the same form: a diff of profile keys (current value, proposed value,
+Every proposal for a profile you have takes the same form: a diff of profile keys (current value, proposed value,
 evidence), checked against the schema, which you accept or reject row by row. Nothing is written without your
 accept. This follows the rule that runs through Rushes: a model may propose; code validates and decides.
 
@@ -86,6 +87,10 @@ subject.
 video you made in your style (its length, shot rhythm and punch-ins) and proposes targets
 (`rushes profile suggest VIDEO --style`). It does not measure captions or music. Only videos you own or have the rights to. Rushes reads local files you point at, never downloads, and keeps
 numbers only, never frames or audio.
+
+**From the look of one finished video** ([how](../how-to/copy-a-look.md)). This one works differently: it makes a new profile and
+changes none you have. `rushes profile suggest VIDEO --look --as NAME` writes what Rushes read surely. What it could not
+read well is a question and stays out until you answer.
 
 ## Reproducible runs
 
@@ -112,7 +117,9 @@ The studio shows this most-important-first ([#397](https://github.com/jordanalle
 
 ## What this is not
 
-- Not a copy of someone else's look. The profile learns from your own videos and your own corrections.
+- Not a copy of someone else's video. Rushes can [take over the look of a finished video](../how-to/copy-a-look.md) as
+  settings, but no picture, music, logo, font or text of it. What a profile learns over time comes from your own videos
+  and your own corrections.
 - Not a promise of identical output. Model-backed steps can vary, so the score tells you how close a run came and the
   locks keep the variation inside your limits.
 - Not tied to one AI vendor. Every model step goes through a capability-based provider with a local option, and every

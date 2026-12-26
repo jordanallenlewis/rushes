@@ -116,7 +116,8 @@ untrusted and are narrower than the CLI. Every refusal is a `usage` envelope, an
   path, URL, glob, template name, raw ffmpeg argument or environment variable name. A test checks every allowed key
   against the schema. Anything else belongs in a profile the user writes.
 - **Paths are confined** to the session folder (`rushes mcp --root`, which the adapters set to the take or session
-  folder). `take` and `out` are resolved, symlinks included, and refused when they land outside it (`..`, absolute
+  folder). `take`, `out`, the recordings to add and the video to read a look from are resolved, symlinks included, and
+  refused when they land outside it (`..`, absolute
   paths elsewhere, a symlink out).
 - **Profiles are names, never files.** A profile or hardware preset is a bare name (letters, digits, `-`, `_`); there
   is no `profile_path` argument. Each tool child runs through `rushes.agent.child`, which sets

@@ -24,7 +24,7 @@ After a whole run the chapters are in `my-take/_rushes/talking-head/out/descript
 Chapters
 0:00 Welcome
 0:13 How pauses work
-0:23 The last check
+0:24 The last check
 ```
 
 ## Get more or fewer chapters
@@ -75,7 +75,7 @@ plan: 3 chapters (edits.json): ['Welcome', 'How pauses work', 'The last check'];
 ```
 
 - When the sentence was cut, the chapter starts at the next one that stays.
-- Your list must meet the same rules. The last chapter here is only seven seconds long, so the sample take needs
+- Your list must meet the same rules. The last chapter here is less than nine seconds long, so the sample take needs
   `--set plan.chapter_min_gap=5` to keep it.
 - To change one title, say so by its id from the review pack: see [Give feedback on a draft](feedback.md).
 

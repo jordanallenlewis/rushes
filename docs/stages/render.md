@@ -9,7 +9,7 @@ exact output rate, e.g. `30000/1001`): a piece starts on source frame `round(src
 frames, so the master always has `sum(f1 - f0) = round(runtime x fps)` frames (checked; a mismatch fails with
 `gate_failed`). Two paths:
 
-- **Fast path** (no mezzanine stage enabled, no overlay in `work/overlays/<stage>.json`, no redaction box in `work/redact.json`, no intro/outro, no held first or last picture, pieces in source
+- **Fast path** (no mezzanine stage enabled, no overlay in `work/overlays/<stage>.json`, no redaction box in `work/redact.json`, no intro/outro, no held first or last picture, no recording whose picture ends before the edit does, pieces in source
   order): one ffmpeg pass. The kept pieces, the
   picture plan (look, fit, optional camera picture-in-picture), burned captions and the finished audio go to the
   fastest encoder that works on the machine. The picture is encoded once.
@@ -38,9 +38,11 @@ frames, so the master always has `sum(f1 - f0) = round(runtime x fps)` frames (c
 
 **Several parts at a time.** On the window path the parts do not wait for each other. As many are made at once as the
 step has threads (at most 8), as fit into `hardware.max_memory_gb` beside the other running steps, and as fit into the
-memory that is free when the next one is about to start. One always runs, with fewer threads when memory is short. A long part is split first, unless the plan
-has a filter that remembers earlier pictures (denoising) or the recording has few keyframes. The frames, the order of the parts and the live picture are
-the same as one after another. H.264 and HEVC recordings are decoded on an NVIDIA card when its pictures match the
+memory that is free when the next one is about to start. When an NVIDIA card
+decodes, its memory limits the number too. One always runs, with fewer threads when memory is short. A long part is split
+first, unless the plan has a filter that remembers earlier pictures (denoising) or the recording has few keyframes or is
+always read from its start (below). The frames, the order of the parts and the live picture are the same as one after
+another. H.264 and HEVC recordings are decoded on an NVIDIA card when its pictures match the
 software decode byte for byte.
 
 **Uneven frame times.** A screen recorder writes a picture only when something changes. Every read starts from a
@@ -49,8 +51,9 @@ there. FFmpeg finds a place in MP4, MOV and MPEG streams by when pictures are de
 are shown, so Rushes asks which keyframe a seek lands on and goes back until one is right. Where none is (or
 where an editor took a stretch out of an MP4 or MOV file without encoding it again), the recording is read from its
 start: slower, never another picture; the event stream says so for a file cut that way. Where the
-picture ends before its file does, the last picture is held to the planned length. The log says so, and for half a second
-or longer the event stream too: in the ingest step, or in the render step for a project whose ingest did not know. A plan
+picture ends before its file does, the last picture is held to the planned length. The log says so, and
+the event stream too: in the ingest step for half a second or longer, and in the render or Shorts step, whatever the length,
+for a project whose ingest did not know. A plan
 that asks for more than half a second past the end of the file, and past the hold the ingest planned, fails: the
 recording was replaced by a shorter one. The camera in the corner may stop before the main recording does: its last
 picture is held to the end. The fast path hands an edit whose recording ends early to the window path.
@@ -90,7 +93,7 @@ Alternatives:
 
 ## Profile keys it reads
 
-`[render]`, `hardware.accel`, `hardware.codec`, `hardware.quality`, `captions.burn`, `brand_values.font_dir`, `cache.range_max_gb` (mezzanine pieces restored from the range cache), `stages.skip`, `skin.enabled`, `bokeh.enabled` (which stage writes the mezzanine).
+`[render]`, `hardware.accel`, `hardware.encode`, `hardware.where.render`, `hardware.codec`, `hardware.quality`, `captions.burn`, `captions.mode`, `brand_values.font`, `brand_values.font_dir`, `brand_values.logo`, `brand_values.templates_dir` (whether a card holds a generated picture), `transitions.bumper`, `cache.range_max_gb` (mezzanine pieces restored from the range cache), `stages.skip`, `skin.enabled`, `bokeh.enabled` (which stage writes the mezzanine).
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -109,13 +112,14 @@ Alternatives:
 | `render.watermark_opacity` | `0.8` | Opacity of the mark. |
 | `render.watermark_start` / `render.watermark_end` | `0.0` | Seconds of the delivered video the mark shows between; end `0` = to the end. |
 | `render.export_timeline` | `true` | Read by `cut`, which writes the timeline. `"layered"`: this stage also writes `out/timeline-layered.otio`, every layer on its own track. |
-| `render.mezzanine` | `"ffv1"` | Mezzanine and window-part codec: `ffv1` (lossless) or `prores` (ProRes 422 HQ, one more near-lossless generation). |
+| `render.mezzanine` | `"ffv1"` | Codec of the pieces that skin and bokeh write: `ffv1` (lossless) or `prores` (ProRes 422 HQ, one more near-lossless generation). Window parts are always FFV1. |
 | `render.keep_mezzanine` | `false` | Keep `work/mezz/` after the master passes QA, and `work/render/` until then (a pass always removes it). With `false`, window parts go after every render and the mezzanine at the end of a run whose own QA passed and that succeeded (once a reframed Short is done with it); a later render links the pieces back from the range cache (the writer does not run again unless its inputs changed), so only the window render is repeated. |
 | `hardware.accel` | `"auto"` | `auto`, `cpu`, `cuda`, `rocm`, `vulkan`, `vaapi`, `qsv`, `amf`, `metal`, `videotoolbox`, `directml`, `openvino`. |
 | `hardware.codec` | `"h264"` | `h264`, `hevc` or `av1`. |
 | `hardware.quality` | `20` | CRF, CQ or QP scale; lower is better. 18 to 22 is visually lossless for most footage. |
 | `captions.burn` | `true` | Burn captions in. |
-| `brand_values.font_dir` | from the brand file | Font folder passed to libass. |
+| `brand_values.font` | from the brand file | The caption font. For Inter, Instrument Serif, Anton and Abril Fatface, which come with Rushes, no folder is needed. |
+| `brand_values.font_dir` | from the brand file | Font folder passed to libass. Empty: the folder of the font above when it comes with Rushes, else Inter's. |
 
 **No upscaling.** A 640x360 rush under the default 1920x1080 frame renders at 640x360: upscaling costs encode time
 and file size and adds no detail. The frame keeps the profile's aspect ratio, and its sides are the smallest even
@@ -158,7 +162,7 @@ With `intro.place = "after_hook"` (the default) the video opens on speech. The a
 
 - Input: `work/edl.json`, `work/picture.json`, `work/captions.ass`, `work/mix.wav`, `work/ingest.json`, and when present `work/overlays/<stage>.json` (with its clips); with a writer enabled, `work/mezz.json` (the render is keyed on the manifest, not on the folder) and the pieces it lists.
 - `out/master.mp4`: the master (faststart MP4, AAC audio). Like every video Rushes makes, it carries nothing the camera or phone wrote into the recording (location, device, owner, recording time, chapters).
-- `out/master.json`: file, runtime, size, encoder used, whether captions were burned, piece count, path (`fast` or `windows`), frames, and on the window path the window count, mezzanine codec and writer.
+- `out/master.json`: file, runtime, size, encoder used, whether captions were burned, piece count, path (`fast` or `windows`), frames, what in it was generated (`generated`), and on the window path the number of windows before long ones were split (`windows`), the codec of the parts (`mezzanine`, always `ffv1`), the writer, and the size of the parts (`parts_bytes`, with which the next run reckons the space it needs).
 - `work/render/` (window path; kept only with `render.keep_mezzanine`, and only until QA passes): `window_NNNN.mkv` parts, `intro.mkv`/`outro.mkv`, `joined.ffconcat`, `audio_full.wav` (with bumpers), filter scripts.
 - `work/master.filter`: the ffmpeg filter graph, useful when debugging a look.
 
@@ -169,7 +173,7 @@ With `intro.place = "after_hook"` (the default) the video opens on speech. The a
 | encode | cuda, videotoolbox, qsv, vaapi, amf, cpu |
 | decode (declared) | cuda, videotoolbox, qsv, vaapi, cpu |
 
-Only the encoder is chosen here (`hardware.encode` can name it apart from `hardware.accel`). Render decodes in software. A paired computer can do the last encode ([remote workers](../remote-workers.md)). Run `rushes doctor` to see which encoders were detected and which passed the live probe.
+`hardware.encode` names the encoder, apart from `hardware.accel`. On the window path an NVIDIA card also decodes H.264 and HEVC recordings when its pictures match the software decode byte for byte. `hardware.accel = "cpu"` or `hardware.where.render = "cpu"` turns that off; `hardware.encode = "cpu"` does not. The fast path decodes in software. A paired computer can do the last encode ([remote workers](../remote-workers.md)). Run `rushes doctor` to see which encoders were detected and which passed the live probe.
 
 ## How to drive it
 

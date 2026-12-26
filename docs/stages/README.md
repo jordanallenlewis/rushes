@@ -42,7 +42,7 @@ shows how to use the stage.
 | spokentype | picture | The spoken words as large type beside the speaker, on a side of the picture that falls into shade. | Full | [spoken type](spoken-type.md) | [drawn-scenes](../how-to/drawn-scenes.md) |
 | captions | picture | Readable caption chunks, styled ASS for burn-in, SRT and VTT. | Full | [captions](captions.md) | [captions](../how-to/captions.md) |
 | sfx | picture | Soft SFX limited to configured picture-event groups, licence-checked and mixed after the picture layers exist. | Full | [soundscape](soundscape.md) | [sound](../how-to/sound.md) |
-| render | picture | Renders the master in one ffmpeg pass. | Full | [render](render.md) | [picture-and-size](../how-to/picture-and-size.md) |
+| render | picture | Renders the master: in one ffmpeg pass when nothing lies over the picture, else in parts, several at a time, joined by one last encode. | Full | [render](render.md) | [picture-and-size](../how-to/picture-and-size.md) |
 | qa | gate | Deterministic gates on the master. | Full | [qa](qa.md) | [failed-check](../how-to/failed-check.md) |
 | package | derived | Title variants, description, chapters, tags, upload metadata. | Simple | [package](package.md) | [titles-and-thumbnails](../how-to/titles-and-thumbnails.md) |
 | thumbnails | derived | Distinct real frames, cached cut-outs, validated direction, deterministic compositor. | Full | [thumbnails](thumbnails.md) | [titles-and-thumbnails](../how-to/titles-and-thumbnails.md) |

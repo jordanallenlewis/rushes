@@ -239,7 +239,8 @@ which takes the band when nobody presents the video; `auto` also takes it when n
 
 - **Frame:** one real frame per candidate, full bleed, cover-cropped to the canvas with a light grade (contrast 1.08,
   saturation 1.12). Presenter picks (only frames that pass `frame_flattering`, a medium close-up framed on the face)
-  alternate with the edit's strongest B-roll frames, so the candidates differ in idea. No cut-out, no generated pixels.
+  alternate with the edit's strongest B-roll frames, so the candidates differ in idea. No cut-out, and
+  nothing generated for it; a frame of a generated B-roll clip can be used and is then noted as generated.
 - **Band:** one black band at 85 % opacity across the full width, 24.5 % of the height, in the upper or lower third.
   `thumbnails.band.position = "auto"` takes the side that covers no detected face and the least detail.
 - **Text:** one line of at most six upper-case words in the bundled condensed display face (Anton, OFL), sized to fill
@@ -422,4 +423,4 @@ once per key as warnings. Other unknown profile keys remain errors.
 - `work/thumbs/brief_N.json`: full compositor briefs (frame-and-plate recipe).
 - `work/thumbs/staged_N.json`: a staged candidate's concept, scenes (prompt, provider, model, seed), side and metrics.
 - `out/thumbnails.json` (`rushes.thumbnails/2`): items, creative tier/model/attempts, offered assets, matte evidence,
-  compositor metrics, gates, the feed-size `score` and `rank`, `needs_a_look` reasons, lane and timings.
+  compositor metrics, gates, `generated` (whether the picture shows generated media: true, false, or null when nobody can say), `sha256`, the feed-size `score` and `rank`, `needs_a_look` reasons, lane and timings.

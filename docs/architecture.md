@@ -24,7 +24,7 @@ writes (ADR 0020).
 | source | ingest, analyze | everything else is in master-audio time |
 | words | transcribe, retakes, plan, cut | the edit is decided on words, before any pixel work |
 | safety | scan | secrets and personal data are caught before render (scan may rewrite the EDL) |
-| picture | picture, broll, cards, layout, audio, moves, matte, skin, bokeh, camoverlay, graphics, chapterstrip, scenes, spokentype, captions, sfx, render | one render pass makes the master |
+| picture | picture, broll, cards, layout, audio, moves, matte, skin, bokeh, camoverlay, graphics, chapterstrip, scenes, spokentype, captions, sfx, render | render puts the layers together and encodes the master once |
 | gate | qa | deterministic gates; a failing master fails the run and cannot be published |
 | derived | package, thumbnails, shorts | prepared beside the master; publishing needs a master that passed the gate |
 
@@ -41,8 +41,8 @@ Each stage gets a **lane**: `cpu` (this machine), `gpu:<backend>` (a local GPU e
 `gpu:vaapi`) or `remote:<machine>` (a [remote worker](remote-workers.md)). An engine stage takes the lane its engine
 selection picks; render and shorts the lane of their encoder (`hardware.encode`). The CPU lane runs
 `hardware.parallel` stages at once (0 = a quarter of the cores, 1 to 4), a local GPU and each worker one; every local
-stage claims its memory estimate against `hardware.max_memory_gb`, and a stage bigger than the budget runs alone. A
-failed stage cancels only the stages that depend on it; the others finish and stay cached, and the run fails.
+stage claims its memory estimate against `hardware.max_memory_gb`, and a stage bigger than the budget runs alone.
+Render claims what its parts take while it makes several at once. A failed stage cancels only the stages that depend on it; the others finish and stay cached, and the run fails.
 `rushes run --serial` (or `hardware.schedule = "serial"`, or `RUSHES_SERIAL=1`) runs one stage at a time in the
 layer order. Lanes, waits and the graph are in the event stream (`waiting`, `lane`, `run_start.deps`), in
 `work/schedule.json` and in `rushes status --json` (`lane`, `waits_on` per stage). Its `plan` is the whole run laid out

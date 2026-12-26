@@ -40,7 +40,8 @@ has only an id.
 A word that is said more than once in a part has to be given with the words next to it.
 
 `rushes storyboard view` also says where each picture lands, how long it shows and how much of the clip does not fit. Its
-`notices` say when the style changed after the storyboard was made.
+`notices` say when the style changed after the storyboard was made, when the video cannot start or end well at the chosen
+place (with the nearest line that can), and where somebody speaks but the words were not understood.
 
 `offers` lists pictures the storyboard could show and does not: those of the style that were added or changed after it was
 made (`of: style`), and new files in the footage folder (`of: folder`). `part` is where the words of the picture are said; a

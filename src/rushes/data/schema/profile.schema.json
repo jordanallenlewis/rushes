@@ -183,7 +183,7 @@
     },
     "max_memory_gb": {
      "type": "number",
-     "description": "Peak memory budget per stage in GB; heavy engines get floor(this / their mem_gb) workers. 0 = auto: 60 % of the RAM this process may use (host RAM, or its cgroup v2 memory.max / memory.high when lower).",
+     "description": "Memory budget in GB for all steps that run at the same time; heavy engines get floor(this / their mem_gb) workers. 0 = auto: 60 % of the RAM this process may use (host RAM, or its cgroup v2 memory.max / memory.high when lower).",
      "minimum": 0
     },
     "schedule": {
@@ -885,7 +885,7 @@
     },
     "style": {
      "type": "string",
-     "description": "What the scenes are made of: paper (layered cut paper) or ink (shaded ink and gouache), with a picture of each thing from the image service of [generate], kept beside the recording; icons = line icons. Without an image service, or when a picture is no good twice, the whole scene is drawn with icons and work/scenes.json says why.",
+     "description": "What the scenes are made of: paper (layered cut paper) or ink (shaded ink and gouache), with a picture of each thing from the image service of [generate], kept beside the recording; icons = line icons. Maps, charts and most vehicles are drawn by Rushes. When a picture is needed and there is no image service, or it is no good twice, the whole scene is drawn with icons and work/scenes.json says why.",
      "enum": [
       "paper",
       "ink",
@@ -1115,7 +1115,7 @@
     },
     "false_starts": {
      "type": "string",
-     "description": "False starts (an abandoned phrase restarted: \"if you are, if you have\", or a word broken off: \"New- uh, Washington\"): keep or remove. A list of three or more items with the same opening stays.",
+     "description": "False starts (an abandoned phrase restarted: \"if you are, if you have\", or a word broken off: \"New- uh, Washington\"): keep or remove. A list of three or more items with the same opening stays. With an approved storyboard, a broken-off start it did not show goes even with keep.",
      "enum": [
       "keep",
       "remove"
@@ -3081,7 +3081,7 @@
     },
     "clean_repeats": {
      "type": "boolean",
-     "description": "Show a repeated word or phrase that is still heard only once in the captions. Off by default, so captions show what is spoken and never hide a repeat; cut.repeats removes it from the sound. true = conservative stutter cleanup: only for resolved English (configured English, or the detected language when transcribe.language is auto), collapse an immediate case-insensitive repeat of a, an, the, and, but, or, I, we, he, she, they, our or your (never prepositions, so, it, you or my, which can legitimately double: sign in in Chrome). Both tokens must be punctuation-free, in the same cue and sentence, no more than 0.3 s apart, with no edit cut between them. Every other word is kept. Caption text overrides stay verbatim."
+     "description": "Show a repeated word or phrase that is still heard only once in the captions. Off by default, so captions show what is spoken and never hide a repeat; cut.repeats removes it from the sound. true = conservative stutter cleanup: only for resolved English (configured English, or the detected language when transcribe.language is auto), collapse an immediate case-insensitive repeat of a, an, the, and, but, or, I, we, he, she, they, our or your (never prepositions, so, it, you or my, which can legitimately double: sign in in Chrome). Both tokens must be punctuation-free, in the same cue and sentence, no more than 0.3 s apart, with no edit cut between them. A restart the cut had to keep and a broken-off word are also written once. Also when off, fillers the cut had to keep and broken-off words the approved storyboard did not show are not written. Caption text overrides stay verbatim."
     },
     "style": {
      "type": "string",
@@ -3226,7 +3226,7 @@
     },
     "place": {
      "type": "string",
-     "description": "band = every cue at position for the whole video and the caption band is reserved: lower thirds, callouts, the chapter strip, the camera card and cards keep out of it (they move, captions never do; qa gate caption_band); auto = each cue takes the first baseline clear of faces, registered overlays and busy UI (position, then candidates), nothing reserved; off = every cue at position, nothing reserved.",
+     "description": "band = every cue at position and the caption band is reserved: lower thirds, callouts, the chapter strip, the camera card and cards keep out of it (they move, captions do not; qa gate caption_band); auto = each cue takes the first baseline clear of faces, registered overlays and busy UI (position, then candidates), nothing reserved; off = every cue at position, nothing reserved. With band and auto, cues over a B-roll clip move clear of its text, its drawing or a face.",
      "enum": [
       "band",
       "auto",
@@ -3552,7 +3552,7 @@
     },
     "caption_legible_contrast": {
      "type": "number",
-     "description": "caption_legibility gate: minimum contrast of the caption text against the brightest detail under a busy cue's box, after its scrim (captions.scrim).",
+     "description": "caption_legibility gate: minimum contrast of the caption text against the brightest detail under a busy cue's box, after its scrim (captions.scrim). The captions stage uses it too: a highlight under it on a busy picture stays in the plain text colour.",
      "minimum": 1,
      "maximum": 21
     },

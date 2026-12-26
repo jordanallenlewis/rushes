@@ -75,7 +75,7 @@ SPEC: dict[str, dict[str, tuple]] = {
         ),
         "max_memory_gb": (
             F,
-            "Peak memory budget per stage in GB; heavy engines get floor(this / their mem_gb) workers. 0 = auto: 60 % of the RAM this process may use (host RAM, or its cgroup v2 memory.max / memory.high when lower).",
+            "Memory budget in GB for all steps that run at the same time; heavy engines get floor(this / their mem_gb) workers. 0 = auto: 60 % of the RAM this process may use (host RAM, or its cgroup v2 memory.max / memory.high when lower).",
             {"minimum": 0},
         ),
         "schedule": (
@@ -455,8 +455,9 @@ SPEC: dict[str, dict[str, tuple]] = {
         "style": (
             S,
             "What the scenes are made of: paper (layered cut paper) or ink (shaded ink and gouache), with a picture of each thing "
-            "from the image service of [generate], kept beside the recording; icons = line icons. Without an image service, or "
-            "when a picture is no good twice, the whole scene is drawn with icons and work/scenes.json says why.",
+            "from the image service of [generate], kept beside the recording; icons = line icons. Maps, charts and most vehicles "
+            "are drawn by Rushes. When a picture is needed and there is no image service, or it is no good twice, the whole "
+            "scene is drawn with icons and work/scenes.json says why.",
             {"enum": ["paper", "ink", "icons"]},
         ),
         "llm": (
@@ -636,7 +637,8 @@ SPEC: dict[str, dict[str, tuple]] = {
         "false_starts": (
             S,
             'False starts (an abandoned phrase restarted: "if you are, if you have", or a word broken off: "New- uh, '
-            'Washington"): keep or remove. A list of three or more items with the same opening stays.',
+            'Washington"): keep or remove. A list of three or more items with the same opening stays. With an approved '
+            "storyboard, a broken-off start it did not show goes even with keep.",
             {"enum": ["keep", "remove"]},
         ),
         "filler_words": (
@@ -1931,7 +1933,9 @@ SPEC: dict[str, dict[str, tuple]] = {
             "but, or, I, we, he, she, they, our or your (never prepositions, so, it, you or my, which can "
             "legitimately double: sign in in Chrome). Both tokens "
             "must be punctuation-free, in the same cue and sentence, no more than 0.3 s apart, with no edit cut "
-            "between them. Every other word is kept. Caption text overrides stay verbatim.",
+            "between them. A restart the cut had to keep and a broken-off word are also written once. Also when off, fillers "
+            "the cut had to keep and broken-off words the approved storyboard did not show are not written. Caption text "
+            "overrides stay verbatim.",
             {},
         ),
         "style": (
@@ -2024,10 +2028,11 @@ SPEC: dict[str, dict[str, tuple]] = {
         ),
         "place": (
             S,
-            "band = every cue at position for the whole video and the caption band is reserved: lower thirds, "
-            "callouts, the chapter strip, the camera card and cards keep out of it (they move, captions never do; qa "
+            "band = every cue at position and the caption band is reserved: lower thirds, "
+            "callouts, the chapter strip, the camera card and cards keep out of it (they move, captions do not; qa "
             "gate caption_band); auto = each cue takes the first baseline clear of faces, registered overlays and busy "
-            "UI (position, then candidates), nothing reserved; off = every cue at position, nothing reserved.",
+            "UI (position, then candidates), nothing reserved; off = every cue at position, nothing reserved. With band and auto, cues over a B-roll clip move "
+            "clear of its text, its drawing or a face.",
             {"enum": ["band", "auto", "off"]},
         ),
         "over_faces": (
@@ -2251,7 +2256,8 @@ SPEC: dict[str, dict[str, tuple]] = {
         "caption_legible_contrast": (
             F,
             "caption_legibility gate: minimum contrast of the caption text against the brightest detail under a busy "
-            "cue's box, after its scrim (captions.scrim).",
+            "cue's box, after its scrim (captions.scrim). The captions stage uses it too: a highlight under it on a busy "
+            "picture stays in the plain text colour.",
             {"minimum": 1, "maximum": 21},
         ),
         "contact_sheet": (B, "Write out/contact.jpg (one frame every few seconds) for a quick human or model glance.", {}),

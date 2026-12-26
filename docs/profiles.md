@@ -100,7 +100,7 @@ transcript sent to their server. The format, the classes and the limits are in
 [reference/shared-styles.md](reference/shared-styles.md).
 
 An export is not a full copy. To move your own profile to another computer of yours, copy its `.toml` file, the brand
-file and the files they name.
+file and the files they name, and `<name>.look.json` when it was made from the look of a video.
 
 ## Validation
 

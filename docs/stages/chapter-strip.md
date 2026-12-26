@@ -10,8 +10,8 @@ specific plan title and output time in `work/edl.json`. When the cut drops the c
 `plan.min_chapters`, or too close together), there is no strip.
 
 The strip is rendered as a transparent still with the bundled font, then registered in
-`work/overlays/chapterstrip.json` at z 25. The normal overlay compositor draws it. It never enters the caption band (the fixed strip the captions keep for
-the whole video, `captions.place = "band"`): a label that would is slid beside the band or lifted just above it, with
+`work/overlays/chapterstrip.json` at z 25. The normal overlay compositor draws it. It never enters the caption band (the strip reserved for
+the captions, `captions.place = "band"`): a label that would is slid beside the band or lifted just above it, with
 a `decided` event. It needs no graphics engine and makes no network call.
 
 The strip is absent while a base-layer B-roll insert, a designed card, or another full-frame overlay is active. On a

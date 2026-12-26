@@ -22,7 +22,7 @@ Against a real server: `npm run build`, then `rushes serve --root <takes> --ui u
 ```sh
 npm run check                 # svelte-check
 npx vitest run                # unit and component tests (models, tokens/contrast, licence check, components)
-npx playwright test           # browser tests; every spec file gets a mock server of its own (tests/e2e/mock.ts)
+npx playwright test           # browser tests (need ffmpeg); every spec file gets a mock server of its own (tests/e2e/mock.ts)
 RUSHES_E2E_URL='<url serve printed>' RUSHES_E2E_TAKE=<take> RUSHES_E2E_PROFILE=<profile> npx playwright test
                               # the same browser checks against a real rushes serve
 node ../scripts/licence_check_js.mjs --lock package-lock.json   # production licences must be permissive
