@@ -94,9 +94,11 @@ Nothing is rendered: you still approve the storyboard.
   the answer says so.
 - "Cut 30 seconds" makes the video that much shorter than it is now. "Cut it to 3 minutes" says how long it should be, "no
   longer than" and "at least" set a limit. "About three minutes" stays within a limit you set. "-30 seconds" is 30 seconds less.
+  “Make it two minutes. Add another 30 seconds.” sets one goal of two and a half minutes.
 - You can set a goal, a minimum and a maximum length. A new length replaces the one of the same kind. If it
   conflicts with an earlier goal or limit, the new one wins and the answer says which one was dropped.
-  If the parts cannot fit within your limits, the storyboard stays as it was.
+  If the parts cannot fit within your limits, the length stays as it was. If you go past a limit by hand, you can still
+  change the title, music or order without changing the length.
 - For a title, write ‘Call it “First Frost”’. You can leave out the quotation marks for a clear title at the end of a
   sentence with no comma, provided the message has no words like “no”, “if”, “actually” or “back”.
   Quotation marks keep punctuation and spaces exactly as you write them.
@@ -111,13 +113,15 @@ Nothing is rendered: you still approve the storyboard.
   Words such as “when” or “once” can signal a condition, even in “Let me know when it’s done”.
   Send just the changes you want in a new message. A clear request like “Don’t cut part 5” keeps that part.
 - “It” means the last part you named. “They” and “both” refer to several parts you named together.
+  If Rushes cannot read the sentence before “Cut it”, it asks you to name the part. “Cut this” refers to the selected part.
   To take back an earlier message, press **Undo**.
-- When a sentence says that something has to stay and Rushes finds no such part, the length waits.
+- If Rushes cannot find every part you ask to keep, the length waits.
 - Part numbers are those of the parts that play now. A part that is out has none: bring it back by what it is about.
 - A request that is true already is noted too: "leave out the satellites" counts when you ask for a longer video later, also
   when they were out before. "Cut it to 6 minutes", said of a video of two, is a limit: the two minutes you asked for still count.
 - Words you had taken out of a part ("leave out “and it was over”") stay out when you ask for the part to stay. Ask for the
   exact words to bring them back. **Make again** repeats the cuts and restores in the order you asked for them.
+  A later trim by hand takes priority at that end of the part. A part you remove by hand stays out.
   If a new version joins parts in a way that would bring back other words, the current version stays in place.
 - Without an AI service these work: a length ("two minutes", "a bit shorter"), "leave out part 5", "leave out the
   satellites", "bring back ...", "keep ...", "start with ..." and "end on ..." a line that is said, moving and swapping parts,

@@ -64,7 +64,7 @@ MESSAGES = [
 
 
 def test_message_counts():
-    assert len(messages.STOP) + 1 == 150 and len({text for text, _ in MESSAGES}) == len(MESSAGES) == 300
+    assert len(messages.STOP) + 1 == 150 and len({text for text, _ in MESSAGES}) == len(MESSAGES) == 301
 
 
 @pytest.mark.parametrize("text, allowed", MESSAGES)

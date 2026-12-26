@@ -18,7 +18,7 @@ Leave out part 5. Undo that please.
 Leave out part 5. Put it back where it was.
 Leave out part 5. Never mind, just thinking aloud.
 Leave out part 5 without losing the close up.
-Leave out part 5. We don’t need to keep it anymore.
+Leave out part 5. We don’t need to do that anymore.
 Leave out part 5. Nothing else for now.
 Leave out part 5. Let's do the music instead.
 Bring back the stations. Don’t put it back yet.
@@ -224,6 +224,7 @@ Call it "Snow" once we have permission.
 """.strip().splitlines()
 
 CUT_FIVE = """
+Leave out part 5. We don’t need to keep it anymore.
 Leave out part 5.
 Cut part 5.
 Drop part 5.
