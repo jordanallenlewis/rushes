@@ -461,10 +461,10 @@ test.describe('app shell', () => {
     await page.keyboard.press('1');
     await expect(bar.getByRole('list', { name: 'Shortcuts' }).getByRole('listitem').first()).toHaveText('SpacePreview');
     expect(await bar.getByRole('listitem').count()).toBeLessThanOrEqual(3);
-    await home(page);
-    await expect(bar.getByRole('status')).toHaveCount(0); // no project open: nothing to report
     // nothing in the status bar is the only way to do something: it has no controls at all
     await expect(bar.locator('button, a, input, select')).toHaveCount(0);
+    await home(page);
+    await expect(bar).toHaveCount(0); // no project open and nothing to report: no empty bar
   });
 
   test('Tasks at the foot of the sidebar opens the runs that are going', async ({ page }) => {
@@ -931,7 +931,7 @@ test.describe('home', () => {
     await expect(rows).toHaveCount(18);
     const boxes = await rows.evaluateAll((els) => els.map((el) => { const b = el.getBoundingClientRect(); return { h: b.height, bottom: b.bottom }; }));
     expect(new Set(boxes.map((b) => b.h))).toEqual(new Set([56]));
-    const floor = (await box(page, '.statusbar')).y;
+    const floor = page.viewportSize()!.height; // no bar at the foot of a page that has nothing for it
     expect(boxes.filter((b) => b.bottom <= floor).length).toBeGreaterThanOrEqual(14);
     const thumb = (await rows.first().locator('.thumb').boundingBox())!;
     expect([thumb.width, thumb.height]).toEqual([80, 45]);

@@ -388,7 +388,7 @@
   .pick { position: absolute; z-index: 2; top: var(--s-6); left: var(--s-6); display: grid; place-items: center; width: var(--h-sm); height: var(--h-sm); border-radius: var(--r-sm); background: var(--c-media-scrim); }
   .row .pick { position: static; flex: none; background: transparent; }
   .pick input { width: 16px; height: 16px; margin: 0; accent-color: var(--c-text); }
-  .select-bar { position: fixed; z-index: 50; left: 50%; bottom: calc(var(--w-statusbar) + var(--s-6)); translate: -50% 0; display: flex; align-items: center; gap: var(--s-4); padding: var(--s-4) var(--s-4) var(--s-4) var(--s-6); }
+  .select-bar { position: fixed; z-index: 50; left: 50%; bottom: var(--s-6); translate: -50% 0; display: flex; align-items: center; gap: var(--s-4); padding: var(--s-4) var(--s-4) var(--s-4) var(--s-6); }
   .select-bar .num { margin-right: var(--s-6); color: var(--c-muted); white-space: nowrap; }
 
   .trash { margin-top: var(--s-9); color: var(--c-muted); }
