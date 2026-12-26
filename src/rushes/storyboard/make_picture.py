@@ -350,7 +350,9 @@ def looked_text(r: dict) -> str:
 
 def cost_text(cost: dict, versions: int) -> str:
     if cost["kind"] == PRICED:
-        return f"{cost['each'] * versions:.2f} {cost['currency']}".strip()
+        total = cost["each"] * versions
+        amount = f"{total:.12g}" if 0 < total < 0.01 else f"{total:.2f}"
+        return f"{amount} {cost['currency']}".strip()
     return {FREE: "free", PLAN: "counts towards your plan there", UNKNOWN: "may cost money, your style does not say how much"}[
         cost["kind"]
     ]

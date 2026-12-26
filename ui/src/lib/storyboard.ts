@@ -481,13 +481,14 @@ export function swapPicture(b: Beat, p: Part, i: number, f: PictureFile): Seen[]
   const hold = Math.max(PICTURE_MIN_S, all[i].end - all[i].at);
   return put(all, i, { kind: f.kind, file: f.file, from: 0, hold: r3(f.kind === 'still' ? hold : Math.min(hold, f.seconds || hold)), ...(seen.start && { start: seen.start }) });
 }
-/** The pictures with one more, on the first word from which there is a second to show it; null when the part is full. */
+/** The pictures with one more, allowing a shorter first picture on an empty part. */
 export function addPicture(b: Beat, p: Part, said: Said | undefined, f: PictureFile, most = 6): Seen[] | null {
   const all = laidOver(b, p);
   const words = edges(b, said).starts.filter((t) => t >= p.t0 - EPS && t < p.t1 - EPS);
+  const minimum = all.length ? 1 : PICTURE_MIN_S;
   for (const t of words.length ? words : [p.t0]) {
     const at = inPart(p, t), next = Math.min(p.s, ...all.filter((x) => x.at >= at - EPS).map((x) => x.at));
-    if (all.some((x) => at >= x.at - EPS && at < x.end - EPS) || next - at < 1) continue;
+    if (all.some((x) => at >= x.at - EPS && at < x.end - EPS) || next - at < minimum) continue;
     const word = said?.words.find((w) => Math.abs(w[1] - t) < 0.02)?.[0].replace(/[.,;:!?]+$/, '') ?? '';
     return [...all.map((x) => x.seen), { kind: f.kind, file: f.file, from: 0, hold: r3(Math.min(next - at, most, f.kind === 'still' ? most : f.seconds || most)), start: { word, t } }];
   }

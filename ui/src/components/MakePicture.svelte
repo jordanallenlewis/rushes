@@ -39,9 +39,15 @@
   /** One that may cost money, or is elsewhere, is never chosen for a person: they pick it, and see what it costs. */
   const own = $derived(services.filter((s) => s.local && s.cost.kind === 'free'));
   const chosen = $derived(services.find((s) => s.id === service) ?? own.find((s) => s.ready) ?? own[0]);
-  const styles = $derived(m.pictures.filter((r) => (r.kind === 'drawing') === (kind === 'drawing')).slice(-6).reverse());
-  /** The chosen look, where it fits what is made: a photo does not take the look of a drawing. */
-  const same = $derived(styles.some((r) => r.file === like) ? like : null);
+  const selected = $derived(m.pictures.find((r) => r.file === like));
+  const missing = $derived(!!like && !selected);
+  const fits = (r: MadePicture) => (r.kind === 'drawing') === (kind === 'drawing');
+  const same = $derived(selected && fits(selected) ? selected : null);
+  const styles = $derived.by(() => {
+    const recent = m.pictures.filter(fits).slice(-6).reverse();
+    if (same && !recent.includes(same)) recent[recent.length - 1] = same;
+    return recent;
+  });
   const shown = $derived(unfolded ?? !groups.some((g) => g.rows.some((r) => laid.has(r.file))));
 
   const which = $derived(id); // the same part read again is no other part: what was typed stays
@@ -77,9 +83,9 @@
     try { await what(); } catch (e) { problem = messageOf(e); } finally { sending = false; }
   }
   function make() {
-    if (!chosen || !request.trim()) return;
+    if (!chosen || missing || !request.trim()) return;
     void act(async () => {
-      await m.act({ do: 'make', part: id, kind, request: request.trim(), versions, service: chosen.id, ...(same ? { like: same } : {}) });
+      await m.act({ do: 'make', part: id, kind, request: request.trim(), versions, service: chosen.id, ...(same ? { like: same.file } : {}) });
       open = false;
       unfolded = true;
     });
@@ -97,6 +103,7 @@
   }
   function use(v: MadePicture) {
     const to = useVersion(beat, part, b.answer!.words[id], v, m.pictures);
+    problem = to ? '' : 'There is no room for this picture on this part.';
     if (to) b.edit(`Shows a made ${v.kind === 'clip' ? 'clip' : 'picture'}${to.instead ? ' in place of another' : ''} on “${nameOf(beat)}”`, lay(id, to.rows));
   }
 </script>
@@ -117,13 +124,14 @@
       <textarea class="input" rows="3" maxlength="600" bind:this={box} bind:value={request} oninput={() => (typed = true)} placeholder={plan ? 'The harbour wall at low water, fog' : 'Looking at the part'}></textarea></label>
     {#if plan}
       <p class="muted">Look: {plan.kinds[kind].look}</p>
-      {#if styles.length}
+      {#if styles.length || missing}
         <div class="like" role="group" aria-label="Same look as">
           <span>Same look as</span>
           <div>
-            <button class="none" aria-pressed={!same} onclick={() => (like = null)}>None</button>
-            {#each styles as r (r.file)}<button class="pic" aria-pressed={same === r.file} aria-label="The look of “{r.request}”" title={r.request} onclick={() => (like = r.file)}><img src={b.media.still(r.key, 0)} alt="" /></button>{/each}
+            <button class="none" aria-pressed={!same && !missing} onclick={() => (like = null)}>None</button>
+            {#each styles as r (r.file)}<button class="pic" aria-pressed={same === r} aria-label="The look of “{r.request}”" title={r.request} onclick={() => (like = r.file)}><img src={b.media.still(r.key, 0)} alt="" /></button>{/each}
           </div>
+          {#if missing}<small role="alert">That picture is unavailable, so choose another look or select None.</small>{/if}
           {#if same && chosen && !chosen.style}<small>{chosen.name} takes the look in words, not as a picture.</small>{/if}
         </div>
       {/if}
@@ -143,10 +151,12 @@
     {#if problem}<p class="trouble" role="alert"><Icon name="warn" size={14} /><span>{problem}</span></p>{/if}
     <div class="do">
       {#if chosen && !chosen.ready}<button class="btn" onclick={() => { plan = null; }}>Look again</button>
-      {:else}<button class="btn" disabled={!chosen || !request.trim() || sending || busy} onclick={make}>{makeText(kind, versions)}</button>{/if}
+      {:else}<button class="btn" disabled={!chosen || missing || !request.trim() || sending || busy} onclick={make}>{makeText(kind, versions)}</button>{/if}
       <button class="btn ghost" onclick={() => (open = false)}>Close</button>
     </div>
   </section>
+{:else if problem}
+  <p class="trouble" role="alert">{problem}</p>
 {/if}
 
 {#if job && busy}

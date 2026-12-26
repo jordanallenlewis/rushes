@@ -320,6 +320,14 @@ def test_a_paired_computer_counts_as_local(monkeypatch):
     assert make_picture.place_of("https://pictures.example.com/v1") == ("online", "pictures.example.com")
 
 
+@pytest.mark.parametrize("versions", [1, 2, 3, 4])
+@pytest.mark.parametrize("each", [0.001, 0.0007, 0.00005, 0.0001, 0.002])
+def test_prices_below_one_cent(each, versions):
+    cost = {"kind": "priced", "each": each, "currency": "USD"}
+    amount, currency = make_picture.cost_text(cost, versions).split()
+    assert currency == "USD" and float(amount) == pytest.approx(each * versions)
+
+
 def test_local_first_and_nothing_paid_unasked(it, service, monkeypatch):
     monkeypatch.setenv("PICTURES_URL", "https://pictures.example.com/v1")
     paid = {"base_url_env": "PICTURES_URL", "model": "large", "price": 0.04, "currency": "EUR"}

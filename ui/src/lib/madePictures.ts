@@ -42,7 +42,12 @@ export function about(s: number): string {
 }
 export const placeOf = (s: { place: Place; computer: string }): string => (s.place === 'online' ? 'on the internet' : `on ${s.computer || 'this computer'}`);
 export function costText(cost: Cost, versions: number): string {
-  if (cost.kind === 'priced') return `Costs ${((cost.each ?? 0) * versions).toFixed(2)} ${cost.currency ?? ''}`.trim();
+  if (cost.kind === 'priced') {
+    if (cost.each == null) return 'The service has no price listed';
+    const total = cost.each * versions;
+    const amount = total > 0 && total < 0.01 ? Number(total.toPrecision(12)) : total.toFixed(2);
+    return `Costs ${amount} ${cost.currency ?? ''}`.trim();
+  }
   return { free: 'Free', plan: 'Counts towards your plan there', unknown: 'May cost money. Your style does not say how much' }[cost.kind];
 }
 export function timeText(s: Service, versions: number): string {
