@@ -65,7 +65,7 @@ from ..util import log
 from .broll import broll_input, load_spans
 from .layout import layout_input
 from .layout import load as load_layout
-from .matte import _coverage, _has_face, matte_asset, rush_frames
+from .matte import _coverage, _has_face, _shows_face, matte_asset, rush_frames
 
 DIR = "camoverlay"
 SCORE_FPS = 4.0
@@ -426,12 +426,14 @@ def planned_matte_ranges(ctx: Ctx, role: str, placed: list, fps: float) -> list[
             f0, f1 = int(b["f0"]), int(b["f1"])
             spans = []
             pieces = []
-            for k, (p, _, _) in enumerate(placed):
+            faces = []
+            for k, (p, _, offset) in enumerate(placed):
                 a, z = max(f0, p.f0), min(f1, p.f1)
                 if z > a:
+                    faces.append(_shows_face(track, p, a - p.f0, z - p.f0, fps, offset))
                     spans.append((p.src0 + (a - p.f0) / fps, p.src0 + (z - p.f0) / fps))
                     pieces.append(k)
-            if track and track.get("face_engine") and not any(_has_face(track, a, z) for a, z in spans):
+            if track and track.get("face_engine") and not any(faces):
                 continue
             groups.append(
                 {
@@ -1102,7 +1104,7 @@ def _broll_cards(ctx: Ctx, cfg: dict, style: str, ing: dict, bspans: list[dict])
     dissolves: list[dict] = []
     for b in bspans:
         f0, f1 = int(b["f0"]), int(b["f1"])
-        srcs, src_ranges, src_t, ks = [], [], [], []
+        srcs, src_ranges, src_t, ks, faces = [], [], [], [], []
         for k, (p, _, _) in enumerate(placed):
             a, z = max(f0, p.f0), min(f1, p.f1)
             if z <= a:
@@ -1130,9 +1132,10 @@ def _broll_cards(ctx: Ctx, cfg: dict, style: str, ing: dict, bspans: list[dict])
                 srcs.append(src)
                 src_ranges.append((k, p.f0 + at, p.f0 + at + n, p))
             ks.append(k)
+            faces.append(_shows_face(track, p, a - p.f0, z - p.f0, fps, main_off))
             src_t.append((p.src0 + (a - p.f0) / fps, p.src0 + (z - p.f0) / fps))
         rec = {"frames": f1 - f0, "broll": b["id"]}
-        if has_track and not any(_has_face(track, x, y) for x, y in src_t):
+        if has_track and not any(faces):
             rec["skipped"] = "no face in the A-roll under this B-roll span"
             dissolves += [
                 {"f": int(f), "broll": str(b["id"]), "overlay": None, "frames": 0}

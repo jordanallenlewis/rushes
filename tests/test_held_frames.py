@@ -139,25 +139,55 @@ def test_a_piece_that_starts_inside_a_card_gets_the_persons_cut_out_and_blur(ctx
 def test_a_short_held_piece_between_two_face_samples_gets_its_cut_out(ctx_factory, tmp_path, asked):
     """Two frames of the person after three held ones: the only sample in the piece shows the card (#992)."""
     ctx, _ = _take(ctx_factory, tmp_path, CARD - 3, CARD + 2, hold=[[0, 3]])
-    doc = read_artifact(ctx.w("analysis.json"), "analysis")
-    near = CARD / FPS
-    samples = [(near - 0.05, None), (near + 0.15, [0.4, 0.1, 0.2, 0.3])]
-    doc["rushes"]["main"]["faces"] = [{"t": t, "box": box, "frontal": box is not None} for t, box in samples]
-    write_artifact(ctx.w("analysis.json"), "analysis", doc)
+    _faces(ctx, (CARD / FPS - 0.05, None), (CARD / FPS + 0.15, [0.4, 0.1, 0.2, 0.3]))
     _run(ctx, "matte")
     piece = read_artifact(ctx.w("matte.json"), "matte")["pieces"]["0000"]
     assert "skipped" not in piece and asked["matte"] == [(CARD, CARD + 2)]
+
+
+def _faces(ctx, *samples):
+    doc = read_artifact(ctx.w("analysis.json"), "analysis")
+    doc["rushes"]["main"]["faces"] = [{"t": t, "box": box, "frontal": box is not None} for t, box in samples]
+    write_artifact(ctx.w("analysis.json"), "analysis", doc)
+    return doc["rushes"]["main"]
+
+
+@pytest.mark.parametrize(("card", "person"), [(3, 2), (5, 1)])
+def test_a_short_held_piece_gets_its_blur_with_its_cut_out(ctx_factory, tmp_path, asked, card, person):
+    """The same few frames in every stage: a cut-out without the blur is a sharp background for a moment (#992)."""
+    ctx, _ = _take(ctx_factory, tmp_path, CARD - card, CARD + person, hold=[[0, card]])
+    near = CARD / FPS
+    _faces(ctx, (near - 0.05, None), (near + 0.15, [0.4, 0.1, 0.2, 0.3]))
+    _run(ctx, "matte", "bokeh")
+    for name in ("matte", "bokeh"):
+        rec = read_artifact(ctx.w(f"{name}.json"), name)["pieces"]["0000"]
+        assert "skipped" not in rec and rec["frames"] == card + person, name
+    assert len(tb._yuv(ctx.w("bokeh") / "0000.mkv", card + person)) == card + person
+
+
+def test_every_stage_asks_the_same_about_a_face_in_a_held_piece(ctx_factory, tmp_path, asked):
+    """Blur, skin and the camera card go by the picture the render shows, as the cut-out does."""
+    from rushes.stages.matte import _shows_face
+    from rushes.timeline import load_pieces
+
+    ctx, _ = _take(ctx_factory, tmp_path, CARD - 3, CARD + 2, hold=[[0, 3]], **{"skin.enabled": True})
+    near, box = CARD / FPS, [0.4, 0.1, 0.2, 0.3]
+    track = _faces(ctx, (near - 0.05, None), (near + 0.15, box))
+    _run(ctx, "skin")  # without its models here it gives another reason
+    rec = read_artifact(ctx.w("skin.json"), "skin")["pieces"]["0000"]
+    assert "no face" not in str(rec.get("skipped"))
+    piece, _, offset = load_pieces(ctx, "main")[0]
+    assert _shows_face(track, piece, 0, 5, FPS, offset) and _shows_face(track, piece, 0, 3, FPS, offset)
+    piece = replace(piece, hold=())
+    assert _shows_face(track, piece, 0, 5, FPS, offset) is False  # nothing is held: the samples in the piece decide
+    assert _shows_face(None, piece, 0, 5, FPS, offset) is None
 
 
 @pytest.mark.parametrize("face_after", [False, True])
 def test_a_held_piece_without_a_person_is_still_skipped(ctx_factory, tmp_path, asked, face_after):
     """A hold over damaged frames in a screen recording; a face in the next shot is not this one's."""
     ctx, _ = _take(ctx_factory, tmp_path, 2, 7, hold=[[1, 2]])
-    doc = read_artifact(ctx.w("analysis.json"), "analysis")
-    box = [0.4, 0.1, 0.2, 0.3] if face_after else None
-    samples = [(0.0, None), (0.2, None), (CARD / FPS, box)]
-    doc["rushes"]["main"]["faces"] = [{"t": t, "box": box, "frontal": box is not None} for t, box in samples]
-    write_artifact(ctx.w("analysis.json"), "analysis", doc)
+    _faces(ctx, (0.0, None), (0.2, None), (CARD / FPS, [0.4, 0.1, 0.2, 0.3] if face_after else None))
     _run(ctx, "matte")
     assert "no face" in read_artifact(ctx.w("matte.json"), "matte")["pieces"]["0000"]["skipped"] and asked["matte"] == []
 

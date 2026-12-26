@@ -81,7 +81,7 @@ from ..pipeline import MEZZANINE_KEYS, Ctx, StageFailed, stage, writes_mezzanine
 from ..range_cache import DEFAULT_MAX_GB, RangeCache, default_root, piece_range
 from ..timeline import load_pieces, output_fps, video_tail_clone_frames
 from ..util import fhash, link_into_place, log, put_in_place
-from .matte import _coverage, _has_face, rush_frames
+from .matte import _coverage, _has_face, _shows_face, rush_frames
 
 DIR = "skin"
 ALGO = "skin/10"  # measured endpoints and per-piece strength retries
@@ -1936,7 +1936,8 @@ def skin(ctx: Ctx) -> None:
         dst = piece_file(ctx, role, key)
         dst.parent.mkdir(parents=True, exist_ok=True)
         reason = _coverage(p, raw0, n_rush, role, out_fps, tail_clone) if p.frames > 0 else "empty piece"
-        if reason is None and _has_face(track, p.src0, p.src1) is False:
+        face = _shows_face(track, p, 0, p.frames, out_fps, offset) if role == "main" else _has_face(track, p.src0, p.src1)
+        if reason is None and face is False:
             reason = f"no face in the face track for {p.src0:.2f}-{p.src1:.2f} s"
         rec = {"frames": p.frames, "src": [s0, s1], "strength": params["strength"]}
         if reason is None and unavailable:

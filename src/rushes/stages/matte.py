@@ -850,6 +850,17 @@ def _still_has_face(rush: dict | None, still: _Shown, fps: float, offset: float)
     return any(s["box"] is not None for s in near if t0 - FACE_STEP_S <= float(s["t"]) < t1 + FACE_STEP_S)
 
 
+def _shows_face(rush: dict | None, piece: Piece, a: int, z: int, fps: float, offset: float) -> bool | None:
+    """`_has_face` for frames ``[a, z)`` of a piece of the main picture, by what the render shows there: a held stretch shows
+    a still, so the face beside it counts, not the other shot's samples. Every stage that works on such a piece asks this,
+    or one of them would leave out a piece that the others made."""
+    face = _has_face(rush, piece.src0 + a / fps, piece.src0 + z / fps if z < piece.frames else piece.src1)
+    raw0 = round((piece.src0 + offset) * fps) + a
+    if face is not False or raw0 < 0 or (still := _Shown.of(piece, a, z, raw0)) is None:
+        return face
+    return _still_has_face(rush, still, fps, offset)
+
+
 def resolve_stride(value: str | int, rush: dict | None, t0: float, t1: float) -> int:
     """Resolve ``matte.stride`` for one Take-time range from analyze motion and normalized face-track speed.
 
@@ -1237,7 +1248,7 @@ def matte(ctx: Ctx) -> None:
         if role == "main" and raw0 >= 0 and (still := _Shown.of(original, rel0, rel1, raw0)) is not None:
             held[key] = still
         if reason is None and _has_face(rush, p.src0, p.src1) is False:
-            if key not in held or not _still_has_face(rush, held[key], out_fps, offset):
+            if key not in held or not _still_has_face(rush, held[key], out_fps, offset):  # as `_shows_face`
                 reason = f"no face in the face track for {p.src0:.2f}-{p.src1:.2f} s"
         stride = resolve_stride(ctx.p("matte.stride", "auto"), rush, p.src0, p.src1)
         work.append((ordinal, key, k, p, raw0, s0, s1, reason, before, scope["consumers"], stride))

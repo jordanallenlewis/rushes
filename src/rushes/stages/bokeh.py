@@ -117,7 +117,7 @@ from ..range_cache import DEFAULT_MAX_GB, RangeCache, default_root, piece_range
 from ..timeline import load_pieces, output_fps, video_tail_clone_frames
 from ..util import log, put_in_place
 from .broll import broll_input, load_spans
-from .matte import _coverage, _frame_flags, _has_face, matte_asset, rush_frames
+from .matte import _coverage, _frame_flags, _has_face, _shows_face, matte_asset, rush_frames
 
 DIR = "bokeh"
 # Check the shared plate between samples too. Bump when pixels change (range cache key).
@@ -1388,7 +1388,8 @@ def bokeh(ctx: Ctx) -> None:
             reason = global_reason
             if reason is None:
                 reason = _coverage(p, raw0, n_rush, role, out_fps, tail_clone) if p.frames > 0 else "empty piece"
-            if reason is None and _has_face(track, p.src0, p.src1) is False:
+            face = _shows_face(track, p, 0, p.frames, out_fps, offset) if role == "main" else _has_face(track, p.src0, p.src1)
+            if reason is None and face is False:
                 reason = f"no face in the face track for {p.src0:.2f}-{p.src1:.2f} s"
             shown = [[max(p.f0, a), min(p.f1, z)] for a, z in visible_ranges if max(p.f0, a) < min(p.f1, z)]
             if reason is None and role == "cam" and not shown:
