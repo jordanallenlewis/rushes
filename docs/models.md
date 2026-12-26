@@ -143,9 +143,9 @@ What is asked depends on what answers:
 `llm.release_url` must be on this computer. `llm.release_cmd` is a list, run without a shell: `["lms", "unload", "--all"]`.
 With neither, nothing happens and the run's log says so once.
 
-**What Rushes cannot see.** A program whose answer ends while a question of Rushes is open, or within a tenth of a second or
-two after it, leaves no trace of its own. It waits once for the model to load again. A few milliseconds lie between the last look and the request: a
-question that arrives just then is answered by Ollama first, and is cut off by a llama.cpp router.
+**What Rushes cannot see.** A program whose answer ends while a question of Rushes is open, within a tenth of a second or two
+after it, or just as Rushes looks who is asking, leaves no trace of its own. It waits once for the model to load again. A few milliseconds lie between the last
+look and the request: a question that arrives just then is answered by Ollama first, and is cut off by a llama.cpp router.
 
 **Several runs** of the same user can share a server: the last one frees the model. `rushes draft`, the co-pilot with the run
 after it and the clips of `rushes eval` load it once and free it once, after the last question. Freeing takes at most

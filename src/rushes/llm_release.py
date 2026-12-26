@@ -14,8 +14,9 @@ Other programs use such a server too. With ``llm.release = "auto"`` a model goes
 
 When one of them is not certain the model stays, and the log says why, once. A server that none of this can be asked is
 left alone, unless ``llm.release_url`` or ``llm.release_cmd`` is set: that is the permission to free its model whenever it
-shows no open request. ``"always"`` is for a server that works for
-Rushes alone: it frees any model that is not seen to be busy, also in a server that others would have to wake. Between the
+shows no open request.
+
+``"always"`` is for a server that works for Rushes alone: it frees any model that is not seen to be busy, also in a server that others would have to wake. Between the
 look and the request a few milliseconds pass; no server offers both in one.
 
 What is asked depends on what answers: Ollama (``keep_alive: 0``), llama.cpp in router mode (``POST /models/unload``), vLLM
@@ -120,18 +121,25 @@ def _ask(
     headers = {"content-type": "application/json", **({"authorization": f"Bearer {key}"} if key else {})}
     data = None if body is None else json.dumps(body).encode()
     request = urllib.request.Request(root_of(base_url) + path, data=data, headers=headers)
-    end, raw = time.monotonic() + timeout, b""
+    end = time.monotonic() + timeout
     with _DIRECT.open(request, timeout=timeout) as r:
-        while (part := r.read1(1 << 16)) and len(raw) < 1 << 22:
-            raw += part
-            if time.monotonic() > end:  # the limit of a connection is for each part of an answer
-                raise TimeoutError
+        raw = _read(r, end)
     if text:
         return raw.decode(errors="replace")
     try:
         return json.loads(raw)
     except ValueError:
         return {}
+
+
+def _read(answer: Any, end: float) -> bytes:
+    """The answer, when it is there by ``end``: the limit of a connection is for each part of it."""
+    raw = b""
+    while (part := answer.read1(1 << 16)) and len(raw) < 1 << 22:
+        raw += part
+        if time.monotonic() > end:
+            raise TimeoutError
+    return raw
 
 
 def _until(done: Callable[[], bool], end: float, step: float = 0.1) -> bool:
@@ -417,6 +425,7 @@ def free(
             row["how"] = "cmd"
             why = OPEN if server.requests("")[0] else _command(cmd, server.end - time.monotonic())
         else:
+            server.doc("/props", sure=True)  # a server that refuses us does not say what it is
             why = "this server has no request for it"
     except urllib.error.HTTPError as e:
         why = f"the server did not do it (HTTP {e.code})"
@@ -463,8 +472,9 @@ def _command(cmd: list[str], timeout: float) -> str:
 def _post(url: str, timeout: float) -> None:
     from .llm import _DIRECT  # noqa: PLC0415
 
+    end = time.monotonic() + timeout
     with _DIRECT.open(urllib.request.Request(url, data=b""), timeout=timeout) as r:
-        r.read(1 << 16)
+        _read(r, end)
 
 
 # --------------------------------------------------------------------------------------- who uses which server
@@ -516,19 +526,22 @@ def _parsed(text: bytes) -> list[dict]:
 
 def _unlocked(path: Path) -> list[dict]:
     """The same without the lock, for a look."""
-    try:
-        with open(path, "rb") as f:
-            f.seek(1)
-            return _parsed(f.read(1 << 16))
-    except OSError:
-        return []
+    with contextlib.suppress(OSError):
+        for _ in range(5):
+            with open(path, "rb") as f:
+                f.seek(1)
+                text = f.read(1 << 16)
+            if not text or (rows := _parsed(text)):
+                return rows if text else []
+            time.sleep(0.005)  # it is being written
+    return []
 
 
 def _write(fd: int, rows: list[dict]) -> None:
-    os.ftruncate(fd, 1)
-    if rows:
-        os.lseek(fd, 1, 0)
-        os.write(fd, json.dumps(rows).encode())
+    text = json.dumps(rows).encode() if rows else b""
+    os.lseek(fd, 1, 0)
+    os.write(fd, text)
+    os.ftruncate(fd, 1 + len(text))  # afterwards: who reads without the lock never finds it empty
 
 
 def _one_name(base_url: str, model: str) -> str:
@@ -665,14 +678,15 @@ class Asking:
     def done(self) -> None:
         if self.fd is None:
             return
-        stamp = None
-        with contextlib.suppress(Exception):
-            stamp = self._stamp() if self.looked else None
         with contextlib.suppress(Exception), _gate(self.base, ASK_S) as gate:
             if gate is not None:
+                # of several that ask at once the last one looks, when the questions of all are over
                 if not _others(self.base, self.any, self.path) and _mine(gate, self.model) is not None:
+                    stamp = None
+                    with contextlib.suppress(Exception):
+                        stamp = self._stamp() if self.looked else None
                     _set_mine(gate, self.model, stamp)
-                self._drop()  # behind the gate: of two that end at once, the second one is the last
+                self._drop()  # behind the gate, so that one of them is the last
         self._drop()
 
     def _drop(self) -> None:
@@ -681,17 +695,18 @@ class Asking:
 
     def _stamp(self) -> str | None:
         """What the server shows once our question is over; None when somebody else's is still open, or was a moment ago."""
-        if not any(r.get("mine") == self.model for r in _unlocked(_file(self.base, ".lock"))):
-            return None  # not our model: nothing to keep
         server = Server(self.base, self.key, LOOK_S)
         seen = Look()
         end = time.monotonic() + OWN_S  # a server ends a request a moment after its answer
         while True:
-            last, seen = seen, server.look(self.model)
+            began, last, seen = time.monotonic(), seen, server.look(self.model)
             if seen.loaded is False:
                 return None
-            if seen.stamp not in (None, self.before) and seen.stamp == last.stamp and not seen.open:
+            over = seen.stamp not in (None, self.before) and not seen.open
+            if over and seen.stamp == last.stamp:
                 return seen.stamp
+            if over and began < end:  # a slow server gets its second look all the same
+                continue
             unknown = seen.stamp is None and seen.open is None  # it never shows it
             if unknown or time.monotonic() >= end:  # our question changed nothing (it was refused), or another one is still open
                 return seen.stamp if seen.stamp == self.before and not seen.open else None

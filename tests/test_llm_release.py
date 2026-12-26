@@ -943,6 +943,45 @@ def test_a_server_that_says_nothing_while_it_frees_is_waited_for(server, quiet_r
     run.close()
 
 
+def test_of_two_that_end_at_once_the_last_one_notes_what_the_server_shows(server, quiet_runs):
+    """The first one is at the door when the other's question ends. It notes nothing that is out of date by then."""
+    fake, run = server("ollama"), _run_of()
+    a, b = (llm_release.Asking(fake.url, MODEL, None) for _ in range(2))
+    ask_over_http(fake.url)
+    with llm_release._gate(fake.url):
+        first = threading.Thread(target=a.done)
+        first.start()
+        time.sleep(0.2)
+        ask_over_http(fake.url)
+    first.join(10)
+    ask_over_http(fake.url)
+    b.done()
+    run._used["x"] = llm_release._settings({}, fake.url, MODEL)
+    run.after("plan")
+    assert quiet_runs.records[-1]["released"]
+
+
+def test_who_reads_without_the_lock_finds_whole_notes(server):
+    fake, stop, missed = server("ollama"), threading.Event(), []
+    path = llm_release._file(fake.url, ".lock")
+    _due(fake, {"mine": "a", "stamp": "x"})
+
+    def write():
+        with llm_release._gate(fake.url) as gate:
+            while not stop.is_set():
+                for stamp in ("x" * 300, "y"):
+                    llm_release._write(gate, [{"mine": "a", "stamp": stamp}])
+                    time.sleep(0.0005)
+
+    writer = threading.Thread(target=write)
+    writer.start()
+    for _ in range(3000):
+        missed += [1] if not llm_release._unlocked(path) else []
+    stop.set()
+    writer.join(10)
+    assert not missed
+
+
 def test_two_names_of_one_model_are_one(server, quiet_runs):
     fake, run = server("ollama"), _run_of()
     for name in (MODEL, f"{MODEL}:latest", MODEL.upper()):
@@ -1056,6 +1095,8 @@ def test_a_server_that_refuses_us_is_said_to(server, monkeypatch, code):
     monkeypatch.setattr(llm_release, "_ask", refuse)
     row = llm_release.free(_cfg(fake, release="always"))
     assert not row["released"] and str(code) in row["why"]
+    llm_release.reset()  # nor does it say what it is
+    assert str(code) in llm_release.free(_cfg(fake, release="always"))["why"]
 
 
 def test_your_own_way_leads_to_no_other_computer(server, monkeypatch):
@@ -1323,6 +1364,33 @@ def test_the_limit_is_for_all_of_it(server, monkeypatch):
     t0 = time.monotonic()
     row = llm_release.free(_cfg(fake, release="always"), seconds=1.0)
     assert not row["released"] and time.monotonic() - t0 < 1.6
+
+
+def test_the_memory_is_waited_for_within_the_same_limit(server, quiet_runs, monkeypatch):
+    """The model goes late, and then the memory grows on and on."""
+    fake, run, grows = server("ollama"), _run_of(), iter(range(0, 10**9, 1000))
+    monkeypatch.setattr(llm_release, "FREE_S", 1.5)
+    monkeypatch.setattr(llm_release, "SETTLE_S", 5.0)
+    monkeypatch.setattr(llm_release, "available_mib", lambda: next(grows))
+    _question(run, fake)
+    post = fake.post
+    monkeypatch.setattr(fake, "post", lambda path, body: (time.sleep(0.8 if "keep_alive" in body else 0), post(path, body))[1])
+    t0 = time.monotonic()
+    run.after("plan")
+    assert time.monotonic() - t0 < 2.5 and quiet_runs.records[-1]["released"]
+    run.close()
+
+
+@pytest.mark.parametrize("kind", ITSELF)
+def test_a_server_that_answers_slowly_still_shows_whose_the_model_is(server, quiet_runs, monkeypatch, kind):
+    fake, run = server(kind), _run_of()
+    get = fake.get
+    monkeypatch.setattr(fake, "get", lambda path: (time.sleep(0.2), get(path))[1])
+    _question(run, fake)
+    _question(run, fake)
+    run.after("plan")
+    assert quiet_runs.records[-1]["released"]
+    run.close()
 
 
 def test_takes_in_a_row_load_the_model_once(server, project):
