@@ -9,28 +9,32 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
+from ..cache import discard, file_lock, read_text_shared, replace_shared
 from .guard import TOKEN_BYTES
-
-try:
-    import fcntl
-except ImportError:  # Windows
-    fcntl = None  # type: ignore[assignment]
-    import msvcrt
 
 
 def _valid(value: str) -> bool:
     return len(value) >= TOKEN_BYTES and value.isascii() and all(c.isalnum() or c in "_-" for c in value)
 
 
-def read_token(path: Path) -> str:
-    """Read a valid token from a regular file; invalid, missing and symlink paths yield no token."""
+def _saved(path: Path) -> str:
+    """The valid token in a regular file; an invalid, missing or symlink path yields none. OSError: it is there and cannot
+    be read now, so it may well hold one."""
     if path.is_symlink():
         return ""
     try:
-        value = path.read_text(encoding="utf-8").strip()
-    except OSError:
+        value = read_text_shared(path, encoding="utf-8").strip()
+    except (FileNotFoundError, UnicodeDecodeError):
         return ""
     return value if _valid(value) else ""
+
+
+def read_token(path: Path) -> str:
+    """Read a valid token from a regular file; invalid, missing, unreadable and symlink paths yield no token."""
+    try:
+        return _saved(path)
+    except OSError:
+        return ""
 
 
 def _fsync_dir(path: Path) -> None:
@@ -54,45 +58,29 @@ def _write_private(path: Path, value: str) -> None:
             f.flush()
             os.fsync(f.fileno())
         os.chmod(tmp, 0o600)
-        os.replace(tmp, path)
+        replace_shared(tmp, path)
         _fsync_dir(path.parent)
     except BaseException:
         with contextlib.suppress(OSError):
             os.close(fd)
-        with contextlib.suppress(OSError):
-            tmp.unlink()
+        discard(tmp)
         raise
 
 
 @contextmanager
 def _transaction_lock(path: Path) -> Iterator[None]:
-    """Block on the per-token interprocess lock, using the same portable scheme as the run lock."""
-    lock = path.with_name(path.name + ".lock")
-    fd = os.open(lock, os.O_RDWR | os.O_CREAT, 0o600)
-    try:
-        if fcntl is not None:
-            fcntl.flock(fd, fcntl.LOCK_EX)
-        else:
-            if os.fstat(fd).st_size == 0:
-                os.write(fd, b"\0")
-            os.lseek(fd, 0, os.SEEK_SET)
-            msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+    """Block on the per-token interprocess lock, however long another program holds it."""
+    with file_lock(path.with_name(path.name + ".lock")):
         yield
-    finally:
-        if fcntl is not None:
-            fcntl.flock(fd, fcntl.LOCK_UN)
-        else:
-            os.lseek(fd, 0, os.SEEK_SET)
-            msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
-        os.close(fd)
 
 
 def load_or_create(path: Path, *, new: bool, generate: Callable[[], str]) -> str:
-    """Load, create or rotate a token while serialising all transactions for this root."""
+    """Load, create or rotate a token while serialising all transactions for this root. A token that is there and cannot be
+    read is an OSError, never a reason for a new one: every open page and paired phone would have to sign in again."""
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     os.chmod(path.parent, 0o700)
     with _transaction_lock(path):
-        if not new and (value := read_token(path)):
+        if not new and (value := _saved(path)):
             os.chmod(path, 0o600)
             return value
         value = generate()
@@ -120,6 +108,9 @@ class TokenReader:
     def current(self) -> str:
         stamp = self._stat()
         if self._path is not None and stamp != self._stamp:
-            self._value = read_token(self._path)
+            try:
+                self._value = _saved(self._path)
+            except OSError:  # a scanner has it: the token of before holds, and the next request looks again
+                return self._value
             self._stamp = stamp
         return self._value

@@ -44,7 +44,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .cache import atomic_write, hashes_memo, rush_hash
+from .cache import atomic_write, discard, hashes_memo, rename_shared, replace_shared, rush_hash
 from .folders import move_folder, replace_folder
 from .util import fhash, log, user_cache_dir
 
@@ -119,7 +119,7 @@ def _place(tmp: Path, dst: Path) -> None:
     if tmp.is_dir():
         replace_folder(tmp, dst)
     elif _tidy(dst):
-        os.replace(tmp, dst)
+        replace_shared(tmp, dst)
     else:  # the same key holds the same frames: the copy in use stays
         _remove(tmp)
 
@@ -198,7 +198,11 @@ class RangeCache:
                 shutil.copytree(src, tmp)
                 _remove(src)
         else:
-            shutil.move(str(src), tmp)
+            try:
+                rename_shared(src, tmp)
+            except OSError:  # another disk, or a program that keeps it open: a copy does
+                shutil.copy2(src, tmp)
+                discard(src)
         _place(tmp, dst)
         t = _now_ns()
         rec = {"key": key, "file": dst.name, "bytes": _size(dst), "created": t, "used": t, "meta": meta or {}}

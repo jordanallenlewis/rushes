@@ -37,6 +37,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from . import closed
+from .cache import replace_shared
 from .contract import RushesError
 from .folders import move_folder
 from .util import deep_filter_path, log, user_cache_dir, user_data_dir
@@ -212,7 +213,7 @@ def install_deepfilternet() -> Path:
             if part.stat().st_size != f["size"] or _sha256(part) != f["sha256"]:
                 raise RushesError("stage_failed", "DeepFilterNet size or sha256 mismatch", fix="check the release pin and retry")
             part.chmod(0o700)
-            part.replace(exe)
+            replace_shared(part, exe)
     except OSError as e:
         raise RushesError("stage_failed", f"DeepFilterNet installation failed: {e}", fix="check network and disk space") from e
     return exe

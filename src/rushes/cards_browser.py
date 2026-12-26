@@ -18,7 +18,9 @@ NETWORK_NAMESPACE_WARNING = "network namespace unavailable; using the closed-loo
 def _write_result(path: Path, result: dict) -> None:
     temporary = path.with_suffix(".tmp")
     temporary.write_text(json.dumps(result), encoding="utf-8")
-    temporary.replace(path)
+    from rushes.cache import replace_shared  # noqa: PLC0415
+
+    replace_shared(temporary, path)
 
 
 def _playwright_manager():  # noqa: ANN202

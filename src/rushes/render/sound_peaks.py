@@ -18,7 +18,8 @@ from pathlib import Path
 import numpy as np
 
 from ..audio.dsp import peak_blocks
-from ..util import log
+from ..folders import SHORT_WAIT_S, remove_folder
+from ..util import log, put_in_place
 from . import ff
 
 ALLOWED_DB = 0.4  # over the mix's own peak; the profiles keep 0.5 dB between audio.true_peak and qa.max_true_peak
@@ -78,7 +79,7 @@ def hold(video: Path, mix: Path, seconds: float, bitrate: str) -> bool:
     aim = float(own.max()) if own.size else 0.0
     limit = max(QUIET, aim * 10 ** (ALLOWED_DB / 20))
     d = video.with_name(video.stem + ".sound")  # beside the film: declared by render and shorts, and too big for a RAM /tmp
-    shutil.rmtree(d, ignore_errors=True)  # a stopped run's
+    remove_folder(d, seconds=SHORT_WAIT_S)  # a stopped run's
     d.mkdir()
     try:
 
@@ -135,7 +136,7 @@ def hold(video: Path, mix: Path, seconds: float, bitrate: str) -> bool:
         if made is None:
             log(f"WARNING: render: the sound's encode raised a peak from {db(aim)} to {db(first)}, and a second one did not help")
             return False
-        made.replace(video)
+        put_in_place(made, video)
         log(f"render: the sound's encode raised a peak from {db(aim)} to {db(first)}; made again with it turned down: {db(best)}")
         return True
     finally:

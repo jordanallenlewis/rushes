@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__, settings
-from .cache import file_lock
+from .cache import file_lock, read_doc
 from .readiness import update_method
 from .util import jload, jsave, log
 
@@ -154,7 +154,7 @@ def _saved() -> dict[str, Any]:
 
 def _save(change: dict[str, Any]) -> None:
     with file_lock(_path().with_suffix(".lock")):
-        jsave(_path(), _saved() | change)
+        jsave(_path(), read_doc(_path()) | change)
 
 
 def set_auto(on: bool) -> None:

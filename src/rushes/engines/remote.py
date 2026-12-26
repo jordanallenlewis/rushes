@@ -108,6 +108,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from .. import filters
+from ..cache import discard, replace_shared
 from ..contract import RushesError
 from ..events import model_ready, tick
 from ..secrets import SECRETS
@@ -1245,9 +1246,9 @@ def _write_private(f: Path, doc: dict, what: str) -> None:
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as out:
             out.write(json.dumps(doc, sort_keys=True))
-        os.replace(tmp, f)
+        replace_shared(tmp, f)
     except OSError as e:
-        tmp.unlink(missing_ok=True)
+        discard(tmp)
         log(redact_url(f"remote: cannot keep {what} ({e})"))
 
 

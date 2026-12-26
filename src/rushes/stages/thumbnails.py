@@ -34,7 +34,7 @@ from PIL import Image, ImageDraw
 
 from .. import decisions, gatehelp, made_facts, privacy, redact
 from ..artifacts import read_artifact, write_artifact
-from ..cache import read_text_shared
+from ..cache import read_text_shared, remove_shared
 from ..contract import RushesError
 from ..damage import hits, take_spans
 from ..detect import scan_text
@@ -86,7 +86,7 @@ from ..thumbs.score import Layout, expression_value, layout_from_render, rank, s
 from ..thumbs.score import score as score_candidate
 from ..thumbs.screen_part import screen_part
 from ..timeline import from_dicts, screen_indices, video_offset_s
-from ..util import log, run
+from ..util import log, put_in_place, run
 
 DIR = "thumbs"
 PICK_SHARE = 0.35
@@ -971,7 +971,7 @@ def _leave_out_weak(cards: list[dict], own: Callable[[dict], bool]) -> list[str]
         kept.append(card)
         place = path.with_name(f"thumbnail_{len(kept)}{path.suffix}")
         if place != path:
-            path.replace(place)
+            put_in_place(path, place)
             card["file"] = str(place)
     cards[:] = kept
     return said
@@ -1818,7 +1818,7 @@ def thumbnails(ctx: Ctx) -> None:
     work.mkdir(parents=True, exist_ok=True)
     ctx.o("thumbnails.json").unlink(missing_ok=True)
     for old in ctx.o("thumbnails.json").parent.glob("thumbnail_*.jpg"):
-        old.unlink()
+        remove_shared(old)
     asked = next(iter(pins.asks(ctx, "thumbnails")), None)
 
     def follow(why_not: str, **more) -> None:  # noqa: ANN003

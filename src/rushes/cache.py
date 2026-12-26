@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import contextlib
+import errno
 import hashlib
 import importlib.util
 import json
@@ -295,6 +296,12 @@ def discard(path: Path) -> None:
         _sharing_retry(lambda: path.unlink(missing_ok=True), path, "cannot remove")
 
 
+def remove_shared(path: Path) -> None:
+    """Remove a file, if it is there, where the old one may not pass for a new one: a reader is waited for as `discard`
+    does, and a file that stays is an error."""
+    _sharing_retry(lambda: path.unlink(missing_ok=True), path, "cannot remove")
+
+
 def replace_shared(tmp: Path, path: Path) -> None:
     """``os.replace`` of a file or folder just written. On Windows a virus scanner opens new files at once, and a file
     another thread reads cannot be replaced: both are waited for (about 2 seconds in all)."""
@@ -341,6 +348,16 @@ def read_text_shared(path: str | Path, *, encoding: str | None = None, attempts:
     return _sharing_retry(read, path, "cannot read", attempts)
 
 
+def read_doc(path: Path) -> dict[str, Any]:
+    """The JSON object in ``path``; {} when there is none or it is damaged. OSError when it cannot be read *now*: whoever
+    writes it back changed must not take that for an empty file, or everything in it is lost."""
+    try:
+        doc = json.loads(read_text_shared(path, encoding="utf-8"))
+    except (FileNotFoundError, ValueError, RecursionError):
+        return {}
+    return doc if isinstance(doc, dict) else {}
+
+
 @contextmanager
 def atomic_write(path: Path) -> Iterator[Path]:
     """Yield a temp path next to ``path``; rename it into place only if the block finishes.
@@ -378,10 +395,25 @@ def atomic_write(path: Path) -> Iterator[Path]:
         raise
 
 
+def _wait_for_lock(take: Callable[[], None]) -> None:
+    """``take()``, a Windows lock that does not wait, until it holds. "Taken" is EACCES there; a disk that knows no locks (or
+    a file that is not open) is an error at once, not a wait without end."""
+    delay = 0.005
+    while True:
+        try:
+            return take()
+        except OSError as e:
+            if e.errno in (errno.EINVAL, errno.EBADF):
+                raise
+        time.sleep(delay)
+        delay = min(delay * 2, 0.1)
+
+
 @contextlib.contextmanager
 def file_lock(path: Path) -> Iterator[None]:
     """A blocking exclusive lock on ``path`` (created), across threads and processes; fcntl on POSIX, msvcrt on
-    Windows (byte 0, retried: msvcrt's blocking mode gives up after ten seconds)."""
+    Windows (byte 0, asked for again and again: msvcrt's blocking mode looks once a second and gives up after ten).
+    A disk that knows no locks is an OSError."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
@@ -389,12 +421,7 @@ def file_lock(path: Path) -> Iterator[None]:
         if fcntl is not None:
             fcntl.flock(fd, fcntl.LOCK_EX)
         else:
-            while True:
-                try:
-                    msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
-                    break
-                except OSError:
-                    continue
+            _wait_for_lock(lambda: msvcrt.locking(fd, msvcrt.LK_NBLCK, 1))
         try:
             yield
         finally:

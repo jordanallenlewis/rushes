@@ -278,31 +278,46 @@ def where(ctx: Ctx) -> str:
     return w if Path(ctx.outdir).resolve() == default.resolve() else f"{w} --out {ctx.outdir}"
 
 
-def _modes(take: Path) -> dict[str, bool] | None:
-    """What was asked for, per profile. None: the file is there and cannot be read."""
+def _modes(take: Path, *, change: bool = False) -> dict[str, bool] | None:
+    """What was asked for, per profile. None: the file is there and cannot be read. To ``change`` it, one that only cannot
+    be read *now* is an OSError: what the other profiles asked for would be written away."""
+    from .cache import read_text_shared  # noqa: PLC0415
+
     path = Path(take) / "_rushes" / MODES_FILE
     try:
-        got = json.loads(path.read_text(encoding="utf-8"))
+        got = json.loads(read_text_shared(path, encoding="utf-8"))
     except FileNotFoundError:
         return {}
-    except (OSError, ValueError):
+    except ValueError:
+        return None
+    except OSError:
+        if change:
+            raise
         return None
     return {k: v for k, v in got.items() if isinstance(v, bool)} if isinstance(got, dict) else None
 
 
 def remember(take: Path, prof: str, asks: bool | None) -> None:
     """Keep whether a person wants to sign off before the final video of this take and profile (None: nothing was said)."""
-    from .cache import atomic_write  # noqa: PLC0415
+    from .cache import atomic_write, file_lock  # noqa: PLC0415
     from .util import log  # noqa: PLC0415
 
-    with _LOCK:
-        modes = _modes(take)
+    path = Path(take) / "_rushes" / MODES_FILE
+
+    def wanted() -> dict[str, bool] | None:  # None: nothing to write
+        modes = _modes(take, change=True)
         new = {k: v for k, v in (modes or {}).items() if k != prof} | ({} if asks is None else {prof: asks})
-        if new == modes or modes is None and asks is not False:  # a damaged note holds everything already, and says no less
-            return
+        # a damaged note holds everything already, and says no less
+        return None if new == modes or modes is None and asks is not False else new
+
+    with _LOCK:
         try:
-            with atomic_write(Path(take) / "_rushes" / MODES_FILE) as tmp:
-                tmp.write_text(json.dumps(new, indent=1), encoding="utf-8")
+            if wanted() is None:
+                return
+            with file_lock(path.with_name(f".{path.name}.lock")):  # another program may ask for another profile
+                if (new := wanted()) is not None:
+                    with atomic_write(path) as tmp:
+                        tmp.write_text(json.dumps(new, indent=1), encoding="utf-8")
         except OSError as e:  # recordings on a disk nobody can write to: the run itself goes on
             log(f"sign-off: the request could not be kept for later runs ({type(e).__name__})")
 

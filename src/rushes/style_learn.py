@@ -251,17 +251,17 @@ def rejected_path(profile_name: str) -> Path:
 
 
 def remember_rejected(profile_name: str, rows: list[dict]) -> None:
-    from .cache import atomic_write  # noqa: PLC0415
+    from .cache import atomic_write, file_lock, read_doc  # noqa: PLC0415
 
     p = rejected_path(profile_name)
-    doc = _read(p) or {"rejected": {}}
-    for r in rows:
-        doc["rejected"].setdefault(r["key"], [])
-        if (d := evidence_digest(r)) not in doc["rejected"][r["key"]]:
-            doc["rejected"][r["key"]].append(d)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    with atomic_write(p) as tmp:
-        Path(tmp).write_text(json.dumps(doc, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+    with file_lock(p.with_name(f".{p.name}.lock")):  # and never over a file that only cannot be read now (OSError)
+        doc = read_doc(p) or {"rejected": {}}
+        for r in rows:
+            doc["rejected"].setdefault(r["key"], [])
+            if (d := evidence_digest(r)) not in doc["rejected"][r["key"]]:
+                doc["rejected"][r["key"]].append(d)
+        with atomic_write(p) as tmp:
+            Path(tmp).write_text(json.dumps(doc, indent=1, sort_keys=True) + "\n", encoding="utf-8")
 
 
 def changes_for(prof: Any, recs: list[dict], min_takes: int, min_share: float) -> tuple[list[dict], list[dict]]:

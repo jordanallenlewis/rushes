@@ -830,15 +830,18 @@ def _seen_file() -> Path:
     return user_data_dir() / "hub-seen.json"
 
 
-def _seen() -> dict[str, dict[str, Any]]:
-    """For each hub and key ("hub key-id"), the highest list number accepted and that list's blocked files."""
-    from .cache import read_text_shared  # noqa: PLC0415
+def _seen(*, change: bool = False) -> dict[str, dict[str, Any]]:
+    """For each hub and key ("hub key-id"), the highest list number accepted and that list's blocked files. ``change``: an
+    OSError where the file cannot be read now, for it is written back."""
+    from .cache import read_doc  # noqa: PLC0415
 
     try:
-        doc = json.loads(read_text_shared(_seen_file(), encoding="utf-8"))
-    except (OSError, ValueError, RecursionError):
+        doc = read_doc(_seen_file())
+    except OSError:
+        if change:
+            raise
         return {}
-    return {k: v for k, v in doc.items() if isinstance(v, dict)} if isinstance(doc, dict) else {}
+    return {k: v for k, v in doc.items() if isinstance(v, dict)}
 
 
 def _accept(index: Index) -> None:
@@ -860,7 +863,7 @@ def _count(index: Index) -> None:
 
     f = _seen_file()
     with file_lock(f.with_name(f".{f.name}.lock")):
-        seen = _seen()
+        seen = _seen(change=True)
         rows = {f"{index.hub} {k}": 0 for k in index.signed_by}
         had = {k: n for k in rows if (n := _whole(seen.get(k, {}).get("sequence"), 1, 2**53))}
         if had and index.sequence < max(had.values()):
@@ -1441,10 +1444,11 @@ def _account_file() -> Path:
     return settings.path().with_name("hub.json")
 
 
-def _accounts() -> dict[str, dict[str, Any]]:
-    from .lan import _read_json  # noqa: PLC0415
+def _accounts(*, change: bool = False) -> dict[str, dict[str, Any]]:
+    """``change``: an OSError where the file cannot be read now, for it is written back."""
+    from .lan import _read_json, read_doc  # noqa: PLC0415
 
-    doc = _read_json(_account_file())
+    doc = (read_doc if change else _read_json)(_account_file())
     return {k: v for k, v in doc.items() if isinstance(v, dict)} if isinstance(doc, dict) else {}
 
 
@@ -1456,7 +1460,7 @@ def _accounts_open() -> Iterator[dict[str, dict[str, Any]]]:
     f = _account_file()
     f.parent.mkdir(parents=True, exist_ok=True)
     with locked(f):
-        rows = _accounts()
+        rows = _accounts(change=True)
         yield rows
         if ENDED in rows and not (left := {k: v for k, v in rows[ENDED].items() if v}):
             del rows[ENDED]

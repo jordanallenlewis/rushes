@@ -37,6 +37,7 @@ from typing import Any, Callable, Iterable, Iterator, TextIO
 
 import jsonschema
 
+from .cache import read_text_shared, replace_shared
 from .contract import ERROR_KINDS, RushesError
 from .util import log
 
@@ -56,8 +57,7 @@ def keep_previous(work: Path) -> Path | None:
     try:
         if not cur.is_file() or cur.stat().st_size == 0:
             return None
-        with open(cur, encoding="utf-8") as f:
-            first = f.readline()
+        first = read_text_shared(cur, encoding="utf-8").partition("\n")[0]
         try:
             run = str(json.loads(first).get("run") or "")
         except (ValueError, AttributeError):
@@ -67,7 +67,7 @@ def keep_previous(work: Path) -> Path | None:
         hist = work / HISTORY_DIR
         hist.mkdir(exist_ok=True)
         dst = hist / f"{run}.ndjson"
-        os.replace(cur, dst)
+        replace_shared(cur, dst)  # a page may be reading it
         old = sorted(hist.glob("*.ndjson"), key=lambda p: p.stat().st_mtime)
         for p in old[: max(0, len(old) - HISTORY_KEEP)]:
             p.unlink(missing_ok=True)

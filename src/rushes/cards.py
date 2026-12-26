@@ -34,6 +34,7 @@ from urllib.request import url2pathname
 from PIL import Image
 
 from .broll import kept_words, norm, phrase_tokens
+from .cache import discard, replace_shared
 from .closed import page_env
 from .decision_id import decision_key, ms
 from .timeline import Piece, to_output
@@ -1690,12 +1691,12 @@ def capture_html(html: Path, phrase: str, image: Path, *, timeout_ms: int = 15_0
             timeout_ms,
         )
     except TimeoutError:
-        tmp.unlink(missing_ok=True)
+        discard(tmp)
         raise TimeoutError("local HTML capture deadline exceeded") from None
     except Exception:
-        tmp.unlink(missing_ok=True)
+        discard(tmp)
         raise
-    tmp.replace(image)
+    replace_shared(tmp, image)
     with Image.open(image) as opened:
         width, height = opened.size
     return {

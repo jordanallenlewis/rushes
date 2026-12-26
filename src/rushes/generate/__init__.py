@@ -20,7 +20,7 @@ import numpy as np
 import soundfile as sf
 from PIL import Image, ImageOps, PngImagePlugin
 
-from ..cache import atomic_write
+from ..cache import atomic_write, replace_shared
 from ..decision_id import decision_key
 from ..decisions import record as record_decision
 from ..llm import is_loopback
@@ -647,7 +647,7 @@ def _normalise_media(source: Path, output: Path, capability: Capability) -> None
                     shutil.copyfile(source, kept)
                 return
             raise RuntimeError(f"could not normalise the output: {(done.stderr or '').strip()[-300:]}")
-        shutil.move(str(temp), output)
+        replace_shared(temp, output)
 
 
 def _cached_media(path: Path, prompt: str, seed: int | None, notices: list[str], ctx: Any) -> GenResult | None:

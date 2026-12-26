@@ -95,18 +95,24 @@ def asks_sign_off(run: Path) -> bool:
     return _doc(run).get(ASKS) is True
 
 
+def _note(run: Path, key: str, on: bool) -> None:
+    from .projects import changing  # noqa: PLC0415
+
+    if (_doc(run).get(key) is True) == on:
+        return
+    with changing(run) as doc:
+        if (doc.get(key) is True) != on:
+            _save(run, {**doc, key: True} if on else {k: v for k, v in doc.items() if k != key})
+
+
 def note_request(run: Path, asks: bool) -> None:
     """Keep that request in the folder itself, so that it holds whatever style or recordings a run names with it."""
-    doc = _doc(run)
-    if (doc.get(ASKS) is True) != asks:
-        _save(run, {**doc, ASKS: True} if asks else {k: v for k, v in doc.items() if k != ASKS})
+    _note(run, ASKS, asks)
 
 
 def note_own_request(run: Path, own: bool) -> None:
     """Whether the last run that waits for sign-offs waits because an agent wanted it to: that is no request of a person."""
-    doc = _doc(run)
-    if (doc.get(OWN_ASK) is True) != own:
-        _save(run, {**doc, OWN_ASK: True} if own else {k: v for k, v in doc.items() if k != OWN_ASK})
+    _note(run, OWN_ASK, own)
 
 
 def asked_itself(run: Path) -> bool:
@@ -381,7 +387,10 @@ def claim(take: Path, run: Path, prof: Any) -> None:
 def hand_over(run: Path) -> None:
     """A person asked to decide in this project: from now on it is theirs."""
     if not origin.guarded() and started_by_agent(run):
-        _save(run, {k: v for k, v in _doc(run).items() if k != "started_by"})
+        from .projects import changing  # noqa: PLC0415
+
+        with changing(run) as doc:
+            _save(run, {k: v for k, v in doc.items() if k != "started_by"})
 
 
 def refusal(run: Path, what: str, take: Path | None = None, prof: Any = None) -> RushesError | None:

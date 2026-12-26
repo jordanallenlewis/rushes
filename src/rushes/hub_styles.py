@@ -763,14 +763,13 @@ def shared() -> dict[str, dict[str, Any]]:
 
 def _share_noted(ref: str, profile: str = "", version: int = 0) -> None:
     """Remember that ``profile`` is public as ``ref``; without a profile, that ``ref`` is public no more."""
-    from .lan import _read_json, _write_private, locked  # noqa: PLC0415
+    from .lan import _write_private, locked, read_doc  # noqa: PLC0415
 
     f = _shares()
     with contextlib.suppress(OSError):  # it is only a note: what was published or withdrawn stays so
         f.parent.mkdir(parents=True, exist_ok=True)
         with locked(f):
-            doc = _read_json(f)
-            doc = doc if isinstance(doc, dict) else {}
+            doc = read_doc(f)
             rows = doc.get(hub.address())
             rows = (
                 {k: v for k, v in rows.items() if isinstance(v, dict) and v.get("style") != ref} if isinstance(rows, dict) else {}

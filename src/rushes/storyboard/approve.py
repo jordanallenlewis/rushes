@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING, Any
 
 from .. import agent_rights, edit_log, origin
 from ..artifacts import read_artifact, write_artifact
-from ..cache import atomic_write
+from ..cache import atomic_write, file_lock, read_doc
 from ..contract import RushesError
 from ..decision_id import rev_of
 from ..util import jsonable, log, now
@@ -299,12 +299,16 @@ def withdraw(run: Path, take: Path | None = None, profile: Any = None) -> bool:
 
 
 # ------------------------------------------------------------------------------------------------------ who is asked
-def _modes(take: Path) -> dict:
+def _modes(take: Path, *, change: bool = False) -> dict:
+    """What was asked for, per profile. To ``change`` it, a file that cannot be read *now* is an OSError: what a person asked
+    for in the other profiles would be written away."""
     try:
-        got = json.loads((Path(take) / "_rushes" / MODES_FILE).read_text(encoding="utf-8"))
-        return {k: v for k, v in got.items() if v in ("ask", "auto", OWN)}
-    except (OSError, ValueError, AttributeError):
+        got = read_doc(Path(take) / "_rushes" / MODES_FILE)
+    except OSError:
+        if change:
+            raise
         return {}
+    return {k: v for k, v in got.items() if v in ("ask", "auto", OWN)}
 
 
 def asked_by_person(take: Path, prof: str) -> str | None:
@@ -317,16 +321,25 @@ def remember(take: Path, prof: str, mode: str, *, own: bool = False) -> None:
     """What was asked for in words of its own (the studio, ``--set``, a profile) stays for later runs that say nothing:
     an agent or a plain ``rushes run`` never gets past a storyboard a person wanted to see first. ``own``: an agent session
     asks for itself; that takes the place of nothing a person said."""
+    if own and mode != "ask":
+        return
+    path = Path(take) / "_rushes" / MODES_FILE
+
+    def wanted() -> dict | None:  # None: nothing to write
+        modes = _modes(take, change=True)
+        if own and modes.get(prof, OWN) != OWN:  # a person said something
+            return None
+        say = OWN if own else mode
+        new = {k: v for k, v in modes.items() if k != prof} | ({prof: say} if say != "off" else {})
+        return new if new != modes else None
+
     with _LOCK:
-        modes = _modes(take)
-        if own:
-            if asked_by_person(take, prof) is not None or mode != "ask":
-                return
-            mode = OWN
-        new = {k: v for k, v in modes.items() if k != prof} | ({prof: mode} if mode != "off" else {})
-        if new != modes:
-            with atomic_write(Path(take) / "_rushes" / MODES_FILE) as tmp:
-                tmp.write_text(json.dumps(new, indent=1), encoding="utf-8")
+        if wanted() is None:
+            return
+        with file_lock(path.with_name(f".{path.name}.lock")):  # another program may ask for another profile
+            if (new := wanted()) is not None:
+                with atomic_write(path) as tmp:
+                    tmp.write_text(json.dumps(new, indent=1), encoding="utf-8")
 
 
 def mode_of(ctx: Ctx) -> str:

@@ -3,7 +3,7 @@
 The index is Rushes' own file (``hidden-takes.json`` in ``$RUSHES_CONFIG_DIR``, else ``$XDG_CONFIG_HOME/rushes``, else
 ``~/.config/rushes``), never a file in the take folder: hiding writes nothing next to the footage, so the take's media,
 ``_rushes`` folder and every run in it stay exactly as they were, and unhiding restores the card as it was. A take is
-keyed by its resolved folder path, so one index serves every ``--root``. Standard library only.
+keyed by its resolved folder path, so one index serves every ``--root``.
 """
 
 from __future__ import annotations
@@ -13,7 +13,10 @@ import json
 import os
 import tempfile
 import time
+from collections.abc import Iterator
 from pathlib import Path
+
+from .cache import file_lock, read_doc, replace_shared
 
 INDEX_NAME = "hidden-takes.json"
 INDEX_SCHEMA = "rushes.hidden-takes/1"
@@ -31,13 +34,26 @@ def _key(take: Path) -> str:
     return str(Path(take).resolve())
 
 
-def _load() -> dict[str, dict]:
-    try:
-        doc = json.loads(index_path().read_text(encoding="utf-8"))
-        takes = doc.get("takes") if isinstance(doc, dict) else None
-    except (OSError, ValueError):
-        return {}
+def _read() -> dict[str, dict]:
+    """The index. OSError when it cannot be read now: who changes it must not take that for an empty one."""
+    takes = read_doc(index_path()).get("takes")
     return {k: v for k, v in takes.items() if isinstance(k, str) and isinstance(v, dict)} if isinstance(takes, dict) else {}
+
+
+def _load() -> dict[str, dict]:
+    """The index, for listing: nothing is hidden when it cannot be read."""
+    try:
+        return _read()
+    except OSError:
+        return {}
+
+
+@contextlib.contextmanager
+def _changing() -> Iterator[dict[str, dict]]:
+    """The index, to change and `_save`: one program at a time, or two clicks in the studio would lose one of them."""
+    p = index_path()
+    with file_lock(p.with_name(f".{p.name}.lock")):
+        yield _read()
 
 
 def _save(takes: dict[str, dict]) -> None:
@@ -48,7 +64,7 @@ def _save(takes: dict[str, dict]) -> None:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump({"schema": INDEX_SCHEMA, "takes": takes}, f, indent=2, sort_keys=True)
             f.write("\n")
-        os.replace(tmp, p)
+        replace_shared(Path(tmp), p)
     except BaseException:
         with contextlib.suppress(OSError):
             os.unlink(tmp)
@@ -66,21 +82,21 @@ def is_hidden(take: Path) -> bool:
 
 def hide(take: Path, now: float | None = None) -> dict:
     """Record the take as hidden (idempotent). ``{take, hidden: True, changed}``."""
-    takes = _load()
     k = _key(take)
-    changed = k not in takes
-    if changed:
-        takes[k] = {"hidden_at": round(time.time() if now is None else now, 3)}
-        _save(takes)
+    with _changing() as takes:
+        changed = k not in takes
+        if changed:
+            takes[k] = {"hidden_at": round(time.time() if now is None else now, 3)}
+            _save(takes)
     return {"take": Path(take).name, "hidden": True, "changed": changed}
 
 
 def unhide(take: Path) -> dict:
     """Bring the card back (idempotent). ``{take, hidden: False, changed}``."""
-    takes = _load()
-    changed = takes.pop(_key(take), None) is not None
-    if changed:
-        _save(takes)
+    with _changing() as takes:
+        changed = takes.pop(_key(take), None) is not None
+        if changed:
+            _save(takes)
     return {"take": Path(take).name, "hidden": False, "changed": changed}
 
 

@@ -20,7 +20,7 @@ from pathlib import Path
 import numpy as np
 
 from .. import procs
-from ..cache import read_text_shared
+from ..cache import read_text_shared, replace_shared
 from ..contract import RushesError
 from ..util import jload, which
 from . import guard
@@ -377,7 +377,8 @@ def peaks(run: Path, n: int, rerun: str, fallback: Callable[[int], dict] | None 
     if doc is None:
         doc = _base_peaks(src, rel, stamp)
         if cache.parent.is_dir():  # a run folder without work/ (copied out by hand) is answered, not cached
-            _write_new(cache, json.dumps(doc, separators=(",", ":")))
+            with contextlib.suppress(OSError):  # only kept for the next time
+                _write_new(cache, json.dumps(doc, separators=(",", ":")))
     return {k: v for k, v in doc.items() if k != "stamp"} | {"source": rel, "from": kind, "peaks": fold(doc["peaks"], n)}
 
 
@@ -388,7 +389,7 @@ def _write_new(dest: Path, text: str | bytes) -> None:
     try:
         with os.fdopen(fd, "wb") as f:
             f.write(text.encode() if isinstance(text, str) else text)
-        os.replace(tmp, dest)
+        replace_shared(Path(tmp), dest)
     except BaseException:
         with contextlib.suppress(OSError):
             os.unlink(tmp)

@@ -45,10 +45,11 @@ def _file(folder: Path) -> Path:
     return folder / "sharing.json"
 
 
-def read(folder: Path) -> Kept:
+def read(folder: Path, *, change: bool = False) -> Kept:
+    """``change``: an OSError where the file cannot be read now, for it is written back."""
     from .. import lan  # noqa: PLC0415
 
-    doc = lan._read_json(_file(folder))
+    doc = (lan.read_doc if change else lan._read_json)(_file(folder))
     if not isinstance(doc, dict):
         return Kept()
     networks = doc.get("networks")
@@ -66,13 +67,13 @@ def _write(folder: Path, kept: Kept) -> None:
 def remember(folder: Path, addr: str) -> None:
     """The owner switched sharing on, and it listens on ``addr``."""
     here = _network(addr)
-    others = [n for n in read(folder).networks if n != here]
+    others = [n for n in read(folder, change=True).networks if n != here]
     _write(folder, Kept(True, (*others, here)[-MAX_NETWORKS:]))
 
 
 def forget(folder: Path) -> None:
     """The owner switched sharing off. The networks stay known: switched on again, it comes back in all of them."""
-    kept = read(folder)
+    kept = read(folder, change=True)
     if kept.on:
         _write(folder, Kept(False, kept.networks))
 

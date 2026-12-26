@@ -94,11 +94,14 @@ def choice_path() -> Path:
     return folder() / "choice.json"
 
 
-def _choice() -> dict[str, Any]:
-    """The choice on this computer. A file that cannot be read counts as off: it may have said so."""
+def _choice(*, change: bool = False) -> dict[str, Any]:
+    """The choice on this computer. A file that cannot be read counts as off: it may have said so. To ``change`` it, one that
+    only cannot be read *now* is an OSError: an "on" would be written away."""
+    from .cache import read_text_shared  # noqa: PLC0415
+
     fresh = {"enabled": True, "id": None, "notice": 0}
     try:
-        doc = json.loads(choice_path().read_text(encoding="utf-8"))
+        doc = json.loads(read_text_shared(choice_path(), encoding="utf-8"))
         ident, notice = doc.get("id"), doc.get("notice")
         return {
             "enabled": doc["enabled"] is True,
@@ -107,7 +110,9 @@ def _choice() -> dict[str, Any]:
         }
     except FileNotFoundError:
         return fresh
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+        if change and isinstance(e, OSError):
+            raise
         return fresh | {"enabled": False, "broken": True}
 
 
@@ -152,17 +157,19 @@ def _lock() -> Iterator[None]:
 
 
 def _write(path: Path, data: bytes) -> None:
+    from .cache import discard, replace_shared  # noqa: PLC0415
+
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{secrets.token_hex(4)}.tmp")
     try:
         tmp.write_bytes(data)
-        os.replace(tmp, path)
+        replace_shared(tmp, path)
     finally:
-        tmp.unlink(missing_ok=True)
+        discard(tmp)
 
 
 def _save(**changes: Any) -> None:
-    got = _choice()
+    got = _choice(change=True)
     got.pop("broken", None)
     _write(choice_path(), (json.dumps(got | changes) + "\n").encode())
 
@@ -186,7 +193,7 @@ def choose(enabled: bool) -> None:
 
     try:
         with _lock():
-            _save(enabled=enabled, id=(_choice()["id"] or secrets.token_hex(16)) if enabled else None)
+            _save(enabled=enabled, id=(_choice(change=True)["id"] or secrets.token_hex(16)) if enabled else None)
             if not enabled:
                 _forget()
     except OSError as e:
@@ -197,14 +204,14 @@ def choose(enabled: bool) -> None:
 def seen() -> None:
     """The person saw the notice: from the next run on reports may go."""
     with _lock():
-        got = _choice()
+        got = _choice(change=True)
         _save(notice=NOTICE, id=(got["id"] or secrets.token_hex(16)) if got["enabled"] else None)
 
 
 def reset() -> None:
     """A new random id. Reports that still carry the old one are deleted."""
     with _lock():
-        _save(id=secrets.token_hex(16) if _choice()["enabled"] else None)
+        _save(id=secrets.token_hex(16) if _choice(change=True)["enabled"] else None)
         _forget()
 
 

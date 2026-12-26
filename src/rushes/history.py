@@ -335,8 +335,8 @@ def revert(run: Path, take: Path, n: int, prof: Any = None) -> dict:
 
     from . import agent_rights, edit_history, edit_log, origin  # noqa: PLC0415
     from .artifacts import read_artifact, write_artifact  # noqa: PLC0415
-    from .cache import EditsLock, RunLock  # noqa: PLC0415
-    from .util import now  # noqa: PLC0415
+    from .cache import EditsLock, RunLock, discard, remove_shared  # noqa: PLC0415
+    from .util import now, put_in_place  # noqa: PLC0415
 
     run, take = Path(run), Path(take)
     edit_log.settle(take)
@@ -357,13 +357,19 @@ def revert(run: Path, take: Path, n: int, prof: Any = None) -> dict:
         out = run / "out"
         out.mkdir(exist_ok=True)
         keep_names = {f.name for f in _out_files(src / "out")}
+        made = []
+        try:  # all copies first: a full disk changes nothing. The studio may be showing the video that is replaced
+            for f in _out_files(src / "out"):
+                made.append((tmp := out / f".{f.name}.revert", out / f.name))
+                shutil.copy2(f, tmp)
+            for tmp, place in made:
+                put_in_place(tmp, place)
+        finally:
+            for tmp, _ in made:
+                discard(tmp)
         for f in _out_files(out):
             if f.name not in keep_names:
-                f.unlink()  # kept in the newer version's folder
-        for f in _out_files(src / "out"):
-            tmp = out / f".{f.name}.revert"
-            shutil.copy2(f, tmp)
-            tmp.replace(out / f.name)
+                remove_shared(f)  # kept in the newer version's folder
         kept = src / "edits.json"  # without one the version had no edits; the newer ones stay in the edit history
         edits = read_artifact(kept, "edits") if kept.is_file() else {}
         edit_history.become(take, edits, f"Went back to the finished version {n}", origin.who())

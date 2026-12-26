@@ -34,11 +34,12 @@ def exists() -> bool:
 
 def _read() -> tuple[dict[str, Any], dict[str, str], bool]:
     """Flat profile keys, separate computer names and whether the hub is on. ProfileError when the file cannot be used."""
+    from .cache import read_text_shared  # noqa: PLC0415
     from .profiles import ProfileError, flatten  # noqa: PLC0415
 
     p = path()
     try:
-        data = tomllib.loads(p.read_text(encoding="utf-8"))
+        data = tomllib.loads(read_text_shared(p, encoding="utf-8"))
     except FileNotFoundError:
         return {}, {}, True
     except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as e:
@@ -82,6 +83,7 @@ def write(updates: dict[str, Any], *, names: dict[str, str] | None = None, hub: 
 
 
 def _write(updates: dict[str, Any], names: dict[str, str], hub: bool | None) -> dict[str, Any]:
+    from .cache import discard, replace_shared  # noqa: PLC0415
     from .profiles import Profile, ProfileError, unflatten, validate  # noqa: PLC0415
 
     prior, computers, on = _read()
@@ -104,8 +106,8 @@ def _write(updates: dict[str, Any], names: dict[str, str], hub: bool | None) -> 
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(text)
-        os.replace(tmp, p)
+        replace_shared(Path(tmp), p)
     except BaseException:
-        Path(tmp).unlink(missing_ok=True)
+        discard(Path(tmp))
         raise
     return values

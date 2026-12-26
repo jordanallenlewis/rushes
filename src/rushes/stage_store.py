@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING, Any
 
 from .cache import file_lock
 from .folders import SHORT_WAIT_S, move_folder
-from .util import log
+from .util import log, put_in_place
 
 if TYPE_CHECKING:
     from .pipeline import Ctx
@@ -245,7 +245,7 @@ def _move(src: _Dirs, src_rel: str, dst: _Dirs, dst_rel: str) -> None:
     else:
         src.recheck()
         dst.recheck()
-        os.replace(sb / sl, db / dl)
+        put_in_place(sb / sl, db / dl)  # the studio may be showing the one that stands there
 
 
 def _copy_in(store: _Dirs, tmp: _Dirs, plan: list[tuple[str, dict]], name: str, below: str) -> bool:

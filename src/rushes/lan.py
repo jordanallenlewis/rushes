@@ -137,17 +137,10 @@ def _read_json(f: Path) -> Any:
 
 
 def read_doc(f: Path) -> dict[str, Any]:
-    """The JSON object in ``f``; {} when there is none or it is damaged. OSError when it cannot be read *now*: a caller
-    that would write it back, or say that something is not in it, must not take that for an empty file."""
-    from .cache import read_text_shared  # noqa: PLC0415
+    """`rushes.cache.read_doc`: {} when there is nothing in ``f``, OSError when it cannot be read *now*."""
+    from .cache import read_doc as read  # noqa: PLC0415
 
-    try:
-        doc = json.loads(read_text_shared(f, encoding="utf-8"))
-    except FileNotFoundError:
-        return {}
-    except (ValueError, RecursionError):
-        return {}
-    return doc if isinstance(doc, dict) else {}
+    return read(f)
 
 
 def pair_rows(doc: dict[str, Any]) -> list[dict[str, Any]]:
@@ -711,7 +704,7 @@ class Pairing:
                     pid = uuid.uuid4().hex[:12]
                     entry = {"id": pid, "name": label, "token_sha256": digest(mine)}
                     with locked(self.store):
-                        self._save([*self._entries(), {**entry, "added": int(time.time()), "used": None}])
+                        self._save([*pair_rows(read_doc(self.store)), {**entry, "added": int(time.time()), "used": None}])
                     row = next((p for p in self.pairs() if p["id"] == pid), {"id": pid, "name": label, "both": False})
                 else:
                     url = url_at(address, both["port"] or SHARE_PORT)

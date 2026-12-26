@@ -18,18 +18,16 @@ from __future__ import annotations
 
 import calendar
 import contextlib
-import json
 import os
 import re
-import shutil
 import stat
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
-from .cache import RunLock
+from .cache import RunLock, file_lock, read_doc
 from .contract import RushesError
-from .folders import SHORT_WAIT_S, FolderInUse, move_folder
+from .folders import SHORT_WAIT_S, FolderInUse, move_folder, remove_folder
 from .profiles import checked_name, name_problem
 
 PROJECT_FILE = "project.json"
@@ -47,10 +45,20 @@ def _read_json(p: Path) -> dict:
     try:
         if p.is_symlink() or not p.is_file():
             return {}
-        d = json.loads(p.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        return read_doc(p)
+    except OSError:
         return {}
-    return d if isinstance(d, dict) else {}
+
+
+@contextlib.contextmanager
+def changing(run: Path) -> Iterator[dict]:
+    """``project.json`` of a run folder, to change: one program at a time (the studio gives a name, a run notes who started
+    it), and an OSError where it cannot be read now, for else everything in it would be written away."""
+    p = Path(run) / PROJECT_FILE
+    if p.is_symlink():
+        raise RushesError("usage", f"{p} is a link", fix="remove it by hand")
+    with file_lock(p.with_name(f".{p.name}.lock")):
+        yield read_doc(p)
 
 
 def _clean(text: object) -> str:
@@ -113,18 +121,15 @@ def run_folder(take: Path, profile: str) -> Path:
 def rename(take: Path, profile: str, name: str | None) -> dict:
     """Give the project a name (``None``: drop the manual name, so the video's title shows again)."""
     od = run_folder(take, profile)
-    p = od / PROJECT_FILE
-    if p.is_symlink():
-        raise RushesError("usage", f"{p} is a link", fix="remove it by hand")
-    doc = _read_json(p)
-    if name is None:
-        doc.pop("name", None)
-    else:
-        doc["name"] = check_name(name)
-    doc["schema"] = PROJECT_SCHEMA
     from .util import jsave  # noqa: PLC0415
 
-    jsave(p, doc)
+    with changing(od) as doc:
+        if name is None:
+            doc.pop("name", None)
+        else:
+            doc["name"] = check_name(name)
+        doc["schema"] = PROJECT_SCHEMA
+        jsave(od / PROJECT_FILE, doc)
     return {"take": Path(take).name, "profile": profile, **display_name(Path(take).name, od)}
 
 
@@ -308,10 +313,7 @@ def _free_id(trash: Path, base: str) -> str:
 
 
 def _remove_tree(p: Path) -> None:
-    if os.path.islink(p):  # never followed
-        os.unlink(p)
-    else:
-        shutil.rmtree(p)
+    remove_folder(p, seconds=SHORT_WAIT_S)  # a link is unlinked, never followed
 
 
 def trash_list(take: Path, now: float | None = None) -> list[dict]:
@@ -369,18 +371,29 @@ def restore(take: Path, trash_id: str) -> dict:
 
 
 def purge(take: Path, *, days: float = TRASH_DAYS, now: float | None = None) -> dict:
-    """Delete the trash entries of ``take`` older than ``days`` (0: all of them)."""
+    """Delete the trash entries of ``take`` older than ``days`` (0: all of them). One that a program has open (Windows) stays
+    whole and can still be restored; the others go, and then the error names it."""
     t = time.time() if now is None else now
-    gone = []
+    gone, stays = [], None
+    trash = Path(take) / "_rushes" / TRASH_DIR
     for e in trash_list(take, now=t):
         if e["trashed_at"] + days * 86400 <= t:
-            _remove_tree(Path(take) / "_rushes" / TRASH_DIR / e["trash_id"])
-            gone.append(e)
-    trash = Path(take) / "_rushes" / TRASH_DIR
+            going = trash / _free_id(trash, f"{_GOING}{e['trash_id']}")  # no longer restorable before any of it goes
+            try:
+                move_folder(trash / e["trash_id"], going, seconds=SHORT_WAIT_S)
+            except OSError as why:
+                stays = stays or why
+            else:
+                gone.append(e)
     if trash.is_dir() and not trash.is_symlink():
-        for d in trash.iterdir():  # what an interrupted permanent delete left behind
+        for d in list(trash.iterdir()):  # these, and what an interrupted permanent delete left behind
             if d.name.startswith(_GOING) and not d.is_symlink() and d.is_dir():
-                _remove_tree(d)
+                try:
+                    _remove_tree(d)
+                except OSError as why:
+                    stays = stays or why
+    if stays is not None:
+        raise stays
     if trash.is_dir() and not trash.is_symlink() and not any(trash.iterdir()):
         trash.rmdir()
     return {"take": Path(take).name, "removed": gone, "bytes": sum(e["bytes"] for e in gone)}

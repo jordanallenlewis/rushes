@@ -29,6 +29,7 @@ import numpy as np
 from .. import disclosure, privacy
 from .. import redact as redact_mod
 from ..artifacts import read_artifact, write_artifact
+from ..cache import replace_shared
 from ..contract import RushesError
 from ..detect import PII, gitleaks, luhn, scan_text  # noqa: F401 - the text detectors, re-exported
 from ..media import fps_of, probe, video_stream
@@ -182,7 +183,8 @@ def ocr_frames(ctx: Ctx, edl: dict) -> tuple[list[dict], dict[str, str]]:
             frames = decoded["ocr"]
             for pts, png in decoded.get("proxy", {}).values():
                 if pts not in proxies:
-                    proxies[pts] = png.replace(d / png.name)
+                    proxies[pts] = d / png.name
+                    replace_shared(png, proxies[pts])
             for f, _, _, seek in samples:
                 if seek in frames:
                     shutil.copyfile(frames[seek][1], f)
