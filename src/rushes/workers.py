@@ -473,6 +473,8 @@ def row(cfg: Any, *, patient: bool = False, ask: bool = True) -> dict[str, Any]:
     why = st.reason
     if side and st.version:
         state, why = "update", f"it runs Rushes {st.version} and this computer {__version__}: update {side}"
+    elif cfg.worker_id and st.mismatches:
+        state, why = "update", st.mismatches[0]
     elif cfg.worker_id and st.state == "unreachable":
         why = f"{why}. If it is on and shared, its firewall may be keeping this one out: {LOOK_THERE}"
     stored = (find(cfg.worker_id) or {}) if cfg.worker_id else None

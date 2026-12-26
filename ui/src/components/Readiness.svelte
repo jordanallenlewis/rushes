@@ -18,10 +18,10 @@
   const parts = $derived(report?.parts ?? []);
   const here = $derived(id === 'local');
   const filters = $derived(parts.find(p => p.id === FILTERS && p.download));
-  /** Skin smoothing also needs its two face models: one button brings all of it. */
-  const withFilters = $derived(parts.filter(p => p.download && report?.tasks?.some(t => t.missing.includes(FILTERS) && t.missing.includes(p.id))));
   const downloads = $derived(parts.filter(p => p.download && p.id !== FILTERS));
   const selected = $derived(downloads.filter(p => !skipped.includes(p.id)));
+  const withFilters = $derived(parts.filter(p => p === filters || (selected.includes(p) &&
+    report?.tasks?.some(t => t.missing.includes(FILTERS) && t.missing.includes(p.id)))));
   const retry = $derived(job?.state === 'failed' ? job.ids ?? [] : []);
   const retryFilters = $derived(retry.includes(FILTERS));
   const retryModels = $derived(retry.length > 0 && retry.length === selected.length && selected.every(p => retry.includes(p.id)));
@@ -35,7 +35,7 @@
   }
   function show(next: Readiness) {
     report = next;
-    if (job?.state === 'failed') skipped = downloads.filter(p => !retry.includes(p.id)).map(p => p.id);
+    if (job?.state === 'failed') skipped = downloads.filter(p => skipped.includes(p.id) || !retry.includes(p.id)).map(p => p.id);
   }
   async function change(body: { stop: true } | { remove: string }) {
     busy = true;
@@ -105,10 +105,9 @@
       </section>
     {/if}
     {#if filters}
-      {@const batch = retryFilters ? parts.filter(p => retry.includes(p.id)) : withFilters}
       <section class="extra" data-testid="graphics-filters">
         <p class="what"><b>Graphics filters</b> Smooth skin and blur the background on this computer's graphics card instead of its processor, also for paired devices. PyTorch, {filters.licence}. {#if filters.licence.includes('NVIDIA')}<a href={EULA} target="_blank" rel="noreferrer">NVIDIA licence</a>{/if}</p>
-        <button class="btn" disabled={busy} onclick={() => refresh(retryFilters ? retry : batch.map(p => p.id))}>{retryFilters ? 'Try again' : 'Add graphics filters'} ({size(batch.reduce((n, p) => n + (p.size ?? 0), 0))})</button>
+        <button class="btn" disabled={busy} onclick={() => refresh(withFilters.map(p => p.id))}>{retryFilters ? 'Try again' : 'Add graphics filters'} ({size(withFilters.reduce((n, p) => n + (p.size ?? 0), 0))})</button>
       </section>
     {/if}
     {#each report.added ?? [] as a (a.id)}
@@ -125,7 +124,7 @@
         <span>{p.does ?? p.name}<small>{p.does ? `${p.name} · ` : ''}{size(p.size)} · {p.licence}</small></span></label>
     {/each}
     {#if downloads.length}
-      <button class="btn primary" disabled={busy || !selected.length} onclick={() => refresh(retryModels ? retry : selected.map(p => p.id))}>{retryModels ? 'Try again' : "Download what's missing"} ({total ? size(total) : '0 MB'})</button>
+      <button class="btn primary" disabled={busy || !selected.length} onclick={() => refresh(selected.map(p => p.id))}>{retryModels ? 'Try again' : "Download what's missing"} ({total ? size(total) : '0 MB'})</button>
     {/if}
     <details>
       <summary>Details</summary>

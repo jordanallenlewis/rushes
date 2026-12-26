@@ -1,0 +1,1 @@
+Hardware checks that paired computers can run the same code and clears the pairing warning when the connection works. Graphics downloads respect unchecked boxes, and expired requests cannot grant permission. When the firewall cannot be read, Rushes says so before it starts to share. Linux firewall commands use only the network of the shared address.

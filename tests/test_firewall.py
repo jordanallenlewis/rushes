@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import ipaddress
+import json
 import os
 import socket
 import subprocess
@@ -157,14 +159,16 @@ def test_no_then_yes(windows_pc):
     assert fw.forget() is True and "New-" not in windows_pc.scripts[-1]
 
 
-def test_a_firewall_that_cannot_be_read_does_not_stop_sharing(monkeypatch):
+def test_an_unreadable_firewall_waits_for_the_owner(monkeypatch):
     def broken(*a):  # noqa: ANN002, ANN202
         raise OSError("no")
 
     for name in ("read_windows", "macos", "linux"):
         monkeypatch.setattr(fw, name, broken)
     a = fw.check(HOST, PORT)
-    assert a.state == "check" and not a.stops and "Python" in a.text
+    assert a.stops and a.state == "ask" and "Python" in a.text
+    monkeypatch.setattr(fw, "elevate", lambda script: pytest.fail("there is nothing to change"))
+    assert not fw.allow(HOST, PORT).stops  # they went on
     assert fw.check("127.0.0.1", PORT).state == "open"
 
 
@@ -211,15 +215,33 @@ def test_linux(monkeypatch, tmp_path):
     monkeypatch.setattr(fw, "UFW", tmp_path / "ufw.conf")
     _commands(monkeypatch, {})
     assert fw.linux(HOST, PORT).state == "open"
-    _commands(monkeypatch, {"--state": 0, "--query": 1})
+    addresses = json.dumps([{"addr_info": [{"local": HOST, "prefixlen": 16}, {"local": "fd12::3", "prefixlen": 64}]}])
+    _commands(monkeypatch, {"--state": 0, "--query": 1, "-j": addresses})
     a = fw.linux(HOST, PORT)
     assert a.state == "check" and not a.stops and "password" in a.steps[0]
     assert 'address="169.254.0.0/16"' in a.command and 'port="8792"' in a.command
-    _commands(monkeypatch, {"--state": 0, "--query-port": 0})
+    _commands(monkeypatch, {"--state": 0, "--query-port": 0, "-j": addresses})
     assert fw.linux(HOST, PORT).state == "open"
     fw.UFW.write_text("# x\nENABLED=yes\n")
-    assert fw.linux("fd12::3", PORT).command == "sudo ufw allow proto tcp from fc00::/7 to any port 8792"
-    assert fw.linux("fd12::3", PORT).undo == "sudo ufw delete allow proto tcp from fc00::/7 to any port 8792"
+    assert fw.linux("fd12::3", PORT).command == "sudo ufw allow proto tcp from fd12::/64 to any port 8792"
+    assert fw.linux("fd12::3", PORT).undo == "sudo ufw delete allow proto tcp from fd12::/64 to any port 8792"
+
+
+@pytest.mark.parametrize("ufw", [False, True])
+def test_linux_uses_only_the_network_of_the_shared_address(monkeypatch, tmp_path, ufw):
+    monkeypatch.setattr(fw, "UFW", tmp_path / "ufw.conf")
+    if ufw:
+        fw.UFW.write_text("ENABLED=yes")
+    host = "192.0.2.29"
+    for prefixes in ([24], [21], [28], [], [24, 16], [33]):
+        rows = [{"local": HOST, "prefixlen": 16}, *({"local": host, "prefixlen": n} for n in prefixes)]
+        _commands(monkeypatch, {"--state": 0, "--query": 1, "-j": json.dumps([{"addr_info": rows}])})
+        a = fw.linux(host, PORT)
+        if len(prefixes) == 1 and prefixes[0] <= 32:
+            network = str(ipaddress.ip_interface(f"{host}/{prefixes[0]}").network)
+            assert network in a.command and network in a.undo
+        else:
+            assert not a.command and not a.undo and "network" in a.text
 
 
 def test_linux_rules_somebody_wrote_are_not_taken_for_none(monkeypatch, tmp_path):
@@ -233,13 +255,34 @@ def test_linux_rules_somebody_wrote_are_not_taken_for_none(monkeypatch, tmp_path
 
 def test_the_permission_of_linux_can_be_taken_back(monkeypatch, tmp_path):
     monkeypatch.setattr(fw, "UFW", tmp_path / "ufw.conf")
-    _commands(monkeypatch, {"--state": 0, "--query": 1})
+    addresses = json.dumps([{"addr_info": [{"local": HOST, "prefixlen": 16}]}])
+    _commands(monkeypatch, {"--state": 0, "--query": 1, "-j": addresses})
     a = fw.linux(HOST, PORT)
     assert a.undo == a.command.replace("--add-", "--remove-") != a.command and a.public()["undo"] == a.undo
-    _commands(monkeypatch, {"--state": 0, "--query-port": 1, "--query-rich": 0})  # the command was run
+    _commands(monkeypatch, {"--state": 0, "--query-port": 1, "--query-rich": 0, "-j": addresses})  # the command was run
     assert fw.linux(HOST, PORT).state == "open" and fw.linux(HOST, PORT).undo == a.undo
     _commands(monkeypatch, {"--state": 0, "--query-port": 0})  # open for something else: not Rushes' to close
     assert fw.linux(HOST, PORT).undo == ""
+
+
+def test_pairing_warning_clears_when_the_same_device_answers(tmp_path, monkeypatch):
+    from rushes import lan
+
+    pairing = lan.Pairing(tmp_path / "pairs.json", "")
+    access = {"url": f"https://{HOST}:{PORT}", "token": "t"}
+    pairing.files.reserve(link="pair", name="Desk", token="one", pin="pin", access=access)
+    news = []
+    pairing.on_pair = news.append
+    body = {"link": "pair", "port": 8792, "sharing": True}
+    monkeypatch.setattr(lan, "peer_fingerprint", lambda *_: "wrong")
+    args = "one", HOST, body
+    assert pairing.here(*args)["reached"] is False
+    assert news[0]["reached"] is False
+    monkeypatch.setattr(lan, "peer_fingerprint", lambda *_: "pin")
+    assert "reached" not in pairing.here(*args) and news[0]["reached"] is False
+    monkeypatch.setattr(lan, "REACH_EVERY_S", 0)
+    assert pairing.here(*args)["reached"] is True
+    assert len(news) == 1 and news[0]["reached"] is True
 
 
 def test_a_missed_check_keeps_the_last_answer(tmp_path, monkeypatch):
@@ -333,6 +376,15 @@ def test_the_studio_shares_only_after_the_permission(request, monkeypatch, tmp_p
         return r.json()["data"]
 
     windows_pc.answers = ["cancelled", "done", "cancelled", "failed", "done", "done"]
+    with monkeypatch.context() as m:
+
+        def unreadable(host):
+            raise PermissionError
+
+        m.setattr(fw, "read_windows", unreadable)
+        s = post(on=True)
+        assert not started and not s["on"] and not windows_pc.scripts
+        assert "Python" in s["firewall"]["text"]
     s = post(on=True)
     assert not s["on"] and s["firewall"]["state"] == "ask" and "Rushes sharing" in s["firewall"]["scope"]
     assert not windows_pc.scripts and not started  # explained first: nothing asked, nothing listens

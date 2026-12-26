@@ -49,6 +49,20 @@ const filters = { id: 'pytorch', name: 'Graphics filters', size: 2100e6, downloa
 const lacking = { parts: [face, filters], tasks: [{ id: 'skin/torch', name: 'Smooth skin', state: 'missing', missing: ['pytorch', face.id] }, { id: 'bokeh/torch', name: 'Blur the background', state: 'missing', missing: ['pytorch'] }] };
 const sound = { ...face, id: 'ced-base-onnx', name: 'Sound recognition' };
 
+it.each([false, true])('leaves unchecked models out of the graphics download and its size (retry %s)', async retry => {
+  const model = { ...face, size: 300e6 };
+  const job = retry ? { state: 'failed', ids: [face.id, filters.id], done: 0, total: 2400e6 } : undefined;
+  const request = vi.spyOn(app.client, 'readiness').mockResolvedValue({ ...lacking, parts: [model, filters, sound], job });
+  render(Readiness, { id: 'local' });
+  await fireEvent.click(await screen.findByLabelText(/Face landmarks/));
+  const button = screen.getByRole('button', { name: retry ? /Try again/ : /Add graphics filters/ });
+  expect(button).toHaveTextContent('2.1 GB');
+  await fireEvent.click(button);
+  expect(request).toHaveBeenLastCalledWith('local', [filters.id]);
+  expect(screen.getByLabelText(/Face landmarks/)).not.toBeChecked();
+  request.mockRestore();
+});
+
 it('retries the unfinished graphics filters even when unrelated parts are missing', async () => {
   const report = { ...lacking, parts: [...lacking.parts, sound] };
   const request = vi.spyOn(app.client, 'readiness').mockResolvedValueOnce(report)

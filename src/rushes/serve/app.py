@@ -2472,14 +2472,14 @@ def build_app(cfg: Config) -> Starlette:
             shared["firewall"] = (answer, time.monotonic())  # one look at a time, behind this answer
 
             def look() -> None:
-                found = firewall.check(shared["host"], cfg.share_port)
+                found = firewall.check(shared["host"], cfg.share_port).told()  # it is on already
                 if shared.get("on") is s:
                     shared["firewall"] = (found, time.monotonic())
                     if found.state != answer.state:
                         keeper.nudge()  # the paired devices try to get through now
 
             threading.Thread(target=look, daemon=True, name="rushes-firewall").start()
-        asks = answer is not None and answer.state == "ask" and sys.platform == "win32"
+        asks = answer is not None and answer.state == "ask" and not answer.unread and sys.platform == "win32"
         return {
             **(answer.public() if answer is not None else {"state": None, "text": "", "steps": [], "command": "", "undo": ""}),
             "scope": firewall.scope(cfg.share_port) if asks else "",

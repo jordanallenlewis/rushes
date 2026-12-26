@@ -214,7 +214,7 @@ def offers_processor(engine: Any, client: Any) -> bool:
     if remote_api._rushes_mismatch(client, health) is not None:
         return False
     info = (health.get("engines") or {}).get(engine.manifest.id) or {}
-    return info.get("version") == engine.manifest.version and "cpu" in (info.get("backends") or ())
+    return remote_api.engine_matches(engine.manifest, info) and "cpu" in (info.get("backends") or ())
 
 
 def jobs(client: Any) -> int:

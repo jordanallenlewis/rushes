@@ -371,6 +371,43 @@ def test_a_beta_comes_before_its_release(theirs, ours, side):
     assert workers.update_side(theirs, ours) == side
 
 
+@pytest.mark.parametrize("eid", readiness.TASKS)
+def test_readiness_agrees_with_engine_selection(parts, peer, eid):
+    from rushes.engines import processors, remote
+
+    engine = worker.worker_engines([eid])[eid]
+    backend = engine.manifest.backends[0]
+    client = remote.Client(remote.RemoteConfig("https://192.0.2.1", pin="p"))
+    report = readiness.inventory(False)
+    report["tasks"] = [dict(id=eid, state="ready", missing=[])]
+    peer.return_value = report
+    for version in (engine.manifest.version, "0123456789ab", None):
+        info = {"version": version, "backends": [backend]}
+        report["engines"] = {eid: info}
+        client.health_or_known = Mock(return_value=report)
+        offered = processors.offers_processor(engine, client) if backend == "cpu" else remote.all_remote_backends(engine, client)
+        result = readiness.check("one", parts)
+        assert (result.get("summary", {}).get("state") == "ready") == bool(offered)
+        if not offered:
+            assert "Rushes" in result["message"]
+            if version:
+                assert version not in result["message"] and "older" in result["message"]
+            assert readiness.check("one", parts, [MODEL]) == result
+            assert peer.call_args.kwargs["method"] == "GET"
+
+
+def test_older_reports_can_still_be_checked_against_health(parts, peer):
+    engine = worker.worker_engines(["encode/ffmpeg"])["encode/ffmpeg"]
+    task = dict(id=engine.manifest.id, state="ready", missing=[])
+    report = _answer() | {"tasks": [task]}
+    for version in (engine.manifest.version, "different"):
+        health = {"version": __version__, "engines": {task["id"]: {"version": version, "backends": ["cuda"]}}}
+        peer.side_effect = [report.copy(), health]
+        result = readiness.check("one", parts)
+        assert peer.call_args.args[1] == "/v1/health"
+        assert ("summary" in result) == (version == engine.manifest.version)
+
+
 # ---------------------------------------------------------------------------------------------- ready, and with what
 def test_each_computer_says_what_it_is_ready_for(parts, monkeypatch):
     tasks = [
@@ -634,6 +671,38 @@ def shared(parts):
     )
     parts.worker = w
     return w
+
+
+@pytest.mark.parametrize("answer", ["expired", "wrong", "declined", "cancelled", "empty", "allowed"])
+def test_always_needs_a_waiting_request(parts, shared, tmp_path, monkeypatch, capsys, answer):
+    path = tmp_path / "parts.json"
+    parts.keep(path)
+    key = parts.request([MODEL], "one")["key"]
+    if answer == "expired":
+        parts.expires = time.monotonic()
+    elif answer == "wrong":
+        key += "0"
+    elif answer == "declined":
+        parts.decide(key, False)
+    elif answer == "cancelled":
+        parts.cancel("one")
+    elif answer == "empty":
+        key = ""
+    shared.preparation = parts
+    shared.pairing.files = Mock()
+    sharing = Mock(worker=shared, pairing=shared.pairing)
+    monkeypatch.setattr(worker, "_terminal_firewall", Mock(return_value=Mock()))
+    monkeypatch.setattr(worker.Sharing, "start", Mock(return_value=sharing))
+    monkeypatch.setattr(worker.mesh, "Keeper", Mock())
+    monkeypatch.setattr(worker.sys, "stdin", io.StringIO(f"always {key}\n"))
+    monkeypatch.setattr(models, "fetch", Mock())
+    assert worker.main(["share", "--host", "127.0.0.1"]) == 0
+    if answer == "allowed":
+        finish(parts)
+    assert parts.standing() == path.exists() == (answer == "allowed")
+    if answer != "allowed":
+        assert "no longer waiting" in capsys.readouterr().out
+        models.fetch.assert_not_called()
 
 
 def test_allowed_once_is_enough_to_try_again(parts, shared, monkeypatch):

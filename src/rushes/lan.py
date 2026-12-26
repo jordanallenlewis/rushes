@@ -439,6 +439,7 @@ class Pairing:
         self._asked: dict[str, dict[str, Any]] = {}  # pair id -> what it asks (`ask`)
         self._not_now: dict[str, tuple[str, float]] = {}  # pair id -> (the link refused, when)
         self._tried: dict[str, float] = {}  # link -> when this device last tried to reach that one
+        self._announcement: tuple[str, dict[str, Any]] | None = None
 
     # ---- pairs
     def _entries(self) -> list[dict[str, Any]]:
@@ -529,9 +530,12 @@ class Pairing:
                 answer["reached"] = peer_fingerprint(w["url"], REACH_S) == w["pin"]
             except (OSError, ValueError):
                 answer["reached"] = False
-        if new is None:
-            return answer
-        self.on_pair(self._row(new) | {"reached": answer.get("reached")})
+        if new is not None:
+            row = self._row(new) | {"reached": answer.get("reached")}
+            self._announcement = (link, row)
+            self.on_pair(row)
+        elif "reached" in answer and (last := self._announcement) and last[0] == link:
+            last[1]["reached"] = answer["reached"]
         return answer
 
     def ask(self, pair_id: str, address: str, body: dict[str, Any]) -> dict[str, Any]:

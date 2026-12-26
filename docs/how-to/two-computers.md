@@ -24,10 +24,10 @@ pip install 'rushes[serve,lan]'
 To find computers automatically when you ask, install the optional `discovery` extra on both computers
 (`pip install 'rushes[serve,lan,discovery]'`). Without it you can still type the address.
 
-You can [check for missing parts](#check-for-missing-parts) after pairing. A paired device with another Rushes
-version, or with other engine versions, is listed with the side to update ("Update the other device" or "Update this
-computer") and gets no pieces until both match. (A device that `RUSHES_REMOTE_URL` names is compared by its engine
-versions only, as [../remote-workers.md](../remote-workers.md) says.)
+You can [check for missing parts](#check-for-missing-parts) after pairing. If the Rushes versions differ, update
+the older copy before the computers can share work. Even with the same version number, the code for a step can
+differ between builds. Rushes skips that computer for that step until the code matches. A device that
+`RUSHES_REMOTE_URL` names is compared by its engine versions only, as [../remote-workers.md](../remote-workers.md) says.
 
 ## Name your computers
 
@@ -73,11 +73,13 @@ In **Add device** you can also choose **Pair one way** instead: this device then
 round until you allow it under **Hardware**.
 
 If Windows calls your network public, Rushes does not open anything. It shows how to mark your home network as private.
+If Rushes cannot read the firewall settings, it says so first. Choose **Continue** to share all the same.
 
 **macOS.** If its firewall is on, macOS asks about a program such as **python3.13**. Choose **Allow**. If you chose
 Don't Allow, open System Settings, Network, Firewall, Options, and allow it there.
 
-**Linux.** Nothing asks. If ufw or firewalld is on, Hardware shows the command that opens the port to your own network.
+**Linux.** Nothing asks. For ufw or firewalld, Hardware shows a command for the network of the shared address.
+If Rushes cannot tell which addresses belong to that network, it leaves out the command and says why.
 If the device has nftables or iptables rules of its own, Hardware says so: only an administrator can read them.
 
 A computer cannot test from the inside whether others reach it. Hardware says what the firewall allows, and says so when
@@ -90,7 +92,7 @@ one does not answer. If the next check cannot run, the warning stays until the d
 Switching sharing off closes the ports: nothing listens, no code is open and nothing is announced. The Windows rule stays for the next time, with nothing listening behind it.
 **Remove the permission** deletes it. Uninstalling Rushes does not: remove the permission first, or delete
 **Rushes sharing** in Windows Defender Firewall with Advanced Security. On Linux, Hardware shows the command that closes the
-port again after you switch sharing off. On macOS, remove Python from the list under Network, Firewall, Options.
+port again after you switch sharing off if it could identify the network. On macOS, remove Python from the list under Network, Firewall, Options.
 
 ### After a restart
 
@@ -216,14 +218,16 @@ computer to get those files. You can close the dialog and follow progress in **H
 - **The disk is full:** the download pauses and says how much space to free. What has arrived is kept, and it goes on by
   itself. Edits can run meanwhile. If there is no room from the start, nothing begins and Rushes says so.
 - **The connection breaks:** choose **Try again**. It keeps your choices even if you closed the pairing dialog and
-  skips finished files. The owner does not have to approve the same parts twice. If Rushes cannot tell which parts
+  skips finished files. You can uncheck more parts before trying again, including models used by the graphics filters.
+  The owner does not have to approve the same parts twice. If Rushes cannot tell which parts
   you chose, it asks you to choose again.
 - **The computer is off:** the page asks again by itself, or choose **Retry**.
 
 **On the shared computer**, a notice says that a device asks. Open **Hardware** and choose **Allow** or **Not now**.
 Requests expire after five minutes. To allow it once and for all, switch on **Paired devices may add missing Rushes parts**.
 It stays on after a restart, until you switch it off or remove the last paired device. If you share in a terminal, type
-`allow`, `no` or `always` with the request number it prints. Each download prints its own `stop` command, even when it
+`allow`, `no` or `always` with the request number it prints. Only a request still waiting for approval can change that
+permission with `always`. Each download prints its own `stop` command, even when it
 starts without asking. `ask` makes it ask each time again.
 After **Not now** or **Stop** the same device can ask again after ten minutes.
 
@@ -249,8 +253,9 @@ downloads all, `s` asks about each, Enter none. `--yes` takes all without a ques
 decides there. With `--json`, prompts go to standard error and the final report goes to standard output. Ctrl+C stops waiting;
 run the same command again to go on.
 
-If the versions differ, the check names the computer to update. A beta counts as older than its release. If
-that is this computer and the desktop app runs here, **Check for updates** is right there; otherwise the page says how to update.
+If the Rushes releases differ, the check names the computer to update. A beta counts as older than its release.
+If this computer needs the update and runs the desktop app, choose **Check for updates**. If only the code for
+a step differs, the version numbers cannot tell you which copy is older. Install the same build on both computers.
 
 ## 4. Choose the devices
 

@@ -69,6 +69,7 @@ from .cache import replace_shared
 from .copies import disk_room as disk_room  # `rushes.readiness` leaves the same room for the owner
 from .engines.ports import PORTS, EngineCtx, EngineError, ProviderCreationError
 from .engines.remote import (
+    ENGINE_UPDATE,
     MISSING_INPUT,
     PROTOCOL,
     PROTOCOL_MINOR,
@@ -77,6 +78,7 @@ from .engines.remote import (
     SHA_RE,
     decode_value,
     encode_value,
+    engine_matches,
     safe_relpath,
     type_name,
 )
@@ -1527,7 +1529,9 @@ class Worker:
             eng = self.engines().get(eid)
             if eng is None:
                 raise EngineError("unavailable", f"this worker does not offer {eid or 'that engine'}")
-            if msg.get("version") != eng.manifest.version:
+            if not engine_matches(eng.manifest, msg):
+                if self.pairing:
+                    raise EngineError("unavailable", ENGINE_UPDATE)
                 raise EngineError(
                     "unavailable",
                     f"worker {eid} version {eng.manifest.version}, client {msg.get('version')}: update the worker",
@@ -2458,7 +2462,7 @@ def _terminal_firewall(host: str, port: int) -> firewall.Answer | None:
     if not answer.stops or sys.stdin is None or not sys.stdin.isatty():
         return answer
     if answer.state == "ask":
-        if sys.platform == "win32":
+        if sys.platform == "win32" and not answer.unread:
             print(firewall.scope(port), flush=True)
         try:
             input("Press Enter to continue, or Ctrl+C to stop: ")
@@ -2568,11 +2572,15 @@ def main(argv: Sequence[str] | None = None) -> int:
                         if action == "stop":
                             sharing.worker.preparation.stop(key)
                             continue
-                        if action in ("always", "ask"):
-                            sharing.worker.preparation.allow_all(action == "always")
-                            print(f"Kept: {'without asking' if action == 'always' else 'asked each time'}.", flush=True)
-                        if key:
-                            sharing.worker.preparation.decide(key, action in ("allow", "always"))
+                        if action == "ask":
+                            if key:
+                                raise ValueError("Type ask on its own to be asked each time.")
+                            sharing.worker.preparation.allow_all(False)
+                            print("Rushes will ask each time.", flush=True)
+                            continue
+                        sharing.worker.preparation.decide(key, action != "no", always=action == "always")
+                        if action == "always":
+                            print("Paired devices may now add parts without asking.", flush=True)
                     except ValueError as e:
                         print(e, flush=True)
                 else:

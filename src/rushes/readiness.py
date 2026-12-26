@@ -325,6 +325,10 @@ def inventory(local: bool) -> dict:
     out: dict[str, Any] = dict(
         version=__version__, method=method, graphics_mb=graphics_mb, tasks=tasks, parts=list(parts.values())
     )
+    if not local:
+        from .worker import worker_engines  # noqa: PLC0415
+
+        out["engines"] = {eid: {"version": e.manifest.version} for eid, e in worker_engines(list(TASKS)).items()}
     out["summary"] = summary(tasks, out["parts"])
     if local and filters.ready() is not None:
         out["added"] = [dict(id=filters.ID, name=PACKAGES[filters.ID][0], size=filters.size())]
@@ -611,7 +615,7 @@ class Preparation:
                 )
             return self.snapshot()
 
-    def decide(self, key: str, allow: bool) -> None:
+    def decide(self, key: str, allow: bool, *, always: bool = False) -> None:
         with self.lock:
             if self.snapshot().get("state") != "waiting" or self.job["key"] != key:
                 raise ValueError("That request is no longer waiting.")
@@ -623,6 +627,8 @@ class Preparation:
                 return
             self._begin()
             self.allowed.setdefault(pair, set()).update(self.job["ids"])
+            if always:
+                self.allow_all(True)
 
     def _begin(self) -> None:
         """Start the request that waits. Caller holds ``lock``."""
@@ -795,6 +801,10 @@ def check(wid: str, local: Preparation, ids: list[str] | None = None) -> dict:
             entry["token"],
             method="POST" if ids is not None else "GET",
         )
+        if result.get("version") == __version__ and result.get("tasks") and "engines" not in result:
+            # Earlier builds listed the engine versions only in health.
+            health = workers._post(url, "/v1/health", {}, entry["pin"], entry["token"], method="GET")
+            result["engines"] = health.get("engines") if health.get("version") == __version__ else None
     except (workers.PairError, http.client.HTTPException) as e:
         cause = e.__cause__
         if isinstance(cause, urllib.error.HTTPError):
@@ -837,6 +847,9 @@ def remote_filters(size: int | None, nvidia: bool) -> dict:
 
 def remote_report(result: dict) -> dict:
     """Treat labels, licences, sizes and instructions as local copy, even for a paired peer."""
+    from .engines.remote import engine_matches  # noqa: PLC0415
+    from .worker import worker_engines  # noqa: PLC0415
+
     graphics = result.get("graphics_mb", 0)
     if type(graphics) is not int or not 0 <= graphics <= 100000:
         raise ValueError
@@ -861,10 +874,20 @@ def remote_report(result: dict) -> dict:
         else:
             raise ValueError
     tasks = []
+    engines = worker_engines(list(TASKS))
+    versions = result.get("engines")
     for item in result["tasks"]:
         eid, state, missing = item["id"], item["state"], item["missing"]
         if state not in ("ready", "missing", "unavailable") or not isinstance(missing, list) or not set(missing) <= parts.keys():
             raise ValueError
+        if state == "ready" or any(parts[i]["download"] or parts[i].get("weights") for i in missing):
+            info = versions.get(eid) if isinstance(versions, dict) else None
+            if not isinstance(info, dict) or not isinstance(info.get("version"), str) or not info["version"]:
+                return {"message": "Rushes could not check the versions of the parts on the other computer."}
+            if not engine_matches(engines[eid].manifest, info):
+                return {
+                    "message": f"The computers use different code to {TASKS[eid].lower()}, so update the older copy of Rushes."
+                }
         tasks.append(dict(id=eid, name=TASKS[eid], state=state, missing=missing))
     report = dict(version=__version__, tasks=tasks, parts=list(parts.values()), summary=summary(tasks, list(parts.values())))
     if job := result.get("job"):
