@@ -390,8 +390,10 @@ def improve(
                         "idea": fresh.idea["id"],
                     }
                     card = fresh
-            elif not any(try_["won"] for try_ in row["tried"]):
-                settled.add(place)
+            if card is before:
+                settled.add(place)  # the same again would end the same, until another thumbnail changes
+            else:
+                settled = {index for index in settled if passes(cards[index].look)}
             row["score_after"] = card.look.score
             card.history = [*before.history, row]
             cards[place] = card

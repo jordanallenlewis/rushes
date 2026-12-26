@@ -177,7 +177,30 @@ def _run_on(rgb: np.ndarray, cover: np.ndarray, view: Box) -> tuple[np.ndarray, 
         weight = _wide_blur(keep, 90)
         fill = _wide_blur(base * keep, 90) / np.maximum(weight[..., None], 1e-3)
         wide = np.uint8(np.clip(base * (1 - hole) + fill * hole, 0, 255))
-    return wide, own, (view[0] + left, *view[1:])
+    return _plain(wide, left, right), own, (view[0] + left, *view[1:])
+
+
+def _plain(wide: np.ndarray, left: int, right: int) -> np.ndarray:
+    """A plain wall stays plain where it was mirrored: a cable or the leg of a stand in front of it is not shown twice."""
+    height, width = wide.shape[:2]
+    small = cv2.resize(wide, (max(1, width // 8), max(1, height // 8)), interpolation=cv2.INTER_AREA)
+    wall = cv2.medianBlur(small, max(3, min(small.shape[:2]) // 6 | 1))
+    outside = np.zeros(width, bool)
+    outside[:left], outside[width - right :] = True, True
+    small_outside = outside[::8][: small.shape[1]]
+    apart = np.abs(small.astype(np.float32) - wall).max(axis=2)[:, small_outside]
+    if not apart.size or np.percentile(apart, 85) > 5:
+        return wide  # a room with things in it, or a pattern
+    near = 48  # the mirrored part goes over into the frame without a step
+    ramp = np.ones(width, np.float32)
+    ramp[left : width - right] = 0
+    if left:
+        ramp[:left] = np.clip(np.arange(left, 0, -1) / near, 0, 1)
+    if right:
+        ramp[width - right :] = np.clip(np.arange(1, right + 1) / near, 0, 1)
+    smooth = cv2.resize(wall, (width, height), interpolation=cv2.INTER_CUBIC).astype(np.float32)
+    share = ramp[None, :, None]
+    return np.uint8(np.clip(wide * (1 - share) + smooth * share + 0.5, 0, 255))
 
 
 def _onto(box: Box, view: Box, size: tuple[int, int], frame: tuple[int, int]) -> Box:

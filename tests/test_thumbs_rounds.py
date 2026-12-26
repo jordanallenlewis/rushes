@@ -1,5 +1,6 @@
 """Thumbnails looked at in a list and improved over rounds (rushes.thumbs.rounds)."""
 
+import json
 import random
 
 import numpy as np
@@ -125,6 +126,21 @@ def test_rounds_end_and_keep_to_their_time(pictures):  # noqa: F811
     improve(cards, [], lambda _i, d: asked.append(1) or d, size=SIZE, edge=_edge)
     assert len(asked) <= rounds.ROUNDS * rounds.TRIES * len(cards)
     assert improve([_card(pictures)], [], lambda _i, d: d, size=SIZE, edge=_edge, stop=lambda: True) == []
+
+
+def test_what_changed_nothing_is_not_tried_again(pictures):  # noqa: F811
+    asked = []
+    bad = start(_idea(), {**_design(pictures), "type": 0.2}, SIZE, [], _edge)
+
+    def make(_idea: dict, design: dict) -> dict:
+        asked.append(
+            json.dumps({name: value for name, value in design.items() if name != "pictures"}, default=str, sort_keys=True)
+        )
+        return {**design, "type": 0.2}
+
+    log = improve([bad], [], make, size=SIZE, edge=_edge)
+    assert not passes(bad.look) and asked and len(asked) == len(set(asked)), "one try of each repair"
+    assert log[-1]["round"] <= 2
 
 
 def test_a_model_may_name_faults_but_no_serious_ones(pictures):  # noqa: F811

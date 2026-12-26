@@ -310,6 +310,8 @@ def _lines(sentence: dict, title: str, most: int = 4) -> Iterator[tuple[list[str
             if not 2 <= len(lighter) <= most or key in seen:
                 continue
             seen.add(key)
+            if j < len(marks) and _bare(words[j]) in CONDITION and any(_bare(word) in DENIED for word in lighter):
+                continue  # "nobody talks | while it runs": without its condition a denial says something else
             whole = i == 0 or bool(re.search(r"[.,;:!?…]$", marks[i - 1])) or _bare(words[i - 1]) in OPENERS
             ended = (
                 j == len(marks) or bool(re.search(r"[.,;:!?…]$", marks[j - 1])) or _bare(words[j]) in OPENERS | {"while", "when"}
@@ -324,6 +326,14 @@ def _lines(sentence: dict, title: str, most: int = 4) -> Iterator[tuple[list[str
             )
             if whole and ended and not unclear(lighter, title):
                 yield lighter, times[i]
+
+
+CONDITION = frozenset(
+    {"while", "when", "until", "unless", "if", "without", "before", "after", "because", "except", "but", "than"}
+)
+DENIED = frozenset(
+    {"never", "nobody", "nothing", "no", "none", "not", "don't", "can't", "won't", "doesn't", "didn't", "isn't", "aren't"}
+)
 
 
 def strongest(words: list[str]) -> int:
@@ -412,6 +422,16 @@ def _pictures(material: Material, rows: list[dict]) -> Iterator[dict]:
             yield _idea("object", [], None, shot["t"], shot=index)
     for index, face in enumerate(material.people[:2]):
         yield _idea("cinematic", [], None, face["t"], person=index)
+
+
+def _more_pictures(material: Material) -> Iterator[dict]:
+    """The pictures that `_pictures` left out because others are stronger."""
+    for index, face in enumerate(material.people):
+        yield _idea("cinematic", [], None, face["t"], person=index)
+    for kind in ("cinematic", "object"):
+        for index, shot in sorted(enumerate(material.shots), key=lambda row: -float(row[1].get("strength") or 0)):
+            if shot.get("kind") != "screen":
+                yield _idea(kind, [], None, shot["t"], shot=index)
 
 
 def _cards(material: Material) -> Iterator[dict]:
@@ -788,12 +808,18 @@ def write(cfg: dict[str, Any], material: Material, *, ask: Callable[..., Any] | 
             continue
         seen.add(key)
         found.append(idea)
-    if len(found) < LEAST:
-        log(f"INFO: thumbnails: {len(found)} ideas: the recording says and shows little")
     topic = _topic(material)
     rated = [{**idea, "about": _about_it(idea, topic), "promise": promise(idea)} for idea in found]
     # two or three large words carry the picture alone: they have to name what the video is about
-    return [idea for idea in rated if idea["about"] > 0 or idea["format"] not in ("callout", "object")], attempts
+    kept = [idea for idea in rated if idea["about"] > 0 or idea["format"] not in ("callout", "object")]
+    for idea in _more_pictures(material):  # little is said: the other pictures are weighed as well
+        if len(kept) >= LEAST:
+            break
+        if not any(not other["words"] and other["format"] == idea["format"] and same_picture(idea, other) for other in kept):
+            kept.append({**idea, "about": 1.0, "promise": promise(idea)})
+    if len(kept) < LEAST:
+        log(f"INFO: thumbnails: {len(kept)} ideas: the recording says and shows little")
+    return kept, attempts
 
 
 def _topic(material: Material) -> set[str]:

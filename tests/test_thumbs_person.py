@@ -132,3 +132,16 @@ def test_a_cut_head_and_a_rough_edge_are_serious(shot):
     assert "rough_edge" in look(drawn, edge=9.0).serious
     drawn.face = (100.0, -80.0, 300.0, 200.0)
     assert "cut_head" in look(drawn).serious
+
+
+def test_what_stands_before_a_plain_wall_is_not_shown_twice():
+    """A cable beside the person stays where it is, and the wall that goes on past the frame does not repeat it."""
+    frame = np.full((720, 1280, 3), 235, np.uint8)
+    frame[300:720, 1200:1208] = 60
+    cover = np.zeros((720, 1280), np.float32)
+    wide, _own, _view = drawing._run_on(frame, cover, (400.0, 0.0, 1280.0, 720.0))
+    assert wide.shape[1] == 1680 and np.array_equal(wide[:, :1280], frame), "the frame itself is untouched"
+    assert int(wide[:, 1300:].min()) > 200, "no second cable"
+    room = np.random.default_rng(1).integers(0, 255, (90, 160, 3), np.uint8).repeat(8, 0).repeat(8, 1)
+    wide, _own, _view = drawing._run_on(room, cover, (400.0, 0.0, 1280.0, 720.0))
+    assert np.array_equal(wide[:, 1280:1290], room[:, ::-1][:, :10]), "a room with things in it goes on as it is"

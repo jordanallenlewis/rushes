@@ -163,3 +163,19 @@ def test_another_alphabet_and_no_marks_do_no_harm():
     for text in ("Лёд тает при нуле градусов и вода течёт", "氷が溶ける", "um so yeah", "… — ?", "one two three four five"):
         for row in found(text):
             assert row["words"] is not None
+
+
+@pytest.mark.parametrize("text", ["So nobody talks while it runs.", "You never sleep unless the engine stops."])
+def test_a_denial_is_never_cut_from_its_condition(text):
+    """ "Nobody talks" alone says something else than "nobody talks while it runs"."""
+    assert not [idea for idea in found(text) if idea["words"]]
+
+
+def test_eight_ideas_also_when_little_is_said():
+    shots = [{"t": 11.2, "kind": "thing", "strength": 0.4}, {"t": 23.4, "kind": "thing", "strength": 0.1, "one_thing": True}]
+    people = [{"t": t} for t in (2.4, 13.2, 16.0, 18.6)]
+    material = Material(title="Inside", words=said("The hall is 90 meters long. It opened again."), shots=shots, people=people)
+    rows, _attempts = ideas.write({"thumbnails": {"creative": {"provider": "none"}}}, material)
+    assert len(rows) >= ideas.LEAST and rows[0]["words"], "a line that says something is not lost among the pictures"
+    pictures = [(row["format"], row.get("shot"), row.get("person")) for row in rows if not row["words"]]
+    assert len(set(pictures)) == len(pictures), "each picture is one idea per layout"
