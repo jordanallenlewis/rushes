@@ -2187,7 +2187,7 @@ paths:
   /api/takes/{take}/edits/compare:
     get:
       tags: [serve]
-      summary: "What is different between two places in the history: {differences: [{entry, say, was, now}]}"
+      summary: "What somebody changed between two places in the history: {differences: [{entry, say, was, now}]}. What Rushes notes with a change by itself (beats/<id>/fit, who placed a clip, which storyboard the first edit was made on) is left out"
       parameters:
         - {$ref: "#/components/parameters/take"}
         - {name: a, in: query, required: true, schema: {type: string}, description: "a named version, a change, or `start`"}

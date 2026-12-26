@@ -420,6 +420,24 @@ def playable(boards: Boards, take: Path, run: Path, prof: str) -> Any:
     return check
 
 
+def showing(take: Path) -> Any:
+    """For ``edit_history.compare``: the entries of a version -> part -> style -> the pictures that show there, each clip from
+    the second that fits, without the note of who placed it."""
+    boards = Boards()
+
+    def of(entries: dict) -> dict[str, dict[str, list[dict]]]:
+        out: dict[str, dict[str, list[dict]]] = {}
+        for prof in (k.partition("/")[2] for k in entries if k.startswith("storyboard/")):
+            run = take / "_rushes" / prof
+            if guard.safe_name(prof) and (got := boards.board(run, prof, entries, read_only=True, take=take)):
+                for b in [*got[0]["beats"], *got[0]["left_out"]]:
+                    rows = [{k: v for k, v in s.items() if k != "placed"} for s in offers.pictures(b)]
+                    out.setdefault(b["id"], {})[prof] = rows
+        return out
+
+    return of
+
+
 def _and_so(doc: dict, history: dict, row: dict, said: dict[str, dict], clips: dict[str, dict] | None) -> list[dict]:
     """What an edit writes down besides itself: what fits the clips of a part it shortens or lays pictures on to the words
     again (``in_time.follow``), and a picture it takes off is remembered (``offers.taken_off``)."""

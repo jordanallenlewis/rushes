@@ -1220,6 +1220,73 @@ def test_a_page_that_is_behind_makes_no_choice_by_hand(dated, late):
     assert ends_at(dated) == 2023
 
 
+# -------------------------------------------------------------------------- versions, late years and years that are gone
+def compared(dated, first):
+    from rushes.serve.history import compare
+
+    return [d["entry"] for d in compare(dated.take, first, None)["differences"]]
+
+
+def last_op(dated):
+    return edit_log.load(dated.take)["operations"][-1]["op"]
+
+
+def test_comparing_versions_names_only_what_somebody_changed(dated):
+    """What fits a clip to the words is written with an edit, by Rushes. It is no difference between two versions."""
+    said, words = proposed(dated)
+    dated.do({"do": "camera", "part": 1, "to": "still"})
+    first = last_op(dated)
+    dated.do({"do": "end_at", "part": 1, "word": said[-2]})
+    assert compared(dated, first) == [f"beats/{A}/end"]
+    dated.do({"do": "whole", "part": 1})
+    assert f"beats/{A}/fit" in edit_log.snapshot(dated.take) and compared(dated, first) == []
+
+
+def test_a_note_of_who_placed_a_clip_is_no_difference(dated):
+    proposed(dated)
+    seen = offers.laid([MAP_PIC])
+    old = {"schema": edit_log.SCHEMA, "op": "old", "by": "person", "at": "2026-01-01T00:00:00Z", "say": "Added"}
+    edit_log.append(dated.take, {**old, "set": [{"entry": f"beats/{A}/seen", "to": seen}]})
+    dated.do({"do": "picture", "part": 1, "which": 1, "speaker": False})
+    assert compared(dated, "old") == [f"beats/{A}/seen"], "the speaker is hidden"
+    on_page(dated, "back", {"entry": f"beats/{A}/seen", "to": seen})
+    assert edit_log.snapshot(dated.take)[f"beats/{A}/seen"]["seen"]["placed"] and compared(dated, "old") == []
+
+
+def test_a_clip_that_shows_the_same_years_again_is_no_difference(dated):
+    """Its start is worked out anew each time; what the last edit of its pictures wrote down is not what shows."""
+    said, _ = proposed(dated)
+
+    def speaker(op, layout):  # as the page does it: the picture as it shows now, with one thing changed
+        (pic,) = offers.pictures(dated.page()["board"]["beats"][0])
+        on_page(dated, op, {"entry": f"beats/{A}/seen", "to": offers.laid([{**pic, "layout": layout}])})
+
+    speaker("a", "screen")
+    first, shown = last_op(dated), dated.first()
+    dated.do({"do": "end_at", "part": 1, "word": said[-2]})
+    speaker("b", "screen+cam")
+    speaker("c", "screen")
+    assert edit_log.snapshot(dated.take)[f"beats/{A}/seen"]["seen"]["from"] != shown["from"]
+    assert compared(dated, first) == [f"beats/{A}/end"]
+    dated.do({"do": "whole", "part": 1})
+    assert dated.first() == shown and compared(dated, first) == []
+    dated.do({"do": "picture", "part": 1, "which": 1, "from": 3.0})
+    assert compared(dated, first) == [f"beats/{A}/seen"], "another part of the clip is one"
+    (rows,) = edit_history.compare(edit_log.load(dated.take), first, None)
+    assert rows["say"] == "A part of the video: different", "also without a storyboard to ask"
+
+
+def test_which_storyboard_an_edit_was_made_on_is_no_difference(dated):
+    """The first edit notes it by itself. To go on with another one is a change somebody makes."""
+    dated.do({"do": "camera", "part": 1, "to": "still"})
+    assert "storyboard/talking-head" in edit_log.snapshot(dated.take)
+    dated.do({"do": "camera", "part": 1, "to": "auto"})
+    assert compared(dated, edit_history.START) == []
+    newer(dated, BOAT_PIC)
+    go_on(dated, "command")
+    assert compared(dated, edit_history.START) == ["storyboard/talking-head"]
+
+
 def test_only_rushes_says_what_fits_a_clip(dated):
     said, words = proposed(dated)
     shorten(dated, "page", said, words)

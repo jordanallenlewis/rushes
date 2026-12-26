@@ -106,4 +106,4 @@ def compare(take: Path, a: Any, b: Any) -> dict:
         raise RushesError("usage", "Compare needs a version.", fix="?a=<id>, and b=<id> for a second one")
     known = (take / edit_log.LOG).exists() or (take / "edits.json").exists()
     history = edit_log.load(take) if known else {"start": {}, "operations": []}
-    return {"differences": edit_history.compare(history, first, _op(b))}
+    return {"differences": edit_history.compare(history, first, _op(b), storyboard.showing(take))}

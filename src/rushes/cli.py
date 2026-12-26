@@ -2911,7 +2911,7 @@ def cmd_version(args: argparse.Namespace) -> int:
 def cmd_edits(args: argparse.Namespace) -> int:
     from . import edit_effects, edit_history, edit_log, origin  # noqa: PLC0415
     from .pipeline import Ctx  # noqa: PLC0415
-    from .serve.storyboard import Boards, playable  # noqa: PLC0415
+    from .serve.storyboard import Boards, playable, showing  # noqa: PLC0415
 
     if args.action == "table":
         text = edit_effects.markdown()
@@ -2940,7 +2940,7 @@ def cmd_edits(args: argparse.Namespace) -> int:
         if not 1 <= len(args.what) <= 2:
             raise RushesError("usage", "compare needs one or two versions", fix="rushes edits compare <take> <id> [<id>]")
         ids = [full(x) for x in args.what]
-        rows = edit_history.compare(edit_log.load(take), ids[0], ids[1] if len(ids) == 2 else None)
+        rows = edit_history.compare(edit_log.load(take), ids[0], ids[1] if len(ids) == 2 else None, showing(take))
         _out(args, {"differences": rows}, "\n".join(r["say"] for r in rows) or "the same edits")
         return 0
     what = " ".join(args.what)

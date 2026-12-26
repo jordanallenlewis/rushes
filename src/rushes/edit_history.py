@@ -10,6 +10,7 @@ rows, one for each decision, with what each needs.
 Invariants:
 - Undoing a change that a later one needs asks first. Test: tests/test_edit_history.py::test_undo_asks_when_a_later_change_needs_it
 - Two people at once: neither step is lost, and one undone twice is undone once. Test: tests/test_edit_history.py::test_two_people_at_once
+- Two versions differ only where somebody changed something, not in what Rushes notes with a change. Test: tests/test_clips_in_time.py::test_comparing_versions_names_only_what_somebody_changed
 - An undo while a run reads the edits is kept, and reaches edits.json afterwards. Test: tests/test_edit_history.py::test_undo_while_a_run_reads_the_edits
 """
 
@@ -30,6 +31,7 @@ START = "start"  # ``back`` to before the first change
 ACTIONS = ("undo", "redo", "back", "name", "forget")
 MOST_NAME = 80
 SAY_MOST = 160
+Shows = Callable[[dict], dict[str, dict[str, list[dict]]]]  # entries -> part -> style -> the pictures that show there
 
 
 def _usage(message: str, fix: str) -> RushesError:
@@ -332,12 +334,43 @@ def entries_at(history: dict, op: str | None) -> dict:
     return edit_log.add_up(history["start"], operations)["entries"]
 
 
-def compare(history: dict, a: str | None, b: str | None) -> list[dict]:
-    """What is different in ``b`` against ``a``, each in plain words: ``{"entry", "say", "was", "now"}``."""
+def _pictures(value: dict, *without: str) -> list[dict]:
+    """The pictures of a ``beats/<id>/seen``, one after the other, without these fields."""
+    first = value["seen"]
+    return [{k: v for k, v in s.items() if k not in ("more", *without)} for s in (first, *first.get("more", []))]
+
+
+def _same_pictures(key: str, was: dict, now_: dict, shows: Shows | None) -> bool:
+    """Whether two versions have the same pictures on a part, whatever the edits note about who placed a clip. Where a clip
+    starts is worked out anew each time: where only that differs, the storyboard is asked whether either version would show
+    anything else with the pictures of the other one."""
+    if _pictures(was[key], "placed") == _pictures(now_[key], "placed"):
+        return True
+    if shows is None or _pictures(was[key], "placed", "from") != _pictures(now_[key], "placed", "from"):
+        return False
+    part = key.split("/")[1]
+    boards = {k: v for e in (now_, was) for k, v in e.items() if k.startswith("storyboard/")}  # which one each was made on
+
+    def stays(version: dict, other: dict) -> bool:
+        own, new = (shows(e).get(part) for e in (boards | version, boards | version | {key: other[key]}))
+        return own is not None and own == new
+
+    return stays(was, now_) and stays(now_, was)
+
+
+def compare(history: dict, a: str | None, b: str | None, shows: Shows | None = None) -> list[dict]:
+    """What is different in ``b`` against ``a``, each in plain words: ``{"entry", "say", "was", "now"}``. What Rushes notes
+    with a change, by itself, is no difference. ``shows``: what a version shows (``serve.storyboard.showing``)."""
     was, now_ = entries_at(history, a), entries_at(history, b)
+    told = {k for r in history["operations"] if not quiet(r) for k in _keys(r)} | set(history["start"])
     out = []
     for key in [*was, *(k for k in now_ if k not in was)]:
-        if key in was and key in now_ and was[key] == now_[key]:
+        both = key in was and key in now_
+        if edit_log.AUTOMATIC.fullmatch(key) or (both and was[key] == now_[key]):
+            continue
+        if not both and key.startswith("storyboard/") and key not in told:
+            continue  # which storyboard the first edit was made on: nobody chose another one
+        if both and key.startswith("beats/") and key.endswith("/seen") and _same_pictures(key, was, now_, shows):
             continue
         what = edit_log.plain(key)
         how = "only in the first" if key not in now_ else "only in the second" if key not in was else "different"
