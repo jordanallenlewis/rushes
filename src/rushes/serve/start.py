@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from .. import edit_log, origin, projects
+from .. import edit_log, origin, profiles, projects
 from ..cache import atomic_write, file_lock
 from ..contract import RushesError
 from ..storyboard.edits import BRIEF_MOST
@@ -43,7 +43,6 @@ SHAPES = ("wide", "upright")
 TRANSCRIPTS = ("transcript.srt", "transcript.vtt")  # what the transcribe step reads instead of listening
 TRANSCRIPT_MOST = 5 << 20
 LENGTH_LEAST, LENGTH_MOST = 10, 3600
-_STYLE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
 MARK = re.compile(r"[0-9a-f]{8,64}")  # what the page tells one file from another by
 SENT = "uploads.json"  # name -> which file was sent as it
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
@@ -200,7 +199,7 @@ def _checked(field: str, value: Any) -> Any:
         _text(value)
     if field == "name":
         return projects.check_name(value)
-    if field == "style" and isinstance(value, str) and _STYLE.fullmatch(value):
+    if field == "style" and profiles.name_problem(value) is None:
         return value
     if field == "shape" and value in SHAPES:
         return value

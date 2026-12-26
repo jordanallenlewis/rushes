@@ -117,6 +117,14 @@ def test_what_a_page_worked_out_never_replaces_what_was_picked_on_another(beach)
     assert start.settings_of({"shape": "wide", "likely": ["shape"], "style": "vlog"}, prof("short-vertical")) == {}
 
 
+def test_a_style_called_after_a_brand_can_be_picked(beach):
+    (beach.root / "profiles").mkdir()
+    (beach.root / "profiles" / "Café 2.5.toml").write_text('extends = "vlog"\n', encoding="utf-8")
+    rows = beach.c.get("/api/profiles?facts=1", headers=AUTH).json()["data"]
+    assert next(r for r in rows if r["name"] == "Café 2.5")["facts"]
+    assert post(beach.c, f"{beach.url}/start", style="Café 2.5").json()["data"]["style"] == "Café 2.5"
+
+
 def test_two_pages_at_once_lose_nothing(beach):
     want = {"style": "vlog", "shape": "wide", "length": 60, "about": "x", "name": "Y"}
     ts = [threading.Thread(target=start.save, args=(beach.take, {k: v})) for k, v in want.items()]

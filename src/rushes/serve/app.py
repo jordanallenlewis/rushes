@@ -40,7 +40,7 @@ from .. import hidden as hidden_mod
 from .. import projects, speech_model
 from ..bigtype import draw as type_draw
 from ..contract import RushesError, envelope
-from ..profiles import ProfileError, ProfileNotFound
+from ..profiles import ProfileError, ProfileNotFound, checked_name, name_problem
 from ..setkeys import is_safe_set_key
 from ..util import jload, log, open_shared
 from . import asked as asked_mod
@@ -162,7 +162,7 @@ def select_status_profile(take: str, take_dir: Path, runs: Runs, requested: str 
     if rr is not None and rr.is_dir():
         for entry in rr.iterdir():
             try:
-                run = confine(rr, entry.name) if safe_name(entry.name) and "." not in entry.name else None
+                run = confine(rr, entry.name) if name_problem(entry.name) is None else None
                 if run is not None and run.is_dir():
                     candidates.append((run.stat().st_mtime_ns, entry.name))
             except (OSError, Refused):
@@ -352,14 +352,7 @@ def build_app(cfg: Config) -> Starlette:
         return p
 
     def profile_of(value: str | None) -> str:
-        prof = value or DEFAULT_PROFILE
-        if not safe_name(prof) or "." in prof:
-            raise RushesError(
-                "usage",
-                f"profile {prof!r} is not a profile name",
-                fix="pass a name: GET /api/contract lists none; see `rushes profile list`",
-            )
-        return prof
+        return checked_name(value or DEFAULT_PROFILE)
 
     def profile_flags() -> list[str]:
         dirs = [*cfg.profile_paths, *([str(root / "profiles")] if (root / "profiles").is_dir() else [])]
@@ -1760,6 +1753,7 @@ def build_app(cfg: Config) -> Starlette:
         level = await anyio.to_thread.run_sync(asked_mod.levels, {n: p for n, p, _d in rows}, profile_dirs())
         paths = {n: Path(p) for n, p, _d in rows}
         rows = [{"name": n, "description": str(d or ""), "level": level.get(n, "")} for n, _p, d in rows if n != "base"]
+        rows = [r for r in rows if name_problem(r["name"]) is None]  # each one can be asked for
         if request.query_params.get("facts") == "1":
             facts = await anyio.to_thread.run_sync(drawn_from, paths)
             rows = [r | {"facts": facts.get(r["name"], {}), "length": facts.get(r["name"], {}).pop("length", 0)} for r in rows]
@@ -3374,7 +3368,7 @@ def _takes(root: Path, runs: Runs) -> list[dict]:
                 media.append(p)
         videos = [p.name for p in media if p.suffix.lower() in VIDEO_EXT]
         rr = _inside(d, "_rushes")
-        names = sorted(p.name for p in rr.iterdir() if safe_name(p.name)) if rr is not None and rr.is_dir() else []
+        names = sorted(p.name for p in rr.iterdir() if name_problem(p.name) is None) if rr is not None and rr.is_dir() else []
         runs_dirs = {n: od for n in names if (od := _inside(rr, n)) is not None and od.is_dir()}
         profiles = list(runs_dirs)
         begun = start_mod.name_of(d) if rr is not None else None
