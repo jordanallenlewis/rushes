@@ -5,6 +5,7 @@
   import type { Session } from '../lib/session.svelte';
   import { commands } from '../lib/commands.svelte';
   import { newestFrame, type KeptFrame } from '../lib/frameStrip';
+  import { openBoard } from '../lib/openBoard';
   import { seek } from '../lib/seek.svelte';
   import { headline, withSchedStatus } from '../lib/runModel';
   import type { ComputerNames, RunSummary, RemedyAction } from '../lib/runState';
@@ -91,7 +92,7 @@
 
   // The finished video has its own player: one set of controls, not two.
   const playing = $derived(!s.active && s.run.ended && s.run.ok && master && !pinned);
-  const neverRan = $derived(!s.active && !r.run && !s.status && (s.conn === 'live' || s.conn === 'norun'));
+  const neverRan = $derived(!s.active && !r.run && s.heard && !Object.keys(s.status?.stages ?? {}).length);
   let preview = $state<HTMLDivElement>();
   function togglePreview() {
     const video = playing ? preview?.querySelector<HTMLVideoElement>('video.master') : null;
@@ -139,12 +140,12 @@
         {master} {readOnly} changed={s.status?.qa_inputs_changed === true} onretry={() => startRun()}
         {summary} run={r} lastSecs={s.lastSecs} detailsOpen={summary.failure ? failureOpen : detailsOpen} busy={busy || controlling}
         allSigned={!!s.signoff?.groups.length && s.signoff.groups.every((group) => group.state === 'signed')}
-        ontoggle={() => (failureOpen = !failureOpen)} onremedy={remedy} onsign={signOff} onboard={() => app.go({ view: 'storyboard' })}
+        ontoggle={() => (failureOpen = !failureOpen)} onremedy={remedy} onsign={signOff} onboard={() => void openBoard(s.take, s.profile, summary.needsYou?.board === 'make')}
         onreview={() => app.go({ view: 'review' })} onoutputs={() => app.go({ view: 'outputs' })} onresume={resume}
       />
     {/if}
     {#if !neverRan}<ModelNotice run={r} status={s.status} live={!!s.active} onrepeat={readOnly ? undefined : () => void startRun({ retryModel: true })} />{/if}
-    {#if !neverRan}<RunPhases {names} run={r} lastSecs={s.lastSecs} bind:detailsOpen bind:selected {readOnly} onrerun={rerun} />{/if}
+    {#if !neverRan}<RunPhases {names} run={r} lastSecs={s.lastSecs} bind:detailsOpen bind:selected {readOnly} finished={summary.kind === 'done'} onrerun={rerun} />{/if}
     {#if detailsOpen && !s.active && (lastTurn || (!readOnly && app.caps.versions && s.status?.versions?.length))}
       <details><summary>Outputs and versions</summary>
         {#if lastTurn}<ResultCards turn={lastTurn} take={s.take} profile={s.profile} />{/if}

@@ -3,6 +3,8 @@
   // "Continue" to the end is a complete setup. Once usage reports are collected they are a step too, and after an update
   // the only one (#/setup/reports): nothing is sent before it was seen. Escape closes the sheet and the empty list still offers it; "Skip setup"
   // ends the first run for good.
+  import { whyEnded } from '../lib/happenings';
+  import { shortPaths } from '../lib/traceback';
   import { onMount, tick } from 'svelte';
   import { app } from '../lib/app.svelte';
   import type { Hardware, HardwareChoice as Choice, SetupCheck } from '../lib/types';
@@ -79,7 +81,7 @@
       }
       if (closed) return;
       result = job.state === 'done' ? 'Installation complete.' : 'The installation did not finish. Check the internet connection and the free space on the disk, then try again.';
-      if (job.state !== 'done') reason = job.envelope?.error?.message || job.stderr_tail?.trim().split('\n').at(-1) || '';
+      if (job.state !== 'done') reason = job.envelope?.error ? whyEnded(job) : shortPaths(job.stderr_tail?.trim().split('\n').at(-1) ?? '');
       await loadTools();
     } catch (e) { app.error(e, 'Could not check the installation'); }
     finally { installing = false; }

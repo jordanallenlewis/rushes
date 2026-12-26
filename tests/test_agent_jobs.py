@@ -113,3 +113,27 @@ def test_progress_holds_only_steps_and_numbers(tmp_path):
     got = _steps(path)
     assert got == {"steps_done": 1, "steps": 3, "now": [{"step": "transcribe", "part_done": 0.25, "seconds_left": 12.34}]}
     assert _steps(tmp_path / "gone") == {}
+
+
+@pytest.mark.parametrize(
+    ("kind", "stage", "said"),
+    [("needs_answer", "plan", "waits for the storyboard"), ("gate_failed", "render", "waits for sign-off")],
+)
+def test_a_build_that_waits_for_a_person_did_not_fail(jobs, monkeypatch, kind, stage, said):
+    it = jobs("pass")
+    env = envelope("run", False, {"stages": {stage: "held"}}, RushesError(kind, "look first", stage=stage))
+    monkeypatch.setattr(tools, "call_tool", lambda *a, **k: env)
+    it.start("rushes_run", dict(RUN))
+    assert _until(it, "job-1", said)["state"] == said
+
+
+@pytest.mark.parametrize(
+    ("kind", "stage", "stages"),
+    [("stage_failed", "cut", {"render": "held", "cut": "failed"}), ("bad_input", "plan", {"plan": "held"})],
+)
+def test_a_build_that_failed_waits_for_nobody(jobs, monkeypatch, kind, stage, stages):
+    it = jobs("pass")
+    env = envelope("run", False, {"stages": stages}, RushesError(kind, "x", stage=stage))
+    monkeypatch.setattr(tools, "call_tool", lambda *a, **k: env)
+    it.start("rushes_run", dict(RUN))
+    assert _until(it, "job-1", "failed")["state"] == "failed"

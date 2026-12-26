@@ -1,13 +1,13 @@
 // The home page's model: what state a project is in, and the one next action that fits it.
 import type { Status } from './types';
-import type { RunRow } from './runs';
+import { runStatusText, type RunRow } from './runs';
 
-export type ProjectKind = 'empty' | 'new' | 'running' | 'review' | 'done' | 'stopped';
+export type ProjectKind = 'empty' | 'new' | 'running' | 'review' | 'waiting' | 'checks' | 'done' | 'stopped';
 export interface ProjectState {
   kind: ProjectKind;
   label: string;
   progress: number | null;
-  action: { id: 'add' | 'start' | 'watch' | 'review' | 'open' | 'resume' | 'storyboard'; label: string };
+  action: { id: 'add' | 'start' | 'watch' | 'review' | 'open' | 'resume' | 'storyboard' | 'checks'; label: string };
 }
 
 export function statusProgress(st: Status | null | undefined): number | null {
@@ -27,8 +27,12 @@ export function projectState(files: number, run: RunRow | undefined, status?: St
     if (run?.storyboard) return { kind: 'new', label: 'Storyboard', progress: null, action: { id: 'storyboard', label: 'Open storyboard' } };
     return { kind: 'new', label: 'Not started', progress: null, action: { id: 'start', label: 'Start' } };
   }
+  if (run.status === 'waiting') return { kind: 'waiting', label: runStatusText(run), progress: null, action: run.waits_for === 'signoff' ? { id: 'review', label: 'Review' } : { id: 'storyboard', label: run.storyboard === false ? 'Make storyboard' : 'Open storyboard' } };
+  if (run.ready) return { kind: 'waiting', label: runStatusText(run), progress: null, action: { id: 'resume', label: 'Make the video' } };
   if (run.status === 'done' && run.master) return { kind: 'done', label: 'Done', progress: null, action: { id: 'open', label: 'Open' } };
-  if (run.status === 'failed') return { kind: 'stopped', label: 'Stopped', progress: null, action: { id: 'resume', label: 'Resume' } };
+  // the video is there: running it again is not what comes next, seeing what the check found is
+  if (run.status === 'failed' && run.checks_failed && run.master) return { kind: 'checks', label: runStatusText(run), progress: null, action: { id: 'checks', label: 'See the checks' } };
+  if (run.status === 'failed') return { kind: 'stopped', label: runStatusText(run), progress: null, action: { id: 'resume', label: 'Resume' } };
   if (run.draft) return { kind: 'review', label: 'Needs review', progress: null, action: { id: 'review', label: 'Review' } };
   return { kind: 'stopped', label: 'Part done', progress: null, action: { id: 'resume', label: 'Resume' } };
 }
@@ -41,7 +45,7 @@ export const HOME_FILTERS = [
   { id: 'done', label: 'Done' },
 ] as const;
 export type HomeFilter = (typeof HOME_FILTERS)[number]['id'];
-export const inFilter = (filter: HomeFilter, kind: ProjectKind): boolean => filter === 'all' || filter === kind;
+export const inFilter = (filter: HomeFilter, kind: ProjectKind): boolean => filter === 'all' || filter === kind || (filter === 'review' && (kind === 'waiting' || kind === 'checks'));
 
 /** From this many projects on, the list is rows unless the person chose the grid. */
 export const LIST_FROM = 8;
@@ -55,8 +59,8 @@ export function homeLayout(saved: string | null | undefined, count: number): Hom
 export function stateTone(kind: ProjectKind): 'run' | 'ok' | 'warn' | 'ask' | 'idle' {
   if (kind === 'running') return 'run';
   if (kind === 'done') return 'ok';
-  if (kind === 'stopped') return 'warn';
-  if (kind === 'review') return 'ask';
+  if (kind === 'stopped' || kind === 'checks') return 'warn';
+  if (kind === 'review' || kind === 'waiting') return 'ask';
   return 'idle';
 }
 
@@ -145,6 +149,8 @@ export const REPO_URL = typeof __RUSHES_REPO_URL__ === 'string' ? __RUSHES_REPO_
 const PACKAGE_URL = 'https://pypi.org/project/rushes/';
 const doc = (path: string): string => (REPO_URL ? `${REPO_URL}/blob/main/docs/${path}` : PACKAGE_URL);
 export const DOCS_URL = REPO_URL ? `${REPO_URL}/tree/main/docs#readme` : PACKAGE_URL;
+/** Where a fault is reported: a build without an address of its own reports to the project itself. */
+export const ISSUES_URL = `${REPO_URL || 'https://github.com/jordanallenlewis/rushes'}/issues/new/choose`;
 export const SIGNOFF_DOCS_URL = doc('how-to/sign-off.md');
 export const FIRST_VIDEO_URL = doc('tutorials/first-video.md');
 export const WORKERS_DOCS_URL = doc('remote-workers.md');

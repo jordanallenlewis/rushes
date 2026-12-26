@@ -187,6 +187,10 @@ def test_gate_refuses_render_with_fix(tmp_path, monkeypatch):
     r = st["stages"]["render"]
     assert r["status"] == "held" and r["kind"] == "gate_failed"
     assert r["key"] == "k-render", "a held render keeps the key of the master on disk"
+    events = [json.loads(x) for x in (tmp_path / "run/work/events.ndjson").read_text().splitlines()]
+    assert not [e for e in events if e["type"] == "error"], "waiting for a person is no error in Rushes"
+    said = next(e for e in events if e["type"] == "held")
+    assert said["stage"] == "render" and "review.signoff" in said["message"]
     assert st["history"][-1]["stage"] == "render" and st["history"][-1]["status"] == "held"
     assert "look (not signed)" in r["error"] and "package (not signed)" in r["error"] and "cut (" not in r["error"]
     assert "rushes signoff look" in r["fix"] and "--no-signoff" in r["fix"]
@@ -770,7 +774,8 @@ def test_an_agents_hands_on_run_leaves_the_persons_storyboard_setting(tmp_path, 
     take, out = _cli_run_folder(tmp_path, monkeypatch)
     run = ["run", str(take), "--out", str(out), "--only", "render", "--force", "--json"]
     _as_agent(monkeypatch)
-    assert main([*run, "--set=review.storyboard=ask", "--set=review.signoff=true"]) == 1
+    # it waits for a person, which is no failure
+    assert main([*run, "--set=review.storyboard=ask", "--set=review.signoff=true"]) == 6
     _as_agent(monkeypatch, False)
     assert approve.asked_by_person(take, "talking-head") is None
     capsys.readouterr()

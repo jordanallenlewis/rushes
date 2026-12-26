@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { whenBack } from '../lib/whenBack.svelte';
   import type { CopilotLevel } from '../lib/types';
   let copilot = $state<CopilotLevel>('off');
   import { onMount, tick, untrack } from 'svelte';
@@ -9,7 +10,7 @@
   import { forTheNextEdit } from '../lib/noticeSources.svelte';
   import { shell } from '../lib/shell.svelte';
   import { autonomy, runRequestFor } from '../lib/autonomy.svelte';
-  import { interrupted } from '../lib/runs';
+  import { interrupted, runStatusText } from '../lib/runs';
   import { whileVisible } from '../lib/whileVisible';
   import { offerAnswer, summarize } from '../lib/runState';
   import { withSchedStatus } from '../lib/runModel';
@@ -148,6 +149,9 @@
     const rows = q.ask.slice(0, 4).map((a) => `${a.say}: ${a.why}`);
     return [q.say, ...rows, ...(q.ask.length > 4 ? [`And ${q.ask.length - 4} more.`] : [])].join(' ');
   });
+  whenBack(() => { void s.refresh(); void runs.refresh(); });
+  // the list of runs says whether there is a video: when a run ends, it is asked at once
+  $effect(() => { if (s.run.ended) untrack(() => void runs.refresh()); });
   let renaming = $state(false); let deleting = $state(false);
   async function saveName(name: string | null) {
     renaming = false;
@@ -173,16 +177,22 @@
     return argv?.length ? 'guided' : startedMode;
   });
   const paused = $derived(s.active?.state === 'paused');
+  // steps were done, but the events that say how it ended have not come (yet): that is no project that never started
+  const heard = $derived(s.heard && (!!run.run || s.conn === 'norun' || !Object.keys(s.status?.stages ?? {}).length));
+  const standing = $derived(row?.running ? undefined : row); // a list from while it ran says nothing of how it ended
+  // only a list from after this run started can say that what it waited for is over
+  const holdOver = $derived(!!row && !row.running && row.status === 'done' && !row.ready && (row.updated ?? 0) >= (run.started ?? Infinity));
   // Between a press and the first event of the build, what the page has is the end of the one before it (#1076).
   let asked = $state(false);
   const starting = $derived(s.active ? run.ended && (s.active.started ?? 0) > (run.lastT ?? Infinity) : asked);
-  const summary = $derived(summarize({ r: run, active: !!s.active, starting, paused: !!paused, lastSecs: s.lastSecs, now, signoff: s.signoff, renderHeld: s.status?.stages.render?.status === 'held', stopped, videoSecs: s.duration }));
+  const summary = $derived(summarize({ r: run, active: !!s.active, starting, paused: !!paused, lastSecs: s.lastSecs, now, signoff: s.signoff, renderHeld: s.status?.stages.render?.status === 'held', stopped, videoSecs: s.duration || null, master: row?.master, hasBoard: row?.storyboard, ready: standing?.ready, waitsFor: standing?.waits_for, holdOver, heard, standing: s.heard && row && row.status !== 'none' ? runStatusText(row) : undefined, activeSince: s.active?.started, activeRun: s.active && !s.active.argv?.includes('draft') ? s.active.events_run : undefined }));
   const hasRun = $derived(!!run.run || !!s.status || run.ended);
   // #352: a run whose profile is not installed here shows, but nothing offers to run it again
   const readOnly = $derived(!!s.profileMissing);
   const answerFirst = $derived(shell.phone && offerAnswer(summary, blocking, readOnly));
   // Unsigned groups alone never mean the render is waiting.
-  const awaitsReview = $derived(!!summary.needsYou?.group);
+  const awaitsBoard = $derived(summary.needsYou?.next === 'board' && !onBoard);
+  const awaitsReview = $derived(!!summary.needsYou && ['sign', 'review'].includes(summary.needsYou.next));
   const accepted = $derived(summary.kind === 'done' && !!s.signoff?.groups.length && s.signoff.groups.every((group) => group.state === 'signed'));
   const modeLive = $derived(!!s.active || summary.kind === 'needs-you');
 
@@ -290,11 +300,12 @@
   // "Done · checks passed": the status bar says all of it; a phone has no status bar and shows only the first part.
   const own = $derived(['running', 'starting', 'needs-you'].includes(summary.kind) ? null : shell.doing); // a run that is going says more
   const pill = $derived.by(() => { if (own) return { main: own, detail: '' }; const [main, ...rest] = summary.pill.label.split(' · '); return { main, detail: rest.join(' · ') }; });
-  const statusIcon = $derived(own ? 'dot-lg' : summary.kind === 'failed' ? 'octagon' : summary.kind === 'needs-you' ? 'person' : summary.kind === 'done' ? 'check' : summary.kind === 'running' || summary.kind === 'starting' ? 'dot-lg' : 'pause');
+  const said = $derived(own ? null : summary.kind === 'failed' ? summary.verdict : summary.needsYou && ['board', 'build'].includes(summary.needsYou.next) ? { text: summary.needsYou.title } : null); // the bar has room for the whole sentence
+  const statusIcon = $derived(own ? 'dot-lg' : summary.kind === 'failed' ? 'octagon' : summary.kind === 'needs-you' ? 'person' : summary.kind === 'loading' ? 'clock' : summary.kind === 'done' ? 'check' : summary.kind === 'running' || summary.kind === 'starting' ? 'dot-lg' : 'pause');
   $effect(() => {
     const tone = own ? 'running' : summary.pill.tone === 'success' ? 'success' : summary.pill.tone === 'danger' ? 'danger' : summary.pill.tone === 'running' ? 'running' : 'neutral';
     if (s.loadError) { shell.status = null; return; }
-    shell.status = { text: pill.main, detail: pill.detail || undefined, tone, icon: statusIcon, note: s.conn !== 'live' && s.conn !== 'norun' && !s.loadError ? 'Reconnecting' : undefined };
+    shell.status = { text: said ? said.text : pill.main, detail: said ? undefined : pill.detail || undefined, tone, icon: statusIcon, note: s.conn !== 'live' && s.conn !== 'norun' && !s.loadError ? 'Reconnecting' : undefined };
   });
 </script>
 
@@ -302,6 +313,7 @@
 
 <Toolbar label="Project" crumbs={[{ label: 'Projects', href: '#/' }, { label: named.name, title: `${named.name} (take ${take}, profile ${profile})`, testid: 'project-name' }]}>
   {#snippet tail()}{#if named.untitled && row && !onBoard}<span class="untitled" title="Rushes names the project after the video's title once it has one">Untitled</span>{/if}<RunSwitcher {profile} {runs} />{/snippet}
+  {#snippet badge()}{#if !s.loadError}<span class="status-pill {summary.pill.tone}" role="status"><Icon name={statusIcon} size={13} />{pill.main}</span>{/if}{/snippet}
   {#snippet centre()}
     <div class="seg tabs" role="tablist" aria-label="Views of this project">
       {#if app.caps.storyboard}<button role="tab" data-command="view.storyboard" title="Storyboard (4)" aria-selected={onBoard} onclick={() => app.go({ view: 'storyboard' })}>Storyboard</button>{/if}
@@ -311,7 +323,6 @@
     </div>
   {/snippet}
   {#snippet trailing()}
-    {#if !s.loadError}<span class="status-pill {summary.pill.tone}" role="status"><Icon name={statusIcon} size={13} />{pill.main}</span>{/if}
     <!-- the open view's own actions (Review: sign-off and Apply) come first; they hold the toolbar's one primary -->
     {#if onRun && live}<!-- controls next to the preview -->{:else if viewHasActions}{#if viewActions}{@render viewActions()}{/if}
     {:else if live && !paused && !s.loadError}<button class="btn bar-action" disabled={busy} onclick={() => canPause ? control('pause') : cancelRun()}><Icon name={canPause ? 'pause' : 'stop'} />{canPause ? 'Pause' : 'Cancel'}</button>
@@ -324,6 +335,7 @@
       <button class="btn icon ghost" bind:this={moreButton} aria-label="More: cancel run, output folder, shortcuts" aria-haspopup="menu" aria-expanded={moreOpen} onclick={openMore}><Icon name="more" /></button>
       {#if moreOpen}
         <div class="menu popover" bind:this={menu} role="menu" tabindex="-1" onkeydown={menuKey}>
+          <p class="whole">{named.name}</p>
           <div class="mode-row"><ModeChip liveMode={modeLive ? runMode : null} inline /></div>
           {#if app.route.view === 'review'}
             <button role="menuitem" data-command="review.undo" disabled={!s.canUndoAny} onclick={() => void s.undoAny()}>Undo<span class="kbd">{undoKeys}</span></button>
@@ -385,7 +397,7 @@
 
 <nav class="phone-bar" aria-label="Project controls">
   <div class="phone-tabs" role="tablist" aria-label="Take views">
-    {#if app.caps.storyboard}<button role="tab" aria-selected={onBoard} aria-current={onBoard ? 'page' : undefined} onclick={() => app.go({ view: 'storyboard' })}><Icon name="grid" />Storyboard</button>{/if}
+    {#if app.caps.storyboard}<button role="tab" aria-selected={onBoard} aria-current={onBoard ? 'page' : undefined} class:attention={awaitsBoard} aria-label={awaitsBoard ? 'Storyboard, waiting for you' : undefined} onclick={() => app.go({ view: 'storyboard' })}><Icon name="grid" />Storyboard</button>{/if}
     <button role="tab" aria-selected={onRun} aria-current={onRun ? 'page' : undefined} onclick={() => app.go({ view: 'run' })}><Icon name="gauge" />Run</button>
     <button role="tab" aria-selected={app.route.view === 'review'} aria-current={app.route.view === 'review' ? 'page' : undefined} class:attention={awaitsReview} aria-label={awaitsReview ? 'Review, waiting for your sign-off' : undefined} onclick={() => app.go({ view: 'review' })}><Icon name="eye" />Review</button>
     <button role="tab" aria-selected={app.route.view === 'outputs'} aria-current={app.route.view === 'outputs' ? 'page' : undefined} onclick={() => app.go({ view: 'outputs' })}><Icon name="film" />Outputs</button>
@@ -395,9 +407,10 @@
   {:else if answerFirst}
     <button class="btn primary primary-control" aria-haspopup="dialog" onclick={openSheet}>Answer</button>
   {:else if summary.needsYou && !readOnly}
+    <!-- the storyboard's own tab carries the mark: a second item with its name would say it twice (#236) -->
     {#if summary.needsYou.next === 'sign'}<button class="btn primary primary-control" disabled={busy} onclick={phoneAction}><Icon name="check" />Sign off</button>
-    {:else if summary.needsYou.next === 'build'}<button class="btn primary primary-control" disabled={busy} onclick={phoneAction}><Icon name="play" />Build</button>
-    {:else}<button class="btn primary primary-control" onclick={() => app.go({ view: 'storyboard' })}><Icon name="grid" />Storyboard</button>{/if}
+    {:else if summary.needsYou.next === 'build'}<button class="btn primary primary-control" disabled={busy} onclick={() => startRun()}><Icon name="play" />Make the video</button>
+    {:else if summary.needsYou.next === 'board' && !app.caps.storyboard}<button class="btn primary primary-control" onclick={() => app.go({ view: 'storyboard' })}><Icon name="grid" />Storyboard</button>{/if}
   {:else if live && !paused && !s.loadError}<button class="btn" disabled={busy} onclick={() => canPause ? control('pause') : cancelRun()}><Icon name={canPause ? 'pause' : 'stop'} />{canPause ? 'Pause' : 'Cancel'}</button>
   {:else if summary.kind === 'paused'}<button class="btn primary primary-control" disabled={busy} onclick={() => control('resume')}><Icon name="play" />Resume</button>
   {:else if summary.failure?.checks && app.route.view !== 'run'}<button class="btn primary primary-control" onclick={() => app.go({ view: 'run' })}><Icon name="octagon" />Checks</button>
@@ -435,7 +448,8 @@
   .menu button:disabled { opacity: 0.45; }
   .menu button .kbd { margin-left: auto; }
   .mode-row { margin-bottom: var(--s-2); padding-bottom: var(--s-2); border-bottom: 1px solid var(--c-line); }
-  .menu .phone-profile { display: none; }
+  .menu .phone-profile, .whole { display: none; }
+  .whole { margin-bottom: var(--s-2); padding: var(--s-3) var(--s-4) var(--s-4); border-bottom: 1px solid var(--c-line); font-weight: 600; overflow-wrap: anywhere; }
   .body { flex: 1; min-height: 0; display: flex; }
   .view { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; padding: var(--s-6); }
   /* Review fills the pane: its own panes meet the toolbar and the inspector along hairlines */
@@ -470,8 +484,9 @@
   }
   @media (max-width: 600px) {
     .menu .phone-profile { display: flex; }
+    .whole { display: block; } /* the toolbar shows two lines of it */
     .menu .agent-toggle, .insp-toggle, .bar-action, :global(.crumb .sw .cur) { display: none; }
-    .status-pill { display: inline-flex; }
+    .status-pill { display: inline-flex; max-width: 100%; height: auto; min-height: var(--h-xs); white-space: normal; }
     .body { padding-bottom: calc(88px + env(safe-area-inset-bottom)); overflow-x: hidden; }
     .view { min-height: 0; }
 

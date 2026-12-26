@@ -30,7 +30,7 @@ test('a failed check explains the problem and sends the named repair', async ({ 
   await page.getByRole('alertdialog').getByRole('button', { name: 'Run again' }).click();
   await expect(page.locator('.status-strip').getByRole('alert')).toHaveCount(0); // the run before this one failed too
   // #684: two checks failed, and the card says so
-  await expect(page.getByRole('status').filter({ hasText: /Failed.*2 checks/ })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole('status').filter({ hasText: /^2 checks failed|but 2 checks failed$/ })).toBeVisible({ timeout: 30_000 });
   await expect(page.getByRole('alert')).toContainText('2 checks failed');
   await page.locator('.status-strip').getByRole('button', { name: 'Details' }).click();
   const groups = page.getByRole('list', { name: 'Failed checks by fix' }).getByRole('listitem');
@@ -73,6 +73,8 @@ for (const width of [390, 1440]) {
     const fix = 'check edits.json keep/cut for that sentence, or raise cut.pre_roll';
     const title = 'Rushes could not finish the cut';
     const detail = "A cut at 3:01 would land inside the word 'effectively.'";
+    // the test before this one can leave a run going on the shared server
+    await page.route('**/api/runs', (r) => r.fulfill({ json: { rushes_json: 1, command: 'serve runs', ok: true, data: [], error: null, warnings: [] } }));
     await page.routeWebSocket(/\/api\/events\//, (socket) => {
       const events = [
         { type: 'run_start', stage: null, stages: ['ingest', 'cut', 'scan', 'render'], take: 'sample-take', profile: 'talking-head', outdir: '.' },
@@ -102,6 +104,8 @@ for (const width of [390, 1440]) {
     await expect(retry).toBeFocused();
     await page.keyboard.press('Tab');
     await expect(strip.getByRole('button', { name: 'Copy report' })).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(strip.getByRole('link', { name: 'Open an issue' })).toBeFocused();
     await page.keyboard.press('Tab');
     await expect(strip.locator('summary')).toBeFocused();
     await page.keyboard.press('Enter');

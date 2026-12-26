@@ -12,6 +12,7 @@
   import { DOCS_URL, FIRST_VIDEO_URL, HOME_FILTERS, fmtBytes, homeLayout, inFilter, profileName, projectState, stateTone, type HomeFilter, type HomeLayout, type ProjectState } from '../lib/home';
   import { expiresText, projectName, tabTitle, visibleTakes, type ProjectName } from '../lib/projects';
   import { deleteProjects, hideTake, restoreProjects, type DeleteItem, type DeleteTarget } from '../lib/projectActions';
+  import { openBoard } from '../lib/openBoard';
   import { projectFromFiles } from '../lib/dropped';
   import { fmtTime } from '../lib/runModel';
   import { takeSources } from '../lib/sources';
@@ -34,7 +35,7 @@
     try {
       takes = await app.client.takes(); failed = false;
       for (const t of takes) { const r = leadRun(t.runs, times[t.take]); if (r?.running) app.client.status(t.take, r.profile).then((s) => (live[t.take] = s)).catch(() => undefined); }
-    } catch (e) { failed = e instanceof ApiError && e.status !== 0 ? 'error' : 'away'; if (takes) app.error(e, 'Could not list the projects'); }
+    } catch (e) { failed = e instanceof ApiError && e.status !== 0 ? 'error' : 'away'; if (takes && failed === 'error') app.error(e, 'Could not list the projects'); } // not reachable is said above every page
   }
   const recall = readPref;
   const keep = writePref;
@@ -106,8 +107,8 @@
   function act(r: Row) {
     const { t, state, profile } = r;
     if (state.action.id === 'add' || state.action.id === 'start') return app.caps.new_take ? app.go({ view: 'new', take: t.take }) : undefined;
-    if (state.action.id === 'storyboard') return app.go({ view: 'storyboard', take: t.take, profile });
-    if (state.action.id === 'watch') return app.go({ view: 'run', take: t.take, profile });
+    if (state.action.id === 'storyboard') return void openBoard(t.take, profile, r.run?.storyboard === false);
+    if (state.action.id === 'watch' || state.action.id === 'checks') return app.go({ view: 'run', take: t.take, profile });
     // a finished project opens where its video plays and can be changed; the files are one tab further
     if (state.action.id === 'review' || state.action.id === 'open') return app.go({ view: 'review', take: t.take, profile });
     return void start(t.take, profile);
@@ -304,6 +305,9 @@
   /* large text: a card's name and dates wrap instead of being cut */
   .card .body { container-type: inline-size; }
   @container (max-width: 14em) { .head { flex-wrap: wrap; } h2, .meta { overflow-wrap: anywhere; white-space: normal; } }
+  /* what a project waits for is a sentence: under the name, which keeps its room */
+  .card[data-state='waiting'] .head { flex-wrap: wrap; row-gap: 0; }
+  .card[data-state='waiting'] .state { flex-basis: 100%; margin-left: 0; }
   .untitled { flex: none; color: var(--c-faint); font-size: var(--fs-sm); font-style: italic; }
   .meta { overflow: hidden; color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); text-overflow: ellipsis; white-space: nowrap; }
   .take-id { font-family: 'JetBrains Mono Variable', monospace; }
@@ -331,7 +335,7 @@
   .row .body { flex: 1; }
   .row .actions { flex: none; opacity: 0; }
   .row:hover .actions, .row:focus-within .actions { opacity: 1; }
-  .row .state { width: 132px; margin-left: 0; }
+  .row .state { width: 188px; margin-left: 0; }
   .row .bar { position: absolute; left: calc(80px + var(--s-4) + var(--s-5)); right: var(--s-4); bottom: 4px; margin: 0; }
 
   .pick { position: absolute; z-index: 2; top: var(--s-6); left: var(--s-6); display: grid; place-items: center; width: var(--h-sm); height: var(--h-sm); border-radius: var(--r-sm); background: var(--c-media-scrim); }

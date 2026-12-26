@@ -1,0 +1,1 @@
+When Rushes does not answer, every page says so and goes on by itself once it is back, instead of claiming that a project was not started or that something is missing. While it takes its time to start, the page says that too.

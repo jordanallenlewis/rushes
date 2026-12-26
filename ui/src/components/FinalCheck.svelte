@@ -1,6 +1,6 @@
 <script lang="ts">
-  // The final check in the inspector (#132): one line that says whether the video is there and how many checks need
-  // a look, then one short row per check with a plain name. A row opens on tap to the server's sentence, the numbers
+  // The final check in the inspector (#132): one line that says whether the video is there and how many checks
+  // failed (the words of the headline, verdict.ts), then one short row per check with a plain name. A row opens on tap to the server's sentence, the numbers
   // and the frame it is about; the finished video stays one tap away.
   import { checkName, type Failure } from '../lib/runState';
   import { seek } from '../lib/seek.svelte';
@@ -9,9 +9,6 @@
   let { failure, master = false, onwatch }: { failure: Failure; master?: boolean; onwatch?: () => void } = $props();
 
   const byId = $derived(new Map((failure.checks ?? []).map((check) => [check.id, check])));
-  const failed = $derived(failure.gates.filter((gate) => gate.kind === 'failed').length);
-  const need = $derived(`${failed} ${failed === 1 ? 'check needs' : 'checks need'} a look`);
-  const summary = $derived(master ? `The video is ready, ${need}` : need.charAt(0).toUpperCase() + need.slice(1));
   const plain = (name: string) => { const text = checkName(name); return text.charAt(0).toUpperCase() + text.slice(1); };
   const num = (v: number | number[]) => (Array.isArray(v) ? v.map(fmt).join('–') : fmt(v));
   function fmt(v: number): string { return Number.isInteger(v) ? String(v) : String(Number(v.toPrecision(3))); }
@@ -24,7 +21,7 @@
 
 <section class="panel final" aria-label="Final check">
   <h2>Final check</h2>
-  {#if failed}<p class="summary">{summary}</p>{/if}
+  {#if failure.verdict}<p class="summary">{failure.verdict.text}</p>{/if}
   {#if master && onwatch}<button class="btn sm watch" onclick={onwatch}><Icon name="play" size={14} />Watch the video</button>{/if}
   <ul>
     {#each failure.gates as gate (gate.name)}

@@ -2,7 +2,7 @@
   // The run folders of this take (one per profile): which one is shown, which is running, when each last ran (#16).
   import { profileName } from '../lib/home';
   import { app } from '../lib/app.svelte';
-  import { ago, runStatusText } from '../lib/runs';
+  import { ago, runDot, runStatusText } from '../lib/runs';
   import type { TakeRuns } from '../lib/takeRuns.svelte';
   import Icon from './Icon.svelte';
 
@@ -30,7 +30,7 @@
 
 <div class="sw" bind:this={root}>
   <button class="cur" aria-haspopup="listbox" aria-expanded={open} aria-label="Run: {profileName(profile)}{cur ? `, ${runStatusText(cur)}` : ''}. Choose another run of this project" onclick={() => (open = !open)}>
-    <i class="dot {cur?.running ? 'live' : (cur?.status === 'failed' ? 'warning' : (cur?.status ?? 'none'))}"></i>
+    <i class="dot {runDot(cur)}"></i>
     <span class="p" title={profile}>{profileName(profile)}</span>
     {#if runs.rows.length > 1}<span class="n num">{runs.rows.length} runs</span>{/if}
     <Icon name="down" size={14} />
@@ -42,7 +42,7 @@
       {/if}
       {#each runs.ordered as r (r.profile)}
         <button role="option" aria-selected={r.profile === profile} class:on={r.profile === profile} onclick={() => pick(r.profile)}>
-          <i class="dot {r.running ? 'live' : r.status === 'failed' ? 'warning' : r.status}"></i>
+          <i class="dot {runDot(r)}"></i>
           <span class="txt">
             <b>{r.name && r.name_source !== 'take' ? r.name : profileName(r.profile)}</b>
             <small>{#if r.name && r.name_source !== 'take'}{profileName(r.profile)}{' · '}{/if}{runStatusText(r)}{#if runs.times[r.profile]}{` · ${ago(runs.times[r.profile])}`}{/if}{#if r.master}{' · master'}{/if}</small>
@@ -65,6 +65,7 @@
   .cur .n { color: var(--c-muted); }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--c-faint); flex: none; }
   .dot.live { background: var(--c-text); box-shadow: 0 0 0 3px var(--c-hover); }
+  .dot.ask { background: var(--c-text); }
   .dot.done { background: var(--c-success); }
   .dot.warning, .dot.partial { background: transparent; box-shadow: inset 0 0 0 2px var(--c-warning); }
   .pop { position: absolute; top: calc(100% + 6px); left: 0; z-index: 30; min-width: 320px; padding: 6px; display: grid; gap: 2px; box-shadow: var(--e-pop); }

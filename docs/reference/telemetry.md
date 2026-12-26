@@ -57,7 +57,7 @@ is not sent.
 | `features` | Which parts of Rushes do finished videos use? | up to 19 of: `moves`, `dissolves`, `broll`, `cards`, `graphics`, `chapter_strip`, `layout`, `camoverlay`, `music`, `ambience`, `sfx`, `captions`, `picture`, `intro`, `outro`, `chapters`, `thumbnails`, `shorts`, `titles` |
 | `generators` | Which generators made pictures or clips for the video? `own` is one of your own; its name is not sent. | up to 8 of: `local:diffusers`, `api:openai-compatible`, `local:earshot`, `local:lumen`, `local:flux2-klein`, `cli:codex`, `local:wangp`, `own` |
 | `failed_step` | Which step fails most often? | `none`, `ingest`, `analyze`, `transcribe`, `retakes`, `plan`, `cut`, `scan`, `picture`, `broll`, `cards`, `layout`, `audio`, `moves`, `matte`, `skin`, `bokeh`, `camoverlay`, `graphics`, `chapterstrip`, `scenes`, `spokentype`, `captions`, `sfx`, `render`, `qa`, `package`, `thumbnails`, `shorts`, `other` |
-| `error` | What kind of failure was it? Only the kind of error, never its message. | `none`, `bad_input`, `engine_unavailable`, `gate_failed`, `internal`, `interrupted`, `licence_blocked`, `locked`, `missing_tool`, `profile_invalid`, `publish_refused`, `stage_failed`, `usage` |
+| `error` | What kind of failure was it? Only the kind of error, never its message. | `none`, `bad_input`, `engine_unavailable`, `gate_failed`, `internal`, `interrupted`, `licence_blocked`, `locked`, `missing_tool`, `needs_answer`, `profile_invalid`, `publish_refused`, `stage_failed`, `usage` |
 
 Drafts and `rushes eval` are not reported. When a run repeated steps after the final check, the two totals are left
 empty, because the plan was not about those.

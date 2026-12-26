@@ -553,3 +553,16 @@ it('says two decisions that read the same once, with both inside', async () => {
   expect(screen.getAllByTestId('agent-decision')).toHaveLength(2);
   expect(screen.queryByRole('button', { name: 'Reject all' })).toBeNull();
 });
+
+it('says what is true of a run that waited: approve, sign, or that the video can be made', async () => {
+  const s = new Session('take', 'profile');
+  vi.spyOn(s, 'loadFeedback').mockResolvedValue();
+  const need = (more: object) => ({ kind: 'needs-you', needsYou: { title: 'All signed', covers: 'The video can be made now.', group: null, steps: [], ...more } }) as unknown as RunSummary;
+  const panel = render(AgentPanel, { s, summary: need({ next: 'board', board: 'open' }) });
+  expect(await screen.findByTestId('agent-now')).toHaveTextContent('Approve the storyboard to continue.');
+  await panel.rerender({ s, summary: need({ next: 'sign', group: 'look' }) });
+  expect(screen.getByTestId('agent-now')).toHaveTextContent('Sign off the look to continue.');
+  await panel.rerender({ s, summary: need({ next: 'build' }) });
+  expect(screen.getByTestId('agent-now')).toHaveTextContent('All signed');
+  expect(screen.getByTestId('agent-now')).not.toHaveTextContent(/Approve|Sign off/);
+});

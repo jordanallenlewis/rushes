@@ -24,6 +24,7 @@ ERROR_KINDS: frozenset[str] = frozenset(
         "missing_tool",
         "stage_failed",
         "gate_failed",
+        "needs_answer",
         "engine_unavailable",
         "licence_blocked",
         "publish_refused",
@@ -47,6 +48,7 @@ EXIT: dict[str, int] = {
     "outdated": 3,
     "publish_refused": 4,
     "locked": 5,
+    "needs_answer": 6,
     "missing_tool": 127,
     "interrupted": 130,
 }
@@ -234,13 +236,14 @@ _KIND_MEANING = {
     "profile_invalid": "a profile key or value is wrong (the message names it, with a did-you-mean)",
     "missing_tool": "an external program is not installed (ffmpeg, Node for HyperFrames ...)",
     "stage_failed": "a stage could not finish",
-    "gate_failed": "a quality gate failed; nothing is derived from the master. With `waits_for` in `data` nothing failed: a person signs off, or approves the storyboard",
+    "gate_failed": "a quality gate failed; nothing is derived from the master. With `waits_for` in `data` nothing failed: a person signs off",
     "engine_unavailable": "no backend of the chosen engine can run here",
     "licence_blocked": "an engine's licence needs `plugins.allow`",
     "publish_refused": "publishing was refused (public without `--confirm-public`, qa not passed ...)",
     "locked": "another run holds the take's lock",
     "internal": "a bug: please report it",
     "interrupted": "stopped by Ctrl-C",
+    "needs_answer": "nothing failed: the run waits for a person to approve the storyboard (a render held for a sign-off is `gate_failed`)",
 }
 
 

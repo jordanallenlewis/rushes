@@ -1,5 +1,6 @@
 <script lang="ts">
   // The AI services as rows, for the first run and the settings page. "No AI" is a row like the others.
+  import { whenBack } from '../lib/whenBack.svelte';
   import { onMount, tick } from 'svelte';
   import { app } from '../lib/app.svelte';
   import { shell } from '../lib/shell.svelte';
@@ -29,6 +30,7 @@
     try { data = await app.client.aiServices(profile); failed = false; results = {}; } catch (e) { failed = true; app.error(e, 'Could not list the AI services'); } finally { loading = false; }
   }
   onMount(() => { void load(); });
+  whenBack(() => { if (failed) void load(); });
 
   let signing = $state<string | null>(null);
   async function signin(r: ServiceRow, device = false) {

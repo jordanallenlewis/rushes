@@ -1,0 +1,1 @@
+When one step of a run fails while the final video waits for your sign-off, the project list, the run and the notices all name the step that failed, whichever of the two came first. In the details of a run, a step that waits for you is not marked as failed.

@@ -1,6 +1,7 @@
 <script lang="ts">
   // The anonymous usage reports: what is sent, the exact text, the switch and the random id. One block in the settings,
   // where the switch acts at once, and one step of the first setup (`setup`), where Continue saves it.
+  import { whenBack } from '../lib/whenBack.svelte';
   import { onMount } from 'svelte';
   import { app } from '../lib/app.svelte';
   import { reportsLine, reportsOn } from '../lib/reports';
@@ -12,9 +13,11 @@
   let busy = $state(false);
   const line = $derived(now && !setup ? reportsLine(now) : '');
 
-  onMount(() => {
+  function read() {
     app.client.telemetry().then((s) => { now = s; if (!setup) on = reportsOn(s); }).catch((e) => app.error(e, 'Could not read the choice about usage reports'));
-  });
+  }
+  onMount(read);
+  whenBack(() => { if (!now) read(); });
   async function change(body: { enabled?: boolean; seen?: boolean; reset?: boolean }, failed: string) {
     if (busy) return;
     busy = true;

@@ -47,6 +47,28 @@ describe('background tasks', () => {
   const run = (over: Partial<Run>): Run => ({ run_id: 'run-1', state: 'running', take: 'kitchen', profile: 'talking-head', started: 900, ended: null, events_run: 'r1', last_event: null, ...over });
   const now = 1000;
 
+  it('says how a run ended: what it waits for, what the check said, or that it stopped', () => {
+    const over = (state: Run['state'], error: object, data: object = {}) => taskRows([run({ state, ended: 990, envelope: { error, data } as never })], takes, {}, {}, now).finished[0];
+    expect(over('waiting', { kind: 'needs_answer', message: 'x' })).toMatchObject({ phase: 'Waiting for your storyboard', waits: 'storyboard' });
+    expect(over('waiting', { kind: 'gate_failed', message: 'review.signoff is on' })).toMatchObject({ phase: 'Waiting for you', waits: 'signoff' });
+    expect(over('failed', { kind: 'gate_failed', stage: 'qa', message: 'x' }, { failed_checks: [{}] })).toMatchObject({ phase: '1 check failed', waits: null });
+    expect(over('failed', { kind: 'stage_failed', message: 'x' })).toMatchObject({ phase: 'Stopped', waits: null });
+    expect(over('failed', { kind: 'gate_failed', stage: 'audio', message: 'x' }, { failed_checks: [{}], master: '/x/master.mp4' })).toMatchObject({ phase: 'Stopped' });
+    expect(over('failed', { kind: 'gate_failed', stage: 'qa', message: 'QA failed storyboard_match' }, { failed_checks: [{}] })).toMatchObject({ phase: '1 check failed', waits: null });
+  });
+
+  it('a run that waited waits no more once it was approved or signed', () => {
+    const now_ = (ready: 'storyboard' | 'signoff' | undefined, status = 'done', waits_for?: string) => taskRows([run({ state: 'waiting', ended: 990, envelope: { error: { kind: 'needs_answer', message: 'x' }, data: {} } as never })], [{ ...takes[0], runs: [{ ...takes[0].runs[0], running: null, status, ready, waits_for }] }] as never, {}, {}, now).finished[0];
+    expect(now_('storyboard')).toMatchObject({ phase: 'Storyboard approved', waits: null });
+    expect(now_('signoff')).toMatchObject({ phase: 'All signed', waits: null });
+    // a draft or a run from the command line went on since
+    expect(now_(undefined)).toMatchObject({ phase: 'Finished', waits: null });
+    expect(now_(undefined, 'partial')).toMatchObject({ phase: 'Part done', waits: null });
+    expect(now_(undefined, 'waiting')).toMatchObject({ phase: 'Waiting for your storyboard', waits: 'storyboard' });
+    // the next run was held for something else
+    expect(now_(undefined, 'waiting', 'signoff')).toMatchObject({ phase: 'Waiting for you', waits: 'signoff' });
+  });
+
   it('lists a run that is going with its phase, how far it is and its times', () => {
     const view = fold([
       started(),

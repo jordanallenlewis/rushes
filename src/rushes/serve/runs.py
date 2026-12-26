@@ -24,7 +24,7 @@ from typing import Any, Iterator
 
 from .. import procs
 from ..cache import INHERITED_LOCK_ENV, RunLock
-from ..contract import RushesError
+from ..contract import EXIT, RushesError
 from ..events import TERMINAL
 from ..lease import STUDIO_ENV
 from .left import TimeLeft
@@ -109,6 +109,17 @@ class Run:
             return ""
         os.lseek(fd, at, os.SEEK_SET)
         return os.read(fd, n).decode(errors="replace")
+
+
+def waits(rc: int | None, env: dict | None) -> bool:
+    """Whether a run that ended is waiting for a person: the exit status for it, or the step it ended at was held (a
+    sign-off). Such a run did not fail."""
+    if rc == EXIT["needs_answer"]:
+        return True
+    env = env if isinstance(env, dict) else {}
+    error = env.get("error") or {}
+    held = ((env.get("data") or {}).get("stages") or {}).get(error.get("stage")) == "held"
+    return held and error.get("kind") == "gate_failed"  # another kind: the storyboard could not be made or read
 
 
 def _locked(outdir: Path) -> RushesError | None:
@@ -379,7 +390,9 @@ class Runs:
             run.envelope = None
         with run.lock:
             run.exit_code, run.ended = rc, time.time()
-            run.state = "cancelled" if run.cancelled else ("done" if rc == 0 else "failed")
+            run.state = (
+                "cancelled" if run.cancelled else "done" if rc == 0 else "waiting" if waits(rc, run.envelope) else "failed"
+            )
             run.done.set()
 
     def _signal(self, run: Run, sig: int) -> None:

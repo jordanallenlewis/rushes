@@ -1,0 +1,1 @@
+A run that waits for its storyboard is no longer shown as failed: the project list and the run say "Waiting for your storyboard", with a button that makes or opens it, the tasks and the notices ask for it too, and `rushes run` ends with exit code 6 (`needs_answer`).

@@ -11,13 +11,13 @@ const check = (id: string, sentence: string, extra: Partial<FailedCheck> = {}): 
 });
 
 // #132: a failed final check is a one-line summary, then one short row per check; the details open on tap.
-function failure(checks: FailedCheck[]) {
+function failure(checks: FailedCheck[], master = true) {
   const run = emptyRun();
   run.ended = true;
   run.ok = false;
   run.failed = 'qa';
   run.endError = { kind: 'gate_failed', message: 'gates failed: ' + checks.map((c) => c.id).join(', '), fix: '', failed_checks: checks };
-  return summarize({ r: run, active: false, paused: false, lastSecs: {}, now: 0, signoff: null, stopped: null }).failure!;
+  return summarize({ r: run, active: false, paused: false, lastSecs: {}, now: 0, signoff: null, stopped: null, master }).failure!;
 }
 
 const five = [
@@ -31,14 +31,14 @@ const five = [
 describe('FinalCheck', () => {
   afterEach(cleanup);
 
-  it('says in one line that the video is ready and how many checks need a look', () => {
+  it('says in one line that the video is made and how many checks failed', () => {
     render(FinalCheck, { failure: failure(five), master: true, onwatch: vi.fn() });
-    expect(screen.getByText('The video is ready, 5 checks need a look')).toBeVisible();
+    expect(screen.getByText('The video is made, but 5 checks failed')).toBeVisible();
   });
 
-  it('says only how many need a look when there is no video', () => {
-    render(FinalCheck, { failure: failure(five.slice(0, 1)), master: false, onwatch: vi.fn() });
-    expect(screen.getByText('1 check needs a look')).toBeVisible();
+  it('says that there is nothing to watch when there is no video', () => {
+    render(FinalCheck, { failure: failure(five.slice(0, 1), false), master: false, onwatch: vi.fn() });
+    expect(screen.getByText('1 check failed and there is no video to watch')).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Watch the video' })).toBeNull();
   });
 

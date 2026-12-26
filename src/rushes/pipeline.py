@@ -1116,11 +1116,16 @@ def mark(ctx: Ctx, name: str, status: str, **info: Any) -> None:
             "before",
             "asked_key",
             "without_model",
+            "since",
+            "board",
         ):
             s.pop(attr, None)
+        if status == "held":  # when this build began: what failed in it counts for more than the wait (project_desk)
+            info["since"] = ctx._shared.get("began") or now()
         if status == "done":
             for attr in ("error", "kind", "fix"):
                 s.pop(attr, None)
+            _board_stale(ctx, st["stages"], name)
             if name in REGISTRY:
                 s["edits"] = edits_asked(ctx, REGISTRY[name])
         before = s.get("key")
@@ -1134,6 +1139,34 @@ def mark(ctx: Ctx, name: str, status: str, **info: Any) -> None:
         st["history"] = st["history"][-500:]
         st["schema"] = STATE_SCHEMA
         write_artifact(state_path(ctx), "state", st)
+
+
+def _board_stale(ctx: Ctx, records: dict, made: str) -> None:
+    """``made`` has a new result: what was made from the one before follows no approval until a run makes or reuses it
+    (``_board_seen``)."""
+    rows = {n: [r, b] if isinstance(b := r.get("before"), dict) else [r] for n, r in records.items() if n != made}
+    if not any(r.get("board") for both in rows.values() for r in both):
+        return
+    deps, reached = stage_graph(ctx.profile), {made}
+    for n in STAGE_NAMES:  # in this order every step comes after the ones it reads
+        if reached & deps.get(n, set()):
+            reached.add(n)
+            for r in rows.get(n, []):
+                if r.get("board"):
+                    r["board"] = ""  # not taken away: that would read as a record of a version that says nothing
+
+
+def _board_seen(ctx: Ctx, name: str) -> None:
+    """A step that was made or reused is the answer to the storyboard this run follows (``board``, the version of its
+    approval): the project list compares it with the one that is approved (``project_desk``)."""
+    if not (rev := getattr(ctx._shared.get("storyboard"), "follows", None)):
+        return
+    with STATE_LOCK:
+        state = load_state(ctx)
+        record = state["stages"].get(name) or {}
+        if record.get("status") == "done" and record.get("board") != rev:
+            record["board"] = rev
+            write_artifact(state_path(ctx), "state", state)
 
 
 def _edits_seen(ctx: Ctx, st: Stage) -> None:
@@ -1182,6 +1215,7 @@ def _stage_done(ctx: Ctx, st: Stage, cache: str, note: str | None = None) -> Non
     the note, as a ``stages.skip`` stage does: consumers tell "off" from "ran" without reading the profile (#77)."""
     if not stage_enabled(ctx, st):
         cache, note = "skip", f"profile: {st.name}.enabled = false"
+    _board_seen(ctx, st.name)
     report = importlib.import_module(".work_report", __package__)
     ctx.events.done(cache, note=note, nothing_to_do=report.nothing_to_do(ctx, st.name))
 
@@ -1410,7 +1444,13 @@ def _storyboard_gate(ctx: Ctx, name: str) -> bool:
         before = old if old.get("status") == "done" else old.get("before")
         mark(ctx, name, "held", error=err.message, kind=err.kind, fix=err.fix, before=before)
         log(f"{name}: held: {err.message}")
-        ctx.events.held("storyboard", err.message, err.fix)
+        if err.kind == "needs_answer":
+            ctx.events.held("storyboard", err.message, err.fix)
+        else:  # the storyboard could not be made or read: a fault, and no person is asked
+            said = failure_fields(name, err.envelope_kind, err)
+            if err.kind != "internal":
+                said["detail"] = err.message
+            ctx.events.error(err.kind, err.message, err.fix, **said)
         return False
     _unhold(ctx, name)
     return True
@@ -2109,7 +2149,7 @@ def _run(
             now_names = sorted(light, key=names.index)
     workfiles = importlib.import_module(".workfiles", __package__)
     workfiles.before_run(ctx)  # what stopped and older runs left; the caller holds the folder's lock
-    ctx.failed = None
+    ctx.failed, ctx._shared["began"] = None, now()
     ctx.model_notices.clear()  # run-scoped: notices told, failed auto-fetches, what transcribe's aligner found
     ctx._shared.pop("cancelled", None)  # a Ctx reused for another run (serve) starts uncancelled
     ctx._shared.pop("cancel_hooks", None)

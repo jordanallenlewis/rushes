@@ -70,12 +70,13 @@ After a failed check, `status` reports `qa_inputs_changed` when a comparison is 
 |---|---|---|
 | `bad_input` | 2 | an input file, manifest or downloaded file failed validation |
 | `engine_unavailable` | 1 | no backend of the chosen engine can run here |
-| `gate_failed` | 1 | a quality gate failed; nothing is derived from the master. With `waits_for` in `data` nothing failed: a person signs off, or approves the storyboard |
+| `gate_failed` | 1 | a quality gate failed; nothing is derived from the master. With `waits_for` in `data` nothing failed: a person signs off |
 | `internal` | 1 | a bug: please report it |
 | `interrupted` | 130 | stopped by Ctrl-C |
 | `licence_blocked` | 1 | an engine's licence needs `plugins.allow` |
 | `locked` | 5 | another run holds the take's lock |
 | `missing_tool` | 127 | an external program is not installed (ffmpeg, Node for HyperFrames ...) |
+| `needs_answer` | 6 | nothing failed: the run waits for a person to approve the storyboard (a render held for a sign-off is `gate_failed`) |
 | `profile_invalid` | 2 | a profile key or value is wrong (the message names it, with a did-you-mean) |
 | `publish_refused` | 4 | publishing was refused (public without `--confirm-public`, qa not passed ...) |
 | `stage_failed` | 1 | a stage could not finish |

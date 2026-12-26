@@ -58,7 +58,7 @@
   {:else if source && app.caps.source_media}
     <video muted playsinline preload="metadata" aria-label="Source recording" src={app.client.source(s.take, source.file) + '#t=0.1'}></video>
   {:else}
-    <p>{s.active ? 'Getting your files ready' : s.run.ended ? 'No preview available' : 'Nothing running'}</p>
+    <p>{s.active ? 'Getting your files ready' : s.run.ended ? 'No preview available' : s.heard === false ? '' : 'Nothing running'}</p>
   {/if}
 </figure>
 

@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { RunView } from '../lib/runModel';
+  import { stageStatus } from '../lib/runState';
   import { stepName } from '../lib/stepNames';
   import Icon from './Icon.svelte';
 
@@ -10,12 +11,13 @@
   <ol>
     {#each run.order as name, i (name)}
       {@const st = run.stages[name]}
+      {@const status = stageStatus(st)}
       {@const prev = i > 0 ? run.stages[run.order[i - 1]] : null}
-      <li class="node {st.status}" class:sel={selected === name}>
+      <li class="node {status}" class:sel={selected === name}>
         {#if i > 0}<span class="link" class:filled={prev?.status === 'done'}></span>{/if}
-        <button onclick={() => onselect(name)} aria-current={st.status === 'running' ? 'step' : undefined} aria-label="{stepName(name)}: {st.status}">
+        <button onclick={() => onselect(name)} aria-current={status === 'running' ? 'step' : undefined} aria-label="{stepName(name)}: {status}">
           <span class="dot">
-            {#if st.status === 'done'}<Icon name="check" size={12} />{:else if st.status === 'failed'}<Icon name="x" size={12} />{/if}
+            {#if status === 'done'}<Icon name="check" size={12} />{:else if status === 'failed'}<Icon name="x" size={12} />{/if}
           </span>
           <span class="nm">{stepName(name)}</span>
         </button>

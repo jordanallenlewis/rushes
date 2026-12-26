@@ -373,6 +373,7 @@ class Gate:
         self.lock = threading.Lock()
         self.preflight: Any = None  # what has to be prepared for the heavy steps once they may start
         self.left_out: list[dict] = []  # the style's pictures that are not on the storyboard this run follows
+        self.follows: str | None = None  # the version of the approval that the steps of this run follow
         self._answer: tuple[RushesError | None] | None = None
         self.closed = mode != "auto" and self._refusal(ctx) is not None  # known before anything ran
 
@@ -404,7 +405,7 @@ class Gate:
         fix = f"look at it in the studio and press Approve and build, or `rushes storyboard approve {where}`"
         if make:
             fix = f"make it in the studio, or `rushes storyboard make {where}`, then approve it"
-        return RushesError("gate_failed", message, fix=fix)
+        return RushesError("needs_answer", message, fix=fix)
 
     def _by_profile(self, ctx: Ctx) -> None:
         """``auto``: the profile approves, once everything it is checked against is there."""
@@ -444,6 +445,7 @@ class Gate:
             n = next(p["n"] for p in approved["parts"] if p["id"] == u["id"])
             ctx.events.notice("warning", f"storyboard: part {n} does not fit the recording: {u['why']}")
         pins.write(ctx.work, bind.pins_of(approved, rows, ing, beat=cuts_on_beat(ctx)))
+        self.follows = said_rev(approved)
         self._name_left_out(ctx)
         return None
 

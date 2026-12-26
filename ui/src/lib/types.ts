@@ -258,6 +258,14 @@ export interface TakeRun {
   title?: string | null;
   /** A storyboard was made (#849). */
   storyboard?: boolean;
+  /** With status `waiting`: what a person has to look at first. */
+  waits_for?: 'storyboard' | 'signoff';
+  /** What the last run stopped for and a person has approved or signed since: the video can be made. */
+  ready?: 'storyboard' | 'signoff';
+  /** With status `failed`: how many checks the finished video did not pass, when nothing else failed. */
+  checks_failed?: number;
+  /** With status `failed`: it was cancelled or cut short. */
+  interrupted?: boolean;
 }
 
 /** One project of a delete (POST /api/takes/{take}/delete, #257). */
@@ -318,7 +326,8 @@ export interface Source {
   offset?: number | null;
 }
 
-export type RunState = 'running' | 'paused' | 'done' | 'failed' | 'cancelled';
+/** `waiting`: it ended because a person has to look first (the storyboard, a sign-off); nothing failed. */
+export type RunState = 'running' | 'paused' | 'done' | 'waiting' | 'failed' | 'cancelled';
 
 export interface Run {
   run_id: string;

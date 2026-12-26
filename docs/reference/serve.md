@@ -76,7 +76,7 @@ and `contract`. The HTTP status follows the error kind:
 | 400 | `usage`, `profile_invalid` |
 | 401 / 421 / 403 | no or wrong token / foreign Host / foreign Origin |
 | 404 | not there yet (the `fix` names the command that makes it), or outside the root |
-| 409 | `locked` (a run holds the folder), `gate_failed` |
+| 409 | `locked` (a run holds the folder), `gate_failed`, `needs_answer` (a person has to look first) |
 | 501 | not in this build: pause on Windows |
 | 503 | `missing_tool` (ffmpeg, or no `xdg-open` for the open-folder endpoint) |
 | 415 | a POST without `Content-Type: application/json` |
@@ -127,7 +127,7 @@ and `contract`. The HTTP status follows the error kind:
 | `GET /api/takes/{take}/status?profile=` | `rushes status`; without `profile`, the take's running run, newest run folder, then `talking-head` |
 | `POST /api/takes/{take}/run` | `rushes run ... --events fd:N` in a subprocess (202 with `run_id`; 409 when locked) |
 | `POST /api/takes/{take}/rerun {profile, stage}` | `rushes run --force --only <stage>` |
-| `GET /api/runs`, `GET /api/runs/{id}` | the runs this server started: `running`, `paused`, `done`, `failed`, `cancelled` |
+| `GET /api/runs`, `GET /api/runs/{id}` | the runs this server started: `running`, `paused`, `done`, `waiting` (for the storyboard or a sign-off), `failed`, `cancelled` |
 | `POST /api/runs/{id}/cancel`, `/pause`, `/resume` | SIGTERM to the run's process group (SIGKILL after 5 s), SIGSTOP, SIGCONT |
 | `WS /api/events/{take}?profile=` | `work/events.ndjson`: replayed from the top, then followed |
 | `GET /api/takes/{take}/review-pack` | `rushes review-pack` |

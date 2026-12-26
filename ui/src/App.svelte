@@ -19,11 +19,14 @@
   import Styles from './views/Styles.svelte';
   import Setup from './views/Setup.svelte';
   import CommandPalette from './components/CommandPalette.svelte';
+  import EmptyState from './components/EmptyState.svelte';
+  import Icon from './components/Icon.svelte';
   import NoticeStack from './components/NoticeStack.svelte';
   import ShortcutSheet from './components/ShortcutSheet.svelte';
   import Sidebar from './components/Sidebar.svelte';
   import StatusBar from './components/StatusBar.svelte';
   import TasksPopover from './components/TasksPopover.svelte';
+  import Toolbar from './components/Toolbar.svelte';
   import WindowControls from './components/WindowControls.svelte';
 
   onMount(() => {
@@ -34,6 +37,12 @@
     nativeShell?.onCommand?.((id) => { if (performance.now() - keyed > 120) commands.run(id); });
     return () => off.forEach((f) => f());
   });
+
+  const LOST = {
+    away: { title: 'Rushes is not reachable', then: 'It goes on by itself as soon as Rushes answers.', todo: 'Start Rushes again. This page goes on by itself. Your projects are safe.' },
+    link: { title: 'This address is no longer valid', then: 'Open Rushes again from the app, or with the address it printed.', todo: 'Open Rushes again from the app, or with the address it printed. Your projects are safe.' },
+    error: { title: 'Rushes had a problem', then: 'If this stays, restart it.', todo: 'Rushes is running but could not answer. If this stays, restart it. Your projects are safe.' },
+  };
 
   // the native shell's menu bar and window background follow the registry and the theme
   let keyed = -1000;
@@ -51,8 +60,13 @@
 <div class="app">
   <Sidebar />
   <div class="col">
+    {#if app.known && app.lost}<p class="lost" role="status"><Icon name="warn" size={14} /><span><b>{LOST[app.lost].title}.</b> What you see is from before. {LOST[app.lost].then}</span></p>{/if}
     <div class="view">
-      {#if app.route.view === 'new'}
+      {#if !app.known && app.lost}
+        <!-- nothing is known of this server, so no page claims that something is missing or was not started -->
+        <Toolbar crumbs={[{ label: 'Rushes' }]} />
+        <EmptyState icon="warn" title={LOST[app.lost].title}><p>{LOST[app.lost].todo}</p><button class="btn" onclick={() => void app.connect(true)}>Try again</button></EmptyState>
+      {:else if app.route.view === 'new'}
         {#key app.route.take ?? ''}<NewProject take={app.route.take} />{/key}
       {:else if app.route.view === 'settings'}
         <Settings />
@@ -75,7 +89,7 @@
   </div>
 </div>
 
-{#if app.route.view === 'setup'}
+{#if app.route.view === 'setup' && (app.known || !app.lost)}
   {#key app.route.section}<Setup />{/key}
 {/if}
 {#if app.sheet}
@@ -97,4 +111,7 @@
   :global(html[data-material]) .app { background: transparent; }
   .col { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--c-surface); }
   .view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .lost { flex: none; display: flex; align-items: center; gap: var(--s-4); padding: var(--s-3) var(--s-5); border-bottom: 1px solid var(--c-line); background: var(--c-raised); color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); }
+  .lost :global(svg) { flex: none; color: var(--c-warning); }
+  .lost b { color: var(--c-text); font-weight: 600; }
 </style>

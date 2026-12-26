@@ -2,10 +2,11 @@
 // and the runs that ended in the last day. While the popover is open each run that is going is followed on its own
 // event stream, so the rows move as the runs do; closed, nothing is followed.
 import { app } from './app.svelte';
+import { endKind } from './happenings';
 import { projectName } from './projects';
 import { emptyRun, headline, leadStage, overallProgress, reduce, runEta, type RunView } from './runModel';
 import { PHASES, currentPhase, phaseOf, phases } from './runState';
-import type { RunRow } from './runs';
+import { runStatusText, waitText, type RunRow } from './runs';
 import { shell } from './shell.svelte';
 import type { Run, RushesEvent, Take } from './types';
 
@@ -26,6 +27,8 @@ export interface TaskRow {
   elapsed: number | null;
   left: number | null;
   ended: number | null;
+  /** It ended because a person has to look first: at what. */
+  waits?: 'storyboard' | 'signoff' | null;
 }
 
 export const taskKey = (r: { take: string; profile: string }) => `${r.take}/${r.profile}`;
@@ -42,12 +45,20 @@ function phaseText(r: Run, view: RunView | undefined, lastSecs: Record<string, n
 }
 
 const ENDED: Record<string, string> = { done: 'Finished', failed: 'Stopped', cancelled: 'Cancelled' };
+/** How it ended, and what it still waits for: once the project went on, it says how that stands. */
+function ending(r: Run, row: RunRow | undefined): Pick<TaskRow, 'phase' | 'waits'> {
+  const news = endKind(r);
+  if (news.waits && row && !row.running && row.status !== 'waiting') return { phase: runStatusText(row), waits: null };
+  if (news.waits && row?.status === 'waiting' && row.waits_for) news.waits = row.waits_for; // a later run waits for something else
+  return { phase: news.waits ? waitText(news.waits) : news.checks?.short ?? ENDED[r.state] ?? 'Ended', waits: news.waits };
+}
 
 /** The popover's rows: the runs that are going (oldest first, so a row keeps its place), then the day's finished ones. */
 export function taskRows(
   runs: Run[], takes: Take[], views: Record<string, RunView>, secs: Record<string, Record<string, number>>, now: number,
 ): { active: TaskRow[]; finished: TaskRow[] } {
-  const name = (r: Run) => projectName(r.take, takes.find((t) => t.take === r.take)?.runs.find((x) => x.profile === r.profile) as RunRow | undefined).name;
+  const row = (r: Run) => takes.find((t) => t.take === r.take)?.runs.find((x) => x.profile === r.profile) as RunRow | undefined;
+  const name = (r: Run) => projectName(r.take, row(r)).name;
   const active = runs.filter(going).map((r): TaskRow => {
     const seen = views[taskKey(r)];
     // Only this run's own stream counts: the one before it in the same folder is over.
@@ -69,7 +80,7 @@ export function taskRows(
     if (!had || (had.ended ?? 0) < r.ended) newest.set(taskKey(r), r);
   }
   const finished = [...newest.values()].sort((a, b) => (b.ended ?? 0) - (a.ended ?? 0)).slice(0, MAX_FINISHED).map((r): TaskRow => ({
-    id: r.run_id, take: r.take, profile: r.profile, name: name(r), state: r.state, phase: ENDED[r.state] ?? 'Ended',
+    id: r.run_id, take: r.take, profile: r.profile, name: name(r), state: r.state, ...ending(r, row(r)),
     progress: null, elapsed: typeof r.started === 'number' && typeof r.ended === 'number' ? Math.max(0, r.ended - r.started) : null, left: null, ended: r.ended ?? null,
   }));
   return { active, finished };

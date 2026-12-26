@@ -3,6 +3,7 @@
   // other file); the selected row is shown beside it: a video in the same transport as Review, the thumbnails as a
   // grid with Peek, the words as text you can copy. "Export…" saves; the row can be dragged out of the window.
   // A run still going shows what exists so far and keeps looking.
+  import { whenBack } from '../lib/whenBack.svelte';
   import { onMount, tick } from 'svelte';
   import { app } from '../lib/app.svelte';
   import { commands } from '../lib/commands.svelte';
@@ -31,6 +32,7 @@
   let texts = $state<Record<string, string>>({});
   let qa = $state<{ gates: [string, boolean][]; ok: boolean; skills: string[] } | null>(null);
 
+  let noPicture = $state<Record<string, boolean>>({}); // it did not come: the row shows its icon, not a broken picture
   const TEXT_LIMIT = 256 * 1024; // a text file up to this size is shown; a larger one is named
   const wanted = (f: OutputFile) => /(description\.txt|meta\.json|thumbnails\.json|captions\.srt)$/.test(f.path);
   async function read(f: OutputFile) {
@@ -61,6 +63,8 @@
       qa = null;
     }
   }
+
+  whenBack(() => { if (failed) void load(); });
 
   // ---- the list and what is selected in it
   const draftOk = $derived(!!runs.row(profile)?.draft && app.caps.draft);
@@ -269,7 +273,7 @@
       {/if}
       {#if current.id === 'out/master.mp4' && qa}<p class="gate" class:bad={!qa.ok}>{passed} of {qa.gates.length} checks passed</p>{/if}
     {:else}
-      <p class="dim">Select an output to see what it is.</p>
+      <p class="dim">{s.heard ? 'Select an output to see what it is.' : ''}</p>
     {/if}
   </div>
 {/snippet}
@@ -300,7 +304,7 @@
               {#each rows as it (it.id)}
                 <li>
                   <button class="orow" aria-current={current?.id === it.id ? 'true' : undefined} tabindex={current?.id === it.id ? 0 : -1} draggable={it.files.length > 0} ondragstart={(e) => drag(e, it)} onclick={() => show(it.id)} data-output={it.id}>
-                    <span class="pic">{#if it.thumb}<img src={thumbOf(it.thumb)} alt="" loading="lazy" />{:else}<Icon name={it.kind === 'video' ? 'film' : it.kind === 'choose' ? 'pencil' : it.kind === 'captions' || it.kind === 'words' ? 'note' : 'folder'} size={14} />{/if}</span>
+                    <span class="pic">{#if it.thumb && !noPicture[it.thumb]}<img src={thumbOf(it.thumb)} alt="" loading="lazy" onerror={() => (noPicture[it.thumb!] = true)} />{:else}<Icon name={it.kind === 'video' ? 'film' : it.kind === 'choose' ? 'pencil' : it.kind === 'captions' || it.kind === 'words' ? 'note' : 'folder'} size={14} />{/if}</span>
                     <span class="name">{it.label}</span>
                     <span class="size num">{itemSize(it)}</span>
                   </button>
@@ -359,7 +363,7 @@
       {#if current?.kind === 'choose'}
         <ShortsChooser {s} {readOnly} {onbuild} />
       {:else if !current}
-        <div class="stage empty"><p class="dim">{live ? 'The master appears here when the render writes it.' : 'No output is selected.'}</p></div>
+        <div class="stage empty"><p class="dim">{live ? 'The master appears here when the render writes it.' : s.heard ? 'No output is selected.' : 'Loading the project'}</p></div>
       {:else if current.kind === 'video' && videoUrl}
         <div class="stage">
           {#key videoUrl}

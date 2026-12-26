@@ -23,4 +23,11 @@
   {:else if bad}<BadLink {at} />
   {:else if at.includes('/')}{#key at}<StylePage id={at} />{/key}
   {:else}{#key `${at} ${hub.elsewhere}`}<BrowseStyles person={at.startsWith('@') ? at.slice(1) : ''} saved={at === 'saved' && !hub.elsewhere} />{/key}{/if}
+{:else}
+  <Toolbar crumbs={[{ label: 'Your styles', href: '#/profiles' }, { label: 'Shared styles' }]} />
+  <div class="wait skeleton" aria-busy="true"></div>
 {/if}
+
+<style>
+  .wait { height: 200px; margin: var(--s-6); border-radius: var(--r-md); }
+</style>

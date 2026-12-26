@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { needsAnswer, whyEnded } from '../lib/happenings';
   import { tick } from 'svelte';
   import { app } from '../lib/app.svelte';
   import type { Session } from '../lib/session.svelte';
@@ -87,7 +88,10 @@
       if (r.state === 'done') {
         app.toast('ok', 'Draft ready');
         ondraft?.();
-      } else app.toast('error', `The draft run ${r.state}${r.stderr_tail ? `: ${r.stderr_tail.split('\n').filter(Boolean).pop()}` : ''}`);
+      } else {
+        const board = needsAnswer(r) === 'storyboard';
+        app.toast(r.state === 'failed' ? 'error' : 'info', `No draft was made. ${whyEnded(r)}`, undefined, board ? { label: 'Open the storyboard', run: () => app.go({ view: 'storyboard', take: s.take, profile: s.profile }) } : undefined);
+      }
     } catch (e) {
       app.error(e, 'Could not start the draft');
     } finally {

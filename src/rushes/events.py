@@ -33,7 +33,7 @@ import threading
 import time
 import uuid
 from pathlib import Path
-from typing import Any, Callable, Iterable, Iterator, TextIO
+from typing import Any, Callable, Collection, Iterable, Iterator, Sequence, TextIO
 
 import jsonschema
 
@@ -231,6 +231,13 @@ def _keep_copy(live: int, stage: str, data: bytes, k: int) -> None:
         _write_at(dfd, f"{k}.jpg", data)
     finally:
         os.close(dfd)
+
+
+def ended_at(stop: str, held: Collection[str], failed: Sequence[str]) -> str:
+    """The step a build ended at, for everyone who tells of it (the run's own end, the project list): ``stop``, the first
+    one that did not finish; but a step that failed always counts for more than one of ``held``, which wait for a person,
+    whichever came first."""
+    return failed[0] if stop in held and failed else stop
 
 
 class Events:
@@ -552,7 +559,7 @@ class Events:
     def really_failed(self, stage: str | None) -> str | None:
         """``stage`` ended a run early. When it only waits for a person and another stage failed, that other one."""
         with self._lock:
-            return self._errored[0] if stage in self._held and self._errored else stage
+            return ended_at(stage, self._held, self._errored) if stage else stage
 
     def waits_for(self, stage: str | None) -> dict | None:
         """What a person has to do before ``stage`` starts (``waits_for``, and ``group`` for a sign-off), or None."""

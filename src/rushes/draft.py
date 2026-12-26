@@ -432,4 +432,5 @@ def _raise_failed(c: Ctx, name: str | None, parent: Ctx | None = None) -> None:
     kind = st.get("kind") if st.get("kind") in ERROR_KINDS else "stage_failed"
     where = "work/draft/state.json" if parent is not None else "state.json"
     stage = f"draft:{name}" if parent is not None else name
-    raise RushesError(kind, f"{name} failed: {st.get('error') or f'see {where}'}", fix=st.get("fix") or "", stage=stage)
+    said = st.get("error") or f"see {where}"
+    raise RushesError(kind, said if kind == "needs_answer" else f"{name} failed: {said}", fix=st.get("fix") or "", stage=stage)

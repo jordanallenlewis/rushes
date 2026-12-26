@@ -1,5 +1,5 @@
 // App-wide state: the API client, capabilities, the route (hash based, so serve only needs to serve "/").
-import { Client } from './api';
+import { ApiError, Client } from './api';
 import { capsSeen, drawn, rememberCaps, type LayoutCap } from './capsSeen';
 import { sentence } from './conversation';
 import type { NoticeAction, Tone } from './noticeModel';
@@ -70,6 +70,55 @@ class AppState {
   route = $state<Route>(parseHash(typeof location === 'undefined' ? '' : location.hash));
   sheet = $state(false);
 
+  /** Why the server is lost: it does not answer (`away`), it refuses this page's address (`link`, after a start with
+   * a new token), or it cannot even say what it can do (`error`). It is asked again until it does. */
+  lost = $state<false | 'away' | 'link' | 'error'>(false);
+  /** The server has said what it can do: without that a page would claim that things are missing here. */
+  known = $state(false);
+  /** Counts how often the server came back: a page reads again what it could not read (whenBack.svelte.ts). */
+  back = $state(0);
+  private asking: Promise<void> | null = null;
+  private again: ReturnType<typeof setTimeout> | null = null;
+
+  private stopAsking: AbortController | null = null;
+
+  /** Ask what the server can do; while it does not say, ask again every few seconds. One question at a time; `now`
+   * (a person pressed) drops the one that is under way and asks a new one. */
+  connect(now = false): Promise<void> {
+    if (this.asking && !now) return this.asking;
+    this.stopAsking?.abort();
+    const mine = (this.stopAsking = new AbortController());
+    const asked = this.ask(mine).finally(() => { if (this.asking === asked) this.asking = null; });
+    return (this.asking = asked);
+  }
+  private async ask(mine: AbortController): Promise<void> {
+    // a computer that fell asleep takes the question and never answers. The first start may take long, a return may not.
+    const limit = setTimeout(() => mine.abort(), this.known || this.lost ? 6000 : 20_000);
+    if (this.again) clearTimeout(this.again);
+    this.again = null;
+    try {
+      const caps = await this.client.capabilities(mine.signal);
+      if (this.stopAsking !== mine) return;
+      // the same answer after a short break is no news: a page would load again what somebody has not saved yet
+      if (!this.known || JSON.stringify(caps) !== JSON.stringify($state.snapshot(this.caps))) this.caps = caps;
+      rememberCaps(caps);
+      this.client.resumable = this.caps.upload_resume === true; // an older serve takes whole files only
+      if (this.known && this.lost) this.back++;
+      this.known = true;
+      this.lost = false;
+    } catch (e) {
+      if (this.stopAsking !== mine) return; // a newer question took its place
+      const status = e instanceof ApiError ? e.status : -1;
+      this.lost = status === 0 ? 'away' : status === 401 || status === 403 ? 'link' : 'error';
+      this.again = setTimeout(() => void this.connect(), 3000);
+    } finally { clearTimeout(limit); }
+  }
+  /** A request got no answer: one can be lost on its way, so the server is asked once more before the page says so. */
+  private reached(answered: boolean): void {
+    if (answered || this.asking || this.again || !this.known) return;
+    this.again = setTimeout(() => void this.connect(), 800);
+  }
+
   async init(): Promise<void> {
     if (typeof window !== 'undefined') {
       window.addEventListener('hashchange', () => (this.route = parseHash(location.hash)));
@@ -80,15 +129,9 @@ class AppState {
         history.replaceState(null, '', u.toString());
       }
     }
-    try {
-      this.caps = await this.client.capabilities();
-      rememberCaps(this.caps);
-      this.client.resumable = this.caps.upload_resume === true; // an older serve takes whole files only
-    } catch (e) {
-      this.error(e, 'Could not reach Rushes');
-    } finally {
-      this.capsLoaded = true;
-    }
+    this.client.onreach = (answered) => this.reached(answered);
+    await this.connect();
+    this.capsLoaded = true;
   }
 
   go(r: Partial<Route>): void {
@@ -100,6 +143,7 @@ class AppState {
     notices.post({ tone, text, fix: fix ? sentence(fix) : undefined, main: action });
   }
   error(e: unknown, what: string): void {
+    if (!this.known && e instanceof ApiError && e.status === 0) return; // the page itself says that nothing answers
     const { text, fix } = plainError(e);
     this.toast('error', `${what}: ${text}`, fix);
   }

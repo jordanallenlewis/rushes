@@ -71,8 +71,8 @@ and `review.storyboard = "ask"` holds every heavy step until the storyboard is a
 ```
 
 `waits_for` is `signoff` (`group` names the sign-off that comes next) or `storyboard`. When another stage of the same run
-did fail, `failed` names it and `waits_for` is absent. The envelope of `rushes run --json` keeps `ok: false`, the kind
-`gate_failed` and exit code 1, and has `waits_for` and `group` in `data`.
+did fail, `failed` names it and `waits_for` is absent. The envelope of `rushes run --json` keeps `ok: false` and has `waits_for`
+and `group` in `data`. Its kind is `needs_answer` (exit code 6) for the storyboard and `gate_failed` (exit code 1) for a sign-off.
 
 ## Reporting progress
 

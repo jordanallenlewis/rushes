@@ -18,6 +18,7 @@
     filter = $bindable('all'),
     agent = new Map(),
     worth = new Set(),
+    loading = false,
     picture,
     onseek,
     onvote,
@@ -31,6 +32,8 @@
     agent?: Map<string, Decided>;
     /** Ids of the decisions the agent would have you look at. */
     worth?: Set<string>;
+    /** The server has not said yet what there is. */
+    loading?: boolean;
     /** The address of a picture for a decision without words; null when there is none to show. */
     picture?: (d: Decision) => string | null;
     onseek: (d: Decision) => void;
@@ -66,7 +69,7 @@
 <section class="dl" aria-label="Decisions">
   <header>
     <h2 class="label">Decisions</h2>
-    <span class="tally num">{counts.approved} kept · {counts.rejected} rejected · {counts.open} open</span>
+    <span class="tally num">{loading ? '' : `${counts.approved} kept · ${counts.rejected} rejected · ${counts.open} open`}</span>
   </header>
   <div class="filters" role="tablist" aria-label="Which decisions to list">
     {#each FILTERS as f (f.id)}
@@ -74,7 +77,7 @@
     {/each}
   </div>
   {#if !list.length}
-    <p class="empty">No decisions yet: run at least up to the cut.</p>
+    <p class="empty">{loading ? 'Loading the project' : 'No decisions yet: run at least up to the cut.'}</p>
   {:else if !visible.length}
     <p class="empty">{filter === 'worth' ? 'No review decisions were flagged for a closer look.' : filter === 'unsure' ? 'No review decisions were marked unsure.' : 'No decisions of this kind.'}</p>
   {:else}

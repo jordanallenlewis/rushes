@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { namedDevice, type ComputerNames } from '../lib/runState';
+  import { namedDevice, stageStatus, type ComputerNames } from '../lib/runState';
   import { onMount } from 'svelte';
   import type { Session } from '../lib/session.svelte';
   import { deviceLabel, fmtSecs, lanes, type RunView } from '../lib/runModel';
@@ -51,14 +51,14 @@
   <ul class="phone-stages" aria-label="Stage list">
     {#each run.order as name (name)}
       {@const stage = run.stages[name]}
-      {@const word = stage.status === 'failed' && stage.error?.kind === 'interrupted' ? 'stopped' : stage.status}
+      {@const word = stage.status === 'failed' && stage.error?.kind === 'interrupted' ? 'stopped' : stageStatus(stage)}
       <li><span class="status {word}"><Icon name={word === 'done' ? 'check' : word === 'failed' ? 'x' : word === 'running' ? 'dot' : 'pause'} />{word}</span><b>{stepName(name)}</b><span>{stage.secs != null ? fmtSecs(stage.secs) : ''}</span><span>{namedDevice(stage.backend ?? stage.lane, names, stage.lane) ?? deviceLabel(stage.backend ?? stage.lane).name}</span></li>
     {/each}
   </ul>
   {#if focus}
     <section class="stage-card" aria-label="Step: {stepName(focus.name)}">
       <h3>{stepName(focus.name)}</h3>
-      <dl><dt>Status</dt><dd>{focus.status}</dd>{#if focus.secs != null}<dt>Took</dt><dd>{fmtSecs(focus.secs)}</dd>{/if}{#if focus.backend || focus.lane}<dt>Device</dt><dd>{namedDevice(focus.backend ?? focus.lane, names, focus.lane) ?? deviceLabel(focus.backend ?? focus.lane).name}</dd>{/if}{#if focus.fps}<dt>Speed</dt><dd>{focus.fps.toFixed(1)} fps</dd>{/if}{#if focus.message}<dt>Note</dt><dd>{focus.message}</dd>{/if}</dl>
+      <dl><dt>Status</dt><dd>{stageStatus(focus)}</dd>{#if focus.secs != null}<dt>Took</dt><dd>{fmtSecs(focus.secs)}</dd>{/if}{#if focus.backend || focus.lane}<dt>Device</dt><dd>{namedDevice(focus.backend ?? focus.lane, names, focus.lane) ?? deviceLabel(focus.backend ?? focus.lane).name}</dd>{/if}{#if focus.fps}<dt>Speed</dt><dd>{focus.fps.toFixed(1)} fps</dd>{/if}{#if focus.message}<dt>Note</dt><dd>{focus.message}</dd>{/if}</dl>
       {#if picture.has(focus.name) && focus.status === 'done'}<BeforeAfter take={s.take} profile={s.profile} stage={focus.name} at={0} compact />{/if}
       <button class="btn" disabled={!!s.active || readOnly} onclick={onrerun}><Icon name="rerun" />Re-run {stepInSentence(focus.name)}</button>
     </section>

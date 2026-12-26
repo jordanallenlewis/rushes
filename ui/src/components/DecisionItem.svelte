@@ -47,8 +47,8 @@
 
 <div class="item" aria-label="Selected decision">
   {#if !d}
-    <EmptyState icon="list" title="No decision here">
-      <p>{open ? `${open} still open. Press ↓ for the next one, or pick one in the list.` : 'Pick a decision in the list to see why the agent made it.'}</p>
+    <EmptyState icon="list" title={s.heard === false ? 'Loading the project' : 'No decision here'}>
+      <p>{s.heard === false ? '' : open ? `${open} still open. Press ↓ for the next one, or pick one in the list.` : 'Pick a decision in the list to see why the agent made it.'}</p>
     </EmptyState>
   {:else}
     <header>

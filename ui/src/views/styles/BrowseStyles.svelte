@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { whenBack } from '../../lib/whenBack.svelte';
   import { onMount } from 'svelte';
   import { app, styleHref } from '../../lib/app.svelte';
   import { hub } from '../../lib/hub.svelte';
@@ -63,6 +64,7 @@
     if (!hub.styles || hub.copyOf) void hub.search(); else requestAnimationFrame(() => pane?.scrollTo({ top: hub.scroll }));
     return () => clearTimeout(typing);
   });
+  whenBack(() => { if (wrong) void load(); });
   /** Somebody may put the link of a style in here. It opens that style's page, like a link would, and nothing more. */
   function type(v: string) {
     const linked = styleOfLink(v, hub.state?.address ?? '');

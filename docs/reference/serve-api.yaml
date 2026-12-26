@@ -9,7 +9,7 @@
 #  2. Take ids are ONE path segment: a folder directly under --root. Profile, stage and media names are single safe
 #     segments too (^[A-Za-z0-9][A-Za-z0-9._-]*$). Anything else is 404 (confinement; nothing is revealed).
 #  3. Run control grew: GET /api/runs, POST /api/runs/{id}/cancel|pause|resume, POST /api/takes/{take}/rerun.
-#     Run state is running | paused | done | failed | cancelled (sketch: running | done | failed).
+#     Run state is running | paused | done | waiting | failed | cancelled (sketch: running | done | failed).
 #  4. POST /run answers 202 (not 200) with {run_id, state, pid}.
 #  5. GET /qa reads out/qa.json: there is no `rushes qa` command (`rushes review` writes files), so it is serve-only.
 #  6. New read-only data for the waveform, words and cut points: /api/takes/{take}/data/{words|edl|peaks}.
@@ -89,8 +89,8 @@ info:
 
     Every JSON answer is the v1 envelope of `rushes ... --json`: {rushes_json: 1, command, ok, data, error, warnings}.
     An endpoint that mirrors a CLI command runs that command's code and returns exactly the envelope it prints.
-    HTTP status follows the envelope: ok 200 (202 for a started run); usage and profile_invalid 400; locked and
-    gate_failed 409; missing_tool 503; not available in this build 501; other errors 500. Uploads add 411 (no
+    HTTP status follows the envelope: ok 200 (202 for a started run); usage and profile_invalid 400; locked,
+    gate_failed and needs_answer 409; missing_tool 503; not available in this build 501; other errors 500. Uploads add 411 (no
     Content-Length), 413 (too large), 429 (another upload is running) and 507 (not enough free disk space). Guard refusals: 401 (token), 421 (Host),
     403 (Origin), 415 (a POST that is not application/json), 404 (outside the root, or not there).
 servers:
@@ -2671,7 +2671,11 @@ components:
             properties:
               profile: {type: string}
               outdir: {type: string}
-              status: {type: string, description: "done | failed | partial | none: from state.json"}
+              status: {type: string, description: "done | failed | waiting | partial | none: from state.json. A step that failed in the last run counts for more than one that waits for a person"}
+              waits_for: {enum: [storyboard, signoff], description: "with status waiting: what a person has to look at first"}
+              ready: {enum: [storyboard, signoff], description: "a person has approved the storyboard, or signed every part, and the video does not follow it yet: it can be made. Not there when the finished video already is the approved one"}
+              interrupted: {type: boolean, description: "with status failed: the last step that did not finish was cancelled or cut short"}
+              checks_failed: {type: integer, description: "with status failed: how many checks the finished video did not pass, when nothing else failed"}
               master: {type: boolean}
               draft: {type: boolean}
               running: {type: [string, "null"], description: the run_id of this server's live run}
@@ -2732,7 +2736,7 @@ components:
       required: [run_id, state, take, profile]
       properties:
         run_id: {type: string}
-        state: {enum: [running, paused, done, failed, cancelled]}
+        state: {enum: [running, paused, done, waiting, failed, cancelled], description: "waiting: it ended because a person has to look first (the storyboard, a sign-off); nothing failed"}
         take: {type: string}
         profile: {type: string}
         argv: {type: array, items: {type: string}, description: "the rushes argv (after `rushes`)"}

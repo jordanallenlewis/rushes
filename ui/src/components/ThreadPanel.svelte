@@ -3,6 +3,7 @@
   // whether a message is a question or a change; only a request phrased as a question ("could you cut the intro?")
   // makes it ask once: do it or explain it. The panel around it (AgentPanel) adds its own rows to the log, in time
   // order with the messages, and the tail that always sits at the bottom (questions, the choice being weighed).
+  import { whenBack } from '../lib/whenBack.svelte';
   import { tick, untrack, type Snippet } from 'svelte';
   import { app } from '../lib/app.svelte';
   import { autonomy, runRequestFor } from '../lib/autonomy.svelte';
@@ -96,6 +97,7 @@
     }
   }
   $effect(() => { void take; void enabled; untrack(() => void load()); });
+  whenBack(() => { if (phase === 'error') void load(); });
   $effect(() => {
     if (s && enabled && app.caps.ai_services) void app.client.aiServices(profile).then(data => {
       noService = data.none.in_use || (data.provider === 'auto' && !data.local.in_use && !data.routing?.available.length);

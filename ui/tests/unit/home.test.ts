@@ -38,6 +38,14 @@ describe('home project state', () => {
     expect(projectState(1, row({ status: 'done', master: true }))).toMatchObject({ kind: 'done', action: { label: 'Open' } });
     expect(projectState(1, row({ status: 'failed' })).kind).toBe('stopped');
     expect(statusProgress(null)).toBeNull();
+    expect(projectState(1, row({ status: 'waiting', waits_for: 'storyboard', storyboard: true }))).toMatchObject({ kind: 'waiting', label: 'Waiting for your storyboard', action: { id: 'storyboard', label: 'Open storyboard' } });
+    expect(projectState(1, row({ status: 'waiting', waits_for: 'storyboard', storyboard: false })).action.label).toBe('Make storyboard');
+    expect(projectState(1, row({ status: 'waiting', waits_for: 'signoff', master: true }))).toMatchObject({ kind: 'waiting', label: 'Waiting for you', action: { id: 'review' } });
+    expect(projectState(1, row({ status: 'failed', master: true, checks_failed: 6 }))).toMatchObject({ kind: 'checks', label: '6 checks failed', action: { id: 'checks' } });
+    for (const more of [{ status: 'done', master: true }, { status: 'partial' }, { status: 'failed', master: true, checks_failed: 6 }]) for (const [ready, label] of [['storyboard', 'Storyboard approved'], ['signoff', 'All signed']] as const) expect(projectState(1, row({ ...more, ready }))).toMatchObject({ kind: 'waiting', label, action: { id: 'resume', label: 'Make the video' } });
+    expect(projectState(1, row({ status: 'failed', interrupted: false })).label).toBe('Failed');
+    expect(projectState(1, row({ status: 'failed', interrupted: true })).label).toBe('Stopped');
+    expect(['waiting', 'checks', 'review'].every((kind) => inFilter('review', kind as never))).toBe(true);
   });
 });
 describe('take name validation', () => {

@@ -2,6 +2,7 @@
   // One shared style. The question it answers: would my video look good like this? The sample first, then a quick look on
   // your own footage, then what it does and what it changes compared with what you use now.
   // A link from the site can open this page, so opening it only reads: nothing is installed, tried or stored by itself.
+  import { whenBack } from '../../lib/whenBack.svelte';
   import { onMount } from 'svelte';
   import { app, styleHref } from '../../lib/app.svelte';
   import { profileName } from '../../lib/home';
@@ -84,6 +85,7 @@
   }
   let around_done = $state(false);
   onMount(() => { void load(); void around().then(() => (around_done = true)); if (!hub.saved) void hub.readSaved(); });
+  whenBack(() => { if (wrong) void load(); void around(); });
 
   // what it changes, compared with one of your profiles
   $effect(() => {
