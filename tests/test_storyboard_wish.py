@@ -1556,3 +1556,27 @@ def test_a_limit_on_a_version_of_long_parts_does_not_cut_far_below(it):
 def test_ok_at_the_end_of_a_title_stays(it, text, title):
     it.ask(text)
     assert it.view()["title"] == title
+
+
+@pytest.mark.parametrize(
+    "text, title",
+    [
+        ("Call it The World As We Know It", "The World As We Know It"),
+        ("Call it “I Was Wondering If We Could Talk”", "I Was Wondering If We Could Talk"),
+        ("Set the title to “Wait,  don’t!  Please?”", "Wait,  don’t!  Please?"),
+        ("Name it Yes Please", "Yes Please"),
+        ("Call it What It Means Because We Care", "What It Means Because We Care"),
+        ("Call it I Was Wondering If We Could Talk", "I Was Wondering If We Could Talk"),
+        ("Name it Where Are We Going?", "Where Are We Going?"),
+        ("Call it “A day, a night:”", "A day, a night:"),
+    ],
+)
+def test_a_title_is_copied_letter_for_letter(it, text, title):
+    it.ask(text)
+    assert it.view()["title"] == title
+
+
+def test_a_suggested_title_has_to_match_what_was_said(it, monkeypatch):
+    reads(monkeypatch, {"changes": [change(1, "title", line="A different title")]})
+    got = it.ask("I'd like the name to read “Days  of Snow”")
+    assert not got["ops"] and got["left"]

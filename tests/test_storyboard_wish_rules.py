@@ -466,3 +466,111 @@ def test_what_was_kept_and_left_out_at_once_is_held_on_a_new_version(it):  # noq
     it.ask("leave out the city. keep the city. Make it 1 minute")
     over(it, "a", left=(0, 3, 9))
     assert CITY in it.titles() and it.view()["seconds"] < 75
+
+
+@pytest.mark.parametrize(
+    "reason",
+    ["We don’t need to keep it", "We have to keep it private", "I must keep it a secret", "We have to keep the stations private"],
+)
+def test_a_reason_for_a_cut_does_not_keep_the_part(it, reason):  # noqa: F811
+    it.ask(f"Leave out part 5. {reason}.")
+    assert "Thousands of stations" not in it.titles() and len(it.titles()) == 16
+
+
+@pytest.mark.parametrize("refusal", ["Don’t put it back", "Never add it back", "No need to bring it back"])
+def test_a_refusal_cannot_restore_a_part(it, monkeypatch, refusal):  # noqa: F811
+    it.ask("Leave out part 5")
+    before = it.view()["parts"]
+    reads(monkeypatch, {"changes": [change(1, "bring_back", [17])]})
+    got = it.ask(refusal)
+    assert not got["ops"] and it.view()["parts"] == before and refusal in got["text"]
+    assert got["text"].count(".") == 1
+    got = it.ask(f"Bring back part 5. {refusal}.")
+    assert not got["ops"] and it.view()["parts"] == before and refusal in got["text"]
+    over(it, "a", left=())
+    assert "Thousands of stations" not in it.titles()
+
+
+@pytest.mark.parametrize("correction", ["Actually, don’t", "Wait, don't", "Sorry, not that one", "Actually, I'm not sure"])
+def test_an_unclear_correction_stops_only_the_last_wish(it, correction):  # noqa: F811
+    got = it.ask(f"No music. Leave out part 5. {correction}!")
+    assert len(it.titles()) == 17 and correction in got["text"]
+    assert [w["do"] for w in wish.asked(it.take)] == ["music"]
+
+
+@pytest.mark.parametrize("goal, limit", [(75, "Extend it to 80 seconds"), (120, "Cut it to 119 seconds")])
+def test_a_limit_already_met_preserves_the_goal(it, goal, limit):  # noqa: F811
+    it.ask(f"Make it about {goal} seconds")
+    assert "already" in it.ask(limit)["text"]
+    over(it, "a", left=())
+    assert abs(it.view()["seconds"] - goal) < 15
+    assert len(wish.asked(it.take, it.run, it.prof.name)) == 2
+
+
+@pytest.mark.parametrize("first", [True, False])
+@pytest.mark.parametrize("together", [True, False])
+def test_a_soft_goal_never_crosses_a_hard_limit(it, first, together):  # noqa: F811
+    pair = ["No more than 3 minutes", "Make it about 3 minutes"]
+    if not first:
+        pair.reverse()
+    for text in [". ".join(pair)] if together else pair:
+        it.ask(text)
+    assert 150 <= it.view()["seconds"] <= 180
+    assert len(wish.asked(it.take, it.run, it.prof.name)) == 2
+    over(it, "a", left=())
+    assert 150 <= it.view()["seconds"] <= 180
+
+
+@pytest.mark.parametrize(
+    "out, back",
+    [
+        ("of the first frost and I still write in the same book", "of the first frost"),
+        ("My father kept a diary of the first frost", "the first frost"),
+        ("and the newspapers wrote that the warming was over", "and the newspapers wrote that the warming"),
+    ],
+)
+def test_a_partial_restore_survives_a_new_version(it, out, back):  # noqa: F811
+    title = SNOW if "newspapers" in out else FATHER
+
+    def spoken():
+        return next(p["text"] for p in it.view()["parts"] if p["title"] == title)
+
+    it.ask(f"Leave out ‘{out}’")
+    assert back not in spoken()
+    it.ask(f"Bring back ‘{back}’")
+    restored = spoken()
+    assert back in restored and out not in restored
+    over(it, "a", left=())
+    assert spoken() == restored
+    over(it, "b", left=(0,))
+    assert spoken() == restored
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Leave out part 5, but don't do that",
+        "Don't put it back, and remove part 5",
+        "Leave out part 5. Wait, don't cut it unless it's too long",
+        "Leave out part 5. No need to do that",
+        "Leave out part 5. Actually, don't remove that one",
+        "Leave out part 5. Sorry, please don't do it",
+        "Leave out part 5. Don't remove it unless it is a repeat",
+        "Leave out part 5. I'm not sure about that",
+        "Leave out part 5. Wait please don't",
+        "Leave out part 5. We don't need to do that",
+        "Actually, don't put it back",
+    ],
+)
+def test_an_unclear_sentence_cannot_be_overruled(it, monkeypatch, text):  # noqa: F811
+    reads(monkeypatch, {"changes": [change(1, "leave_out", [5])]})
+    got = it.ask(text)
+    assert not got["ops"] and text.split(". ")[-1] in got["text"]
+    assert got["text"].count(".") == 1
+
+
+def test_a_soft_goal_outside_an_earlier_limit_changes_nothing(it):  # noqa: F811
+    it.ask("At most three minutes")
+    before = it.titles()
+    got = it.ask("Make it about four minutes")
+    assert not got["ops"] and before == it.titles() and got["left"]

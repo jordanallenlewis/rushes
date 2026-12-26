@@ -9,6 +9,7 @@ the words here are few and plain: a sentence that is not surely about staying is
 ("everybody loves the city": a remark, and stops nothing, but a part that is praised is no first choice), ``remark`` ("they are boring", "thanks") and ``""`` for what is not understood.
 
 Invariants:
+- A refusal to put something back never brings it back. Test: tests/test_storyboard_wish_rules.py::test_a_refusal_cannot_restore_a_part
 - A reason or a remark is never taken for a wish that something stays. Test: tests/test_storyboard_wish_words.py::test_a_reason_keeps_nothing
 - What says that something has to stay is never taken for a remark. Test: tests/test_storyboard_wish_words.py::test_what_has_to_stay
 """
@@ -53,22 +54,24 @@ _ELSEWHERE = re.compile(  # it is good, and not for this video
     r"\b(?:elsewhere|some ?day|for later|for another|on its own|used? (?:it|them|that|this) (?:later|before|already))\b|\b(?:keep|save|put) (?:it|them|him|her|this|that) (?:for|in) (?:the|my|our) (?!(?:whole |final |finished )?(?:video|film|movie|story|cut|edit|version|beginning|start|end|middle)\b)|\b(?:keep|save|need|want|use) \S+(?: \S+)? for (?:later|another|a|my|the next|some)\b"
 )
 _STAYS = re.compile(
-    rf"(?<!nobody )(?<!no one )(?<!not )(?<!never )\b(?:stays?|remains?|survives?|be kept|is kept|are kept){_SO}|"
+    rf"(?<!nobody )(?<!no one )\b(?:stays?|remains?|survives?|be kept|is kept|are kept){_SO}|"
     rf"\b{_HAS_TO} (?!not\b|never\b)(?:\w+ )?(?:be|appear|feature|come|make it|get) (?:kept|included|left (?:in|alone)|shown|seen|heard|{_IN})(?=$|,| )|"
     rf"(?<!not )(?<!never )\b(?:want|need|like|love|have|see|leave|must|should)\b(?!.*\b(?:less|no|fewer|not|out)\b).*\b(?:in (?:it|there|the (?:final )?(?:video|film|movie|story|cut)))$|"
     rf"\bis there for a reason\b|\bmake it into\b|\b(?:has|have|deserves?|needs?|earned|keeps?) (?:a|its|his|her|their) (?:place|spot)\b|(?<!not )\bbelongs? (?:in|here|there|to (?:it|the))\b|"
-    # what must not go
-    rf"\b(?:must|should|shall|may|can|could|ought|do|is|are|to|would|will) (?:not|never) (?:\w+ )?(?:be |get )?{_GONE}\b(?! (?:on|well|with|over|far|together|too|much|for|to|a lot|enough|that|if)\b)|"
-    rf"\b(?:not|never) (?:to )?(?:be |get )?(?:cut|removed?|lose|lost|touch(?:ed)?|dropp?(?:ed)?|deleted?|missing|forgotten|left out|leave out)\b|"
-    rf"\bnot want (?:to )?(?:\S+ ){{0,4}}{_GONE}\b|\bnot a (?:word|second|bit|line|moment)\b.*\b{_GONE}\b|\bnot (?:up for|negotiable|optional)\b|"
     rf"\b(?:neither|nobody|no one|no circumstances|nothing)\b.*\b{_GONE}\b|\b(?:cut|remove|drop|leave out|lose|skip|take out|delete)\b (?:anything|whatever)(?: you (?:want|like))?,? (?:but|except)\b|"
     rf"\b(?:hands off|untouchable|untouched|sacred|non-negotiable|off limits|leave {_THE}.* alone)\b|"
-    # it is put back, or shown
-    r"\bput (?:it|them|him|her) back\b|^show (?:it|them|him|her) \w+|"
+    r"^put (?:it|them|him|her) back\b|^show (?:it|them|him|her) \w+|"
     # what somebody would miss, or asks to keep
-    rf"(?<!not )\b(?<!no one )(?<!nobody )would (?:\w+ )?miss {_THE}|(?<!not )\bwould (?:\w+ )?(?:hate|be (?:sorry|sad|a (?:shame|pity)|lost))\b.*?(?:\b{_GONE}\b|\bout\b|\bwithout\b)|\bwould kill\b|\bcould (?:not|never) do without\b|\bcan not do without\b|\bpromised?\b.*\bin (?:it|there|the (?:video|film))$|"
-    rf"(?<!not )(?<!never )\b(?:keep|protect|preserve|hold on to|hang on to|spare) {_THE}(?!.*\b(?:short|shorter|simple|light|lively|moving|going|under|below|quiet|calm|brief|out|away|up|tight|in mind|down|low|high|minutes?|seconds?|repeat\w*|talking|saying|coming|asking|video|film|length|pace|energy|tone|flow|{_IDIOM_KEPT})\b)|"
-    r"\b(?:want|like|love|hope|rather|need|wish|have) to keep$|^(?:but |and |just |only )*not (?:the|my|our|his|her|part|parts|this-one)\b"
+    rf"(?<!not )\b(?<!no one )(?<!nobody )would (?:\w+ )?miss {_THE}|(?<!not )\bwould (?:\w+ )?(?:hate|be (?:sorry|sad|a (?:shame|pity)|lost))\b.*?(?:\b{_GONE}\b|\bout\b|\bwithout\b)|\bwould kill\b|\bpromised?\b.*\bin (?:it|there|the (?:video|film))$|"
+    rf"(?<!not )(?<!never )\b(?:keep|protect|preserve|hold on to|hang on to|spare) (?!{_IT}\b(?! all\b|{_SO})){_THE}(?!.*\b(?:short|shorter|simple|light|lively|moving|going|under|below|quiet|calm|brief|out|away|up|tight|in mind|down|low|high|minutes?|seconds?|repeat\w*|talking|saying|coming|asking|video|film|length|pace|energy|tone|flow|{_IDIOM_KEPT})\b)|"
+    r"\b(?:want|like|love|hope|rather|need|wish|have) to keep$"
+)
+_NEGATIVE_STAY = re.compile(
+    rf"(?:(?:please|we|i|you) )?(?:can|could|do|should|must|will|would) (?:not|never) "
+    rf"(?:(?:want to )?(?:{_GONE}|do without) (?:anything|{_THE}[^,]*)|(?:leave|take|cut) anything out|want {_THE}[^,]* to {_GONE})|"
+    rf".+? (?:must|should|shall|may|can|could|ought|do|is|are|to|would|will) (?:not|never) (?:to )?(?:be |get )?"
+    rf"(?:{_GONE}|up for discussion|negotiable|optional)(?: anywhere| though| please)?|"
+    rf"not a (?:word|second|bit|line|moment) .+ {_GONE}|(?:but |and |just |only )*not {_THE}.*"
 )
 _NEEDED = re.compile(
     r"^(?!.*\b(?:not|never|nobody|no one|hardly|who)\b.*\b(?:need|want)).*\b(?:need|needs|want|wants)(?: to (?:see|have|hear|show))? (?:it|them|him|her|this|that|these|those|both)(?=$|,| (?:in|there|because|too|as well|so much|badly|all)\b)(?!.* (?:shorte\w+|by)\b)|"
@@ -122,7 +125,21 @@ _ORDERS = re.compile(
 )
 
 
+NEGATION = re.compile(r"\b(?:not|never|dont|cannot|no (?:need|reason|point))\b|n['’]t\b", re.I)
+
+
+_REASON_TO_CUT = re.compile(
+    rf"(?:(?:we|i|they|you) (?:do not|never) (?:think (?:we|i|they|you) )?(?:need|have|want) to|(?:there is )?no (?:need|reason) to) "
+    rf"(?:keep|show|include|use) {_IT}(?: in(?: the (?:video|film))?)?|"
+    rf"(?:.+ )?keep {_THE}.* (?:private|confidential|secret|a secret|between us|to (?:myself|ourselves))"
+)
+
+
 def _kind(said: str) -> str:
+    if _REASON_TO_CUT.fullmatch(said) or re.fullmatch(
+        r"never mind .+|do not forget (?:it|that|this)(?: this time| again)?", said
+    ):
+        return "remark"
     kind = _says(said)
     return "" if kind == "remark" and _ORDERS.search(said) and not _REASON.match(said) else kind
 
@@ -156,9 +173,12 @@ def _says(said: str) -> str:
         return "remark"
     if _ELSEWHERE.search(said) or _OF_THE_PLAN.search(said):
         return "remark"
-    if _STAYS.search(said):
+    if NEGATION.search(said):
+        if _NEGATIVE_STAY.fullmatch(said) and not re.search(r"\b(?:if|unless|until|when|or)\b", said):
+            return "stay"
+    elif _STAYS.search(said):
         return "stay"
-    if _NEEDED.search(said):
+    elif _NEEDED.search(said):
         return "need"
     if _AGAINST.search(said):
         return "remark"

@@ -19,7 +19,10 @@ Invariants:
 - A wrong or empty reply of a model changes nothing by itself. Test: tests/test_storyboard_wish.py::test_wrong_replies_change_nothing
 - A storyboard made again still follows what was asked. Test: tests/test_storyboard_wish.py::test_a_storyboard_made_again_follows_the_requests
 - The length asked for is the goal on it, whatever parts it has. Test: tests/test_storyboard_wish.py::test_a_length_is_met_on_a_version_with_other_parts
-- What nobody understood is named in the answer and stops nothing else. Test: tests/test_storyboard_wish_rules.py::test_what_is_not_understood_is_named_and_stops_nothing
+- An unclear sentence is named in the answer and leaves unrelated requests alone. Test: tests/test_storyboard_wish_rules.py::test_what_is_not_understood_is_named_and_stops_nothing
+- A later request about some words changes only those words. Test: tests/test_storyboard_wish_rules.py::test_a_partial_restore_survives_a_new_version
+- A goal stays within the limits set for it. Test: tests/test_storyboard_wish_rules.py::test_a_soft_goal_never_crosses_a_hard_limit
+- A limit already met leaves the goal in force. Test: tests/test_storyboard_wish_rules.py::test_a_limit_already_met_preserves_the_goal
 - A wish that is so already is stored as any other. Test: tests/test_storyboard_wish_rules.py::test_already_true_is_stored_and_holds
 - The first answer opens on a line only when it says nothing else. Test: tests/test_storyboard_wish_rules.py::test_the_first_answer_that_says_more_leaves_the_opening
 - A line is never taken for one that says the opposite. Test: tests/test_storyboard_wish.py::test_a_line_with_the_opposite_meaning_is_not_found
@@ -864,6 +867,7 @@ class Carrier:
         self.done: list[tuple[dict, dict | None, Any]] = []  # wish, its edit (None: it was so already), what it claims
         self.again = False  # carried out once more on another version
         self.spare = False  # there are parts to bring back, and each is too long
+        self.minimum, self.maximum = 0.0, float("inf")
         self.known = 0.0  # and how long the version before was then
         self.fixed: dict[str, set[str]] = {"order": set(), "camera": set()}  # parts set by hand after a wish for all of them
         self.wanted: list[dict] = []  # the stretches somebody asked to keep
@@ -1063,6 +1067,16 @@ class Carrier:
 
     def hold(self, wishes: list[dict]) -> None:
         """The parts these wishes want in the video: nothing else of them takes them out, only words may go out of them."""
+        lengths = [w for w in wishes if w["do"] == "length" and "seconds" in w]
+        if any(w["do"] == "length" for w in wishes):
+            if not self.again:
+                lengths = [*(w for w, _ in in_force(self.t) if w["do"] == "length"), *lengths]
+            for i in _lengths([(w, i) for i, w in enumerate(lengths)]):
+                w = lengths[i]
+                if w.get("side") == "least" or "within" in w:
+                    self.minimum = max(self.minimum, w["seconds"] - w.get("within", 0))
+                if w.get("side") == "most" or "within" in w:
+                    self.maximum = min(self.maximum, w["seconds"] + w.get("within", 0))
         self.lines = [s for w in wishes if w["do"] == "leave_out" and w.get("words") for s in w["spans"]]
         for w in wishes:
             self._hold({**w, **({"spans": _minus(w["spans"], self.lines)} if w.get("spans") and not w.get("words") else {})})
@@ -1395,10 +1409,13 @@ class Carrier:
         want, way = w["seconds"], "" if self.again else w.get("way", "")
         if change is None and ((way == "less" and want > total + 0.5) or (way == "more" and want < total - 0.5)):
             # so already: a later version keeps to that side
-            w["side"] = "most" if w.pop("way") == "less" else "least"
+            w["side"] = "most" if way == "less" else "least"
             self.notes.append(f"The video is {clock_text(int(total))} long, so it is {'shorter' if way == 'less' else 'longer'} than that already.")  # fmt: skip
             self._so = True
             return ""
+        if not self.again and not side and "within" not in w and not self.minimum <= want <= self.maximum:
+            raise RushesError("usage", "That would go past the length limit you set.", fix="")
+        want = min(self.maximum, max(self.minimum, want))
         near = min(max(NEAR_S, NEAR * want), 0.1 * want)  # of a very short video
         if change is not None:
             near = min(near, abs(change) / 3)  # ten seconds less is not "about the same"
@@ -1414,20 +1431,29 @@ class Carrier:
             else max(NEAR_S, FAR * want)
         )
         right = lambda s, by: (side == "most" and s <= want + by) or (side == "least" and s >= want - by) or abs(s - want) <= by  # noqa: E731
-        if right(total, near):
+        if self.minimum <= total <= self.maximum and right(total, near):
             return f"The length is right: {clock_text(int(total))}"
         sheet = self.sheet()
         weak = self.whole.parts_in(w["weak"]) if w.get("weak") else []
         if total > want:
-            keys = self._shorten(sheet, want, near, weak)
+            keys = self._shorten(sheet, want, min(near, self.maximum - want), weak)
         else:
             first = self.kept[0]
-            keys = self._lengthen(sheet, want, float("inf") if side == "least" else want + room)
+            most = self.maximum if side == "least" else min(self.maximum, want + room)
+            keys = self._lengthen(sheet, want, most)
             if self.kept[0] != first:
                 self.notes.append(f"{self._says('open')}.")
         got = self.seconds()
         what = f"{'Left out' if total > want else 'Brought back'} {self.names(keys)}"
         short = total < want and got < want - max(room, 0.05 * want)  # there was no more to bring back
+        if (
+            not keys
+            and not side
+            and self.minimum <= total <= self.maximum
+            and right(total, far)
+            and (want + room > self.maximum or want - room < self.minimum)
+        ):
+            return f"The closest I can get within your limit is {clock_text(int(total))}"
         if not keys or short or not right(got, max(far, near)):
             mine = any(_decisions(sheet, k, asked=True) for k in self.kept)
             why = (
@@ -1477,7 +1503,7 @@ class Carrier:
             for k in sorted(weak, key=lambda k: (sheet.strength(k), new.get(k, 0))):
                 some = [x for x in self._bundle(k) if x in order] if k in self.kept else []
                 alone = len(some) == len(self.kept) or any(x in self.held or _decisions(sheet, x, asked=True) for x in some)
-                if some and not alone and self.seconds() - sum(self.row(x)["s"] for x in some) >= least:
+                if some and not alone and self.seconds() - sum(self.row(x)["s"] for x in some) >= max(least, self.minimum):
                     out.append(some)
                     self._set(*({"entry": f"beats/{x}/keep", "to": {"keep": False}} for x in some))
         ends = {self.kept[0], self.kept[-1]}
@@ -1490,7 +1516,8 @@ class Carrier:
                 after = total - sum(self.row(x)["s"] for x in some)
                 if (
                     fast & set(some)
-                    or (near and abs(after - want) >= total - want)
+                    or after < self.minimum
+                    or (near and total <= self.maximum and abs(after - want) >= total - want)
                     or (after < want - max(near, FAR * want) and after < want / 1.5)
                 ):
                     continue
@@ -1675,7 +1702,10 @@ class Reader:
                 return {"why": "I could not tell which length you mean"}
             return base | {"do": "length", "seconds": float(r["seconds"]), "weak": f.spans(keys)}
         if do == "title":
-            return base | {"do": "title", "title": line} if line else {"why": "you did not say what the title should be"}
+            titles = [m[1] or m[2] for m in wish_words._QUOTED.finditer(wish["text"])]
+            if len(titles) == 1 and line == " ".join(titles[0].split()):
+                return base | {"do": "title", "title": titles[0]}
+            return {"why": "put the exact title in quotation marks"}
         if do == "music":
             return (
                 base | {"do": "music", "to": line.lower()}
@@ -1818,7 +1848,7 @@ def _settled(f: Finder, w: dict, before: dict | None, last: _Named) -> list[dict
     topic of a list; any other sentence with what it speaks for (``_sensed``)."""
     w = _this_part(f, _pointed(f, w, before, last), before, last)
     if short := w.pop("short", None):  # "end on my father, he is ...": a line that is said, or a wish and its reason
-        if w["do"] == "title" or "why" in _settle(f, w):
+        if "why" in _settle(f, w):
             out = []
             for x in short:
                 out += _settled(f, {**x, "sentence": w["sentence"]}, before, last)
@@ -2050,7 +2080,8 @@ def _open_wishes(
     for n, w in enumerate(wishes):
         if n in remarks or w.get("speaks"):
             continue
-        if "why" in guess[n] or not guess[n].get("sure", True):
+        unsure = "why" in guess[n] or not guess[n].get("sure", True)
+        if unsure and not (w.get("back") or w.get("why") or wish_sense.NEGATION.search(w["text"])):
             unread.append(n)
         else:
             ready[n] = [guess[n]]
@@ -2281,6 +2312,8 @@ def _answer(
     reasons: dict[str, list[str]] = {}
     for text, why in left:
         reasons.setdefault(why, []).append(text)
+    if unclear := reasons.pop(wish_words.UNCLEAR, []):
+        out.append(f"I made no change for {quoted(unclear)} because I could not tell what you meant.")
     out += [f"I could not do {quoted(texts)}: {why}." for why, texts in reasons.items() if why]
     if unread := [text for text, why in left if not why]:
         out.append(f"I could not do this yet: {quoted(unread)}.")
@@ -2289,7 +2322,7 @@ def _answer(
         out.append(f"I took {quoted(remarks)} as {'a remark' if len(remarks) == 1 else 'remarks'}{', so nothing is asked yet. Say what should be different, for example a length or a part to leave out' if only else ''}.")  # fmt: skip
     if told:
         out.append(told if told.endswith(".") else told + ".")
-    if not moved:
+    if not moved and not unclear:
         out.append("The storyboard has not changed.")
     return " ".join(re.sub(r"([.?!]”?)\.(?=\s|$)", r"\1", x) for x in out)
 
@@ -2349,12 +2382,14 @@ def _lengths(asks: list[tuple[dict, int]]) -> set[int]:
             most = least = r  # "between 1 and 3 minutes", said of two
         elif side:
             most, least = (r, least) if side == "most" else (most, r)
-            if goal is not None and (span(goal)[0] > high if side == "most" else span(goal)[1] < low):
+            if goal is not None and not r[0].get("way") and (span(goal)[0] > high if side == "most" else span(goal)[1] < low):
                 goal = None
             if most is not None and least is not None and span(most)[1] < span(least)[0]:
                 most, least = (r, None) if side == "most" else (None, r)
         else:
             goal = r
+            if wish_words.APPROXIMATE.search(r[0]["text"]):
+                continue
             most = most if most is not None and low <= span(most)[1] else None
             least = least if least is not None and high >= span(least)[0] else None
     return {r[1] for r in (goal, most, least) if r is not None}
@@ -2403,6 +2438,15 @@ def in_force(t: steer.Table) -> list[tuple[dict, int]]:
         ranks = [f"order/{k}" for k in t.beats]
         if do in ("leave_out", "keep", "bring_back", "length"):
             for field, gone in (("spans", do == "leave_out"), ("spared", False)):
+                if field == "spans" and w.get("words"):
+                    for row in t.rows:
+                        k = row["id"]
+                        if not since(n, *(f"beats/{k}/{x}" for x in ("keep", "start", "end"))):
+                            continue
+                        whole = f.spans([k])
+                        playing = [{**whole[0], "t0": row["t0"], "t1": row["t1"]}] if row["keep"] else []
+                        w[field] = _minus(w[field], playing if gone else _minus(whole, playing))
+                    continue
                 back = [
                     k for k in f.own()
                     if f.inside(k, w.get(field, [])) > 0 and plays(k, w[field]) == gone

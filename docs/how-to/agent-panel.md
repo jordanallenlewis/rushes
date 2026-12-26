@@ -93,16 +93,20 @@ Nothing is rendered: you still approve the storyboard.
 - A length never takes out a part you set yourself. When you ask for a change of something you set yourself, it changes and
   the answer says so.
 - "Cut 30 seconds" makes the video that much shorter than it is now. "Cut it to 3 minutes" says how long it should be, "no
-  longer than" and "at least" set a limit. "-30 seconds" is 30 seconds less.
+  longer than" and "at least" set a limit. "About three minutes" stays within a limit you set. "-30 seconds" is 30 seconds less.
+- "Call it The World As We Know It" sets the title to "The World As We Know It". Use quotation marks around a title
+  that contains punctuation or sounds like another request.
 - A title in quotation marks, as the answers write it, names that part: end on "My father". Other words in quotation marks
   are a line that is said.
 - "Leave out the satellites, not the models" and "leave out parts 3 to 8 except part 5" leave the exception alone.
 - When a sentence can mean two things ("leave out this or that", "if it is too long, ..."), nothing is guessed: the answer
   says so and that wish changes nothing. The same goes for two wishes that cannot go together, and for a question such as
   "leave out the city?" (a line or a title may end with a question mark).
-- Every sentence is read by itself. A reason or a remark ("they are boring", "my boss wants it today") never stops the request
-  beside it, and neither does praise ("my wife loves it"): a length only takes a part that you praise after the others. A sentence that wants something to stay ("the city must be in it", "I need part 11") keeps that part in. One that
-  is not understood is named in the answer and stops nothing else; a length takes the part it names after the others.
+- A reason or a remark ("they are boring", "we have to keep it private") leaves the request beside it alone. So does
+  praise ("my wife loves it"). To shorten the video, Rushes tries other parts before a part you praised or named in an
+  unclear sentence. "The city must be in it" and "I need part 11" keep those parts in.
+- If a refusal or correction is unclear, the answer names it and the request it refers to waits. Other requests still
+  count. "Leave out part 5. Actually, don’t." leaves part 5 alone.
 - "It" is the last part you named, "they" and "both" the last two or more. "Actually, keep it" and "scratch that" take back what
   you asked just before in the same message, "never mind" the whole message so far. "No, 2 minutes" puts the new length in
   place of the old one. To take back an earlier message, press **Undo** or say "keep it" or "put it back".
@@ -111,7 +115,7 @@ Nothing is rendered: you still approve the storyboard.
 - A request that is true already is noted too: "leave out the satellites" counts when you ask for a longer video later, also
   when they were out before. "Cut it to 6 minutes", said of a video of two, is a limit: the two minutes you asked for still count.
 - Words you had taken out of a part ("leave out “and it was over”") stay out when you ask for the part to stay. Ask for the
-  words to bring them back.
+  words to bring them back. If you bring back only some of them, **Make again** keeps the rest out.
 - Without an AI service these work: a length ("two minutes", "a bit shorter"), "leave out part 5", "leave out the
   satellites", "bring back ...", "keep ...", "start with ..." and "end on ..." a line that is said, moving and swapping parts,
   the order it was filmed in, the title, the music and a still camera.
