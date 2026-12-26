@@ -131,9 +131,9 @@ def test_a_sound_takes_a_pause_first_and_never_the_beginning_of_a_stressed_word(
 def test_a_sound_under_words_is_12_db_below_each_of_them():
     base = np.zeros((round(12 * SR), 2), np.float32)
     words = [(1.0, 1.4, True), (1.45, 1.9, False), (3.0, 3.6, True), (5.0, 5.6, True)]
-    for (a, b, _), loud in zip(words, (0.2, 0.1, 0.2, 0.0004), strict=True):  # the second is quieter, the last a breath
+    for (a, b, _), loud in zip(words, (0.2, 0.06, 0.2, 0.0004), strict=True):  # the second is quieter, the last a breath
         base[round(a * SR) : round(b * SR)] = (voiced(round(b * SR) - round(a * SR)) * loud)[:, None]
-    sounds, _ = fam.arrange([ev(1.5, "sweep", 1.0), ev(3.3, "answer"), ev(5.3, "answer")], words, FPS, 12.0, 9, 0.5, None)
+    sounds, _ = fam.arrange([ev(1.5, "sweep", 0.5), ev(3.3, "answer"), ev(5.3, "answer")], words, FPS, 12.0, 9, 0.5, None)
     assert all(e["under"] for e in sounds) and len(sounds) == 3
     out, recs, hushes, left = fam.mix(base, SR, sounds, "soft", -14.0, 11.0)
     assert [e["reason"] for e in left] == ["the words over it are too quiet"] and recs[0]["eased_db"] > 1
@@ -240,6 +240,50 @@ def test_an_important_small_sound_has_quiet_before_it():
     assert sounds[0]["weight"] < fam.IMPORTANT and "quiet" not in sounds[0]
 
 
+def test_a_quiet_that_cannot_be_had_makes_the_sound_a_small_one():
+    n = round(10 * SR)
+    base = np.repeat(voiced(n)[:, None], 2, 1) * 0.01
+    hit = slice(round(4.9 * SR), round(4.95 * SR))
+    words = [(1.0, 2.0, True)]
+    for loud, small in ((0.03, False), (0.1, False), (2.5, True)):  # a drum right before it, louder and louder
+        x = base.copy()
+        x[hit] *= loud / 0.01
+        out, recs, hushes, _ = fam.compose([ev(5.0, "contact", 1.0)], words, FPS, 9, 0.5, None, x, SR, "soft", -14.0, 11.0)
+        assert ("softer" in recs[0]) is small and bool(hushes) is not small, loud
+        doc = {"events": recs, "hushes": hushes, "ref_m": -14.0, "family": "soft"}
+        kept, info = fam.check(out, x, SR, doc, words, FPS)
+        assert all(kept.values()) and info["played_small"] == small, info
+
+
+def test_the_main_sound_does_not_give_way_until_it_is_a_small_one():
+    base = np.zeros((round(6 * SR), 2), np.float32)
+    words = [(1.0, 1.9, False), (3.0, 3.9, False)]
+    for a, b, _ in words:
+        base[round(a * SR) : round(b * SR)] = (voiced(round(b * SR) - round(a * SR)) * 0.07)[:, None]
+    events = [ev(1.5, "sweep", 1.0), ev(3.5, "sweep", 0.2)]
+    _, recs, _, left = fam.compose(events, words, FPS, 9, 0.5, None, base, SR, "soft", -14.0, 11.0)
+    assert [e["weight"] for e in recs] == [0.2] and left[0]["reason"] == "the words over it are too quiet"
+
+
+def test_the_check_misses_a_sound_that_is_not_there():
+    base, _, doc, kept, _ = finished([ev(5.0, "sweep")], bed=0.001)
+    assert all(kept.values()) and not fam.check(base, base, SR, doc, [], FPS)[0]["loudness_follows_weight"]
+
+
+def test_a_sound_after_the_voice_has_ended_and_a_silent_video(ctx_factory):
+    base, _, _, _, _ = finished([ev(5.0, "contact", 1.0)], bed=0.05)
+    keep = np.zeros(3 * SR, np.float32)
+    out, recs, hushes, _ = fam.compose([ev(5.0, "contact", 1.0)], [], FPS, 9, 0.5, None, base, SR, "soft", -14.0, 11.0, keep)
+    kept, info = fam.check(out, base, SR, {"events": recs, "hushes": hushes, "ref_m": -14.0}, [], FPS, keep)
+    assert all(kept.values()), info
+    ctx = _sfx_ctx(ctx_factory, events_at=(5.0,), **{"sound.sfx": "subtle", "sound.sfx_family": "soft"})
+    sf.write(str(ctx.w("mix.wav")), np.zeros((40 * SR, 2), np.float32), SR, subtype="FLOAT")
+    ctx.w("audio.json").unlink()
+    assert run_stage(ctx, load_stages()["sfx"])
+    doc = read_artifact(ctx.w("sfx.json"), "sfx")
+    assert doc["events"] == [] and doc["skipped"][0]["reason"] == "the video is silent there"
+
+
 def test_the_quiet_takes_the_music_down_and_leaves_the_room():
     n = round(10 * SR)
     rng = np.random.default_rng(2)
@@ -306,7 +350,7 @@ def test_the_check_sees_each_broken_rule():
     assert "off_stressed_words" in broken(out, events=[e | {"stressed": [e["span"][0]]} for e in doc["events"]])
 
 
-@pytest.mark.parametrize("seed", range(8))
+@pytest.mark.parametrize("seed", [*range(8), 332, 3001, 3009, 3036, 3012])
 def test_whatever_it_makes_of_an_edit_passes_its_own_check(seed):
     """Unlike speech, music, frame rates and moments, through the final limiter. The check stops a video, so it may only
     find what is wrong."""
@@ -470,6 +514,13 @@ def test_the_frame_a_movement_arrives_is_measured(tmp_path, fps):
     main = np.clip(np.arange(20) - 2, 0, 5)[:, None, None, None] * 30.0
     label = (np.arange(20) >= 14)[:, None, None, None] * 25.0  # written later: not what lands
     assert landing.arrives(slow + main + label) == 7
+    assert landing.arrives(np.full((20, 9, 16, 4), 200.0, np.float32) + label / 5) == 0  # a hard cut, then a detail
+
+
+def test_a_picture_that_changes_at_once_has_landed(tmp_path):
+    clip = tmp_path / "scene.mkv"
+    _card_clip(clip, 30, 60, 12, 1)
+    assert landing.frames(clip, 30, first=12) <= 1
 
 
 def test_a_sweep_arrives_when_the_drawn_card_does(ctx_factory):

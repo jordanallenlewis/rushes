@@ -16,6 +16,7 @@ OVER = 0.2  # of its fastest: a movement this slow has arrived
 LOOK_S = 0.8  # an entrance is over by then
 USUAL_S = 0.12  # without pictures to measure: the cards' own entrance
 W, H = 160, 90
+JUMP = 0.1  # of what appears at once: a movement smaller than this is a detail
 STILL = 0.05  # of 255: less than this in every frame is no movement
 
 
@@ -31,14 +32,16 @@ def pictures(clip: Path, first: int, count: int, fps: float) -> np.ndarray:
     return rgba
 
 
-def arrives(rgba: np.ndarray) -> int:
+def arrives(rgba: np.ndarray, before: np.ndarray | None = None) -> int:
     """The frame in which the largest movement in ``rgba`` is over. A small one after it (a label that is written) does not
-    count, nor what goes on evenly all the time (a slow push). 0 when nothing moves."""
+    count, nor what goes on evenly all the time (a slow push). 0 when nothing moves, and when it is all there at once:
+    ``before`` is the picture before the first one (nothing, if it is not given)."""
     if len(rgba) < 3:
         return 0
     moved = np.abs(np.diff(rgba, axis=0)).mean((1, 2, 3))
     moved = np.maximum(moved - np.percentile(moved, 25), 0)
-    if moved.max() < STILL:
+    at_once = np.abs(rgba[0] - (0 if before is None else before)).mean()
+    if moved.max() < max(STILL, JUMP * at_once):
         return 0
     fast = int(np.argmax(moved))
     slow = np.flatnonzero(moved[fast:] < OVER * moved[fast])
@@ -55,9 +58,10 @@ def frames(clip: str | Path | None, fps: float, first: int = 0, room: int | None
     if not clip or not Path(clip).is_file():
         return usual
     try:
-        rgba = pictures(Path(clip), first, count, fps)
+        rgba = pictures(Path(clip), max(0, first - 1), count + (first > 0), fps)
     except (OSError, subprocess.SubprocessError):
         return usual
-    if not len(rgba):
+    if len(rgba) <= (first > 0):
         return usual
-    return arrives(rgba[..., 3:] if shape else rgba)
+    rgba = rgba[..., 3:] if shape else rgba
+    return arrives(rgba[1:], rgba[0]) if first else arrives(rgba)

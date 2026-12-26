@@ -91,10 +91,10 @@ reserved for a rare, meaningful graphic beat—not routine camera motion.
       largest. The heavier moment is placed first.
     - The most important sentence (highest score in `work/salience.json`) is the main message. Of the moments at it, one gets
       the full weight. After it 0.6 s pass before an important change is heard, and 1.5 s before any other.
-    - An important click or pop has 4 frames of quiet before it: the music goes down 12 dB and the room stays. Where a word or another sound is
-      in the way, the sound is played as a small one.
-    - A list or a counter (three or more like changes in a drawn scene) rises by a semitone a step, at most 12. It counts as one sound for the
-      limits. Other repeats vary a little in pitch and level.
+    - An important click or pop has 4 frames of quiet before it: the music goes down 12 to 20 dB and the room stays.
+      Where a word, another sound or a loud beat is in the way, the sound is played as a small one.
+    - A list or a counter (three or more like changes in a drawn scene) rises by a semitone a step, at most 12. It
+      counts as one sound for the limits. Other repeats vary a little in pitch and level.
     - Changes less than 3 frames apart are one sound.
     - Speech comes first. A sound goes into a pause if there is one within its frames. Else it lies under the words, at
       least 12 dB below each of them (softer than its weight says if need be), and never touches the first 2 frames (60 ms) of a stressed word. A word is stressed

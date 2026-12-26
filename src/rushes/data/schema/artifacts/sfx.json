@@ -47,7 +47,7 @@
     "assets": {"type": "array", "items": {"type": "object", "required": ["id", "licence", "source", "licensed"], "additionalProperties": true}},
     "family": {"type": "string", "description": "sound.sfx_family"},
     "main": {"type": ["array", "null"], "items": {"type": "number"}, "description": "with a family: when the main message is said (output s)"},
-    "hushes": {"type": "array", "items": {"type": "array", "items": {"type": "number"}}, "description": "with a family: where the music goes down for the quiet before an important sound (output s)"},
+    "hushes": {"type": "array", "items": {"type": "array", "items": {"type": "number"}}, "description": "with a family: where the music goes down for the quiet before an important sound (from, to in output s, dB)"},
     "voice_gain": {"type": "number", "description": "with a family: how loud work/voice_bus.wav is on each side of the mix; that part stays while the music goes down"},
     "limiter_max_db": {"type": "number"},
     "ref_m": {"type": "number"},

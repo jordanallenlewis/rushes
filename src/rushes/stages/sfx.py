@@ -57,6 +57,7 @@ from ..timeline import from_dicts, output_fps, to_output
 from ..util import jload, log
 
 FAMILY_FILES = ("scenes.json", "type.json", "salience.json", "sentences.json")  # read only with a family
+SILENT_LUFS = -60.0
 FADES = "overlays/graphics.json"  # the fades the render lays over a full-frame card
 GENERATED_KEYS = ("provider", "model", "version", "prompt", "seed", "length_s", "cache_key")
 
@@ -400,6 +401,8 @@ def _family_mix(
     ref = ((aj.get("stages") or {}).get("voice_bus") or {}).get("M_p95")
     ref = float(ref) if ref is not None else float(np.percentile(ss.momentary(mix, sr), 95))
     under = float(ss.SFX_STYLES[doc["style"]]["under_db"])
+    if ref < SILENT_LUFS:  # no voice and no sound to lie under
+        dropped, live = [*dropped, *({**e, "reason": "the video is silent there"} for e in live)], []
     gain, keep = None, None
     if live and (bus := ctx.w("voice_bus.wav")).exists():
         voice, vsr = sf.read(str(bus), dtype="float32", always_2d=True)
