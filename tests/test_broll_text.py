@@ -197,6 +197,30 @@ def choose(cues, text, whole=(), overlays=(), **kw):
     return n, [c.get("slot") for c in cues]
 
 
+def test_the_usual_lift_can_fit_just_below_large_type():
+    during, after = placed(10.0, 11.0), placed(11.1, 12.0)
+    during["large"] = [(0.2, 0.5, 0.6, 0.305)]  # ends 0.006 above the lifted box
+    assert choose([during, after], LOW, whole=[(0.4, 0.1, 0.2, 0.05)]) == (2, ["lifted", "lifted"])
+    assert during["baseline"] == after["baseline"] and during["text_overlap"] == 0
+
+
+def test_only_the_caption_during_large_type_is_blocked_at_the_top():
+    during, after = placed(10.0, 11.0), placed(11.1, 12.0)
+    during["large"] = [(0.07, 0.09, 0.86, 0.46)]
+    assert choose([during, after], [*LOW, *MIDDLE]) == (1, ["bottom", "top"])
+    assert "large spoken words" in during["slot_why"] and "large spoken words" not in after["slot_why"]
+    assert after["text_overlap"] == 0 and "warning" not in after
+
+
+def test_text_overlap_counts_each_part_of_the_caption_once():
+    cue = placed(10.0, 11.0)
+    x, y, w, h = cue["box"]
+    title = (x, 0.0, w * 0.86, 1.0)
+    choose([cue], [title, title])
+    assert cue["text_overlap"] == 0.86
+    assert text_overlap(cue["box"], [title, (x + 0.5 * w, y, w, h / 2)]) == pytest.approx(0.93)
+
+
 def test_text_at_the_bottom_and_in_the_middle_sends_the_captions_to_the_top():
     """The lifted captions landed on the other text of the insert, and the run could not go on."""
     cues = [placed(10.0, 11.0), placed(11.1, 13.0, ("a longer second cue", "on two rows"))]

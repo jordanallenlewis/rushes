@@ -48,7 +48,7 @@ from pathlib import Path
 import numpy as np
 
 from .phrases import is_function
-from .trims import ALIGN_LANGS
+from .trims import ALIGN_LANGS, _no_word
 
 MODEL_ID = "wav2vec2-base-960h-onnx"
 LANGS = ALIGN_LANGS
@@ -538,14 +538,17 @@ def _not_said(
 
 
 def _fragment(words: list[dict], k: int) -> bool:
-    """Whether word ``k`` is written as broken off ("fi-") and is no whole word: a short everyday word before a hyphen
-    ("of- big") was said, unless the word that follows begins with it ("in- into")."""
+    """A hyphen can follow a whole word ("six- Fifth"). Look for the completed word after the stumble."""
     word, toks = str(words[k]["w"]), tokens_of(words[k]["w"])
     if not BROKEN.fullmatch(word) or not toks:
         return False
-    if not is_function(re.sub(r"[^\w']", "", word)):
+    # At the recording edges there may be no completion. A stray letter or a sound like "th-" still gets checked.
+    if k in (0, len(words) - 1) and (_no_word(word, "en") or (len(toks) == 1 and not is_function(re.sub(r"\W", "", word)))):
         return True
-    after = tokens_of(words[k + 1]["w"]) if k + 1 < len(words) else []
+    k += 1
+    while k < len(words) and words[k]["w"] == word:  # "fi- fi- Fifth"
+        k += 1
+    after = tokens_of(words[k]["w"]) if k < len(words) else []
     return len(after) > len(toks) and after[: len(toks)] == toks
 
 

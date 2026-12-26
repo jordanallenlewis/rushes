@@ -329,9 +329,12 @@ Rules first and deterministic (`src/rushes/trims.py`):
   Another one ("scho-"), a single letter ("the radius is r- It's really simple") and a form such as "t- test" go only when
   there is an approved storyboard that did not show them, so that what it shows is what is said. The same holds for a piece
   before any other word ("the vehi- car"). In doubt the words stay.
+  In English, a piece such as "inte-" in "inte- It's an interesting one" can be completed within four words, even
+  when it means "not" in another language. "no- north" is a stutter. In "no- It's a normal day" the "no" stays.
   A common word of negation ("not-", "never-", "nicht-") is no such piece: before any other word, or a new sentence, it stays, also when the
   storyboard did not show it. Only `cut.false_starts = "remove"` still cuts one: when the speaker went on after an "uh" ("I do not- uh,
-  eat meat"), went back or said a longer word ("not- notable"). The edit then has a warning with the word and its time. "no- not" needs none.
+  eat meat"), went back or said a longer word ("not- notable"). The edit then warns with the word and its time, even for
+  "not- uh, not everyone", where the thought may have changed. "no- not" and an immediate repeat ("We never- we never went") need no warning.
   A start that only the full transcript heard, and the approved storyboard never showed, is cut whatever
   `cut.false_starts` says (a negation is not), unless `keep_trims` in `edits.json` keeps it; without room for a clean cut no caption shows it, except a negation that is heard.
 - **Restarts without a break:** a run of at most `cut.max_restart_words` words restarted with the same first two or

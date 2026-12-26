@@ -167,6 +167,21 @@ def test_the_real_ingest_gives_a_sound_that_is_recognised(take, layout, rate):
     assert np.array_equal(ours, theirs)  # not only alike: the storyboard listens to what the edit listens to
 
 
+def test_the_storyboard_listens_to_the_same_track_as_ingest(take):
+    from tests.test_ingest_tracks import _dominant_hz, _multitrack
+
+    ctx, asked, _ = take
+    film = ctx.take / "talk.mkv"
+    _multitrack(film, ["Desktop", "Mic", "Other"], [0, 440, 880], seconds=6)
+    for setting, hz in (("auto", 440), ("Other", 880), (1, 440)):
+        ctx.profile.values["ingest.audio_track"] = setting
+        words, record = _look_and_edit(ctx, [film])
+        assert record.get("from") == "storyboard" and [w["w"] for w in words] == SAID
+        (play,) = (ctx.take / "_rushes" / read.LOOK_DIR).glob("*/voice24.wav")
+        assert _dominant_hz(play) == pytest.approx(hz, abs=1)
+    assert len(asked) == 2  # the last choice is the same microphone again
+
+
 JOINS = {
     "one format": [(6.13, "stereo", 44100), (5.77, "stereo", 44100), (7.01, "stereo", 44100)],
     "48 kHz": [(6.13, "stereo", 48000), (5.77, "stereo", 48000)],
@@ -200,15 +215,17 @@ def test_clips_joined_by_the_real_ingest_are_recognised(take, name):
         assert np.corrcoef(soft(x), soft(y))[0, 1] > 0.95
 
 
-def test_a_sound_that_lies_between_two_samples_is_found_to_a_hundredth(tmp_path):
+@pytest.mark.parametrize("level", [0.4, 0.9])
+def test_a_sound_that_lies_between_two_samples_is_found_to_a_hundredth(tmp_path, level):
     x = _voice(8, 3)
     n = np.fft.rfftfreq(len(x) + 4000)
     for shift in (0.0, 0.5, 11.25, -7.37, 1600.4):
         spectrum = np.fft.rfft(np.concatenate([np.zeros(2000, "float32"), x, np.zeros(2000, "float32")]))
         moved = np.fft.irfft(spectrum * np.exp(-2j * np.pi * n * shift), len(x) + 4000)
-        sf.write(tmp_path / "take.wav", 0.4 * moved, RATE)
+        sf.write(tmp_path / "take.wav", level * moved, RATE)
         sf.write(tmp_path / "own.wav", 0.6 * x, RATE)
         got = hearing.shift_of(tmp_path / "take.wav", tmp_path / "own.wav", 2000 / RATE)
+        assert got is not None
         assert got * RATE == pytest.approx(shift, abs=0.03)
     sf.write(tmp_path / "take.wav", np.concatenate([np.zeros(2000, "float32"), x + 0.2 * _voice(8, 4)[: len(x)]]), RATE)
     assert hearing.shift_of(tmp_path / "take.wav", tmp_path / "own.wav", 2000 / RATE) is None  # another microphone
@@ -337,7 +354,20 @@ def test_a_word_the_recogniser_repeats_in_no_time_is_not_heard_twice():
     late = [{"w": w, "t0": 2.1, "t1": 2.2} for w in ("a", "little")]
     once = [{"w": w, "t0": 1.9, "t1": 1.9} for w in ("um", "like", "a")]
     two = [{"w": w, "t0": 1.7, "t1": 1.7} for w in ("we", "do")]
-    assert T._in_time([*two, *once, *late], 2.0) == two
+    assert T._in_time([*two, *once, *late], 2.0) == [*two, *once]
+
+
+def test_distinct_words_at_one_instant_are_kept_and_named(take, monkeypatch):
+    ctx, _, said = take
+    said["speech"] = [(2.4, 2.8)]
+    words = [{"w": w, "t0": 2.6, "t1": 2.6} for w in ("it", "did", "did", "hold.")]
+    monkeypatch.setattr(T, "faster_whisper", lambda *a, **kw: words)
+    notices = []
+    monkeypatch.setattr(ctx.events, "notice", lambda kind, msg, **kw: notices.append(msg))
+    got, _ = _edit(ctx, _voice(6, 1))
+    assert [w["w"] for w in got] == ["it", "did", "hold."]
+    assert any("it did hold." in m and "2.60" in m for m in notices)
+    assert any("Left out" in m and "'did' at 2.60s" in m for m in notices)
 
 
 WORD = {"w": "a", "t0": 0.1, "t1": 0.2}

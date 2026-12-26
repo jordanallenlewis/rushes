@@ -119,7 +119,7 @@ _NEGATIONS = frozenset(
     não nem ninguém nenhum nenhuma sem niet niets nooit geen zonder nergens niks inte ej icke aldrig ingen inget inga ingenting varken utan""".split()
 )
 # ... but in English these are half a word: "inte- interesting"
-_ENGLISH_STARTS = frozenset("inte pas sin mai".split())
+_ENGLISH_STARTS = frozenset("inte pas sin mai sem non nor nul".split())
 _BEFORE_A_LETTER = frozenset("a an the my his her got get gets getting and or with of".split())  # "got an A- at school"
 _UNITS = frozenset("h hr min sec s ms m km cm mm kg g mg l ml kb mb gb tb w kw kwh v hz khz mhz ghz mph kmh ft lb oz".split())
 # Without the ones that are articles as well ("un", "een").
@@ -725,6 +725,16 @@ def _words(table: dict[str, str], lang: str) -> set[str]:
     return set(table.get((lang or "en").split("-")[0].lower(), table.get("en", "")).split())
 
 
+def _after(words: list[dict], k: int, lang: str, extra: tuple[str, ...] | list[str]) -> list[int]:
+    """The next few words after a broken one, skipping hesitations."""
+    reach = range(k + 1, min(k + 1 + 2 * _AGAIN_REACH, len(words)))
+    return [j for j in reach if not is_filler(words[j]["w"], lang, extra)][:_AGAIN_REACH]
+
+
+def _english_start(piece: str, lang: str) -> bool:
+    return lang.split("-")[0].lower() == "en" and piece in _ENGLISH_STARTS
+
+
 def broken_words(
     words: list[dict],
     lang: str = "en",
@@ -742,8 +752,9 @@ def broken_words(
       word of it is said again, or is an article or a form of "be";
     * to a new sentence ("a fi- It's the fifth"): the broken word goes, with an article right before it.
 
-    Going back counts only for a piece that is no word at all (``_no_word``): a recogniser writes the same hyphen for a
-    dash, and "I love my car- It carries five" has no broken word. ``unsure`` takes the others too, and the known forms
+    Going back counts for a piece that is no word at all (``_no_word``) or a completed English start ("inte- interesting").
+    A recogniser writes the same hyphen for a dash, and "I love my car- It carries five" has no broken word.
+    ``unsure`` takes the others too, and the known forms
     ("t- test"), for a caller that has a second witness (the approved storyboard never showed them). ``guess``: for captions
     that show each phrase once (``captions.clean_repeats``) a piece counts as half a word unless it is a known one.
 
@@ -759,7 +770,11 @@ def broken_words(
         """What goes when the speaker went back, or began anew, before the whole word at ``after[n]``."""
         piece = _piece(words[k]["w"])
         guessed = guess and nw[k] not in _FIRST_HALVES and piece[1:].lower() == piece[1:]
-        if not _half_a_word(words, nw, k, unsure=unsure or guessed) or not (unsure or guessed or _no_word(words[k]["w"], lang)):
+        completed = n < _BROKEN_REACH and _english_start(nw[k], lang)
+        known = unsure or completed or _no_word(words[k]["w"], lang)
+        if not (known or guessed):
+            return None
+        if not _half_a_word(words, nw, k, unsure=unsure or guessed or completed):
             return None
         between = [nw[j] for j in after[:n]]
         if between[0] in joiners:
@@ -768,7 +783,7 @@ def broken_words(
         if back is not None:
             return range(back, k + 1)
         plain = piece.islower() and len(piece) > 1 and nw[k] not in _WHOLE_FRONTS
-        if n >= _BROKEN_REACH or nw[k] in _NEGATIONS or not (unsure or plain or _no_word(words[k]["w"], lang)):
+        if n >= _BROKEN_REACH or (nw[k] in _NEGATIONS and not completed) or not (known or plain):
             return None
         if nw[k] == "st" and not unsure:  # "He lives on Main st- It is ..."
             return None
@@ -782,8 +797,7 @@ def broken_words(
     for k in range(len(words)):
         if not _CUT_OFF.fullmatch(words[k]["w"]):
             continue
-        after = [j for j in range(k + 1, min(k + 1 + 2 * _AGAIN_REACH, len(words))) if not is_filler(words[j]["w"], lang, extra)]
-        after = after[:_AGAIN_REACH]
+        after = _after(words, k, lang, extra)
         if not after:
             continue
         n = next((n for n, j in enumerate(after) if nw[j].startswith(nw[k]) and nw[j] != nw[k]), None)
@@ -795,15 +809,30 @@ def broken_words(
 
 
 def lost_negations(words: list[dict], gone: Set[int], lang: str = "en", extra: tuple[str, ...] | list[str] = ()) -> set[int]:
-    """The broken-off words in ``gone`` that are a negation ("not-"), unless the next word shows that it is half of one
-    ("no- not", "inte- interesting"). "not- nothing" says the opposite of "nothing", so that one counts."""
+    """Negations taken out, except a phrase said twice or a word completed. "not- nothing" still counts, as does
+    "not- uh, not everyone": after a hesitation the second "not" can belong to a different thought."""
+
+    def repeated(k: int) -> bool:
+        for n in range(1, min(_AGAIN_REACH, k + 1, len(words) - k - 1) + 1):
+            if k + 1 - n not in gone:
+                break
+            if all(norm(words[j]["w"]) == norm(words[j + n]["w"]) for j in range(k + 1 - n, k + 1)):
+                return True
+        return False
+
     out = set()
     for k in gone:
-        if (piece := norm(_piece(words[k]["w"]))) in _NEGATIONS:
-            after = next((norm(w["w"]) for w in words[k + 1 :] if not is_filler(w["w"], lang, extra)), "")
-            half = after in _NEGATIONS if piece in {"no", "nie"} else lang.startswith("en") and piece in _ENGLISH_STARTS
-            if after != piece and not (half and after.startswith(piece)):
-                out.add(k)
+        piece = norm(_piece(words[k]["w"]))
+        if piece not in _NEGATIONS or repeated(k):
+            continue
+        after = [norm(words[j]["w"]) for j in _after(words, k, lang, extra)[:_BROKEN_REACH]]
+        if _english_start(piece, lang) and any(w != piece and w.startswith(piece) for w in after):
+            continue
+        if piece in {"no", "nie"} and after and after[0] != piece and after[0].startswith(piece):
+            # "no- north" is a stutter. Across a new sentence ("no- It's a normal day") it may be a real no.
+            if after[0] in _NEGATIONS or (piece == "no" and lang.startswith("en") and after[0] not in _DOUBLED["no"]):
+                continue
+        out.add(k)
     return out
 
 

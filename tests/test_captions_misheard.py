@@ -222,7 +222,9 @@ def test_a_fragment_in_the_very_sound_of_the_word_before_stays():
     assert not any(w.get("unheard") for w in out)
 
 
-@pytest.mark.parametrize("word", ["of—", "six—", "a—", "I—", "of–", "of--", "he—,", "of-", "a-", "I-"])
+@pytest.mark.parametrize(
+    "word", ["of—", "six—", "a—", "I—", "of–", "of--", "he—,", "of-", "a-", "I-", "six-", "big-", "ten-", "new-"]
+)
 def test_a_short_word_before_a_break_is_no_fragment(tmp_path, word):
     """ "this is of— big fifth": the dash is the recogniser's mark for a break after a whole word, and 0.08 s of voice
     without a letter is how a short word sounds that was swallowed. It is a word somebody said."""
@@ -332,6 +334,9 @@ def test_only_a_number_loses_the_capital_of_the_new_start():
     ("before", "broken", "after", "shown"),
     [
         ("down", "fi-", "Fifth Avenue", "Down Fifth Avenue"),
+        ("on", "fi-", "Fifth and Broadway", "On Fifth and Broadway"),
+        ("He said:", "tw-", "Two people", "He said: Two people"),
+        ("a", "fi-", "Fifth and a half", "A fifth and a half"),
         ("the", "se-", "Seven Eleven", "The Seven Eleven"),
         ("on Apollo", "ele-", "Eleven they", "On Apollo Eleven they"),
         ("a", "fi-", "Fifth of an ice age", "A fifth of an ice age"),

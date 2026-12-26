@@ -344,6 +344,14 @@ def test_a_known_form_goes_only_with_a_second_witness():
     assert found_in("We ran a t- test on it.", unsure=True) == [("false_start", "t-")]
 
 
+def test_an_english_start_has_four_words_to_be_completed():
+    near = take("It was an inte- It is an interesting one.")
+    far = take("It was an inte- It is also an interesting one.")
+    assert 3 in trims.broken_words(near) and not trims.lost_negations(near, {3})
+    assert trims.lost_negations(near, {3}, "sv") == {3}
+    assert 3 not in trims.broken_words(far) and trims.lost_negations(far, {3}) == {3}
+
+
 def test_a_piece_that_could_be_a_word_goes_only_with_a_second_witness():
     """Nothing in the words tells "the scho- the school" from "my car- It carries five": the approved storyboard does."""
     for said, gone in (("He is in the scho- in the school.", "in the scho-"), ("I love my car- It carries five.", "my car-")):
@@ -353,7 +361,12 @@ def test_a_piece_that_could_be_a_word_goes_only_with_a_second_witness():
 
 @pytest.mark.parametrize(
     ("said", "gone"),
-    [("I do not- uh, eat meat.", '"not-"'), ("It is not- it is notable.", '"not-"'), ("It is not- nothing.", '"not-"')],
+    [
+        ("I do not- uh, eat meat.", '"not-"'),
+        ("I do not- uh, not everyone agrees.", '"not-"'),
+        ("It is not- it is notable.", '"not-"'),
+        ("It is not- nothing.", '"not-"'),
+    ],
 )
 def test_a_negation_that_is_cut_is_reported(tmp_path, said, gone):
     """The cut of a piece the speaker went on from stays as it was, but nobody has to find out by listening."""
@@ -371,6 +384,9 @@ def test_a_negation_that_is_cut_is_reported(tmp_path, said, gone):
         "The cli- climate is not warm.",
         "It is inte- interesting.",
         "I do not- not see it.",
+        "I'm not- I'm not sure.",
+        "We never- we never went.",
+        "We drove no- north.",
     ],
 )
 def test_a_stutter_in_front_of_the_negation_is_no_news(tmp_path, said):

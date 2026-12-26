@@ -380,6 +380,16 @@ STUTTER = ["Hello there everyone.", "Here the p- problem is hard.", "And then it
         "Here the pro- uh, plan failed.",
         "Here the vehi- car stopped.",
         "He saw Gre- Iceland today.",
+        "That was an inte- It's an interesting one.",
+        "We saw a pas- It's a passenger train.",
+        "We saw a sin- It's a single tree.",
+        "We saw a mai- It's a main road.",
+        "We had a sem- It's a semester long.",
+        "We saw a non- It's a nonprofit.",
+        "We had a nor- It's a normal day.",
+        "We saw a nul- It's a null value.",
+        "We drove no- north.",
+        "One sem- semester went by.",
     ],
 )
 def test_a_stutter_the_storyboard_does_not_show_is_neither_heard_nor_written(tmp_path, trims, line):
@@ -389,6 +399,7 @@ def test_a_stutter_the_storyboard_does_not_show_is_neither_heard_nor_written(tmp
     shown, said, captions = _heard_again(tmp_path, {k, k + 1} if uh else {k}, trims=trims, lines=lines)
     assert captions == shown and "-" not in said
     assert said == shown or uh  # the "uh" follows cut.fillers of the style
+    assert not _warned(tmp_path)
 
 
 def test_a_word_the_quick_read_wrote_as_one_is_shown():
@@ -479,6 +490,13 @@ def test_half_a_word_that_looks_like_a_negation_goes(tmp_path, line, at):
     """ "ni" and "ne" are words of negation in some languages, and the start of "ninth" and "nicht" far more often."""
     shown, said, captions = _heard_again(tmp_path, at, lines=["Hello there everyone.", line, "And then it worked."])
     assert said == captions == shown and _warned(tmp_path) == []
+
+
+@pytest.mark.parametrize(("line", "lang"), [("We said no- It's a normal day.", "en"), ("Det var inte- It is interesting.", "sv")])
+def test_a_possible_real_negation_before_a_restart_stays(tmp_path, line, lang):
+    lines = [BROKEN[0], line, BROKEN[2]]
+    _, said, captions = _heard_again(tmp_path, {5}, trims="remove", lines=lines, **{"transcribe.language": lang})
+    assert said == captions == " ".join(lines)
 
 
 def test_the_words_in_front_of_a_negation_that_is_heard_are_in_the_captions_too(tmp_path):

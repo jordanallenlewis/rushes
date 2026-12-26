@@ -33,7 +33,7 @@ if TYPE_CHECKING:
 
 LOOK_DIR = ".look"
 VOICE = "heard16.wav"  # the sound the storyboard listens to; "voice16.wav" was mixed quieter, before both heard one sound
-RECIPE = 3  # raise it when anything the light read keeps of a file changes its meaning (``storyboard.read``)
+RECIPE = 4  # raise it when anything the light read keeps of a file changes its meaning (``storyboard.read``)
 RATE = 16000
 SHIFT_MAX_S = 0.2  # a joined file can start a clip this much earlier or later than the clips before it say
 SAME_SOUND = 0.1  # the difference between two copies of one sound, as a share of its level
@@ -225,9 +225,18 @@ def _placed(doc: dict, by: float, end: float | None) -> dict:
 SILENT: dict = {"words": [], "heard": {"gaps": [], "record": {}, "ran": {}}}
 
 
+def words_file(own: Path, key: str) -> Path:
+    """The transcript belonging to the track currently in the two voice files."""
+    try:
+        track = int(read_text_shared(own / "track.json"))
+    except (OSError, ValueError):
+        track = 0
+    return own / (f"words-{key}-a{track}.json" if track else f"words-{key}.json")
+
+
 def _heard(own: Path, key: str) -> dict | None:
     """The kept transcript the full edit can take, or None if missing or damaged."""
-    doc = transcript(own / f"words-{key}.json")
+    doc = transcript(words_file(own, key))
     if doc is not None and "heard" in doc:
         return doc
     return SILENT if _silent(own) else None

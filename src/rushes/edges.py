@@ -406,7 +406,7 @@ def incomplete_ending(
     for k in range(len(live) - 2, -1, -1):
         if done[k]:
             if end_t1 - words[live[k]["w1"]]["t1"] > within:
-                return []
+                break
             tail = [s["id"] for s in live[k + 1 :]]
             return [] if any(i in keep for i in tail) else tail
     if pause is not None:  # no ending with a real pause in reach: fall back to the text's own (the voice may run on)

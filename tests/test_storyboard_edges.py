@@ -261,6 +261,9 @@ def test_a_chosen_order_is_checked_too():
     plan = Plan(order=[ids[-1], *ids[:-1]])
     board.clean_edges(plan, {u["n"]: u for u in look_units})
     assert plan.drop == {ids[-1]: board.NO_START}
+    plan.order = ids
+    board.clean_edges(plan, {u["n"]: u for u in look_units})
+    assert plan.drop == {}  # the line no longer opens the video
 
 
 # --------------------------------------------------------------------------------------------------------- the read
