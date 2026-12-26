@@ -144,7 +144,7 @@ test('a mode alone allows no service, and "This computer only" clears the ones t
 
 test('choices go one at a time, the last one wins, and one that fails is tried again by itself', async ({ page }) => {
   let going = 0; let most = 0; let fail = false;
-  await page.route('**/api/ai/choose', async (route) => {
+  await page.route('**/api/ai/choose?*', async (route) => {
     most = Math.max(most, ++going);
     await new Promise((r) => setTimeout(r, 250));
     going--;

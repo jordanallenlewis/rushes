@@ -2,8 +2,8 @@
 // fails is sent again by itself, with whatever is wanted by then.
 //
 // Invariants
-// - One request at a time; one that hung and arrives after a newer one does not stay. Tests: save-latest.test.ts "one
-//   request at a time", "arrives late".
+// - One request at a time; one that hung is given up, and should it come in after a newer one, the server refuses it (the
+//   requests are numbered: `aiChoose`). Test: save-latest.test.ts "one request at a time".
 // - A choice is told as saved only when the last one is. Test: save-latest.test.ts "the last choice wins".
 
 /** The waits before the next tries, in milliseconds; the last one is repeated. */
@@ -17,8 +17,6 @@ const inTime = <R>(asked: Promise<R>): Promise<R> => new Promise((done, fail) =>
 export class SaveLatest<T> {
   private wanted: { value: T; tell: (state: SaveState) => void } | null = null;
   private going = false;
-  /** What the server was last told, as far as is known. */
-  private last: T | null = null;
   private wake: (() => void) | null = null;
   constructor(private send: (value: T) => Promise<unknown>) {}
 
@@ -42,12 +40,7 @@ export class SaveLatest<T> {
     for (let tries = 0; this.wanted; ) {
       const now = this.wanted;
       try {
-        const asked = this.send(now.value);
-        let late = false;
-        // one that was given up may still arrive, after a newer one: then the newer one is sent again
-        void asked.then(() => { if (late && this.last !== null && this.last !== now.value && !this.wanted) this.save(this.last, () => undefined); }, () => undefined);
-        try { await inTime(asked); } catch (e) { late = true; throw e; }
-        this.last = now.value;
+        await inTime(this.send(now.value));
         tries = 0;
         if (this.wanted !== now) continue;
         this.wanted = null;

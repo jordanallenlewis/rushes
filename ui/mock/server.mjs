@@ -808,7 +808,11 @@ route('POST', '/api/ai/test', async (req, res) => {
       : { ok: false, sent: false, message: 'ANTHROPIC_API_KEY is not set' };
   send(res, 200, env('serve ai test', { service: b.service, profile, ...out }));
 });
-route('POST', '/api/ai/choose', async (req, res) => {
+const newest = new Map(); // like serve (arrivals.py): an older choice of a page never replaces a newer one
+route('POST', '/api/ai/choose', async (req, res, _p, url) => {
+  const page = url.searchParams.get('page'), n = Number(url.searchParams.get('n'));
+  if (page && n < (newest.get(page) ?? -1)) return fail(res, 409, 'serve ai choose', 'locked', 'something else was chosen since', 'look at the choice again');
+  if (page) newest.set(page, n);
   const b = await body(req);
   if (b?.service === 'jobs') {
     const j = b.jobs;

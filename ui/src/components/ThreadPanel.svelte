@@ -339,9 +339,14 @@
       if (turn.mode !== 'ask') await s?.loadFeedback(turn.point?.id);
     } catch (e) {
       // it came in before, and its answer is being written: it is waited for, not sent again
-      if (e instanceof ApiError && e.saidAlready) for (let n = 0; n < 60 && queue.includes(turn); n++) { if (await here(turn)) break; await new Promise((ok) => setTimeout(ok, 2000)); }
+      const waited = e instanceof ApiError && e.saidAlready ? 60 : 1;
       // the answer was lost, or the message: the conversation knows
-      if (turn.sent !== undefined && queue.includes(turn) && (await here(turn))) {
+      let there = false;
+      for (let n = 0; n < waited && !there && turn.sent !== undefined && queue.includes(turn); n++) {
+        if (n) await new Promise((ok) => setTimeout(ok, 2000));
+        there = await here(turn);
+      }
+      if (there) {
         if (turn.mode !== 'ask') { await onrun?.(); await s?.loadFeedback(turn.point?.id); }
         return;
       }

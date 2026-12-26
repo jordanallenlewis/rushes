@@ -282,7 +282,6 @@ test('a choice whose answer was lost and that was taken back on another device s
 });
 
 test('a message that is sent again too early still goes in once', async ({ page }) => {
-  await page.goto(`${T}run`);
   let arrive = () => {};
   const slow = new Promise<void>((done) => { arrive = done; });
   let posts = 0;
@@ -297,6 +296,8 @@ test('a message that is sent again too early still goes in once', async ({ page 
     there = true;
     await r.abort().catch(() => undefined);
   });
+  await page.goto(`${T}run`);
+  await page.reload(); // the conversation from here on
   const box = page.getByLabel('Message to Rushes');
   await box.fill('Why this opening, exactly?');
   await box.press('Enter');
@@ -308,4 +309,31 @@ test('a message that is sent again too early still goes in once', async ({ page 
   await expect(page.getByRole('log').getByText('It is the best line.')).toBeVisible({ timeout: 8000 });
   await expect(page.getByRole('log').locator('.you').filter({ hasText: 'Why this opening' })).toHaveCount(1);
   expect(posts).toBe(2);
+});
+
+test('a page that was left does not put back what was taken away since', async ({ page }) => {
+  let late = () => {};
+  const held = new Promise<void>((done) => { late = done; });
+  let first = true;
+  await page.route(/\/feedback\?/, async (r) => {
+    if (r.request().method() !== 'POST' || !first) return r.fallback();
+    first = false;
+    await held; // it reaches the server long after the page was left
+    await r.fallback().catch(() => undefined);
+  });
+  await reject(page, 1);
+  await page.waitForTimeout(700);
+  await page.evaluate(() => { location.hash = '#/'; });
+  await expect(page.locator('article[data-take]').first()).toBeVisible();
+  await page.evaluate((h) => { location.hash = h; }, `${T}review`);
+  await expect(decisions(page)).toContainText('1 rejected');
+  await stored(page);
+  await page.keyboard.press('Control+z');
+  await expect(decisions(page)).toContainText('0 rejected');
+  await stored(page);
+  late();
+  await page.waitForTimeout(2500);
+  const there = await (await page.request.get('api/takes/sample-take/feedback?profile=talking-head', { headers: { Authorization: 'Bearer e2e' } })).json();
+  expect(there.data.decisions).toHaveLength(0);
+  await expect(decisions(page)).toContainText('0 rejected');
 });

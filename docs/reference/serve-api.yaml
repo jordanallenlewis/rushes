@@ -326,6 +326,8 @@ paths:
     post:
       tags: [serve]
       summary: "Use one AI service on this computer from now on: writes llm.* to settings.toml. An API provider needs its key's variable set and a model name; the key itself is never read here or written"
+      description: "`page` and `n`: which page chose it, and as its how manieth. One that comes in after a newer one of the same page gets 409 and changes nothing."
+      parameters: [{name: page, in: query, schema: {type: string}}, {name: n, in: query, schema: {type: integer}}]
       requestBody:
         required: true
         content:
@@ -2149,6 +2151,8 @@ paths:
         supply the saved reply id in undo and the original profile. Undo restores the affected values without starting
         a run and refuses a conflicting later edit. The three modes return message, reply, rerun_from, next and run.
         The optional undoable flag on a reply is computed from a local undo record beside the Studio settings.
+        `key` in the address is the page's own name of the message: one that came in already gets 409 with `data.code`
+        `said`, and is not taken in again.
         With during: true a change or an undo said while a run works answers 202 with `waiting`; the run picks it up,
         and GET .../thread lists it under `waiting` until then. Questions can read the latest snapshots during a run.
         For a choice, text names the subject and words contains the person's reply for the conversation. A direct write while busy returns 409.

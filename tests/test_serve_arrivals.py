@@ -75,3 +75,33 @@ def test_what_is_kept_stays_short():
     for t in threads:
         t.join()
     assert len(a.recent("save", "t")) == arrivals.KEPT and len(set(a.recent("save", "t"))) == arrivals.KEPT
+
+
+def test_the_names_of_saves_outlive_a_restart(root):
+    (root / "take1" / "_rushes").mkdir(exist_ok=True)
+    url = "/api/takes/take1/feedback"
+    assert make_client(root).post(f"{url}?save=one", json=EMPTY, headers=AUTH).status_code == 200
+    again = make_client(root)
+    assert again.get(url, headers=AUTH).json()["data"]["saves"] == ["one"]
+    assert make_client(root).post(f"{url}?save=two", json=EMPTY, headers=AUTH).status_code == 200
+    assert make_client(root).get(url, headers=AUTH).json()["data"]["saves"] == ["one", "two"]
+    for odd in ("{", "[]", "null", '{"saves": 3}', '{"saves": [1, "a b", "ok"]}'):
+        (root / "take1" / "_rushes" / arrivals.SAVES_FILE).write_text(odd)
+        assert make_client(root).get(url, headers=AUTH).json()["data"]["saves"] in ([], ["ok"]), odd
+
+
+def test_an_older_choice_never_wins(root, monkeypatch):
+    from rushes.serve import ai
+
+    made = []
+    monkeypatch.setattr(ai, "choose", lambda service, model: made.append(service))
+    monkeypatch.setattr(ai, "choose_jobs", lambda jobs: made.append(jobs["mode"]))
+    c = make_client(root)
+    send = lambda n, body, page="p": c.post(f"/api/ai/choose?page={page}&n={n}", json=body, headers=AUTH)  # noqa: E731
+    assert send(1, {"service": "jobs", "jobs": {"mode": "first"}}).status_code == 200
+    assert send(3, {"service": "none"}).status_code == 200
+    late = send(2, {"service": "jobs", "jobs": {"mode": "best"}})
+    assert late.status_code == 409 and made == ["first", "none"]
+    assert send(1, {"service": "local"}, page="another").status_code == 200  # another page has its own count
+    assert c.post("/api/ai/choose", json={"service": "none"}, headers=AUTH).status_code == 200  # a page of before
+    assert made == ["first", "none", "local", "none"]

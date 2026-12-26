@@ -62,8 +62,13 @@ interface Tried { id: string; json: string }
 /** What the server has was made of the last of ours that arrived, also when only its answer was lost. */
 const arrivedOf = (tried: Tried[], key: string, saves: string[] = []): string | undefined => ([...tried].reverse().find((t) => saves.includes(t.id)) ?? tried.find((t) => t.json === key))?.json;
 
+/** Apply pressed during a run holds this long when the project is left; later it is asked for anew. */
+const PROMISE_MS = 6 * 3600_000;
 /** A save that is not answered by then is tried again. */
 const SAVE_LIMIT_MS = 15_000;
+
+/** The last session of each project that was closed in this page: it may still be saving. */
+const closing = new Map<string, Session>();
 
 export class Session {
   private typing = $state('');
@@ -160,7 +165,7 @@ export class Session {
     const a = this.applying;
     return !a?.ids.includes(id) || a.stage === 'failed' ? null : a.stage === 'in' ? 'in' : 'next';
   }
-  private keep(field: 'applying' | 'new' | 'settled', value: unknown): void { keepTyped(typedKey(this.take, this.profile, field), value); }
+  private keep(field: 'applying' | 'new' | 'settled' | 'after', value: unknown): void { keepTyped(typedKey(this.take, this.profile, field), value); }
   apply(next: Applying | null): void {
     this.applying = next;
     this.keep('applying', next && next.stage !== 'sending' ? next : null);
@@ -191,7 +196,9 @@ export class Session {
     this.keep('new', this.newVideo);
   }
   /** Apply was pressed while a run works that cannot take changes: they are applied when it is over, on whatever page. */
-  afterRun = $state(false);
+  private promised = $state(false);
+  get afterRun(): boolean { return this.promised; }
+  set afterRun(on: boolean) { this.promised = on; this.keep('after', on ? Date.now() : null); }
   /** Review shows the video before the newest one. */
   comparing = $state<'before' | 'new' | null>(null);
   /** It is on the screen in Review now. */
@@ -225,13 +232,18 @@ export class Session {
     this.edits = new EditHistory(take, profile);
     this.live = new LiveEdit((rev) => app.client.planned(take, profile, rev), (w) => void this.pickedUp(w));
     this.edits.onstep = () => void this.board?.refresh();
+    const before = closing.get(this.draftKey);
+    if (before) { before.given = true; before.saver.close(); closing.delete(this.draftKey); }
     this.typing = readTyped<string>(typedKey(take, profile, 'message')) ?? '';
     this.applying = readTyped<Applying>(typedKey(take, profile, 'applying'));
     this.newVideo = readTyped<NewVideo>(typedKey(take, profile, 'new'));
+    this.promised = Date.now() - (readTyped<number>(typedKey(take, profile, 'after')) ?? 0) < PROMISE_MS;
     this.settled = new Set([...(readTyped<string[]>(typedKey(take, profile, 'settled')) ?? []), ...(this.applying?.stage === 'making' ? this.applying.ids : [])]);
   }
 
   /** Decisions, notes and proposed changes are stored by themselves; there is no button for it. */
+  /** Another session of this page has the same project now: it goes on with what is left here (the draft). */
+  private given = false;
   readonly saver = new AutoSave(() => this.fb.dirty && this.fbAvailable !== false, (last) => this.store(last));
   private readonly leaving = (): void => { this.saver.leave(); };
   private readonly mayLeave = (e: BeforeUnloadEvent): void => { if (this.unsent) e.preventDefault(); };
@@ -265,6 +277,7 @@ export class Session {
     window.removeEventListener('beforeunload', this.mayLeave);
     window.removeEventListener('storage', this.heardSave);
     document.removeEventListener('visibilitychange', this.seenAgain);
+    closing.set(this.draftKey, this);
     this.saver.finish(); // another page of the studio: what was changed a moment ago is sent now
     this.frames.dispose();
     this.ws?.close();
@@ -466,6 +479,7 @@ export class Session {
   private get draftKey(): string { return `rushes.unsaved.${this.take}.${this.profile}`; }
   private drafted = false;
   private keepDraft(): void {
+    if (this.given) return;
     try {
       if (this.fb.dirty) localStorage.setItem(this.draftKey, JSON.stringify({ base: this.savedKey, tried: this.tried, file: this.feedbackFile() }));
       else if (this.drafted) localStorage.removeItem(this.draftKey); // another tab's is not ours to take away
@@ -611,7 +625,7 @@ export class Session {
     // nothing is sent before the file was read: an older server would put it over what is there
     if (this.fbAvailable === null && !last) await this.loadFeedback();
     if (this.fbAvailable === null) return 'failed';
-    for (let tries = 0; ; tries++) {
+    for (let tries = 0; !this.given; tries++) {
       const file = this.feedbackFile(), json = JSON.stringify(file);
       const id = Math.random().toString(36).slice(2, 12);
       this.tried = [...this.tried.slice(-7), { id, json }];
@@ -628,13 +642,14 @@ export class Session {
       }
       // another tab, another device, or this page before it was closed: what each of them did is kept
       const theirs = await app.client.feedback(this.take, this.profile).catch(() => null);
-      if (!theirs) return 'failed';
+      if (!theirs || this.given) return 'failed';
       if (!this.join(theirs)) {
         app.toast('error', 'Not saved: the same choice was changed in another window or on another device. Yours is still here.', undefined, { label: 'Load theirs', run: () => void this.loadTheirs() });
         return 'theirs';
       }
       if (!this.fb.dirty) return this.stored(this.savedKey, this.savedRev);
     }
+    return 'failed';
   }
 
   private plain(f: Feedback): Feedback {

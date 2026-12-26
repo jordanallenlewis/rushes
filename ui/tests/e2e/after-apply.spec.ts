@@ -1,6 +1,6 @@
 // From Apply to the new video (#1148, behaviour 2): the button, the rows, the line and the picture all say how far it is.
 import { expect, test, type Page } from '@playwright/test';
-import { resetFeedback, runLine } from './util';
+import { resetFeedback, runLine, waitIdle } from './util';
 
 const REVIEW = '#/take/sample-take/talking-head/review';
 const apply = (page: Page) => page.locator('[data-command="review.apply"]');
@@ -9,6 +9,7 @@ const reject = (page: Page, n: number) => row(page, n).getByRole('button', { nam
 const video = (page: Page) => page.locator('.stage video').first();
 
 test.beforeEach(async ({ page }) => {
+  await waitIdle(page); // the run of the test before
   await resetFeedback(page);
   await page.goto(REVIEW);
   await expect(row(page, 0)).toBeVisible();
@@ -141,4 +142,20 @@ test('what is in the video that is being made is not offered again, after a relo
   await expect(runLine(page)).toContainText('New video ready', { timeout: 40_000 });
   await expect(runLine(page)).toContainText('1 change · 1 more not in it yet');
   await expect(page.locator('.statusbar .state')).toContainText('Changed'); // not "Ready": something is not in it
+});
+
+test('a promise to apply after the run is kept when the project was left meanwhile', async ({ page }) => {
+  await reject(page, 1);
+  await apply(page).click();
+  await expect(runLine(page).getByRole('button', { name: 'Pause' })).toBeVisible();
+  await reject(page, 2);
+  await apply(page).click();
+  await expect(apply(page)).toHaveText('1 after this run');
+  await expect(runLine(page)).toContainText('1 more after this run');
+  await page.goto('#/');
+  await expect(page.locator('article[data-take="sample-take"]').getByTestId('project-status')).not.toContainText('Building', { timeout: 40_000 });
+  const second = page.waitForRequest((r) => r.method() === 'POST' && /\/sample-take\/run$/.test(r.url()), { timeout: 20_000 });
+  await page.goto('#/take/sample-take/talking-head/run');
+  await second;
+  await expect(runLine(page).getByRole('button', { name: 'Pause' })).toBeVisible();
 });

@@ -22,6 +22,7 @@ import sys
 import tempfile
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from http.cookies import SimpleCookie
 from pathlib import Path
@@ -780,11 +781,12 @@ def build_app(cfg: Config) -> Starlette:
 
         t = take_dir(request.path_params["take"])
         argv = ["feedback", "show", str(t), "--profile", profile_of(request.query_params.get("profile")), *profile_flags()]
+        saves = await anyio.to_thread.run_sync(arrived.saves, t)  # before the file: never a name of a save it is without
         rev = await anyio.to_thread.run_sync(feedback.rev, t)  # first: a save in between is refused, never overwritten
         env, _rc = await anyio.to_thread.run_sync(call, argv)
         if env["ok"]:
             env["data"]["rev"] = rev
-            env["data"]["saves"] = arrived.recent("save", request.path_params["take"])
+            env["data"]["saves"] = saves
         return _json(env)
 
     @handle("feedback save")
@@ -804,7 +806,8 @@ def build_app(cfg: Config) -> Starlette:
 
         def save() -> dict:
             done = feedback.save(t, run, doc, load(prof, profile_dirs(), None, None), seen)
-            arrived.begin("save", take, name)
+            arrived.saves(t)  # those from before a restart stay
+            arrived.saved(t, name)
             return done | {"rev": feedback.rev(t)}
 
         try:
@@ -2081,9 +2084,16 @@ def build_app(cfg: Config) -> Starlette:
         from . import ai  # noqa: PLC0415
 
         body = await _small_body(request)
+        page, n = named(request.query_params.get("page")), request.query_params.get("n")
+
+        async def write(choose: Callable[[], Any], service: str) -> Response:
+            """``page`` and ``n``: which page chose it, as its how manieth; one that comes in after a newer one is refused."""
+            if not await anyio.to_thread.run_sync(arrived.in_order, page, n, choose):
+                raise RushesError("locked", "something else was chosen since", fix="look at the choice again")
+            return _ok("serve ai choose", {"service": service})
+
         if body.get("service") == "jobs" and set(body) == {"service", "jobs"}:
-            await anyio.to_thread.run_sync(ai.choose_jobs, body["jobs"])
-            return _ok("serve ai choose", {"service": "jobs"})
+            return await write(functools.partial(ai.choose_jobs, body["jobs"]), "jobs")
         unknown = sorted(set(body) - {"service", "model"})
         if unknown:
             raise RushesError("usage", f"unknown field {unknown[0]!r}", fix='send "service" and, for a provider, "model"')
@@ -2093,8 +2103,7 @@ def build_app(cfg: Config) -> Starlette:
             raise RushesError("usage", f"service {service!r}", fix=f'"service": one of {", ".join(known)}')
         if model is not None and (not isinstance(model, str) or len(model) > 200 or not model.isprintable()):
             raise RushesError("usage", "model is not a model name", fix="one line of text, at most 200 characters")
-        await anyio.to_thread.run_sync(ai.choose, service, (model or "").strip() or None)
-        return _ok("serve ai choose", {"service": service})
+        return await write(functools.partial(ai.choose, service, (model or "").strip() or None), service)
 
     signing_in = threading.Lock()
 

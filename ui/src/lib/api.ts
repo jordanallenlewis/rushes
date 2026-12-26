@@ -90,6 +90,9 @@ import type { Imports } from './imports';
 import { CHUNK, resumeUpload } from './upload';
 import type { DoctorAnswer } from './doctor';
 
+const PAGE = Math.random().toString(36).slice(2, 12);
+let chosen = 0;
+
 /** Of which file a part has been sent, in this browser: its size and date, by project and name. */
 const PART = 'rushes.part.';
 const parts = new Map<string, string>();
@@ -403,7 +406,8 @@ export class Client {
   }
   /** Use "none", "local" or a provider (with a model name) from now on; a key is never sent. */
   aiChoose(service: string, model?: string, jobs?: JobChoice): Promise<{ service: string }> {
-    return this.post('api/ai/choose', jobs ? {service, jobs} : model ? { service, model } : { service });
+    // in the order they were made: one that hung and comes in late does not undo a newer one
+    return this.post('api/ai/choose', jobs ? {service, jobs} : model ? { service, model } : { service }, { page: PAGE, n: ++chosen });
   }
   hardware(): Promise<Hardware> {
     return this.get<Hardware>('api/hardware');
