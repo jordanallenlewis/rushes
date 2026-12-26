@@ -9,7 +9,7 @@
   import { KIND_WORD, rowState } from '../lib/reviewFilters';
   import { outdated, type Decision } from '../lib/reviewModel';
   import { fmtTime } from '../lib/runModel';
-  import { placeNow, timed } from '../lib/tracks';
+  import { timed } from '../lib/tracks';
   import type { Session } from '../lib/session.svelte';
   import type { ReviewPack } from '../lib/types';
   import CaptionText from './CaptionText.svelte';
@@ -18,7 +18,7 @@
   import MusicTrack from './MusicTrack.svelte';
   import WordRow from './WordRow.svelte';
 
-  let { s, d, pack = null, a = null, fps = 30, open = 0, onvote, onhear, onplace }: { s: Session; /** Puts a caption or a camera move at another time. */ onplace?: (id: string, to: { t0: number; t1: number }) => void; d: Decision | null; pack?: ReviewPack | null; onhear?: (t: number) => void; a?: Decided | null; fps?: number; open?: number; onvote: (d: Decision, action: 'approve' | 'reject') => void } = $props();
+  let { s, d, pack = null, a = null, fps = 30, open = 0, onvote, onhear, onplace }: { s: Session; /** Puts a caption or a camera move at another time. */ onplace?: (id: string, seconds: number) => void; d: Decision | null; pack?: ReviewPack | null; onhear?: (t: number) => void; a?: Decided | null; fps?: number; open?: number; onvote: (d: Decision, action: 'approve' | 'reject') => void } = $props();
 
   const caption = $derived(d?.kind === 'caption' ? pack?.captions.find((c) => c.id === d.id) ?? null : null);
   const worded = $derived(d?.kind === 'cut' && !!pack?.cuts.find((c) => c.id === d.id && !c.cold_open && c.words?.length));
@@ -35,10 +35,7 @@
   const movable = $derived(!!d && !!onplace && (d.kind === 'caption' || d.kind === 'move') && timed(d.id, pack));
   function nudge(c: Decision, frames: number) {
     const dt = frames / (fps || 30);
-    if (movable) {
-      const at = placeNow(c, s.changes, pack);
-      return onplace!(c.id, { t0: at.t0 + dt, t1: at.t1 + dt });
-    }
+    if (movable) return onplace!(c.id, dt);
     s.edit((fb, changes) => {
       const id = `${c.id} time`; // beside new words, which are a change of their own
       const prev = changes.find((x) => x.id === id);

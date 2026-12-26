@@ -88,6 +88,33 @@ describe('ThreadPanel', () => {
       }
     });
 
+    it('counts a message from Send even when a hand edit arrives before the answer', async () => {
+      const caps = app.caps;
+      app.caps = { ...caps, thread: true, live_edit: true };
+      try {
+        const s = new Session('take', 'p');
+        const id = 'caption:0123456789';
+        vi.spyOn(s.live, 'refresh').mockResolvedValue();
+        vi.spyOn(app.client, 'thread').mockResolvedValue({ messages: [] });
+        const clock = vi.spyOn(Date, 'now').mockReturnValue(10);
+        vi.spyOn(app.client, 'say').mockImplementation(async () => {
+          clock.mockReturnValue(20);
+          s.edit((fb) => ({ fb, changes: [{ id, label: 'Shorter', fb: { hold: 1 } }] }));
+          clock.mockReturnValue(30);
+          return { ...said('Longer'), waiting: { id: 'w', state: 'waiting', kind: 'chat', say: 'Longer', why: null, result: null,
+            changes: [{ decision: { id, action: 'change', hold: 2 }, stage: 'captions', say: 'Longer', t: 1 }] } };
+        });
+        render(ThreadPanel, { take: s.take, profile: s.profile, active: true, s });
+        await screen.findByText(/Say what to change/);
+        await write('Make this caption last two seconds', 'Send');
+        await screen.findByText('The run picks this up');
+        expect(s.ordered.live[0].fb).toEqual({ hold: 1 });
+        expect(s.feedbackFile().decisions).toMatchObject([{ id, hold: 1 }]);
+      } finally {
+        app.caps = caps;
+      }
+    });
+
     it('keeps the message for retry if the earlier choices could not be saved', async () => {
       const caps = app.caps;
       app.caps = { ...caps, thread: true, live_edit: true, feedback: true };

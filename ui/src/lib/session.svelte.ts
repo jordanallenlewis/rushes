@@ -11,7 +11,7 @@ import { emptyFeedback, fromFeedback, toFeedback, type FeedbackState } from './r
 import { ApiError } from './api';
 import { EditHistory } from './editHistory.svelte';
 import { leanedOn } from './editLog';
-import { LiveEdit } from './live.svelte';
+import { editOrder, LiveEdit } from './live.svelte';
 import type { Waiting } from './livePlan';
 import { whileVisible } from './whileVisible';
 
@@ -48,11 +48,14 @@ export function profileProblem(profile: string, e: ApiError): LoadError {
 
 interface Draft {
   base: string;
-  file: Feedback;
+  file?: Feedback;
   asked?: Record<string, number>;
   earlier?: Record<string, Record<string, number>>;
   voted?: Record<string, number>;
 }
+
+const fileKey = (f: Feedback) => JSON.stringify(f, (_, v) => v && typeof v === 'object' && !Array.isArray(v)
+  ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, v[k]])) : v);
 
 export class Session {
   draft = $state('');
@@ -89,7 +92,7 @@ export class Session {
   /** The feedback file's own free text (not proposed changes), kept as it was. */
   private fbText = '';
   /** The feedback file as last loaded or saved (#457): nothing yet is the empty file. */
-  private savedKey = JSON.stringify(withChanges(toFeedback(emptyFeedback()), []));
+  private savedKey = fileKey(withChanges(toFeedback(emptyFeedback()), []));
   /** Which version of the file that is, so that a save never replaces what somebody else saved since. */
   private savedRev: string | undefined = 'none';
   fbAvailable = $state<boolean | null>(null);
@@ -289,15 +292,15 @@ export class Session {
    * the only change (or back to what was saved) clears "Save feedback". */
   private settle(fb: FeedbackState, changes: Session['changes']): void {
     this.changes = changes;
-    this.fb = { ...fb, dirty: JSON.stringify(this.fileOf(fb, changes)) !== this.savedKey };
+    this.fb = { ...fb, dirty: fileKey(this.fileOf(fb, this.ordered.pending)) !== this.savedKey };
     this.keepDraft();
   }
-  /** What is not saved yet, kept in this tab so a reload does not lose it (never a cookie: it is the person's words). */
+  /** The feedback file has no dates. This tab keeps their order and any changes that have yet to be saved. */
   private get draftKey(): string { return `rushes.unsaved.${this.take}.${this.profile}`; }
   private keepDraft(): void {
     try {
-      if (this.fb.dirty) sessionStorage.setItem(this.draftKey, JSON.stringify({
-        base: this.savedKey, file: this.feedbackFile(), voted: this.voted,
+      if (this.fb.dirty || this.changes.length || Object.keys(this.voted).length) sessionStorage.setItem(this.draftKey, JSON.stringify({
+        base: this.savedKey, file: this.fb.dirty ? this.feedbackFile() : undefined, voted: this.voted,
         asked: Object.fromEntries(this.changes.map((c) => [c.id, c.asked])),
         earlier: Object.fromEntries(this.changes.map((c) => [c.id, c.earlier])),
       }));
@@ -308,7 +311,7 @@ export class Session {
   private draftOf(base: string): Draft | null {
     try {
       const kept = JSON.parse(sessionStorage.getItem(this.draftKey) ?? 'null') as Draft | null;
-      return kept?.base === base ? kept : null;
+      return kept && fileKey(JSON.parse(kept.base)) === base ? kept : null;
     } catch {
       return null;
     }
@@ -390,7 +393,8 @@ export class Session {
       const saved = fromFeedback(f);
       this.fbText = plainText(f);
       const changes = changesFrom(f);
-      this.savedKey = JSON.stringify(this.fileOf(saved, changes));
+      this.savedKey = fileKey(this.fileOf(saved, changes));
+      const draft = this.draftOf(this.savedKey);
       // A thread removal (or its Undo) writes this vote independently of local answers.
       // A later Save or local Undo must preserve it without discarding the other drafts.
       if (changedId) {
@@ -404,14 +408,15 @@ export class Session {
         if (this.fb.dirty) this.settle(sync(this.fb), this.changes);
         else this.settle(saved, changes);
       } else {
-        const draft = this.draftOf(this.savedKey);
         this.settle(saved, changes);
-        if (draft) {
+        if (draft?.file) {
           this.edit(() => ({ fb: fromFeedback(draft.file), changes: changesFrom(draft.file) })); // one step: Undo goes back to what is saved
-          this.voted = draft.voted ?? {}; // asked for when it was, not now
-          this.changes = this.changes.map((c) => ({ ...c, asked: draft.asked?.[c.id], earlier: draft.earlier?.[c.id] }));
-          this.keepDraft();
         }
+      }
+      if (draft && (!changedId || !draft.file)) {
+        this.voted = draft.voted ?? {};
+        this.changes = this.changes.map((c) => ({ ...c, asked: draft.asked?.[c.id], earlier: draft.earlier?.[c.id] }));
+        this.keepDraft();
       }
       this.fbAvailable = true;
     } catch (e) {
@@ -419,8 +424,10 @@ export class Session {
     }
   }
 
+  readonly ordered = $derived.by(() => editOrder(this.live.requests, this.changes, this.fb.votes, this.voted));
+
   feedbackFile(): Feedback {
-    return this.fileOf(this.fb, this.changes);
+    return this.fileOf(this.fb, this.ordered.pending);
   }
 
   async saveFeedback(): Promise<boolean> {
@@ -428,7 +435,7 @@ export class Session {
       const file = this.feedbackFile();
       const done = await app.client.saveFeedback(this.take, this.profile, file, this.savedRev);
       this.savedRev = done?.rev;
-      this.savedKey = JSON.stringify(file);
+      this.savedKey = fileKey(file);
       this.settle(this.fb, this.changes); // an edit made while the save was on its way stays unsaved
       return true;
     } catch (e) {
@@ -447,7 +454,7 @@ export class Session {
       const f = await app.client.feedback(this.take, this.profile);
       this.savedRev = f.rev;
       this.fbText = plainText(f);
-      this.savedKey = JSON.stringify(this.fileOf(fromFeedback(f), changesFrom(f)));
+      this.savedKey = fileKey(this.fileOf(fromFeedback(f), changesFrom(f)));
       this.edit(() => ({ fb: fromFeedback(f), changes: changesFrom(f) }));
     } catch (e) {
       app.error(e, 'Could not load the choices');
@@ -505,7 +512,7 @@ export class Session {
     void this.edits.refresh();
     if (w.kind === 'chat') {
       const done = w.result as import('./types').ThreadSaid | null;
-      if (done?.reply) this.live.keepSaid(done.shows, done.reply.id);
+      if (done?.reply) this.live.keepSaid(done.shows, done.reply.id, w.id);
       await this.loadFeedback();
     }
   }

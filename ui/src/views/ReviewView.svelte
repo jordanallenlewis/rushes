@@ -44,7 +44,7 @@
   import LivePlayer, { type Playable } from '../components/LivePlayer.svelte';
   import { changed, lands, liesOn, notShown } from '../lib/livePlan';
   import { clearVideoPlays, STILLS_SAY, withStills } from '../lib/clearVideo';
-  import { askedElse, inOrder, notApplied, withoutCamera } from '../lib/live.svelte';
+  import { askedElse, notApplied, withoutCamera } from '../lib/live.svelte';
   import { holds, placeNow, timed, trackOf, TRACKS } from '../lib/tracks';
   import { whileVisible } from '../lib/whileVisible';
   import SourcePicture from '../components/SourcePicture.svelte';
@@ -127,22 +127,22 @@
 
   /** Every change that is on the picture, in the order it was asked for: sent and not made yet, asked for in the chat, and
    * the ones in the list. */
-  const laid = $derived(inOrder(s.live.requests, s.changes, s.fb.votes, s.voted));
+  const laid = $derived(s.ordered.live);
   const onPicture = $derived(source === 'live' ? laid : []);
-  const list = $derived(pack ? decisions(pack) : []);
+  const original = $derived(pack ? decisions(pack) : []);
+  const list = $derived(onPicture.length ? original.map((d) => ({ ...d, ...placeNow(d, onPicture, pack) })) : original);
   // what the agent said about each decision (how sure, why, what it turned down), and the ones it would have you see
-  const joined = $derived(joinAgent(list, s.agent.decisions));
+  const joined = $derived(joinAgent(original, s.agent.decisions));
   const worth = $derived(worthIds(joined));
   // a piece without words is told by its picture
   const recording = $derived(pack ? mainRecording(s.sources, pack.source_duration) : null);
   const pictureOf = (d: Decision) => (d.shot && recording && app.caps.source_media ? app.client.poster(s.take, recording.file, (d.shot.t0 + d.shot.t1) / 2) : null);
   const shownList = $derived(filterDecisions(list, filter, joined, worth));
-  const spans = $derived(shownList.map((d) => placeNow(d, onPicture, pack)));
-  const curD = $derived.by(() => { const i = currentIndex(shownList, t, undefined, picked, spans); return i >= 0 ? shownList[i] : null; });
+  const curD = $derived.by(() => { const i = currentIndex(shownList, t, undefined, picked); return i >= 0 ? shownList[i] : null; });
   const cur = $derived(curD ? list.indexOf(curD) : -1);
   const openCount = $derived(list.filter((d) => d.votable && rowState(s.fb, d) === 'open').length);
-  const markers = $derived<Marker[]>(shownList.map((d, i) => ({
-    id: d.id, ...spans[i], track: trackOf(d), timed: canEdit && d.votable && timed(d.id, pack), changed: s.changes.some((c) => c.id === d.id), state: rowState(s.fb, d), unsure: isUnsure(joined.get(d.id)), current: d === curD,
+  const markers = $derived<Marker[]>(shownList.map((d) => ({
+    id: d.id, t0: d.t0, t1: d.t1, track: trackOf(d), timed: canEdit && d.votable && timed(d.id, pack), changed: s.changes.some((c) => c.id === d.id), state: rowState(s.fb, d), unsure: isUnsure(joined.get(d.id)), current: d === curD,
     label: `${d.label} ${fmtTime(d.t0)}`, short: d.kind === 'caption' ? d.text : d.label, lane: d.kind === 'cut' || d.kind === 'removed' || d.kind === 'trim' ? 0 : 1,
   })));
   const flagsNow = $derived(flags(s.edl?.pieces ?? [], s.words?.words));
@@ -236,32 +236,40 @@
   const holdOn = $derived(rows.length ? holds(pack, s.words, plan?.beats) : []);
   /** A layer dragged on its track, or moved by a frame: graphics, extra footage, captions and camera moves take a time and
    * a length. A caption or a camera move lands beside the others, never on them. */
-  function onlayer(id: string, to: { t0: number; t1: number }, mode: 'move' | 'end', nudge = false) {
-    const d = list.find((x) => x.id === id);
-    if (!d || !pack) return;
+  function onlayer(id: string, target: { t0: number; t1: number } | number, mode: 'move' | 'end' = 'move') {
+    const d = original.find((x) => x.id === id);
+    if (!d || !pack || d.stale) return app.toast('info', 'The timing stayed the same because this part has changed.');
     const own = d.kind === 'caption' || d.kind === 'move';
-    if (own) to = lands(pack, plan, id, to, mode === 'move', s.changes);
+    const at = placeNow(d, laid, pack);
+    const moving = mode === 'move';
+    const nudge = typeof target === 'number';
+    const start = nudge ? at.t0 + target : moving ? target.t0 : at.t0;
+    const length = nudge || moving ? at.t1 - at.t0 : target.t1 - target.t0;
+    let to = { t0: start, t1: start + length };
+    if (own) to = lands(pack, plan, id, to, moving, laid);
     const r3 = (v: number) => Math.round(v * 1000) / 1000;
     const near = (a: number, b: number, field: string) => Math.abs(a - b) < 0.5 / fps && !askedElse(s.live.held, id, [field]);
     s.edit((fb, changes) => {
+      const { time: was, on, hold: long, ...rest } = changes.find((c) => c.id === id)?.fb ?? {};
+      const time = moving ? (near(to.t0, d.t0, 'time') ? undefined : r3(to.t0)) : was;
+      const lasts = to.t1 - to.t0;
+      const hold = moving && Math.abs(lasts - length) < 0.5 / fps ? long : near(lasts, d.t1 - d.t0, 'hold') ? undefined : r3(lasts);
+      const anchor = moving && time !== undefined ? liesOn(pack!, id, time) : on ? { on } : {};
+      const fields: ChangeFields = { ...rest, ...(time !== undefined ? { time, ...anchor } : {}), ...(hold !== undefined ? { hold } : {}) };
       if (own) {
-        const fields: ChangeFields = { ...(near(to.t0, d.t0, 'time') ? {} : { time: r3(to.t0), ...liesOn(pack!, id, r3(to.t0)) }), ...(near(to.t1 - to.t0, d.t1 - d.t0, 'hold') ? {} : { hold: r3(to.t1 - to.t0) }) };
-        const says = [fields.time !== undefined ? `starts at ${fmtTime(to.t0, true)}` : '', fields.hold !== undefined ? `lasts ${(to.t1 - to.t0).toFixed(1)} s` : ''].filter(Boolean).join(', ');
+        const says = [time !== undefined ? `starts at ${fmtTime(time, true)}` : '', hold !== undefined ? `lasts ${hold.toFixed(1)} s` : ''].filter(Boolean).join(', ');
         const what = { id, rev: d.rev, t: d.t0, stage: d.kind === 'caption' ? 'captions' : 'moves' };
         return { fb, changes: withPart(changes, what, 'time', says ? fields : null, `${d.label} ${says}`) };
       }
-      const old = changes.find((c) => c.id === id);
-      const { time: _t, on: _o, hold: _h, ...rest } = old?.fb ?? {};
-      const [time, hold] = [near(to.t0, d.t0, 'time') ? undefined : r3(to.t0), near(to.t1 - to.t0, d.t1 - d.t0, 'hold') ? undefined : r3(to.t1 - to.t0)];
-      const fields: ChangeFields = { ...rest, ...(time !== undefined ? { time, ...liesOn(pack!, id, time) } : {}), ...(hold !== undefined ? { hold } : {}) };
       const others = changes.filter((c) => c.id !== id);
       if (!Object.keys(fields).length) return { fb, changes: others };
       const label = [`${d.label}`, time !== undefined ? `at ${fmtTime(time, true)}` : '', hold !== undefined ? `for ${hold.toFixed(1)} s` : ''].filter(Boolean).join(' ');
       return { fb, changes: [...others, { id, rev: d.rev, fb: fields, t: d.t0, stage: id.startsWith('graphic:') ? 'graphics' : 'broll', label }] };
     });
     picked = id;
-    if (nudge) seek(to.t0); // the frame it starts on
-    else if (mode === 'move') seek(Math.min(to.t0 + 0.4, (to.t0 + to.t1) / 2));
+    const { t0, t1 } = list.find((x) => x.id === id)!;
+    if (nudge) seek(t0);
+    else if (moving) seek(Math.min(t0 + 0.4, (t0 + t1) / 2));
   }
   const cuts = $derived(canEdit ? alignedCuts(pack, s.edl?.pieces ?? []) : null);
   // a dragged edge stays where it was dragged, until it is applied, dropped or undone
@@ -455,10 +463,9 @@
     untrack(() => pick(d, true));
   });
   function pick(d: Decision, focus = false) {
-    const { t0 } = placeNow(d, onPicture, pack);
-    seek(t0 + 0.001);
+    seek(d.t0 + 0.001);
     picked = d.id;
-    s.point = { id: d.id, at: t0, label: d.label };
+    s.point = { id: d.id, at: d.t0, label: d.label };
     if (focus) void focusRow(d.id);
   }
   // Keys keep the focus on the row they act on, so the next key lands where you are looking. A focus that is
@@ -504,9 +511,7 @@
   }
   const selected = $derived.by(() => {
     const d = picked ? list.find((x) => x.id === picked) : undefined;
-    if (!d) return null;
-    const { t0, t1 } = placeNow(d, onPicture, pack);
-    return t >= t0 - 1e-3 && t < Math.max(t1, t0 + 0.25) ? d.id : null;
+    return d && t >= d.t0 - 1e-3 && t < Math.max(d.t1, d.t0 + 0.25) ? d.id : null;
   });
   // Scrubbing the timeline moves the video; the video playing moves the timeline.
   let lastSet = 0;
@@ -576,7 +581,7 @@
     const before = held;
     try {
       await asking; // it reads the same files
-      s.sent = s.changes;
+      s.sent = s.ordered.pending;
       const as = now; // what is changed from here on is not sent
       if (s.fb.dirty && !(await s.saveFeedback())) return;
       const during = app.caps.live_edit; // the server knows whether a run works right now; this page looks every few seconds
@@ -985,7 +990,7 @@
 {/snippet}
 
 {#snippet item()}
-  <DecisionItem {s} {pack} onplace={canEdit ? (id, to) => onlayer(id, to, 'move', true) : undefined} onhear={hear} d={curD} a={curD ? joined.get(curD.id) ?? null : null} {fps} open={openCount} {onvote} />
+  <DecisionItem {s} {pack} onplace={canEdit ? onlayer : undefined} onhear={hear} d={curD} a={curD ? joined.get(curD.id) ?? null : null} {fps} open={openCount} {onvote} />
 {/snippet}
 
 {#snippet tools()}

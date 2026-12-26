@@ -5,7 +5,7 @@
 // the list it is drawn from there; once applied it is `kept` until the step that draws it has run again. One asked for in
 // the chat is drawn from the moment the server has read it. Whoever asked last, by hand or in the chat, is what shows, and
 // what both asked of one thing adds up as it does in the edit (`added`).
-import { fromDirection, parts, type Change } from './changes';
+import { askedAt, fromDirection, parts, type Change } from './changes';
 import type { LiveAnswer, LivePlan, Waiting } from './livePlan';
 import type { ChangeFields, DirectionAnswer, FeedbackApplied } from './types';
 
@@ -63,7 +63,8 @@ export function layered(under: Change[], over: Change[]): Change[] {
     out = new Map(withoutCamera([...out.values()], c).map((x) => [x.id, x]));
     const old = out.get(c.id);
     out.delete(c.id);
-    out.set(c.id, old?.fb && c.fb && !old.action && !c.action ? { ...c, fb: added(old.fb, c.fb) } : c);
+    const next = old?.fb && c.fb && !old.action && !c.action ? { ...c, fb: added(old.fb, c.fb) } : c;
+    out.set(c.id, next !== c && c.asked !== undefined ? askedAt(next, old, c.asked) : next);
   }
   return [...out.values()];
 }
@@ -74,13 +75,26 @@ export function askedElse(held: Change[], id: string, fields: string[]): boolean
 }
 /** All that is on the picture, in the order it was asked for: what the run or the edit has, what waits in the list, and the
  * "no" of the list of decisions. */
-export function inOrder(held: Change[], hand: Change[], votes: Record<string, { action: string } | undefined>, voted: Record<string, number>): Change[] {
+export function editOrder(held: Change[], hand: Change[], votes: Record<string, { action: string } | undefined>, voted: Record<string, number>) {
   const no = Object.entries(votes).flatMap(([id, v]): Change[] => (v?.action === 'reject' ? [{ id, action: 'reject', label: '', asked: voted[id] }] : []));
-  return [...held, ...hand, ...no]
-    .flatMap((c) => c.earlier && c.fb ? parts(c.fb).map(([k, fb]) => ({ ...c, fb, asked: c.earlier![k] ?? c.asked })) : [c])
-    .map((c, n) => ({ c, n }))
-    .sort((a, b) => (a.c.asked ?? 0) - (b.c.asked ?? 0) || a.n - b.n)
-    .reduce<Change[]>((all, { c }) => layered(all, [c]), []);
+  const pending = new Set(hand);
+  const ordered = [...held, ...hand, ...no].flatMap((c) => {
+    const edits = c.earlier && c.fb
+      ? parts(c.fb).map(([k, fb]) => ({ ...c, fb, asked: c.earlier![k] ?? c.asked, earlier: undefined }))
+      : [c];
+    return edits.map((part) => ({ part, original: c }));
+  }).sort((a, b) => (a.part.asked ?? 0) - (b.part.asked ?? 0));
+  // The server already has chat and applied edits. Send each pending decision once, at its last edit.
+  const send = new Set<Change>();
+  for (const { original } of ordered) if (pending.has(original)) {
+    send.delete(original);
+    send.add(original);
+  }
+  return { live: layered([], ordered.map((x) => x.part)), pending: [...send] };
+}
+
+export function inOrder(...args: Parameters<typeof editOrder>): Change[] {
+  return editOrder(...args).live;
 }
 
 export class LiveEdit {
@@ -154,10 +168,13 @@ export class LiveEdit {
     this.kept = [...this.kept, ...changes.map((c) => ({ change: { ...c, asked: c.asked ?? Date.now() }, stamp: stamps[stampOf(c, stamps)], from }))];
   }
   /** What a message changed, written now (`from`: its answer). */
-  keepSaid(changes: DirectionAnswer['changes'] | undefined, from: string): void { this.keep(read(changes), from); }
+  keepSaid(changes: DirectionAnswer['changes'] | undefined, from: string, sent?: number | string): void {
+    const asked = typeof sent === 'string' ? this.came.get(sent) : sent;
+    this.keep(read(changes).map((c) => ({ ...c, asked })), from);
+  }
   /** A message the run will pick up: on the picture before the next look. */
-  heard(w: Waiting): void {
-    if (!this.came.has(w.id)) this.came.set(w.id, Date.now());
+  heard(w: Waiting, asked = Date.now()): void {
+    this.came.set(w.id, asked);
     if (!this.waiting.some((x) => x.id === w.id)) this.waiting = [...this.waiting, w];
   }
   /** That message was undone. */

@@ -279,16 +279,17 @@
         return;
       }
       turn.sent = messages.length;
+      const asked = Date.now();
       const said = await app.client.say(take, { ...body, mode: turn.mode, undo: turn.undo, words: turn.words, ...(during && turn.mode !== 'ask' ? { during } : {}) });
       if (said.waiting) {
         turn.held = said.waiting.id;
-        s?.live.heard(said.waiting); // the player shows it before the run has it
+        s?.live.heard(said.waiting, asked); // the player shows it before the run has it
         if (turn.undo) s?.live.drop(turn.undo);
         void s?.live.refresh();
         return;
       }
       messages = appendPair(messages, said.message, said.reply);
-      s?.live.keepSaid(said.shows, said.reply.id);
+      s?.live.keepSaid(said.shows, said.reply.id, asked);
       if (turn.undo) s?.live.drop(turn.undo);
       if (turn.undo) messages = messages.map(m => m.id === turn.undo ? { ...m, undoable: false } : m);
       done(turn);

@@ -239,6 +239,51 @@ describe('a part that was brought back', () => {
       }
     }
   });
+  it('pauses a pending zoom when either edge brings a sentence back', () => {
+    for (const ease of ['linear', 'ease-in', 'ease-out', 'ease-in-out']) {
+      const move = { ...push, f0: 91, f1: 151, scale1: 1.12, ease };
+      const p = { ...timedPlan, camera: { moves: [move], blocked: [], asks: [] } };
+      const review = { ...timedPack, moves: [{ ...timedPack.moves![0], out0: 91 / 30, out1: 151 / 30 }] };
+      const hand = { ...change(move.id, { time: 3 }), asked: 10 };
+      const before = changed(p, review, [hand], {});
+      for (const n of [1, 12, 30, 43, 90]) {
+        for (const edge of [change('cut:b', { edges: { src1: 12 + n / 30 } }), change('cut:c', { edges: { src0: 20 - n / 30 } })]) {
+          const now = changed(p, review, inOrder([], [hand, { ...edge, asked: 20 }], {}, {}), {});
+          const [back] = broughtIn(p, now);
+          const join = edge.id === 'cut:b' ? 119 : 120;
+          for (let f = 120; f < 120 + back.n; f++) expect(moveAt(now.moves, f)).toEqual(moveAt(before.moves, join));
+          expect(moveAt(now.moves, 120 + back.n)).toEqual(moveAt(before.moves, 120));
+        }
+      }
+    }
+  });
+  it('does not date the start of a move from a later chat change to its framing', () => {
+    const move = { ...change(push.id, { time: 3 }), asked: 10 };
+    const chat = { ...change(push.id, { params: { scale: 1.12 } }), asked: 30 };
+    const choices = inOrder([chat], [move], no('removed:x'), { 'removed:x': 20 });
+    const now = changed(timedPlan, timedPack, choices, {});
+    expect(moveAt(now.moves, 149)).toEqual(moveAt(now.moves, 119));
+  });
+  it('keeps a new duration across an earlier restore when another sentence comes back later', () => {
+    const move = { ...push, f0: 30, f1: 90, scale1: 1.12, ease: 'ease-in-out' };
+    const p = { ...timedPlan, camera: { moves: [move], blocked: [], asks: [] } };
+    for (const hold of [undefined, 2, 2.2, 2.5, 3, 5]) for (const n of [12, 24, 30, 43, 60]) {
+      const hand = [{ ...change(move.id, hold ? { hold } : { time: 0.9 }), asked: 20 }];
+      const first = { ...pack.removed[0], id: 'removed:y', src0: 4, src1: 4 + n / 30 };
+      const review = { ...timedPack, removed: [first, ...pack.removed], moves: [{ ...timedPack.moves![0], out0: 1, out1: 3 }] };
+      const restore = (...ids: string[]) => changed(p, review, inOrder([], hand, no(...ids), { 'removed:y': 10, 'removed:x': 30 }), {});
+      const before = restore(first.id);
+      const now = restore(first.id, 'removed:x');
+      const end = hold ? 30 + 30 * hold : 87;
+      expect(before.moves[0].f1).toBe(end);
+      const crosses = 120 + n < end;
+      expect(now.moves[0].f1).toBe(end + (crosses ? 30 : 0));
+      for (let f = 30; f < now.moves[0].f1; f++) {
+        const was = f < 120 + n ? f : Math.max(119 + n, f - 30);
+        expect(moveAt(now.moves, f)).toEqual(moveAt(before.moves, was));
+      }
+    }
+  });
   it('keeps the timing of a move placed by hand across the restored part', () => {
     const now = changed(timedPlan, timedPack, [change('move:1', { time: 3, hold: 2.5 })], no('removed:x'));
     expect(moveAt(now.moves, 120)[2]).toBeGreaterThan(moveAt(now.moves, 149)[2]);

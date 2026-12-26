@@ -86,6 +86,28 @@ describe('Save feedback is unsaved only while something differs from the file', 
     expect(inOrder(chat, s.changes, {}, {})[0].fb).toEqual({ time: 2, on: { take: 4 }, params: { scale: 1.3, centre: [0.6, 0.5] } });
   });
 
+  it('keeps the order of saved timing, chat and restores across a reload', async () => {
+    const { app, s } = await session();
+    const id = 'move:0123456789';
+    const removed = { ...d, id: 'removed:1234567890' };
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(10);
+    const chat = [{ id, label: '', asked: 20, fb: { time: 1.5, hold: 1 } }];
+    s.edit((fb) => ({ fb, changes: [{ id, label: 'Moved', fb: { time: 1 } }] }));
+    clock.mockReturnValue(30);
+    s.edit((fb, changes) => ({ fb: vote(fb, removed, 'reject'), changes }));
+    clock.mockReturnValue(40);
+    s.edit((fb) => ({ fb, changes: [{ id, label: 'Longer', fb: { time: 1, hold: 2 } }] }));
+    vi.spyOn(app.client, 'saveFeedback').mockResolvedValue({ rev: 'saved' });
+    await s.saveFeedback();
+    vi.spyOn(app.client, 'feedback').mockResolvedValue(s.feedbackFile());
+    const { s: again } = await session();
+    await again.loadFeedback();
+    const shown = inOrder(chat, again.changes, again.fb.votes, again.voted);
+    expect(shown).toMatchObject([{ id: removed.id, asked: 30 }, { id, fb: { time: 1.5, hold: 2 } }]);
+    expect(again.fb.dirty).toBe(false);
+    expect(again.canUndo).toBe(false);
+  });
+
   it('after a save, undoing back to the saved state is clean, and undoing past it is not', async () => {
     const { app, s } = await session();
     const sent: unknown[] = [];
