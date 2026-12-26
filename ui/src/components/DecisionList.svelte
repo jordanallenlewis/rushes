@@ -21,6 +21,7 @@
     picture,
     onseek,
     onvote,
+    onstay,
   }: {
     list: Decision[];
     /** Index in `list` of the decision under the playhead; -1 for none. */
@@ -35,6 +36,8 @@
     picture?: (d: Decision) => string | null;
     onseek: (d: Decision) => void;
     onvote: (d: Decision, a: 'approve' | 'reject') => void;
+    /** Goes to the words that stayed; only where there is no panel beside the list that does. */
+    onstay?: (t: number) => void;
   } = $props();
 
   const visible = $derived(filterDecisions(list, filter, agent, worth));
@@ -99,6 +102,10 @@
             <span class="text">{d.text}</span>
             {#if d.says}<span class="says">{d.says}</span>{/if}
           </button>
+          {#if d.stays && onstay && d.id === currentId}
+            {@const stays = d.stays}
+            <button class="btn sm stays" onclick={() => onstay(stays.out0)}><Icon name="play" size={12} /><span>What stays: “{stays.text}”</span><span class="num">{fmtTime(stays.out0)}</span></button>
+          {/if}
           <span class="acts">
             {#if !d.votable}<span class="ro" title="Shown for context: single words are cut or kept by the rules, not one by one">info</span>{:else}
               <button class="yn" class:yes={v?.action === 'approve'} aria-pressed={v?.action === 'approve'} aria-label="Keep {d.label}" title="Keep (A)" onclick={() => onvote(d, 'approve')}><Icon name="check" size={14} /></button>
@@ -132,6 +139,11 @@
   .dec.current { background: var(--c-hover); }
   .body { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: var(--s-1); padding: 0 var(--s-5) 0 var(--s-6); border: 0; background: none; color: inherit; text-align: left; }
   .body:focus-visible { outline-offset: -2px; }
+  /* the line under the selected row, where no panel beside the list has it */
+  .dec:has(.stays) { flex-wrap: wrap; }
+  .dec:has(.stays) .body { flex-basis: 60%; }
+  .stays { order: 1; background: var(--c-surface); flex: 0 1 100%; height: auto; min-height: var(--h-xs); margin: 0 var(--s-5) var(--s-4) var(--s-6); padding-block: var(--s-2); justify-content: flex-start; text-align: left; white-space: normal; }
+  @media (pointer: coarse) { .stays { min-height: var(--h-touch); } }
   .body.told { padding-block: var(--s-3); }
   .still { flex: none; align-self: center; width: 64px; height: 36px; margin-left: var(--s-6); border-radius: var(--r-xs); background: var(--c-raised); object-fit: cover; }
   .still + .body { padding-left: var(--s-4); }

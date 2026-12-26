@@ -1602,7 +1602,7 @@ def _back_again(entry: dict, pack: dict) -> str | None:
     elif sec == "cuts" and set(entry.get("words") or {}) == {"back"} and not entry.get("edges"):
         words = {w["ref"]: w for w in e.get("words") or []}
         back = [words[r] for r in entry["words"]["back"] if r in words]
-        what, says = [" ".join(w["text"] for w in back)], []
+        what, says = [" ".join(w["text"] for w in back).strip(" ,;:")], []
         for t in pack.get("trims") or []:
             if any(w.get("trim") == t.get("ref") for w in back):
                 says.append(t["says"])

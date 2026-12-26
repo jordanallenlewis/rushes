@@ -61,5 +61,10 @@ test('on a phone the reason stands whole under the words', async ({ page }) => {
   const says = row.getByText('Cut: starts the sentence again');
   await expect(says).toBeVisible();
   expect(await says.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  await row.locator('.body').click(); // no panel stands beside the list: the words that stayed are under the row
+  const stays = row.getByRole('button', { name: /What stays: “and we are seeing the”/ });
+  expect((await stays.boundingBox())!.height).toBeGreaterThanOrEqual(24);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await stays.click();
+  await expect(page.getByText('0:18.90').first()).toBeVisible();
 });

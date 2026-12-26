@@ -60,7 +60,7 @@ def _words(pack: dict, trim: dict) -> list[dict]:
             refs = [w["ref"] for w in there if not w.get("out") and trim["src0"] <= mid(w) <= trim["src1"]]
         if refs:
             entry = {"id": piece["id"], "rev": piece["rev"], "action": "change", "words": {"back" if cut else "out": refs}}
-            say = f"{'Put back' if cut else 'Take out'} “{trim['text']}”"
+            say = f"{'Put back' if cut else 'Take out'} “{trim['text'].strip(' ,;:')}”"
             return [{"decision": entry, "say": say, "stage": "cut", "t": float(piece["out0"])}]
     return []
 
@@ -77,7 +77,7 @@ def about(pack: dict, at: float | None, selected: str | None) -> About | None:
                 got = directions.parse("put this back", pack, selected=selected)
                 return About(selected, directions.name(sec, e), _said(e), got["changes"])
             if sec == "trims":
-                return About(selected, f"“{e['text']}”", _said(e), _words(pack, e))
+                return About(selected, f"“{e['text'].strip(' ,;:')}”", _said(e), _words(pack, e))
             if sec == "cuts":
                 before = next(
                     (g for g in gaps if g["rush"] == e["rush"] and abs(g["src1"] - e["src0"]) < review_pack.GAP_S), None

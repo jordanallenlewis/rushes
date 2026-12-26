@@ -439,6 +439,7 @@
   .log :global(details.more > summary:hover) { background: var(--c-hover); color: var(--c-text); }
   .log :global(details.more[open]) { flex-basis: 100%; }
   .log :global(details.more > :not(summary)) { margin-top: var(--s-2); padding-left: var(--s-3); }
+  .offer { display: grid; gap: var(--s-3); }
   .new { position: absolute; bottom: var(--s-4); left: 50%; transform: translateX(-50%); box-shadow: var(--e-pop); }
   .new:active { transform: translateX(-50%) scale(0.98); }
   .tries { display: flex; flex-wrap: wrap; gap: var(--s-3); padding: var(--s-3) var(--s-5) 0; }
