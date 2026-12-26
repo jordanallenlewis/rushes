@@ -149,6 +149,21 @@ def test_a_gap_whose_room_looks_like_the_sleeve_for_a_moment_is_not_filled_in_si
         assert np.all(a[core] <= m[core] + 0.01)
 
 
+@pytest.mark.parametrize("backwards", [False, True])
+@pytest.mark.parametrize("folds", [0, 3, 12])
+@pytest.mark.parametrize(("widths", "shaded"), [([24], 0), ([27, 13], 1), ([32, 24, 16, 8], 1)])
+def test_a_shadow_over_the_whole_gap_for_one_frame_is_not_filled_in_silence(widths, shaded, folds, backwards):
+    sleeve = np.array((110, 102, 95))
+    room = tuple((sleeve + (5 if folds > 3 else 2)) / 0.75)
+    pictures, mattes, gaps = _shot([40] * 12 + widths + [0] * 14, room=room, sleeve=tuple(sleeve), shade=("folds", folds))
+    k = 12 + shaded
+    pictures[k][gaps[k]] = pictures[k][gaps[k]] * 0.75
+    model = [np.where(gaps[0], 0.6, m).astype(np.float32) if 12 <= i < 12 + len(widths) else m for i, m in enumerate(mattes)]
+    way = slice(None, None, -1 if backwards else 1)
+    for a, gap in zip(_settled(model[way], pictures[way]), gaps[way]):
+        assert a[ndi.binary_erosion(gap, iterations=2)].max(initial=0.0) <= 0.62
+
+
 @pytest.mark.parametrize("off", [-10, -4, 2, 3, 5, 7, 10, 12])
 def test_a_gap_that_opens_and_shuts_beside_a_sleeve_like_the_room_is_not_filled_in_silence(off):
     pictures, mattes, gaps = _shot(

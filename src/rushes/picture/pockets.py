@@ -15,7 +15,7 @@ real thing looks like that: each point of the patch shows either the subject or 
    off, on the last sure frames before the doubt and the first ones after it. That can only answer "subject", between two
    lasting answers of which one is the subject, and not where the picture could be the room that was seen there. Over an
    area it has to be off by less than `TINT` as well: a shadow on the wall can come near the colour of the sleeve.
-   And a sleeve comes and goes bit by bit: a gap that is all sleeve for longer than `SHUT` frames is another room. Where
+   And a sleeve comes and goes bit by bit: a gap that is all sleeve at once is another room (`LAST_BIT`). Where
    nobody saw the room, something in the colour of the room around the subject is no answer (`_like_the_room`).
 4. A model that leans clearly the other way over the doubt is not overruled.
 5. **A doubt is decided once and as a whole**: every frame of it and all of the patch, or nothing. So a patch does not come
@@ -27,15 +27,16 @@ real thing looks like that: each point of the patch shows either the subject or 
 **On doubt nothing is done.** The patch stays as the model made it, to the last bit, and the final check reports it: a
 visible fault with a warning is better than a hole, or a filled gap, that nobody is told about. So these are left half
 see-through: a doubt of more than seven frames (`AHEAD` less a lasting answer; more only at the end of the recording), one
-with no lasting answer beside it, something in front of a gap that the model never gets sure of, a sleeve that moves on under
-the doubt for two frames or more while the gap is shut, an arm that turns or moves fast, now and then one that is smeared by its movement, one that shows a side
-nobody saw or moves on by more than its own width (its first place was room before and is room after), a sleeve that moves
-and is somewhere within about 30 of 255 steps of the room behind it, and a room that moves (a moving camera, a screen).
+with no lasting answer beside it, something in front of a gap that the model never gets sure of, a sleeve that moves on
+under the doubt for two frames or more while the gap is shut, an arm that turns or moves fast, at times one that is smeared
+by its movement, one that shows a side nobody saw or moves on by more than its own width (its first place was room before
+and is room after), a sleeve that moves and is somewhere within about 30 of 255 steps of the room behind it, and a room that
+moves (a moving camera, a screen).
 
-What nothing here can tell: a model that is surely wrong for longer than `BLIP` frames; a sleeve that is within about 1 of 255
-steps of the room it covers (a little more in a noisy or strongly compressed picture, or where only a strip a few pixels
-wide of it shows); and, within a doubt, a shadow or a thing in only a part of the gap that has nearly the colours of a
-folded sleeve. That part is filled.
+What nothing here can tell: a model that is surely wrong for longer than `BLIP` frames; a sleeve that is within about 1 of
+255 steps of the room it covers (a little more in a noisy or strongly compressed picture, or where only a strip a few pixels
+wide of it shows); and, within a doubt, a shadow or a thing that has nearly the colours of the sleeve and lies in only a
+part of the gap, or for one frame in one that is almost shut. That part is filled.
 
 Only a patch that is thick, well inside the subject's outline and closed off by it is judged. Hair, soft outlines and the
 thin soft rim of a real opening are left to the model. Works on the small grid of `rushes.picture.dropout`.
@@ -78,7 +79,7 @@ AHEAD = 7 + BLIP  # later frames read where a doubt begins: up to seven of doubt
 REST = 0.15  # a thin rest without an answer, up to this share of the patch, follows the pixels around it
 SPOT = 0.02  # ... unless more than this of the patch lies in a solid part of it: something else
 FAR = 80  # px on the measuring grid: how far an arm is followed between a sure frame and one in doubt
-SHUT = 1  # frames of a doubt on which a gap can be all sleeve, found a little way off, and no room any more
+LAST_BIT = 0.45  # share of a gap that a moving arm covers from one frame to the next, at most, when it shuts it
 ANCHORS = 2  # sure frames next to the doubt, on each side, in which the arm is looked for
 OFF = 0.1  # ... with no more than this share of what is around it left out
 MOVES = 3  # parts that move in different ways (an upper and a lower arm), at most
@@ -310,8 +311,9 @@ def _decide(
         return None
     lean = float(np.mean(raw[i : i + len(doubt)][(slice(None), *inner)][doubt]))
     sides = _sides(says_room, says_subject, lasting, i, len(doubt))
-    passing = sides[0].any(axis=0) & sides[1].any(axis=0)  # surely room on one side of the doubt, surely subject on the other
-    shut = 0
+    # surely room on one side of the doubt, surely subject on the other
+    passing = place & sides[0].any(axis=0) & sides[1].any(axis=0)
+    shut, still_open = [False] * len(doubt), []
     out = []
     for t, patch in enumerate(doubt):
         here = np.zeros(raw.shape[1:], bool)
@@ -321,11 +323,8 @@ def _decide(
         if (left := here & ~room & ~subject).any():
             moved, blurred, solid = _followed(alphas, rgbs, i + t, box, left, room, sides, (i - 1, i + len(doubt)))
             subject |= moved
-            # A sleeve comes over the gap, or leaves it, bit by bit. Where all of it looks like the sleeve at once and for
-            # longer than a frame, the room has changed: a shadow, a chair that turns.
-            shut += moved[passing].any() and not _erode(room & passing, 1).any()
-            if shut > SHUT:
-                return None
+            shut[t] = bool(moved[passing].any() and not _erode(room & passing, 1).any())
+        still_open.append(np.count_nonzero(room & passing) / max(1, np.count_nonzero(passing)))
         rest = here & ~room & ~subject
         # Along the line where the sleeve meets the room the averaged pictures show both: that strip is no part of its own. A
         # strip of the same width along the outline of the patch is: the edge of something that comes in.
@@ -345,6 +344,13 @@ def _decide(
         for _ in range(2):
             on = np.where(here, ndi.median_filter(on.astype(np.uint8), size=size, mode="nearest") > 0, on)
         out.append(ndi.gaussian_filter(on.astype(np.float32), 0.35 * px, mode="nearest")[inner])
+    # A sleeve comes over the gap, or leaves it, bit by bit. Where all of it looks like the sleeve at once, the room has changed:
+    # a shadow, a chair that turns. One such frame is the last bit of a gap, if little of it was open on the frame beside it.
+    if any(shut):
+        t, closes = shut.index(True), bool(np.count_nonzero(sides[1][0] & passing) * 2 > np.count_nonzero(passing))
+        beside = [1.0, *still_open, 1.0][t if closes else t + 2]
+        if sum(shut) > 1 or beside > LAST_BIT:
+            return None
     return out
 
 
