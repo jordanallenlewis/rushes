@@ -1788,7 +1788,7 @@ paths:
   /api/runs/{run_id}/cancel:
     post:
       tags: [serve]
-      summary: SIGTERM to the run's process group (the open stage ends with error `interrupted`), SIGKILL after 5 s
+      summary: SIGTERM to the run, which ends its own programs (the open stage ends with error `interrupted`), SIGKILL to its process group after 5 s
       parameters: [{$ref: "#/components/parameters/run_id"}]
       responses:
         "200": {description: "the run, state cancelled", content: {application/json: {schema: {$ref: "#/components/schemas/Envelope"}}}}

@@ -165,7 +165,7 @@ untrusted and are narrower than the CLI. Every refusal is a `usage` envelope, an
   resolved path is outside it (a symlink out), with `usage` and a fix.
 - **Processes are bounded.** Each tool child runs in its own process group with a timeout
   (`RUSHES_AGENT_TOOL_TIMEOUT` seconds, default 7200). The next call waits until a cancelled one is over. On timeout, on a cancelled call or when the server exits or
-  gets SIGTERM, the group gets SIGTERM, then SIGKILL once the leader has exited or after a 4 s grace, whichever comes
+  gets SIGTERM, the child gets SIGTERM and ends its own programs; its group gets SIGKILL once the leader has exited or after a 4 s grace, whichever comes
   first, so ffmpeg and grandchildren that ignore SIGTERM go too. After a normal exit the group gets SIGKILL as well,
   so nothing the command left running in the background outlives the call. The server's 4 s window fits inside the agent
   adapter's 10 s grace. If `rushes mcp` itself is SIGKILLed, on Linux each tool child has armed `PR_SET_PDEATHSIG`
