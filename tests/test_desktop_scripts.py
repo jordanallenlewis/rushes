@@ -244,6 +244,10 @@ def test_a_lock_with_a_version_for_each_system_gives_each_its_own():
         assert not any(desktop_stage.meant_for(m, "linux" if system == "windows" else "windows") for m in markers)
     either = "(platform_machine == 'arm64' or sys_platform == 'linux') and platform_python_implementation != 'PyPy'"
     assert desktop_stage.meant_for(either, "linux") and not desktop_stage.meant_for(either, "windows")
+    assert not desktop_stage.meant_for("python_full_version >= '3.13.1'", "linux")
+    assert desktop_stage.meant_for("python_version >= '3.13'", "linux") and desktop_stage.meant_for(
+        "python_full_version < '3.14'", "linux"
+    )
     for odd in ("extra == 'cuda'", "sys_platform in 'linux'", "__import__('os')"):
         with pytest.raises(desktop_stage.Refused):
             desktop_stage.meant_for(odd, "linux")
