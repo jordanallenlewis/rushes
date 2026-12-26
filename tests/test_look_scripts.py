@@ -1,0 +1,138 @@
+"""Captions in scripts other than Latin, and videos without words: "no words" is only sure where nothing came and went (#1049).
+
+The clips are drawn with fonts of this computer (`look_scripts.SCRIPTS`); a script without one is skipped, with the reason.
+"""
+
+from __future__ import annotations
+
+import itertools
+import shutil
+import tomllib
+
+import cv2
+import numpy as np
+import pytest
+
+from rushes.look import passing, propose
+from rushes.look import read as R
+
+from . import look_scenes, look_set
+from . import look_scripts as W
+
+pytestmark = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
+
+# lines and single words, on a flat ground and over footage; of these the reader once said "no words" with 100 %
+CLIPS = {
+    "lines": {"px": 44, "ground": "#202020", "seconds": 7.2},
+    "footage": {"px": 44, "ground": "rocket-stand.webm", "seconds": 7.2},
+    "words": {"px": 56, "ground": "#404040", "seconds": 6.0, "word": True},
+}
+
+
+def _clip(script: str, how: str) -> W.Spoken:
+    file, why = W.font_of(script)
+    if file is None:
+        pytest.skip(why)
+    return W.Spoken(script, **CLIPS[how])
+
+
+def _looks(c: W.Spoken):
+    """What the reader sees of a clip, without the file in between."""
+    k = 540 / min(c.size)
+    size = round(c.size[0] * k), round(c.size[1] * k)
+    for pic in itertools.islice(W.frames(c), 0, None, round(look_set.FPS / R.STEP_FPS)):
+        yield cv2.resize(pic, size, interpolation=cv2.INTER_AREA)
+
+
+@pytest.mark.parametrize("how", CLIPS)
+@pytest.mark.parametrize("script", W.SCRIPTS)
+def test_captions_in_other_scripts_are_never_surely_none(script, how):
+    """Letters that join make few shapes: Arabic captions were "No words are on screen", 100 % sure, and the profile switched
+    the captions of the person's own videos off."""
+    doc = R.read(W.make(_clip(script, how)))
+    kind = doc["values"]["text.kind"]
+    if kind["value"] != "none":
+        return
+    assert kind["sure"] < R.SURE and kind["at"], kind
+    look = propose.propose(doc)
+    row = next(r for r in look["rows"] if r["id"] == "words")
+    assert row["ask"] and row["pick"] is None and "could be words" in row["says"]
+    text, info = propose.profile_text(look, "mine", "talking-head")
+    assert "words" in info["open"] and "burn" not in tomllib.loads(text).get("captions", {})
+
+
+@pytest.mark.parametrize("script", W.SCRIPTS)
+def test_what_comes_and_goes_is_seen_without_knowing_the_letters(script):
+    """Also where the reader takes these letters for writing today: `passing` stands on its own."""
+    row = passing.in_turns(passing.things(_looks(_clip(script, "words"))))
+    assert len(row) >= 2 and all(abs(t.foot - 0.86) < 0.04 for t in row)
+
+
+def test_one_line_alone_is_asked_about():
+    """A single sentence in the whole video is lost as surely as many."""
+
+    class Clip(R.Video):
+        def each(self, *a, **k):
+            yield from (p for n, p in enumerate(_looks(_clip("arabic", "lines"))) if n < 12 or n > 34)
+
+    v = Clip(None, (1280, 720), 25.0, 5.0, False, "")
+    at = passing.seen(v, (960, 540))
+    assert len(at) == 1 and 0.5 < at[0] < 2
+
+
+@pytest.mark.parametrize("ground", ["#808080", "soft", "busy", "cuts", "rocket-frost.webm", "weld-90.webm"])
+def test_a_video_without_words_is_asked_no_more_than_before(ground):
+    """Things pass, melt, flicker and are cut in these, and none is a question."""
+    for seed in (1, 3):
+        c = W.Spoken("", seed, ground=ground, seconds=6.0)
+        v = R.Video(None, c.size, 25.0, c.seconds, False, "")
+        v.each = lambda *a, c=c, **k: _looks(c)  # type: ignore[method-assign]
+        assert passing.seen(v, (960, 540)) == []
+
+
+@pytest.mark.parametrize("how", ["soft", "pale"])
+def test_faint_words_on_a_still_ground_are_asked_about(how):
+    """No edge of a blurred copy is steep, and white on light grey hardly differs: where nothing else stirs, less is enough."""
+    c = W.Spoken("hebrew", 60, ground="#6b7f8a", seconds=6.0)
+    if how == "pale":
+        c = W.Spoken("hebrew", 60, ink="#f6f6f6", outline=0, ground="#d2d2d2", seconds=6.0)
+    if W.font_of("hebrew")[0] is None:
+        pytest.skip(W.font_of("hebrew")[1])
+    v = R.Video(None, c.size, 25.0, c.seconds, False, "")  # type: ignore[arg-type]
+    v.each = lambda *a, **k: (cv2.GaussianBlur(p, (0, 0), 2.5) if how == "soft" else p for p in _looks(c))  # type: ignore[method-assign]
+    assert len(passing.seen(v, (960, 540))) >= 2
+
+
+def test_a_lamp_that_blinks_is_no_word():
+    dark = np.full((540, 960, 3), 60, np.uint8)
+    lamp = dark.copy()
+    for k in range(6):
+        cv2.rectangle(lamp, (400 + 18 * k, 440), (406 + 18 * k, 470), (250, 250, 250), -1)
+    pics = [lamp if n % 6 in (2, 3) else dark for n in range(40)]
+    found = passing.things(pics)
+    assert len(found) >= 5 and len(passing.in_turns(found)) == 1
+
+
+def test_nothing_is_looked_for_again_where_words_were_read(monkeypatch):
+    """The second look costs time: only a video that is said to have no words pays it."""
+    monkeypatch.setattr(passing, "seen", lambda *a: pytest.fail("looked again"))
+    c = look_set.Clip("sure", "pillow", look_set.FONTS_TUNE[0], ground="#303030", seconds=6.0)
+    assert R.read(look_set.make(c, look_set.folder()))["values"]["text.kind"]["value"] == "captions"
+
+
+@pytest.mark.e2e
+def test_the_share_of_needless_questions_does_not_grow():
+    """Of the scenes without words and as many made grounds, at most one more is asked about than by the letters alone."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    scenes = [s for s in look_scenes.JUDGE if "studio.mp4" not in s.pics]
+    made = [W.Spoken("", n, ground=g) for g in ("soft", "busy", "cuts") for n in range(1, 9)]
+    files = [look_scenes.make(s) for s in scenes] + [W.make(c) for c in made]
+
+    def again(f) -> bool:
+        v = R.Video.open(f)
+        return bool(passing.seen(v, v.scaled(R.SIDE)))
+
+    with ThreadPoolExecutor(4) as pool:
+        more = [f.name for f, asked in zip(files, pool.map(again, files)) if asked]
+    assert len(files) >= 40 and len(more) <= 1, more

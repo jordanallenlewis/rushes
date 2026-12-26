@@ -31,7 +31,8 @@ rushes profile suggest film.mp4 --look --as my-look --answer letters=serif --ans
 ```
 
 `leave` keeps the setting of the profile it builds on (`--extends`, `talking-head` if you name none). Everything the look does not set
-stays as it is there. With `--dir` the profile goes into a folder of your own, and the printed command names that folder.
+stays as it is there. The folder of fonts that profile may name is left out when you take the letters of the video, because those come
+with Rushes. A brand file it uses keeps the last word: the command says which parts that file decides. With `--dir` the profile goes into a folder of your own, and the printed command names that folder.
 
 ## With a connected agent
 
@@ -41,6 +42,10 @@ Put the video in the session folder and ask for its look. The agent uses `rushes
 
 - Use a finished video with words on screen and at least four phrases, and a sharp copy in ordinary colours (SDR, not HDR). A small or blurry copy leads to more
   questions, also when Rushes finds no words in it.
+- **Scripts.** The reader was made with Latin letters. Captions in Arabic, Hebrew, Hindi, Thai, Chinese and Korean were tried as well, on
+  made clips. In every one tried, Rushes either found the captions or asked whether there are words; it did not say for sure that there
+  are none. In a copy so blurred that the words can hardly be read, in any script, it still can. What it says about such letters is less reliable: their colour, weight and place can be wrong even without a question mark,
+  so look through these rows before you save. Other scripts were not tried.
 - The letters are matched to a free face that comes with Rushes: Inter, Instrument Serif, Anton or Abril Fatface.
 - What Rushes has no setting for yet, such as black bars, leaning letters or a box behind the word being said, is listed with what happens instead.
 - A video of over two minutes is read in pieces from start to end. An hour takes a minute or two on a computer with 4 cores.

@@ -8,6 +8,8 @@ Invariants:
 - Text that stays in one place for most of the video (a clock, a logo's name) is not the look of its captions.
   Test: tests/test_look_read.py::test_a_clock_in_the_footage_is_no_caption
 - A video without text says so and guesses no letters. Test: tests/test_look_read.py::test_a_video_without_text_guesses_nothing
+- That there are no words is only sure where nothing came, stood in one place and went, in whatever script.
+  Test: tests/test_look_scripts.py::test_captions_in_other_scripts_are_never_surely_none
 """
 
 from __future__ import annotations
@@ -25,7 +27,7 @@ import cv2
 import numpy as np
 
 from . import letters as L
-from . import picture, shots, sound
+from . import passing, picture, shots, sound
 from .frames import CLOSE, SIDE, STEP_FPS, Video
 
 SCHEMA = "rushes.look/1"
@@ -651,6 +653,8 @@ def read(path: str | Path, stop: Callable[[], bool] | None = None) -> dict:
         if not found:
             every = tracks_of(before)
             _nothing(out, tracks, sharp, v, [k.row for k in every if not any(k is o for o in tracks)])
+            if out["text.kind"]["sure"] >= SURE and (at := passing.seen(v, size)):
+                _put(out, "text.kind", "none", 0.55, at, "something comes and goes in one place and could be words")
         _moves(out, v, moving.result())
     if out["frame.split"]["value"] and not out["rhythm.cuts_per_min"]["changes"]:
         # a wall or a horizon that never moves looks the same: only a line that stays through a change is surely a frame
@@ -699,7 +703,7 @@ def _nothing(out: dict, tracks: list[Track], sharp: list[float], v: Video, left_
         edge = float(np.percentile(sharp, 10)) * SIDE / min(SIDE, *v.size)
         if edge > 1.0:
             sure *= max(0.2, 1 - 0.9 * (edge - 1.0))
-            seen = "the picture is too soft to be sure that there are no words"
+            seen = "the picture is too soft to be sure"
     if any(len(r.letters) >= 12 and L.worth(r) >= WORDS for r in left_out or []):
         sure, seen = min(sure, 0.6), "a long line stands there all the time and was taken for a sign"
     # rows of a few letters that come and go on one line: perhaps words the reader could not make out

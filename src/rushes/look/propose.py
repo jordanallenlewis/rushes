@@ -178,6 +178,9 @@ def _words(r: _Rows, kind: str) -> None:
         "all": "The spoken words are set large, in changing places.",
         "key": "Some sentences are set large, in changing places.",
     }[pick]
+    why = r.v.get("text.kind", {}).get("seen", "")
+    if pick == "none" and r.sure("text.kind") < SURE and why not in ("", "no text was found"):
+        says = f"No words are on screen, but {why}."
     off = {"graphics__type__where": "off"}
     on = {"captions__mode": "running", "captions__burn": True}
     r.add("words", "Words", "How words are shown", says, ["text.kind"], pick, [

@@ -1,0 +1,1 @@
+The look of a video never says for sure that there are no words when something came and went in one place: captions in Arabic, Hindi and other scripts whose letters it does not know are asked about, and your captions stay on until you answer.

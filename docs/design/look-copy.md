@@ -23,7 +23,7 @@ hand on 4 cores, an hour of 720p took 76 s and 450 MB.
 
 | Part | How | Sure when | Settings |
 |---|---|---|---|
-| Captions or large words | captions share one baseline; large words change place and mix sizes. A row is writing when its shapes stand on one foot, at two heights, drawn with one pen in one or two colours | many phrases, all of one kind; "no words" only in a picture sharp enough to show them | `graphics.type.where`, `captions.mode`, `captions.burn` |
+| Captions or large words | captions share one baseline; large words change place and mix sizes. A row is writing when its shapes stand on one foot, at two heights, drawn with one pen in one or two colours | many phrases, all of one kind; "no words" only in a picture sharp enough to show them, in which nothing came and went in one place | `graphics.type.where`, `captions.mode`, `captions.burn` |
 | Letters | widths of upright and level strokes at one size, and feet on the baseline: thin level strokes and feet mean serifs; thick upright ones, bold; narrow letters, a poster face; the lean, italics | far from the line between two kinds, all lines agree, strokes over two edge widths thick | `brand_values.font`, `captions.bold`, `graphics.type.fonts` |
 | Capitals | letters of one height only | all lines agree | `captions.case` |
 | Size, place, lines | height of a capital between the half-strength points of its edges, baseline, letters in a line | little spread, sharp edges | `captions.size`, `.position`, `.lines`, `.max_chars`, `.show`; `graphics.type.size`, `.side` |
@@ -37,6 +37,11 @@ hand on 4 cores, an hour of 720p took 76 s and 450 MB.
 | Camera, pace | at each jump both sides are matched: one scene at two sizes is a step closer, from 8 % on. Within a shot the size is followed from second to second | filmed, not drawn, and the shot could be followed | `moves.style`, `moves.close_up`, `style.targets` |
 | Order | filmed and drawn parts one after the other, for a video of up to 2 minutes | told, not set | none |
 | Music, hits | tones against noise in the pauses of the voice; how a change of the picture sounds against all other moments | clear tones or a steady room; 3 changes or more | `sound.music`, `.music_under_db`, `.sfx*` |
+
+Letters that join, hang from a line or fill a square can escape a reader of shapes. So where no words were read, the pictures are gone
+through once more without looking for letters (`passing.py`): points that jump, stand still for a moment and jump again together, as thin
+strokes side by side in one colour. Where nothing else in the picture stirs, faint points count too, so that a blurred copy is not missed. Two such things after each other in one place, or one as long as a line, make "no words" a
+question. Captions are never switched off from it: a question stays open until the person answers.
 
 Text that is there all the time (a camera's clock, a name in a corner) is left out: the same letters in the same place. The colours of an
 HDR video are always asked, because its brightness is coded in another way.
@@ -108,6 +113,13 @@ repository, so they prove less than the table.
 
 What it does not show: these videos are made, not published ones; the footage is without people; all words are English. Lean of the
 letters, colour of drawn paper, how far a step goes, share and order of drawn parts are read, but judged in no table.
+
+**Other scripts.** 156 more clips, 26 for each script, were drawn whole lines at a time with the fonts of one Linux computer: Arabic
+and Hebrew (DejaVu Sans), Hindi (FreeSans), Thai (Loma), Chinese and Korean (WenQuanYi Zen Hei), in one line, two lines and one word at a
+time, on flat grounds, drawings and footage. The captions were read in 129, asked about in 27, and "no words" was sure in none (before the
+second look: in 15, of them 11 Arabic). How the letters look is not read as well as for Latin: where captions were read,
+the colour of the words was wrong and sure in 27 clips, 14 of them Hindi with a dark edge, and the weight in 20. Of 120 clips
+without words, 34 were questions or misread before the second look, and as many after it.
 
 ## The match
 
