@@ -16,9 +16,9 @@ export type MockOptions = {
   mock: string[] | null;
 };
 
-export async function startMock(flags: string[]): Promise<{ url: string; stop: () => void }> {
+export async function startMock(flags: string[], port = 0): Promise<{ url: string; stop: () => void }> {
   const ui = process.env.RUSHES_UI_DIST ?? 'dist';
-  const server: ChildProcess = spawn(process.execPath, ['mock/server.mjs', '--port', '0', '--token', 'e2e', ...flags, '--ui', ui], { stdio: ['ignore', 'pipe', 'inherit'] });
+  const server: ChildProcess = spawn(process.execPath, ['mock/server.mjs', '--port', String(port), '--token', 'e2e', ...flags, '--ui', ui], { stdio: ['ignore', 'pipe', 'inherit'] });
   const line = await new Promise<string>((done, fail) => { // its first line says where it listens
     server.once('error', fail).once('exit', (code) => fail(new Error(`the mock server ended before it was ready (${code})`)));
     createInterface({ input: server.stdout! }).once('line', done);

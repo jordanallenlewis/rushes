@@ -3,7 +3,7 @@
 // token rules and WebSocket behaviour, from a fixture root (see make-fixture.mjs) instead of running Rushes.
 // A POST run replays the run's recorded events (mock/sim-events.ndjson) at --speed, with live frames.
 //
-//   node mock/server.mjs [--root DIR] [--port 8765] [--token T] [--speed 4] [--no-feedback] [--no-draft]
+//   node mock/server.mjs [--root DIR] [--port 8765] [--token T] [--speed 4] [--no-feedback] [--no-draft] [--upload-rate BYTES_PER_S] [--keep-in FILE]
 //                        [--no-open] [--ui DIR]
 // Prints the ready line ({"url", "token", "port", ...}) on stdout, as `rushes serve` does.
 import crypto from 'node:crypto';
@@ -168,9 +168,9 @@ function sendFile(req, res, file, extraHeaders = {}) {
 
 // ---------------------------------------------------------------- state
 function listTakes() {
-  const made = [...created.entries()].filter(([, c]) => c.files.size).map(([take, c]) => {
+  const made = [...created.entries()].map(([take, c]) => { // a project made here is listed before it has footage
     const items = [...c.files.values()];
-    return { take, path: path.join(SHOWN, take), videos: items.filter((f) => f.kind === 'video').map((f) => f.name), sources: items.map((f) => ({ file: f.name, role: 'main', size: f.size, duration: 51, width: 1920, height: 1080, fps: 30, from: 'name' })), profiles: [], runs: [], hidden: hiddenTakes.has(take) };
+    return { take, started: c.started === true, started_at: c.at ?? null, path: path.join(SHOWN, take), videos: items.filter((f) => f.kind === 'video').map((f) => f.name), sources: items.map((f) => ({ file: f.name, role: 'main', size: f.size, duration: 51, width: 1920, height: 1080, fps: 30, from: 'name' })), profiles: [], runs: [], hidden: hiddenTakes.has(take) };
   });
   if (EMPTY || !exists(ROOT)) return made;
   return [...made, ...fs
@@ -188,6 +188,7 @@ function listTakes() {
         take: d.name,
         path: dir,
         hidden: hiddenTakes.has(d.name),
+        started: adopted.has(d.name), started_at: null,
         videos,
         ...(mock.sources ? { sources: mock.sources } : {}),
         profiles,
@@ -555,6 +556,35 @@ const MEDIA_RE = /\.(mp4|mov|mkv|webm|m4v|avi|mts|wav|flac|m4a|mp3|aac|ogg|opus)
 const kindOf = (name) => (/\.(wav|flac|m4a|mp3|aac|ogg|opus)$/i.test(name) ? 'audio' : 'video');
 const created = new Map();
 const overlay = new Map();
+const adopted = new Set(); // folders that were there and that somebody chose with "Use it"
+const partials = new Map(); // take/file -> bytes of a resumable upload that have arrived
+const writing = new Set(); // take/file of the chunks that are arriving now
+// How fast an upload arrives, in bytes a second (0: at once): `--upload-rate 4000000`, or POST /__mock/upload {rate}.
+let uploadRate = Number(opt('--upload-rate', 0));
+// `--keep-in FILE`: projects and uploads outlive the mock, as they outlive serve on the disk: a test stops one and starts another.
+const KEEP = opt('--keep-in', '');
+if (KEEP && exists(KEEP)) {
+  const had = readJson(KEEP);
+  for (const [take, c] of had.created) created.set(take, { ...c, files: new Map(c.files) });
+  for (const [key, bytes] of had.partials) partials.set(key, bytes);
+  for (const take of had.hidden) hiddenTakes.add(take);
+}
+function keepState() {
+  if (KEEP) fs.writeFileSync(KEEP, JSON.stringify({ created: [...created].map(([take, c]) => [take, { ...c, files: [...c.files] }]), partials: [...partials], hidden: [...hiddenTakes] }));
+}
+/** The bytes of a request at the pace asked for; `got` hears of each piece. Ends early, without an error, when the sender goes. */
+async function arriving(req, got) {
+  let size = 0;
+  try {
+    for await (const piece of req) {
+      size += piece.length;
+      got?.(size);
+      if (uploadRate) await new Promise((done) => setTimeout(done, (piece.length / uploadRate) * 1000));
+    }
+  } catch { return { size, whole: false }; }
+  return { size, whole: req.complete };
+}
+route('POST', '/__mock/upload', async (req, res) => { uploadRate = Number((await body(req))?.rate ?? 0); send(res, 200, env('mock upload', { rate: uploadRate })); });
 function nameProblem(name) {
   if (typeof name !== 'string' || !SAFE.test(name) || name.length > 128) return 'use letters, digits, spaces, dots, dashes and underscores (at most 128)';
   if (/[. ]$/.test(name)) return 'a name cannot end with a dot or a space';
@@ -586,8 +616,9 @@ route('POST', '/api/takes', async (req, res) => {
   if (NO_NEW) return fail(res, 405, 'serve', 'usage', 'not found', 'update the server to create projects in Studio');
   const b = await body(req); if (!b) return fail(res, 400, 'serve take new', 'usage', 'bad JSON', 'send a JSON body');
   const bad = nameProblem(b.name); if (bad) return fail(res, 400, 'serve take new', 'usage', `take name ${JSON.stringify(b.name)}: ${bad}`, 'pick a simple folder name');
-  if (takeExists(b.name)) { if (b.exist_ok === true) return send(res, 200, env('serve take new', { take: b.name, path: path.join(SHOWN, b.name), created: false })); return fail(res, 409, 'serve take new', 'locked', `a folder called ${b.name} already exists`, 'pick another name or use the existing folder'); }
-  created.set(b.name, { files: new Map() }); send(res, 201, env('serve take new', { take: b.name, path: path.join(SHOWN, b.name), created: true }));
+  if (b.exist_ok === true) hiddenTakes.delete(b.name);
+  if (takeExists(b.name)) { if (b.exist_ok === true) { if (created.has(b.name)) created.get(b.name).started = true; else adopted.add(b.name); keepState(); } if (b.exist_ok === true) return send(res, 200, env('serve take new', { take: b.name, path: path.join(SHOWN, b.name), created: false })); return fail(res, 409, 'serve take new', 'locked', `a folder called ${b.name} already exists`, 'pick another name or use the existing folder'); }
+  created.set(b.name, { files: new Map(), started: true, at: Date.now() / 1000 }); keepState(); send(res, 201, env('serve take new', { take: b.name, path: path.join(SHOWN, b.name), created: true }));
 });
 route('POST', '/api/takes/example', (req, res) => {
   if (!CAPS.example) return fail(res, 501, 'serve example', 'usage', 'the bundled example is not available', 'add a project folder');
@@ -599,7 +630,18 @@ route('GET', '/api/takes/{take}/files', (req, res, p) => {
   if (!takeOk(res, p.take)) return; send(res, 200, env('serve take files', { take: p.take, path: path.join(SHOWN, p.take), files: filesOf(p.take).sort((a, b) => a.name.localeCompare(b.name)), other: 0 }));
 });
 Object.assign(CAPS, { thread: true, versions: !NO_OUTPUTS, edits: !NO_OUTPUTS, doctor: true, upload_resume: CAPS.upload });
-const partials = new Map();
+route('POST', '/api/takes/{take}/discard', async (req, res, { take }) => {
+  if (!takeOk(res, take)) return;
+  if ([...writing].some((key) => key.startsWith(`${take}/`))) return fail(res, 409, 'serve take discard', 'locked', `a file is still being sent to ${take}`, 'stop sending it, then try again');
+  const removed = created.get(take)?.started === true && !filesOf(take).length;
+  if (removed) { created.delete(take); for (const key of partials.keys()) if (key.startsWith(`${take}/`)) partials.delete(key); } else hiddenTakes.add(take);
+  keepState(); send(res, 200, env('serve take discard', { take, removed, hidden: !removed }));
+});
+route('DELETE', '/api/takes/{take}/upload/{name}', (req, res, { take, name }) => {
+  if (!takeOk(res, take)) return; const key = `${take}/${name}`;
+  if (writing.has(key)) return fail(res, 409, 'serve upload', 'locked', `${name} is still being sent`, 'stop sending it, then try again');
+  const dropped = partials.get(key) ?? 0; partials.delete(key); keepState(); send(res, 200, env('serve upload', { take, file: name, dropped }));
+});
 route('GET', '/api/takes/{take}/upload/{name}', (req, res, { take, name }) => {
   if (!CAPS.upload) return fail(res, 404, 'serve', 'usage', 'not found', 'copy footage into the folder');
   if (!takeOk(res, take)) return;
@@ -609,26 +651,32 @@ route('GET', '/api/takes/{take}/upload/{name}', (req, res, { take, name }) => {
 route('PUT', '/api/takes/{take}/upload/{name}', async (req, res, p) => {
   if (!CAPS.upload) return fail(res, 404, 'serve', 'usage', 'not found', 'copy footage into the folder');
   if (!takeOk(res, p.take)) return; if (nameProblem(p.name) || !MEDIA_RE.test(p.name)) return fail(res, 400, 'serve upload', 'usage', `file name ${JSON.stringify(p.name)}`, 'upload a video or audio file');
-  let size = 0; for await (const chunk of req) size += chunk.length;
-  if (filesOf(p.take).some((f) => f.name === p.name)) return fail(res, 409, 'serve upload', 'locked', 'file exists', 'rename the file');
+  if (filesOf(p.take).some((f) => f.name === p.name)) { await arriving(req); return fail(res, 409, 'serve upload', 'locked', 'file exists', 'rename the file'); }
   const key = `${p.take}/${p.name}`;
   const range = req.headers['content-range'];
+  let size = Number(req.headers['content-length'] ?? 0);
   if (range) {
     const match = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(range);
     if (!match) return fail(res, 400, 'serve upload', 'usage', 'bad range', 'send bytes first-last/total');
     const [first, last, total] = match.slice(1).map(Number);
     if (last >= total || last - first + 1 !== size) return fail(res, 400, 'serve upload', 'usage', 'wrong size', 'check range');
+    if (writing.has(key) || writing.size >= 2) return fail(res, 429, 'serve upload', 'usage', 'another upload is running', 'wait for it to finish');
     if (first !== (partials.get(key) ?? 0)) return fail(res, 416, 'serve upload', 'usage', 'wrong offset', 'check upload status');
-    if (last + 1 < total) {
-      partials.set(key, last + 1);
-      return send(res, 202, env('serve upload', { take: p.take, file: p.name, offset: last + 1, size: total }));
-    }
+    writing.add(key);
+    try { // like serve: what arrived before the connection went is kept
+      if (!(await arriving(req, (n) => partials.set(key, first + n))).whole) return;
+    } finally { writing.delete(key); keepState(); }
+    if (last + 1 < total) return send(res, 202, env('serve upload', { take: p.take, file: p.name, offset: last + 1, size: total }));
     size = total;
+  } else {
+    const got = await arriving(req);
+    if (!got.whole) return;
+    size = got.size;
   }
   partials.delete(key);
   const file = { name: p.name, size, mtime: Date.now() / 1000, kind: kindOf(p.name) };
   if (created.has(p.take)) created.get(p.take).files.set(p.name, file); else overlay.set(p.take, [...(overlay.get(p.take) ?? []), file]);
-  send(res, 201, env('serve upload', { take: p.take, file: p.name, size }));
+  keepState(); send(res, 201, env('serve upload', { take: p.take, file: p.name, size }));
 });
 // Footage the server fetches itself (capabilities.imports): `--imports google,dropbox` names the places, `--imports ""` has
 // none switched on. `rushes serve` has no such thing. The start page stands in for the place's own window.
@@ -1894,7 +1942,7 @@ server.listen(PORT, '127.0.0.1', () => {
   const port = server.address().port;
   process.stdout.write(JSON.stringify({ url: `http://127.0.0.1:${port}/?t=${TOKEN}`, token: TOKEN, port, host: '127.0.0.1', root: ROOT, pid: process.pid, lan: false, mock: true }) + '\n');
 });
-for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => process.exit(0));
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { keepState(); process.exit(0); });
 
 // ---------------------------------------------------------------- outputs (like serve's GET /outputs and /file/{name})
 // mock.json "outputs" maps an out/ path to a file already in the repo, so the fixture commits no new media.
