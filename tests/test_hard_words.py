@@ -284,3 +284,17 @@ def test_a_cut_without_a_beat_still_leaves_the_quiet_the_check_asks_for(tmp_path
     ctx.profile.values["cut.lead_in"] = 0.0
     edl = build_edl(ctx)
     assert edl["edges"]["onset"] - edl["pieces"][0]["src0"] >= edges.BUS_HEAD_S - 1e-6
+
+
+def test_a_film_that_starts_right_behind_removed_speech_gets_no_more_held_picture_than_asked_for(tmp_path):
+    """``cut.lead_in = 0`` and 0.04 s of quiet in front of the first word: the longer quiet is only taken where it was
+    recorded, and nobody asked for a held picture in its place."""
+    from rushes import edges
+
+    ctx = _cut_ctx(tmp_path, [("Not", 0.5, 0.9), ("this.", 0.9, 1.4), ("Hello", 1.44, 1.9), ("there.", 1.9, 2.4)],
+                   [(0.5, 1.4), (1.44, 2.4)], 5.0, edits={"cut": [0]})  # fmt: skip
+    ctx.profile.values["cut.lead_in"] = 0.0
+    edl = build_edl(ctx)
+    asked = float(ctx.p("qa.min_lead_s", edges.MIN_START_LEAD))
+    assert edl["pieces"][0]["src0"] > 0 and edl["edges"]["lead_s"] < asked
+    assert edl["lead_pad_s"] <= max(0.0, asked - edl["edges"]["lead_s"]) + 1 / 30 + 1e-6
