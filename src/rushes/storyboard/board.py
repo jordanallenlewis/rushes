@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import re
 import textwrap
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -546,8 +547,11 @@ def visible(shot: dict) -> str:
     return "A calm picture" if shot["motion"] < 0.01 else "A picture with movement"
 
 
-def lay_out(look: dict, units: list[dict], plan: Plan, prof: Any, **extra: Any) -> dict:
-    """The document. ``extra``: ``questions``, ``review``, ``made``."""
+def lay_out(
+    look: dict, units: list[dict], plan: Plan, prof: Any, *, mend: Callable[..., None] | None = None, **extra: Any
+) -> dict:
+    """The document. ``extra``: ``questions``, ``review``, ``made``. ``mend``: what puts the pictures right once every part has
+    its place (``run_on.mend``; given, so that this module needs none of those that read a finished storyboard)."""
     by_n = {u["n"]: u for u in units}
     shots = number_shots(look)
     if units and not speaks(units):
@@ -611,6 +615,8 @@ def lay_out(look: dict, units: list[dict], plan: Plan, prof: Any, **extra: Any) 
     _run_on(beats, [*look["files"], *look.get("library", [])])
     _joins(beats, groups, by_n, plan, prof)
     _ranks(beats, groups, by_n)
+    if mend is not None and speaks(units):
+        mend(beats, [*look["files"], *look.get("library", [])])
     for b in beats:
         if b.get("again"):
             b["why"] = f"{b['why']} It plays first here and again in its own place.".strip()
@@ -853,10 +859,13 @@ def _seen_text(s: dict, before: dict | None) -> str:
         when = f' (from "{s["start"]["word"]}" on)' if s.get("start") else ""
         return f"SHOT NEEDED: {s['say'].rstrip('.')}{when}\nUntil you have it: {_lower(seen_text(s['until_then'], before))}"
     what = f"{shows} ({s['file']})" if shows else f"{_file_text(s['file'])} ({s['file']})"
+    if s.get("runs_on"):
+        what += " runs on"
     if word := (s.get("start") or {}).get("word"):
         what += f'\nfrom "{word}" on, for {max(1, round(s["hold"]))} s'
     for m in s.get("more", []):
-        what += f'\nthen {_file_text(m["file"])} ({m["file"]}) from "{m["start"]["word"]}" on'
+        word = f' from "{m["start"]["word"]}" on' if m.get("start") else ""
+        what += f"\nthen {_file_text(m['file'])} ({m['file']}){word}"
     return what
 
 

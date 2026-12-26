@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { changed, clock, fadeAt, framingAt, liveBoard, moveAt, notShown, pictureIn, type LiveAnswer, type LiveFraming, type LiveMove, type LivePlan, type LiveUrls, type Waiting } from '../../src/lib/livePlan';
+import { changed, clock, fadeAt, framingAt, liveBoard, moveAt, notShown, pictureIn, soundOf, type LiveAnswer, type LiveFraming, type LiveMove, type LivePlan, type LiveUrls, type Waiting } from '../../src/lib/livePlan';
 import { frameMs, measure, mountLetters, onFrame, type Letters } from '../../src/lib/letters';
 import { LiveEdit, notApplied, stepOf } from '../../src/lib/live.svelte';
 import { dragged, holds, placeNow, snapTo, trackOf } from '../../src/lib/tracks';
@@ -219,5 +219,16 @@ describe('a change a run has not picked up yet', () => {
     expect(['cut:a', 'caption:1', 'graphic:l3', 'move:1', 'music:bed'].map(stepOf)).toEqual(['cut', 'captions', 'graphics', 'moves', 'audio']);
     expect(notApplied({ conflicts: [{ message: 'It changed.' }], for_agent: { unmapped: [{ reason: 'No such card.' }] } } as never)).toBe('It changed.; No such card.');
     expect(notApplied({ conflicts: [], for_agent: null } as never)).toBeNull();
+  });
+});
+
+describe('sound beside the picture', () => {
+  it('plays the recorded voice where it is heard, before the mix is there', () => {
+    const own = { ...plan, sound: { ...plan.sound, mix: null } };
+    expect(soundOf(own, urls).map((s) => [s.at, s.dur, s.from])).toEqual([[0, 2, 0], [2, 2, 10], [4, 2, 20]]);
+    const [a, b, c] = own.pieces;
+    const split = { ...own, pieces: [{ ...a, sound1: 6 }, { ...b, sound0: 6, sound1: -3 }, { ...c, sound0: -3 }] };
+    const got = soundOf(split, urls).map((s) => [s.at, s.dur, s.from].map((x) => +x.toFixed(3)));
+    expect(got).toEqual([[0, 2.2, 0], [2.2, 1.7, 10.2], [3.9, 2.1, 19.9]]);
   });
 });

@@ -20,6 +20,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import signal
 import subprocess
 import threading
 import time
@@ -400,17 +401,32 @@ def in_the_background(cmd: list[str], hurry: bool = False) -> subprocess.Complet
     return subprocess.run([*(["nice", "-n", "10"] if shutil.which("nice") else []), *cmd], capture_output=True, check=False)
 
 
+class Stopped(OSError):
+    """ffmpeg was told to end. It closes a short file then; the recording is not damaged."""
+
+
+def was_stopped(code: int) -> bool:
+    return code in (255, -signal.SIGTERM, -signal.SIGINT, 128 + signal.SIGTERM, 128 + signal.SIGINT)
+
+
 def light_copy(row: dict, piece: tuple[int, float, float], threads: int, hurry: bool = False) -> dict:
     """One light copy file: ``{file, from, to, bad}``. ``bad``: the seconds of it that could not be decoded."""
     k, a, b = piece
     dst = Path(row["dir"]) / "light" / f"{k:03d}.mp4"
     note = dst.with_suffix(".json")
-    if dst.is_file() and (old := _load(note)) is not None:
+    # "ended": how ffmpeg ended. A copy cut short that does not say it is from before, and may only have been stopped.
+    if dst.is_file() and (old := _load(note)) is not None and (not old["bad"] or "ended" in old):
         return {**old, "file": str(dst)}
+    for stale in dst.parent.glob(f"{dst.stem}-*.json"):  # what was seen in the older copy
+        stale.unlink(missing_ok=True)
     dst.parent.mkdir(parents=True, exist_ok=True)
     got = 0.0
     with atomic_write(dst) as tmp:
         r = in_the_background(copy_args(row, a, b, tmp, threads), hurry)
+        if was_stopped(r.returncode):
+            raise Stopped(f"the copy from {a:.0f} s on was stopped")
+        if r.returncode < 0:
+            raise OSError(f"the copy from {a:.0f} s on ended by signal {-r.returncode}")
         if tmp.is_file() and tmp.stat().st_size:
             try:
                 got = format_duration(probe(tmp), tmp)
@@ -420,6 +436,8 @@ def light_copy(row: dict, piece: tuple[int, float, float], threads: int, hurry: 
             raise OSError(f"no picture from {a:.0f} s on: {r.stderr.decode(errors='replace')[-200:]}")
     bad = [[round(a + got, 2), round(b, 2)]] if b - a - got > 0.5 else []
     doc = {"from": a, "to": round(a + got, 3) if bad else b, "bad": bad}
+    if bad:
+        doc["ended"] = r.returncode
     _store(note, doc)
     return {**doc, "file": str(dst)}
 
@@ -745,6 +763,8 @@ class Reader:
                 r["bad"] += copy["bad"]
                 self.tell("copy", file=r["name"], start=copy["from"], end=copy["to"], path=copy["file"])
                 looks[r["name"]].append(look_at_piece(r, copy, self.ctx, face, n))
+            except Stopped as e:
+                raise KeyboardInterrupt from e  # the run is being stopped with it
             except (OSError, RushesError, ValueError, subprocess.CalledProcessError) as e:
                 r["bad"].append([round(p[1], 2), round(p[2], 2)])
                 log(f"storyboard: {r['name']} from {p[1]:.0f} s: {e}")

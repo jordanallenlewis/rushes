@@ -6,7 +6,7 @@ import math
 
 import numpy as np
 import pytest
-from hypothesis import HealthCheck, given, settings
+from hypothesis import HealthCheck, example, given, settings
 from hypothesis import strategies as st
 
 from rushes.shorts_reframe import crop_path, crop_size, face_frames, sendcmd_lines
@@ -274,6 +274,9 @@ def test_text_cards_sharing_an_insert_take_different_corners_or_are_left_out():
         max_size=4,
     ),
     avoid=st.none() | st.tuples(st.integers(0, 1500), st.integers(60, 600)).map(lambda a: (a[0], a[0] + a[1])),
+)
+@example(  # two texts that ask for the same place over a full-frame camera (#643): one place holds one text
+    ovs=[((0.0, 0.0, 1.0, 1.0), "camera", 0.0, 1.0)] * 2 + [((0.0, 0.0, 0.25, 0.5), "text", 0.0, 1.0)] * 2, avoid=None
 )
 def test_laid_out_overlays_pass_the_layout_gates_and_the_text_floor(ovs, avoid):
     src = []

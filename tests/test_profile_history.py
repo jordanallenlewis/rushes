@@ -416,7 +416,9 @@ def test_an_agent_restores_a_version_that_asks_the_same(tmp_path, monkeypatch):
 
     level = '\n[review]\nlevel = "hands-on"\n'
     d = _mine(tmp_path, MINE + level)
-    profile_edit.set_keys(d / "mine.toml", [("captions.size", 0.06, "p")], reason="edit")
+    profile_edit.set_keys(
+        d / "mine.toml", [("captions.size", 0.06, "p")], reason="edit", lock=False
+    )  # a lock would be the person's to take away
     monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
     assert main(["profile", "restore", "mine@1", "--profile-path", str(d)]) == 0
     assert (d / "mine.toml").read_text() == MINE + level
@@ -695,8 +697,10 @@ def test_an_agent_may_look_at_an_import_over_a_level(tmp_path, capsys, monkeypat
 
 @pytest.mark.parametrize("broken", ["now", "then"])
 def test_a_profile_that_is_not_text_is_refused_not_a_crash(tmp_path, capsys, monkeypatch, broken):
+    from rushes import cache
     from rushes.cli import main
 
+    monkeypatch.setattr(cache, "_on_windows", lambda: False)  # Windows reads it as its own code page: then it is text
     d, bad = _mine(tmp_path), 'description = "caf\xe9"\nextends = "talking-head"\n'.encode("latin-1")
     if broken == "then":
         (d / "mine.toml").write_bytes(bad)

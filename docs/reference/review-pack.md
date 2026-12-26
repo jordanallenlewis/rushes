@@ -114,6 +114,7 @@ no spaces) of the entry's `key`. Graphics and overlays carry their kind, normali
 | `intro:` | the clean take-time sentence boundary after the hook; feedback `reject` sets `intro.place = "start"` |
 | `cold_open:` | `["main", <start ms>, <end ms>]` of the copied line in take time; feedback `reject` turns the cold open off, `change` with `sid` opens on another sentence. Its copied pieces carry `cold_open: true` in `cuts`, and their `cut:` key ends in `"cold_open"` so it never equals the body piece's |
 | `ambience:` | `["ambience"]`; feedback `reject` sets `sound.ambience = "none"` |
+| `split:` | listed under `joins`, only with `cut.split_edits`. In the cut: rush, the end of the last word before the join and the start of the first one after it in ms. For B-roll `["broll", <insert>, <ms>, in or out]`, for the presenter `["layout", <ms>]`. Feedback `reject` adds the id to `cut.straight_joins` |
 | `sfx:` | the event kind (graphic, transition, punch-in ...), rush and the take time of the event in ms; feedback `reject` adds the id to `sound.sfx_mute` |
 | `broll:` | the insert name and the take-time start of the span's anchor word (the first matched word); the same ids the broll stage writes to `work/broll.json`; feedback `reject` vetoes the span (edits.json `broll`), `change` is not supported |
 | `card:` | the URL and take-time start of the trigger phrase; feedback `reject` vetoes the card (`edits.json` `cards`), `change` is not supported |

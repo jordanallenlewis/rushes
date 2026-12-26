@@ -1,6 +1,7 @@
 """The local model is asked for one token as a run starts (``rushes.wake``), so that it is loaded when a step needs it."""
 
 import json
+import sys
 import threading
 import time
 
@@ -225,7 +226,7 @@ def test_nothing_answers_is_said_at_once(project, monkeypatch):
     monkeypatch.setattr(wake, "QUIET_S", REAL_QUIET_S)
     t0 = time.monotonic()
     ctx, plan, events = project(closed_port_url())()
-    assert time.monotonic() - t0 < 5
+    assert time.monotonic() - t0 < (10 if sys.platform == "win32" else 5)  # Windows takes 2 s to say that nobody listens
     assert "endpoint down" in plan["text_tier"]["why"] and _model(events) == []
     assert pipeline.load_state(ctx)["stages"]["plan"]["without_model"]["reason"] == "down"
 

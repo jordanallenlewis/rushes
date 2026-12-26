@@ -118,6 +118,10 @@
           "type": "integer",
           "minimum": 0
         },
+        "joins": {
+          "type": "integer",
+          "minimum": 0
+        },
         "cold_open": {
           "type": "integer",
           "minimum": 0
@@ -1536,6 +1540,27 @@
           "ref": {
             "type": "string"
           }
+        },
+        "additionalProperties": false
+      }
+    },
+    "joins": {
+      "type": "array",
+      "description": "Joins where the sound leads or trails the picture (cut.split_edits): J the sound first, L the picture first; reject for a straight cut",
+      "items": {
+        "type": "object",
+        "required": ["id", "rev", "n", "anchor", "key", "kind", "frames", "out0", "reason", "stale"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^split:[0-9a-f]{10,64}(-[0-9]+)?$"},
+          "rev": {"type": "string"},
+          "n": {"type": "integer", "minimum": 1},
+          "anchor": {"const": "take"},
+          "key": {"type": "array"},
+          "kind": {"enum": ["J", "L"]},
+          "frames": {"type": "integer", "minimum": 1},
+          "out0": {"type": "number"},
+          "reason": {"type": "string"},
+          "stale": {"type": "boolean"}
         },
         "additionalProperties": false
       }
