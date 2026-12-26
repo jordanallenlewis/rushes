@@ -1,0 +1,1 @@
+Making a storyboard again no longer puts a rough sketch in the place of a finished one: the better one stays, also when no model answers or you stop half way. An answer you give while a storyboard is being made now starts it again with that answer.

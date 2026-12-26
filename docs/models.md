@@ -166,7 +166,7 @@ Stage switches still apply. Saving job choices enables retake proposals unless y
 | `judge` | Headlines, scores and two frames | Pairwise thumbnail choice |
 | `copilot` | Transcript excerpts, scene times, scanned screen text, draft cues, cuts, sound measurements, optional frames and review decisions | Edit brief and suggested changes |
 | `critic` | Draft cues, cuts, sound measurements and optional frames | Independent draft findings |
-| `storyboard` | Words of the light read, clip names and lengths, and optional stills | Point, opening, cuts and pictures per beat, and the check of its own result |
+| `storyboard` | Words of the light read, clip names and lengths, and optional stills | Several storyboards, which of two is the better video, what readers stumble over, and the repairs |
 | `review` | Caption text, cuts, sound measurements and up to 12 frames | Timed draft suggestions |
 
 Frame jobs need **Allow frames**. No raw audio is sent. The existing disclosure checks apply to every external
@@ -193,6 +193,23 @@ Each attempt lists job, service, model, data types sent, outcome, version when a
 with it. A cached stage makes no calls and keeps the attempts of the run that did its work. The questions of the
 storyboard an edit came from are part of its report. What you say to a take (`rushes thread say`, `rushes feedback`)
 is added to `work/ai_jobs.json` at once.
+
+### How strong a storyboard gets
+
+A storyboard is made in several versions that are compared without telling the model which is which, and the best one goes
+through rounds of fresh reading and repair ([0029](design/adr/0029-a-storyboard-is-chosen-and-improved.md)). What the model
+can do decides how it is asked:
+
+| Model | How it is asked |
+|---|---|
+| A service or a signed-in program, or a local model with room for 24,000 tokens or more | Whole running orders at once, two viewers in every comparison, up to 6 rounds. Not on this computer: up to 6 questions side by side; local: as many as the server has slots |
+| A local model with less room, or one that does not say how much it has | One idea, one fault and at most 6 parts in each question, one viewer, up to 3 rounds |
+| None | The sketch from the rules, and it says so. A finished storyboard from before stays |
+
+`review.storyboard_minutes` (6) is the most time it takes. `rushes storyboard show` says under "How it was made" how many
+versions were compared, how many rounds there were, why it ended and what nobody could look at.
+
+`python scripts/bench_storyboard_pairs.py OLD_DIR NEW_DIR` compares two sets of storyboards of the same recordings blind.
 
 ### Editing skills
 

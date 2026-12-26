@@ -253,3 +253,16 @@ def test_a_picture_that_comes_back_joins_its_recording_and_never_follows_the_end
     plan.order, plan.drop = [a[0], a[2], a[1], other], {a[1]: "x"}
     new, _ = review.repair(st, plan, fault(fix="end_on", first=a[0], last=a[0]))
     assert [n for n in new.order if n not in new.drop] == [a[2], other, a[0]]  # moved there, nothing lost
+
+
+def test_a_long_view_gets_a_slow_move(tmp_path):
+    st, plan = story(tmp_path, spoken(TEXT * 3), **{"retakes.enabled": False})
+    st.settle(plan)
+    long = lambda: [f for f in review.faults(st, plan) if f["what"].startswith("the same picture for")]  # noqa: E731
+    assert long()
+    st.prof.values["moves.enabled"] = False
+    review.vary(st, plan)
+    assert long()  # the style keeps the camera still
+    st.prof.values["moves.enabled"] = True
+    review.vary(st, plan)
+    assert not long() and 0 < sum(bool(n.get("push")) for n in plan.notes.values()) < len(board.group(st.by_n, plan))

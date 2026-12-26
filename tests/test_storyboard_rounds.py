@@ -1,0 +1,338 @@
+"""From several ideas to one strong storyboard: rounds with fresh eyes, never a worse version, and an honest end."""
+
+import json
+import time
+
+import pytest
+
+from rushes.storyboard import best, board, ideas, judge, rounds
+from tests.storyboard_look import spoken
+from tests.test_storyboard_best import again, on_disk  # noqa: F401 - a fixture
+from tests.test_storyboard_ideas import CRANE, LETTER, LONG, SISTER, run
+from tests.test_storyboard_propose import answers, understood
+
+STRONG = rounds.Means(at_once=1)
+SMALL = rounds.Means(small=True, viewers=1, rounds=2)
+
+
+class Model:
+    """Answers by kind of question. ``likes``: words; of two videos the one that says them sooner wins. ``finds``: what the
+    editor finds, round by round (the last one repeats)."""
+
+    def __init__(self, likes="", finds=((),), stays=True, **replies):
+        self.likes, self.finds, self.stays, self.replies = likes, [list(f) for f in finds], stays, replies
+
+    def better(self, user):
+        a, b = (x.split("Which one would you rather")[0] for x in user.split("VIDEO 1")[1].split("VIDEO 2"))
+        x, y = (t.find(self.likes) if self.likes and self.likes in t else 10**6 for t in (a, b))
+        return "same" if x == y else "1" if x < y else "2"
+
+    def __call__(self, req):
+        label = req["label"].removeprefix("storyboard ")
+        if label in self.replies:
+            got = self.replies[label]
+            return got(req) if callable(got) else got
+        props = req["schema"]["properties"]
+        if label == "comparison":
+            return {"difference": "d", "better": self.better(req["user"])}
+        if label == "editor":
+            return {"faults": self.finds.pop(0) if len(self.finds) > 1 else self.finds[0]}
+        if label == "words":
+            return {"misheard": [{"line": 1, "meant": "", "heard": "a", "write": "b", "sure": False}]}
+        if label == "facts":
+            return {"faults": []}
+        if label == "stranger":
+            return {"about": "a boat", "stays": self.stays, "why": "" if self.stays else "It begins with a greeting", "words": ""}
+        if label == "ideas":
+            return {"ideas": [LETTER, CRANE, SISTER]}
+        if label == "promise":
+            finds = [("The boat was under water for eleven years.", 2), (LETTER["point"], 5), (SISTER["point"], 7)]
+            return {"finds": [{"what": w, "part": n} for w, n in finds], "best": 1}
+        if label == "opening":
+            first = props["best"]["enum"][0]
+            return {"openings": [], "best": first, "best_start": first}
+        if label == "story":
+            return understood(ending=10)
+        if label == "title":
+            return {"titles": ["Eleven years under water", "The letter in the cabin", "The numbered planks"], "best": 1}
+        if label in ("beats", "reasons"):
+            row = props["beats"]["items"]["properties"]
+            blank = {
+                "title": "The boat",
+                "why": "The oak kept its shape.",
+                "picture": "filmed",
+                "from_word": "",
+                "starts": "",
+                "move_in": False,
+            }
+            return {"beats": [{k: blank.get(k, i) for k in row} for i in row["beat"]["enum"]]}
+        return None
+
+
+@pytest.fixture
+def make(again, monkeypatch):  # noqa: F811
+    """One storyboard with this model; -> (maker, what it told, the questions, the document)."""
+
+    def go(model, means=STRONG, **values):
+        monkeypatch.setattr(rounds, "means_of", lambda story: means)
+        m, told = again(spoken(LONG), **{"retakes.enabled": False} | values)
+        asked = answers(monkeypatch, *[model] * 600)
+        return m, told, asked, m.make()
+
+    return go
+
+
+def first_line(doc):
+    return doc["beats"][0]["heard"]["text"]
+
+
+def fault(beat=1, words="welcome back", check="order", **more):
+    return {"beat": beat, "check": check, "words": words, "what": "Nobody knows yet which boat is meant", "matters": True} | more
+
+
+def test_the_idea_that_wins_blind_goes_on(make):
+    _, _, asked, doc = make(Model(likes="Nobody in the harbour"))
+    assert first_line(doc).startswith("Nobody in the harbour")
+    rows = doc["made"]["ideas"]
+    assert (
+        len(rows) >= 3
+        and [r["won"] for r in rows].count(True) == 1
+        and next(r for r in rows if r["won"])["wins"] == len(rows) - 1
+    )
+    assert len({r["point"] for r in rows}) == len({r["opens"] for r in rows}) == len(rows)
+    pairs = [r for r in asked if r["label"].endswith("comparison")]
+    assert len(pairs) >= 4 * len(rows) * (len(rows) - 1) / 2  # every pair, two viewers, both orders
+
+
+def test_what_the_others_do_better_is_carried_over(make):
+    carry = {
+        "change": "It takes the letter to the front",
+        "point": "The boat floats again.",
+        "runs": run((5, 6), (2, 3), (7, 10)),
+    }
+
+    def liked(req):  # the plain one wins among the ideas; with the letter in front it is better still
+        a, b = req["user"].split("VIDEO 1")[1].split("VIDEO 2")
+        rank = [
+            0
+            if 'heard: "The cabin' in t[:260] and "under water" in t
+            else 1
+            if "1. " not in t and 'heard: "This boat' in t[:200]
+            else 2
+            for t in (a, b)
+        ]
+        return {"difference": "d", "better": "same" if rank[0] == rank[1] else "1" if rank[0] < rank[1] else "2"}
+
+    _, _, asked, doc = make(Model(comparison=liked, **{"rework carry": carry}))
+    assert first_line(doc).startswith("The cabin still held a letter")
+    others = next(r["user"] for r in asked if r["label"].endswith("rework carry"))
+    assert others.count("Another storyboard, which lost against it") == 2
+
+
+def test_it_stops_when_a_fresh_round_finds_nothing(make):
+    _, _, asked, doc = make(Model(finds=[[]]))
+    assert doc["made"]["ended"] == "bar" and doc["made"]["rounds"] == 1 and doc["weak"] == []
+    assert all(r["state"] == "met" for r in doc["made"]["bar"] if r["check"] != "pictures")
+    assert next(r["state"] for r in doc["made"]["bar"] if r["check"] == "pictures") == "open"
+    assert not any("rework" in r["label"] and "carry" not in r["label"] for r in asked)
+
+
+def test_never_worse(make):
+    """Every version that was written won against the one before it, or was the first one."""
+    mend = {"change": "It begins on the crane", "point": "The boat floats again.", "runs": run((9, 9), (2, 8), (10, 10))}
+    m, told, asked, doc = make(
+        Model(
+            likes="Hello and welcome",
+            finds=[[fault()]],
+            **{"rework mend": mend, "rework order": mend, "rework opening": mend, "rework point": mend},
+        )
+    )
+    assert first_line(doc).startswith("Hello and welcome")
+    assert any("rework mend" in r["label"] for r in asked) and not any(k == "improved" for k, _ in told)
+    lost = [r for r in doc["review"] if r.get("way")]
+    assert lost and not any(r["kept"] for r in lost)
+    assert on_disk(m)["beats"] == doc["beats"]
+
+
+def test_a_version_that_wins_is_told_and_kept(make):
+    better = {"change": "It begins on the crane", "point": "The boat floats again.", "runs": run((9, 9), (2, 8), (10, 10))}
+    m, told, _, doc = make(Model(likes="This boat was", finds=[[fault()], []], comparison=lambda r: Model(likes="The crane broke in the middle of the lift").__call__(r) if "Round" in r["user"] else {"difference": "d", "better": Model(likes='heard: "The crane').better(r["user"])}, **{"rework mend": better}))  # fmt: skip
+    assert first_line(doc).startswith("The crane broke") and doc["made"]["ended"] == "bar"
+    says = [v["say"] for v in best.versions(m.dir)]
+    assert says[-1] == "The first version" and len(says) >= 2
+    assert sum(k == "done" for k, _ in told) == 1
+
+
+def test_after_a_miss_it_goes_another_way(make):
+    _, _, asked, doc = make(Model(likes="Hello and welcome", finds=[[fault()]]))
+    ways = [r["label"].split()[-1] for r in asked if "rework" in r["label"] and "carry" not in r["label"]]
+    assert ways[:2] == ["mend", "order"] and set(ways[2:4]) == {"opening", "point"}
+    ideas_asked = [r for r in asked if r["label"].endswith(" ideas")]
+    assert len(ideas_asked) >= 2 and doc["made"]["ended"] == "tried"  # new ideas came last, and lost
+    assert "nothing that was tried" in " ".join(rounds.told(doc)).lower()
+
+
+def test_what_is_still_weak_is_told_with_at_most_two_questions(make):
+    ask = {"questions": ["Do you have a picture of the boat under water?", "Which summer was it when you began?", "Why oak?"][:2]}
+    _, _, _, doc = make(Model(finds=[[fault()]], questions=ask), rounds.Means(rounds=1))
+    assert doc["made"]["ended"] == "rounds" and [w["what"] for w in doc["weak"]] == ["Nobody knows yet which boat is meant"]
+    assert [q["ask"] for q in doc["questions"]] == ask["questions"]
+    text = board.show(doc)
+    assert "STILL WEAK" in text and "Part 1 at 0:00: Nobody knows yet" in text and "HOW IT WAS MADE" in text
+
+
+def test_the_time_limit_ends_it_and_the_weak_places_are_told(make, monkeypatch):
+    clock = [time.monotonic()]
+    monkeypatch.setattr(rounds.time, "monotonic", lambda: clock[0])
+
+    def slow(req):
+        clock[0] += 5.0
+        return Model(finds=[[fault()]])(req)
+
+    began = clock[0]
+    _, _, asked, doc = make(slow, **{"review.storyboard_minutes": 2.0})
+    assert doc["made"]["ended"] == "time" and doc["title"] and doc["beats"]
+    assert clock[0] - began < 120 + 60  # the last questions are short
+    assert "the time for it was over" in " ".join(rounds.told(doc))
+    assert len(asked) < 60
+
+
+def test_a_model_that_goes_away_leaves_the_best_so_far_and_says_so(make):
+    there = [True]
+
+    def gone(req):
+        there[0] = there[0] and "rework mend" not in req["label"]
+        return Model(finds=[[fault()]])(req) if there[0] else None
+
+    m, _, _, doc = make(gone)
+    assert doc["made"]["by"] != "rules" and doc["made"]["ended"] == "model" and doc["title"]
+    assert "no longer answered" in " ".join(rounds.told(doc)) and on_disk(m)["title"] == doc["title"]
+
+
+def test_a_small_model_gets_smaller_questions(make):
+    order = lambda r: {"order": [k for k in (4, 1, 2, 3, 5) if k <= r["user"].count('. "')]}  # noqa: E731
+    _, _, asked, doc = make(Model(likes="This boat was", finds=[[]], **{"order of blocks": order}), SMALL)
+    labels = {r["label"].removeprefix("storyboard ") for r in asked}
+    assert "order of blocks" in labels and not labels & {"ideas", "rework mend", "rework carry"}
+    assert doc["made"]["small"] and "small one" in " ".join(rounds.told(doc)) and len(doc["made"]["ideas"]) >= 2
+
+
+def test_a_false_reason_is_written_anew_without_a_comparison(make):
+    wrong = {
+        "where": "reason",
+        "beat": 1,
+        "words": "kept its shape",
+        "what": "Nobody says that",
+        "true_is": "It floats",
+        "matters": True,
+    }
+    looks = [{"faults": [wrong]}, {"faults": []}]
+    _, _, asked, doc = make(Model(facts=lambda r: looks.pop(0) if len(looks) > 1 else looks[0]))
+    assert doc["made"]["rounds"] == 2 and doc["made"]["ended"] == "bar"
+    row = next(r for r in doc["review"] if r["what"] == "Nobody says that")
+    assert row["kept"] and row["did"] == "wrote it anew"
+
+
+def test_a_restart_meets_the_storyboard_from_before(make):
+    m, _, _, one = make(Model(likes="Nobody in the harbour"))
+    m, told, _, two = make(Model(likes="Nobody in the harbour"))
+    assert two["beats"] == one["beats"] and any(r["way"] == "the one there was" and r["won"] for r in two["made"]["ideas"])
+    assert all(first_line(d["board"]) == first_line(one) for k, d in told if "board" in d)  # never a sketch in between
+
+
+def test_another_purpose_is_another_question(make, tmp_path):
+    from rushes import edit_log
+
+    make(Model(likes="Nobody in the harbour"))
+    edit_log.append(tmp_path, {"schema": edit_log.SCHEMA, "op": "why", "by": "person", "at": "2026-01-01T00:00:00Z", "set": [{"entry": "brief", "to": "It is about the letter"}]})  # fmt: skip
+    _, _, asked, doc = make(Model(likes="The cabin still held"))
+    assert not any(r["way"] == "the one there was" for r in doc["made"]["ideas"])
+    assert all("It is about the letter" in r["user"] for r in asked if r["label"].endswith("comparison"))
+
+
+def test_somebody_elses_better_storyboard_is_not_written_over(make, monkeypatch):
+    """Two of them at once: the other one finished a better version meanwhile."""
+    model = Model(likes="Nobody in the harbour", finds=[[fault()], []])
+    m, _, _, theirs = make(model)
+    text = (m.dir / "proposal.json").read_text()
+    (m.dir / "proposal.json").unlink()
+    (m.dir / best.FILE).unlink()
+    mend = {"change": "It begins on the crane", "point": "The boat floats again.", "runs": run((9, 9), (2, 8), (10, 10))}
+
+    def meanwhile(req):
+        (m.dir / "proposal.json").write_text(text)
+        return mend
+
+    def judged(req):
+        rank = lambda t: (
+            0
+            if 'heard: "Nobody' in t[:200]
+            else 1
+            if 'heard: "The crane' in t[:200]
+            else 2
+            if 'heard: "This boat' in t[:200]
+            else 3
+        )  # noqa: E731
+        a, b = (rank(x) for x in req["user"].split("VIDEO 1")[1].split("VIDEO 2"))
+        return {"difference": "d", "better": "same" if a == b else "1" if a < b else "2"}
+
+    monkeypatch.setattr(ideas, "different", lambda *a, **k: [])
+    make(Model(finds=[[fault()], []], comparison=judged, **{"rework mend": meanwhile}))
+    assert json.loads((m.dir / "proposal.json").read_text())["beats"] == theirs["beats"]
+
+
+def test_what_the_model_can_do_decides_how_it_is_asked(make, monkeypatch):
+    from types import SimpleNamespace
+
+    from rushes import reply_cache, skill_guides
+    from tests.storyboard_look import profile
+
+    prof = profile(**{"llm.frames": True})
+    real = rounds.__dict__["means_of"]
+    story = lambda *at: SimpleNamespace(at=at, prof=prof)  # noqa: E731
+    monkeypatch.setattr(reply_cache, "_props", lambda url, t: {"total_slots": 3})
+    monkeypatch.setattr(skill_guides, "context", lambda cfg: 8192)
+    small = real(story("local", "openai-compatible", "http://127.0.0.1:1/v1", "m"))
+    assert small.small and small.at_once == 3 and small.sees and small.rounds < rounds.ROUNDS
+    monkeypatch.setattr(skill_guides, "context", lambda cfg: 65536)
+    assert not real(story("local", "openai-compatible", "http://127.0.0.1:1/v1", "m")).small
+    program = real(story("hosted", "cli:claude-code", None, "x"))
+    assert not program.small and not program.sees and program.at_once > 1
+
+
+def test_the_bar_is_written_in_plain_words():
+    assert all(say[0].isupper() and len(say.split()) >= 6 for _, say in judge.BAR.values())
+
+
+def test_most_wins_are_not_enough_against_the_one_on_the_page(make):
+    """Three that go round in a circle: the letter has the most wins, and none against the plain one that is shown already."""
+    begins = {"plain": 'heard: "Hello', "letter": 'heard: "Every plank', "crane": 'heard: "The crane', "sister": 'heard: "Nobody'}
+
+    def judged(req):
+        a, b = (
+            next((k for k, x in begins.items() if x in t[:240]), "?") for t in req["user"].split("VIDEO 1")[1].split("VIDEO 2")
+        )
+        wins = {("letter", "crane"), ("letter", "sister"), ("plain", "crane")}
+        return {"difference": "d", "better": "1" if (a, b) in wins else "2" if (b, a) in wins else "same"}
+
+    _, _, _, doc = make(Model(comparison=judged))
+    assert [(r["wins"], r["won"]) for r in doc["made"]["ideas"]] == [(1, True), (2, False), (0, False), (0, False)]
+    assert first_line(doc).startswith("Hello and welcome")
+
+
+def test_the_last_questions_do_not_wait_for_a_model_that_is_gone(make, monkeypatch):
+    clock = [time.monotonic()]
+    monkeypatch.setattr(rounds.time, "monotonic", lambda: clock[0])
+    there = [True]
+
+    def hangs(req):
+        there[0] = there[0] and "stranger" not in req["label"]
+        if not there[0]:
+            clock[0] += req["cfg"]["timeout"]
+            return None
+        clock[0] += 1.0
+        return Model()(req)
+
+    began = clock[0]
+    _, _, _, doc = make(hangs, **{"review.storyboard_minutes": 2.0, "llm.timeout": 300})
+    assert doc["beats"] and doc["made"]["by"] != "rules" and clock[0] - began <= 120 + 60 + 20

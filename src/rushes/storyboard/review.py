@@ -6,6 +6,8 @@ storyboard but not the reasons the first pass gave. It names one fault from ``CH
 repair out and checks it, and then the old and the new are compared twice, in both orders, without saying which is new.
 What cannot be repaired becomes at most two questions to the person.
 
+``rounds`` sets several storyboards against each other and calls this for a model that takes one small question at a time.
+
 A model's opinion of its own work is no measure of quality, so no score is ever written down.
 
 Invariants:
@@ -15,6 +17,7 @@ Invariants:
 - A title and an opening that do not fit are mended as a pair, and the title never becomes raw speech. Test: tests/test_storyboard_review.py::test_a_title_that_does_not_fit_gets_another_title
 - The same fault is written down once. Test: tests/test_storyboard_review.py::test_the_same_fault_is_noted_once
 - At most two questions are asked. Test: tests/test_storyboard_review.py::test_at_most_two_questions
+- One view is never held for long where the camera may move. Test: tests/test_storyboard_review.py::test_a_long_view_gets_a_slow_move
 """
 
 from __future__ import annotations
@@ -103,6 +106,11 @@ def faults(story: Story, plan: Plan) -> list[dict]:
             if key is not None and key in where and where[key][1] != at - 1:
                 add("order", i, f"a sentence is torn apart: its beginning plays in beat {where[key][0]}", 2.0)
             where[key] = (i, at)
+    row = [(i, n) for i, g in enumerate(groups, 1) for n in g]
+    plays = {n: i for i, n in row}
+    for (_, a), (i, n) in zip(row, row[1:]):
+        if a != n - 1 and plays.get(n - 1, i) != i and by_n[n]["file"] == by_n[n - 1]["file"] and promise.leans(by_n[n]["text"]):
+            add("order", i, f"it leans on what is said in beat {plays[n - 1]} and does not follow it", 1.0)
     said: list[tuple[int, set[tuple[str, ...]]]] = []
     for i, (g, t) in enumerate(zip(groups, text), 1):
         length = board._length(by_n, g)
@@ -469,8 +477,9 @@ or her with a question mark, using "you", never "he" or "she".
 "what" says the fault in at most 20 plain words."""
 
 
-def second_look(story: Story, plan: Plan, tried: list[str], closed: set[str]) -> dict | None:
-    """``closed``: points of the list whose last repair did not help; they come back once something else got better."""
+def second_look(story: Story, plan: Plan, tried: list[str], closed: set[str], hint: str = "") -> dict | None:
+    """``closed``: points of the list whose last repair did not help; they come back once something else got better.
+    ``hint``: what somebody who saw it for the first time stumbled over."""
     ids = [u["n"] for u in story.recorded]
     options = story.options()
     n = {"type": "integer", "minimum": 0, "maximum": ids[-1]}
@@ -488,6 +497,7 @@ def second_look(story: Story, plan: Plan, tried: list[str], closed: set[str]) ->
         f"{story.brief()}\n\nEverything that was recorded, in numbered parts:\n{story.parts_text(story.units)}\n\n"
         f"Other pictures there are:\n{other}\n\nThe point it should make: {plan.point or 'not decided'}\n\n"
         f"The storyboard:\n{board_text(story, plan)}\n\nParts left out: {', '.join(str(u['n']) for u in out) or 'none'}\n\n"
+        + (f"Somebody who saw it for the first time stumbled here:\n{hint}\n\n" if hint else "")
         + LOOK_TASK.format(
             checks=checks,
             openers=", ".join(map(str, openers)) or "none",
@@ -531,8 +541,34 @@ def prefers(story: Story, old: Plan, new: Plan) -> bool | None:
 
 
 # --------------------------------------------------------------------------------------------------------- the loop
-def improve(story: Story, plan: Plan, document: Callable[..., dict], maker: Any) -> dict:
-    """Look, repair, compare, keep the better one; every kept repair is an event with the new document."""
+def askable(story: Story, ask: str) -> bool:
+    """Whether the maker can answer this: a question to him or her, about something in the recordings."""
+    about_you = not re.search(r"\b(he|she|his|her|him|the speaker)\b", ask, re.I)
+    return ask.endswith("?") and len(ask) > 12 and about_you and not unsupported(ask, story.source())
+
+
+def vary(story: Story, plan: Plan) -> None:
+    """One face or view for too long gets a slow move closer in the middle, where nothing better can be shown."""
+    if not story.speech or story.prof.get("moves.enabled", True) is False:
+        return
+    for _ in range(12):
+        fault = next((f for f in faults(story, plan) if f["what"].startswith("the same picture for")), None)
+        if fault is None:
+            return
+        groups = board.group(story.by_n, plan)
+        first, at = fault["beat"] - 1, 0.0
+        for g in groups[first + 1 :]:
+            at += board._length(story.by_n, g)
+            if at >= SAME_VIEW_S / 3 or g is groups[-1]:
+                plan.notes.setdefault(g[0], {})["push"] = True
+                break
+        else:
+            return
+
+
+def improve(story: Story, plan: Plan, document: Callable[..., dict], maker: Any, *, looks: int = ROUNDS, hint: str = "") -> dict:
+    """Look, repair, compare, keep the better one; every kept repair is an event with the new document. This is the round of a
+    small model (``rounds``): one fault and one repair in each question. ``hint``: what its readers found."""
     if plan.waiting:
         return document(plan)
     started = time.monotonic()
@@ -548,17 +584,16 @@ def improve(story: Story, plan: Plan, document: Callable[..., dict], maker: Any)
     plan = _reasons(story, plan)
     misses, closed = 0, set()
     turned_down: set[tuple] = set()
-    for _ in range(ROUNDS):
+    for _ in range(looks):
         if misses >= MISSES:
             break
-        got = second_look(story, plan, tried, closed)
+        got = second_look(story, plan, tried, closed, hint)
         if got is None or got["fix"] == "none":
             break
         row = {"check": got["check"], "beat": got["beat"], "what": got["what"], "fix": got["fix"], "kept": False, "by": "model"}
         if got["fix"] == "ask":
             ask = " ".join(got["say"].split())
-            about_you = not re.search(r"\b(he|she|his|her|him|the speaker)\b", ask, re.I)
-            if ask.endswith("?") and len(ask) > 12 and about_you and not unsupported(ask, story.source()):
+            if askable(story, ask):
                 asks.append(ask)
                 row["did"] = "asks you"
             else:
@@ -660,8 +695,9 @@ def _reasons(story: Story, plan: Plan) -> Plan:
     return new
 
 
-def questions(story: Story, plan: Plan, asks: list[str]) -> list[dict]:
-    """What only the person can settle: the shots that are wanted come first, then what the second look asked."""
+def questions(story: Story, plan: Plan, asks: list[str], first: bool = False) -> list[dict]:
+    """What only the person can settle: the shots that are wanted come first, then what the second look asked. ``first``: the
+    other way round, when an answer would mend what is still weak."""
     out = []
     if plan.waiting:
         return [board.waiting_question(plan)]
@@ -670,8 +706,8 @@ def questions(story: Story, plan: Plan, asks: list[str]) -> list[dict]:
         if seen.get("kind") == "missing" and len(out) < QUESTIONS_MOST:
             say = seen["say"][:1].lower() + seen["say"][1:]
             out.append({"beat": i, "ask": f"Do you have this shot, or can you film it: {say}?"})
-    out += [{"beat": 0, "ask": a} for a in dict.fromkeys(asks)]
-    return out[:QUESTIONS_MOST]
+    asked = [{"beat": 0, "ask": a} for a in dict.fromkeys(asks)]
+    return ([*asked, *out] if first else [*out, *asked])[:QUESTIONS_MOST]
 
 
 __all__ = ["CHECKS", "faults", "improve", "prefers", "repair", "second_look", "tidy"]

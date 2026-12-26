@@ -1,0 +1,128 @@
+"""The best storyboard so far stays: when it is made again, when no model answers, and when it is stopped half way."""
+
+import json
+
+import pytest
+
+from rushes.storyboard import best, board, promise, propose
+from tests.storyboard_look import profile, spoken
+from tests.test_storyboard_propose import answers, by_kind, last, story, understood  # noqa: F401
+
+
+@pytest.fixture
+def again(tmp_path, monkeypatch):
+    """A maker for the same recordings, as often as it is asked for one."""
+    monkeypatch.setattr("rushes.storyboard.read.give_roles", lambda rows: None)
+    monkeypatch.setattr(propose, "library", lambda ctx: [])
+
+    def make(look=None, **values):
+        look, told = look or spoken(), []
+        m = propose.Maker(tmp_path, profile(**values), tmp_path / "run", lambda kind, **d: told.append((kind, d)), 1)
+
+        def read(on_words=None):
+            m.reader.rows = look["files"]
+            on_words()
+            m.reader.seconds["read"] = 1.0
+            return {"files": look["files"], "seconds": {}}
+
+        m.reader.read = read
+        return m, told
+
+    return make
+
+
+def on_disk(m):
+    return json.loads((m.dir / "proposal.json").read_text())
+
+
+def test_a_restart_without_a_model_keeps_the_better_board(again, monkeypatch):
+    """The rules sketch took the place of a finished storyboard as soon as it was made again."""
+    m, _ = again()
+    by_kind(monkeypatch, story=understood(ending=6))
+    m.make(improve=False)
+    good = on_disk(m)
+    assert good["made"]["by"] != "rules" and good["title"]
+    m, told = again()
+    answers(monkeypatch)  # the model is gone
+    doc = m.make()
+    assert on_disk(m)["title"] == good["title"] and on_disk(m)["beats"] == good["beats"] == doc["beats"]
+    assert "no model" in doc["made"]["note"].lower()
+    assert all(d.get("board", good)["title"] == good["title"] for k, d in told if k == "done")
+
+
+def test_a_board_read_back_is_the_same_plan(tmp_path):
+    st, plan = story(tmp_path, spoken())
+    st.settle(plan)
+    plan.title, plan.point, plan.by = "Eleven years under water", "The boat floats again.", "model"
+    first = board.group(st.by_n, plan)[-1][0]
+    promise.open_with(st, plan, {"first": first, "units": [first], "how": "again", "cost": 0.0})
+    st.settle(plan)
+    for k, g in enumerate(board.group(st.by_n, plan)):
+        plan.notes[g[0]] = {"title": f"Beat {k}", "why": "The oak kept its shape."} | ({"push": True} if k == 1 else {})
+    wish = {"kind": "missing", "say": "the boat on the sea bed", "hold": 2.0}
+    plan.notes[plan.order[0]]["seen"] = wish
+    plan.chapters = {board.group(st.by_n, plan)[1][0]: "The boat"}
+    doc = json.loads(json.dumps(board.lay_out(st.look, st.units, plan, st.prof, made={"by": "m"})))
+    back = best.plan_of(st, doc)
+    assert back is not None
+    assert json.loads(json.dumps(board.lay_out(st.look, st.units, back, st.prof, made={"by": "m"}))) == doc
+    doc["beats"][0]["at"]["t1"] += 1.0  # the recordings fall into other parts now
+    assert best.plan_of(st, doc) is None
+
+
+def test_a_file_that_was_replaced_ends_the_old_storyboard(tmp_path):
+    st, plan = story(tmp_path, spoken())
+    look = st.look
+    look["files"][0]["dir"] = "x/aaaa-r3"
+    doc = board.lay_out(look, st.units, st.settle(plan), st.prof, made={"by": "m", "prints": best.prints(look)})
+    assert best.finished(doc, look)
+    look["files"][0]["dir"] = "x/bbbb-r3"
+    assert not best.finished(doc, look)
+    assert not best.finished(doc | {"made": {"by": "rules"}}, look) and not best.finished(None, look)
+
+
+def test_stopped_at_any_moment_the_best_version_is_there(again, monkeypatch):
+    """Every write is one whole storyboard, and none of them is worse than the one before: a kill between two loses nothing."""
+
+    class Stopped(BaseException):
+        pass
+
+    m, _ = again()
+    by_kind(monkeypatch, story=understood(ending=6))
+    m.make(improve=False)
+    good = on_disk(m)
+    m, told = again()
+    left = [3]
+
+    def reply(req):
+        left[0] -= 1
+        if left[0] < 0:
+            raise Stopped
+        return (
+            {"misheard": [{"line": 1, "meant": "", "heard": "a", "write": "b", "sure": False}]}
+            if "words" in req["label"]
+            else None
+        )
+
+    answers(monkeypatch, *[reply] * 50)
+    with pytest.raises(Stopped):
+        m.make()
+        raise Stopped
+    assert on_disk(m)["beats"] == good["beats"] and on_disk(m)["title"] == good["title"]
+
+
+def test_a_version_is_another_video_and_says_what_is_different(again, monkeypatch):
+    m, _ = again()
+    by_kind(monkeypatch, story=understood(ending=6))
+    one = m.make(improve=False)
+    first = best.versions(m.dir)
+    assert [v["say"] for v in first] == ["The first version"]
+    wished = json.loads(json.dumps(one))
+    seen = wished["beats"][0]["seen"]
+    wished["beats"][0]["seen"] = {"kind": "missing", "say": "the boat on the sea bed", "hold": 2.0, "until_then": seen}
+    m.write(wished)  # nobody who watches it sees a difference: it takes the place of the last one
+    assert [v["say"] for v in best.versions(m.dir)] == ["The first version"] and best.versions(m.dir)[0]["rev"] != first[0]["rev"]
+    other = json.loads(json.dumps(one)) | {"title": "The oak"}
+    other["beats"][0]["seen"] = {"kind": "clip", "file": "boat.mp4", "from": 0.0, "hold": 2.0, "otherwise": seen}
+    m.write(other)
+    assert best.versions(m.dir)[0]["say"] == "Another title, other pictures"

@@ -4204,6 +4204,12 @@
       "off"
      ]
     },
+    "storyboard_minutes": {
+     "type": "number",
+     "description": "The most minutes a model works on a storyboard before you see the finished one: it makes several, compares them and improves the best one in rounds. It ends earlier when a fresh look finds nothing more that matters. The best version so far shows all the time, and stopping keeps it.",
+     "minimum": 1,
+     "maximum": 120
+    },
     "level": {
      "type": "string",
      "description": "How much the studio asks when a video of this profile is started: hands-off (it decides and writes down why), guided (at most two questions) or hands-on (one thing at a time). What you choose in the studio wins. Empty = the level you chose last. It is yours alone: a shared style never holds it, and the command line does not read it.",

@@ -921,9 +921,12 @@ def show(doc: dict, width: int = 92) -> str:
             "",
         ]
     asks = [] if doc.get("waiting") else [q["ask"] for q in doc["questions"]]
-    from .strategy import told  # noqa: PLC0415 - it is made of storyboards itself
+    from . import rounds  # noqa: PLC0415 - it is made of storyboards itself
+    from .strategy import told  # noqa: PLC0415 - so is this
 
     for head, rows in (
+        ("STILL WEAK", rounds.weak_lines(doc)),
+        ("HOW IT WAS MADE", rounds.told(doc)),
         ("DECIDED FOR YOU", told(doc)),
         ("QUESTIONS FOR YOU", asks),
         ("GOOD TO KNOW", [*doc["problems"], *_spelled(doc)]),

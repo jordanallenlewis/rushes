@@ -352,7 +352,7 @@ It opens with: "{opening}"
 Write the title.
 - titles: 5 different ones about this promise, 3 to 9 words, the way somebody would say it to a friend. A good title names the thing \
 itself, so that a stranger knows what it is about, and leaves one thing open that he now wants to know. It fits the opening: \
-after the first line he must feel he is in the right video. Good, from other videos: "The bridge that was too short", "Why \
+after the first line he must feel he is in the right video. It never gives away how the story ends. Good, from other videos: "The bridge that was too short", "Why \
 our bakery has no sign", "Eleven years at the bottom of the harbour". Bad: "My story" and "A big change" (about nothing), \
 "The numbers explained" (a label), a line copied from the speaker, a question nobody answers.
 - Nothing stronger than what was said: a "biggest" that had an exception is not simply the biggest. No name or number that was \
@@ -372,10 +372,11 @@ to leave out. Stills:
 
 
 def find(story: Story) -> dict | None:
-    """``{part, what, all}``: the promise, checked, and the parts of every find; None when no model answers."""
+    """``{part, what, all, rest}``: the promise, checked, the parts of every find, and the other finds; None when no model
+    answers."""
     from .propose import _obj, _text, unsupported  # noqa: PLC0415
 
-    ids = [u["n"] for u in story.units if not u["flag"]]
+    ids = [u["n"] for u in story.recorded if not u["flag"]]
     n = {"type": "integer", "minimum": ids[0], "maximum": ids[-1]}
     schema = _obj(
         finds={"type": "array", "minItems": 1, "maxItems": 5, "items": _obj(part=n, what=_text(170))},
@@ -392,10 +393,10 @@ def find(story: Story) -> dict | None:
         elif row["part"] in story.by_n:
             good.append({"part": row["part"], "what": what, "best": k == got["best"]})
     if not good:
-        return {"part": 0, "what": "", "all": [], "others": []}
+        return {"part": 0, "what": "", "all": [], "others": [], "rest": []}
     best = next((g for g in good if g["best"]), good[0])
     return {"part": best["part"], "what": best["what"], "all": [g["part"] for g in good],
-            "others": [g["what"] for g in good if g is not best]}  # fmt: skip
+            "others": [g["what"] for g in good if g is not best], "rest": [g for g in good if g is not best]}  # fmt: skip
 
 
 def choose(story: Story, plan: Plan, promise: dict, spare: float) -> None:

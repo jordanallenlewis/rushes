@@ -2779,6 +2779,13 @@ SPEC: dict[str, dict[str, tuple]] = {
             "against it. An agent can neither approve nor change this.",
             {"enum": ["ask", "auto", "off"]},
         ),
+        "storyboard_minutes": (
+            F,
+            "The most minutes a model works on a storyboard before you see the finished one: it makes several, compares them "
+            "and improves the best one in rounds. It ends earlier when a fresh look finds nothing more that matters. The best "
+            "version so far shows all the time, and stopping keeps it.",
+            {"minimum": 1, "maximum": 120},
+        ),
         "level": (
             S,
             "How much the studio asks when a video of this profile is started: hands-off (it decides and writes down why), "

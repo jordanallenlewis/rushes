@@ -23,7 +23,7 @@ from uuid import uuid4
 from .. import edit_log, origin
 from ..broll import norm, phrase_tokens
 from ..contract import RushesError
-from . import approve, edits, offers, strategy
+from . import approve, edits, offers, rounds, strategy
 
 ABOUT_ONE_PART = (
     "leave_out", "bring_back", "move", "start_at", "end_at", "whole", "camera", "picture", "no_picture", "proposed_picture",
@@ -289,6 +289,7 @@ def view(take: Path, run: Path, prof: Any) -> dict:
         notices.append(f"No part shows these clips of the style: {', '.join(unused[:12])}.")
     notices += t.unclean
     notices += [f"This change does not fit the storyboard any more: {say}" for say in plan["unfit"]]
+    notices += [f"Still weak: {line}" for line in rounds.weak_lines(t.doc)]
     notices += t.doc["problems"]
     note = str(t.doc["made"].get("note") or "")
     return {

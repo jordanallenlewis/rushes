@@ -1,0 +1,194 @@
+"""Fresh eyes: two videos compared blind, four readers who find one kind of fault each, and the bar."""
+
+import pytest
+from PIL import Image
+
+from rushes.storyboard import board, judge, rounds
+from tests.storyboard_look import TEXT, row, shot, spoken
+from tests.test_storyboard_propose import answers, story
+
+
+def laid(st, plan, **more):
+    return board.lay_out(st.look, st.units, plan, st.prof, made={"by": "m"}, **more)
+
+
+@pytest.fixture
+def two(tmp_path):
+    """A storyboard, and the same without its greeting."""
+    st, plan = story(tmp_path, spoken())
+    st.settle(plan)
+    plan.title, plan.point = "Eleven years under water", "The boat floats again."
+    for g in board.group(st.by_n, plan):
+        plan.notes[g[0]] = {"title": "The boat", "why": "SECRETREASON of the oak."}
+    new = plan.copy()
+    new.drop[1] = "a greeting"
+    st.settle(new)
+    return st, plan, laid(st, plan), laid(st, new)
+
+
+def votes(monkeypatch, *better):
+    return answers(monkeypatch, *[{"difference": "d", "better": b} for b in better])
+
+
+def test_a_pair_is_judged_blind_and_in_both_orders(two, monkeypatch):
+    st, _, old, new = two
+    asked = votes(monkeypatch, "2", "1", "2", "1")
+    assert judge.blind(rounds.one_by_one, st, old, new) == 1
+    assert len(asked) == 4
+    first = [r["user"].split("VIDEO 1")[1].split("VIDEO 2")[0] for r in asked]
+    assert ["welcome back" in x for x in first] == [True, False, True, False]
+    for r in asked:  # nothing says who made it, which is new, why a part is there, or how a part is numbered
+        words = r["user"].lower()
+        assert "secretreason" not in words and not any(
+            w in words for w in (" new ", "newer", "older", "part 1", "left out", "storyboard")
+        )
+        assert "story editor" not in r["system"]
+    assert len({r["user"].split("You are:")[1].split("\n")[0] for r in asked}) == 2
+
+
+@pytest.mark.parametrize(
+    ("better", "won"),
+    [
+        (("1", "1", "1", "1"), 0),  # whatever is shown first
+        (("2", "1", "2", "same"), 1),
+        (("2", "1", "same", "same"), 0),
+        (("1", "2", "1", "2"), -1),
+        ((None, None, None, None), None),
+    ],
+)
+def test_an_answer_that_follows_the_order_decides_nothing(two, monkeypatch, better, won):
+    st, _, old, new = two
+    answers(monkeypatch, *[b and {"difference": "d", "better": b} for b in better])
+    assert judge.blind(rounds.one_by_one, st, old, new) == won
+
+
+def test_the_same_video_is_not_asked_about(two, monkeypatch):
+    st, plan, old, _ = two
+    asked = answers(monkeypatch)
+    assert judge.blind(rounds.one_by_one, st, old, laid(st, plan)) == 0 and not asked
+
+
+def test_a_shot_that_is_only_wished_for_wins_nothing(two):
+    st, plan, old, _ = two
+    plan.notes[1]["seen"] = {"kind": "missing", "say": "the boat on the sea bed", "hold": 3.0}
+    assert judge.watched(laid(st, plan)) == judge.watched(old)
+
+
+def test_a_finding_names_words_that_are_there(two, monkeypatch):
+    st, _, old, _ = two
+    rows = [
+        {"beat": 1, "check": "earns its place", "words": "welcome back to the workshop", "what": "The greeting tells nothing", "matters": True},
+        {"beat": 2, "check": "order", "words": "the storm in Bergen", "what": "Nobody knows which storm", "matters": True},
+        {"beat": 99, "check": "order", "words": "", "what": "It is a bit slow overall", "matters": True},
+    ]  # fmt: skip
+    answers(monkeypatch, {"faults": rows})
+    got = judge.editor(st, old)
+    assert [(f["beat"], f["check"], f["matters"]) for f in got] == [(1, "earns its place", True)]
+    assert any("is not there" in r for r in st.refused)
+
+
+def test_the_stranger_gets_only_the_beginning(tmp_path, monkeypatch):
+    st, plan = story(tmp_path, spoken(TEXT * 3), **{"retakes.enabled": False})
+    st.settle(plan)
+    doc = laid(st, plan)
+    asked = answers(
+        monkeypatch, {"about": "a boat", "stays": False, "why": "The greeting tells me nothing", "words": "Hello and welcome"}
+    )
+    faults, about = judge.stranger(st, doc)
+    assert about == "a boat" and [(f["check"], f["beat"], f["what"]) for f in faults] == [
+        ("opening", 1, "The greeting tells me nothing")
+    ]
+    assert len(asked[0]["user"]) < len(judge.watched(doc)) and "..." in asked[0]["user"]
+
+
+def test_a_statement_nobody_made_is_found_where_it_stands(two, monkeypatch):
+    st, _, old, _ = two
+    row = {
+        "where": "title",
+        "beat": 3,
+        "words": "Eleven years",
+        "what": "It was ten years",
+        "true_is": "ten years",
+        "matters": True,
+    }
+    answers(monkeypatch, {"faults": [row, row | {"where": "reason", "words": "of the oak"}, row | {"where": "words", "beat": 0}]})
+    got = judge.facts(st, old)
+    assert [(f["where"], f["beat"], f["check"], f["true_is"]) for f in got] == [
+        ("title", 0, "promise", "ten years"),
+        ("reason", 3, "truth", "ten years"),
+    ]
+
+
+def test_the_picture_reader_sees_the_stills(tmp_path, monkeypatch):
+    look = spoken(extra=[row("boat.mp4", "footage", shots=[shot(0, 6, None)], duration=6.0)])
+    for r, colour in zip(look["files"], ("red", "blue")):
+        still = tmp_path / "stills" / f"{colour}.jpg"
+        still.parent.mkdir(exist_ok=True)
+        Image.new("RGB", (64, 36), colour).save(still)
+        r["shots"][0]["still"] = str(still)
+    st, plan = story(tmp_path, look)
+    st.settle(plan)
+    n = len(board.group(st.by_n, plan))
+    finding = {"beat": 2, "what": "A face while the boat is described", "better": "P2", "matters": True}
+    asked = answers(monkeypatch, {"faults": [finding]})
+    got = judge.pictures(st, laid(st, plan))
+    assert len(asked[0]["cfg"]["images"]) == n and [(f["beat"], f["better"]) for f in got] == [(2, "P2")]
+
+
+def test_without_eyes_a_clip_is_found_by_its_name_and_nothing_is_called_good(tmp_path, monkeypatch):
+    look = spoken(extra=[row("the boat floats.mp4", "footage", shots=[shot(0, 6, None)], duration=6.0)])
+    st, plan = story(tmp_path, look)
+    st.settle(plan)
+    beat = len(board.group(st.by_n, plan))
+
+    def reply(req):
+        if req["label"].endswith("by name"):
+            assert "the boat floats" in req["user"] and not req["cfg"].get("images")
+            return {"faults": [{"beat": beat, "better": "P2", "what": "It floats, and nobody sees it"}]}
+        return {"faults": []} if "stranger" not in req["label"] else {"about": "", "stays": True, "why": "", "words": ""}
+
+    answers(monkeypatch, *[reply] * 9)
+    seen = judge.look(rounds.one_by_one, st, plan, laid(st, plan), sees=False, small=False)
+    assert [(f["beat"], f["better"]) for f in seen.open] == [(beat, "P2")]
+    assert "pictures" not in seen.answered
+    plan.notes.setdefault(board.group(st.by_n, plan)[-1][0], {})["seen"] = {
+        "kind": "clip",
+        "file": "the boat floats.mp4",
+        "from": 0.0,
+        "hold": 2.0,
+    }
+    assert judge.unshown(st, laid(st, plan)) == {}
+
+
+def test_a_reader_who_did_not_answer_leaves_the_bar_open(two, monkeypatch):
+    st, plan, old, _ = two
+
+    def reply(req):
+        return {
+            "storyboard editor": {"faults": []},
+            "storyboard stranger": {"about": "a boat", "stays": True, "why": "", "words": ""},
+        }.get(req["label"])
+
+    answers(monkeypatch, *[reply] * 5)
+    seen = judge.look(rounds.one_by_one, st, plan, old, sees=False, small=False)
+    state = {r["check"]: r["state"] for r in judge.bar(seen)}
+    assert seen.answered == {"stranger", "editor"} and not judge.good_enough(seen)
+    assert state["truth"] == state["pictures"] == "open" and state["order"] == state["opening"] == "met"
+    assert set(state) == set(judge.BAR) and all(r["say"].endswith(".") for r in judge.bar(None))
+
+
+def test_a_small_model_reads_a_few_beats_at_a_time(tmp_path, monkeypatch):
+    st, plan = story(tmp_path, spoken(TEXT * 4), **{"retakes.enabled": False})
+    st.settle(plan)
+    doc = laid(st, plan)
+    asked = answers(
+        monkeypatch,
+        *[lambda r: {"faults": []} if "stranger" not in r["label"] else {"about": "", "stays": True, "why": "", "words": ""}]
+        * 40,
+    )
+    judge.look(rounds.one_by_one, st, plan, doc, sees=False, small=True)
+    editors = [r for r in asked if r["label"].endswith("editor")]
+    assert len(doc["beats"]) > judge.WINDOW and len(editors) > 1
+    assert all(
+        r["user"].count("  heard: ") <= judge.WINDOW and r["schema"]["properties"]["faults"]["maxItems"] == 1 for r in editors
+    )

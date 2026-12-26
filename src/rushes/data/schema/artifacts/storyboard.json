@@ -187,6 +187,32 @@
     "additionalProperties": true
    }
   },
+  "weak": {
+   "type": "array",
+   "maxItems": 4,
+   "description": "What is still weak when the time or the rounds were used up before a fresh look found nothing more. beat counts from 1; 0 is the whole video.",
+   "items": {
+    "type": "object",
+    "required": [
+     "check",
+     "beat",
+     "what"
+    ],
+    "properties": {
+     "check": {
+      "type": "string"
+     },
+     "beat": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "what": {
+      "type": "string"
+     }
+    },
+    "additionalProperties": false
+   }
+  },
   "made": {
    "type": "object",
    "required": [

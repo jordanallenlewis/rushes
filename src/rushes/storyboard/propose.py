@@ -4,7 +4,7 @@
 2. ``Story``: a model reads the words (and, with ``llm.frames``, one still per shot). First the promise, the opening and
    the title (``promise``), then the point, what to leave out and what to show. It picks parts by number and writes short texts. Code checks every part of the
    answer on its own; what fails changes nothing and is listed.
-3. ``rushes.storyboard.review`` then looks for one fault at a time.
+3. ``rushes.storyboard.rounds`` sets that story against other ways to tell it and makes the best one better, round by round.
 
 The model goes through ``rushes.llm`` with the job ``storyboard``: any provider, a local one by default, and every rule
 of consent and disclosure stays in force.
@@ -22,8 +22,10 @@ Invariants:
 from __future__ import annotations
 
 import base64
+import copy
 import json
 import re
+import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -36,7 +38,7 @@ from ..contract import RushesError
 from ..llm import ask_tiers, halves
 from ..phrases import is_function
 from ..util import log
-from . import board, promise
+from . import best, board, promise
 from .board import Plan
 
 DESCRIBE_MOST = 12  # stills in one request
@@ -359,13 +361,33 @@ class Story:
         self.no_room = False  # the last question left no room for the editing skills
         self.calls = 0
         self.model_s = 0.0
+        self.heard = False  # the words were read once more (``hear_again``)
+        self.until: float | None = None  # no question is asked after this moment
+        self.at: tuple[str | None, ...] = (None, None, None, None)  # (tier, provider, address, model) that answered last
+        self._lock = threading.Lock()  # of the parts, which grow when a line plays twice
+
+    def fork(self) -> Story:
+        """The same story for a question that is asked beside others: its own notes, the same parts."""
+        other = copy.copy(self)
+        other.refused, other.calls, other.model_s = [], 0, 0.0
+        return other
+
+    def join(self, others: list[Story]) -> None:
+        """What was noted in the forks, in their order."""
+        for o in others:
+            self.refused += o.refused
+            self.calls += o.calls
+            self.model_s += o.model_s
+            self.who, self.at = o.who or self.who, o.at if o.at[0] else self.at
+            self.why_not = o.why_not or self.why_not
 
     # -- asking
     def ask(
-        self, label: str, user: str, schema: dict, *, most: int = 1500, images: list[str] | None = None, splits: bool = False
-    ) -> Any:
+        self, label: str, user: str, schema: dict, *, most: int = 1500, images: list[str] | None = None, splits: bool = False,
+        system: str = SYSTEM,
+    ) -> Any:  # fmt: skip
         """The checked reply, or None with the reason in ``why_not``. ``splits``: the caller asks again for less when the
-        editing skills do not fit beside this question (``no_room``)."""
+        editing skills do not fit beside this question (``no_room``). ``system``: who is asked, when it is not the editor."""
         from .. import roles  # noqa: PLC0415
         from ..disclosure import bound  # noqa: PLC0415
 
@@ -374,8 +396,13 @@ class Story:
             cfg |= {"images": images}
         assert "storyboard" in roles.JOBS
         t = time.monotonic()
+        if self.until is not None:
+            if t >= self.until:
+                self.no_room, self.why_not = False, "the time for it was over"
+                return None
+            cfg["timeout"] = min(float(cfg.get("timeout", 300)), max(20.0, self.until - t))
         with bound(self.ctx):  # what may leave this computer is checked against this take
-            got = ask_tiers(cfg, SYSTEM, user, schema, label=f"storyboard {label}", splits=splits)
+            got = ask_tiers(cfg, system, user, schema, label=f"storyboard {label}", splits=splits)
         self.no_room = got.no_room
         self.calls += 1
         self.model_s += time.monotonic() - t
@@ -383,7 +410,7 @@ class Story:
         if got.data is None:
             self.why_not = got.why
             return None
-        self.who = got.model or got.provider
+        self.who, self.at = got.model or got.provider, (got.tier, got.provider, got.url, got.model)
         return got.data
 
     def refuse(self, what: str) -> None:
@@ -430,17 +457,19 @@ class Story:
 
     def again(self, part: list[int]) -> list[int]:
         """Copies of parts that play first and once more in their place. They get numbers of their own."""
-        out = [u["n"] for u in self.units if u.get("again") in part]
-        if out:
+        with self._lock:
+            twins = {u["again"]: u["n"] for u in self.units if u.get("again")}
+            if set(part) <= set(twins):
+                return [twins[n] for n in part]
+            out = []
+            for n in part:
+                twin = {**self.by_n[n], "n": self.units[-1]["n"] + 1, "again": n, "flag": None}
+                twin["sentence"] = ("again", self.by_n[n]["sentence"])
+                self.units.append(twin)
+                self.by_n[twin["n"]] = twin
+                out.append(twin["n"])
+            self.by_n[out[-1]]["last"] = True  # a statement of its own, even when its sentence goes on later
             return out
-        for n in part:
-            twin = {**self.by_n[n], "n": self.units[-1]["n"] + 1, "again": n, "flag": None}
-            twin["sentence"] = ("again", self.by_n[n]["sentence"])
-            self.units.append(twin)
-            self.by_n[twin["n"]] = twin
-            out.append(twin["n"])
-        self.by_n[out[-1]]["last"] = True  # a statement of its own, even when its sentence goes on later
-        return out
 
     @property
     def speech(self) -> bool:
@@ -606,11 +635,12 @@ class Story:
                 plan.notes.setdefault(row[r["view"] - 1]["n"], {})["why"] = why
         return plan
 
-    def understand(self, plan: Plan) -> Plan:
-        """The point, the opening, the ending, what goes and where ideas begin -> a new plan (or ``plan`` itself)."""
-        ids = [u["n"] for u in self.units]
+    def understand(self, plan: Plan, found: dict | None = None) -> Plan:
+        """The point, the opening, the ending, what goes and where ideas begin -> a new plan (or ``plan`` itself).
+        ``found``: the promise to make it for, when it is known (``promise.find``)."""
+        ids = [u["n"] for u in self.recorded]
         speech = self.speech
-        total = sum(u["s"] for u in self.units if u["n"] not in plan.drop)
+        total = sum(u["s"] for u in self.recorded if u["n"] not in plan.drop)
         if plan.waiting:
             return self._waiting(plan, ids, total)
         minutes = total / 60
@@ -618,10 +648,10 @@ class Story:
         lo, hi = max(1, round(8 * minutes)), max(3, round(15 * minutes))
         if not speech:
             lo, hi = min(6, len(ids)), min(30, len(ids))
-        start, found = plan, None
+        start = plan
         if speech:
             self.hear_again()
-            if (found := promise.find(self)) is None:
+            if (found := found or promise.find(self)) is None:
                 return plan
             start = Plan(
                 drop=dict(plan.drop), order=list(plan.order), spelling=dict(self.spelling), by="model"
@@ -735,6 +765,9 @@ class Story:
 
     def hear_again(self) -> None:
         """First of all the words themselves: a line with a wrong word in it is neither a promise nor an opening."""
+        if self.heard:
+            return
+        self.heard = True
         self._misheard_in([u for u in self.recorded if not u["flag"] and u["text"]])
         for heard, write in self.signs().items():
             self._name(self.spelling, heard, write)
@@ -1242,6 +1275,9 @@ LOOK_PICTURES_TASK = """The maker told you what this is. For every beat:
 
 
 # -------------------------------------------------------------------------------------------------------------- make
+KEPT_NOTE = "No model answered this time, so this is the storyboard from before."
+
+
 def _nothing(kind: str, **data: Any) -> None:
     """The default listener."""
 
@@ -1269,8 +1305,9 @@ def listener(target: str | None) -> Iterator[Callable[..., None]]:
 
 class Maker:
     """``rushes storyboard make``: the light read, the rules sketch, the story, the improving. ``tell(kind, **data)``
-    hears everything ``read.Reader`` tells, then ``sketch`` (a playable document), ``story`` (the same with reasons),
-    ``improved`` or ``checked`` per fault, and ``done``. ``proposal.json`` is written at each of them."""
+    hears everything ``read.Reader`` tells, then ``sketch`` (a playable document), ``story`` (the first one a model made),
+    ``doing`` (one line on what is being done), ``improved`` or ``checked`` per fault, and ``done``. ``proposal.json`` is
+    the best version so far at each of them (``best``)."""
 
     def __init__(self, take: Path, prof: Any, outdir: Path, tell: Callable[..., None] = _nothing, threads: int = 0):
         from ..pipeline import Ctx  # noqa: PLC0415
@@ -1284,20 +1321,34 @@ class Maker:
         self.reader = Reader(self.ctx, tell, threads)
         self.tell = self.reader.tell
         self.seconds: dict[str, float] = {}
+        self.look: dict = {"files": []}
+        self.old = best.there(self.dir)  # the storyboard from before: it stays until something better is there
+        self.task = ""  # the question this one answers (``best.question``)
 
     def mark(self, name: str) -> None:
         self.seconds[name] = round(time.monotonic() - self.reader.started, 2)
 
-    def write(self, doc: dict) -> dict:
+    def write(self, doc: dict, *, kept: bool = False) -> dict:
+        """``doc`` is the best storyboard so far: on disk, and in the list of versions when a model made it. ``kept``: it is
+        the one from before, so what it says about how and for what it was made stays."""
         from ..artifacts import write_artifact  # noqa: PLC0415
         from .read import edges_tag  # noqa: PLC0415
         from .steer import style_of  # noqa: PLC0415
 
         read = [r["name"] for r in self.reader.rows]  # a file that comes later is offered (``offers``)
         took = {**self.reader.seconds, **self.seconds}
-        doc["made"] |= {"seconds": took, "files": read, "edges": edges_tag(self.prof), **style_of(self.ctx)}
+        if not kept:
+            doc["made"] |= {"seconds": took, "files": read, "edges": edges_tag(self.prof), **style_of(self.ctx)}
+            doc["made"] |= {"prints": best.prints(self.look), "task": self.task}
+        before = best.there(self.dir)
         write_artifact(self.dir / "proposal.json", "storyboard", doc)
+        if doc["made"]["by"] != "rules" and not doc["waiting"]:
+            best.keep(self.dir, best.changed(before, doc), {r["name"]: r["words"] or [] for r in self.look["files"]})
         return doc
+
+    def write_sketch(self, doc: dict) -> dict:
+        """The sketch, unless there is something better to look at; -> what is there."""
+        return self.old if self.old is not None else self.write(doc)
 
     def _for_disclosure(self, look: dict) -> None:
         """What the check before any outside service, or an agent program, reads: this take's words, and what the run's scan found."""
@@ -1340,25 +1391,33 @@ class Maker:
 
     def make(self, *, model: bool = True, improve: bool = True) -> dict:
         early: list[dict] = []
+        if not model or (self.old and (self.old["made"]["by"] == "rules" or self.old.get("waiting"))):
+            self.old = None  # nothing to keep, or the sketch is what somebody asked for
 
         def on_words() -> None:  # the words are there, some pictures are not: already something to play
             if any(r["words"] for r in self.reader.rows):
                 early.append(self.sketch({"files": [dict(r, shots=list(r["shots"])) for r in self.reader.rows]})[-1])
                 self.mark("sketch")
-                self.tell("sketch", board=self.write(early[0]), complete=False)
+                self.tell("sketch", board=self.write_sketch(early[0]), complete=False)
+
+        from .steer import style_of  # noqa: PLC0415
 
         look = self.reader.read(on_words)
         units, plan, story, doc = self.sketch(look)
+        self.look = look
+        self.task = best.question(look, story.maker_words, style_of(self.ctx))
+        if not best.finished(self.old, look):
+            self.old = None  # it plays something that is not there any more
         self.seconds.setdefault("sketch", self.reader.seconds["read"])
         self.mark("sketch_with_pictures")
-        self.tell("sketch", board=self.write(doc), complete=True)
+        self.tell("sketch", board=self.write_sketch(doc), complete=True)
         self._for_disclosure(look)
         if model:
             doc = self._story(look, units, plan, story, doc, improve)
         self._scenes(doc, look)
         job_report.write_own(self.ctx)  # every question of the storyboard, with its model and skills
         self.mark("done")
-        self.tell("done", board=self.write(doc))
+        self.tell("done", board=self.write(doc, kept=str(doc["made"].get("note") or "").startswith(KEPT_NOTE)))
         return doc
 
     def _scenes(self, doc: dict, look: dict) -> None:
@@ -1374,10 +1433,24 @@ class Maker:
         self.mark("scene_pictures")
 
     def _story(self, look: dict, units: list[dict], plan: Plan, story: Story, sketch: dict, improve: bool) -> dict:
-        from . import review  # noqa: PLC0415
+        from . import rounds  # noqa: PLC0415
+
+        def document(p: Plan, **extra: Any) -> dict:
+            made = {"by": story.who or "model", "calls": story.calls, "model_seconds": round(story.model_s, 1),
+                    "refused": list(story.refused)}  # fmt: skip
+            return self.document(look, units, p, made=made, **extra)
 
         story.describe()
-        new = story.understand(plan)
+        if improve and not plan.waiting:
+            doc = rounds.strongest(self, story, plan, document)
+            new = plan
+        else:
+            doc, new = None, story.understand(plan)
+        if doc is not None:
+            return doc
+        if new is plan and self.old is not None:
+            why = f" ({story.why_not})" if story.why_not else ""
+            return {**self.old, "made": {**self.old["made"], "note": f"{KEPT_NOTE}{why}"}}
         if new is plan:
             if plan.waiting:  # the pictures may have been described before the model went away
                 sketch = self.document(look, units, plan)
@@ -1385,16 +1458,7 @@ class Maker:
             sketch["made"]["note"] = note
             return sketch
         new = story.apply_house(story.pictures(new))
-        new = story.wishes(new)
-
-        def document(p: Plan, **extra: Any) -> dict:
-            made = {"by": story.who or "model", "calls": story.calls, "model_seconds": round(story.model_s, 1),
-                    "refused": list(story.refused)}  # fmt: skip
-            return self.document(look, units, p, made=made, **extra)
-
-        doc = document(new)
+        doc = document(story.wishes(new))
         self.mark("story")
         self.tell("story", board=self.write(doc))
-        if improve and not new.waiting:
-            doc = review.improve(story, new, document, self)
         return doc
