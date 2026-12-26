@@ -44,9 +44,8 @@ A house style is a file like any other style (`extends = "talking-head"`), so ev
 Settings already cover most of what a house style needs: pacing (`cut.*`), zooms and punch-ins (`moves.*`), captions
 (`captions.*`), graphics and lower thirds (`graphics.*`), SFX and music (`sound.*`), ducking (`audio.duck_*`,
 `audio.music_duck_db`), B-roll density (`broll.*`), intro and outro (`intro.place`, `render.intro`, `render.outro`),
-colour look (`picture.lut`) and thumbnails (`thumbnails.*`). Two are covered in part. The voice can lead or trail a
-picture change to B-roll, a card or another layout (`cut.voice_lead_frames`), but J and L cuts between two pieces of
-speech are not built ([#159](https://github.com/jordanallenlewis/rushes/issues/159)). The `transitions.*` keys set the
+colour look (`picture.lut`) and thumbnails (`thumbnails.*`). The sound can lead or trail the picture at a cut (`cut.split_edits`), and the
+voice a picture change to B-roll, a card or another layout (`cut.voice_lead_frames`). One is covered in part: the `transitions.*` keys set the
 house default per join kind, such as into and out of B-roll, not for every join
 ([#394](https://github.com/jordanallenlewis/rushes/issues/394)).
 

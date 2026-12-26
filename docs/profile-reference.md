@@ -199,6 +199,8 @@ built-in `base` style. `rushes style explain <name>` prints the effective value 
 | `cold_open` | string |  | Open on the strongest line from later in the take, copied to the head (it stays in its place too): off, auto (one or two complete sentences that stand on their own, by salience) or a phrase from the line to use. The intro sting, the title card and chapter 1 then start after it. |
 | `cold_open_max_s` | number | 2..30 | The longest cold open (s). |
 | `voice_lead_frames` | integer | -12..12 | Frames the voice leads a change to B-roll, a full-frame card or the other layout (4 to 8 reads as natural); negative: the new picture comes first and the voice finishes over it. Replaces broll.lead_s and broll.join_guard_s there. 0 = off. |
+| `split_edits` | string | `off`, `subtle`, `strong` | J-cuts and L-cuts: at a cut the sound may start a few frames before the picture, or run on a few frames after it. off; subtle (4 frames at 30 fps, 6 into and out of B-roll and other pictures); strong (7 and 10). Only at a new thought and between the speaker and another picture, only inside the pause, and never where the picture that stays shows a moving mouth. No word moves and the length stays the same. cut.voice_lead_frames wins at B-roll. |
+| `straight_joins` | array |  | Joins that cut.split_edits leaves straight, by decision id (from the review pack, e.g. "split:0123456789"). |
 | `max_pause` | number | 0.1.. | Pauses longer than this (s) are tightened. |
 | `loud_moments` | boolean |  | Words engine: keep a stretch without words in which something much louder than the voice happens (at least 8 dB louder for 1 s or longer), from where the sound rises to where it falls. Quiet waits are still closed. false = close these too. |
 | `loud_max_s` | number | 1..600 | With cut.loud_moments: the most kept of one such stretch (s), around where the sound rises. A longer one ends there with a short fade of its sound, and Review and the storyboard list the rest. |
@@ -763,7 +765,7 @@ built-in `base` style. `rushes style explain <name>` prints the effective value 
 
 | Key | Type | What it does |
 |---|---|---|
-| `model` | string | BiRefNet model: auto (CPU or a GPU with under 10 GB of memory -> general-lite; 10 GB or more -> portrait; 24 GB or more -> hr-matting), or one named explicitly (always wins): hr-matting (2048 px input, best hair), portrait (1024 px) or general-lite (1024 px, fastest). Fetch it first: rushes models fetch birefnet-<model>. |
+| `model` | string | BiRefNet model: auto (CPU or a GPU with under 10 GB of memory -> general-lite; 10 GB or more -> portrait; 24 GB or more -> hr-matting; where that one is not downloaded, the next smaller one that is), or one named explicitly (always wins): hr-matting (2048 px input, best hair), portrait (1024 px) or general-lite (1024 px, fastest). Fetch it first: rushes models fetch birefnet-<model>. |
 | `precision` | string | ONNX precision. auto uses fp16 on CUDA when onnxconverter-common is installed, otherwise fp32. FP16 is never used on non-CUDA backends; the first remote-worker frame is checked against fp32. |
 | `cuda_algo` | string | CUDA EP cuDNN convolution search. exhaustive gives the fastest steady state; heuristic starts faster. |
 | `trt` | boolean | Use TensorRT EP ahead of CUDA when ONNX Runtime exposes it. Off by default because engine build is slow. |

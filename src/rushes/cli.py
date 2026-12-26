@@ -145,18 +145,21 @@ def _ran_where(ctx: Any, prof: Any, summary: dict) -> str:
     return "".join(f"\n  {x}" for x in devices.ran_lines(ran))
 
 
-def _whose_project(take: Path, outdir: Path, prof: Any) -> None:
-    """A new project of an agent session is its own; one where a person asks to look first is the person's."""
-    from . import agent_rights  # noqa: PLC0415
+def _whose_project(take: Path, outdir: Path, prof: Any, *, no_signoff: bool = False) -> None:
+    """A new project of an agent session is its own; one where a person asks to look first is the person's, and that
+    request holds for later runs of an agent."""
+    from . import agent_rights, signoff  # noqa: PLC0415
 
     agent_rights.claim(take, outdir, prof)
     asked = (prof.get("review.storyboard") == "ask", bool(prof.get("review.signoff")))
     said = (prof.source.get(k) == "--set" for k in ("review.storyboard", "review.signoff"))
     if any(a and s for a, s in zip(asked, said)):
         agent_rights.hand_over(outdir)
+    signoff.settle_request(take, outdir, prof, no_signoff=no_signoff)
 
 
 def cmd_run(args: argparse.Namespace) -> int:
+    from . import signoff  # noqa: PLC0415
     from .pipeline import STAGE_NAMES, Ctx, load_state, run  # noqa: PLC0415
 
     mode = getattr(args, "copilot", "off")
@@ -185,7 +188,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         if s and s not in STAGE_NAMES:
             raise RushesError("usage", f"unknown stage {s}; stages: {' '.join(STAGE_NAMES)}", fix="use one of `rushes stages`")
     outdir = _outdir(take, prof.name, args.out)
-    _whose_project(take, outdir, prof)
+    _whose_project(take, outdir, prof, no_signoff=args.no_signoff)
     ctx = Ctx(take=take, outdir=outdir, profile=prof, no_signoff=args.no_signoff, serial=args.serial)
     ctx.retry_model = args.retry_model
     # Status loads the saved profile without one-run flags (including the studio's sign-off mode).
@@ -193,7 +196,8 @@ def cmd_run(args: argparse.Namespace) -> int:
     from .profiles import load  # noqa: PLC0415
     from .reply_cache import ReplyStore  # noqa: PLC0415
 
-    ctx._shared["saved_profile"] = load(args.profile, args.profile_path, validate_it=False) if args.set or args.hardware else prof
+    own = args.set or args.hardware or prof.source.get("review.signoff") == signoff.MODES_FILE
+    ctx._shared["saved_profile"] = load(args.profile, args.profile_path, validate_it=False) if own else prof
     replay = {None: "record", "on": "replay", "strict": "strict"}[getattr(args, "replay", None)]
     ctx._shared["reply_cache"] = store = ReplyStore(ctx.work / "reply-cache", replay)
     from .hub_styles import warnings as style_warnings  # noqa: PLC0415
@@ -346,7 +350,9 @@ def cmd_draft(args: argparse.Namespace) -> int:
 
     for w in style_warnings(prof):
         log(f"style warning: {w}")
-    ctx = Ctx(take=take, outdir=_outdir(take, prof.name, args.out), profile=prof)
+    outdir = _outdir(take, prof.name, args.out)
+    _whose_project(take, outdir, prof)
+    ctx = Ctx(take=take, outdir=outdir, profile=prof)
     try:
         rec = run_draft(ctx, int(getattr(args, "height", None) or DEFAULT_HEIGHT), bool(args.force))
     except KeyboardInterrupt:
@@ -739,6 +745,8 @@ def cmd_profile(args: argparse.Namespace) -> int:
         return _profile_export(args, prof)
     if a == "validate":
         errs = P.validate(prof)
+        if why := P.name_problem(prof.name):
+            errs.insert(0, f"{prof.name!r} is not a style name: {why}")
         if errs and args.json:
             return emit(
                 envelope(
@@ -858,6 +866,7 @@ def _load_ref(ref: str, extra: list[str]):  # noqa: ANN202 - rushes.profiles.Pro
 
 def _profile_history(args: argparse.Namespace, a: str) -> int:
     """``rushes profile history | restore``."""
+    from . import origin  # noqa: PLC0415
     from . import profile_history as H  # noqa: PLC0415
     from . import profiles as P  # noqa: PLC0415
     from .profile_proposal import keep_what_is_asked  # noqa: PLC0415
@@ -876,12 +885,29 @@ def _profile_history(args: argparse.Namespace, a: str) -> int:
     path = P.find(name, args.profile_path)
     if P.BUILTIN.resolve() in path.resolve().parents:
         raise RushesError("usage", f"{name} is a built-in style", fix="restore a version of your own style")
+    # both looked at where the version is kept: the style itself never says less, not even for a moment
     then = {path: H.version_file(path, n).read_bytes()}
     keep_what_is_asked(then, args.profile_path, f"restore it yourself: rushes style restore {name}@{n}")
+    if origin.guarded():
+        now, back = (P.load(str(p), args.profile_path, validate_it=False).values for p in (path, H.version_file(path, n)))
+        _agent_keeps_guards(now, back)
     H.restore(path, n)
     P.load(name, args.profile_path)  # the restored file still loads
     _out(args, {"profile": name, "restored": n, "file": str(path)}, f"restored {name}@{n} into {path}")
     return 0
+
+
+def _agent_keeps_guards(now: dict[str, Any], then: dict[str, Any]) -> None:
+    """An agent session brings back no version that asks for less: the checks and the hidden words are the person's, as
+    they are in every other change it makes (what they are asked: ``keep_what_is_asked``). Both are the settings in force,
+    with what the style extends."""
+    theirs = ("scan.", "qa.", "lint.", "stages.", "locks")
+    if bad := sorted(k for k in {*now, *then} if k.startswith(theirs) and now.get(k) != then.get(k)):
+        raise RushesError(
+            "usage",
+            f"an agent cannot bring back this version: it changes {', '.join(bad[:5])}",
+            fix="ask the person to restore it",
+        )
 
 
 def _style_name(file: Path) -> str:
@@ -2276,6 +2302,7 @@ def cmd_project(args: argparse.Namespace) -> int:
     if args.action == "restore":
         if not args.id:
             raise RushesError("usage", "restore needs --id", fix="list the trash with `rushes project trash <take>`")
+        project_desk.check_restore(folder, args.id)
         d = projects.restore(folder, args.id)
         _out(args, d, f"restored {d['profile']}: {d['name']}")
         return 0
@@ -2283,6 +2310,11 @@ def cmd_project(args: argparse.Namespace) -> int:
         profiles = [r["profile"] for r in projects.list_projects(folder, sizes=False)]
         if not profiles:
             raise RushesError("usage", f"{folder.name} has no projects", fix="list them with `rushes project list <take>`")
+    if not args.dry_run:
+        from . import signoff  # noqa: PLC0415
+
+        for name in profiles:
+            signoff.keep_request(folder, name)
     d = projects.delete(folder, profiles, permanent=args.permanent, dry_run=args.dry_run)
     if args.hide and not args.dry_run:
         from . import hidden  # noqa: PLC0415
@@ -2427,7 +2459,7 @@ def cmd_storyboard(args: argparse.Namespace) -> int:
         from .storyboard import approve  # noqa: PLC0415
 
         if args.action == "withdraw":
-            there = approve.withdraw(outdir)
+            there = approve.withdraw(outdir, take, prof)
             _out(args, {"withdrawn": there}, "The approval was taken back." if there else "Nothing was approved.")
             return 0
         doc = approve.approve(take, outdir, prof.name, seen=args.seen, profile=prof)
@@ -2457,10 +2489,10 @@ def cmd_storyboard(args: argparse.Namespace) -> int:
     else:
         _whose_project(take, outdir, prof)
         if args.ask:
-            from . import agent_rights  # noqa: PLC0415
+            from . import agent_rights, origin  # noqa: PLC0415
             from .storyboard import approve  # noqa: PLC0415
 
-            approve.remember(take, prof.name, "ask")
+            approve.remember(take, prof.name, "ask", own=origin.guarded())
             agent_rights.hand_over(outdir)
         with propose.listener(args.events) as tell:
             maker = propose.Maker(take, prof, outdir, tell)
@@ -2560,12 +2592,14 @@ def cmd_mcp(args: argparse.Namespace) -> int:
     from . import agent_rights  # noqa: PLC0415
     from .agent.gate import PICTURES_ENV  # noqa: PLC0415
     from .agent.mcp_server import serve  # noqa: PLC0415
+    from .hub import GET_LEAVE  # noqa: PLC0415
 
     root = Path(args.root or ".").resolve()
     if not root.is_dir():
         raise RushesError("usage", f"--root is not a folder: {root}", fix="rushes mcp --root <session folder>")
-    os.environ[agent_rights.ENV] = args.sign_off  # the children of the server read both; no tool can set them
+    os.environ[agent_rights.ENV] = args.sign_off  # the children of the server read these; no tool can set them
     os.environ[PICTURES_ENV] = "1" if args.pictures else "0"
+    os.environ[GET_LEAVE] = "1" if args.shared_styles else "0"
     serve(root)
     return 0
 
@@ -2621,7 +2655,7 @@ def cmd_agent(args: argparse.Namespace) -> int:
 def cmd_signoff(args: argparse.Namespace) -> int:
     from . import agent_rights, origin, signoff  # noqa: PLC0415
     from .cache import RunLock  # noqa: PLC0415
-    from .pipeline import Ctx, load_state, state_path  # noqa: PLC0415
+    from .pipeline import Ctx, state_path  # noqa: PLC0415
     from .util import now  # noqa: PLC0415
 
     take = Path(args.take).resolve()
@@ -2638,11 +2672,19 @@ def cmd_signoff(args: argparse.Namespace) -> int:
             fix=f"rushes run {at} --to {signoff.GROUPS[group][-1]}, review it, then sign",
         )
     if group:
-        agent_rights.check(ctx.outdir, f"sign off the {group}")
         with RunLock(ctx.outdir):
-            fps, waits = signoff.fingerprints(load_state(ctx)["stages"]), signoff.waiting(ctx)
+            agent_rights.check(ctx.outdir, f"sign off the {group}", take, prof)
+            record = signoff.load(ctx.outdir)
+            doc = signoff.counted(ctx, record)
+            fps, rows = signoff.standing(ctx, doc)
+            mine = next(r for r in rows if r["group"] == group)
+            if origin.guarded() and mine["state"] == "signed" and mine["by"] != origin.AGENT:
+                raise RushesError(
+                    "usage", f"the person signed the {group} already, and that counts", fix="go on with the next step"
+                )
+            waits = signoff.waits_now(ctx)
             doc = signoff.sign(
-                signoff.load(ctx.outdir),
+                doc,
                 group,
                 fps,
                 at=now(),
@@ -2651,13 +2693,12 @@ def cmd_signoff(args: argparse.Namespace) -> int:
                 review_pack=signoff.review_pack_hash(ctx.outdir),
                 run_args=at,
                 by=origin.AGENT if origin.guarded() else origin.PERSON,
+                leave=origin.guarded() and agent_rights.mode() == "all",
+                record=record,
                 waits=waits,
             )
             signoff.save(ctx.outdir, doc)
-    else:
-        fps, waits = signoff.fingerprints(load_state(ctx)["stages"]), set() if missing else signoff.waiting(ctx)
-        doc = signoff.load(ctx.outdir)
-    rows = signoff.group_status(doc, fps, waits)
+    rows = signoff.standing(ctx, known=not missing)[1]
     data = {"path": str(signoff.path(ctx.outdir)), "enforced": signoff.enforced(ctx), "signed": group, "groups": rows}
     if missing:
         data["profile_missing"] = missing
@@ -3024,19 +3065,28 @@ def cmd_thread(args: argparse.Namespace) -> int:
 
 
 def cmd_version(args: argparse.Namespace) -> int:
-    from . import history  # noqa: PLC0415
+    from . import agent_rights, history  # noqa: PLC0415
 
     take = Path(args.take).resolve()
     if not take.is_dir():
         raise RushesError("usage", f"take folder not found: {take}", fix="pass the folder that holds the take's video file")
     prof = _load(args)
     run = _outdir(take, prof.name, args.out)
+
+    def about(n: int) -> dict:
+        """Whether this version has every sign-off, and whether who asks may put it back."""
+        steps = agent_rights.version_steps(next((t for t in history.load(run)["turns"] if t["n"] == n), {}))
+        return {
+            "signed": agent_rights.signed(run, take, prof, steps),
+            "may_go_back": agent_rights.may_put(run, take, prof, steps),
+        }
+
     if args.action == "list":
-        rows = history.versions(run)
+        rows = [v | about(v["n"]) for v in history.versions(run)]
         lines = []
         for v in rows:
             size = f"{v['size_bytes']:,} bytes" if v["size_bytes"] is not None else "size unknown"
-            pin = " pinned" if v["pinned"] else ""
+            pin = (" pinned" if v["pinned"] else "") + (" signed off" if v["signed"] else "")
             lines.append(f"{v['n']:>3} {v['at']} {size}{pin} {v['summary']}")
         if not lines:
             lines.append("no versions yet: a run that renders keeps one")
@@ -3047,14 +3097,15 @@ def cmd_version(args: argparse.Namespace) -> int:
         if len(nums) != 2:
             raise RushesError("usage", "compare needs two version numbers", fix="rushes version compare <take> 2 3")
         d = history.compare(run, nums[0], nums[1])
+        d |= {k: d[k] | about(d[k]["n"]) for k in ("a", "b")}
         lines = [f"{d[k]['n']}: {d[k]['summary']}" for k in ("a", "b")]
         lines.append("edits that differ: " + (", ".join(d["edits_changed"]) or "none"))
         _out(args, d, "\n".join(lines))
         return 0
     if len(nums) != 1:
         raise RushesError("usage", "revert needs one version number", fix="rushes version revert <take> 2")
-    d = history.revert(run, take, nums[0])
-    d["next"] = f"rushes run {take} --style {prof.name}"
+    d = history.revert(run, take, nums[0], prof)
+    d["next"] = f"rushes project show {take} --style {prof.name}"
     _out(args, d, f"{d['turn']['summary']}\nnext: {d['next']}")
     return 0
 
@@ -3987,15 +4038,15 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser(
         "look",
-        help="frames as small pictures in work/looks/: of the finished video, a draft, an older version, a recording or the "
-        "storyboard; without --at one sheet of the whole video",
+        help="frames as small pictures in work/looks/: of the finished video, a draft, a vertical cut, an older version, a "
+        "recording or the storyboard, and the thumbnails; without --at one sheet of the whole video",
     )
     p.add_argument("take")
     common(p)
     p.add_argument("--out", help="run folder (default <take>/_rushes/<style>)")
     p.add_argument(
         "--of",
-        choices=["video", "draft", "storyboard", "recording"],
+        choices=["video", "draft", "storyboard", "recording", "thumbnails", "vertical"],
         help="what to look at (default: the finished video, or the draft while there is none)",
     )
     p.add_argument("--at", type=float, action="append", metavar="SECONDS", help="a time in it (repeatable, at most 12)")
@@ -4065,6 +4116,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="let the agent program see frames (rushes_look); its model is usually hosted. Each frame is read for private "
         "text first, which needs rushes[ocr]",
+    )
+    p.add_argument(
+        "--shared-styles",
+        action="store_true",
+        help="let the agent program get styles other people share, as styles of yours (rushes_style_get); without it only you can",
     )
     p.add_argument("--json", action="store_true")
     p.set_defaults(fn=cmd_mcp)
@@ -4174,6 +4230,8 @@ def _as_error(e: BaseException) -> RushesError:
         return RushesError("interrupted", "interrupted (Ctrl-C)", fix="re-run the command")
     if isinstance(e, FolderInUse):
         return RushesError("locked", e.said, fix=e.fix)
+    if isinstance(e, PermissionError):
+        return RushesError("bad_input", f"no permission for {e.filename}", fix="allow this user to read and write there")
     traceback.print_exception(e, file=sys.stderr)
     return RushesError("internal", str(e), fix="re-run without --json to see the traceback, or report a bug")
 

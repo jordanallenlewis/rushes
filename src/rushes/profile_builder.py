@@ -140,7 +140,10 @@ def profile_slug(name: object) -> str:
     clean = name.strip()
     if len(clean) > 80 or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 _-]*", clean):
         raise ProfileBuilderError("Style name may use letters, numbers, spaces, underscores and hyphens only")
-    return re.sub(r"[-_ ]+", "-", clean.lower()).strip("-")
+    slug = re.sub(r"[-_ ]+", "-", clean.lower()).strip("-")
+    if why := profiles.name_problem(slug):
+        raise ProfileBuilderError(f"{clean} cannot be the name of a style: {why}")
+    return slug
 
 
 def _choice(answer: dict[str, Any], key: str) -> str:

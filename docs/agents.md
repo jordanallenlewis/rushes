@@ -13,6 +13,9 @@ Rushes package or repository. Edit my take in ./footage with the talking-head st
 never code, and stop when out/qa.json passes. Do not publish.
 ```
 
+An agent without a terminal does the same over MCP: [connect it](how-to/mcp.md) and ask for a video. Every answer of the server
+ends with the next step as a call, so it needs no other instructions.
+
 ## The loop
 
 1. `rushes doctor --json`: know what the machine can do. Its `agents` list names the agent programs on

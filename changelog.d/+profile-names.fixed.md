@@ -1,0 +1,1 @@
+A style with a dot or an accent in its name (`promo-0.3-x`) can be run from the studio and by agents, not only from the command line. `rushes style validate` names a file that needs another name, such as one with a space.

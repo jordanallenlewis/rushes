@@ -100,7 +100,9 @@ def test_every_tool_maps_to_a_parsing_json_command_line(tmp_path, call):
     import re
 
     escapes = any(not (root / args[k]).resolve().is_relative_to(root) for k in ("take", "out", "dest") if k in args)
-    not_bare = "name" in args and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", args["name"])
+    # of the characters `_name` draws from: no path, no leading dot or underscore, no trailing dot, no .toml (#401)
+    name = args.get("name", "x")
+    not_bare = not re.fullmatch(r"[a-z0-9]([a-z0-9_.]*[a-z0-9_])?", name) or name.endswith(".toml")
     if escapes or not_bare:
         with pytest.raises(RushesError) as e:
             argv_for(tool, args, root)
@@ -247,7 +249,7 @@ def test_paths_are_confined_to_the_session_folder(tmp_path):
 
 @pytest.mark.parametrize(
     "value",
-    ["take/mine.toml", "mine.toml", "../elsewhere/evil.toml", "/etc/evil.toml", "a.b", "talking-head\n", "x/y", ".hidden"],
+    ["take/mine.toml", "mine.toml", "../elsewhere/evil.toml", "/etc/evil.toml", "a@b", "talking-head\n", "x/y", ".hidden"],
 )
 def test_profiles_are_bare_names_only(tmp_path, value):
     """Agent tools take a profile or hardware preset only as a bare name (built-in or the user's config folder)."""

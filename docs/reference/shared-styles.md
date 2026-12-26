@@ -214,7 +214,7 @@ rushes style update quick-cuts                      # shows the difference, asks
 terminal and without `--yes` they only show. `sign-in`, `rate`, `report`, `withdraw` and `sign-out` act in your name: without a
 terminal and without `--yes` they are refused. **Nothing but a person at a terminal, or in the studio, can publish**:
 `--yes` does not count there, and an [agent session](../agents.md) can only search and look, without the texts other
-people wrote.
+people wrote. It can also `get` one when you start it with `rushes mcp --shared-styles`.
 
 ### What makes it safe
 
