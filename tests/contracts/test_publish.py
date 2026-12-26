@@ -55,7 +55,10 @@ def capture(monkeypatch, tmp_path):
     video = tmp_path / "x.mp4"
     video.write_bytes(b"0" * 10)
     yt = _YT()
-    youtube.upload({"video": str(video), "snippet": {"title": "A title", "description": "d"}}, service=yt)
+    youtube.upload(
+        {"video": str(video), "snippet": {"title": "A title", "description": "d"}, "status": {"containsSyntheticMedia": False}},
+        service=yt,
+    )
     return yt.calls, media
 
 
