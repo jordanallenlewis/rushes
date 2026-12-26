@@ -14,7 +14,7 @@ def check_publishable(outdir: Path, video=None, command: str = "") -> None:
     A missing qa.json is ``usage`` (the run never got that far). Render deletes qa.json when it starts and writes a
     failing one when a render gate fails, so an older passing verdict can never stand for a newer master.
 
-    ``video``: the run (`pipeline.Ctx`) whose finished video goes up with its title, description, chapters and thumbnails. They must be
+    ``video``: the run (`pipeline.Ctx`) whose finished video goes up with its title, description, chapters, captions and thumbnails. They must be
     made from the edit the video was made from (``in_step.outdated``); ``command`` is the `rushes run` of this project."""
     qa_p = Path(outdir) / "out" / "qa.json"
     if not qa_p.exists():

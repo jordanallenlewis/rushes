@@ -836,28 +836,39 @@ def own_values(ctx: Ctx, edits: dict) -> dict:
 
 
 def edits_asked(ctx: Ctx, st: Stage, coming: dict | None = None) -> str:
-    """What the take's edits.json asks of ``st``, as two digests of 16 digits, one after the other. *Said*: the sections it reads, and
+    """What the take's edits.json asks of ``st``, as four digests of 16 digits, one after the other. *Said*: the sections it reads, and
     this video's own values of the settings it reads (``ctx.own``: as they are written, and as they were when the run
-    began). *Meant*: the same sections with every setting it reads, wherever it comes from. Recorded with a finished
+    began). *Meant*: the same sections with every setting it reads, wherever it comes from. Then both again for what is the step's
+    own: the settings under its name, and whatever no other step up to the render reads. Recorded with a finished
     stage as ``edits``, also when its result is reused, so a reader can tell that a change still waits (``still_asks``)
     without computing a key, which reads all the code. ``coming``: the edits that the file will have, when it is behind."""
-    sections = edits_fp(Path(ctx.take) / "edits.json", tuple(st.edits or ()), coming)
     had, own, values = ctx.own, ctx.own if coming is None else own_values(ctx, coming), ctx.profile.subset(st.reads)
     had, own = ({k: v for k, v in x.items() if any(k == r or k.startswith(r + ".") for r in st.reads)} for x in (had, own))
     values |= {k: own.get(k, "as the style has it") for k in {*had, *own} if had.get(k) != own.get(k)}
     # who is asked before the render changes no result, and a sign-off is not given with the flags of the build
     values = {k: v for k, v in values.items() if not k.startswith("review.")}
-    said = (json.dumps([sections, v], sort_keys=True, default=str) for v in (own, values))
+    video = [REGISTRY[n] for n in STAGE_NAMES[: STAGE_NAMES.index("render") + 1] if n in REGISTRY and n != st.name]
+    shared, reads = {e.rstrip("?") for s in video for e in s.edits or ()}, {r for s in video for r in s.reads}
+    mine = lambda k: k.startswith(st.name + ".") or not any(k == r or k.startswith(r + ".") for r in reads)  # noqa: E731
+    alone = lambda x: {k: v for k, v in x.items() if mine(k)}  # noqa: E731
+    edits, sections = Path(ctx.take) / "edits.json", tuple(st.edits or ())
+    whole, rest = (edits_fp(edits, s, coming) for s in (sections, tuple(e for e in sections if e.rstrip("?") not in shared)))
+    said = (
+        json.dumps(x, sort_keys=True, default=str)
+        for x in ([whole, own], [whole, values], [rest, alone(own)], [rest, alone(values)])
+    )
     return "".join(hashlib.sha256(x.encode()).hexdigest()[:16] for x in said)
 
 
-def still_asks(ctx: Ctx, st: Stage, record: dict, coming: dict | None = None) -> bool:
+def still_asks(ctx: Ctx, st: Stage, record: dict, coming: dict | None = None, *, alone: bool = False) -> bool:
     """Whether the edits ask something of a finished stage that its result does not have. Not when they say the same as
-    then, and not when what they say now comes to the same (a default repeated, a value the style has too)."""
-    if not (then := str(record.get("edits") or "")):
+    then, and not when what they say now comes to the same (a default repeated, a value the style has too). ``alone``:
+    something of the step's own (False as well where an older Rushes did not record it)."""
+    then, at = str(record.get("edits") or ""), 32 if alone else 0
+    if len(then) <= at:
         return False
     now = edits_asked(ctx, st, coming)
-    return then[:16] != now[:16] and then[16:] != now[16:]
+    return then[at : at + 16] != now[at : at + 16] and then[at + 16 : at + 32] != now[at + 16 : at + 32]
 
 
 _SOURCE = re.compile(rb'"source": "(?:[^"\\]|\\.)*"')

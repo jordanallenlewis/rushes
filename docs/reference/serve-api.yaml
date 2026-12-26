@@ -1701,7 +1701,7 @@ paths:
       parameters: [{$ref: "#/components/parameters/take"}, {$ref: "#/components/parameters/profile"}]
       responses:
         "200":
-          description: "envelope; data is the typed pipeline state, including the dependency graph and live placement; publish_outdated {why, fix, run?} only when the title, the description, the chapters or the thumbnails do not belong to the finished video"
+          description: "envelope; data is the typed pipeline state, including the dependency graph and live placement; publish_outdated {why, fix, run?} only when the title, the description, the chapters, the captions or the thumbnails do not belong to the finished video; publish_waits, the same shape, only when changes of the edits are not in the finished video yet"
           content:
             application/json:
               schema:

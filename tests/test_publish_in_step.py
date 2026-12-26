@@ -12,9 +12,10 @@ import pytest
 
 from rushes import history, pipeline, toolreport
 from rushes.agent import tools
+from rushes.cache import RunLock
 from rushes.cli import build_parser, main
 from rushes.profiles import load
-from rushes.publish.in_step import OTHER, before_publishing
+from rushes.publish.in_step import OTHER, PERHAPS, WAITS, before_publishing, typed
 
 P = "talking-head"
 WORDS = "the title, the description, the chapters and the thumbnails"
@@ -44,13 +45,19 @@ class Project:
         for n in pipeline.STAGE_NAMES:
             add(n)
         wanted = set(only) or set(pipeline.STAGE_NAMES)
-        wanted -= {"package", "thumbnails", "shorts"} if to == "qa" else set()
+        if to and not only:
+            wanted -= set(pipeline.STAGE_NAMES[pipeline.STAGE_NAMES.index(to) + 1 :])
         made = []
         for n in order:
             rec = pipeline.load_state(ctx)["stages"].get(n, {})
             if n not in wanted or (
-                not force and rec.get("status") == "done" and rec.get("key") == pipeline.cache_key(ctx, stages[n])
+                not force
+                and rec.get("status") == "done"
+                and rec.get("key") == pipeline.cache_key(ctx, stages[n])
+                and all((self.run / o).exists() for o in stages[n].outputs)
             ):
+                if n in wanted:
+                    pipeline._edits_seen(ctx, stages[n])
                 continue
             made.append(n)
             before = pipeline._snapshot(ctx)
@@ -69,7 +76,9 @@ class Project:
             said = {"cut": edits.get("cut")} if rel in pipeline.CONTENT_KEYED else {"by": n, "edits": edits}
             (self.run / rel).write_text(json.dumps(said))
         out = self.run / "out"
-        if n == "render":
+        if n == "captions":
+            (out / "captions.srt").write_text(f"{edits.get('captions')} {length}")
+        elif n == "render":
             (out / "master.mp4").write_bytes(b"v" * int(length * 10))
             (out / "master.json").write_text(json.dumps({"runtime": length}))
         elif n == "qa":
@@ -95,7 +104,7 @@ class Project:
     def command(self, fix):
         """Does what the command in an answer says; the button of the studio does the same."""
         args = build_parser().parse_args(shlex.split(fix[fix.index("rushes run") :])[1:])
-        if said := before_publishing(self.ctx(), "rushes run x"):
+        if said := before_publishing(self.ctx(), "rushes run x").get("publish_outdated"):
             if "run" in said:
                 assert said["run"] == {k: v for k, v in (("only", args.only), ("force", args.force)) if v}
         assert (Path(args.take), args.profile) == (self.take, P)
@@ -141,6 +150,8 @@ def publish(project, monkeypatch, capsys):
         env = json.loads(capsys.readouterr().out)
         assert (rc, env["error"]) == (dry_rc, dry["error"])
         assert (rc == 0) == (len(sent) == 1)
+        run.waits = env["data"].get("waits")
+        assert run.waits == dry["data"].get("waits")
         return env["error"]
 
     return run
@@ -324,7 +335,7 @@ def test_still_right_in_a_copied_project(publish, project, tmp_path):
     other = tmp_path / "copy"
     shutil.copytree(project.take, other, copy_function=shutil.copyfile)  # new times
     project.take, project.run = other, other / "_rushes" / P
-    assert publish() is None
+    assert publish() is None and publish.waits is None
 
 
 class Versions:
@@ -612,7 +623,8 @@ def test_the_studio_and_the_agent_tools_say_it_before(project, capsys):
     assert env["ok"], env["error"]
     assert env["data"]["publish_outdated"]["why"] == said["why"]  # what an agent gets
     project.state(lambda d: d["stages"]["package"].update(status="running"))
-    assert status() is None  # it is being made
+    with RunLock(project.run):
+        assert status() is None  # it is being made
     project.state(lambda d: d["stages"]["package"].update(status="done"))
     (project.run / "out/qa.json").write_text('{"pass": false}')
     assert status() is None  # there is nothing to publish yet
@@ -625,6 +637,372 @@ def test_another_thumbnail_was_asked_for(publish, project):
     refused(publish(), "the thumbnails", "were made before your last change to them")
     project.command(publish()["fix"])
     assert publish() is None
+
+
+# ------------------------------------------------------------------------------- a step that failed, or was killed in it
+
+
+@pytest.mark.parametrize("status", ["failed", "running", "held"])
+def test_a_step_that_ended_early_took_its_file_with_it(publish, project, status):
+    """The thumbnails step removes the thumbnails first. Without them the video would go up with none, and nobody told."""
+    (project.run / "out/thumbnail_1.jpg").unlink()
+    project.state(lambda d: d["stages"]["thumbnails"].update(status=status, key=None))
+    refused(publish(), "the thumbnails", "are not finished")
+    project.state(lambda d: d["stages"]["package"].update(status=status, key=None))
+    (project.run / "out/meta.json").unlink()
+    fix = refused(publish(), WORDS, "are not finished")["fix"]
+    assert before_publishing(project.ctx(), "rushes run x")["publish_outdated"]["why"].endswith(
+        "are not finished"
+    )  # what the studio says
+    project.command(fix)
+    assert publish() is None
+
+
+def test_no_thumbnail_where_none_is_wanted(publish, project):
+    """Never made, made none, or switched off after it failed: nothing is missing."""
+    (project.run / "out/thumbnail_1.jpg").unlink()
+    assert publish() is None
+    project.state(lambda d: d["stages"]["thumbnails"].update(status="failed", key=None))
+    assert publish("--set", 'stages.skip=["thumbnails"]') is None
+    project.state(lambda d: d["stages"].pop("thumbnails"))
+    assert publish() is None
+
+
+def test_text_that_waits_for_the_storyboard_is_still_the_text(publish, project):
+    """A held step made nothing: what it finished before is there, and is judged like any other."""
+
+    def hold(doc):
+        doc["stages"]["package"] = {"status": "held", "at": "2099-01-01T00:00:00Z", "before": doc["stages"]["package"]}
+
+    project.state(hold)
+    assert publish() is None
+    project.edits(cut=[3])
+    project.make(to="qa")
+    refused(publish())
+
+
+# ---------------------------------------------------------------------------------------------------------- captions
+
+
+def test_captions_of_another_edit(publish, project):
+    """They are uploaded as a file of their own, and a run may end right after them."""
+    project.edits(cut=[3])
+    project.make(to="captions")
+    fix = refused(publish(), "the captions")["fix"]
+    assert "--only" not in fix  # only a new video has these captions
+    project.command(fix)
+    assert publish() is None
+
+
+def test_captions_with_other_words(publish, project):
+    """The same cut, but the video shows the words from before."""
+    project.edits(captions=[{"t": 0.0, "text": "Other words"}])
+    project.make("captions")
+    fix = refused(publish(), "the captions", "were made again after the finished video")["fix"]
+    project.command(fix)
+    assert publish() is None
+
+
+@pytest.mark.parametrize("there", [True, False])
+@pytest.mark.parametrize("status", ["failed", "running"])
+def test_captions_that_are_not_finished(publish, project, status, there):
+    project.state(lambda d: d["stages"]["captions"].update(status=status, key=None))
+    if not there:
+        (project.run / "out/captions.srt").unlink()
+    project.command(refused(publish(), "the captions", "are not finished")["fix"])
+    assert publish() is None
+
+
+def test_captions_that_are_still_right(publish, project):
+    """Corrected by hand, or no file wanted."""
+    srt = project.run / "out/captions.srt"
+    srt.write_text("corrected by hand")
+    assert publish() is None
+    srt.unlink()
+    assert publish() is None
+
+
+def test_captions_of_a_version_put_back(publish, project, versions):
+    versions.keep()
+    project.edits(cut=[3])
+    project.make()
+    versions.keep()
+    versions.back(1)
+    assert publish() is None
+    shutil.copy2(project.run / "versions/2/out/captions.srt", project.run / "out/captions.srt")
+    fix = refused(publish(), "the captions")["fix"]
+    project.command(fix)
+    assert publish() is None
+
+
+def test_captions_of_an_older_rushes(publish, project):
+    project.state(without_inputs)
+    project.state(lambda d: d["stages"]["captions"].update(at="2099-01-01T00:00:00Z"))
+    fix = refused(publish(), "the captions", "were made by an older Rushes, which did not note the edit they belong to")["fix"]
+    project.command(fix)
+    assert publish() is None
+
+
+# ------------------------------------------------------------------------------------- a change no run has made yet
+
+BLUR = [{"t0": 1.0, "t1": 2.0, "x": 0, "y": 0, "w": 0.2, "h": 0.2}]
+CHANGES = [
+    {"cut": [3]},
+    {"redact": BLUR},
+    {"captions": [{"t": 0.0, "text": "Other words"}]},
+    {"profile": {"picture.layout": "pip"}},  # a setting the thumbnails read as well
+    {"redact": BLUR, "cut": [3]},
+]
+
+
+@pytest.mark.parametrize("change", CHANGES, ids=lambda c: "+".join(c))
+def test_a_change_that_waits_is_said_and_refuses_nothing(publish, project, change):
+    """One rule for every change of the video, a blur as well: it is said until a run has made it."""
+    assert publish() is None and publish.waits is None
+    project.edits(**change)
+    for _ in range(2):
+        assert publish() is None
+        assert publish.waits["why"] == WAITS and publish.waits["run"] == {}
+        project.make("package", "thumbnails")  # neither puts it into the video, nor ends the notice
+    project.make(*build_parser().parse_args(shlex.split(publish.waits["fix"])[1:]).only or [])
+    assert publish() is None and publish.waits is None
+
+
+def test_a_change_of_the_thumbnails_and_one_of_the_video(publish, project):
+    """Only the thumbnail's own wish refuses, whatever else waits; the other one is said afterwards."""
+    project.edits(thumbnail={"text": "Other words"}, redact=BLUR)
+    fix = refused(publish(), "the thumbnails", "were made before your last change to them")["fix"]
+    project.command(fix)
+    assert publish() is None and publish.waits
+    project.make()
+    assert publish() is None and publish.waits is None
+
+
+def test_a_change_of_the_text(publish, project):
+    """The title this video was given, not yet on the text."""
+    project.edits(profile={"package.title": "A title of my own"})
+    refused(publish(), "the title, the description and the chapters", "were made before your last change to them")
+    project.command(publish()["fix"])
+    assert publish() is None and publish.waits  # the steps that spell names read it too
+    project.make()
+    assert publish() is None and publish.waits is None
+
+
+def test_a_project_from_before_does_not_guess(publish, project):
+    """Its records do not say which part of the edits a step was asked for: then nothing is refused for it."""
+    project.state(lambda d: [r.update(edits=r["edits"][:32]) for r in d["stages"].values()])
+    project.edits(redact=BLUR)
+    assert publish() is None and publish.waits
+    project.edits(thumbnail={"text": "Other words"})
+    refused(publish(), "the thumbnails", "were made before your last change to them")  # nothing of the video waits
+
+
+def test_a_second_blur_and_a_draft(publish, project):
+    """A draft makes the first steps only: they have the change, the video has not."""
+    project.edits(redact=BLUR)
+    project.make()
+    assert publish() is None and publish.waits is None
+    project.edits(redact=[*BLUR, {**BLUR[0], "x": 0.5}])
+    assert publish() is None and publish.waits
+    project.make("cut", "scan")
+    assert publish() is None and publish.waits
+    project.make()
+    assert publish() is None and publish.waits is None
+
+
+def test_a_step_that_was_made_again_since(publish, project):
+    """Nothing tells whether it came out the same, so it is said as that."""
+    project.make("picture", **{"picture.exposure": "off"})
+    assert publish() is None and publish.waits["why"] == PERHAPS
+    project.make()
+    assert publish() is None and publish.waits is None
+
+
+def test_nothing_waits_when_the_edit_is_back(publish, project, versions):
+    project.edits(cut=[3])
+    assert publish() is None and publish.waits
+    project.edits()
+    assert publish() is None and publish.waits is None
+    versions.keep()
+    project.edits(cut=[3])
+    project.make()
+    versions.keep()
+    versions.back(1)  # with the edits of then
+    assert publish() is None and publish.waits is None
+
+
+def test_what_waits_is_said_on_the_terminal_and_in_the_status(project, capsys):
+    project.edits(redact=BLUR)
+    argv = [str(project.take), "-p", P]
+    assert main(["publish", *argv, "--dry-run"]) == 0
+    assert f"{WAITS[0].upper()}{WAITS[1:]}. To make them: rushes run " in capsys.readouterr().out
+    assert main(["status", *argv, "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)["data"]
+    assert "publish_outdated" not in data and data["publish_waits"]["why"] == WAITS
+
+
+# --------------------------------------------------------------------------------- a killed run, and damaged versions
+
+
+def _status(project, capsys):
+    capsys.readouterr()
+    assert main(["status", str(project.take), "-p", P, "--json"]) == 0
+    return json.loads(capsys.readouterr().out)["data"].get("publish_outdated")
+
+
+def test_the_status_after_a_killed_run(publish, project, capsys):
+    """Its step is marked "running" for ever; only the lock says whether a run is alive."""
+    project.state(lambda d: d["stages"]["thumbnails"].update(status="running"))
+    with RunLock(project.run):
+        assert _status(project, capsys) is None  # it is being made
+    said = _status(project, capsys)
+    assert said["why"] == "the thumbnails are not finished"
+    assert said["why"] in publish()["message"]
+
+
+@pytest.mark.parametrize(
+    "records",
+    [
+        '{"stages":{},"files":["x"]}',
+        '{"stages":{"render":"x"},"files":{}}',
+        '{"stages":{},"files":{"out/master.mp4":"x"}}',
+        '{"stages":{},"files":{"out/master.mp4":{"id":5}}}',
+        '{"stages":{"render":{"inputs":{"work/edl.json":5}}}}',
+        '{"stages":' + "[" * 100_000 + "]" * 100_000 + "}",
+        '{"stages":' + '{"a":' * 100_000 + "1" + "}" * 100_000 + "}",
+        "[]",
+        "not json",
+    ],
+    ids=lambda r: r[:40],
+)
+def test_a_damaged_version_is_not_the_projects_fault(publish, project, versions, capsys, records):
+    """It is as if that version was kept without records; the project's own are fine."""
+    versions.keep()
+    (project.run / "versions/1/state.json").write_text(records)
+    assert publish() is None
+    assert _status(project, capsys) is None
+    project.edits(cut=[3])
+    project.make(to="qa")
+    project.command(refused(publish())["fix"])
+    assert publish() is None
+
+
+# ------------------------------------------------------------------------------------------------ the command on Windows
+
+
+def _as_cmd_reads(line):
+    """The words a program gets from a line typed into Windows' command prompt, or None when it splits the line."""
+    quoted, passed, signs = False, "", iter(line)
+    for c in signs:  # the prompt first
+        if c == "^" and not quoted:
+            c = next(signs)
+        elif c == '"':
+            quoted = not quoted
+        elif c in "&|<>^()" and not quoted:
+            return None
+        passed += c
+    line = passed
+    words, word, quoted, i = [], None, False, 0
+    while i < len(line):
+        n = len(line[i:]) - len(line[i:].lstrip("\\"))
+        i += n
+        if n and line[i : i + 1] == '"':
+            word = (word or "") + "\\" * (n // 2)
+            if n % 2:
+                word, i = word + '"', i + 1
+            continue
+        if n:
+            word = (word or "") + "\\" * n
+            continue
+        c = line[i]
+        i += 1
+        if c == '"':
+            quoted, word = not quoted, word or ""
+        elif c in " \t" and not quoted:
+            words, word = [*words, *([word] if word is not None else [])], None
+        else:
+            word = (word or "") + c
+    return [*words, *([word] if word is not None else [])]
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        [r"D:\R&D"],
+        [r"D:\R&D" + "\\"],
+        [r"D:\my takes" + "\\"],
+        [r"C:\Users\me\take", "--only", "package"],
+        [r"D:\a (1)", r"E:\a(1)", "x^y", "a|b", "a<b>c", ""],
+        ["stages.skip=['thumbnails']", 'stages.skip=["thumbnails"]', "package.title=R&D"],
+        ['package.title=The "R & D" film', 'a"&|<>^()"b', "end\\"],
+    ],
+)
+def test_a_command_typed_on_windows_keeps_its_words(words):
+    line = typed(words, windows=True)
+    assert _as_cmd_reads(line) == words
+    if words == [r"C:\Users\me\take", "--only", "package"]:
+        assert '"' not in line
+
+
+def test_a_command_typed_elsewhere():
+    assert shlex.split(typed(["a b", "x&y", "it's"], windows=False)) == ["a b", "x&y", "it's"]
+
+
+@pytest.mark.e2e
+def test_a_storyboard_that_waits_for_approval_is_named_first(sample_run, capsys):
+    """The command alone would stop at it, and a button would update nothing."""
+    from rushes.storyboard import approve
+
+    from .test_storyboard_approve import approve_cli, board, ctx_of, edit
+
+    def said(field):
+        return before_publishing(ctx_of(sample_run), "rushes run x").get(field)
+
+    board(sample_run, capsys)
+    assert said("publish_waits") is None  # nobody approved it: the video is not behind it
+    state = sample_run.out / "state.json"
+    records = state.read_text()
+    doc = json.loads(records)
+    doc["stages"]["thumbnails"].update(status="failed", key=None)
+    state.write_text(json.dumps(doc))
+    assert said("publish_outdated")["run"]
+    approve.remember(sample_run.take, P, "ask")  # somebody wanted to see it first
+    old = said("publish_outdated")
+    assert old["fix"].startswith("approve the storyboard in the studio, then rushes run x --only") and "run" not in old
+    state.write_text(records)
+    assert approve_cli(sample_run) == 0
+    capsys.readouterr()
+    assert said("publish_waits") == {"why": WAITS, "fix": "rushes run x", "run": {}}  # approved, and not made yet
+    edit(sample_run, "title", "Another title", "storyboard-1")
+    assert said("publish_waits") == {"why": WAITS, "fix": "approve the storyboard in the studio, then rushes run x"}
+
+
+@pytest.mark.e2e
+def test_the_button_of_the_studio_on_a_real_server(sample_run):
+    """The whole way of a click: the status of a real server, the body the page makes of it (``updateRequestFor``,
+    ui/tests/unit/api.test.ts), and a real run. There is no storyboard here, and the run must not wait for one."""
+    pytest.importorskip("starlette")
+    from .test_serve_runs import AUTH, _wait, make_client
+
+    run = sample_run.take / "_rushes" / P
+    shutil.move(str(sample_run.out), run)
+    project = Project(sample_run.take)
+    project.state(lambda d: d["stages"]["thumbnails"].update(status="failed", key=None))
+    project.state(lambda d: d["stages"]["package"].update(status="failed", key=None))
+    c = make_client(sample_run.take.parent)
+
+    def said():
+        return c.get(f"/api/takes/take/status?profile={P}", headers=AUTH).json()["data"].get("publish_outdated")
+
+    what = said()["run"]
+    assert what == {"only": ["package", "thumbnails"]}
+    r = c.post("/api/takes/take/run", json={"profile": P, **what, "set": []}, headers=AUTH)
+    assert r.status_code == 202, r.text
+    v = _wait(c, r.json()["data"]["run_id"], lambda v: v["state"] in ("done", "failed"), secs=120)
+    assert v["state"] == "done", v["stderr_tail"]
+    records = pipeline.load_state(project.ctx())["stages"]
+    assert [records[n]["status"] for n in ("package", "thumbnails")] == ["done", "done"]
+    assert said() is None
 
 
 @pytest.mark.e2e
@@ -643,6 +1021,7 @@ def test_the_steps_of_the_report(sample_run, capsys):
     rc, env = answer(dry)
     assert rc == 0
     before = env["data"]["body"]["snippet"]["description"]
+    assert "waits" not in env["data"]
     (sample_run.take / "edits.json").write_text(json.dumps({"schema": "rushes.edits/2", "cut": [0]}))
     rc, env = answer(["run", *args, "--to", "qa"])
     assert rc == 0 and OTHER in env["data"]["publish_outdated"]["why"]
@@ -654,3 +1033,34 @@ def test_the_steps_of_the_report(sample_run, capsys):
         assert rc == 0 and "publish_outdated" not in ran["data"]
         rc, env = answer(dry)
         assert rc == 0 and env["data"]["body"]["snippet"]["description"] != before
+        assert "waits" not in env["data"]
+
+
+@pytest.mark.e2e
+def test_a_blur_that_waits_with_the_real_steps(sample_run, capsys):
+    """Said, not refused, and the thumbnails alone do not end the notice: only a new video has the blur."""
+    from .conftest import SAMPLE_ARGS
+
+    args = [str(sample_run.take), *SAMPLE_ARGS, "--out", str(sample_run.out)]
+
+    def answer(argv):
+        capsys.readouterr()
+        rc = main([*argv, "--json"])
+        return rc, json.loads(capsys.readouterr().out)
+
+    box = {"rush": "main", "t0": 1.0, "t1": 3.0, "x": 0.1, "y": 0.1, "w": 0.2, "h": 0.2}
+    (sample_run.take / "edits.json").write_text(json.dumps({"schema": "rushes.edits/2", "redact": [box]}))
+    film = (sample_run.out / "out/master.mp4").read_bytes()
+    dry = ["publish", *args, "--dry-run"]
+    for _ in range(2):
+        rc, env = answer(dry)
+        assert rc == 0 and env["data"]["waits"]["why"] == WAITS
+        rc, ran = answer(["run", *args, "--only", "package", "thumbnails"])
+        assert rc == 0 and ran["data"]["publish_waits"]["why"] == WAITS
+    assert (sample_run.out / "out/master.mp4").read_bytes() == film
+    if os.name != "nt":
+        rc, ran = answer(shlex.split(env["data"]["waits"]["fix"])[1:])
+        assert rc == 0 and not ran["data"].keys() & {"publish_waits", "publish_outdated"}
+        assert (sample_run.out / "out/master.mp4").read_bytes() != film
+        rc, env = answer(dry)
+        assert rc == 0 and "waits" not in env["data"]

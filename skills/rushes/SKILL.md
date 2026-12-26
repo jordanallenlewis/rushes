@@ -103,7 +103,9 @@ targeted fixes, stop and report the gate, its measured value and what you tried.
 ## 7. Publishing
 
 Only when a person asks. Always dry-run first and show them the metadata. When it says that the title, the description,
-the chapters or the thumbnails do not belong to the video or are not finished, run the command it names first:
+the chapters, the captions or the thumbnails do not belong to the video or are not finished, run the command it names
+first. When the answer has `waits`, their last changes (a cut, a blur) are not in this video: tell them, and ask whether to
+run that command first:
 
 ```bash
 rushes publish ./take --profile my-show --dry-run
