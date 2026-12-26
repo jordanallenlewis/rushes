@@ -128,6 +128,11 @@ the activations (an estimated 24 GB), so on a CPU-only machine with less memory 
 of the GPU ONNX Runtime runs on (device 0 of `CUDA_VISIBLE_DEVICES` / `HIP_VISIBLE_DEVICES`, else device 0): CPU, or a
 GPU whose memory is unknown or under 10 GB, gets `general-lite` (measured 6.2 GB peak, clean edges); 10 GB or more gets
 `portrait`; 24 GB or more gets `hr-matting`. Total, not free, memory: the choice is the same on every run of a machine.
+Where that model is not downloaded, `auto` takes the next smaller one that is, and a notice of the run names the better
+one and the command that fetches it; with `models.auto_fetch_core = true` it is fetched instead. Only when none that
+fits is there does the run stop. A matte that is finished stays as it is when you fetch the better model later: make it
+again with `rushes run <take> --only matte --force`. A model you name yourself is never replaced: when it is missing,
+the run stops.
 It is made once per stage and backend, so every piece of a run gets the same model; a fallback from a GPU to the CPU
 switches to the CPU choice. A model named explicitly always wins. `rushes doctor` shows the resolved model and why; the
 run records it once in `state.json` (`resolved`), and the range cache is keyed on the resolved model. With several

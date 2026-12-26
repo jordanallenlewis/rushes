@@ -143,7 +143,7 @@ untrusted and are narrower than the CLI. Every refusal is a `usage` envelope, an
   included, and refused when they land outside it (`..`, absolute paths elsewhere, a symlink out). An `out` inside a run
   folder (`<take>/_rushes/<style>`, or any folder with a `state.json`) is refused too, and so is a `take` inside `_rushes` or
   a run folder: versions, drafts and the trash lie there.
-- **Profiles are names, never files.** A profile or hardware preset is a bare name (letters, digits, `-`, `_`); there
+- **Profiles are names, never files.** A profile or hardware preset is a bare name (letters, digits, spaces, `.`, `-`, `_`); there
   is no `profile_path` argument. Each tool child runs through `rushes.agent.child`, which sets
   `RUSHES_PROFILE_SEARCH=builtin,user`, so names resolve only in the built-in profiles and your own
   `~/.config/rushes/profiles`, never in `./profiles`, a take folder or `RUSHES_PROFILE_PATH`. It also sets

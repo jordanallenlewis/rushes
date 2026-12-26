@@ -36,7 +36,8 @@ range, so discarded lead frames cannot fade a newly occupied shirt or arm region
 
 BiRefNet comes in three sizes. Which one fits depends on memory, so `model = "auto"` decides per backend from the
 GPU's **total** memory (not free memory, so the choice does not change from run to run): CPU or under 10 GB
-`general-lite`, 10 GB or more `portrait`, 24 GB or more `hr-matting`. On a remote worker the worker's reported GPU
+`general-lite`, 10 GB or more `portrait`, 24 GB or more `hr-matting`; where that one is not
+downloaded, the next smaller one that is. On a remote worker the worker's reported GPU
 memory decides. The run records the choice and the reason, and the cache key names the model.
 
 Rushes never uses rembg's default model (non-commercial weights) and never generates, restores or relights any part of

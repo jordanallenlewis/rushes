@@ -62,8 +62,8 @@ the blur composite can leave out-of-range pixels in the band (`bokeh_band_range`
   choice.
 
 `model = "auto"` is resolved once per run for the backend in front (CPU, or a GPU's total memory: under 10 GB
-`general-lite`, 10 GB or more `portrait`, 24 GB or more `hr-matting`), and the stage record says which model ran and
-why. Set `matte.params.model` to pin one. No GPU here but one on another machine on your network:
+`general-lite`, 10 GB or more `portrait`, 24 GB or more `hr-matting`; where that one is not downloaded, the next smaller one that is), and the stage record says
+which model ran and why. Set `matte.params.model` to pin one. No GPU here but one on another machine on your network:
 [remote workers](../remote-workers.md) send the matte there and keep everything else local.
 
 ## 4. Check the result
