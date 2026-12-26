@@ -12,6 +12,7 @@ import random
 import re
 import subprocess
 from dataclasses import dataclass, field, replace
+from functools import lru_cache
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
@@ -95,6 +96,11 @@ class Thumbnails:
 Side = Storyboard | Thumbnails
 
 
+def _one_line(text: object, most: int = 600) -> str:
+    """Words of a version or a recording on one line, unable to look like the frame around them."""
+    return re.sub(r"={3,}", "=", " ".join(str(text or "").split()))[:most]
+
+
 def _clock(t: float) -> str:
     return f"{int(t + 0.5) // 60}:{int(t + 0.5) % 60:02d}"
 
@@ -126,12 +132,19 @@ def jpeg(im: Image.Image, quality: int = 88) -> bytes:
 
 
 # ------------------------------------------------------------------------------------------------- what a version made
+@lru_cache(maxsize=256)
+def _checksum(path: Path, _size: int, _changed: int) -> str:
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()[:20]
+
+
 def _still(path: Path, t: float, kept: Path) -> Image.Image | None:
     """One frame of a recording, kept for the next time."""
     if path.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp"):
         with Image.open(path) as im:
             return ImageOps.exif_transpose(im).convert("RGB")
-    dst = kept / f"{path.parent.name}-{hashlib.sha256(path.name.encode()).hexdigest()[:8]}-{round(t * 100)}.jpg"
+    info = path.stat()
+    dst = kept / f"{_checksum(path, info.st_size, info.st_mtime_ns)}-{round(t * 100)}.jpg"
     if not dst.is_file():
         kept.mkdir(parents=True, exist_ok=True)
         for at in (t, max(0.0, t - 1.0), 0.0):  # the last moment of a file often has no frame of its own
@@ -149,44 +162,63 @@ def _still(path: Path, t: float, kept: Path) -> Image.Image | None:
         return im.convert("RGB")
 
 
-def _shown(seen: dict, at: dict, take: Path, seconds: float) -> tuple[str, Path | None, float]:
+def _shown(seen: dict, at: dict, folders: tuple[Path, ...], seconds: float) -> tuple[str, Path | None, float]:
     """(in words, the file it comes from, the second in it) of what a part shows."""
-    kind = str(seen.get("kind") or "speaker")
-    shows = " ".join(str(seen.get("shows") or "").split()).rstrip(".")
+    kind = _one_line(seen.get("kind") or "speaker")
+    shows = _one_line(seen.get("shows")).rstrip(".")
     if kind == "missing":
-        until = _shown(seen.get("until_then") or {"kind": "speaker"}, at, take, seconds)
-        return f"a shot that still has to be filmed: {str(seen.get('say') or '').rstrip('.')}; until then {until[0]}", *until[1:]
-    if kind in ("clip", "still", "screen") and seen.get("file"):
-        name = Path(str(seen["file"])).name
-        what = shows or f"another recording: {re.sub(r'[-_]+', ' ', Path(name).stem)}"
-        later = [_shown(m, at, take, seconds)[0] for m in seen.get("more") or [] if isinstance(m, dict)]
-        hold = float(seen.get("hold") or seconds)
-        return "; then ".join([what, *later]), take / name, float(seen.get("from") or 0.0) + min(1.0, hold / 2)
+        until = _shown(seen.get("until_then") or {"kind": "speaker"}, at, folders, seconds)
+        return f"a shot that still has to be filmed: {_one_line(seen.get('say')).rstrip('.')}; until then {until[0]}", *until[1:]
     if kind == "sound":
         return "no picture", None, 0.0
-    what = "the speaker on camera" if kind == "speaker" else "what was filmed at that moment"
-    return what + (f": {shows}" if shows else ""), take / Path(str(at["file"])).name, float(at["t0"]) + seconds / 2
+    if kind in ("speaker", "scene"):
+        what = "the speaker on camera" if kind == "speaker" else "what was filmed at that moment"
+        return what + (f": {shows}" if shows else ""), _found(at["file"], folders), float(at["t0"]) + seconds / 2
+    # a clip, a still, or a kind of picture this file does not know yet: what it shows and what it is made from
+    named = next((str(seen[k]) for k in ("file", "picture", "image", "path") if isinstance(seen.get(k), str)), "")
+    stem = re.sub(r"[-_]+", " ", Path(named).stem)
+    what = shows or _one_line(seen.get("say") or seen.get("text")) or (f"another recording: {stem}" if stem else f"a {kind}")
+    later = [_shown(m, at, folders, seconds)[0] for m in seen.get("more") or [] if isinstance(m, dict)]
+    hold = float(seen.get("hold") or seconds)
+    return "; then ".join([what, *later]), _found(named, folders), float(seen.get("from") or 0.0) + min(1.0, hold / 2)
 
 
-def storyboard(doc: dict, take: Path, kept: Path) -> Storyboard:
+def _found(name: object, folders: tuple[Path, ...]) -> Path | None:
+    """The file of that name, in the recording or among the pictures the version made itself."""
+    plain = Path(str(name or "").replace("\\", "/")).name
+    return next((f / plain for f in folders if plain and (f / plain).is_file()), None)
+
+
+class Unknown(Exception):
+    """The storyboard has another shape than this file knows: that says nothing about how good it is."""
+
+
+def storyboard(doc: dict, folders: tuple[Path, ...], kept: Path) -> Storyboard:
     def part(b: dict, seconds: float) -> Part:
-        text, file, t = _shown(b.get("seen") or {"kind": "speaker"}, b["at"], take, seconds)
+        text, file, t = _shown(b.get("seen") or {"kind": "speaker"}, b["at"], folders, seconds)
         if b.get("camera"):
             text += "; the picture moves in slowly"
-        cards = " / ".join(x for c in b.get("cards") or [] for x in (c.get("text"), c.get("sub")) if x)
+        cards = " / ".join(_one_line(x) for c in b.get("cards") or [] for x in (c.get("text"), c.get("sub")) if x)
         join = JOINS.get(str((b.get("next") or {}).get("join") or ""), "")
-        heard = " ".join(str((b.get("heard") or {}).get("text") or "").split())
-        return Part(seconds, heard, text, cards, join, _still(file, t, kept) if file and file.is_file() else None)
+        return Part(seconds, _one_line(b["heard"]["text"], 4000), text, cards, join, _still(file, t, kept) if file else None)
 
-    parts = tuple(part(b, float(b["plays"]["s"])) for b in doc["beats"])
-    out = tuple(part({**b, "seen": None}, float(b.get("s") or 1.0)) for b in doc.get("left_out") or [] if b["heard"]["text"])
-    return Storyboard(parts, out)
+    try:
+        parts = tuple(part(b, float(b["plays"]["s"])) for b in doc["beats"])
+    except (KeyError, TypeError, ValueError, AttributeError) as e:
+        raise Unknown(f"its storyboard has a shape that cannot be read ({type(e).__name__}: {e})") from e
+    out = []
+    for b in doc.get("left_out") or []:  # only the worse copies need them
+        try:
+            out.append(Part(float(b.get("s") or 1.0), _one_line(b["heard"]["text"]), "the speaker on camera"))
+        except (KeyError, TypeError, ValueError, AttributeError):
+            continue
+    return Storyboard(parts, tuple(p for p in out if p.heard))
 
 
 def side(what: str, made: dict, take: Path, kept: Path) -> Side:
     folder = Path(made["folder"])
     if what == "storyboards":
-        return storyboard(load(folder / made["files"][0]), take, kept)
+        return storyboard(load(folder / made["files"][0]), (take, folder / "shown"), kept)
     pictures = []
     for name in made["files"]:
         with Image.open(folder / name) as im:
@@ -194,10 +226,15 @@ def side(what: str, made: dict, take: Path, kept: Path) -> Side:
     return Thumbnails(tuple(pictures))
 
 
+def _drawn(p: Part) -> tuple | None:
+    return (p.picture.size, p.picture.tobytes()) if p.picture else None
+
+
 def same(a: Side, b: Side) -> bool:
     """Nothing to choose between: the two are the same to somebody who looks."""
     if isinstance(a, Storyboard) or isinstance(b, Storyboard):
-        return a == b
+        both = isinstance(a, Storyboard) and isinstance(b, Storyboard)
+        return both and a == b and all(_drawn(p) == _drawn(q) for p, q in zip(a.parts, b.parts, strict=True))
     return [(p.size, p.tobytes()) for p in a.pictures] == [(p.size, p.tobytes()) for p in b.pictures]
 
 
@@ -280,7 +317,17 @@ def _nothing_to_see(t: Thumbnails) -> Thumbnails:
     return Thumbnails(tuple(spoil(p) for p in t.pictures))
 
 
-WORSE = {
+def worse(what: str, s: Side, number: int) -> tuple[str, Side]:
+    """(how it was spoiled, a deliberately worse copy); another way when one changes nothing, as in a video without words."""
+    ways = list(WORSE[what].items())
+    for name, spoil in ways[number % len(ways) :] + ways[: number % len(ways)]:
+        copy = spoil(s)  # type: ignore[arg-type]
+        if not same(copy, s):
+            return name, copy
+    raise AssertionError("every way left it as it was")
+
+
+WORSE: dict[str, dict] = {
     "storyboards": {
         "half sentences are swapped": _lines_mixed,
         "slips and repeats are in": _slips_kept,

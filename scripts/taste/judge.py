@@ -80,6 +80,7 @@ EYE_TEST = {
 }
 TIMEOUT_S = 180.0
 WHY_MOST = 320
+REFUSED = re.compile(r"HTTP Error (400|413|422)|declined the request")
 
 
 class NoJudge(Exception):
@@ -93,7 +94,8 @@ def sentence_problem(why: str) -> str | None:
         return "the reason is missing"
     if len(text) > WHY_MOST:
         return "the reason is too long: one short sentence"
-    ends = re.findall(r"(?<!\b[A-Z])(?<!\be\.g)(?<!\bi\.e)(?<!\bvs)[.!?][\"')\]]*\s+(?=[\"'(]?[A-Z])", text)
+    text = re.sub(r"\b(Dr|Mr|Mrs|Ms|St|No|vs|etc|e\.g|i\.e|approx)\.", r"\1", text)
+    ends = re.findall(r"(?<!\b[A-Z])[.!?][\"')\]]*\s+(?=[\"'(]?[A-Z])", text)
     return "the reason has more than one sentence" if ends else None
 
 
@@ -213,11 +215,12 @@ class Judge:
         except (llm.LLMError, ValueError, OSError) as e:
             return " ".join(str(e).split())[:200]
 
-    def ask(self, system: str, user: str, pictures: list[bytes], number: int) -> dict:
-        """``{better, why}``; the same question to the same judge is asked once and then read back."""
+    def ask(self, system: str, user: str, pictures: list[bytes], number: int, turn: int = 0) -> dict:
+        """``{better, why}``. Kept, so that a start after a stop reads it back; ``turn`` keeps the two questions of a
+        judge apart even when both sides are the same."""
         who = {k: self.cfg.get(k) for k in ("provider", "base_url", "model", "seed", "thinking", "max_tokens")}
         shown = [digest(p) for p in pictures]
-        file = self.kept / f"{digest(json.dumps([who, system, user, shown, ANSWER, number]).encode())}.json"
+        file = self.kept / f"{digest(json.dumps([who, system, user, shown, ANSWER, number, turn]).encode())}.json"
         if (old := load(file)) is not None:
             with self._lock:
                 self.reused += 1
@@ -228,6 +231,9 @@ class Judge:
                 reply = self._raw(system, asked, pictures, ANSWER, seed=number)
             except (llm.LLMError, OSError) as e:
                 failed += 1
+                if REFUSED.search(str(e)):  # this one question, not the service: asked again only by the next start
+                    problem = " ".join(str(e).split())[:160]
+                    break
                 if failed > 1 or "limit" in str(e):
                     raise Stopped(" ".join(str(e).split())[:240]) from e
                 time.sleep(2)
@@ -283,8 +289,8 @@ def question(what: str, about: str, p: Side, q: Side, number: int, pictures: boo
 def look(judge: Judge, what: str, about: str, new: Side, old: Side, number: int, pictures: bool) -> dict:
     """One fresh judge on one pair, in both orders: ``{vote, answers}``."""
     answers = []
-    for p, q, order in ((new, old, ("new", "old")), (old, new, ("old", "new"))):
-        got = judge.ask(*question(what, about, p, q, number, pictures), number)
+    for turn, (p, q, order) in enumerate(((new, old, ("new", "old")), (old, new, ("old", "new")))):
+        got = judge.ask(*question(what, about, p, q, number, pictures), number, turn)
         means = {"P": order[0], "Q": order[1], "same": "same"}
         why = re.sub(r"\b([PQ])\b", lambda m, means=means: "{" + means[m[1]] + "}", got["why"])
         answers.append(
@@ -299,11 +305,11 @@ def decide(looks: list[dict]) -> tuple[str, str]:
     """(outcome, the reason in one sentence) of all judges of a pair."""
     votes = [x["vote"] for x in looks]
     new, old = votes.count("new"), votes.count("old")
-    outcome = "new" if new > old else "old" if old > new else "same"
+    outcome = "new" if new * 2 > len(votes) else "old" if old * 2 > len(votes) else "same"
     answers = [a for x in looks if x["vote"] == outcome for a in x["answers"] if a["better"] == outcome]
     if answers:
         return outcome, answers[0]["why"]
-    return outcome, "The judges did not agree, or changed their mind when the order was changed."
+    return outcome, "The judges did not agree, or changed their mind when the places were swapped."
 
 
 def compare(judge: Judge, what: str, pairs: list[dict], judges: int, pictures: bool, tell: Callable[[str], None]) -> None:
@@ -350,6 +356,9 @@ def services(cfg: dict[str, Any]) -> tuple[list[dict], str]:
     if cfg.get("routing") in ("first", "best"):  # programs the person allowed in the settings
         names = [s for s in cfg.get("services") or [] if s in detect.TEXT_PROGRAMS and s != provider]
         out += [{**plain, "provider": s, "model": "", "base_url": "", "api_key_env": ""} for s in names]
+    if cfg.get("routing") == "local":  # the person's rule: nothing leaves this computer
+        out = [c for c in out if c["provider"] == "openai-compatible" and is_loopback(str(c.get("base_url") or ""))]
+        why = why or "llm.routing = local, and no model is on this computer"
     if provider != "auto":  # named by the person: it goes first
         out.sort(key=lambda c: c["provider"] != provider)
     return out, f"no model is connected ({why})" if why else "no model is connected"

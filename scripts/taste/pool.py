@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
@@ -25,6 +26,6 @@ def workers(count: int) -> Iterator[ThreadPoolExecutor]:
     except BaseException:
         pool.shutdown(wait=False, cancel_futures=True)
         children.cancel()
+        time.sleep(0.3)  # they clean up behind themselves
         raise
-    finally:
-        pool.shutdown()
+    pool.shutdown()

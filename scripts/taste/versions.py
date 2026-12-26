@@ -22,6 +22,7 @@ import tomllib
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from rushes import procs, settings
 from rushes.cache import file_lock
@@ -33,6 +34,7 @@ PARTS = ("src/rushes", "skills", "components", "pyproject.toml", "uv.lock")  # w
 SKIP = {"__pycache__", "node_modules", ".git"}
 RECIPE = 1  # raise it when what is kept of a result changes
 WHAT = ("storyboards", "thumbnails")
+SHOWABLE = {".jpg", ".jpeg", ".png", ".webp", ".mp4", ".webm", ".mov"}
 
 
 @dataclass(frozen=True)
@@ -76,7 +78,7 @@ def _copy(given: str, repo: Path, into: Path) -> str:
     if sha is None:
         raise SystemExit(
             f"{given!r} is neither a folder with the Rushes source nor a commit this repository has. "
-            "A branch from elsewhere has to be fetched first: git fetch origin NAME"
+            "A branch from elsewhere has to be fetched first: git fetch origin NAME:NAME"
         )
     got = subprocess.run(["git", "-C", str(repo), "ls-tree", "--name-only", sha, "--", *PARTS], capture_output=True, text=True)
     there = got.stdout.split()
@@ -202,11 +204,26 @@ def _command(what: str, version: Version, take: Path, run: Path, profile: str, o
     return [*head, "run", *tail, *(["--only", *steps] if "thumbnails" in steps else ["--to", "thumbnails"])]
 
 
+def _own_pictures(beats: Any, run: Path) -> list[Path]:
+    """Pictures and clips a version made itself for its storyboard, wherever a beat names them."""
+    if isinstance(beats, dict):
+        return [p for v in beats.values() for p in _own_pictures(v, run)]
+    if isinstance(beats, list):
+        return [p for v in beats for p in _own_pictures(v, run)]
+    if not isinstance(beats, str) or Path(beats).suffix.lower() not in SHOWABLE or len(beats) > 500:
+        return []
+    path = (run / beats).resolve()  # an absolute path stays what it is
+    return [path] if path.is_file() and path.is_relative_to(run.resolve()) else []
+
+
 def _kept_storyboard(run: Path, folder: Path) -> dict:
     doc = load(run / "work" / "storyboard" / "proposal.json")
     if not doc or not doc.get("beats"):
         return {}
     store(folder / "storyboard.json", doc)
+    for path in _own_pictures(doc["beats"], run):
+        (folder / "shown").mkdir(exist_ok=True)
+        shutil.copyfile(path, folder / "shown" / path.name)
     return {"files": ["storyboard.json"], "by": str((doc.get("made") or {}).get("by") or "rules")}
 
 
@@ -231,15 +248,22 @@ def _why(r: subprocess.CompletedProcess) -> str:
     return " ".join(str(said).split())[:240]
 
 
-def make(what: str, version: Version, take: Path, profile: str, options: list[str], work: Path, minutes: float) -> dict:
-    """``{ok, files, folder, seconds, by, error}`` of one version on one recording. Made once, then reused."""
+def make(
+    what: str, version: Version, take: Path, profile: str, options: list[str], work: Path, minutes: float, model: bool = False
+) -> dict:
+    """``{ok, files, folder, seconds, by, error, lost}`` of one version on one recording. Made once, then reused.
+
+    ``lost``: the version itself failed. A result that was not found, or one that took too long on this computer, says
+    nothing about taste. ``model``: a model is connected; what was made without it is not remembered, so that the next
+    start tries again."""
     given = [RECIPE, what, version.key, version.python, digest(take), profile, options]
     given.append(settings.path().read_text(encoding="utf-8") if settings.exists() else "")
     key = hashlib.sha256(json.dumps(given).encode()).hexdigest()[:20]
     folder = work / "made" / key
+    nothing = {"ok": False, "files": [], "folder": str(folder), "seconds": None, "by": None}
     with file_lock(folder.with_name(f"{key}.lock")):
         old = load(folder / "made.json")
-        if old and all((folder / f).is_file() for f in old["files"]):
+        if old and all((folder / f).is_file() for f in old["files"]) and not (model and old["by"] == "rules"):
             return {**old, "folder": str(folder)}
         shutil.rmtree(folder, ignore_errors=True)
         copy, run = folder / "work" / "recording", folder / "work" / "run"
@@ -253,13 +277,16 @@ def make(what: str, version: Version, take: Path, profile: str, options: list[st
         try:
             r = procs.run_group(cmd, timeout=minutes * 60, env=env, cwd=str(folder), encoding="utf-8", errors="replace")
         except subprocess.TimeoutExpired:
-            return {"ok": False, "files": [], "folder": str(folder), "error": f"it was not done after {minutes:g} minutes"}
+            return {**nothing, "lost": False, "error": f"it was not done after {minutes:g} minutes (--minutes)"}
         seconds = round(time.monotonic() - started, 1)
         kept = (_kept_storyboard if what == "storyboards" else _kept_thumbnails)(run, folder)
         if not kept:  # not remembered: the next start tries again
             (folder / "output.txt").write_text(f"{r.stdout}\n{r.stderr}", encoding="utf-8")
-            return {"ok": False, "files": [], "folder": str(folder), "seconds": seconds, "error": _why(r)}
-        doc = {"ok": True, "seconds": seconds, "error": None, **kept}
+            if r.returncode:
+                return {**nothing, "lost": True, "seconds": seconds, "error": _why(r)}
+            where = "work/storyboard/proposal.json" if what == "storyboards" else "out/thumbnails.json"
+            return {**nothing, "lost": False, "seconds": seconds, "error": f"it ended well, but its result is not in {where}"}
+        doc = {"ok": True, "seconds": seconds, "error": None, "lost": False, **kept}
         shutil.rmtree(folder / "work", ignore_errors=True)  # the edit itself is not needed any more
         store(folder / "made.json", doc)
         return {**doc, "folder": str(folder)}

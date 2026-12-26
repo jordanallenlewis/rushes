@@ -9,7 +9,7 @@ uv run python scripts/taste_bench.py thumbnails main ../my-other-folder
 ```
 
 First the version of today, then the one that should be better. Each may be a commit, a branch or a folder with the
-source. A branch from elsewhere has to be fetched first (`git fetch origin NAME`).
+source. A branch from elsewhere has to be fetched first (`git fetch origin NAME:NAME`).
 
 You get three things in the folder it names at the end:
 
@@ -26,14 +26,15 @@ You get three things in the folder it names at the end:
    they depend on are run, by each version's own account.
 3. **Fresh judges compare.** Three for every pair, each with another way of looking. A judge gets two things called P and Q
    and is never told that there are versions. Every question is new and remembers nothing. Each judge is asked twice, with
-   the places swapped; an opinion that changes with the order counts as a tie. The majority decides a recording.
+   the places swapped; an opinion that changes with the order counts as a tie. More than half of the judges decide a recording.
 4. **The judges are checked.** Between the real pairs are pairs whose answer is known: a result of today's version beside a
    deliberately spoiled copy. The spoiled one has to lose at least 8 times out of 10 and may never win. If the judges miss
    that, there is **no verdict**. They also get the same thing twice; that has to be a tie.
 5. **It is counted.** A recording counts once. The report gives the exact 90 % range of the share of decided recordings the
    new version wins. It is "clearly better" only when that whole range is above one half: 5 wins and no loss, 7 and 1, 9 and 2.
 
-A version that makes nothing for a recording loses it, and the report says why.
+A version that fails on a recording loses it, and the report says why. When a result only cannot be found or read, took too
+long, or was made without the model that the other side had, the recording is not counted.
 
 ## The judge
 
@@ -60,7 +61,7 @@ place, outside the repository). You can delete it at any time.
 
 ## Vote yourself
 
-Open `page.html` and choose left, right or same (or use the arrow keys). Which side is which version is not in the page. At
+Open `page.html` and choose left, right or same (or press the arrow keys and S). Which side is which version is not in the page. At
 the end it shows a short line with your votes:
 
 ```bash

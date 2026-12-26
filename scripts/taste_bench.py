@@ -21,7 +21,9 @@ import hashlib
 import json
 import os
 import secrets
+import shlex
 import signal
+import subprocess
 import sys
 import threading
 from collections.abc import Callable
@@ -50,11 +52,11 @@ def say(text: str) -> None:
 
 
 # --------------------------------------------------------------------------------------------------------------- pairs
-def real_pairs(what: str, made: list[dict], kept: Path) -> list[dict]:
+def real_pairs(what: str, made: list[dict], kept: Path, model: bool = False) -> list[dict]:
     """One pair per recording. ``settled``: there is nothing to look at, and why."""
     pairs = []
     for row in made:
-        rec, new, old = row["recording"], row["new"], row["old"]
+        rec = row["recording"]
         pair = {
             "id": rec.id,
             "kind": rec.kind,
@@ -66,14 +68,29 @@ def real_pairs(what: str, made: list[dict], kept: Path) -> list[dict]:
             "settled": None,
         }
         pair |= {f"made_{k}": {x: row[k].get(x) for x in ("ok", "seconds", "by", "error")} for k in ("new", "old")}
-        sides = {k: views.side(what, row[k], row["take"], kept) if row[k]["ok"] else None for k in ("new", "old")}
-        pair |= sides
-        if not new["ok"] and not old["ok"]:
-            pair |= {"settled": "neither version made anything", "outcome": None}
-        elif not new["ok"] or not old["ok"]:
-            lost = "new" if old["ok"] else "old"
-            pair |= {"settled": f"{{{lost}}} made nothing: {row[lost]['error']}", "outcome": "old" if old["ok"] else "new"}
-        elif sides["new"] and sides["old"] and views.same(sides["new"], sides["old"]):
+        broken = {k: (row[k]["error"], row[k]["lost"]) for k in ("new", "old") if not row[k]["ok"]}
+        sides: dict[str, views.Side] = {}
+        for k in ("new", "old"):
+            try:
+                pair[k] = None
+                if row[k]["ok"]:
+                    pair[k] = sides[k] = views.side(what, row[k], row["take"], kept)
+            except views.Unknown as e:
+                pair[k], broken[k] = None, (str(e), False)
+        by = {k: row[k]["by"] for k in ("new", "old")}
+        if len(broken) == 2:
+            pair |= {"settled": f"neither made something that can be shown: {broken['new'][0]}", "outcome": None}
+        elif broken:
+            ((k, (error, lost)),) = broken.items()
+            other = "old" if k == "new" else "new"
+            if lost:
+                pair |= {"settled": f"{{{k}}} made nothing: {error}", "outcome": other}
+            else:  # that is about this command or this computer, not about taste
+                pair |= {"settled": f"not counted, {{{k}}} could not be shown: {error}", "outcome": None}
+        elif what == "storyboards" and model and by["new"] != by["old"] and "rules" in by.values():
+            k = "new" if by["new"] == "rules" else "old"
+            pair |= {"settled": f"not counted, {{{k}}} was made without the model this time; start again", "outcome": None}
+        elif views.same(sides["new"], sides["old"]):
             pair |= {"settled": "both made exactly the same", "outcome": "same"}
         if pair["settled"]:
             pair["why"] = pair["settled"][:1].upper() + pair["settled"][1:] + "."
@@ -84,12 +101,12 @@ def real_pairs(what: str, made: list[dict], kept: Path) -> list[dict]:
 def known_pairs(what: str, pairs: list[dict]) -> list[dict]:
     """Pairs whose answer is known: something the version of today made beside a spoiled copy, and beside itself."""
     there = [(p, "old" if p["old"] else "new") for p in pairs if p["old"] or p["new"]]
-    ways, out = list(views.WORSE[what].items()), []
+    ways, out = views.WORSE[what], []
     for n in range(min(max(KNOWN_LEAST, len(there)), len(there) * len(ways))):
         pair, k = there[n % len(there)]
-        name, spoil = ways[(n % len(there) + n // len(there)) % len(ways)]  # never the same recording and way twice
+        name, spoiled = views.worse(what, pair[k], n % len(there) + n // len(there))  # another way for each recording
         out.append({"id": f"known-{n + 1}", "kind": pair["kind"], "about": pair["about"], "credit": pair["credit"], "told": "a known pair", "known": name,
-                    "expect": "new", "settled": None, "new": pair[k], "old": spoil(pair[k]), "from": pair["id"]})  # fmt: skip
+                    "expect": "new", "settled": None, "new": pair[k], "old": spoiled, "from": pair["id"]})  # fmt: skip
     for n, (pair, k) in enumerate(there[:TWICE]):
         out.append({"id": f"twice-{n + 1}", "kind": pair["kind"], "about": pair["about"], "credit": pair["credit"], "told": "a known pair", "from": pair["id"],
                     "known": "the same thing twice", "expect": "same", "settled": None, "new": pair[k], "old": pair[k]})  # fmt: skip
@@ -100,7 +117,7 @@ def check_of(pairs: list[dict]) -> dict:
     """How the judges did on the pairs whose answer is known, and whether they can be trusted."""
     worse = [p for p in pairs if p["expect"] == "new" and p.get("looks")]
     twice = [p for p in pairs if p["expect"] == "same" and p.get("looks")]
-    looks = [x for p in pairs if p.get("looks") for x in p["looks"]]
+    looks = [x for p in pairs if p.get("looks") and p["expect"] != "same" for x in p["looks"]]
     picked = [a["place"] for x in looks for a in x["answers"] if a["place"] != "same"]
     right, wrong = (sum(p["outcome"] == k for p in worse) for k in ("new", "old"))
     return {
@@ -189,7 +206,7 @@ def _plain(pair: dict) -> dict:
 
 
 # ----------------------------------------------------------------------------------------------------------------- run
-def make_all(args: argparse.Namespace, recs: list, both: dict, work: Path, notes: list[str]) -> list[dict]:
+def make_all(args: argparse.Namespace, recs: list, both: dict, work: Path, notes: list[str], model: bool) -> list[dict]:
     """What each version makes of each recording."""
 
     def fetch(rec: recordings.Recording) -> tuple | None:
@@ -208,7 +225,7 @@ def make_all(args: argparse.Namespace, recs: list, both: dict, work: Path, notes
         def make(job: tuple) -> None:
             rec, take, k = job
             options = [x for s in args.set for x in ("--set", s)] + (["--hardware", args.hardware] if args.hardware else [])
-            got = versions.make(args.what, both[k], take, rec.profile, options, work, args.minutes)
+            got = versions.make(args.what, both[k], take, rec.profile, options, work, args.minutes, model)
             done[rec.id, k] = got
             told = f"{got['seconds']:.0f} s, by {got['by']}" if got["ok"] else f"nothing: {got['error']}"
             say(f"made {len(done)} of {len(jobs)}: {rec.id}, {k} version ({told})")
@@ -225,27 +242,36 @@ def compare(args: argparse.Namespace) -> int:
     both = {"old": versions.freeze(args.old, work, say), "new": versions.freeze(args.new, work, say)}
     rules_only = profiles.load("talking-head", overrides=args.set).get("llm.provider") == "none"
     sets = [s for s in args.set if not (rules_only and s.startswith("llm."))]  # "made by rules" does not mean "not judged"
+    if any(j.split("=")[0].strip() == "provider" for j in args.judge):  # named for this, so the routing of Rushes steps back
+        sets.append("llm.routing=")
     prof = profiles.load("talking-head", overrides=[*sets, *(f"llm.{j}" for j in args.judge)])
+    maker = profiles.load("talking-head", overrides=args.set).section("llm")
+    model = bool(judging.services(maker)[0])
     choice = json.dumps([[r.id for r in recs], args.set, args.hardware, sorted(args.judge), args.judges, args.no_judge])
     name = f"{args.what}-{both['old'].key[:8]}-{both['new'].key[:8]}-{hashlib.sha256(choice.encode()).hexdigest()[:6]}"
     out = examples._safe_destination(args.out) if args.out else work / "runs" / name
     out.mkdir(parents=True, exist_ok=True)
     with file_lock(out / ".lock"):
-        return _compare(args, recs, own, both, prof.section("llm"), work, out)
+        return _compare(args, recs, own, both, prof.section("llm"), model, work, out)
 
 
-def _compare(args: argparse.Namespace, recs: list, own: bool, both: dict, cfg: dict, work: Path, out: Path) -> int:
+def _compare(args: argparse.Namespace, recs: list, own: bool, both: dict, cfg: dict, model: bool, work: Path, out: Path) -> int:
     notes: list[str] = []
     if both["old"].key == both["new"].key:
         notes.append("Both versions are the same code. Differences come from the model alone.")
-    made = make_all(args, recs, both, work, notes)
+    made = make_all(args, recs, both, work, notes, model)
     if not made:
         raise SystemExit("none of the recordings could be had, so there is nothing to compare")
     if len({r.kind for r in recs}) < recordings.KINDS_LEAST or len(made) < len(recs):
         notes.append(
             f"Only {len(made)} recordings of {len({m['recording'].kind for m in made})} kinds: a proof needs all five kinds."
         )
-    pairs = real_pairs(args.what, made, work / "stills")
+    pairs = real_pairs(args.what, made, work / "stills", model)
+    plain = [f"{m['recording'].id} ({k})" for m in made for k in ("old", "new") if model and m[k]["by"] == "rules"]
+    if plain:
+        notes.append(f"A model is connected, but these were made by the built-in rules alone: {', '.join(plain)}.")
+    if lost := [p["id"] for p in pairs if p["settled"] and p["outcome"] is None]:
+        notes.append(f"Not counted: {', '.join(lost)}. The table says why.")
     kept = recordings.load(out / "seed.json") or {"seed": secrets.randbelow(2**32)}  # the page stays the same when a run goes on
     recordings.store(out / "seed.json", kept)
     pairs += known_pairs(args.what, pairs)
@@ -262,8 +288,9 @@ def _compare(args: argparse.Namespace, recs: list, own: bool, both: dict, cfg: d
         except judging.Stopped as e:
             stopped = str(e)
 
-    count_line = f"{Path(sys.argv[0]).as_posix()} count {out} LINE"
-    key = page.write(args.what, pairs, kept["seed"], f"python {count_line}", out / "page.html")
+    quoted = subprocess.list2cmdline([str(out)]) if os.name == "nt" else shlex.quote(str(out))
+    count_line = f"uv run python scripts/taste_bench.py count {quoted} LINE"
+    key = page.write(args.what, pairs, kept["seed"], count_line, out / "page.html")
     recordings.store(out / "key.json", key)
     doc = {
         "schema": "rushes.taste-result/1", "what": args.what, "old": both["old"].name, "new": both["new"].name,
@@ -281,7 +308,7 @@ def _compare(args: argparse.Namespace, recs: list, own: bool, both: dict, cfg: d
         print(f"- {n}")
     print(f"\nReport: {out / 'report.md'}")
     if key["pairs"]:
-        print(f"Vote yourself: open {out / 'page.html'}\nThen: python {count_line}")
+        print(f"Vote yourself: open {out / 'page.html'}\nThen: {count_line}")
     return code
 
 
@@ -360,10 +387,17 @@ def _count_votes(lines: list[str], key: dict, doc: dict) -> dict:
 
 
 def count_votes(args: argparse.Namespace) -> int:
+    if not (args.run / "key.json").is_file():
+        raise SystemExit(f"{args.run} is not a folder this command wrote")
+    with file_lock(args.run / ".lock"):  # a comparison may be writing the same report
+        return _add_votes(args)
+
+
+def _add_votes(args: argparse.Namespace) -> int:
     doc, key = recordings.load(args.run / "result.json"), recordings.load(args.run / "key.json")
     if not doc or not key:
-        raise SystemExit(f"{args.run} is not a folder this command wrote")
-    lines = list(dict.fromkeys(v.strip().lower() for v in args.votes))
+        raise SystemExit(f"{args.run} has no finished comparison")
+    lines = [v.strip().lower() for v in args.votes]  # two people may well vote the same
     doc["votes"] = _count_votes(lines, key, doc)
     recordings.store(args.run / "votes.json", {"id": key["id"], "lines": lines})
     recordings.store(args.run / "result.json", doc)
@@ -445,4 +479,8 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    code = main()
+    if code == 130:  # a thread may still wait for another start of this command: nothing here is worth waiting for
+        sys.stdout.flush()
+        os._exit(code)
+    sys.exit(code)

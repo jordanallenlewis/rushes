@@ -102,7 +102,9 @@ def ready(rec: Recording, work: Path, tell: Callable[[str], None] = print) -> Pa
     if "made" in rec.raw:
         recipe = f"{rec.raw['made']} {made.VERSION}"
     else:
-        recipe = json.dumps([RECIPE, rec.raw["url"], rec.raw["sha256"], rec.raw["parts"], (DATA / rec.raw["words"]).read_text()])
+        recipe = json.dumps(
+            [RECIPE, rec.raw["url"], rec.raw["sha256"], rec.raw["parts"], (DATA / rec.raw["words"]).read_text(encoding="utf-8")]
+        )
     root = work / "recordings"
     folder = root / f"{rec.id}-{hashlib.sha256(recipe.encode()).hexdigest()[:10]}"
     with file_lock(root / f"{folder.name}.lock"):

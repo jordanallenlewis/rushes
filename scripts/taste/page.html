@@ -134,7 +134,7 @@ function end() {
 }
 addEventListener("keydown", e => {
   if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
-  const c = { ArrowLeft: "l", ArrowRight: "r", ArrowDown: "s" }[e.key];
+  const c = { ArrowLeft: "l", ArrowRight: "r", s: "s" }[e.key];
   if (c && at < D.pairs.length) { e.preventDefault(); vote(c) }
   if (e.key === "Enter" && at < D.pairs.length && votes[at] !== "-" && document.activeElement.tagName !== "BUTTON") go(at + 1);
 });
