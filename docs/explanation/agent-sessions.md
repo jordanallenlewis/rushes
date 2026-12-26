@@ -38,7 +38,7 @@ JSON envelope, unless the privacy check below withholds it. There is no tool log
 | `rushes_feedback_apply` | `rushes feedback apply <take> ... --json` |
 | `rushes_export` | `rushes run <take> --only render ... --json` |
 | `rushes_projects`, `rushes_project` | `rushes project overview\|show\|new\|example\|add\|rename\|delete\|trash\|restore\|hide\|unhide ... --json` |
-| `rushes_storyboard`, `_make`, `_edit`, `_approve` | `rushes storyboard view <take> --json`, `rushes storyboard make <take> [--ask] [--sketch] --json` (`--ask` unless `hands_on` is false), `rushes storyboard edit <take> --do JSON --json`, `rushes storyboard approve <take> --seen VERSION --json` or `rushes storyboard withdraw <take> --json` |
+| `rushes_storyboard`, `_make`, `_edit`, `_page`, `_approve` | `rushes storyboard view <take> --json`, `rushes storyboard make <take> [--ask] [--sketch] --json` (`--ask` unless `hands_on` is false), `rushes storyboard edit <take> --do JSON --json`, `rushes storyboard page <take> ... --json`, `rushes storyboard approve <take> --seen VERSION --json` or `rushes storyboard withdraw <take> --json` |
 | `rushes_signoff` | `rushes signoff status\|cut\|look\|package <take> ... --json` |
 | `rushes_edits`, `rushes_versions` | `rushes edits ... --json`, `rushes version list\|compare\|revert ... --json` |
 | `rushes_say`, `rushes_feedback` | `rushes thread say\|show ... --json`, `rushes feedback save\|show ... --json` |

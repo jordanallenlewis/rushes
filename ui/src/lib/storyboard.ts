@@ -58,10 +58,26 @@ export interface BoardAnswer {
   approval?: Approval;
   strategy?: Strategy;
   /** Every file that can be laid over a part, and the pictures to take or to leave (src/rushes/storyboard/offers.py). */
-  pictures?: PictureFile[]; offers?: Offer[];
+  pictures?: PictureFile[]; offers?: Offer[]; pages?: PagesAnswer;
   /** How the large words look; absent: the profile has none. `making`: their places are being worked out. */
   type?: TypeStyle;
 }
+/** Web pages (src/rushes/pages.py): where one could be shown, whether an address can be opened here, and those that show. */
+export interface PageOffer { id: string; address: string; name: string; part: string; word: string; t: number; why: string; heard: boolean; seconds: number }
+export interface PageLine { text: string; box: number[]; area: number[] }
+export interface WebPage {
+  /** `sent`: what the page sent; the same page opened again may have other lines. */
+  id: string; sent?: string; kind: 'page' | 'screenshot'; address: string; title: string; day: string; look: 'dark' | 'light';
+  width: number; height: number; lines: PageLine[]; notices: number; missing: number;
+  /** A cookie notice may still be in the picture; the page went on below what is kept; what became of an address that was refused. */
+  notice_left?: boolean; cut_off?: boolean; note?: string;
+  /** The largest part of the video's shape, how close one can go, and the part that is shown at first. */
+  frame: [number, number]; zoom: number; area: number[];
+  /** The video, in pixels. */
+  size: [number, number];
+}
+export interface PageShot { file: string; address: string; title: string; day: string; look: 'dark' | 'light'; kind: 'page' | 'screenshot'; from: { id: string; area: number[]; line: number | null; sent?: string }; sharp: boolean }
+export interface PagesAnswer { offers: PageOffer[]; can: { ok: boolean; why: string; fix: string }; shots: Record<string, PageShot> }
 export interface PictureFile { file: string; kind: 'clip' | 'still'; seconds: number; of: string }
 export interface Offer {
   id: string; of: 'style' | 'folder'; file: string; kind: 'clip' | 'still';
@@ -356,7 +372,9 @@ export function place(parts: Part[], id: string, to: number): Record<string, num
 
 // ---- words ----
 
-const clip = (text: string, most: number) => (text.length <= most ? text : `${text.slice(0, most).replace(/\s+\S*$/, '')}…`);
+/** At most `most` characters of a text, as the server counts them: an emoji stays whole or goes. */
+export const upTo = (text: string, most: number): string => (text.length > most ? [...text].slice(0, most).join('') : text);
+const clip = (text: string, most: number) => (text.length <= most ? text : `${upTo(text, most).replace(/\s+\S*$/, '')}…`);
 export const clock = (t: number) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
 export const seconds = (s: number) => `${s < 10 ? s.toFixed(1) : Math.round(s)} s`;
 
@@ -445,6 +463,11 @@ export function pictured(doc: BoardDoc, entries: Entries): BoardDoc {
   };
   return { ...doc, beats: doc.beats.map(part), left_out: doc.left_out.map(part) };
 }
+/** The offers nobody has answered yet: one that was taken or left goes at once, before the server has made its list again. */
+export function openOffers(offers: Offer[], entries: Entries): Offer[] {
+  const set = (c: Change) => 'to' in c && JSON.stringify(entries[c.entry]) === JSON.stringify(c.to);
+  return offers.filter((o) => !Object.hasOwn(entries, `offers/${o.id}`) && !(o.set.length && o.set.every(set)));
+}
 /** A picture as an edit holds it. */
 function bare({ kind, file, from, hold, start, shows, why }: Seen): Seen {
   return { kind, file, from: from ?? 0, hold: hold ?? 6, ...(start && { start }), ...(shows && { shows }), ...(why && { why }) };
@@ -483,6 +506,45 @@ export function swapPicture(b: Beat, p: Part, i: number, f: PictureFile): Seen[]
   const all = laidOver(b, p), { seen } = all[i];
   const hold = Math.max(PICTURE_MIN_S, all[i].end - all[i].at);
   return put(all, i, { kind: f.kind, file: f.file, from: 0, hold: r3(f.kind === 'still' ? hold : Math.min(hold, f.seconds || hold)), ...(seen.start && { start: seen.start }) });
+}
+/** New pages need a second. A page being changed can always keep its exact start. */
+export function wordsToStart(b: Beat, p: Part, said: Said | undefined, old?: Seen | null): { word: string; t: number }[] {
+  const words = (said?.words ?? []).filter((w) => w[1] >= p.t0 - EPS && w[1] < p.t1 - EPS && !b.heard.trims.some(([x, y]) => (w[1] + w[2]) / 2 >= x && (w[1] + w[2]) / 2 <= y));
+  const rows = words.map(([w, t]) => ({ word: w.replace(/[.,;:!?]+$/, ''), t }));
+  const first = { word: '', t: p.t0 };
+  const choices = (rows.length ? rows : [first]).filter((x) => p.s - inPart(p, x.t) >= 1);
+  const current = old?.start ?? first;
+  if (old && !choices.some((x) => x.t === current.t)) choices.push(current);
+  return choices.sort((a, b) => a.t - b.t);
+}
+/** What a page is called in the storyboard (`shows` in src/rushes/storyboard/pages.py). */
+export function pageShows(s: Pick<PageShot, 'title' | 'address' | 'day'>): string {
+  let host = 'your screenshot';
+  try { host = new URL(s.address).hostname.replace(/^www\./, ''); } catch { /* a screenshot without an address */ }
+  return `The page “${upTo(s.title, 80)}” (${host}, ${s.day})`;
+}
+/** Reframing changes only the chosen picture. A new page replaces the picture on its word. */
+export function pageAt(b: Beat, p: Part, s: PageShot, on: { word: string; t: number }, i: number | null = null, most = 6): Seen[] | null {
+  const at = inPart(p, on.t), all = laidOver(b, p);
+  if (i !== null) {
+    const old = all[i]?.seen;
+    if (!old) return null;
+    const changed = { ...old, file: s.file, shows: pageShows(s) };
+    if (on.t === (old.start?.t ?? p.t0)) return put(all, i, changed);
+    if (all.some((x, k) => k !== i && Math.abs(x.at - at) < PICTURE_MIN_S) || p.s - at < PICTURE_MIN_S) return null;
+    return put(all, i, { ...changed, start: on });
+  }
+  const rest = all.filter((x) => Math.abs(x.at - at) > 0.02);
+  const next = Math.min(p.s, ...rest.filter((x) => x.at > at).map((x) => x.at));
+  if (next - at < 1) return null;
+  const hold = r3(Math.min(next - at, most));
+  return [...rest.map((x) => x.seen), { kind: 'still', file: s.file, from: 0, hold, start: on, shows: pageShows(s) }];
+}
+/** A part of a page moved and sized the way the server does it (`area_of` in src/rushes/pages.py). */
+export function fitArea(page: WebPage, cx: number, cy: number, w: number): number[] {
+  const [fw, fh] = page.frame, wide = Math.min(fw, Math.max(fw / page.zoom, w)), h = wide * fh / fw;
+  const inside = (v: number, size: number, all: number) => Math.min(Math.max(0, v), Math.max(0, all - size));
+  return [inside(cx - wide / 2, wide, page.width), inside(cy - h / 2, h, page.height), wide, h];
 }
 /** The pictures with one more, on the first word from which there is a second to show it; null when the part is full. */
 export function addPicture(b: Beat, p: Part, said: Said | undefined, f: PictureFile, most = 6): Seen[] | null {

@@ -9,6 +9,7 @@ Invariants:
 - An edit is accepted while a run holds the take and its edits.json. Test: tests/test_serve_storyboard.py::test_an_edit_during_a_run_is_accepted
 - Every version of the proposal a page was given is kept, so an edit always finds the parts it was made on. Test: tests/test_serve_storyboard.py::test_a_better_version_never_moves_what_was_edited
 - Only files of a light copy folder are served, opened without following a link. Test: tests/test_serve_storyboard.py::test_only_light_copies_are_served
+- Page previews show only the chosen area. Test: tests/test_storyboard_pages.py::test_the_storyboard_preview_shows_only_the_chosen_area
 """
 
 from __future__ import annotations
@@ -29,12 +30,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .. import edit_log, hearing, origin, procs
+from .. import edit_log, hearing, origin, pages, procs
 from ..cache import atomic_write, read_text_shared, rush_hashes
 from ..contract import RushesError
-from ..decision_id import rev_of
+from ..decision_id import digest, rev_of
 from ..scenes.numbers import T
 from ..storyboard import approve, drawn, edits, films, large_type, numbers, offers, read, strategy
+from ..storyboard import pages as named
 from ..util import jsonable, log, now
 from . import guard
 
@@ -46,6 +48,7 @@ KEEP_BOARDS = 40
 LIBRARY_MOST = 60  # clips of the style's folder
 OPS_MOST = 20
 SAY_MOST = 200
+SHOT = ("address", "day", "title", "look", "kind", "width", "height", "area", "line", "from", "sharp")
 NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 
@@ -128,8 +131,8 @@ class Boards:
         rushes = take / "_rushes"
         keys = {}
         if found and (rushes / read.LOOK_DIR).is_dir():
-            for p, digest in zip(found, rush_hashes(found, rushes / "hashes.json")):
-                keys[p.name] = f"{digest[:20]}-r{read.RECIPE}"
+            for p, file_hash in zip(found, rush_hashes(found, rushes / "hashes.json")):
+                keys[p.name] = f"{file_hash[:20]}-r{read.RECIPE}"
         out = {}
         for name, key in {**self._library.get((str(take), prof), {}), **keys}.items():
             folder = rushes / read.LOOK_DIR / key
@@ -182,7 +185,7 @@ class Boards:
             ctx = Ctx(take=take, outdir=run / "work" / "storyboard", profile=prof)
             for p in library_videos(ctx)[:LIBRARY_MOST]:
                 out.setdefault(p.name, (p, "the style"))
-        return out
+        return {n: (take / pages.FOLDER / n, "a page") for n in pages.shots(take)} | out
 
     def pictures(self, take: Path, run: Path, prof: Any, files: dict[str, dict]) -> list[dict]:
         """Every picture there is, whether somebody looked at it yet or not: ``{file, kind, seconds, of}``."""
@@ -231,11 +234,29 @@ class Boards:
         rushes = take / "_rushes"
         for p in todo:
             try:
-                row = read.look_at_file(p, take, rushes / "hashes.json", rushes / read.LOOK_DIR)
+                if p.parent == take / pages.FOLDER:
+                    shot = pages.shot_of(p)
+                    if not shot:
+                        continue
+                    left, top, right, bottom = pages.crop_box(shot["area"], shot["width"], shot["height"])
+                    key = f"{digest([_ident(p), shot['area']])[:20]}-r{read.RECIPE}"
+                    folder = rushes / read.LOOK_DIR / key
+                    row = {
+                        "name": p.name,
+                        "kind": "still",
+                        "duration": 0.0,
+                        "dir": str(folder),
+                        "width": right - left,
+                        "height": bottom - top,
+                        "page": True,
+                    }
+                    read._store(folder / "file.json", row)
+                else:
+                    row = read.look_at_file(p, take, rushes / "hashes.json", rushes / read.LOOK_DIR)
                 if row["kind"] == "video":
                     read.light_copy(row, read.pieces_of(row)[0], 2)  # a clip plays its first half minute at most
-                    if p.parent != take:
-                        self._library.setdefault(spot, {})[p.name] = Path(row["dir"]).name
+                if p.parent != take and row["kind"] in ("video", "still"):
+                    self._library.setdefault(spot, {})[p.name] = Path(row["dir"]).name
             except Exception as e:  # noqa: BLE001 - the page shows the still and says that the picture is on its way
                 log(f"storyboard: {p.name} could not be prepared ({type(e).__name__}: {e})")
         self._busy.discard(spot)
@@ -312,6 +333,11 @@ def view(
         "files": files,
         "pictures": have,
         "offers": offered,
+        "pages": {
+            "offers": named.suggest(doc, entries, said, p, take),
+            "can": pages.reachable(),
+            "shots": {n: {k: x[k] for k in SHOT} for n, x in pages.shots(take).items() if n in laid},
+        },
         "log": history,
         "approval": approve.state(run, doc, entries, said),
         "strategy": strategy.view(doc, said, history, p),
@@ -493,6 +519,52 @@ def _operation(x: Any) -> dict:
     }
 
 
+# ------------------------------------------------------------------------------------------------------ a page to show
+def open_page(take: Path, prof: str, dirs: list[str], body: dict) -> dict:
+    """The page at an address the person gave, as it can be looked at and chosen from (``rushes.pages.look``); ``page``:
+    one that was opened before, by its id."""
+    if isinstance(body.get("page"), str) and set(body) <= {"page", "profile"}:
+        return _open(pages.need(take, body["page"]), _size(prof, dirs))
+    address, look = body.get("address"), body.get("look", "dark")
+    if not isinstance(address, str) or set(body) - {"address", "look", "fresh", "profile"} or look not in pages.LOOKS:
+        raise RushesError("usage", "This is not the address of a web page.", fix="Paste it as the browser shows it.")
+    size = _size(prof, dirs)
+    return _open(pages.look(take, address[:4000], look=look, size=size, fresh=body.get("fresh") is True), size)
+
+
+def own_page(take: Path, prof: str, dirs: list[str], picture: bytes, address: str, look: str) -> dict:
+    size = _size(prof, dirs)
+    return _open(pages.own(take, picture, address=address[:4000], look=look if look in pages.LOOKS else "dark"), size)
+
+
+def cut_page(take: Path, prof: str, dirs: list[str], body: dict) -> dict:
+    """The picture of the chosen part, for ``beats/<id>/seen``: ``{file, kind, seconds, of, address, day, ...}``."""
+    key, area, line = body.get("page"), body.get("area"), body.get("line")
+    fine = isinstance(key, str) and (area is None or isinstance(area, list)) and (line is None or type(line) is int)
+    if not fine or set(body) - {"page", "area", "line", "profile"}:
+        raise RushesError("usage", "This is no part of a page.", fix="Open the page again and choose a part.")
+    got = pages.take_shot(take, str(key), _size(prof, dirs), area=area, line=line)
+    return {"file": got["file"], "kind": "still", "seconds": 0.0, "of": "a page", **{k: got[k] for k in SHOT}}
+
+
+def _size(prof: str, dirs: list[str]) -> tuple[int, int]:
+    p = _profile(prof, dirs)
+    return named.size_of(p) if p is not None else (1920, 1080)
+
+
+def _open(doc: dict, size: tuple[int, int]) -> dict:
+    """What the page needs to draw the choice: with every line the part around it, so that both choose the same."""
+    lines = [{**x, "area": pages.area_of(doc, size, line=k)} for k, x in enumerate(doc["lines"])]
+    return {
+        **doc,
+        "lines": lines,
+        "frame": list(pages.frame_of(doc, size)),
+        "size": list(size),
+        "zoom": pages.MOST_ZOOM,
+        "area": pages.area_of(doc, size),
+    }
+
+
 # --------------------------------------------------------------------------------------------------------------- media
 def still(take: Path, key: str, at: float) -> bytes:
     """A small JPEG of a recording at ``at`` seconds, from its light copy (or the picture file itself), kept beside it."""
@@ -507,8 +579,15 @@ def still(take: Path, key: str, at: float) -> bytes:
     with os.fdopen(guard.open_beneath(take, f"{rel}/file.json"), "rb") as f:  # Refused: no such folder, or a link
         row = json.loads(f.read(1 << 20))
     guard.confine(take, rel)
+    crop = ""
     if row["kind"] == "still":
-        src = next((p for p in read.material(take) if p.name == row["name"]), None)
+        src = None if row.get("page") else next((p for p in read.material(take) if p.name == row["name"]), None)
+        if src is None:
+            src = pages.file_of(take, row["name"])
+            if src is None or not (shot := pages.shot_of(src)):
+                raise guard.Refused(key)
+            x, y, right, bottom = pages.crop_box(shot["area"], shot["width"], shot["height"])
+            crop = f"crop={right - x}:{bottom - y}:{x}:{y}:exact=1,"
         if src is None or src.is_symlink():
             raise guard.Refused(key)
         cmd = ["-i", str(src)]
@@ -518,7 +597,7 @@ def still(take: Path, key: str, at: float) -> bytes:
         cmd = ["-ss", f"{at - n * read.PIECE_S:.3f}", "-i", str(take / rel / "light" / f"{n:03d}.mp4")]
     dst.parent.mkdir(exist_ok=True)
     with atomic_write(dst) as tmp:
-        scale = f"scale={STILL_WIDTH}:{STILL_WIDTH}:force_original_aspect_ratio=decrease"
+        scale = f"{crop}scale={STILL_WIDTH}:{STILL_WIDTH}:force_original_aspect_ratio=decrease"
         full = ["ffmpeg", "-v", "error", "-nostdin", "-y", *cmd, "-frames:v", "1", "-vf", scale, "-f", "mjpeg", str(tmp)]
         done = subprocess.run(full, capture_output=True, check=False, timeout=30)
         if done.returncode or not tmp.stat().st_size:

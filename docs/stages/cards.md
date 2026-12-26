@@ -83,3 +83,11 @@ is skipped instead of drawing a misleading highlight.
 Rejecting a card writes a `{url, t, hide}` veto while preserving its source mapping. The stage writes `work/cards.json`,
 local captures and alpha clips under `work/cards/`, daily network captures in the user cache, and registrations in
 `work/overlays/cards.json`. The edits, feedback, and review-pack flow is the same for local and network cards.
+
+## Pages in the storyboard
+
+[Show a page](../how-to/gui.md#show-the-page-you-talk-about) opens an address with the same capture and the same limits
+(`rushes.pages`). It differs in this: the page may be dark or light, a cookie notice is hidden (nothing is pressed; a box goes only when every sentence, link and button in it reads like a part of the notice, else it stays and `notice_left` says so), and a
+picture or style sheet that is refused is left out instead of refusing the page. What the page sent is kept in
+`_rushes/.pages/`, and the part you choose is drawn from it again without the network, sharp at the video's size. The `broll` step
+shows it as a full picture.

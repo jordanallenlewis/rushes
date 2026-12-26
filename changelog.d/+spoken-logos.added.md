@@ -1,0 +1,1 @@
+`graphics.logos` shows your logo beside the speaker at the first mention of its name or an alias with room for it. Rushes uses capital letters to tell a name like “Lantern” from an ordinary word. Supply your own logos and a note for each file saying why you may show it.

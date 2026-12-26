@@ -2,8 +2,9 @@
   // The pictures over one part: each can be changed, moved, shown longer or removed on its own. Below them the pictures
   // Rushes offers, from the style or new in the footage folder. Nothing changes until one is taken.
   import type { BoardSession } from '../lib/boardSession.svelte';
-  import { addPicture, fileName, holdPicture, laidOver, lay, nameOf, seconds, startPicture, swapPicture, type Offer, type PictureFile, type Seen } from '../lib/storyboard';
+  import { addPicture, fileName, holdPicture, laidOver, lay, nameOf, seconds, startPicture, swapPicture, wordsToStart, type Offer, type PageOffer, type PictureFile, type Seen } from '../lib/storyboard';
   import Icon from './Icon.svelte';
+  import PagePicker from './PagePicker.svelte';
 
   let { b, id }: { b: BoardSession; id: string } = $props();
   const beat = $derived(b.beats.get(id)!);
@@ -13,12 +14,16 @@
   const rows = $derived(laidOver(beat, part));
   const mine = $derived(b.offers.filter((o) => o.part === id));
   const loose = $derived(b.offers.filter((o) => o.part === null));
+  const pages = $derived(b.answer!.pages);
+  const named = $derived((pages?.offers ?? []).filter((o) => o.part === id && !Object.hasOwn(b.entries, `offers/${o.id}`)));
+  /** The page being chosen: a new one, one that was offered, or the picture whose part is changed. */
+  let paging = $state.raw<{ offer?: PageOffer; row?: number } | null>(null);
   const own = $derived(Object.hasOwn(b.entries, `beats/${id}/seen`));
   let open = $state<number | null>(null);
   /** Which picture is being chosen: the number of one that is replaced, or a new one. */
   let choosing = $state<number | 'new' | null>(null);
   const shown = $derived(id); // the same part after a change is no other part: what is open stays open
-  $effect(() => { void shown; open = choosing = null; });
+  $effect(() => { void shown; open = choosing = paging = null; });
 
   const called = (file?: string) => `“${fileName(file ?? '')}”`;
   const still = (file: string, from = 0) => {
@@ -102,6 +107,7 @@
           <div class="line"><span></span>
             <button class="btn" aria-expanded={choosing === k} disabled={!files.length} onclick={() => (choosing = choosing === k ? null : k)}>Change picture</button>
             <button class="btn" onclick={() => remove(k)}>Remove</button></div>
+          {#if pages?.shots[seen.file ?? '']}<div class="line one-wide"><span></span><button class="btn" onclick={() => (paging = { row: k })}>Change the part of the page</button></div>{/if}
           {#if choosing === k}{@render chooser()}{/if}
         </div>
       {/if}
@@ -109,14 +115,31 @@
   {/each}
   {@render offers('From your style', mine.filter((o) => o.of === 'style'))}
   {@render offers('New in your footage', [...mine.filter((o) => o.of === 'folder'), ...loose])}
-  {#if spare || own}
+  {#if named.length}
+    <section class="offers" aria-label="Pages you name">
+      <h3>Pages you name</h3>
+      {#each named as o (o.id)}
+        <div class="offer">
+          <span class="thumb"><Icon name="globe" /></span>
+          <div class="text"><b title={o.address}>{o.name}</b><small>When “{o.word}” is said: {o.why}</small></div>
+          <div class="do">
+            <button class="btn sm" aria-label="Look at {o.name}" disabled={!b.settled} onclick={() => (paging = { offer: o })}>Look at it</button>
+            <button class="btn sm ghost" aria-label="Leave out {o.name}" disabled={!b.settled} onclick={() => b.edit(`Left the page “${o.name}” out`, { [`offers/${o.id}`]: { left: true } })}>Leave it out</button>
+          </div>
+        </div>
+      {/each}
+    </section>
+  {/if}
+  {#if spare || own || pages}
     <div class="end">
+      {#if pages && wordsToStart(beat, part, said).length}<button class="btn sm ghost" onclick={() => (paging = {})}><Icon name="globe" size={14} />Show a page</button>{/if}
       {#if spare}<button class="btn sm ghost" aria-expanded={choosing === 'new'} onclick={() => { choosing = choosing === 'new' ? null : 'new'; open = null; }}><Icon name="plus" size={14} />Add a picture</button>{/if}
       {#if own}<button class="btn sm ghost" onclick={() => b.edit(`First pictures again on “${nameOf(beat)}”`, { [`beats/${id}/seen`]: undefined })}>As first proposed</button>{/if}
     </div>
     {#if choosing === 'new'}{@render chooser()}{/if}
   {/if}
 </div>
+{#if paging && pages}<PagePicker {b} {id} offer={paging.offer} row={paging.row} onclose={() => (paging = null)} />{/if}
 
 <style>
   .pictures { display: flex; flex-direction: column; gap: var(--s-2); font-size: var(--fs-md); line-height: var(--lh-md); font-weight: var(--fw-md); }
@@ -131,6 +154,7 @@
   small { color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); }
   .edit { display: flex; flex-direction: column; gap: var(--s-2); padding: var(--s-2) 0 var(--s-5); }
   .line { display: grid; grid-template-columns: 56px 1fr 1fr; align-items: center; gap: var(--s-2); min-height: var(--h-md); }
+  .line.one-wide { grid-template-columns: 56px 1fr; }
   .line span { color: var(--c-muted); }
   .choose button { padding-inline: 0; }
   .choose { display: flex; flex-direction: column; max-height: 260px; margin: 0; padding: 0; overflow-y: auto; list-style: none; }

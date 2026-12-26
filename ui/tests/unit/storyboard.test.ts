@@ -243,3 +243,83 @@ describe('the pictures of a part', () => {
     expect(sb.pictured(sb.pictured(board, sb.lay(id, three)), sb.lay(id, [])).beats[0].seen).toEqual(board.beats[0].seen);
   });
 });
+
+it('cuts a name and a title by whole characters', () => {
+  const b = { title: '', heard: { text: 'a'.repeat(33) + '😀 and more words' }, at: { file: 'x.mov', t0: 0 } } as unknown as sb.Beat;
+  expect(sb.nameOf(b)).toBe('a'.repeat(33) + '😀…');
+  expect(sb.upTo('😀😀😀', 2)).toBe('😀😀');
+});
+it('lists an offer until it is taken or left', () => {
+  const to = { seen: { kind: 'clip', file: 'x.mp4', from: 0, hold: 1 } };
+  const offer = (id: string, set: unknown[]) => ({ id, set }) as unknown as sb.Offer;
+  const rows = [offer('a', [{ entry: 'beats/x/seen', to }]), offer('b', [])];
+  const left = (entries: Record<string, unknown>) => sb.openOffers(rows, entries).map((o) => o.id);
+  expect(left({})).toEqual(['a', 'b']);
+  expect(left({ 'offers/b': { left: true } })).toEqual(['a']);
+  expect(left({ 'beats/x/seen': structuredClone(to) })).toEqual(['b']);
+  expect(left({ 'beats/x/seen': { seen: { kind: 'filmed' } } })).toEqual(['a', 'b']);
+});
+
+describe('a page on a part', () => {
+  const id = data.board.beats[0].id;
+  const base = data.board.beats[0];
+  const b = { ...base, seen: { kind: 'speaker' as const } } as sb.Beat;
+  const p = sb.resolve(data.board as sb.BoardDoc, data.words, {}).parts.find((x) => x.id === id)!;
+  const shot: sb.PageShot = { file: 'page-a.png', address: 'https://www.example.org/x', title: 'Tides', day: '2026-01-01', look: 'dark', kind: 'page', from: { id: 'a', area: [], line: 1 }, sharp: true };
+  const words = sb.wordsToStart(b, p, data.words[id]);
+  it('starts on the chosen word and says what it is', () => {
+    const [one] = sb.pageAt(b, p, shot, words[1])!;
+    expect(one).toMatchObject({ kind: 'still', file: 'page-a.png', start: words[1], shows: 'The page “Tides” (example.org, 2026-01-01)' });
+    expect(sb.pageShows({ ...shot, address: '' })).toContain('your screenshot');
+    // as the server cuts it (`shows` in src/rushes/storyboard/pages.py): an emoji stays whole or goes
+    const long = 'a'.repeat(79) + '😀' + 'b';
+    expect(sb.pageShows({ ...shot, title: long })).toBe(`The page “${'a'.repeat(79)}😀” (example.org, 2026-01-01)`);
+  });
+  it('takes the place of the picture on that word, or of the one that is changed', () => {
+    const first = { ...b, seen: { ...sb.pageAt(b, p, shot, words[0])![0], hold: 1.2, otherwise: { kind: 'speaker' as const } } } as sb.Beat;
+    expect(sb.pageAt(first, p, { ...shot, file: 'page-b.png' }, words[0])!.map((s) => s.file)).toEqual(['page-b.png']);
+    const moved = sb.pageAt(first, p, { ...shot, file: 'page-b.png' }, words[2], 0)!;
+    expect(moved.map((s) => [s.file, s.hold])).toEqual([['page-b.png', 1.2]]);
+  });
+  it('is not offered on a word that has no second left', () => {
+    expect(words.every((w) => p.s - sb.inPart(p, w.t) >= 1)).toBe(true);
+    expect(sb.pageAt(b, p, shot, { word: 'x', t: p.t1 - 0.3 })).toBeNull();
+  });
+  it('keeps both pictures after moving them later and reframing the last half second', () => {
+    const part: sb.Part = { ...p, t0: 0, t1: 8, s: 8, spans: [[0, 8]] };
+    const said: sb.Said = { before: null, after: null, words: Array.from({ length: 16 }, (_, k) => [String(k), k / 2, k / 2 + 0.3]) };
+    const first: sb.Seen = { kind: 'still', file: 'photo.png', hold: 0.5, start: { word: '13', t: 6.5 } };
+    const page: sb.Seen = { ...first, file: shot.file, start: { word: '14', t: 7 } };
+    const laid = (rows: sb.Seen[]) => sb.pictured(board, sb.lay(id, rows)).beats[0];
+    let beat = { ...laid([first, page]), at: { ...b.at, t0: 0, t1: 8 }, heard: { text: '', trims: [] } } as sb.Beat;
+    for (const i of [1, 0]) beat = { ...beat, seen: laid(sb.startPicture(beat, part, said, i, 1)!).seen };
+    const old = sb.laidOver(beat, part)[1].seen;
+    expect(old.start?.t).toBe(7.5);
+    const choices = sb.wordsToStart(beat, part, said, old);
+    expect(choices).toContainEqual(old.start);
+    const saved = sb.pageAt(beat, part, { ...shot, file: 'new.png' }, old.start!, 1)!;
+    expect(sb.laidOver(laid(saved), part).map((x) => [x.seen.file, x.at, x.end])).toEqual([
+      ['photo.png', 7, 7.5], ['new.png', 7.5, 8],
+    ]);
+  });
+  it('refuses to move a page onto another picture or replace a missing row', () => {
+    const beat: sb.Beat = { ...b, seen: { kind: 'still', file: 'photo.png', start: words[0], more: [{ kind: 'still', file: shot.file, start: words[2] }] } };
+    expect(sb.pageAt(beat, p, shot, words[0], 1)).toBeNull();
+    expect(sb.pageAt(beat, p, shot, words[1], 2)).toBeNull();
+  });
+  it('keeps the exact start and length even without a matching word', () => {
+    for (let k = 0; k < 20; k++) {
+      const start = k ? { word: 'then', t: p.t0 + k / 19 } : undefined;
+      const old: sb.Seen = { kind: 'still', file: shot.file, start, hold: 0.5 + k / 20 };
+      const beat = { ...b, seen: old };
+      const on = sb.wordsToStart(beat, p, undefined, old).find((w) => w.t === (start?.t ?? p.t0))!;
+      const [changed] = sb.pageAt(beat, p, shot, on, 0)!;
+      expect([changed.start, changed.hold]).toEqual([start, old.hold]);
+    }
+  });
+  it('moves a part as the server does (tests/test_pages.py has the same numbers)', () => {
+    const page = { width: 1280, height: 5000, frame: [1280, 720], zoom: 2.5 } as sb.WebPage;
+    expect(sb.fitArea(page, 1205, 4905, 10)).toEqual([768, 4712, 512, 288]);
+    expect(sb.fitArea(page, 2450, 0, 5000)).toEqual([0, 0, 1280, 720]);
+  });
+});

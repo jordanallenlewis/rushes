@@ -229,6 +229,35 @@ in it yet. It takes you to the part where each belongs: **Show it** or **Leave i
 is offered too, on the part that says its name, or on any part you choose. Nothing changes until you decide, and an approved
 storyboard stays as it is until you approve the change. If you render without them, Review names the pictures of your
 style that were left out.
+
+## Show the page you talk about
+
+When you name a website, a document or a post, show the real thing. On **Storyboard**, choose the part and **Show a page**.
+
+1. Paste the address. Rushes opens the page once, without signing in, and shows its picture. Choose **Dark** or **Light**.
+2. Click the line you talk about: it is marked, and the part around it is what the video goes to. Drag the frame, or use
+   **Closer** and **Wider**, to choose the part yourself. With the keyboard, type words of the line to find it.
+3. Choose the words it lands on, then **Show it**.
+
+The preview and the video show the whole area you chose. As the video moves closer, the area stays centred in the
+space clear of the captions. The page's background colour fills any gaps. **Change the part of the page** keeps the
+same start and length unless you choose a different word.
+**Remove** and Undo work as for every picture. The picture, its address and the day are kept in the project's folder `pages`.
+
+**Pages you name** suggests a page where you say a name whose address your style or the project knows: from
+`cards.sources` or `graphics.links` in the style, from what you wrote about the video, or from a page you showed before. For the last
+two Rushes knows only the name in the address, and says so. It suggests nothing for an address that looks like
+one person's place on a shared site: `ann.example.org`, `example.org/@ann`, or a page further in, such as `example.org/ann/boats`. An address you say aloud is suggested
+too, with a note that it was only heard. Nothing is opened until you ask for it.
+
+Many cookie notices are taken off the picture; nothing in them is accepted. A box goes only when every sentence, link and
+button in it reads like a part of the notice. A menu or a cart beside it stays, and where Rushes is not sure the whole box
+stays: it then tells you that a notice may still be there, now and then also where there is none. A page longer than 12,000
+pixels, or one that scrolls inside a box of its own, is kept without its end; the window says that too. Rushes does not run a page's programs and never signs in, so some pages stay empty. It says so in one sentence:
+**Use my own screenshot** takes a picture of yours instead. An address Rushes refuses, such as one in your own network, is not
+kept with it. A screenshot with fewer points than the video looks soft; the window tells you. Opening
+an address works on Linux only. On Windows and macOS use a screenshot; the rest is the same.
+
 ## Take out one word, or put it back
 
 Select a piece or a caption. Its words are listed in the pane on the right; a word that is out is struck through.

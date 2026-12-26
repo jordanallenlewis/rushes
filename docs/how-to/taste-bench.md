@@ -64,7 +64,7 @@ uv run python scripts/taste_bench.py thumbnails main my-branch --judge provider=
 
 You get the judge you name or none. If you name none and the first connected model cannot judge, the next one does; the
 report then says which one and why. A key is used only for the service your settings have it for: name the variable that
-holds another one with `--judge api_key_env=NAME`. When your settings say that nothing leaves this computer
+holds another one with `--judge api_key_env=NAME`. When your settings keep every request on this computer
 (`llm.routing = local`), that holds for the judge as well, unless you add `--judge routing=`. And when Rushes picks
 a service per job (`llm.routing = first` or `best`), only services you approved (`llm.services`) are asked, and none when
 you keep judging here (`llm.pins` with `judge=local`). Naming a service with `--judge provider=` approves it

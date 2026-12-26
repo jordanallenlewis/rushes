@@ -25,12 +25,12 @@ from uuid import uuid4
 from .. import edit_log, origin
 from ..broll import norm, phrase_tokens
 from ..contract import RushesError
-from . import approve, edits, offers, run_on, strategy
+from . import approve, edits, offers, pages, run_on, strategy
 from .run_on import played
 
 ABOUT_ONE_PART = (
     "leave_out", "bring_back", "move", "start_at", "end_at", "whole", "camera", "picture", "no_picture", "proposed_picture",
-    "large_words", "numbers", "no_numbers",
+    "large_words", "numbers", "no_numbers", "page",
 )  # fmt: skip
 CHANGES = (
     *ABOUT_ONE_PART,
@@ -89,7 +89,9 @@ SCHEMA: dict[str, Any] = {
                 "picture: `part` and `file`, optional `word` it starts on, `from`, `seconds`; it takes "
                 "the place of every picture there, with `also` true it is added, with `which` it changes that one of the "
                 "part's pictures (1 is the first; then `file` can be left out). no_picture with `which` removes that one. "
-                "take_offer, leave_offer: `offer`, an id from `offers`; `part` for one without a part. title, "
+                "page (a web page as the picture, moved to the place and the line you name): `part` and `address`, `page` (an id from "
+                "rushes storyboard page) or `file` (a screenshot of your own in the project), optional `line` (its words, marked), "
+                "`area`, `look`, and `word`, `seconds`, `also`, `which` as for picture. take_offer, leave_offer: `offer`, an id from `offers`; `part` for one without a part. title, "
                 "brief (what the video is for): `text`. music: `to` none|calm|warm|upbeat|focus|auto. place (its own sound): "
                 "`to` up|down|auto. numbers (a chart or a map drawn from a table over the part; the only way to add one): `part` and `data`, "
                 "or `file` and `text`. "
@@ -120,6 +122,17 @@ SCHEMA: dict[str, Any] = {
             },
             "which": {"type": "integer", "minimum": 1, "description": "The number of a picture in its part."},
             "also": {"type": "boolean", "description": "Keep the pictures that are there."},
+            "address": {"type": "string", "minLength": 1, "maxLength": 2000, "description": "Of a public web page."},
+            "page": {"type": "string", "pattern": "^[0-9a-f]{16}$"},
+            "line": {"type": "string", "minLength": 1, "maxLength": 400, "description": "Words of one line of the page."},
+            "area": {
+                "type": "array",
+                "items": {"type": "number"},
+                "minItems": 4,
+                "maxItems": 4,
+                "description": "x, y, width, height of the part of the page to show, in the pixels its lines are given in.",
+            },
+            "look": {"enum": ["dark", "light"]},
             "offer": {"type": "string", "minLength": 1, "maxLength": 40},
             "from": {"type": "number", "minimum": 0, "description": "Second of the clip to start at (default 0)."},
             "seconds": {
@@ -239,6 +252,10 @@ class Table:
     def offers(self) -> list[dict]:
         """The pictures it could show and does not."""
         return offers.find(self.doc, self.entries, self.said, self.prof, self.pictures())
+
+    def pages(self) -> list[dict]:
+        """The pages it could show where they are named."""
+        return pages.suggest(self.doc, self.entries, self.said, self.prof, self.take)
 
     # -- the words of a change
     def part(self, value: Any) -> dict:
@@ -392,7 +409,8 @@ def view(take: Path, run: Path, prof: Any) -> dict:
         "left_out": [p for p in parts if p["n"] is None],
         "pictures": [{**p, "parts": used.get(p["file"], [])} for p in pictures],
         "tables": numbers.tables(t.take),
-        "offers": [{k: v for k, v in o.items() if k != "set"} | {"fits": bool(o["set"]) or o["part"] is None} for o in offered],
+        "offers": [{k: v for k, v in o.items() if k != "set"} | {"fits": bool(o["set"]) or o["part"] is None} for o in offered]
+        + [pages.as_offer(o) for o in t.pages()],
         "questions": [_question(r) for r in plan["decisions"] if r["state"] == "open"],
         "decided": [
             {k: r[k] for k in ("id", "about", "chosen", "why", "by")} for r in plan["decisions"] if r["state"] != "open"
@@ -517,7 +535,9 @@ def _picture(t: Table, c: dict, row: dict) -> list[dict]:
         raise _no(f"There is no picture {c['file']!r} here.", "use a name from `pictures` in `rushes storyboard view`")
     seen: dict[str, Any] = {"kind": clip["kind"], "file": clip["file"], "from": 0.0}
     left = row["s"]
-    if "word" in c:
+    if "start" in c:  # the place is known: an offer has it (``_offer``)
+        seen["start"] = c["start"]
+    elif "word" in c:
         first, _ = t.phrase(row, c["word"])
         if not row["t0"] - edits.EPS <= first[1] < row["t1"]:
             raise _no(f"{c['word']!r} was cut off this part.", "choose a word that is still in it")
@@ -529,14 +549,41 @@ def _picture(t: Table, c: dict, row: dict) -> list[dict]:
     if clip["kind"] == "clip":
         seen["from"] = float(c.get("from", 0.0))
         left = min(left, clip["seconds"] - seen["from"])
+    if c.get("shows"):
+        seen["shows"] = c["shows"]
     seen["hold"] = edits.r3(min(left, float(c.get("seconds", left))))
     if seen["hold"] < PICTURE_MIN_S:
         raise _no("There is no time to show this picture.", "start it on an earlier word or earlier in the clip")
     return _set(t, f"beats/{row['id']}/seen", offers.laid([*there, seen]))
 
 
+def _page(t: Table, c: dict, row: dict) -> tuple[list[dict], str]:
+    """A page as the picture: opened and cut first, so a page that cannot be shown changes nothing."""
+    if not row["keep"]:
+        raise _no("This part is left out.", "bring it back first")
+    if "which" in c:
+        _which(t, c, row)
+    got = pages.shot(t.take, t.prof, c)
+    picture = {k: c[k] for k in ("part", "word", "start", "seconds", "which", "also") if k in c}
+    name = strategy.clip(got["title"] or got["address"], 40)
+    shows = pages.shows(got)
+    return _picture(
+        t, {**picture, "do": "page", "file": got["file"], "shows": shows}, row
+    ), f"Shows the page “{name}”{pages.remarks(got)}"
+
+
 def _offer(t: Table, c: dict) -> tuple[list[dict], str]:
     _need(c, "offer")
+    if page := next((o for o in t.pages() if o["id"] == c["offer"]), None):
+        if c["do"] == "leave_offer":
+            return _set(t, f"offers/{page['id']}", {"left": True}), f"Left the page “{strategy.clip(page['name'], 40)}” out"
+        more = {k: c[k] for k in ("line", "area", "look") if k in c}
+        start = {
+            "word": page["word"].split()[0].strip(".,;:!?"),
+            "t": page["t"],
+        }  # its name may be said twice in the part: here is where it was found
+        ask = {**more, "do": "page", "address": page["address"], "start": start, "seconds": page["seconds"], "also": True}
+        return _page(t, ask, t.part(page["part"]))
     o = next((o for o in t.offers() if o["id"] == c["offer"]), None)
     if o is None:
         raise _no(f"There is no offer {c['offer']!r}.", "use an id from `offers` in `rushes storyboard view`")
@@ -699,6 +746,8 @@ def _changes(t: Table, c: dict) -> tuple[list[dict], str]:
             return _set(t, f"beats/{key}/keep", {"keep": keep}), f"{'Brought back' if keep else 'Left out'} “{name}”"
         if do == "move":
             return _move(t, c, row), f"Moved “{name}”"
+        if do == "page":
+            return _page(t, c, row)
         if do == "whole":
             both = [x for side in ("start", "end") for x in _set(t, f"beats/{key}/{side}", None)]
             return both, f"All of “{name}” again"

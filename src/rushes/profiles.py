@@ -382,6 +382,7 @@ _DICT_KEYS = {
     "lint.proper",
     "brand_values.links",
     "graphics.links",
+    "graphics.logos",
     "broll.inserts",
     "graphics.lower_third",
     "graphics.end_card",

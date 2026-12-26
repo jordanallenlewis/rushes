@@ -30,6 +30,7 @@ has only an id.
 | `numbers` | `part`, and `data`, or `file` and `text`; optional `word`, `until` | Draws a chart or a map from a table over the part, or from `word` to `until`. `data` is the document, `text` a request in words that writes it: [data pictures](../stages/data-pictures.md). |
 | `no_numbers` | `part` | Takes it away. |
 | `proposed_picture` | `part` | Goes back to the picture Rushes proposed. |
+| `page` | `part`, and `address`, `page` or `file`; optional `line`, `area`, `look`, `word`, `seconds`, `which`, `also` | Shows a web page over the voice, moves to a place on it and marks a line. See [below](#show-a-page). |
 | `take_offer` | `offer`; `part` for an offer without one | Shows a picture from `offers` in the view on its part. |
 | `leave_offer` | `offer` | Leaves it out. It is not offered again. |
 | `title` | `text` | Sets the title. |
@@ -58,3 +59,30 @@ rushes storyboard edit harbour --do '[
   {"do": "take_offer", "offer": "1f0c9a2b"}
 ]'
 ```
+
+## Show a page
+
+```sh
+rushes storyboard page harbour --address https://example.org/tides --look light
+rushes storyboard edit harbour --do '[
+  {"do": "page", "part": 3, "address": "https://example.org/tides", "look": "light",
+   "line": "Low water is at half past four", "word": "low water"}
+]'
+```
+
+The first command opens the page and prints its lines, so you can choose one. The agent tool is `rushes_storyboard_page`. The
+second shows it: `address` is opened if it was not opened today, `page` is the id the first command printed, and `file` is a
+screenshot of your own in the project folder (with `address`, if you want it kept; one that is refused is left out, and the answer says so). `line` is a part of the words of one line; it
+is marked. `area` is the part to show as x, y, width and height, in the pixels `--json` gives the lines in; without it the part
+around the line shows. `look` is `dark` or `light`. The rest is as for `picture`.
+
+`offers` in the view also lists pages (`of: page`): places where a name is said whose address the style or the project
+knows. `heard: true` means that the address itself was only heard and may be spelled another way. `take_offer` opens the page
+and shows it, from the word where the name was found; add `line` to mark one.
+
+With `--json` the first command also says `notices` (how many cookie notices were taken off), `notice_left` (one may still be in the
+picture), `cut_off` (the page is longer than 12,000 pixels or scrolls inside a box of its own, and its end is missing) and `note` (what became of a refused address).
+
+The picture goes to `pages/` in the project, beside it a `.json` with the address and the day. Addresses with a sign-in or a
+key, private addresses and the local network are refused. The limits are those of [source cards](../stages/cards.md#network-capture-and-containment).
+Opening an address needs Linux and `pip install 'rushes[cards]' && playwright install chromium`; a screenshot works everywhere.

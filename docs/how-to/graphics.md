@@ -124,6 +124,32 @@ Add a card at a specific sentence without touching the profile with `edits.json`
 {"overlays": [{"sid": 7, "kind": "link-card", "params": {"label": "Source code", "url": "https://example.org/code"}}]}
 ```
 
+### Show a logo when its name is said
+
+Put your logos in a folder, each with a note that says why you may show it: `harbour-paint.png` and
+`harbour-paint.licence.txt` ("We make it", "Permission by letter of 3 May"). A `harbour-paint.licence.json` with `licence`, `source` and
+`terms` works too. Then name them in the profile:
+
+```toml
+[graphics]
+enabled = true
+logo_dir = "logos"       # relative to this file
+logo_hold = 3.0
+
+[graphics.logos]
+"Harbour Paint" = { file = "harbour-paint.png", aliases = ["the paint app"] }
+"Tern Desk" = { file = "tern-desk.png" }
+```
+
+Each logo shows once, beside the speaker, at the first mention of its name or an alias that has room for it.
+If one name is part of another, the longer name wins. A name of one word counts only
+where it is said as a name, with its capital letter: a product called "Lantern" shows its logo, "a lantern in the harbour" does
+not. At the start of a sentence it does not count when the same word is also said in small letters. A name you write in small
+letters yourself matches them. The logo stays inside the safe edges and clear of the face, captions, credits and other cards.
+A PNG with a transparent ground looks best. A logo without a note is not shown, and the run says so.
+Rushes brings no logos, and a shared style leaves yours out. To take one out of a single video, add
+`{"kind": "logo-card", "t": <src from work/graphics.json>, "hide": true}` to `graphics` in `edits.json`.
+
 ## 3. Brand it
 
 ```toml

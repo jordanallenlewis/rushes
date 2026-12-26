@@ -42,6 +42,95 @@
         }
       }
     },
+    "logos": {
+      "type": "object",
+      "description": "The logos of graphics.logos: when and where each showed at the first mention of its name (registered as kind logo-card in work/overlays/graphics.json), and those that did not, with the reason.",
+      "required": [
+        "shown",
+        "skipped"
+      ],
+      "properties": {
+        "shown": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "name",
+              "file",
+              "phrase",
+              "licence",
+              "out0",
+              "out1",
+              "frames",
+              "box",
+              "clip"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "file": {
+                "type": "string"
+              },
+              "phrase": {
+                "type": "string",
+                "description": "The words it was said with."
+              },
+              "licence": {
+                "type": "string"
+              },
+              "src": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "description": "The mention in take time, what a veto in edits.json graphics names."
+              },
+              "out0": {
+                "type": "number",
+                "minimum": 0
+              },
+              "out1": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "frames": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "box": {
+                "type": "object"
+              },
+              "clip": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "skipped": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "reason"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
     "cues": {
       "type": "array",
       "items": {

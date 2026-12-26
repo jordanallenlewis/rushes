@@ -452,7 +452,9 @@ def test_the_publish_guide_names_what_a_shorter_run_leaves_old():
         told = next((s for s in re.split(r"(?<=\.) ", said) if "`--to qa`" in s), "")
         assert all(w in told for words in made.values() for w in words), told or "not told"
         assert re.search(r"\bleaves the title\b", told)
-    assert "`rushes publish` does not notice" in guide and "It does not check that the texts are as new as the video" in page
+    assert (
+        "When one of them does not belong to it, nothing is sent" in guide and "**Only what belongs together goes up.**" in page
+    )
 
 
 def test_the_pages_name_what_a_hosted_ai_gets():
