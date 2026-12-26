@@ -494,6 +494,10 @@ class Guide:
             step("rushes_edits", {**own, "action": "undo"}, "Take these changes back."),
         ]
 
+    def done_storyboard_page(self, args: dict, d: dict) -> list[dict]:
+        why = f"Show it: do page with page {d['id']}, the part, the words of the line to mark and the word it lands on."
+        return [step("rushes_storyboard_edit", self._own(args), why, ("changes",))]
+
     def done_storyboard_approve(self, args: dict, d: dict) -> list[dict]:
         if args.get("action") == "withdraw":
             return [step("rushes_storyboard", self._own(args), "Read it, change it and approve it again.")]
@@ -1023,6 +1027,15 @@ class Guide:
         found = {
             "rushes_storyboard_edit": [board],
             "rushes_storyboard_approve": [board],
+            "rushes_storyboard_page": [
+                step(
+                    "rushes_storyboard_page",
+                    own,
+                    "A screenshot of the page takes its place, if the person gives one.",
+                    ("screenshot",),
+                ),
+                board,
+            ],
             "rushes_feedback": [pack],
             "rushes_feedback_apply": [step("rushes_feedback", own, "Save your verdicts first.", ("decisions",)), pack],
             "rushes_say": [pack],

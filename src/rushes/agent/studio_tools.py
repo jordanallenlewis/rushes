@@ -684,6 +684,11 @@ FIELDS: dict[str, dict[str, str]] = {
         "seen": "the changes of a call are checked against the storyboard as it is", "operations": "rushes_storyboard_edit:changes",
     },
     "POST /api/takes/{take}/storyboard/make": {"stop": "rushes_job:do"},
+    "POST /api/takes/{take}/storyboard/page": {
+        "address": "rushes_storyboard_page:address", "look": "rushes_storyboard_page:look", "fresh": "rushes_storyboard_page:fresh",
+        "page": "the tool keeps a page of today, so its address opens the same one again",
+    },
+    "POST /api/takes/{take}/storyboard/page/shot": dict.fromkeys(("page", "area", "line"), "rushes_storyboard_edit:changes"),
     "POST /api/takes/{take}/storyboard/approve": {"seen": "rushes_storyboard_approve:seen", "withdraw": "rushes_storyboard_approve:action"},
     "POST /api/takes/{take}/thread": {
         "text": "rushes_say:text", "at": "rushes_say:at", "id": "rushes_say:id", "undo": "rushes_edits:what",
@@ -702,7 +707,7 @@ FIELDS: dict[str, dict[str, str]] = {
 # rushes_storyboard_edit that do it.
 BOARD: dict[str, tuple[str, ...]] = {
     "keep": ("leave_out", "bring_back"), "start": ("start_at", "whole"), "end": ("end_at", "whole"), "camera": ("camera",),
-    "seen": ("picture", "no_picture", "proposed_picture"), "type@": ("large_words",), "order": ("move",), "title": ("title",),
+    "seen": ("picture", "no_picture", "proposed_picture", "page"), "type@": ("large_words",), "order": ("move",), "title": ("title",),
     "storyboard": ("use_newest",), "brief": ("brief",), "strategy": ("answer", "decide_rest"), "sound": ("music", "place"),
     "offers": ("take_offer", "leave_offer"),
 }  # fmt: skip

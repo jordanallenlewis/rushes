@@ -40,6 +40,7 @@ TOOL_OF: dict[tuple[str, str | None], tuple[str, dict[str, Any]]] = {
     ("storyboard", "show"): ("rushes_storyboard", {}),
     ("storyboard", "make"): ("rushes_storyboard_make", {}),
     ("storyboard", "edit"): ("rushes_storyboard_edit", {}),
+    ("storyboard", "page"): ("rushes_storyboard_page", {}),
     ("storyboard", "approve"): ("rushes_storyboard_approve", {}),
     ("storyboard", "withdraw"): ("rushes_storyboard_approve", {"action": "withdraw"}),
     **{("signoff", a): ("rushes_signoff", {"action": a}) for a in ("status", "cut", "look", "package")},
