@@ -92,6 +92,7 @@ def found(name: str, text: str) -> list[str]:
         ("a.py", 'x = dict(label="profiles")'),
         ("a.svelte", "<script>const a = [{ id: 1, label: 'profile' }];</script>"),
         ("a.yml", "    attributes:\n      options: [Style, Profile]"),
+        ("a.yml", "    attributes:\n      options: # to choose\n        - Profile"),
         ("a.yml", "    attributes:\n      options:\n        - Style\n        - Profile\n    validations: x"),
     ],
 )
@@ -243,6 +244,8 @@ UNSURE = [
     ("docs/a.md", "Put the link in your profile page."),
     ("ui/src/a.ts", "const a = [{ id: 'x', title: 'profile' }];"),
     ("ui/src/a.ts", "const tabs = [{ id: 1, label: 'profile' }];\nif (tabs[0].label === 'profile') go();"),
+    ("ui/src/a.svelte", "{#each [{ label: 'profile' }] as t}{#if t.label === 'profile'}x{/if}{/each}"),
+    ("ui/src/a.ts", "if (s.startsWith('<!--')) go();\nconst a = [{ title: 'profile' }];"),
     ("src/a.py", 'd = {"title": "profile", "x": 1}\n\n\ndef f(x):\n    return x["title"] == "profile"'),
     ("docs/a.md", "It is in the profile on Somewhere. The profile then shows it."),
     ("docs/a.md", "Put the link in your Somewhere profile. The profile then shows it."),
@@ -961,6 +964,19 @@ def test_a_lock_an_older_rushes_named_after_the_whole_file_is_found(mine, capsys
     (mine / "Loud@1.lock.json").rename(mine / "Loud.RUSHES-PROFILE.TOML@1.lock.json")
     code, env = call(capsys, "style", "import", "Loud.RUSHES-PROFILE.TOML", "--dir", str(mine / "got"))
     assert code == 0 and env["data"]["lock"], env
+    (mine / "profiles/my-show.toml").write_text('extends = "talking-head"\n[cut]\nmax_pause = 0.7\n', encoding="utf-8")
+    assert call(capsys, "style", "export", "my-show", "-o", "Loud.RUSHES-PROFILE.TOML", "--yes")[0] == 0
+    code, env = call(capsys, "style", "import", "Loud.RUSHES-PROFILE.TOML", "--dir", str(mine / "got"), "--yes")
+    assert code == 0 and env["data"]["lock"], env  # the new lock comes first
+
+
+def test_the_lock_of_a_longer_name_is_not_taken_for_this_file(mine, capsys):
+    assert call(capsys, "style", "export", "my-show", "-o", "x.toml.toml")[0] == 0  # its lock is x.toml@1.lock.json
+    (mine / "profiles/my-show.toml").write_text('extends = "talking-head"\n[cut]\nmax_pause = 0.7\n', encoding="utf-8")
+    assert call(capsys, "style", "export", "my-show", "-o", "x.toml")[0] == 0
+    (mine / "x@1.lock.json").unlink()
+    code, env = call(capsys, "style", "import", "x.toml", "--dir", str(mine / "got"))
+    assert code == 0 and env["data"]["lock"] is None, env
 
 
 def test_an_ending_in_capitals_is_the_same_ending(mine, capsys):

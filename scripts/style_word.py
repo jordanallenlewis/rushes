@@ -29,7 +29,7 @@ which). Where the old word is right, say so: `style_word: the old name` in a com
 keeps working, OTHER_MEANINGS where "profile" means something else.
 
 Names in code are not text and are not listed: modules, functions, setting keys, JSON fields, API addresses, stored
-files, a name alone as code (in a document: between backticks) or in the quotes of a program, and the words of a command that a program passes on. Comments and docstrings are for
+files, a name alone as code (in a document: between backticks) or in the quotes of a program (but a title or a label is listed), and the words of a command that a program passes on. Comments and docstrings are for
 people who change Rushes; they are not read here.
 """
 
@@ -326,7 +326,7 @@ def toml(src: str) -> Iterator[Span]:
 
 def yaml(src: str) -> Iterator[Span]:
     text = blank(src, r"^\s*(- )?[\w./{}\"-]+:(?=\s)|[{,]\s*[\w-]+:(?=\s)|\[[\w:, -]*\]|^\s*- [\w./-]+$", re.M, END)
-    for m in re.finditer(r"^([ \t]*)options:[ \t]*(\[[^\]]*\]|\n(?:\1[ \t]*- [^\n]*(?:\n|$))+)", src, re.M):  # what a form lets people choose
+    for m in re.finditer(r"^([ \t]*)options:[ \t]*(\[[^\]]*\]|(?:#[^\n]*)?\n(?:\1[ \t]*- [^\n]*(?:\n|$))+)", src, re.M):  # what a form lets people choose
         text = text[: m.start(2)] + m[2] + text[m.end(2) :]
     yield 0, fields(blank(text, r"(?<=[:|] )[a-z][\w|-]*(?=\s*([,}|]|$))|\$ref|\"#/[^\"]*\"", re.M, END))
 
@@ -731,8 +731,8 @@ def doubt(path: str, src: str, at: int, text: str, m: re.Match, code: list[tuple
             not re.search(r"\s", text) and re.match(r"""["']\s*:""", after) and re.search(r"[{,]\s*.$", src[max(0, at - 90) : at])
         ):
             return "the name of a field?"
-        if text.strip() in ("profile", "profiles") and any(t.start("word") == at for t in ONE_TITLE.finditer(src, max(0, at - 60), at + 60)):
-            if not path.endswith((".svelte", ".html")) or in_tag(src, at, "script"):
+        if text.strip() in ("profile", "profiles") and (t := next((t for t in ONE_TITLE.finditer(src, max(0, at - 60), at + 60) if t.start("word") == at), None)):
+            if not path.endswith((".svelte", ".html")) or t["is"] == ":" or in_tag(src, at, "script"):
                 return "a title, or a name another line compares?"
         said_by = src[src.rfind("\n", 0, at) + 1 : at]
         if path.endswith((".sh", ".ps1")) and ("$(" in said_by or not (SAYS.search(said_by) or not said_by and re.search(r"^\s*cat\b.*\n$", src[max(0, at - 300) : at], re.M))):
@@ -780,7 +780,8 @@ def spans(path: str, src: str) -> Iterator[Span | int]:
     if path.endswith(PROGRAMS):
         code = "" if path.endswith((".svelte", ".html")) else bare(src, ".py" if path.endswith(".py") else "")[0]
         for m in ONE_TITLE.finditer(src):
-            if re.search(r"\b(type|interface)\s+\w+[^=]*[={]", line_at(src, m.start())) or src.rfind("<!--", 0, m.start()) > src.rfind("-->", 0, m.start()):
+            before = src[max(0, m.start() - 200) : m.start()].rpartition("\n")[2]
+            if re.search(r"\b(type|interface)\s+\w+\b[^=;]*[={]", before) or not code and src.rfind("<!--", 0, m.start()) > src.rfind("-->", 0, m.start()):
                 continue
             if not code or code[m.start("is")] == m["is"]:  # not in a comment, or in a text about it
                 yield m.start("word"), m["word"]
