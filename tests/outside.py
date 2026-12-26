@@ -120,8 +120,8 @@ TOP = frozenset(place.rstrip("/") for place in affected.OUTSIDE)  # each is a fo
 UNTRACKED = ("ui/dist", "ui/node_modules")  # built or installed here, never part of a change
 ON_THE_WAY = frozenset(place.rsplit("/", 1)[0] for place in UNTRACKED)
 SEEN_THROUGH = frozenset(
-    {"ffmpeg", "ffprobe", "ffmpeg-normalize", "rushes", "nvidia-smi", "fc-match", "fc-list", "ps", "true", "false", "sleep", "whisper-cli"}
-    | {"uname", "ldconfig", "gcc", "cc", "ld"}  # ctypes.util.find_library asks these where a library is
+    {"ffmpeg", "ffprobe", "ffmpeg-normalize", "rushes", "nvidia-smi", "fc-match", "fc-list", "ps", "true", "false", "sleep"}
+    | {"uname", "ldconfig", "gcc", "cc", "ld", "whisper-cli"}  # find_library asks the first four where a library is
     | {"sysctl", "vm_stat", "ioreg", "rocm-smi", "rocminfo", "vulkaninfo"}  # which processor and graphics card this is
 )
 EVERYTHING = "(a program that may read any file)"
