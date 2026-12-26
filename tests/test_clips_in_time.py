@@ -1239,8 +1239,10 @@ def test_comparing_versions_names_only_what_somebody_changed(dated):
     said, words = proposed(dated)
     dated.do({"do": "camera", "part": 1, "to": "still"})
     first = last_op(dated)
-    dated.do({"do": "end_at", "part": 1, "word": said[-2]})
-    assert compared(dated, first) == [f"beats/{A}/end"]
+    dated.do({"do": "end_at", "part": 1, "word": said[-2]}, {"do": "title", "text": "Another one"})
+    assert compared(dated, first) == [f"beats/{A}/end", "title"]
+    dated.do({"do": "title", "text": dated.page()["board"]["title"]})
+    assert compared(dated, first) == [f"beats/{A}/end"], "the title Rushes proposed is no other one"
     dated.do({"do": "whole", "part": 1})
     assert f"beats/{A}/fit" in edit_log.snapshot(dated.take) and compared(dated, first) == []
 
@@ -1300,6 +1302,24 @@ def test_what_was_changed_and_changed_back_is_no_difference(dated, way):
     dated.do(there[1])
     same = [{k: v for k, v in p.items() if k != "shortened"} for p in dated.view()["parts"]]
     assert same == [{k: v for k, v in p.items() if k != "shortened"} for p in shown] and compared(dated, first) == []
+
+
+def test_a_shot_that_is_not_asked_for_any_more_is_a_difference(dated):
+    dated.do({"do": "camera", "part": 1, "to": "still"})
+    first = last_op(dated)
+    assert "shot_needed" in dated.view()["parts"][1]
+    dated.do({"do": "no_picture", "part": 2})
+    assert "shot_needed" not in dated.view()["parts"][1] and compared(dated, first) == [f"beats/{SECOND}/seen"]
+
+
+def test_a_storyboard_that_cannot_be_opened_hides_no_difference(dated):
+    """Of two styles one can be asked: that says nothing about the parts of the other."""
+    dated.do({"do": "camera", "part": 1, "to": "still"})
+    pin = edit_log.snapshot(dated.take)["storyboard/talking-head"]
+    row_ = {"schema": edit_log.SCHEMA, "by": "person", "at": "2026-01-01T00:00:00Z", "say": "x"}
+    edit_log.append(dated.take, {**row_, "op": "two", "set": [{"entry": "storyboard/other", "to": pin}]})
+    edit_log.append(dated.take, {**row_, "op": "gone", "set": [{"entry": "beats/beat:ffffffffff/keep", "to": {"keep": False}}]})
+    assert compared(dated, "two") == ["beats/beat:ffffffffff/keep"]
 
 
 def test_changes_that_only_together_show_something_else_are_named(dated):

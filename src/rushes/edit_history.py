@@ -37,8 +37,9 @@ SAY_MOST = 160
 class Shows(Protocol):
     """What a storyboard shows (``serve.storyboard.Showing``), for ``compare``."""
 
-    def state(self, entries: dict) -> dict:
-        """What one sees and hears with these edits: style -> its parts in order, with their pictures; {}: no storyboard."""
+    def state(self, entries: dict) -> dict | None:
+        """What one sees and hears with these edits: style -> its title and its parts in order, with their pictures. None:
+        there is no storyboard to ask, or not every one the edits were made on can be opened."""
 
     def own_note(self, entry: str) -> bool:
         """Whether an ``offers/<id>`` is the note of a picture somebody took off a part, which Rushes writes with that change."""
@@ -355,7 +356,7 @@ def _pictures(value: dict, *without: str) -> list[dict]:
     return [{k: v for k, v in s.items() if k not in ("more", *without)} for s in (first, *first.get("more", []))]
 
 
-_SEEN_ON_THE_BOARD = re.compile(r"beats/[^/]+/(?:start|end|seen|camera|keep)|order/.+")
+_SEEN_ON_THE_BOARD = re.compile(r"beats/[^/]+/(?:start|end|seen|camera|keep)|order/.+|title")
 
 
 def _with(entries: dict, key: str, other: dict) -> dict:
@@ -363,11 +364,16 @@ def _with(entries: dict, key: str, other: dict) -> dict:
     return {k: v for k, v in entries.items() if k != key} | ({key: other[key]} if key in other else {})
 
 
-def _same_to_see(key: str, was: dict, now_: dict, shows: Shows | None, states: tuple[dict, dict]) -> bool:
-    """Whether an entry that is not the same makes no difference anybody sees: neither version would show anything else with
-    the entry of the other one (``states``: what they show). A clip the words placed starts where they say now, whatever start is written down."""
-    if shows is not None and all(states):
-        return shows.state(_with(was, key, now_)) == states[0] and shows.state(_with(now_, key, was)) == states[1]
+def _same_to_see(key: str, was: dict, now_: dict, shows: Shows | None, states: tuple[dict | None, dict | None]) -> bool:
+    """Whether an entry that is not the same makes no difference anybody sees: both show the same, or neither
+    would show anything else with the entry of the other one (``states``: what they show). A clip the words placed starts
+    where they say now, whatever start is written down."""
+    if shows is not None and states[0] is not None and states[1] is not None:
+        return (
+            states[0] == states[1]
+            or shows.state(_with(was, key, now_)) == states[0]
+            and shows.state(_with(now_, key, was)) == states[1]
+        )
     if not (key.endswith("/seen") and key in was and key in now_):
         return False
     # no storyboard to ask: only a note that is missing in one of the two says nothing
@@ -391,7 +397,7 @@ def compare(history: dict, a: str | None, b: str | None, shows: Shows | None = N
     chosen = _chosen_boards(history, a) | _chosen_boards(history, b)
     boards = {k: v for e in (now_, was) for k, v in e.items() if k.startswith("storyboard/")}  # which one each was made on
     was_, new = boards | was, boards | now_
-    states = (shows.state(was_), shows.state(new)) if shows is not None else ({}, {})
+    states = (shows.state(was_), shows.state(new)) if shows is not None else (None, None)
     told, unseen = [], []
     for key in [*was, *(k for k in now_ if k not in was)]:
         both = key in was and key in now_

@@ -436,31 +436,55 @@ def playable(boards: Boards, take: Path, run: Path, prof: str) -> Any:
     return check
 
 
+def _styles(entries: dict) -> list[str]:
+    return [k.partition("/")[2] for k in sorted(entries) if k.startswith("storyboard/")]
+
+
+def _seen_now(beat: dict) -> Any:
+    """The pictures over a part, without who placed them and why; else what it shows instead, as a shot that is needed."""
+    seen = beat.get("seen") or {"kind": "speaker"}
+    rows = [{k: v for k, v in s.items() if k not in ("placed", "why", "shows")} for s in offers.pictures(beat)]
+    return rows or {k: seen.get(k) for k in ("kind", "say", "shot", "start")}
+
+
+class _Once(Boards):
+    """The boards of one answer: what is known of the files is read once."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._read: dict[tuple[Path, str], dict[str, dict]] = {}
+
+    def files(self, take: Path, prof: str) -> dict[str, dict]:
+        if (take, prof) not in self._read:
+            self._read[take, prof] = super().files(take, prof)
+        return self._read[take, prof]
+
+
 class Showing:
     """What the storyboards of a take show with other edits, for ``edit_history.compare``."""
 
     def __init__(self, take: Path, history: dict):
-        self.take, self.history, self.boards = take, history, Boards()
+        self.take, self.history, self.boards = take, history, _Once()
         self._notes: set[str] | None = None
 
-    def _docs(self, entries: dict) -> Iterator[tuple[str, Path, dict, str]]:
-        for prof in (k.partition("/")[2] for k in sorted(entries) if k.startswith("storyboard/")):
+    def _docs(self, entries: dict) -> Iterator[tuple[str, dict, str]]:
+        for prof in _styles(entries):
             run = self.take / "_rushes" / prof
             if guard.safe_name(prof) and (got := self.boards.board(run, prof, entries, read_only=True, take=self.take)):
-                yield prof, run, got[0], got[1]
+                yield prof, got[0], got[1]
 
-    def state(self, entries: dict) -> dict:
-        """Style -> its parts in order, each with what plays of it, its camera and its pictures as they show."""
+    def state(self, entries: dict) -> dict | None:
+        """Style -> its title and its parts in order, each with what plays of it, its camera and what it shows. None where
+        one of the storyboards the edits were made on cannot be opened: then nothing can be said."""
         out = {}
-        for prof, _, doc, rev in self._docs(entries):
+        for prof, doc, rev in self._docs(entries):
             said = self.boards.said(self.take, doc, rev, self.boards.files(self.take, prof))
-            beats = {b["id"]: b for b in [*doc["beats"], *doc["left_out"]]}
-            out[prof] = [
-                [r["id"], r["t0"], r["t1"], r.get("camera") or (beats[r["id"]].get("camera") or {}).get("kind"),
-                 [{k: v for k, v in s.items() if k not in ("placed", "why", "shows")} for s in offers.pictures(beats[r["id"]])]]
-                for r in edits.resolve(doc, said, entries)["parts"] if r["keep"]
+            beats, now_ = {b["id"]: b for b in [*doc["beats"], *doc["left_out"]]}, edits.resolve(doc, said, entries)
+            out[prof] = [now_["title"]] + [
+                [r["id"], r["t0"], r["t1"], r.get("camera") or (beats[r["id"]].get("camera") or {}).get("kind"), _seen_now(beats[r["id"]])]
+                for r in now_["parts"] if r["keep"]
             ]  # fmt: skip
-        return out
+        return out if out and len(out) == len(_styles(entries)) else None
 
     def own_note(self, entry: str) -> bool:
         """Whether this is what Rushes writes when somebody takes a picture off a part (``offers.taken_off``)."""
@@ -469,7 +493,7 @@ class Showing:
             laid = [c["to"]["seen"] for c in rows if c["entry"].endswith("/seen") and c.get("to")]
             parts, files = set(), {s["file"] for x in laid for s in offers.pictures({"seen": x})}
             for change in [c for c in rows if c["entry"].startswith("storyboard/") and c.get("to")]:
-                for _, _, doc, _ in self._docs({change["entry"]: change["to"]}):
+                for _, doc, _ in self._docs({change["entry"]: change["to"]}):
                     both = [*doc["beats"], *doc["left_out"]]
                     parts |= {b["id"] for b in both}
                     files |= {s["file"] for b in both for s in offers.pictures(b)}
