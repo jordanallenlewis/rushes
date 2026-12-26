@@ -146,6 +146,43 @@ def test_a_symlink_in_the_store_is_refused(ctx_factory, tmp_path):
     assert stage_store.restore(ctx, "analyze", "k1") is None
 
 
+def test_kept_paths_follow_the_run_even_when_the_old_folder_still_exists(ctx_factory, tmp_path):
+    ctx = ctx_factory()
+    clip = "work/layout/face-0001.mkv"
+    report = "work/overlays/layout.json"
+    path = ctx.outdir / clip
+    path.parent.mkdir(parents=True)
+    path.touch()
+    (ctx.outdir / report).parent.mkdir()
+    (ctx.outdir / report).write_text(json.dumps({"overlays": [{"clip": str(path)}], "reason": f"Used {path}"}))
+    assert stage_store.save(ctx, "layout", "k", [clip, report], {"file": str(path)}, home=ctx.outdir)
+    import shutil
+
+    ctx.outdir = shutil.copytree(ctx.outdir, tmp_path / "copy")
+    record = stage_store.restore(ctx, "layout", "k", home=ctx.outdir)
+    new = str(ctx.outdir / clip)
+    assert json.loads((ctx.outdir / report).read_text()) == {"overlays": [{"clip": new}], "reason": f"Used {path}"}
+    assert record == {"file": new}
+
+
+def test_saved_ffmpeg_files_still_name_their_clips_and_captions(ctx_factory, tmp_path):
+    from rushes.render.compose import ass_filter
+
+    ctx = ctx_factory()
+    clip, captions = "work/clips/123456/one.avi", "work/captions.ass"
+    listing, graph = "work/clips/clips.txt", "work/master.filter"
+    (ctx.outdir / clip).parent.mkdir(parents=True)
+    for rel in (clip, captions):
+        (ctx.outdir / rel).touch()
+    (ctx.outdir / listing).write_text(f"file '{ctx.outdir / clip}'\n")
+    (ctx.outdir / graph).write_text(ass_filter(ctx.outdir / captions, None))
+    assert stage_store.save(ctx, "example", "k", [clip, captions, listing, graph], {})
+    ctx.outdir = tmp_path / "today's edit"
+    assert stage_store.restore(ctx, "example", "k") == {}
+    assert (ctx.outdir / graph).read_text() == ass_filter(ctx.outdir / captions, None)
+    assert (ctx.outdir / listing).read_text() == "file '" + str(ctx.outdir / clip).replace("'", "'\\''") + "'\n"
+
+
 def test_a_saved_clip_without_its_run_folder_is_not_guessed(ctx_factory):
     ctx = ctx_factory()
     report = ctx.w("ingest.json")

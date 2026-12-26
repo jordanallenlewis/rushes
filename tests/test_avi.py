@@ -177,9 +177,12 @@ def test_two_recordings_of_one_name_get_two_copies(tmp_path, film, ctx_factory):
     assert one != two and one.name == two.name == "a.avi" and [D.original(p) for p in (one, two)] == [str(here), str(there)]
 
 
-def test_reused_recordings_belong_to_the_new_run(tmp_path, film):
+@pytest.mark.parametrize("reuse", ["take store", "rename", "move"])
+def test_reused_recordings_belong_to_the_new_run(tmp_path, film, reuse):
+    from rushes import broll_focus
     from rushes.pipeline import Ctx, load_state, run
     from rushes.profiles import load
+    from rushes.stages import broll
 
     take = tmp_path / "take"
     take.mkdir()
@@ -187,15 +190,29 @@ def test_reused_recordings_belong_to_the_new_run(tmp_path, film):
         _copied(film, take / name)
     profile = load("talking-head", hardware="cpu")
     profile.values |= {"ingest.cam": "cam*", "broll.inserts": {"demo": {"file": "demo.avi", "phrases": ["sample"]}}}
-    first, second = (Ctx(take=take, outdir=tmp_path / name, profile=profile) for name in ("first", "second"))
+    focus = take / "demo.focus.json"
+    focus.write_text(json.dumps([{"t": 0, "x": 150, "y": 10, "w": 80, "h": 50}]))
+    dest = "other/第二 edit" if reuse == "move" else "second"
+    first, second = (Ctx(take=take, outdir=tmp_path / name, profile=profile) for name in ("first", dest))
     assert run(first, stop="ingest")
-    first.outdir.rename(tmp_path / "old")
+    if reuse == "take store":
+        first.outdir.rename(tmp_path / "old")
+    else:
+        if reuse == "move":
+            state = load_state(first)
+            state.pop("outdir", None)
+            (first.outdir / "state.json").write_text(json.dumps(state))
+        second.outdir.parent.mkdir(exist_ok=True)
+        first.outdir.rename(second.outdir)
     assert run(second, stop="analyze")
-    assert load_state(second)["stages"]["ingest"]["note"] == "take store"
+    assert (load_state(second)["stages"]["ingest"].get("note") == "take store") == (reuse == "take store")
+    assert "ingest" not in second._shared["ran"]
     doc = read_artifact(second.w("ingest.json"), "ingest")
     for file in (doc["main"], doc["cam"], doc["broll"]["demo"]["file"]):
         assert Path(file).is_relative_to(second.work) and Path(file).is_file()
         assert D.original(file) == str(take / Path(file).name)
+    assert focus in broll._inputs(second)
+    assert broll_focus.track(None, Path(doc["broll"]["demo"]["file"])) == broll_focus.track(None, take / "demo.avi")
 
 
 def test_the_storyboard_shows_an_avi_recording_in_step(tmp_path, film):

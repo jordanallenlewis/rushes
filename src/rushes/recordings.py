@@ -3,12 +3,13 @@
 file that was cut off ends where it stops, and a style of another shape cuts a part of the picture away.
 
 The run says it on its event stream with its first step (`told`), the storyboard under what is good to know (`of_file`,
-`shape`), the final check once more what was cut away. The words are the same everywhere.
+`shape`), the final check once more what was cut away. Only the final check knows which camera shots were used.
 
 Invariants:
 - Said before the first step does its work, once a run. Test: tests/test_recordings.py::test_a_run_says_it_with_its_first_step
 - A recording nothing is done to is not talked about. Test: tests/test_recordings.py::test_an_ordinary_recording_is_not_talked_about
 - A screen-only layout gives no camera crop warning. Test: tests/test_recordings.py::test_a_screen_only_layout_never_warns_about_a_full_screen_camera
+- The shortest camera shot must fit after the opening. Test: tests/test_recordings.py::test_camera_warning_needs_room_for_a_whole_appearance
 """
 
 from __future__ import annotations
@@ -19,7 +20,7 @@ from typing import TYPE_CHECKING, NamedTuple
 
 from . import display_times, hdr
 from .contract import RushesError
-from .media import probe, video_stream
+from .media import format_duration, fps_of, probe, video_stream
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -110,18 +111,33 @@ def shape(name: str, size: tuple[int, int], get: Callable) -> Note | None:
     return Note(text, way + ".")
 
 
-def camera_shape(name: str, size: tuple[int, int], get: Callable) -> Note | None:
+def camera_shape(name: str, size: tuple[int, int], get: Callable, *, main: Path | None = None) -> Note | None:
     """The same for the camera beside a screen recording, where the style shows it in the whole picture now and then."""
-    if not get("layout.enabled") or get("layout.mode") == "screen" or "layout" in (get("stages.skip") or []):
+    from .layout import face_starts  # noqa: PLC0415
+
+    if not get("layout.enabled") or "layout" in (get("stages.skip") or []):
         return None
     (w, h), (W, H) = size, (int(get("render.width")), int(get("render.height")))
     if min(w, h, W, H) <= 0 or (share := lost(size, (W, H))) < LOST:
         return None
-    return Note(
-        f"{name} is shown full screen now and then in this style. Its picture has another shape, so {round(100 * share)}% "
-        "of it is cut away then.",
-        "To leave those moments out, add --set layout.enabled=false to the command.",
+    if main is not None:
+        try:
+            pr = probe(main)
+            fps = float(get("render.fps") or fps_of(video_stream(pr) or {}))
+            total = round(format_duration(pr, main) * fps)
+        except (OSError, ValueError, OverflowError, RushesError, subprocess.SubprocessError):
+            return None
+        if not face_starts(get("layout.mode"), get("layout.first_beat_s"), get("layout.min_s"), total, fps):
+            return None
+    elif get("layout.mode") == "screen":
+        return None
+    text = (
+        f"If {name} appears full screen, {round(100 * share)}% of its picture will be cut away."
+        if main is not None
+        else f"{name} is shown full screen now and then in this style. Its picture has another shape, so "
+        f"{round(100 * share)}% of it is cut away then."
     )
+    return Note(text, "To leave those moments out, add --set layout.enabled=false to the command.")
 
 
 def told(ctx: Ctx) -> list[Note]:
@@ -150,7 +166,7 @@ def told(ctx: Ctx) -> list[Note]:
     ]
     size = canvas.source_size(ctx)
     cut = shape(main.name, size, ctx.p) if size else None
-    beside = camera_shape(cam.name, _shown(cam), ctx.p) if cam else None
+    beside = camera_shape(cam.name, _shown(cam), ctx.p, main=main) if cam else None
     return [*(n for n in (cut, beside) if n), *out]
 
 

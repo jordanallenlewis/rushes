@@ -55,6 +55,8 @@ def project(sample_run, monkeypatch):
 @pytest.mark.e2e
 def test_undo_runs_nothing(project):
     """A cut touches nearly every stage; taking it back runs none of them, and doing it again runs none either."""
+    assert project.run() == set()  # the fixture copied the run, so its reports now name this folder
+    assert json.loads((project.out / "out/meta.json").read_text())["video"] == str(project.out / "out/master.mp4")
     keys, files = project.keys(), project.files()
     project.edits(redact=[{"rush": "main", "t0": 0.5, "t1": 1.5, "x": 0.1, "y": 0.1, "w": 0.2, "h": 0.2}])
     assert {"scan", "render", "qa"} <= project.run()

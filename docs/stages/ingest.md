@@ -75,7 +75,8 @@ stops: end the run if you want the other way.
   middle. From a fifth of the picture on, the run says how much goes and from which sides, and how much the rest is enlarged.
   To keep all of it set `picture.fit = "blur"`; for an upright video use an upright style such as `short-vertical`. The final
   check says it once more (`info.cut_away` in `out/qa.json`). For a separate camera, the run only warns if the layout
-  allows full-screen camera shots. The final check only warns if the edit includes one.
+  allows full-screen camera shots. In automatic mode, the recording must have room for the shortest shot
+  (`layout.min_s`) after the opening (`layout.first_beat_s`). The final check only warns if the edit includes one.
 - **HDR** (HLG of phones, PQ of cameras). The video is made in ordinary colours (BT.709), see [render](render.md).
 - **AVI.** The format has no place to say when a picture is shown. With H.264 or MPEG-4 FFmpeg then shows each picture some
   frames late and may read twice the frame rate. Ingest works the times out and reads a copy that says them:

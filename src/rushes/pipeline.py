@@ -1068,6 +1068,7 @@ def load_state(ctx: Ctx) -> dict:
     fresh = {
         "schema": STATE_SCHEMA,
         "take": str(ctx.take),
+        "outdir": str(ctx.outdir),
         "profile": ctx.profile.name,
         "profile_values": ctx.profile.values,
         "created": now(),
@@ -1154,8 +1155,22 @@ def add_note(ctx: Ctx, note: str) -> None:
         write_artifact(state_path(ctx), "state", cur)
 
 
+def _prepare_output(ctx: Ctx) -> None:
+    from . import stage_store  # noqa: PLC0415
+
+    with STATE_LOCK:
+        if ctx._shared.get("prepared_output") == ctx.outdir:
+            return
+        try:
+            stage_store.relocate_run(ctx.outdir, load_state(ctx))
+        except (OSError, ValueError, TypeError, KeyError) as e:
+            raise RushesError("usage", "Rushes could not check the output folder, so it left the saved files alone.") from e
+        ctx._shared["prepared_output"] = ctx.outdir
+
+
 @one_look()
 def run_stage(ctx: Ctx, st: Stage, force: bool = False, lane: str | None = None) -> bool:
+    _prepare_output(ctx)
     prev_running = running_stage()
     _RUNNING.stage = st.name
     try:
@@ -2097,6 +2112,7 @@ def _run(
     from .hardware import max_memory_gb  # noqa: PLC0415
     from .sched import Executor, lane_kind  # noqa: PLC0415
 
+    _prepare_output(ctx)
     stages = load_stages()
     names = only or STAGE_NAMES[STAGE_NAMES.index(start or STAGE_NAMES[0]) : STAGE_NAMES.index(stop or STAGE_NAMES[-1]) + 1]
     mode = schedule_mode(ctx)

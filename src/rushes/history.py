@@ -253,6 +253,7 @@ def keep(run: Path, take: Path, n: int) -> str:
     (tmp / "out").mkdir(parents=True)
     for f in _out_files(Path(run) / "out"):
         shutil.copy2(f, tmp / "out" / f.name)
+    (tmp / "outdir.txt").write_text(str(run), encoding="utf-8")
     edits = Path(take) / "edits.json"
     if edits.is_file():
         shutil.copy2(edits, tmp / "edits.json")
@@ -327,6 +328,32 @@ def compare(run: Path, a: int, b: int) -> dict:
     return {"a": side(ta), "b": side(tb), "edits_changed": changed}
 
 
+def _moved_reports(src: Path, run: Path, saved: list[Path]) -> dict[Path, str]:
+    """Check the saved reports before replacing any part of the current edit."""
+    from . import stage_store  # noqa: PLC0415
+    from .contract import RushesError  # noqa: PLC0415
+
+    folder = src / "outdir.txt"
+    if not folder.is_file() or folder.is_symlink():
+        return {}
+    try:
+        old = Path(read_text_shared(folder))
+        if old == run:
+            return {}
+        rels = set((_jload(run / "state.json") or {}).get("files") or {})
+        rels.update(f"out/{f.name}" for f in saved)
+        paths = stage_store.moved_paths(old, run, rels)
+        reports = {}
+        for f in saved:
+            if f.suffix in (".json", ".otio"):
+                text = read_text_shared(f)
+                if (moved := stage_store.relocated_text(f.name, text, paths)) != text:
+                    reports[f] = moved
+        return reports
+    except (OSError, ValueError) as e:
+        raise RushesError("usage", "Rushes could not check the saved version, so it left the current edit alone.") from e
+
+
 def revert(run: Path, take: Path, n: int, prof: Any = None) -> dict:
     """Go back to version ``n``: its ``edits.json`` and its outputs replace the current ones, as a new turn that points
     at the version. Save current outputs first and apply retention only after the restore. A re-run afterwards
@@ -343,12 +370,15 @@ def revert(run: Path, take: Path, n: int, prof: Any = None) -> dict:
     with RunLock(run), EditsLock(take, shared=False):
         target = _turn(run, n)
         agent_rights.check_video(run, take, prof or run.name, agent_rights.version_steps(target), f"go back to version {n}")
+        src = run / target["version"]
+        saved = _out_files(src / "out")
+        keep_names = {f.name for f in saved}
+        reports = _moved_reports(src, run, saved)
         record(run, take, prune=False)  # protect the target until the restore commits
         turns = list(load(run)["turns"])
         last = turns[-1]
         if not last.get("version"):  # an older turn recorded without its files: keep what is there now
             last["version"] = keep(run, take, last["n"])
-        src = run / target["version"]
         ep = take / "edits.json"
         before = run / VERSIONS / f"{last['n'] + 1}.edits-before.json"
         if ep.is_file():  # the edits as they were, even if applied since the last render
@@ -356,13 +386,15 @@ def revert(run: Path, take: Path, n: int, prof: Any = None) -> dict:
             shutil.copy2(ep, before)
         out = run / "out"
         out.mkdir(exist_ok=True)
-        keep_names = {f.name for f in _out_files(src / "out")}
         for f in _out_files(out):
             if f.name not in keep_names:
                 f.unlink()  # kept in the newer version's folder
-        for f in _out_files(src / "out"):
+        for f in saved:
             tmp = out / f".{f.name}.revert"
-            shutil.copy2(f, tmp)
+            if f in reports:
+                tmp.write_text(reports[f], encoding="utf-8")
+            else:
+                shutil.copy2(f, tmp)
             tmp.replace(out / f.name)
         kept = src / "edits.json"  # without one the version had no edits; the newer ones stay in the edit history
         edits = read_artifact(kept, "edits") if kept.is_file() else {}

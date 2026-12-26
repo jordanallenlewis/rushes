@@ -165,6 +165,15 @@ def _frames_at_least(frames, seconds: float, fps: float):  # noqa: ANN001, ANN20
     return frames >= _frame_limit(seconds, fps)
 
 
+def face_starts(mode: str, first_beat_s: float, min_s: float, total: int, fps: float) -> range:
+    """Possible first frames of a camera shot, before sentence boundaries and coverage are known."""
+    if mode == "screen":
+        return range(0)
+    if mode == "face":
+        return range(total)
+    return range(_frame_limit(first_beat_s, fps), total - max(1, _frame_limit(min_s, fps)) + 1)
+
+
 def _screen_overrun(frames, max_screen_s: float, fps: float):  # noqa: ANN001, ANN202
     """Frames in a screen stretch beyond its rounded frame limit."""
     return np.maximum(0, frames - _frame_limit(max_screen_s, fps))
@@ -424,12 +433,13 @@ def solve(
         return res
     frame_units(units, pieces, runtime, fps, voice_lead, straight, late)
     cue_units(units, c, float(runtime), chapters, fps, salience, activity)
+    starts = face_starts(c["mode"], c["first_beat_s"], c["min_s"], total, fps)
     for u in units:
         a, b = u.f0 / fps, u.f1 / fps
         hit = next((w for x, y, w in blocked or [] if x < b - 1e-9 and a < y - 1e-9), None)
         if hit:
             u.forbidden = hit
-        elif c["mode"] == "auto" and not _frames_at_least(u.f0, c["first_beat_s"], fps):
+        elif u.f0 < starts.start:
             u.forbidden = f"before layout.first_beat_s ({c['first_beat_s']:g} s): the opening stays on the screen"
         elif c["mode"] == "auto" and not _frames_at_most(u.f1 - u.f0, c["max_s"], fps):
             u.forbidden = f"the sentence is longer than layout.max_s ({c['max_s']:g} s)"
@@ -465,7 +475,7 @@ def solve(
                 if auto_plan is None:
                     hook.pinned = False
             res.notes.append("the pinned beats cannot all be held within layout.min_s / max_s / min_screen_s: pins ignored")
-    if c["mode"] == "screen":
+    if not starts:
         segs = [(0, len(units), "screen")]
     elif c["mode"] == "face":
         segs = _runs(units, lambda u: u.forbidden is None)

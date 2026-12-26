@@ -301,6 +301,47 @@ def test_artifact_input_keyed_on_its_producer(ctx_factory):
     assert ran == []  # nothing changed: both cached
 
 
+def test_moving_a_run_keeps_paths_across_stages_and_their_producer_keys(ctx_factory, tmp_path):
+    from rushes.pipeline import Stage, load_state, run_stage
+
+    ctx = ctx_factory(**{"x.v": 1})
+    sa, _, ran = _stages(_big)
+    external = str(ctx.take / "work/a.bin")
+
+    def b(ctx):
+        ran.append("b")
+        src = str(ctx.w("a.bin"))
+        ctx.o("clip.mov").touch()
+        ctx.w("b.json").write_text(json.dumps({"spans": [{"file": src, "clip": str(ctx.o("clip.mov"))}], "cam": external}))
+
+    sb = Stage("b", b, [], ["work/a.bin"], ["work/b.json", "out/clip.mov"], "", module="rushes.pipeline")
+    assert run_stage(ctx, sa) and run_stage(ctx, sb)
+    for name in ("renamed", "another edit"):
+        ctx.outdir = ctx.outdir.rename(tmp_path / name)
+        assert run_stage(ctx, sb)
+        assert ran == ["a", "b"]
+        doc = json.loads(ctx.w("b.json").read_text())
+        assert doc == {"spans": [{"file": str(ctx.w("a.bin")), "clip": str(ctx.o("clip.mov"))}], "cam": external}
+        stat = ctx.w("b.json").stat()
+        assert load_state(ctx)["files"]["work/b.json"]["id"] == [stat.st_size, stat.st_mtime_ns]
+
+
+@pytest.mark.parametrize("broken", [False, True])
+def test_a_changed_report_is_left_alone_when_the_run_moves(ctx_factory, tmp_path, broken):
+    from rushes.pipeline import load_state, run_stage
+
+    sa, sb, _ = _stages(_big)
+    ctx = ctx_factory(**{"x.v": 1})
+    assert run_stage(ctx, sa) and run_stage(ctx, sb)
+    edited = "{" if broken else json.dumps({"file": str(ctx.w("a.bin")), "note": "keep"})
+    ctx.w("b.json").write_text(edited)
+    ctx.outdir = ctx.outdir.rename(tmp_path / "moved")
+    before = load_state(ctx)
+    with pytest.raises(RushesError, match="left the saved files alone"):
+        run_stage(ctx, sb)
+    assert ctx.w("b.json").read_text() == edited and load_state(ctx) == before
+
+
 def test_done_stage_records_its_run_folder_input_fingerprints(ctx_factory):
     """A finished stage records the fingerprint of each run-folder input it ran on, so a reader can tell later whether
     an input changed since (the review pack's stale check) without computing any key."""

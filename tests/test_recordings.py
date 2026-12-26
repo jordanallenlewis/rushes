@@ -134,10 +134,35 @@ def test_a_camera_of_another_shape_is_said_where_the_style_shows_it_in_the_whole
     film(take / "cam.mp4", "180x320")
     ctx = _ctx(take, "screen-tutorial")
     ctx.profile.values |= {"ingest.cam": "cam*", "layout.enabled": True}
+    assert R.told(ctx) == []
+    ctx.profile.values["layout.min_s"] = 1.0
     (note,) = R.told(ctx)
-    assert note.text.startswith("cam.mp4 is shown full screen now and then in this style.") and "68% of it" in note.text
+    assert note.text == "If cam.mp4 appears full screen, 68% of its picture will be cut away."
     ctx.profile.values["layout.enabled"] = False
     assert R.told(ctx) == []
+
+
+@pytest.mark.parametrize(
+    ("style", "settings", "possible"),
+    [
+        ("news-explainer", {}, False),
+        ("screen-tutorial", {"layout.first_beat_s": 15}, False),
+        ("news-explainer", {"layout.mode": "face"}, True),
+        ("screen-tutorial", {"layout.first_beat_s": 6, "layout.min_s": 0.5}, False),
+        ("screen-tutorial", {"layout.first_beat_s": 3.02, "render.fps": 30}, False),
+        ("screen-tutorial", {"layout.first_beat_s": 3.02, "render.fps": 24}, True),
+        ("screen-tutorial", {"layout.min_s": 6.1}, False),
+        ("screen-tutorial", {"layout.min_s": 6}, True),
+    ],
+)
+def test_camera_warning_needs_room_for_a_whole_appearance(tmp_path, style, settings, possible):
+    take = tmp_path / "take"
+    take.mkdir()
+    for file, size in (("screen.mp4", "320x180"), ("cam.mp4", "180x320")):
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"color=s={size}:r=30:d=6", str(take / file)], check=True)
+    ctx = _ctx(take, style)
+    ctx.profile.values.update(settings)
+    assert any("68% of its picture" in note.text for note in R.told(ctx)) == possible
 
 
 @pytest.mark.parametrize("settings", [{"layout.mode": "screen"}, {"stages.skip": ["layout"]}])

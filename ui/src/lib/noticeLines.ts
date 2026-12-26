@@ -84,6 +84,7 @@ const RULES: Rule[] = [
     const other = text.match(/; for an? (upright|wide) video, use/)?.[1];
     return `${m[1]} ${m[2]}, so ${m[3]}% of its picture is cut away, ${m[4]} the middle.${m[5] ? ` The rest is enlarged ${m[5]} times and looks softer.` : ''} To keep all of it, open your own style in Profiles and write “keep the whole picture” under “Describe your style”.${other ? ` Or pick a style for ${other === 'upright' ? 'an upright' : 'a wide'} video.` : ''}`;
   } },
+  { on: /^If (.+) appears full screen, (\d+)% of its picture will be cut away\./, say: (m) => `If ${m[1]} appears full screen, ${m[2]}% of its picture will be cut away. To avoid that, open your own style in Profiles and write “never show the camera full screen” under “Describe your style”.` },
   { on: /^(?!Storyboard: |expected feature )(.+) is shown full screen now and then in this style\. Its picture has another shape, so (\d+)% /, say: (m) => `This style shows ${m[1]} full screen now and then. Its picture has another shape, so ${m[2]}% of it is cut away then. To leave these moments out, open your own style in Profiles and write “never show the camera full screen” under “Describe your style”.` },
   // the picture
   { on: /^no face track on piece \d+/, say: 'I lost track of your face, so the camera stays still here.' },

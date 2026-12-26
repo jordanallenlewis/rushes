@@ -18,16 +18,18 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import importlib
 import json
 import os
 import shutil
 import stat
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .cache import file_lock
+from .contract import RushesError
 from .folders import SHORT_WAIT_S, move_folder
 from .util import log
 
@@ -116,8 +118,7 @@ def save(
                     files.append({"path": rel, "size": size, "sha256": sha})
                 rec = {k: v for k, v in record.items() if k not in _RECORD_SKIP}
                 man = {"schema": SCHEMA, "stage": name, "key": key, "files": files, "record": rec, **also}
-                if name == "ingest":
-                    man["outdir"] = str(ctx.outdir)
+                man["outdir"] = str(ctx.outdir)
                 (tmp / MANIFEST).write_text(json.dumps(man), encoding="utf-8")
                 move_folder(tmp, d, seconds=SHORT_WAIT_S)
             finally:
@@ -271,21 +272,101 @@ def _copy_in(store: _Dirs, tmp: _Dirs, plan: list[tuple[str, dict]], name: str, 
     return True
 
 
-def _relocate_ingest(tmp: _Dirs, rels: list[str], old: Path, out: Path) -> None:
-    """Point the staged report at the files about to move with it. Leave the person's own paths alone."""
-    report = "work/ingest.json"
-    paths = {str(old / rel): str(out / rel) for rel in rels}
-    with os.fdopen(_open_read(tmp, report), "rb") as f:
-        doc = dict(json.load(f))
-    for key in ("main", "cam"):
-        if doc.get(key) in paths:
-            doc[key] = paths[doc[key]]
-    for insert in dict(doc.get("broll") or {}).values():
-        if insert["file"] in paths:
-            insert["file"] = paths[insert["file"]]
-    with os.fdopen(_open_write(tmp, ".store-ingest"), "w", encoding="utf-8") as f:
-        json.dump(doc, f, indent=1, ensure_ascii=False)
-    _move(tmp, ".store-ingest", tmp, report)
+def _output(rel: str) -> bool:
+    return bool(_safe_rel(rel) and rel.startswith(("work/", "out/")))
+
+
+def moved_paths(old: Path, out: Path, rels: Iterable[str]) -> dict[str, str]:
+    return {str(old / r): str(out / r) for r in rels if _output(r)}
+
+
+def _moved(value: Any, paths: dict[str, str]) -> Any:
+    """Only whole paths to stage outputs move. Leave prose, relative paths and the take's files alone."""
+    if isinstance(value, dict):
+        return {k: _moved(v, paths) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_moved(v, paths) for v in value]
+    return paths.get(value, value) if isinstance(value, str) else value
+
+
+def _has_paths(rel: str) -> bool:
+    return rel.endswith((".json", ".otio", ".filter")) or rel == "work/clips/clips.txt"
+
+
+def relocated_text(rel: str, text: str, paths: dict[str, str]) -> str:
+    """Update complete file references in a stage report or an FFmpeg input."""
+    if rel == "work/clips/clips.txt":
+
+        def entry(path: str) -> str:
+            return "file '" + path.replace("'", "'\\''") + "'"
+
+        lines = {entry(old): entry(new) for old, new in paths.items()}
+        return "\n".join(lines.get(line, line) for line in text.split("\n"))
+    if rel.endswith(".filter"):
+        ass_filter = importlib.import_module(".render.compose", __package__).ass_filter
+
+        for old, new in paths.items():
+            if old.endswith(".ass"):
+                text = text.replace(ass_filter(Path(old), None), ass_filter(Path(new), None))
+        return text
+    doc = json.loads(text)
+    moved = _moved(doc, paths)
+    return text if moved == doc else json.dumps(moved, indent=1, ensure_ascii=False)
+
+
+def _relocate(src: _Dirs, tmp: _Dirs, rels: list[str], paths: dict[str, str]) -> list[str]:
+    changed = []
+    for rel in rels:
+        if not _has_paths(rel):
+            continue
+        with os.fdopen(_open_read(src, rel), "r", encoding="utf-8") as f:
+            _check_plain_file(os.fstat(f.fileno()), rel)
+            text = f.read()
+        moved = relocated_text(rel, text, paths)
+        if moved != text:
+            with os.fdopen(_open_write(tmp, ".store-report"), "w", encoding="utf-8") as f:
+                f.write(moved)
+            _move(tmp, ".store-report", tmp, rel)
+            changed.append(rel)
+    return changed
+
+
+def relocate_run(out: Path, state: dict) -> None:
+    """Before looking up any stage, move the run's reports and their file identities together."""
+    from .pipeline import _file_id  # noqa: PLC0415
+
+    old = state.get("outdir")
+    files = state.get("files") or {}
+    if not old and files:  # Older runs recorded the output folder in their opening event.
+        with contextlib.suppress(OSError, ValueError), contextlib.closing(_Dirs(out, create=False)) as src:
+            with os.fdopen(_open_read(src, "work/events.ndjson"), "rb") as f:
+                event = json.loads(f.readline())
+                if isinstance(event, dict) and event.get("type") == "run_start":
+                    old = event.get("outdir")
+        if not old:
+            raise RushesError("usage", "Rushes could not identify the previous output folder, so it left the saved files alone.")
+    if not old or Path(old) == out:
+        return
+    paths = moved_paths(Path(old), out, files)
+    with contextlib.ExitStack() as stack:
+
+        def folder() -> _Dirs:
+            path = stack.enter_context(tempfile.TemporaryDirectory(prefix=".store-", dir=out))
+            return stack.enter_context(contextlib.closing(_Dirs(Path(path), create=True)))
+
+        src = stack.enter_context(contextlib.closing(_Dirs(out, create=False)))
+        tmp, bak = folder(), folder()
+        rels = [rel for rel in files if _output(rel) and _has_paths(rel) and (out / rel).is_file()]
+        changed = _relocate(src, tmp, rels, paths)
+        for rel in changed:
+            if files[rel]["id"] != _file_id(out / rel):
+                raise RushesError("usage", f"{rel} changed since the last run, so Rushes left the saved files alone.")
+            files[rel]["id"] = _file_id(tmp.root / rel)
+        state["outdir"] = str(out)
+        state["stages"] = _moved(state["stages"], paths)
+        with os.fdopen(_open_write(tmp, "state.json"), "w", encoding="utf-8") as f:
+            json.dump(state, f, indent=1, ensure_ascii=False)
+        _commit(tmp, bak, src, [*changed, "state.json"])
 
 
 def _commit(tmp: _Dirs, bak: _Dirs, out: _Dirs, rels: list[str]) -> None:
@@ -348,12 +429,17 @@ def restore(ctx: Ctx, name: str, key: str, *, home: Path | None = None) -> dict 
                 if not _copy_in(store, tmp, [(rel, f) for rel, f in plan], name, below):
                     return None
                 rels = [rel for rel, _ in plan]
-                if name == "ingest" and any(rel.startswith(("work/clips/", "work/generate/broll/")) for rel in rels):
-                    if not man.get("outdir"):
-                        log("Rushes could not tell where the saved clips came from, so it will read the recordings again.")
-                        return None
-                    if (old := Path(man["outdir"])) != out:
-                        _relocate_ingest(tmp, rels, old, out)
+                record = dict(man.get("record") or {})
+                if not man.get("outdir") and any(_has_paths(rel) for rel in rels):
+                    log("Rushes could not tell where the saved files came from, so it will run this step again.")
+                    return None
+                if man.get("outdir") and (old := Path(man["outdir"])) != out:
+                    from .pipeline import load_state  # noqa: PLC0415
+
+                    known = set(rels).union(load_state(ctx).get("files") or {})
+                    paths = moved_paths(old, out, known)
+                    _relocate(tmp, tmp, rels, paths)
+                    record = _moved(record, paths)
                 _commit(tmp, bak, dest, rels)
             finally:
                 for h in hs:
@@ -361,7 +447,7 @@ def restore(ctx: Ctx, name: str, key: str, *, home: Path | None = None) -> dict 
                 shutil.rmtree(tmp_path, ignore_errors=True)
                 shutil.rmtree(bak_path, ignore_errors=True)
             (d / MANIFEST).touch()  # most recently used
-            return dict(man.get("record") or {})
+            return record
     except (OSError, ValueError, KeyError, TypeError) as e:
         if not isinstance(e, FileNotFoundError):
             log(f"{name}: not restored from the take store ({e})")

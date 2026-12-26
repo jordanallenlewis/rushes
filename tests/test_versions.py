@@ -111,6 +111,20 @@ def test_revert_restores_edits_and_outputs_keeps_the_newer_one_and_a_rerun_makes
     assert rc == 0 and _out(take) == v2 and json.loads((take / "edits.json").read_text())["cut"] == [3]
 
 
+def test_reverting_a_version_after_a_move_uses_the_local_video(take, tmp_path):
+    from rushes import history
+
+    run = tmp_path / "first"
+    out = run / "out"
+    out.mkdir(parents=True)
+    (out / "master.mp4").write_bytes(b"video")
+    (out / "meta.json").write_text(json.dumps({"video": str(out / "master.mp4")}))
+    history.record(run, take)
+    moved = run.rename(tmp_path / "second")
+    history.revert(moved, take, 1)
+    assert json.loads((moved / "out/meta.json").read_text())["video"] == str(moved / "out/master.mp4")
+
+
 def test_revert_keeps_outputs_no_turn_holds_yet(take, capsys, monkeypatch):
     _run(capsys, take)
     run = take / "_rushes" / "talking-head"

@@ -908,6 +908,10 @@
   ],
   "recordings.py::camera_shape": [
    {
+    "message": "If cam.mp4 appears full screen, 68% of its picture will be cut away. To leave those moments out, add --set layout.enabled=false to the command.",
+    "say": "If cam.mp4 appears full screen, 68% of its picture will be cut away. To avoid that, open your own style in Profiles and write “never show the camera full screen” under “Describe your style”."
+   },
+   {
     "message": "cam.mp4 is shown full screen now and then in this style. Its picture has another shape, so 68% of it is cut away then. To leave those moments out, add --set layout.enabled=false to the command.",
     "say": "This style shows cam.mp4 full screen now and then. Its picture has another shape, so 68% of it is cut away then. To leave these moments out, open your own style in Profiles and write “never show the camera full screen” under “Describe your style”."
    }

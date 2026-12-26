@@ -28,6 +28,9 @@ milliseconds. Keying a produced file by its producer's key rather than its bytes
 indexes of large binary files they do not hash (`matte.json` lists the alpha clips). A re-matted alpha behind an
 unchanged-looking index still re-runs bokeh and camoverlay.
 
+You can rename or move the output folder. On the next run, Rushes updates paths in the saved reports before checking
+which steps to reuse. It leaves the original recordings and their focus files where they are.
+
 ### Keys are pure, and cheap to compute
 
 Computing a key never changes anything. It does not record which model ran (that is written when an engine actually
