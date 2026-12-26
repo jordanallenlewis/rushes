@@ -62,21 +62,25 @@ def _start_of(src: Path, dst: Path, seconds: float = SECONDS, over: threading.Ev
         proc = subprocess.Popen(  # noqa: S603
             cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, creationflags=procs.start_flags()
         )
+        procs.put_in_job(proc)  # Windows: it runs only once it is in its job; nothing elsewhere
         end, err = time.monotonic() + COPY_S, b""
-        while True:
-            try:
-                _none, err = proc.communicate(timeout=0.1)
-                break
-            except subprocess.TimeoutExpired:
-                late = time.monotonic() > end
-                if late or (over is not None and over.is_set()):
-                    proc.kill()
-                    proc.communicate()
-                    if late:
-                        raise RushesError(
-                            "stage_failed", f"reading {src.name} takes too long", fix="is its disk connected?"
-                        ) from None
-                    raise RushesError("interrupted", "not wanted any more") from None
+        try:
+            while True:
+                try:
+                    _none, err = proc.communicate(timeout=0.1)
+                    break
+                except subprocess.TimeoutExpired:
+                    late = time.monotonic() > end
+                    if late or (over is not None and over.is_set()):
+                        procs._kill(proc)
+                        proc.communicate()
+                        if late:
+                            raise RushesError(
+                                "stage_failed", f"reading {src.name} takes too long", fix="is its disk connected?"
+                            ) from None
+                        raise RushesError("interrupted", "not wanted any more") from None
+        finally:
+            procs.close_job(proc)
         if proc.returncode == 0 and out.is_file() and out.stat().st_size:
             return out
         said = err.decode(errors="replace").strip()[-300:]

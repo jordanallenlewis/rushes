@@ -404,12 +404,17 @@ def make(c: Clip, folder: Path) -> Path:
 WIDE, UPRIGHT = (1280, 720), (720, 1280)
 
 
+def _here(fonts: list[Font]) -> list[Font]:
+    """Those this computer has. Where it has none of them (Windows, macOS), the ones that come with Rushes."""
+    return [f for f in fonts if f.file.is_file()] or [f for f in FONTS_TUNE if f.file.is_file()]
+
+
 def _half(name: str, seed: int, fonts: list[Font], inks: list[str], accents: list[str], flats: list[str], real: list[str], says: int) -> list[Clip]:  # fmt: skip
     """24 clips by each program: every ground, then colours, edges, sizes and entrances dealt out by a fixed shuffle."""
     g, out = random.Random(seed), []
     places = [*flats, "soft", "soft", "busy", "busy", *real]
     for maker in ("pillow", "libass"):
-        there = [f for f in fonts if f.file.is_file()]
+        there = _here(fonts)
         for k in range(24):
             font, size = there[k % len(there)], UPRIGHT if k % 3 == 2 else WIDE
             edge = ("outline", "bare", "box", "outline")[k % 4]
@@ -457,7 +462,7 @@ HELD = _half(
 
 def _large(name: str, seed: int, fonts: list[Font], bigs: list[Font], says: int) -> list[Clip]:
     g, out = random.Random(seed), []
-    there, big = ([f for f in fs if f.file.is_file()] for fs in (fonts, bigs))
+    there, big = _here(fonts), _here(bigs)
     looks = [
         ("#ffffff", "#ffb020", "#15181f"),
         ("#181818", "#c02a1c", "#ece6d8"),
@@ -482,7 +487,7 @@ def _styles(
 ) -> list[Clip]:
     """Other ways to set a caption, each by both programs on two grounds."""
     g, out = random.Random(seed), []
-    there = [f for f in fonts if f.file.is_file()]
+    there = _here(fonts)
     for maker in ("pillow", "libass"):
         for k, style in enumerate(STYLES * 2):
             plate = (

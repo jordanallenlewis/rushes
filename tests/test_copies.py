@@ -382,6 +382,8 @@ def test_a_paired_device_cannot_clear(worker_factory):  # noqa: F811
             urllib.request.urlopen(req, timeout=5).read()
         except urllib.error.HTTPError as e:
             assert e.code == 404
+        except ConnectionError:
+            pass  # Windows: the refusal closed the line before the question was read to its end
         assert p.exists(), path
 
 

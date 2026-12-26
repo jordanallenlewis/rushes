@@ -16,6 +16,7 @@ from rushes.hardware import mezzanine_encoder
 from rushes.render import compose
 from rushes.render.compose import Source, WindowSources, compose_window
 from rushes.render.windows import Window
+from rushes.util import filter_script_flag
 
 pytestmark = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg missing")
 W, H, FPS, N = 160, 96, 30.0, 10
@@ -39,7 +40,7 @@ def record(path: Path, codec=B, times=GAPS, post=()) -> Path:
 
     chain = path.with_name(path.name + ".chain")
     chain.write_text(f"geq=lum='if(lt(X,80),16+mod(N,14)*16,16+floor(N/14)*16)':cb=128:cr=128,setpts='({at(0, len(times))})/TB'")
-    _ff("-f", "lavfi", "-i", f"color=s={W}x{H}:r=1000,trim=end_frame={len(times)}", "-filter_script:v", chain,
+    _ff("-f", "lavfi", "-i", f"color=s={W}x{H}:r=1000,trim=end_frame={len(times)}", "-/filter:v" if filter_script_flag().startswith("-/") else "-filter_script:v", chain,
         "-fps_mode", "passthrough", "-enc_time_base", "1/1000", "-c:v", *codec, *post, path)  # fmt: skip
     return path
 

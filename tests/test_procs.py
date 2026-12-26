@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 import pytest
 
@@ -40,3 +41,12 @@ def test_a_timeout_kills_a_shim_and_its_child_and_returns(tmp_path):
     assert elapsed < timeout + procs._DRAIN_S - 2  # the pipe closed because the child died, not because the drain gave up
     time.sleep(4)
     assert not survived.exists(), "the shim's child outlived the timeout"
+
+
+def test_a_program_that_is_started_paused_is_let_go():
+    """On Windows ``start_flags`` starts a program suspended: without ``put_in_job`` it never runs (the quick look at a style)."""
+    from rushes import procs
+
+    for f in Path(procs.__file__).parent.rglob("*.py"):
+        text = f.read_text(encoding="utf-8")
+        assert text.count("start_flags()") == text.count("put_in_job("), f.name
