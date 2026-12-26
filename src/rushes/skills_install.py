@@ -13,7 +13,7 @@ Invariants:
 - An existing folder at the destination is never overwritten without ``force``; any clash stops the whole install
   before anything is copied (exit 2), and the clashes are listed.
 - A skill is there whole or not at all: it is copied beside its place and then renamed (``rushes.folders``). An install that
-  is cut short leaves an older skill as it was. Test: tests/test_skills_install.py::test_an_interrupted_copy_leaves_no_half_skill.
+  is cut short leaves an older skill as it was. Test: tests/test_skills_install.py::test_an_interrupted_copy_leaves_no_half_skill
 - ``dry_run`` copies nothing and reports the same plan.
 """
 

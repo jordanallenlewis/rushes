@@ -2117,6 +2117,13 @@ class _Conn:
 class _Server(ThreadingHTTPServer):
     allow_reuse_address = os.name != "nt"  # on Windows it would let two programs listen on one port
 
+    def server_close(self) -> None:
+        """Closed is closed: a program that is being started at this moment has a copy of the socket, which went on
+        listening until that program ran."""
+        with contextlib.suppress(OSError):  # Windows and macOS refuse this for a socket that only listens
+            self.socket.shutdown(socket.SHUT_RDWR)
+        super().server_close()
+
 
 class _SharedServer(_Server):
     """A shared computer's server. A connection has `UNAUTHENTICATED_S` in all to show a token, however slowly it sends,

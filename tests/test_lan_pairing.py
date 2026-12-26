@@ -7,6 +7,7 @@ import json
 import multiprocessing
 import os
 import socket
+import sys
 import threading
 import urllib.error
 import urllib.request
@@ -17,7 +18,7 @@ import pytest
 pytest.importorskip("cryptography")
 pytest.importorskip("spake2")
 
-from rushes import lan, workers  # noqa: E402
+from rushes import lan, worker, workers  # noqa: E402
 from rushes.engines import remote as rm  # noqa: E402
 from rushes.worker import Sharing, share_pairs  # noqa: E402
 
@@ -446,3 +447,18 @@ def test_two_processes_keep_every_entry(tmp_path, monkeypatch):
     got = workers.entries()
     assert len(got) == 80
     assert all(w["name"] == f"name {w['id']}" and w["off"] == ["cuda"] for w in got)
+
+
+@pytest.mark.skipif(
+    sys.platform != "linux", reason="a copy of the socket is taken by fork, and only Linux ends all copies at once"
+)
+def test_a_closed_listener_is_closed_for_a_program_that_is_just_starting_too():
+    """Switched off, this computer still took connections for as long as another program was being started."""
+    server = worker._Server(("127.0.0.1", 0), BaseHTTPRequestHandler)
+    copy = server.socket.dup()  # what that program holds
+    try:
+        server.server_close()
+        with pytest.raises(OSError):
+            socket.create_connection(copy.getsockname(), timeout=2).close()
+    finally:
+        copy.close()

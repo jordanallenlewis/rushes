@@ -115,7 +115,7 @@ def test_worker_only_samples_for_live_health(monkeypatch):
     calls = []
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "1")
     monkeypatch.setattr(utilization, "meters", lambda: calls.append(1) or {"nvidia-1": {"util": 31}})
-    monkeypatch.setattr(worker, "ThreadingHTTPServer", lambda addr, handler: SimpleNamespace(handler=handler))
+    monkeypatch.setattr(worker, "_Server", lambda addr, handler: SimpleNamespace(handler=handler))
 
     def health():
         return {"busy": False, "rushes_worker": remote.PROTOCOL, "engines": {"test": {"backends": ["cuda"]}}}
