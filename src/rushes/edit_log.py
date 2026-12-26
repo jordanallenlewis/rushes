@@ -93,14 +93,14 @@ def _fit(clips: object) -> bool:
     small = lambda x: _number(x) and abs(x) < 1e9  # noqa: E731 - seconds and years
 
     def one(fit: object) -> bool:
-        if not isinstance(fit, dict) or fit.keys() - {"run", "at_s", "window", "cumulative"}:
+        if not isinstance(fit, dict) or fit.keys() - {"run", "read", "at_s", "window", "cumulative"}:
             return False
         run = fit.get("run", [[0, 0]])
         pairs = (
             isinstance(run, list) and bool(run) and all(isinstance(p, list) and len(p) == 2 and all(map(small, p)) for p in run)
         )
         plain = small(fit.get("at_s", 0)) and fit.get("window", "end") in ("start", "end")
-        return pairs and plain and isinstance(fit.get("cumulative", False), bool)
+        return pairs and plain and all(isinstance(fit.get(k, False), bool) for k in ("cumulative", "read"))
 
     def insert(x: object) -> bool:
         if not isinstance(x, dict) or x.keys() != {"insert", "phrases", "fit"} or not isinstance(x["phrases"], list):

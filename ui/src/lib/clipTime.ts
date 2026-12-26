@@ -6,7 +6,7 @@ export type Run = [number, number][];
 /** A time that is named: when it is said, where its sentence starts and ends, the first and the last year it means. */
 export type Mark = [number, number, number, number, number];
 /** What decides which part shows; only what is known of the clip. `layout`: what the style says about the speaker. */
-export interface ClipFit { run?: Run; at_s?: number; window?: 'start' | 'end'; cumulative?: boolean; layout?: Layout }
+export interface ClipFit { run?: Run; /** The years were read in its picture. */ read?: boolean; at_s?: number; window?: 'start' | 'end'; cumulative?: boolean; layout?: Layout }
 export type Layout = 'screen+cam' | 'screen';
 
 const NOW = 9999, BEFORE_S = 0.5, SENTENCE_S = 10, NEAR_Y = 30;

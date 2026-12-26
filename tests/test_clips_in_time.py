@@ -755,7 +755,10 @@ def test_the_pages_files_know_the_years_in_the_picture(take):  # noqa: F811
     (folder / in_time.COUNTER).write_text('{"run": [[0.0, 1880], [1.0, 2023]]}')
     boards = Boards()
     files = boards.files(take, "talking-head")
-    assert boards.pictures(take, take / "_rushes/talking-head", None, files)[0]["fit"] == {"run": [[0.0, 1880], [1.0, 2023]]}
+    assert boards.pictures(take, take / "_rushes/talking-head", None, files)[0]["fit"] == {
+        "run": [[0.0, 1880], [1.0, 2023]],
+        "read": True,
+    }
 
 
 def test_the_check_of_the_film_knows_whether_the_speaker_was_approved():
@@ -1280,11 +1283,14 @@ def test_which_storyboard_an_edit_was_made_on_is_no_difference(dated):
     """The first edit notes it by itself. To go on with another one is a change somebody makes."""
     dated.do({"do": "camera", "part": 1, "to": "still"})
     assert "storyboard/talking-head" in edit_log.snapshot(dated.take)
+    second = last_op(dated)
     dated.do({"do": "camera", "part": 1, "to": "auto"})
     assert compared(dated, edit_history.START) == []
     newer(dated, BOAT_PIC)
     go_on(dated, "command")
     assert compared(dated, edit_history.START) == ["storyboard/talking-head"]
+    rows = edit_history.compare(edit_log.load(dated.take), edit_history.START, second)
+    assert [r["entry"] for r in rows] == [f"beats/{A}/camera"], "what came later says nothing about these two"
 
 
 def test_a_start_that_meets_the_edges_of_the_final_check_leaves_the_years_that_fit(tmp_path):
@@ -1314,12 +1320,12 @@ def test_a_start_that_meets_the_edges_of_the_final_check_leaves_the_years_that_f
     assert years(pic, in_time.over(row_, [pic], 0, 20.0)[2])[1] == 1959
 
 
-def late_years(dated):
+def late_years(dated, word="harbour"):
     """The map is added while nobody read the years in its picture; then they are read."""
     without = {"file": "map.mp4", "phrases": ["the harbour"], "max_s": 2.0}
     dated.style(map=without)
     said = [w[0].strip(".") for w in dated.page()["words"][A]["words"]]
-    dated.do({"do": "picture", "part": 1, "file": "map.mp4", "word": "harbour", "seconds": 1.0})
+    dated.do({"do": "picture", "part": 1, "file": "map.mp4", "word": word, "seconds": 1.0})
     assert dated.first()["from"] == 0.0 and "years" not in dated.first()
     dated.style(map={**without, "years": [1880, 2023]})
     return said
@@ -1334,6 +1340,15 @@ def test_a_clip_added_before_its_years_are_known_stays_as_the_docs_say(dated):
     assert dated.first()["from"] == 0.0
     dated.do({"do": "no_picture", "part": 1})
     dated.do({"do": "picture", "part": 1, "file": "map.mp4", "word": "harbour", "seconds": 0.6})
+    assert ends_at(dated) == 2023
+
+
+def test_a_clip_added_over_words_that_name_no_time_follows_from_the_next_change_on(dated, monkeypatch):
+    """The other half of what the docs say."""
+    monkeypatch.setattr(in_time.CT, "SENTENCE_S", 0.0)
+    late_years(dated, "The boat")
+    assert dated.first()["from"] == 0.0
+    dated.do({"do": "picture", "part": 1, "which": 1, "word": "harbour"})
     assert ends_at(dated) == 2023
 
 
@@ -1362,6 +1377,50 @@ def test_a_clip_of_the_words_follows_them_again_when_its_years_come_back(dated):
     dated.style(**own)
     dated.do({"do": "end_at", "part": 1, "word": said[-3]})
     assert dated.first()["from"] != 7.5 and ends_at(dated) == 2023
+
+
+@pytest.mark.parametrize("shorter", [False, True])
+def test_a_proposed_clip_changed_while_its_years_are_gone_is_still_nobodys_choice(dated, shorter):
+    """``shorter``: the part changes once more first, so that the edit knows of no years at all."""
+    said, _ = proposed(dated)
+    own = dated.prof.get("broll.inserts")
+    dated.do({"do": "end_at", "part": 1, "word": said[-2]})
+    dated.style(map={k: v for k, v in own["map"].items() if k != "years"})
+    if shorter:
+        dated.do({"do": "camera", "part": 1, "to": "still"}, {"do": "end_at", "part": 1, "word": said[-3]})
+    dated.do({"do": "picture", "part": 1, "which": 1, "speaker": True})
+    assert edit_log.snapshot(dated.take)[f"beats/{A}/seen"]["seen"]["placed"] == "words"
+    dated.style(**own)
+    dated.do({"do": "end_at", "part": 1, "word": said[-4 if shorter else -3]})
+    assert ends_at(dated) == 2023
+
+
+def test_years_read_in_the_picture_hold_while_they_cannot_be_found(dated, monkeypatch):
+    """The style's clip was copied, so nothing kept of it is found: that takes no years out of the style."""
+    said, _ = proposed(dated)
+    dated.style(map={"file": "map.mp4", "phrases": ["the harbour"], "max_s": 2.0})
+    real, there = in_time.ways, [True]
+    monkeypatch.setattr(in_time, "ways", lambda n, p, seen=None: real(n, p, [[0.0, 1880], [1.0, 2023]] if there[0] and n == "map.mp4" else seen))  # fmt: skip
+    dated.do({"do": "end_at", "part": 1, "word": said[-2]})
+    there[0] = False
+    dated.do({"do": "end_at", "part": 1, "word": said[-3]})
+    assert dated.first()["to"] == 9.0
+    monkeypatch.setattr(Boards, "_seconds", lambda self, p: 7.0)
+    dated.do({"do": "end_at", "part": 1, "word": said[-2]})
+    assert edit_log.snapshot(dated.take)[f"beats/{A}/fit"]["fit"]["map.mp4"]["fit"] == {}, "another clip by this name"
+
+
+def test_a_start_put_by_hand_where_the_words_had_it_is_a_difference_once_it_shows_another_part(dated):
+    """The same second is written down both times, but one follows the words and the other stays."""
+    proposed(dated, **{"from": 7.0, "hold": 2.0, "start": {"word": "The", "t": 2.0}})
+    dated.do({"do": "picture", "part": 1, "which": 1, "speaker": True})
+    dated.do({"do": "picture", "part": 1, "file": "boat.mp4", "word": "under", "also": True})
+    seen = edit_log.snapshot(dated.take)[f"beats/{A}/seen"]["seen"]
+    first, shown = last_op(dated), dated.first()["from"]
+    assert shown != seen["from"]
+    dated.do({"do": "picture", "part": 1, "which": 1, "from": seen["from"], "seconds": seen["hold"]})
+    assert dated.first()["from"] != shown and compared(dated, first) == [f"beats/{A}/seen"]
+    assert [d["entry"] for d in edit_history.compare(edit_log.load(dated.take), first, None)] == [f"beats/{A}/seen"]
 
 
 def test_only_rushes_says_what_fits_a_clip(dated):

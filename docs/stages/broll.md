@@ -162,13 +162,16 @@ insert (`years`), from a year counter in the picture (this needs the `ocr` extra
 remove a picture beside the clip. A part of a clip you chose by hand stays, unless it is the one the words had chosen, or the
 clip's start where they choose none.
 
-Rushes reads the counter in a clip once, after the clip is first shown or offered. **A clip you add before that does not
-follow the words later:** it starts at its beginning and stays there when its years become known, so nothing you approved
-changes by itself. The storyboard then names the years it shows. If they do not fit, remove the clip and add it again, or
-choose **Later part**.
+Rushes reads the counter in a clip once: when it makes the storyboard, or when the storyboard page shows or offers the clip.
+Until then a clip you add starts at its beginning. **It does not follow the words by itself when its years become known**, so
+nothing you approved changes without you. The storyboard then names the years it shows. If a time is said while it shows, it
+stays at its beginning also after later changes: remove the clip and add it again, or choose **Later part**. If the words over
+it name no time, it follows them from the next change of the part on. When you work with commands only, no page reads the
+counter: set `years` in the insert, or give the start (`from`) with the change.
 
 When you take `years` (or `at_s`, `window`, `cumulative`) out of an insert, they no longer count from the next change of a
-part on: the clip then starts where it was first laid. Until you change the part, it stays as it is.
+part on: the clip then starts where the last change of its pictures, or else the storyboard, had laid it. Years from its
+file name or from the counter in its picture still count. Until you change the part, it stays as it is.
 
 Ids are R2 decision ids, `broll:<hash>`, hashed over the insert name and the take time of the anchor word (key
 `[insert, ms]`). The length and window choices never change the id, so a veto still finds its span after either

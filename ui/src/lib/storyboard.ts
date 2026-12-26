@@ -560,11 +560,20 @@ const asFiles = (clips: Clips): PictureFile[] => Object.entries(clips).map(([fil
 /** What of a file decides which part of it shows; null: nothing does. */
 function deciding(f: PictureFile): Clips[string] | null {
   if (f.kind !== 'clip' || !f.seconds) return null;
-  const only = ({ run, at_s, window, cumulative }: ClipFit = {}): ClipFit => ({ ...(run && { run }), ...(at_s !== undefined && { at_s }), ...(window && { window }), ...(cumulative && { cumulative }) });
+  const only = ({ run, read, at_s, window, cumulative }: ClipFit = {}): ClipFit => ({ ...(run && { run }), ...(read && { read }), ...(at_s !== undefined && { at_s }), ...(window && { window }), ...(cumulative && { cumulative }) });
   const one = only(f.fit), rows = (f.fits ?? []).map((x) => ({ ...x, fit: only(x.fit) }));
   if (![one, ...rows.map((x) => x.fit)].some((x) => Object.keys(x).length)) return null;
   return { seconds: f.seconds, fit: one, ...(rows.length && { fits: rows }) };
 }
+/** What decides which part of a clip shows, after an edit that knew `old` (`_now` in in_time.py): what the style says no more
+ *  does not count, but years that were read in the picture still hold while they cannot be found. `seconds`: its length now. */
+function afterwards(now: Clips[string] | null, old: Clips[string], seconds: number): Clips[string] {
+  const c = now ?? { seconds: seconds || old.seconds, fit: {} };
+  if (c.seconds !== old.seconds) return c;
+  const still = (fit: ClipFit = {}, was: ClipFit = {}): ClipFit => (was.read && !fit.run ? { ...fit, run: was.run, read: true } : fit);
+  return { ...c, fit: still(c.fit, old.fit), ...(c.fits && { fits: c.fits.map((x) => ({ ...x, fit: still(x.fit, (old.fits?.find((o) => o.insert === x.insert) ?? old).fit) })) }) };
+}
+const says = (c: Pick<PictureFile, 'fit' | 'fits'>) => [c.fit ?? {}, ...(c.fits ?? []).map((x) => x.fit)].some((x) => Object.keys(x).length > 0);
 interface State { b: Beat; p: Part; /** The part while nobody shortened it. */ whole: Part; pics: Seen[] }
 function states(doc: BoardDoc, words: Words, entries: Entries): Map<string, State> {
   const [now, all] = [entries, {}].map((e) => new Map(resolve(doc, words, e).parts.map((p) => [p.id, p])));
@@ -622,15 +631,17 @@ export function follow(doc: BoardDoc, words: Words, files: PictureFile[], was: E
     const old = before.get(id), next = after.get(id), own = first.get(id), entry = `beats/${id}/seen`, said = words[id];
     if (!old || !next || !own) continue;
     const clips: Clips = { ...knownClips(was, id) };
-    // what the style said before and says no more does not count (`_gone` in in_time.py)
-    for (const f of files) { const c = deciding(f); if (c) clips[f.file] = c; else if (f.file in clips) clips[f.file] = { seconds: clips[f.file].seconds, fit: {} }; }
+    for (const f of files) { const c = deciding(f), old = clips[f.file]; if (c || old) clips[f.file] = old ? afterwards(c, old, f.seconds) : c!; }
     const rows = asFiles(clips);
     if (!rows.length) continue;
+    // who placed a clip before is judged by what was known then
+    const written = knownClips(was, id), then = asFiles({ ...clips, ...Object.fromEntries(Object.entries(written).filter(([, c]) => says(c))) });
+    const lost = (file?: string) => file! in written && !says(then.find((x) => x.file === file)!);
     let noted = notedIn(was, id);
     if (Object.hasOwn(now, entry) && next.pics.length) {
       const [from, on] = Object.hasOwn(was, entry) ? [old, old.p] : [own, own.whole]; // what was proposed was made for the whole part
       const raw = Object.hasOwn(was, entry) ? stored.get(id)!.pics : [];
-      const free = from.pics.map((_, i) => (raw.length > 0 && !raw[i].placed && isNoted(noted, raw[i])) || isFree(under(from.b, from.pics), on, said, rows, i));
+      const free = from.pics.map((_, i) => (raw.length > 0 && !raw[i].placed && isNoted(noted, raw[i])) || (!raw.length && !Object.hasOwn(was, entry) && lost(from.pics[i].file)) || isFree(under(from.b, from.pics), on, said, then, i));
       for (const [i, s] of raw.entries()) if (free[i] && !s.placed && s.file! in clips && !isNoted(noted, s)) noted = [...noted, noteOf(s)];
       if (!same(was[entry], now[entry])) {
         const got = placed(next.b, next.p, said, next.pics, old.pics.map((seen, i) => ({ seen, free: free[i] })), rows);

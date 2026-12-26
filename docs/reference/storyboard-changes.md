@@ -41,7 +41,9 @@ When a part gets shorter or longer, or a picture beside a clip changes, the clip
 whose `from` you gave stays, unless that was the second the words had chosen, or 0 where they choose none. This is worked out
 anew each time, also after you undo an older change or go on with a newer storyboard, and it never counts as pictures you
 chose.
-A clip you add before its years are known starts at 0 and stays there; remove it and add it again, or give `from`.
+A clip you add before its years are known starts at 0 and does not follow the words by itself later: give `from`, or remove
+it and add it again once its years are known (`years` in the view). Only the storyboard page and `rushes storyboard make`
+read the years in a picture.
 
 A word that is said more than once in a part has to be given with the words next to it.
 

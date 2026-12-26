@@ -11,6 +11,7 @@ Invariants:
 - After a part or a picture beside it changed, a clip still shows the years that fit; one placed by hand stays. Test: tests/test_clips_in_time.py::test_a_shortened_part_still_shows_the_years_that_fit
 - A clip that wants more time takes none from the least time of the picture before it. Test: tests/test_clips_in_time.py::test_the_least_time_of_a_clip_leaves_the_picture_before_it_its_own
 - A clip with a running date shows the years that are said, and its end over words about now. Test: tests/test_clips_in_time.py::test_the_storyboard_shows_the_year_that_is_said
+- Years that were read in the picture hold also while they cannot be found. Test: tests/test_clips_in_time.py::test_years_read_in_the_picture_hold_while_they_cannot_be_found
 - Years that were taken out of the style count no more from the next change of a part on. Test: tests/test_clips_in_time.py::test_years_removed_from_a_style_no_longer_count
 - Where nothing says which part, a clip stays where it was. Test: tests/test_clips_in_time.py::test_other_clips_stay_where_they_were
 """
@@ -29,7 +30,7 @@ from ..broll import DEFAULTS, insert_cfg, insert_for, insert_said, inserts_of, p
 from ..cache import atomic_write, read_text_shared
 from ..util import log
 
-DECIDE = ("run", "at_s", "window", "cumulative")  # of the ``facts`` of a clip: what chooses its part
+DECIDE = ("run", "read", "at_s", "window", "cumulative")  # of the ``facts`` of a clip: what chooses its part
 COUNTER = "years.json"  # in a file's look folder
 LONGEST_S = 900.0  # nobody lays a longer clip over a sentence; its counter is not looked for
 FRAME_W = 1280
@@ -42,11 +43,12 @@ def _profiles(prof: Any) -> dict:
 
 
 def facts(name: str, prof: Any, seen: CT.Run | None = None, word: str = "", insert: str = "") -> dict:
-    """What decides which part of a clip shows: ``run`` (``clip_time.running``), ``at_s``, ``window``, ``cumulative``, and
-    ``layout`` where the profile has one; only what there is."""
+    """What decides which part of a clip shows: ``run`` (``clip_time.running``), ``read`` where it was read in the picture,
+    ``at_s``, ``window``, ``cumulative``, and ``layout`` where the profile has one; only what there is."""
     raw = insert_for(_profiles(prof), name, word, insert)
     cfg = insert_cfg(raw)
     out = {"run": CT.running(cfg["years"], name, seen), "at_s": cfg["at_s"], "cumulative": cfg["cumulative"]}
+    out["read"] = bool(seen) and not cfg["years"] and out["run"] == seen
     if cfg["window"] != "auto":
         out["window"] = cfg["window"]
     if raw and raw.get("layout"):
@@ -161,10 +163,25 @@ def known(entries: dict[str, Any], key: str) -> dict[str, dict]:
     return {n: {"kind": "clip", **c} for n, c in _written(entries, key).items()}
 
 
-def _gone(clip: dict) -> dict:
-    """The row of a clip of which nothing decides any more which part shows (its years were taken out of the style): it stays
-    where it was. The row stays too, and with it whether the words or a person placed the clip."""
-    return {"seconds": clip["seconds"], "fit": {}}
+def _now(new: dict | None, old: dict, seconds: float) -> dict:
+    """What decides which part of a clip shows, after an edit that knew ``old``. What the style said before and says no more
+    does not count; the row stays, so that it is known that Rushes placed the clip. Years that were read in the picture still
+    hold while they cannot be found (the file was copied, what was kept of it is gone), as long as the clip is as long.
+    ``seconds``: its length now."""
+    new = new or {"seconds": seconds or old["seconds"], "fit": {}}
+    if new["seconds"] != old["seconds"]:
+        return new
+
+    def still(fit: dict, was: dict) -> dict:
+        return {**fit, "run": was["run"], "read": True} if was.get("read") and "run" not in fit else fit
+
+    before = {x["insert"]: x["fit"] for x in old.get("fits") or []}
+    rows = [{**x, "fit": still(x["fit"], before.get(x["insert"], old["fit"]))} for x in new.get("fits") or []]
+    return {**new, "fit": still(new["fit"], old["fit"]), **({"fits": rows} if rows else {})}
+
+
+def _says(clip: dict | None) -> bool:
+    return bool(clip) and any([clip["fit"], *(x["fit"] for x in clip.get("fits") or [])])
 
 
 def _note(s: dict) -> list:
@@ -276,7 +293,7 @@ def follow(
     lays pictures on: what decides which part of each shows (``beats/<id>/fit``) and, for pictures the edit itself lays there,
     whether the words or a person placed them. Never a picture nobody chose. ``was`` and ``entries``: before and after it.
     ``clips``: file -> its row, asked for only where it is needed; every clip is noted, so that a part is right as well after
-    an undo that brings back another storyboard. What a style said before and says no more does not count (``_gone``). ``fixed``: the file and the start of a picture whose part of the clip was
+    an undo that brings back another storyboard. What a style said before and says no more does not count (``_now``). ``fixed``: the file and the start of a picture whose part of the clip was
     named in this very edit. ``believe``: the edit comes from a page that worked this out itself, maybe from a part that
     somebody else changed since: who it says placed a clip did."""
     from .edits import pictured  # noqa: PLC0415
@@ -297,23 +314,28 @@ def follow(
         old, new, own = (pictures(x[key][0]) for x in (before, now, first))
         there = clips()
         facts = {n: c for n, row in sorted(there.items()) if (c := _deciding(row))}
-        facts = {**{n: _gone(c) if n in there else c for n, c in _written(was, key).items()}, **facts}
+        written = _written(was, key)
+        facts |= {n: _now(facts.get(n), c, there[n]["seconds"]) if n in there else c for n, c in written.items()}
         if not facts:
             continue
         rows = {n: {"kind": "clip", **c} for n, c in facts.items()}
+        # who placed a clip before is judged by what was known then
+        then = {**rows, **{n: c for n, c in known(was, key).items() if _says(c)}}
         noted = _noted(was, key)
         if entry in entries and new:
             _, row, whole = before[key]
             if entry in was:
                 raw = pictures(stored[key])
                 free = [
-                    ("placed" not in s and _note(raw[i]) in noted) or is_free(row, old, i, rows.get(s["file"]), marks)
+                    ("placed" not in s and _note(raw[i]) in noted) or is_free(row, old, i, then.get(s["file"]), marks)
                     for i, s in enumerate(old)
                 ]
-                new_ = [_note(s) for s, f in zip(raw, free) if f and "placed" not in s and s["file"] in rows]
-                noted = [*noted, *(x for x in new_ if x not in noted)]
-            else:  # what was proposed was made for the whole part
-                free = [is_free(whole, own, i, rows.get(s["file"]), marks) for i, s in enumerate(own)]
+                for s, f in zip(raw, free):
+                    if f and "placed" not in s and s["file"] in rows and _note(s) not in noted:
+                        noted = [*noted, _note(s)]
+            else:  # what was proposed was made for the whole part; by years the style does not say any more, too
+                lost = {n for n in written if n in rows and not _says(then[n])}
+                free = [s["file"] in lost or is_free(whole, own, i, then.get(s["file"]), marks) for i, s in enumerate(own)]
             if was.get(entry) != entries[entry]:
                 got = _placed((now[key][1], new), list(zip(old, free)), rows, marks, fixed, believe)
                 if got != new:
