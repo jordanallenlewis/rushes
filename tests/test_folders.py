@@ -97,11 +97,12 @@ def test_a_folder_already_there_is_never_waited_for(tmp_path, clock):
     assert clock.now == 0 and (dst / "a.txt").read_text() == "old" and (src / "a.txt").exists()
 
 
-HOLD = "import sys, time\nf = open(sys.argv[1], 'rb')\nprint('open', flush=True)\ntime.sleep(float(sys.argv[2]))"
+HOLD = "import sys\nf = open(sys.argv[1], 'rb')\nprint('open', flush=True)\nsys.stdin.read()"
 
 
-def hold(f: Path, seconds: float) -> subprocess.Popen:
-    p = subprocess.Popen([sys.executable, "-c", HOLD, str(f), str(seconds)], stdout=subprocess.PIPE, text=True)
+def hold(f: Path) -> subprocess.Popen:
+    """A program that has ``f`` open until its input is closed."""
+    p = subprocess.Popen([sys.executable, "-c", HOLD, str(f)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     assert p.stdout.readline().strip() == "open"
     return p
 
@@ -123,7 +124,7 @@ def test_the_command_line_says_it_without_a_traceback(tmp_path, clock, refuse, m
 def test_another_process_reading_a_file_of_the_folder(tmp_path):
     """The real thing, nothing faked: Windows refuses the rename until the reader closes the file."""
     src = folder(tmp_path / "tmp")
-    reader = hold(src / "a.txt", 1.0)
+    reader = hold(src / "a.txt")
     try:
         if sys.platform == "win32":
             with pytest.raises(PermissionError) as refused:
@@ -131,9 +132,11 @@ def test_another_process_reading_a_file_of_the_folder(tmp_path):
             assert refused.value.winerror == 5  # the message of the report
             with pytest.raises(folders.FolderInUse):
                 folders.move_folder(src, tmp_path / "final", seconds=0.1)
-        folders.move_folder(src, tmp_path / "final")
+        folders.move_folder(src, tmp_path / "final", again=reader.stdin.close)  # it lets go once a move was refused
         assert (tmp_path / "final" / "a.txt").read_text() == "new" and not src.exists()
+        assert reader.stdin.closed == (sys.platform == "win32")  # nobody else refuses, or waits for the reader
     finally:
+        reader.stdin.close()
         reader.wait()
         reader.stdout.close()
 
