@@ -14,6 +14,9 @@ never a model. Its callers take a loud, steady background out of that envelope f
   Per-sentence salience from the plan stage is read when there is one; the rules fallback (a question, a colon, a pause
   before a stressed word) stands behind the same interface.
 * ``edges_gate``: the qa gate ``edges_clean`` on the finished edit.
+* ``unclean_words``: which words of a recording the video could not start or end on. It plans each as the cut does
+  (``fit_edges``) and asks ``edges_gate``, so the storyboard and the final check judge the sound by one rule. The check
+  also lets every approved ending pass, and sees a picture cut right at the first word, which the storyboard cannot.
 
 Floors and thresholds are relative: the voice's own quiet level (10th percentile of the envelope, never below -70 dBFS)
 plus a margin, so a quiet room and a noisy one are judged alike.
@@ -24,7 +27,7 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Iterator
-from typing import Callable, Protocol
+from typing import Any, Callable, Protocol
 
 import numpy as np
 
@@ -208,10 +211,11 @@ def voice_end(
     thr = floor + margin
     k = _i(t - 0.03, n, hop)
     end_k = min(n, int(round((t + max_fwd) / hop)))
-    while k < end_k:
-        if np.all(env[k : k + DIP_FRAMES] <= thr):
-            return min(round(k * hop, 4), top)
-        k += 1
+    if k < end_k:
+        quiet = np.append(env[k : end_k + DIP_FRAMES - 1] <= thr, [True] * DIP_FRAMES)  # past the recording all is quiet
+        still = np.all([quiet[i : i + end_k - k] for i in range(DIP_FRAMES)], axis=0)
+        if len(first := np.flatnonzero(still)):
+            return min(round((k + int(first[0])) * hop, 4), top)
     return min(round(end_k * hop, 4), top)
 
 
@@ -661,7 +665,10 @@ def fit_edges(
     # mid-sentence). Cut words are accounted for from where their voice really starts to a little after their end.
     covered = [(onset_back(env, a, floor, lo=ve, hop=hop) - 0.05, b + 0.3) for a, b in forbidden if a >= wl["t1"] - 1e-6]
     after = np.arange(_i(ve + 0.05, len(env), hop), len(env))
-    live = [k for k in after if env[k] > floor + VOICED_DB and not any(c0 <= k * hop <= c1 for c0, c1 in covered)]
+    after = after[env[after] > floor + VOICED_DB]
+    for c0, c1 in covered:
+        after = after[(after * hop < c0) | (after * hop > c1)]
+    live = after.tolist()
     # unless it is the next sentence: a last word that ends its thought (a full stop, no dangling word) and a sentence
     # pause before that voice (a clip of a longer talk stops inside a sentence the recogniser has no words for). How much
     # of it the source holds says nothing about the edit; the edit ends before it (``next_voice``) and the gate checks that
@@ -679,7 +686,8 @@ def fit_edges(
     scene_end = over or next_scene(scene_starts, wl["t1"])  # the tail beat stays in the last word's shot (a hard picture
     # cut after it is another shot, often another exposure or grade; the render holds the last frame for the rest)
     word_end = wl["t1"] if over is None else over
-    hi = min([duration] + [max(ve, a - 0.03) for a in nxt_cut] + ([max(word_end, scene_end)] if scene_end is not None else []))
+    clear = 0.03 if fps <= 0 or fps > 29 else 1 / fps  # the end rounds up to a frame: never into the next voice
+    hi = min([duration] + [max(ve, a - clear) for a in nxt_cut] + ([max(word_end, scene_end)] if scene_end is not None else []))
     end = min(hi, max(pn["src1"], ve + max(post_roll, tail)))
     lv, voice_follows = set(live), False
     if next_voice is not None and end > next_voice - FOLLOW_GAP:  # stop before the next sentence; a silent hold pads
@@ -733,13 +741,15 @@ def silent_words(piece: dict, info: dict, words: list[dict], env: np.ndarray, fl
 
 def edge_report(pieces: list[dict], info: dict, duration: float) -> dict:
     """The final lead-in and tail (after the frame snap): ``lead_s`` (first piece start to the onset), ``tail_s`` (last word
-    to the end of the last piece), ``source_end_s`` (last word to the source end)."""
+    to the end of the last piece), ``source_end_s`` (last word to the source end). Full milliseconds: 0.2996 s is not 0.3,
+    so the picture is held for the rest and the gate, which does not round, finds the whole beat."""
     if not info or not pieces:
         return info
+    whole = lambda s: math.floor(s * 1000 + 1e-3) / 1000  # noqa: E731
     return {
         **info,
-        "lead_s": round(max(0.0, info["onset"] - pieces[0]["src0"]), 3),
-        "tail_s": round(pieces[-1]["src1"] - info["last_word_t1"], 3),
+        "lead_s": whole(max(0.0, info["onset"] - pieces[0]["src0"])),
+        "tail_s": whole(pieces[-1]["src1"] - info["last_word_t1"]),
         "source_end_s": round(duration - info["last_word_t1"], 3),
     }
 
@@ -783,6 +793,8 @@ def edges_gate(
     tail_pad_s: float = 0.0,
     tail_hold_ok: bool | None = None,
     min_lead_s: float = MIN_START_LEAD,
+    floor: float | None = None,
+    bus_thr: float | None = None,
     hop: float = HOP,
 ) -> tuple[bool, dict]:
     """The qa gate ``edges_clean`` on the finished edit; ``env`` is the source voice's envelope, ``bus_env`` the finished
@@ -795,10 +807,11 @@ def edges_gate(
     on a stretch without words (``edges.start_free``, ``end_free``: a loud moment, or one put in in Review). ``lead_pad_s``: the render holds the first
     picture, silent, that long in front of the edit: it counts to the lead and to the quiet head before the voice bus.
     ``tail_pad_s``: the same at the end, after the last word (the speech runs straight on in the source, so the tail
-    beat is a held last picture over silence; ``master_s`` already includes it)."""
+    beat is a held last picture over silence; ``master_s`` already includes it). ``floor`` and ``bus_thr``: the levels of
+    the whole take, when ``env`` and ``bus_env`` are only a stretch of it."""
     e = edl.get("edges") or {}
     pieces = edl["pieces"]
-    floor = speech_relative_floor(env)
+    floor = speech_relative_floor(env) if floor is None else floor
     thr = floor + VOICED_DB
     override = bool(e.get("override"))
     src0, src1 = float(pieces[0]["src0"]), float(pieces[-1]["src1"])
@@ -806,8 +819,9 @@ def edges_gate(
     voiced_at_start = bool(np.any(env[index : index + 3] > thr))
     bus_ok = None
     if bus_env is not None and len(bus_env):
+        bus_thr = bus_threshold(bus_env) if bus_thr is None else bus_thr
         head = int(round((BUS_HEAD_S - lead_pad_s) / hop))  # the silent held picture is the first part of the quiet head
-        bus_ok = head <= 0 or bool(np.max(bus_env[:head]) <= bus_threshold(bus_env))
+        bus_ok = head <= 0 or bool(np.max(bus_env[:head]) <= bus_thr)
     found = e.get("onset")
     faint = bool(
         voiced_at_start
@@ -866,8 +880,113 @@ def edges_gate(
     if tail_hold_ok is not None:
         end["hold_ok"] = tail_hold_ok
     if bus_env is not None and len(bus_env):
-        bthr = bus_threshold(bus_env)
         rest = int(round((BUS_TAIL_S - tail_pad_s) / hop))
-        end["bus_ok"] = rest <= 0 or bool(np.max(bus_env[-rest:]) <= bthr) or override
+        end["bus_ok"] = rest <= 0 or bool(np.max(bus_env[-rest:]) <= bus_thr) or override
     end["ok"] = all(v for k, v in end.items() if k.endswith("_ok"))
     return bool(start["ok"] and end["ok"]), {"start": start, "end": end, "override": override}
+
+
+# ------------------------------------------------------------------------------------------------ before anything is cut
+
+NEAR_S = 4.0  # the sound this far around a word decides whether the video can start or end on it
+RUNS_ON, UNFINISHED, SOURCE_ENDS = "runs_on", "unfinished", "source_ends"  # why it cannot
+
+
+def room_of(p: Callable[..., Any]) -> dict:
+    """What the profile (``p(key, default)``) asks of the edges, as the cut reads it, for ``unclean_words``."""
+    num = lambda key, default: float(p(key, default))  # noqa: E731
+    least, tail = num("qa.min_lead_s", MIN_START_LEAD), num("qa.min_tail_s", 0.3)
+    return {
+        "min_lead": least,
+        "lead_in": max(num("cut.lead_in", 0.0), least),
+        "min_tail": tail,
+        "tail": max(num("cut.tail", 0.0), tail),
+        "post_roll": num("cut.post_roll", 0.0),
+        # the render may hold the first and the last picture for a beat the recording has no room for
+        "hold": bool(p("cut.lead_pad", True)) or not p("review.signoff", False),
+    }
+
+
+def _judged(
+    words: list[dict], k: int, side: str, env: np.ndarray, floor: float, bus_thr: float, duration: float, room: dict, fps: float
+) -> dict:
+    """The facts of ``edges_gate`` for a video that starts (``side`` "start") or ends on word ``k``: the piece is planned
+    by ``fit_edges``, everything on the other side of the word is cut. The recording stands in for the finished voice."""
+    w = words[k]
+    a = max(0, int((w["t0"] - NEAR_S) / HOP) // 2 * 2)  # even, so that half frames round here as in the whole recording
+    # what comes long after the first word says nothing about the start
+    b = min(len(env), int((w["t1"] + (NEAR_S if side == "end" else MAX_BACK)) / HOP) + 1)
+    at, part = a * HOP, env[a:b]
+    end = min(duration - at, len(part) * HOP) if b < len(env) else duration - at
+    first, last = k, k
+    while first and words[first - 1]["t1"] > at:
+        first -= 1
+    while last + 1 < len(words) and words[last + 1]["t0"] < at + end:
+        last += 1
+    near = [{**x, "i": i, "t0": x["t0"] - at, "t1": x["t1"] - at} for i, x in enumerate(words[first : last + 1])]
+    n = k - first
+    cuts = [(0, n - 1), (n, len(near) - 1)] if side == "start" else [(0, n), (n + 1, len(near) - 1)]
+    sents = [{"id": i, "w0": x, "w1": y, "text": near[y]["w"]} for i, (x, y) in enumerate(cuts) if x <= y]
+    kept = {1} if side == "start" and n else {0}
+    if side == "start" and not n:
+        sents = [{**sents[0], "id": 0}]
+    me = near[n]
+    piece = (
+        {"src0": max(0.0, me["t0"] - room["lead_in"]), "src1": me["t1"] + HOP}
+        if side == "start"
+        else {"src0": me["t0"], "src1": me["t1"] + HOP}
+    )
+    gone = near[:n] if side == "start" else near[n + 1 :]
+    info = fit_edges(
+        [piece], near, kept, sents, part, floor, duration=end, scene_starts=[], lead_in=room["lead_in"], tail=room["tail"],
+        post_roll=room["post_roll"], forbidden=[(x["t0"], x["t1"]) for x in gone], min_lead_s=room["min_lead"], fps=fps,
+    )  # fmt: skip
+    if fps > 0:  # the frame snap of the cut: a start rounds down, an end rounds up
+        piece["src0"] = round(max(0.0, math.floor((piece["src0"] + at) * fps + 1e-6) / fps - at), 4)
+        piece["src1"] = round(min(end, math.ceil((piece["src1"] + at) * fps - 1e-6) / fps - at), 4)
+    info = edge_report([piece], info, end)
+    info["start_open"] = a == 0 and bool(np.all(env[:3] > floor + FRAGMENT_DB))
+    rate = fps if fps > 0 else 1000.0
+    held = lambda s: math.ceil(s * rate - 1e-6) / rate if room["hold"] and s > 1e-6 else 0.0  # noqa: E731  whole frames, as in the cut
+    lead_in = room["lead_in"]
+    if a == 0 and piece["src0"] == 0 and not info["start_open"]:
+        lead_in = max(lead_in, BUS_HEAD_S)  # no earlier sound to take: the cut holds the picture a little longer
+    lead = held(lead_in - info["lead_s"])
+    short = info["tail_s"] < room["min_tail"] or (
+        (info["voice_follows"] or info["scene_follows"]) and info["tail_s"] < room["tail"]
+    )
+    tail = held(room["tail"] - info["tail_s"]) if short else 0.0
+    _, facts = edges_gate(
+        {"pieces": [piece], "edges": info, "source_duration": end},
+        part,
+        min_tail_s=room["min_tail"],
+        master_s=piece["src1"] + tail,
+        last_word_out_s=me["t1"],
+        bus_env=part[_i(piece["src0"], len(part)) : int(piece["src1"] / HOP + 1e-6)],
+        lead_pad_s=lead,
+        tail_pad_s=tail,
+        min_lead_s=room["min_lead"],
+        floor=floor,
+        bus_thr=bus_thr,
+    )
+    return {**facts[side], "run_on": info["run_on"]}
+
+
+def unclean_words(words: list[dict], env: np.ndarray, duration: float, room: dict, fps: float = 0.0) -> dict[str, dict[int, str]]:
+    """``{"starts": {word: why}, "ends": {word: why}}``: the words with no clean start or end by the rule of
+    ``edges_clean`` (an approved ending passes there all the same). ``why``: the voice runs straight on (``RUNS_ON``), the sentence is not over (``UNFINISHED``) or
+    the recording stops there (``SOURCE_ENDS``). ``env`` is the voice's envelope, ``room`` comes from ``room_of``."""
+    out: dict[str, dict[int, str]] = {"starts": {}, "ends": {}}
+    if not len(env):
+        return out
+    floor, bus_thr = speech_relative_floor(env), bus_threshold(env)
+    for k in range(len(words)):
+        if not _judged(words, k, "start", env, floor, bus_thr, duration, room, fps)["ok"]:
+            out["starts"][k] = RUNS_ON
+        end = _judged(words, k, "end", env, floor, bus_thr, duration, room, fps)
+        if not end["ok"]:
+            if not end["source_end_ok"]:
+                out["ends"][k] = SOURCE_ENDS
+            else:
+                out["ends"][k] = UNFINISHED if not end["run_on"] and not end["sentence_ok"] else RUNS_ON
+    return out

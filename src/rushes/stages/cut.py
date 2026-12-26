@@ -1410,12 +1410,20 @@ def unaligned_notice(ctx: Ctx, tr: dict) -> None:
 
 
 def word_trims(
-    ctx: Ctx, words: list[dict], sent_of: dict[int, int], kept: set[int], ed: dict, E: dict, approved: set[int] | None = None
+    ctx: Ctx,
+    words: list[dict],
+    sent_of: dict[int, int],
+    kept: set[int],
+    ed: dict,
+    E: dict,
+    approved: set[int] | None = None,
+    back: set[int] | frozenset[int] = frozenset(),
 ) -> tuple[list[dict], set[int], str, list[str]]:
     """Fillers, repeats and false starts inside kept sentences (``rushes.trims``) -> (candidates, indices of the words
     the active ones remove, word timing, edits.json ``keep_trims`` entries that name no trim). Every candidate is listed; only the kinds the profile removes, not vetoed in
     edits.json ``keep_trims``, on aligned (or sidecar) word times, are cut. ``approved``: words the approved storyboard
-    plays; none of them is removed."""
+    plays; none of them is removed, and a broken-off start it does not show goes also when the profile keeps those.
+    ``back``: words of sentences a person brought back, of which the storyboard says nothing."""
     kinds = {k for k, key in TRIM_KEYS if ctx.p(f"cut.{key}", "keep") == "remove"}
     pf5_notice(ctx.profile)
     tr = read_artifact(ctx.w("transcribe.json"), "transcribe") if ctx.w("transcribe.json").exists() else {}
@@ -1430,8 +1438,12 @@ def word_trims(
         max_fs_words=int(ctx.p("cut.max_false_start_words", 5)),
         max_restart_words=int(ctx.p("cut.max_restart_words", 8)),
         sent_of=sent_of,
+        unsure=approved is not None,
     )
     found = [t for t in found if all(sent_of.get(k) in kept for k in range(t["w0"], t["w1"] + 1))]
+    if approved is not None:
+        trimlib.heard_by_both(found, words, approved)
+        found = trimlib.unseen(found, words, approved | back, str(ctx.p("transcribe.language", "en")), ctx.p("cut.filler_words"))
     previous = []
     if ctx.w("trims.json").exists():  # the last run's trims: resolves vetoes whose words moved since (annotate)
         try:
@@ -1440,9 +1452,15 @@ def word_trims(
             previous = []
     refs = [str(x) for x in ed.get("keep_trims", [])]
     unmatched = trimlib.annotate(found, "main", keep=refs, kinds=kinds, previous=previous)
-    for t in found if approved else []:
-        if t["action"] == "cut" and not approved.isdisjoint(range(t["w0"], t["w1"] + 1)):
+    nots = trimlib.lost_negations(
+        words, {t["w1"] for t in found}, str(ctx.p("transcribe.language", "en")), ctx.p("cut.filler_words") or []
+    )
+    for t in found if approved is not None else []:
+        shown = not approved.isdisjoint(range(t["w0"], t["w1"] + 1))
+        if t["action"] == "cut" and shown:
             t["action"], t["why"] = "keep", "approved"
+        elif t.get("broken") and t["why"] == "profile" and not shown and t["w1"] not in back and t["w1"] not in nots:
+            t["action"], t["why"] = "cut", None
     if kinds and timing not in ("aligned", "sidecar"):
         # also when nothing was found: an unaligned recogniser gets no verbatim prompt and drops most fillers, so "no
         # trims" there means "not looked for", never "none in the take" (#75)
@@ -2101,7 +2119,9 @@ def build_edl(
                     f"{CUT_REPAIR}limited '{w['w']}' from {w['t1']:.2f}s to the recording end at {ing['duration']:.2f}s"
                 )
     found, removed, timing, unmatched = (
-        word_trims(ctx, words, sent_of, kept, ed, E, board and board.sure) if eng == "words" else ([], set(), "none", [])
+        word_trims(ctx, words, sent_of, kept, ed, E, board and board.sure, board.back if board else set())
+        if eng == "words"
+        else ([], set(), "none", [])
     )
     if eng == "words" and removed:
         pieces, removed = trimlib.apply(
@@ -2307,6 +2327,12 @@ def build_edl(
             playing = {i for i, sid in sent_of.items() if sid in kept and i not in removed}
             single_words.hold_min_piece(pieces, words, playing, env, ing["fps"], E["min_piece"], scenes, only=touched)
         warn_edges += [WORD_CUT + said for d in taken if (said := wordlib.note(d, words))]
+    lang, own = str(ctx.p("transcribe.language", "en")), list(ctx.p("cut.filler_words") or [])
+    warn_edges += [
+        f'{WORD_CUT}"{words[k]["w"].strip(",.…")}" at {words[k]["t0"]:.2f}s was taken for a broken-off word; without it the sentence '
+        "can say the opposite. Listen there; edits.json keep_trims keeps it (work/trims.json lists the anchor)"
+        for k in sorted(trimlib.lost_negations(words, removed - asked_out, lang, own))
+    ]
     if no_word:
         warn_edges.append(f"{WORD_CUT}no word is found at {', '.join(no_word)} (edits.json cut_words): take it out again")
     hand_spans = [(d["cut0"], d["cut1"]) for d in taken if "cut0" in d]
@@ -2584,12 +2610,16 @@ def build_edl(
         edl["trimmed_words"] = sorted(left_out)  # captions leave these words out
     clean = ctx.p("captions.clean_repeats", False)
     protected = {i for i, sid in sent_of.items() if sid in keep_ids}
-    dropped = trimlib.caption_only(
-        found, words, clean_repeats=clean, protected=protected, lang=str(ctx.p("transcribe.language", "en"))
-    )
+    dropped = trimlib.caption_only(found, words, clean_repeats=clean, protected=protected, lang=lang)
+    veto = {k for t in found if t.get("why") == "veto" for k in range(t["w0"], t["w1"] + 1)}  # a person keeps these
+    nots = trimlib.lost_negations(words, set(range(len(words))), lang, own)  # a "not-" that is heard is written, ...
+    veto |= nots | {k for t in found if t["w1"] in nots for k in range(t["w0"], t["w1"] + 1)}  # ... with what led into it
     if clean:
-        veto = {k for t in found if t.get("why") == "veto" for k in range(t["w0"], t["w1"] + 1)}
-        dropped |= trimlib.broken_words(words) - protected - veto
+        half = trimlib.broken_words(words, lang, own, guess=True) - protected - veto
+        dropped |= half - (board.sure if board is not None else set())  # what the storyboard shows is written
+    if board is not None:  # a broken-off word the storyboard leaves out is in no caption, also where no clean cut was possible
+        half = trimlib.broken_words(words, lang, own, unsure=True) - protected - veto
+        dropped |= (half & board.kept_words) - board.sure
     dropped.difference_update(removed)
     if dropped:
         edl["caption_dropped_words"] = sorted(dropped)

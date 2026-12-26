@@ -240,6 +240,10 @@
    {
     "message": "transcribe: no word alignment, so filler, repeat and false-start cuts stay in (onnxruntime is not installed)",
     "say": "I left filler words and repeats in, because I don’t know exactly when each word is said."
+   },
+   {
+    "message": "transcribe: word times are only estimated from the lines of the script or subtitles, so captions and pictures can miss their word by a few tenths of a second: core model ctc-en is not downloaded",
+    "say": "Captions and pictures can be a little early or late, because your script or subtitles only give the time of each line."
    }
   ],
   "stages/cut.py::unaligned_notice": [
@@ -733,6 +737,20 @@
     "say": "Some graphics may be hard to see in short 1."
    }
   ],
+  "shorts_choice.py::windows": [
+   {
+    "message": "There is no sentence 14 in this recording.",
+    "say": "I couldn’t make one of the Shorts you chose, because sentence 14 is not in this recording."
+   },
+   {
+    "message": "The Short cannot be made: sentence 3 (“We start at the bridge.”) is not in the finished video.",
+    "say": "I couldn’t make one of the Shorts you chose, because sentence 3 is not in the finished video."
+   },
+   {
+    "message": "The Short cannot be made: in the finished video sentence 5 (“That was it.”) comes after sentence 2 (“We start here.”).",
+    "say": "I couldn’t make one of the Shorts you chose, because sentence 5 comes after sentence 2 in the finished video."
+   }
+  ],
   "stages/thumbnails.py::_missing": [
    {
     "message": "thumbnails: 2 of 3 made: the rest of the edit is nearly the same picture, blurred, or too dark or bright",
@@ -780,6 +798,14 @@
    {
     "message": "The recording's sound is silent, so there are no words to read.",
     "say": "The recording is silent, so there are no words to read."
+   },
+   {
+    "message": "Nobody was heard speaking in the recording, so there are no words to read.",
+    "say": "I heard nobody speaking in the recording, so there are no words to read."
+   },
+   {
+    "message": "Left out because nobody was heard speaking there: \"Thank you for watching.\" at 1:15.",
+    "say": "I left “Thank you for watching.” at 1:15 out of the transcript, because I heard nobody speaking there."
    }
   ],
   "storyboard/offers.py::say": [
@@ -802,6 +828,16 @@
    {
     "message": "thumbnails: the subject is cut out on this computer's processor, which takes longer: out of memory",
     "say": "This computer’s processor cuts you out for the thumbnails. This can take longer."
+   }
+  ],
+  "hearing.py::told": [
+   {
+    "message": "The edit heard words the storyboard does not have: \"we measured it\" at 0:12",
+    "say": "The finished video has words that were not in the storyboard: “we measured it” at 0:12."
+   },
+   {
+    "message": "The edit heard words the storyboard does not have: \"we measured it\" at 0:12, \"twice\" at 0:20, and 2 more",
+    "say": "The finished video has words that were not in the storyboard: “we measured it” at 0:12, “twice” at 0:20 and 2 more."
    }
   ]
  },
@@ -881,6 +917,12 @@
   "stages/graphics.py::_cards": [
    "closed.py::warning"
   ],
-  "stages/qa.py::tools_family": "a tool, a job and what happened (toolreport.line): each job is held by test_every_job_of_the_tool_report_is_on_the_list"
+  "stages/qa.py::tools_family": "a tool, a job and what happened (toolreport.line): each job is held by test_every_job_of_the_tool_report_is_on_the_list",
+  "stages/shorts.py::shorts": [
+   "shorts_choice.py::windows"
+  ],
+  "stages/transcribe.py::transcribe": [
+   "hearing.py::told"
+  ]
  }
 }

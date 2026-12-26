@@ -103,6 +103,10 @@ const RULES: Rule[] = [
   } },
   { on: /^Could not read camera signs/, say: 'I couldn’t read the signs in the picture, so names are spelled as I heard them.' },
   { on: /^Camera signs supplied (\d+) spelling corrections/, say: (m) => (m[1] === '0' ? null : `I corrected ${many(m[1], 'word')} in the transcript from signs in the picture.`) },
+  { on: /^transcribe: word times are only estimated from the lines/, say: 'Captions and pictures can be a little early or late, because your script or subtitles only give the time of each line.' },
+  { on: /^The edit heard words the storyboard does not have: (.+)$/, say: (m) => `The finished video has words that were not in the storyboard: ${m[1].replace(/"(.*?)" at/g, '“$1” at').replace(/, and (\d+ more)$/, ' and $1')}.` },
+  { on: /^Nobody was heard speaking in the recording/, say: 'I heard nobody speaking in the recording, so there are no words to read.' },
+  { on: /^Left out because nobody was heard speaking there: "(.+)" at (.+)\.$/, say: (m) => `I left “${m[1]}” at ${m[2]} out of the transcript, because I heard nobody speaking there.` },
   { on: /^The recording's sound is silent/, say: 'The recording is silent, so there are no words to read.' },
 
   // cards, graphics and scenes
@@ -124,6 +128,9 @@ const RULES: Rule[] = [
   { on: /^A scene is drawn with icons, not with made pictures/, say: 'I drew a scene with icons, because I couldn’t make pictures for it.' },
 
   // what comes with the video
+  { on: /^There is no sentence (\d+) in this recording/, say: (m) => `I couldn’t make one of the Shorts you chose, because sentence ${m[1]} is not in this recording.` },
+  { on: /^The Short cannot be made: sentence (\d+) .*is not in the finished video/, say: (m) => `I couldn’t make one of the Shorts you chose, because sentence ${m[1]} is not in the finished video.` },
+  { on: /^The Short cannot be made: in the finished video sentence (\d+) .*comes after sentence (\d+)/, say: (m) => `I couldn’t make one of the Shorts you chose, because sentence ${m[1]} comes after sentence ${m[2]} in the finished video.` },
   { on: /^short (\d+): layout checks failed/, say: (m) => `Some graphics may be hard to see in short ${m[1]}.` },
   { on: /^short .*layout checks failed/, say: 'Some graphics may be hard to see in the short video.' },
   { on: /^short (\d+): .+; the Short is built from the source pieces/, say: (m) => `Short ${m[1]} may look different from the video, because I made it from the original recording.` },

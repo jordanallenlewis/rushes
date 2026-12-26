@@ -11,6 +11,7 @@ Invariants:
 - A second read of the same files decodes and recognises nothing. Test: tests/test_storyboard_read.py::test_a_second_read_is_a_cache_hit
 - It hears what the full edit hears, which takes the words from here. Test: tests/test_hearing.py::test_the_full_edit_takes_the_storyboards_transcript
 - Speech that was not understood is named, never left out silently. Test: tests/test_storyboard_read.py::test_speech_nobody_understood_is_told
+- Where the video could not start or end is judged by the final check's own rule. Test: tests/test_storyboard_edges.py::test_the_read_says_where_the_video_cannot_start
 - Words are never taken from sound in which nobody speaks. Test: tests/test_storyboard_read.py::test_no_words_without_a_voice
 """
 
@@ -189,6 +190,46 @@ def loud_parts(row: dict, most: float) -> list[dict]:
         {"kept": [two(t) for t in m.kept], "rest": [[two(a), two(b), why] for a, b, why in m.rest]}
         for m in loud_moments.moments(y, rate, row["words"], most, black)
     ]
+
+
+def edge_words(row: dict, words: list[dict], prof: Any) -> dict[str, dict[str, str]]:
+    """The words of a file the video could not start or end on, by the rule of the final check (``edges.unclean_words``):
+    ``{"starts": {"12": why}, "ends": {...}}``, kept beside the words for the page."""
+    from .. import edges  # noqa: PLC0415
+    from ..voice_activity import voice_envelope  # noqa: PLC0415
+
+    room = edges.room_of(prof.get)
+    kept = edges_file(Path(row["dir"]), words, edges_tag(prof))
+    if (old := _load(kept)) is not None:
+        os.utime(kept)
+        return old
+    env = voice_envelope(voice_files(row)[1])
+    found = edges.unclean_words([dict(w, i=i) for i, w in enumerate(words)], env, row["duration"], room, row.get("fps") or 0.0)
+    return _store(kept, {side: {str(k): why for k, why in rows.items()} for side, rows in found.items()})
+
+
+def edges_tag(prof: Any) -> str:
+    """The style's part of the name ``edge_words`` keeps its answer under: another style may ask for more room. The
+    storyboard remembers it (``made.edges``), so its page shows the notes of the style it was made with."""
+    from .. import edges  # noqa: PLC0415
+    from ..util import vhash  # noqa: PLC0415
+
+    return vhash([edges.room_of(prof.get), RECIPE])[:8]
+
+
+def edges_file(folder: Path, words: list[dict], tag: str) -> Path:
+    return folder / f"edges-{words_key(words)}-{tag}.json"
+
+
+def words_key(words: list[dict]) -> str:
+    from ..util import vhash  # noqa: PLC0415
+
+    return vhash([[w["w"], w["t0"], w["t1"]] for w in words])[:12]
+
+
+def edges_kept(folder: Path, words: list[dict], tag: str | None) -> dict:
+    """What ``edge_words`` found for exactly these words and this style (``edges_tag``), or nothing."""
+    return (_load(edges_file(folder, words, tag)) if tag else None) or {}
 
 
 def hear_words(row: dict, ctx: Ctx, threads: int) -> dict:
@@ -586,7 +627,11 @@ class Reader:
                 n = self.share_of("words")
                 with share(n):
                     got = hear_words(r, self.ctx, n)
-                r |= {"words": [dict(w, i=i) for i, w in enumerate(got["words"])], "timing": got["timing"]}
+                r |= {
+                    "words": [dict(w, i=i) for i, w in enumerate(got["words"])],
+                    "timing": got["timing"],
+                    "language": got.get("language"),
+                }
                 r["unclear"] = got.get("unclear") or []
                 if r["unclear"]:
                     from .board import not_understood  # noqa: PLC0415
@@ -594,6 +639,8 @@ class Reader:
                     self.tell("problem", file=r["name"], message=not_understood(r))
                 if self.ctx.p("cut.loud_moments", True):
                     r["loud"] = loud_parts(r, float(self.ctx.p("cut.loud_max_s", 8.0)))
+                if got["words"]:
+                    r["edges"] = edge_words(r, got["words"], self.ctx.profile)
                 if got["timing"] == "asr" and got["words"]:
                     msg = f"Word times in {r['name']} are rough: the word aligner is not installed (rushes models fetch-core)."
                     self.tell("problem", file=r["name"], message=msg)

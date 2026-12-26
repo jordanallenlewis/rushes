@@ -138,7 +138,8 @@ def fit(approved: dict, words: list[dict], ingest: dict) -> list[dict]:
         agreed = {j for j, (_, like) in pairs.items() if like}
         agree = {pairs[j][0] for j in agreed}
         text = [" ".join(norm(w) for w in ws) for ws in ([light[i][0] for i in sorted(own)], [full[j][0] for j in row["words"]])]
-        row["sure"] = [j for j in row["words"] if j in agreed or (j in pairs and not is_filler(full[j][0]))]
+        whole = _written_apart(row["words"], pairs, light, full, add[p["file"]])
+        row["sure"] = [j for j in row["words"] if j in agreed | whole or (j in pairs and not is_filler(full[j][0]))]
         if sum(i in agree for i in said) < SUPPORT * len(said) and SequenceMatcher(None, *text).ratio() < SUPPORT:
             theirs = " ".join(full[j][0] for j in row["words"])
             ours = " ".join(w[0] for w in p["words"]) or p["text"]
@@ -147,6 +148,32 @@ def fit(approved: dict, words: list[dict], ingest: dict) -> list[dict]:
                 if theirs
                 else f'the full transcript hears no words there, not "{_short(ours)}"'
             )
+    return out
+
+
+def _written_apart(mine: list[int], pairs: dict[int, tuple[int, bool]], light: list, full: list, add: float) -> set[int]:
+    """The first halves of words the quick read wrote as one: "t-" of "t- test", where it heard "t-test" or "t-tests".
+    Also a piece said while the quick read heard a word with a hyphen that has a half like it ("grey-" of "gray-haired")."""
+    said = [j for j in mine if not is_filler(full[j][0])]
+    out: set[int] = set()
+    for n, b in enumerate(said):
+        last, front, a = norm(full[b][0]), "", n
+        while a and full[said[a - 1]][0].endswith("-"):
+            a -= 1
+            front = norm(full[said[a]][0]) + front  # "re- re- record"
+            for one in {norm(light[pairs[j][0]][0]) for j in said[a : n + 1] if j in pairs}:
+                rest = one.removeprefix(front)
+                if rest != one and rest[:2] == last[:2] and alike(rest, last):
+                    out |= set(said[a : n + 1])
+    for one, t0, t1 in light:
+        halves = [norm(h) for h in one.split("-")[:-1]]
+        for j, after in zip(said, said[1:]) if any(halves) else []:
+            piece, at = norm(full[j][0]), (full[j][1] + full[j][2]) / 2
+            if norm(full[after][0]).startswith(piece):
+                continue  # "clim- climate-change": a stutter
+            if full[j][0].endswith("-") and t0 + add - 0.2 <= at <= t1 + add + 0.2:
+                if any(h[:1] == piece[:1] and 2 * len(piece) >= len(h) for h in halves):
+                    out.add(j)
     return out
 
 

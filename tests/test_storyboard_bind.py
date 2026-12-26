@@ -5,6 +5,7 @@ import random
 import pytest
 
 from rushes import pauses, review_pack
+from rushes import trims as trimlib
 from rushes.artifacts import read_artifact, write_artifact
 from rushes.pipeline import cache_key, load_stages
 from rushes.stages.captions import caption_stream
@@ -248,6 +249,266 @@ def test_the_two_halves_of_one_sentence_can_change_places(tmp_path):
 def test_the_profile_never_trims_an_approved_word(tmp_path):
     ctx, _, said = cut_of(tmp_path, [{"line": 2}, {"line": 3}], **{"cut.fillers": "remove"})
     assert said == f"{SAID[2]} {SAID[3]}"
+
+
+BROKEN = ["Hello there everyone.", "It rose a lot a fi- It's the fifth of an ice age.", "And then it worked."]
+
+
+WHOLE = ["Hello there everyone.", "I went in the scho- in the school that day.", "And then it worked."]
+
+
+def _heard_again(tmp_path, shown, *, trims="keep", voice=True, keep=None, back=None, lines=BROKEN, **values):
+    """The storyboard was made from quick words without the broken-off start (the words ``shown``); the full read hears it.
+    ``keep``: the first and the last word a person keeps (edits.json ``keep_trims``); ``back``: a line that is not in the
+    storyboard and that a person brought back."""
+    spec, at = script(lines)
+    quick = [w for k, w in enumerate(spec) if k not in shown]
+    edits = {"keep_trims": [trimlib.anchor("main", spec[keep[0]][1], spec[keep[1]][2])]} if keep else None
+    edits = {"keep": [back]} if back is not None else edits
+    ctx = _cut_ctx(tmp_path, spec, [(a, b) for _, a, b in spec], at[-1][1] + 1.0, edits=edits)
+    ctx.profile.values.update({"cut.false_starts": trims, "captions.clean_repeats": False} | values)
+    # word times that are only a guess allow no clean cut
+    write_artifact(ctx.w("transcribe.json"), "transcribe", {"engine": "whisper.cpp", "timing": "aligned" if voice else "asr"})
+    doc = ctx.approved = approved([part(k + 1, *a) for k, a in enumerate(at) if k != back], quick)
+    words = read_artifact(ctx.w("words.json"), "words")
+    pins.write(ctx.work, bind.pins_of(doc, bind.fit(doc, words, read_artifact(ctx.w("ingest.json"), "ingest"))))
+    edl = build_edl(ctx)
+    found = read_artifact(ctx.w("trims.json"), "trims")["items"]
+    captions = " ".join(w[2] for w in caption_stream(words, edl, found)[0])
+    return " ".join(w[0] for w in quick), heard(edl, words), captions
+
+
+@pytest.mark.parametrize("trims", ["keep", "remove"])
+def test_a_broken_off_start_the_storyboard_does_not_show_is_not_heard(tmp_path, trims):
+    """#997: the words in the video are the words of the storyboard, whatever the style does with false starts."""
+    shown, said, captions = _heard_again(tmp_path, {7, 8}, trims=trims)
+    assert "fi-" not in shown and said == captions == shown
+
+
+@pytest.mark.parametrize("trims", ["keep", "remove"])
+@pytest.mark.parametrize("clean", [True, False])
+def test_a_broken_start_the_storyboard_shows_is_heard_and_written(tmp_path, trims, clean):
+    shown, said, captions = _heard_again(tmp_path, set(), trims=trims, **{"captions.clean_repeats": clean})
+    assert said == captions == shown == " ".join(BROKEN)
+
+
+FILLED = ["Hello there everyone.", "We saw um a thing there.", "And then it worked."]
+DOUBLED = ["Hello there everyone.", "I saw it a fi- a fifth time.", "And then it worked."]
+
+
+@pytest.mark.parametrize(
+    ("lines", "hidden", "gate", "ok"),
+    [
+        (BROKEN, set(), "edit_no_repeats", True),
+        (BROKEN, {7, 8}, "edit_no_repeats", True),
+        (DOUBLED, {7}, "edit_no_doubles", True),  # only "fi-" was not heard: the "a a" that is left was shown
+        (FILLED, set(), "captions_no_fillers", True),
+        (FILLED, None, "captions_no_fillers", False),
+        (BROKEN, None, "edit_no_repeats", False),  # nobody approved it: still a fault
+    ],
+)
+def test_the_final_check_lets_approved_words_pass(tmp_path, monkeypatch, lines, hidden, gate, ok):
+    from pathlib import Path
+
+    from rushes.stages import captions, cut, qa
+
+    made = []
+    monkeypatch.setitem(globals(), "build_edl", lambda ctx: made.append((ctx, cut.build_edl(ctx))) or made[0][1])
+    _heard_again(tmp_path, hidden or set(), trims="remove", lines=lines)
+    ctx, edl = made[0]
+    if hidden is None:
+        (ctx.work / "pins" / "cut.json").unlink()
+    words = read_artifact(ctx.w("words.json"), "words")
+    write_artifact(ctx.w("words_out.json"), "words_out", captions.output_words(words, edl["pieces"], captions.caption_skip(edl)))
+    run = qa.QARun(ctx=ctx, Q={}, master=Path("unused.mp4"), probe={})
+    qa.disfluency_family(run)
+    assert run.gates[gate] is ok, run.info["disfluency"]
+
+
+def test_what_the_storyboard_shows_of_a_broken_start_stays(tmp_path):
+    """The quick read heard the "a": it is shown, so it plays; only the broken-off word goes."""
+    shown, said, captions = _heard_again(tmp_path, {8})
+    assert said == captions == shown and "a lot a It's" in said
+
+
+@pytest.mark.parametrize("clean", [True, False])
+@pytest.mark.parametrize("trims", ["keep", "remove"])
+def test_a_broken_start_a_person_keeps_is_heard_and_written(tmp_path, trims, clean):
+    """Whatever the style and the storyboard say: the later choice of a person stands, in the sound and in the captions."""
+    _, said, captions = _heard_again(tmp_path, {7, 8}, trims=trims, keep=(7, 8), **{"captions.clean_repeats": clean})
+    assert said == captions == " ".join(BROKEN)
+    assert read_artifact(tmp_path / "run" / "work" / "trims.json", "trims").get("unmatched_vetoes", []) == []
+
+
+@pytest.mark.parametrize("trims", ["keep", "remove"])
+def test_a_broken_start_kept_before_the_storyboard_showed_a_part_of_it_stays(tmp_path, trims):
+    """The entry names "a fi-"; the storyboard shows the "a" since, so only "fi-" is still in question."""
+    _, said, captions = _heard_again(tmp_path, {8}, trims=trims, keep=(7, 8))
+    assert said == captions == " ".join(BROKEN)
+
+
+@pytest.mark.parametrize(("trims", "left"), [("keep", " ".join(BROKEN)), ("remove", " ".join(BROKEN).replace(" a fi-", ""))])
+def test_a_sentence_a_person_brings_back_follows_the_style(tmp_path, trims, left):
+    """The storyboard never held that sentence, so what it did not show there says nothing."""
+    _, said, captions = _heard_again(tmp_path, set(), trims=trims, back=1)
+    assert said == captions == left
+
+
+@pytest.mark.parametrize("trims", ["keep", "remove"])
+def test_a_piece_that_could_be_a_word_goes_only_where_the_storyboard_did_not_show_it(tmp_path, trims):
+    for name, hidden in (("shown", set()), ("hidden", {5, 6, 7})):
+        (folder := tmp_path / name).mkdir()
+        shown, said, captions = _heard_again(folder, hidden, trims=trims, lines=WHOLE)
+        assert said == captions == shown
+
+
+def test_a_piece_the_storyboard_hides_is_in_no_caption_where_no_clean_cut_is_possible(tmp_path):
+    shown, said, captions = _heard_again(tmp_path, {5, 6, 7}, voice=False, lines=WHOLE)
+    assert "scho-" in said and captions == shown
+
+
+STUTTER = ["Hello there everyone.", "Here the p- problem is hard.", "And then it worked."]
+
+
+@pytest.mark.parametrize("trims", ["keep", "remove"])
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Here the p- problem is hard.",
+        "Here the e- economy is hard.",
+        "We saw the scho- uh, the building.",
+        "Here the pro- uh, plan failed.",
+        "Here the vehi- car stopped.",
+        "He saw Gre- Iceland today.",
+    ],
+)
+def test_a_stutter_the_storyboard_does_not_show_is_neither_heard_nor_written(tmp_path, trims, line):
+    """Also a known form ("e- economy"), and a piece before an "uh"."""
+    k = len(STUTTER[0].split()) + line.split().index(next(w for w in line.split() if w.endswith("-")))
+    lines, uh = [STUTTER[0], line, STUTTER[2]], "uh," in line
+    shown, said, captions = _heard_again(tmp_path, {k, k + 1} if uh else {k}, trims=trims, lines=lines)
+    assert captions == shown and "-" not in said
+    assert said == shown or uh  # the "uh" follows cut.fillers of the style
+
+
+def test_a_word_the_quick_read_wrote_as_one_is_shown():
+    """The storyboard shows "t-test", the full words are "t-" and "test": both are approved."""
+    for one, first, rest in (("t-test", "t-", "test"), ("D-Day", "D-", "Day"), ("user-friendly", "user-", "friendly")):
+        said, at = script([f"We had a {first} {rest} there."])
+        whole = [*said[:3], (one, said[3][1], said[4][2]), *said[5:]]
+        rows = bind.fit(approved([part(1, *at[0])], whole), full(said), ING)
+        assert rows[0]["sure"] == rows[0]["words"] == list(range(6))
+        gone = [w for w in whole if w[0] != one] + [(rest, said[4][1], said[4][2])]  # it heard only the second half
+        rows = bind.fit(approved([part(1, *at[0])], sorted(gone, key=lambda w: w[1])), full(said), ING)
+        assert 3 not in rows[0]["sure"]
+
+
+@pytest.mark.parametrize(
+    ("quick", "words"),
+    [
+        ("t-tests", "t- test"),
+        ("re-record", "re- recording"),
+        ("re-re-record", "re- re- record"),
+        ("co-founders", "co- uh, founder"),
+        ("mum-in-law", "mum- in- law"),
+        ("step-by-step", "step- by step"),
+        ("gray-haired", "grey- haired"),
+        ("Jean-Luc", "John- Luc"),
+        ("rock-n-roll", "rock- 'n' roll"),
+    ],
+)
+def test_a_word_written_as_one_is_shown_when_its_ending_differs(quick, words):
+    said, at = script([f"We had a {words} there."])
+    whole = [*said[:3], (quick, said[3][1], said[-2][2]), said[-1]]
+    (row,) = bind.fit(approved([part(1, *at[0])], whole), full(said), ING)
+    assert [w for k, (w, _, _) in enumerate(said) if k not in row["sure"] and w.endswith("-")] == []
+
+
+def test_a_stutter_is_not_taken_for_a_word_written_as_one():
+    said, at = script(["I c- can't do it."])
+    (row,) = bind.fit(approved([part(1, *at[0])], [w for w in said if w[0] != "c-"]), full(said), ING)
+    assert row["sure"] == [0, 2, 3, 4]
+    for line in ("The clim- climate-change plan.", "The wel- well-known plan.", "The t- t-shirt plan."):
+        said, at = script([line], word=0.15, gap=0.05)
+        (row,) = bind.fit(approved([part(1, *at[0])], [w for w in said if not w[0].endswith("-")]), full(said), ING)
+        assert row["sure"] == [0, 2, 3], line
+
+
+def test_a_sentence_a_person_brings_back_keeps_a_piece_that_could_be_a_word(tmp_path):
+    _, said, captions = _heard_again(tmp_path, set(), trims="remove", back=1, lines=WHOLE)
+    assert said == captions == " ".join(WHOLE)
+
+
+def test_a_word_kept_before_the_cut_took_the_words_in_front_of_it_stays(tmp_path):
+    """An older entry names "fi-" alone."""
+    _, said, captions = _heard_again(tmp_path, {7, 8}, trims="remove", keep=(8, 8))
+    assert said == captions == " ".join(BROKEN)
+
+
+def test_a_broken_word_is_in_no_caption_where_no_clean_cut_is_possible(tmp_path):
+    shown, said, captions = _heard_again(tmp_path, {7, 8}, voice=False)
+    assert "fi-" in said and captions == shown
+
+
+def _warned(tmp_path):
+    return [w for w in read_artifact(tmp_path / "run" / "work" / "edl.json", "edl")["warnings"] if "opposite" in w]
+
+
+def test_a_negation_before_a_new_sentence_is_heard_and_written(tmp_path):
+    lines = ["Hello there everyone.", "That is not- It is nothing new.", "And then it worked."]
+    _, said, captions = _heard_again(tmp_path, {5}, trims="remove", lines=lines)
+    assert said == captions == " ".join(lines) and _warned(tmp_path) == []
+
+
+@pytest.mark.parametrize("trims", ["keep", "remove"])
+@pytest.mark.parametrize(
+    "negation", ["not-", "never-", "no-", "cannot-", "dont-", "hardly-", "ej-", "nul-", "nicht-", "pas-", "kein-"]
+)
+def test_a_negation_the_quick_read_missed_is_heard_and_written(tmp_path, negation, trims):
+    """ "I do not- eat meat" never becomes "I do eat meat", whatever the storyboard shows."""
+    lines = ["Hello there everyone.", f"I do {negation} eat meat.", "And then it worked."]
+    _, said, captions = _heard_again(tmp_path, {5}, trims=trims, lines=lines)
+    assert said == captions == " ".join(lines) and _warned(tmp_path) == []
+
+
+@pytest.mark.parametrize(
+    ("line", "at"),
+    [("This is a ni- It's the ninth of them.", {5, 6}), ("Ich bin ni- nicht da.", {5}), ("Das ist nie- niemals gut.", {5})],
+)
+def test_half_a_word_that_looks_like_a_negation_goes(tmp_path, line, at):
+    """ "ni" and "ne" are words of negation in some languages, and the start of "ninth" and "nicht" far more often."""
+    shown, said, captions = _heard_again(tmp_path, at, lines=["Hello there everyone.", line, "And then it worked."])
+    assert said == captions == shown and _warned(tmp_path) == []
+
+
+def test_the_words_in_front_of_a_negation_that_is_heard_are_in_the_captions_too(tmp_path):
+    lines = ["Hello there everyone.", "It is not- it is notable.", "And then it worked."]
+    _, said, captions = _heard_again(tmp_path, {3, 4, 5}, voice=False, lines=lines)
+    assert said == captions == " ".join(lines)
+
+
+@pytest.mark.parametrize("line", ["That is not- nothing at all.", "I do not- uh, eat meat.", "It is not- notable at all."])
+def test_a_style_that_keeps_false_starts_keeps_the_negation(tmp_path, line):
+    """The storyboard is no reason to cut it: only a style that removes false starts does, and says so."""
+    for trims, voice in (("keep", True), ("keep", False), ("remove", True)):
+        (folder := tmp_path / f"{trims}{voice}").mkdir()
+        lines = ["Hello there everyone.", line, "And then it worked."]
+        _, said, captions = _heard_again(folder, {5}, trims=trims, voice=voice, lines=lines)
+        if trims == "keep":
+            assert said == captions == " ".join(lines) and _warned(folder) == []
+        else:
+            assert "not-" not in said and len(_warned(folder)) == 1
+
+
+def test_a_negation_that_is_still_heard_is_in_the_captions(tmp_path):
+    """No clean cut is possible: the captions say what the sound says. A stutter in front of the "not" is still left out."""
+    for name, line, shown in (
+        ("filler", "I do not- uh, eat meat.", "I do not- uh, eat meat."),
+        ("stutter", "I do no- not eat meat.", "I do not eat meat."),
+    ):
+        (folder := tmp_path / name).mkdir()
+        _, said, captions = _heard_again(folder, {5}, voice=False, lines=["Hello there everyone.", line, "And then it worked."])
+        assert line in said and shown in captions and _warned(folder) == []
 
 
 def test_the_opening_line_plays_again_in_its_place(tmp_path):

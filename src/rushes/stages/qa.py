@@ -2491,7 +2491,7 @@ def disfluency_family(r: QARun) -> None:
     are heard (``speech_words``), so captions that show a phrase once (``captions.clean_repeats``) never hide one.
     ``edit_no_repeats``: no phrase of 3+ words twice in a row and, with the matching key on, no false start or repeated
     phrase. ``edit_no_doubles``: no doubled word ("so so these"); a warning only while ``cut.repeats`` keeps them.
-    Words an edits.json ``keep_trims`` veto keeps are allowed. So are the ones the cut found and refused to take out
+    Words an edits.json ``keep_trims`` veto keeps are allowed, and those the approved storyboard shows. So are the ones the cut found and refused to take out
     (trims.json ``action: keep`` with a ``why`` of ``trims.NO_ROOM``): no setting or second run removes them, so they
     are a notice with that reason (``info.disfluency.kept``), not a failure. ``unaligned`` counts only where the aligner
     ran: without it the times can still be had. A take with no trim key on has none of these gates."""
@@ -2507,6 +2507,7 @@ def disfluency_family(r: QARun) -> None:
     def leftovers(ow: list, skip: set[int], written: bool = False) -> tuple[dict, set[int]]:
         words = [{"w": str(w[2]), "t0": float(w[0]), "t1": float(w[1])} for w in ow]
         allowed = _trim_positions(r, len(words), skip, ("veto",) if written else ("veto", *refused))
+        allowed |= _shown_positions(r, len(words), skip)
         left = trimlib.leftovers(
             words,
             str(ctx.p("transcribe.language", "en")),
@@ -2814,6 +2815,20 @@ def _trim_positions(r: QARun, n: int, skip: set[int], whys: tuple[str, ...]) -> 
     kept = trimlib.kept_words(items, words)
     idx = source_indices(words, r.edl["pieces"], skip)
     return {p for p, i in enumerate(idx) if i in kept} if len(idx) == n else set()
+
+
+def _shown_positions(r: QARun, n: int, skip: set[int]) -> set[int]:
+    """Positions in ``n`` output words (as ``_trim_positions``) of the words the approved storyboard shows."""
+    from ..storyboard import pins  # noqa: PLC0415
+    from .captions import source_indices  # noqa: PLC0415
+
+    shown = {i for a in pins.asks(r.ctx, "cut") for i in a.get("sure") or []}
+    if not shown or not (r.ctx.outdir / "work/words.json").exists():
+        return set()
+    words = r.art("work/words.json", "words", [])
+    words = words.get("words", []) if isinstance(words, dict) else words
+    idx = source_indices(words, r.edl["pieces"], skip)
+    return {p for p, i in enumerate(idx) if i in shown} if len(idx) == n else set()
 
 
 def _caption_sentences(r: QARun, n: int, skip: set[int]) -> dict[int, int] | None:

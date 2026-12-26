@@ -9,6 +9,7 @@ Invariants:
 - The same read, plan and profile give the same bytes. Test: tests/test_storyboard_board.py::test_same_input_same_bytes
 - A beat is never longer than 12 s unless one part cannot be split, and then it says so. Test: tests/test_storyboard_board.py::test_no_beat_over_twelve_seconds_without_a_reason
 - A kept beat only holds words that were said, in the order they were said in that beat. Test: tests/test_storyboard_board.py::test_words_are_never_invented_or_reordered
+- The sketch never opens where the final check would refuse it, nor ends in running speech, when another place is in reach. Test: tests/test_storyboard_edges.py::test_the_sketch_opens_and_ends_where_the_sound_allows_it
 - A thumbnail always comes from the light read. Test: tests/test_storyboard_promise.py::test_a_thumbnail_is_a_still_of_the_light_read
 - A rule is never given as a reason. Test: tests/test_storyboard_board.py::test_a_rule_is_not_a_reason
 """
@@ -17,13 +18,14 @@ from __future__ import annotations
 
 import re
 import textwrap
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 from .. import broll, loud_moments, trims
 from ..cut_spans import minus
 from ..decision_id import decision_key, ms, rev_of
+from ..edges import SOURCE_ENDS
 from ..phrases import is_function
 
 BEAT_MIN_S, BEAT_GOOD_S, BEAT_MAX_S = 4.0, 9.0, 12.0
@@ -139,6 +141,11 @@ def units_of(look: dict, prof: Any) -> list[dict]:
             int(prof.get("retakes.min_shared_words", 3)),
         ) if prof.get("retakes.enabled", True) else {}  # fmt: skip
         gone = removed_words(r, sents, prof)
+        # a recording that stops right after the sentence cuts nothing off: that ending stays, and the page mentions it
+        no_start, no_end = (
+            {int(k) for k, why in (r.get("edges") or {}).get(side, {}).items() if why != SOURCE_ENDS}
+            for side in ("starts", "ends")
+        )
         edges = [s["t0"] for s in r["shots"][1:]]
         for s in sents:
             idx = [i for i in range(s["w0"], s["w1"] + 1) if i not in gone]
@@ -159,6 +166,8 @@ def units_of(look: dict, prof: Any) -> list[dict]:
                         "text": _clean(words, part), "sentence": (r["name"], s["id"]), "first": n == 0,
                         "last": n == len(parts) - 1, "pause": round(a - before, 2), "flag": flag, "rank": round(r["start"] + a, 3),
                     }
+                    | ({"no_start": bad} if (bad := [k for k, i in enumerate(part[:4]) if i in no_start]) else {})
+                    | ({"no_end": True} if part[-1] in no_end else {})
                 )  # fmt: skip
         out += _loud(r, [u for u in out if u["file"] == r["name"]])
         out += _unclear(r)
@@ -386,14 +395,95 @@ def first_word(text: str) -> str:
     return broll.norm(text.split()[0]) if text.split() else ""
 
 
-def _opening(text: str) -> tuple[str, int]:
-    """The first line without the small words that lean on something before it, and how many went."""
+def _opening(text: str, no_start: list[int] | tuple[int, ...] = ()) -> tuple[str, int]:
+    """The first line without the small words that lean on something before it, and how many went. ``no_start``: words
+    (counted from 0) the voice runs straight into; a small word in front of one stays, so the video can start on it."""
     words = text.split()
     k = 0
     while k < min(3, len(words) - 3) and broll.norm(words[k]) in _LEAD:
         k += 1
+    while k and k in no_start:
+        k -= 1
     rest = " ".join(words[k:])
     return (rest[:1].upper() + rest[1:], k) if k else (text, 0)
+
+
+def no_starts(us: list[dict]) -> list[int]:
+    """The words the voice runs straight into (``no_start``), counted from the first word of these parts in a row: a small
+    word can be a sentence of its own ("So. Today we ...")."""
+    bad, at = [], 0
+    for u in us:
+        bad += [at + k for k in u.get("no_start") or []]
+        at += len(u["idx"])
+    return bad
+
+
+def opens(us: list[dict]) -> bool:
+    """Whether the video can start on these parts: on the first word, or on the one after the small words. Where the first
+    ones of a beat can open it, all of the beat can."""
+    bad = no_starts(us)
+    return _opening(" ".join(u["text"] for u in us), bad)[1] not in bad
+
+
+NO_START = "there is no pause before it, so the video cannot start there"
+NO_END = "there is no pause after it, so the end would sound cut off"
+
+
+def _runs_in(by_n: dict[int, dict], first: int) -> list[int]:
+    """The small sentences right before the part ``first`` that were left out as empty talk ("And. So."), from the nearest
+    one the video can start on; without a sound like "um". The voice runs from them straight into ``first``."""
+    u, out = by_n[first], []
+    if u.get("again"):
+        return []
+    while (small := by_n.get(first - 1 - len(out))) and small["file"] == u["file"] and small["flag"] == "filler":
+        if any(trims.is_filler(w) for w in small["text"].split()):
+            break
+        out.insert(0, small["n"])
+        if opens([by_n[n] for n in [*out, first]]):
+            return out
+    return []
+
+
+def clean_edges(plan: Plan, by_n: dict[int, dict]) -> None:
+    """Start on the first sentence the final check accepts and end on the last one that sounds finished
+    (``edges.unclean_words``; the check itself lets every approved ending pass). What lies outside goes, unless that is over half of the video or something loud: then the part stays and the page says so."""
+    row = [n for n in plan.order if n not in plan.drop]
+    # what an earlier look at the same plan left out here counts too: half of what is left, again and again, is no limit
+    least = 0.5 * sum(by_n[n]["s"] for n in plan.order if plan.drop.get(n) in (None, NO_START, NO_END))
+
+    def leave(gone: list[int], why: str) -> bool:
+        stay = sum(by_n[n]["s"] for n in row if n not in gone)
+        if not gone or stay < least or any(by_n[n].get("loud") for n in gone):
+            return False
+        plan.drop.update(dict.fromkeys(gone, why))
+        return True
+
+    def fits_first(k: int) -> bool:
+        n = row[k]
+        if opens([by_n[n]]):
+            return True
+        rest = replace(plan, drop=plan.drop | dict.fromkeys(row[:k], ""))  # the first beat, as it would then be laid out
+        return first_word(by_n[n]["text"]) in _LEAD and opens([by_n[x] for x in group(by_n, rest)[0]])
+
+    if row and by_n[row[0]]["text"] and not fits_first(0) and (small := _runs_in(by_n, row[0])):
+        first = row[0]
+        plan.drop = {n: why for n, why in plan.drop.items() if n not in small}
+        plan.order = [n for n in plan.order if n not in small]
+        k = plan.order.index(first)
+        plan.order[k:k] = small
+        if first in plan.starts:  # they join its beat
+            plan.starts = plan.starts - {first} | {small[0]}
+        if first in plan.notes:
+            plan.notes[small[0]] = plan.notes.pop(first)
+        row = [*small, *row]
+    if row and by_n[row[0]]["text"] and not fits_first(0):
+        k = next((k for k, n in enumerate(row) if k and by_n[n]["text"] and by_n[n]["first"] and fits_first(k)), 0)
+        if leave(row[:k], NO_START):
+            row = row[k:]
+    if row and by_n[row[-1]]["text"] and by_n[row[-1]].get("no_end"):
+        fits = lambda u: u["text"] and u["last"] and not u.get("no_end")  # noqa: E731
+        k = next((k for k in range(len(row) - 2, -1, -1) if fits(by_n[row[k]])), len(row) - 1)
+        leave(row[k + 1 :], NO_END)
 
 
 def stills(shots: dict[int, dict]) -> dict[int, dict]:
@@ -455,7 +545,7 @@ def lay_out(look: dict, units: list[dict], plan: Plan, prof: Any, **extra: Any) 
         text = spell(" ".join(u["text"] for u in us), plan.spelling)
         lead = 0
         if k == 0 and text:
-            text, lead = _opening(text)
+            text, lead = _opening(text, no_starts(us))
             text = text[:1].upper() + text[1:]
         if any(n in plan.chapters for n in part):
             chapter = {"id": decision_key("chapter", [us[0]["file"], ms(us[0]["t0"])]), "title": plan.chapters[
