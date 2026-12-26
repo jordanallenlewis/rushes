@@ -9,6 +9,7 @@ import socket
 import threading
 import time
 import uuid
+from types import SimpleNamespace
 
 import pytest
 
@@ -69,23 +70,53 @@ def test_a_second_start_fails_and_touches_nothing(share, tmp_path):
     assert again.url and not any(f.exists() for f in running)
 
 
-def test_a_silent_caller_is_cut_but_a_paired_upload_is_not(share, monkeypatch):
-    monkeypatch.setattr(worker_mod, "UNAUTHENTICATED_S", 0.5)
+@pytest.fixture
+def later(monkeypatch):
+    """``later(seconds)`` moves the worker's clock on. Its limits stay as long as they are, so a slow computer keeps them."""
+    ahead = [0.0]
+    monkeypatch.setattr(worker_mod, "time", SimpleNamespace(**{**vars(time), "monotonic": lambda: time.monotonic() + ahead[0]}))
+
+    def go(seconds: float) -> None:
+        ahead[0] += seconds
+
+    return go
+
+
+def _closed(c: socket.socket) -> bool:
+    """The worker closes this connection (waits for it)."""
+    c.settimeout(60)
+    try:
+        return c.recv(1) == b""
+    except ConnectionError:
+        return True
+
+
+def _peers(s: Sharing) -> set:
+    """The far ends of the connections the worker holds."""
+    with s.server._conns_lock:
+        return {c.getpeername() for c in s.server._conns}
+
+
+def test_a_silent_caller_is_cut_but_a_paired_upload_is_not(share, later, monkeypatch):
+    monkeypatch.setattr(worker_mod, "UNAUTHENTICATED_S", 300)  # far longer than the test: only the worker's clock ends it
     s = share()
     host, port = s.server.server_address[:2]
-    silent = socket.create_connection((host, port), timeout=5)  # never starts TLS
-    t0 = time.monotonic()
-    assert silent.recv(1) == b""  # the worker closed it
-    assert time.monotonic() - t0 < 4
-
     entry = workers.pair(s.url, s.show_code())
-    conn = lan.PinnedConnection(host, port, pin=entry["pin"], timeout=10)
+    assert _soon(lambda: not s.server._conns)
+    conn = lan.PinnedConnection(host, port, pin=entry["pin"], timeout=60)
     data = b"x" * 1000
     conn.putrequest("PUT", f"/v1/blobs/{'c' * 64}?offset=0")
     conn.putheader("Authorization", f"Bearer {entry['token']}")
     conn.putheader("Content-Length", str(len(data)))
     conn.endheaders()
-    time.sleep(1.5)  # a slow upload: three times the limit between the headers and the body
+    assert _soon(lambda: s.server.pairs_connected())
+    (held,) = s.server._conns
+    assert held.gettimeout() == worker_mod.AUTHENTICATED_S  # for each read, from when it showed its token
+
+    silent = socket.create_connection((host, port))  # never starts TLS
+    assert _soon(lambda: silent.getsockname() in _peers(s))
+    later(3 * worker_mod.UNAUTHENTICATED_S)  # a slow upload: three times the limit between the headers and the body
+    assert _closed(silent)
     conn.send(data)
     r = conn.getresponse()
     assert r.status == 200, r.read()
@@ -93,7 +124,7 @@ def test_a_silent_caller_is_cut_but_a_paired_upload_is_not(share, monkeypatch):
 
 
 def _tls(s: Sharing, src: str = "127.0.0.1"):  # noqa: ANN202
-    raw = socket.create_connection(s.server.server_address[:2], timeout=5, source_address=(src, 0))
+    raw = socket.create_connection(s.server.server_address[:2], timeout=60, source_address=(src, 0))
     return lan._client_context().wrap_socket(raw)
 
 
@@ -106,28 +137,29 @@ def _ask(s: Sharing, entry: dict, src: str) -> bytes:
         return repr(e).encode()
 
 
-def test_a_caller_that_drips_its_request_is_cut(share, monkeypatch):
-    monkeypatch.setattr(worker_mod, "UNAUTHENTICATED_S", 1.0)
+def test_a_caller_that_drips_its_request_is_cut(share, later):
     s = share()
     c = _tls(s)
     c.sendall(b"GET /v1/ping HTTP/1.0\r\nX: ")
-    t0 = time.monotonic()
+    later(worker_mod.UNAUTHENTICATED_S)
+    end = time.monotonic() + 60
     with pytest.raises(OSError):  # noqa: PT012 - whichever send meets the closed connection
-        while time.monotonic() - t0 < 6:  # a byte well inside every single read's limit
+        while time.monotonic() < end:  # a byte well inside every single read's limit
             c.sendall(b"a")
             time.sleep(0.1)
-    assert time.monotonic() - t0 < 4
 
 
 def test_strangers_cannot_take_the_connections_of_a_paired_computer(share, monkeypatch):
     monkeypatch.setattr(worker_mod, "MAX_CONNECTIONS", 6)
     monkeypatch.setattr(worker_mod, "RESERVED_CONNECTIONS", 2)
+    monkeypatch.setattr(worker_mod, "UNAUTHENTICATED_S", 300)  # none is cut for its silence here
     s = share()
     entry = workers.pair(s.url, s.show_code())
     assert b"200" in _ask(s, entry, "127.0.0.9")  # this address has shown the pair's token
+    assert _soon(lambda: not s.server._conns)
     held = [socket.create_connection(s.server.server_address[:2], source_address=(f"127.0.0.{n}", 0)) for n in range(2, 8)]
-    time.sleep(0.3)
-    assert len(s.server._conns) == 4  # strangers get no more than the unreserved ones
+    assert all(map(_closed, held[4:]))  # strangers get no more than the unreserved ones
+    assert _peers(s) == {c.getsockname() for c in held[:4]}
     assert b"200" in _ask(s, entry, "127.0.0.9")
     s.remove_pair(entry["pair"])
     assert b"200" not in _ask(s, entry, "127.0.0.9")  # a removed pair keeps no place
@@ -189,18 +221,18 @@ def test_a_shared_computer_answers_at_once_while_it_looks_at_its_devices_again(s
     s = share()
     w = s.worker
     assert _soon(lambda: w._probed is not None)  # it looked by itself when sharing started
-    slow, looked = threading.Event(), threading.Event()
+    slow, looked, ended = threading.Event(), threading.Event(), []
 
     def memory(backends):  # noqa: ANN001, ANN202
         looked.set()
-        slow.wait(10)
+        slow.wait(60)
+        ended.append(1)
         return {}
 
     monkeypatch.setattr(w, "_device_memory", memory)
     w._probed = (time.monotonic() - worker_mod.PROBE_S - 1, w._probed[1])
-    t0 = time.monotonic()
     assert w.health()["engines"] == {} and w.health()["engines"] == {}
-    assert time.monotonic() - t0 < 2 and looked.wait(5)
+    assert looked.wait(60) and not ended  # both answers came while it still looked
     old = w._probed
     slow.set()
     assert _soon(lambda: w._probed is not old)
@@ -210,36 +242,30 @@ def test_connections_are_capped_in_total_and_per_address(share, monkeypatch):
     monkeypatch.setattr(worker_mod, "MAX_CONNECTIONS_PER_ADDRESS", 3)
     monkeypatch.setattr(worker_mod, "MAX_CONNECTIONS", 5)
     monkeypatch.setattr(worker_mod, "RESERVED_CONNECTIONS", 0)
+    monkeypatch.setattr(worker_mod, "UNAUTHENTICATED_S", 300)  # none is cut for its silence here
     s = share()
     host, port = s.server.server_address[:2]
 
     def open_from(src: str) -> socket.socket:
         c = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         c.bind((src, 0))
-        c.settimeout(2)
+        c.settimeout(60)
         c.connect((host, port))
         return c
 
-    def is_open(c: socket.socket) -> bool:
-        c.settimeout(0.5)
-        try:
-            return c.recv(1) != b""
-        except TimeoutError:
-            return True
-        except OSError:
-            return False
-
+    # they are let in one after the other: when the last one is refused, all before it have their answer
     held = [open_from("127.0.0.1") for _ in range(3)]
-    time.sleep(0.2)
-    assert all(map(is_open, held))
-    assert not is_open(open_from("127.0.0.1"))  # a fourth from one address
+    assert _closed(open_from("127.0.0.1"))  # a fourth from one address
+    assert _peers(s) == {c.getsockname() for c in held}
     held += [open_from("127.0.0.2") for _ in range(2)]
-    time.sleep(0.2)
-    assert all(map(is_open, held))
-    assert not is_open(open_from("127.0.0.3"))  # a sixth in all
+    assert _closed(open_from("127.0.0.3"))  # a sixth in all
+    assert _peers(s) == {c.getsockname() for c in held}
     held.pop().close()
-    time.sleep(0.3)
-    assert is_open(open_from("127.0.0.3"))  # room again
+    assert _soon(lambda: len(s.server._conns) == 4)
+    held.append(open_from("127.0.0.3"))  # room again
+    assert _soon(lambda: _peers(s) == {c.getsockname() for c in held})
+    for c in held:
+        c.close()
 
 
 def _blocking_run(monkeypatch):  # noqa: ANN001, ANN202
@@ -264,8 +290,9 @@ def _blocking_run(monkeypatch):  # noqa: ANN001, ANN202
 
 
 def _soon(check) -> bool:  # noqa: ANN001
-    """``check()`` becomes true within a few seconds (the job notes its cancel a moment after the socket closes)."""
-    for _ in range(100):
+    """``check()`` becomes true (the job notes its cancel a moment after the socket closes)."""
+    end = time.monotonic() + 60
+    while time.monotonic() < end:
         if check():
             return True
         time.sleep(0.05)
