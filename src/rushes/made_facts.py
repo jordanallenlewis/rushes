@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -41,6 +42,7 @@ MARK = "rushes.generate"  # the PNG text chunk of ``rushes.generate``, and how t
 STILL_EXT = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".avif", ".heic", ".tif", ".tiff"}
 SOUND_EXT = AUDIO_EXT | {".aif", ".aiff", ".wma"}  # music may come as these too
 UNKNOWN = "unknown"
+OUTPUT = re.compile(r"(master|(short|thumbnail)_\d+)(\.part)*\.\w+")  # what a run puts into ``out/``, finished or not
 MUSIC = "it plays generated music, and video sites do not agree on whether that counts"
 # Stages whose overlays Rushes draws itself, or that show a recording that is looked at on its own (the camera).
 DRAWN = frozenset({"graphics", "chapterstrip", "captions", "spokentype", "camoverlay", "layout"})
@@ -278,8 +280,12 @@ def _finished(path: Path) -> Facts | None:
             doc = None
         if isinstance(doc, dict) and {"clip", "steps", "gates"} <= doc.keys():
             return from_record(doc.get("generated"), path)
-    if path.parent.name != "out" or not (path.parent / "master.json").is_file():
+    if path.parent.name != "out":
         return None
+    if not (path.parent / "master.json").is_file():  # a run that was stopped, or its video is not made yet
+        ours = OUTPUT.fullmatch(path.name) and (path.parent.parent / "work").is_dir()
+        if not ours:
+            return None
     try:
         if path.name.startswith("thumbnail_"):
             rows = jload(path.parent / "thumbnails.json")["items"]

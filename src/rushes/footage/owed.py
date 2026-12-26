@@ -212,17 +212,26 @@ def of_video(run: Path, get: Get, seen: frozenset[Path] = frozenset()) -> Shown:
     newer one (after going back to an older version, or before the next render) or gone, so it says something about the
     video only where it shows the very same clip: then its source may have been put right since. A video older than that
     note goes by the plan, and without a plan nobody can tell: then a take with found footage has an unknown picture."""
-    made = _json(Path(run) / "out" / "master.json")
-    now = of_run(run, get, seen)
-    if isinstance(made, dict) and isinstance(made.get("shown"), dict):
+    made, state = (_json(Path(run) / f) for f in ("out/master.json", "state.json"))
+    noted = isinstance(made, dict) and isinstance(made.get("shown"), dict)
+    render = (state.get("stages") or {}).get("render") if isinstance(state, dict) else None
+    stopped = (render or {}).get("status") in ("running", "failed")
+    try:
+        now = of_run(run, get, seen)
+    except (OSError, ValueError, RushesError):  # a damaged plan: the note says what is in the video, when it is its own
+        if not noted or stopped:
+            raise
+        now = {}
+    if noted:
         clips = {d["sha256"]: d for d in now.values() if d and d.get("sha256")}
         said = {n: clips.get(d.get("sha256"), d) if d else None for n, d in made["shown"].items()}
-        state = _json(Path(run) / "state.json")
-        if isinstance(state, dict) and ((state.get("stages") or {}).get("render") or {}).get("status") in ("running", "failed"):
+        if stopped:
             join(said, now)  # the new video can lie there already, beside the note of the old one
         return said
     if not (Path(run) / "work" / "broll.json").is_file() and _found_for(run):
         return {**now, "a found picture (work/broll.json is gone)": None}
+    if stopped and (now or _found_for(run)):  # it can be the one of an earlier version, put back without its note
+        return {**now, "out/master.mp4": None}
     return now
 
 
@@ -328,20 +337,40 @@ def write_beside(video: Path, shown: Shown) -> str:
     return text
 
 
+def _which(video: Path) -> tuple[int, int, int] | None:
+    """Tells the file that lies there from one put in its place; None: none."""
+    try:
+        st = video.stat()
+    except OSError:
+        return None
+    return st.st_ino, st.st_mtime_ns, st.st_size
+
+
 @contextmanager
 def goes_along(video: Path, shown: Shown, manifest: dict[str, Any]) -> Iterator[str]:
     """Around the moment such a video is put in its place: its credits (what this gives) and its manifest come with it.
-    Where that fails, the ones of the video that is still there stay."""
+    Where that fails, the ones of the video that is still there stay. Rushes can be killed at any moment: while one video
+    takes the place of another, the text and the list name the makers of both, and whether it was generated is open."""
     refuse_unknown(shown)
     listed = video.with_suffix(".json")
     spot = hashlib.sha256(str(video.resolve()).encode()).hexdigest()[:32]
     with file_lock(user_cache_dir() / "locks" / f"{spot}.lock"):  # two may write the same one at once
         old = {p: p.read_bytes() if p.is_file() else None for p in (beside(video), listed)}
+        there, new = _which(video), block(shown, 1 << 30)
+        both: Shown = _listed(video) if there else {}
+        was = ((old[beside(video)] or b"").decode("utf-8", "replace").strip() or block(both, 1 << 30)) if both else ""
+        join(both, shown)
         try:
-            text = write_beside(video, shown)
-            jsave(listed, manifest)
-            yield text
+            if was:
+                with atomic_write(beside(video)) as tmp:
+                    tmp.write_text("\n\n".join([was, *([new] if new not in was else [])]) + "\n", encoding="utf-8")
+            else:
+                write_beside(video, shown)
+            jsave(listed, manifest | ({"sources_shown": both, "generated": None} if there else {}))
+            yield new
         except BaseException:
+            if _which(video) != there:  # stopped after the new one was put there: what names both stays
+                raise
             for p, was in old.items():
                 if was is None:
                     p.unlink(missing_ok=True)
@@ -349,6 +378,9 @@ def goes_along(video: Path, shown: Shown, manifest: dict[str, Any]) -> Iterator[
                     with atomic_write(p) as tmp:
                         tmp.write_bytes(was)
             raise
+        if there:  # the new one is in its place: only its own
+            jsave(listed, manifest)
+            write_beside(video, shown)
 
 
 def new_name(video: Path) -> Path:
