@@ -154,6 +154,20 @@ def test_a_broken_history_loses_no_version(tmp_path, data):
     read_artifact(run / history.FILE, "history")
 
 
+def test_changes_of_a_lost_turn_are_not_said_again(tmp_path):
+    """Nobody knows any more in which version they went; the next one must not claim them all."""
+    ctx = _ctx(tmp_path)
+    run, master = ctx.outdir, ctx.outdir / "out" / "master.mp4"
+    master.parent.mkdir(parents=True)
+    master.write_bytes(b"one")
+    history.record(run, ctx.take)
+    (run / "feedback_log.json").write_text(json.dumps({"applied": [{"id": "cut:1"}, {"id": "cut:2"}]}))
+    assert history._applied(run)[1] == 2
+    (run / history.FILE).write_bytes(b"{")
+    master.write_bytes(b"two!")
+    assert history.record(run, ctx.take)["decisions"] == []
+
+
 def test_a_history_of_a_newer_rushes_is_left_alone(tmp_path):
     ctx = _ctx(tmp_path)
     (ctx.outdir / "out").mkdir(parents=True)

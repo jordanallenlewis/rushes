@@ -153,19 +153,24 @@ def summary(turn: dict, first: bool) -> str:
         )
     else:
         one = f"Re-ran from {ran[0]}." if ran else "Updated the outputs."
-    kinds = [c["kind"] for c in turn["outputs"]]
+    return f"{one} {_made(turn['outputs'])}".strip()
+
+
+def _made(cards: list[dict]) -> str:
+    """What came out, in one sentence."""
+    kinds = [c["kind"] for c in cards]
     parts = []
     if "main" in kinds:
-        main = next(c for c in turn["outputs"] if c["kind"] == "main")
+        main = next(c for c in cards if c["kind"] == "main")
         parts.append("the main cut" + (f" ({_dur(main['duration_s'])})" if main["duration_s"] is not None else ""))
     if kinds.count("vertical"):
         parts.append(_counted(kinds.count("vertical"), "vertical cut", "vertical cuts"))
     if kinds.count("thumbnail"):
         parts.append(_counted(kinds.count("thumbnail"), "thumbnail", "thumbnails"))
     if not parts:
-        return one
+        return ""
     listed = parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
-    return f"{one} Rendered {listed}."
+    return f"Rendered {listed}."
 
 
 def _dur(s: float) -> str:
@@ -208,15 +213,13 @@ def _from_folders(run: Path) -> list[dict]:
     """A turn for every kept version, from its folder alone."""
     folder = run / VERSIONS
     kept = [d for d in folder.iterdir() if d.name.isdigit() and d.is_dir() and not d.is_symlink()] if folder.is_dir() else []
-    turns = []
+    turns, applied = [], _applied(run)[1]
     for d in sorted(kept, key=lambda d: int(d.name)):
         cards = outputs(d)
         at = max([(d / c["path"]).stat().st_mtime for c in cards] or [d.stat().st_mtime])
         turn: dict[str, Any] = {"n": int(d.name), "run": None, "at": _iso(at), "stages": [], "decisions": [], "outputs": cards}
-        turn |= {"log_n": _applied(run)[1], "version": f"{VERSIONS}/{d.name}"}
-        turns.append(
-            turn | {"summary": f"Version {d.name}. {summary({**turn, 'stages': []}, first=False).partition('. ')[2]}".strip()}
-        )
+        turn |= {"log_n": applied, "version": f"{VERSIONS}/{d.name}"}
+        turns.append(turn | {"summary": f"Version {d.name}. {_made(cards)}".strip()})
     return turns
 
 
