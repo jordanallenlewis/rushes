@@ -57,6 +57,9 @@ _SMALL = {
 _SPOKEN = re.compile(rf"(?:https?://)?(?:[a-z0-9-]+\.)+(?:{_ENDS})(?:/[^\s,;!?]*)?", re.IGNORECASE)
 
 
+_RUN_ON = re.compile(r"[a-z]\.(It|In|At|No|Us)$")  # "over.It": two sentences without the space between them
+
+
 def _clean(raw: Any) -> str:
     try:
         return pages.address_of(str(raw or ""))
@@ -135,7 +138,7 @@ def _aloud(words: list[list]) -> list[tuple[int, str, str]]:
             and re.fullmatch(_ENDS_SAID, labels[-1].casefold())
         ):
             out.append((k, " dot ".join(labels), ".".join(labels).casefold()))
-        elif _SPOKEN.fullmatch(raw := _in_text(str(words[k][0]).lstrip("(\"'“‘[«"))):
+        elif _SPOKEN.fullmatch(raw := _in_text(str(words[k][0]).lstrip("(\"'“‘[«"))) and not _RUN_ON.search(raw):
             out.append((k, raw, raw))
             end = k
         else:
