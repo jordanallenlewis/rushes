@@ -15,7 +15,12 @@ from rushes import hub, hub_cli, hub_styles, settings, share
 from rushes.cli import call, main
 from rushes.contract import RushesError
 from rushes.profile_builder import user_profiles_dir
-from tests.hub_fake import TOKEN, FakeHub, drip
+from tests.hub_fake import (
+    TOKEN,
+    FakeHub,
+    drip,
+    start_hub,  # noqa: F401 - the fake_hub fixture
+)
 
 
 def _code(f, *a, **kw):
@@ -357,7 +362,7 @@ def test_who_may_not_write_is_told_why_and_where(fake_hub):
     for status, word in ((403, "muted"), (409, "no_handle")):
         fake_hub.answers["/hub/v1/reports"] = (status, {"error": word, "message": "x"}, None)
         with pytest.raises(hub.HubError) as e:
-            hub.as_person("POST", "/hub/v1/reports", {})
+            hub_styles.report("example/quick-cuts", "spam")
         assert (e.value.code, e.value.fix) == (word, f"open {fake_hub.url}/account#shared")
 
 

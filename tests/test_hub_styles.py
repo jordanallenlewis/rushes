@@ -17,6 +17,7 @@ from rushes import profiles as P
 from rushes.cli import call, main
 from rushes.contract import RushesError
 from rushes.profile_builder import user_profiles_dir
+from tests.hub_fake import start_hub  # noqa: F401 - the fake_hub fixture
 
 REF = "example/quick-cuts"
 SLOWER = "[cut]\nmax_pause = 1.8\n[captions]\nsize = 0.045\n"
@@ -230,7 +231,9 @@ def test_blocked_is_said_with_its_reason_by_name_and_version(fake_hub):
 
 def test_a_blocked_newest_version_is_not_brought(fake_hub):
     _got_and_changed(fake_hub)
-    fake_hub.blocked = {fake_hub.add(f"{REF}@2", SLOWER): "loud"}
+    sha = fake_hub.add(f"{REF}@2", SLOWER)
+    fake_hub.answers[f"/hub/v1/profiles/{REF}"] = (200, fake_hub.page(REF), None)  # a page from before it was blocked
+    fake_hub.blocked = {sha: "loud"}
     assert _code(hub_styles.update, "mine") == "blocked" and P.load("mine").get("cut.max_pause") == 1.5
 
 
@@ -332,7 +335,7 @@ def _json(capsys, *argv):
 
 def test_the_commands_show_first_and_do_it_with_yes(fake_hub, capsys):
     assert _json(capsys, "search", "quick", "cuts")["styles"][0]["id"] == REF
-    assert _json(capsys, "look", REF)["aspects"][0]["well"] == 1
+    assert _json(capsys, "look", REF)["aspects"][0]["well"] == 4
     assert _json(capsys, "get", REF, "mine")["done"] is False and not hub_styles.mine()
     assert _json(capsys, "get", REF, "mine", "--yes")["done"] is True
     assert _json(capsys, "update")[0]["newest"] == 1

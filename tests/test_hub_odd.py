@@ -9,6 +9,7 @@ import re
 
 from rushes import hub, hub_kept
 from rushes.contract import RushesError
+from tests.hub_fake import start_hub  # noqa: F401 - the fake_hub fixture
 from tests.test_hub_client import LIST, ONE, _pages, _style
 
 REF = "example/quick-cuts"

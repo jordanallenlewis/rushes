@@ -9,7 +9,10 @@ import pytest
 
 from rushes import hub, share
 from rushes.contract import RushesError
-from tests.hub_fake import when
+from tests.hub_fake import (
+    start_hub,  # noqa: F401 - the fake_hub fixture
+    when,
+)
 
 INDEX = "/hub/v1/index.json"
 REF = "example/quick-cuts@1"
@@ -221,7 +224,7 @@ def test_a_stolen_key_cannot_use_up_the_numbers_of_the_next_one(fake_hub, monkey
 
 
 def test_the_copy_is_searched_and_read_when_the_hub_is_down(fake_hub):
-    fake_hub.about["example/loud-show"] = {"description": "Loud", "pace": "tight", "rating": {"count": 1, "average": 5}}
+    fake_hub.about["example/loud-show"] = {"description": "Loud", "pace": "tight", "rating": {"count": 3, "average": 5}}
     fake_hub.add("example/loud-show@1", "[captions]\nsize = 0.06\n", "Loud")
     hub.search()  # keeps the copy
     assert [p for _, p, _, _ in fake_hub.asked if "snapshot" in p]
@@ -244,6 +247,13 @@ def test_a_snapshot_that_is_not_the_listed_one_is_refused(fake_hub):
     path = f"/hub/v1/snapshot/{index.snapshot['sha256']}.json.gz"
     fake_hub.answers[path] = (200, b"x" * index.snapshot["bytes"], None)
     assert _code(hub._snapshot, index) == "bad_answer"
+
+
+def test_the_address_of_the_snapshot_is_never_taken_from_the_list(fake_hub):
+    body = fake_hub.body()
+    body["snapshot"]["path"] = "/elsewhere"
+    fake_hub.answers[INDEX] = (200, fake_hub.signed(body), None)
+    assert hub._snapshot(hub.index()) and "/elsewhere" not in [p for _, p, _, _ in fake_hub.asked]
 
 
 def test_a_small_file_that_unpacks_to_a_huge_one_is_refused(fake_hub, monkeypatch):

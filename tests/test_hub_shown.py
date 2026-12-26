@@ -12,6 +12,7 @@ from rushes import hub, hub_kept, hub_styles, share  # noqa: E402
 from rushes import profiles as P  # noqa: E402
 from rushes.profile_builder import user_profiles_dir  # noqa: E402
 from rushes.serve.runs import Runs  # noqa: E402
+from tests.hub_fake import start_hub  # noqa: E402, F401 - the fake_hub fixture
 from tests.test_serve_api import make_client  # noqa: E402
 from tests.test_serve_hub import ONE, REF, _get, _post, _sign_in  # noqa: E402
 

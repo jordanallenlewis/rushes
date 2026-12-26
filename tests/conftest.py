@@ -29,7 +29,7 @@ os.environ["RUSHES_LLM_DETECT"] = "0"
 os.environ["RUSHES_AGENT_DETECT"] = "0"
 # nor do a developer's own device and AI choices (~/.config/rushes/settings.toml) reach a test
 os.environ["RUSHES_SETTINGS"] = str(ROOT / "tests" / "no-settings.toml")
-# and no test ever asks the real site for shared styles (tests that want a hub start their own, the ``fake_hub`` fixture)
+# and no test ever asks the real site for shared styles (tests that want a hub start their own, tests/hub_fake.py)
 os.environ["RUSHES_HUB_URL"] = "none"
 os.environ.pop("RUSHES_HUB_KEY", None)
 
@@ -231,23 +231,6 @@ def _one_sound_pack(tmp_path_factory):
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(soundpack, "materialise", materialise)
         yield
-
-
-@pytest.fixture
-def fake_hub(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    """A hub on loopback with one style in it, a signed-in-to-nothing person and an empty profiles folder."""
-    pytest.importorskip("cryptography", exc_type=ImportError)
-    from tests.hub_fake import FakeHub
-
-    monkeypatch.setenv("HOME", str(tmp_path / "home"))
-    monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))
-    (tmp_path / "home" / ".config" / "rushes" / "profiles").mkdir(parents=True)
-    hub = FakeHub(tmp_path)
-    monkeypatch.setenv("RUSHES_HUB_URL", hub.url)
-    monkeypatch.setenv("RUSHES_HUB_KEY", hub.public)
-    hub.add()
-    yield hub
-    hub.close()
 
 
 @pytest.fixture

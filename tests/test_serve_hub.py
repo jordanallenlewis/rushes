@@ -15,7 +15,12 @@ pytest.importorskip("httpx")
 from rushes import hub, hub_styles, share  # noqa: E402
 from rushes.profile_builder import user_profiles_dir  # noqa: E402
 from rushes.serve.runs import Runs  # noqa: E402
-from tests.hub_fake import TOKEN, drip, when  # noqa: E402
+from tests.hub_fake import (  # noqa: E402
+    TOKEN,
+    drip,
+    start_hub,  # noqa: E402, F401 - the fake_hub fixture
+    when,
+)
 from tests.test_serve_api import AUTH, BASE, make_client  # noqa: E402
 
 REF = "example/quick-cuts"
@@ -531,15 +536,18 @@ def test_no_way_back_to_a_blocked_version(api, fake_hub):
 
 
 def test_comments_answers_and_reports(api, fake_hub):
-    talk = f"{ONE}/comments"
-    fake_hub.said = [
+    talk, there = f"{ONE}/comments", f"/hub/v1/profiles/{REF}/comments"
+    lies = [
         {"id": "c1", "handle": "sam", "author": False, "text": "Nice\u202e<b>x</b>\n\nSecond line", "at": "2026-12-01T10:00:00Z",
          "replies": [{"id": "c2", "handle": None, "author": False, "text": None, "at": None}]},
         {"id": "c3", "handle": None, "author": True, "text": None, "at": None, "replies": []},
         {"id": "../x", "handle": "sam", "text": "bad id", "replies": []},
     ]  # fmt: skip
+    fake_hub.answers[there] = (200, {"comments": lies}, None)
     [c] = _get(api, talk)["comments"]
     assert c["text"] == "Nice <b>x</b>\nSecond line" and c["replies"] == [] and c["handle"] == "sam"
+    del fake_hub.answers[there]
+    fake_hub.said = [lies[0] | {"replies": []}]
     assert _post(api, talk, {"text": "Hello"}, 409)["code"] == "signed_out"
     _sign_in(api)
     done = _post(api, talk, {"text": "Thank you\nIt is slow on purpose", "reply_to": "c1"})
@@ -549,7 +557,8 @@ def test_comments_answers_and_reports(api, fake_hub):
                 {"text": "see /" + "home/someone/secret.txt"}):  # fmt: skip
         r = api.post(talk, json=bad, headers=PAGE)
         assert r.status_code == 400, (bad, r.text)
-    assert _post(api, "/api/hub/comments/c1/remove")["done"]
+    assert _post(api, "/api/hub/comments/c1/remove", {}, 400)["code"] == "not_yours"
+    assert _post(api, f"/api/hub/comments/{done['comments'][0]['replies'][-1]['id']}/remove")["done"]
     assert _post(api, f"{ONE}/rating/remove")["done"]
     assert _post(api, f"{ONE}/report", {"reason": "spam", "type": "comment", "id": "c1"})["done"]
     import json

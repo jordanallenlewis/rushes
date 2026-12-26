@@ -144,6 +144,9 @@ paths:
         `handle/name` and the version number in it, and answers with the result. Nothing is public before the check
         said yes.
 
+        A hub refuses the same 200 bad files as the client, with the same `code` and `key` in `problems`.
+        `tests/fixtures/share/make_bad_files.py` writes them; it needs only Python's standard library.
+
         `base` is the version the client saw last, 0 for a new style. If it is not the newest any more, the answer is
         409 `version_conflict` with `latest`. Sending the same request again after a lost answer gives 200 and
         `created: false`.

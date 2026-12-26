@@ -18,6 +18,7 @@ from rushes import hub_kept  # noqa: E402
 from rushes.serve import looks  # noqa: E402
 from rushes.serve.runs import Runs  # noqa: E402
 from tests.conftest import SAMPLE, atomic_ffmpeg  # noqa: E402
+from tests.hub_fake import start_hub  # noqa: E402, F401 - the fake_hub fixture
 from tests.test_serve_api import AUTH, BASE, make_client  # noqa: E402
 
 REF = "example/quick-cuts"

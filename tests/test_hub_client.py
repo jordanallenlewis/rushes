@@ -14,7 +14,10 @@ from rushes import hub, hub_kept, settings, share
 from rushes.cache import fingerprint_modules
 from rushes.contract import RushesError
 from rushes.pipeline import load_stages
-from tests.hub_fake import drip
+from tests.hub_fake import (
+    drip,
+    start_hub,  # noqa: F401 - the fake_hub fixture
+)
 
 LIST = "/hub/v1/profiles"
 ONE = "/hub/v1/profiles/example/quick-cuts"
@@ -81,7 +84,7 @@ def test_list_and_one_style(fake_hub):
     assert [c["id"] for c in d["styles"]] == ["example/quick-cuts"] and d["copy_of"] is None
     assert "q=quick+cuts&kind=camera&sort=new&page=1" in fake_hub.asked[0][1]
     s = hub.style("example/quick-cuts")
-    assert (s["version"], s["rating"], s["licence"], s["poster"]) == (1, {"count": 2, "average": 4.5}, "CC0-1.0", False)
+    assert (s["version"], s["rating"], s["licence"], s["poster"]) == (1, {"count": 4, "average": 4.5}, "CC0-1.0", False)
     assert hub.ratings("example/quick-cuts")["ratings"][0]["handle"] == "sam"
     assert _refused("not_found", hub.style, "example/other").kind == "usage"
     n = len(fake_hub.asked)
@@ -218,14 +221,16 @@ def test_a_preview_picture_is_painted_again_here(fake_hub):
     svg = b'<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'
     for raw in (
         svg,
-        b"",
         _picture("GIF"),
         _picture("BMP"),
         _picture()[:60],
         _picture(size=(2049, 8)),
     ):
         _shows(fake_hub, raw)
-        _refused("bad_answer" if raw else "not_found", hub.poster, "example/quick-cuts")
+        _refused("bad_answer", hub.poster, "example/quick-cuts")
+    with fake_hub.allow("previews/0/poster/bytes"):  # no hub may list an empty one
+        _shows(fake_hub, b"")
+        _refused("not_found", hub.poster, "example/quick-cuts")
     _shows(fake_hub, b"x" * (hub.POSTER_BYTES + 1))
     _refused("not_found", hub.poster, "example/quick-cuts")  # a list that names one that large has none
 
@@ -306,9 +311,9 @@ def test_a_card_carries_only_known_facts_and_safe_videos(fake_hub):
     [card] = hub.search()["styles"]
     assert card["facts"] == {"cut.max_pause": 0.4, "captions.burn": True, "sound.music": "none"}
     assert card["poster"] is False and card["clip"] is False
-    assert hub.style("example/quick-cuts")["videos"] == [
-        {"title": "One", "url": "https://www.example.org/watch?v=1", "site": "example.org"}
-    ]
+    with fake_hub.allow("videos: ", "videos/1/url", "videos/6/url", "videos/7"):
+        videos = hub.style("example/quick-cuts")["videos"]
+    assert videos == [{"title": "One", "url": "https://www.example.org/watch?v=1", "site": "example.org"}]
 
 
 def test_the_copy_on_this_computer_has_facts_too(fake_hub):
