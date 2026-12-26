@@ -181,6 +181,13 @@ SPEC: dict[str, dict[str, tuple]] = {
             "folder; least-recently-used entries are pruned past it. `rushes cache gc` prunes on demand.",
             {"minimum": 0},
         ),
+        "take_ranges_max_gb": (
+            F,
+            "Size cap, in GB, of the matte and depth ranges one project keeps in work/ranges/. At the start of a run the "
+            "ones its current settings do not use are removed past it, oldest first; those in use always stay. "
+            "`rushes cache gc <take>` clears them on demand.",
+            {"minimum": 0},
+        ),
     },
     "generate": {
         "enabled": (B, "Allow configured media generators. Off uses only the deterministic local plate.", {}),

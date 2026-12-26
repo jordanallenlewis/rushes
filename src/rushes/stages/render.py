@@ -30,9 +30,19 @@ from ..contract import RushesError
 from ..failed_checks import failed_checks
 from ..fonts import BOLD, INTER_DIR, REGULAR
 from ..hardware import EncoderChoice, mezzanine_encoder, mezzanine_pix_fmt
-from ..media import Colour, audio_streams, count_frames, fps_rational, output_colour, probe, video_stream
+from ..media import (
+    Colour,
+    audio_streams,
+    count_frames,
+    fps_rational,
+    keyframe_gap_s,
+    output_colour,
+    probe,
+    read_from_the_start,
+    video_stream,
+)
 from ..pipeline import MEZZANINE_KEYS, Ctx, StageFailed, mezzanine_writer, stage
-from ..render import fastpath, watermark
+from ..render import fastpath, hwdec, several, watermark
 from ..render.aside import Framing
 from ..render.camera import Seg
 from ..render.compose import (
@@ -46,6 +56,7 @@ from ..render.compose import (
     held_runs,
     hold_frame,
     join_audio,
+    runs_past,
     soften_part_join,
 )
 from ..render.moves_io import load_dissolves, load_segments, moves_input
@@ -147,9 +158,11 @@ def fill_tail(audio: Path, dst: Path) -> Path:
     ramp = round(sr * 0.02)
     air[:ramp] *= np.linspace(0, 1, ramp)[:, None]
     dst.parent.mkdir(parents=True, exist_ok=True)
-    data, sr = sf.read(audio, dtype="float32", always_2d=True)  # r+ refuses WAVs with a LIST (string) header
-    data[start + first :] = tail[first:] + air
-    sf.write(dst, data, sr, subtype=info.subtype, format=info.format)
+    with sf.SoundFile(audio) as f:  # r+ refuses WAVs with a LIST (string) header; copied in blocks: two hours are 3 GB
+        with sf.SoundFile(dst, "w", sr, f.channels, info.subtype, format=info.format) as out:
+            for block in f.blocks(20 * sr, frames=start + first, dtype="float32", always_2d=True):
+                out.write(block)
+            out.write(tail[first:] + air)
     return dst
 
 
@@ -362,10 +375,12 @@ def window_path(
         cam_tail = video_tail_clone_frames(ing, "cam", fps)
         cam = [(p.f0, Source(ing["cam"], max(0, round((p.src0 + co) * f)), p.frames, cam_tail)) for p in pieces if p.frames > 0]
     overlays = load_overlays(ctx)
-    src_pix = video_stream(probe(ing["main"])).get("pix_fmt")
+    vs = video_stream(probe(ing["main"])) or {}
+    src_pix = vs.get("pix_fmt")
     # window parts are always lossless FFV1; render.mezzanine only governs what the pixel stages write
     enc = mezzanine_encoder("ffv1", mezzanine_pix_fmt(src_pix))
     sources = WindowSources(
+        warn=lambda text: ctx.events.notice("warning", text),
         fps=fps,
         rate=f"{r.numerator}/{r.denominator}",
         width=int(plan["width"]),
@@ -430,18 +445,20 @@ def window_path(
             kind="gate_failed",
             detail="Choose a range that includes some of the recording.",
         )
-    parts: list[tuple[Path, int]] = []
-    for i, w in enumerate(windows):
-        dst = rd / f"window_{i:04d}.mkv"
-        before = sum(n for _, n in parts)
-        with ctx.events.piece(piece=i, pieces=len(windows), before=before, frames=w.frames, total=edit_frames, span=(0.0, 0.8)):
-            compose_window(w, sources, ass, enc, dst)  # its ffmpeg reports frames while it runs (render.ff)
-        parts.append((dst, w.frames))
-        ctx.events.frame(
-            dst, t=w.frames / 2 / fps, piece=i, t_out=w.out0 + w.frames / 2 / fps, captioned=ass is not None
-        )  # live, throttled
-        done = sum(n for _, n in parts)  # windows are most of the work; the delivery encode is the last fifth
-        ctx.events.progress(fraction=0.8 * done / max(1, edit_frames), piece=i, pieces=len(windows), frames=done)
+    planned = len(windows)
+    sources.hwdec = hwdec.exact(ctx, [s.path for _, s in base if s.path == ing["main"]] + ([ing["cam"]] if cam else []))
+    read_mb = {"": _picture_mb(vs), ing["main"]: _picture_mb(vs)}
+    if cam:
+        read_mb[ing["cam"]] = _picture_mb(video_stream(probe(ing["cam"])) or {})
+    gap_s = max(keyframe_gap_s(p) for p in read_mb if p) if any(s.path == ing["main"] for _, s in base) or cam else 0.0
+    for name in sorted({Path(p).name for p in read_mb if p and read_from_the_start(p)}):
+        text = f"{name} was cut without encoding it again, so it is read from its start for every piece, which takes longer"
+        log(f"render: {text}")
+        ctx.events.notice("notice", f"{text}. Converted once with a video program it is faster.")
+    todo = several.plan(ctx, windows, sources, read_mb, gap_s)
+    windows = todo.windows  # the long ones in parts
+    # windows are most of the work; the delivery encode is the last fifth
+    parts = several.compose_all(ctx, todo, sources, ass, enc, rd, (0.0, 0.8))
     mix = master_audio(ctx)
     timeline_frames = round(float(edl["runtime"]) * f)
     spans: list[list[int]] = []
@@ -593,7 +610,7 @@ def window_path(
     result = {
         "encoder": used,
         "path": "windows",
-        "windows": len(windows),
+        "windows": planned,
         "overlay_ids": sorted(shown),
         "mix": f"work/{mix.name}",
         "mezzanine": enc.encoder,
@@ -604,6 +621,7 @@ def window_path(
         "intro_frames": intro_frames,
         "tail_pad_frames": tail_n,
         "timeline_intro_frames": timeline_intro_frames,
+        "parts_bytes": sum(p.stat().st_size for p, _ in parts),  # the next run reckons its space with it (workfiles)
         "intro_place": (intro_decision or {}).get("place", "start"),
         "insert_edges": insert_edges,
         "bumper_transition_s": transition_s,
@@ -611,6 +629,12 @@ def window_path(
     if selected:
         result["frame_range"] = list(selected)
     return result
+
+
+def _picture_mb(vs: dict) -> float:
+    """What a decoder of this stream holds per picture, in MB (AV1's holds half as many again)."""
+    one = several.picture_mb(int(vs.get("width") or 1920), int(vs.get("height") or 1080), str(vs.get("pix_fmt") or "yuv420p"))
+    return one * (1.5 if vs.get("codec_name") == "av1" else 1.0)
 
 
 def _remote_delivery(
@@ -694,6 +718,18 @@ def fast_path(ctx: Ctx, ing: dict, edl: dict, plan: dict, ass: Path | None, colo
     }
 
 
+def _picture_ends_early(ing: dict, edl: dict, plan: dict) -> bool:
+    fps = output_fps(edl, ing)
+    pieces = from_dicts(edl["pieces"], fps)
+    for role in ["main"] + (["cam"] if plan.get("pip") and ing.get("cam") else []):
+        offset = video_offset_s(ing, "main") if role == "main" else plan["pip"]["offset"]
+        runs = fastpath.piece_starts(pieces, fps, offset, holds=role == "main")
+        last = max((a + (1 if any(held) else n) for a, n, *held in runs), default=0)
+        if runs_past(ing[role], last, video_tail_clone_frames(ing, role, fps), fps):
+            return True
+    return False
+
+
 def in_source_order(pieces: list[dict]) -> bool:
     """The fast path decodes once, forward: pieces must start in increasing source order."""
     return all(float(a["src0"]) < float(b["src0"]) for a, b in zip(pieces, pieces[1:]))
@@ -771,12 +807,17 @@ def render(ctx: Ctx) -> None:
         and not lead_pad_frames(edl, output_fps(edl, ing))
         and not tail_pad_frames(edl, output_fps(edl, ing))
         and in_source_order(edl["pieces"])
+        and not _picture_ends_early(ing, edl, plan)  # the window path holds the last picture and says so, or says why it cannot
     )
     rd = ctx.w(RENDER_DIR)
     try:
         info = fast_path(ctx, ing, edl, plan, ass, colour) if fast else window_path(ctx, ing, edl, plan, ass, writer, colour)
         dst = ctx.o("master.mp4")
         got = count_frames(dst)
+        if fast and got < info["frames"]:  # its recording ends a picture earlier than it says
+            log("render: the recording ends before the edit does; its last picture is held")
+            info = window_path(ctx, ing, edl, plan, ass, writer, colour)
+            got = count_frames(dst)
         if got != info["frames"]:
             _gate_fail(
                 ctx,

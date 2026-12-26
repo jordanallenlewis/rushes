@@ -75,7 +75,7 @@ from ..events import tick
 from ..ffpipe import Pipe
 from ..frame_pool import frame_pool_pending, frame_workers, ordered_frame_pool
 from ..hardware import mezzanine_encoder, mezzanine_pix_fmt
-from ..media import cfr_filter, fps_rational, output_colour, probe, video_stream
+from ..media import conformed_read, fps_rational, output_colour, probe, video_stream
 from ..picture.bokeh import (
     band_range_luma,
     composite_yuv,
@@ -237,13 +237,8 @@ def _planes(
     """Stored YUV planes of frames ``[f0, f1)`` of ``path`` conformed to ``fps`` (render's grid, as
     `engines.matte.decode_range`), in ``lay``'s pixel format (no conversion when the file already is)."""
     w, h = size
-    ss = max(0.0, f0 / fps - PREROLL_S)
-    seek = ["-ss", f"{ss:.6f}"] if ss > 0 else []
-    vf = f"setpts=PTS+{ss:.6f}/TB," if ss > 0 else ""
-    vf += (
-        f"{cfr_filter(fps)},tpad=stop_mode=clone:stop={max(0, int(tail_clone))},"
-        f"trim=start_pts={f0}:end_pts={f1},setpts=PTS-STARTPTS"
-    )
+    seek, vf = conformed_read(path, f0, fps, PREROLL_S, tail_clone)
+    vf += f",tpad=stop_mode=clone:stop={max(0, int(tail_clone))},trim=start_pts={f0}:end_pts={f1},setpts=PTS-STARTPTS"
     from ..compute import split  # noqa: PLC0415
 
     dec, filt, enc = split((DECODE_WEIGHT, 1, 1), total=threads_)  # rawvideo out: the decoder is the work

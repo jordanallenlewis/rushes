@@ -827,6 +827,7 @@ def render_reframe(ctx: Ctx, k: int, win: dict, S0: int, S1: int, spans: list[di
     src_pix = video_stream(probe(rush)).get("pix_fmt")
     enc = mezzanine_encoder("ffv1", mezzanine_pix_fmt(src_pix))
     sources = WindowSources(
+        warn=lambda text: ctx.events.notice("warning", text),
         fps=fps,
         rate=f"{r.numerator}/{r.denominator}",
         width=W,
