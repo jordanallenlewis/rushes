@@ -327,19 +327,51 @@ def test_moving_a_run_keeps_paths_across_stages_and_their_producer_keys(ctx_fact
 
 
 @pytest.mark.parametrize("broken", [False, True])
-def test_a_changed_report_is_left_alone_when_the_run_moves(ctx_factory, tmp_path, broken):
+def test_a_touched_report_never_stops_a_moved_run(ctx_factory, tmp_path, broken):
+    """A copy with new file times, or a report edited by hand, moves too; one that cannot be read is made again."""
     from rushes.pipeline import load_state, run_stage
 
-    sa, sb, _ = _stages(_big)
+    sa, sb, ran = _stages(_big)
     ctx = ctx_factory(**{"x.v": 1})
     assert run_stage(ctx, sa) and run_stage(ctx, sb)
-    edited = "{" if broken else json.dumps({"file": str(ctx.w("a.bin")), "note": "keep"})
-    ctx.w("b.json").write_text(edited)
+    ctx.w("b.json").write_text("{" if broken else json.dumps({"file": str(ctx.w("a.bin")), "note": "keep"}))
     ctx.outdir = ctx.outdir.rename(tmp_path / "moved")
-    before = load_state(ctx)
-    with pytest.raises(RushesError, match="left the saved files alone"):
-        run_stage(ctx, sb)
-    assert ctx.w("b.json").read_text() == edited and load_state(ctx) == before
+    ran.clear()
+    assert run_stage(ctx, sb)
+    assert ran == (["b"] if broken else [])
+    if not broken:
+        assert json.loads(ctx.w("b.json").read_text()) == {"file": str(ctx.w("a.bin")), "note": "keep"}
+    assert load_state(ctx)["outdir"] == str(ctx.outdir)
+
+
+@pytest.mark.parametrize("events", [None, "", '{"type": "start"}\n', '{"type": "run_st'])
+@pytest.mark.parametrize("moved", [False, True])
+def test_a_run_of_an_older_version_goes_on(ctx_factory, tmp_path, events, moved):
+    """Older runs kept their folder only in the event log, which may be gone: what names another folder runs again."""
+    from rushes.pipeline import Stage, load_state, run_stage
+
+    ctx = ctx_factory(**{"x.v": 1})
+    sa, _, ran = _stages(_big)
+
+    def b(ctx):
+        ran.append("b")
+        ctx.w("b.json").write_text(json.dumps({"file": str(ctx.w("a.bin"))}))
+
+    sb = Stage("b", b, [], ["work/a.bin"], ["work/b.json"], "", module="rushes.pipeline")
+    assert run_stage(ctx, sa) and run_stage(ctx, sb)
+    state = load_state(ctx)
+    del state["outdir"]
+    (ctx.outdir / "state.json").write_text(json.dumps(state))
+    ctx.w("events.ndjson").unlink(missing_ok=True)
+    if events is not None:
+        ctx.w("events.ndjson").write_text(events)
+    ctx._shared.pop("prepared_output", None)
+    if moved:
+        ctx.outdir = ctx.outdir.rename(tmp_path / "moved")
+    ran.clear()
+    assert run_stage(ctx, sa) and run_stage(ctx, sb)
+    assert ran == (["b"] if moved else [])
+    assert json.loads(ctx.w("b.json").read_text()) == {"file": str(ctx.w("a.bin"))}
 
 
 def test_done_stage_records_its_run_folder_input_fingerprints(ctx_factory):

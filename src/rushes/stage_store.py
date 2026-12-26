@@ -29,7 +29,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .cache import file_lock
-from .contract import RushesError
 from .folders import SHORT_WAIT_S, move_folder
 from .util import log
 
@@ -331,8 +330,30 @@ def _relocate(src: _Dirs, tmp: _Dirs, rels: list[str], paths: dict[str, str]) ->
     return changed
 
 
+def _names_another_folder(text: str, out: Path, rels: list[str]) -> bool:
+    text = text.replace("\\\\", "/").replace(f"{out.as_posix()}/", "")
+    return any(f"/{rel}" in text for rel in rels)
+
+
+def _readable(report: Path) -> bool:
+    try:
+        text = report.read_text(encoding="utf-8")
+        if report.suffix in (".json", ".otio"):
+            json.loads(text)
+    except ValueError:
+        return False
+    return True
+
+
+def _run_again(state: dict, names: set[str]) -> None:
+    for name in names & set(state["stages"]):
+        for attr in ("key", "planned_key"):
+            state["stages"][name].pop(attr, None)
+
+
 def relocate_run(out: Path, state: dict) -> None:
-    """Before looking up any stage, move the run's reports and their file identities together."""
+    """Before looking up any stage, move the run's reports and their file identities together. A step runs again when its
+    report cannot be read, or when it names a folder nobody recorded."""
     from .pipeline import _file_id  # noqa: PLC0415
 
     old = state.get("outdir")
@@ -343,11 +364,11 @@ def relocate_run(out: Path, state: dict) -> None:
                 event = json.loads(f.readline())
                 if isinstance(event, dict) and event.get("type") == "run_start":
                     old = event.get("outdir")
-        if not old:
-            raise RushesError("usage", "Rushes could not identify the previous output folder, so it left the saved files alone.")
-    if not old or Path(old) == out:
+    if old and Path(old) == out:
         return
-    paths = moved_paths(Path(old), out, files)
+    if not old and not files:
+        return
+    paths = moved_paths(Path(old), out, files) if old else {}
     with contextlib.ExitStack() as stack:
 
         def folder() -> _Dirs:
@@ -356,12 +377,19 @@ def relocate_run(out: Path, state: dict) -> None:
 
         src = stack.enter_context(contextlib.closing(_Dirs(out, create=False)))
         tmp, bak = folder(), folder()
-        rels = [rel for rel in files if _output(rel) and _has_paths(rel) and (out / rel).is_file()]
-        changed = _relocate(src, tmp, rels, paths)
+        reports = [rel for rel in files if _output(rel) and _has_paths(rel) and (out / rel).is_file()]
+        touched = {rel for rel in reports if files[rel]["id"] != _file_id(out / rel)}
+        if old:
+            again = {rel for rel in touched if not _readable(out / rel)}
+        else:
+            made = [rel for rel in files if _output(rel)]
+            again = {rel for rel in reports if _names_another_folder((out / rel).read_text("utf-8", "replace"), out, made)}
+            _run_again(state, {n for n, rec in state["stages"].items() if _names_another_folder(json.dumps(rec), out, made)})
+        _run_again(state, {files[rel]["stage"] for rel in again})
+        changed = _relocate(src, tmp, [rel for rel in reports if rel not in again], paths) if old else []
         for rel in changed:
-            if files[rel]["id"] != _file_id(out / rel):
-                raise RushesError("usage", f"{rel} changed since the last run, so Rushes left the saved files alone.")
-            files[rel]["id"] = _file_id(tmp.root / rel)
+            if rel not in touched:  # one touched since stays known as touched: what reads it looks at its content
+                files[rel]["id"] = _file_id(tmp.root / rel)
         state["outdir"] = str(out)
         state["stages"] = _moved(state["stages"], paths)
         with os.fdopen(_open_write(tmp, "state.json"), "w", encoding="utf-8") as f:
