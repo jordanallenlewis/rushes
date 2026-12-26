@@ -1,4 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
+import OutputsView from '../../src/views/OutputsView.svelte';
+import { app } from '../../src/lib/app.svelte';
+import { Session } from '../../src/lib/session.svelte';
+import { TakeRuns } from '../../src/lib/takeRuns.svelte';
+import { describe, expect, it, vi } from 'vitest';
 import { Client } from '../../src/lib/api';
 import { diskPath, exportChoices, fileUrl, gateLine, generatedNote, thumbnailInfo, thumbnailSummary, grouped, groupOf, itemSize, loadOutputs, outputItems, shareLink, srtCues, type OutputFile, folderName } from '../../src/lib/outputs';
 
@@ -97,6 +102,40 @@ describe('outputs', () => {
     expect(fileUrl(c, 'a', 'p', 'out/captions.srt', true)).toContain('download=1');
     const link = shareLink(fileUrl(c, 'a', 'p', 'out/master.mp4'));
     expect(link).not.toContain('t=tok');
+  });
+
+  it('checks the finished clips again after adding and removing a Short', async ({ onTestFinished }) => {
+    const s = new Session('take', 'talking-head');
+    const caps = app.caps;
+    onTestFinished(() => { cleanup(); app.caps = caps; vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+    vi.stubGlobal('matchMedia', () => ({ matches: false }));
+    app.caps = { ...caps, shorts: true };
+    const sentences = ['First line', 'Last line'].map((text, id) => ({ text, id, t0: id, t1: id + 1, opening: false }));
+    const view = { sentences, chosen: [], changed: false, off: false, written: true };
+    const master = f('out/master.mp4', 100, 'video');
+    const clip = f('out/short_1.mp4', 50, 'video');
+    vi.spyOn(s.edits, 'refresh').mockResolvedValue(undefined);
+    vi.spyOn(app.client, 'shorts').mockResolvedValueOnce(view).mockResolvedValueOnce({ ...view, chosen: [{ from: 0, to: 1 }], changed: true });
+    vi.spyOn(app.client, 'chooseShorts').mockImplementation(async (_, __, chosen) => ({ ...view, chosen, changed: !!chosen.length }));
+    vi.spyOn(app.client, 'qa').mockResolvedValue({});
+    vi.spyOn(app.client, 'get').mockResolvedValueOnce({ files: [master, clip] })
+      .mockResolvedValueOnce({ files: [master, { ...clip, outdated: 'The selection changed.' }] })
+      .mockResolvedValueOnce({ files: [master, clip] });
+    render(OutputsView, { s, runs: new TakeRuns(s.take) });
+    await fireEvent.click(await screen.findByText('Choose the Shorts'));
+    await fireEvent.click(await screen.findByText('First line'));
+    await fireEvent.click(screen.getByText('Last line'));
+    await fireEvent.click(screen.getByText('Add Short'));
+    await screen.findByText('Outdated');
+    await fireEvent.click(screen.getByRole('button', { name: /^Master/ }));
+    await fireEvent.click(screen.getByText('Export…'));
+    expect(screen.getByRole('menuitem', { name: /Shorts \/ vertical/ })).toHaveAttribute('aria-disabled', 'true');
+    await fireEvent.click(screen.getByText('Export…'));
+    await fireEvent.click(screen.getByText('Choose the Shorts'));
+    await fireEvent.click(await screen.findByLabelText('Remove Short 1'));
+    await screen.findByText('Rushes picks the Shorts');
+    await screen.findByText('Short 1');
+    expect(screen.queryByText('Outdated')).toBeNull();
   });
 
   it('never exports an outdated Short with the good ones, and says so on its own row', () => {

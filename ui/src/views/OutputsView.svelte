@@ -10,7 +10,7 @@
   import { shell } from '../lib/shell.svelte';
   import type { Session } from '../lib/session.svelte';
   import type { TakeRuns } from '../lib/takeRuns.svelte';
-  import { jobSkills, type JobAttempt, bytes, diskPath, exportChoices, fileName, fileUrl, gateLine, generatedNote, thumbnailInfo, thumbnailSummary, itemSize, KNOWN_TEXT, loadOutputs, outputItems, shareLink, srtCues, type ExportChoice, type ItemGroup, type Loaded, type OutputFile, type OutputItem, folderName } from '../lib/outputs';
+  import { jobSkills, type JobAttempt, bytes, diskPath, exportChoices, fileName, fileUrl, gateLine, groupOf, generatedNote, thumbnailInfo, thumbnailSummary, itemSize, KNOWN_TEXT, loadOutputs, outputItems, shareLink, srtCues, type ExportChoice, type ItemGroup, type Loaded, type OutputFile, type OutputItem, folderName } from '../lib/outputs';
   import { fmtTime } from '../lib/runModel';
   import { openRequest, outputTarget } from '../lib/openRequest.svelte';
   import { popIn, popOut, reducedMotion } from '../lib/motion';
@@ -42,11 +42,21 @@
       /* shown as a plain file */
     }
   }
+  let selection = 0;
+  function shortsSaved() {
+    selection++;
+    if (out) out.files = out.files.filter((f) => groupOf(f.path) !== 'shorts');
+    void load();
+  }
   async function load() {
+    const version = selection;
     try {
-      out = await loadOutputs(app.client, take, profile);
+      const listing = await loadOutputs(app.client, take, profile);
+      if (version !== selection) return;
+      out = listing;
       failed = false;
     } catch (e) {
+      if (version !== selection) return;
       failed = true;
       app.error(e, 'Could not list the outputs');
       return;
@@ -361,7 +371,7 @@
         <p class="outdated" role="note"><Icon name="warn" size={14} /><span>{file.outdated[0].toUpperCase() + file.outdated.slice(1)}</span></p>
       {/if}
       {#if current?.kind === 'choose'}
-        <ShortsChooser {s} {readOnly} {onbuild} />
+        <ShortsChooser {s} {readOnly} {onbuild} onsaved={shortsSaved} />
       {:else if !current}
         <div class="stage empty"><p class="dim">{live ? 'The master appears here when the render writes it.' : 'No output is selected.'}</p></div>
       {:else if current.kind === 'video' && videoUrl}

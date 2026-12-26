@@ -9,7 +9,7 @@
   import type { ShortPlace, ShortsView } from '../lib/types';
   import Icon from './Icon.svelte';
 
-  let { s, readOnly = false, onbuild }: { s: Session; readOnly?: boolean; onbuild?: () => void | Promise<void> } = $props();
+  let { s, readOnly = false, onbuild, onsaved }: { s: Session; readOnly?: boolean; onsaved: () => void; onbuild?: () => void | Promise<void> } = $props();
 
   let view = $state.raw<ShortsView | null>(null);
   let failed = $state<string | null>(null);
@@ -48,6 +48,7 @@
       view = await app.client.chooseShorts(s.take, s.profile, next);
       first = last = null;
       app.toast('ok', say);
+      onsaved();
       void s.edits.refresh();
     } catch (e) {
       app.error(e, 'Could not save the Shorts');

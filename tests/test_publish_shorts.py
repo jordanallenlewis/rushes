@@ -107,7 +107,9 @@ class Finished:
 def _base(tmp_path_factory):
     take = tmp_path_factory.mktemp("shorts") / "my take"
     shutil.copytree(Path(__file__).parents[1] / "examples" / "sample-take", take)
-    Finished(take).finish()
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("RUSHES_MODELS", str(take.parent / "models"))
+        Finished(take).finish()
     return take
 
 
@@ -191,6 +193,21 @@ def test_still_right_when_only_the_main_video_was_made_again(publish, sent, proj
     project.state(lambda d: d["stages"]["shorts"].update(at="2020-01-01T00:00:00Z"))
     assert publish("--short", "2") is None
     assert sent[0]["video"] == str(project.run / "out/short_2.mp4") and sent[0]["snippet"]["title"] == "Clip 2"
+
+
+@pytest.mark.parametrize(("other", "move"), [(2, True), (1, False)])
+def test_only_the_missing_or_changed_short_is_refused(publish, sent, project, other, move):
+    clip = project.run / f"out/short_{other}.mp4"
+    if move:
+        clip.rename(project.take.parent / clip.name)
+    else:
+        clip.write_bytes(b"another video")
+    wanted = 3 - other
+    assert publish("--short", str(wanted)) is None
+    assert sent[0]["video"] == str(project.run / f"out/short_{wanted}.mp4")
+    refused(publish("--short", str(other)), "not the ones the last run made")
+    listed = Shorts(project.take, project.run, P).outdated_files(["short_1.mp4", "short_2.mp4"])
+    assert set(listed) == {clip.name}
 
 
 def test_still_right_after_a_change_that_no_short_shows(publish, project):

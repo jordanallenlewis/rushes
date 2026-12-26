@@ -9,7 +9,7 @@ import os
 import re
 import shlex
 import subprocess
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -103,9 +103,11 @@ class Shorts:
     def outdated(self) -> dict[str, str] | None:
         """Why they are not the ones of the edit as it is now: ``why`` (one plain sentence) and ``fix``. None when they
         are, and when the finished step made none. Never fails: what cannot be read is an answer too."""
-        return self._judged(lambda state: not _record(state) or self.items() != [])
+        said, _, changed = self._judged()
+        return said or (self._changed_files() if changed else None)
 
-    def _judged(self, asked: Callable[[dict], bool]) -> dict[str, str] | None:
+    def _judged(self, n: int | None = None, *, include_empty: bool = False) -> tuple[dict[str, str] | None, list[dict], set[str]]:
+        """A reason that applies to every Short, the list as made, and the individual clips that changed or went missing."""
         from ..pipeline import load_state  # noqa: PLC0415
         from ..skill_guides import one_look  # noqa: PLC0415
 
@@ -113,13 +115,22 @@ class Shorts:
             with one_look():  # a model server that is not there is asked once
                 ctx = self._switched_on()
                 state = load_state(ctx)
-                return self._outdated(ctx, state) if asked(state) else None
+                items = self.items()
+                if not include_empty and items == [] and _record(state):
+                    return None, [], set()
+                if said := self._outdated(ctx, state):
+                    return said, [], set()
+                if items is None or not _as_made(ctx, state, "out/shorts.json"):
+                    return self._changed_files(), [], set()
+                check = items if n is None else items[n - 1 : n]
+                changed = {name for name in map(clip_name, check) if not _as_made(ctx, state, f"out/{name}")}
+                return None, items, changed
         except Exception as e:  # noqa: BLE001 - run and status end as they would without this check
             why = " ".join(str(getattr(e, "message", e)).split()).rstrip(".") or type(e).__name__
             fix = getattr(e, "fix", "") or self.command
             if known := self._known():
                 fix = self._helps(*known)
-            return {"why": f"Rushes cannot tell whether the Shorts are of this edit: {why}", "fix": fix}
+            return {"why": f"Rushes cannot tell whether the Shorts are of this edit: {why}", "fix": fix}, [], set()
 
     def _helps(self, sets: list[str], hardware: str | None) -> str:
         """The command without what this Rushes no longer has; it switches the Shorts on like every other."""
@@ -209,8 +220,7 @@ class Shorts:
 
         if not _record(state):
             return {"why": "the Shorts are not finished", "fix": self._first + self.command}
-        items, entries = self.items(), _entries(ctx)
-        asks, waits = approve.wanted(ctx, entries)
+        asks, waits = approve.wanted(ctx, _entries(ctx))
         if not _stands(ctx, state, asks):
             if not sources(ctx.take):
                 why = "the recording is no longer in the project, so Rushes cannot tell whether the Shorts are of this edit"
@@ -229,12 +239,11 @@ class Shorts:
             )
             first = "look at the storyboard and approve it, then " if waits else ""  # a run stops there
             return {"why": why, "fix": self._first + first + self._unsaid(ctx) + self.command}
-        if items is None or not all(
-            _as_made(ctx, state, f) for f in ["out/shorts.json", *(f"out/{clip_name(i)}" for i in items)]
-        ):
-            why = "the files of the Shorts are not the ones the last run made"
-            return {"why": why, "fix": f"{self._first}{self.command} --only shorts --force"}  # the runner looks at the key only
         return None
+
+    def _changed_files(self) -> dict[str, str]:
+        why = "the files of the Shorts are not the ones the last run made"
+        return {"why": why, "fix": f"{self._first}{self.command} --only shorts --force"}
 
     def _unsaid(self, ctx: Ctx) -> str:
         """A project whose last run was of a Rushes that did not note its --set: the settings that are others now."""
@@ -262,17 +271,21 @@ class Shorts:
         clips = [n for n in names if re.fullmatch(r"short_\d+\.mp4", n)]
         if not clips:
             return {}
-        if said := self.outdated():
+        said, items, changed = self._judged()
+        made = {clip_name(item) for item in items}
+        old = {
+            n: "this Short is left over from an earlier run, and the last one did not make it." for n in clips if n not in made
+        }
+        if said or changed:
+            affected = clips if said else changed.intersection(clips)
+            said = said or self._changed_files()
             do = (
                 "Run again to make them new."
                 if said["fix"] == self.command and self._plain_run_makes_them()
                 else f"To make it right: {said['fix']}"
             )
-            return dict.fromkeys(clips, f"{said['why']}." if _working(self.run) else f"{said['why']}. {do}")
-        made = {clip_name(item) for item in self.items() or []}
-        return {
-            n: "this Short is left over from an earlier run, and the last one did not make it." for n in clips if n not in made
-        }
+            old.update(dict.fromkeys(affected, f"{said['why']}." if _working(self.run) else f"{said['why']}. {do}"))
+        return old
 
     def _plain_run_makes_them(self) -> bool:
         """Whether a run without this command's settings makes Shorts at all, as the button on the page starts one."""
@@ -288,7 +301,10 @@ class Shorts:
     def pick(self, n: int) -> dict:
         """Short ``n`` (from 1), its ``file`` in this run's own out/. ``gate_failed`` when the Shorts are not current,
         ``usage`` when there is no such number."""
-        if said := self.outdated():
+        said, items, changed = self._judged(n)
+        if changed:
+            said = self._changed_files()
+        if said:
             raise RushesError(
                 "gate_failed",
                 f"publish refused: {said['why']}. To make it right: {said['fix']}",  # the terminal shows the message only
@@ -296,8 +312,8 @@ class Shorts:
                 file="out/shorts.json",
                 fix=said["fix"],
             )
-        if not (items := self.items()):  # they were switched off, or no part of the video was fit for one
-            again = self._judged(lambda state: True)
+        if not items:  # they were switched off, or no part of the video was fit for one
+            again, _, _ = self._judged(include_empty=True)
             none = "drop --short, or choose other sentences for the Shorts: none could be made of this video"
             fix = again["fix"] if again else none
             raise RushesError("usage", f"there are no Shorts in this run. To make it right: {fix}", fix=fix)
