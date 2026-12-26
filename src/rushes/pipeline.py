@@ -982,6 +982,17 @@ def _tools(values: dict) -> dict[str, Any]:
     return {k: values[k] for k in (*TOOLS_THERE, *TOOLS_MISSING) if values.get(k)}
 
 
+def _had(record: dict) -> dict[str, Any]:
+    """The tools a finished stage recorded (`tools_used`). A damaged entry says nothing: the key alone decides then."""
+    had = record.get("tools")
+    if not isinstance(had, dict) or not isinstance(had.get("without", []), list):
+        return {}
+    whole = all(isinstance(job, str) for job in had.get("without", [])) and all(
+        isinstance(had[k], str | list | tuple) for k in TOOLS_THERE if k in had
+    )
+    return had if whole else {}
+
+
 def tools_used(ctx: Ctx, st: Stage) -> dict[str, Any]:
     """The tools in a stage's key, recorded as ``tools`` with the finished stage (`_with_tools_of`)."""
     return _tools(_values(ctx, st))
@@ -1000,7 +1011,7 @@ def _only_went(now: dict, had: dict) -> bool:
 def _with_tools_of(values: dict, record: dict) -> dict:
     """``values`` with the tools the recorded result was made with, when since then tools only went away. A step runs
     again when a tool comes, to use it. It never does when one goes: that would throw away what the tool had made."""
-    now, had = _tools(values), record.get("tools") or {}
+    now, had = _tools(values), _had(record)
     if now == had or not _only_went(now, had):
         return values
     return {**{k: v for k, v in values.items() if k not in now}, **had}
@@ -1008,7 +1019,7 @@ def _with_tools_of(values: dict, record: dict) -> dict:
 
 def made_with(ctx: Ctx, st: Stage, record: dict, *, asked: bool = False) -> bool:
     """A result made before, with tools that went away since, is what the stage is asked for now."""
-    now, had = tools_used(ctx, st), record.get("tools") or {}
+    now, had = tools_used(ctx, st), _had(record)
     return now != had and _only_went(now, had) and cache_key(ctx, st, asked=asked, record=record) == record.get("key")
 
 
@@ -1418,7 +1429,7 @@ def _from_store(ctx: Ctx, st: Stage, key: str) -> bool:
     before = _snapshot(ctx)
     good = [(k, old) for k, old in stage_store.records(ctx, st.name) if made_with(ctx, st, old)]
     if good:  # the one that had to do without the fewest tools
-        key = min(good, key=lambda row: len((row[1].get("tools") or {}).get("without") or []))[0]
+        key = min(good, key=lambda row: len(_had(row[1]).get("without") or []))[0]
     rec = stage_store.restore(ctx, st.name, key)
     if rec is None:
         return False
