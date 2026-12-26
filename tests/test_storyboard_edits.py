@@ -12,7 +12,7 @@ from rushes.storyboard import board, edits
 
 from .storyboard_look import profile, spoken
 
-DATA = json.loads((Path(__file__).parent / "data/storyboard-edits.json").read_text())
+DATA = json.loads((Path(__file__).parent / "data/storyboard-edits.json").read_text(encoding="utf-8"))
 DOC, WORDS = DATA["board"], DATA["words"]
 
 

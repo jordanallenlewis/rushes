@@ -57,7 +57,7 @@ footage shown `screen+cam` and labelled `generated`; with no provider that can m
    the spoken item and its caption, not mid-phrase) and runs to the end of that word's sentence
    (its last kept word). It is then clamped to the insert's `[min_s, max_s]`, to the chapter it starts in (an EDL
    chapter boundary) and to the runtime. If its start falls within `broll.join_guard_s` (0.3 s) of a cut join, it
-   moves to just after the join. The edges snap to output frames. With `cut.voice_lead_frames` set, the start is
+   moves to just after the join. The edges snap to output frames. With `cut.voice_lead_frames` (or `cut.split_edits`) set, the start is
    that many frames after the clause's first word instead (negative: before the end of the word in front of it).
 
    **On-screen floor** (#407). Every span stays on screen at least `broll.min_on_screen_s` (2.5 s; 0 = no floor),
@@ -120,6 +120,11 @@ footage shown `screen+cam` and labelled `generated`; with no provider that can m
    It also checks every interior frame of each span on the final master, including both sides of piece and
    overlay borders. A large change from both neighbours that immediately reverses fails the gate.
    `info.broll_flash_frames` lists zero-based master indices including the intro.
+   A storyboard never proposes such a gap (`src/rushes/storyboard/run_on.py`): the first clip runs on until the second
+   one comes, also over the start of the next part. (Where only a moment of that part would be left, less than
+   0.5 s, the second clip starts with the part instead.) Where its file is too short for that, or a shot still to be filmed or a very short part lies between, the second clip is left out. The part
+   says which of the two happened, and why. Pictures chosen by hand on the storyboard page run up to each other the
+   same way, on the page and in the video.
 
 6. **Window.** Each kept span picks the part of the clip that matches what is said, in this order:
    - `at_s`: a clip-time hint in the insert; the window starts there.

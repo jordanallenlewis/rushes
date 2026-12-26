@@ -10,6 +10,7 @@ from pathlib import Path
 
 from .. import devices, utilization
 from ..engines import remote
+from ..profiles import name_problem
 from . import guard
 
 
@@ -58,7 +59,7 @@ def _jobs(root: Path, machines: dict[str, str]) -> dict[str, list]:
     jobs: dict[str, list] = {}
     for run in root.glob("*/_rushes/*"):
         take = run.parent.parent.name
-        if not guard.safe_name(take, spaces=True) or not guard.safe_name(run.name):
+        if not guard.safe_name(take, spaces=True) or name_problem(run.name) is not None:
             continue
         prefix = run.relative_to(root).as_posix()
         try:

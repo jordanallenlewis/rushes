@@ -15,7 +15,7 @@ from rushes.storyboard import approve, board, edits, strategy
 
 from .storyboard_look import profile, silent, spoken
 
-DATA = json.loads((Path(__file__).parent / "data/storyboard-edits.json").read_text())
+DATA = json.loads((Path(__file__).parent / "data/storyboard-edits.json").read_text(encoding="utf-8"))
 WALK = [
     "Good morning from the harbour , the weather is fine today .",
     "This is the old slipway , and nobody has used it since the war .",
