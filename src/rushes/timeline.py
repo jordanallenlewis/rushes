@@ -153,6 +153,12 @@ def to_take(pieces: list[Piece], t_out: float) -> float | None:
     return None
 
 
+def edited_words(source: list[dict], pieces: list[dict], trimmed: set[int] | frozenset[int]) -> list[list]:
+    """Place the transcript in playback order, leaving out words removed by index even inside a kept piece."""
+    words = [w for k, w in enumerate(source) if int(w.get("i", k)) not in trimmed]
+    return words_in_pieces(words, from_dicts(pieces))
+
+
 def words_in_pieces(words: list[dict], pieces: list[Piece], min_share: float = 0.5) -> list[list]:
     """Words ``{w, t0, t1}`` in take time -> ``[[t0_out, t1_out, w]]`` for every word at least ``min_share`` inside.
 

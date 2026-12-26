@@ -1,1 +1,1 @@
-Shorts now use the words left after cuts for clip selection, titles and descriptions. Turning Shorts off keeps your choices for later and makes no clips.
+The Shorts picker, captions, titles and descriptions use the current cut even before captions are rebuilt. Titles keep dots in words such as `.NET`. Rushes checks that the Short matches the cut before uploading. Turning Shorts off keeps your choices for later and makes no clips.

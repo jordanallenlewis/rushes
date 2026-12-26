@@ -101,6 +101,28 @@ def test_thumbnail_for_upload_shrinks_only_an_oversize_file(tmp_path):
     assert Image.open(out).size == (1280, 720)
 
 
+def short_cut(work, words, duration=5):
+    from rushes.artifacts import read_artifact, write_artifact
+    from rushes.stages.cut import timeline
+    from rushes.util import vhash
+
+    pieces = [{"src0": 0.0, "src1": duration}]
+    edl = {"engine": "words", "fps": 30, "out_fps": 30, "source": "talk.mp4", "runtime": timeline(pieces, 30)}
+    edl |= {
+        "pieces": pieces,
+        "source_duration": duration,
+        "kept_sentences": [0],
+        "cut_sentences": [],
+        "chapters": [],
+        "reject": [],
+        "warnings": [],
+    }
+    write_artifact(work / "edl.json", "edl", edl)
+    if words:
+        write_artifact(work / "words.json", "words", [{"t0": i, "t1": i + 1, "w": w} for i, w in enumerate(words, 1)])
+    return vhash(read_artifact(work / "edl.json", "edl"))
+
+
 @pytest.mark.parametrize(("number", "why"), [("5", "no short 5"), ("0", "no short 0"), ("-1", "no short -1"), ("2", None)])
 def test_a_short_that_is_not_there_is_refused(number, why, tmp_path, monkeypatch, capsys):
     """Never a traceback, and never another video than the one asked for: 0 is not the whole video, -1 not the last short."""
@@ -110,8 +132,9 @@ def test_a_short_that_is_not_there_is_refused(number, why, tmp_path, monkeypatch
     from rushes.cli import main
     from rushes.publish import gate
 
+    cut_hash = short_cut(tmp_path / "run/work", ["Part 1.", "Part 2."])
     shorts = [
-        {"file": f"short_{n}.mp4", "title": f"Part {n}", "text": f"Part {n}.", "t0": n, "t1": n + 1, "text_source": "words_out"}
+        {"file": f"short_{n}.mp4", "title": f"Part {n}", "text": f"Part {n}.", "t0": n, "t1": n + 1, "cut_hash": cut_hash}
         for n in (1, 2)
     ]
     out = tmp_path / "run" / "out"
@@ -162,9 +185,9 @@ def test_no_master_title_or_old_words_when_a_short_cannot_be_verified(title, tex
     out.mkdir()
     (out / "meta.json").write_text(json.dumps(META))
     row = {"file": "short_1.mp4", "t0": 1, "t1": 2, "title": title, "text": text}
-    write_artifact(out / "shorts.json", "shorts", [row])
     if title != "Unverified":
-        write_artifact(tmp_path / "work/words_out.json", "words_out", [[1, 2, "Words."]])
+        row["cut_hash"] = short_cut(tmp_path / "work", ["Words."])
+    write_artifact(out / "shorts.json", "shorts", [row])
     monkeypatch.setattr("rushes.publish.gate.check_publishable", lambda _: None)
     monkeypatch.setattr("rushes.publish.youtube.upload", lambda *_: pytest.fail("unexpected upload"))
     args = ["publish", str(tmp_path), "--out", str(tmp_path), "--short", "1", "--json", "--set", "publish.synthetic_media=false"]
@@ -172,3 +195,19 @@ def test_no_master_title_or_old_words_when_a_short_cannot_be_verified(title, tex
         code = main([*args, *flags])
         result = json.loads(capsys.readouterr().out)
         assert code == 2 and "Short" in result["error"]["message"]
+
+
+@pytest.mark.parametrize("missing", ["edl.json", "words.json", "cut_hash"])
+def test_old_caption_words_cannot_vouch_for_a_short(tmp_path, missing):
+    from rushes.artifacts import write_artifact
+    from rushes.shorts_choice import verified
+
+    item = {"file": "short_1.mp4", "t0": 1, "t1": 2, "title": "Words", "text": "Words.", "text_source": "words_out"}
+    item["cut_hash"] = short_cut(tmp_path, ["Words."])
+    assert verified(item, tmp_path)
+    write_artifact(tmp_path / "words_out.json", "words_out", [[1, 2, "Words."]])
+    if missing == "cut_hash":
+        del item[missing]
+    else:
+        (tmp_path / missing).unlink()
+    assert not verified(item, tmp_path)

@@ -14,6 +14,7 @@ from .artifacts import read_artifact
 from .contract import RushesError
 from .pipeline import Ctx
 from .shorts_choice import edited_words, places, windows
+from .util import vhash
 
 
 def _read(path: Path, name: str, kind: type, **how: bool) -> Any:
@@ -40,17 +41,19 @@ def overview(ctx: Ctx) -> dict:
     out["changed"] = (done.get("chosen") or []) != choices or (made.is_file() and not done)
     edl, sents = _read(ctx.w("edl.json"), "edl", dict), _read(ctx.w("sentences.json"), "sentences", list)
     if edl and sents:
-        path = ctx.w("words_out.json")
         try:
-            words = edited_words(path)
-        except FileNotFoundError:
-            words = [] if edl.get("trimmed_words") else None
-        except (OSError, ValueError, TypeError, RushesError):
-            words = []
+            words = edited_words(ctx.w("words.json"), edl)
+        except (OSError, ValueError, KeyError, TypeError, OverflowError, RushesError):
+            out["message"] = "Rushes could not read the words of this cut."
+            return out
         out["sentences"] = places(edl, sents, words)
         out["chosen"] = windows(choices, out["sentences"], sents)
         if choices and not out["changed"]:
-            out["changed"] = _passages(done.get("items") or []) != _passages(c for c in out["chosen"] if "t0" in c)
+            items = done.get("items") or []
+            cut_hash = vhash(edl)
+            out["changed"] = any(i.get("cut_hash") != cut_hash for i in items) or _passages(items) != _passages(
+                c for c in out["chosen"] if "t0" in c
+            )
     return out
 
 

@@ -39,7 +39,7 @@ from ..failed_checks import check_summary, failed_checks
 from ..gatehelp import explain, failure, plain_detail, track_hint
 from ..pipeline import Ctx, StageFailed, stage
 from ..storyboard import follow, pins
-from ..timeline import from_dicts, heard_pieces, intro_frame_range, loud_spans, output_fps, to_output, words_in_pieces
+from ..timeline import edited_words, from_dicts, heard_pieces, intro_frame_range, loud_spans, output_fps, to_output
 from ..util import filter_script_flag, find_deep_filter, log, put_in_place, run, stderr_of, which
 
 
@@ -409,8 +409,7 @@ def _spoken(source: list[dict], edl: dict) -> list[tuple[float, float]]:
 
 
 def _edit_times(source: list[dict] | None, pieces: list[dict], trimmed: set[int] | frozenset[int]) -> list[tuple[float, float]]:
-    words = [w for k, w in enumerate(source or []) if int(w.get("i", k)) not in trimmed]
-    return [(t0, t1) for t0, t1, _w in words_in_pieces(words, from_dicts(pieces))]
+    return [(t0, t1) for t0, t1, _w in edited_words(source or [], pieces, trimmed)]
 
 
 _MAX_LAG = 8192  # samples: the most latency a denoiser may add

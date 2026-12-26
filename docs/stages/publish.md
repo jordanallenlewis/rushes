@@ -19,7 +19,7 @@ Uploads the passed master (or one of the shorts) to YouTube, then sets the thumb
 - Titles and descriptions containing `<` or `>` are refused, as is an empty title. Banned words are checked by the `package` stage, not here: when that stage failed, repair the text and run it again before you publish.
 - It never says "no generated media" when it is not sure (what it [cannot see](package.md#generated-media) is listed there): it stops and tells you how to answer (`--set publish.synthetic_media=true` or `false`). `--dry-run` shows the same sentence.
 - It refuses to run unless `out/qa.json` passed and `out/meta.json` exists. A failed gate, a render or qa stage that is not `done`, and a qa older than the latest render are refused with `kind: gate_failed`.
-- It does not check that the texts are as new as the video. A run with `--to qa`, or `--only` with the steps of the video, leaves the title, the description, the chapters, the thumbnails and the Shorts of the run before. The old title, description and thumbnail can still go out with the new video. The check on a Short covers its words only. After a change to the edit, let `rushes run` go to its end first.
+- It does not check that the texts are as new as the video. A run with `--to qa`, or `--only` with the steps of the video, leaves the title, the description, the chapters, the thumbnails and the Shorts of the run before. The old title, description and thumbnail can still go out with the new video. For a Short, Rushes checks the cut and the words it will send. After a change to the edit, let `rushes run` go to its end first.
 
 Not available through the API, so they stay manual: end screens, cards, and Test and Compare thumbnails.
 
@@ -46,8 +46,8 @@ Alternatives:
 
 ## Inputs and outputs
 
-- Input: `out/meta.json`, `out/qa.json`, `out/master.mp4`, `out/master.json` and `out/thumbnails.json` (what was generated in the files), and optionally `out/thumbnail_1.jpg` and `out/captions.srt`. With `--short N`, `out/shorts.json` and the Nth clip: the description uses up to 4,900 characters of the edited words and the title up to 90 characters before the first full stop. No thumbnail or caption file is sent.
-- Rushes checks the Short against `work/words_out.json`. If the working files are gone, only a Short saved with `text_source` set to `words_out` can be published. This check cannot tell whether the clip itself is up to date.
+- Input: `out/meta.json`, `out/qa.json`, `out/master.mp4`, `out/master.json` and `out/thumbnails.json` (what was generated in the files), and optionally `out/thumbnail_1.jpg` and `out/captions.srt`. With `--short N`, `out/shorts.json` and the Nth clip: the description uses up to 4,900 characters of the edited words and the title up to 90 characters from the first sentence. No thumbnail or caption file is sent.
+- Rushes checks the cut saved with the Short against `work/edl.json` and checks its title and description against the words left from `work/words.json`. If the cut changed, the words differ or the files needed to check them are missing, make the Short again before uploading.
 - Output: a line with the video id, the privacy read back and the privacy requested (or JSON with `--json`). `--dry-run` prints the request body and uploads nothing.
 - Exit codes: 0 on success, 1 (`gate_failed`) when the master failed its gates or was not checked after its latest render, 2 when there is no finished run, the Shorts list is missing or unreadable, the number is out of range or the words cannot be verified, 4 (`publish_refused`) when the upload is refused, when it is not known whether the video has generated media, or when the privacy read-back differs.
 

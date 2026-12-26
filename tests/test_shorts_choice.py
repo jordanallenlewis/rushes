@@ -119,7 +119,7 @@ def test_a_moved_opening_and_a_backwards_range_in_the_default_style(tmp_path):
     }
     assert where[3]["t1"] <= where[0]["t0"]
     assert [(i["from"], i["to"], i["fit"]) for i in items] == [(3, 0, "reframe"), (2, 3, "reframe")]
-    words = read_artifact(ctx.w("words_out.json"), "words_out")
+    words = shorts_choice.edited_words(ctx.w("words.json"), doc | {"pieces": pieces})
     for i in items:
         t0, t1 = where[i["from"]]["t0"], where[i["to"]]["t1"]
         assert (i["t0"], i["t1"]) == (t0, t1) and (ctx.out / i["file"].rsplit("/")[-1]).is_file()
@@ -226,7 +226,9 @@ def test_only_kept_words_reach_the_picker_and_the_upload(tmp_path, monkeypatch, 
     ctx.profile.values["shorts.min_s"] = 10
     if chosen:
         _choose(ctx, (0, 3))
-    words = read_artifact(ctx.w("words_out.json"), "words_out")
+    words = read_artifact(ctx.w("words.json"), "words")
+    cut = read_artifact(ctx.w("edl.json"), "edl")
+    write_artifact(ctx.w("words_out.json"), "words_out", [[1, 2, "Deleted sentence."]])
     offered, sent = [], []
 
     def pick(cfg, rows):
@@ -257,11 +259,12 @@ def test_only_kept_words_reach_the_picker_and_the_upload(tmp_path, monkeypatch, 
         "--json",
     ]
     for i in range(len(words)):
-        kept = words[:i] + words[i + 1 :]
-        if words[i][2].endswith("."):
-            kept[i - 1] = [*kept[i - 1][:2], kept[i - 1][2] + "."]
-        write_artifact(ctx.w("words_out.json"), "words_out", kept)
-        expected = " ".join(w[2] for w in kept)
+        source = [dict(w) for w in words]
+        if source[i]["w"].endswith("."):
+            source[i - 1]["w"] += "."
+        write_artifact(ctx.w("words.json"), "words", source)
+        write_artifact(ctx.w("edl.json"), "edl", cut | {"trimmed_words": [i]})
+        expected = " ".join(w["w"] for k, w in enumerate(source) if k != i)
         offered.clear()
         [item] = _run_shorts(ctx)
         assert item["text"] == expected and item["title"] == expected.partition(".")[0]
@@ -274,12 +277,67 @@ def test_only_kept_words_reach_the_picker_and_the_upload(tmp_path, monkeypatch, 
 
 
 @pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+def test_publish_refuses_a_different_cut_even_if_the_short_says_the_same_words(tmp_path, monkeypatch, capsys):
+    from rushes.cli import main
+
+    ctx = _take_ctx(tmp_path, fit="crop")
+    _choose(ctx, (0, 0))
+    [item] = _run_shorts(ctx)
+    assert item["text"] == "I built a small robot."
+    ctx.o("meta.json").write_text(json.dumps({"snippet": {}, "status": {}}))
+    monkeypatch.setattr("rushes.publish.gate.check_publishable", lambda _: None)
+    monkeypatch.setattr("rushes.publish.youtube.upload", lambda *_: pytest.fail("unexpected upload"))
+    args = [
+        "publish",
+        str(ctx.take),
+        "--out",
+        str(ctx.outdir),
+        "--short",
+        "1",
+        "--json",
+        "--set",
+        "publish.synthetic_media=false",
+    ]
+    cut = read_artifact(ctx.w("edl.json"), "edl")
+    write_artifact(ctx.w("edl.json"), "edl", cut | {"trimmed_words": [12]})
+    capsys.readouterr()
+    for flags in (["--dry-run"], []):
+        assert main([*args, *flags]) == 2
+        assert "Short" in json.loads(capsys.readouterr().out)["error"]["message"]
+
+
+@pytest.mark.parametrize("word", [".NET", ".5", ".gitignore", "3.14", "node.js", "example.org"])
+def test_title_keeps_dots_in_words(word):
+    assert shorts_choice.title_of(f"{word} works. More here.") == f"{word} works"
+    assert shorts_choice.title_of(f"Try {word} now. More here.") == f"Try {word} now"
+
+
+def test_a_title_falls_back_to_the_first_words():
+    text = "... Here we go " + "again " * 20
+    assert shorts_choice.title_of(text) == text[:90].rstrip()
+    assert shorts_choice.title_of("...") == "..."
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+def test_a_leading_dot_does_not_stop_the_stage(tmp_path):
+    ctx = _take_ctx(tmp_path, fit="crop")
+    _choose(ctx, (0, 0))
+    words = read_artifact(ctx.w("words.json"), "words")
+    for word, text in zip(words, ".NET makes this run faster.".split()):
+        word["w"] = text
+    write_artifact(ctx.w("words.json"), "words", words)
+    ctx.w("words_out.json").unlink()
+    [item] = _run_shorts(ctx)
+    assert item["title"] == ".NET makes this run faster"
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
 def test_no_words_in_a_choice_leaves_existing_clips_alone(tmp_path):
     from rushes.pipeline import StageFailed
 
     ctx = _take_ctx(tmp_path, fit="crop")
     _choose(ctx, (0, 0), (1, 1))
-    write_artifact(ctx.w("words_out.json"), "words_out", [[0.1, 1.0, "First."], [6, 7, "Third."]])
+    write_artifact(ctx.w("words.json"), "words", [{"t0": 0.6, "t1": 1, "w": "First."}, {"t0": 7, "t1": 8, "w": "Third."}])
     clip = ctx.o("short_1.mp4")
     clip.write_bytes(b"earlier")
     with pytest.raises(StageFailed, match="words"):
@@ -288,12 +346,14 @@ def test_no_words_in_a_choice_leaves_existing_clips_alone(tmp_path):
 
 
 @pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
-@pytest.mark.parametrize("bad", [[], [[0, 1]], [[0, 1, None]], [[2, 1, "Backwards."]]])
+@pytest.mark.parametrize(
+    "bad", [[], [{"t0": 0, "t1": 1}], [{"t0": 0, "t1": 1, "w": None}], [{"t0": 2, "t1": 1, "w": "Backwards."}]]
+)
 def test_unreadable_words_leave_earlier_clips_alone(tmp_path, bad):
     from rushes.pipeline import StageFailed
 
     ctx = _take_ctx(tmp_path, fit="crop")
-    write_artifact(ctx.w("words_out.json"), "words_out", bad)
+    ctx.w("words.json").write_text(json.dumps({"schema": "rushes.words/1", "words": bad}))
     clip = ctx.o("short_1.mp4")
     clip.write_bytes(b"earlier")
     with pytest.raises(StageFailed, match="words"):

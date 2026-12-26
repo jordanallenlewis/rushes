@@ -10,6 +10,7 @@ Finds stand-alone moments in the kept speech and renders each as a vertical 9:16
 
 `edits.json` `"shorts": [{"from": 3, "to": 10}]` makes exactly that Short: from the start of sentence 3 to the end of sentence 10 **in the finished video**. Each entry is one Short, in that order, and the window finder is not asked. These choices override the score, a positive `shorts.count` and the length settings. Both `shorts.enabled = false` and `shorts.count = 0` turn Shorts off and keep your choices for later.
 
+- As soon as the cut is ready, the picker shows the words left in each sentence, even before captions are made.
 - The order is the one of the finished video. With an opening taken from later in the recording, sentence 3 can come before sentence 0, and `{"from": 3, "to": 1}` is then a passage. A line that plays twice (in the opening and in its own place) counts where the passage gets shortest; the studio marks the sentences it uses and says so.
 - A range whose first or last sentence is not in the finished video, or that runs backwards there, is left out and says so: a `notice` event, the run's `warnings`, and `not_made` in `shorts.json`. It is never another passage.
 - When a sentence between the first and the last is not in the finished video, the Short is made without it and says which one: in the run's `warnings`, in the item's `note` in `shorts.json`, and beside the Short in the studio and in `rushes edits shorts`.
@@ -61,7 +62,7 @@ Alternatives:
 
 ## Profile keys it reads
 
-`[shorts]`, `captions`, `brand_values`, `picture`, `platforms`, `llm`, `scan.words`, `scan.secrets`, `scan.pii`, `render.intro`, `hardware.accel`, `hardware.encode`, `hardware.codec`, `hardware.quality`, `render.audio_bitrate`, `cache.range_max_gb`, `camoverlay.enabled`, `graphics.enabled` and the mezzanine stages' switches.
+`[shorts]`, `captions`, `brand_values`, `picture`, `platforms`, `llm`, `transcribe.language`, `scan.words`, `scan.secrets`, `scan.pii`, `render.intro`, `hardware.accel`, `hardware.encode`, `hardware.codec`, `hardware.quality`, `render.audio_bitrate`, `cache.range_max_gb`, `camoverlay.enabled`, `graphics.enabled` and the mezzanine stages' switches.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -85,14 +86,14 @@ Alternatives:
 
 ## Inputs and outputs
 
-- Input: `work/edl.json`, `work/ingest.json`, `work/words_out.json`, `work/captions.json`, `work/mix.wav`, `work/picture.json`, `work/sentences.json`, `work/analysis.json`, `work/redact.json`, the mezzanine manifest (when skin or bokeh ran), the overlay manifests and their clips, and the take's `edits.json` (never the master or its qa verdict).
+- Input: `work/edl.json`, `work/ingest.json`, `work/words.json`, `work/trims.json`, `work/transcribe.json`, `work/captions.json`, `work/mix.wav`, `work/picture.json`, `work/sentences.json`, `work/analysis.json`, `work/redact.json`, the mezzanine manifest (when skin or bokeh ran), the overlay manifests and their clips, and the take's `edits.json` (never the master or its qa verdict).
 - `out/short_1.mp4`, `out/short_2.mp4`, ...: the clips, each a little longer than its window (up to 0.2 s before, 0.35 s after).
-- `out/shorts.json`: `{schema, items: [...]}`, one item per Short; with a choice also `chosen` (the choice they were made for) and `not_made` (`from`, `to`, `message`, `fix`). Each item has: window ids, times, score for an automatic pick, the edited words in that window (`text`, `text_source` is `words_out`), the file and the encoder used, a title from the start of that text, `audio` (target, gain, measured LUFS and true peak); `id`, `key` and `rev` (review); `generated` (what was generated in it); and for `reframe`, `crop` (the size, holds with their `crop:` ids and reasons, moves), `overlays` (where each was laid out, with `short_text_px` for cards), `overlays_skipped` (and why), `layout_gates` (text size, overlap, face, captions, safe box), `captions` (the band) and `safe` (the safe box).
+- `out/shorts.json`: `{schema, items: [...]}`, one item per Short; with a choice also `chosen` (the choice they were made for) and `not_made` (`from`, `to`, `message`, `fix`). Each item has: window ids, times, score for an automatic pick, the words left in that window (`text`) and a record of which cut made the clip (`cut_hash`), the file and the encoder used, a title from the start of that text, `audio` (target, gain, measured LUFS and true peak); `id`, `key` and `rev` (review); `generated` (what was generated in it); and for `reframe`, `crop` (the size, holds with their `crop:` ids and reasons, moves), `overlays` (where each was laid out, with `short_text_px` for cards), `overlays_skipped` (and why), `layout_gates` (text size, overlap, face, captions, safe box), `captions` (the band) and `safe` (the safe box).
 - `work/short<N>.ass`, `work/short<N>.wav`, `work/short<N>.crop`: the captions, audio and crop path (a `sendcmd` script) of each clip.
 
 The stage deletes clips with higher numbers than it made this time. If it makes none, it deletes all the numbered Shorts in `out/`. Skipping the stage leaves the files alone.
 
-If no window of whole sentences fits the length range, the list is empty and the log says so. If Rushes cannot read the edited words or use them to title a chosen clip, it stops before replacing any clips.
+If no window of whole sentences fits the length range, the list is empty and the log says so. If Rushes cannot read the cut or the transcript, or finds no words for a chosen clip, it stops before replacing any clips.
 
 ## GPU and hardware
 

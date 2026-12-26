@@ -183,7 +183,7 @@ def links(page: Page) -> Iterator[tuple[int, str]]:
 
 
 OWN_FILE = re.compile(
-    r"^https://(?:github\.com/[^/]+/rushes/(?:blob|tree)|raw\.githubusercontent\.com/[^/]+/rushes)/main/([^?#]*)(#.*)?$"
+    r"^https://(?:github\.com/[^/]+/rushes/(?:blob|tree)|raw\.githubusercontent\.com/[^/]+/rushes)/main/([^?#]*)(?:\?[^#]*)?(#.*)?$"
 )
 
 

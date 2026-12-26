@@ -75,17 +75,21 @@ from ..render.windows import limit_runs, overlay_frames, split_windows
 from ..shorts_layout import caption_band, layout_gates, place_overlays, safe_box
 from ..shorts_reframe import crop_path, crop_y, sendcmd_lines
 from ..timeline import from_dicts, intro_frame_range, output_fps, video_offset_s, video_tail_clone_frames
-from ..util import log, norm_words
+from ..util import log, norm_words, vhash
 from .captions import (
     HIGHLIGHTS,
     Reading,
     build_emphasis_subs,
     build_subs,
     caption_cfg,
+    caption_skip,
+    caption_stream,
     chunk_words,
     display_case,
     faces_in_output,
     reading_rules,
+    remove_filler_commas,
+    resolved_transcript_language,
     row_width,
 )
 from .cut import out_time
@@ -263,7 +267,9 @@ def _inputs(ctx: Ctx) -> list[Path]:
     fixed = [
         "edl.json",
         "ingest.json",
-        "words_out.json",
+        "words.json",
+        "trims.json",
+        "transcribe.json",
         "captions.json",
         "mix.wav",
         "picture.json",
@@ -290,6 +296,7 @@ def _inputs(ctx: Ctx) -> list[Path]:
     key_values=lambda ctx, values: {**values, "vertical_captions": vertical_captions(ctx)},
     reads=[
         "llm",
+        "transcribe.language",
         "scan.words",
         "scan.secrets",
         "scan.pii",
@@ -311,8 +318,10 @@ def _inputs(ctx: Ctx) -> list[Path]:
     needs=[
         *(
             f"work/{f}"
-            for f in ("edl.json", "ingest.json", "words_out.json", "captions.json", "mix.wav", "picture.json", "sentences.json")
+            for f in ("edl.json", "ingest.json", "words.json", "captions.json", "mix.wav", "picture.json", "sentences.json")
         ),
+        "work/trims.json",
+        "work/transcribe.json",
         *("work/redact.json", "work/analysis.json", "work/mezz.json", "work/mezz/**", "work/overlays/*.json", "work/pins/*.json"),
         *("work/camoverlay/**", "work/graphics/**", "work/broll/**", "work/layout/**"),
         *("work/audio.json", "work/broll.json", "work/cards.json"),  # what was generated in it
@@ -336,11 +345,12 @@ def shorts(ctx: Ctx) -> None:
         _drop_after(ctx, 0)
         write_artifact(ctx.o("shorts.json"), "shorts", [])
         return
-    edl, ing = read_artifact(ctx.w("edl.json"), "edl"), read_artifact(ctx.w("ingest.json"), "ingest")
-    sents = read_artifact(ctx.w("sentences.json"), "sentences")
+    ing = read_artifact(ctx.w("ingest.json"), "ingest")
     try:
-        words = shorts_choice.edited_words(ctx.w("words_out.json"))
-    except (OSError, ValueError, TypeError, RushesError) as e:
+        edl = read_artifact(ctx.w("edl.json"), "edl")
+        sents = read_artifact(ctx.w("sentences.json"), "sentences")
+        words = shorts_choice.edited_words(ctx.w("words.json"), edl)
+    except (OSError, ValueError, KeyError, TypeError, OverflowError, RushesError) as e:
         raise StageFailed("Rushes could not read the edited words, so it left the Shorts alone.") from e
     choices = ctx.edits().get("shorts") or []
     lost: list[dict] = []
@@ -356,8 +366,6 @@ def shorts(ctx: Ctx) -> None:
             if "note" in w:
                 log(f"shorts: {w['from']}-{w['to']}: {w['note']}")
     else:
-        if not words and edl["kept_sentences"]:
-            raise StageFailed("Rushes could not find the edited words, so it left the Shorts alone.")
         spans = []
         for s in sents:
             if s["id"] not in edl["kept_sentences"]:
@@ -369,12 +377,13 @@ def shorts(ctx: Ctx) -> None:
         wins = find_windows(spans, float(S["min_s"]), float(S["max_s"]), int(S["count"]), ctx.profile.section("llm"))
     for win in wins:
         win["text"] = shorts_choice.text_in(words, win["t0"], win["t1"])
-        win["title"] = shorts_choice.title_of(win["text"])
-        if not win["title"]:
+        if not win["text"]:
             raise StageFailed("Rushes could not find the words for a Short, so it left the Shorts alone.")
+        win["title"] = shorts_choice.title_of(win["text"])
     fps = output_fps(edl, ing)
     f = float(fps_rational(fps))
     by_id = {int(s["id"]): s for s in sents}
+    cut_hash = vhash(edl)
     res, ids = [], set()
     for k, win in enumerate(wins, 1):
         a, b = win["t0"] - PAD_IN, win["t1"] + PAD_OUT
@@ -389,7 +398,7 @@ def shorts(ctx: Ctx) -> None:
             info = render_reframe(ctx, k, win, S0, S1, spans, aud)
         else:
             info = render_fit(ctx, k, T0, T1, aud)
-        item = dict(win, **info, audio=loud, fit=S["fit"], text_source="words_out")
+        item = dict(win, **info, audio=loud, fit=S["fit"], cut_hash=cut_hash)
         item.update(_ids(win, by_id, item.get("crop"), S["fit"], ids))
         ids.add(item["id"])
         item["generated"] = _generated(ctx, edl, item, S0, S1).record(Path(item["file"]))
@@ -434,8 +443,14 @@ def _face_band(samples: list[dict], sh: int, ch: int, H: int, y0: int = 0) -> tu
 
 
 def _caption_words(ctx: Ctx, T0: float, T1: float) -> list[list]:
-    ow = read_artifact(ctx.w("words_out.json"), "words_out")
-    return [[w[0] - T0, w[1] - T0, w[2]] for w in ow if T0 <= w[0] and w[1] <= T1]
+    edl = read_artifact(ctx.w("edl.json"), "edl")
+    source = read_artifact(ctx.w("words.json"), "words")
+    items = read_artifact(ctx.w("trims.json"), "trims")["items"] if ctx.w("trims.json").exists() else []
+    words, indices, _ = caption_stream(source, edl, items)
+    record = read_artifact(ctx.w("transcribe.json"), "transcribe") if ctx.w("transcribe.json").exists() else {}
+    if resolved_transcript_language(ctx.p("transcribe.language", "en"), record) == "en":
+        remove_filler_commas(words, indices, source, caption_skip(edl), items)
+    return [[a - T0, b - T0, w] for a, b, w in words if T0 <= a and b <= T1]
 
 
 def caption_reach(C: dict, fs: float) -> float:

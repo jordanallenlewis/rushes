@@ -14,24 +14,40 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from pathlib import Path
 from typing import Any
 
+from . import timeline
 from .artifacts import read_artifact
 from .cache import read_text_shared
 from .contract import RushesError
+from .stages.captions import caption_skip
+from .util import vhash
 
 FRAGMENT_S = 0.15  # less of a sentence than this in a piece is the breath around its neighbour, not the sentence
 SAID = 60  # characters of a sentence a message quotes
 NAMED = 4  # sentences a note names by number
 
 
-def edited_words(path: Path) -> list[list]:
-    words = read_artifact(path, "words_out")
-    if not isinstance(words, list) or any(
-        not (isinstance(w, str) and math.isfinite(a) and math.isfinite(b) and a <= b) for a, b, w in words
+def edited_words(path: Path, edl: dict) -> list[list]:
+    source = read_artifact(path, "words")
+    if (
+        not isinstance(edl, dict)
+        or not isinstance(source, list)
+        or any(
+            not isinstance(w, dict)
+            or not isinstance(w["w"], str)
+            or not (math.isfinite(w["t0"]) and math.isfinite(w["t1"]) and w["t0"] <= w["t1"])
+            for w in source
+        )
     ):
-        raise ValueError("Invalid edited words")
+        raise ValueError("Invalid transcript")
+    skip = caption_skip(edl)
+    skip.update(w.get("i", k) for k, w in enumerate(source) if w.get("unheard"))
+    words = timeline.edited_words(source, edl["pieces"], skip)
+    if not words and edl["kept_sentences"]:
+        raise ValueError("No words in the cut")
     return words
 
 
@@ -41,22 +57,22 @@ def text_in(words: list[list], t0: float, t1: float) -> str:
 
 
 def title_of(text: str) -> str:
-    return text.partition(".")[0][:90].strip()
+    first = re.split(r"[.?!]+(?=\s|$)", text, maxsplit=1)[0].strip()
+    return (first if any(c.isalnum() for c in first) else text.strip())[:90].rstrip()
 
 
-def verified(item: dict, path: Path) -> bool:
-    """Older Shorts used the uncut sentences. Check against the edit whenever its working files are still there."""
+def verified(item: dict, work: Path) -> bool:
+    """Check both the cut that made the clip and the words that would go with it."""
     try:
         text = item["text"]
         if not isinstance(text, str) or not item["title"] or item["title"] != title_of(text):
             return False
         if not isinstance(item["file"], str) or not item["file"].strip():
             return False
-        words = edited_words(path)
-        return text == text_in(words, item["t0"], item["t1"])
-    except FileNotFoundError:
-        return item.get("text_source") == "words_out"
-    except (OSError, ValueError, KeyError, TypeError, RushesError):
+        edl = read_artifact(work / "edl.json", "edl")
+        words = edited_words(work / "words.json", edl)
+        return item["cut_hash"] == vhash(edl) and text == text_in(words, item["t0"], item["t1"])
+    except (OSError, ValueError, KeyError, TypeError, OverflowError, RushesError):
         return False
 
 

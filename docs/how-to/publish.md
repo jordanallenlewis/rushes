@@ -114,10 +114,11 @@ rushes publish my-take --profile talking-head --short 1
 ```
 
 The description uses up to 4,900 characters of the edited words in the Short. The title takes up to 90 characters
-from the start of that text and stops before the first full stop. The tags and playlist come from the long video.
+from the first sentence and keeps dots in words such as `.NET` and numbers such as `.5`. If the first sentence gives
+no usable title, Rushes takes the first words of the clip. The tags and playlist come from the long video.
 No thumbnail or caption file is sent. The number must be one of the clips in `out/shorts.json`.
 
-If the saved words of a Short differ from the edited word list, Rushes stops before uploading.
+Rushes stops before uploading if the cut has changed or it cannot match the Short and its words to the current cut.
 After a change, [let a run go to its end](#upload-it-as-private) and watch the new Short first.
 
 ## What is refused

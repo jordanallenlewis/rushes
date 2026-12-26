@@ -2112,9 +2112,11 @@ def cmd_publish(args: argparse.Namespace) -> int:
             many = f"a number from 1 to {len(sh)}" if len(sh) > 1 else "--short 1, the only one"
             raise RushesError("usage", f"there is no short {args.short} in this run", fix=f"use {many}")
         s = sh[args.short - 1]
-        if not shorts_choice.verified(s, outdir / "work" / "words_out.json"):
+        if not shorts_choice.verified(s, outdir / "work"):
             raise RushesError(
-                "usage", "Rushes could not verify the words of this Short.", fix="Run the edit again before uploading."
+                "usage",
+                "Rushes could not check that this Short matches the current cut.",
+                fix="Run the edit again before uploading.",
             )
         meta = dict(
             meta,
@@ -3133,7 +3135,7 @@ def _edits_shorts(args: argparse.Namespace, take: Path) -> int:
               else f"{c['dur']:.1f} s" if "dur" in c else "chosen") for c in got["chosen"])]  # fmt: skip
     lines += [f"  {c['note']}" for c in got["chosen"] if "note" in c]
     lines.append(_shorts_stand(got) if ctx.shorts_enabled else "Shorts are off in this style, so none will be made.")
-    _out(args, got, "\n".join(lines).strip("\n"))
+    _out(args, got, got.get("message") or "\n".join(lines).strip("\n"))
     return 0
 
 

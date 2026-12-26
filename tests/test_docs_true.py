@@ -563,6 +563,25 @@ def test_links_to_lines_must_fit_the_file(tmp_path):
             assert bad.kind == "link" and anchor in bad.text
 
 
+@pytest.mark.parametrize(
+    "base", ["github.com/example/rushes/blob", "github.com/example/rushes/tree", "raw.githubusercontent.com/example/rushes"]
+)
+@pytest.mark.parametrize("query", ["?plain=1", "?raw=true&plain=1", "?view=source"])
+def test_repository_links_with_queries_still_check_files_headings_and_lines(tmp_path, base, query):
+    (tmp_path / "code.py").write_text("a\nb\nc")
+    (tmp_path / "guide.md").write_text("# A guide")
+    for path, anchor, valid in [
+        ("code.py", "#L1-L3", True),
+        ("code.py", "#L900000-L900010", False),
+        ("guide.md", "#a-guide", True),
+        ("guide.md", "#gone", False),
+        ("gone.md", "", False),
+    ]:
+        link = f"https://{base}/main/{path}{query}{anchor}"
+        bad = list(dc.check_links(dc.parse("page.md", f"[read]({link})"), tmp_path))
+        assert bool(bad) != valid, link
+
+
 def test_the_index_says_which_links_ci_checks():
     page = " ".join((ROOT / "docs/README.md").read_text("utf-8").split())
     assert "outside" in page and "--urls" in page
