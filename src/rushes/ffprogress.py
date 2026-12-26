@@ -61,7 +61,8 @@ def _run(
     scratch = scratch or (piece_scratch() if report else None)  # never the system temp folder when the run has one
     if scratch is not None:
         scratch.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="ff-progress-", dir=scratch, ignore_cleanup_errors=procs.WINDOWS) as d:
+    name = f"ff-progress-pid{os.getpid()}-"  # whose it is: what a killed run leaves is removed by the next (workfiles)
+    with tempfile.TemporaryDirectory(prefix=name, dir=scratch, ignore_cleanup_errors=procs.WINDOWS) as d:
         prog, out, err = Path(d) / "progress", Path(d) / "out", Path(d) / "err"
         with open(out, "wb") as fo, open(err, "wb") as fe:
             watch = report or stall_s is not None

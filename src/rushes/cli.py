@@ -19,6 +19,7 @@
   rushes feedback save <take-dir> --file F          check a feedback file against the pack and write it (show reads it)
   rushes publish <take-dir> --profile ...           upload (private by default, read back)
   rushes cache info|gc [--max-gb N]                 the per-piece range cache of heavy engines; gc prunes it
+  rushes cache info|gc <take> [--dry-run]           a take's working files; gc clears what no project needs any more
   rushes project list|rename|delete|restore|trash|hide|unhide|hidden   a take's projects: name, delete (7 days), restore, hide its card
   rushes telemetry status|show|on|off|reset         anonymous usage reports (not collected yet): see and decide
   rushes tools install|status hyperframes|lumen|deepfilternet|best  pinned outside tools (install is a network use; run never is)
@@ -2230,6 +2231,10 @@ def cmd_cache(args: argparse.Namespace) -> int:
         raise RushesError("usage", f"--max-gb must be >= 0, got {args.max_gb}", fix="rushes cache gc --max-gb 20")
     cap = args.max_gb if args.max_gb is not None else float(_load(args).get("cache.range_max_gb", DEFAULT_MAX_GB))
     rc = RangeCache(default_root(), cap)
+    if args.take:
+        return _take_cache(args)
+    if args.dry_run or args.out:
+        raise RushesError("usage", "--dry-run and --out are for one take's working files", fix="rushes cache gc <take> --dry-run")
     if args.action == "gc":
         freed = rc.gc()
         info = rc.info()
@@ -2240,6 +2245,40 @@ def cmd_cache(args: argparse.Namespace) -> int:
     lines = [f"{info['root']}: {info['entries']} entries, {_gb(info['bytes'])} (cap {cap:g} GB)"]
     lines += [f"  {k:<32} {v['entries']:>6} {_gb(v['bytes'])}" for k, v in sorted(info["engines"].items())]
     _out(args, info, "\n".join(lines))
+    return 0
+
+
+def _take_cache(args: argparse.Namespace) -> int:
+    """The working files of one take's projects: how much there is, or clear what no project needs."""
+    from . import workfiles  # noqa: PLC0415
+
+    take = Path(args.take).resolve()
+    if not take.is_dir():
+        raise RushesError("usage", f"take folder not found: {take}", fix="pass the folder that holds the recordings")
+    folders = workfiles.run_folders(take, Path(args.out).resolve() if args.out else None)
+    names = {str(d): d.name if d == top else f"{top.name} (draft)" for d, top in folders}
+    lines = [] if folders else [f"{take.name} has no projects with working files"]
+    if args.action == "info":
+        rows: list[dict[str, Any]] = [{"outdir": str(d), **workfiles.usage(d)} for d, _top in folders]
+        for r in rows:
+            for part, what in (("scratch", "being made"), ("ranges", "matte and depth ranges")):
+                u = r[part]
+                lines.append(
+                    f"{names[r['outdir']]}: work/{part} ({what}) {_gb(u['bytes'])} in {u['entries']} file(s); "
+                    f"{u['unused']} not needed any more, {_gb(u['frees'])} would come free"
+                )
+        _out(args, {"take": str(take), "projects": rows}, "\n".join(lines))
+        return 0
+    rows = workfiles.gc(folders, args.max_gb or 0.0, dry_run=args.dry_run)
+    for r in rows:
+        if r.get("locked"):
+            lines.append(f"{names[r['outdir']]}: a run is using it; nothing was removed")
+        elif args.dry_run:
+            lines.append(f"{names[r['outdir']]}: would remove {len(r['would_remove'])}, freeing {_gb(r['would_free_bytes'])}")
+            lines += [f"  {p}" for p in r["would_remove"]]
+        else:
+            lines.append(f"{names[r['outdir']]}: removed {r['removed']}, freed {_gb(r['freed_bytes'])}")
+    _out(args, {"take": str(take), "freed_bytes": sum(r["freed_bytes"] for r in rows), "projects": rows}, "\n".join(lines))
     return 0
 
 
@@ -3570,10 +3609,17 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--json", action="store_true", help="machine-readable output")
     p.set_defaults(fn=cmd_project)
 
-    p = sub.add_parser("cache", help="per-piece range cache of heavy engines: info, or gc (prune least recently used)")
+    p = sub.add_parser("cache", help="the range cache of heavy engines, or one take's working files: info, or gc")
     p.add_argument("action", choices=["info", "gc"])
+    p.add_argument("take", nargs="?", help="a take folder: its projects' work/scratch and work/ranges instead of the range cache")
     common(p)
-    p.add_argument("--max-gb", type=float, help="size cap in GB (default: the profile's cache.range_max_gb)")
+    p.add_argument("--out", help="with a take: this output folder only (default: every project of the take)")
+    p.add_argument("--dry-run", action="store_true", help="gc of a take: only list what would go and the space it frees")
+    p.add_argument(
+        "--max-gb",
+        type=float,
+        help="size cap in GB (default: the profile's cache.range_max_gb; with a take 0, and what is in use always stays)",
+    )
     p.set_defaults(fn=cmd_cache)
 
     p = sub.add_parser(

@@ -99,6 +99,22 @@ computed. The store keeps a small record per entry with its last use and prunes 
 `cache.range_max_gb` (20 GB by default; `rushes cache info`, `rushes cache gc`). Results are handed to a run as hard
 links, so pruning never pulls a file from under it.
 
+## Working files of a project: what goes by itself, and what stays
+
+Two folders of a project hold files that only a running step needs:
+
+- `work/scratch/`: files a step is just making, named after its process. A run that is stopped leaves them behind. The
+  next run removes those whose process is gone before its first step; files of a program that still runs stay.
+- `work/ranges/`: the matte and depth ranges the project was handed. The ones each step's last finished run asked for
+  stay (`work/ranges/used.json` lists them). Of the others the oldest go at the start of a run, until the folder is
+  within `cache.take_ranges_max_gb` (5 GB by default). A range that is wanted again comes from the range cache, or is
+  made again.
+
+The log names what goes before it goes. `rushes cache info <take>` shows both folders for every project of a take, and
+`rushes cache gc <take>` clears what no project needs any more (`--dry-run` only lists it). Neither touches a project
+that is running, a folder no run has worked in, or a file whose name is not one Rushes gives. Before its first step a run also says when it is likely to need more space than the disk has free,
+with both numbers.
+
 ## Remote workers and the cache
 
 With a remote GPU worker configured, the matte runs there and its result enters the same range cache, keyed with the

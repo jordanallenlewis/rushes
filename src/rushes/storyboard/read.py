@@ -140,7 +140,7 @@ def look_at_file(path: Path, take: Path, memo: Path, root: Path) -> dict:
                 from ..engines.face import display_size  # noqa: PLC0415
 
                 w, h = display_size(path)
-                end = picture_end(pr)
+                end = picture_end(pr, path)
                 row |= {"kind": "video", "width": w, "height": h, "fps": round(fps_of(vs), 3)}
                 row["picture_s"] = round(min(row["duration"], end or row["duration"]), 3)
                 row["hdr"] = vs.get("color_transfer") in ("smpte2084", "arib-std-b67")

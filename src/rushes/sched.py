@@ -458,6 +458,15 @@ class Executor:
             self._say(name, "waiting", pl, [why])
             self._cv.wait(self.poll_s)
 
+    def claim(self, name: str, mem_gb: float) -> None:
+        """A running stage takes ``mem_gb`` from now on: the next stage is admitted against that."""
+        with self._cv:
+            cur = self._running.get(name)
+            if cur is not None and cur.mem_gb != mem_gb:
+                self._running[name] = replace(cur, mem_gb=mem_gb)
+                if mem_gb < cur.mem_gb:
+                    self._cv.notify_all()
+
     @contextlib.contextmanager
     def parked(self, name: str, why: str) -> Iterator[None]:
         """A running stage waits for something outside the run (``lease:gpu``: a GPU another run holds) as ``waiting``
