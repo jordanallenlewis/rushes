@@ -514,6 +514,11 @@ COVERS: dict[str, str] = {
     "GET /api/takes/{take}/room": _PAGE,
     "PUT /api/takes/{take}/upload/{name}": _FILES,
     "GET /api/takes/{take}/upload/{name}": _FILES,
+    "GET /api/takes/{take}/start": "what the start page of the studio shows again; the storyboard holds the choices once it is made",
+    "POST /api/takes/{take}/start": "what a person picks before the first storyboard; an agent changes the words with rushes_storyboard_edit",
+    "POST /api/takes/{take}/discard": "removes a project that never got footage from the person's list; rushes_project hides one",
+    "GET /api/speech": "rushes_doctor",
+    "POST /api/speech": "downloads a model onto the person's computer: that is theirs to start",
     "POST /api/takes/{take}/open": "opens a window on the person's screen",
     "GET /api/takes/{take}/status": "rushes_status",
     "POST /api/takes/{take}/run": "rushes_run",
@@ -664,7 +669,9 @@ FIELDS: dict[str, dict[str, str]] = {
     "POST /api/takes/{take}/storyboard/edits": {
         "seen": "the changes of a call are checked against the storyboard as it is", "operations": "rushes_storyboard_edit:changes",
     },
-    "POST /api/takes/{take}/storyboard/make": {"stop": "rushes_job:do"},
+    "POST /api/takes/{take}/storyboard/make": {
+        "stop": "rushes_job:do", "silent": "only the person knows that nobody speaks where no speech model is; without the model the tool says what is missing",
+    },
     "POST /api/takes/{take}/storyboard/approve": {"seen": "rushes_storyboard_approve:seen", "withdraw": "rushes_storyboard_approve:action"},
     "POST /api/takes/{take}/thread": {
         "text": "rushes_say:text", "at": "rushes_say:at", "id": "rushes_say:id", "undo": "rushes_edits:what",

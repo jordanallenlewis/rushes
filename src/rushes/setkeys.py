@@ -9,6 +9,9 @@ typed. The command line itself is the user's own and is not limited by this list
 
 from __future__ import annotations
 
+# How long the video should be. A person says that on the start page or in the storyboard; no model proposes it from a note.
+LENGTH_KEYS: frozenset[str] = frozenset({"cut.selector", "cut.selector_target_s", "cut.target_s"})
+
 SAFE_SET_KEYS: frozenset[str] = frozenset(
     {
         # transcript sentence building and retakes
