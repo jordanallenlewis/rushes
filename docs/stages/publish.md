@@ -21,9 +21,11 @@ Uploads the passed master (or one of the shorts) to YouTube, then sets the thumb
 - A Short (`--short N`) is sent only when it is current: `rushes run`, given the `--set` and `--hardware` of the newest run again, would leave it alone. The newest run counts also when it stopped or ended before the Shorts (`--to qa`, `--only`).
   - Refused: a Short whose step is not finished; one made before a change to the edit, the storyboard, the captions or a setting it is made from; and one from before an update of Rushes that changes one of these steps.
   - Still right: when only the main video is made again. Also when a later run only switched the Shorts off (`shorts.enabled`, `shorts.count`, `stages.skip`): publish leaves such a setting out, and never prints it in a command.
-  - After an undone edit: right when the next run would find the earlier results of every step before it, with the same settings and the same files from outside, such as the music.
+  - After an undone edit, also when the run between was stopped: right when the next run would find the earlier results of every step before it, with the same settings and the same files from outside, such as the music.
+  - A step that was made again and came out another way counts as a change, even with the same settings: a language model can answer otherwise the second time, and then the cut and the captions are others.
   - Asking for a value counts, even for the one the profile has: a Short has its own caption style until you set one (`--set captions.style=clean`).
   - Not known: when a step before it has to be made again, as after a draft with other settings, Rushes cannot tell that the same comes out. It refuses until you run, and that run may leave the Short alone.
+  - A project that was copied without the times of its files is refused once, and the message says so: the next run makes its steps again too. Copy with the times (`cp -a`) to avoid it.
 - The refusal is `kind: gate_failed`, the same in a dry run, and names the command that makes the Shorts again. When Rushes cannot tell (a broken `edit-log.ndjson`, for example), publish refuses too, while `rushes run` and `rushes status` only say so.
 - Three things differ from what a run looks at: a clip that is not the file the step wrote is refused, a step that ran on another device than planned is accepted, and so are Shorts whose step the newest run skipped (a run that makes Shorts again makes the same ones). After `rushes version revert` a Short is refused until the command in the refusal has run.
 

@@ -17,6 +17,7 @@ Invariants:
 - A result comes back only for its own pins, settings and stage version. Test: tests/test_undo_storyboard.py::test_a_kept_result_belongs_to_its_pins_profile_and_version
 - A copy that is gone or damaged only makes its stage run. Test: tests/test_kept.py::test_a_cleaned_or_damaged_copy_runs_the_stage
 - Files of the newer result that the earlier one did not have are removed. Test: tests/test_kept.py::test_files_only_the_newer_result_had_are_gone
+- What the next run would find again is told without changing a file, and as the run then does it. Test: tests/test_publish_shorts.py::test_the_answer_agrees_with_what_the_next_run_does
 """
 
 from __future__ import annotations
@@ -103,7 +104,7 @@ def _keep(ctx: Ctx, name: str, key: str) -> None:
             return
     except OSError:
         return
-    also = {"secs": record.get("secs"), "asked": record.get("asked_key") or key}
+    also = {"secs": record.get("secs"), "asked": record.get("asked_key") or key, "inputs": record.get("inputs")}
     if stage_store.save(ctx, name, key, there, record, home=ctx.outdir, **also):
         _prune(ctx)
 
@@ -189,15 +190,6 @@ def _finished(ctx: Ctx, st: Stage) -> tuple[bool, str]:
     return rec.get("status") == "done" and key == rec.get("key") and all(f.exists() for f in made), key
 
 
-def record(ctx: Ctx, name: str, key: str | None) -> dict:
-    """What was recorded of the kept result ``key`` of a stage; {} without one."""
-    try:
-        man = json.loads((stage_store.entry(ctx, name, str(key), ctx.outdir) / stage_store.MANIFEST).read_text("utf-8"))
-        return {**man["record"], "status": "done", "key": man["key"]}
-    except (OSError, ValueError, LookupError, TypeError):
-        return {}
-
-
 def _found(ctx: Ctx, st: Stage, key: str) -> dict | None:
     """The manifest of the kept result that stands for the stage now. One an engine made stands with the device that
     made it, whatever is here now (``pipeline.finished_key``)."""
@@ -239,6 +231,119 @@ def _restore(ctx: Ctx, st: Stage, key: str) -> bool:
         note="brought back", **record, **also,
     )  # fmt: skip
     return True
+
+
+# ------------------------------------------------------------------------------------------ what the next run would find
+def will_stand(
+    ctx: Ctx, stages: dict[str, Stage], chain: set[str], records: dict[str, dict], made: dict[str, str], asks: dict, memo: dict
+) -> bool:
+    """Whether a run would find every result of an earlier one again (``made``: step -> key) at the steps ``chain``, in
+    place or brought back, and so make none of them. The last of them has to be in place. Nothing is written: it goes
+    from step to step as ``bring_back`` does, with the files each step would then read, and those of a result that comes
+    back are read where they are kept.
+
+    The key of a step is its own part (``pipeline.own_key``) and what it reads. A result is found again when the own part
+    is today what it was, and the files it read are there again as they were (``inputs``, by the runner's own
+    fingerprints: a cut plan counts by its content, whatever key the step that made it has). ``records``: the finished
+    results in place. ``asks``: what the storyboard asks of each step. ``memo`` keeps what holds for every ``made``."""
+    p = _pipeline()
+    order, rows = [n for n in p.STAGE_NAMES if n in chain], dict(p.load_state(ctx).get("files") or {})
+    where: dict[str, Path] = {}  # files that come back -> the kept folder they are in now
+    gone: set[str] = set()  # files of a newer result, which go when the earlier one comes back
+
+    def file(rel: str) -> Path:
+        return where.get(rel, Path(ctx.outdir)) / rel
+
+    def as_today(n: str, was: str | None, record: dict) -> bool:
+        if was and (n, was, bool(record)) not in memo:
+            memo[n, was, bool(record)] = was == p.own_key(ctx, stages[n], record, asks)
+        return bool(was) and memo[n, was, bool(record)]
+
+    def reads_again(n: str, inputs: dict[str, str]) -> bool:
+        for rel, was in inputs.items():
+            root = where.get(rel, Path(ctx.outdir))
+            if rel in gone or not file(rel).is_file() or p.run_file_fp(root, rows, file(rel), n) != was:
+                return False
+        more = _reads(ctx, stages[n]) - inputs.keys() - where.keys() - gone
+        return not any(_left_over(ctx, stages, rel, rows) for rel in more)
+
+    for n in order:
+        st, record, key = stages[n], p.finished_record(records.get(n)), made.get(n)
+        if record and all((ctx.outdir / o).exists() for o in [*st.outputs, *(record.get("made") or [])]):
+            read = _not_pins(record.get("inputs"))
+            if read is not None and as_today(n, record.get("own_key"), record) and reads_again(n, read):
+                if record.get("key") != key:
+                    return False  # this one stays, and it is not the one of that run
+                continue
+        man = _whole(ctx, st, key) if key and n != order[-1] else None
+        read = _not_pins(man["inputs"]) if man else None
+        if man is None or read is None:
+            return False
+        # one that writes into a file of another step is found by the key of that step (``asked_key``), not by the file
+        read = {rel: fp for rel, fp in read.items() if not _writes_into(stages, n, rel)}
+        view = {} if st.share else {**man["record"], "status": "done", "key": key}  # the take's store: for today's device
+        if not as_today(n, man["record"].get("own_key"), view) or not reads_again(n, read):
+            return False
+        for rel in [r for r, row in rows.items() if row["stage"] == n and r not in man["ids"]]:
+            if p._file_id(file(rel)) == rows.pop(rel)["id"]:
+                gone.add(rel)
+        for rel, fid in man["ids"].items():
+            rows[rel], where[rel] = {"stage": n, "key": key, "id": fid}, man["folder"]
+            gone.discard(rel)
+    return True
+
+
+def _not_pins(inputs: Any) -> dict[str, str] | None:
+    """What a step read, without what the storyboard asked of it (``asks`` has that); None when it was not noted."""
+    return {r: fp for r, fp in inputs.items() if not r.startswith("work/pins/")} if isinstance(inputs, dict) else None
+
+
+def _writes_into(stages: dict[str, Stage], name: str, rel: str) -> bool:
+    from .sched import matches  # noqa: PLC0415
+
+    of_others = any(rel in st.outputs for n, st in stages.items() if n != name)
+    return of_others and any(matches(g, rel) for g in stages[name].writes)
+
+
+def _whole(ctx: Ctx, st: Stage, key: str) -> dict | None:
+    """The manifest of a result the runner can bring back, with its ``folder`` and the ``ids`` of its files there. A step
+    whose result every profile of the take shares comes from the take's own store."""
+    if not st.share and not wanted(ctx):
+        return None
+    at = stage_store.entry(ctx, st.name, key, None if st.share else ctx.outdir)
+    try:
+        man = json.loads((at / stage_store.MANIFEST).read_text(encoding="utf-8"))
+        ids = {f["path"]: (_pipeline()._file_id(at / "files" / f["path"]), f["size"]) for f in man["files"]}
+        if man["key"] != key or not isinstance(man["record"], dict) or not all(i and i[0] == size for i, size in ids.values()):
+            return None  # a damaged copy: the step runs
+        return {
+            "inputs": man.get("inputs"),
+            "record": man["record"],
+            "folder": at / "files",
+            "ids": {r: i for r, (i, _) in ids.items()},
+        }
+    except (OSError, ValueError, LookupError, TypeError):
+        return None
+
+
+def _reads(ctx: Ctx, st: Stage) -> set[str]:
+    """The files of the run folder that a step would read as the folder is now."""
+    return {
+        q.relative_to(ctx.outdir).as_posix()
+        for q in map(Path, st.input_paths(ctx))
+        if q.is_relative_to(ctx.outdir) and q.is_file()
+    }
+
+
+def _left_over(ctx: Ctx, stages: dict[str, Stage], rel: str, rows: dict) -> bool:
+    """A file of a step that no finished result has, such as one a stopped step had just written: bringing the earlier
+    result back does not take it away, so the steps after it read it. What no step makes is in ``own_key``."""
+    from .sched import matches  # noqa: PLC0415
+
+    row, skip = rows.get(rel), ctx.p("stages.skip") or []
+    if row and row["id"] == _pipeline()._file_id(ctx.outdir / rel):
+        return False
+    return any(matches(g, rel) for n, s in stages.items() if n not in skip for g in s.footprint)
 
 
 # ------------------------------------------------------------------------------------- which decisions made which results

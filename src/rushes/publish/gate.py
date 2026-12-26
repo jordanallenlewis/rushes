@@ -87,7 +87,6 @@ class Shorts:
         ]  # the last of two equal ones: the last one wins
         self.hardware = self.hardware or hardware
         self._first = ""  # what a person has to do before the command helps
-        self._off_there = False  # the profile switches them off, so only the command makes them
 
     @property
     def command(self) -> str:
@@ -156,11 +155,12 @@ class Shorts:
         named = [str(v) for k, v in dict(map(setting, self.sets)).items() if k in PATH_KEYS and v]  # the last one wins
         return [v for v in named if not Path(v).expanduser().exists()]
 
-    def _ctx(self) -> Ctx:
+    def _ctx(self, plain: bool = False) -> Ctx:
+        """The run as it is given again; ``plain``: with the profile alone."""
         from ..pipeline import Ctx  # noqa: PLC0415
         from ..profiles import load  # noqa: PLC0415
 
-        prof = load(self.profile, list(self.paths), self.hardware, list(self.sets))
+        prof = load(self.profile, list(self.paths), *((None, []) if plain else (self.hardware, list(self.sets))))
         return Ctx(Path(self.take).resolve(), self.run, prof)
 
     def _switched_on(self) -> Ctx:
@@ -193,7 +193,6 @@ class Shorts:
             tried = (n for n in dict.fromkeys([usual, *range(1, 11)]) if like_these(_with(ctx, {**wanted, "shorts.count": n})))
             if (count := next(tried, usual)) != now:
                 wanted["shorts.count"] = count
-        self._off_there = self._off_there or bool(wanted)  # asked twice, the sets have it already
         if wanted:
             self.sets = [text for text in self.sets if setting(text)[0] not in wanted]
             self.sets += [_said(k, v) for k, v in wanted.items()]
@@ -218,7 +217,11 @@ class Shorts:
             if gone := self._gone():
                 why = f"{gone[0]}, which the last run was told to use, is no longer there"
                 return {"why": why, "fix": "put it back and try again, or make the video again with another one"}
-            why = "the Shorts are not up to date: the edit, the captions, the settings or Rushes itself changed since they were made"
+            why = "the Shorts are not up to date: " + (
+                "the files of this project have other times than when Rushes made them, as in a copy that does not keep them"
+                if _times_lost(ctx, state)
+                else "the edit, the captions, the settings or Rushes itself changed since they were made"
+            )
             first = "look at the storyboard and approve it, then " if waits else ""  # a run stops there
             return {"why": why, "fix": self._first + first + self._unsaid(ctx) + self.command}
         if items is None or not all(
@@ -257,7 +260,7 @@ class Shorts:
         if said := self.outdated():
             do = (
                 "Run again to make them new."
-                if said["fix"] == self.command and not self._off_there
+                if said["fix"] == self.command and self._plain_run_makes_them()
                 else f"To make it right: {said['fix']}"
             )
             return dict.fromkeys(clips, f"{said['why']}." if _working(self.run) else f"{said['why']}. {do}")
@@ -265,6 +268,17 @@ class Shorts:
         return {
             n: "this Short is left over from an earlier run, and the last one did not make it." for n in clips if n not in made
         }
+
+    def _plain_run_makes_them(self) -> bool:
+        """Whether a run without this command's settings makes Shorts at all, as the button on the page starts one."""
+        from ..artifacts import chosen_shorts  # noqa: PLC0415
+
+        try:
+            ctx = self._ctx(plain=True)
+            off = [k for k in ("shorts.enabled", "shorts.count") if _off(k, ctx.p(k))]
+            return not _off("stages.skip", ctx.p("stages.skip")) and (not off or bool(chosen_shorts(ctx.take)))
+        except Exception:  # noqa: BLE001 - the whole command is always right
+            return False
 
     def pick(self, n: int) -> dict:
         """Short ``n`` (from 1), its ``file`` in this run's own out/. ``gate_failed`` when the Shorts are not current,
@@ -316,7 +330,7 @@ def _stands(ctx: Ctx, state: dict, asks: dict) -> bool:
     """Whether a run would leave the Shorts alone: no edit waits (one made while a run reads edits.json), and their key
     is still right, or will be again once the run has brought back the earlier results of the steps before them."""
     from .. import edit_log, kept  # noqa: PLC0415
-    from ..pipeline import finished_record, load_stages, own_key, stage_graph  # noqa: PLC0415
+    from ..pipeline import load_stages, stage_graph  # noqa: PLC0415
     from ..storyboard import approve  # noqa: PLC0415
 
     if not edit_log.settle(ctx.take):
@@ -332,27 +346,11 @@ def _stands(ctx: Ctx, state: dict, asks: dict) -> bool:
     if asked_the_same and all(_finished(ctx, stages[n], records.get(n) or {}) for n in chain):
         return True
 
-    # An undone edit or a stopped run. The key of a step is its own part and the results it reads; when the own part of
-    # every step is today what it was in one run, the next run finds the results of that run again, one after the other.
-    owns: dict[tuple, bool] = {}
-
-    def comes_back(n: str, key: str | None) -> bool:
-        if (n, key) not in owns:
-            record = records[n] if n == "shorts" else finished_record(records.get(n))
-            record = record if key and record.get("key") == key else kept.record(ctx, n, key)
-            owns[n, key] = bool(record.get("own_key")) and record["own_key"] == own_key(ctx, stages[n], record, asks)
-        return owns[n, key]
-
-    def in_place(made: dict[str, str]) -> bool:
-        """The files of the results that are not brought back are still the ones of that run."""
-        needed = {o for n in chain for o in [*stages[n].outputs, *((records.get(n) or {}).get("made") or [])]}
-        rows = [(rel, f) for rel, f in (state.get("files") or {}).items() if made.get(f.get("stage")) == f.get("key")]
-        here = [rel for rel, f in rows if f["stage"] in chain and (rel in needed or (ctx.outdir / rel).exists())]
-        return all(_as_made(ctx, state, rel) for rel in here)
-
-    mine = records["shorts"].get("key")
-    runs = [made for made in reversed(kept._states(ctx).values()) if made.get("shorts") == mine]  # noqa: SLF001
-    return any(all(comes_back(n, made.get(n)) for n in chain) and in_place(made) for made in runs)
+    # An undone edit or a stopped run: the next one may find the results of an earlier run again, one after the other.
+    memo: dict = {}
+    mine, records["shorts"] = records["shorts"].get("key"), {**records["shorts"], "status": "done"}
+    runs = [made for made in reversed(kept._states(ctx).values()) if mine and made.get("shorts") == mine]  # noqa: SLF001
+    return any(kept.will_stand(ctx, stages, chain, records, made, asks, memo) for made in runs)
 
 
 def _finished(ctx: Ctx, st: Stage, record: dict) -> bool:
@@ -416,6 +414,16 @@ def _said(key: str, value: Any) -> str:
 def _with(ctx: Ctx, values: dict[str, Any]) -> Ctx:
     """The same run with other settings; none of them moves the picture size, so they need no second look."""
     return replace(ctx, profile=replace(ctx.profile, values={**ctx.profile.values, **values}), apply_take_profile=False)
+
+
+def _times_lost(ctx: Ctx, state: dict) -> bool:
+    """Every file the steps wrote is there with its size and another time: the project was copied. The runner cannot tell
+    such files from changed ones and makes the steps again."""
+    from ..pipeline import _file_id  # noqa: PLC0415
+
+    ids = [(_file_id(ctx.outdir / rel), f.get("id") or [None, None]) for rel, f in (state.get("files") or {}).items()]
+    there = [(now, made) for now, made in ids if now]
+    return bool(there) and all(now[0] == made[0] and now[1] != made[1] for now, made in there)
 
 
 def _as_made(ctx: Ctx, state: dict, rel: str) -> bool:

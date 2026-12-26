@@ -25,6 +25,8 @@ class Finished:
 
     def __init__(self, take):
         self.take, self.run = take, take / "_rushes" / P
+        self.says = {}  # step -> what a model answers it: part of its result, and of no key
+        self.stop_in = None  # the step in which the next run is stopped, its files half written
 
     def finish(self, *only, but=(), force=None, hardware=None, paths=(), given=(), **values):
         """A run by the real runner, whose steps write stand-in files. The steps that ran. ``only``: made again by force
@@ -43,14 +45,26 @@ class Finished:
             mp.setattr(pipeline, "_missing_inputs", lambda *a: [])  # what the schedule says a step waits for
             mp.setattr("rushes.cache.code_fingerprint", CODE)
             names = [n for n in only or pipeline.STAGE_NAMES if n not in but]
-            assert pipeline.run(ctx, only=names, force=bool(only) if force is None else force), ctx.failed
+            stop_in, force = self.stop_in, bool(only) if force is None else force
+            if stop_in:
+                with pytest.raises(KeyboardInterrupt):
+                    pipeline.run(ctx, only=names, force=force)
+                self.stop_in = None
+            else:
+                assert pipeline.run(ctx, only=names, force=force), ctx.failed
         return [n for n in pipeline.STAGE_NAMES if n in ctx._shared["ran"]]
 
     def _write(self, ctx, n):
         said = {"by": n, "edits": dict(ctx.edits()), "cut": ctx.profile.section("cut")}  # the same again when these are
+        said |= {"model": self.says[n]} if n in self.says else {}
         for rel in pipeline.REGISTRY[n].outputs:
             (self.run / rel).parent.mkdir(parents=True, exist_ok=True)
-            (self.run / rel).write_text(json.dumps(said))
+            (self.run / rel).write_text("half" if n == self.stop_in else json.dumps(said))
+        if n == "scan":  # it writes into the plan the cut made
+            plan = self.run / "work/edl.json"
+            plan.write_text("half" if n == self.stop_in else plan.read_text().rstrip() + "\n")
+        if n == self.stop_in:
+            raise KeyboardInterrupt
         if n == "qa":
             (self.run / "out/qa.json").write_text('{"schema": "rushes.qa/2", "pass": true, "gates": {}, "failed": []}')
         if n == "package":
@@ -359,6 +373,16 @@ def test_files_that_are_not_the_ones_the_step_made(publish, repaired, project, w
     assert "--only shorts --force" in repaired(publish("--short", "1"), "not the ones the last run made")
 
 
+def test_a_copy_that_lost_the_times_of_its_files(publish, repaired, project):
+    """Nobody changed the edit; the next run makes the steps again all the same, so it is refused, and says why."""
+    for f in project.run.rglob("*"):
+        if f.is_file() and f.name != "state.json":
+            os.utime(f, (1, 1))
+    said = publish("--short", "1")
+    assert "the edit, the captions" not in said["message"]
+    repaired(said, "other times than when Rushes made them")
+
+
 def test_the_recording_is_gone(publish, project):
     (project.take / "take.mp4").unlink()
     assert "put the recording back" in refused(publish("--short", "1"), "recording")
@@ -495,6 +519,29 @@ def test_switched_off_by_the_profile(project, tmp_path, off):
     assert shorts.command in listed and "Run again" not in listed, "a run from the page would make none"
     if os.name != "nt":
         assert "shorts" in project.obey(said["fix"]) and ask()[0] is None
+
+
+@pytest.mark.skipif(os.name == "nt", reason="quoted for another shell there")
+def test_made_by_a_setting_under_a_profile_that_makes_none(project, tmp_path):
+    """The page and `project show` name the whole command: a plain run would take the Shorts away."""
+    (tmp_path / "own").mkdir()
+    (tmp_path / "own/talking-head.toml").write_text('extends = "talking-head"\n[shorts]\ncount = 0\n')
+    paths = [str(tmp_path / "own")]
+    project.finish(paths=paths, given=["shorts.count=1"])
+    project.edits(cut=[3])
+    listed = Shorts(str(project.take), project.run, P, paths).outdated_files(["short_1.mp4"])["short_1.mp4"]
+    assert "Run again" not in listed and "--set shorts.count=1" in listed
+    project.obey(listed[listed.index("rushes run") :])
+    assert Shorts(str(project.take), project.run, P, paths).outdated() is None
+
+
+def test_a_plain_run_is_named_when_it_makes_shorts(project):
+    """Also when only the newest run switched them off, or gave a setting of its own."""
+    project.edits(cut=[3])
+    for given in (["shorts.count=0"], ["captions.max_chars=21"]):
+        project.finish(but=("package", "thumbnails", "shorts"), given=given)
+        listed = Shorts(str(project.take), project.run, P).outdated_files(["short_1.mp4"])["short_1.mp4"]
+        assert listed.endswith("Run again to make them new.")
 
 
 def test_switched_off_for_this_video(publish, project):
@@ -711,6 +758,7 @@ def test_every_path_setting_is_noted_in_full(tmp_path, monkeypatch):
 
 
 QA = ("package", "thumbnails", "shorts")
+ALL_BUT_QA = tuple(n for n in pipeline.STAGE_NAMES if n != "qa")
 HISTORIES = {  # edits, and runs: what they leave out and their --set
     "plain": [{"cut": [3]}, (QA, []), {}],
     "a setting a Short takes its own way": [{"cut": [3]}, (QA, ["captions.style=clean"]), {}],
@@ -720,6 +768,7 @@ HISTORIES = {  # edits, and runs: what they leave out and their --set
     "another one that shows": [{"cut": [3]}, (QA, []), {"captions": [{"t": 0.0, "text": "Other"}]}],
     "two ways to make them": [((), ["shorts.fit=crop"]), {"cut": [3]}, (QA, []), {}],
     "a step left out": [{"cut": [3]}, (QA, ['stages.skip=["cards"]']), {}],
+    "a step that every profile of the take shares": [(QA, ['transcribe.vocabulary=["X"]']), (ALL_BUT_QA, [])],
     "this video's own setting": [{"profile": {"captions.max_chars": 21}}, (QA, []), {}],
 }
 
@@ -739,6 +788,62 @@ def test_the_answer_agrees_with_what_the_next_run_does(publish, project, history
     project.finish(given=given)
     assert (clip.read_bytes() != before) == (said is not None), said  # made again, or an earlier one is back
     assert publish("--short", "1") is None
+
+
+@pytest.mark.parametrize("step", ["retakes", "plan"])
+def test_a_step_made_again_with_another_result(publish, repaired, project, told, step):
+    """A model answers otherwise the second time: the step has the key it had, and the steps after it read other words."""
+    project.says[step] = "sentence 8 is filler"
+    project.finish(step)
+    refused(publish("--short", "1"))
+    ran = project.finish(but=QA)
+    assert "captions" in ran
+    refused(publish("--short", "1"))
+    said, files = told()
+    assert said and files["out/short_1.mp4"]
+    repaired(publish("--short", "1"))
+
+
+def test_a_step_made_again_with_the_same_result(publish, project):
+    """The next run leaves the steps after it alone, and the Shorts."""
+    project.finish("retakes")
+    assert publish("--short", "1") is None
+    assert "shorts" not in project.finish() and publish("--short", "1") is None
+
+
+@pytest.mark.parametrize("step", ["cut", "audio", "captions"])
+def test_still_right_after_a_stopped_run_and_an_undone_edit(publish, project, step):
+    """The files of the step that was stopped are half written; the next run brings the ones from before back."""
+    project.edits(cut=[3])
+    project.stop_in = step
+    project.finish()
+    refused(publish("--short", "1"))
+    (project.take / "edits.json").unlink()
+    assert publish("--short", "1") is None
+    before = (project.run / "out/short_1.mp4").read_bytes()
+    assert "shorts" not in project.finish()
+    assert (project.run / "out/short_1.mp4").read_bytes() == before and publish("--short", "1") is None
+
+
+def test_a_cut_plan_that_was_half_written(publish, project):
+    """The scan writes into the plan the cut made. Stopped while it did, its earlier result is not found again."""
+    project.stop_in = "scan"
+    project.finish("scan")
+    refused(publish("--short", "1"))
+    assert "shorts" in project.finish() and publish("--short", "1") is None
+
+
+def test_what_a_stopped_step_left_behind_counts(publish, project):
+    """An overlay it had just written: the next run does not take it away, and the captions keep clear of it."""
+    project.edits(cut=[3])
+    project.stop_in = "captions"
+    project.finish()
+    (project.take / "edits.json").unlink()
+    assert publish("--short", "1") is None
+    (project.run / "work/overlays").mkdir(exist_ok=True)
+    (project.run / "work/overlays/broll.json").write_text('{"schema": "rushes.overlays/1", "overlays": []}')
+    refused(publish("--short", "1"))
+    assert "shorts" in project.finish() and publish("--short", "1") is None
 
 
 # ------------------------------------------------------------------------------------- the record, the command, the number

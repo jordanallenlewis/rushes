@@ -1324,7 +1324,7 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
         if st.share:
             from . import stage_store  # noqa: PLC0415
 
-            stage_store.save(ctx, st.name, key, _produced_by(ctx, st.name, key), info)
+            stage_store.save(ctx, st.name, key, _produced_by(ctx, st.name, key), info, inputs=_run_inputs(ctx, st))
         if st.name not in ctx.events.unneeded():
             log(f"{st.name}: done in {secs}s")
         _stage_done(ctx, st, "miss")
