@@ -40,6 +40,11 @@ def _with_and_without(tmp_path, monkeypatch, take, no):
 RUNS_ON = [_line("Right.", 1.0), _line("We are ready now.", 4.35), _line("Thanks for watching.", 6.32)]
 ASKS = [_line("Thanks for listening.", 1.0), _line("Where are we?", 3.0), _line("Check the valve now.", 4.45)]
 NO_LENGTH = [_line("Check the valve now.", 2.0, 0.3, 0.0), _line("We want more music.", 2.9, 0.3, 0.0)]
+LAST_NO_LENGTH = [
+    _line("Hold the line.", 0.5, 0.3, 0.25),
+    _line("Thanks for watching.", 2.0, 0.5, 0.0),
+    _line("Now we go up.", 3.0),
+]
 OVERLAPS = [_line("Hold the line.", 1.0), _line("It works.", 2.38, 0.5, 0.0), _line("We go up now.", 5.0)]
 ENDS_LATER = [
     _line("Where are we?", 2.0),
@@ -53,8 +58,16 @@ THAT = [_line("Right.", 1.0), _line("The first thing you need is that.", 4.0), _
 @pytest.mark.parametrize("by_words", [False, True], ids=["the line", "all its words"])
 @pytest.mark.parametrize(
     ("spec", "no"),
-    [(RUNS_ON, 2), (ASKS, 2), (THAT, 2), (NO_LENGTH, 0), (OVERLAPS, 0), (ENDS_LATER, 3)],
-    ids=["runs straight on", "a question", "ends on that", "no length", "overlaps", "a word before ends later"],
+    [(RUNS_ON, 2), (ASKS, 2), (THAT, 2), (NO_LENGTH, 0), (LAST_NO_LENGTH, 2), (OVERLAPS, 0), (ENDS_LATER, 3)],
+    ids=[
+        "runs straight on",
+        "a question",
+        "ends on that",
+        "no length",
+        "no length at the end",
+        "overlaps",
+        "a word before ends later",
+    ],
 )
 def test_the_finished_sentence_beside_it_stays(tmp_path, monkeypatch, spec, no, by_words):
     if by_words and spec is ENDS_LATER:
@@ -72,6 +85,16 @@ def test_the_finished_sentence_beside_it_stays(tmp_path, monkeypatch, spec, no, 
 def test_the_last_check_takes_the_ending_they_asked_for(tmp_path, monkeypatch):
     _, after = _with_and_without(tmp_path, monkeypatch, _take(RUNS_ON, 9.0), [2])
     assert after["edl"]["edges"]["override"]
+
+
+@pytest.mark.parametrize("no", [0, 1])
+@pytest.mark.parametrize("more", [False, True], ids=["alone", "with a line after them"])
+def test_a_line_of_one_word_without_a_length_stays(tmp_path, monkeypatch, no, more):
+    """Both words were written at one instant: the piece that is left was empty, and the run broke off."""
+    spec = [_line("Yes.", 2.9, 0.3, 0.0), _line("Right.", 2.9, 0.3, 0.0), *([_line("That is all.", 5.9)] if more else [])]
+    _, after = _with_and_without(tmp_path, monkeypatch, _take(spec, 9.0), [no])
+    assert after["edl"] is not None, after.get("why")
+    assert after["edl"]["kept_sentences"] == [k for k in range(len(spec)) if k != no]
 
 
 def test_an_unfinished_line_before_it_is_still_no_ending(tmp_path, monkeypatch):

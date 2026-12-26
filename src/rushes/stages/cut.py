@@ -107,7 +107,6 @@ from ..voice_activity import near as with_a_voice
 CUT_REPAIR = "Cut repair: "
 WORD_CUT = "word taken out: "
 LITTLE_LEFT = 0.25  # of the sound: with less left after a "no" to every line, the sound under those lines stays
-SHORTEST_S = 0.15  # a piece may stay this short (the validator refuses under 0.12 s, and the frames take some of it)
 PAUSE_SLACK = 0.05  # s over the limit nobody hears: such a pause is not cut, and not reported when it stays
 PAUSE_NOTE = 0.15  # s over the limit that is a note in the review; a longer leftover is a silence the cut missed
 CUT_FLAGS = {"retake", "other_take", "filler", "editor", "fragment", "false_start", "tangent", "aside_to_editor", "scan"}
@@ -1135,7 +1134,7 @@ def merge_small(
         lo = out[k - 1]["src1"] if k > 0 else 0.0
         hi = min([hi] + [x for x, _y in forbidden if x >= p["src1"]])
         lo = max([lo] + [y for _x, y in forbidden if y <= p["src0"]])
-        if p["src1"] - p["src0"] >= SHORTEST_S:  # cut speech whose times overlap its edge: it is not heard further either
+        if p["src1"] - p["src0"] >= edgelib.SHORTEST_S:  # cut speech whose times overlap its edge: it is not heard further either
             hi = p["src1"] if any(x < p["src1"] < y for x, y in forbidden) else hi
             lo = p["src0"] if any(x < p["src0"] < y for x, y in forbidden) else lo
         grow = min(short / 2, max(0.0, hi - p["src1"]))

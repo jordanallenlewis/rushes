@@ -39,6 +39,7 @@ FRAGMENT_DB = 10.0  # a fragment's voice is still this far over the floor at the
 EDGE_TOL = 0.15  # a word this close to the source's first/last instant touches it
 MAX_BACK = 1.0  # the longest walk back to an onset; a longer voiced run is noise, not a word
 NO_LENGTH_S = 0.03  # a word this short is one instant: the aligner found no length for it
+SHORTEST_S = 0.15  # no piece is made shorter (the validator refuses under 0.12 s, and the frames take some of it)
 DIP_FRAMES = 3  # a dip this short (30 ms) inside a word does not end the voiced run
 SENTENCE_END = re.compile(r"[.?!][\"')]*$")
 MIN_START_LEAD = 0.1  # gate: the first piece starts at least this long before the onset
@@ -622,13 +623,14 @@ def fit_edges(
         return {}
     # a word of next to no length right where the piece starts is its first word all the same
     begins = lambda w, p: w["t1"] > p["src0"] or w["t0"] >= p["src0"] - NO_LENGTH_S  # noqa: E731
+    ends = lambda w, p: w["t0"] < p["src1"] or w["t1"] <= p["src1"] + 1e-6  # noqa: E731  and one right where it ends its last
     for p in pieces:  # never start in a scene before the one the piece's first word is in, nor end in the next one
         first = next((w for w in kw if begins(w, p)), None)
         if first is not None:
             c = max((x for x in scene_starts if x <= first["t0"] + 0.01), default=0.0)
             if p["src0"] < c < p["src1"]:
                 p["src0"] = c
-        last = next((w for w in reversed(kw) if w["t0"] < p["src1"]), None)
+        last = next((w for w in reversed(kw) if ends(w, p)), None)
         if last is not None:
             c = overshoot_cut(scene_starts, last, env, floor, hop) or next_scene(scene_starts, last["t1"])
             if c is not None and p["src0"] < c < p["src1"]:
@@ -675,7 +677,7 @@ def fit_edges(
     clean_start, clean_reason, needs_fade = clean_inpoint(p0["src0"], onset, min_lead_s, face_samples)
     p0["src0"] = clean_start
     # the word that sounds last: where word times overlap, one before it can go on longer
-    wl = max((w for w in kw if w["t0"] < pn["src1"]), key=lambda w: (w["t1"], w["i"]), default=kw[-1])
+    wl = max((w for w in kw if ends(w, pn)), key=lambda w: (w["t1"], w["i"]), default=kw[-1])
     ve = voice_end(env, wl["t1"], floor, hi=duration, hop=hop)
     nx = next((w for w in words[wl["i"] + 1 :] if sent_of.get(w["i"]) not in kept), None)
     if nx is not None and nx["t0"] - wl["t1"] < 0.15 and nx["t0"] < ve:
@@ -727,6 +729,15 @@ def fit_edges(
             break
         end, voice_follows = max(ve, onset_back(env, heard[0] * hop, floor, lo=ve, hop=hop) - FOLLOW_GAP), True
     pn["src1"] = float(end)
+    for k in {0, len(pieces) - 1}:  # a line whose words have no length, right beside one that is out, still needs some room
+        p = pieces[k]
+        if by_hand and p["src1"] - p["src0"] < SHORTEST_S:
+            after = pieces[k + 1]["src0"] if k + 1 < len(pieces) else duration
+            before = pieces[k - 1]["src1"] if k else 0.0
+            if k < len(pieces) - 1:  # the join after it is placed by what follows
+                p["src0"] = min(p["src0"], max(before, p["src1"] - SHORTEST_S))
+            p["src1"] = max(p["src1"], min(after, p["src0"] + SHORTEST_S))
+            p["src0"] = min(p["src0"], max(before, p["src1"] - SHORTEST_S))
     nxt = words[wl["i"] + 1] if wl["i"] + 1 < len(words) else None
     text = next((s["text"] for s in sents if s["id"] == sent_of[wl["i"]]), "")
     run_on = not pause_follows(env, wl["t1"], floor, hop=hop)  # the voice runs straight on from the last word
