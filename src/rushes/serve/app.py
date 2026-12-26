@@ -330,7 +330,7 @@ def build_app(cfg: Config) -> Starlette:
     cfg.runs = runs
     heavy = anyio.Semaphore(HEAVY_JOBS)  # ffmpeg work on GET (before / after, peaks): never more than this at once
     sockets: dict[Path, int] = {}  # open event sockets per run folder
-    looks = anyio.Semaphore(4)  # small pictures of search results at a time: what the libraries ask for
+    pictures_at_once = anyio.Semaphore(4)  # small pictures of search results at a time: what the libraries ask for
     finder = footage_mod.Finder()
     boards, makers = story_mod.Boards(), story_mod.Makers(root)
     plans, pickup = live_mod.Plans(), pickup_mod.PickUp(runs)
@@ -1551,7 +1551,7 @@ def build_app(cfg: Config) -> Starlette:
         if what is None:
             raise _NotFound(*missing, plain=True)
         try:
-            async with looks:
+            async with pictures_at_once:
                 rel = await anyio.to_thread.run_sync(footage_find.look, t, run, key, what)
         except (RushesError, OSError):
             raise _NotFound(*missing, plain=True) from None
