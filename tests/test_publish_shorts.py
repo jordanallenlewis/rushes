@@ -589,6 +589,26 @@ def test_the_command_keeps_what_loads_together(publish, repaired, project, given
     assert [w for w in shlex.split(fix) if w.startswith(("shorts", "no."))] == left
 
 
+@pytest.mark.parametrize("bad", ["stages.skip=5", "shorts.count=[1]", "shorts.enabled=5", "nothing"])
+def test_a_damaged_note_stops_only_publish(publish, repaired, project, told, bad):
+    project.state(lambda d: d["newest_run"].update(set=[bad]))
+    assert "cannot tell" in told()[0]["why"]
+    assert bad not in repaired(publish("--short", "1"), "cannot tell")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="quoted for another shell there")
+@pytest.mark.parametrize("off", ["[shorts]\nenabled = false", "[shorts]\ncount = 0", '[stages]\nskip = ["shorts"]'])
+def test_a_setting_that_is_unknown_under_a_profile_that_switches_off(project, tmp_path, off):
+    (tmp_path / "talking-head.toml").write_text(f'extends = "talking-head"\n{off}\n')
+    project.state(lambda d: d["newest_run"].update(set=["no.such=1", "captions.max_chars=21"]))
+    paths = [str(tmp_path)]
+    said = Shorts(str(project.take), project.run, P, paths).outdated()
+    assert "cannot tell" in said["why"] and "captions.max_chars=21" in said["fix"]
+    project.obey(said["fix"])
+    now = Shorts(str(project.take), project.run, P, paths)
+    assert now.outdated() is None and now.pick(1)["title"] == "Clip 1"
+
+
 def test_a_hardware_file_that_is_no_preset(publish, repaired, project, tmp_path):
     (tmp_path / "hw.toml").write_bytes(b"\xff\xfe")
     project.state(lambda d: d["newest_run"].update(hardware=str(tmp_path / "hw.toml")))

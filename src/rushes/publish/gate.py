@@ -3,13 +3,14 @@ only a Short of the edit as it is now (``Shorts``)."""
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
 import shlex
 import subprocess
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -117,8 +118,16 @@ class Shorts:
             why = " ".join(str(getattr(e, "message", e)).split()).rstrip(".") or type(e).__name__
             fix = getattr(e, "fix", "") or self.command
             if known := self._known():
-                fix = self._command(*known)  # a run without what this Rushes no longer has helps
+                fix = self._helps(*known)
             return {"why": f"Rushes cannot tell whether the Shorts are of this edit: {why}", "fix": fix}
+
+    def _helps(self, sets: list[str], hardware: str | None) -> str:
+        """The command without what this Rushes no longer has; it switches the Shorts on like every other."""
+        other = replace(self, sets=())
+        other.sets, other.hardware = sets, hardware
+        with contextlib.suppress(Exception):  # what else cannot be read is said with the next publish
+            other._switched_on()
+        return other._first + other.command
 
     def _known(self) -> tuple[list[str], str | None] | None:
         """What still loads together of the settings, the newest first, and the hardware preset; none that switches the
@@ -371,12 +380,12 @@ def _record(state: dict) -> dict:
 
 
 def _off(key: str, value: Any) -> bool:
-    """This setting switches the Shorts off."""
+    """This setting switches the Shorts off. A value of the wrong kind does not: loading it says what is wrong."""
     if key == "shorts.enabled":
         return value is False
     if key == "shorts.count":
-        return not isinstance(value, str) and int(value or 0) <= 0
-    return key == "stages.skip" and "shorts" in (value or [])
+        return value is None or (isinstance(value, int | float) and value <= 0)
+    return key == "stages.skip" and isinstance(value, list) and "shorts" in value
 
 
 def _switched(sets: Sequence[str]) -> tuple[list[str], set[str]]:
@@ -406,8 +415,6 @@ def _said(key: str, value: Any) -> str:
 
 def _with(ctx: Ctx, values: dict[str, Any]) -> Ctx:
     """The same run with other settings; none of them moves the picture size, so they need no second look."""
-    from dataclasses import replace  # noqa: PLC0415
-
     return replace(ctx, profile=replace(ctx.profile, values={**ctx.profile.values, **values}), apply_take_profile=False)
 
 
