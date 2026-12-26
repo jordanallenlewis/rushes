@@ -37,11 +37,12 @@ stable when a project has its own `profiles/talking-head.toml`.
 
 ## Built-in profiles
 
-All formats default to one line of captions with the spoken word in colour. Cards, lower thirds and on-screen chapter labels are opt-in.
+Most formats default to one line of captions with the spoken word in colour. Cards, lower thirds and on-screen chapter labels are opt-in.
 
 | Profile | Best starting point for |
 |---|---|
 | `talking-head` | one speaker on camera with tight pacing |
+| [`paper-panel`](how-to/paper-panel.md) | a speaker explaining a thought with drawings beside them and captions in a separate file |
 | `screen-tutorial` | a screen recording with narration and an optional camera overlay |
 | `vlog` | handheld footage with looser pacing |
 | `short-vertical` | vertical short-form video with highlighted captions |

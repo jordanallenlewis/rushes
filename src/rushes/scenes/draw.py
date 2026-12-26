@@ -65,6 +65,10 @@ class Painter:
 
     def frame(self, f: int) -> np.ndarray:
         """Frame ``f`` as RGB."""
+        if "panel" in self.score:
+            img = np.empty((self.h, self.w, 3), np.uint8)
+            self._moment(img, f, f, 0, 0)
+            return img if self.fine == 1 else cv2.resize(img, (self.w // 2, self.h // 2), interpolation=cv2.INTER_AREA)
         n = moments(self.score, f, self.scale)
         total = np.zeros((self.h, self.w, 3), np.uint16)
         one = np.empty((self.h, self.w, 3), np.uint8)

@@ -105,7 +105,8 @@ for measuring only) and the **composite** (everything burned in).
 | matte | source, full size | alpha (`work/matte/`, FFV1 16-bit grey) |
 | skin, bokeh | source (bokeh: skin's piece) and the alpha | the mezzanine (FFV1) |
 | camoverlay | source or skin's camera piece, the alpha | the camera card clip (ProRes 4444 with alpha) |
-| broll, cards, graphics, chapterstrip, scenes | their own media and templates, no take pixels | overlay clips with alpha |
+| scenes | its own drawings and, for a paper panel, the camera and screen through the picture plan | lossless scene clips |
+| broll, cards, graphics, chapterstrip | their own media and templates, no take pixels | overlay clips with alpha |
 | captions | small pictures of the source and of the B-roll clips under the captions, the face track, the overlay boxes | `captions.ass`, placed clear of faces, cards and what a clip shows |
 | render | mezzanine or source, every overlay, captions | `out/master.mp4`, the only lossy encode of camera pixels |
 | qa | the composite (it is the gate), and source frames beside cuts to compare | `qa.json`, a contact sheet for people |

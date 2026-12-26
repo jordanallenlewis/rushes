@@ -118,6 +118,7 @@
               "paper",
               "ink",
               "icons",
+              "paper-panel",
               "numbers"
             ],
             "description": "what it is made of (scenes.style); numbers: a picture of a table"

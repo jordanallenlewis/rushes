@@ -12,6 +12,7 @@ One page per task, for when you know what you want. New here? Start with [your f
 | Get a first style from a few questions, or from a video I like | [first-run-profile.md](first-run-profile.md) |
 | Edit my recordings in the look of a finished video | [copy-a-look.md](copy-a-look.md) |
 | Start from a finished style | [../styles/README.md](../styles/README.md) |
+| Draw a page beside the speaker | [paper-panel.md](paper-panel.md) |
 | Add optional parts | [add-ons.md](add-ons.md) |
 | Try the latest `main` | [nightly.md](nightly.md) |
 

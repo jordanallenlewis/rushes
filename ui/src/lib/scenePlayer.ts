@@ -19,10 +19,30 @@ interface Node {
   spots: { lon: number[]; lat: number[]; size: number[]; reach: number[]; come: number[]; gone: number[]; told: number[]; dur: number; small: number };
   value: Track; format: Format; letters: Record<string, [string, number, number]>; tracking: number; align: number;
 }
+type Rect = [number, number, number, number];
+interface Panel {
+  size: [number, number]; source: [number, number];
+  frames: { paper: Rect; camera: Rect; crop: Rect; screen?: Rect; stage?: number; chapter?: boolean }[];
+  pictures?: { f: number; end?: number; png: string; box: Rect }[];
+  screen?: { file: string; offset: number };
+}
 export interface Score {
+  panel?: Panel;
   w: number; h: number; fps: number; frames: number; palette: Record<string, string>;
   camera: { x: Track; y: Track; z: Track }; shapes: Record<string, [string, number[][]][]>; nodes: Node[];
 }
+export function panelFrame(score: Score, seconds: number) {
+  if (!score.panel) return;
+  const { frames, size: [w, h], source: [sw, sh] } = score.panel;
+  const f = Math.max(0, Math.min(frames.length - 1, Math.floor(seconds * score.fps + 1e-7)));
+  const row = frames[f];
+  const [x, y, cw, ch] = row.crop;
+  const rect = ([a, b, c, d]: Rect): Rect => [a / w, b / h, c / w, d / h];
+  const transform = `scale(${sw / cw}, ${sh / ch}) translate(${-100 * x / sw}%, ${-100 * y / sh}%)`;
+  return { f, paper: rect(row.paper), camera: rect(row.camera), screen: row.screen && rect(row.screen),
+    level: row.stage ?? 0, chapter: row.chapter, transform };
+}
+
 export interface Op {
   id: string; kind: Node['kind']; mix: [string, number][]; clip?: number[]; x: number; y: number; s: number; node: Node;
   /** many: x, y, size and how far it steps back, of every copy, one after the other. */

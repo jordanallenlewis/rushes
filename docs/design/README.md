@@ -13,6 +13,7 @@ some of them describe things that were built in another way or not at all. How R
 | [desktop-app.md](desktop-app.md) | The plan of the desktop app |
 | [look-copy.md](look-copy.md) | How the look of a video is read, and how often that is right |
 | [data-pictures.md](data-pictures.md) | How charts and maps are made from a file of numbers, and what Rushes never guesses |
+| [paper-panel.md](paper-panel.md) | How a page follows the speaker and the words |
 | [review-loop.md](review-loop.md) | The plan of the review loop |
 | [demo-plan.md](demo-plan.md) | The plan of the demo film |
 | [plans/README.md](plans/README.md) | Notes written before single tasks |

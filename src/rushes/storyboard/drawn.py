@@ -23,6 +23,7 @@ from ..caption_band import band_of
 from ..scenes import make as M
 from ..scenes import numbers, plan
 from ..scenes import say as Y
+from ..timeline import Piece
 from ..trims import is_filler
 from ..util import log
 from .board import spell
@@ -36,6 +37,7 @@ APART_S = 1e6
 def scenes_of(
     doc: dict, said: dict[str, dict], entries: dict[str, Any], profile: Any, first: dict, captions: bool, films: Any = None,
     take: Path | None = None, why: dict[str, str] | None = None,
+    sources: dict | None = None, views: dict | None = None, run: Path | None = None,
 ) -> list[dict]:  # fmt: skip
     """``[{part, at, dur, score, film?, entry?}]``: each scene, ``at`` seconds into the part it starts in. ``films`` (`films`)
     is shown every scene and gives the film of the ones with made pictures: ``{key, at, dur}``. ``take``: where the tables of
@@ -60,7 +62,14 @@ def scenes_of(
     size = (int(first.get("width") or 1920), int(first.get("height") or 1080))
     tall, fps = size[1] > size[0], float(first.get("fps") or 30.0)
     look = json.dumps([profile.section("scenes"), profile.get("brand_values.accent_color") or ""], sort_keys=True)
-    film = (int(profile.get("render.width") or size[0]), int(profile.get("render.height") or size[1]))
+    film = tuple(
+        int(entries.get(f"profile/render.{k}") or profile.get(f"render.{k}") or v) for k, v in zip(("width", "height"), size)
+    )
+    settings = profile.section("scenes")
+    views = views or {}
+    panel = None
+    if settings.get("style") == "paper-panel":
+        panel = {**settings, "screen": bool(files) and all(views.get(f, {}).get("screen") for f in files)}
     band = band_of(profile, *film) if captions else None
     strip, text_px = band.y if band else None, float(profile.get("qa.min_text_px") or 30.0)
     rate = float(profile.get("render.fps") or fps)
@@ -70,14 +79,60 @@ def scenes_of(
     busy = _busy(beats, parts)
     try:
         found, left = M.plans(
-            words, took, rows, busy, on, int(profile.get("scenes.most", 3)), float(profile.get("scenes.apart_s", 20.0)), take
+            words, took, rows, busy, on, int(profile.get("scenes.most", 3)), float(profile.get("scenes.apart_s", 20.0)), take, panel
         )  # fmt: skip
         why |= {r["entry"]: r["why"] for r in left if r.get("entry")}
     except Exception as e:  # noqa: BLE001 - the storyboard is worth more than its scenes
         log(f"storyboard: no drawn scenes ({type(e).__name__}: {e})")
         return []
     end = max((p["from"] + p["s"] for p in parts), default=0.0)
-    for s in found:
+    tracking = None
+    for index, s in enumerate(found):
+        if "page" in s.doc:
+            from ..scenes.panel import plan as pages  # noqa: PLC0415
+
+            try:
+                if tracking is None:
+                    tracking = _track(parts, beats, files, rate, profile, sources or {}, views, take, run)
+                track, pieces = tracking
+                name = next(p.rush for p in pieces if p.out1 > s.t0)
+                src = (sources or {}).get(name, {})
+                source = (src.get("width") or size[0], src.get("height") or size[1])
+                made = pages.make(
+                    s,
+                    words,
+                    rate,
+                    end,
+                    M.style_of(settings),
+                    film,
+                    settings,
+                    track,
+                    pieces,
+                    source,
+                    pages.folio(found, index),
+                    text_px,
+                    take=take,
+                )
+                timeline = made.score["panel"]
+                if any("screen" in frame for frame in timeline["frames"]):
+                    if not (screen := views.get(name, {}).get("screen")):
+                        raise ValueError("a screen stage needs a screen recording and a camera")
+                    timeline["screen"] = screen
+                at = made.f0 / rate
+                part = next(p for p in reversed(parts) if p["from"] <= at + 1e-6)
+                out.append(
+                    {
+                        "part": part["id"],
+                        "at": at - part["from"],
+                        "dur": (made.f1 - made.f0) / rate,
+                        "score": plain(made.score),
+                        "entry": s.entry,
+                    }
+                )
+            except Exception as e:  # noqa: BLE001 - a rejected page leaves the camera playing
+                why[s.entry] = str(e)[:400] or type(e).__name__
+                log(f"storyboard: a page was left out ({e})")
+            continue
         part = next((p for p in reversed(parts) if p["from"] <= s.t0 + 1e-6), None)
         if part is None:
             continue
@@ -187,3 +242,64 @@ def _busy(beats: dict[str, dict], parts: Sequence[dict]) -> list[tuple[float, fl
             whole = any(c["kind"] == "end-card" for c in b["cards"])
             out.append((p["from"], p["from"] + (p["s"] if whole else min(p["s"], 3.5))))
     return out
+
+
+def _track(
+    parts: Sequence[dict],
+    beats: dict,
+    files: list[str],
+    fps: float,
+    profile: Any,
+    sources: dict,
+    views: dict,
+    take: Path | None,
+    run: Path | None,
+) -> tuple[dict, list[Piece]]:
+    from ..pipeline import Ctx  # noqa: PLC0415
+    from ..stages.analyze import build_track  # noqa: PLC0415
+    from . import large_type, read  # noqa: PLC0415
+
+    track = {"faces": [], "scenes": []}
+    pieces = []
+    for p in parts:
+        clock = p["from"]
+        name = beats[p["id"]]["at"]["file"]
+        base = APART_S * files.index(name)
+        for a, b in p["spans"]:
+            end = clock + b - a
+            pieces.append(Piece(name, base + a, base + b, clock, end, round(clock * fps), round(end * fps)))
+            clock = end
+    if not take or not run:
+        return track, pieces
+    ctx = Ctx(take=take, outdir=run / "work/storyboard", profile=profile)
+    for index, name in enumerate(files):
+        source = sources.get(name, {})
+        if not source.get("light") or not all(source["light"]):
+            continue
+        folder = take / "_rushes" / read.LOOK_DIR / source["key"]
+        seen = large_type.faces(ctx, folder, len(source["light"])) or []
+        base = index * APART_S
+        cuts = views.get(name, {}).get("cuts", [])
+        rows = [{"t": base + t, "boxes": [[*box, 1] for box in boxes]} for t, boxes, _ in seen]
+        track["faces"].extend(build_track(rows, read.FACE_FPS, [round(t * read.FACE_FPS) for t in cuts]))
+        track["scenes"].extend({"t": base + t} for t in cuts)
+    return track, pieces
+
+
+def views_of(rows: list[dict], camera: str) -> dict:
+    """Keep the two clocks and shot boundaries of a screen demonstration."""
+    from fnmatch import fnmatch  # noqa: PLC0415
+
+    views = {r["name"]: {"cuts": [s["t0"] for s in r["shots"][1:]]} for r in rows}
+    videos = [r for r in rows if r["kind"] == "video"]
+    if camera and len(videos) == 2:
+        cam, screen = sorted(videos, key=lambda r: not fnmatch(r["name"].lower(), camera.lower()))
+        if fnmatch(cam["name"].lower(), camera.lower()) and cam["words"] and not fnmatch(screen["name"].lower(), camera.lower()):
+            if cam.pop("same_as", None):
+                screen["offset"] = -cam.pop("offset")
+            cam["role"] = "talk"
+            screen.update(role="screen", same_as=cam["name"], offset=screen.get("offset", 0.0))
+    for r in rows:
+        if r.get("same_as") and r["role"] == "screen":
+            views[r["same_as"]]["screen"] = {"file": r["name"], "offset": r["offset"]}
+    return views

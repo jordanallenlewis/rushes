@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { digits, moment, paintScene, reachRing, type Score } from '../../src/lib/scenePlayer';
+import { digits, moment, paintScene, panelFrame, reachRing, type Score } from '../../src/lib/scenePlayer';
 import globe from './globe-moments.json';
 import data from './scene-moments.json';
 
@@ -65,4 +65,17 @@ test('the globe turns, and its places come, leave and reach, as in Python', () =
   const got = reachRing(...ring.of)!;
   ring.points.forEach((v, i) => expect(Math.abs(got[i] - v)).toBeLessThan(1e-3));
   expect(reachRing(180, 0, 500, 0, 0)).toBeNull();
+});
+
+test('paper, camera crop and screen use the same frame through a cut', () => {
+  const s: Score = { ...score, fps: 25, panel: { size: [960, 540], source: [1920, 1080], frames: [
+    { paper: [-640, 0, 640, 540], camera: [0, 0, 960, 540], crop: [0, 0, 1920, 1080] },
+    { paper: [0, -270, 640, 540], camera: [640, 0, 320, 540], crop: [480, 0, 640, 1080], stage: 0.5, screen: [0, 270, 480, 270] },
+  ] } };
+  expect(panelFrame(s, 0.039)?.camera).toEqual([0, 0, 1, 1]);
+  const view = panelFrame(s, 0.04)!;
+  expect(view.paper).toEqual([0, -0.5, 2 / 3, 1]);
+  expect(view.transform).toBe('scale(3, 1) translate(-25%, 0%)');
+  expect(view.screen).toEqual([0, 0.5, 0.5, 0.5]);
+  expect(panelFrame(s, 0.08)).toEqual(view);
 });

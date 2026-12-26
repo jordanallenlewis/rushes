@@ -53,7 +53,7 @@ if TYPE_CHECKING:
 DIR = "scenes"
 Z = 40  # over the camera card and the chapter label: the scene has the whole frame
 BY_HAND = "by hand"
-ICONS = "icons"  # of scenes.style; every other one is a material of `rushes.scenes.tableau`
+ICONS = "icons"
 NUMBERS = "numbers"  # a picture of a table (`rushes.scenes.numbers`)
 FRAME_S = 2.0  # a scene may take this long a frame, and START_S more
 START_S = 60.0
@@ -106,7 +106,15 @@ def _inputs(ctx: Ctx) -> list[Path]:
     if not (ctx.p("scenes.enabled", False) or ctx.edits().get("scenes")):
         return edits
     there = [ctx.w(f"{n}.json") for n in ("edl", "words", "trims", "ingest")]
-    for row in ctx.edits().get("scenes") or []:
+    rows = ctx.edits().get("scenes") or []
+    if ctx.p("scenes.style") == "paper-panel" or any("page" in row.get("scene", {}) for row in rows):
+        there.extend(ctx.w(f"{n}.json") for n in ("analysis", "picture", "redact"))
+        if ctx.w("ingest.json").exists():
+            ing = read_artifact(ctx.w("ingest.json"), "ingest")
+            there.extend(Path(ing[k]) for k in ("main", "cam") if ing.get(k))
+    for row in rows:
+        if "page" in row.get("scene", {}):
+            there.extend(ctx.take / "pictures" / s["file"] for s in row["scene"]["steps"] if "file" in s)
         if numbers.is_one(row.get("scene")):
             there.append(ctx.take / numbers.T.FOLDER / str(row["scene"]["data"]["file"]))
     return edits + [p for p in there if p.is_file()] + [f for f in overlays.files(ctx) if f.stem in _PRIOR_OVERLAY_OWNERS]
@@ -114,7 +122,7 @@ def _inputs(ctx: Ctx) -> list[Path]:
 
 def _key_values(ctx: Ctx, values: dict) -> dict:
     """The model and the image service join the key only where they are asked."""
-    if values.get("scenes.style") == ICONS or not (values.get("scenes.enabled") or ctx.edits().get("scenes")):
+    if values.get("scenes.style") in (ICONS, "paper-panel") or not (values.get("scenes.enabled") or ctx.edits().get("scenes")):
         values = {k: v for k, v in values.items() if not k.startswith("generate")}
     if not (values.get("scenes.enabled") and values.get("scenes.llm")):
         return {k: v for k, v in values.items() if not k.startswith("llm")}
@@ -129,12 +137,12 @@ def _record(
 
 @stage(
     "scenes",
-    version=2,  # 2: pictures of numbers and made charts share one look, and a number below zero is never drawn above it
+    version=3,  # pages can move the speaker aside
     edits=("scenes",),
     reads=["scenes", "llm", "generate", "brand_values", "render.width", "render.height", "qa.min_text_px", *BAND_KEYS],
     inputs=_inputs,
     outputs=["work/scenes.json"],
-    needs=["work/edl.json", "work/words.json", "work/trims.json", "work/ingest.json",
+    needs=["work/analysis.json", "work/picture.json", "work/redact.json", "work/edl.json", "work/words.json", "work/trims.json", "work/ingest.json",
            *(f"work/overlays/{o}.json" for o in sorted(_PRIOR_OVERLAY_OWNERS))],
     writes=[f"work/{DIR}/**", "work/overlays/scenes.json"],
     key_values=_key_values,
@@ -158,7 +166,10 @@ def scenes(ctx: Ctx) -> None:
     cfg = {**ctx.profile.section("llm"), "job": "ideas"} if on and ctx.p("scenes.llm") else None
     rows, skipped = in_take_time(ctx, rows)
     most, apart = int(ctx.p("scenes.most", 3)), float(ctx.p("scenes.apart_s", 20.0))
-    plans, left = M.plans(words, took, rows, busy(ctx), on, most, apart, ctx.take)
+    panel = ctx.profile.section("scenes") if ctx.p("scenes.style") == "paper-panel" else None
+    if panel is not None and ctx.w("ingest.json").exists():
+        panel["screen"] = bool(read_artifact(ctx.w("ingest.json"), "ingest").get("cam"))
+    plans, left = M.plans(words, took, rows, busy(ctx), on, most, apart, ctx.take, panel)
     skipped += [{k: v for k, v in r.items() if k != "entry"} for r in left]
     total = float(edl["runtime"])
     band = reserved(ctx)
@@ -176,12 +187,29 @@ def scenes(ctx: Ctx) -> None:
         about = {"t": round(took[s.i0], 3), "text": " ".join(w.text for w in part)[:200]}
         clip = ctx.w(DIR) / f"scene-{n:02d}.mkv"
         try:
-            made = M.make(
-                s, words, fps, total, style, size, band.y if band else None, float(ctx.p("qa.min_text_px", 30.0)), cfg, ctx.take
-            )
+            if "page" in s.doc:
+                from ..scenes.panel import film as pages  # noqa: PLC0415
+
+                made, frames = pages.prepare(ctx, s, words, fps, total, style, size, plans, n, cfg)
+            else:
+                made = M.make(
+                    s,
+                    words,
+                    fps,
+                    total,
+                    style,
+                    size,
+                    band.y if band else None,
+                    float(ctx.p("qa.min_text_px", 30.0)),
+                    cfg,
+                    ctx.take,
+                )
             ctx.w(DIR).mkdir(parents=True, exist_ok=True)
             f0, f1, facts, text_px, more = made.f0, made.f1, made.score["facts"], made.text_px, {"style": ICONS}
-            if "data" in made.doc:
+            if "page" in made.doc:
+                more = {"style": "paper-panel", "side": made.score["panel"]["side"]}
+                _draw(ctx, (lambda f, source=frames: next(source), f1 - f0), clip, size, fps, (n, len(plans)), most=1)
+            elif "data" in made.doc:
                 table = numbers.read(ctx.take, made.doc["data"])
                 more = {"style": NUMBERS, "table": {"file": f"{numbers.T.FOLDER}/{table.name}", "sha256": table.sha256}}
             elif look is not None:

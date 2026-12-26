@@ -14,7 +14,7 @@
 // - destroy() leaves no element, timer, request, audio node or context behind.
 
 import { createTypeLayer, framing, typeAt, type PlayType } from './boardType';
-import { paintScene, type Score } from './scenePlayer';
+import { paintScene, panelFrame, type Score } from './scenePlayer';
 
 export interface Picture {
   kind: 'video' | 'still' | 'missing';
@@ -34,6 +34,7 @@ export interface Camera { from: [number, number, number]; to: [number, number, n
 export type Box = [number, number, number, number];
 /** How an exact board draws a picture; every function is asked with the time of the frame being drawn. */
 export interface Draw {
+  panelScreen?: boolean;
   fit?: 'cover' | 'contain' | 'fill';
   /** A CSS transform about the top left corner. */
   transform?: (t: number) => string;
@@ -571,8 +572,24 @@ export function createBoardPlayer(container: HTMLElement, options: { videos?: nu
   const pile = (cue: Cue) => String(cue.draw?.over ? 1000 + cue.draw.over * 2 : cue.z * 1000 + (cues.indexOf(cue) % 1000));
 
   const dressed = new WeakSet<HTMLElement>(); // what an exact board has styled, to be put back once
+  let panel: ReturnType<typeof panelFrame>;
   function dress(wrap: HTMLElement, inner: HTMLElement, cue: Cue, t: number): void {
     const d = cue.draw;
+    if (panel && (cue.z === 0 || d?.panelScreen)) {
+      const screen = d?.panelScreen;
+      const box = screen ? panel.screen : panel.camera;
+      if (!box || (screen && !panel.level)) return void (wrap.style.opacity = '0');
+      boxed(wrap, box);
+      dressed.add(inner);
+      const radius = screen ? box[2] : 2.2 * panel.level;
+      Object.assign(wrap.style, {
+        borderRadius: `${radius}cqw`, boxShadow: panel.level ? `0 0.8cqw 2cqw rgb(0 0 0 / ${panel.level * 0.21})` : '',
+        background: screen ? 'black' : '', clipPath: '', zIndex: screen ? '1000' : '2000',
+      });
+      Object.assign(inner.style, { objectFit: screen ? 'contain' : 'fill', transformOrigin: '0 0', transform: screen ? '' : panel.transform, filter: '' });
+      return;
+    }
+    if (dressed.has(inner)) Object.assign(wrap.style, { borderRadius: '', boxShadow: '', background: '' });
     if (!d && !dressed.has(inner)) return void (inner.style.transform = camera(cue, t)); // a sketch: nothing else to set per frame
     if (d) dressed.add(inner);
     else dressed.delete(inner);
@@ -644,6 +661,9 @@ export function createBoardPlayer(container: HTMLElement, options: { videos?: nu
   }
 
   function paint(t: number): void {
+    const scene = board?.scenes?.find((s) => s.score.panel && s.at <= t && t < s.at + s.dur);
+    if (scene || panel) stage.style.background = scene?.score.palette.paper ?? 'black';
+    panel = scene && panelFrame(scene.score, t - scene.at);
     const active = cues.filter((c) => c.at0 <= t + EPS && t < c.at1 + c.hold - EPS);
     const next = cues.filter((c) => c.at0 > t + EPS && c.at0 - t <= LOOK);
     assign([...active].reverse().concat(next).filter(usable).slice(0, pool));
@@ -689,7 +709,7 @@ export function createBoardPlayer(container: HTMLElement, options: { videos?: nu
       wrap.style.opacity = String(opacity);
       wrap.style.transform = transform;
       wrap.style.zIndex = pile(cue);
-      dress(wrap, cue.draw && !video ? ((inner.firstElementChild as HTMLElement | null) ?? inner) : inner, cue, t);
+      dress(wrap, (cue.draw || panel || inner.firstElementChild && dressed.has(inner.firstElementChild as HTMLElement)) && !video ? ((inner.firstElementChild as HTMLElement | null) ?? inner) : inner, cue, t);
     }
     // the waiting ones lie on top, unseen: under an opaque picture a browser would not draw them
     for (const s of slots) if (!visible.has(s.wrap)) {
@@ -737,15 +757,32 @@ export function createBoardPlayer(container: HTMLElement, options: { videos?: nu
         shown.set(scene, (e = div(overlays, FILL)));
         overlays.prepend(e); // under the cards and captions
         const canvas = e.appendChild(document.createElement('canvas'));
+        for (const pic of scene.score.panel?.pictures ?? []) {
+          const img = e.appendChild(document.createElement('img'));
+          img.alt = '';
+          img.src = 'data:image/png;base64,' + pic.png;
+          img.style.position = 'absolute';
+          const [x, y, w, h] = pic.box;
+          boxed(img, [x / scene.score.w, y / scene.score.h, w / scene.score.w, h / scene.score.h]);
+        }
         canvas.dataset.scene = '';
         canvas.setAttribute('aria-hidden', 'true');
         Object.assign(canvas.style, { width: '100%', height: '100%', display: 'block' });
       }
       const canvas = e.firstChild as HTMLCanvasElement;
+      const page = scene.score.panel && panel;
+      if (page) {
+        boxed(e, page.paper);
+        if (page.chapter) e.style.boxShadow = '0 -0.5cqh 3cqh rgb(0 0 0 / 24%)';
+        scene.score.panel?.pictures?.forEach((pic, i) => {
+          (e!.children[i + 1] as HTMLElement).hidden = page.f < pic.f || page.f >= (pic.end ?? scene.score.frames);
+        });
+      }
       const wide = Math.min(1920, Math.max(320, Math.round(stage.clientWidth * (devicePixelRatio || 1))));
-      if (canvas.width !== wide) Object.assign(canvas, { width: wide, height: Math.round((wide * board!.height) / board!.width) });
+      const aspect = page ? scene.score.h / scene.score.w : board!.height / board!.width;
+      if (canvas.width !== wide || canvas.height !== Math.round(wide * aspect)) Object.assign(canvas, { width: wide, height: Math.round(wide * aspect) });
       try {
-        paintScene(canvas, scene.score, Math.min(scene.score.frames - 1, (t - scene.at) * scene.score.fps));
+        paintScene(canvas, scene.score, page?.f ?? Math.min(scene.score.frames - 1, (t - scene.at) * scene.score.fps));
       } catch {
         e.hidden = true; // the speaker stays in the picture
       }

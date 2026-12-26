@@ -55,14 +55,14 @@ shows how to use the stage.
 | Stage | On in |
 |---|---|
 | cards | no built-in style: you switch it on |
-| layout | `news-explainer`, `screen-tutorial` |
+| layout | `news-explainer`, `paper-panel`, `screen-tutorial` |
 | matte | no built-in style: you switch it on |
 | skin | `screen-tutorial`, `short-vertical`, `talking-head`, `vlog` |
 | bokeh | no built-in style: you switch it on |
 | camoverlay | `screen-tutorial` |
 | graphics | no built-in style: you switch it on |
 | chapterstrip | no built-in style: you switch it on |
-| scenes | no built-in style: you switch it on |
+| scenes | `paper-panel` |
 | spokentype | no built-in style: you switch it on |
 | sfx | `screen-tutorial`, `short-vertical`, `talking-head`, `vlog` |
 

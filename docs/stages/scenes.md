@@ -37,6 +37,7 @@ step draws it, in the same look.
 |---|---|
 | `paper` (default) | layered cut paper: a picture of each thing on one long stage that a camera travels along, with hills, shadows and depth |
 | `ink` | the same, in shaded ink and gouache; a scene with a map is drawn with icons |
+| [`paper-panel`](../how-to/paper-panel.md) | a page beside the speaker, with a full page, chapter and screen layouts |
 | `icons` | line icons on a plain ground; needs no service |
 
 The pictures come from the image service of [`[generate]`](../generate.md), local or hosted: any that draws what a prompt
@@ -162,7 +163,7 @@ scene the same way.
 enabled = true
 most = 3            # scenes in one video
 apart_s = 20.0      # least time between two
-style = "paper"     # paper, ink or icons
+style = "paper"     # paper, ink, icons or paper-panel
 llm = false         # let the AI service of [llm] improve each scene; its answer is checked, the rules' scene stands in
 paper = "#f4efe4"   # paper, ink and fonts: for icons
 ink = "#1b1813"

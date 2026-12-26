@@ -413,6 +413,13 @@ def view(
         plays.setdefault(s["file"], set()).update(
             range(int(a // read.PIECE_S), int((a + float(s.get("hold") or 0.0)) // read.PIECE_S) + 1)
         )
+    views = {}
+    if p is not None and p.get("scenes.style") == "paper-panel":
+        views = read._load(run / "work/storyboard/panel.json") or {}
+        for view in views.values():
+            if (screen := view.get("screen")) and screen["file"] in files:
+                name = screen["file"]
+                plays[name] = set(range(len(files[name]["light"])))
     boards.prepare(take, run, p, set(plays), files, plays)
     large, said = boards.large.view(take, run, p, doc, said, entries, files)
     captions = _captions_on(prof, dirs)
@@ -432,7 +439,9 @@ def view(
         "captions": edits.captions_of(doc, said, tall=frame["height"] > frame["width"] if frame else _tall(doc, files))
         if captions
         else {},
-        "scenes": drawn.scenes_of(doc, said, entries, p, _first(doc, files), captions, boards.films.on(take, p), take, why),
+        "scenes": drawn.scenes_of(
+            doc, said, entries, p, _first(doc, files), captions, boards.films.on(take, p), take, why, files, views, run
+        ),
         "numbers": {"tables": numbers.tables(take), "parts": numbers.view(doc, entries, why, take)},
         **({"frame": frame} if frame else {}),
         "files": files,

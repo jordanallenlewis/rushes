@@ -31,3 +31,9 @@ for p in Regular:400 Medium:500 Bold:700; do uvx --from fonttools==4.69.1 pyftsu
 `498efd461f6ddfcb7a111bf9a565709d2085d48201d501ead960d93e84ffbb88`, Italic
 `08939b8bdf534afec24ae0ef5e03f948940cd9a8fe08e7fecbad040e62327385`. Latin only: words in other scripts take a font that
 covers them.
+
+# JetBrains Mono
+
+The small running heads on paper use `JetBrainsMono.woff2`, the unchanged Latin normal face
+from `@fontsource-variable/jetbrains-mono` 5.3.1, under [SIL OFL 1.1](OFL-jetbrains-mono.txt).
+Where the font cannot be read, the heads use Inter with fixed spacing.

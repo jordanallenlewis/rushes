@@ -1339,6 +1339,10 @@ class Maker:
         from .read import give_roles  # noqa: PLC0415
 
         give_roles(look["files"])
+        if self.prof.get("scenes.style") == "paper-panel":
+            from . import drawn, read  # noqa: PLC0415
+
+            read._store(self.dir / "panel.json", drawn.views_of(look["files"], self.prof.get("ingest.cam")))
         look.setdefault("library", library(self.ctx))
         board.number_shots(look)
         units = board.units_of(look, self.prof)

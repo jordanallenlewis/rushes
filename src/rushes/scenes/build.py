@@ -562,6 +562,9 @@ class Stage:
             id_, _ = self.line(["Source:", *", ".join(self.doc["sources"]).split()], f)
             self.go(next(n for n in self.nodes if n["id"] == id_), f, 0, self.area[0], low - 0.24 * size, size)
             self.write(next(n for n in self.nodes if n["id"] == id_), f, self.fr(WRITE_S), 9)
+        return self.finish()
+
+    def finish(self) -> dict:
         # a slow push all the way: nothing stands quite still. A map fills the frame from the start
         z0, z1 = (1.0, 1.0 + 0.6 * self.style.push) if any(o["kind"] == "map" for o in self.doc["objects"].values()) else (
             1.0 - self.style.push / 2, 1.0 + self.style.push / 2)  # fmt: skip

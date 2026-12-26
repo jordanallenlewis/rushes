@@ -946,6 +946,16 @@ export function playBoard(doc: BoardDoc, now: Resolved, answer: Pick<BoardAnswer
   const end = kept.length ? kept[kept.length - 1].from + kept[kept.length - 1].s : 0;
   const scenes = (answer.scenes ?? []).flatMap(({ part, at, dur, score, film }) => {
     const p = kept.find((x) => x.id === part);
+    const screen = score.panel?.screen;
+    if (p && screen) {
+      for (const shot of shots) {
+        const start = Math.max(p.from + at, shot.at);
+        const stop = Math.min(p.from + at + dur, shot.at + shot.dur);
+        if (stop <= start) continue;
+        inserts.push({ at: start, dur: stop - start, draw: { panelScreen: true },
+          picture: picture(screen.file, (shot.picture.from ?? 0) + start - shot.at - screen.offset) });
+      }
+    }
     if (p && film && film.at < p.s) {
       const source = `scene ${film.key}`;
       sources[source] = { light: [media.light(film.key, 0)], chunk: 30 };

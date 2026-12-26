@@ -885,20 +885,50 @@
     },
     "style": {
      "type": "string",
-     "description": "What the scenes are made of: paper (layered cut paper) or ink (shaded ink and gouache), with a picture of each thing from the image service of [generate], kept beside the recording; icons = line icons. Maps, charts, and most vehicles that travel over a map or are compared by a number, are drawn by Rushes. When a picture is needed and there is no image service, or it is no good twice, the whole scene is drawn with icons and work/scenes.json says why.",
+     "description": "What the scenes are made of: paper (layered cut paper) or ink (shaded ink and gouache), with a picture of each thing from the image service of [generate], kept beside the recording; icons = line icons. Use paper-panel for a page beside the speaker. Maps, charts, and most vehicles that travel over a map or are compared by a number, are drawn by Rushes. When a picture is needed and there is no image service, or it is no good twice, the whole scene is drawn with icons and work/scenes.json says why.",
      "enum": [
       "paper",
       "ink",
-      "icons"
+      "icons",
+      "paper-panel"
      ]
     },
     "llm": {
      "type": "boolean",
      "description": "Let the AI service of [llm] improve each scene. It can only point at words that were said, and its answer is checked; without one, or with a wrong one, the scene made by rule stays."
     },
+    "side": {
+     "type": "string",
+     "description": "Paper panel position. Auto puts it opposite the speaker.",
+     "enum": [
+      "auto",
+      "left",
+      "right"
+     ]
+    },
+    "share": {
+     "type": "number",
+     "description": "How much of the picture the paper panel takes.",
+     "minimum": 0.5,
+     "maximum": 0.75
+    },
+    "max_camera_s": {
+     "type": "number",
+     "description": "After this many seconds on camera, prefer a page where the words support one.",
+     "minimum": 1,
+     "maximum": 600
+    },
+    "chapter_page": {
+     "type": "boolean",
+     "description": "Show a page for a spoken chapter title."
+    },
+    "dark": {
+     "type": "boolean",
+     "description": "Swap the paper and ink colours on a paper panel."
+    },
     "paper": {
      "type": "string",
-     "description": "The ground a scene with icons is drawn on.",
+     "description": "The ground of an icon scene or paper panel.",
      "pattern": "^#[0-9a-fA-F]{6}$"
     },
     "ink": {

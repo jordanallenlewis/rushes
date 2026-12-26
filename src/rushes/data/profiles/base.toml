@@ -114,6 +114,11 @@ paper = "#f4efe4"
 ink = "#1b1813"
 accent = ""
 fonts = "clean"
+side = "auto"
+share = 0.66666667
+max_camera_s = 50.0
+chapter_page = false
+dark = false
 
 [chapters]
 strip = false

@@ -455,10 +455,10 @@ SPEC: dict[str, dict[str, tuple]] = {
         "style": (
             S,
             "What the scenes are made of: paper (layered cut paper) or ink (shaded ink and gouache), with a picture of each thing "
-            "from the image service of [generate], kept beside the recording; icons = line icons. Maps, charts, and most vehicles "
+            "from the image service of [generate], kept beside the recording; icons = line icons. Use paper-panel for a page beside the speaker. Maps, charts, and most vehicles "
             "that travel over a map or are compared by a number, are drawn by Rushes. When a picture is needed and there is no image service, or it is no good twice, the whole "
             "scene is drawn with icons and work/scenes.json says why.",
-            {"enum": ["paper", "ink", "icons"]},
+            {"enum": ["paper", "ink", "icons", "paper-panel"]},
         ),
         "llm": (
             B,
@@ -466,7 +466,16 @@ SPEC: dict[str, dict[str, tuple]] = {
             "checked; without one, or with a wrong one, the scene made by rule stays.",
             {},
         ),
-        "paper": (S, "The ground a scene with icons is drawn on.", {"pattern": "^#[0-9a-fA-F]{6}$"}),
+        "side": (S, "Paper panel position. Auto puts it opposite the speaker.", {"enum": ["auto", "left", "right"]}),
+        "share": (F, "How much of the picture the paper panel takes.", {"minimum": 0.5, "maximum": 0.75}),
+        "max_camera_s": (
+            F,
+            "After this many seconds on camera, prefer a page where the words support one.",
+            {"minimum": 1, "maximum": 600},
+        ),
+        "chapter_page": (B, "Show a page for a spoken chapter title.", {}),
+        "dark": (B, "Swap the paper and ink colours on a paper panel.", {}),
+        "paper": (S, "The ground of an icon scene or paper panel.", {"pattern": "^#[0-9a-fA-F]{6}$"}),
         "ink": (S, "Lines and words.", {"pattern": "^#[0-9a-fA-F]{6}$"}),
         "accent": (
             S,

@@ -1,0 +1,53 @@
+description = "Explain a thought on paper beside the speaker, one step at a time"
+extends = "talking-head"
+changelog = ["0.1: pages that follow the words"]
+
+[ingest]
+cam = "*cam*"
+cam_as_main_when_alone = true
+
+[scenes]
+enabled = true
+style = "paper-panel"
+paper = "#f7f7f5"
+ink = "#090909"
+accent = ""
+fonts = "clean"
+side = "auto"
+share = 0.66666667
+most = 20
+apart_s = 3.0
+max_camera_s = 50.0
+chapter_page = true
+dark = false
+
+[moves]
+style = "off"
+cover_screen_cuts = false
+flow = false
+
+[skin]
+enabled = false
+
+[layout]
+enabled = true
+mode = "face"
+first_beat_s = 0.0
+face_height = 0.0
+share = 1.0
+
+[transitions]
+style = "cut"
+layout = { style = "none" }
+
+[captions]
+burn = false
+
+[audio]
+target_lufs = -16.0
+true_peak = -1.2
+
+[sound]
+music = "none"
+ambience = "none"
+sfx = "off"
