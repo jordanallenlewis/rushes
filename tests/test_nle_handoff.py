@@ -12,12 +12,17 @@ from pathlib import Path
 import numpy as np
 import pytest
 import soundfile as sf
+from hypothesis import example, given, settings
+from hypothesis import strategies as st
 
 from rushes import nle
 from rushes.artifacts import write_artifact
 from rushes.render import camera
 
+from .test_edges import _cut_ctx
 from .test_nle_export import _fcpxml_spans, _otio_spans, _run
+from .test_storyboard_bind import script
+from .test_word_cuts import again, ref_of
 
 SAMPLE = Path(__file__).resolve().parents[1] / "examples/sample-take/take.mp4"
 
@@ -559,10 +564,6 @@ def test_word_cuts_at_the_join_in_all_writers(ctx_factory):
 )
 @pytest.mark.parametrize("duration,gap", [(0.3, 0.1), (0.4, 0.15)])
 def test_manual_word_cut_has_one_marker(tmp_path, line, index, duration, gap):
-    from .test_edges import _cut_ctx
-    from .test_storyboard_bind import script
-    from .test_word_cuts import again, ref_of
-
     words, spans = script([line], word=duration, gap=gap)
     ctx = _cut_ctx(tmp_path, words, spans, spans[-1][1] + 1)
     update(ctx, "transcribe", timing="aligned")
@@ -576,6 +577,37 @@ def test_manual_word_cut_has_one_marker(tmp_path, line, index, duration, gap):
         nle.Marker(frame, f"Removed “{words[index][0]}” (by hand)")
     ]
     assert not any("word" in s and "marker" in s for s in tl.notes)
+
+
+@settings(max_examples=25, deadline=None)
+@example(600, 3200)
+@given(st.integers(200, 950), st.integers(2950, 3800))
+def test_word_markers_follow_the_joins_with_restored_spans(tmp_path_factory, before, after):
+    words, spans = script(["Well we caught the train."])
+    ctx = _cut_ctx(tmp_path_factory.mktemp("take"), words, spans, 4)
+    keep = [f"main:0-{before}", f"main:{after}-4000"]
+    edl, _ = again(ctx, [ref_of(ctx, 0), ref_of(ctx, -1)], keep_spans=keep)
+    assert not edl["reject"]
+    lead, speech, tail = edl["pieces"]
+    assert not lead["sids"] and speech["sids"] and not tail["sids"]
+    tl = nle.build(ctx)
+    assert [m for m in tl.markers if m.text.startswith("Removed")] == [
+        nle.Marker(speech["f0"], "Removed “Well” (by hand)"),
+        nle.Marker(tail["f0"], "Removed “train.” (by hand)"),
+    ]
+    assert not any("word" in s and "marker" in s for s in tl.notes)
+
+
+def test_repeated_word_join_warns_without_guessing(ctx_factory):
+    ctx = _run(ctx_factory)
+    pieces = json.loads(ctx.w("edl.json").read_text())["pieces"]
+    repeat = [dict(p, out0=p["out0"] + 40, out1=p["out1"] + 40, f0=p["f0"] + 1200, f1=p["f1"] + 1200) for p in pieces]
+    update(ctx, "edl", pieces=pieces + repeat, runtime=80, trimmed_words=[2], edges={"first_word_t0": 24})
+    hand = dict(ref="word:main:22000-23000", words=["then"], t0=22, t1=23, w0=2, w1=2)
+    write_artifact(ctx.w("trims.json"), "trims", dict(timing="sidecar", kinds=[], items=[], hand=[hand]))
+    tl = nle.build(ctx)
+    assert not any("Removed" in m.text for m in tl.markers)
+    assert len([s for s in tl.notes if "word" in s and "marker" in s]) == 1
 
 
 def test_unplaced_hand_cut_without_cut_points_warns(ctx_factory):

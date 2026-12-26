@@ -33,6 +33,8 @@ Invariants:
 - Intro and outro fit inside the canvas at their own aspect ratio. Test: tests/test_nle_handoff.py::test_bumpers_fit_even_when_the_main_picture_is_cropped
 - A removed word gets a marker at the sound join in master time. Test: tests/test_nle_handoff.py::test_word_cuts_at_the_join_in_all_writers
 - A word removed by hand gets one marker, including at either end. Test: tests/test_nle_handoff.py::test_manual_word_cut_has_one_marker
+- Restored footage keeps word markers at the sound joins. Test: tests/test_nle_handoff.py::test_word_markers_follow_the_joins_with_restored_spans
+- An uncertain word cut gets a warning instead of a marker. Test: tests/test_nle_handoff.py::test_repeated_word_join_warns_without_guessing
 - Offline media keep relative relink targets. Test: tests/test_nle_export.py::test_missing_media_stays_relative
 - Every clip sits at the frame the plan gives it (master time), and a re-read gives the plan's clip counts back. Test: tests/test_nle_export.py::test_otio_round_trip_matches_the_plan
 - In FCPXML every connected clip sits at its plan frame through its parent's local time, on a frame boundary. Test: tests/test_nle_export.py::test_fcp_zip_fcpxml_round_trip_with_relative_media
@@ -557,16 +559,17 @@ def _word_markers(trims: dict, edl: dict, tl: Layered, off: int) -> list[Marker]
     edges = edl.get("edges") or {}
     for row in cuts.values():
         start, end = row.get("cut0", row["t0"]), row.get("cut1", row["t1"])
+        frames = {round(at * tl.fps) for left, right, at in gaps if max(left, start) < min(right, end)}
         if "ref" in row and "cut0" not in row:
-            # Review removes outer words before the cut adds quiet around the surviving words.
-            frames = set()
-            if pieces and removed.issuperset(range(row["w0"], row["w1"] + 1)):
-                if end <= edges.get("first_word_t0", pieces[0].src0):
-                    frames.add(pieces[0].f0)
-                if start >= edges.get("last_word_t1", pieces[-1].src1):
-                    frames.add(pieces[-1].f1 - 1)
+            if not removed.issuperset(range(row["w0"], row["w1"] + 1)):
+                skipped = True
+                continue
+            # Quiet footage can play before the first word or after the last.
+            if pieces and start < pieces[0].src0 and end <= edges.get("first_word_t0", pieces[0].src0):
+                frames.add(pieces[0].f0)
+            if pieces and end > pieces[-1].src1 and start >= edges.get("last_word_t1", pieces[-1].src1):
+                frames.add(pieces[-1].f1 - 1)
         else:
-            frames = {round(at * tl.fps) for left, right, at in gaps if max(left, start) < min(right, end)}
             if pieces and abs(pieces[0].src0 - end) * tl.fps < 0.5:
                 frames.add(pieces[0].f0)
             if pieces and abs(pieces[-1].src1 - start) * tl.fps < 0.5:
