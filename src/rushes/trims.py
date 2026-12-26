@@ -212,6 +212,8 @@ def detect(
         a = on
     if false_starts:
         for k, nxt in zip(content, content[1:]):
+            if words[k].get("unheard"):  # the recogniser wrote it, nobody said it (``align._not_said``): nothing to cut
+                continue
             if k not in covered and same_sent(k, nxt) and _broken_off(words, nw, k, nxt):
                 found.append(_cand(words, "false_start", k, k))
                 covered.add(k)
