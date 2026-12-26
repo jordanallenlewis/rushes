@@ -12,6 +12,7 @@ Invariants:
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -617,17 +618,27 @@ class Makers:
                 if made.give_up:
                     made.give_up()
                 return made.view()
-            self._signal(made, signal.SIGTERM, whole=False)  # it ends its programs itself, and knows then why they ended
-            threading.Timer(3.0, lambda: proc.poll() is None and self._signal(made, getattr(signal, "SIGKILL", 15))).start()
+            self._signal(made, signal.SIGTERM)  # it ends its programs itself, and knows then why they ended
+            threading.Thread(target=self._end, args=(proc,)).start()
         return made.view() if made else None
 
     @staticmethod
-    def _signal(made: Making, sig: int, *, whole: bool = True) -> None:
+    def _end(proc: subprocess.Popen, grace_s: float = 3.0) -> None:
+        """What is left of a stopped one goes: itself when it hangs, and programs it did not end."""
+        if os.name != "posix":
+            return  # its job ended with everything in it
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            proc.wait(grace_s)
+        with contextlib.suppress(ProcessLookupError, PermissionError):  # nothing is left
+            os.killpg(proc.pid, signal.SIGKILL)
+
+    @staticmethod
+    def _signal(made: Making, sig: int) -> None:
         if made.proc is None:
             return
         try:
             if os.name == "posix" and made.proc.poll() is None:
-                (os.killpg if whole else os.kill)(made.proc.pid, sig)
+                os.kill(made.proc.pid, sig)
             elif (job := getattr(made.proc, "_rushes_job", None)) is not None:
                 procs.terminate_job(job)
             elif made.proc.poll() is None:
