@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "rushes.event/1",
   "title": "Run event (rushes run --events, work/events.ndjson)",
-  "description": "One line of the progress event stream. A run is run_start, then per stage: start, any number of progress / preview / gate / frame / device / notice, exactly one terminal event (done or error), and finally run_end. In a dag run (ADR 0020) stages overlap and a stage may announce waiting before its start. seq increases by one per event within a run.",
+  "description": "One line of the progress event stream. A run is run_start, then per stage: start, any number of progress / preview / gate / frame / device / notice, exactly one terminal event (done, error or held), and finally run_end. In a dag run (ADR 0020) stages overlap and a stage may announce waiting before its start. seq increases by one per event within a run.",
   "type": "object",
   "required": [
     "schema",
@@ -26,6 +26,7 @@
         "decided",
         "done",
         "error",
+        "held",
         "frame",
         "device",
         "notice",
@@ -222,6 +223,14 @@
     "note": {
       "type": "string",
       "description": "done: why, when known: \"stages.skip\", \"style: <stage>.enabled = false\" (cache skip), \"take store\" (cache hit)."
+    },
+    "waits_for": {
+      "enum": ["signoff", "storyboard"],
+      "description": "held, and run_end of a run that stopped only for this: what a person has to do before the edit goes on: sign a group off, or approve the storyboard. Nothing failed."
+    },
+    "group": {
+      "enum": ["cut", "look", "package"],
+      "description": "held / run_end with waits_for signoff: the sign-off that comes next."
     },
     "title": { "type": "string", "description": "Short explanation of what stopped." },
     "detail": { "type": "string", "description": "Plain reason with recording time when known." },
@@ -619,6 +628,50 @@
             "minLength": 1
           }
         }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "held"
+          }
+        },
+        "required": [
+          "type"
+        ]
+      },
+      "then": {
+        "required": [
+          "stage",
+          "waits_for",
+          "message",
+          "fix",
+          "secs"
+        ],
+        "properties": {
+          "stage": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "waits_for": {
+            "const": "signoff"
+          }
+        },
+        "required": [
+          "waits_for"
+        ]
+      },
+      "then": {
+        "required": [
+          "group"
+        ]
       }
     },
     {

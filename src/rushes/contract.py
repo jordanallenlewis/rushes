@@ -233,8 +233,9 @@ _EVENT_MEANING = {
     "decided": "agent mind: the choice: `message`, `reason`, `candidates` (script takes include source, start, duration), `chosen`, `rejected`, `confidence`, `decision_id` (R2 id)",
     "done": "terminal: `secs`, optional `nothing_to_do` (stage to reason), `cache` (`hit`, `miss` or `skip`)",
     "error": "terminal: `kind` (an error kind above), `message`, `fix`, `secs`, optional `failed_checks`",
+    "held": "terminal: the stage waits for a person and nothing failed: `waits_for` (`signoff` or `storyboard`), `group` (cut, look or package), `message`, `fix`, `secs`",
     "model": "the local model at the start of a run: `state` (`loading`, `ready` or `down`), `secs` waited so far",
-    "run_end": "`ok`, `failed` (the stage, or null), `secs`; a run that could not start (`locked`): `kind`, `message`, `fix`",
+    "run_end": "`ok`, `failed` (the stage, or null), `secs`; a run that waits for a person: `ok` false, `failed` null, `waits_for`, `group`, `message`, `fix`; a run that could not start (`locked`): `kind`, `message`, `fix`",
 }
 
 
@@ -244,7 +245,7 @@ _KIND_MEANING = {
     "profile_invalid": "a style key or value is wrong (the message names it, with a did-you-mean)",
     "missing_tool": "an external program is not installed (ffmpeg, Node for HyperFrames ...)",
     "stage_failed": "a stage could not finish",
-    "gate_failed": "a quality gate failed; nothing is derived from the master",
+    "gate_failed": "a quality gate failed; nothing is derived from the master. With `waits_for` in `data` nothing failed: a person signs off, or approves the storyboard",
     "engine_unavailable": "no backend of the chosen engine can run here",
     "licence_blocked": "an engine's licence needs `plugins.allow`",
     "publish_refused": "publishing was refused (public without `--confirm-public`, qa not passed ...)",

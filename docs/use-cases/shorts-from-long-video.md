@@ -60,7 +60,7 @@ Real keys, all under `[shorts]`:
 | `min_s`, `max_s` | 20, 60 | Length range of a window in seconds |
 | `fit` | `reframe` | `reframe` (face-centred crop), or `blur`, `crop`, `pad` from the source |
 | `group_s`, `move_s`, `max_speed` | 6, 0.5, 0.6 | How the crop holds and eases between groups |
-| `enabled` | true | `false` skips Shorts entirely |
+| `enabled` | true | `false` makes none, except the ones you choose |
 
 ```bash
 rushes run ./my-talk --style talking-head --set shorts.count=3 --set shorts.min_s=25 --set shorts.max_s=45
@@ -79,6 +79,7 @@ Check `shorts.json` and run `rushes review` before posting.
 
 ## Related
 
+- [choose the Shorts yourself](../stages/shorts.md#choose-them-yourself), by their first and last sentence
 - [shorts stage](../stages/shorts.md) for every key and output
 - [short-vertical and other styles](../profiles.md)
 - [podcast-clip.md](podcast-clip.md), [screen-recording-tutorial.md](screen-recording-tutorial.md)
