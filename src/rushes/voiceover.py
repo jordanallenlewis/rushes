@@ -155,6 +155,56 @@ def hold_filter(holds: list[dict[str, Any]], frames: int, fps: float) -> str:
     return ";".join(parts) + ";" + "".join(f"[s{k}]" for k in range(n)) + f"concat=n={n}:v=1:a=0[v]"
 
 
+def _voice_of(line: Any) -> tuple:
+    """Who spoke a line. The version counts: an update of the program can bring another voice under the same name."""
+    return line.provider, line.model, line.version, line.speaker
+
+
+def speak(chunks: list[str], ctx: Any, voice_description: str = "", cache_dir: Path | None = None) -> tuple[list[Any], list[str]]:
+    """Every line by one speaker, and what a person should know of it. A service that cannot speak them all makes room for
+    the next one, which speaks them all again. Lines made before in another voice (an older model or version) are spoken
+    again. RuntimeError with every reason when nobody can."""
+    from . import generate  # noqa: PLC0415
+
+    told: list[str] = []
+    who = generate.speakers(ctx)
+    for service in who:
+        lines: list[Any] = []
+
+        def say(chunk: str, fresh: bool = False, service: str = service):  # noqa: ANN202
+            got = generate.voice(
+                chunk, voice_description=voice_description, ctx=ctx, cache_dir=cache_dir, provider=service, fresh=fresh
+            )
+            if got.path is None:
+                before = ", and what was made before is in another voice" if fresh else ""
+                told.append(f"{service} could not speak {chunk!r}{before} ({'; '.join(got.notices)})")
+            return got if got.path else None
+
+        for chunk in chunks:
+            if (line := say(chunk)) is None:
+                break
+            lines.append(line)
+        if len(lines) < len(chunks):
+            continue
+        for _ in range(2):  # the second time when nothing was new, and speaking one again showed that the voice changed
+            voice = _voice_of(next((line for line in reversed(lines) if not line.cached), lines[-1]))
+            other = [i for i, line in enumerate(lines) if _voice_of(line) != voice]
+            for i in other:
+                if (line := say(chunks[i], fresh=True)) is None:
+                    break
+                lines[i] = line
+            else:
+                continue
+            break
+        else:
+            if len({_voice_of(line) for line in lines}) == 1:
+                return lines, [f"{service} speaks every line: {why}" for why in told]
+            told.append(f"{service} spoke with more than one voice")
+    if not who:
+        raise RuntimeError(f"no voice provider could speak {chunks[0]!r}: none is set up")
+    raise RuntimeError("no voice provider could speak the whole script with one voice: " + "; ".join(told))
+
+
 def build(
     recording: Path,
     script: str,
@@ -168,7 +218,6 @@ def build(
     """Speak the script, place it on the recording and write the narrated take folder ``out`` (see the module doc).
 
     Raises ValueError for a bad script and RuntimeError (with every provider notice) when a line cannot be spoken."""
-    from . import generate  # noqa: PLC0415
     from .media import fps_of, probe, video_stream  # noqa: PLC0415
     from .source_tags import DROP  # noqa: PLC0415
 
@@ -180,13 +229,13 @@ def build(
     fps = fps_of(vs)
     frames = int(vs.get("nb_frames") or 0) or round(float(info["format"]["duration"]) * fps)
     recording_s = frames / fps
+    made, notices = speak([c for s in sections for c in s.chunks], ctx, voice_description, cache_dir)
+    lines = iter(made)
     spoken: list[list[dict[str, Any]]] = []
     for s in sections:
         chunk_records = []
         for chunk in s.chunks:
-            res = generate.voice(chunk, voice_description=voice_description, ctx=ctx, cache_dir=cache_dir)
-            if res.path is None:
-                raise RuntimeError(f"no voice provider could speak {chunk!r}: " + "; ".join(res.notices))
+            res = next(lines)
             y, sr = sf.read(str(res.path), dtype="float32", always_2d=True)
             y = y.mean(1)
             if sr != SR:
@@ -236,6 +285,7 @@ def build(
         "sections": [{"cue_s": s.cue_s, "text": s.text, "shift_s": sh} for s, sh in zip(sections, plan["shift_s"], strict=True)],
         "lines": records,
         "holds": plan["holds"],
+        **({"notices": notices} if notices else {}),
     }
     (out / "voiceover.json").write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
     return doc

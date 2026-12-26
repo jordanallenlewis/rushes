@@ -689,6 +689,8 @@ def generated_bed(ctx: Ctx, A: dict, rep: dict) -> Path | None:
             log(f"audio: generated music bed: {note}")
         if res.path is None:
             break
+        if best is not None and res.path == best[1].path:  # nothing new: one made before stands in again
+            break
         y = voice_chain._load_stereo(res.path, soundrun.SR)
         q = bedfit.quiet(y, soundrun.SR, generated=True)
         gone = len(y) / soundrun.SR if q is None else sum(b - a for a, b in q.holes)

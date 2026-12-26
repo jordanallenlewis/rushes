@@ -62,6 +62,11 @@ The folder holds:
 Install `rushes[align]` and run `rushes models fetch --core` for word times measured in the audio. Without them each word's time is only
 estimated from its line, so captions and pictures can miss their word by a few tenths of a second; the run says so once.
 
-Each line is cached by text, voice and provider settings, so changing one section only speaks that section again. A
-line no provider can speak stops the command with every provider's notice; no narration is written with a line
-missing. The recording's own sound is not used.
+A narration has one speaker. When a voice service breaks on a line, the next one in `generate.preference` speaks the whole
+script, and the command says so (`notices` in `voiceover.json`). When none can speak all of it, the command stops with every
+provider's reason; no narration is written with a line missing or in another voice.
+
+Each line is cached by text, voice, command and provider settings, so changing one section only speaks that section again.
+When the service has another model or version since, the older lines are spoken again too. A voice
+that a program reads from a file of its own is out of sight for Rushes: name it in the `command`, so that a change of it
+speaks every line again. The recording's own sound is not used.

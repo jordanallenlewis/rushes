@@ -706,7 +706,7 @@ def _provider_plate(
 ) -> Any:
     if topic not in cache:
         log(f"INFO: thumbnails: plate prompt: {topic}")
-        cache[topic] = generate_image(topic, size, ctx=ctx, seed=0, cache_dir=work / "generated-provider")
+        cache[topic] = generate_image(topic, size, ctx=ctx, seed=0, cache_dir=work / "generated-provider", cleared=True)
     return cache[topic]
 
 

@@ -82,7 +82,9 @@ provider, or with `generate.enabled = false`, the insert is left out with a warn
 deterministic `none` provider. What a service made is never lost because the service went away: when it cannot be
 reached, or its address is not set today, Rushes uses the picture, clip, music or sound it made for the same prompt
 before, and says so. If only one of another size, length or model is there, it stands in, the report names it, and the
-final check fails when the service was there and broke. A pin such as `local:diffusers`, a manifest-defined `cli:<name>`, or
+final check fails when the service was there and broke. A voice line is the exception: one spoken in another voice never
+stands in. What a rule forbids (privacy, `generate.max_per_run`, a known face) is told on every run and never fails the
+check. A pin such as `local:diffusers`, a manifest-defined `cli:<name>`, or
 `api:openai-compatible` tries that provider and then the deterministic fallback. Provider failures become notices and
 never fail a run. The fallback is a
 seedable gradient/noise plate using profile accent colours, so image capability always returns a usable local asset.

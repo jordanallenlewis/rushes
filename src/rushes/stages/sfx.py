@@ -407,8 +407,11 @@ def _generated(ctx: Ctx, placed: list[dict], sounds: dict, sr: int, words: list[
     (``sound.sfx_source``), sized to the pause around its event; updates ``placed`` and ``sounds`` in place and returns
     the generated assets' provenance records by asset key. No provider: nothing changes."""
     source = str(ctx.p("sound.sfx_source", "auto") or "auto")
-    makers = generate.sound_providers(source, generate.profile_settings(ctx))
-    if not any(p.available() for p in makers) and not any((ctx.work / "generate" / "sfx").glob("*/*.wav.json")):
+    settings = generate.profile_settings(ctx)
+    makers = generate.sound_providers(source, settings)
+    if not any(generate.available(p.id, settings) for p in makers) and not any(
+        (ctx.work / "generate" / "sfx").glob("*/*.wav.json")
+    ):
         return {}
     character = str(ctx.p("sound.sfx_character", "neutral") or "neutral")
     made: dict[str, dict] = {}
@@ -426,7 +429,11 @@ def _generated(ctx: Ctx, placed: list[dict], sounds: dict, sr: int, words: list[
             log(f"sfx: {notice}")
         if res.path is None or res.record is None:
             e["generation_failure"] = "; ".join(res.notices) or "no sound returned"
+            if res.refused:
+                e["generation_refused"] = True
             continue
+        if res.passed_over:  # the one asked first did not make it, another one did
+            e |= {"generation_failure": res.passed_over, **({"generation_refused": True} if res.refused else {})}
         key = f"{aid}@{res.record['cache_key'][:12]}"
         y = sf.read(str(res.path), dtype="float32", always_2d=True)[0]
         if not np.all(np.isfinite(y)) or not np.any(y):

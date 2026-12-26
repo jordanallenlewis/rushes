@@ -92,6 +92,9 @@ def machine(cfg: Cfg, section: Callable[[str], dict] | None = None) -> Ready:
         "the chosen encoder": (True, "rushes doctor shows which encoders work"),
     }
 
+    if (own := sound_maker(cfg)) not in ("", EARSHOT):
+        reason = next((p.get("reason") for p in generators.values() if p["id"] == own), None)
+        ready[own] = (own in there, reason or f'check generate.providers."{own}" (docs/generate.md)')
     if cfg("audio.chain", "voice") == "simple":
         ready["ffmpeg-normalize"] = (find_normalizer() is not None, INSTALL)
     return ready
@@ -188,8 +191,30 @@ def _graphics(outdir: Path, cfg: Cfg, ready: Ready) -> dict:
     ) | {"version": version}
 
 
+EARSHOT = "earshot"
+
+
+def sound_maker(cfg: Cfg) -> str:
+    """Who makes the sound effects first in this edit: the service ``sound.sfx_source`` names, else the first one listed in
+    ``generate.preference`` that makes sounds, else earshot or a better one on this computer. "" for the built-in sounds."""
+    source = str(cfg("sound.sfx_source", "auto") or "auto")
+    if source in ("pack", "none"):
+        return ""
+    if source in (EARSHOT, f"local:{EARSHOT}"):
+        return EARSHOT
+    from . import generate  # noqa: PLC0415
+
+    listed = cfg("generate.preference", None) or []
+    listed = [listed] if isinstance(listed, str) else [str(one) for one in listed]
+    makers = generate.sound_providers(source, {"preference": listed})
+    first = next(
+        (m.id for m in makers if source != "auto" or m.id in listed or m.available()), EARSHOT if source == "auto" else ""
+    )
+    return EARSHOT if first == f"local:{EARSHOT}" else first
+
+
 def _sfx(outdir: Path, cfg: Cfg, ready: Ready) -> dict:
-    job, best = "sound effects", "earshot"
+    job, best = "sound effects", sound_maker(cfg) or EARSHOT
     doc = _load(outdir, "work/sfx.json")
     events = doc.get("events") or []
     if str(cfg("sound.sfx", "off") or "off") in ("off", "none", "False"):
@@ -197,20 +222,24 @@ def _sfx(outdir: Path, cfg: Cfg, ready: Ready) -> dict:
     family = str(cfg("sound.sfx_family", "off") or "off")
     if family != "off" and not events:
         return _row(job, best, None, "idle", doc.get("reason") or "no picture event to sound")
-    earshot = {"earshot", "local:earshot"}
+    mine = {best, "local:earshot"} if best == EARSHOT else {best}
     skipped = doc.get("skipped") or []
-    failures = [e["generation_failure"] for e in events + skipped if e.get("generation_failure")]
+    missed = [e for e in events + skipped if e.get("generation_failure")]
+    failures = [e["generation_failure"] for e in missed if not e.get("generation_refused")]
+    refusals = [e["generation_failure"] for e in missed if e.get("generation_refused")]
     for e in skipped:
         if (
             e.get("asset")
             and not e.get("generation_failure")
-            and not ((e.get("generated") or {}).get("provider") in earshot and e.get("reason"))
+            and not ((e.get("generated") or {}).get("provider") in mine and e.get("reason"))
         ):
-            failures.append("no recorded earshot result and placement reason")
+            failures.append(f"no recorded {best} result and placement reason")
     if not events:
         if failures:
             return _row(job, best, None, "fallback", "; ".join(failures))
-        reasons = [e["reason"] for e in skipped if (e.get("generated") or {}).get("provider") in earshot and e.get("reason")]
+        if refusals:
+            return _row(job, best, None, "fallback", refusals[0], "see docs/generate.md") | NOT_ALLOWED
+        reasons = [e["reason"] for e in skipped if (e.get("generated") or {}).get("provider") in mine and e.get("reason")]
         return _row(job, best, None, "idle", "; ".join(reasons) or "no picture event to sound")
     mix = _load(outdir, "out/master.json").get("mix", doc.get("mix"))
     if mix is not None and (mix != "work/mix_sfx.wav" or mix != doc.get("mix")):
@@ -221,19 +250,20 @@ def _sfx(outdir: Path, cfg: Cfg, ready: Ready) -> dict:
         return _row(job, best, made, "fallback", why, 'set sound.sfx_family = "off"') | {"version": version}
     providers = {g["provider"]: g.get("version") for e in events if (g := e.get("generated")) and g.get("provider")}
     if providers:
-        good = not failures and all((e.get("generated") or {}).get("provider") in earshot for e in events)
-        return _row(
-            job,
-            best,
-            " and ".join(sorted(providers)),
-            "best" if good else "fallback",
-            "" if good else "; ".join(failures) or "earshot did not deliver every sound",
-        ) | {"version": ", ".join(str(v or "unknown") for v in providers.values())}
-    ok, how = ready[best]
-    source = cfg("sound.sfx_source", "auto")
-    if ok and source not in ("auto", "local:earshot", "earshot"):
+        good = not missed and not failures and all((e.get("generated") or {}).get("provider") in mine for e in events)
+        why = "" if good else "; ".join(dict.fromkeys(failures or refusals)) or f"{best} did not deliver every sound"
+        return _row(job, best, " and ".join(sorted(providers)), "best" if good else "fallback", why) | {
+            "version": ", ".join(str(v or "unknown") for v in providers.values()),
+            **(NOT_ALLOWED if refusals and not failures else {}),
+        }
+    ok, how = ready.get(best, (False, ""))
+    if not sound_maker(cfg):
+        source = cfg("sound.sfx_source", "auto")
         return _row(job, best, "built-in sounds", "fallback", f"sound.sfx_source = {source!r}", 'set sound.sfx_source = "auto"')
-    why = ("; ".join(failures) or "no earshot result recorded") if ok else "earshot is not installed"
+    if refusals and not failures:
+        return _row(job, best, "built-in sounds", "fallback", refusals[0], "see docs/generate.md") | NOT_ALLOWED
+    away = "is not installed" if best == EARSHOT else "is not ready"
+    why = ("; ".join(dict.fromkeys(failures)) or f"no {best} result recorded") if ok else f"{best} {away}"
     return _row(job, best, "built-in sounds", "fallback", why, "" if ok else how)
 
 
@@ -441,34 +471,75 @@ def _broll(outdir: Path, cfg: Cfg, ready: Ready) -> dict:
     job, best = "generated B-roll", _insert_maker(cfg, asked)
     if not asked:
         return _row(job, best, None, "idle", "no insert asks for a generated clip")
+    if not cfg("broll.enabled", True):
+        return _row(job, best, None, "off", "broll.enabled = false", "set broll.enabled = true")
     ingested = _load(outdir, "work/ingest.json").get("broll") or {}
     asked = [n for n in asked if not (ingested.get(n) or {}).get("file") or ingested[n].get("generated")]
     if not asked:
         return _row(job, best, None, "idle", "the take supplied the requested footage")
     ids = _load(outdir, "out/master.json").get("overlay_ids")
-    spans = _load(outdir, "work/broll.json").get("spans") or []
+    plan = _load(outdir, "work/broll.json")
+    spans = plan.get("spans") or []
     made = {s.get("insert"): s["generated"] for s in spans if s.get("generated") and (ids is None or s.get("overlay") in ids)}
     # Before placement a partial run can report what ingest produced. A master always needs a matching span.
     if not (outdir / "out/master.json").exists() and not (outdir / "work/broll.json").exists():
         made = {n: i["generated"] for n, i in ingested.items() if i.get("generated")}
-    missing = set(asked) - made.keys()
-    if not missing:
-        used = ", ".join(sorted({made[n].get("provider") or best for n in asked}))
-        if row := _stand_in(job, best, used, (made[n] for n in asked)):
-            by = _insert_maker(cfg, [n for n in asked if made[n].get("stand_in") and not made[n].get("refused")])
-            return {"ready": ready[by][0]} | row
-        versions = sorted({made[n]["version"] for n in asked if made[n].get("version")})
-        return _row(job, best, ", ".join(sorted({made[n].get("provider") or best for n in asked})), "best") | {
-            "version": ", ".join(versions) or None
-        }
-    if off := _generation_off(cfg):
+    if _of_the_board(plan, cfg("broll.inserts", {}) or {}):
+        return _row(job, best, None, "idle", "the approved storyboard shows other pictures")
+    left_out = {
+        n: why for n in asked if n not in made and (ingested.get(n) or {}).get("generated") and (why := _left_out(plan, n))
+    }
+    missing = set(asked) - made.keys() - left_out.keys()
+    shown = [n for n in asked if n in made]
+    used = ", ".join(sorted({made[n].get("provider") or best for n in shown}))
+    old = _stand_in(job, best, used, (made[n] for n in shown))
+    if old:
+        by = _insert_maker(cfg, [n for n in shown if made[n].get("stand_in") and not made[n].get("refused")])
+        old = {"ready": ready[by][0]} | old
+    if missing and (off := _generation_off(cfg)):
         return _row(job, best, None, "off", off, GENERATION_ON)
     not_made = _load(outdir, "work/ingest.json").get("broll_not_made") or {}
-    if missing <= not_made.keys():
+    if lost := {n for n in missing if (ingested.get(n) or {}).get("generated")}:  # the service did its part
+        why = f"{len(lost)} generated insert(s) did not reach the master"
+        return _row(job, best, None, "fallback", why, "re-run broll and render") | {"ready": True}
+    if broke := missing - not_made.keys():
+        why = f"{len(broke)} requested generated insert(s) did not reach the master"
+        ok, how = ready[_insert_maker(cfg, broke)]
+        return _row(job, best, None, "fallback", why, AGAIN if ok else how) | {"ready": ok}
+    if missing and not (old and old["ready"]):
         return _row(job, best, None, "fallback", str(not_made[min(missing)]), "see docs/generate.md") | NOT_ALLOWED
-    why = f"{len(missing)} requested generated insert(s) did not reach the master"
-    ok, how = ready[_insert_maker(cfg, missing)]
-    return _row(job, best, None, "fallback", why, AGAIN if ok else how) | {"ready": ok}
+    if old:
+        return old
+    versions = ", ".join(sorted({made[n]["version"] for n in shown if made[n].get("version")})) or None
+    if by_rule := {n: why for n, why in left_out.items() if HIDDEN not in why}:
+        why = "; ".join(f"{n} was made and left out: {why}" for n, why in sorted(by_rule.items()))
+        fix = "nothing is wrong with the service: change what the reason names, or take the insert out"
+        return _row(job, best, used or None, "fallback", why, fix) | {"ready": False, "version": versions}
+    if not shown:
+        return _row(job, best, None, "idle", next(iter(left_out.values())))
+    return _row(job, best, used, "best") | {"version": versions}
+
+
+HIDDEN = "vetoed in review"  # as ``rushes.broll`` writes it
+
+
+def _of_the_board(plan: dict, inserts: dict) -> bool:
+    """The extra pictures are those of the approved storyboard, so nobody asks for the inserts of the profile."""
+    by_name = set(plan.get("inserts") or {}) - set(inserts)  # its files are named in work/broll.json, and are no inserts
+    return bool(by_name) or str(plan.get("reason") or "").startswith("the approved storyboard")
+
+
+def _left_out(plan: dict, name: str) -> str:
+    """Why the edit itself does not show this insert although its clip was made (work/broll.json), "" when it says nothing."""
+    if any(s.get("insert") == name for s in plan.get("spans") or []):
+        return ""
+    whys = [str(d.get("reason") or "") for d in plan.get("dropped") or [] if d.get("insert") == name]
+    whys = [w for w in whys if w]
+    if whys:  # hidden in one place and left out by a rule in another: without the person it would be there
+        return next((w for w in whys if HIDDEN in w), whys[0])
+    if plan.get("reason"):
+        return str(plan["reason"])
+    return "its words are not in the edit" if "inserts" in plan else ""
 
 
 FACES = {"face/yunet": "YuNet", "face/mediapipe": "MediaPipe"}
@@ -560,6 +631,8 @@ def _music(outdir: Path, cfg: Cfg, ready: Ready) -> dict:
         if audio.get("music_refused"):
             return _row(job, best, None, "fallback", str(audio["music_refused"]), "see docs/generate.md") | NOT_ALLOWED
         fix = AGAIN if ready[best][0] else ""
+        if made.get("skipped"):  # the service answered: the same words get the same music again
+            fix = "ask for other music (audio.music_generate), or name a file in audio.music"
         return _row(job, best, None, "fallback", str(made.get("skipped") or "no music was made"), fix)
     if not _voice_delivered(outdir):
         return _row(
@@ -731,13 +804,12 @@ def requests(cfg: Cfg, *, after_qa: bool = True) -> list[tuple[str, str, str]]:
         jobs["skin"] = ("skin retouch", "MediaPipe")
     if cfg("graphics.enabled", False) and cfg("graphics.engine", "auto") in ("auto", "graphics/cinetic", "cinetic"):
         jobs["graphics"] = ("motion graphics", "Cinetic")
-    asks_earshot = cfg("sound.sfx_source", "auto") in ("auto", "local:earshot", "earshot")
     if (
         cfg("sound.sfx", "off") not in ("off", "none", False)
         and (cfg("sound.sfx_family", "off") or "off") == "off"
-        and asks_earshot
+        and (maker := sound_maker(cfg))
     ):
-        jobs["sfx"] = ("sound effects", "earshot")
+        jobs["sfx"] = ("sound effects", maker)
     if cfg("audio.denoise", "auto") in ("auto", "deepfilternet"):
         jobs["audio"] = ("voice clean-up", "DeepFilterNet")
     if (
@@ -851,7 +923,7 @@ def collect(
         if job in AFTER_QA and not after_qa:
             continue
         row = job(Path(outdir), cfg, have)
-        ok, how = have[row["best"]]
+        ok, how = have.get(row["best"], (False, ""))
         if row["status"] == "fallback" and not row["fix"]:
             row["fix"] = how
         if row["status"] == "fallback" and row["used"] and (row["job"], row["best"]) not in wanted:

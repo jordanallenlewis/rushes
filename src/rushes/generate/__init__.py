@@ -60,6 +60,7 @@ class GenResult:
     version: str | None = None
     refused: str = ""  # why this edit may not have it made (a rule, never a tool that failed)
     stand_in: str = ""  # why this is one made before for another size, length or model, and not what was asked for
+    speaker: str = ""  # of a voice: whose it is, as far as the settings say (`_speaker`)
 
     @property
     def stands_in(self) -> dict[str, Any]:
@@ -447,6 +448,12 @@ def installed(provider_id: str, settings: dict[str, Any]) -> bool:
     return provider is not None and bool(provider.installed(_provider_settings(settings, provider)))
 
 
+def available(provider_id: str, settings: dict[str, Any]) -> bool:
+    """`Provider.available` with the provider's own settings of a ``generate`` section."""
+    provider, settings = get(provider_id), _nested_provider_settings(settings or {})
+    return provider is not None and bool(provider.available(_provider_settings(settings, provider)))
+
+
 def makers(capability: Capability, settings: dict[str, Any] | None = None) -> list[str]:
     """The services on this computer that the ``generate`` section allows for ``capability`` and that draw what they are
     asked for. Nothing where generation is off, the provider is "none", or the one that is named is not here."""
@@ -483,10 +490,11 @@ def _made_before(
                 same = sum(data.get(k, v) == v for k, v in like.items())  # an older record does not know its settings
                 if exact and (same < len(like) or data.get("fitted")):  # a fitted one is not what was asked for
                     continue
-                rows.append((same, file.stat().st_mtime_ns, str(file), data | {"file": file}))
+                first = not data.get("fitted")  # cut from the original, never from what was cut for another size
+                rows.append((same, first, file.stat().st_mtime_ns, str(file), data | {"file": file}))
         except (OSError, ValueError, AttributeError):
             continue
-    return [row[3] for row in sorted(rows, key=lambda row: row[:3], reverse=True)]
+    return [row[4] for row in sorted(rows, key=lambda row: row[:4], reverse=True)]
 
 
 def _reused(provider: Provider) -> str:
@@ -500,6 +508,13 @@ def _stand_in(hit: GenResult, provider: Provider) -> GenResult:
 
 def _why(error: BaseException) -> str:
     return importlib.import_module("rushes.crashed").why(error)  # words, not part of what a stage makes
+
+
+def _may_be_sent(provider: Provider, ctx: Any, text: str) -> None:
+    from ..disclosure import refusal  # noqa: PLC0415
+
+    if reason := refusal("image service", ctx, text=text):
+        raise Refused(f"nothing may be sent to {provider.id}: {reason}")
 
 
 def image_ready(ctx: Any = None, *, local_only: bool = False, prompted: bool = False) -> tuple[str | None, list[str]]:
@@ -536,12 +551,15 @@ def image(
     known_names: Iterable[str] = (),
     local_only: bool = False,
     prompted: bool = False,
+    cleared: bool = False,
 ) -> GenResult:
     """Generate an image, trying configured providers in order and always ending at the deterministic plate.
 
     ``local_only``: try only local providers (servers must be on loopback), even when ``generate.enabled`` is false.
     ``generate.provider = "none"`` still turns generation off.
-    ``prompted``: skip providers that do not draw what the prompt describes (a shader backdrop)."""
+    ``prompted``: skip providers that do not draw what the prompt describes (a shader backdrop).
+    ``cleared``: the prompt holds words of the take, so a program with a vendor of its own gets it only when they may leave
+    this computer (`rushes.disclosure`). A service with an address checks that itself."""
     known_names = tuple(known_names)
     try:
         width, height = int(size[0]), int(size[1])
@@ -589,6 +607,8 @@ def image(
         digest = _key(provider, safe_prompt, negative, (width, height), seed, refs_for_provider, attempt_settings)
         output = root / provider.id.replace(":", "-") / f"{digest}.png"
         if hit := _cached(output, safe_prompt, seed, notices, ctx):
+            if provider.kind == ProviderKind.NONE and not failed:  # a kept plate does not know why it is one this time
+                hit.refused = refused
             return hit
 
         asked_settings = _asked_settings(attempt_settings)
@@ -642,6 +662,8 @@ def image(
             Capability.IMAGE, safe_prompt, (width, height), output, negative, seed, refs_for_provider, attempt_settings
         )
         try:
+            if cleared and provider.kind == ProviderKind.CLI:
+                _may_be_sent(provider, ctx, safe_prompt)
             generated: Generated = provider.generate(request)
             if not generated.path.is_file():
                 raise RuntimeError("provider returned no file")
@@ -747,7 +769,27 @@ def _cached_media(path: Path, prompt: str, seed: int | None, notices: list[str],
     except (OSError, ValueError, KeyError, RuntimeError):
         return None
     _record_decision(ctx, metadata)
-    return GenResult(path, str(metadata["provider"]), metadata.get("model"), True, notices, prompt, seed, metadata.get("version"))
+    got = GenResult(path, str(metadata["provider"]), metadata.get("model"), True, notices, prompt, seed, metadata.get("version"))
+    got.speaker = str(metadata.get("speaker") or "")
+    return got
+
+
+def _command_id(settings: dict[str, Any]) -> str:
+    """The command of a text-to-speech program, which can name the voice. A digest: it can also hold a key or a folder."""
+    said = json.dumps([settings.get("command"), settings.get("env")], default=str)
+    return hashlib.sha256(said.encode()).hexdigest()[:16]
+
+
+def _speaker(blob: dict[str, Any]) -> str:
+    """Whose voice a line is in: everything it was asked with but the words, their length and the seed."""
+    known = {k: v for k, v in blob.items() if k not in ("prompt", "duration_s", "seed")}
+    known["settings"] = {k: v for k, v in blob["settings"].items() if k not in ("timeout_s", "send_frames", "accel")}
+    return hashlib.sha256(json.dumps(known, sort_keys=True, default=str).encode()).hexdigest()[:16]
+
+
+def speakers(ctx: Any = None) -> list[str]:
+    """The services that may speak for this edit, in the order they are asked."""
+    return [p.id for p in _provider_order(_settings(ctx)) if p.supports(Capability.VOICE)]
 
 
 def _spent(ctx: Any, settings: dict[str, Any]) -> str:
@@ -770,18 +812,24 @@ def _generate_media(
     seed: int | None,
     cache_dir: Path | str | None,
     blocked_notice: str | None = None,
+    only: str = "",
+    fresh: bool = False,
 ) -> GenResult:
     """One video-clip, music or voice asset from the first provider that has the capability, else no asset.
 
     There is no deterministic fallback for these capabilities: callers treat ``path is None`` as "leave it out", so a
-    run without a reachable generator is exactly the run it would have been without asking for one."""
+    run without a reachable generator is exactly the run it would have been without asking for one.
+
+    ``only``: this provider and no other. ``fresh``: made now, whatever was made before. A voice line has no stand-in: one
+    made for another voice is another person speaking."""
     if not 0 < duration_s <= MAX_MEDIA_S:
         raise ValueError(f"{capability.value} length must be between 0 and {MAX_MEDIA_S:.0f} seconds")
     settings = _settings(ctx)
     notices: list[str] = [blocked_notice] if blocked_notice else []
     if blocked_notice:
         return GenResult(None, "none", None, False, notices, prompt, seed, refused=blocked_notice)
-    providers = _provider_order(settings)
+    providers = [p for p in _provider_order(settings) if not only or p.id == only]
+    spoken = capability is Capability.VOICE
     shared = getattr(ctx, "_shared", None)
     spent = _spent(ctx, settings)
     refused, failed = "", False
@@ -792,6 +840,7 @@ def _generate_media(
         if provider is None or not provider.supports(capability):
             continue
         attempt_settings = _provider_settings(settings, provider)
+        named = {"command": _command_id(attempt_settings)} if spoken and attempt_settings.get("command") else {}
         blob = {
             "capability": capability.value,
             "provider": provider.id,
@@ -801,29 +850,40 @@ def _generate_media(
             "duration_s": round(float(duration_s), 3),
             "options": options,
             "seed": seed,
-            "settings": _public_settings(attempt_settings),
+            "settings": _public_settings(attempt_settings) | named,
         }
+        speaker = _speaker(blob) if spoken else ""
         digest = hashlib.sha256(json.dumps(blob, sort_keys=True, separators=(",", ":"), default=str).encode()).hexdigest()
         output = root / provider.id.replace(":", "-") / f"{digest}{suffix}"
-        if hit := _cached_media(output, prompt, seed, notices, ctx):
+        if not fresh and (hit := _cached_media(output, prompt, seed, notices, ctx)):
+            hit.speaker = speaker
             return hit
 
-        asked_settings = _asked_settings(attempt_settings)
+        asked_settings = _asked_settings(attempt_settings) | named
 
         def before(  # noqa: ANN202
             exact: bool = True, chosen: Provider = provider, folder: Path = output.parent, wanted: Any = asked_settings
         ):
+            if fresh:
+                return None
+            asked: dict[str, Any] = {"capability": capability.value, "prompt": prompt}
+            if spoken:  # known to be the same voice: a record that does not say so is no proof
+                asked |= {"options": options, "asked_settings": wanted}
             like = {"requested_duration_s": round(float(duration_s), 3), "size": list(size), "options": options, "seed": seed}
             like["asked_settings"] = wanted
-            for made in _made_before(folder, suffix, {"capability": capability.value, "prompt": prompt}, like, exact):
+            for made in _made_before(folder, suffix, asked, like, exact):
                 if hit := _cached_media(made["file"], prompt, seed, [*notices, _reused(chosen)], ctx):
                     return hit if exact else _stand_in(hit, chosen)
             return None
 
-        similar.append(before)
+        if not spoken:
+            similar.append(before)
         if spent or not provider.available(attempt_settings):
             if hit := before():
                 return hit
+            if spoken and not spent:
+                reason = provider.unavailable_reason(attempt_settings)
+                notices.append(f"{provider.id} is not there" + (f": {reason}" if reason else ""))
             refused = spent or refused
             continue
         output.parent.mkdir(parents=True, exist_ok=True)
@@ -863,6 +923,7 @@ def _generate_media(
                 "cache_key": digest,
                 "asked_settings": asked_settings,
                 "asset": _relative_asset(output, root),
+                **({"speaker": speaker} if spoken else {}),
             }
             metadata_notices: list[str] = []
             try:
@@ -882,9 +943,11 @@ def _generate_media(
                 prompt,
                 seed,
                 generated.version,
+                speaker=speaker,
             )
         except Exception as e:  # noqa: BLE001 - a generator must never fail a run
-            output.unlink(missing_ok=True)
+            if not fresh:  # the one that was to be made again is still what it was
+                output.unlink(missing_ok=True)
             notices.append(f"{provider.id} failed: {_why(e)}")
             if hit := before():
                 return hit
@@ -896,7 +959,8 @@ def _generate_media(
         if hit := ask(False):
             hit.refused = "" if failed else refused
             return hit
-    notices.append(f"{spent}; nothing generated" if spent else f"no {capability.value} provider could produce it")
+    if not (only and notices):  # the one that was asked has said why
+        notices.append(f"{spent}; nothing generated" if spent else f"no {capability.value} provider could produce it")
     return GenResult(None, "none", None, False, notices, prompt, seed, refused="" if failed else refused)
 
 
@@ -970,8 +1034,13 @@ def voice(
     seed: int | None = None,
     cache_dir: Path | str | None = None,
     max_seconds: float = 60.0,
+    provider: str = "",
+    fresh: bool = False,
 ) -> GenResult:
-    """Generate a spoken line in a described synthetic voice. Rushes never sends a voice sample: no cloning."""
+    """Generate a spoken line in a described synthetic voice. Rushes never sends a voice sample: no cloning.
+
+    ``provider``: this one of `speakers` and no other, so that every line of a narration has one voice. ``fresh``: spoken
+    now, although the line was made before."""
     text = " ".join(str(text).split())
     if not text:
         raise ValueError("voice text must not be empty")
@@ -985,6 +1054,8 @@ def voice(
         ctx=ctx,
         seed=seed,
         cache_dir=cache_dir,
+        only=provider,
+        fresh=fresh,
     )
 
 
@@ -999,6 +1070,8 @@ class SoundResult:
     seed: int | None
     length_s: float
     record: dict[str, Any] | None = None  # the provenance (sidecar) of a generated sound
+    refused: str = ""  # why a rule of this edit kept a service from making it, when none of them broke
+    passed_over: str = ""  # what the services asked before this one said
 
 
 SOUND_FADE_IN_S = 0.005  # a window cut into a take ramps in this long, so the cut cannot click
@@ -1102,6 +1175,7 @@ def sound(
         raise ValueError("a sound effect needs a positive length")
     settings = _settings(ctx)
     notices: list[str] = []
+    refused, failed = "", False
     root = _cache_root(ctx, cache_dir) / "sfx"
     for chosen in sound_providers(provider, settings):
         attempt = _provider_settings(settings, chosen) | {"character": str(character or "neutral")}
@@ -1110,7 +1184,10 @@ def sound(
         digest = _sound_key(chosen, version, prompt, seed, n, sr, attempt)
         output = root / chosen.id.replace(":", "-") / f"{digest}.wav"
         if (hit := _cached_sound(output, n, ctx)) is not None:
-            return SoundResult(output, chosen.id, hit.get("model"), True, notices, prompt, seed, n / sr, hit)
+            kept_from = "" if failed else refused
+            return SoundResult(
+                output, chosen.id, hit.get("model"), True, notices, prompt, seed, n / sr, hit, kept_from, "; ".join(notices)
+            )
 
         def before(maker: Provider = chosen, folder: Path = output.parent, manner: str = attempt["character"]):  # noqa: ANN202
             asked = {"capability": "sfx", "prompt": prompt, "sample_rate": sr, "length_s": round(n / sr, 6)}
@@ -1161,16 +1238,22 @@ def sound(
             with atomic_write(_metadata_path(output)) as temp:
                 temp.write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
             _record_decision(ctx, metadata)
+            told = notices + generated.notices
+            kept_from = "" if failed else refused
             return SoundResult(
-                output, chosen.id, generated.model, False, notices + generated.notices, prompt, seed, n / sr, metadata
+                output, chosen.id, generated.model, False, told, prompt, seed, n / sr, metadata, kept_from, "; ".join(notices)
             )
         except Exception as e:  # noqa: BLE001 - a generator must never fail a run
             notices.append(f"{chosen.id} failed: {_why(e)}")
             if made := before():
                 return made
+            if isinstance(e, Refused):
+                refused = str(e)
+            else:
+                failed = True
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
-    return SoundResult(None, "none", None, False, notices, prompt, seed, n / sr)
+    return SoundResult(None, "none", None, False, notices, prompt, seed, n / sr, refused="" if failed else refused)
 
 
 def provider_status(settings: dict[str, Any] | None = None) -> list[dict[str, Any]]:
@@ -1217,6 +1300,7 @@ __all__ = [
     "register",
     "sound",
     "sound_providers",
+    "speakers",
     "unregister",
     "video_clip",
     "voice",

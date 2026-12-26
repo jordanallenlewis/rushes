@@ -1,0 +1,1 @@
+The sound service you name or list first is now the one the report expects: it no longer fails the check for not being earshot, and it is named when it breaks. One that needs an address of its own is now asked.

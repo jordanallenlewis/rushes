@@ -362,6 +362,8 @@ def cmd_draft(args: argparse.Namespace) -> int:
 
 
 def cmd_voiceover(args: argparse.Namespace) -> int:
+    from .generate import Capability, makers, profile_settings  # noqa: PLC0415
+    from .util import log  # noqa: PLC0415
     from .voiceover import build  # noqa: PLC0415
 
     recording, script = Path(args.recording).resolve(), Path(args.script).resolve()
@@ -382,9 +384,13 @@ def cmd_voiceover(args: argparse.Namespace) -> int:
         raise RushesError(
             "engine_unavailable",
             str(e),
-            fix='configure a voice provider: [generate] enabled = true and a [generate.providers."cli:<name>"] '
+            fix="check that the voice service answers, then run the command again; spoken lines are kept"
+            if makers(Capability.VOICE, profile_settings(prof))
+            else 'configure a voice provider: [generate] enabled = true and a [generate.providers."cli:<name>"] '
             'table with capability = "voice" (docs/generate.md), listed in generate.preference',
         ) from None
+    for note in doc.get("notices", []):
+        log(f"voiceover: {note}")
     holds = sum(h["hold_s"] for h in doc["holds"])
     data = {"take": str(out), "duration_s": doc["duration_s"], "lines": len(doc["lines"]), "holds": doc["holds"]}
     _out(
@@ -392,6 +398,7 @@ def cmd_voiceover(args: argparse.Namespace) -> int:
         data,
         f"VOICEOVER: {out} ({len(doc['lines'])} lines, {doc['duration_s']:.1f} s, {len(doc['holds'])} picture holds "
         f"{holds:.1f} s); edit it with: rushes run {out}",
+        warnings=doc.get("notices"),
     )
     return 0
 

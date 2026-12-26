@@ -256,21 +256,16 @@ def make(ctx: Any, root: Path, wanted: Sequence[Need], look: Look, said: str) ->
     who, why = generate.image_ready(ctx, prompted=True)
     if who is None and not any(root.glob("*/*.png.json")):  # what was made before can still be used
         raise NoPictures(f"no service that makes pictures is ready ({'; '.join(why)[:200]})")
-    kind = generate.get(who).kind if who else None
-    local = kind == generate.ProviderKind.LOCAL
+    local = bool(who) and generate.get(who).kind == generate.ProviderKind.LOCAL
     prompts = [prompt_of(n, look, said) for n in wanted]
-    if kind == generate.ProviderKind.CLI:  # what an address of its own is asked checks itself
-        from ...disclosure import refusal  # noqa: PLC0415
-
-        if reason := refusal("image service", ctx, text="\n".join(prompts)):
-            raise NotAllowed(f"nothing may be sent to {who}: {reason}")
 
     def one(n: Need, prompt: str, style: Path | None) -> tuple[Path, Picture]:
         wrong = ""
         for again in ("", " The last try was no good: {}. Keep to every point above."):
             asked = prompt + again.format(wrong)
-            got = generate.image(asked, SIZE, ctx=ctx, refs=[style] if style else [], cache_dir=root, prompted=True)
-            if got.refused:
+            refs = [style] if style else []
+            got = generate.image(asked, SIZE, ctx=ctx, refs=refs, cache_dir=root, prompted=True, cleared=True)
+            if got.refused and not got.stand_in:  # else an older one is there, and a rule says why it is not a new one
                 raise NotAllowed(f"no picture of {n.words!r} may be made: {got.refused}")
             if got.path is None or got.provider == "none":
                 raise NoPictures(f"no picture of {n.words!r} could be made ({'; '.join(got.notices)[-200:]})")
