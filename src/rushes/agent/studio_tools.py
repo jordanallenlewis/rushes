@@ -148,7 +148,7 @@ def _styles(a: dict) -> list[str]:
     named = [a["name"]] if "name" in a and do != "list" else []
     if do == "explain":
         return [do, *(named or ["talking-head"]), *(["--keys", *a["keys"]] if a.get("keys") else [])]
-    return [do, *named, *(_options(a, "kind", "pace", "sort", "page") if do == "search" else [])]
+    return [do, *named, *(_options(a, "kind", "pace", "screen", "sort", "page") if do == "search" else [])]
 
 
 _ALL = [
@@ -350,6 +350,7 @@ _ALL = [
             },
             "kind": _pick("search: the kind of video.", *hub.KINDS),
             "pace": _pick("search: the pace.", *hub.PACES),
+            "screen": _pick("search: the shape of the picture.", *hub.SCREENS),
             "sort": _pick("search: the order.", *hub.SORTS),
             "page": {"type": "integer", "minimum": 1, "description": "search: the page of the list."},
         },
@@ -381,7 +382,8 @@ _ALL = [
                 "additionalProperties": {"type": ["string", "number", "boolean"]},
             },
             "save": _flag("text: write the settings it means."),
-            "restore": {"type": "integer", "minimum": 1, "description": "A version number from rushes_styles history."},
+            "restore": {"type": "integer", "minimum": 1, "description": "A version number from rushes_styles history. "
+                        "Refused when it would change how much the person is asked."},
         },
         _change_style,
         ("name",),

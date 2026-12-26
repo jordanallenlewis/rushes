@@ -783,8 +783,8 @@ def dated(it, monkeypatch):  # noqa: F811
     monkeypatch.setattr("rushes.serve.storyboard.speaker_over", lambda *a: True)
     real = edits.words_of
 
-    def words_of(doc, files):
-        out = real(doc, files)
+    def words_of(*given):
+        out = real(*given)
         out[A]["times"] = [[4.4, 2.0, 5.5, NOW, NOW]]
         return out
 

@@ -7,6 +7,7 @@ import * as sb from '../../src/lib/storyboard';
 
 const data = examples as unknown as {
   board: sb.BoardDoc; words: sb.Words; captions: sb.BoardAnswer['captions']; cases: { name: string; entries: Record<string, unknown>; expected: sb.Resolved }[];
+  edges: { name: string; unclean: Record<string, Partial<sb.Said>>; entries: Record<string, unknown>; expected: { note: sb.EdgeNote; text: string }[] }[];
 };
 const { board, words } = data;
 const [A, B, C, D] = board.beats.map((b) => b.id);
@@ -23,6 +24,11 @@ const play = (entries = {}) => {
 describe('proposal + edits', () => {
   it.each(data.cases)('gives what the server gives: $name', ({ entries, expected }) => {
     expect(sb.resolve(board, words, entries)).toEqual(expected);
+  });
+  it.each(data.edges)('says at once where the video cannot start or end: $name', ({ unclean, entries, expected }) => {
+    const said = Object.fromEntries(Object.entries(words).map(([id, w]) => [id, { ...w, ...unclean[id] }]));
+    const notes = sb.resolve(board, said, entries).edges ?? [];
+    expect(notes.map((note) => ({ note, text: sb.edgeText(note, said) }))).toEqual(expected);
   });
 });
 

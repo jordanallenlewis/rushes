@@ -1,6 +1,7 @@
 """The studio's routes for shared styles (#825): the same steps as the commands, behind the same guard."""
 
 import io
+import json
 import re
 import threading
 import time
@@ -11,7 +12,7 @@ import pytest
 pytest.importorskip("starlette")
 pytest.importorskip("httpx")
 
-from rushes import hub, hub_styles  # noqa: E402
+from rushes import hub, hub_styles, share  # noqa: E402
 from rushes.profile_builder import user_profiles_dir  # noqa: E402
 from rushes.serve.runs import Runs  # noqa: E402
 from tests.hub_fake import TOKEN, drip, when  # noqa: E402
@@ -66,7 +67,7 @@ def test_every_route_needs_the_token_and_the_own_page(api, fake_hub):
 
     ours = [(m, p) for m, p, _ in ENDPOINTS if p.startswith("/api/hub") or p.split("/")[-1] in ("update", "publish", "back")]
     ours.append(("POST", "/api/profiles/{profile}/remove"))
-    assert len(ours) == 27
+    assert len(ours) == 34
     for m, p in ours:
         p = p.format(handle="example", name="quick-cuts", profile="mine", id="c1")
         assert api.request(m, p, json={} if m == "POST" else None).status_code == 401, p
@@ -86,12 +87,12 @@ def test_look_get_update_remove(api, fake_hub):
     assert d["versions"][0]["version"] == 1 and d["ratings"][0]["handle"] == "sam" and d["yours"] == []
     plan = _post(api, f"{ONE}/get", {"name": "mine"})
     assert plan["done"] is False and plan["changes"] and plan["question"] and not hub_styles.mine()
-    assert _post(api, f"{ONE}/get", {"name": "mine", "yes": True})["done"] and _get(api, ONE)["yours"] == ["mine"]
+    assert _post(api, f"{ONE}/get", {"name": "mine", "seen": 1, "yes": True})["done"] and _get(api, ONE)["yours"] == ["mine"]
     fake_hub.add(f"{REF}@2", "[cut]\nmax_pause = 1.8\n")
     assert _get(api, "/api/hub/updates")["profiles"][0]["newest"] == 2
     assert _post(api, "/api/profiles/mine/update")["to"] == 2 and hub_styles.mine() == {"mine": f"{REF}@1"}
-    assert _post(api, "/api/profiles/mine/update", {"yes": True})["done"] and hub_styles.mine() == {"mine": f"{REF}@2"}
-    assert _post(api, f"{ONE}/fork", {"name": "own", "yes": True})["done"]
+    assert _post(api, "/api/profiles/mine/update", {"yes": True, "seen": 2})["done"] and hub_styles.mine() == {"mine": f"{REF}@2"}
+    assert _post(api, f"{ONE}/fork", {"name": "own", "seen": 2, "yes": True})["done"]
     assert _post(api, "/api/profiles/mine/remove", {"yes": True})["done"] and not hub_styles.mine()
     _post(api, "/api/profiles/talking-head/remove", {"yes": True}, 400)
 
@@ -155,8 +156,32 @@ ACCOUNT = [
     ("POST", "/api/hub/comments/c1/remove"),
     ("POST", f"{ONE}/report"),
     ("POST", f"{ONE}/withdraw"),
+    ("POST", f"{ONE}/describe"),
+    ("GET", "/api/hub/saved"),
+    ("POST", "/api/hub/saved"),
     ("POST", "/api/profiles/mine/publish"),
 ]
+# what another device may do as well: look around, try and get styles, on this computer
+FOR_ALL = [
+    ("GET", "/api/hub"),
+    ("GET", "/api/hub/styles"),
+    ("GET", ONE),
+    ("GET", f"{ONE}/poster.jpg"),
+    ("GET", f"{ONE}/clip.mp4"),
+    ("GET", f"{ONE}/comments"),
+    ("GET", "/api/hub/people/example"),
+    ("GET", "/api/hub/updates"),
+    ("GET", "/api/hub/looks/c1"),
+    ("GET", "/api/hub/looks/c1/video.mp4"),
+    ("POST", "/api/hub/looks/c1/stop"),
+    *(("POST", f"{ONE}/{x}") for x in ("compare", "get", "fork", "try", "look")),
+    *(("POST", f"/api/profiles/mine/{x}") for x in ("update", "back", "remove")),
+]
+
+
+def test_every_route_is_for_this_computer_only_or_for_all():
+    """A new route has to be put into one of the two lists, and the test below asks each one of the first."""
+    assert sorted({*ACCOUNT, *FOR_ALL}) == sorted(_hub_routes()) and len(ACCOUNT) + len(FOR_ALL) == len(_hub_routes())
 
 
 def test_the_account_is_for_this_computer_only(fake_hub, tmp_path):
@@ -480,11 +505,11 @@ def test_compare_with_a_profile_of_yours(api, fake_hub):
 
 
 def test_back_after_an_update_keeps_your_own_changes(api, fake_hub):
-    _post(api, f"{ONE}/get", {"name": "mine", "yes": True})
+    _post(api, f"{ONE}/get", {"name": "mine", "seen": 1, "yes": True})
     assert _get(api, "/api/hub")["back"] == {}
     _post(api, "/api/profiles/mine/back", {}, 400)
     fake_hub.add(f"{REF}@2", "[cut]\nmax_pause = 1.8\n")
-    _post(api, "/api/profiles/mine/update", {"yes": True})
+    _post(api, "/api/profiles/mine/update", {"yes": True, "seen": 2})
     f = user_profiles_dir() / "mine.toml"
     f.write_text(f.read_text() + "\n[captions]\nsize = 0.07\n")
     assert _get(api, "/api/hub")["back"] == {"mine": 1}
@@ -497,10 +522,10 @@ def test_back_after_an_update_keeps_your_own_changes(api, fake_hub):
 
 def test_no_way_back_to_a_blocked_version(api, fake_hub):
     sha = fake_hub.add(f"{REF}@1")
-    _post(api, f"{ONE}/get", {"name": "mine", "yes": True})
+    _post(api, f"{ONE}/get", {"name": "mine", "seen": 1, "yes": True})
     fake_hub.add(f"{REF}@2", "[cut]\nmax_pause = 1.8\n")
     fake_hub.blocked[sha] = "harmful"
-    _post(api, "/api/profiles/mine/update", {"yes": True})
+    _post(api, "/api/profiles/mine/update", {"yes": True, "seen": 2})
     assert _get(api, "/api/hub")["back"] == {}
     _post(api, "/api/profiles/mine/back", {}, 400)
 
@@ -556,7 +581,7 @@ def test_try_starts_a_draft_with_the_style(fake_hub, tmp_path, monkeypatch):
         runs, "start", lambda take, prof, out, argv, events: seen.append((take, prof, out, argv, events)) or View()
     )
     api = make_client(root, runs=runs)
-    d = _post(api, f"{ONE}/try", {"take": "take1"}, 202)
+    d = _post(api, f"{ONE}/try", {"take": "take1", "seen": 1}, 202)
     assert d["run_id"] == "r" and d["profile"] == "example--quick-cuts" and not list(user_profiles_dir().iterdir())
     take, prof, out, argv, events = seen[0]
     assert (
@@ -653,7 +678,7 @@ def test_every_post_comes_from_the_studios_own_page(api, fake_hub):
     fake_hub.asked.clear()
     bodies = {"/rating": {"stars": 4}, "/report": {"reason": "spam"}, "/comments": {"text": "Hello"}, "/withdraw": {"yes": True}}
     posts = [p for m, p in _hub_routes() if m == "POST"]
-    assert len(posts) == 18
+    assert len(posts) == 22
     for p in posts:
         body = next((v for k, v in bodies.items() if p.endswith(k)), {})
         assert _post(api, p, body, 403, AUTH)["code"] == "confirm", p
@@ -677,8 +702,11 @@ def test_while_the_site_is_closed_the_studio_asks_nothing(api, fake_hub, monkeyp
     monkeypatch.delenv("RUSHES_HUB_URL")
     monkeypatch.setattr(hub, "OPEN", False)
     monkeypatch.setattr(hub.socket, "create_connection", lambda *_a, **_kw: pytest.fail("a connection was opened"))
-    here = ("/api/hub", "/api/hub/signout", "/api/hub/signin/answer", "/back", "/remove")  # these need no site
+    here = ("/api/hub", "/api/hub/signout", "/api/hub/signin/answer", "/back", "/remove", "/api/hub/saved")  # these need no site
     for m, p in _hub_routes():
+        if p.startswith("/api/hub/looks/"):  # what was made on this computer already
+            assert (api.get(p, headers=AUTH) if m == "GET" else api.post(p, json={}, headers=PAGE)).status_code in (200, 404)
+            continue
         if p.endswith(here) and "/comments/" not in p and "/rating/" not in p:
             continue
         r = api.get(p, headers=AUTH) if m == "GET" else api.post(p, json={}, headers=PAGE)
@@ -730,3 +758,139 @@ def test_what_is_for_the_person_at_the_computer_is_not_done_through_a_proxy(api,
     may = api.get("/api/contract", headers=AUTH | through).json()["data"]["serve"]["capabilities"]
     assert (may["open_folder"], may["readiness"], may["updates"]) == (False, False, False)
     assert api.get("/api/contract", headers=AUTH).json()["data"]["serve"]["capabilities"]["updates"] is True
+
+
+# ---- what a page may do by being opened
+def _files(*folders):
+    return {str(p): p.read_bytes() if p.is_file() else b"" for f in folders if f.exists() for p in f.rglob("*")}
+
+
+def test_opening_a_page_stores_and_starts_nothing(fake_hub, tmp_path, monkeypatch):
+    """All that the page of a style asks for by itself, as when somebody follows a link to it: nothing is installed,
+    nothing runs, no file of the style is here afterwards, and the site is only read."""
+    root = tmp_path / "root"
+    (root / "take1").mkdir(parents=True)
+    runs = Runs(root)
+    monkeypatch.setattr(runs, "start", lambda *_a, **_kw: pytest.fail("something was started"))
+    api = make_client(root, runs=runs)
+    data = share.hub_file(f"hub:{REF}@1").parents[2]
+    before = _files(root, user_profiles_dir(), data)
+    assert _get(api, ONE)["used"] == {"videos": 0, "tried": False, "version": 0}
+    d = _post(api, f"{ONE}/compare", {"with": "talking-head"})
+    assert d["changes"] and {r["key"] for r in d["settings"]} >= {"cut.max_pause", "captions.size"}
+    _get(api, f"{ONE}/comments"), _get(api, "/api/hub/saved"), _get(api, "/api/hub")
+    assert _files(root, user_profiles_dir(), data) == before and not share.hub_file(f"hub:{REF}@1").exists()
+    assert {m for m, *_ in fake_hub.asked} == {"GET"}
+    for bad in ("..%2f..%2fetc/x", "Example/quick-cuts", "example/quick-cuts%40", "example/" + "a" * 61, "example/con"):
+        assert api.get(f"/api/hub/styles/{bad}", headers=AUTH).status_code in (400, 404), bad
+
+
+def test_only_looking_compares_as_the_installed_style_does(api, fake_hub):
+    seen = _post(api, f"{ONE}/compare", {"with": "short-vertical"})
+    hub_styles.bring(REF)
+    assert _post(api, f"{ONE}/compare", {"with": "short-vertical"}) == seen and seen["changes"]
+    fake_hub.blocked[share.sha256(fake_hub.styles[REF][1][0])] = "bad"
+    fake_hub.sequence += 1
+    assert _post(api, f"{ONE}/compare", {"with": "short-vertical"}, 400)["code"] == "blocked"
+
+
+def test_a_file_that_is_not_the_listed_one_is_not_even_looked_at(api, fake_hub):
+    fake_hub.answers[f"/hub/v1/profiles/{REF}/versions/1.toml"] = (200, b'extends = "builtin:vlog"\n', None)
+    fake_hub.with_snapshot = False
+    fake_hub.sequence += 1
+    hub_styles._peeked.clear()  # the right file, from the test before
+    assert _post(api, f"{ONE}/compare", {"with": "talking-head"}, 502)["code"] == "bad_answer"
+
+
+# ---- saved styles
+def test_saved_styles_are_here_without_the_site(api, fake_hub):
+    assert _get(api, "/api/hub/saved") == {"styles": []}
+    card = _get(api, "/api/hub/styles")["styles"][0]
+    n = len(fake_hub.asked)
+    assert _post(api, "/api/hub/saved", {"style": REF, "saved": True})["styles"] == [card]
+    assert len(fake_hub.asked) == n  # nobody is told
+    fake_hub.add("example/other@1")
+    _get(api, "/api/hub/styles/example/other")
+    two = _post(api, "/api/hub/saved", {"style": "example/other", "saved": True})["styles"]
+    assert [c["id"] for c in two] == ["example/other", REF]  # the last one first
+    assert "good_for" not in two[0] and "versions" not in two[0]
+    fake_hub.close()
+    assert [c["id"] for c in _get(api, "/api/hub/saved")["styles"]] == ["example/other", REF]
+    _post(api, "/api/hub", {"enabled": False})  # switched off, they are still the person's
+    assert _post(api, "/api/hub/saved", {"style": "example/other", "saved": False})["styles"] == [card]
+    _post(api, "/api/hub/saved", {"style": "example/never-seen", "saved": True}, 409)
+    for body in ({}, {"style": REF}, {"style": "../x", "saved": True}, {"style": REF, "saved": 1}):
+        _post(api, "/api/hub/saved", body, 400)
+
+
+def test_how_often_somebody_used_a_style(fake_hub, tmp_path):
+    root = tmp_path / "root"
+    for take, prof in (("one", "example--quick-cuts"), ("two", "mine"), ("three", "talking-head"), (".hidden", "mine")):
+        (root / take / "_rushes" / prof / "out").mkdir(parents=True)
+        (root / take / "_rushes" / prof / "out" / "master.mp4").write_bytes(b"x")
+    (root / "two" / "_rushes" / "example--quick-cuts" / "out").mkdir(parents=True)
+    api = make_client(root)
+    assert _get(api, ONE)["used"]["videos"] == 1
+    _post(api, f"{ONE}/get", {"name": "mine", "seen": 1, "yes": True})
+    assert _get(api, ONE)["used"]["videos"] == 2
+
+
+# ---- what the site takes
+def test_the_page_knows_what_the_site_takes_now(api, fake_hub):
+    assert _get(api, ONE)["takes"] == {"writing": True, "rating_kind": False, "videos": False}
+    _sign_in(api)
+    _post(api, f"{ONE.replace(REF, 'sam/calm')}/rating", {"stars": 4, "used_for": "camera"}, 400)
+    assert not [1 for m, *_ in fake_hub.asked if m == "PUT"]
+
+
+def test_the_kind_of_video_goes_with_a_rating_where_the_site_keeps_it(api, fake_hub):
+    fake_hub.add("sam/calm@1")
+    fake_hub.answers["/hub/v1"] = (200, {"hub": "test.hub", "api": 1, "writing": True, "rating_kind": True}, None)
+    row = {"id": "x1", "handle": "sam", "stars": 4, "version": 1, "aspects": {}, "good": "", "better": "", "rated_at": when()}
+    fake_hub.answers[f"/hub/v1/profiles/{REF}/ratings"] = (
+        200, {"ratings": [row | {"kind": "screen"}, row | {"id": "x2", "kind": "<b>"}, row | {"id": "x3", "kind": None}], "aspects": []}, None,
+    )  # fmt: skip
+    _sign_in(api)
+    d = _get(api, ONE)
+    assert d["takes"]["rating_kind"] and [r["kind"] for r in d["ratings"]] == ["screen", "", ""]
+    _post(api, "/api/hub/styles/sam/calm/rating", {"stars": 4, "used_for": "narrated"})
+    _post(api, "/api/hub/styles/sam/calm/rating", {"stars": 5})
+    sent = [json.loads(b) for m, _p, _h, b in fake_hub.asked if m == "PUT"]
+    assert sent[0]["kind"] == "narrated" and "kind" not in sent[1]
+    _post(api, "/api/hub/styles/sam/calm/rating", {"stars": 4, "used_for": "wedding"}, 400)
+
+
+def test_an_author_changes_what_people_read(api, fake_hub):
+    _sign_in(api)
+    fake_hub.answers[f"/hub/v1/profiles/{REF}"] = None
+    seen = []
+    fake_hub.answers[f"/hub/v1/profiles/{REF}"] = lambda h: seen.append(h.command) or h.say(200, {"id": REF})
+    video = {"title": "Five tools", "url": "https://video.example.org/watch?v=a1"}
+    _post(api, f"{ONE}/describe", {"good_for": "Cooking", "not_for": ""})
+    _post(api, f"{ONE}/describe", {"videos": [video]}, 400)  # this site keeps none
+    fake_hub.answers["/hub/v1"] = (200, {"hub": "test.hub", "api": 1, "videos": True}, None)
+    hub._takes.clear()
+    _post(api, f"{ONE}/describe", {"videos": [video, video]})  # twice is once
+    for bad in (
+        {"title": "x", "url": "http://video.example.org/a"}, {"title": "x", "url": "https://127.0.0.1/a"}, {"title": "x"}, "x",
+        {"title": "see https://example.org", "url": video["url"]}, {"title": "x", "url": "https://video.example.org/me@mail.example"},
+    ):  # fmt: skip
+        _post(api, f"{ONE}/describe", {"videos": [bad]}, 400)
+    _post(api, f"{ONE}/describe", {"videos": [video] * 7}, 400)
+    _post(api, f"{ONE}/describe", {}, 400)
+    _post(api, "/api/hub/styles/sam/calm/describe", {"good_for": "x"}, 400)
+    sent = [json.loads(b) for m, _p, _h, b in fake_hub.asked if m == "PATCH"]
+    assert sent == [{"good_for": "Cooking", "not_for": ""}, {"videos": [video]}] and seen == ["PATCH", "PATCH"]
+
+
+def test_what_somebody_saved_and_used_is_for_their_own_computer(fake_hub, tmp_path):
+    root = tmp_path / "root"
+    run = root / "one" / "_rushes" / "example--quick-cuts" / "out"
+    run.mkdir(parents=True)
+    (run / "master.mp4").write_bytes(b"x")
+    own, other = make_client(root), make_client(root, client=("192.168.1.77", 50000))
+    _post(own, "/api/hub/saved", {"style": REF, "saved": True})
+    assert _get(other, "/api/hub/saved", 403)["code"] == "not_here"
+    assert _post(other, "/api/hub/saved", {"style": REF, "saved": False}, 403)["code"] == "not_here"
+    assert _get(own, ONE)["used"]["videos"] == 1 and _get(other, ONE)["used"] == {"videos": 0, "tried": False, "version": 0}
+    assert len(_get(own, "/api/hub/saved")["styles"]) == 1
