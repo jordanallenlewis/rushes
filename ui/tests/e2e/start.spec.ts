@@ -390,7 +390,7 @@ test.describe('a recording that takes long', () => {
   test('goes on when somebody leaves and returns, shows on Home and in Tasks, and ends as one row', async ({ page }) => {
     await page.goto('');
     await choose(page, join(dir, 'big day.mp4'));
-    const bar = page.getByRole('progressbar', { name: 'big day.mp4 on its way' });
+    const bar = page.getByTestId('take-files').getByRole('progressbar', { name: 'big day.mp4 on its way' }); // Tasks shows one too while it closes
     await expect(bar).toBeVisible();
     await page.getByRole('link', { name: 'Settings', exact: true }).click();
     const tasks = page.getByRole('button', { name: 'Tasks: 1 running' });
