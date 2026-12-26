@@ -426,7 +426,7 @@ def test_stopping_sharing_closes_the_listener(share):
         socket.create_connection((host, port), timeout=2).close()
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="Windows hands no socket to a started program")
+@pytest.mark.skipif(sys.platform != "linux", reason="Windows hands no socket to a program; macOS may refuse this on a listener")
 def test_a_program_that_starts_meanwhile_does_not_keep_the_port_open(share):
     s = share()
     copy = os.dup(s.server.socket.fileno())  # what a child holds between fork and exec

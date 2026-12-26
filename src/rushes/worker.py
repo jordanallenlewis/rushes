@@ -2139,7 +2139,7 @@ class _SharedServer(ThreadingHTTPServer):
     def server_close(self) -> None:
         """Close the port for good: a program this process starts at that moment holds a copy of the socket until it runs."""
         with contextlib.suppress(OSError):  # not on every system for a listener: closing is then all there is
-            self.socket.shutdown(socket.SHUT_RDWR)
+            socket.socket.shutdown(self.socket, socket.SHUT_RDWR)  # the port itself: a listener has no encryption to end
         super().server_close()
 
     def verify_request(self, request: Any, client_address: Any) -> bool:
