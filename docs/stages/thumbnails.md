@@ -128,11 +128,12 @@ or optional OCR support also degrades without aborting the stage; the item expla
   doubt is held against the 4 seconds on each side too: a broken picture can stand still for a second, and a cross-fade
   can take five. That finds black blocks, also at the start and the end of the recording, empty rows and a grid of wrong
   blocks. Two shots of the same speaker look alike, so there a frame is also refused for how it is made: one share of both
-  pictures everywhere (a cross-fade), pieces of both (a wipe), a part that came in from the edge (a slide), a bar of one
+  pictures in many places (a cross-fade), pieces of both (a wipe), a part that came in from the edge (a slide), a bar of one
   colour across the picture, or less contrast than both sides (a white flash, a dip to black). A speaker who moves before
   a still camera makes none of these, nor does a title or a panel that stands, less light, or somebody who passes. What
   can still pass between two such shots: a cross-fade or a wipe between two moments of the same camera position while the
-  speaker moves, a slide or a bar before a plain wall, a slide of more than a second, a picture that slides off a still
+  speaker moves, any cross-fade, wipe, slide or bar when the speaker is small before a plain wall (most of both pictures
+  is the same then), a slide of more than a second, a picture that slides off a still
   one, blinds, a blurred zoom or swing, and any effect between two moving cameras. A glitch that stands still and only shifts the colours, has nothing but strips, or leaves a plain area empty, can still pass. A frame beside a cut, a moving camera, somebody who walks past, a cut to another picture and back, and a dark scene pass. A frame that a person chose is used all the same and says what is wrong with it.
 - **Looked at again when finished.** The cut-out needs the whole head in one part, with no straight cut, before it is used
   and again on the finished thumbnail (`head_whole`), and its edge must be free of a halo. If not, the next best frame

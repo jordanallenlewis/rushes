@@ -13,10 +13,10 @@ looks like a scene. Where a frame gives reason for doubt (`_doubtful`), it is he
 (`_far_fault`).
 
 Two shots of the same speaker look alike, and so does one shot in which the speaker moved: there none of this tells a
-transition from speech. What tells it is how the frame is made (`_made_of_both`): one share of both pictures in every
-place, pieces of both, a piece that comes from the other edge of a picture, a bar across, or all of it paler than both.
+transition from speech. What tells it is how the frame is made (`_made_of_both`): one share of both pictures in many
+places, pieces of both, a piece that comes from the other edge of a picture, a bar across, or all of it paler than both.
 A body that moves makes none of these. What it cannot tell: a cross-fade or a wipe between two moments of one camera
-position, where only the speaker differs and moves on meanwhile, a picture that slides off a still one, blinds, blurred
+position, where only the speaker differs and moves on meanwhile, a small speaker before a plain wall, a picture that slides off a still one, blinds, blurred
 zooms, and effects between two moving cameras.
 
 A cut is no fault: the frame looks like the pictures on its own side of it. A moving camera is none either, because then

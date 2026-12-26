@@ -339,7 +339,7 @@ def test_an_effect_between_two_shots_of_the_same_speaker_is_refused(tmp_path, ef
 
 
 @ffmpeg_only
-@pytest.mark.parametrize("seconds", [2.0, 5.0])
+@pytest.mark.parametrize("seconds", [2.0, 5.0, 12.0])
 def test_a_slow_cross_fade_between_two_shots_of_the_same_speaker_is_refused(tmp_path, seconds):
     from rushes.thumbs.clean import frame_fault
 
@@ -424,6 +424,18 @@ def test_a_graphic_that_stands_less_light_and_somebody_who_passes_are_clean(tmp_
             part[:] = np.uint8(body[:, max(0, -left) : max(0, -left) + part.shape[1]])
     path = _film(tmp_path / "stands.mp4", shot)
     assert [i for i in (40, 50, 52, 56, 62, 68, 72, 74, 85) if frame_fault(path, i / FPS)] == []
+
+
+@ffmpeg_only
+def test_a_camera_that_turns_down_on_a_speaker_is_clean(tmp_path):
+    from rushes.thumbs.clean import frame_fault
+
+    with Image.open(ROOT / "docs" / "assets" / "thumbs-target" / "nasa-finding-out" / "subject.jpg") as image:
+        tall = np.asarray(image.convert("RGB").resize((W, round(W * image.height / image.width))), np.int16)
+    rng, room = np.random.default_rng(6), len(tall) - H
+    frames = [tall[round(room * i / 99) :][:H] + rng.normal(0, 2.5, (H, W, 3)) for i in range(100)]
+    path = _film(tmp_path / "turns.mp4", [np.clip(frame, 0, 255).astype(np.uint8) for frame in frames])
+    assert [t for t in np.linspace(1.0, 3.0, 11) if frame_fault(path, float(t))] == []
 
 
 def _head(cut: str = "") -> tuple[np.ndarray, list[float]]:
