@@ -518,7 +518,7 @@ def _rows(fd: int) -> list[dict]:
 
 def _parsed(text: bytes) -> list[dict]:
     try:
-        rows = json.loads(text or b"[]")
+        rows, _ = json.JSONDecoder().raw_decode(text.decode() or "[]")  # an old tail may follow: `_write` was cut off there
     except (ValueError, RecursionError):  # damaged: nobody knows any more what was due
         return []
     return [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
@@ -706,6 +706,7 @@ class Asking:
             if over and seen.stamp == last.stamp:
                 return seen.stamp
             if over and began < end:  # a slow server gets its second look all the same
+                time.sleep(0.01)
                 continue
             unknown = seen.stamp is None and seen.open is None  # it never shows it
             if unknown or time.monotonic() >= end:  # our question changed nothing (it was refused), or another one is still open

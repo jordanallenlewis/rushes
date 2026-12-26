@@ -961,6 +961,15 @@ def test_of_two_that_end_at_once_the_last_one_notes_what_the_server_shows(server
     assert quiet_runs.records[-1]["released"]
 
 
+def test_a_note_that_was_cut_off_before_its_old_tail_went_is_read(server):
+    fake = server("vllm", loaded=False)
+    _due(fake, {"how": "vllm"})
+    with open(llm_release._file(fake.url, ".lock"), "ab") as f:
+        f.write(b'mp": "old"}]')
+    llm_release.rouse({}, fake.url)
+    assert fake.loaded
+
+
 def test_who_reads_without_the_lock_finds_whole_notes(server):
     fake, stop, missed = server("ollama"), threading.Event(), []
     path = llm_release._file(fake.url, ".lock")
