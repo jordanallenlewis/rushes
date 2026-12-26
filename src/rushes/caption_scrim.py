@@ -20,7 +20,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .captions_place import EDGE_STRONG, Box
+from .captions_place import EDGE_STRONG, Box, together
 
 SCRIM_MODES = ("auto", "always", "off")
 SCRIM_BUSY = 0.12  # strong-edge share in the caption box above which auto draws a scrim (a speaker's band: ~0.04-0.07)
@@ -98,7 +98,7 @@ def sample_times(t0: float, t1: float, spans: Sequence[tuple[float, float]]) -> 
     """Where to look under a cue: its middle; over a B-roll span also near its start and end (a clip's graphics
     change while the cue shows)."""
     mid = (t0 + t1) / 2
-    if not any(a < t1 and t0 < b for a, b in spans):
+    if not any(together(t0, t1, a, b) for a, b in spans):
         return [round(mid, 4)]
     e = min(EDGE_S, (t1 - t0) / 4)
     return [round(t, 4) for t in (t0 + e, mid, t1 - e)]

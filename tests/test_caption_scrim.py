@@ -253,3 +253,11 @@ def test_sample_run_passes_both_gates(sample_run):
     qa = json.loads((sample_run.out / "out" / "qa.json").read_text())
     assert qa["gates"].get("caption_sentences") is True
     assert qa["gates"].get("caption_legibility", True) is True
+
+
+def test_a_caption_after_a_clip_is_not_measured_as_one_over_it():
+    # caption times are whole milliseconds: the clip that ends at 12.033333 is over at 12.033
+    from rushes.caption_scrim import sample_times
+
+    assert sample_times(12.033, 13.033, [(10.0, 12.033333)]) == [12.533]
+    assert len(sample_times(12.0, 13.0, [(10.0, 12.033333)])) == 3
