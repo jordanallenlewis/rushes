@@ -4006,6 +4006,12 @@ def _as_error(e: BaseException) -> RushesError:
         return RushesError("interrupted", "interrupted (Ctrl-C)", fix="re-run the command")
     if isinstance(e, FolderInUse):
         return RushesError("locked", e.said, fix=e.fix)
+    if isinstance(e, PermissionError) and sys.platform == "win32":  # there it mostly means that something has it open
+        return RushesError(
+            "bad_input",
+            f"Windows does not let Rushes use {e.filename}: another program has it open, or this account may not write there",
+            fix="close the programs that may have it open (a video player, an editor, a backup or sync program), then try again",
+        )
     if isinstance(e, PermissionError):
         return RushesError("bad_input", f"no permission for {e.filename}", fix="allow this user to read and write there")
     traceback.print_exception(e, file=sys.stderr)

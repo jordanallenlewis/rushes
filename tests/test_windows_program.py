@@ -102,6 +102,16 @@ def test_a_job_that_is_done_is_no_failure_when_its_files_are_in_use(tmp_path, mo
     assert refused
 
 
+def test_a_file_in_use_is_not_called_a_missing_right(monkeypatch):
+    from rushes import cli
+
+    refused = PermissionError(13, "in use", "C:/takes/one/master.mp4")
+    assert "allow this user" in cli._as_error(refused).fix
+    monkeypatch.setattr(cli.sys, "platform", "win32")
+    said = cli._as_error(refused)
+    assert "master.mp4" in said.message and "another program" in said.message and "close the programs" in said.fix
+
+
 # ------------------------------------------------------------------------------------------------- command lines
 @pytest.mark.parametrize(
     ("argv", "misread"),
