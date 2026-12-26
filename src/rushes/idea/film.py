@@ -20,7 +20,7 @@ import json
 import os
 import subprocess
 import sys
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from pathlib import Path
 from typing import Any
 
@@ -82,7 +82,7 @@ def board(take: Path, run: Path, prof: Any, tell: Callable[..., None] = lambda k
 
 
 @contextlib.contextmanager
-def _nobody_films(take: Path) -> Iterator[None]:
+def _nobody_films(take: Path) -> Generator[None]:
     """The recordings stay as they are while a video is made of them, and no video starts while they are being made."""
     lock = EditsLock(take, shared=False)
     try:

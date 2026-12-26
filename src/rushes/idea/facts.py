@@ -16,11 +16,11 @@ import re
 
 from ..phrases import is_function
 
-_ONES = {w: n for n, w in enumerate(
+_ONES: dict[str, int] = {w: n for n, w in enumerate(
     "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen "
     "nineteen".split()
 )}  # fmt: skip
-_TENS = {w: 10 * n for n, w in enumerate("twenty thirty forty fifty sixty seventy eighty ninety".split(), 2)}
+_TENS: dict[str, int] = {w: 10 * n for n, w in enumerate("twenty thirty forty fifty sixty seventy eighty ninety".split(), 2)}
 _SCALE = {"hundred": 100, "thousand": 1000, "million": 10**6, "billion": 10**9, "trillion": 10**12}
 _SMALL = (0, 1, 2, 3)  # "the two of them", "three reasons": counted, not claimed, unless a unit follows
 _LOOSE = re.compile(

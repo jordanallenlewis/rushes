@@ -17,6 +17,7 @@ import difflib
 import json
 import re
 import unicodedata
+from collections.abc import Collection
 from pathlib import Path
 from typing import Any
 
@@ -154,7 +155,7 @@ def complete(doc: dict) -> dict:
     return doc
 
 
-def _between(before: int, after: int | None, gone: set[int] = frozenset()) -> int:  # type: ignore[assignment]
+def _between(before: int, after: int | None, gone: Collection[int] = ()) -> int:
     """A number between two lines that no line ever had: the storyboard may still know what was done to an old one."""
     if after is None:
         n = max([before, *gone]) // STEP * STEP + STEP
@@ -294,7 +295,7 @@ def change(doc: dict, wanted: Any, own: Any = None, by: str = "person") -> list[
         raise _no(f"This change is not understood: {bad.message[:200]}", "see docs/how-to/idea.md")
     shape = _validator("script").schema["$defs"]["picture"]
     for c in wanted:
-        if "picture" in c and (e := next(jsonschema.Draft202012Validator(shape).iter_errors(c["picture"]), None)):
+        if "picture" in c and (e := next(iter(jsonschema.Draft202012Validator(shape).iter_errors(c["picture"])), None)):
             raise _no(f"This picture is not understood: {e.message[:200]}", "see docs/how-to/idea.md")
     new_, said = copy.deepcopy(doc), []
     places = [ln["n"] for ln in new_["lines"]]  # lines keep these places for the whole call
