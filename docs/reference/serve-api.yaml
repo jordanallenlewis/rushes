@@ -2523,7 +2523,7 @@ components:
               outdir: {type: string}
               status: {type: string, description: "done | failed | waiting | partial | none: from state.json. A step that failed in the last run counts for more than one that waits for a person"}
               waits_for: {enum: [storyboard, signoff], description: "with status waiting: what a person has to look at first"}
-              ready: {enum: [storyboard, signoff], description: "what the last run stopped for and a person has approved or signed since: the video can be made. Not there when the finished video already is the approved one"}
+              ready: {enum: [storyboard, signoff], description: "a person has approved the storyboard, or signed every part, and the video does not follow it yet: it can be made. Not there when the finished video already is the approved one"}
               interrupted: {type: boolean, description: "with status failed: the last step that did not finish was cancelled or cut short"}
               checks_failed: {type: integer, description: "with status failed: how many checks the finished video did not pass, when nothing else failed"}
               master: {type: boolean}
