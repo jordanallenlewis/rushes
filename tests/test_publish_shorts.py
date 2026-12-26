@@ -26,6 +26,7 @@ class Finished:
     def __init__(self, take):
         self.take, self.run = take, take / "_rushes" / P
         self.says = {}  # step -> what a model answers it: part of its result, and of no key
+        self.also = {}  # step -> a file it writes beside its usual ones, and what is in it
         self.stop_in = None  # the step in which the next run is stopped, its files half written
 
     def finish(self, *only, but=(), force=None, hardware=None, paths=(), given=(), **values):
@@ -60,6 +61,9 @@ class Finished:
         for rel in pipeline.REGISTRY[n].outputs:
             (self.run / rel).parent.mkdir(parents=True, exist_ok=True)
             (self.run / rel).write_text("half" if n == self.stop_in else json.dumps(said))
+        for rel, text in [self.also[n]] if n in self.also else []:
+            (self.run / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.run / rel).write_text(text)
         if n == "scan":  # it writes into the plan the cut made
             plan = self.run / "work/edl.json"
             plan.write_text("half" if n == self.stop_in else plan.read_text().rstrip() + "\n")
@@ -68,7 +72,9 @@ class Finished:
         if n == "qa":
             (self.run / "out/qa.json").write_text('{"schema": "rushes.qa/2", "pass": true, "gates": {}, "failed": []}')
         if n == "package":
-            meta = {"video": str(self.run / "out/master.mp4"), "snippet": {"title": "The film", "description": "d"}}
+            none_made = {"asked": False, "by_run": True}  # a person said: no generated media (``rushes.generated_media``)
+            snippet = {"title": "The film", "description": "d"}
+            meta = {"video": str(self.run / "out/master.mp4"), "snippet": snippet, "generated": none_made}
             (self.run / "out/meta.json").write_text(json.dumps(meta))
         if n == "shorts":
             on, items = ctx.edits().get("shorts") or (ctx.p("shorts.enabled") and ctx.p("shorts.count") > 0), []
@@ -767,6 +773,7 @@ HISTORIES = {  # edits, and runs: what they leave out and their --set
     "another edit stays": [{"cut": [3]}, (QA, []), {"thumbnail": {"text": "Other"}}],
     "another one that shows": [{"cut": [3]}, (QA, []), {"captions": [{"t": 0.0, "text": "Other"}]}],
     "two ways to make them": [((), ["shorts.fit=crop"]), {"cut": [3]}, (QA, []), {}],
+    "a setting of a step no Short needs": [{"cut": [3]}, (QA, ["cards.tilt_deg=5"]), {}],
     "a step left out": [{"cut": [3]}, (QA, ['stages.skip=["cards"]']), {}],
     "a step that every profile of the take shares": [(QA, ['transcribe.vocabulary=["X"]']), (ALL_BUT_QA, [])],
     "this video's own setting": [{"profile": {"captions.max_chars": 21}}, (QA, []), {}],
@@ -801,6 +808,17 @@ def test_a_step_made_again_with_another_result(publish, repaired, project, told,
     refused(publish("--short", "1"))
     said, files = told()
     assert said and files["out/short_1.mp4"]
+    repaired(publish("--short", "1"))
+
+
+def test_a_step_made_again_with_one_more_file(publish, repaired, project):
+    """An overlay it did not draw the first time, and then an edit that comes and goes."""
+    project.also["broll"] = ("work/overlays/broll.json", '{"schema": "rushes.overlays/1", "overlays": []}')
+    project.finish("broll")
+    refused(publish("--short", "1"))
+    project.edits(cut=[3])
+    project.finish("cut", force=False)
+    (project.take / "edits.json").unlink()
     repaired(publish("--short", "1"))
 
 

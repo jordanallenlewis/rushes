@@ -28,6 +28,7 @@ import importlib
 import json
 import os
 import shutil
+from collections.abc import Set
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -245,10 +246,10 @@ def _put_back(ctx: Ctx, st: Stage, key: str) -> bool:
 def will_stand(
     ctx: Ctx, stages: dict[str, Stage], chain: set[str], records: dict[str, dict], made: dict[str, str], asks: dict, memo: dict
 ) -> bool:
-    """Whether a run would find every result of an earlier one again (``made``: step -> key) at the steps ``chain``, in
-    place or brought back, and so make none of them. The last of them has to be in place. Nothing is written: it goes
-    from step to step as ``bring_back`` does, with the files each step would then read, and those of a result that comes
-    back are read where they are kept.
+    """Whether a run would make none of the steps ``chain`` again: the result of each is right where it is, or comes back
+    from an earlier run (``made``: step -> key). The last of them is one of that run and has to be in place. Nothing is
+    written: it goes from step to step as ``bring_back`` does, with the files each step would then read, and those of a
+    result that comes back are read where they are kept.
 
     The key of a step is its own part (``pipeline.own_key``) and what it reads. A result is found again when the own part
     is today what it was, and the files it read are there again as they were (``inputs``, by the runner's own
@@ -267,30 +268,30 @@ def will_stand(
             memo[n, was, bool(record)] = was == p.own_key(ctx, stages[n], record, asks)
         return bool(was) and memo[n, was, bool(record)]
 
-    def reads_again(n: str, inputs: dict[str, str]) -> bool:
+    def reads_again(n: str, inputs: dict[str, str], handed: Set[str] = frozenset()) -> bool:
         for rel, was in inputs.items():
             root = where.get(rel, Path(ctx.outdir))
             if rel in gone or not file(rel).is_file() or p.run_file_fp(root, rows, file(rel), n) != was:
                 return False
-        more = _reads(ctx, stages[n]) - inputs.keys() - where.keys() - gone
-        return not any(_left_over(ctx, stages, rel, rows) for rel in more)
+        if any(rel not in rows or rows[rel]["id"] != p._file_id(file(rel)) for rel in handed):
+            return False  # half written, or changed by hand
+        return not _one_more(ctx, stages, n, _reads(ctx, stages[n]) - inputs.keys() - handed - where.keys() - gone)
 
     for n in order:
         st, record, key = stages[n], p.finished_record(records.get(n)), made.get(n)
         if record and all((ctx.outdir / o).exists() for o in [*st.outputs, *(record.get("made") or [])]):
             read = _not_pins(record.get("inputs"))
             if read is not None and as_today(n, record.get("own_key"), record) and reads_again(n, read):
-                if record.get("key") != key:
-                    return False  # this one stays, and it is not the one of that run
                 continue
         man = _whole(ctx, st, key) if key and n != order[-1] else None
         read = _not_pins(man["inputs"]) if man else None
         if man is None or read is None:
             return False
         # one that writes into a file of another step is found by the key of that step (``asked_key``), not by the file
-        read = {rel: fp for rel, fp in read.items() if not _writes_into(stages, n, rel)}
+        handed = {rel for rel in read if _writes_into(stages, n, rel)}
+        read = {rel: fp for rel, fp in read.items() if rel not in handed}
         view = {} if st.share else {**man["record"], "status": "done", "key": key}  # the take's store: for today's device
-        if not as_today(n, man["record"].get("own_key"), view) or not reads_again(n, read):
+        if not as_today(n, man["record"].get("own_key"), view) or not reads_again(n, read, handed):
             return False
         for rel in [r for r, row in rows.items() if row["stage"] == n and r not in man["ids"]]:
             if p._file_id(file(rel)) == rows.pop(rel)["id"]:
@@ -343,15 +344,14 @@ def _reads(ctx: Ctx, st: Stage) -> set[str]:
     }
 
 
-def _left_over(ctx: Ctx, stages: dict[str, Stage], rel: str, rows: dict) -> bool:
-    """A file of a step that no finished result has, such as one a stopped step had just written: bringing the earlier
-    result back does not take it away, so the steps after it read it. What no step makes is in ``own_key``."""
+def _one_more(ctx: Ctx, stages: dict[str, Stage], name: str, more: set[str]) -> bool:
+    """Whether ``more``, which the step ``name`` would read and did not then, has a file of another step: an overlay that
+    a step drew when it was made again, or had just written when it was stopped. What no step makes is in ``own_key``."""
     from .sched import matches  # noqa: PLC0415
 
-    row, skip = rows.get(rel), ctx.p("stages.skip") or []
-    if row and row["id"] == _pipeline()._file_id(ctx.outdir / rel):
-        return False
-    return any(matches(g, rel) for n, s in stages.items() if n not in skip for g in s.footprint)
+    skip = ctx.p("stages.skip") or []
+    globs = [g for n, s in stages.items() if n != name and n not in skip for g in s.footprint]
+    return any(matches(g, rel) for rel in more for g in globs)
 
 
 # ------------------------------------------------------------------------------------- which decisions made which results

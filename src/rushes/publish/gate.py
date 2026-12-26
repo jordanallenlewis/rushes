@@ -108,11 +108,13 @@ class Shorts:
 
     def _judged(self, asked: Callable[[dict], bool]) -> dict[str, str] | None:
         from ..pipeline import load_state  # noqa: PLC0415
+        from ..skill_guides import one_look  # noqa: PLC0415
 
         try:
-            ctx = self._switched_on()
-            state = load_state(ctx)
-            return self._outdated(ctx, state) if asked(state) else None
+            with one_look():  # a model server that is not there is asked once
+                ctx = self._switched_on()
+                state = load_state(ctx)
+                return self._outdated(ctx, state) if asked(state) else None
         except Exception as e:  # noqa: BLE001 - run and status end as they would without this check
             why = " ".join(str(getattr(e, "message", e)).split()).rstrip(".") or type(e).__name__
             fix = getattr(e, "fix", "") or self.command
