@@ -359,7 +359,8 @@ def test_a_device_without_the_memory_for_one_model_keeps_its_other_work(tmp_path
 def test_a_worker_that_leaves_gives_its_piece_to_the_others(tmp_path, monkeypatch):
     records: dict = {}
     workers = [FakeWorker("w1", "Attic"), FakeWorker("w2", "Kitchen", dies=1), FakeWorker("w3", "Barn")]
-    pool, _ = _pool(monkeypatch, workers, dict.fromkeys(("Attic", "Kitchen", "Barn"), 0.002), records)
+    # 0.2 s a piece: with less, one of them does all nine before a busy machine lets the other one begin.
+    pool, _ = _pool(monkeypatch, workers, dict.fromkeys(("Attic", "Kitchen", "Barn"), 0.01), records)
     assert set(_run(pool, tmp_path, [20] * 9)) == {"Attic", "Barn"} and workers[1].calls == 1
     done = records["mesh"]
     assert sum(done[w]["engines"]["toy/pieces"]["pieces"] for w in ("w1", "w3")) == 9
