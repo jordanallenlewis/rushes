@@ -9,13 +9,19 @@ other side falls into shade, and every word sharpens into its final place as it 
 
 - **Which sentences.** `where = "all"`, or `"key"`: at most a third, the ones `work/salience.json` scores highest. The
   scores come from rules, and from a language model where one is set up. A sentence is shown whole or not at all.
-- **Which word is large.** Rules (`rushes.bigtype.words`): a figure, an absolute or a comparison, a negation, the end of the
-  thought, a word the speaker stretches. At most one large word in a block. Lines never break inside a name or between a
-  number and its unit. False starts and a closing "right?" are left out.
+- **Which word is large.** Rules (`rushes.bigtype.words`): a figure, an absolute or a comparison, a negation, a word set
+  against another ("not the money, the *people*"), the end of the thought, a word the speaker stretches. It is 2 to 3 times
+  as large as the rest. At most one in a block, and one in a sentence unless another figure or contrast asks for it. Lines
+  never break inside a name ("Bank of America", "Dr. Smith", "page 12") or a number ("two thirds", "one hundred and ten"),
+  and a name has one size. False starts and a closing "right?" are left out.
 - **Where.** The place is searched over every frame the block shows: clear of the cut-out (without one a quick,
-  coarse cut-out made only for this, and where its engine is not installed a head and shoulders round every face and
-  whatever moves in a still shot), clear of text the footage itself shows (a clock, a counter, a sign), and only where the shaded picture leaves enough contrast. Where all words together have no place they are tried as two blocks; where that fails the sentence stays with
+  coarse cut-out made only for this, in B-roll too, and where its engine is not installed a head and shoulders round every
+  face and whatever moves in a still shot), clear of text the footage itself shows (a clock, a counter, a sign), and only where the shaded picture leaves enough contrast. Where all words together have no place they are tried as two blocks; where that fails the sentence stays with
   the captions and `work/type.json` says why.
+- **Far-off faces and two people.** The shots of a chosen sentence are looked at again, enlarged: a small face is still
+  framed, and a second person is noticed. Between two people with a fifth of the picture between them the words stand there.
+- **The final check** looks at the finished picture. A block that covers somebody there, or cannot be read, sends its
+  sentence to the captions, and the run makes the video once more. `type.json` says what was wrong.
 - **The shade** follows the soft cut-out when `matte.enabled` is on: it starts behind the head and falls partly on the
   dark side of the person. Where the recording ends beside the words, everything goes into the dark, an outstretched arm
   too. Without a cut-out it is a long gradient that stays clear of the face. Over footage, or with several

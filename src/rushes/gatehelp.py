@@ -1087,7 +1087,7 @@ GATE_HELP: dict[str, GateHelp] = {
         "Words shown large cannot be read, or cover a face or a hand.",
         "graphics.type",
         "A spoken word set as large type has under 4.5:1 contrast on a frame, touches a face, a hand or an arm, or is too small on a phone; "
-        "info.large_type names the word and the frame.",
+        "info.large_type names the word and the frame. A run repairs it once by itself: the sentence goes to the captions.",
         "Leave that sentence to the captions (edits.json type, off = true), move it (place), or set graphics.type.dark higher.",
         rerun_from="spokentype",
     ),

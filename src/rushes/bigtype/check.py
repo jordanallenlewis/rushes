@@ -10,6 +10,8 @@ Invariants:
 - The letters of the next line are not the ground of a word. Test: tests/test_bigtype_check.py::test_the_next_line_is_not_the_ground_of_a_word
 - A face under a word fails. Test: tests/test_bigtype_check.py::test_a_face_under_a_word_is_found
 - A hand under a word fails, one beside it does not. Test: tests/test_bigtype_check.py::test_a_hand_under_a_word_is_found
+- The fade at the end of the video is no fault of its words. Test: tests/test_bigtype_check.py::test_a_word_that_goes_with_the_picture_is_judged_before
+- A person who comes under a word between two looks is looked at on that very frame. Test: tests/test_bigtype_check.py::test_every_frame_on_which_something_moves_under_a_word_is_looked_at
 - What the letters hide is looked for without them. Test: tests/test_bigtype_check.py::test_the_words_are_taken_out_of_the_picture
 """
 
@@ -26,10 +28,12 @@ from ..caption_scrim import contrast
 from . import draw as D
 
 MIN_CONTRAST = 4.5
-WIDTH = 960  # the finished picture is measured at this width
+WIDTH = 960  # the finished picture is measured at this width, or its own when it is smaller
 TOUCHED = 0.02  # a hand is under a word from this share of the word's box: a fingertip, not a stray speck
 PHONE_W = 360
-PHONE_PX = 7.0  # the smallest word's size on a phone-wide picture
+PHONE_PX = 10.0  # the smallest word's size on a phone-wide picture: capitals of 7 pixels
+LOOK_W = 640  # faces and hands are looked for at this width
+MOVED = 6.0  # of 255: the picture round a word changed by more than this since the last look, so it is looked at again
 
 
 @dataclass
@@ -44,6 +48,7 @@ class Glyphs:
     ink: np.ndarray
     ground: np.ndarray
     near: np.ndarray
+    group: str = ""
 
 
 def settled(doc: dict, fps: float) -> tuple[int, int]:
@@ -51,8 +56,9 @@ def settled(doc: dict, fps: float) -> tuple[int, int]:
     return math.ceil(0.8 * float(doc["appear_s"]) * fps), math.ceil(float(doc["leave_s"]) * fps)
 
 
-def glyphs(doc: dict, size: tuple[int, int]) -> list[Glyphs]:
-    """Every word's letters on a frame of ``size``."""
+def glyphs(doc: dict, size: tuple[int, int], lit: tuple[int, int] | None = None) -> list[Glyphs]:
+    """Every word's letters on a frame of ``size``. ``lit``: the output frames between the fade the video starts with and
+    the one it ends with, where words come and go with the whole picture."""
     fps, (w, h) = float(doc["fps"]), size
     into, out = settled(doc, fps)
     rows = []
@@ -71,8 +77,12 @@ def glyphs(doc: dict, size: tuple[int, int]) -> list[Glyphs]:
             ink = m >= 250 if (m >= 250).sum() >= 6 else m >= max(1, int(m.max()) - 30)
             letters[y0:y1, x0:x1] |= near
             f0, f1 = word["f"] + into, g["f1"] - out
+            if lit:
+                f0, f1 = max(f0, lit[0]), min(f1, lit[1])
             if f1 > f0 and ink.any():
-                rows.append(Glyphs(word["text"], f0, f1, slice(y0, y1), slice(x0, x1), ink, around & ~near, near))
+                rows.append(
+                    Glyphs(word["text"], f0, f1, slice(y0, y1), slice(x0, x1), ink, around & ~near, near, str(g.get("id", "")))
+                )
         for r in rows[block:]:  # lines stand close: a tall letter of the next one is not the ground of this word
             r.ground = r.ground & ~letters[r.y, r.x]
     return rows
@@ -84,14 +94,19 @@ def contrast_of(grey: np.ndarray, g: Glyphs) -> float:
     return contrast(float(np.median(part[g.ink])), float(np.percentile(part[g.ground], 98)))
 
 
-def lowest(frames: Iterable[tuple[int, np.ndarray]], words: Sequence[Glyphs]) -> tuple[dict | None, int]:
-    """The word and frame with the least contrast over ``frames`` (output frame, grey picture), and how many were read."""
+def lowest(
+    frames: Iterable[tuple[int, np.ndarray]], words: Sequence[Glyphs], each: dict[str, float] | None = None
+) -> tuple[dict | None, int]:
+    """The word and frame with the least contrast over ``frames`` (output frame, grey picture), and how many were read.
+    ``each`` takes the least of every block, by its id."""
     worst, n = None, 0
     for f, grey in frames:
         n += 1
         for g in words:
             if g.f0 <= f < g.f1:
                 c = contrast_of(grey, g)
+                if each is not None:
+                    each[g.group] = min(c, each.get(g.group, c))
                 if worst is None or c < worst["contrast"]:
                     worst = {"contrast": round(c, 2), "frame": f, "word": g.text}
     return worst, n
@@ -119,6 +134,40 @@ def without_words(rgb: np.ndarray, f: int, doc: dict, words: Sequence[Glyphs]) -
     return clean
 
 
+class Looks:
+    """Which frames of the finished picture faces and hands are looked for on. Every frame counts: one that shows the same
+    round the words as the last one looked at has the same answer, any other is looked at, and so is every ``step``-th."""
+
+    def __init__(self, groups: Sequence[dict], step: int):
+        self.groups, self.step = groups, step
+        self.last: np.ndarray | None = None
+        self.words: tuple = ()
+
+    def wanted(self, f: int, clean: np.ndarray) -> bool:
+        """Whether frame ``f`` (RGB, without its words) is looked at."""
+        on = [(k, j, w) for k, g in enumerate(self.groups) for j, w in enumerate(g["words"]) if w["f"] <= f < g["f1"]]
+        if not on:
+            self.last = None
+            return False
+        h, w = clean.shape[:2]
+        small = cv2.resize(clean, (w // 6, h // 6), interpolation=cv2.INTER_AREA).astype(np.float32)
+        around = np.zeros(small.shape[:2], bool)
+        for _, _, word in on:
+            x0, y0, x1, y1 = _box(word)
+            around[
+                max(0, int((y0 - 0.02) * h / 6)) : math.ceil((y1 + 0.02) * h / 6),
+                max(0, int((x0 - 0.02) * w / 6)) : math.ceil((x1 + 0.02) * w / 6),
+            ] = True
+        names = tuple(x[:2] for x in on)
+        moved = (
+            self.last is None or names != self.words or not around.any() or float(np.abs(small - self.last)[around].max()) > MOVED
+        )
+        if moved or f % self.step == 0:
+            self.last, self.words = small, names
+            return True
+        return False
+
+
 def on_hands(skin: Iterable[tuple[int, np.ndarray]], groups: Sequence[dict]) -> list[dict]:
     """The words that lie on a hand, an arm or a neck: ``skin`` holds an output frame and its mask each."""
     out = []
@@ -129,8 +178,18 @@ def on_hands(skin: Iterable[tuple[int, np.ndarray]], groups: Sequence[dict]) -> 
                 x0, y0, x1, y1 = _box(word)
                 part = mask[max(0, round(y0 * h)) : max(0, round(y1 * h)), max(0, round(x0 * w)) : max(0, round(x1 * w))]
                 if part.size and (share := float(part.mean())) >= TOUCHED:
-                    out.append({"frame": f, "word": word["text"], "share": round(share, 3)})
+                    out.append({"frame": f, "word": word["text"], "share": round(share, 3), "group": g.get("id", "")})
     return out
+
+
+def confirmed(faces: list | None, fps: float) -> list | None:
+    """The faces that show on a second look within half a second. A finder now and then takes smoke or leaves for one on a
+    single frame; a real face stays, and its skin is looked for on every frame besides."""
+    if faces is None:
+        return None
+    half = 0.5 * fps
+    near = lambda a, b: abs(a[0] - b[0]) < min(a[2], b[2]) and abs(a[1] - b[1]) < min(a[3], b[3])  # noqa: E731
+    return [(f, b) for f, b in faces if any(g != f and abs(g - f) <= half and near(b, c) for g, c in faces)]
 
 
 def covered(faces: Iterable[tuple[int, Sequence[float]]], groups: Sequence[dict]) -> list[dict]:
@@ -143,10 +202,12 @@ def covered(faces: Iterable[tuple[int, Sequence[float]]], groups: Sequence[dict]
                     continue
                 x0, y0, x1, y1 = _box(w)
                 if min(x1, b[0] + b[2]) > max(x0, b[0]) and min(y1, b[1] + b[3]) > max(y0, b[1]):
-                    out.append({"frame": f, "word": w["text"], "face": [round(float(v), 3) for v in b[:4]]})
+                    out.append(
+                        {"frame": f, "word": w["text"], "face": [round(float(v), 3) for v in b[:4]], "group": g.get("id", "")}
+                    )
     return out
 
 
-def smallest_on_a_phone(doc: dict) -> float:
+def smallest_on_a_phone(doc: dict, groups: Sequence[dict] | None = None) -> float:
     """The smallest word's font size in pixels when the video is ``PHONE_W`` wide."""
-    return min(w["size"] for g in doc["groups"] for w in g["words"]) * PHONE_W * doc["height"] / doc["width"]
+    return min(w["size"] for g in groups or doc["groups"] for w in g["words"]) * PHONE_W * doc["height"] / doc["width"]

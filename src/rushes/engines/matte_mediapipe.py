@@ -59,12 +59,19 @@ def _model(name: str) -> Path:
         raise EngineError("unavailable", f"model {mid} is not downloaded", fix=f"rushes models fetch {mid}") from e
 
 
-BARE_SKIN = 2  # the multiclass segmenter's class for hands, arms and neck (3 is the face)
+BARE_SKIN, FACE_SKIN = 2, 3  # the multiclass segmenter's classes for hands, arms and neck, and for the face
 
 
 def bare_skin(frames: Iterable[np.ndarray]) -> list[np.ndarray] | None:
     """Where RGB frames show hands, arms or a neck: a mask per frame, at most ``INFER_WIDTH`` wide. None where the
     segmenter or its model is not installed."""
+    got = skin(frames)
+    return None if got is None else [hands for hands, _ in got]
+
+
+def skin(frames: Iterable[np.ndarray], workers: int = 1) -> list[tuple[np.ndarray, np.ndarray]] | None:
+    """`bare_skin` and, beside it, where the skin of a face is: a face too small or too turned for a face finder is
+    still seen here. ``workers``: how many frames at a time."""
     if unavailable_reason():
         return None
     import mediapipe as mp  # noqa: PLC0415 - optional extra
@@ -74,14 +81,30 @@ def bare_skin(frames: Iterable[np.ndarray]) -> list[np.ndarray] | None:
     opts = vision.ImageSegmenterOptions(
         base_options=BaseOptions(**model_option(_model("multiclass"))), output_confidence_masks=True, output_category_mask=False
     )
-    out = []
-    with vision.ImageSegmenter.create_from_options(opts) as seg:
-        for rgb in frames:
+    import queue  # noqa: PLC0415
+    from concurrent.futures import ThreadPoolExecutor  # noqa: PLC0415
+    from contextlib import ExitStack  # noqa: PLC0415
+
+    with ExitStack() as stack:
+        free: queue.Queue = queue.Queue()
+        for _ in range(max(1, workers)):
+            free.put(stack.enter_context(vision.ImageSegmenter.create_from_options(opts)))
+
+        def one(rgb: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
             size = low_size((rgb.shape[1], rgb.shape[0]), INFER_WIDTH)
             small = np.asarray(Image.fromarray(rgb).resize(size, Image.BILINEAR))
-            found = seg.segment(mp.Image(image_format=mp.ImageFormat.SRGB, data=np.ascontiguousarray(small))).confidence_masks
-            out.append(np.asarray(found[BARE_SKIN].numpy_view(), np.float32).reshape(small.shape[:2]) > 0.5)
-    return out
+            seg = free.get()
+            try:
+                found = seg.segment(mp.Image(image_format=mp.ImageFormat.SRGB, data=np.ascontiguousarray(small))).confidence_masks
+                hands, face = (
+                    np.asarray(found[k].numpy_view(), np.float32).reshape(small.shape[:2]) > 0.5 for k in (BARE_SKIN, FACE_SKIN)
+                )
+            finally:
+                free.put(seg)
+            return hands, face
+
+        with ThreadPoolExecutor(max(1, workers)) as pool:
+            return list(pool.map(one, frames))
 
 
 def unavailable_reason(model: str = "multiclass") -> str:

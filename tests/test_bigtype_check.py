@@ -96,3 +96,49 @@ def test_the_next_line_is_not_the_ground_of_a_word():
     assert np.any(words[0].ground) and C.contrast_of(pic, words[0]) > 10
     pic[words[0].y, words[0].x][words[0].ground] = 240.0
     assert C.contrast_of(pic, words[0]) < 1.5
+
+
+def test_every_frame_on_which_something_moves_under_a_word_is_looked_at():
+    """A hand that crosses a word for one frame, between two of the regular looks."""
+    d = doc()
+    looks = C.Looks(d["groups"], 5)
+    seen = []
+    for f in range(70):
+        rgb = np.full((H, W, 3), 20, np.uint8)
+        if f == 43:
+            rgb[270:330, 100:160] = 60  # dim: it is in the shade
+        if f == 38:
+            rgb[:100, 600:] = 200  # something far from the words
+        if looks.wanted(f, rgb):
+            seen.append(f)
+    assert {43, 44} <= set(seen) and not {36, 37, 38, 39} & set(seen)  # it comes, it goes
+    assert set(range(10, 60, 5)) <= set(seen) and min(seen) == 10 and max(seen) < 60  # and the regular looks
+    assert 20 in seen  # a word that joins
+
+
+def test_the_least_of_every_block_is_kept():
+    d = doc()
+    d["groups"][0]["id"] = "type:0"
+    each: dict[str, float] = {}
+    worst, _ = C.lowest(frames(lambda f: np.full((H, W), 20.0)), C.glyphs(d, (W, H)), each)
+    assert set(each) == {"type:0"} and round(each["type:0"], 2) == worst["contrast"]
+
+
+def test_a_face_seen_on_one_frame_only_is_no_face():
+    """Smoke that looks like one for a frame (tests/fixtures/real/engine.mp4)."""
+    smoke, person = (0.33, 0.07, 0.26, 0.47), (0.6, 0.1, 0.2, 0.3)
+    rows = [(29, smoke), *((f, (person[0] + f / 1000, *person[1:])) for f in (10, 14, 18))]
+    assert C.confirmed(rows, 25.0) == rows[1:]
+    assert C.confirmed(None, 25.0) is None
+
+
+def test_a_word_that_goes_with_the_picture_is_judged_before():
+    """The video ends on its words and fades to black: they are as dark as everything else then."""
+
+    def fading():  # noqa: ANN202
+        for f, grey in frames(lambda _: np.full((H, W), 70.0)):
+            yield f, (grey * min(1.0, max(0.0, (54 - f) / 10))).astype(np.uint8)
+
+    whole, _ = C.lowest(fading(), C.glyphs(doc(), (W, H)))
+    lit, _ = C.lowest(fading(), C.glyphs(doc(), (W, H), (0, 45)))
+    assert whole["contrast"] < C.MIN_CONTRAST < lit["contrast"]

@@ -1471,14 +1471,24 @@ def run(ctx: Ctx, start: str | None = None, stop: str | None = None, force: bool
             if not (heal := _useful_heal(ctx, heal, ran)):
                 log("qa: no automatic repair would change this result; not rendering again")
                 return ok
-            restart = "cut" if heal.get("edges") else "audio" if heal.get("audio") else "graphics"
+            restart = (
+                "cut"
+                if heal.get("edges")
+                else "audio"
+                if heal.get("audio")
+                else "graphics"
+                if heal.get("overlays")
+                else "spokentype"
+            )
             retry_stop = max(only, key=STAGE_NAMES.index) if only else stop
-            if not heal.get("overlays") and not _repair_changes_the_edit(ctx, heal, restart):
+            if not (heal.get("overlays") or heal.get("type")) and not _repair_changes_the_edit(ctx, heal, restart):
                 log(f"qa: the repair of {', '.join(sorted(heal))} leaves the edit as it was; nothing is run again")
                 ctx.failed = "qa"
                 return False
-            if heal.get("edges") or heal.get("overlays"):
-                jsave(ctx.w("qa-heal.json"), heal)
+            if heal.get("edges") or heal.get("overlays") or heal.get("type"):
+                had = jload(ctx.w("qa-heal.json")) if ctx.w("qa-heal.json").exists() else {}
+                kept = [x for x in had.get("type") or [] if x not in (heal.get("type") or [])]  # an earlier refusal still holds
+                jsave(ctx.w("qa-heal.json"), {**heal, "type": kept + heal.get("type", [])} if kept or heal.get("type") else heal)
             log(f"qa: repairing {', '.join(sorted(heal))} once; re-running {restart} onward through {retry_stop or 'the run'}")
             ctx.events.notice(
                 "notice",
@@ -1544,7 +1554,7 @@ def _useful_heal(ctx: Ctx, heal: dict, ran: set[str]) -> dict:
     already made with (``work/qa-heal.json``) move nothing either."""
     out = {k: v for k, v in heal.items() if v and not (k == "audio" and "audio" in ran)}
     had = jload(ctx.w("qa-heal.json")) if ctx.w("qa-heal.json").exists() else {}
-    bounds = {k: out[k] for k in ("edges", "overlays") if k in out}
+    bounds = {k: out[k] for k in ("edges", "overlays", "type") if k in out}
     if bounds and all(had.get(k) == v for k, v in bounds.items()):
         out = {k: v for k, v in out.items() if k not in bounds}
     return out

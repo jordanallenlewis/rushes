@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+from types import SimpleNamespace
 
 import cv2
 import numpy as np
@@ -14,6 +15,7 @@ import pytest
 from rushes import overlays
 from rushes.artifacts import read_artifact, schema_id, write_artifact
 from rushes.bigtype import saved
+from rushes.render.camera import Seg
 from rushes.stages import spokentype as st
 from rushes.stages.captions import step_aside
 from rushes.stages.cut import timeline
@@ -395,3 +397,112 @@ def test_a_drawn_scene_has_the_picture_to_itself(run, a, b):
     assert not doc["groups"] and doc["skipped"][0]["why"] == "a drawn scene fills the frame"
     assert [o["owner"] for o in overlays.load(ctx)] == ["scenes"]
     assert saved.load(ctx) is None  # so no caption steps aside
+
+
+def person(sc, boxes):  # noqa: ANN001, ANN201
+    m = np.zeros((180, 320), np.float32)
+    for x, y, w, h in boxes:
+        m[int(y * 180) : int((y + h) * 180), int(x * 320) : int((x + w) * 320)] = 1
+    return [m] * (sc.f1 - sc.f0)
+
+
+def test_somebody_whose_face_is_not_found_is_kept_clear(run, monkeypatch):
+    """The face finder missed a small face: the person is in the way all the same (#1047)."""
+    body = (0.36, 0.2, 0.28, 0.8)
+    _, blind = run(faces=())
+    assert any(crosses(g["box"], body) for g in blind["groups"])  # where the words like to be
+    monkeypatch.setattr(st, "quick_people", lambda _ctx, _under, sc: person(sc, [body]))
+    _, doc = run(faces=())
+    assert doc["groups"] and not any(crosses(g["box"], body) for g in doc["groups"])
+
+
+def test_somebody_in_the_footage_is_kept_clear(run, monkeypatch):
+    """A person in B-roll, hands and all, not only a face."""
+    body = (0.36, 0.1, 0.28, 0.9)
+    _, plain = run(faces=())
+    assert any(crosses(g["box"], body) for g in plain["groups"])
+
+    def spans(ctx):  # noqa: ANN001, ANN202
+        return [{"clip": str(ctx.take / "cam.mp4"), "f0": 0, "f1": 120}]
+
+    def cut(_ctx, _under, sc):  # noqa: ANN001, ANN202
+        return ((sc.f0 + k, m) for k, m in enumerate(person(sc, [body])))
+
+    monkeypatch.setattr(st, "_broll", spans)
+    monkeypatch.setattr(st, "broll_faces", lambda *_: [])
+    monkeypatch.setattr(st.Under, "covered", lambda _self, _f: 1.0)
+    monkeypatch.setattr(st, "quick_footage", cut)
+    _, doc = run(faces=())
+    assert doc["groups"] and not any(crosses(g["box"], body) for g in doc["groups"])
+
+
+@pytest.mark.parametrize("size", [(640, 360), (360, 640)])
+def test_the_words_take_the_gap_between_two_people(run, monkeypatch, size):
+    """Not over one's shoulder, where there is more room (#1047)."""
+    left, right = (0.02, 0.35, 0.2, 0.65), (0.56, 0.3, 0.24, 0.7)
+    monkeypatch.setattr(st, "quick_people", lambda _ctx, _under, sc: person(sc, [left, right]))
+    _, doc = run(faces=[[0.6, 0.32, 0.12, 0.2], [0.08, 0.37, 0.1, 0.18]], size=size, source=size)
+    assert doc["groups"]
+    for g in doc["groups"]:
+        x, _, w, _ = g["box"]
+        assert 0.22 <= x and x + w <= 0.56, g["box"]
+
+
+def test_a_closer_look_finds_a_small_face_and_a_second_one(run, monkeypatch):
+    """The first look saw one small face or none: enlarged there are two, on somebody's cut-out and on more than one look."""
+    ctx, _ = run(faces=())
+    faces = [(0.2, 0.3, 0.06, 0.12), (0.7, 0.3, 0.05, 0.1), (0.45, 0.8, 0.05, 0.1)]  # the last one is on nobody
+    under = SimpleNamespace(src=(640, 360), fps=FPS, segs=[], fit=st.Fit(0, 1, 0, 1), covered=lambda _f: 0.0)
+    under.colours = lambda a, b, size: ((f, np.zeros((size[1], size[0], 3), np.uint8)) for f in range(a, b))
+    shot = st.Shot(0, 120, 0, None, 0, None)
+    monkeypatch.setattr(
+        st, "cut_frames", lambda *_: person(SimpleNamespace(f0=0, f1=4), [(0.1, 0.2, 0.25, 0.8), (0.6, 0.2, 0.25, 0.8)])
+    )
+
+    def found(_ctx, tiles):  # noqa: ANN001, ANN202
+        out = []
+        for n, _ in tiles:
+            x, y = (n % 9) % 3 / 4, (n % 9) // 3 / 4  # the window's corner
+            out += [
+                (n, (2 * (a - x), 2 * (b - y), 2 * w, 2 * h)) for a, b, w, h in faces if x <= a <= x + 0.4 and y <= b <= y + 0.4
+            ]
+        return out
+
+    monkeypatch.setattr(st, "faces_at", found)
+    said = [st.Said(0, [], 10, 60)]
+    st.look_closer(ctx, under, [shot], said)
+    assert shot.faces == 2 and shot.face == pytest.approx(faces[0], abs=0.01)
+    late = st.Shot(300, 400, 0, None, 0, None)
+    st.look_closer(ctx, under, [late], said)
+    assert late.faces == 0  # nobody speaks large there: no look
+
+
+def test_a_block_the_final_check_refused_goes_to_the_captions(run):
+    ctx, doc = run()
+    first = doc["groups"][0]
+    ctx.w("qa-heal.json").write_text(
+        json.dumps({"type": [{k: first[k] for k in ("w0", "w1", "f0", "f1", "box")} | {"fault": "hand"}]})
+    )
+    assert ctx.w("qa-heal.json") in st._inputs(ctx)
+    st.spokentype(ctx)
+    after = read_artifact(ctx.w("type.json"), "type")
+    assert not after["groups"] and after["skipped"][0]["why"] == st.REFUSED["hand"]  # the whole sentence, never half of it
+    far = {**first, "box": [0.9, 0.9, 0.05, 0.05]}  # another place was at fault: this one is tried
+    ctx.w("qa-heal.json").write_text(json.dumps({"type": [{k: far[k] for k in ("w0", "w1", "f0", "f1", "box")}]}))
+    st.spokentype(ctx)
+    assert read_artifact(ctx.w("type.json"), "type")["groups"] == doc["groups"]
+
+
+@pytest.mark.parametrize("size", [(640, 360), (360, 640)])
+def test_a_camera_move_and_a_cut_inside_the_sentence(run, monkeypatch, size):
+    """The place holds over every frame of a push-in, with a cut in the middle of it."""
+    segs = [Seg(20, 100, 1.0, 1.3, (0.5, 0.5), (0.5, 0.42))]
+    monkeypatch.setattr(st, "load_segments", lambda _ctx: segs)
+    ctx, doc = run(size=size, source=size, cuts=(1.6,))
+    assert doc["groups"]
+    fit = st.Fit.of(size, size, "crop")
+    for g in doc["groups"]:
+        for f in range(g["f0"], g["f1"]):
+            s = next(s for sc in doc["scenes"] for s in sc["shots"] if s["f0"] <= f < s["f1"])
+            face = st.P.View(*s["view"]).box(fit.box(st.moved_box(ONE[0], segs, f)))
+            assert not crosses(g["box"], face), (f, g["box"], face)

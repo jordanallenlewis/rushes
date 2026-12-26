@@ -42,6 +42,7 @@ from .board import spell
 FILE = "type.json"
 FPS = 15.0  # the light copies are looked at this often
 EDIT = "type@"  # ``beats/<id>/type@<ms of the first word in the recording>`` {type: what the hand changed}
+RULES = 2  # raised when the same storyboard gives other sizes or places: what was kept is then made anew
 KEYS = {"text", "words", "big", "lines", "size", "place", "shift", "off"}
 _LOCK = threading.Lock()
 
@@ -98,7 +99,7 @@ def placed(take: Path, run: Path, profile: Any, doc: dict, rev: str, entries: di
 def look_of(profile: Any) -> str:
     keys = ("graphics.type", "render.width", "render.height", "picture.fit", "stages.skip")
     drawings = [profile.section("scenes"), profile.get("brand_values.accent_color")] if profile.get("scenes.enabled") else None
-    return rev_of([T.settings(_ctx(profile)), *(profile.get(k) for k in keys), drawings])
+    return rev_of([RULES, T.settings(_ctx(profile)), *(profile.get(k) for k in keys), drawings])
 
 
 def _ctx(profile: Any) -> Any:
@@ -339,20 +340,22 @@ def part(
     shots = []
     for k, q in enumerate(under.pieces):
         a, b = q.src0, q.src0 + (q.f1 - q.f0) / FPS
-        there = [boxes for t, boxes in seen if a - 0.1 <= t < b + 0.1]
+        there = [boxes for t, boxes, *_ in seen if a - 0.1 <= t < b + 0.1]
+        yaw = [y[0] for t, _, *y in seen if a - 0.1 <= t < b + 0.1 and y and y[0] is not None]
         first = [x[0] for x in there if x]
         face = None
         if first and len(first) >= 0.5 * len(there):
             x, y, w, h = (float(v) for v in np.median(np.array(first), axis=0))
             face = fit.box((x, y, w, h))
-        shots.append(T.Shot(q.f0, q.f1, k, face, round(float(np.median([len(x) for x in there]))) if there else 0, None))
-    tall = size[1] > size[0]
-    T.frame_shots(shots, cfg, tall, size[0] / size[1])
+        many = round(float(np.median([len(x) for x in there]))) if there else 0
+        shots.append(T.Shot(q.f0, q.f1, k, face, many, float(np.median(yaw)) if yaw else None))  # they look into the words
     rows = [s for s in rows if not any(under.covered(f) for f in (round(s.words[0].t0 * FPS), round(s.words[-1].t1 * FPS)))]
     if not rows:
         return []
     for s in rows:
         s.f0, s.f1 = round(s.words[0].t0 * FPS), round(s.words[-1].t1 * FPS)
+    T.look_closer(ctx, under, shots, rows)
+    T.frame_shots(shots, cfg, size[1] > size[0], size[0] / size[1])
     sc = T.Scene(0, total, rows, 0, 0, shots)
     under.people = cutouts(ctx, folder, under.pieces)
     maps = look(bool(ctx.p("matte.enabled", False)), under, sc, (P.MAP_W, max(2, round(P.MAP_W * size[1] / size[0]))), seen)
@@ -431,17 +434,17 @@ def look(soft: bool, under: Sketch, sc: T.Scene, size: tuple[int, int], seen: li
             people[f], cut[f] = cv2.dilate(np.clip(m * 255, 0, 255).astype(np.uint8), T.ROUND), soft
     for s in sc.shots:
         if s.face and not all(cut[s.f0 : s.f1]):
-            guess = T.outline(s.view.box(s.face), w, h)
+            guess = T.outline(s.view.box(s.face), w, h, not all(known[s.f0 : s.f1]))
             if not all(known[s.f0 : s.f1]):
                 guess = np.maximum(guess, T.movement(grey[s.f0 : s.f1]))
             people[s.f0 : s.f1] = np.maximum(people[s.f0 : s.f1], guess[None])
     for q, s in zip(under.pieces, sc.shots):
-        for t, boxes in seen:
+        for t, boxes, *_ in seen:
             f = q.f0 + round((t - q.src0) * FPS)
             if q.f0 <= f < q.f1:
                 for b in boxes:
-                    mask = T.outline(s.view.box(under.fit.box(b)), w, h)
                     a, z = max(q.f0, f - 2), min(q.f1, f + 4)
+                    mask = T.outline(s.view.box(under.fit.box(b)), w, h, not all(known[a:z]))
                     people[a:z] = np.maximum(people[a:z], mask[None])
     stand = people.copy()
     for a, b, box in T.burned_text(under, sc.f0, sc.f1, lambda f: T._shot(sc, f)):
@@ -466,11 +469,12 @@ def cutouts(ctx: Any, folder: Path, pieces: list) -> dict[int, Path]:
     return out
 
 
-def faces(ctx: Any, folder: Path, pieces: int) -> list[tuple[float, list[list[float]]]] | None:
-    """Every face of a recording, 5 looks a second, from its light copies; kept beside them. None without a face finder."""
+def faces(ctx: Any, folder: Path, pieces: int) -> list[tuple[float, list[list[float]], float | None]] | None:
+    """Every face of a recording, 5 looks a second, from its light copies, and where the largest one looks (its yaw); kept
+    beside them. None without a face finder."""
     out = []
     for n in range(pieces):
-        note = folder / "light" / f"{n:03d}-boxes.json"
+        note = folder / "light" / f"{n:03d}-looks.json"
         rows = read._load(note)
         if rows is None:
             try:
@@ -481,9 +485,11 @@ def faces(ctx: Any, folder: Path, pieces: int) -> list[tuple[float, list[list[fl
             except Exception as e:  # noqa: BLE001 - said in the log; the words then stay with the captions
                 log(f"storyboard: no face check of the light copies ({type(e).__name__}: {str(e)[:200]})")
                 return None
-            rows = [[r["t"], [[round(float(v), 4) for v in b[:4]] for b in r["boxes"]]] for r in lines if "boxes" in r]
+            rows = [
+                [r["t"], [[round(float(v), 4) for v in b[:4]] for b in r["boxes"]], r.get("yaw")] for r in lines if "boxes" in r
+            ]
             read._store(note, rows)
-        out += [(n * read.PIECE_S + t, boxes) for t, boxes in rows]
+        out += [(n * read.PIECE_S + t, boxes, yaw) for t, boxes, yaw in rows]
     return out
 
 

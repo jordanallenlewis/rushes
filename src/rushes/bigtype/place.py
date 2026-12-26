@@ -75,7 +75,7 @@ def frame_for(face: Sequence[float], side: int, tall: bool, aspect: float, max_z
     s = min(max_zoom, max(1.0, aim / max(face[3], 1e-3)))
     if tall:
         x = min(max(0.0, 1 - 1 / s), max(0.0, cx - 0.5 / s))
-        return View(x, cy - FACE_Y_TALL / s, s)
+        return View(x, min(cy - FACE_Y_TALL / s, 1 - 1 / s), s)  # a low face has its room above: nothing black below it
     at = FACE_X if side < 0 else 1 - FACE_X
     x = cx - at / s
     top = face[1] - 0.45 * face[3]  # the hair
