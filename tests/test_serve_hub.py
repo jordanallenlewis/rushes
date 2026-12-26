@@ -15,7 +15,8 @@ pytest.importorskip("httpx")
 from rushes import hub, hub_styles, share  # noqa: E402
 from rushes.profile_builder import user_profiles_dir  # noqa: E402
 from rushes.serve.runs import Runs  # noqa: E402
-from tests.hub_fake import TOKEN, drip, when  # noqa: E402
+from rushes.serve.shared import AT_ONCE  # noqa: E402
+from tests.hub_fake import TOKEN, when  # noqa: E402
 from tests.test_serve_api import AUTH, BASE, make_client  # noqa: E402
 
 REF = "example/quick-cuts"
@@ -593,19 +594,34 @@ def test_try_starts_a_draft_with_the_style(fake_hub, tmp_path, monkeypatch):
 
 
 def test_a_slow_hub_holds_up_nothing_else(api, fake_hub, monkeypatch):
-    monkeypatch.setattr(hub._ask_once, "__kwdefaults__", {**hub._ask_once.__kwdefaults__, "total": 3.0})
-    fake_hub.answers["/hub/v1/profiles"] = drip(0.05)
+    """The studio's other pages answer while the hub still says nothing, and only a few requests wait for it at a time."""
+    monkeypatch.setattr(hub._ask_once, "__kwdefaults__", {**hub._ask_once.__kwdefaults__, "total": 60.0})
+    monkeypatch.setattr(hub, "STEP_S", 60.0)
+    asked, speaks = [], threading.Event()
+
+    def silent(h):
+        asked.append(h.path)
+        speaks.wait(60)
+        speaks.set()  # no other one waits as long again
+        h.say(503, {"error": "busy", "message": "x"})
+
+    fake_hub.answers["/hub/v1/profiles"] = silent
     with api:
         many = [threading.Thread(target=lambda: api.get("/api/hub/styles", headers=AUTH)) for _ in range(12)]
         for t in many:
             t.start()
-        time.sleep(0.3)
-        start = time.monotonic()
-        assert _get(api, "/api/profiles")
-        assert _get(api, "/api/takes")
-        assert time.monotonic() - start < 2
-        for t in many:
-            t.join(30)
+        try:
+            end = time.monotonic() + 30
+            while len(asked) < AT_ONCE and time.monotonic() < end:
+                time.sleep(0.02)
+            assert _get(api, "/api/profiles")
+            assert _get(api, "/api/takes")
+            assert not speaks.is_set() and all(t.is_alive() for t in many)
+            assert len(asked) == AT_ONCE
+        finally:
+            speaks.set()
+            for t in many:
+                t.join(30)
 
 
 def test_an_agent_session_cannot_use_them_to_write(api, fake_hub, monkeypatch):
