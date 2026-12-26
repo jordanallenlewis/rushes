@@ -22,15 +22,27 @@ access until you rotate it, so treat the printed URL as a credential.
 
 ## Start a new project
 
-The home page lists your projects (each is a folder under `--root`) with what state each one is in and the next step.
-Press **New project** (or `N`):
+Without a project the home page is a place for a video: drop one on it, or press **Choose a video**. Nothing has to be set
+up first; Rushes picks the hardware and the AI service by itself, and **Settings** and **Hardware** hold both. With
+projects, the page lists them (each is a folder under `--root`) with the state each one is in. Drop a video anywhere on
+it, or press **New project** (or `N`).
 
-1. **Name** it: Rushes makes a folder with that name under the root.
-2. **Add footage**: drop video or audio files on the page, or copy them into the folder it shows (**Copy path**). Files
-   appear as they arrive; a file still being copied shows as *copying*.
-3. **Pick a profile**, or **Make your own** by answering a few questions (it is saved for every video after this one).
-4. Check the short list of your choices: project, footage, profile and how often to ask. **Change** beside a choice
-   goes to it and back. Then **Start run**, watch the preview and review the choices that affect your video.
+The project is called after its file; click the name to change it. One page then holds everything, each with a likely
+answer already:
+
+- **What should this video be?** is free text, for example "a 30 second video for my family, keep the harbour". It goes
+  to the storyboard and stays readable there. A shape or a length named in it is chosen for you. With an AI service the
+  whole text steers the story; without one it decides which parts stay when the video has to become shorter.
+- **Shape** (wide or upright), **Length** and **Style**. They count for this video only, not for the style.
+- **More** has how often to ask, the co-pilot and the project's folder, for files you would rather copy in by hand.
+
+Press **Make storyboard**, also while the file is still on its way: it starts when the file is here. Choices are saved as
+you make them, and **Finish later** keeps the project in the list, with or without footage. You can leave the page during
+an upload; **Tasks** and the project's card show how far it is, and after a lost connection it goes on by itself.
+
+The first storyboard needs a speech model once, a download of about 460 MB for English. The page offers it beforehand;
+otherwise **Make storyboard** fetches it first and goes on by itself. Without a network, **Use my own transcript** takes
+an `.srt` or `.vtt` file instead.
 
 In a source checkout, **Try the example** adds the bundled CC0 sample take. The studio is light or dark like your
 system; pick one yourself under **Settings**, **Appearance**.

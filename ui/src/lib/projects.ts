@@ -1,5 +1,6 @@
 // Project names (#256) and deletes (#257). A project is a run folder of a take (`_rushes/<profile>`); its name is the
-// name the user gave it, else the title Rushes chose for the finished video, else the take's name (untitled).
+// name the user gave it, else the title Rushes chose for the finished video, else its recording's name, else the
+// take's name (untitled).
 import type { RunRow } from './runs';
 import type { Take, TrashEntry } from './types';
 import { fmtBytes } from './home';
@@ -8,20 +9,21 @@ export interface ProjectName {
   name: string;
   /** No title yet: the take's name stands in. */
   untitled: boolean;
-  source: 'manual' | 'title' | 'take';
+  source: 'manual' | 'title' | 'file' | 'take';
 }
 
 /** The display name of a run (an older serve sends no name: the take's name, untitled). */
-export function projectName(take: string, run?: Pick<RunRow, 'name' | 'name_source'> | null): ProjectName {
-  const name = run?.name?.trim();
-  const source = run?.name_source ?? 'take';
+export function projectName(take: string, run?: Pick<RunRow, 'name' | 'name_source'> | null, before?: Pick<Take, 'name' | 'name_source'> | null): ProjectName {
+  const said = run?.name && run.name_source !== 'take' ? run : before; // before a run it is the project's own
+  const name = said?.name?.trim();
+  const source = said?.name_source ?? 'take';
   if (!name || source === 'take') return { name: take, untitled: true, source: 'take' };
   return { name, untitled: false, source };
 }
 
 /** The name people see for a whole take: the one somebody gave a run of it or its video's title, else the take's own. */
-export function takeName(t: Pick<Take, 'take' | 'runs'>): string {
-  return projectName(t.take, (t.runs?.find((r) => r.name_source && r.name_source !== 'take') ?? t.runs?.[0]) as RunRow | undefined).name;
+export function takeName(t: Pick<Take, 'take' | 'runs' | 'name' | 'name_source'>): string {
+  return projectName(t.take, (t.runs?.find((r) => r.name_source && r.name_source !== 'take') ?? t.runs?.[0]) as RunRow | undefined, t).name;
 }
 
 /** The browser tab's title for a view. */

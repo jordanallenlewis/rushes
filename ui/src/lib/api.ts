@@ -81,11 +81,13 @@ import type {
   StyleUpdate,
   LookRead,
   LookSaved,
+  SpeechModel,
 } from './types';
 import type { Operation } from './editLog';
 import type { BoardAnswer, Making } from './storyboard';
 import type { ThreadSay } from './thread';
 import type { Imports } from './imports';
+import type { StartChoices } from './start';
 import { CHUNK, resumeUpload } from './upload';
 import type { DoctorAnswer } from './doctor';
 
@@ -211,6 +213,7 @@ export class Client {
       signoff: caps.signoff === true,
       new_take: caps.new_take === true,
       upload: caps.upload === true,
+      start: caps.start === true,
       upload_resume: caps.upload_resume === true,
       imports: caps.imports === true,
       doctor: caps.doctor === true,
@@ -551,6 +554,18 @@ export class Client {
   }
   profilePreviewState(id: string): Promise<ProfilePreview> { return this.get<ProfilePreview>(`api/profile/preview/${enc(id)}`); }
   newTake(name: string, existOk = false): Promise<NewTake> { return this.post<NewTake>('api/takes', existOk ? { name, exist_ok: true } : { name }); }
+  /** A new project called after a recording, always one of its own (capabilities.start). */
+  newProject(file: string): Promise<NewTake> { return this.post<NewTake>('api/takes', { file }); }
+  start(take: string): Promise<StartChoices> { return this.get<StartChoices>(`api/takes/${enc(take)}/start`); }
+  /** Some of the choices; the others stay as they are. */
+  saveStart(take: string, some: Partial<Omit<StartChoices, 'named'>>): Promise<StartChoices> { return this.post<StartChoices>(`api/takes/${enc(take)}/start`, some); }
+  /** Remove a project that never got a recording. */
+  discard(take: string): Promise<{ removed: boolean }> { return this.post(`api/takes/${enc(take)}/discard`); }
+  speech(profile: string, take?: string): Promise<SpeechModel> { return this.get<SpeechModel>('api/speech', { profile, take }); }
+  fetchSpeech(profile: string): Promise<SpeechModel> { return this.post<SpeechModel>('api/speech', { profile }); }
+  stopSpeech(profile: string): Promise<SpeechModel> { return this.post<SpeechModel>('api/speech', { profile, stop: true }); }
+  /** The styles with what their cards are drawn from. */
+  stylesDrawn(): Promise<ProfileRow[]> { return this.get<ProfileRow[]>('api/profiles', { facts: '1' }); }
   example(): Promise<NewTake> { return this.post<NewTake>('api/takes/example'); }
   /** Name a project; null drops the manual name (the video's title shows again). */
   rename(take: string, profile: string, name: string | null): Promise<{ name: string; source: string }> { return this.post(`api/takes/${enc(take)}/name`, { profile, name }); }

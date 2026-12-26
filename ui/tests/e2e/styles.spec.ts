@@ -264,7 +264,8 @@ test('try it on the start of the open project: at once, without touching it, the
       await expect(page.getByRole('button', { name: 'Try it on my video' })).toBeFocused();
     }
   }
-  expect(seen.filter((p) => p.startsWith('/api/takes'))).toEqual([]);
+  // trying wrote nothing; what the person took at the end is kept with the project, and is all that is
+  await expect.poll(() => seen.filter((p) => p.startsWith('/api/takes'))).toEqual(['/api/takes/sample-take/start']);
 });
 
 test('without an open project somebody chooses one; a look can be stopped, and one that fails says why', async ({ page }) => {

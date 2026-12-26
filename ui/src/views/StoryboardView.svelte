@@ -15,6 +15,8 @@
   import { undoes } from '../lib/editLog';
   import { reducedMotion } from '../lib/motion';
   import { shell } from '../lib/shell.svelte';
+  import { fmtBytes } from '../lib/home';
+  import { leftText } from '../lib/uploads.svelte';
   import { clock, edgeText, heard, nameOf, partOf, place, playBoard, promiseOf, seconds, step, TITLE_MOST, type Offer, type Part, whyAgain } from '../lib/storyboard';
 
   let { s, take, profile, readOnly = false, onbuild }: { s?: import('../lib/session.svelte').Session; take: string; profile: string; readOnly?: boolean; onbuild?: () => Promise<void> } = $props();
@@ -209,11 +211,15 @@
   }
   async function stop() { try { await b.stop(); } catch (e) { app.error(e, 'Could not stop'); } }
   const STEPS: Record<string, string> = {
-    files: 'Looking at your files', reading: 'Watching and listening to your footage', 'sketch-pictures': 'Laying out a first version', read: 'Laying out a first version',
+    'speech-model': 'Getting the speech model', files: 'Looking at your files', reading: 'Watching and listening to your footage', 'sketch-pictures': 'Laying out a first version', read: 'Laying out a first version',
     sketch: 'Finding the story and the reasons', story: 'Checking its own work', done: 'Nearly there',
   };
   const doing = $derived(STEPS[b.making?.step ?? 'files']);
-  $effect(() => { shell.doing = b.busy ? 'Making the storyboard' : null; return () => { shell.doing = null; }; });
+  const asked = $derived((typeof b.entries.brief === 'string' ? b.entries.brief : (b.answer?.brief ?? '')).trim()); // what the person said the video should be
+  let askedOpen = $state(false);
+  /** How far the speech model is, while the storyboard waits for it. */
+  const fetching = $derived(b.making?.step === 'speech-model' && b.making.waits?.total ? b.making.waits : null);
+  $effect(() => { shell.doing = b.busy ? 'Making the storyboard' : b.making?.needs === 'speech-model' ? 'Needs the speech model' : null; return () => { shell.doing = null; }; });
   const trouble = $derived(b.making?.state === 'failed' ? b.making.error : (b.answer?.problem ?? ''));
   const thumb = $derived.by(() => {
     const t = promise?.thumbnail;
@@ -274,6 +280,9 @@
     <div class="decide"><p class="approved"><Icon name="check" />{approval.by === 'profile' ? 'Approved by your profile' : approval.by === 'agent' ? 'Approved by your AI agent' : 'Approved'}{#if !readOnly}<button class="btn sm ghost" disabled={!!s?.active} onclick={takeBack}>Take it back</button>{/if}</p></div>
   {/if}
 {/snippet}
+{#snippet wish()}
+  {#if asked}<div class="asked" class:whole={askedOpen}><span class="muted">You asked for</span><p data-testid="asked">{asked}</p>{#if asked.length > 110 || asked.includes('\n')}<button class="btn sm ghost" aria-expanded={askedOpen} onclick={() => (askedOpen = !askedOpen)}>{askedOpen ? 'Less' : 'All of it'}</button>{/if}</div>{/if}
+{/snippet}
 {#snippet progress()}
   <div class="doing" role="status"><span class="spin" aria-hidden="true"></span><span>{doing}</span><button class="btn sm ghost" onclick={stop}>Stop</button></div>
 {/snippet}
@@ -287,7 +296,10 @@
   <div class="centre reading">
     <div class="read">
       <h1>{doing}</h1>
-      <p class="muted">The first parts show up here as soon as there are any.</p>
+      {#if b.making?.step === 'speech-model'}
+        <p class="muted num">{fetching ? `${fmtBytes(fetching.done ?? 0)} of ${fmtBytes(fetching.total ?? 0)}${fetching.left != null ? `, ${leftText(fetching.left)}` : ''}. ` : ''}This is needed once. The storyboard starts by itself after it, and your footage stays on this computer.</p>
+        <progress max={fetching?.total ?? 1} value={fetching ? (fetching.done ?? 0) : undefined} aria-label="The speech model on its way"></progress>
+      {:else}<p class="muted">The first parts show up here as soon as there are any.</p>{/if}
       <ul>
         {#each b.making?.files ?? [] as f (f.name)}
           <li class="enter"><Icon name={f.kind === 'video' ? 'film' : f.kind === 'still' ? 'image' : 'sound'} /><span class="file">{f.name}</span>
@@ -295,16 +307,19 @@
         {/each}
       </ul>
       <button class="btn" onclick={stop}>Stop</button>
+      {@render wish()}
     </div>
     <div class="ghosts" aria-hidden="true">{#each [3, 2, 4, 2, 3, 5] as w, i (i)}<span class="skeleton" style:flex={w}></span>{/each}</div>
   </div>
 {:else if !b.doc}
   <div class="centre">
     <div class="start enter">
-      <h1>See your video before it is made</h1>
-      <p>Rushes watches your footage, picks the parts worth keeping and lays them out as a story you can play. Change anything you like: nothing is rendered, and every change can be undone.</p>
+      <h1>{b.making?.needs === 'speech-model' ? 'Rushes needs its speech model' : 'See your video before it is made'}</h1>
+      {#if b.making?.needs !== 'speech-model'}<p>Rushes watches your footage, picks the parts worth keeping and lays them out as a story you can play. Change anything you like: nothing is rendered, and every change can be undone.</p>{/if}
       {#if trouble}<p class="trouble" role="alert"><Icon name="warn" /><span>{trouble}</span></p>{/if}
       {#if !readOnly}<button class="btn primary" disabled={starting} data-command="board.make" onclick={make}>{b.making?.state === 'failed' ? 'Try again' : 'Make storyboard'}</button>{/if}
+      {#if b.making?.needs === 'speech-model' && app.caps.start}<a class="btn ghost" href="#/new/{encodeURIComponent(take)}">Use my own transcript instead</a>{/if}
+      {@render wish()}
       <p class="faint">You see a first version early; it gets better for a few minutes. Your footage stays as it is.</p>
     </div>
   </div>
@@ -315,6 +330,7 @@
         <textarea class="title" rows="1" maxlength={TITLE_MOST} aria-label="Title of the video" placeholder={b.busy ? 'The title comes next' : 'Give it a title'} spellcheck="false" bind:value={titleText} onfocus={() => (titleOn = true)} onblur={saveTitle} onkeydown={titleKey}></textarea>
         {#if promise?.titles.length}<p class="others"><span class="muted">Or</span>{#each promise.titles as t (t)}<button class="btn sm" onclick={() => b.edit(`Changed the title to “${t}”`, { title: t })}>{t}</button>{/each}</p>{/if}
         {#if b.doc.point}<p class="point">{b.doc.point}</p>{/if}
+        {@render wish()}
         <p class="facts num"><span>{kept.length} parts, {clock(b.now!.seconds)}</span>
           {#if missing.length}<button class="btn sm ghost" onclick={() => { const i = missing.findIndex((m) => m.id === selected); select(missing[(i + 1) % missing.length].id); }}><span class="flag"><Icon name="flag" size={14} /></span>{missing.length === 1 ? '1 shot missing' : `${missing.length} shots missing`}</button>{/if}
           {#if ofStyle.length}<button class="btn sm ghost offered" onclick={() => toOffer(ofStyle)}><Icon name="image" size={14} />{ofStyle.length === 1 ? '1 picture of your style is not in this storyboard' : `${ofStyle.length} pictures of your style are not in this storyboard`}</button>{/if}
@@ -406,6 +422,14 @@
   .title::placeholder { color: var(--c-faint); }
   .title:hover { background: var(--c-surface); }
   .title:focus { background: var(--c-raised); outline: none; }
+  .asked { display: flex; align-items: baseline; gap: var(--s-4); max-width: 110ch; text-align: left; }
+  .asked > span { flex: none; }
+  .asked p { min-width: 0; margin: 0; overflow: hidden; color: var(--c-text); font-size: var(--fs-md); line-height: var(--lh-md); overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+  .asked.whole p { display: block; white-space: pre-wrap; }
+  .read progress { appearance: none; width: 100%; height: 2px; border: 0; background: var(--c-line); }
+  .read progress::-webkit-progress-bar { background: var(--c-line); }
+  .read progress::-webkit-progress-value { background: var(--c-text); }
+  .read progress::-moz-progress-bar { background: var(--c-text); }
   .point { max-width: 110ch; color: var(--c-muted); font-size: var(--fs-lg); line-height: var(--lh-lg); font-weight: var(--fw-md); }
   .facts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); min-height: var(--h-xs); color: var(--c-faint); }
   .others { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-4); padding-bottom: var(--s-3); }

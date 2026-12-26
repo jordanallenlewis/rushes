@@ -53,7 +53,7 @@ const KEEP_BUILT_IN = argv.includes('--keep-built-in');
 CAPS.keep = argv.includes('--keep') || KEEP_BUILT_IN;
 const keepAnswers = new Map(); // take/profile -> {key: answer}, once answered or closed
 const NO_NEW = argv.includes('--no-new-take');
-Object.assign(CAPS, { new_take: !NO_NEW, upload: !NO_NEW && !argv.includes('--no-upload'), example: !NO_NEW, source_media: !NO_NEW });
+Object.assign(CAPS, { start: !NO_NEW && !argv.includes('--no-start'), new_take: !NO_NEW, upload: !NO_NEW && !argv.includes('--no-upload'), example: !NO_NEW, source_media: !NO_NEW });
 const EMPTY = argv.includes('--empty');
 // Projects (#256, #257): rename, delete to the trash, restore. In memory only: the fixture folders are never changed.
 CAPS.projects = !argv.includes('--no-projects');
@@ -167,9 +167,9 @@ function sendFile(req, res, file, extraHeaders = {}) {
 
 // ---------------------------------------------------------------- state
 function listTakes() {
-  const made = [...created.entries()].filter(([, c]) => c.files.size).map(([take, c]) => {
+  const made = [...created.entries()].filter(([, c]) => c.files.size || c.start).map(([take, c]) => {
     const items = [...c.files.values()];
-    return { take, path: path.join(SHOWN, take), videos: items.filter((f) => f.kind === 'video').map((f) => f.name), sources: items.map((f) => ({ file: f.name, role: 'main', size: f.size, duration: 51, width: 1920, height: 1080, fps: 30, from: 'name' })), profiles: [], runs: [], hidden: hiddenTakes.has(take) };
+    return { take, path: path.join(SHOWN, take), videos: items.filter((f) => f.kind === 'video').map((f) => f.name), sources: items.map((f) => ({ file: f.name, role: 'main', size: f.size, duration: 51, width: 1920, height: 1080, fps: 30, from: 'name' })), ...(c.start ? { name: c.start.name, name_source: c.start.named === 'person' ? 'manual' : 'file', updated: c.at ?? null } : {}), profiles: boards.has(take) ? [boards.get(take).profile] : [], runs: boards.has(take) ? [{ profile: boards.get(take).profile, outdir: '', status: 'none', master: false, draft: false, running: null, storyboard: boardView(take).state === 'ready', updated: boards.get(take).at / 1000, ...(c.start ? { name: c.start.name, name_source: c.start.named === 'person' ? 'manual' : 'file' } : {}) }] : [], hidden: hiddenTakes.has(take) };
   });
   if (EMPTY || !exists(ROOT)) return made;
   return [...made, ...fs
@@ -546,6 +546,7 @@ route('GET', '/api/profile/preview/{id}', (req, res, p) => {
   }));
 });
 
+const SLOW_MS = Number(opt('--slow-upload', '0')); // so many ms for every piece that arrives
 const MEDIA_RE = /\.(mp4|mov|mkv|webm|m4v|avi|mts|wav|flac|m4a|mp3|aac|ogg|opus)$/i;
 const kindOf = (name) => (/\.(wav|flac|m4a|mp3|aac|ogg|opus)$/i.test(name) ? 'audio' : 'video');
 const created = new Map();
@@ -575,11 +576,20 @@ route('GET', '/api/profiles', (req, res) => {
     gameplay: 'Edits gameplay around the action (on the roadmap).',
     'short-vertical': 'Creates a vertical edit for short-form video.',
   };
-  send(res, 200, env('profile list', [...base.map((name) => ({ name, description: descriptions[name] ?? '' })), ...[...mockProfiles.keys()].map((name) => ({ name, description: abouts.get(name) ?? 'Saved profile' }))]));
+  const facts = (name) => (new URL(req.url, 'http://x').searchParams.get('facts') === '1' ? { facts: { 'render.width': name === 'short-vertical' ? 1080 : 1920, 'render.height': name === 'short-vertical' ? 1920 : 1080, 'captions.max_chars': name === 'short-vertical' ? 18 : 32, 'captions.size': name === 'short-vertical' ? 0.056 : 0.078, 'captions.position': name === 'short-vertical' ? 0.708 : 0.879, 'captions.style': name === 'short-vertical' ? 'highlight' : 'clean', 'cut.max_pause': { gameplay: 0.4, 'short-vertical': 0.45, vlog: 0.6 }[name] ?? 0.9 } } : {});
+  send(res, 200, env('profile list', [...base.map((name) => ({ name, description: descriptions[name] ?? '', ...facts(name) })), ...[...mockProfiles.keys()].map((name) => ({ name, description: abouts.get(name) ?? 'Saved profile' }))]));
 });
 route('POST', '/api/takes', async (req, res) => {
   if (NO_NEW) return fail(res, 405, 'serve', 'usage', 'not found', 'update the server to create projects in Studio');
   const b = await body(req); if (!b) return fail(res, 400, 'serve take new', 'usage', 'bad JSON', 'send a JSON body');
+  if (typeof b.file === 'string') { // like serve: a new project called after a recording, always one of its own
+    if (!CAPS.start) return fail(res, 400, 'serve take new', 'usage', "unknown field 'file'", '');
+    const called = b.file.replace(/\.[^.]*$/, '').trim(); const plain = called.normalize('NFKD').replace(/[^A-Za-z0-9._ -]+/g, ' ').replace(/\s+/g, ' ').replace(/^[ ._-]+|[ ._]+$/g, '') || `Video ${new Date().toISOString().slice(0, 10)}`;
+    let n = 1; while (takeExists(n === 1 ? plain : `${plain} ${n}`)) n++;
+    const take = n === 1 ? plain : `${plain} ${n}`; const name = n === 1 ? called || plain : `${called || plain} ${n}`;
+    created.set(take, { files: new Map(), start: { name, named: 'file' }, at: Date.now() / 1000 });
+    return send(res, 201, env('serve take new', { take, path: path.join(SHOWN, take), created: true, name }));
+  }
   const bad = nameProblem(b.name); if (bad) return fail(res, 400, 'serve take new', 'usage', `take name ${JSON.stringify(b.name)}: ${bad}`, 'pick a simple folder name');
   if (takeExists(b.name)) { if (b.exist_ok === true) return send(res, 200, env('serve take new', { take: b.name, path: path.join(SHOWN, b.name), created: false })); return fail(res, 409, 'serve take new', 'locked', `a folder called ${b.name} already exists`, 'pick another name or use the existing folder'); }
   created.set(b.name, { files: new Map() }); send(res, 201, env('serve take new', { take: b.name, path: path.join(SHOWN, b.name), created: true }));
@@ -593,6 +603,66 @@ route('GET', '/api/takes/{take}/files', (req, res, p) => {
   if (NO_NEW) return fail(res, 404, 'serve', 'usage', 'not found', 'update the server');
   if (!takeOk(res, p.take)) return; send(res, 200, env('serve take files', { take: p.take, path: path.join(SHOWN, p.take), files: filesOf(p.take).sort((a, b) => a.name.localeCompare(b.name)), other: 0 }));
 });
+// What the start page shows of a project, and the speech model: `--speech missing|offline` (default: it is here).
+const starts = new Map(); // of projects that were not begun here
+const startOf = (take) => { const c = created.get(take); if (c) return (c.start ??= { name: take, named: 'folder' }); if (!starts.has(take)) starts.set(take, { name: take, named: 'folder' }); return starts.get(take); };
+const startView = (take) => ({ take, name: take, named: 'folder', style: null, shape: null, length: null, about: '', ...startOf(take) });
+route('GET', '/api/takes/{take}/start', (req, res, p) => { if (!CAPS.start) return fail(res, 404, 'serve', 'usage', 'not found', ''); if (takeOk(res, p.take)) send(res, 200, env('serve start', startView(p.take))); });
+route('POST', '/api/takes/{take}/start', async (req, res, p) => {
+  const b = await body(req); if (!CAPS.start) return fail(res, 404, 'serve', 'usage', 'not found', ''); if (!takeOk(res, p.take)) return;
+  const odd = Object.keys(b ?? {}).find((k) => !['name', 'style', 'shape', 'length', 'about'].includes(k)); if (!b || odd) return fail(res, 400, 'serve start', 'usage', `unknown field ${odd}`, '');
+  Object.assign(startOf(p.take), b, b.name ? { named: 'person' } : {}); send(res, 200, env('serve start', startView(p.take)));
+});
+route('POST', '/api/takes/{take}/discard', (req, res, p) => {
+  if (!takeOk(res, p.take)) return; if (!created.has(p.take) || created.get(p.take).files.size) return fail(res, 400, 'serve start', 'usage', `${p.take} has files in it, so it stays.`, 'Remove it from the list instead: your files are kept.');
+  created.delete(p.take); send(res, 200, env('serve start', { take: p.take, removed: true }));
+});
+const speech = { state: { missing: 'missing', offline: 'missing' }[opt('--speech', '')] ?? 'ready', since: 0, offline: opt('--speech', '') === 'offline' };
+const SPEECH = 486_000_000, SPEECH_MS = 4000;
+function speechView() {
+  const base = { state: speech.state, name: 'English speech model', size: speech.state === 'ready' ? null : SPEECH, tools: '' };
+  if (speech.state !== 'downloading') return speech.state === 'failed' ? { ...base, message: 'The speech model could not be downloaded. Check the internet connection. Your footage is safe.', reason: 'network' } : base;
+  const share = (Date.now() - speech.since) / SPEECH_MS;
+  if (speech.offline && share > 0.05) { speech.state = 'failed'; return speechView(); }
+  if (share >= 1) { speech.state = 'ready'; return speechView(); }
+  return { ...base, done: Math.round(SPEECH * share), total: SPEECH, left: Math.round((1 - share) * 160) };
+}
+route('GET', '/api/speech', (req, res) => (CAPS.start ? send(res, 200, env('serve speech', speechView())) : fail(res, 404, 'serve', 'usage', 'not found', '')));
+route('POST', '/api/speech', async (req, res) => {
+  const b = (await body(req)) ?? {}; if (b.stop && speech.state === 'downloading') speech.state = 'missing';
+  else if (!b.stop && ['missing', 'failed'].includes(speech.state)) { speech.state = 'downloading'; speech.since = Date.now(); }
+  send(res, 200, env('serve speech', speechView()));
+});
+// `--board`: a storyboard that is made when somebody asks for one: first the speech model, then the example of the tests.
+const BOARD = argv.includes('--board'); if (BOARD) Object.assign(CAPS, { storyboard: true, storyboard_approval: true });
+const boards = new Map(); const BOARD_MS = 900;
+const boardData = BOARD ? JSON.parse(fs.readFileSync(path.join(REPO, 'tests', 'data', 'storyboard-edits.json'), 'utf8')) : null;
+function boardView(take) {
+  const b = boards.get(take); const brief = startOf(take).about ? { brief: startOf(take).about } : {};
+  if (!b) return { state: 'none', stamp: '', making: null, ...brief };
+  const making = { state: 'running', step: 'files', started: b.at / 1000, files: filesOf(take).map((f) => ({ name: f.name, kind: f.kind, duration: 51, words: null, pictures: false })), improved: 0, problems: [], error: '' };
+  if (b.waits) {
+    const v = speechView();
+    if (v.state === 'failed' || v.state === 'missing') return { state: 'none', stamp: '', making: { ...making, state: 'failed', step: 'speech-model', error: v.message ?? '', needs: 'speech-model' }, ...brief };
+    if (v.state === 'downloading') return { state: 'none', stamp: '', making: { ...making, step: 'speech-model', waits: v }, ...brief };
+    b.waits = false; b.at = Date.now();
+  }
+  if (Date.now() - b.at < BOARD_MS) return { state: 'none', stamp: '', making, ...brief };
+  const start = { ...(startOf(take).about ? { brief: startOf(take).about } : {}) };
+  const frame = startOf(take).shape === 'upright' ? { width: 1080, height: 1920 } : { width: 1920, height: 1080 };
+  const file = (key) => ({ key, kind: 'video', duration: 25, width: 1920, height: 1080, fps: 30, voice: true, light: [true] });
+  return { state: 'ready', stamp: `s${b.at}`, making: { ...making, state: 'done', step: 'done' }, rev: 'aaaaaaaa', newest: 'aaaaaaaa', board: boardData.board, words: boardData.words, captions: boardData.captions, frame, files: { 'harbour.mov': file('h'), 'low-water.mp4': file('l') }, pictures: [], offers: [], log: { start, operations: [] }, approval: { state: 'none', seen: '00000000', at: null, by: null, changes: [] } };
+}
+if (BOARD) {
+  route('GET', '/api/takes/{take}/storyboard', (req, res, p) => { if (takeOk(res, p.take)) send(res, 200, env('storyboard show', boardView(p.take))); });
+  route('POST', '/api/takes/{take}/storyboard/make', async (req, res, p) => {
+    const b = (await body(req)) ?? {}; if (!takeOk(res, p.take)) return;
+    if (b.stop) { boards.delete(p.take); if (speech.state === 'downloading') speech.state = 'missing'; return send(res, 200, env('storyboard make', { making: null })); }
+    if (['missing', 'failed'].includes(speech.state)) { speech.state = 'downloading'; speech.since = Date.now(); }
+    boards.set(p.take, { profile: b.profile, at: Date.now(), waits: speech.state !== 'ready' });
+    send(res, 202, env('storyboard make', { making: boardView(p.take).making }));
+  });
+}
 Object.assign(CAPS, { thread: true, versions: !NO_OUTPUTS, edits: !NO_OUTPUTS, doctor: true, upload_resume: CAPS.upload });
 const partials = new Map();
 route('GET', '/api/takes/{take}/upload/{name}', (req, res, { take, name }) => {
@@ -603,8 +673,9 @@ route('GET', '/api/takes/{take}/upload/{name}', (req, res, { take, name }) => {
 });
 route('PUT', '/api/takes/{take}/upload/{name}', async (req, res, p) => {
   if (!CAPS.upload) return fail(res, 404, 'serve', 'usage', 'not found', 'copy footage into the folder');
-  if (!takeOk(res, p.take)) return; if (nameProblem(p.name) || !MEDIA_RE.test(p.name)) return fail(res, 400, 'serve upload', 'usage', `file name ${JSON.stringify(p.name)}`, 'upload a video or audio file');
-  let size = 0; for await (const chunk of req) size += chunk.length;
+  if (!takeOk(res, p.take)) return; if (/^transcript\.(srt|vtt)$/.test(p.name)) { for await (const _ of req); speech.state = 'ready'; return send(res, 201, env('serve upload', { take: p.take, file: p.name, size: 1 })); }
+  if (nameProblem(p.name) || !MEDIA_RE.test(p.name)) return fail(res, 400, 'serve upload', 'usage', `file name ${JSON.stringify(p.name)}`, 'upload a video or audio file');
+  let size = 0; for await (const chunk of req) { size += chunk.length; if (SLOW_MS) await new Promise((go) => setTimeout(go, SLOW_MS)); }
   if (filesOf(p.take).some((f) => f.name === p.name)) return fail(res, 409, 'serve upload', 'locked', 'file exists', 'rename the file');
   const key = `${p.take}/${p.name}`;
   const range = req.headers['content-range'];

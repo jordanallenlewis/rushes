@@ -56,7 +56,7 @@ export function projectProvider(): Provider {
         listed = takes.filter((t) => !t.hidden).map((t) => {
           const run = leadRun(t.runs);
           const profile = run?.profile ?? 'talking-head';
-          const named = projectName(t.take, run);
+          const named = projectName(t.take, run, t);
           return {
             id: `project:${t.take}`, title: named.name, icon: 'film',
             detail: [named.untitled ? '' : t.take, run ? profileName(profile) : 'not started'].filter(Boolean).join(' · '),

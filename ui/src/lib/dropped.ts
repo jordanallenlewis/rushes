@@ -1,28 +1,38 @@
-// Footage dropped on the project list or on the first-run sheet: held here until the new project has its folder,
-// then the New project screen uploads it.
+// A project from recordings: dropped on the project list, or chosen on the first screen. The server names it after the
+// first file; the files go up by themselves (lib/uploads.svelte.ts) while the start page is open or not.
+import { ApiError } from './api';
 import { app } from './app.svelte';
-import { suggestTakeName } from './home';
+import { MEDIA, plainFileName, uploads } from './uploads.svelte';
 
-let held: File[] = [];
-
-export const dropped = {
-  put(files: File[]): void { held = files; },
-  /** The files, once: whoever takes them uploads them. */
-  take(): File[] {
-    const files = held;
-    held = [];
-    return files;
-  },
-};
-
-/** Start a project from files: make its folder under today's name and go on to the upload; a taken name is asked for. */
-export async function projectFromFiles(files: File[]): Promise<void> {
-  if (!files.length || !app.caps.new_take) return;
-  dropped.put(files);
-  try {
-    const made = await app.client.newTake(suggestTakeName(), false);
-    app.go({ view: 'new', take: made.take });
-  } catch {
-    app.go({ view: 'new', take: null });
+/** A new project called after a recording. An older server names nothing itself: the first free name is found by asking. */
+async function named(file: string): Promise<string> {
+  if (app.caps.start) return (await app.client.newProject(file)).take;
+  const name = plainFileName(file).replace(/\.[^.]*$/, '');
+  for (let n = 1; ; n++) {
+    try { return (await app.client.newTake(n === 1 ? name : `${name} ${n}`)).take; } catch (e) { if (!(e instanceof ApiError && e.status === 409) || n > 200) throw e; }
   }
+}
+
+let starting = false;
+/** Start a project from files and open its page. What is no recording is named, and starts nothing. */
+export async function projectFromFiles(files: File[]): Promise<void> {
+  const good = files.filter((f) => MEDIA.test(f.name));
+  if (files.length && !good.length) app.toast('error', files.length === 1 ? `${files[0].name} is not a video or a sound recording` : 'None of these files is a video or a sound recording', 'Choose a recording, for example an MP4 or MOV file.');
+  if (!good.length || !app.caps.new_take || starting) return;
+  starting = true;
+  // the longest picture is what the project is about; its own list keeps the order the files were chosen in
+  const lead = good.filter((f) => !/\.(wav|flac|m4a|mp3|aac|ogg|opus)$/i.test(f.name)).sort((a, b) => b.size - a.size)[0] ?? good[0];
+  try {
+    const take = await named(lead.name);
+    uploads.add(take, good);
+    app.go({ view: 'new', take, section: undefined });
+    void app.client.setupDone().catch(() => undefined); // whoever starts a project needs no first-run page any more
+  } catch (e) { app.error(e, 'The project could not be started'); } finally { starting = false; }
+}
+
+/** A project without a file yet: for footage that comes from elsewhere, or is copied into its folder by hand. */
+export async function emptyProject(): Promise<void> {
+  if (starting) return;
+  starting = true;
+  try { app.go({ view: 'new', take: await named(`Video ${new Date().toLocaleDateString('sv-SE')}.mp4`), section: undefined }); } catch (e) { app.error(e, 'The project could not be started'); } finally { starting = false; }
 }

@@ -47,7 +47,7 @@ const ENDED: Record<string, string> = { done: 'Finished', failed: 'Stopped', can
 export function taskRows(
   runs: Run[], takes: Take[], views: Record<string, RunView>, secs: Record<string, Record<string, number>>, now: number,
 ): { active: TaskRow[]; finished: TaskRow[] } {
-  const name = (r: Run) => projectName(r.take, takes.find((t) => t.take === r.take)?.runs.find((x) => x.profile === r.profile) as RunRow | undefined).name;
+  const name = (r: Run) => projectName(r.take, takes.find((t) => t.take === r.take)?.runs.find((x) => x.profile === r.profile) as RunRow | undefined, takes.find((t) => t.take === r.take)).name;
   const active = runs.filter(going).map((r): TaskRow => {
     const seen = views[taskKey(r)];
     // Only this run's own stream counts: the one before it in the same folder is over.

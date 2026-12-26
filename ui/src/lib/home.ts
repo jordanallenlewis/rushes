@@ -23,7 +23,7 @@ export function projectState(files: number, run: RunRow | undefined, status?: St
     return { kind: 'running', label: p === null ? 'Running' : `Running ${Math.round(p * 100)}%`, progress: p, action: { id: 'watch', label: 'Watch progress' } };
   }
   if (!run || run.status === 'none') {
-    if (!files) return { kind: 'empty', label: 'No footage', progress: null, action: { id: 'add', label: 'Add footage' } };
+    if (!files) return { kind: 'empty', label: 'No footage yet', progress: null, action: { id: 'add', label: 'Add footage' } };
     if (run?.storyboard) return { kind: 'new', label: 'Storyboard', progress: null, action: { id: 'storyboard', label: 'Open storyboard' } };
     return { kind: 'new', label: 'Not started', progress: null, action: { id: 'start', label: 'Start' } };
   }
@@ -69,13 +69,6 @@ export function takeNameProblem(name: string): string {
   if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9]) *(\.|$)/i.test(name)) return 'That name is reserved on Windows; pick another.';
   if (['profiles', 'example'].includes(name.toLowerCase())) return `"${name}" is reserved; pick another name.`;
   return '';
-}
-
-export function suggestTakeName(now = new Date()): string {
-  const year = now.getFullYear();
-  const month = String(now.getMonth() + 1).padStart(2, '0');
-  const day = String(now.getDate()).padStart(2, '0');
-  return `video-${year}-${month}-${day}`;
 }
 
 const PROFILE_NAMES: Record<string, string> = {

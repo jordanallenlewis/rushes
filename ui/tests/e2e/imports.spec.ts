@@ -4,9 +4,8 @@ import { expect, test, type Page } from '@playwright/test';
 
 async function project(page: Page) {
   await page.goto('#/new');
-  await page.getByLabel('Project name').fill(`from-elsewhere-${Date.now()}`);
-  await page.getByRole('button', { name: 'Create folder' }).click();
-  await expect(page.getByRole('heading', { name: 'Add footage' })).toBeVisible();
+  await page.getByRole('button', { name: 'My video is somewhere else' }).click();
+  await expect(page.getByLabel('Project name')).toHaveValue(/^Video /);
 }
 async function pick(page: Page, place: string, file: string) {
   const [win] = await Promise.all([page.waitForEvent('popup'), page.getByRole('button', { name: place }).click()]);
@@ -22,25 +21,24 @@ test('a file from Google Drive becomes the footage of the project', async ({ pag
   const from = page.getByRole('group', { name: 'Footage kept online' });
   await expect(from.getByRole('button', { name: 'opens a new window' })).toHaveText([/^Google Drive/, /^Dropbox/]); // a place without a name here is left out
   await pick(page, 'Google Drive', 'interview.mp4');
-  await expect(page.getByTestId('take-files')).toContainText('interview.mp4');
+  await expect(page.locator('.facts')).toContainText('interview.mp4');
   await expect(rows(page)).toHaveCount(0);
-  await page.getByRole('button', { name: 'Continue' }).click();
-  await expect(page.getByRole('heading', { name: 'Choose how this project runs' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Make the video' })).toHaveAttribute('aria-disabled', 'false');
 });
 
 test('a recording that is in the account already is offered, and goes into the project at once', async ({ page }) => {
   await page.goto('#/new');
-  await expect(page.getByText('garden walk.mp4 is already in your account. You can use it in the next step.')).toBeVisible();
-  await project(page);
+  await expect(page.getByText('garden walk.mp4 is already in your account.')).toBeVisible();
+  await page.getByRole('button', { name: 'Use it' }).click();
   const here = page.getByTestId('here');
   await expect(here).toContainText(/garden walk\.mp4\s*8\.4 MB\. Deleted on .+ at .+ unless you edit it before then\./);
   await here.getByRole('button', { name: 'Use garden walk.mp4' }).click();
-  await expect(page.getByTestId('take-files')).toContainText('garden walk.mp4');
+  await expect(page.locator('.facts')).toContainText('garden walk.mp4');
   await expect(page.getByText('Already in your account')).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Continue' })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Make the video' })).toHaveAttribute('aria-disabled', 'false');
 });
 
-test('progress stays through a reload, and Continue waits; cancel stops the copy', async ({ page }) => {
+test('progress stays through a reload, and the button says what it waits for; cancel stops the copy', async ({ page }) => {
   await project(page);
   await pick(page, 'Dropbox', 'long talk.mov');
   await expect(rows(page)).toContainText('long talk.mov');
@@ -49,7 +47,8 @@ test('progress stays through a reload, and Continue waits; cancel stops the copy
   const before = Number(await bar.getAttribute('value'));
   await expect.poll(async () => Number(await bar.getAttribute('value')), { timeout: 15_000 }).toBeGreaterThan(before);
   await expect(page.getByText('You can close this page. The copy goes on without it.')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Continue' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Make the video' })).toHaveAttribute('aria-disabled', 'true');
+  await expect(page.getByText('Your recording is being copied.')).toBeVisible();
   await page.reload();
   await expect(rows(page)).toContainText('long talk.mov');
   expect(Number(await bar.getAttribute('value'))).toBeGreaterThan(before);
@@ -83,16 +82,19 @@ test.describe('on a phone', () => {
  });
 });
 
-test('opening a project again does not go past a file that is still being copied', async ({ page }) => {
+test('the button waits for a file that is still being copied, also after a reload', async ({ page }) => {
   await project(page);
-  await page.locator('input[type=file]').setInputFiles({ name: 'camera.mp4', mimeType: 'video/mp4', buffer: Buffer.alloc(2048) });
-  await expect(page.getByTestId('take-files')).toContainText('camera.mp4');
+  await page.getByLabel('Video files').setInputFiles({ name: 'camera.mp4', mimeType: 'video/mp4', buffer: Buffer.alloc(2048) });
+  await expect(page.locator('.facts')).toContainText('camera.mp4');
   await pick(page, 'Dropbox', 'long talk.mov');
   await expect(rows(page)).toContainText('long talk.mov');
   await page.reload();
   await expect(rows(page)).toContainText('long talk.mov');
-  await expect(page.getByTestId('take-files')).toContainText('camera.mp4');
-  await expect(page.getByRole('button', { name: 'Continue' })).toBeDisabled();
+  await expect(page.locator('.facts')).toContainText('camera.mp4');
+  await page.getByRole('button', { name: 'Make the video' }).click();
+  await expect(page.getByText('starts by itself when the copy is here')).toBeVisible();
+  await page.getByRole('button', { name: 'Not yet' }).click();
+  await expect(page.getByRole('button', { name: 'Make the video' })).toBeVisible();
 });
 
 test('a window the browser holds back is explained', async ({ page }) => {

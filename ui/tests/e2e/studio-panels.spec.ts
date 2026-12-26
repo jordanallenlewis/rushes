@@ -59,33 +59,25 @@ test('versions show sizes and compare the selected cuts', async ({ page }) => {
 });
 
 test('keyboard upload recovers from a listing error and resumes a partial file', async ({ page }) => {
-  const take = `footage-${Date.now()}`;
   await page.goto('#/new');
-  const name = page.getByLabel('Project name');
-  await name.fill(take);
-  let release!: () => void;
-  const pending = new Promise<void>((resolve) => { release = resolve; });
-  await page.route(`**/takes/${take}/files*`, async (route) => {
-    await pending;
-    await route.fulfill({ status: 503, body: 'Unavailable' });
-  });
-  await name.press('Enter');
-  await expect(page.getByText('Loading footage…')).toBeVisible();
-  release();
-  await expect(page.getByText(/Could not list footage/)).toBeVisible();
-  await page.unrouteAll();
+  let broken = true;
+  await page.route('**/api/takes/*/files', async (route) => (broken ? route.fulfill({ status: 503, body: 'Unavailable' }) : route.continue()));
+  await page.getByRole('button', { name: 'Start without a file' }).press('Enter');
+  await expect(page.getByText('The recordings could not be listed.')).toBeVisible();
+  const take = decodeURIComponent(page.url().split('#/new/')[1]);
+  broken = false;
   await page.getByRole('button', { name: 'Try again' }).press('Enter');
-  await expect(page.getByText('Waiting for footage…')).toBeVisible();
+  await expect(page.getByText('No footage yet')).toBeVisible();
   const size = 8 * 1024 * 1024 + 1;
-  const url = `api/takes/${take}/upload/clip.mp4`;
+  const url = `api/takes/${encodeURIComponent(take)}/upload/clip.mp4`;
   const partial = await page.request.put(url, {
     headers: { Authorization: 'Bearer e2e', 'Content-Range': `bytes 0-9/${size}` }, data: Buffer.alloc(10),
   });
   expect(partial.status()).toBe(202);
   const picker = page.waitForEvent('filechooser');
-  await page.getByRole('button', { name: 'Choose files' }).press('Space');
+  await page.getByRole('button', { name: 'Drop a video here, or choose one' }).press('Space');
   const chunk = page.waitForRequest((r) => r.method() === 'PUT' && r.url().includes(url));
   await (await picker).setFiles({ name: 'clip.mp4', mimeType: 'video/mp4', buffer: Buffer.alloc(size) });
   expect((await chunk).headers()['content-range']).toMatch(/^bytes 10-/);
-  await expect(page.getByTestId('take-files')).toContainText('clip.mp4');
+  await expect(page.locator('.facts')).toContainText('clip.mp4');
 });

@@ -1,0 +1,102 @@
+// One start page: what the person chose, saved as it is chosen, and what the page works out by itself until then.
+import { app } from './app.svelte';
+import { ApiError } from './api';
+import { lengthInWords, likelyStyle, shapeInWords, shapeOf, shapeOfFiles, type Shape, type StartChoices } from './start';
+import type { ProfileRow, TakeFile } from './types';
+
+type Some = Partial<Pick<StartChoices, 'name' | 'style' | 'shape' | 'length' | 'about'>>;
+const TYPING_MS = 400;
+const AGAIN_MS = [2000, 5000, 10_000];
+const local = { // what is typed survives a closed tab, also before it was sent
+  key: (take: string) => `rushes.start.${take}`,
+  read(take: string): Some { try { return JSON.parse(localStorage.getItem(this.key(take)) ?? '{}') as Some; } catch { return {}; } },
+  write(take: string, some: Some) { try { if (Object.keys(some).length) localStorage.setItem(this.key(take), JSON.stringify(some)); else localStorage.removeItem(this.key(take)); } catch { /* private window: the server has it in a moment */ } },
+};
+
+export class StartSession {
+  loaded = $state(false);
+  name = $state(''); named = $state<StartChoices['named']>('folder');
+  style = $state<string | null>(null);
+  shape = $state<Shape | null>(null);
+  length = $state<number | null>(null);
+  about = $state('');
+  files = $state.raw<TakeFile[]>([]);
+  styles = $state.raw<ProfileRow[] | null>(null);
+  saving = $state<'' | 'Saving' | 'Saved' | 'Not saved, trying again'>('');
+  private unsent: Some = {};
+  private timer: ReturnType<typeof setTimeout> | undefined;
+  private sending: Promise<void> | null = null;
+  private fails = 0;
+  /** Changed on this page: an answer that was on its way is older than that. */
+  private readonly touched = new Set<string>();
+
+  constructor(readonly take: string) { this.name = take; }
+
+  // what stands there: the person's choice, else what their words say, else what the recording looks like
+  readonly styleNow = $derived(this.style && (!this.styles || this.styles.some((p) => p.name === this.style)) ? this.style : likelyStyle(this.files, (this.styles ?? []).map((p) => p.name)));
+  private readonly styleShape = $derived(shapeOf(this.styles?.find((p) => p.name === this.styleNow)?.facts));
+  readonly shapeSaid = $derived(this.shape ? null : shapeInWords(this.about));
+  readonly shapeNow = $derived<Shape>(this.shape ?? this.shapeSaid ?? (this.style && this.styleShape === 'upright' ? 'upright' : shapeOfFiles(this.files)) ?? this.styleShape);
+  readonly lengthSaid = $derived(this.length !== null ? null : lengthInWords(this.about));
+  readonly lengthNow = $derived(this.length ?? this.lengthSaid ?? 0);
+
+  async load(): Promise<void> {
+    if (app.caps.start) {
+      try { const there = await app.client.start(this.take); this.show(Object.fromEntries(Object.entries(there).filter(([k]) => !this.touched.has(k === 'named' ? 'name' : k)))); } catch (e) { if (e instanceof ApiError && e.status === 404) throw e; this.saving = 'Not saved, trying again'; }
+    }
+    const typed = local.read(this.take); // from before a closed tab, or chosen while the answer was on its way
+    if (Object.keys(typed).length) { this.show(typed); this.put(typed, 0); }
+    this.loaded = true;
+  }
+  private show(c: Partial<StartChoices>): void {
+    if (c.name) this.name = c.name;
+    if (c.named) this.named = c.named;
+    if ('style' in c) this.style = c.style ?? null;
+    if ('shape' in c) this.shape = c.shape ?? null;
+    if ('length' in c) this.length = c.length ?? null;
+    if ('about' in c) this.about = c.about ?? '';
+  }
+
+  /** A choice, saved at once; words a moment after the last letter. */
+  choose(some: Some): void { Object.keys(some).forEach((k) => this.touched.add(k)); this.show(some); if (some.name) this.named = 'person'; this.put(some, 'about' in some ? TYPING_MS : 0); }
+  private put(some: Some, wait: number): void {
+    this.unsent = { ...this.unsent, ...some };
+    local.write(this.take, this.unsent);
+    if (!app.caps.start) { this.saving = 'Saved'; return; } // an older server: this browser keeps it
+    if (this.saving !== 'Not saved, trying again') this.saving = 'Saving';
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => void this.send(), wait);
+  }
+  private async send(): Promise<void> {
+    if (this.sending) return; // what came meanwhile goes right after it
+    clearTimeout(this.timer);
+    const now = this.unsent;
+    if (!Object.keys(now).length) return;
+    this.sending = (async () => {
+      if (this.saving !== 'Not saved, trying again') this.saving = 'Saving';
+      try {
+        await app.client.saveStart(this.take, now);
+        // what was typed meanwhile is still to be sent
+        this.unsent = Object.fromEntries(Object.entries(this.unsent).filter(([k, v]) => now[k as keyof Some] !== v));
+        local.write(this.take, this.unsent);
+        this.fails = 0;
+        this.saving = Object.keys(this.unsent).length ? 'Saving' : 'Saved';
+      } catch (e) {
+        this.saving = 'Not saved, trying again';
+        if (e instanceof ApiError && e.status >= 400 && e.status < 500) { this.unsent = {}; local.write(this.take, {}); throw e; } // it will never be taken
+        this.timer = setTimeout(() => void this.send(), AGAIN_MS[Math.min(this.fails++, AGAIN_MS.length - 1)]);
+      }
+    })();
+    try { await this.sending; } catch (e) { app.error(e, 'This could not be saved'); this.saving = ''; } finally { this.sending = null; }
+    if (Object.keys(this.unsent).length && this.saving === 'Saving') await this.send();
+  }
+  /** Everything as it stands, likely choices too, is on the server: the storyboard is made from exactly what the page shows. */
+  async settle(): Promise<void> {
+    if (!app.caps.start) return;
+    clearTimeout(this.timer);
+    await this.sending?.catch(() => undefined);
+    await app.client.saveStart(this.take, { ...this.unsent, style: this.styleNow, shape: this.shapeNow, length: this.length ?? this.lengthSaid, about: this.about });
+    this.unsent = {}; local.write(this.take, {}); this.saving = 'Saved';
+  }
+  close(): void { if (this.timer && Object.keys(this.unsent).length) void this.send(); }
+}

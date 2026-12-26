@@ -97,7 +97,7 @@ test.describe('phone, finished run', () => {
   test('idle: the slot starts the run', async ({ page }) => {
     await page.goto('#/take/obs-take/talking-head/run');
     await expect(page.getByText('This project has not run yet')).toBeVisible();
-    expect(await phoneBarDistinct(page)).toBe('Start'); // the Run tab is beside it
+    expect(await phoneBarDistinct(page)).toBe('Make the video'); // the Run tab is beside it
   });
 });
 

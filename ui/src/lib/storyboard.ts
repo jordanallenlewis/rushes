@@ -5,6 +5,7 @@ import type { PlacedBlock, TypeBlock, TypeStyle } from './boardType';
 import type { Card, Join, PlayBoard, Shot, Source } from './boardPlayer';
 import type { Score } from './scenePlayer';
 import { undoes, type Change, type Entries, type Operation } from './editLog';
+import type { SpeechModel } from './types';
 
 export interface At { file: string; t0: number; t1: number; words?: string[]; end?: string[] }
 export interface Seen {
@@ -37,12 +38,18 @@ export type Words = Record<string, Said>;
 export interface FileInfo { key: string; kind: string; duration: number; width?: number | null; height?: number | null; fps?: number | null; voice: boolean; light: boolean[] }
 export interface Making {
   state: 'running' | 'done' | 'failed' | 'stopped';
-  step: 'files' | 'reading' | 'sketch-pictures' | 'read' | 'sketch' | 'story' | 'done';
+  step: 'speech-model' | 'files' | 'reading' | 'sketch-pictures' | 'read' | 'sketch' | 'story' | 'done';
   started: number;
   files: { name: string; kind: string; duration: number; words: number | null; pictures: boolean }[];
   improved: number; problems: string[]; error: string;
+  /** What it waits for before it can begin, and how far that is; `needs`: what it ended without. */
+  waits?: SpeechModel; needs?: 'speech-model' | '';
 }
 export interface BoardAnswer {
+  /** The shape the video gets, where it is not simply that of its recording. */
+  frame?: { width: number; height: number };
+  /** `none`: what the person said the video should be; later it is in the log. */
+  brief?: string;
   /** problem: why a storyboard that is there cannot be shown (`none`). */
   state: 'none' | 'ready'; problem?: string; stamp: string; making: Making | null;
   rev: string; newest: string; board: BoardDoc; words: Words; captions: Record<string, [number, number, string, number[]?][]>;
@@ -502,7 +509,7 @@ export function posterOf(b: Beat, p: Part): { file: string; at: number } {
 }
 
 /** The board as the player draws it: every part cut from the light copies, in output time. */
-export function playBoard(doc: BoardDoc, now: Resolved, answer: Pick<BoardAnswer, 'files' | 'captions' | 'scenes'> & Partial<Pick<BoardAnswer, 'words' | 'type'>>, media: Media, sound: Heard | null = null): PlayBoard {
+export function playBoard(doc: BoardDoc, now: Resolved, answer: Pick<BoardAnswer, 'files' | 'captions' | 'scenes'> & Partial<Pick<BoardAnswer, 'words' | 'type' | 'frame'>>, media: Media, sound: Heard | null = null): PlayBoard {
   const byId = new Map(beatsOf(doc).map((b) => [b.id, b]));
   const { files } = answer;
   const kept = now.parts.filter((p) => p.keep);
@@ -517,8 +524,8 @@ export function playBoard(doc: BoardDoc, now: Resolved, answer: Pick<BoardAnswer
   const captions: NonNullable<PlayBoard['captions']> = [];
   const style = answer.type?.fonts && media.font ? answer.type : undefined; // the frame the words were placed in is the video's own
   const blocks: PlacedBlock[] = [];
-  const width = style?.width ?? (first?.width || 1920);
-  const height = style?.height ?? (first?.height || 1080);
+  const width = answer.frame?.width ?? style?.width ?? (first?.width || 1920);
+  const height = answer.frame?.height ?? style?.height ?? (first?.height || 1080);
   const tall = height > width;
   const picture = (file: string, from: number): Shot['picture'] => {
     const f = files[file];

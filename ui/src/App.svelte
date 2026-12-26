@@ -10,6 +10,7 @@
   import { shell } from './lib/shell.svelte';
   import { appearance } from './lib/theme.svelte';
   import { THEMES } from './lib/tokens';
+  import { warnOnClose } from './lib/uploads.svelte';
   import Takes from './views/Takes.svelte';
   import TakeShell from './views/TakeShell.svelte';
   import NewProject from './views/NewProject.svelte';
@@ -29,7 +30,7 @@
   onMount(() => {
     void app.init();
     commands.declare(SCREEN_SHORTCUTS);
-    const off = [markPlatform(), shell.init(), commands.register(appCommands(), 'app'), commands.provide('#', projectProvider()), commands.provide('?', helpProvider())];
+    const off = [warnOnClose(), markPlatform(), shell.init(), commands.register(appCommands(), 'app'), commands.provide('#', projectProvider()), commands.provide('?', helpProvider())];
     // a native menu item runs its command; a key the page already answered is not run again by the menu's accelerator
     nativeShell?.onCommand?.((id) => { if (performance.now() - keyed > 120) commands.run(id); });
     return () => off.forEach((f) => f());

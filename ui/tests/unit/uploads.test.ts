@@ -1,0 +1,60 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { ApiError } from '../../src/lib/api';
+import { app } from '../../src/lib/app.svelte';
+import { uploads, warnOnClose } from '../../src/lib/uploads.svelte';
+
+const file = (name = 'cut.mp4', size = 4) => new File(['x'.repeat(size)], name);
+const settled = () => vi.waitFor(() => expect(uploads.active).toEqual([]));
+beforeEach(() => { vi.useFakeTimers({ shouldAdvanceTime: true }); });
+afterEach(() => { uploads.forget('a'); uploads.forget('b'); vi.useRealTimers(); vi.restoreAllMocks(); });
+
+it('pauses while Rushes cannot be reached and goes on by itself', async () => {
+  const send = vi.spyOn(app.client, 'upload').mockRejectedValueOnce(new ApiError(0, null)).mockRejectedValueOnce(new ApiError(0, null)).mockResolvedValue({ file: 'cut.mp4', size: 4 });
+  uploads.add('a', [file()]);
+  await vi.waitFor(() => expect(uploads.of('a')[0].state).toBe('paused'));
+  await vi.advanceTimersByTimeAsync(5000);
+  await settled();
+  expect(uploads.of('a')[0].state).toBe('done');
+  expect(send).toHaveBeenCalledTimes(3);
+});
+
+it('takes a recording that is there already for what it is', async () => {
+  vi.spyOn(app.client, 'upload').mockRejectedValue(new ApiError(409, null));
+  const files = vi.spyOn(app.client, 'files').mockResolvedValue({ take: 'a', path: '', other: 0, files: [{ name: 'cut.mp4', size: 4, mtime: 1, kind: 'video' }] });
+  uploads.add('a', [file()]);
+  await settled();
+  expect(uploads.of('a')[0].state).toBe('here');
+  files.mockResolvedValue({ take: 'b', path: '', other: 0, files: [{ name: 'cut.mp4', size: 99, mtime: 1, kind: 'video' }] });
+  uploads.add('b', [file()]);
+  await settled();
+  expect(uploads.of('b')[0]).toMatchObject({ state: 'failed', error: expect.stringContaining('Another recording called cut.mp4') });
+});
+
+it('sends one file after the other, each once, under a name of its own', async () => {
+  const sent: string[] = [];
+  vi.spyOn(app.client, 'upload').mockImplementation(async (_take, f) => { sent.push(f.name); return { file: f.name, size: f.size }; });
+  expect(uploads.add('a', [file('é.mp4'), file('e.mp4', 5), file('notes.pdf'), file('é.mp4')])).toEqual(['notes.pdf']);
+  await settled();
+  expect(sent).toEqual(['e.mp4', 'e 2.mp4']);
+});
+
+it('stops at once when it is cancelled, and the next one goes on', async () => {
+  vi.spyOn(app.client, 'upload').mockImplementation((_t, f, _p, signal) => (f.name === 'long.mp4' ? new Promise((_, no) => signal!.addEventListener('abort', () => no(new ApiError(0, null)))) : Promise.resolve({ file: f.name, size: f.size })));
+  uploads.add('a', [file('long.mp4'), file('short.mp4')]);
+  uploads.cancel(uploads.of('a')[0].id);
+  await settled();
+  expect(uploads.of('a').map((u) => [u.as, u.state])).toEqual([['short.mp4', 'done']]);
+});
+
+it('asks before the tab closes only while something is on its way', async () => {
+  const off = warnOnClose();
+  const closing = () => { const e = new Event('beforeunload', { cancelable: true }); dispatchEvent(e); return e.defaultPrevented; };
+  expect(closing()).toBe(false);
+  let done!: () => void;
+  vi.spyOn(app.client, 'upload').mockReturnValue(new Promise((ok) => { done = () => ok({ file: 'cut.mp4', size: 4 }); }));
+  uploads.add('a', [file()]);
+  expect(closing()).toBe(true);
+  done(); await settled();
+  expect(closing()).toBe(false);
+  off();
+});
