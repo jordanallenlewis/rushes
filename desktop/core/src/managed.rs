@@ -160,7 +160,7 @@ impl Engines {
         }
     }
 
-    /// Delete what an earlier try left, and return the steps that install the engine in `resources`.
+    /// Delete what an earlier try left, and return the steps that install the engine in `resources`. None: it is there.
     pub fn install_steps(
         &self,
         bundle: &Bundle,
@@ -168,6 +168,12 @@ impl Engines {
         uv: &Path,
     ) -> io::Result<Vec<Step>> {
         let folder = self.folder(&bundle.version);
+        // An engine whose marker another program had open looked like none. It is never downloaded again for that.
+        match files::read(&folder.join(MARKER)) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ if self.is_installed(&bundle.version, Some(bundle)) => return Ok(Vec::new()),
+            _ => {}
+        }
         if self.is_in_use(&bundle.version) {
             return Err(io::Error::other(
                 "An edit that was started outside the app still uses this engine. Try again when it has finished.",
@@ -389,6 +395,52 @@ mod tests {
         fs::create_dir_all(python.parent().unwrap()).unwrap();
         fs::write(python, "").unwrap();
         fs::write(engines.folder(version).join(MARKER), sha).unwrap();
+    }
+
+    #[test]
+    fn an_engine_that_is_there_is_not_installed_again() {
+        let engines = Engines::new(folder("there-already"));
+        let python = engines.python("0.4.0");
+        fs::create_dir_all(python.parent().unwrap()).unwrap();
+        fs::write(&python, "").unwrap();
+        engines.mark_graphics(&bundle(), "cuda").unwrap();
+        let steps = || engines.install_steps(&bundle(), Path::new("res"), Path::new("uv"));
+        assert!(steps().unwrap().is_empty() && python.exists());
+        assert_eq!(engines.graphics("0.4.0"), "cuda");
+        // a marker that is there and cannot be read: what is there is not known, so nothing is deleted
+        let marker = engines.folder("0.4.0").join(MARKER);
+        fs::remove_file(&marker).unwrap();
+        fs::create_dir(&marker).unwrap();
+        assert!(steps().is_err() && python.exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_marker_in_use_is_waited_for_and_costs_no_engine() {
+        use crate::files::tests::held::{hold, hold_for};
+        use std::time::Duration;
+        let engines = Engines::new(folder("marker-held"));
+        let python = engines.python("0.4.0");
+        fs::create_dir_all(python.parent().unwrap()).unwrap();
+        fs::write(&python, "").unwrap();
+        engines.mark_installed(&bundle()).unwrap();
+        let marker = engines.folder("0.4.0").join(MARKER);
+        let moment = Duration::from_millis(300);
+        let other = hold_for(&marker, moment);
+        assert!(engines.is_installed("0.4.0", Some(&bundle())));
+        other.join().unwrap();
+        let other = hold_for(&marker, moment);
+        engines.mark_graphics(&bundle(), "cuda").unwrap();
+        other.join().unwrap();
+        assert_eq!(engines.graphics("0.4.0"), "cuda");
+        let other = hold(&marker);
+        let said = engines
+            .install_steps(&bundle(), Path::new("res"), Path::new("uv"))
+            .unwrap_err()
+            .to_string();
+        assert!(said.contains("Another program") && python.exists());
+        drop(other);
+        assert!(engines.is_installed("0.4.0", Some(&bundle())));
     }
 
     /// Windows: a file of the old engine stays open. What is left of it must not be taken for an engine.

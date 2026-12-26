@@ -286,6 +286,8 @@ pub(crate) mod tests {
             let path = folder.join("a.json");
             replace(&path, b"one").unwrap();
             let other = hold(&path);
+            // whoever reads it meanwhile never sees half of the new one
+            assert!(!folder.join("a.json.tmp").exists());
             let began = std::time::Instant::now();
             assert!(replace_now(&path, b"two").is_err() && read_now(&path).is_err());
             assert!(began.elapsed() < Duration::from_secs(1)); // replace waits for two

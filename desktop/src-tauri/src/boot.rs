@@ -760,6 +760,9 @@ fn install(shared: &Shared, bundle: &Bundle) -> Result<(), String> {
         .engines
         .install_steps(bundle, &shared.resources, &shared.uv)
         .map_err(|e| e.to_string())?;
+    if steps.is_empty() {
+        return Ok(());
+    }
     for step in steps {
         show(shared, Screen::busy(title, step.says));
         let mut invocation = shared.outside(step.invocation);
