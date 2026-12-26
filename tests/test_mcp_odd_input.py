@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import subprocess
@@ -64,20 +65,24 @@ def test_half_a_character_does_not_end_the_connection(tmp_path):
         call(3, "rushes_projects", {}),
     ]
     env = {**os.environ, "HOME": str(tmp_path / "home"), "USERPROFILE": str(tmp_path / "home")}
-    server = subprocess.Popen(
-        [sys.executable, "-m", "rushes", "mcp", "--root", str(tmp_path)],
-        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env,
-    )  # fmt: skip
+    said = tmp_path / "stderr"
+    with open(said, "wb") as err:
+        server = subprocess.Popen(
+            [sys.executable, "-m", "rushes", "mcp", "--root", str(tmp_path)],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, env=env,
+        )  # fmt: skip
     watch = threading.Timer(60, server.kill)
     watch.start()
     try:
-        for m in say:
-            server.stdin.write(json.dumps({"jsonrpc": "2.0", **m}).encode() + b"\n")
-        server.stdin.flush()
+        with contextlib.suppress(OSError):  # a server that ended reads nothing: its error is shown below
+            for m in say:
+                server.stdin.write(json.dumps({"jsonrpc": "2.0", **m}).encode() + b"\n")
+            server.stdin.flush()
         while line := server.stdout.readline():
             if (answer := json.loads(line)).get("id") == 3:
                 break
-        assert line and answer["result"]["structuredContent"]["ok"]
+        assert line, f"the server ended ({server.wait(60)}): {said.read_text(errors='replace')[-3000:]}"
+        assert answer["result"]["structuredContent"]["ok"]
     finally:
         watch.cancel()
         server.kill()

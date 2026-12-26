@@ -357,7 +357,9 @@ def test_the_fixed_names_are_the_ones_of_this_repository():
         "from rushes.generate.providers import all_providers;"
         "print(json.dumps([[e for p in builtin_ports() for e in p.engines()], [p.id for p in all_providers()]]))"
     )
-    engines, generators = json.loads(subprocess.run([sys.executable, "-c", code], capture_output=True, check=True).stdout)
+    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
+    assert r.returncode == 0, r.stderr
+    engines, generators = json.loads(r.stdout)
     from rushes.features import SECTIONS
     from rushes.hardware import MODEL_BACKENDS
     from rushes.pipeline import STAGE_NAMES
@@ -754,7 +756,9 @@ def test_the_sender_starts_without_the_whole_program():
     code = (
         "import sys, rushes.telemetry; print([m for m in ('numpy', 'rushes.pipeline', 'cv2', 'rushes.cli') if m in sys.modules])"
     )
-    assert subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout.strip() == "[]"
+    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.strip() == "[]"
 
 
 @pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
