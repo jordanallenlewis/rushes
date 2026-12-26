@@ -185,24 +185,10 @@ def installed(module: str) -> bool:
 
 
 def speech_cached() -> bool:
-    from .engines.asr import MODEL_REVISIONS  # noqa: PLC0415
+    """The default English model (``speech_model`` knows the others)."""
+    from .speech_model import cached  # noqa: PLC0415
 
-    try:
-        from huggingface_hub import try_to_load_from_cache  # noqa: PLC0415
-    except ImportError:
-        return False
-    return all(
-        isinstance(
-            try_to_load_from_cache(
-                "Systran/faster-whisper-small.en",
-                name,
-                cache_dir=os.getenv("RUSHES_MODELS"),
-                revision=MODEL_REVISIONS["small.en"],
-            ),
-            str,
-        )
-        for name in ("model.bin", "config.json", "tokenizer.json")
-    )
+    return cached("small.en")
 
 
 def inventory(local: bool) -> dict:

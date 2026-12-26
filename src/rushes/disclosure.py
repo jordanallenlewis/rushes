@@ -57,6 +57,9 @@ OUTBOUND = {
     "rushes.newest:_ask": "no take data: asks GitHub for the newest release, when the person asks or switched that on",
     "rushes.examples:_download": "no take data: downloads example footage",
     "rushes.models:_download": "no take data: downloads model weights",
+    "rushes.speech_model:<module>": "no connection: http.client is imported only for the names of its errors",
+    "rushes.speech_model:_fetch": "no take data: downloads the speech model's small files",
+    "rushes.speech_model:_weights": "no take data: downloads the speech model's weights",
     "rushes.tools:fetch_node": "no take data: downloads a tool",
     "rushes.tools:install_deepfilternet": "no take data: downloads a tool",
     # an agent program's model sees what the Rushes tools return; files the program opens by itself are not covered

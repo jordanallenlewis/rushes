@@ -635,6 +635,13 @@ def faster_whisper_model(ctx: Ctx) -> str:
     return profile_model(ctx.p)
 
 
+def faster_whisper_here() -> bool:
+    """Whether faster-whisper is installed on this computer."""
+    import importlib.util  # noqa: PLC0415
+
+    return "faster_whisper" in sys.modules or importlib.util.find_spec("faster_whisper") is not None
+
+
 def faster_whisper(
     ctx: Ctx,
     wav16: Path,
@@ -647,13 +654,11 @@ def faster_whisper(
     """faster-whisper through the ``asr`` engine family (ADR 0020): a remote worker with CUDA first when one is
     configured, then this machine's CUDA, then its CPU, with the busy policy and fallbacks recorded. ``local``: this
     computer only, on every thread of the caller's share."""
-    import importlib.util  # noqa: PLC0415
-
     from ..engines.asr import AsrReq  # noqa: PLC0415
     from ..engines.ports import EngineError  # noqa: PLC0415
+    from ..speech_model import REASON, NoSpeechModel  # noqa: PLC0415
 
-    have = "faster_whisper" in sys.modules or importlib.util.find_spec("faster_whisper") is not None
-    if not have and not _a_worker():
+    if not faster_whisper_here() and not _a_worker():
         raise StageFailed(
             'faster-whisper is not installed: pip install "rushes[asr]"',
             kind="missing_tool",
@@ -680,6 +685,8 @@ def faster_whisper(
     try:
         result = bound.run(req, ctx)
     except EngineError as e:
+        if e.cause == REASON:
+            raise NoSpeechModel(e.message, e.fix) from e
         raise StageFailed(
             f"transcribe: {e.message}",
             kind=e.envelope_kind,

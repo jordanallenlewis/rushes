@@ -12,6 +12,7 @@ Invariants:
 - It hears what the full edit hears, which takes the words from here. Test: tests/test_hearing.py::test_the_full_edit_takes_the_storyboards_transcript
 - Speech that was not understood is named, never left out silently. Test: tests/test_storyboard_read.py::test_speech_nobody_understood_is_told
 - Where the video could not start or end is judged by the final check's own rule. Test: tests/test_storyboard_edges.py::test_the_read_says_where_the_video_cannot_start
+- Without its speech model the read ends and says so; it never goes on without the words. Test: tests/test_speech_model.py::test_a_storyboard_is_not_made_without_its_words
 - Words are never taken from sound in which nobody speaks. Test: tests/test_storyboard_read.py::test_no_words_without_a_voice
 """
 
@@ -586,6 +587,7 @@ class Reader:
         self.rows: list[dict] = []
         self.seconds: dict[str, float] = {}
         self.started = time.monotonic()
+        self.over = False  # nobody needs the rest of the pictures any more
 
     def tell(self, kind: str, **data: Any) -> None:
         with self._lock:  # one at a time, so a listener needs no lock of its own
@@ -619,6 +621,7 @@ class Reader:
 
     def words(self) -> None:
         from ..compute import share  # noqa: PLC0415
+        from ..speech_model import NoSpeechModel  # noqa: PLC0415
 
         for r in self.rows:
             if not r["sound"] or r["kind"] not in ("video", "sound"):
@@ -644,6 +647,9 @@ class Reader:
                 if got["timing"] == "asr" and got["words"]:
                     msg = f"Word times in {r['name']} are rough: the word aligner is not installed (rushes models fetch-core)."
                     self.tell("problem", file=r["name"], message=msg)
+            except NoSpeechModel:  # not one file's fault: a talking video would become a storyboard without a word
+                self.over = True
+                raise
             except (OSError, RushesError, ValueError, LookupError, RuntimeError, subprocess.CalledProcessError) as e:
                 failed = (
                     "the speech recognition tool failed" if isinstance(e, subprocess.CalledProcessError) else type(e).__name__
@@ -675,6 +681,8 @@ class Reader:
         looks: dict[str, list[dict]] = {r["name"]: [] for r in rows}
         todo = [(k, r, p) for r in rows for k, p in enumerate(pieces_of(r))]
         for k, r, p in sorted(todo, key=lambda x: x[0] > 0):  # the start of every file first
+            if self.over:
+                return
             n = self.share_of("pictures")
             try:
                 copy = light_copy(r, p, n)
