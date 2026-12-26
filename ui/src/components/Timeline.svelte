@@ -463,7 +463,7 @@
   <div class="why" bind:clientWidth={noteW} role="dialog" aria-label="Left out of the video" style="left:{Math.min(Math.max(asked.x, noteW / 2 + 8), innerW - noteW / 2 - 8)}px;bottom:{asked.y}px">
     <p>{say.why} <span class="num">{(asked.part.src1 - asked.part.src0).toFixed(1)} s</span></p>
     {#if say.said}<p class="said">“{say.said}”</p>{/if}
-    {#if say.stays}{@const stays = say.stays}<button class="btn sm stays" onclick={() => { closeNote(); time = stays.out0; }}>What stays: “{stays.text}” <span class="num">{fmtTime(stays.out0)}</span></button>{/if}
+    {#if say.stays}{@const stays = say.stays}<button class="btn sm stays" onclick={() => { time = stays.out0; closeNote(); }}>What stays: “{stays.text}” <span class="num">{fmtTime(stays.out0)}</span></button>{/if}
     {#if onback}<button class="btn sm" onclick={back}>Bring it back</button>{/if}
   </div>
 {/if}

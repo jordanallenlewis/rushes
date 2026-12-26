@@ -63,6 +63,7 @@ CUT: dict[str, str] = {
     # what the storyboard leaves out for the story
     "other_moment": "another moment of the same shot is in",
     "sequence": "left out of this sequence",
+    "clearer": "the video is clearer without it",
     "better_start": "the video starts better on the line after it",
     "better_end": "the ending is stronger one line earlier",
     "no_start": "there is no pause before it, so the video cannot start there",

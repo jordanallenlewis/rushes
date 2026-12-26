@@ -701,7 +701,7 @@ class Story:
                 self.refuse(f"leaving out {c['first']} to {c['last']}: too little would be left")
             else:
                 for n in span:
-                    new.drop.setdefault(n, why or "the video is clearer without it")
+                    new.drop.setdefault(n, why or why_cut.CUT["clearer"])
         if got["ending"] not in self.by_n:
             self.refuse(f"there is no such part: {got['ending']}")
         elif self.by_n[got["ending"]]["flag"] is None and got["ending"] >= max(opening, default=0):

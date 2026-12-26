@@ -119,6 +119,10 @@ test('a left-out part in source time says why it is out and can be brought back'
   await expect(note).toHaveCount(0);
   await expect(page.getByTestId('source-picture')).toHaveCount(0);
   await press('Cut: says it again later');
+  await note.getByRole('button', { name: /What stays: “The first thing you need to know is”/ }).click();
+  await expect(note).toHaveCount(0);
+  await expect(page.getByRole('slider', { name: 'Playhead' })).toHaveAttribute('aria-valuetext', /^0:07\.9/);
+  await press('Cut: says it again later');
   await note.getByRole('button', { name: 'Bring it back' }).click();
   await expect(note).toHaveCount(0);
   await expect(page.getByRole('region', { name: 'Shape the video' })).toContainText(/Piece \d ends \d+\.\d\d s later: brings back/);

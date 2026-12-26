@@ -411,17 +411,105 @@ def test_damage_in_the_recording_reaches_the_reasons(tmp_path, monkeypatch):
     assert rp.build(run, take=take)["gaps"][-1]["says"] == "Cut: the picture is damaged here"
 
 
+def drop_words(source: str) -> list[str]:
+    """The fixed texts a module gives as the reason for leaving a part out (``plan.drop``, ``NO_START``, ``NO_END``)."""
+    dropped = lambda n: isinstance(n, ast.Attribute) and n.attr == "drop" or isinstance(n, ast.Name) and n.id == "drop"  # noqa: E731
+    texts = lambda n: [x.value for x in ast.walk(n) if isinstance(x, ast.Constant) and isinstance(x.value, str) and x.value]  # noqa: E731
+    out: list[str] = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, (ast.Assign, ast.AugAssign)):
+            for t in node.targets if isinstance(node, ast.Assign) else [node.target]:
+                into = t.value if isinstance(t, ast.Subscript) else t
+                if dropped(into) or isinstance(t, ast.Name) and re.fullmatch(r"NO_(START|END)", t.id):
+                    # keys such as u["flag"] and the table's own name of a row are no text for a person
+                    keys = {id(k) for x in ast.walk(node.value) if isinstance(x, ast.Subscript) for k in ast.walk(x.slice)}
+                    out += [
+                        x.value
+                        for x in ast.walk(node.value)
+                        if isinstance(x, ast.Constant) and isinstance(x.value, str) and x.value and id(x) not in keys
+                    ]
+        elif (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr in ("update", "setdefault")
+            and dropped(node.func.value)
+        ):
+            out += [x for arg in node.args for x in texts(arg) if " " in x or "_" in x and x not in why_cut.CUT]
+    return out
+
+
 def test_the_storyboard_has_no_fixed_reason_outside_the_table():
     """What a model writes about a part stands as it is; every reason of the rules is a row of the table."""
     for p in sorted((SRC / "storyboard").glob("*.py")):
-        for line in p.read_text(encoding="utf-8").splitlines():
-            if re.search(r"\bdrop\b.*(?:=|setdefault|update)|\bwhat = |\bwhy = |^NO_\w+ = ", line) and "drop" in p.read_text(
-                encoding="utf-8"
-            ):
-                assert not re.search(r'"(?:another moment|left out|the ending|the video starts|there is no pause)', line), (
-                    p.name,
-                    line,
-                )
+        assert drop_words(p.read_text(encoding="utf-8")) == [], p.name
+    planted = (
+        'plan.drop[n] = "too dull to keep"',
+        'NO_END = "ends badly"',
+        'plan.drop.update(dict.fromkeys(x, "ends badly"))',
+        'new.drop |= dict.fromkeys(x, "a b")',
+    )
+    for line in planted:
+        assert drop_words(line), line
+
+
+def test_the_scan_tells_the_agent_panel_what_it_took_out(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from rushes import cut_events
+    from rushes.stages import cut as cut_stage
+    from rushes.stages import scan
+
+    take, run, p = _edit(tmp_path)
+    heard, built = _Heard(), []
+    ctx = SimpleNamespace(outdir=run, take=take, events=heard)
+    monkeypatch.setattr(cut_stage, "build_edl", lambda ctx, prohibit: built.append(prohibit))
+    assert scan._rebuild(ctx, {"scan_dropped": [0]}, {0, 3}) and built == [{0, 3}]
+    assert [(e[1], e[3]) for e in heard.said] == [
+        ("Cut: talks about the recording, not to the viewer", p["removed"][1]["id"])
+    ]  # only the new one
+    heard.said.clear()
+    cut_events.say(ctx)
+    assert {e[3] for e in heard.said} == {e["id"] for e in [*p["removed"], *p["trims"]]}  # the page finds the cut by its id
+
+
+def test_a_sentence_kept_against_the_rules_says_what_they_were(tmp_path):
+    take, run, _ = _edit(tmp_path)
+    edl = json.loads((run / "work/edl.json").read_text())
+    write_artifact(run / "work/flags.json", "flags", {"flags": {"1": ["false_start"]}})
+    text = review._transcript_md(run, edl, rp.build(run, take=take, cuts_only=True))
+    assert "(kept by you; otherwise Cut: starts the sentence again)" in text and "false_start" not in text
+
+
+def test_the_log_counts_the_reasons_in_words(tmp_path, monkeypatch):
+    from rushes.stages import retakes
+
+    from .test_edges import _cut_ctx
+
+    ws = [(w["w"], w["t0"], w["t1"]) for w in _w("Oops, let me say that again.", 1.0)]
+    ctx = _cut_ctx(tmp_path, ws, [(a, b) for _, a, b in ws], 6.0)
+    lines: list[str] = []
+    monkeypatch.setattr(retakes, "log", lines.append)
+    retakes.retakes(ctx)
+    said = "".join(lines)
+    assert "talks about the recording" in said and "editor" not in said
+
+
+def test_times_count_what_plays_before_the_edit(tmp_path, monkeypatch, capsys):
+    from rushes.cli import main
+
+    e = {"says": FALSE_START, "stays": {"text": "and we", "src0": 1.0, "src1": 2.0, "out0": 5.0}}
+    assert why_cut.line(e, 10.0) == f"{FALSE_START} (what stays: “and we” at 0:15)"
+    take, run, p = _edit(tmp_path)
+    write_artifact(run / "work/edl.json", "edl", json.loads((run / "work/edl.json").read_text()) | {"master_offset_s": 10.0})
+    main(["review-pack", str(take), "--profile", "talking-head", "--out", str(run)])
+    at = why_cut.clock(p["removed"][0]["stays"]["out0"] + 10.0)
+    assert f"“We are seeing the” at {at})" in capsys.readouterr().out
+    seen = {}
+    monkeypatch.setattr(
+        review, "build", lambda outdir, *a, take=None, **k: seen.update(take=take) or {"pass": True, "dir": "x", "cuts": []}
+    )
+    main(["review", str(take), "--profile", "talking-head", "--out", str(run)])
+    assert seen["take"] == take.resolve()  # without the recordings folder nobody knows what a person cut
 
 
 # ------------------------------------------------------------------------------------------------ odd stretches
