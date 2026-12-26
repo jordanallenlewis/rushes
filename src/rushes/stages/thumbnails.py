@@ -2241,7 +2241,7 @@ def _finished_before(ctx: Ctx, work: Path, key: str, edit: dict, single: bool) -
         return {}
     if not (sets / key).exists() and (not single or any(path.suffix != ".part" for path in sets.glob("*"))):
         return {}  # sets are kept, and none for this: something else is asked now
-    folder = safe if (safe / "whole").is_file() and (safe / "whole").read_text() == key else here.parent
+    folder = safe if (safe / "whole").is_file() and (safe / "whole").read_text(encoding="utf-8") == key else here.parent
     listed = folder / "thumbnails.json"
     ours = (ctx.take / TAKE_EDITS.removeprefix("<take>/"), ctx.w(MATTE_FP))
     if not listed.is_file():
@@ -2270,7 +2270,7 @@ def _finished_before(ctx: Ctx, work: Path, key: str, edit: dict, single: bool) -
             safe.mkdir(parents=True, exist_ok=True)
             for path in [listed, *(Path(card[name]) for card in cards for name in ("file", "brief"))]:
                 shutil.copy2(path, safe / path.name)
-            (safe / "whole").write_text(key)
+            (safe / "whole").write_text(key, encoding="utf-8")
     except (RushesError, OSError, KeyError, TypeError, ValueError, SyntaxError):
         return {}
     return found

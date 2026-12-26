@@ -765,6 +765,12 @@
     "say": "I made 2 of 3 thumbnails. The other pictures were too weak."
    }
   ],
+  "stages/thumbnails.py::_outside": [
+   {
+    "message": "thumbnails: a much better picture of the recording is not in the video: choose it if you want it",
+    "say": "Your recording has a much better picture for a thumbnail that is not in the video. You can choose it in Outputs."
+   }
+  ],
   "stages/transcribe.py::_check_transcript": [
    {
     "message": "Check the transcript at 12.30–14.10 seconds: speech has no matching words.",

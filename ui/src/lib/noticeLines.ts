@@ -135,6 +135,7 @@ const RULES: Rule[] = [
   { on: /^short .*layout checks failed/, say: 'Some graphics may be hard to see in the short video.' },
   { on: /^short (\d+): .+; the Short is built from the source pieces/, say: (m) => `Short ${m[1]} may look different from the video, because I made it from the original recording.` },
   { on: /^thumbnails: (\d+) of (\d+) made: (.+)$/, say: (m) => `I made ${m[1]} of ${many(m[2], 'thumbnail')}. ${THUMBS.find(([on]) => on.test(m[3]))?.[1] ?? ''}`.trim() },
+  { on: /^thumbnails: a much better picture of the recording is not in the video/, say: 'Your recording has a much better picture for a thumbnail that is not in the video. You can choose it in Outputs.' },
   { on: /^thumbnails: no subject cut-out/, say: 'I couldn’t cut you out for the thumbnails, because a model is missing.' },
   { on: /^thumbnails: the subject is cut out on this computer's processor/, say: `This computer’s processor cuts you out for the thumbnails. ${slower}` },
 
