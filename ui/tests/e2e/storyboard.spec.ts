@@ -940,7 +940,8 @@ test('where an address cannot be opened a screenshot can be used, also on a phon
   await shot(page, 'page-picker-phone');
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(393);
   expect(await faint(box)).toEqual([]);
-  for (const b of await box.getByRole('button').all()) expect((await b.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  // polled: the button tapped last is a little smaller until it has sprung back
+  for (const b of await box.getByRole('button').all()) await expect.poll(async () => (await b.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   await box.getByRole('button', { name: 'Show it', exact: true }).tap();
   await expect(box).toHaveCount(0);
   await expect.poll(() => s.ops.length).toBeGreaterThan(0);
