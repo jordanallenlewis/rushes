@@ -6,10 +6,10 @@ import pytest
 
 pytest.importorskip("starlette")
 
-from .storyboard_table import CHAINS, EDITOR, FAMILY, OURS
+from .storyboard_table import BREAKER, CHAINS, EDITOR, FAMILY, OURS
 from .test_storyboard_wish import it, over  # noqa: F401 - ``it`` is a fixture
 
-ROWS = [*OURS, *CHAINS, *FAMILY, *EDITOR]
+ROWS = [*OURS, *CHAINS, *FAMILY, *EDITOR, *BREAKER]
 CHECKS = {"out", "in", "count", "first", "last", "seconds", "says", "says_not"}
 
 
