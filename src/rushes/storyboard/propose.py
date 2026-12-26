@@ -1275,6 +1275,7 @@ LOOK_PICTURES_TASK = """The maker told you what this is. For every beat:
 
 
 # -------------------------------------------------------------------------------------------------------------- make
+BLIND_NOTE = "Nobody speaks, and nobody could look at the pictures, so they stay in the order you told."
 KEPT_NOTE = "No model answered this time, so this is the storyboard from before."
 
 
@@ -1433,7 +1434,7 @@ class Maker:
         self.mark("scene_pictures")
 
     def _story(self, look: dict, units: list[dict], plan: Plan, story: Story, sketch: dict, improve: bool) -> dict:
-        from . import rounds  # noqa: PLC0415
+        from . import review, rounds  # noqa: PLC0415
 
         def document(p: Plan, **extra: Any) -> dict:
             made = {"by": story.who or "model", "calls": story.calls, "model_seconds": round(story.model_s, 1),
@@ -1441,7 +1442,8 @@ class Maker:
             return self.document(look, units, p, made=made, **extra)
 
         story.describe()
-        if improve and not plan.waiting:
+        compare = improve and not plan.waiting and rounds.comparable(story)
+        if compare:
             doc = rounds.strongest(self, story, plan, document)
             new = plan
         else:
@@ -1458,7 +1460,11 @@ class Maker:
             sketch["made"]["note"] = note
             return sketch
         new = story.apply_house(story.pictures(new))
-        doc = document(story.wishes(new))
+        new = story.wishes(new)
+        doc = document(new)
         self.mark("story")
         self.tell("story", board=self.write(doc))
+        if improve and not new.waiting:
+            doc = review.improve(story, new, document, self)
+            doc["made"]["note"] = BLIND_NOTE
         return doc

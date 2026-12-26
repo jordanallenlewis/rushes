@@ -186,9 +186,13 @@ def test_a_small_model_reads_a_few_beats_at_a_time(tmp_path, monkeypatch):
         *[lambda r: {"faults": []} if "stranger" not in r["label"] else {"about": "", "stays": True, "why": "", "words": ""}]
         * 40,
     )
-    judge.look(rounds.one_by_one, st, plan, doc, sees=False, small=True)
+    seen = judge.look(rounds.one_by_one, st, plan, doc, sees=False, small=True)
+    assert next(r["state"] for r in judge.bar(seen) if r["check"] == "one point") == "open"  # and it is told so
     editors = [r for r in asked if r["label"].endswith("editor")]
     assert len(doc["beats"]) > judge.WINDOW and len(editors) > 1
+    asks = [r["schema"]["properties"]["faults"]["items"]["properties"]["check"]["enum"] for r in editors]
+    assert "beats 1 to 6 of" in editors[0]["user"] and "it goes on after them" in editors[0]["user"]
+    assert "ending" not in asks[0] and "ending" in asks[-1] and not any("one point" in a for a in asks)
     assert all(
         r["user"].count("  heard: ") <= judge.WINDOW and r["schema"]["properties"]["faults"]["maxItems"] == 1 for r in editors
     )

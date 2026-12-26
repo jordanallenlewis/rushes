@@ -19,6 +19,7 @@ Invariants:
 - It ends when fresh eyes find nothing that matters, and says so. Test: tests/test_storyboard_rounds.py::test_it_stops_when_a_fresh_round_finds_nothing
 - It ends in time, and says what is still weak. Test: tests/test_storyboard_rounds.py::test_the_time_limit_ends_it_and_the_weak_places_are_told
 - Without a gain it does not try the same again: the next round goes another way. Test: tests/test_storyboard_rounds.py::test_after_a_miss_it_goes_another_way
+- Pictures nobody could look at are not put in another order by guessing. Test: tests/test_storyboard_rounds.py::test_silent_clips_nobody_saw_keep_the_makers_order
 - A small model is asked less at a time, and the storyboard says so. Test: tests/test_storyboard_rounds.py::test_a_small_model_gets_smaller_questions
 """
 
@@ -184,11 +185,15 @@ class Work:
             self.means = means_of(story)
         if story.at[0] is not None:
             self.say("Thinking of different ways to tell it")
-        if story.at[0] is None:
-            plain, others = story.understand(plan), []
+        others: list[tuple[Plan, str]] = []
+        if story.at[0] is None or self.means.small:
+            found = found or (promise.find(story) if story.speech else None)
+            if story.speech and found is None:
+                return False
+            plain = story.understand(plan, found)
             self.means = means_of(story)
-        elif self.means.small:
-            plain, others = self._few(plan, found)
+            if self.means.small and plain is not plan:
+                others = self._few(plain, found["rest"] if found else [{"what": plain.point}])
         else:
             plain, others = self.together([lambda st: st.understand(plan, found), lambda st: ideas.different(st, plan)])
         if plain is plan:
@@ -207,20 +212,14 @@ class Work:
         self._choose(rows)
         return True
 
-    def _few(self, plan: Plan, found: dict | None) -> tuple[Plan, list[tuple[Plan, str]]]:
-        """The same with one small question at a time: the finds of the first question are the points of the other ideas."""
-        story = self.story
-        found = found or (promise.find(story) if story.speech else None)
-        if story.speech and found is None:
-            return plan, []
-        plain = story.understand(plan, found)
-        if plain is plan or not story.speech or not found:
-            return plain, []
-        others = []
-        for find in found["rest"][: ideas.LEAST]:
+    def _few(self, plain: Plan, finds: list[dict]) -> list[tuple[Plan, str]]:
+        """Other ways with one small question at a time: ``finds`` ({what}) are the points they make."""
+        story, others = self.story, []
+        for find in finds[: ideas.LEAST]:
             if len(others) + 1 < ideas.LEAST and self.left() > 0 and (got := ideas.in_blocks(story, plain, find)):
-                others.append(got)
-        return plain, others
+                if all(len(ideas.alike(story, got[0], p)) <= 1 for p in (plain, *(p for p, _ in others))):
+                    others.append(got)
+        return others
 
     def _apart(self, plain: Plan, others: list[tuple[Plan, str]]) -> list[tuple[Plan, str]]:
         """The ideas that are not the plain one again; when too few are left, some more are asked for, now that it is known."""
@@ -398,17 +397,23 @@ class Work:
             if story.set_picture(shown, groups[f["beat"] - 1], f["better"], "", "", story.options(), story.source())
         ]
         titled = [f for f in faults if f.get("where") == "title"]
-        rest = [f for f in faults if f not in written and f not in pictures and f not in titled]
-        of = "the title and the pictures" if titled or done else "the reasons"
+        shown, short = self._without_flashes(
+            shown, [f for f in faults if f["lens"] == "code" and f["what"].startswith("it is over")]
+        )
+        rest = [f for f in faults if f not in written and f not in pictures and f not in titled and f not in short]
+        what = (
+            ["another title"] * bool(titled) + ["another picture"] * bool(done) + ["without what is over at once"] * bool(short)
+        )
+        of = "the title and the pictures" if titled or done else "a part that is over at once" if short else "the reasons"
         self.say(f"Round {self.rounds}: mending " + (f"what readers stumbled over: “{rest[0]['what']}”" if rest else of))
         jobs: list[Callable] = [lambda st: self.dress(st, plan)] if written else []
-        if titled or done:
+        if titled or done or short:
 
             def small(st: Story) -> Version | None:
                 new = shown.copy()
                 if titled:
                     self._name(st, new)
-                return Version(self.dress(st, new), {}, "another title" if titled else "another picture", mends=[*titled, *done])
+                return Version(self.dress(st, new), {}, " and ".join(what), mends=[*titled, *done, *short])
 
             jobs.append(small)
         ways = self.ways(rest, misses) if rest else []
@@ -422,6 +427,17 @@ class Work:
             misses += ways
             self.lost |= {self._spot(f) for f in pictures}
         return won
+
+    def _without_flashes(self, plan: Plan, faults: list[dict]) -> tuple[Plan, list[dict]]:
+        """A part that is over before it is heard and has no neighbour to join (``review.tidy``) may go."""
+        groups, gone = board.group(self.story.by_n, self.best.plan), []
+        for f in faults:
+            part = groups[f["beat"] - 1]
+            cut = {"fix": "drop", "first": part[0], "last": part[-1], "beat": f["beat"], "what": f["what"]}
+            new, _ = review.repair(self.story, plan, cut)
+            if new is not None:
+                plan, gone = new, [*gone, f]
+        return plan, gone
 
     def other_ideas(self) -> bool:
         """Nothing mends the best one: some more ideas, unlike it, against it. One of them may be the better start."""
@@ -590,6 +606,12 @@ def chapters(story: Story, plan: Plan) -> Plan:
 
 
 # ------------------------------------------------------------------------------------------------------------- the door
+def comparable(story: Story) -> bool:
+    """Whether two storyboards can be told apart at all. Without speech the pictures are the whole video, and where nobody could
+    look at them another order is only a guess: then the order the maker told stands."""
+    return story.speech or any(s.get("shows") for r in story.look["files"] for s in r["shots"])
+
+
 def strongest(maker: Maker, story: Story, plan: Plan, document: Callable[..., dict]) -> dict | None:
     """The best storyboard these recordings and this model give in the time there is; None: no model answered."""
     minutes = float(maker.prof.get("review.storyboard_minutes", 6.0) or 6.0)
@@ -625,7 +647,7 @@ def told(doc: dict) -> list[str]:
     """How it was made, in plain sentences: how many ideas, how many rounds, why it ended, and what nobody could look at."""
     made = doc["made"]
     if not made.get("ideas"):
-        return []
+        return [made["note"]] if made["by"] != "rules" and made.get("note") else []
     rows, n = [], len(made["ideas"])
     won = next((i for i in made["ideas"] if i["won"]), None)
     if n > 1:

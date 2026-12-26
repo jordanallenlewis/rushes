@@ -49,7 +49,8 @@ WATCHER = (
 )
 VIEWERS = (
     "Somebody who scrolls past, knows nothing about the subject and leaves at the first dull moment.",
-    "Somebody who looked for this subject, has a few minutes and wants to understand it.",
+    "Somebody who looked for this subject and has a few minutes. He wants to understand it, and where something is shown how to "
+    "do, to do it himself afterwards: a step or a warning he would miss then counts.",
 )
 
 # When a storyboard is good enough, in plain words. (who answers it, what has to be true)
@@ -160,6 +161,7 @@ class Look:
     faults: list[dict] = field(default_factory=list)
     answered: set[str] = field(default_factory=set)
     about: str = ""
+    skipped: set[str] = field(default_factory=set)  # lines of the bar nobody was asked about
 
     @property
     def open(self) -> list[dict]:
@@ -175,7 +177,7 @@ STRANGER_TASK = """You know nothing about this video. This is its title and how 
 - why: when you would leave or could not follow, the one thing that did it, in at most 20 words; else "".
 - words: the words of the beginning where that happened, copied exactly (3 to 8 words); else ""."""
 
-EDITOR_TASK = """You see this finished video for the first time:
+EDITOR_TASK = """You see this finished video for the first time{stretch}:
 
 {video}
 
@@ -265,13 +267,22 @@ def editor(
     story: Story, doc: dict, only: range | None = None, checks: tuple[str, ...] = tuple(EDITOR_CHECKS)
 ) -> list[dict] | None:
     """Order, repeats, pace, one point, the ending. ``only``: these beats, for a model that reads little at a time."""
-    most = FINDINGS_MOST if only is None else 1
+    most, n = FINDINGS_MOST if only is None else 1, len(doc["beats"])
+    stretch = ""
+    if only is not None:  # what a stretch cannot show is not asked: whether there is one point, and how the whole ends
+        stretch = f", beats {only[0] + 1} to {only[-1] + 1} of {n}" + ("; it goes on after them" if only[-1] + 1 < n else "")
+        checks = tuple(c for c in checks if c != "one point" and (c != "ending" or only[-1] + 1 == n))
     row = _obj(
         beat={"type": "integer"}, check={"enum": list(checks)}, words=_text(80), what=_text(220), matters={"type": "boolean"}
     )
     told = "\n".join(f"- {k}: {EDITOR_CHECKS[k]}" for k in checks)
     user = EDITOR_TASK.format(
-        video=numbered(doc, only), wish=wish_of(story), point=doc["point"] or "not decided", most=most, checks=told
+        stretch=stretch,
+        video=numbered(doc, only),
+        wish=wish_of(story),
+        point=doc["point"] or "not decided",
+        most=most,
+        checks=told,
     )
     schema = _obj(faults={"type": "array", "maxItems": most, "items": row})
     got = story.ask("editor", user, schema, most=120 + 130 * most, system=WATCHER)
@@ -445,6 +456,7 @@ def look(together: Callable, story: Story, plan: Plan, doc: dict, *, sees: bool,
         rows, out.about = got if lens == "stranger" else (got, out.about)
         out.faults += rows
     out.answered -= silent  # half a reading is none
+    out.skipped = {"one point"} if len(windows) > 1 else set()  # nobody who reads a few beats can tell
     return out
 
 
@@ -453,7 +465,7 @@ def bar(seen: Look | None) -> list[dict]:
     out = []
     for check, (lens, say) in BAR.items():
         fault = next((f for f in (seen.open if seen else []) if f["check"] == check), None)
-        read = seen is not None and (not lens or lens in seen.answered)
+        read = seen is not None and check not in seen.skipped and (not lens or lens in seen.answered)
         state = "weak" if fault else "met" if read else "open"
         out.append(
             {"check": check, "say": say, "state": state} | ({"why": fault["what"], "beat": fault["beat"]} if fault else {})

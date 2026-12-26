@@ -73,9 +73,9 @@ class Model:
 def make(again, monkeypatch):  # noqa: F811
     """One storyboard with this model; -> (maker, what it told, the questions, the document)."""
 
-    def go(model, means=STRONG, **values):
+    def go(model, means=STRONG, texts=LONG, **values):
         monkeypatch.setattr(rounds, "means_of", lambda story: means)
-        m, told = again(spoken(LONG), **{"retakes.enabled": False} | values)
+        m, told = again(spoken(texts), **{"retakes.enabled": False} | values)
         asked = answers(monkeypatch, *[model] * 600)
         return m, told, asked, m.make()
 
@@ -336,3 +336,53 @@ def test_the_last_questions_do_not_wait_for_a_model_that_is_gone(make, monkeypat
     began = clock[0]
     _, _, _, doc = make(hangs, **{"review.storyboard_minutes": 2.0, "llm.timeout": 300})
     assert doc["beats"] and doc["made"]["by"] != "rules" and clock[0] - began <= 120 + 60 + 20
+
+
+def test_a_part_that_is_over_at_once_may_go(make):
+    """Between two parts of another place nothing can join it: the video without it is one more to compare."""
+    flash = [*LONG[:8], "So .", *LONG[8:]]
+    order = {
+        "change": "It begins on the crane",
+        "point": "The boat floats again.",
+        "runs": run((10, 10), (2, 5), (9, 9), (6, 8), (11, 11)),
+    }
+    likes = lambda r: (
+        {"difference": "d", "better": "same"}
+        if "crane broke" not in r["user"]
+        else {"difference": "d", "better": judged(r["user"])}
+    )  # noqa: E731
+
+    def judged(user):
+        rank = [(0 if 'heard: "The crane' in t[:240] else 2) + ('"So."' in t) for t in user.split("VIDEO 1")[1].split("VIDEO 2")]
+        return "same" if rank[0] == rank[1] else "1" if rank[0] < rank[1] else "2"
+
+    _, _, _, doc = make(Model(finds=[[fault()], []], comparison=likes, **{"rework mend": order}), texts=flash)
+    assert first_line(doc).startswith("The crane broke") and not any(b["heard"]["text"] == "So." for b in doc["beats"])
+
+
+def test_silent_clips_nobody_saw_keep_the_makers_order(again, monkeypatch, tmp_path):  # noqa: F811
+    from tests.storyboard_look import silent
+    from tests.test_storyboard_propose import ABOUT
+
+    order = {"ideas": [{"first": n, "title": "The boat"} for n in (1, 2, 4)], "point": "It floats."}
+    model = Model(story=understood(ending=4, **order), **{"second look": {"check": "order", "beat": 0, "what": "", "fix": "none", "first": 0,
+                  "last": 0, "after": 0, "picture": "", "from_word": "", "say": ""}})  # fmt: skip
+
+    def made(look):
+        m, _ = again(look)
+        m.prof.values["style.notes"], m.prof.source["style.notes"] = ABOUT, "--set"
+        asked = answers(monkeypatch, *[model] * 300)
+        return m.make(), {r["label"].removeprefix("storyboard ") for r in asked}
+
+    doc, asked = made(silent())
+    assert "ideas" not in asked and "second look" in asked and doc["made"]["note"].startswith("Nobody speaks")
+    assert "HOW IT WAS MADE" in board.show(doc)
+    look = silent()
+    for r in look["files"]:
+        for s in r["shots"]:
+            s["shows"] = f"A boat in {r['name']} at {s['t0']}"
+    for means, kind in ((STRONG, "ideas"), (SMALL, "order of blocks")):  # somebody has seen them
+        monkeypatch.setattr(rounds, "means_of", lambda story, means=means: means)
+        (tmp_path / "run/work/storyboard/proposal.json").unlink()
+        _, asked = made(look)
+        assert kind in asked

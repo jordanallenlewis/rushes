@@ -198,7 +198,8 @@ Rules for the runs:
 - Heard in this order every line has to make sense: who and what is meant was named before. No answer before its question.
 - Whole sentences only. No part twice; only the opening line may play once more in its own place, when it is short.
 - At least {least:.0f} s of the {total:.0f} s that can be used have to stay{length}. Leave out greetings, housekeeping, what is said twice and \
-what does not belong to this point. Keep what is funny, personal or cannot be heard anywhere else.
+what does not belong to this point. Keep what is funny, personal or cannot be heard anywhere else, and where somebody shows how \
+to do something every step and warning that is needed to do it.
 - It ends on a finished thought."""
 
 BLOCKS_TASK = """The video should make this point: {point}
@@ -308,7 +309,9 @@ def in_blocks(story: Story, base: Plan, find: dict, hint: str = "") -> tuple[Pla
     blocks = _blocks(story)
     if len(blocks) < 3:
         return None
-    words = lambda b: " ".join(story.by_n[n]["text"] or "(nobody speaks)" for n in b).split()  # noqa: E731
+    words = lambda b: " ".join(
+        story.by_n[n]["text"] or story.shot_text(story.shot(story.by_n[n]["shot"]) or {"motion": 0.0}) for n in b
+    ).split()  # noqa: E731
     told = "\n".join(f'{k}. "{" ".join(words(b)[:45])}{" ..." if len(words(b)) > 45 else ""}"' for k, b in enumerate(blocks, 1))
     schema = _obj(
         order={
@@ -377,7 +380,8 @@ Rules for the runs:
 - The opening is clear with nothing before it: it names what it is about, and does not begin with "that", "he", "but" or an answer.
 - Heard in this order every line has to make sense: who and what is meant was named before. No answer before its question.
 - Whole sentences only. No part twice; only the opening line may play once more in its own place, when it is short.
-- At least {least:.0f} s of the {total:.0f} s that can be used have to stay{length}.
+- At least {least:.0f} s of the {total:.0f} s that can be used have to stay{length}. Where somebody shows how to do something, every step \
+and warning that is needed to do it stays.
 - It ends on a finished thought."""
 
 
