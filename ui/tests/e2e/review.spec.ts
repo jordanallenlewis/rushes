@@ -296,7 +296,8 @@ test('the overview in source time shows the removed spans with their reason, and
   expect(await gone.locator('span').allTextContents()).toEqual(await gone.evaluateAll((els) => els.map((e) => e.getAttribute('data-says'))));
   const retake = gone.filter({ hasText: 'says it again later' }).first();
   await expect(retake).toHaveAttribute('title', /^Cut: says it again later, \d+\.\d s\. What stays: “The first thing you need to kn/);
-  expect((await retake.boundingBox())!.width).toBeGreaterThan(10);
+  await expect.poll(async () => (await retake.boundingBox())!.width).toBeGreaterThan(10); // it slides open
+  await page.waitForTimeout(400); // and has come to its place
   // a click in a removed span seeks to the join it closes into (piece 3 starts at 7.6 s of the edit)
   const b = (await retake.boundingBox())!;
   await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
