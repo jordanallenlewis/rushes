@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import signal
 import sys
 import traceback
 import warnings
@@ -15,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-KILLED, WRONG = 9, 7
+KILLED, WRONG, HANGS_S = 9, 7, 120
 MOVES = {"os.rename", "os.remove", "os.link", "os.rmdir", "os.mkdir", "os.truncate"}
 needs_fork = pytest.mark.skipif(not hasattr(os, "fork"), reason="a child process with the same objects needs fork")
 
@@ -52,6 +53,8 @@ def _child(work: Callable[[], object], folder: Path, stop: int) -> None:
                 os._exit(KILLED)
             seen += 1
 
+    signal.signal(signal.SIGALRM, signal.SIG_DFL)
+    signal.alarm(HANGS_S)  # a fork of a program with threads can wait for one that is not there
     sys.addaudithook(step)
     try:
         work()
@@ -79,7 +82,8 @@ def at_every_step(work: Callable[[], object], folder: Path) -> Iterator[int]:
         if pid == 0:
             _child(work, folder, stop)
         code = os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
-        assert code in (0, KILLED), f"the work failed by itself (step {stop}):\n{_why(folder).read_text(encoding='utf-8')}"
+        why = _why(folder).read_text(encoding="utf-8") if code == WRONG else f"it ended with {code}"
+        assert code in (0, KILLED), f"the work failed by itself (step {stop}):\n{why}"
         yield stop
         stop += 1
     shutil.rmtree(kept)
