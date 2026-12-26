@@ -19,7 +19,8 @@ from __future__ import annotations
 
 import datetime as dt
 import re
-from collections.abc import Iterable, Sequence
+import unicodedata
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from fractions import Fraction
 from typing import Any
@@ -216,41 +217,68 @@ def _kept(doc: dict, table: Table) -> tuple[str, list[str]] | None:
     first, later = _drew(doc, table)
     if first == later:
         return first
-    named = _named(doc, table, later[0]) & {*first[1], *later[1]} if first[1] != later[1] else set()
+    both = {*first[1], *later[1]} if first[1] != later[1] else set()
+    title = str(doc.get("title", "")).lower()  # "v by lat" may name both
+    named = both and (
+        _named(doc, table, later[0]) | {c for c in both if re.search(rf"(?<!\w){re.escape(c.lower())}(?!\w)", title)}
+    )
+    named = named & both
     return next((d for d in (first, later) if named and named == set(d[1])), None)
 
 
 def _words_of(name: str) -> str:
     """A name as it is read, however it is written: birthRate, birth_rate and birth-rate are one."""
-    return " ".join(re.sub(r"(?<=[a-z])(?=[A-Z])|[_.\u2010-\u2014-]", " ", name).split())
+    name = unicodedata.normalize("NFC", name)
+    return " ".join(re.sub(r"(?<=[a-z])(?=[A-Z])|(?<=\d)(?=[A-Z][a-z])|[_.\u2010-\u2014-]", " ", name).split())
 
 
 def _named(doc: dict, table: Table, x: str) -> set[str]:
-    """The columns of numbers a title names in full, "wind" for "wind (knots)" too. With "temp (min)" and "temp (max)" what
-    stands in the brackets counts, when the title says it."""
+    """The columns of numbers a title names. What it says word for word counts before a name that is only like it: first the
+    whole names ("births in towns" is no "births"), also in another order ("the max temp" for "temp (max)"), then the ones
+    without their brackets ("wind" for "wind (knots)"), then one for many (death, deaths)."""
     title, out = _words_of(str(doc.get("title", ""))), set()
     able = [c for c in table.columns if c != x and table.kind(c) == "number"]
-    ways = [(_words_of(c), c) for c in able] + [
-        (_words_of(short), c) for c in able if (short := re.sub(r"[(\[][^()\[\]]*[)\]]\s*$", "", c)).strip() and short != c
-    ]
-    for name in sorted({n for n, _ in ways if n}, key=lambda n: (-len(n), n)):  # "births in towns" is no "births"
-        if len(name) == 1:
-            if title == name:
-                out |= {c for n, c in ways if n == name}
-            continue
-        whole = _as_said(name)
-        parts = [_as_said(w) for w in re.findall(r"\w+", name) if len(w) > 1]  # "the max temp" for "temp (max)"
-        hit = [whole] if whole.search(title) else parts if len(parts) > 1 and all(p.search(title) for p in parts) else []
-        for rx in hit:
-            title = rx.sub("\n", title)
-        out |= {c for n, c in ways if n == name and hit}
+    full: dict[str, set[str]] = {}
+    for c in able:
+        full.setdefault(_words_of(c), set()).add(c)
+    if one := next((cs for n, cs in full.items() if n.lower() == title.lower()), None):
+        return set(one)
+    short: dict[str, set[str]] = {}
+    for c in able:
+        name = _words_of(_BRACKETS.sub("", c))
+        if name and name not in full:
+            short.setdefault(name, set()).add(c)
+
+    def take(names: dict[str, set[str]], ways: Callable[[str], list[re.Pattern[str]]]) -> None:
+        nonlocal title
+        for name in sorted((n for n in names if len(n) > 1 or _NO_SPACES.search(n)), key=lambda n: (-len(n), n)):
+            rxs = ways(name)
+            if rxs and all(rx.search(title) for rx in rxs):
+                out.update(names[name])
+                for rx in rxs:
+                    title = rx.sub("\n", title)
+
+    def parts(name: str) -> list[re.Pattern[str]]:
+        words = [_as_said(w, True) for w in re.findall(r"\w+", name) if len(w) > 1]
+        return words if len(words) > 1 else []
+
+    take(full, lambda n: [_as_said(n)])
+    take(full, parts)
+    take(short, lambda n: [_as_said(n)])
+    take({**short, **full}, lambda n: [_as_said(n, True)])
     return out
 
 
-def _as_said(name: str) -> re.Pattern[str]:
-    """A name in a text: death and deaths are one; a short one ("US") is written as it is."""
-    stem = name[:-1] if len(name) > 3 and name.endswith("s") else name
-    return re.compile(rf"(?<!\w){re.escape(stem)}s?(?!\w)", re.IGNORECASE if len(name) > 2 else 0)
+_BRACKETS = re.compile(r"\s*[(\[][^()\[\]]*[)\]]\s*$")
+_NO_SPACES = re.compile(r"[\u3040-\u30ff\u3400-\u9fff]")  # Chinese and Japanese put none between words
+
+
+def _as_said(name: str, many: bool = False) -> re.Pattern[str]:
+    """A name in a text (``many``: death for deaths too); a short one ("US") is written as it is."""
+    if _NO_SPACES.search(name):
+        return re.compile(re.escape(name))
+    stem = re.escape(name[:-1] if many and len(name) > 3 and name.endswith("s") else name) + ("s?" if many else "")
+    return re.compile(rf"(?<!\w){stem}(?!\w)", re.IGNORECASE if len(name) > 2 else 0)
 
 
 def _can_be(table: Table, c: str) -> str:
@@ -287,8 +315,7 @@ def unsure(doc: dict, table: Table) -> str:
         return ""
     if (named := _named(doc, table, x)) and y[0] not in named:
         return _other(table, named, y[0])
-    short = re.compile(r"\s*[(\[][^()\[\]]*[)\]]\s*$")
-    if alike := [c for c in table.columns if c in named and c != y[0] and short.sub("", c) == short.sub("", y[0])]:
+    if alike := [c for c in table.columns if c in named and c != y[0] and _BRACKETS.sub("", c) == _BRACKETS.sub("", y[0])]:
         return f"the title can name {' or '.join(repr(c) for c in (y[0], *alike))}. Name the column to draw as y"
     if doc["kind"] == "lines" and len(named) > 1:
         return f"the title names {listed([repr(c) for c in table.columns if c in named])}. Name the lines to draw as y"
@@ -344,10 +371,16 @@ def _wrong_places(doc: dict, table: Table) -> list[str]:
             far := [r for r in range(len(table.rows)) if abs(table.number(r, c) or 0.0) > most]
         ):  # fmt: skip
             found.append(f"{table.line(far[0])} says {table.text(far[0], c)!r} in the column {c!r}, which is not on the globe")
+        elif unit and (odd := [r for r in range(len(table.rows)) if (table.number(r, c) or 0.0) < 0]) and unit.upper() in "NE":
+            found.append(
+                f"{table.line(odd[0])} says {table.text(odd[0], c)!r} in the column {c!r}, where the minus and the letter say two things"
+            )
         elif unit:  # a letter for the side of the globe that was not understood
             found.append(f"the {name} in {table.name} has {unit!r} beside it. Write places south and west of zero with a minus")
         elif bad := [r for r in range(len(table.rows)) if (v := table.number(r, c)) is not None and abs(v) > most]:
             found.append(f"the {name} {table.text(bad[0], c)} is not on the globe")
+    if lines := [f for f in found if f.startswith("Line ")]:  # the other column was only not understood because of these
+        return lines
     if doc["kind"] == "globe" and len(doc.get("marks", [])) > 1:
         found.append("globe points out one place, on which it comes to rest")
     if (c := doc.get("reach")) is not None:
@@ -854,7 +887,8 @@ def _left_out(table: Table, rows: Sequence[int], x: str, needed: Sequence[str]) 
     said, found = sorted(r for r in rows if _says(table, r, x)), []
     for n, c in enumerate(needed):
         if lost := [r for r in said if table.number(r, c) is None]:
-            said = [r for r in said if r not in lost]
+            gone = set(lost)
+            said = [r for r in said if r not in gone]
             some = len(lost) > 1
             line = f"take the line{'s' * some} out"
             fix = f"or {line}" if n < 2 else f"{line}, or leave {c!r} out of the picture"

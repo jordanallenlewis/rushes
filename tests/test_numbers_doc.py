@@ -659,11 +659,15 @@ def test_a_small_letter_beside_a_place_is_its_side_or_asked():
 
 
 def test_a_minus_that_speaks_against_its_side_is_asked():
-    assert "has 'n' beside it" in numbers_of("year,lat,lon\n2001,-25.1n,78.6w\n2002,26n,79w\n", kind="map")[0]
+    found, _ = numbers_of("year,lat,lon\n2001,-25.1n,78.6w\n2002,26n,79w\n", kind="map")
+    assert found.startswith("Line 2 of a.csv says '-25.1n'") and "minus" in found
     assert numbers_of("year,lat,lon\n2001,-25.1N,-78.6E\n2002,-26N,-79E\n", kind="map")[0]
     _, s = numbers_of("year,lat,lon\n2001,-25.1S,-78.6W\n2002,-26S,-79W\n", kind="map")
     assert s.table.column("lat").values == (-25.1, -26.0)
-    assert "Line 3 of a.csv says '190w'" in numbers_of("year,lat,lon\n2001,25.1n,78.6w\n2002,26n,190w\n", kind="map")[0]
+    assert (
+        "Line 3 of a.csv says '190w' in the column 'lon', which is not on the globe"
+        == numbers_of("year,lat,lon\n2001,25.1n,78.6w\n2002,26n,190w\n", kind="map")[0]
+    )
 
 
 def test_a_title_names_a_column_however_it_is_written():
@@ -691,6 +695,26 @@ def test_what_only_one_version_could_draw_is_drawn_as_it_was():
     assert saved("city,latitude\nRome,41\nOslo,59\n", "Two cities")[1].y == ["latitude"]
     _, s = saved("lat,start_lng,mag\n10,5,1\n20,6,2\n30,7,3\n", "Mag by place")
     assert (s.x, s.y) == ("lat", ["start_lng"])
+
+
+@pytest.mark.parametrize(
+    "columns, title, drawn",
+    [
+        ("births,birth", "Birth", ""), ("goals,goal", "Goal", ""), ("GDP (USD),GDP", "GDP", ""), ("temp (max),temp", "temp", ""), ("deaths,CO2Level", "CO2 level", ""),
+        ("births,\u4eba\u53e3", "\u4eba\u53e3\u589e\u957f", ""), ("births,cafe\u0301", "Caf\u00e9", ""),
+        ("birth,births", "Birth", "birth"), ("rate,rates (net)", "Rate", "rate"), ("GDP,GDP (EUR)", "GDP", "GDP"), ("birth,births", "Births", ""),
+    ],
+)  # fmt: skip
+def test_the_very_name_counts_before_one_like_it(columns, title, drawn):
+    for kind in ("bars", "lines"):
+        found, s = numbers_of(f"year,{columns}\n2001,10,20\n2002,11,21\n", title=title, kind=kind)
+        assert s.y == [drawn] if drawn else f"names the column {columns.split(',')[1]!r}" in found, found
+
+
+def test_a_kept_title_with_a_name_of_one_letter_decides_nothing_wrong():
+    for title in ("v by lat", "Lat and V"):
+        found, _ = saved("city,lat,v\nRome,1.1,2\nOslo,1.4,2\nBonn,1,2\n", title)
+        assert "'lat'" in found and "'v'" in found
 
 
 def test_lines_that_a_title_names_together_are_asked():
