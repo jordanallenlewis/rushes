@@ -7,7 +7,7 @@
                                                             # exit 0 once the issue is right
 
 The people are the authors of merged pull requests, plus the `Co-authored-by` people on the default branch whose address
-is a GitHub noreply one. Bots, AI tools and the repository's owner are left out. Standard library only. A public
+is a GitHub noreply one. Bots and AI tools are left out; the owner is in it like everyone else. Standard library only. A public
 repository needs no token, but GITHUB_TOKEN (or GH_TOKEN) in the environment raises the API rate limit.
 
 Rules (tests/test_contributors.py):
@@ -175,9 +175,9 @@ class Saved:
 # --- who ------------------------------------------------------------------------------------------------------------
 
 
-def is_person(login: str, kind: str | None, owner: str) -> bool:
+def is_person(login: str, kind: str | None) -> bool:
     low = login.lower()
-    return not (kind == "Bot" or low.endswith("[bot]") or low in AI_TOOLS | NOT_PEOPLE | {owner.lower()})
+    return not (kind == "Bot" or low.endswith("[bot]") or low in AI_TOOLS | NOT_PEOPLE)
 
 
 def kind_of(title: str) -> str:
@@ -186,7 +186,7 @@ def kind_of(title: str) -> str:
     return {"docs": "docs", "test": "tests"}[m.group(1).lower()] if m else "code"
 
 
-def people(source, owner: str) -> list[Person]:
+def people(source) -> list[Person]:
     """Everybody to credit, in the order of their first merged change."""
     found: dict[str, Person] = {}
     merged = [p for p in source.pulls() if p.get("merged_at")]
@@ -195,7 +195,7 @@ def people(source, owner: str) -> list[Person]:
     for pull in sorted(merged, key=lambda p: (p["merged_at"], p["number"])):
         user = pull.get("user") or {"login": "ghost"}  # the account was deleted
         login = user["login"]
-        if not is_person(login, user.get("type"), owner):
+        if not is_person(login, user.get("type")):
             continue
         if not re.fullmatch(LOGIN, login):
             raise Trouble(f"pull request {pull['number']} has an author whose login is not one: {login!r}")
@@ -211,14 +211,14 @@ def people(source, owner: str) -> list[Person]:
             if key not in named or when < named[key][2]:
                 named[key] = (m["login"], m["id"], when, sha)
     for key, (login, number, when, sha) in named.items():
-        if key in found or not is_person(login, None, owner):
+        if key in found or not is_person(login, None):
             continue
         user = source.user(login, number)
         if user is None:
             print(f"contributors: no GitHub account for the co-author {login}; left out", file=sys.stderr)
             continue
         login = user["login"]
-        if re.fullmatch(LOGIN, login) and is_person(login, user.get("type"), owner):
+        if re.fullmatch(LOGIN, login) and is_person(login, user.get("type")):
             person = found.setdefault(login.lower(), Person(login, (when, 0), ["code"], sha))
             if person.commit and when < person.first[0]:  # named under two logins: the earlier commit counts
                 person.first, person.commit = (when, 0), sha
@@ -370,7 +370,7 @@ def run(args: argparse.Namespace) -> int:
     if args.update_issue and not (isinstance(source, GitHub) and source.token):
         raise Trouble("--update-issue needs GITHUB_TOKEN, and not --from")
     text = args.readme.read_bytes().decode("utf-8")
-    credited = people(source, args.repo.split("/")[0])
+    credited = people(source)
     absent = missing(text, credited)
     if args.write:
         out = rewrite(text, credited, source, args.repo)
