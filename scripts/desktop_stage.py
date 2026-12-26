@@ -104,19 +104,53 @@ def check_platforms(requirements: Path) -> None:
         print(f"the engine's packages exist for {name} {macos or ''}".rstrip())
 
 
+def meant_for(marker: str, system: str) -> bool:
+    """Whether a marker of uv.lock is true for the desktop's Python on ``system``. (No library: a build may have none.)"""
+    here = {
+        "sys_platform": {"windows": "win32", "linux": "linux"}[system],
+        "platform_machine": {"windows": "AMD64", "linux": "x86_64"}[system],
+        "platform_python_implementation": "CPython",
+        "python_version": PYTHON,
+        "python_full_version": f"{PYTHON}.0",
+    }
+
+    def number(text: str) -> tuple[int, ...]:
+        return tuple(int(n) for n in text.split(".")[:2])
+
+    def true(m: re.Match[str]) -> str:
+        name, op, value = m.groups()
+        if name not in here:
+            raise Refused(f"uv.lock asks for {name}, which this script does not know")
+        have, want = (number(here[name]), number(value)) if name.startswith("python_") else (here[name], value)
+        return str(
+            {"==": have == want, "!=": have != want, "<": have < want, "<=": have <= want, ">": have > want, ">=": have >= want}[
+                op
+            ]
+        )
+
+    said = re.sub(r"(\w+) (==|!=|<=|>=|<|>) '([^']*)'", true, marker)
+    if not re.fullmatch(r"(?:True|False|and|or|[() ])+", said):
+        raise Refused(f"a marker of uv.lock that this script cannot read: {marker}")
+    return bool(eval(said, {"__builtins__": {}}))  # noqa: S307 - nothing but True, False, and, or and brackets
+
+
 def stage_graphics(out: Path) -> dict:
     """Select only the desktop Python ABI and architecture. The welcome size counts the same wheels uv installs."""
     packages = tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))["package"]
-    locked = {p["name"]: p for p in packages}
-    libs = locked["rushes"]["dev-dependencies"]["desktop-cuda"]
+    libs = next(p for p in packages if p["name"] == "rushes")["dev-dependencies"]["desktop-cuda"]
     abi = "cp" + PYTHON.replace(".", "")
     graphics = {}
     for system, tag in (("windows", "win_"), ("linux", "manylinux")):
-        names = ["onnxruntime-gpu", *(lib["name"] for lib in libs if system == "linux" or "win32" in lib["marker"])]
+        names = ["onnxruntime-gpu", *(lib["name"] for lib in libs if meant_for(lib["marker"], system))]
         lines = []
         size = 0
-        for name in names:
-            package = locked[name]
+        for name in dict.fromkeys(names):  # a library with two versions is in the list twice
+            # the lock may hold one version for Windows and another one for the rest
+            package = next(
+                p
+                for p in packages
+                if p["name"] == name and any(meant_for(m, system) for m in p.get("resolution-markers", ["sys_platform != ''"]))
+            )
             wheels = [
                 w
                 for w in package["wheels"]
