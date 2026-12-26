@@ -180,13 +180,14 @@ def test_render_ffmpeg_progress_file_lives_in_the_run(tmp_path, monkeypatch):
     assert not any((out / "work" / "scratch").iterdir())  # removed after the command
 
 
-def test_live_frame_of_a_4k_array_is_cheap():
-    """A 4K float frame is strided down before conversion: tens of ms, not hundreds."""
-    import time
-
+def test_live_frame_of_a_4k_array_is_cheap(monkeypatch):
+    """A 4K float frame is strided down before conversion: only the pixels of the small picture are converted."""
     img = np.random.default_rng(0).random((2160, 3840, 3), dtype=np.float32)
     a = np.random.default_rng(1).random((2160, 3840), dtype=np.float32)
-    E._live_image(img, 0.0, a, 0.0)  # warm up PIL
-    t0 = time.perf_counter()
-    im = E._live_image(img, 0.0, a, 0.0)
-    assert im.width == E.LIVE_WIDTH and time.perf_counter() - t0 < 0.08
+    strided, converted = [], []
+    stride, as_u8 = E._stride, E._as_u8
+    monkeypatch.setattr(E, "_stride", lambda x: strided.append(x) or stride(x))
+    monkeypatch.setattr(E, "_as_u8", lambda x: converted.append(x.shape) or as_u8(x))
+    assert E._live_image(img, 0.0, a, 0.0).width == E.LIVE_WIDTH
+    assert [x is y for x, y in zip(strided, (img, a), strict=True)] == [True, True]  # as they came: nothing was done to them
+    assert len(converted) == 2 and all(shape[1] < 2 * E.LIVE_WIDTH for shape in converted), converted
