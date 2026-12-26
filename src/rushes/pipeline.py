@@ -1138,7 +1138,6 @@ def mark(ctx: Ctx, name: str, status: str, **info: Any) -> None:
             "before",
             "asked_key",
             "without_model",
-            "made_from",
         ):
             s.pop(attr, None)
         if status == "done":
@@ -1328,11 +1327,10 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
         if asked is not None and asked != key:
             info = {**info, "asked_key": asked}
         info = {**info, "own_key": own_key(ctx, st, {**info, "status": "done"})}
-        if st.name == "shorts":  # the results it was made from; a whole run may never have had them together
-            records = load_state(ctx)["stages"]
-            info["made_from"] = {n: r["key"] for n in records if (r := finished_record(records[n])).get("key")}
         mark(ctx, st.name, "done", key=key, secs=secs, inputs=_run_inputs(ctx, st), **info)
         _record_produced(ctx, st.name, key, before, st)
+        if st.name == "shorts":
+            kept.remember_shorts(ctx)
         if st.share:
             from . import stage_store  # noqa: PLC0415
 

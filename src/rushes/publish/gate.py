@@ -215,7 +215,9 @@ class Shorts:
             if not sources(ctx.take):
                 why = "the recording is no longer in the project, so Rushes cannot tell whether the Shorts are of this edit"
                 return {"why": why, "fix": f"put the recording back into {ctx.take}, then try again"}
-            if (gone := self._gone()) and any(text.endswith(gone[0]) for text in self._own):
+            from ..profiles import setting  # noqa: PLC0415
+
+            if (gone := self._gone()) and gone[0] in [setting(text)[1] for text in self._own]:
                 return {"why": f"{gone[0]}, which this command names, is not there", "fix": "name a file that is there"}
             if gone:
                 why = f"{gone[0]}, which the last run was told to use, is no longer there"
@@ -309,8 +311,14 @@ def pasteable(words: Sequence[str], windows: bool = os.name == "nt") -> str:
     """A command as a person can paste it: on Windows also in quotes where only the shell there reads a sign (``R&D``)."""
     if not windows:
         return shlex.join(words)
-    said = [subprocess.list2cmdline([w]) for w in words]
-    return " ".join(f'"{w}"' if re.search(r"[&|<>^()%]", w) and '"' not in w else w for w in said)
+
+    def said(word: str) -> str:
+        plain = subprocess.list2cmdline([word])
+        if '"' in plain or not re.search(r"[&|<>^()%]", plain):
+            return plain
+        return f'"{word}{word[len(word.rstrip(chr(92))) :]}"'  # backslashes before the last quote count double
+
+    return " ".join(map(said, words))
 
 
 def newest_run(run: Path) -> tuple[list[str], str | None]:
@@ -362,8 +370,6 @@ def _stands(ctx: Ctx, state: dict, asks: dict) -> bool:
     memo: dict = {}
     mine, records["shorts"] = records["shorts"].get("key"), {**records["shorts"], "status": "done"}
     runs = [made for made in reversed(kept._states(ctx).values()) if mine and made.get("shorts") == mine]  # noqa: SLF001
-    if isinstance(made := records["shorts"].get("made_from"), dict):
-        runs.insert(0, made)
     return any(kept.will_stand(ctx, stages, chain, records, made, asks, memo) for made in runs)
 
 

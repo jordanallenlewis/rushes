@@ -13,7 +13,7 @@ import pytest
 
 from rushes import cache, kept, pipeline
 from rushes.cli import build_parser, main
-from rushes.profiles import PATH_KEYS, file_from_anywhere, from_anywhere, load
+from rushes.profiles import PATH_KEYS, file_from_anywhere, from_anywhere, is_there, load
 from rushes.publish.gate import Shorts, newest_run, pasteable
 
 P = "talking-head"
@@ -761,10 +761,18 @@ def test_a_path_that_cannot_be_looked_up_is_left_as_it_is(odd):
     assert load(P, overrides=[f'audio.music="{odd}"']).get("audio.music")
 
 
+def test_a_path_in_the_home_folder_is_looked_up(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    (tmp_path / "m.wav").write_bytes(b"one")
+    assert is_there("~/m.wav") and not is_there("~/other.wav")
+
+
 def test_a_file_that_this_command_names_and_that_is_not_there(publish):
     """The last run was told nothing of it."""
     said = publish("--short", "1", "--set", "audio.music=typo.wav")
     refused(said, "typo.wav, which this command names, is not there")
+    assert said["message"] == publish("--short", "1", "--set", 'audio.music="typo.wav"')["message"]
     assert "last run" not in said["message"]
 
 
@@ -772,7 +780,10 @@ def test_the_command_can_be_pasted_on_windows():
     words = ["rushes", "run", "C:\\R&D\\my take", "C:\\R&D\\take", "--set", 'stages.skip=["broll"]', "audio.music=C:\\a&b\\m.wav"]
     got = pasteable(words, windows=True)
     assert got == 'rushes run "C:\\R&D\\my take" "C:\\R&D\\take" --set stages.skip=[\\"broll\\"] "audio.music=C:\\a&b\\m.wav"'
-    assert shlex.split(pasteable(words, windows=False)) == words
+    assert shlex.split(pasteable([*words, "/my $HOME/a;b"], windows=False)) == [*words, "/my $HOME/a;b"]
+    assert "'/my $HOME/a;b'" in pasteable(["/my $HOME/a;b"], windows=False)
+    assert pasteable(["C:\\Films(1)\\t", "a|b"], windows=True) == '"C:\\Films(1)\\t" "a|b"'
+    assert pasteable(["C:\\R&D\\", "C:\\take\\"], windows=True) == '"C:\\R&D\\\\" C:\\take\\', "a last backslash is no quote"
 
 
 def test_every_path_setting_is_noted_in_full(tmp_path, monkeypatch):
@@ -927,6 +938,28 @@ def test_the_page_says_what_helps_when_a_run_does_not(project):
     (project.take / "take.mp4").unlink()
     listed = Shorts(str(project.take), project.run, P).outdated_files(["short_1.mp4"])["short_1.mp4"]
     assert "put the recording back" in listed and "Run again" not in listed
+
+
+@pytest.mark.parametrize("between", ["a run that skips them", "the same edit, skipped", "a step before them"])
+def test_still_right_when_no_whole_run_made_it_and_another_came_between(publish, project, between):
+    project.edits(cut=[2])
+    if between == "a step before them":
+        project.finish("plan")
+    project.finish(but=QA)
+    project.finish("shorts", force=False)
+    skip, given = ['stages.skip=["shorts"]'], []
+    if between == "a step before them":  # the plan gets another key and comes out the same: the Shorts stay
+        given = ["plan.chapter_every=100.0"]
+        assert project.finish(but=QA, given=given) == ["plan"]
+        assert publish("--short", "1") is None
+    if between == "the same edit, skipped":
+        project.finish(but=("package", "thumbnails"), given=skip)
+    project.edits(cut=[6], **({"chapters": [{"id": 0, "title": "A"}]} if given else {}))
+    project.finish(but=("package", "thumbnails") if "skips" in between else QA, given=skip if "skips" in between else given)
+    refused(publish("--short", "1"))
+    project.edits(cut=[2])
+    assert publish("--short", "1") is None
+    assert "shorts" not in project.finish(given=skip if "skip" in between else given) and publish("--short", "1") is None
 
 
 def test_a_cut_plan_that_was_half_written(publish, project):

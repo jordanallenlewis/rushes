@@ -100,7 +100,7 @@ def _strings(value: Any, field: str = "") -> Iterator[str]:
                 if _RUN_ID.fullmatch(v):
                     continue
                 if (
-                    field in {"inputs", "made_from"}
+                    field == "inputs"
                     or k in {"key", "planned_key", "asked_key", "own_key", "qa_inputs", "edits", "rev", "digest", "sha256"}
                 ) and _DIGEST.fullmatch(v):
                     continue

@@ -42,7 +42,7 @@ if TYPE_CHECKING:
 LIMIT_GB = 20.0
 FREE_GB = 5.0
 LAST = "last.json"  # the edits the finished video was made with, and what the storyboard asked
-STATES = "states.json"  # what each set of decisions made: digest of the decisions -> stage -> key
+STATES = "states.json"  # what each set of decisions made: digest of the decisions -> stage -> key; "shorts <digest>": what Shorts are of
 MOST_STATES = 200
 
 
@@ -381,6 +381,7 @@ def remember(ctx: Ctx, names: list[str]) -> None:
     only when the stages it left out stand as well: otherwise the video is still the one from before."""
     if not wanted(ctx):
         return
+    remember_shorts(ctx)
     p, skip = _pipeline(), ctx.p("stages.skip") or []
     if not all(n in names or n in skip or finished(ctx, st) for n, st in p.load_stages().items()):
         return
@@ -389,16 +390,39 @@ def remember(ctx: Ctx, names: list[str]) -> None:
     records = _pipeline().load_state(ctx)["stages"]
     made = {n: r["key"] for n, r in sorted(records.items()) if r.get("status") == "done" and r.get("key")}
     try:
-        states = _states(ctx)
-        states.pop(mine := decisions(ctx), None)
-        states[mine] = made
-        folder(ctx).mkdir(exist_ok=True)
-        with importlib.import_module("rushes.cache").atomic_write(folder(ctx) / STATES) as tmp:
-            tmp.write_text(json.dumps(dict(list(states.items())[-MOST_STATES:])), encoding="utf-8")
+        _note(ctx, decisions(ctx), made)
         with importlib.import_module("rushes.cache").atomic_write(folder(ctx) / LAST) as tmp:
             tmp.write_text(json.dumps({"edits": ctx.edits(), "asks": approve.asked(ctx)}), encoding="utf-8")
     except (OSError, RushesError) as e:
         log(f"edits: which results belong to these decisions was not noted ({e})")
+
+
+def remember_shorts(ctx: Ctx) -> None:
+    """The results the Shorts are right with, also when no whole run ever had them together (``--to qa``, then ``--only
+    shorts``), so that they are known again after an undone edit (``will_stand``). Noted beside the decisions, whenever
+    the key of the Shorts is the one of now."""
+    if not wanted(ctx):
+        return
+    p = _pipeline()
+    records = p.load_state(ctx)["stages"]
+    key = (records.get("shorts") or {}).get("key")
+    try:
+        if not key or p.cache_key(ctx, p.load_stages()["shorts"]) != key:
+            return
+        made = {n: r["key"] for n, rec in sorted(records.items()) if (r := p.finished_record(rec)).get("key")} | {"shorts": key}
+        _note(ctx, f"shorts {hashlib.sha256(json.dumps(made).encode()).hexdigest()[:20]}", made)
+    except (OSError, RushesError) as e:
+        log(f"shorts: what they were made from was not noted ({e})")
+
+
+def _note(ctx: Ctx, name: str, made: dict[str, str]) -> None:
+    with _pipeline().STATE_LOCK:
+        states = _states(ctx)
+        states.pop(name, None)
+        states[name] = made
+        folder(ctx).mkdir(exist_ok=True)
+        with importlib.import_module("rushes.cache").atomic_write(folder(ctx) / STATES) as tmp:
+            tmp.write_text(json.dumps(dict(list(states.items())[-MOST_STATES:])), encoding="utf-8")
 
 
 def last(ctx: Ctx) -> tuple[dict, dict] | None:
