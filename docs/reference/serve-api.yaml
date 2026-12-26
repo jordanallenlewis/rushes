@@ -1681,8 +1681,9 @@ paths:
     delete:
       tags: [serve]
       summary: "Forget a resumable upload that was cancelled: {take, file, dropped}, the bytes that had arrived"
-      description: Removes only the hidden part that has arrived, never a file of the take. 409 locked while a chunk of it is being written.
+      description: Removes only the hidden part that has arrived, never a file of the take. 409 locked while a chunk of it is being written, or while another recording than `of` is being sent under this name.
       parameters:
+        - {name: of, in: query, schema: {type: string}, description: "the recording that asks (see PUT)"}
         - {$ref: "#/components/parameters/take"}
         - {name: name, in: path, required: true, schema: {type: string, pattern: "^[A-Za-z0-9][A-Za-z0-9._ -]{0,127}$"}}
       responses:
@@ -1704,8 +1705,10 @@ paths:
         file, appended to a hidden .<name>.resume (no link followed, expires after seven days without writes). It answers 202 {take, file, offset, size}
         until the last chunk, which publishes the file (201). A chunk that does not start where the upload is gets
         416 (the message says the byte to send from); what arrived before a dropped connection is kept, so GET of
-        this URL says where to go on from.
+        this URL says where to go on from. `of` names the recording, in the page's own words (its size and date): a
+        chunk of another recording than the one that part belongs to gets 409 and nothing is written.
       parameters:
+        - {name: of, in: query, schema: {type: string}}
         - {$ref: "#/components/parameters/take"}
         - {name: name, in: path, required: true, schema: {type: string, pattern: "^[A-Za-z0-9][A-Za-z0-9._ -]{0,127}$"}}
         - {name: Content-Length, in: header, required: true, schema: {type: integer, minimum: 0}}
@@ -1871,7 +1874,7 @@ paths:
   /api/takes/{take}/feedback:
     get:
       tags: [cli]
-      summary: "rushes feedback show <take> (the take's feedback.json; an empty document when there is none), and rev: which version of the file that is"
+      summary: "rushes feedback show <take> (the take's feedback.json; an empty document when there is none), rev: which version of the file that is, and saves: the names of the last saves that arrived"
       parameters: [{$ref: "#/components/parameters/take"}, {$ref: "#/components/parameters/profile"}]
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
@@ -1885,8 +1888,9 @@ paths:
         the id exists, the action and fields suit its section, overlay params are reviewed keys of their owner),
         move framing params, and the top-level `profile`: SAFE_SET_KEYS only, values valid for the profile schema.
         With `rev` (from GET) nothing is written when another version was saved since: 409, `data.code` is `changed`.
-        The answer has the new `rev`.
-      parameters: [{$ref: "#/components/parameters/take"}, {$ref: "#/components/parameters/profile"}, {name: rev, in: query, schema: {type: string}}]
+        The answer has the new `rev`. `save` is a name the page gives this save; GET lists the names that arrived in
+        `saves`, so a page whose answer was lost knows what the file was made of.
+      parameters: [{$ref: "#/components/parameters/take"}, {$ref: "#/components/parameters/profile"}, {name: rev, in: query, schema: {type: string}}, {name: save, in: query, schema: {type: string}}]
       requestBody:
         content:
           application/json:

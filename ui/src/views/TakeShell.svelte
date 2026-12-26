@@ -248,7 +248,7 @@
     finally { busy = asked = false; }
   }
   // Rushes was stopped before the run that was to make them said anything: nothing will make them by itself.
-  const vanished = $derived(s.applying?.stage === 'making' && s.runKnown && !s.active && !app.away && (s.run.run === s.applying.before || summary.kind === 'stopped'));
+  const vanished = $derived(s.applying?.stage === 'making' && s.runKnown && !s.active && !app.away && s.conn !== 'retrying' && (s.run.run === s.applying.before || summary.kind === 'stopped'));
   $effect(() => {
     if (!vanished) return;
     const timer = setTimeout(() => { if (s.applying) s.apply({ ...s.applying, stage: 'failed' }); }, 10_000); // a run that was just asked for may take a moment
@@ -344,7 +344,7 @@
   const versions = $derived(s.status?.versions ?? []);
   const line = $derived(lineOf({
     lostFor: app.lost === 'away' ? app.lostFor : null, refuses: app.known && (app.lost === 'link' || app.lost === 'error') ? app.lost : null, back: app.justBack, waited, summary, run, progress, time, canPause, readOnly,
-    planning: own ? shell.doing : null, showsBefore: s.showsBefore, unmade: s.applying?.stage === 'failed' ? s.applying.count : 0,
+    planning: own ? shell.doing : null, showsBefore: s.showsBefore, mute: s.mute && !app.lost, unmade: s.applying?.stage === 'failed' ? s.applying.count : 0,
     newVideo: s.newVideo && { ...s.newVideo, before: !!app.caps.versions && versions.length > 1 },
     pending: app.caps.feedback ? s.toApply : 0, remakes: s.remakes?.say ?? null,
     behind: s.edits.view?.waiting ? s.edits.view.waiting.say : null, toCheck: summary.toCheck, onBoard,

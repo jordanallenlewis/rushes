@@ -51,7 +51,7 @@ it('queues changes with Cancel but sends questions immediately past them', async
   s.point = { at: 17 };
   await send('Why here?');
   expect(await screen.findByText('A quieter opening.')).toBeVisible();
-  expect(app.client.say).toHaveBeenCalledWith('take', expect.objectContaining({ at: 17, mode: 'ask' }));
+  expect(app.client.say).toHaveBeenCalledWith('take', expect.objectContaining({ at: 17, mode: 'ask' }), expect.any(String));
   await fireEvent.click(screen.getByText('Cancel'));
   s.active = null;
   await send('Why?');
@@ -72,7 +72,7 @@ it('confirms expensive changes before writing and undoes a saved turn after remo
   open();
   await fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
   expect(await screen.findByText('Undone.')).toBeVisible();
-  expect(app.client.say).toHaveBeenLastCalledWith('take', expect.objectContaining({ mode: 'undo', undo: 'm2' }));
+  expect(app.client.say).toHaveBeenLastCalledWith('take', expect.objectContaining({ mode: 'undo', undo: 'm2' }), expect.any(String));
 });
 
 it('answers a place that would cover a face at once, without asking for minutes', async () => {
@@ -94,7 +94,7 @@ it('switches question frequency immediately and takes a free answer through the 
   expect(screen.getByPlaceholderText('Ask or request a change')).toBeVisible();
   await fireEvent.click(screen.getByText('Write another answer'));
   await send('Longer');
-  await waitFor(() => expect(app.client.say).toHaveBeenCalledWith('take', expect.objectContaining({ mode: 'change', words: 'Longer', text: 'Opening: longer, instead of short' })));
+  await waitFor(() => expect(app.client.say).toHaveBeenCalledWith('take', expect.objectContaining({ mode: 'change', words: 'Longer', text: 'Opening: longer, instead of short' }), expect.any(String)));
   await fireEvent.click(screen.getByRole('radio', { name: 'Hands-off' }));
   expect(screen.queryByRole('button', { name: 'Something else…' })).toBeNull();
 });
@@ -112,7 +112,7 @@ it('says each decision in one message and asks about the unsure one inside its o
   expect(screen.queryByText(/Worth a look/)).toBeNull();
   expect(screen.getByRole('button', { name: /Preview at 0:21/ })).toBeVisible();
   await fireEvent.click(screen.getByRole('button', { name: 'Remove zoom' }));
-  await waitFor(() => expect(app.client.say).toHaveBeenCalledWith('take', expect.objectContaining({ text: 'Remove zoom at 0:21', id: 'move:7a2f10c3d4', mode: 'change' })));
+  await waitFor(() => expect(app.client.say).toHaveBeenCalledWith('take', expect.objectContaining({ text: 'Remove zoom at 0:21', id: 'move:7a2f10c3d4', mode: 'change' }), expect.any(String)));
 });
 
 it('asks once whether to do or explain a request phrased as a question', async () => {
@@ -121,7 +121,7 @@ it('asks once whether to do or explain a request phrased as a question', async (
   expect(await screen.findByText('Do it or explain it?')).toBeVisible();
   expect(app.client.say).not.toHaveBeenCalled();
   await fireEvent.click(screen.getByRole('button', { name: 'Explain it' }));
-  await waitFor(() => expect(app.client.say).toHaveBeenCalledWith('take', expect.objectContaining({ text: 'Could you cut the intro?', mode: 'ask' })));
+  await waitFor(() => expect(app.client.say).toHaveBeenCalledWith('take', expect.objectContaining({ text: 'Could you cut the intro?', mode: 'ask' }), expect.any(String)));
 });
 
 it('uses the selected storyboard part and the existing board undo log', async () => {
@@ -187,7 +187,7 @@ it('keeps the question optional and sends just the selected answer through confi
   await fireEvent.click(await screen.findByText('Make change'));
   await waitFor(() => expect(app.client.say).toHaveBeenCalledWith('take', expect.objectContaining({
     mode: 'change', text: 'Captions: key lines only, instead of every sentence', words: 'KEY lines only!',
-  })));
+  }), expect.any(String)));
   expect(log).toHaveTextContent('KEY lines only!');
   expect(log).not.toHaveTextContent('instead of');
   expect(s.fb.dirty).toBe(false);
@@ -256,7 +256,7 @@ it('cancels a queued removal and uses the server undo for a delivered change', a
   s.active = null;
   await waitFor(() => expect(saved).toHaveLength(2));
   await fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
-  await waitFor(() => expect(app.client.say).toHaveBeenLastCalledWith('take', expect.objectContaining({ mode: 'undo', undo: 'm2' })));
+  await waitFor(() => expect(app.client.say).toHaveBeenLastCalledWith('take', expect.objectContaining({ mode: 'undo', undo: 'm2' }), expect.any(String)));
   expect(await screen.findByText('Undone.')).toBeVisible();
 });
 
@@ -388,7 +388,7 @@ it('prioritizes a selected Review item over an open question and allows clearing
   expect(await screen.findByText('About Camera, 0:21')).toBeVisible();
   expect(screen.queryByText('Answering: Captions')).toBeNull();
   await send('Key lines only');
-  await waitFor(() => expect(app.client.say).toHaveBeenCalledWith('take', expect.objectContaining({ id: zoom.decision, text: 'Key lines only' })));
+  await waitFor(() => expect(app.client.say).toHaveBeenCalledWith('take', expect.objectContaining({ id: zoom.decision, text: 'Key lines only' }), expect.any(String)));
   expect(screen.getByText('Which lines should have captions?')).toBeVisible();
 });
 
@@ -403,7 +403,7 @@ it('keeps explicit reply mode until cancelled and sends a free reply as a change
   await send('Only the introduction?');
   await waitFor(() => expect(app.client.say).toHaveBeenCalledWith('take', expect.objectContaining({
     mode: 'change', words: 'Only the introduction?', text: 'Captions: only the introduction?, instead of every sentence',
-  })));
+  }), expect.any(String)));
 });
 
 it('plays and requests a scripted take by line number without sending the score', async () => {
@@ -423,7 +423,7 @@ it('plays and requests a scripted take by line number without sending the score'
   await send('Use take 1');
   await waitFor(() => expect(app.client.say).toHaveBeenCalledWith('take', expect.objectContaining({
     text: 'Script line 3: use take 1', words: 'Use take 1', mode: 'change',
-  })));
+  }), expect.any(String)));
 });
 
 it('keeps planning records and empty choices out of the conversation', async () => {

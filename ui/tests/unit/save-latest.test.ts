@@ -48,3 +48,16 @@ it('forgets what was not saved when something else was chosen', async () => {
   await vi.advanceTimersByTimeAsync(60_000);
   expect(calls).toHaveLength(1);
 });
+it('a request that was given up and arrives late does not stay: the last choice is sent again', async () => {
+  const { calls, send } = held();
+  const s = new SaveLatest(send);
+  s.save('best', () => undefined);
+  await vi.advanceTimersByTimeAsync(16_000); // no answer: given up
+  s.save('local', () => undefined); await flush();
+  expect(calls.map((c) => c.v)).toEqual(['best', 'local']);
+  calls[1].ok(); await flush();
+  calls[0].ok(); await flush(); // now the old one has arrived
+  expect(calls.map((c) => c.v)).toEqual(['best', 'local', 'local']);
+  calls[2].ok(); await flush();
+  expect(calls).toHaveLength(3);
+});

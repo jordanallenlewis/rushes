@@ -28,7 +28,10 @@ export function mergeFeedback(base: Feedback, mine: Feedback, theirs: Feedback):
     const v = one(bp[k], mp[k], tp[k]);
     return v === undefined ? [] : [[k, v]];
   }));
-  const text = one(base.text, mine.text, theirs.text);
+  // each line is an answer or a proposal of its own; an answer is known by its question
+  const lines = (f: Feedback) => new Map((f.text ?? '').split('\n').filter(Boolean).map((l) => [/\[answer [^\]]+\]/.exec(l)?.[0] ?? l, l]));
+  const [bl, ml, tl] = [lines(base), lines(mine), lines(theirs)];
+  const text = [...new Set([...tl.keys(), ...ml.keys()])].flatMap((k) => one(bl.get(k), ml.get(k), tl.get(k)) ?? []).join('\n') || undefined;
   const { decisions: _d, notes: _n, profile: _p, text: _t, ...rest } = theirs;
   return {
     file: { ...rest, decisions, notes, ...(text === undefined ? {} : { text }), ...(Object.keys(profile).length ? { profile } : {}) },

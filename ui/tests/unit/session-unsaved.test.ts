@@ -147,6 +147,37 @@ describe('something is unsaved only while something differs from the file', () =
     expect(next.fb.dirty).toBe(true);
   });
 
+  it('a choice that arrived without an answer and was taken back elsewhere stays taken back', async () => {
+    const { app, s } = await session();
+    const { Session } = await import('../../src/lib/session.svelte');
+    const read = vi.spyOn(app.client, 'feedback').mockResolvedValue({ schema: 'rushes.feedback/1', decisions: [], notes: [], rev: 'a' });
+    await s.loadFeedback();
+    const save = vi.spyOn(app.client, 'saveFeedback').mockReturnValue(new Promise(() => {}));
+    s.edit((fb, changes) => ({ fb: vote(fb, d, 'reject'), changes }));
+    void s.saveFeedback();
+    await vi.waitFor(() => expect(save).toHaveBeenCalledOnce());
+    // the server had it; then somebody else took it back
+    read.mockResolvedValue({ schema: 'rushes.feedback/1', decisions: [], notes: [], rev: 'c', saves: [save.mock.calls[0][6]!, 'another'] });
+    const next = new Session('t', 'p');
+    await next.loadFeedback();
+    expect(next.fb.votes).toEqual({});
+    expect(next.fb.dirty).toBe(false);
+  });
+
+  it('a read that fails later changes nothing about what is known', async () => {
+    const { app, s } = await session();
+    const { ApiError } = await import('../../src/lib/api');
+    const there = { schema: 'rushes.feedback/1' as const, decisions: [{ id: d.id, rev: 'r1', action: 'reject' as const }], notes: [{ t: 1, text: 'one' }], rev: 'a' };
+    const read = vi.spyOn(app.client, 'feedback').mockResolvedValue(there);
+    await s.loadFeedback();
+    read.mockRejectedValueOnce(new ApiError(500, null));
+    await s.loadFeedback();
+    const save = vi.spyOn(app.client, 'saveFeedback').mockResolvedValue({ rev: 'b' });
+    s.edit((fb, changes) => ({ fb: vote(fb, d, 'reject'), changes })); // taken back
+    expect(await s.saveFeedback()).toBe(true);
+    expect(save.mock.calls[0][2]).toMatchObject({ decisions: [], notes: [{ t: 1, text: 'one' }] });
+  });
+
   it('nothing is sent while the file could not be read: an older server would lose what it has', async () => {
     const { app, s } = await session();
     const { ApiError } = await import('../../src/lib/api');

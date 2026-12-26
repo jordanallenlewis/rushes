@@ -640,10 +640,12 @@ route('POST', '/api/takes/{take}/discard', async (req, res, { take }) => {
   if (removed) { created.delete(take); for (const key of partials.keys()) if (key.startsWith(`${take}/`)) partials.delete(key); } else hiddenTakes.add(take);
   keepState(); send(res, 200, env('serve take discard', { take, removed, hidden: !removed }));
 });
-route('DELETE', '/api/takes/{take}/upload/{name}', (req, res, { take, name }) => {
+const other = (key, url) => { const of = url.searchParams.get('of'), had = owners.get(key); return !!of && !!had && had.of !== of; };
+route('DELETE', '/api/takes/{take}/upload/{name}', (req, res, { take, name }, url) => {
   if (!takeOk(res, take)) return; const key = `${take}/${name}`;
   if (writing.has(key)) return fail(res, 409, 'serve upload', 'locked', `${name} is still being sent`, 'stop sending it, then try again');
-  const dropped = partials.get(key) ?? 0; partials.delete(key); keepState(); send(res, 200, env('serve upload', { take, file: name, dropped }));
+  if (other(key, url) && Date.now() - owners.get(key).at < 5000) return fail(res, 409, 'serve upload', 'locked', `another ${name} is being sent`, 'rename this one, then add it again');
+  const dropped = partials.get(key) ?? 0; partials.delete(key); owners.delete(key); keepState(); send(res, 200, env('serve upload', { take, file: name, dropped }));
 });
 route('GET', '/api/takes/{take}/upload/{name}', (req, res, { take, name }) => {
   if (!CAPS.upload) return fail(res, 404, 'serve', 'usage', 'not found', 'copy footage into the folder');
@@ -651,7 +653,7 @@ route('GET', '/api/takes/{take}/upload/{name}', (req, res, { take, name }) => {
   const done = filesOf(take).some((file) => file.name === name);
   send(res, 200, env('serve upload', { take, file: name, offset: partials.get(`${take}/${name}`) ?? 0, done }));
 });
-route('PUT', '/api/takes/{take}/upload/{name}', async (req, res, p) => {
+route('PUT', '/api/takes/{take}/upload/{name}', async (req, res, p, url) => {
   if (!CAPS.upload) return fail(res, 404, 'serve', 'usage', 'not found', 'copy footage into the folder');
   if (!takeOk(res, p.take)) return; if (nameProblem(p.name) || !MEDIA_RE.test(p.name)) return fail(res, 400, 'serve upload', 'usage', `file name ${JSON.stringify(p.name)}`, 'upload a video or audio file');
   if (filesOf(p.take).some((f) => f.name === p.name)) { await arriving(req); return fail(res, 409, 'serve upload', 'locked', 'file exists', 'rename the file'); }
@@ -663,11 +665,14 @@ route('PUT', '/api/takes/{take}/upload/{name}', async (req, res, p) => {
     if (!match) return fail(res, 400, 'serve upload', 'usage', 'bad range', 'send bytes first-last/total');
     const [first, last, total] = match.slice(1).map(Number);
     if (last >= total || last - first + 1 !== size) return fail(res, 400, 'serve upload', 'usage', 'wrong size', 'check range');
+    if (first && other(key, url)) { await arriving(req); return fail(res, 409, 'serve upload', 'locked', `another ${p.name} is being sent`, 'rename this one, then add it again'); }
     if (writing.has(key) || writing.size >= 2) return fail(res, 429, 'serve upload', 'usage', 'another upload is running', 'wait for it to finish');
     if (first !== (partials.get(key) ?? 0)) return fail(res, 416, 'serve upload', 'usage', 'wrong offset', 'check upload status');
     writing.add(key);
+    const mine = () => { const of = url.searchParams.get('of'); if (of) owners.set(key, { of, at: Date.now() }); };
+    mine();
     try { // like serve: what arrived before the connection went is kept
-      if (!(await arriving(req, (n) => partials.set(key, first + n))).whole) return;
+      if (!(await arriving(req, (n) => { partials.set(key, first + n); mine(); })).whole) return;
     } finally { writing.delete(key); keepState(); }
     if (last + 1 < total) return send(res, 202, env('serve upload', { take: p.take, file: p.name, offset: last + 1, size: total }));
     size = total;
@@ -676,7 +681,7 @@ route('PUT', '/api/takes/{take}/upload/{name}', async (req, res, p) => {
     if (!got.whole) return;
     size = got.size;
   }
-  partials.delete(key);
+  partials.delete(key); owners.delete(key);
   const file = { name: p.name, size, mtime: Date.now() / 1000, kind: kindOf(p.name) };
   if (created.has(p.take)) created.get(p.take).files.set(p.name, file); else overlay.set(p.take, [...(overlay.get(p.take) ?? []), file]);
   keepState(); send(res, 201, env('serve upload', { take: p.take, file: p.name, size }));
@@ -1247,9 +1252,13 @@ const undoEdits = new Map();
 route('GET', '/api/takes/{take}/thread', (req, res, { take }) => {
   if (takeOk(res, take)) send(res, 200, env('thread show', { messages: threads.get(take) ?? [] }));
 });
-route('POST', '/api/takes/{take}/thread', async (req, res, { take }) => {
+const said = new Set();
+route('POST', '/api/takes/{take}/thread', async (req, res, { take }, url) => {
   if (!takeOk(res, take)) return;
   const input = await body(req);
+  const named = url.searchParams.get('key') && `${take}/${url.searchParams.get('key')}`;
+  if (named && said.has(named)) return send(res, 409, { ...env('thread say', null, err('locked', 'this message is here already', 'read the conversation')), data: { code: 'said' } });
+  if (named) said.add(named);
   if (typeof input?.text !== 'string' || !input.text.trim()) return fail(res, 400, 'thread say', 'usage', 'empty message', 'enter a note');
   const messages = threads.get(take) ?? [];
   const at = new Date().toISOString();
@@ -1614,9 +1623,11 @@ function feedbackErrors(b, pack = null) {
 route('GET', '/api/takes/{take}/feedback', (req, res, p, url) => {
   if (!CAPS.feedback) return notYet(res, 'feedback show');
   if (!takeOk(res, p.take, prof(url))) return;
-  send(res, 200, env('feedback show', { ...(feedback.get(fbKey(p)) ?? { schema: 'rushes.feedback/1', decisions: [], notes: [] }), rev: fbRev(p) }));
+  send(res, 200, env('feedback show', { ...(feedback.get(fbKey(p)) ?? { schema: 'rushes.feedback/1', decisions: [], notes: [] }), rev: fbRev(p), saves: saves.get(p.take) ?? [] }));
 });
 // like serve (feedback.rev): which version of the file this is; a save on an older one is refused
+const saves = new Map(); // like serve (arrivals.py): the names of what arrived
+const owners = new Map();
 const fbRev = (p) => (feedback.has(fbKey(p)) ? crypto.createHash('sha256').update(JSON.stringify(feedback.get(fbKey(p)))).digest('hex').slice(0, 16) : 'none');
 route('POST', '/api/takes/{take}/feedback', async (req, res, p, url) => {
   if (!CAPS.feedback) return notYet(res, 'feedback save');
@@ -1632,6 +1643,7 @@ route('POST', '/api/takes/{take}/feedback', async (req, res, p, url) => {
   if (bad.length) return fail(res, 400, 'feedback save', 'usage', `bad feedback: ${bad.join('; ')}`, 'use the ids and fields of the current review pack');
   const fb = { schema: 'rushes.feedback/1', ...(b.decisions ? { decisions: b.decisions } : { decisions: [] }), notes: b.notes ?? [], ...(b.text ? { text: b.text } : {}), ...(b.profile ? { profile: b.profile } : {}) };
   feedback.set(fbKey(p), fb);
+  if (url.searchParams.get('save')) saves.set(p.take, [...(saves.get(p.take) ?? []), url.searchParams.get('save')].slice(-100));
   // like serve: the file is the take's own <take>/feedback.json
   send(res, 200, env('feedback save', { path: path.join(ROOT, p.take, 'feedback.json'), ...fb, rev: fbRev(p) }));
 });

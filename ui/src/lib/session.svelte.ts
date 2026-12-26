@@ -57,6 +57,11 @@ const LAST_BYTES = 60_000;
 /** What the last Apply sent, until the video that has it is there. `before`: the run that was the newest then. */
 export interface Applying { stage: 'sending' | 'making' | 'in' | 'failed'; count: number; ids: string[]; before: string | null }
 
+/** A save that was sent: its name, and what was in it. */
+interface Tried { id: string; json: string }
+/** What the server has was made of the last of ours that arrived, also when only its answer was lost. */
+const arrivedOf = (tried: Tried[], key: string, saves: string[] = []): string | undefined => ([...tried].reverse().find((t) => saves.includes(t.id)) ?? tried.find((t) => t.json === key))?.json;
+
 /** A save that is not answered by then is tried again. */
 const SAVE_LIMIT_MS = 15_000;
 
@@ -77,6 +82,8 @@ export class Session {
   run = $state<RunView>(emptyRun());
   agent = $state<AgentView>(emptyAgent());
   conn = $state<Conn>('connecting');
+  /** The events of the run do not get through, although the server answers everything else. */
+  mute = $state(false);
   /** The server has said how this project stands. Until then nothing is claimed: not that it was never started either. */
   heard = $state(false);
   /** It answered that it has no state to tell. */
@@ -107,13 +114,13 @@ export class Session {
   /** Which version of the file that is, so that a save never replaces what somebody else saved since. */
   private savedRev: string | undefined = 'none';
   /** What was sent since then and not answered: any of it may be what the server has. */
-  private tried: string[] = [];
+  private tried: Tried[] = [];
   /** Counts what was sent and stored: a file that was asked for before that is an old one. */
   private asked = 0;
   /** Whether these choices are not known to be what the server has. */
   private unstored(fb: FeedbackState, changes: Session['changes']): boolean {
     const now = JSON.stringify(this.fileOf(fb, changes));
-    return now !== this.savedKey || this.tried.some((t) => t !== now);
+    return now !== this.savedKey || this.tried.some((t) => t.json !== now);
   }
   fbAvailable = $state<boolean | null>(null);
   private undoStack: { fb: FeedbackState; changes: Session['changes'] }[] = [];
@@ -133,7 +140,9 @@ export class Session {
   newVideo = $state.raw<NewVideo | null>(null);
   /** Names the finished video: another one gets another address, so the page never shows the one before it. */
   videoOf = $state<string | null>(null);
-  readonly openedAt = serverNow();
+  private readonly made = performance.now();
+  /** When this page opened, by the server's clock: asked late, since the first answer sets it. */
+  get openedAt(): number { return serverNow() - (performance.now() - this.made) / 1000; }
   readonly toApply = $derived(this.changes.filter(applies).length + Object.entries(this.fb.votes).filter(([id, v]) => v.action === 'reject' && !this.settled.has(id) && this.known?.has(id) !== false).length);
   /** The decisions Apply would send now. */
   waitingIds(): string[] {
@@ -267,6 +276,7 @@ export class Session {
     this.ws = ws;
     ws.onopen = () => {
       this.conn = 'live';
+      this.mute = false;
       this.retry = 0;
     };
     ws.onmessage = (m) => {
@@ -335,6 +345,7 @@ export class Session {
     if (this.closed || this.loadError) return;
     this.conn = 'retrying';
     app.doubt(); // the socket is the first to know
+    this.mute = this.retry >= 4;
     const delay = Math.min(8000, 500 * 2 ** this.retry++);
     clearTimeout(this.again);
     this.again = setTimeout(() => this.connect(), delay);
@@ -453,12 +464,12 @@ export class Session {
     } catch { /* private mode, or no room: it is sent all the same */ }
   }
   /** What a page of before could not store, together with what the server has now (`key`); null when there is nothing. */
-  private draftOf(key: string): Feedback | null {
+  private draftOf(key: string, saves?: string[]): Feedback | null {
     try {
-      const kept = JSON.parse(localStorage.getItem(this.draftKey) ?? 'null') as { base: string; tried?: string[]; file: Feedback } | null;
+      const kept = JSON.parse(localStorage.getItem(this.draftKey) ?? 'null') as { base: string; tried?: Tried[]; file: Feedback } | null;
       if (!kept) return null;
       const there = JSON.parse(key) as Feedback;
-      const { file, clash } = mergeFeedback(kept.tried?.includes(key) ? there : (JSON.parse(kept.base) as Feedback), kept.file, there);
+      const { file, clash } = mergeFeedback(JSON.parse(arrivedOf(kept.tried ?? [], key, saves) ?? kept.base) as Feedback, kept.file, there);
       if (clash) { this.offerOld(kept.file); return null; }
       if (JSON.stringify(this.plain(file)) !== key) return file;
       this.drafted = true; // the server has it all
@@ -560,10 +571,10 @@ export class Session {
         if (this.fb.dirty) this.settle(sync(this.fb), this.changes);
         else this.settle(saved, changes);
       } else if (first && this.fb.dirty) {
-        const mine = this.changes;
-        this.settle({ ...saved, votes: { ...saved.votes, ...this.fb.votes }, notes: [...saved.notes, ...this.fb.notes] }, [...changes.filter((c) => !mine.some((m) => m.id === c.id)), ...mine]);
+        const { file } = mergeFeedback(this.plain({}), this.feedbackFile(), this.plain(f)); // decided before the file came: laid over it
+        this.settle(fromFeedback(file), changesFrom(file));
       } else {
-        const draft = this.draftOf(this.savedKey);
+        const draft = this.draftOf(this.savedKey, f.saves);
         if (!first) { // somebody else's changes: a step back here would take them away without saying so
           this.undoStack = this.redoStack = [];
           this.canUndo = this.canRedo = false;
@@ -575,7 +586,7 @@ export class Session {
       }
       this.fbAvailable = true;
     } catch (e) {
-      this.fbAvailable = e instanceof ApiError && e.notYet ? false : null;
+      if (e instanceof ApiError && e.notYet) this.fbAvailable = false; // one that failed later changes nothing about what was read
     }
   }
 
@@ -592,16 +603,17 @@ export class Session {
     if (this.fbAvailable === null) return 'failed';
     for (let tries = 0; ; tries++) {
       const file = this.feedbackFile(), json = JSON.stringify(file);
-      this.tried = [...this.tried.filter((t) => t !== json).slice(-4), json];
+      const id = Math.random().toString(36).slice(2, 12);
+      this.tried = [...this.tried.slice(-7), { id, json }];
       this.asked++;
       this.keepDraft();
       try {
-        const done = await app.client.saveFeedback(this.take, this.profile, file, this.savedRev, last, last ? undefined : AbortSignal.timeout(SAVE_LIMIT_MS));
+        const done = await app.client.saveFeedback(this.take, this.profile, file, this.savedRev, last, last ? undefined : AbortSignal.timeout(SAVE_LIMIT_MS), id);
         return this.stored(json, done?.rev);
       } catch (e) {
         if (!(e instanceof ApiError)) return 'failed';
         if (e.notYet) { this.fbAvailable = false; return 'unsupported'; }
-        if (e.status === 400) { this.tried = this.tried.filter((t) => t !== json); app.error(e, 'Not saved'); return 'refused'; }
+        if (e.status === 400) { this.tried = this.tried.filter((t) => t.id !== id); app.error(e, 'Not saved'); return 'refused'; }
         if (!e.changedElsewhere || last || tries > 4) return 'failed';
       }
       // another tab, another device, or this page before it was closed: what each of them did is kept
@@ -620,9 +632,9 @@ export class Session {
     return withChanges(text ? { ...own, text } : own, changesFrom(f));
   }
   /** Take in what the server has now, beside what was done here. False when both changed the same choice. */
-  private join(theirs: Feedback & { rev?: string }): boolean {
+  private join(theirs: Feedback & { rev?: string; saves?: string[] }): boolean {
     const there = this.plain(theirs), key = JSON.stringify(there);
-    const base = this.tried.includes(key) ? there : (JSON.parse(this.savedKey) as Feedback); // one of ours arrived, only its answer did not
+    const base = JSON.parse(arrivedOf(this.tried, key, theirs.saves) ?? this.savedKey) as Feedback;
     const mine = this.feedbackFile();
     const got = JSON.stringify(mine) === key ? { file: there, clash: false } : mergeFeedback(base, mine, there);
     if (got.clash) return false;

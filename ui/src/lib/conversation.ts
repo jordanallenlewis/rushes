@@ -21,6 +21,8 @@ export interface Pending {
   why?: string;
   /** it could not be sent: the person is asked */
   lost?: boolean;
+  /** the person said to send it again */
+  again?: boolean;
   /** the page that is sending it now, and when that page last said so (lib/waitingLine.ts) */
   by?: string; at?: number;
 }

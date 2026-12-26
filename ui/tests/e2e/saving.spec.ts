@@ -265,3 +265,47 @@ test('a question whose answer was lost with a reload is not sent twice', async (
   await page.waitForTimeout(1000);
   expect(asked).toHaveLength(1);
 });
+
+test('a choice whose answer was lost and that was taken back on another device stays taken back', async ({ page, context }) => {
+  await hold(page, 'lost');
+  await reject(page, 1);
+  await page.waitForTimeout(900);
+  await page.close({ runBeforeUnload: false });
+  const url = 'api/takes/sample-take/feedback?profile=talking-head', auth = { Authorization: 'Bearer e2e' };
+  const next = await context.newPage();
+  await expect.poll(async () => (await (await next.request.get(url, { headers: auth })).json()).data.decisions.length).toBe(1);
+  await next.request.post(url, { headers: auth, data: { schema: 'rushes.feedback/1', decisions: [], notes: [] } });
+  await next.goto(`${T}review`);
+  await expect(decisions(next)).toContainText('0 rejected');
+  await next.waitForTimeout(1500);
+  expect((await (await next.request.get(url, { headers: auth })).json()).data.decisions).toHaveLength(0);
+});
+
+test('a message that is sent again too early still goes in once', async ({ page }) => {
+  await page.goto(`${T}run`);
+  let arrive = () => {};
+  const slow = new Promise<void>((done) => { arrive = done; });
+  let posts = 0;
+  let there = false;
+  await page.route('**/api/takes/*/thread*', async (r) => {
+    const at = new Date().toISOString();
+    const mine = { id: 'm1', from: 'you', text: 'Why this opening, exactly?', at }, answer = { id: 'm2', from: 'rushes', text: 'It is the best line.', at };
+    const json = (data: unknown, ok = true) => ({ rushes_json: 1, command: 'thread', ok, warnings: [], error: ok ? null : { kind: 'locked', message: 'this message is here already', fix: '' }, data });
+    if (r.request().method() !== 'POST') return r.fulfill({ json: json({ messages: there ? [mine, answer] : [] }) });
+    if (++posts > 1) return r.fulfill({ status: 409, json: json({ code: 'said' }, false) }); // the server knows its name
+    await slow;
+    there = true;
+    await r.abort().catch(() => undefined);
+  });
+  const box = page.getByLabel('Message to Rushes');
+  await box.fill('Why this opening, exactly?');
+  await box.press('Enter');
+  await expect.poll(() => posts).toBe(1);
+  await page.reload();
+  await page.getByRole('button', { name: 'Send again' }).click();
+  await expect.poll(() => posts).toBe(2);
+  arrive();
+  await expect(page.getByRole('log').getByText('It is the best line.')).toBeVisible({ timeout: 8000 });
+  await expect(page.getByRole('log').locator('.you').filter({ hasText: 'Why this opening' })).toHaveCount(1);
+  expect(posts).toBe(2);
+});

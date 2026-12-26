@@ -42,3 +42,10 @@ test('a project whose answers take long says so after a while, then offers to tr
   await expect(line.getByRole('button', { name: 'Try again' })).toBeVisible();
   expect(await page.locator('.col').innerText()).not.toMatch(EMPTY); // the sidebar knows the list already
 });
+
+test('when only the events of a run are stopped on the way, the server is not blamed for it', async ({ page }) => {
+  await page.routeWebSocket(/\/api\/events\//, (ws) => void ws.close());
+  await page.goto(`${T}run`);
+  await expect(page.locator('.run-line')).toContainText('The progress does not get through.', { timeout: 15_000 });
+  await expect(page.locator('body')).not.toContainText('Rushes does not answer');
+});

@@ -28,6 +28,14 @@ describe('two versions of the choices, joined', () => {
     expect(votes(got.file)).toEqual({ a: 'reject' });
   });
 
+  it('answers to different questions are no clash, two answers to one are', () => {
+    const said = (text?: string): Feedback => ({ ...file(), ...(text ? { text } : {}) });
+    const got = mergeFeedback(said('hello'), said('hello\n[studio] [answer a] yes'), said('[studio] [answer b] no\nhello'));
+    expect(got).toMatchObject({ clash: false, file: { text: '[studio] [answer b] no\nhello\n[studio] [answer a] yes' } });
+    expect(mergeFeedback(said(), said('[studio] [answer a] yes'), said('[studio] [answer a] no')).clash).toBe(true);
+    expect(mergeFeedback(said('hello'), said(), said('hello')).file.text).toBeUndefined();
+  });
+
   it('without a change on one side it is the other side, whatever they hold', () => {
     const some = fc.dictionary(fc.constantFrom('a', 'b', 'c', 'd'), fc.constantFrom('approve' as const, 'reject' as const));
     fc.assert(fc.property(some, some, (x, y) => {

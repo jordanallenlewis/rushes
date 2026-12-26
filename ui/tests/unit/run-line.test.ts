@@ -62,6 +62,12 @@ describe('the one line', () => {
     expect(says(at({ summary: loading, waited: 5 }))[0]).toBe('Still loading…');
     expect(says(at({ summary: loading, waited: 15 }))).toEqual(['Rushes does not answer.', 'What you did is kept in this browser.', 'Try again']);
   });
+
+  it('does not blame the server when only the events of the run are stopped on the way', () => {
+    const [loading, starting] = [sum({ kind: 'loading' }), sum({ kind: 'starting' })];
+    expect(says(at({ summary: loading, waited: 20, mute: true }))[0]).toBe('The progress does not get through.');
+    expect(says(at({ summary: starting, mute: true })).slice(0, 2)).toEqual(['The progress does not get through.', 'The video is being made all the same.']);
+  });
 });
 
 it('has one word for each state, and no two marks alike for what asks for something different', () => {

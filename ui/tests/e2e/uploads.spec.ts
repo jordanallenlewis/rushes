@@ -126,9 +126,21 @@ test('after a reload the same file goes on, and another one under its name never
   from = ranges.length;
   await pace(page, 40 * MB);
   await add(page, footage(info, 'big.mp4', 60 * MB, 'b'));
-  await expect.poll(() => ranges.length).toBeGreaterThan(from);
+  await expect.poll(() => ranges.length, { timeout: 15_000 }).toBeGreaterThan(from); // once the first one is surely not being sent any more
   expect(ranges[from]).toMatch(/^bytes 0-/); // another one starts at its first byte
   await expect(files(page)).toContainText(/big\.mp4.*60 MB.*ready/, { timeout: 25_000 });
+});
+
+test('two windows that send two recordings of one name never make one file of them', async ({ page, context }, info) => {
+  await start(page, 'Two');
+  await add(page, footage(info, 'big.mp4', 57 * MB, 'a'));
+  await expect.poll(() => gone(row(page)), { timeout: 20_000 }).toBeGreaterThan(9);
+  const other = await context.newPage();
+  await other.goto(page.url());
+  await expect(other.getByRole('button', { name: 'Choose files' })).toBeVisible();
+  await add(other, footage(info, 'big.mp4', 60 * MB, 'b'));
+  await expect(other.locator('.file-list').getByRole('alert')).toContainText('Rename this one, then add it again.', { timeout: 20_000 });
+  await expect(files(page)).toContainText(/big\.mp4.*57 MB.*ready/, { timeout: 25_000 });
 });
 
 test('a server that goes away pauses the upload, and it goes on where it was', async ({ browser }, info) => {

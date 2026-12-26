@@ -7,6 +7,7 @@
   import { tick, untrack, type Snippet } from 'svelte';
   import { app } from '../lib/app.svelte';
   import { autonomy, runRequestFor } from '../lib/autonomy.svelte';
+  import { ApiError } from '../lib/api';
   import { appendPair, sayBody } from '../lib/thread';
   import { estimate, intent, option, merge, nextTurn, plain, arrived, type Answering, type Pending, type Point, understoodLine } from '../lib/conversation';
   import { reducedMotion } from '../lib/motion';
@@ -91,7 +92,7 @@
     for (const turn of turns) {
       const have = queue.find(q => q.key === turn.key);
       if (!have) queue.push(turn);
-      else if (have !== sending) { have.sent = turn.sent; have.held = turn.held; have.why = turn.why; have.lost = turn.lost; have.by = turn.by; have.at = turn.at; }
+      else if (have !== sending) { have.sent = turn.sent; have.held = turn.held; have.why = turn.why; have.lost = turn.lost; have.again = turn.again; have.by = turn.by; have.at = turn.at; }
     }
     if (queue[0]?.by) minutes = 0; // answered in another tab
     queue.sort((a, b) => (a.key < b.key ? -1 : 1));
@@ -103,7 +104,7 @@
   function stuck() {
     if (sending || failed || phase !== 'ready') return;
     for (const turn of queue) if (turn.by && !taken(turn)) turn.by = undefined;
-    failed = queue.find(q => (q.sent !== undefined || q.lost) && !q.held && !q.by) ?? null;
+    failed = queue.find(q => ((q.sent !== undefined && !q.again) || q.lost) && !q.held && !q.by) ?? null;
   }
   $effect(() => {
     if (!elsewhere) return;
@@ -322,10 +323,10 @@
         }
       }
       if (!(await claim())) return;
-      turn.sent = messages.length;
+      turn.sent ??= messages.length;
       turn.lost = undefined;
       line.write($state.snapshot(queue) as Turn[]); // before it goes out: the page may close at any moment
-      const said = await app.client.say(take, { ...body, mode: turn.mode, undo: turn.undo, words: turn.words, ...(during && active && turn.mode !== 'ask' ? { during } : {}) });
+      const said = await app.client.say(take, { ...body, mode: turn.mode, undo: turn.undo, words: turn.words, ...(during && active && turn.mode !== 'ask' ? { during } : {}) }, turn.key);
       if (said.waiting) {
         turn.held = said.waiting.id;
         void s?.live.refresh();
@@ -336,7 +337,9 @@
       done(turn);
       if (said.run) await onrun?.();
       if (turn.mode !== 'ask') await s?.loadFeedback(turn.point?.id);
-    } catch {
+    } catch (e) {
+      // it came in before, and its answer is being written: it is waited for, not sent again
+      if (e instanceof ApiError && e.saidAlready) for (let n = 0; n < 60 && queue.includes(turn); n++) { if (await here(turn)) break; await new Promise((ok) => setTimeout(ok, 2000)); }
       // the answer was lost, or the message: the conversation knows
       if (turn.sent !== undefined && queue.includes(turn) && (await here(turn))) {
         if (turn.mode !== 'ask') { await onrun?.(); await s?.loadFeedback(turn.point?.id); }
@@ -347,6 +350,7 @@
         return;
       }
       turn.lost = true;
+      turn.again = undefined;
       failed = turn;
       app.toast('info', 'Could not send the message. Check the current edit and try again.');
     } finally {
@@ -358,8 +362,8 @@
   async function retry(turn: Turn) {
     failed = null;
     sending = turn;
-    const there = turn.sent !== undefined && (await here(turn));
-    if (!there) { turn.sent = undefined; turn.lost = undefined; line.write($state.snapshot(queue) as Turn[]); }
+    // `sent` stays: it says where in the conversation to look for it
+    if (!(turn.sent !== undefined && (await here(turn)))) { turn.lost = undefined; turn.again = true; line.write($state.snapshot(queue) as Turn[]); }
     sending = null;
   }
   /** Put the caret in the box (a Change button, the D key in Review). */

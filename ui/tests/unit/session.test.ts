@@ -87,7 +87,7 @@ it('keeps skipped profile keys pending after Apply', async () => {
     s.changes = [{ id: 'band', label: 'Move captions', profile: { 'captions.position': 0.8, 'captions.size': 0.05 } }];
     await s.dropApplied([], [{ path: 'profile.captions.size', source: 'profile', op: 'set', value: 0.05 }]);
     expect(s.feedbackFile().profile).toEqual({ 'captions.position': 0.8 });
-    expect(save).toHaveBeenCalledWith('t', 'p', s.feedbackFile(), 'none', false, expect.anything());
+    expect(save).toHaveBeenCalledWith('t', 'p', s.feedbackFile(), 'none', false, expect.anything(), expect.any(String));
   } finally {
     save.mockRestore();
     read.mockRestore();

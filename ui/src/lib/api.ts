@@ -114,6 +114,8 @@ export class ApiError extends Error {
     return this.envelope?.error?.fix ?? '';
   }
   /** Somebody else saved the same file since this page read it; nothing was written. */
+  /** A message with this name came in already. */
+  get saidAlready(): boolean { return (this.envelope?.data as { code?: string } | null | undefined)?.code === 'said'; }
   get changedElsewhere(): boolean {
     return (this.envelope?.data as { code?: string } | null | undefined)?.code === 'changed';
   }
@@ -286,13 +288,13 @@ export class Client {
     return this.get<ReviewPack>(`api/takes/${enc(take)}/review-pack`, { profile });
   }
   /** `rev`: which version of the file this is (an older serve sends none). */
-  feedback(take: string, profile: string): Promise<Feedback & { rev?: string }> {
-    return this.get<Feedback & { rev?: string }>(`api/takes/${enc(take)}/feedback`, { profile });
+  feedback(take: string, profile: string): Promise<Feedback & { rev?: string; saves?: string[] }> {
+    return this.get<Feedback & { rev?: string; saves?: string[] }>(`api/takes/${enc(take)}/feedback`, { profile });
   }
   /** With `rev`, nothing is written when somebody else saved since that version (`changedElsewhere`). */
   /** `last`: the page is closing; the browser still delivers it (up to 64 KB). */
-  saveFeedback(take: string, profile: string, fb: Feedback, rev?: string, last = false, signal?: AbortSignal): Promise<{ rev?: string }> {
-    return this.request('POST', `api/takes/${enc(take)}/feedback`, { profile, rev }, fb, signal, last);
+  saveFeedback(take: string, profile: string, fb: Feedback, rev?: string, last = false, signal?: AbortSignal, save?: string): Promise<{ rev?: string }> {
+    return this.request('POST', `api/takes/${enc(take)}/feedback`, { profile, rev, save }, fb, signal, last);
   }
   /** `rushes feedback apply`: writes edits.json; it starts no run (the studio re-runs from the earliest stage). */
   applyFeedback(take: string, profile: string, choice?: { copilot: CopilotDecision; action: 'apply' | 'undo' } | { during: true }): Promise<FeedbackApplied> {
@@ -346,8 +348,9 @@ export class Client {
     return this.get<Thread>(`api/takes/${enc(take)}/thread`, { profile });
   }
   /** `rushes thread say`, then the run it needs (with the body's sign-off choice, never chosen by serve). */
-  say(take: string, body: ThreadSay): Promise<ThreadSaid> {
-    return this.post<ThreadSaid>(`api/takes/${enc(take)}/thread`, body, { profile: body.profile });
+  /** `key`: a name for this message; the server takes it in once (`saidAlready`). */
+  say(take: string, body: ThreadSay, key?: string): Promise<ThreadSaid> {
+    return this.post<ThreadSaid>(`api/takes/${enc(take)}/thread`, body, { profile: body.profile, key });
   }
   /** `rushes version list`: every kept version of the project, oldest first. */
   versions(take: string, profile: string): Promise<{ versions: Version[] }> {
@@ -646,14 +649,14 @@ export class Client {
     if (partSent.get(mark) !== own) {
       for (let n = 1; (await this.get<{ offset: number }>(url)).offset > 0; n++) {
         // the server may still write the last bytes of a page that was closed a moment ago; for long, somebody else is sending
-        try { await this.dropUpload(take, file.name); } catch (e) { if (!(e instanceof ApiError && e.status === 409) || n > 8 || signal?.aborted) throw e; }
+        try { await this.dropUpload(take, file.name, own); } catch (e) { if (!(e instanceof ApiError && e.status === 409) || n > 8 || signal?.aborted) throw e; }
         await new Promise((done) => setTimeout(done, n * 200));
       }
       partSent.set(mark, own);
     }
     await resumeUpload(file, {
       status: () => this.get<{ offset: number; done: boolean }>(url),
-      send: (blob, first, last, total, sent) => this.sendChunk(url, blob, `bytes ${first}-${last}/${total}`, sent, signal),
+      send: (blob, first, last, total, sent) => this.sendChunk(url, own, blob, `bytes ${first}-${last}/${total}`, sent, signal),
       stopped: () => !!signal?.aborted,
       paused: onPause,
     }, onProgress);
@@ -661,14 +664,14 @@ export class Client {
     return { file: file.name, size: file.size };
   }
   /** Forget what has arrived of a file whose upload was cancelled. An older serve has no such route: the rest expires there. */
-  dropUpload(take: string, name: string): Promise<{ dropped: number }> { return this.request('DELETE', `api/takes/${enc(take)}/upload/${enc(name)}`); }
+  dropUpload(take: string, name: string, of = partSent.get(`${take}/${name}`) ?? undefined): Promise<{ dropped: number }> { return this.request('DELETE', `api/takes/${enc(take)}/upload/${enc(name)}`, { of }); }
   /** Set from capabilities.upload_resume: an older serve takes whole files only. */
   resumable = false;
-  private sendChunk(path: string, blob: Blob, range: string, sent: (n: number) => void, signal?: AbortSignal): Promise<void> {
+  private sendChunk(path: string, of: string, blob: Blob, range: string, sent: (n: number) => void, signal?: AbortSignal): Promise<void> {
     return new Promise((resolve, reject) => {
       if (signal?.aborted) return reject(new ApiError(0, null));
       const x = new XMLHttpRequest();
-      x.open('PUT', this.url(path));
+      x.open('PUT', this.url(path, { of }));
       if (this.token) x.setRequestHeader('Authorization', `Bearer ${this.token}`);
       x.setRequestHeader('Content-Type', 'application/octet-stream');
       x.setRequestHeader('Content-Range', range);

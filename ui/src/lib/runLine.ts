@@ -36,6 +36,8 @@ export interface LineInput {
   /** changes that were sent and that the run that ended did not make */
   unmade: number;
   newVideo: NewVideo | null;
+  /** the server answers, but the events of the run do not get through */
+  mute?: boolean;
   /** Review shows the video from before that one */
   showsBefore?: boolean;
   /** changes that Apply would send now and what they make again */
@@ -86,11 +88,13 @@ export function lineOf(i: LineInput): Line {
       : line('lost', 'bad', 'Rushes had a problem. Trying again…', 'What you did is kept in this browser.', [{ id: 'again', label: 'Try again' }], going);
   }
   if (i.back) return line('back', 'good', 'Connected again');
+  if (sum.kind === 'loading' && i.mute) return line('silent', 'bad', 'The progress does not get through.', 'Rushes itself works. Something between it and this page stops it.', [{ id: 'again', label: 'Try again' }]);
   if (sum.kind === 'loading') {
     const waited = i.waited ?? 0;
     return waited >= LOST_LONG ? line('silent', 'bad', 'Rushes does not answer.', 'What you did is kept in this browser.', [{ id: 'again', label: 'Try again' }]) : waited >= 5 ? line('still', 'plain', 'Still loading…') : line('blank', 'plain', '');
   }
   const cancel: Act = { id: 'cancel', label: 'Cancel' };
+  if (sum.kind === 'starting' && i.mute) return line('silent', 'bad', 'The progress does not get through.', 'The video is being made all the same.', []);
   if (sum.kind === 'starting') return line('starting', 'going', 'Starting…', i.time, [], bar);
   if (sum.kind === 'running') {
     const more = [i.time, i.pending ? `${i.pending} more wait${s(i.pending) ? '' : 's'} for Apply` : ''].filter(Boolean).join(' · ');

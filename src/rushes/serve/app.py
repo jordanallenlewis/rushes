@@ -51,6 +51,7 @@ from . import look as look_mod
 from . import media as media_mod
 from . import pickup as pickup_mod
 from . import storyboard as story_mod
+from .arrivals import Arrivals, named
 from .going import RESTARTS, Gate, Going
 from .guard import Refused, check_host, check_origin, confine, cookie_name, safe_name, token_ok
 from .runs import LIVE, Runs
@@ -338,6 +339,7 @@ def build_app(cfg: Config) -> Starlette:
     sockets: dict[Path, int] = {}  # open event sockets per run folder
     boards, makers = story_mod.Boards(), story_mod.Makers(root)
     plans, pickup = live_mod.Plans(), pickup_mod.PickUp(runs)
+    arrived = Arrivals()
 
     def on_done(run: Any, stage: str) -> None:
         if stage == "ingest":  # the recording is known: the light copies are there when the edit is
@@ -782,6 +784,7 @@ def build_app(cfg: Config) -> Starlette:
         env, _rc = await anyio.to_thread.run_sync(call, argv)
         if env["ok"]:
             env["data"]["rev"] = rev
+            env["data"]["saves"] = arrived.recent("save", request.path_params["take"])
         return _json(env)
 
     @handle("feedback save")
@@ -797,10 +800,11 @@ def build_app(cfg: Config) -> Starlette:
         prof = profile_of(request.query_params.get("profile"))
         _, run = run_dir(take, prof)
         doc = _parse(await _bounded_body(request, feedback.MAX_BYTES, "the feedback body"))
-        seen = request.query_params.get("rev")
+        seen, name = request.query_params.get("rev"), named(request.query_params.get("save"))
 
         def save() -> dict:
             done = feedback.save(t, run, doc, load(prof, profile_dirs(), None, None), seen)
+            arrived.begin("save", take, name)
             return done | {"rev": feedback.rev(t)}
 
         try:
@@ -931,6 +935,22 @@ def build_app(cfg: Config) -> Starlette:
 
     @handle("thread say")
     async def thread_say_ep(request: Request) -> Response:
+        """``key``: the page's own name of the message. One that came in already is not taken in again (409,
+        ``data.code`` ``said``): its answer was lost, or is still being written."""
+        take, key = request.path_params["take"], named(request.query_params.get("key"))
+        if not arrived.begin("say", take, key):
+            e = RushesError("locked", "this message is here already", fix="read the conversation")
+            return _json(envelope("thread say", False, {"code": "said"}, e))
+        try:
+            got = await _say(request)
+        except BaseException:
+            arrived.forget("say", take, key)
+            raise
+        if got.status_code >= 400:
+            arrived.forget("say", take, key)
+        return got
+
+    async def _say(request: Request) -> Response:
         """A message of the take's thread (#40): `rushes thread say`, then, when it changed the edit, the same run the
         studio's Run starts (the body's signoff / no_signoff, never chosen here): the cache re-runs from the earliest
         stage it touches. A small body; text and at are checked again by the command."""
@@ -1819,11 +1839,14 @@ def build_app(cfg: Config) -> Starlette:
         with open_take(take) as folder:
             if (take, name) in resuming:  # no await from here to the remove: no chunk starts in between
                 raise RushesError("locked", f"{name} is still being sent", fix="stop sending it, then try again")
+            if arrived.busy(take, name, named(request.query_params.get("of"))):
+                raise RushesError("locked", f"another {name} is being sent", fix="rename this one, then add it again")
             try:
                 dropped = folder.partial_size(name)
             except Refused:
                 raise RushesError("locked", f"{home.Folder.resume_name(name)} is not a plain file", fix="remove it") from None
             folder.remove(home.Folder.resume_name(name))
+            arrived.done(take, name)
         return _ok("serve upload", {"take": take, "file": name, "dropped": dropped})
 
     async def _resume_chunk(request: Request, take: str, name: str, length: int, header: str) -> Response:
@@ -1849,7 +1872,9 @@ def build_app(cfg: Config) -> Starlette:
             raise _Answer(
                 413, "usage", f"{name} is too large (over {cfg.upload_max} bytes)", "copy it into the take folder instead"
             )
-        key = (take, name)
+        key, of = (take, name), named(request.query_params.get("of"))
+        if first and arrived.other(take, name, of):
+            raise RushesError("locked", f"another {name} is being sent", fix="rename this one, then add it again")
         if key in resuming or uploading[0] >= UPLOADS:
             raise _Answer(429, "usage", "another upload is running", "wait for it to finish, then send this chunk again")
         resuming.add(key)
@@ -1871,6 +1896,7 @@ def build_app(cfg: Config) -> Starlette:
                 try:
                     try:
                         temp, fd = await anyio.to_thread.run_sync(folder.open_resume, name, first)
+                        arrived.belongs(take, name, of)
                     except home.Mismatch as e:
                         raise _Answer(
                             416, "usage", f"the upload of {name} is at byte {e.have}", f"send from byte {e.have}"
@@ -1890,6 +1916,7 @@ def build_app(cfg: Config) -> Starlette:
                                 if chunk:
                                     await anyio.to_thread.run_sync(home.write_all, fd, chunk)
                                     got += len(chunk)
+                                    arrived.belongs(take, name, of)
                         except ClientDisconnect:
                             pass  # what arrived stays: the retry goes on from there
                         await anyio.to_thread.run_sync(os.fsync, fd)
@@ -1903,6 +1930,7 @@ def build_app(cfg: Config) -> Starlette:
                         return _ok("serve upload", {"take": take, "file": name, "offset": last + 1, "size": total}, 202)
                     try:
                         await anyio.to_thread.run_sync(folder.publish, temp, name)  # removes the partial in every case
+                        arrived.done(take, name)
                     except home.Exists:
                         raise RushesError(
                             "locked", f"{name} is already in {take}", fix="rename the file, or remove the one in the take folder"
