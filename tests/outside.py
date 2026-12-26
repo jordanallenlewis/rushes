@@ -111,6 +111,8 @@ READERS = frozenset(
         "tests/test_tooling.py",
         "tests/test_ui_mock_keys.py",
         "tests/test_style_look.py",
+        "tests/test_taste_bench.py",
+        "tests/test_taste_proof.py",
         "tests/test_wait_for_hub.py",
         "tests/test_wheel_ui.py",
         "tests/test_workfiles.py",
