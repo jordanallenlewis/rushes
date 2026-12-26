@@ -93,8 +93,11 @@ class Project:
         (self.run / "state.json").write_text(json.dumps(doc))
 
     def command(self, fix):
-        """Does what the command in an answer says."""
+        """Does what the command in an answer says; the button of the studio does the same."""
         args = build_parser().parse_args(shlex.split(fix[fix.index("rushes run") :])[1:])
+        if said := before_publishing(self.ctx(), "rushes run x"):
+            if "run" in said:
+                assert said["run"] == {k: v for k, v in (("only", args.only), ("force", args.force)) if v}
         assert (Path(args.take), args.profile) == (self.take, P)
         values = dict(v.split("=", 1) for v in args.set)
         return self.make(*(args.only or []), to=args.to, force=args.force, **values)
@@ -209,7 +212,10 @@ def test_what_the_video_does_not_read_itself(publish, project, rel):
     (project.run / rel).write_text('{"topic": "A third thing"}')
     project.edits(cut=[3])
     project.make("cut", "scan")
-    if "pins" in rel:  # it can be of the edit that waits
+    # the storyboard's wish can be of the edit that waits; a topic from before the video cannot
+    assert (publish() is None) == ("pins" in rel)
+    if "plan" in rel:
+        project.state(lambda d: d["stages"]["plan"].update(at="2099-01-01T00:00:00Z"))
         assert publish() is None
 
 
@@ -505,6 +511,23 @@ def test_an_older_project_whose_cut_moved_on(publish, project):
     assert publish()["kind"] == "gate_failed"
     project.command(fix)
     assert publish() is None
+
+
+@pytest.mark.parametrize("late", ["cut", "scan", "both gone"])
+def test_an_older_project_with_text_newer_than_its_video(publish, project, late):
+    """The video is older than the cut its text was made from, or nothing says when that was."""
+    project.state(without_inputs)
+
+    def times(doc):
+        at = {"cut": 1, "scan": 1, "render": 2, "package": 4, "thumbnails": 4} | {late: 3}
+        for n in doc["stages"].keys() & at.keys():
+            doc["stages"][n]["at"] = f"2026-01-01T00:00:0{at[n]}Z"
+        if late not in at.keys() - {"both gone"}:
+            for n in ("cut", "scan"):
+                del doc["stages"][n]["at"]
+
+    project.state(times)
+    assert "older Rushes" in publish()["message"]
 
 
 @pytest.mark.parametrize("records", [{}, {"stages": {}}, {"package": None}, {"package": {"status": "done", "inputs": "x"}}])

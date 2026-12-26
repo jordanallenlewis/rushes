@@ -19,7 +19,7 @@ describe('PublishNote', () => {
   it('shows the command when a setting is in the way of the button', () => {
     render(PublishNote, { status: { publish_outdated: { why: 'x', fix: 'rushes run t --set a=b' } } as Status, live: false, onupdate: vi.fn() });
     expect(screen.queryByRole('button')).toBeNull();
-    expect(screen.getByRole('note').textContent).toContain('This command brings them up to date: rushes run t --set a=b');
+    expect(screen.getByRole('note').textContent).toContain('To bring them up to date: rushes run t --set a=b');
   });
 
   it('has no button where nothing can be run, and says nothing during a run, without a fault or with an older server', () => {

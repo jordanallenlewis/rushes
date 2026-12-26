@@ -12,7 +12,7 @@
 {#if old}
   <div class="notice" role="note" data-testid="publish-outdated">
     <Icon name="warn" size={16} />
-    <p><b>Not ready to publish.</b> {old.why.charAt(0).toUpperCase()}{old.why.slice(1)}.{#if !run} This command brings them up to date: <code>{old.fix}</code>{/if}</p>
+    <p><b>Not ready to publish.</b> {old.why.charAt(0).toUpperCase()}{old.why.slice(1)}.{#if !run} To bring them up to date: <code>{old.fix}</code>{/if}</p>
     {#if onupdate && run}<button class="btn" disabled={busy} onclick={() => onupdate(run)}>Bring them up to date</button>{/if}
   </div>
 {/if}

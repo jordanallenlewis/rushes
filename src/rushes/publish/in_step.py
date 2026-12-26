@@ -42,8 +42,8 @@ SAME_S = 0.25  # the length of the file and the length of the edit differ by les
 
 def outdated(ctx: Ctx, command: str) -> dict | None:
     """None when they belong to the finished video, else ``why`` (one plain sentence), ``fix`` (the one command that
-    brings them up to date, made from ``command``, the ``rushes run`` of this project) and, unless a setting is in the
-    way, ``run``: the same as the body of the studio's own run. Only for a video that passed its check."""
+    brings them up to date, made from ``command``, the ``rushes run`` of this project) and, unless a setting or a
+    damaged file is in the way, ``run``: the same as the body of the studio's own run. Only for a video that passed its check."""
     try:
         return _outdated(ctx, command)
     except (AttributeError, LookupError, TypeError, ValueError):  # records that are damaged, or were changed by hand

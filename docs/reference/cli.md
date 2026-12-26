@@ -65,7 +65,7 @@ The same list appears on the stage error event. See `commands.run.data_propertie
 After a failed check, `status` reports `qa_inputs_changed` when a comparison is available.
 When the title, the description, the chapters or the thumbnails do not belong to the finished video, `run` and `status`
 have `publish_outdated`: `why`, `fix`, the command that brings them up to date, and `run`, the same as a body for the
-studio's run (not when a setting is in the way). `publish` refuses until then.
+studio's run (not when a setting or a damaged file is in the way). `publish` refuses until then.
 
 ## Error kinds and exit codes
 
