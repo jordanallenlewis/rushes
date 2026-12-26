@@ -13,10 +13,11 @@ or another order, and it handed over whatever was left. Making it again put the 
 
 ## Decision
 - **Breadth first.** Beside the plain story the model names other ways to tell it: whole running orders with another point,
-  another opening and another order. Code measures the difference in all three and turns the runs into a plan that keeps every
-  rule of a storyboard (`ideas.py`). What cannot be played is refused with the reason and asked for once more.
+  another opening and another order. Code measures the difference in all three, asks once more for what is the same, and turns the runs into a plan that keeps every
+  rule of a storyboard (`ideas.py`). What cannot be played is refused with the reason. Where a short
+  recording holds no more, an idea that is new in two of the three counts, and the storyboard says so.
 - **A blind comparison.** Every pair is shown in both orders to somebody who gets only what a finished video gives: title,
-  words, pictures, times. No part numbers, no reasons, not which one is new. A win takes three of four answers (`judge.py`).
+  words, what its pictures are called, times, and what the maker wants from it. No part numbers, no reasons, not which one is new. A win takes three of four answers (`judge.py`).
 - **The winner takes over** what the others do better, if that version wins too.
 - **Rounds with fresh eyes.** Four readers begin from nothing each time: a stranger with the first quarter of a minute, an
   editor, a check of every statement against the recordings, and one for the pictures. A finding names a beat and words that

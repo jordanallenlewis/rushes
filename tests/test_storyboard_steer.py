@@ -230,3 +230,10 @@ def test_places_agree_with_the_page(it):
         entries = {f"order/{k}": {"rank": r} for k, r in ranks.items()}
         kept = [r["id"] for r in edits.resolve(t.doc, t.said, entries)["parts"] if r["keep"]]
         assert kept.index(A) == to
+
+
+def test_the_guide_names_every_line_of_the_bar():
+    from rushes.storyboard import judge
+
+    text = (Path(__file__).parent.parent / "docs/models.md").read_text(encoding="utf-8")
+    assert all(f"- {say}\n" in text for _, say in judge.BAR.values())

@@ -814,3 +814,101 @@ def test_silent_clips_of_an_old_project_follow_what_the_maker_says_now(mute, tmp
     path.write_text(json.dumps(one))
     two, _ = mute("A sad film about the harbour that is closing, told from the end.", "The harbour closes.", (4, 2, 1))
     assert two["point"] == "The harbour closes."
+
+
+def test_a_picture_nothing_better_was_found_for_stays_a_fault(make, again, monkeypatch):  # noqa: F811
+    """Its replacement lost, so it was called fine: "nothing more that matters", with the fault still there."""
+    monkeypatch.setattr(rounds, "means_of", lambda story: STRONG)
+    m, _ = again(with_clip(), **{"retakes.enabled": False})
+    hurts = lambda r: {"faults": [{"beat": 2, "better": r["schema"]["properties"]["faults"]["items"]["properties"]["better"]["enum"][0], "what": "The crane is told and never seen"}]}  # noqa: E731  # fmt: skip
+    answers(monkeypatch, *[Model(**{"pictures by name": hurts})] * 600)
+    doc = m.make()
+    assert doc["made"]["ended"] == "tried" and [w["what"] for w in doc["weak"]] == ["The crane is told and never seen"]
+    assert next(r["state"] for r in doc["made"]["bar"] if r["check"] == "pictures") == "weak"
+
+
+def test_a_fresh_reader_hears_nothing_of_the_round_before(make):
+    _, _, asked, doc = make(Model(finds=[[fault()], [fault(beat=2, words="under water", what="A second fault")]]))
+    readers = [r["user"] for r in asked if r["label"].split()[-1] in ("stranger", "editor", "facts")]
+    assert doc["made"]["rounds"] > 1 and len(readers) >= 6
+    assert not any("Nobody knows yet which boat" in u or "A second fault" in u for u in readers)
+
+
+def test_without_an_answer_the_better_known_one_stays(make):
+    """A comparison nobody answered is no win."""
+    mend = {"change": "It begins on the crane", "point": "The boat floats again.", "runs": run((9, 9), (2, 8), (10, 10))}
+    _, _, asked, doc = make(Model(finds=[[fault()]], comparison=None, **{f"rework {w}": mend for w in ("mend", "order", "opening", "point")}))  # fmt: skip
+    assert any("rework mend" in r["label"] for r in asked)
+    assert first_line(doc).startswith("Hello and welcome") and not any(r["kept"] and r.get("way") for r in doc["review"])
+
+
+def test_what_was_not_done_is_told():
+    made = {"by": "m", "ideas": [{"way": "a", "won": True}, {"way": "b", "won": False}], "pairs": 1, "near": True, "rounds": 1, "ended": "bar",
+            "small": True, "saw_pictures": False, "bar": [{"check": "one point", "say": judge.BAR["one point"][1], "state": "open"}]}  # fmt: skip
+    text = " ".join(rounds.told({"made": made}))
+    for part in ("share the point", "one viewer", "nothing was taken over", "Nobody could check this: It makes one point", "pictures themselves were not looked at"):  # fmt: skip
+        assert part in text
+    text = " ".join(rounds.told({"made": made | {"near": False, "small": False, "saw_pictures": True, "bar": []}}))
+    assert "share" not in text and "small" not in text and "Nobody could check" not in text and "not looked at" not in text
+
+
+@pytest.mark.parametrize("means", [STRONG, SMALL], ids=["strong", "small"])
+@pytest.mark.parametrize("seed", [0, 1, 2, 4, 5, 6])  # with 3 the first answers are missing: the sketch stays
+def test_whatever_a_model_answers_no_version_is_worse_than_the_one_before(again, monkeypatch, seed, means):  # noqa: F811
+    """Answers by chance that fit the schema, some missing; the judge likes some videos better than others, always the same."""
+    import hashlib
+    import random
+
+    dice = random.Random(seed)
+    words = [
+        "",
+        "The boat floats again.",
+        "The crane broke in the middle of the lift.",
+        "welcome back",
+        "kept its shape",
+        "ünï çødé 水",
+    ]
+    score = lambda video: int(hashlib.sha256("\n".join(x.strip() for x in video.strip().splitlines()).encode()).hexdigest()[:8], 16)  # noqa: E731  # fmt: skip
+
+    def some(s):
+        if "enum" in s:
+            return dice.choice(s["enum"])
+        if s["type"] == "object":
+            return {k: some(v) for k, v in s["properties"].items()}
+        if s["type"] == "array":
+            least = s.get("minItems", 0)
+            return [some(s["items"]) for _ in range(dice.randint(least, min(s.get("maxItems", 4), least + 6)))]
+        if s["type"] == "integer":
+            return dice.randint(s.get("minimum", 0), s.get("maximum", 12))
+        return dice.random() < 0.5 if s["type"] == "boolean" else dice.choice(words)[: s.get("maxLength", 200)]
+
+    def model(req):
+        kind = req["label"].removeprefix("storyboard ")
+        if kind == "comparison":
+            return by_score(score)(req)
+        if dice.random() < 0.1:
+            return None
+        usual = kind in ("words", "promise", "opening", "story", "title", "beats", "reasons", "ideas") and dice.random() < 0.75
+        return Model()(req) if usual else some(req["schema"])
+
+    monkeypatch.setattr(rounds, "means_of", lambda story: means)
+    seen = []
+    for _ in range(2):
+        m, _ = again(with_clip(), **{"retakes.enabled": False})
+        answers(monkeypatch, *[model] * 900)
+        real = m.write
+        m.write = lambda doc, real=real, m=m: (real(doc), seen.append(on_disk(m)))[0]
+        m.make()
+    ranks = [score(judge.watched(d)) for d in seen if d["made"]["by"] != "rules"]
+    assert len(ranks) > 2 and ranks == sorted(ranks)
+
+
+def test_a_long_take_and_many_clips_go_the_same_way(make, again, monkeypatch):  # noqa: F811
+    _, _, _, doc = make(Model(likes="Nobody in the harbour"), texts=LONG * 12)
+    assert doc["made"]["ended"] and doc["made"]["rounds"] and len(doc["beats"]) > 20
+    look = {"files": [r | {"name": f"{k}-{r['name']}"} for k in range(4) for r in spoken(LONG[k * 2 : k * 2 + 3])["files"]]}
+    monkeypatch.setattr(rounds, "means_of", lambda story: STRONG)
+    m, _ = again(look, **{"retakes.enabled": False})
+    answers(monkeypatch, *[Model()] * 600)
+    doc = m.make()
+    assert doc["made"]["ended"] and len({b["at"]["file"] for b in doc["beats"]}) >= 3

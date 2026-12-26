@@ -182,13 +182,14 @@ would who only sees the finished video, and improves the best one in rounds. The
 working on. What you see is always the best version so far.
 
 - **Stop and take this one** ends it and keeps what you see.
-- Answer a question at any time: it starts again with your answer, and the best version stays on the page meanwhile.
+- As soon as a version is there you can answer its questions and change it. An answer about what the video is for starts it
+  again with that, and the best version stays on the page meanwhile.
 - **History** lists the versions. **Open** shows an earlier one, and one undo brings you back.
 - **Ready for you** appears once, when it is done. If something is still weak, a line under the title says what, and at most
   two questions ask for what would help.
 
 After the first version it goes on for up to 6 minutes with a model (`review.storyboard_minutes` in the profile), and a
-little longer to write down what is left to know. Under **History** you read how many versions were compared and why it
+little longer to write down what is left to know. A slow model needs longer. Under **History** you read how many versions were compared and why it
 ended. Made again for the same recordings, a new
 storyboard takes the place of the one you had only when it is the better video.
 

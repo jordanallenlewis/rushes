@@ -9,7 +9,7 @@ did not make the storyboards. A pair is won by more than half of all answers wit
 
 The storyboards hold the recordings' words: keep them outside the repository.
 
-    python scripts/bench_storyboard_pairs.py OLD_DIR NEW_DIR --set llm.provider=cli:claude-code [--model NAME ...] [--out FILE]
+    python scripts/bench_storyboard_pairs.py OLD_DIR NEW_DIR --set llm.provider=PROVIDER [--model NAME ...] [--out FILE]
 """
 
 from __future__ import annotations
@@ -153,6 +153,14 @@ def main() -> int:
     print(
         f"single answers: new {sum(r['new'] for r in rows)}, old {sum(r['old'] for r in rows)}, equal {sum(r['equal'] for r in rows)}"
     )
+    for m in args.model or [""]:
+        by = Counter(s["vote"] for r in rows for s in r["said"] if s["model"] == m)
+        print(f"  judged by {m or 'the default model'}: new {by[1]}, old {by[-1]}, equal {by[0]}, no answer {by[None]}")
+    for k, side in enumerate(("old", "new")):
+        made = [docs[k]["made"] for docs in pairs.values()]
+        calls = sorted(m.get("calls") or 0 for m in made)
+        who = ", ".join(sorted({str(m["by"]) for m in made}))
+        print(f"  {side} made by {who or 'nobody'}, {calls[0] if calls else 0} to {calls[-1] if calls else 0} questions each")
     if missing:
         print(f"not compared, because one of the two is missing or failed: {', '.join(missing)}")
     if args.out:

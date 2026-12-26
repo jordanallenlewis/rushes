@@ -130,6 +130,7 @@ class Work:
     found: list[dict] = field(default_factory=list)
     compared: list[dict] = field(default_factory=list)  # the ideas, and which one won
     pairs: int = 0  # of them, those somebody answered about
+    near: bool = False  # two of the ideas share their point, their opening or their order
     rounds: int = 0
     ended: str = ""
     seen: judge.Look = field(default_factory=judge.Look)
@@ -271,6 +272,8 @@ class Work:
                 self.pairs += got is not None
                 if a == 0 and got == 1:
                     better.add(b)
+        plans = [v.plan for v in rows if not v.old]
+        self.near = any(ideas.alike(story, a, b) for a, b in combinations(plans, 2))
         faults = [0.0 if v.stuck else review.weight(story, v.plan) for v in rows]
         better = better - {0} or better
         order = sorted(range(len(rows)), key=lambda k: (k not in better, -wins[k], faults[k], k))
@@ -377,7 +380,7 @@ class Work:
             return False
         for f in seen.open:  # that very picture was tried there, and nobody liked the video better with it
             if f["lens"] == "pictures" and self._spot(f) in self.lost:
-                f["matters"] = False
+                f["tried"] = True
         self.seen, self.fresh = seen, True
         return True
 
@@ -396,8 +399,9 @@ class Work:
             if judge.good_enough(self.seen):
                 self.ended = "bar"
                 return
-            if not self.seen.open and not self.seen.unplaced:  # nothing was found, and not everybody could read it
-                self.ended = "model"
+            todo = [f for f in self.seen.open if not f.get("tried")]
+            if not todo and not self.seen.unplaced:  # only what cannot be helped, or nothing, and not everybody could read it
+                self.ended = "tried" if self.seen.open else "model"
                 return
             if spent or self.rounds >= self.means.rounds:
                 self.ended = "tried" if spent else "rounds"
@@ -405,7 +409,7 @@ class Work:
             if self.left() <= self.took * 0.6:
                 self.ended = "time"
                 return
-            if not self.seen.open:  # somebody found something and could not say where: it is read once more
+            if not todo:  # somebody found something and could not say where: it is read once more
                 continue
             before = len(misses)
             won = self.mend_small(misses) if self.means.small else self.mend(misses)
@@ -428,7 +432,7 @@ class Work:
 
     def mend(self, misses: list[str]) -> bool:
         """What the readers found, mended: the words nobody hears at once, everything somebody sees only by winning."""
-        story, faults = self.story, self.seen.open
+        story, faults = self.story, [f for f in self.seen.open if not f.get("tried")]
         plan, groups = self.best.plan.copy(), board.group(story.by_n, self.best.plan)
         note = lambda f: plan.notes.setdefault(groups[f["beat"] - 1][0], {})  # noqa: E731
         written = [f for f in faults if f.get("where") in ("reason", "beat title") and f["beat"]]
@@ -629,7 +633,7 @@ class Work:
             ]
         doc["weak"] = weak[:WEAK_MOST] if seen or not self.best.stuck else doc.get("weak") or []
         doc["made"].pop("note", None)  # of a time when no model answered
-        doc["made"] = {**doc["made"], "ideas": self.compared, "pairs": self.pairs, "rounds": self.rounds, "bar": judge.bar(seen), "ended": self.ended,
+        doc["made"] = {**doc["made"], "ideas": self.compared, "pairs": self.pairs, "near": self.near, "rounds": self.rounds, "bar": judge.bar(seen), "ended": self.ended,
                        "small": self.means.small, "saw_pictures": bool(seen and "pictures" in seen.answered)}  # fmt: skip
         return doc
 
@@ -733,6 +737,8 @@ def told(doc: dict) -> list[str]:
         )
     else:
         rows.append("These recordings gave only one idea.")
+    if n > 1 and made.get("near"):
+        rows.append("Some of them share the point, the opening or the order.")
     if made["rounds"]:
         rows.append(
             f"Read anew in {made['rounds']} round{'s' if made['rounds'] > 1 else ''}. {ENDED.get(made['ended'], '')}".strip()
@@ -740,7 +746,11 @@ def told(doc: dict) -> list[str]:
     else:
         rows.append(f"Nobody read it anew. {ENDED.get(made['ended'], '')}".strip() if made["ended"] != "kept" else ENDED["kept"])
     if made.get("small"):
-        rows.append("The model is a small one: it was asked about a few parts at a time. A larger one can find more.")
+        rows.append("The model is a small one: it was asked about a few parts at a time, one viewer compared, and nothing was "
+                    "taken over from the versions that lost. A larger one can find more.")  # fmt: skip
+    unread = [b["say"] for b in made.get("bar") or [] if b["state"] == "open" and b["check"] != "pictures"]
+    if made["rounds"] and unread:
+        rows.append("Nobody could check this: " + " ".join(unread))
     if not made.get("saw_pictures"):
         rows.append("The pictures themselves were not looked at, only what is said and what they are called.")
     return [r for r in rows if r]

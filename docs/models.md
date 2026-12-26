@@ -206,9 +206,25 @@ can do decides how it is asked:
 | A local model with less room, or one that does not say how much it has | One other idea, one fault and one repair in each question, the readers get at most 6 beats at a time, one viewer, up to 3 rounds. The questions about the story and the repairs still hold all that was said |
 | None | The sketch from the rules, and it says so. A finished storyboard from before stays |
 
-`review.storyboard_minutes` (6) is the time for the comparing and the rounds. The first storyboard takes what it takes, and a
-last minute goes into what is left to know. `rushes storyboard show` says under "How it was made" how many
+`review.storyboard_minutes` (6) is the time for the comparing and the rounds. The first storyboard takes what it takes. The
+last questions get a minute, or longer when this model needed more than 15 seconds for an answer. `rushes storyboard show` says under "How it was made" how many
 versions were compared, how many rounds there were, why it ended and what nobody could look at.
+
+It is good enough when somebody who reads it anew finds nothing against these lines:
+
+- Somebody who knows nothing can say after the first lines what it is about, and stays.
+- The title is true, and the first parts begin to keep it.
+- It makes one point, and the parts serve it.
+- Each part builds on the one before. No answer comes before its question.
+- Nothing is said or shown twice.
+- Every part adds something. None drags, and none is over before it is heard.
+- It ends on a finished thought.
+- Everything that is said, written or asked for is in the recordings, and means the same there.
+- The picture belongs to what is said, and it changes.
+- It is as long as you wanted, and shows no card you did not ask for.
+
+What is still open when the time is over is written under the title, with its part, and as "Still weak" by
+`rushes storyboard show`.
 
 `python scripts/bench_storyboard_pairs.py OLD_DIR NEW_DIR` compares two sets of storyboards of the same recordings blind.
 
