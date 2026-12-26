@@ -85,6 +85,12 @@ def found(name: str, text: str) -> list[str]:
         ("a.sh", "[ -f x ] || echo no such profile >&2"),
         ("a.sh", "cat <<'E'\nYour profile.\nE"),
         ("a.ps1", "Write-Host 'Your profile'"),
+        ("a.md", 'Choose a "profile" for the video.'),
+        ("a.md", "Choose a _profile_, __your profile__."),
+        ("a.ts", "const a = { id: 'x', title: 'profile' };"),
+        ("a.py", 'x = dict(label="profiles")'),
+        ("a.svelte", "<script>const a = [{ id: 1, label: 'profile' }];</script>"),
+        ("a.yml", "    attributes:\n      options:\n        - Style\n        - Profile\n    validations: x"),
     ],
 )
 def test_every_kind_of_text_people_read_is_found(name, text):
@@ -112,6 +118,11 @@ def test_every_kind_of_text_people_read_is_found(name, text):
         ("a.svelte", "{#if kind === 'profile'}<b data-x={'profile'}>{go('profile')}{x['profile']}</b>{/if}"),
         ("a.svelte", "<X kind={'profile'} on={() => pick('profile')} />"),
         ("a.sh", '# the profile\nrushes run "$take" --profile "$profile"  # of a profile'),
+        ("a.md", 'The field `"profile"`, `{"title": "profile"}`, `a_profile_b` and `_profile_`.\n\n```json\n"profile"\n```'),
+        ("a.ts", "// title: 'profile'\nconst a = `label: \"profile\"`;"),
+        ("a.py", 'def f():\n    """Gives title="profile"."""'),
+        ("a.ts", "type A = { title: 'profile' | 'preset' }; if (x.title === 'profile') go();"),
+        ("a.yml", "take:\n  - profile\noptions:\n  - take\nkinds:\n  - profile"),
     ],
 )
 def test_names_in_code_and_other_meanings_are_left(name, text):
@@ -220,6 +231,12 @@ UNSURE = [
     ("docs/a.md", "The microphone's profile is measured."),
     ("docs/a.md", "Record a noise print. This profile is then removed."),
     ("docs/a.md", "Open GitHub and edit your profile."),
+    ("docs/a.md", "Put the link in your profile on Somewhere."),
+    ("docs/a.md", "Put the link in your profile on [Somewhere](https://x.y)."),
+    ("docs/a.md", "Put the link in your Somewhere profile. The profile then shows it."),
+    ("docs/a.md", "Film with a flat profile. The profile keeps the bright parts."),
+    ("docs/a.md", "Shoot in the camera's own profile. Your profile can stay as it is."),
+    ("docs/a.md", 'Choose a "profile" for the video.'),
     ("docs/a.md", "- One\n\n      print('your profile')\n"),
     ("docs/a.md", "1. One\n\n   Text.\n\n       the profile\n"),
     ("docs/reference/serve-api.yaml", "x:\n  description: Sends the profile and take.\n"),
@@ -325,6 +342,8 @@ TOLD = [
     ("src/a.py", 'd = {"id": 1, "message": f"your profile {x}"}'),
     ("src/a.py", 'lines += [f"the profile {x}"]'),
     ("ui/src/a.ts", "const a = { id: 'x', title: 'Your profile', hint: n ? 'a' : `Your profile` };"),
+    ("ui/src/a.ts", "const a = [{ id: 'x', title: 'profile' }];"),
+    ("docs/a.md", "Choose a _profile_, or __your profile__."),
     (
         "ui/src/a.svelte",
         "<p>Your profile</p><b title=\"Your profile\">{own ? 'Your profile' : 'x'}</b><X label={'Your profile'} />",

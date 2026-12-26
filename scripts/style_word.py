@@ -29,7 +29,7 @@ which). Where the old word is right, say so: `style_word: the old name` in a com
 keeps working, OTHER_MEANINGS where "profile" means something else.
 
 Names in code are not text and are not listed: modules, functions, setting keys, JSON fields, API addresses, stored
-files, a name alone in quotes or as code, and the words of a command that a program passes on. Comments and docstrings are for
+files, a name alone as code (in a document: between backticks) or in the quotes of a program, and the words of a command that a program passes on. Comments and docstrings are for
 people who change Rushes; they are not read here.
 """
 
@@ -58,7 +58,7 @@ OTHER_MEANINGS: list[tuple[str, str, str]] = [
     (r"src/rushes/(feedback|skill_guides)\.py", r"untrusted data|profile keys from the list|Profile keys a take|user profile override", "asked of the language model, which answers in JSON fields"),
     (r"docs/reference/serve\.md", r"with the same arguments", "the arguments a runner program is given"),
     (r"docs/design/GLOSSARY\.md", r"_Avoid_|was used for|were both used|still say", "the glossary names the old word"),
-    (r"AGENTS\.md|docs/(profiles|design/GLOSSARY|reference/shared-styles|styles/README)\.md", r"never .rofile|used to be called|old names? of (`rushes style|them)|old (one, )?`\.rushes|the old ending", "says that the old names still work"),
+    (r"AGENTS\.md|docs/(profiles|design/GLOSSARY|reference/shared-styles|styles/README)\.md", r"never \"?.rofile|used to be called|old names? of (`rushes style|them)|old (one, )?`\.rushes|the old ending", "says that the old names still work"),
     (r"changelog\.d/\+style-word", r".", "the note about this very change"),
 ]
 # Reviewed: files that keep the word. History stays as it was written; the others are not ours to word.
@@ -302,6 +302,8 @@ def markdown(src: str) -> Iterator[Span]:
     text = blank(src, r"<!-- roadmap:start -->.*?<!-- roadmap:end -->", re.S)  # the titles of issues
     text = blank(text, r"<!--.*?-->", re.S)
     text = blank(text, r"(?<=\]\()[^)\s]+|(?<=\]: )\S+|https?://[^\s)>]+")
+    # _profile_ and __your profile__ are read without the marks: to a pattern "_" is a part of the word
+    text = re.sub(r"(?<![\w`/])(_{1,2})(?![\s_])([^_`\n]*[Pp]rofile[^_`\n]*)\1(?![\w`/])", lambda m: f"{' ' * len(m[1])}{m[2]}{' ' * len(m[1])}", text)
     yield 0, fields(blank(text, r"""\b(src|href|srcset|id|name)="[^"]*\""""))
 
 
@@ -324,6 +326,8 @@ def toml(src: str) -> Iterator[Span]:
 
 def yaml(src: str) -> Iterator[Span]:
     text = blank(src, r"^\s*(- )?[\w./{}\"-]+:(?=\s)|[{,]\s*[\w-]+:(?=\s)|\[[\w:, -]*\]|^\s*- [\w./-]+$", re.M, END)
+    for m in re.finditer(r"^([ \t]*)options:[ \t]*\n((?:\1[ \t]*- [^\n]*(?:\n|$))+)", src, re.M):  # what a form lets people choose
+        text = text[: m.start(2)] + m[2] + text[m.end(2) :]
     yield 0, fields(blank(text, r"(?<=[:|] )[a-z][\w|-]*(?=\s*([,}|]|$))|\$ref|\"#/[^\"]*\"", re.M, END))
 
 
@@ -475,9 +479,9 @@ KIND = set(
     person's take's project's video's user's show's author's hub's channel's""".split()
 )  # fmt: skip
 BEFORE_MANY = set("of in for with from between to by across without into on over than where are has have and or list lists".split())
-OTHER_NOUN = re.compile(  # "the profile field", "a profile picture", "a profile of the noise"
+OTHER_NOUN = re.compile(  # "the profile field", "a profile picture", "your profile on <a site>", "a profile of the noise"
     r"\W{0,2}\s+(to|is|as)\s+[`\"]?(High|Main|Baseline)\b|\W{0,2}\s+(fields?|parameters?|params?|arguments?|args?|property|properties|columns?|attributes?|members?|variables?|headers?|table|flags?|options?"
-    r"|pictures?|photos?|images?|view|shot|drawing|guided|run|trace|data)\b|\s+of\s+((the|a|an|its)\s+)?(noise|sound|light|lens|face|head|car|body|speed|memory|time|cpu|gpu)\b",
+    r"|pictures?|photos?|images?|view|shot|drawing|guided|run|trace|data)\b|\s+on\s+[\[*_\"“]*(?-i:[A-Z])\w|\s+of\s+((the|a|an|its)\s+)?(noise|sound|light|lens|face|head|car|body|speed|memory|time|cpu|gpu)\b",
     re.I,
 )
 
@@ -488,8 +492,13 @@ def style_names() -> set[str]:
 
 # where one of these is near, "the profile" can be theirs
 OTHER_SUBJECT = re.compile(
-    r"\b(noise|microphones?|ffprobe|ffmpeg|gop|x26[45]|obs|slack|discord|apple|denois\w+|room tone|speaker|encoders?|encodes?|header|bitrate|docker|spectr\w+|github|gitlab|linkedin|avatar|icc|lens|browser|chrome|firefox|codec|seccomp|certificate|cargo|rustup|aws|bash|zsh|powershell|login|encoder|h\.?26\d|cprofile|pstats|flame ?graph)\b", re.I
+    r"""\b(noise|microphones?|ffprobe|ffmpeg|gop|x26[45]|obs|slack|discord|apple|denois\w+|room tone|speaker|encoders?|encodes?|header|bitrate|docker|spectr\w+|github|gitlab|linkedin|avatar|icc|lens|browser|chrome|firefox|codec|seccomp|certificate|cargo|rustup|aws|bash|zsh|powershell|login|encoder|h\.?26\d|cprofile|pstats|flame ?graph"""
+    r"""|(flat|log|picture|camera('s)?|social)[ -]+(own[ ]+)?profiles?)\b""", re.I
 )
+
+
+# "your profile on <a site>", "in your <site> profile": then "the profile" after it is that one too
+ELSEWHERE = re.compile(r"\b[Pp]rofiles?\s+on\s+[\[*_\"“]*[A-Z]\w|(?<=[a-z]\s)[A-Z]\w+\s+profiles?\b")
 
 
 def plain_noun(text: str, m: re.Match, names: set[str] = style_names()) -> bool:  # noqa: B006 - read once
@@ -497,7 +506,7 @@ def plain_noun(text: str, m: re.Match, names: set[str] = style_names()) -> bool:
     not found``. Not: ``neither decision nor profile`` (a field?), ``the noise profile``, ``a profile picture``."""
     before = "\n" * (m.start() <= 120) + re.sub(r"[*_`\"“”‘]|</?\w+[^>]*>", " ", text[max(0, m.start() - 120) : m.start()])
     paragraph = text[: m.start()].rpartition("\n\n")[2][-160:] + text[m.end() :].partition("\n\n")[0][:160]
-    if OTHER_SUBJECT.search(re.sub(r"`[^`]*`", " ", paragraph)):
+    if OTHER_SUBJECT.search(near := re.sub(r"`[^`]*`", " ", paragraph)) or ELSEWHERE.search(near):
         return False
     if OTHER_NOUN.match(text, m.end()) or re.search(r"\b(call(s|ed)?|names?d?) (it|them|this|these|one)\s+(an?\s+)?$", before):
         return False  # the second: "Rushes calls it a profile" is about the word
@@ -759,14 +768,24 @@ def doubt(path: str, src: str, at: int, text: str, m: re.Match, code: list[tuple
     return "" if plain_noun(text, m) else "a field, or another kind of profile?"
 
 
+# the same in a program: title: "profile". Not a type (title: 'profile' | 'preset')
+ONE_TITLE = re.compile(r"""\b(title|label|description|summary|placeholder|alt)["']?\s*(?P<is>[:=])\s*(["'])(?P<word>profiles?)\3(?!\s*(\||[=!]=))""")
+
+
 def spans(path: str, src: str) -> Iterator[Span | int]:
     yield from READERS[Path(path).suffix](src)
     if path.endswith(PROGRAMS):
+        code = "" if path.endswith((".svelte", ".html")) else bare(src, ".py" if path.endswith(".py") else "")[0]
+        for m in ONE_TITLE.finditer(src):
+            if not code or code[m.start("is")] == m["is"]:  # not in a comment, or in a text about it
+                yield m.start("word"), m["word"]
         for m in ONE_OR_MORE.finditer(src):
             yield m.start(), m[0].replace('"', " ").replace("'", " ")
     else:
+        code_too = blocks(path, src) if path.endswith((".md", ".txt")) else None  # there it is JSON: the name of a field
         for m in ONE_WORD.finditer(src):
-            yield m.start("word"), m["word"]
+            if code_too is None or not in_code_span(src, m.start()) and not any(a <= m.start() < z for a, z in code_too):
+                yield m.start("word"), m["word"]
 
 
 passed_over: set[tuple[str, int]] = set()  # places of a reviewed other meaning: counted, so that nothing is skipped unsaid
@@ -778,6 +797,13 @@ def a_piece(path: str, src: str, at: int, text: str) -> bool:
         return False
     before, after = src[max(0, at - 60) : at], src[at + len(text) :][:60]
     return bool(re.search(r"""["'`]\s*(\+\s*)?[rfRF]?["'`]$""", before) or re.match(r"""["'`]\s*(\+|[rfRF]?["'])""", after))
+
+
+def in_a_sentence(text: str, m: re.Match, code: list[tuple[int, int]]) -> bool:
+    """``Choose a "profile"`` in a document: the word in quotes, but not in code, which quotes the names of fields."""
+    if text[m.start() - 1] == "`" or re.match(r"[\"']\s*[:=]", text[m.end() :][:4]):
+        return False
+    return not in_code_span(text, m.start()) and not any(a <= m.start() < z for a, z in code)
 
 
 def two_words(text: str, m: re.Match) -> bool:
@@ -804,7 +830,8 @@ def hits(path: str, src: str) -> list[Hit]:
                 continue
             if text[m.start() - 1 : m.start()] == "[" and re.match(r"\](?!\()", text[m.end() : m.end() + 2]):
                 continue
-            if not a_piece(path, src, at, text) and NAME.match(text[max(0, m.start() - 1) : m.end() + 2]):
+            quoted = not a_piece(path, src, at, text) and NAME.match(text[max(0, m.start() - 1) : m.end() + 2])
+            if quoted and not (path.endswith((".md", ".txt")) and in_a_sentence(text, m, code)):
                 continue
             if other_meaning(path, text, m):
                 passed_over.add((path, at + m.start()))
@@ -815,7 +842,7 @@ def hits(path: str, src: str) -> list[Hit]:
             a = max((s.end() for s in SENTENCE.finditer(text, max(0, m.start() - 1000), m.start())), default=max(0, m.start() - 1000))
             z = s.start() if (s := SENTENCE.search(text, m.end(), m.end() + 1000)) else min(len(text), m.end() + 1000)
             around = text[max(a, m.start() - 160) : min(z, m.end() + 160)]
-            why = doubt(path, src, at, text, m, code)
+            why = "a field? Then write it as code, in backticks" if quoted else doubt(path, src, at, text, m, code)
             if not why and not m["typed"] and STYLE.search(around):
                 why = "says style already"
             twice = f"[{why}] " if why else ""
