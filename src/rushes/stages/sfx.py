@@ -48,6 +48,7 @@ from ..audio import sfxfamily, soundrun
 from ..audio import soundscape as ss
 from ..audio.chain import master_limit
 from ..decision_id import assign_ids, ms, rev_of
+from ..media import write_sound
 from ..pipeline import Ctx, stage
 from ..timeline import from_dicts, output_fps, to_output
 from ..util import jload, log
@@ -280,7 +281,7 @@ def sfx(ctx: Ctx) -> None:
     for rec in recs:
         rec["span"] = [round(v, 4) for v in ss.sfx_span(float(rec["t"]), sounds[rec["asset"]], sr)]
     y, gr = master_limit(out, sr, float(ctx.p("audio.true_peak", -1.5)))
-    sf.write(str(ctx.w(OUT)), y, sr, subtype="FLOAT")
+    write_sound(ctx.w(OUT), y, sr, subtype="FLOAT")
     for r in recs:
         ctx.events.decided(
             f"{r['asset']} on the {r['kind']} at {r['t']:.2f} s",
@@ -365,12 +366,12 @@ def _family_mix(
     under = float(ss.SFX_STYLES[doc["style"]]["under_db"])
     out, recs, hushes = sfxfamily.mix(mix, sr, sounds, family, ref, under)
     y, gr = master_limit(out, sr, float(ctx.p("audio.true_peak", -1.5)))
-    sf.write(str(ctx.w(OUT)), y, sr, subtype="FLOAT")
+    write_sound(ctx.w(OUT), y, sr, subtype="FLOAT")
     ctx.w(SOUNDS).mkdir(parents=True, exist_ok=True)
     for n, r in enumerate(recs, 1):
         r["file"] = f"{n:02d}-{r['asset']}.wav"  # the timeline export places it with its gain
         one, _ = sfxfamily.sound(family, r["role"], sr, r["lead_s"], r["tail_s"], r["semis"])
-        sf.write(str(ctx.w(SOUNDS) / r["file"]), one, sr, subtype="FLOAT")
+        write_sound(ctx.w(SOUNDS) / r["file"], one, sr, subtype="FLOAT")
         r["span"], r["t"], r["at"] = [round(v, 4) for v in r["span"]], round(r["t"], 4), round(r["at"], 4)
         if "quiet" in r:
             r["quiet"] = [round(v, 4) for v in r["quiet"]]

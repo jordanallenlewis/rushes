@@ -1141,7 +1141,9 @@ class Client:
                     raise failure(
                         kind,
                         redact_url(f"remote worker: {e.get('message') or 'failed without a message'}"),
-                        fix=redact_url(e.get("fix") or ""),
+                        fix=redact_url(
+                            f"On the other computer: {e['fix']}" if "install" in str(e.get("fix")) else e.get("fix") or ""
+                        ),
                     )
             raise WorkerDisconnected("unavailable", "remote worker closed the connection before the result")
         finally:

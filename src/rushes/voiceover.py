@@ -33,6 +33,7 @@ from typing import Any
 import numpy as np
 import soundfile as sf
 
+from .media import write_sound
 from .util import run
 
 SR = 48000
@@ -213,7 +214,7 @@ def build(
         records.append(
             {k: v for k, v in c.items() if k != "y"} | line | {"speech": [round(line["t0"] + s0, 3), round(line["t0"] + s1, 3)]}
         )
-    sf.write(str(out / "narration.wav"), np.clip(track, -1.0, 1.0), SR, subtype="PCM_24")
+    write_sound(out / "narration.wav", np.clip(track, -1.0, 1.0), SR, subtype="PCM_24")
     (out / "transcript.srt").write_text("\n".join(srt), encoding="utf-8")
 
     cmd = ["ffmpeg", "-v", "error", "-nostdin", "-y", "-i", str(recording), "-i", str(out / "narration.wav")]

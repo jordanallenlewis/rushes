@@ -6,11 +6,13 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import socket
 import subprocess
 import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections import namedtuple
 from dataclasses import dataclass
@@ -383,6 +385,38 @@ def test_a_paired_device_cannot_clear(worker_factory):  # noqa: F811
         except urllib.error.HTTPError as e:
             assert e.code == 404
         assert p.exists(), path
+
+
+def test_a_request_answered_without_its_body_leaves_nothing_of_it_unread(worker_factory):  # noqa: F811
+    """What stays unread ends the connection on Windows before the answer is read, and is taken for the next request."""
+    w = worker_factory()
+    u = urllib.parse.urlsplit(w.url)
+    for method, path, code in (
+        ("POST", "/v1/nothing", 404),
+        ("POST", f"/v1/jobs/{'0' * 32}/heartbeat", 404),
+        ("DELETE", "/v1/x", 200),
+    ):
+        s = socket.create_connection((u.hostname, u.port), 5)
+        s.sendall(
+            f"{method} {path} HTTP/1.1\r\nAuthorization: Bearer test-token-0123456789\r\nContent-Length: 2\r\n\r\n".encode()
+        )
+        s.settimeout(0.3)
+        with pytest.raises(TimeoutError):  # it waits for the body that was announced
+            s.recv(100)
+        s.settimeout(5)
+        s.sendall(b"{}")
+        assert f" {code} ".encode() in s.recv(100), path
+        s.close()
+
+
+@pytest.mark.parametrize("length", ["10", "\u00b2", "99999999", "9" * 5000])
+def test_a_body_that_never_comes_holds_no_answer_back(length, worker_factory):  # noqa: F811
+    w = worker_factory()
+    u = urllib.parse.urlsplit(w.url)
+    with socket.create_connection((u.hostname, u.port), 10) as s:
+        head = f"POST /v1/nothing HTTP/1.1\r\nAuthorization: Bearer test-token-0123456789\r\nContent-Length: {length}\r\n\r\n"
+        s.sendall(head.encode("latin-1"))
+        assert b" 404 " in s.recv(100)
 
 
 def test_the_command_shows_and_clears(tmp_path, capsys):

@@ -73,13 +73,18 @@ class RushesError(Exception):
 def envelope(
     command: str, ok: bool, data: dict | list | None, error: RushesError | None = None, warnings: list[str] | None = None
 ) -> dict:
+    from .firstaid import fit, fit_all  # noqa: PLC0415 - it needs RushesError from here
+
+    err = error.as_dict() if error else None
+    if err:
+        err |= {"message": fit(str(err["message"])), "fix": fit(str(err["fix"]))}
     return {
         "rushes_json": CONTRACT_VERSION,
         "command": command,
         "ok": ok,
         "data": data if data is not None else {},
-        "error": error.as_dict() if error else None,
-        "warnings": list(warnings or []),
+        "error": err,
+        "warnings": fit_all(list(warnings or [])),
     }
 
 
@@ -94,8 +99,9 @@ def emit(env: dict, compact: bool = False) -> int:
     if sink is not None:
         sink.append(json.loads(json.dumps(env, default=str)))  # exactly what stdout would carry
         return EXIT["ok"] if env["ok"] else EXIT[(env.get("error") or {}).get("kind") or "stage_failed"]
-    sys.stdout.write(json.dumps(env, indent=None if compact else 1, default=str) + "\n")
-    sys.stdout.flush()
+    if sys.stdout is not None:  # rushes ... --json >&-
+        sys.stdout.write(json.dumps(env, indent=None if compact else 1, default=str) + "\n")
+        sys.stdout.flush()
     if env["ok"]:
         return EXIT["ok"]
     err = env.get("error")

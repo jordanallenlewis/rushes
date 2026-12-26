@@ -257,8 +257,12 @@ def test_verified_download_refreshes_the_report(parts, monkeypatch):
     entry["files"][0].update(size=len(content), sha256=hashlib.sha256(content).hexdigest())
     monkeypatch.setattr(models, "load", lambda: reg)
     monkeypatch.setattr(readiness, "installed", lambda module: module == "onnxruntime")
+
+    class Response(io.BytesIO):
+        status, headers = 200, {"content-length": str(len(content))}
+
     monkeypatch.setattr(
-        models.urllib.request, "build_opener", lambda *_: SimpleNamespace(open=lambda *a, **kw: io.BytesIO(content))
+        models.urllib.request, "build_opener", lambda *_: SimpleNamespace(open=lambda *a, **kw: Response(content))
     )
     parts.request([MODEL])
     assert finish(parts)["state"] == "done"
@@ -268,6 +272,13 @@ def test_verified_download_refreshes_the_report(parts, monkeypatch):
     assert MODEL not in {p["id"] for p in report["parts"]}
     with pytest.raises(ValueError, match="missing"):
         parts.request([MODEL])
+
+
+def test_no_room_for_a_download_is_said_as_such(parts, monkeypatch):
+    monkeypatch.setattr(models.shutil, "disk_usage", lambda p: SimpleNamespace(free=0))
+    parts.request([MODEL])
+    job = finish(parts)
+    assert job["state"] == "failed" and "Not enough disk space" in str(job)
 
 
 def test_expiry_and_poll_limit(parts):

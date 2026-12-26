@@ -32,6 +32,7 @@ RELEASES = f"{PROJECT}/releases"
 MAX_BYTES = 1 << 20
 AUTO_EVERY_S = 24 * 3600
 SUMMARY_MAX = 240
+IMAGE_PREFIX = "/opt/rushes"  # where the Dockerfile puts Rushes
 
 HOW = {
     "menu": ("Rushes updates itself.", ""),
@@ -72,12 +73,12 @@ def method() -> str:
         return how if how in HOW else "installer"
     if _checkout() is not None or (_direct().get("dir_info") or {}).get("editable"):
         return "source"
-    if Path("/.dockerenv").exists() or Path("/run/.containerenv").exists():
-        return "docker"
+    if Path(sys.prefix) == Path(IMAGE_PREFIX) and (Path("/.dockerenv").exists() or Path("/run/.containerenv").exists()):
+        return "docker"  # our own image; in another container it is installed like anywhere else
     parts = Path(sys.prefix).parts
     if "pipx" in parts and "venvs" in parts:
         return "pipx"
-    if "uv" in parts and "tools" in parts:
+    if ("uv" in parts and "tools" in parts) or (Path(sys.prefix) / "uv-receipt.toml").is_file():  # with UV_TOOL_DIR
         return "uv"
     return "pip"
 

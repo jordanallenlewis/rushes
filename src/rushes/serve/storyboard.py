@@ -538,7 +538,7 @@ class Makers:
                 procs.terminate_job(job)
             elif made.proc.poll() is None:
                 made.proc.terminate()
-        except ProcessLookupError:
+        except (ProcessLookupError, PermissionError):  # the second on macOS, when all of them have ended
             pass
 
     def shutdown(self) -> None:

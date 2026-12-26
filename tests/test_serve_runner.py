@@ -20,7 +20,12 @@ pytest.importorskip("starlette")
 
 STAND_IN = """
 import json, os, sys
-fd = int(sys.argv[sys.argv.index("--events") + 1].removeprefix("fd:"))
+kind, _, n = sys.argv[sys.argv.index("--events") + 1].partition(":")
+if kind == "handle":  # Windows: a program inherits handles there, no descriptors
+    import msvcrt
+    fd = msvcrt.open_osfhandle(int(n), os.O_WRONLY)
+else:
+    fd = int(n)
 os.write(fd, (json.dumps({"type": "run_start", "run": "elsewhere"}) + "\\n").encode())
 print(json.dumps({"ok": True, "command": "run", "data": {"argv": sys.argv[1:]}, "error": None}))
 """
@@ -54,7 +59,7 @@ def test_an_edit_starts_the_owners_command(tmp_path):
         while run["state"] == "running" and time.monotonic() < until:
             time.sleep(0.1)
             run = _ask(ready, "GET", f"/api/runs/{run['run_id']}")
-        assert (run["state"], run["events_run"]) == ("done", "elsewhere")
+        assert (run["state"], run["events_run"]) == ("done", "elsewhere"), run
         assert run["envelope"]["data"]["argv"][:2] == ["run", str((root / "one").resolve())]
     finally:
         p.kill()

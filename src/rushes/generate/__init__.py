@@ -24,6 +24,7 @@ from ..cache import atomic_write
 from ..decision_id import decision_key
 from ..decisions import record as record_decision
 from ..llm import is_loopback
+from ..media import write_sound
 from ..util import user_cache_dir
 from .builtin import install_builtin_providers, install_configured_providers
 from .providers import (
@@ -971,7 +972,7 @@ def sound(
                 y = resample_poly(y, sr // g, int(native_sr) // g, axis=0).astype(np.float32)
             native_s = len(y) / sr
             with atomic_write(output) as temp:
-                sf.write(str(temp), fit_sound(y, n, sr), sr, subtype="FLOAT", format="WAV")
+                write_sound(temp, fit_sound(y, n, sr), sr, subtype="FLOAT", format="WAV")
             metadata = {
                 "schema": "rushes.generated-asset/1",
                 "generated": True,

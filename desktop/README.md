@@ -16,7 +16,7 @@ There is no copy of the studio here, and there must never be one: change `ui/` a
 
 ## Build it
 
-You need Rust (stable), Node 22, [uv](https://docs.astral.sh/uv/) and
+You need Rust (stable), Node 22.12 or newer, [uv](https://docs.astral.sh/uv/) and
 [Tauri's system packages](https://v2.tauri.app/start/prerequisites/). On Debian and Ubuntu:
 
 ```sh

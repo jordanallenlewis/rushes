@@ -11,6 +11,8 @@ import pytest
 
 from rushes import newest
 
+ROOT = Path(__file__).resolve().parents[1]
+
 NOTES = "Rushes 9.1 finds every pause.\n\n### Added\n\n- x"
 
 
@@ -162,6 +164,37 @@ def test_how_it_was_installed(prefix, monkeypatch):
     monkeypatch.setattr(newest.Path, "exists", lambda self: False)
     monkeypatch.setattr(newest.sys, "prefix", prefix[1])
     assert newest.method() == prefix[0]
+
+
+@pytest.mark.parametrize(
+    ("prefix", "how"),
+    [
+        ("/opt/rushes", "docker"),
+        ("/root/.local/share/pipx/venvs/rushes", "pipx"),
+        ("/root/uv/tools/rushes", "uv"),
+        ("/env", "pip"),
+    ],
+)
+def test_only_the_image_of_rushes_counts_as_the_container(prefix, how, monkeypatch):
+    """Someone may install Rushes in a container of their own (a CI image, a GPU worker): there pipx is still pipx."""
+    monkeypatch.setattr(newest, "update_method", lambda: "python")
+    monkeypatch.setattr(newest, "_checkout", lambda: None)
+    monkeypatch.setattr(newest, "_direct", dict)
+    monkeypatch.setattr(newest.Path, "exists", lambda self: self.name == ".dockerenv")
+    monkeypatch.setattr(newest.sys, "prefix", prefix)
+    assert newest.method() == how
+    assert f"VIRTUAL_ENV={newest.IMAGE_PREFIX} " in (ROOT / "Dockerfile").read_text(encoding="utf-8")
+
+
+def test_uv_is_known_in_a_folder_of_any_name(tmp_path, monkeypatch):
+    """UV_TOOL_DIR may be anywhere; uv leaves its receipt in every tool."""
+    monkeypatch.setattr(newest, "update_method", lambda: "python")
+    monkeypatch.setattr(newest, "_checkout", lambda: None)
+    monkeypatch.setattr(newest, "_direct", dict)
+    monkeypatch.setattr(newest.sys, "prefix", str(tmp_path))
+    assert newest.method() == "pip"
+    (tmp_path / "uv-receipt.toml").touch()
+    assert newest.method() == "uv"
 
 
 def test_every_method_says_what_to_do(monkeypatch):

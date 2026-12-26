@@ -38,6 +38,7 @@ from typing import Any, Callable, Iterable, Iterator, TextIO
 import jsonschema
 
 from .contract import ERROR_KINDS, RushesError
+from .firstaid import explain, why
 from .util import log
 
 SCHEMA_ID = "rushes.event/1"
@@ -311,8 +312,10 @@ class Events:
                 s.write(line)
                 s.flush()
             except (OSError, ValueError) as e:  # closed pipe or file: drop the sink, keep the run going
-                log(f"events: dropping a sink ({type(e).__name__}: {e})")
+                log(f"events: dropping a sink ({why(e)})")
                 if s is self._work:
+                    with contextlib.suppress(OSError, ValueError):  # left open, it would complain again when it goes
+                        s.close()
                     self._work = None
                 else:
                     self.sinks.remove(s)
@@ -396,7 +399,7 @@ class Events:
                     keep_previous(w)
                     self._work = open(w / WORK_FILE, "w", buffering=1, encoding="utf-8", newline="\n")  # noqa: SIM115
                 except OSError as e:  # the stream is a convenience: never fail the run over it
-                    log(f"events: cannot write work/{WORK_FILE} ({e}); continuing without it")
+                    log(f"events: cannot write work/{WORK_FILE} ({why(e)}); continuing without it")
                     self._work = None
             self._run = f"{time.strftime('%Y%m%dT%H%M%S')}-{uuid.uuid4().hex[:8]}"
             self._seq, self._t_run, self._stages, self._started = 0, _clock(), list(stages), 0
@@ -566,6 +569,8 @@ class Events:
             kind, message, fix = exc.envelope_kind, exc.message, exc.fix
         elif isinstance(exc, KeyboardInterrupt):
             kind, message, fix = "interrupted", "interrupted (Ctrl-C)", "re-run; finished stages stay cached"
+        elif plain := explain(exc):
+            kind, message, fix = plain.envelope_kind, plain.message, plain.fix
         else:
             kind, message, fix = "internal", f"{type(exc).__name__}: {exc}", "read the traceback in state.json, then report a bug"
         with self._lock:
@@ -830,7 +835,7 @@ class Events:
             data = buf.getvalue()
             live = _live_fd(outdir)
         except Exception as e:  # noqa: BLE001 (a live frame is a convenience)
-            log(f"events: no live frame for {stage} ({type(e).__name__}: {e})")
+            log(f"events: no live frame for {stage} ({why(e)})")
             return
         try:
             try:

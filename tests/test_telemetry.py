@@ -673,9 +673,14 @@ def test_a_bad_server_costs_the_run_nothing_and_the_report_is_dropped(tmp_path, 
     if how == "refuses":
         server.close()
     telemetry.seen()
+    monkeypatch.setattr(telemetry, "_SENDERS", [])
     t0 = time.monotonic()
     telemetry.after_run(a_run(tmp_path / "run"), CAPS)
     assert time.monotonic() - t0 <= telemetry.WAIT_S + 1
+    end = time.monotonic() + 30  # a slow computer hands the report over after the run went on: there is no sender before
+    while not telemetry._SENDERS and time.monotonic() < end:
+        time.sleep(0.02)
+    assert telemetry._SENDERS, "the report was never handed over"
     assert senders_end(telemetry.DEADLINE_S + 15), "the sender must end by itself"
     assert telemetry.waiting() == []
 
@@ -772,15 +777,19 @@ def test_the_command_ends_the_same_with_a_bad_server(tmp_path, serve, how):
         take / "take.mp4", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=25:d=2", "-f", "lavfi", "-i", "sine=d=2", "-shortest"
     )
     cmd = [sys.executable, "-m", "rushes", "run", str(take), "--hardware", "cpu", "--to", "ingest", "--json"]
-    times = {}
-    for name, extra in (("off", {"DO_NOT_TRACK": "1"}), ("on", {})):
-        t0 = time.monotonic()
-        r = subprocess.run([*cmd, "--force"], capture_output=True, env={**os.environ, **extra}, timeout=120)
-        times[name] = time.monotonic() - t0
-        assert r.returncode == 0 and json.loads(r.stdout)["ok"], r.stderr.decode()[-800:]
-    assert times["on"] < times["off"] + telemetry.WAIT_S + 2
+    times: dict[str, list[float]] = {"off": [], "on": []}
+    for _ in range(3):  # a wait is there every time; a busy computer is not
+        for name, extra in (("off", {"DO_NOT_TRACK": "1"}), ("on", {})):
+            t0 = time.monotonic()
+            r = subprocess.run([*cmd, "--force"], capture_output=True, env={**os.environ, **extra}, timeout=120)
+            times[name].append(time.monotonic() - t0)
+            assert r.returncode == 0 and json.loads(r.stdout)["ok"], r.stderr.decode()[-800:]
+        if min(times["on"]) < min(times["off"]) + telemetry.WAIT_S + 2:
+            break
+    else:
+        pytest.fail(f"a run waits for the server: {times}")
     if how != "refuses":
-        assert len(server.wait()) == 1
+        assert len(server.wait(len(times["on"]))) == len(times["on"])
 
 
 @pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")

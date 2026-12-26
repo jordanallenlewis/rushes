@@ -64,6 +64,7 @@ jobs:
           rustup default stable
       - run: npm ci --prefix desktop --ignore-scripts --no-fund --no-audit
       - name: This commit's engine and studio into the app
+        env: {RUSHES_UI_BUILD: require}  # never a wheel without the studio
         run: |
           uv build --wheel -o dist --build-constraint scripts/build-constraints.txt --require-hashes
           uv run --no-project --python 3.13 python scripts/desktop_stage.py --wheel dist/rushes-*.whl --check-platforms
@@ -124,6 +125,7 @@ jobs:
           rustup default stable
       - run: npm ci --prefix desktop --ignore-scripts --no-fund --no-audit
       - name: This commit's engine, studio and installer windows into the app
+        env: {RUSHES_UI_BUILD: require}  # never a wheel without the studio
         run: |
           uv build --wheel -o dist --build-constraint scripts/build-constraints.txt --require-hashes
           uv run --no-project --python 3.13 python scripts/desktop_stage.py --wheel dist/rushes-*.whl

@@ -404,3 +404,13 @@ def test_a_folder_that_vanishes_while_the_run_is_listed_is_no_error(ctx_factory,
     monkeypatch.setattr(os, "scandir", scandir)
     snap = pipeline._snapshot(ctx)
     assert not gone.exists() and "work/kept.json" in snap and not any("tmp" in rel for rel in snap)
+
+
+@pytest.mark.parametrize("order", ["utf-16-le", "utf-16-be"])
+def test_a_file_written_by_powershell_is_read(tmp_path, order):
+    """`echo '{"keep": [5]}' > edits.json` in Windows PowerShell, as the tutorial says it, writes UTF-16."""
+    from rushes.cache import read_text_shared
+
+    p = tmp_path / "edits.json"
+    p.write_bytes('\ufeff{"keep": [5], "why": "é"}\r\n'.encode(order))
+    assert json.loads(read_text_shared(p)) == {"keep": [5], "why": "é"}

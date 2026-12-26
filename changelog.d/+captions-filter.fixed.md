@@ -1,0 +1,1 @@
+With an ffmpeg that cannot draw captions, a run says so at the start instead of near its end, and only when it would draw some. With `captions.mode=off` or `captions.burn=false` the video and its Shorts are made.

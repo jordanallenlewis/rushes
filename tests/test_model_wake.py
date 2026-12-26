@@ -11,7 +11,7 @@ from rushes.artifacts import write_artifact
 from rushes.events import Events, check_sequence
 from rushes.pipeline import Stage, load_stages
 from rushes.profiles import load
-from tests.fake_llm import FakeLLM, closed_port_url
+from tests.fake_llm import FakeLLM, closed_port_url, record_looks
 
 PLAN = json.dumps(
     {
@@ -31,6 +31,7 @@ TEXTS = [
     "So by looking at the anomalies at all those different points, you can average those.",
     "It turns out that you can fill out the gaps in the temperature record much more effectively.",
 ]
+QUIET_S = wake.QUIET_S  # before `detection` shortens it
 ONE = {"type": "object", "required": ["topic"], "properties": {"topic": {"type": "string"}}}
 
 
@@ -220,10 +221,11 @@ def test_when_the_wait_ends_the_rules_are_named_and_only_they_are_repeated(sleep
     assert project.ran == [], "nothing is left to repeat"
 
 
-def test_nothing_answers_is_said_at_once(project):
-    t0 = time.monotonic()
-    ctx, plan, events = project(closed_port_url())()
-    assert time.monotonic() - t0 < 5
+def test_nothing_answers_is_said_at_once(project, monkeypatch):
+    looks = record_looks(monkeypatch)
+    monkeypatch.setattr(wake, "QUIET_S", QUIET_S)  # the real one: Windows refuses only after the 0.5 s of a look
+    ctx, plan, events = project(closed_port_url(), **{"llm.detect_timeout": 0.5, "llm.timeout": 300})()
+    assert looks and len(looks) <= 6 and max(looks) <= 0.5, "a few brief looks, never the 300 s of a question"
     assert "endpoint down" in plan["text_tier"]["why"] and _model(events) == []
     assert pipeline.load_state(ctx)["stages"]["plan"]["without_model"]["reason"] == "down"
 
@@ -255,7 +257,7 @@ def test_a_model_left_idle_is_woken_again(sleeper, monkeypatch):
     cfg = {"provider": "openai-compatible", "base_url": server.url, "timeout": 0.3, "detect_timeout": 5}
     wake.start(cfg)
     assert wake.settle(server.url, 30) == "ready"
-    monkeypatch.setattr(wake, "IDLE_S", 0.0)
+    monkeypatch.setattr(wake, "IDLE_S", -1.0)  # below nothing: a clock of Windows stands still for 16 ms
     server.loaded.clear()
     ans = llm.ask_tiers(cfg, "s", "u", ONE)
     assert ans.data is None and "still loading" in ans.why

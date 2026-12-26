@@ -7,6 +7,7 @@ import re
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
+from typing import Any
 
 from .contract import RushesError
 from .util import out, stderr_of
@@ -258,6 +259,23 @@ def output_colour(stream: dict | None, height: int | None = None) -> Colour:
     tagged_p, tagged_t = vs.get("color_primaries"), vs.get("color_transfer")
     ok = lambda v: bool(v) and v not in ("unknown", "reserved", "unspecified")  # noqa: E731
     return Colour(space, tagged_p if ok(tagged_p) else prim, tagged_t if ok(tagged_t) else trc, rng)
+
+
+def write_sound(path: str | Path, data: Any, rate: int, **how: Any) -> None:
+    """``soundfile.write``. When it fails it says only "System error.", so the system is asked for its own reason with a
+    small write to the same place: a full disk, a folder that is not theirs (`rushes.firstaid` has words for both)."""
+    import soundfile as sf  # noqa: PLC0415
+
+    try:
+        sf.write(str(path), data, rate, **how)
+    except sf.LibsndfileError:
+        try:
+            with open(path, "ab") as f:  # what is there is broken already
+                f.write(bytes(1 << 16))
+        except OSError as e:
+            e.filename = e.filename or str(path)
+            raise
+        raise
 
 
 NOTHING_DBFS = -60.0  # dBFS sample peak: a track that never gets over it has nothing on it (no microphone, only its hiss)

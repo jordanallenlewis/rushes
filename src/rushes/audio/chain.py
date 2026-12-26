@@ -55,7 +55,7 @@ from ..audiolab import (
     speech_phrases,
     tone_ratios,
 )
-from ..media import NOTHING_DBFS
+from ..media import NOTHING_DBFS, write_sound
 from ..util import find_deep_filter, log
 from . import bedfit
 from .dsp import (
@@ -296,7 +296,7 @@ def denoise(x: np.ndarray, sr: int, floor: float, engine: str, work: Path, cap: 
     d.mkdir(parents=True, exist_ok=True)
     src = d / "pre.wav"
     # room for the filter's latency at the end; reflected, not silent (DeepFilterNet returns NaN on digital silence)
-    sf.write(src, np.pad(x, (0, min(_MAX_LAG, len(x) - 1)), mode="reflect"), sr, subtype="FLOAT")
+    write_sound(src, np.pad(x, (0, min(_MAX_LAG, len(x) - 1)), mode="reflect"), sr, subtype="FLOAT")
     if engine == "deepfilternet":
         program = find_deep_filter()
         if not program:
@@ -1389,7 +1389,7 @@ def finish(voice: Path, words: Words, cfg: dict, work: Path, beds_fn: BedsFn | N
     if music_only and not nothing:  # the music carries the film: faint noise on the footage is not brought up like a voice
         gv = min(gv, NO_SPEECH_RAISE - g0) if i0 > -70 else 0.0
     vbus = _finite((x * undb(gv)).astype(np.float32), "voice bus", S)
-    sf.write(work / "voice_bus.wav", vbus, sr, subtype="FLOAT")
+    write_sound(work / "voice_bus.wav", vbus, sr, subtype="FLOAT")
     vm = momentary(vbus, sr)
     vm95 = float(np.percentile(vm[vm > -70], 95)) if (vm > -70).any() else target
     if music_only:
@@ -1435,7 +1435,7 @@ def finish(voice: Path, words: Words, cfg: dict, work: Path, beds_fn: BedsFn | N
             if b is not None:
                 steps.append(f"soundscape bed ({b.shape[1]} ch)")
     fx, S["fx"] = sfx_bus(list(C["sfx"] or []), len(vbus), sr, vm95)
-    sf.write(work / "fx_bus.wav", fx, sr, subtype="FLOAT")
+    write_sound(work / "fx_bus.wav", fx, sr, subtype="FLOAT")
     mix = mix_bus(vbus, beds, fx)
     steps.append("stereo master bus, voice centred")
     if S["fx"]:
@@ -1483,7 +1483,7 @@ def finish(voice: Path, words: Words, cfg: dict, work: Path, beds_fn: BedsFn | N
     ):
         S["music_silent"] = gone  # heard in the finished mix, not read from the file's length (rushes#1080)
     capped = round(hi, 2) if hi is not None and gm >= hi - 1e-6 else None
-    sf.write(work / "mix.wav", y, sr, subtype="FLOAT")
+    write_sound(work / "mix.wav", y, sr, subtype="FLOAT")
     S["master"] = {"gain_db": round(gm, 2), "limiter_share": round(share, 4), "limiter_max_db": round(float(gr.max()), 2)}
     if capped is not None:
         S["master"]["capped_at_db"] = capped

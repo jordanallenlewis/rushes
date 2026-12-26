@@ -1,5 +1,7 @@
 """Hashed model downloads (`rushes models list|fetch|path`): network only in `fetch`, verified, atomic."""
 
+import contextlib
+import errno
 import hashlib
 import http.server
 import json
@@ -20,6 +22,9 @@ BLOB = b"rushes test weights " * 1000
 
 
 fails: list[int] = []  # HTTP errors the server answers before it serves the file
+breaks: list[int] = []  # how many bytes the server sends before it drops the connection, one entry per request
+asked: list[str] = []  # the Range header of each request
+resumes = [True]  # whether the server can go on in the middle of a file
 
 
 @pytest.fixture
@@ -27,7 +32,11 @@ def server(tmp_path):
     root = tmp_path / "www"
     root.mkdir()
     (root / "w.bin").write_bytes(BLOB)
+    (root / "login.html").write_text("<html>Welcome to the hotel</html>")
     fails.clear()
+    breaks.clear()
+    asked.clear()
+    resumes[:] = [True]
 
     class H(http.server.SimpleHTTPRequestHandler):
         def __init__(self, *a, **k):
@@ -41,7 +50,18 @@ def server(tmp_path):
                 return
             if fails:
                 return self.send_error(fails.pop(0))
-            super().do_GET()
+            rng = self.headers.get("range", "")
+            asked.append(rng)
+            if self.path != "/w.bin" or (not rng and not breaks):
+                return super().do_GET()
+            data = (root / "w.bin").read_bytes()
+            start = int(rng.removeprefix("bytes=").rstrip("-")) if rng and resumes[0] else 0
+            self.send_response(206 if start else 200)
+            if start:
+                self.send_header("Content-Range", f"bytes {start}-{len(data) - 1}/{len(data)}")
+            self.send_header("Content-Length", str(len(data) - start))
+            self.end_headers()
+            self.wfile.write(data[start : start + breaks.pop(0)] if breaks else data[start:])
 
         def log_message(self, *a):
             pass
@@ -50,6 +70,11 @@ def server(tmp_path):
     threading.Thread(target=lambda: srv.serve_forever(poll_interval=0.02), daemon=True).start()  # fast shutdown
     yield f"http://127.0.0.1:{srv.server_address[1]}"
     srv.shutdown()
+
+
+def _kept(store):
+    """Every file of the store but the lock."""
+    return [p for p in store.rglob("*") if p.is_file() and p.name != ".lock"]
 
 
 def _reg(url, *, sha=None, size=None, tier="core", **extra):
@@ -68,13 +93,13 @@ def test_fetch_verifies_hash(server, store):
     with pytest.raises(RushesError) as e:
         models.fetch("toy", registry=bad)
     assert e.value.kind == "stage_failed" and "sha256" in e.value.message
-    assert not list(store.rglob("*.bin")) and not [p for p in store.rglob("*") if p.is_file()], "nothing stored"
+    assert not list(store.rglob("*.bin")) and not _kept(store), "nothing stored"
     with pytest.raises(RushesError):
         models.model_path("toy", registry=bad)
     # a wrong size is refused the same way
     with pytest.raises(RushesError):
         models.fetch("toy", registry=_reg(server, size=len(BLOB) + 1))
-    assert not [p for p in store.rglob("*") if p.is_file()]
+    assert not _kept(store)
 
 
 @pytest.fixture
@@ -106,7 +131,277 @@ def test_fetch_gives_up_with_the_plain_error(server, store, waits, codes, waited
     with pytest.raises(RushesError) as e:
         models.fetch("toy", registry=_reg(server))
     assert f"HTTP {codes[0]}" in e.value.message and len(waits) == waited
-    assert not [p for p in store.rglob("*") if p.is_file()], "nothing stored"
+    assert not _kept(store), "nothing stored"
+
+
+def test_a_broken_download_goes_on_where_it_stopped(server, store, waits):
+    breaks.extend([5000, 3000])
+    assert models.fetch("toy", registry=_reg(server)).read_bytes() == BLOB
+    assert asked == ["", "bytes=5000-", "bytes=8000-"] and waits == [2.0, 8.0]
+    assert sorted(p.name for p in _kept(store)) == ["w.bin", "w.bin.sha256"]
+
+
+def test_what_arrived_stays_for_the_next_command_and_is_said(server, store, waits):
+    breaks.extend([5000, 0, 0, 0, 0])  # the last one for the whole file
+    with pytest.raises(RushesError) as e:
+        models.fetch("toy", registry=_reg(server))
+    assert "The connection to 127.0.0.1 broke" in e.value.message and "the next try goes on from there" in e.value.message
+    assert "could not be reached" not in e.value.message
+    assert "run the same command again" in e.value.fix
+    with pytest.raises(RushesError):
+        models.model_path("toy", registry=_reg(server))  # half a file is no model
+    asked.clear()
+    assert models.fetch("toy", registry=_reg(server)).read_bytes() == BLOB
+    assert asked == ["bytes=5000-"]
+
+
+def test_a_slow_line_that_still_brings_something_is_not_begun_again(server, store, waits):
+    breaks.extend([5000, 0, 0, 100])
+    with pytest.raises(RushesError, match="broke"):
+        models.fetch("toy", registry=_reg(server))
+    assert asked == ["", "bytes=5000-", "bytes=5000-", "bytes=5000-"]
+    assert (store / "toy" / "w.bin.part").stat().st_size == 5100
+
+
+def test_a_slow_line_that_breaks_often_gets_there(server, waits, monkeypatch):
+    """Every try that brings the file forward counts the tries anew; only a line that brings nothing gives up."""
+    monkeypatch.setattr(models, "CHUNK", 1000)
+    breaks.extend([2000] * 9)
+    assert models.fetch("toy", registry=_reg(server)).read_bytes() == BLOB
+    assert waits == [2.0] * 9
+
+
+def test_a_server_that_always_begins_again_is_given_up(server, store, waits, monkeypatch):
+    """It ignores the place asked for and breaks here and there: only more of the file than ever before is a step forward."""
+    monkeypatch.setattr(models, "CHUNK", 1000)
+    resumes[0] = False
+    breaks.extend([1500, 9000] * 50)
+    with pytest.raises(RushesError, match="broke"):
+        models.fetch("toy", registry=_reg(server))
+    assert len(asked) == 6  # 1500, 9000 (a step forward), three more tries, and once for the whole file
+
+
+@pytest.mark.parametrize("raised", [PermissionError(13, "Permission denied"), OSError(30, "Read-only file system")])
+def test_a_models_folder_that_cannot_be_written_is_a_failed_download(raised, server, store, monkeypatch):
+    """An edit with `models.auto_fetch_core` goes on without the model after it (`degraded`), so no other error may come."""
+    real = Path.mkdir
+
+    def mkdir(self, *a, **k):
+        if store in (self, *self.parents):
+            raise type(raised)(*raised.args, str(self))
+        return real(self, *a, **k)
+
+    monkeypatch.setattr(Path, "mkdir", mkdir)
+    with pytest.raises(RushesError) as e:
+        models.fetch("toy", registry=_reg(server))
+    assert e.value.kind == "stage_failed" and f"toy: Rushes has no permission to use {store}" in e.value.message
+    assert asked == []
+
+
+def test_a_disk_without_locks_still_gets_its_model(server, store, monkeypatch):
+    @contextlib.contextmanager
+    def none(path):
+        raise OSError(errno.ENOLCK, "No locks available")
+        yield
+
+    monkeypatch.setattr(models, "file_lock", none)
+    assert models.fetch("toy", registry=_reg(server)).read_bytes() == BLOB
+
+
+def test_the_answer_for_programs_says_why_a_download_failed(store, monkeypatch, capsys):
+    from tests.fake_llm import closed_port_url
+
+    monkeypatch.setattr(models, "load", lambda path=None: _core_reg(closed_port_url().removesuffix("/v1")))
+    assert main(["models", "fetch", "--core", "--json"]) == EXIT["stage_failed"]
+    said = json.loads(capsys.readouterr().out)["error"]["message"]
+    assert "127.0.0.1 could not be reached: " in said and "refused" in said
+
+
+def test_a_server_that_cannot_go_on_sends_the_whole_file(server, waits):
+    resumes[0] = False
+    breaks.append(5000)
+    assert models.fetch("toy", registry=_reg(server)).read_bytes() == BLOB
+
+
+def test_a_login_page_costs_nothing_that_arrived(server, store):
+    reg = _reg(server)
+    reg[0]["files"][0]["url"] = f"{server}/login.html"
+    (store / "toy").mkdir(parents=True)
+    (store / "toy" / "w.bin.part").write_bytes(BLOB[:5000])
+    with pytest.raises(RushesError) as e:
+        models.fetch("toy", registry=reg)
+    assert "sign in" in e.value.fix and (store / "toy" / "w.bin.part").read_bytes() == BLOB[:5000]
+
+
+def test_the_lock_is_where_the_file_is(server, store, monkeypatch, tmp_path):
+    """Two people, or two containers, with one folder for the models and a cache of their own."""
+    seen = []
+    real = models.file_lock
+    monkeypatch.setattr(models, "file_lock", lambda p: (seen.append(p), real(p))[1])
+    models.fetch("toy", registry=_reg(server))
+    assert seen[0].parent.parent == store
+
+
+def test_a_damaged_part_is_thrown_away_once(server, store):
+    reg = _reg(server)
+    (store / "toy").mkdir(parents=True)
+    (store / "toy" / "w.bin.part").write_bytes(b"x" * 5000)
+    assert models.fetch("toy", registry=reg).read_bytes() == BLOB
+    assert asked == ["bytes=5000-", ""]
+
+
+def test_two_commands_at_once_fetch_it_once(server, monkeypatch, tmp_path):
+    monkeypatch.setenv("RUSHES_CACHE", str(tmp_path / "cache"))
+    got = []
+    both = [threading.Thread(target=lambda: got.append(models.fetch("toy", registry=_reg(server)))) for _ in range(4)]
+    for t in both:
+        t.start()
+    for t in both:
+        t.join(30)
+    assert len(got) == 4 and asked == [""] and got[0].read_bytes() == BLOB
+
+
+def test_a_firewall_that_refuses_parts_of_a_file_costs_no_model(server, store, waits, monkeypatch):
+    real = models.urllib.request.Request
+    ranges = []
+
+    def request(url, headers):
+        ranges.append(headers.get("range"))
+        if "range" in headers:
+            fails.append(403)
+        return real(url, headers=headers)
+
+    monkeypatch.setattr(models.urllib.request, "Request", request)
+    breaks.append(5000)
+    assert models.fetch("toy", registry=_reg(server)).read_bytes() == BLOB
+    assert ranges == [None, "bytes=5000-", None]
+
+
+@pytest.mark.parametrize("answer", [401, 405, 500, 501, 503, "closed", "pieces", "a web page"])
+def test_a_server_that_fails_in_the_middle_of_a_file_costs_no_model(answer, server, store, waits, monkeypatch):
+    """What an earlier command left must not stand in the way of every later one."""
+    (store / "toy").mkdir(parents=True)
+    (store / "toy" / "w.bin.part").write_bytes(BLOB[:5000])
+    real, ranges = models.urllib.request.OpenerDirector.open, []
+
+    def open_(self, req, *a, **k):
+        ranges.append(req.get_header("Range"))
+        if ranges[-1] and isinstance(answer, int):
+            raise urllib.error.HTTPError(req.full_url, answer, "no", None, None)
+        if ranges[-1] and answer == "closed":
+            raise ConnectionResetError
+        r = real(self, req, *a, **k)
+        if ranges[-1] and answer == "pieces":  # 100 bytes of what was asked for
+            r.headers.replace_header("Content-Length", "100")
+            r.headers.replace_header("Content-Range", f"bytes 5000-5099/{len(BLOB)}")
+        elif ranges[-1]:
+            r.headers.add_header("Content-Type", "text/html")
+        return r
+
+    monkeypatch.setattr(models.urllib.request.OpenerDirector, "open", open_)
+    assert models.fetch("toy", registry=_reg(server)).read_bytes() == BLOB
+    assert ranges == ["bytes=5000-"] * (len(waits) + 1) + [None]
+
+
+def test_what_arrived_stays_when_the_whole_file_does_not_come_either(server, store, waits):
+    (store / "toy").mkdir(parents=True)
+    (store / "toy" / "w.bin.part").write_bytes(BLOB[:5000])
+    fails.extend([503] * 5)
+    with pytest.raises(RushesError, match="HTTP 503"):
+        models.fetch("toy", registry=_reg(server))
+    assert not fails and (store / "toy" / "w.bin.part").read_bytes() == BLOB[:5000]
+
+
+def test_a_whole_file_that_breaks_off_costs_nothing_that_arrived(server, store, waits):
+    """The server was away for all tries, comes back for the last one, and the line breaks early in it."""
+    (store / "toy").mkdir(parents=True)
+    (store / "toy" / "w.bin.part").write_bytes(BLOB[:15000])
+    fails.extend([503] * 4)
+    breaks.append(1000)
+    with pytest.raises(RushesError) as e:
+        models.fetch("toy", registry=_reg(server))
+    assert "broke" in e.value.message and "503" not in e.value.message and "0.0 of 0.0 MB are here" in e.value.message
+    assert [p.name for p in _kept(store)] == ["w.bin.part"] and _kept(store)[0].read_bytes() == BLOB[:15000]
+    assert models.fetch("toy", registry=_reg(server)).read_bytes() == BLOB
+    assert asked == ["", "bytes=15000-"]
+
+
+def test_a_server_that_cannot_go_on_is_known_in_the_first_command_too(server, store, waits, monkeypatch):
+    real = models.urllib.request.OpenerDirector.open
+
+    def open_(self, req, *a, **k):
+        if req.get_header("Range"):
+            raise urllib.error.HTTPError(req.full_url, 405, "no", None, None)
+        return real(self, req, *a, **k)
+
+    monkeypatch.setattr(models.urllib.request.OpenerDirector, "open", open_)
+    breaks.append(5000)
+    assert models.fetch("toy", registry=_reg(server)).read_bytes() == BLOB
+    assert asked == ["", ""] and {p.name for p in _kept(store)} == {"w.bin", "w.bin.sha256"}
+
+
+def test_without_room_for_two_the_whole_file_is_written_over_the_part(server, store, waits, monkeypatch):
+    monkeypatch.setattr(models.shutil, "disk_usage", lambda p: type("U", (), {"free": len(BLOB)})())
+    monkeypatch.setattr(models, "SPARE_BYTES", 0)
+    (store / "toy").mkdir(parents=True)
+    (store / "toy" / "w.bin.part").write_bytes(BLOB[:15000])
+    resumes[0] = False
+    breaks.append(1000)
+    seen = []
+    real = models.open if hasattr(models, "open") else open
+    monkeypatch.setattr(models, "open", lambda p, *a: (seen.append(Path(p).name), real(p, *a))[1], raising=False)
+    assert models.fetch("toy", registry=_reg(server)).read_bytes() == BLOB
+    assert "w.bin.part.new" not in seen
+
+
+def test_a_place_the_server_does_not_know_costs_nothing_that_arrived(server, store, waits):
+    (store / "toy").mkdir(parents=True)
+    (store / "toy" / "w.bin.part").write_bytes(BLOB[:15000])
+    (store / "toy" / "w.bin.part.new").write_bytes(b"left by a command that was killed")
+    fails.extend([416, 501, 501])
+    with pytest.raises(RushesError, match="HTTP 501"):
+        models.fetch("toy", registry=_reg(server))
+    assert [p.name for p in _kept(store)] == ["w.bin.part"] and _kept(store)[0].read_bytes() == BLOB[:15000]
+
+
+def test_a_file_that_was_replaced_is_still_said_after_a_broken_try(server, store):
+    (store / "toy").mkdir(parents=True)
+    (store / "toy" / "w.bin.part").write_bytes(BLOB[:5000])
+    with pytest.raises(RushesError) as e:
+        models.fetch("toy", registry=_reg(server, size=len(BLOB) + 7))
+    assert "update Rushes" in e.value.fix and asked == ["bytes=5000-", ""]
+
+
+def test_a_small_model_needs_no_large_reserve(server, store, monkeypatch):
+    monkeypatch.setattr(models.shutil, "disk_usage", lambda p: type("U", (), {"free": 3 * len(BLOB)})())
+    assert models.fetch("toy", registry=_reg(server)).read_bytes() == BLOB
+
+
+def test_a_full_disk_is_said_before_the_download(server, store, monkeypatch):
+    monkeypatch.setattr(models.shutil, "disk_usage", lambda p: type("U", (), {"free": 10 * 10**6})())
+    for ask in (
+        lambda: models.fetch("toy", registry=_reg(server, size=400 * 10**6)),
+        lambda: models.fetch_core(registry=_core_reg(server, size=400 * 10**6)),
+    ):
+        with pytest.raises(RushesError) as e:
+            ask()
+        assert "not enough free space" in e.value.message and "has 10 MB" in e.value.message
+        assert "free some space" in e.value.fix and "RUSHES_MODELS" in e.value.fix
+    assert asked == []
+
+
+def test_a_disk_that_fills_up_meanwhile_is_no_network_problem(server, store, monkeypatch, waits):
+    real = open
+
+    def full(path, mode="r", *a, **k):
+        if str(path).endswith(".part") and "b" in mode and "r" not in mode:
+            raise OSError(28, "No space left on device", str(path))
+        return real(path, mode, *a, **k)
+
+    monkeypatch.setattr(models, "open", full, raising=False)
+    with pytest.raises(RushesError) as e:
+        models.fetch("toy", registry=_reg(server))
+    assert "disk is full" in e.value.message and "free some space" in e.value.fix and waits == []
 
 
 def test_only_passing_network_errors_are_tried_again():
@@ -137,7 +432,7 @@ def test_plugin_model_needs_accept(server, store):
     with pytest.raises(RushesError) as e:
         models.fetch("toy", registry=reg)
     assert e.value.kind == "licence_blocked" and "--accept-licence" in e.value.fix
-    assert not store.exists() or not [p for p in store.rglob("*") if p.is_file()]
+    assert not store.exists() or not _kept(store)
     assert models.fetch("toy", accept_licence=True, registry=reg).is_file()
 
 
@@ -149,7 +444,7 @@ def test_redirect_to_disallowed_scheme_is_refused(server, store, target):
         models.fetch("toy", registry=reg)
     # urllib itself refuses file:// redirects (stage_failed); ours refuses ftp:// and plain http (usage)
     assert e.value.kind in {"usage", "stage_failed"}
-    assert not [p for p in store.rglob("*") if p.is_file()]
+    assert not _kept(store)
 
 
 def test_redirect_to_loopback_http_is_followed(server):
@@ -162,7 +457,7 @@ def test_oversize_stream_stops_early_and_stores_nothing(server, store):
     with pytest.raises(RushesError) as e:
         models.fetch("toy", registry=_reg(server, size=10))
     assert "more than" in e.value.message
-    assert not [p for p in store.rglob("*") if p.is_file()]
+    assert not _kept(store)
 
 
 def test_model_path_requires_the_verified_stamp(server):
@@ -304,7 +599,7 @@ def test_cli_fetch_core_verifies_checksums(server, store, monkeypatch, capsys):
     monkeypatch.setattr(models, "load", lambda path=None: _bad_core(server))
     assert main(["models", "fetch", "--core", "--json"]) == EXIT["stage_failed"]
     assert "sha256" in json.loads(capsys.readouterr().out)["error"]["message"]
-    assert not [p for p in store.rglob("*") if p.is_file()]
+    assert not _kept(store)
 
 
 def _bad_core(url):

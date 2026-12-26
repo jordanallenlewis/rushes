@@ -39,6 +39,7 @@ Every command takes --json: one envelope object on stdout, logs on stderr (see d
 from __future__ import annotations
 
 import argparse
+import contextlib
 import difflib
 import json
 import os
@@ -51,9 +52,10 @@ import traceback
 from pathlib import Path
 from typing import Any
 
-from . import __version__
+from . import __version__, firstaid
 from .cache import read_text_shared
 from .contract import EXIT, RushesError, contract, emit, envelope
+from .firstaid import fit
 from .folders import FolderInUse
 from .profiles import ProfileError
 
@@ -73,7 +75,7 @@ def _out(args: argparse.Namespace, data: object, text: str, warnings: list[str] 
         compact = getattr(args, "events", None) == "-"
         emit(envelope(_command(args), True, data, warnings=warnings), compact=compact)  # type: ignore[arg-type]
     else:
-        print(text)
+        print(fit(text))
 
 
 def _outdir(take: Path, profile: str, out: str | None) -> Path:
@@ -156,7 +158,7 @@ def _whose_project(take: Path, outdir: Path, prof: Any) -> None:
 
 
 def cmd_run(args: argparse.Namespace) -> int:
-    from .pipeline import STAGE_NAMES, Ctx, load_state, run  # noqa: PLC0415
+    from .pipeline import STAGE_NAMES, Ctx, load_state, run, wants_captions, words_given  # noqa: PLC0415
 
     mode = getattr(args, "copilot", "off")
     if mode != "off" and (args.tier != "full" or args.only or args.from_ or args.to or args.replay):
@@ -183,9 +185,15 @@ def cmd_run(args: argparse.Namespace) -> int:
     for s in (args.from_, args.to, *(args.only or [])):
         if s and s not in STAGE_NAMES:
             raise RushesError("usage", f"unknown stage {s}; stages: {' '.join(STAGE_NAMES)}", fix="use one of `rushes stages`")
+    whole = not (args.from_ or args.to or args.only)
+    if whole:
+        firstaid.need_ffmpeg()  # a single step may do without: one that cannot says so itself
     outdir = _outdir(take, prof.name, args.out)
-    _whose_project(take, outdir, prof)
     ctx = Ctx(take=take, outdir=outdir, profile=prof, no_signoff=args.no_signoff, serial=args.serial)
+    ctx._shared["no_caption_filter"] = no_filter = whole and wants_captions(ctx) and not firstaid.ffmpeg_can("ass")
+    if no_filter and not (outdir / "work").is_dir() and words_given(ctx):
+        raise firstaid.no_captions()  # now, not when everything else is done; an older project: pipeline._caption_filter
+    _whose_project(take, outdir, prof)
     ctx.retry_model = args.retry_model
     # Status loads the saved profile without one-run flags (including the studio's sign-off mode).
     # Compare like with like. Changes to per-take overrides are covered by edits.json itself.
@@ -197,11 +205,13 @@ def cmd_run(args: argparse.Namespace) -> int:
     ctx._shared["reply_cache"] = store = ReplyStore(ctx.work / "reply-cache", replay)
     from .hub_styles import warnings as style_warnings  # noqa: PLC0415
     from .profiles import warnings as profile_warnings  # noqa: PLC0415
-    from .util import log  # noqa: PLC0415
+    from .util import ffmpeg_version, log  # noqa: PLC0415
 
     warns = [*profile_warnings(prof), *style_warnings(prof)]
     for w in warns:
         log(f"profile warning: {w}")
+    for w in firstaid.ffmpeg_warnings({"present": True, "version": ffmpeg_version()}):
+        log(f"WARNING: {w}")
     _sigterm_interrupts()  # a cancelled run (rushes serve, a process manager) still gets its error + run_end events
     human = not args.json
     if args.events == "-":
@@ -287,11 +297,9 @@ def cmd_run(args: argparse.Namespace) -> int:
                 print(f"Next step: {fix}", file=sys.stderr)
             print(f"Full report: {ctx.outdir / 'out' / 'qa.json'}", file=sys.stderr)
         else:
-            print(
-                f"{'WAITING' if waits else 'FAILED'}: {ctx.outdir}\n{name}: {err.message}"
-                + (f"\nfix: {err.fix}" if err.fix else ""),
-                file=sys.stderr,
-            )
+            said = f"{'WAITING' if waits else 'FAILED'}: {ctx.outdir}\n{name}: {err.message}"
+            said += f"\nfix: {err.fix}" if err.fix else ""
+            print(fit(said), file=sys.stderr)
     rc = EXIT[err.kind]
     if args.json:
         rc = emit(envelope("run", False, summary, err, warnings=warns), compact=args.events == "-")
@@ -1552,16 +1560,22 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     data["pytorch"] = devices.torch_lines(caps)
     gpu_warn += [f"{w}; choose again with rushes setup, or bring it back" for w in gone]
     by = lease.holder(lease.LEASE) if lease.busy(lease.LEASE) else None
+    ff_warn = firstaid.ffmpeg_warnings(caps["ffmpeg"])
     data["reservation"] = {"held_by": by, "reserve": prof.get("hardware.reserve", "run") if prof is not None else "run"}
     if args.json:
-        if not caps["tools"]["ffmpeg"]:
-            err = RushesError("missing_tool", "ffmpeg not found", fix="install ffmpeg 6+ and put it on PATH")
-            return emit(envelope("doctor", False, data, err))
+        if gone := _no_ffmpeg(caps):
+            return emit(envelope("doctor", False, data, gone))
         _out(
             args,
             data,
             "",
-            warnings=list(caps.get("device_hints") or []) + gpu_warn + core_warn + opencv_warn + fill_warn + plan_warnings,
+            warnings=ff_warn
+            + list(caps.get("device_hints") or [])
+            + gpu_warn
+            + core_warn
+            + opencv_warn
+            + fill_warn
+            + plan_warnings,
         )
         return 0
     L = [f"rushes {__version__} on {caps['os']} {caps['machine']}, {caps['cpu_count']} CPUs"]
@@ -1585,8 +1599,9 @@ def cmd_doctor(args: argparse.Namespace) -> int:
             )
         )
         L.append("  filters: " + ", ".join(f"{k}{'' if v else ' (missing)'}" for k, v in ff["filters"].items()))
+        L.extend(f"  warning: {w}" for w in ff_warn)
     else:
-        L.append("ffmpeg: NOT FOUND (required): install ffmpeg 6+ and put it on PATH")
+        L.append("ffmpeg: NOT FOUND (required)")
     L.append("tools: " + ", ".join(f"{k}{'' if v else ' (missing)'}" for k, v in caps["tools"].items()))
     L.append(
         "generate: "
@@ -1656,8 +1671,42 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         if e.get("why"):
             L.append(f"    {', '.join(f'{k} = {v}' for k, v in e.get('params', {}).items())} ({e['why']})")
         L.extend(f"    warning: {w}" for w in e["warnings"])
-    print("\n".join(L))
-    return 0 if caps["tools"]["ffmpeg"] else EXIT["missing_tool"]
+    from . import settings  # noqa: PLC0415
+    from .models import models_dir  # noqa: PLC0415
+    from .serve.main import ui_dir  # noqa: PLC0415
+    from .util import user_cache_dir, user_data_dir  # noqa: PLC0415
+
+    own = [user_cache_dir(), user_data_dir(), settings.path().parent]
+    own += [m] if own[0] not in (m := models_dir()).parents else []
+    L.append("folders of Rushes (cache and models, programs, settings): " + ", ".join(str(p) for p in own))
+    if ui_dir(None) is None:
+        L.append(f"studio: its pages are not in this copy. Install {firstaid.NODE}, then: {firstaid.studio_step()}")
+    L += _verdict(caps, ff_warn, core_missing)
+    print(fit("\n".join(L)))
+    return EXIT["missing_tool"] if _no_ffmpeg(caps) else 0
+
+
+def _no_ffmpeg(caps: dict) -> RushesError | None:
+    for name in ("ffmpeg", "ffprobe"):
+        if not caps["tools"].get(name, name == "ffprobe"):
+            return firstaid.missing_ffmpeg(name)
+    return None
+
+
+def _verdict(caps: dict, ff_warn: list[str], core_missing: list[str]) -> list[str]:
+    """The end of `rushes doctor`: whether this computer can make a video now, and the one thing to do next."""
+    if gone := _no_ffmpeg(caps):
+        return ["", f"Not ready: {gone.message}", f"fix: {gone.fix}"]
+    if ff_warn:
+        return ["", f"Almost ready: {ff_warn[0]}"]
+    if not caps["python"].get("faster_whisper") and not caps["tools"].get("whisper-cli"):
+        return [
+            "",
+            'Ready for a recording that comes with its words (the example). To have your own transcribed: pip install "rushes[asr]"',
+        ]
+    if core_missing:
+        return ["", "Ready. For cleaner cuts and faces, download the small models once: rushes models fetch --core"]
+    return ["", "Ready."]
 
 
 def cmd_deps(args: argparse.Namespace) -> int:
@@ -3732,14 +3781,48 @@ def main(argv: list[str] | None = None) -> int:
     args = None
     try:
         args = build_parser().parse_args(raw)
-        return int(args.fn(args) or 0)
+        code = int(args.fn(args) or 0)
+        if sys.stdout is not None:  # rushes stages >&-
+            sys.stdout.flush()
+        return code
+    except OSError as e:
+        if _reader_gone(e):
+            return 141
+        err = _as_error(e)
     except (Exception, KeyboardInterrupt) as e:  # noqa: BLE001
         err = _as_error(e)
     if _Parser.json_mode:
-        return emit(envelope(_command(args) if args else _argv_command(raw), False, {}, err), compact=_events_on_stdout(raw))
+        with contextlib.suppress(OSError):  # nobody can read it there (a full disk): the lines below say it
+            return emit(envelope(_command(args) if args else _argv_command(raw), False, {}, err), compact=_events_on_stdout(raw))
     prefix = {"profile_invalid": "profile error: ", "publish_refused": "publish refused: "}.get(err.kind, "")
-    print(prefix + err.message, file=sys.stderr)
+    print(fit(prefix + err.message + (f"\nfix: {err.fix}" if err.fix and err.fix not in err.message else "")), file=sys.stderr)
     return EXIT[err.envelope_kind]
+
+
+def _reader_gone(e: OSError) -> bool:
+    """``rushes doctor | head``: whoever read our output has seen enough. Not so when another program's pipe broke."""
+    import errno  # noqa: PLC0415
+    import select  # noqa: PLC0415
+
+    if not isinstance(e, BrokenPipeError) and not (sys.platform == "win32" and e.errno == errno.EINVAL):  # its broken pipe
+        return False
+    with contextlib.suppress(OSError, ValueError, AttributeError):  # stdout closed, or without a descriptor in a test
+        out = sys.stdout.fileno()
+        if sys.platform == "win32":  # no poll there: only another write tells
+            gone = False
+            if stat.S_ISFIFO(os.fstat(out).st_mode):
+                try:
+                    os.write(out, b"\n")
+                except OSError:
+                    gone = True
+        else:
+            poll = select.poll()
+            poll.register(out, select.POLLOUT)
+            gone = any(events & (select.POLLERR | select.POLLHUP) for _, events in poll.poll(0))
+        if gone:
+            os.dup2(os.open(os.devnull, os.O_WRONLY), out)  # what is left goes nowhere
+            return True
+    return False
 
 
 def _read_bounded(name: str, limit: int) -> bytes:
@@ -3771,8 +3854,10 @@ def _as_error(e: BaseException) -> RushesError:
         return RushesError("interrupted", "interrupted (Ctrl-C)", fix="re-run the command")
     if isinstance(e, FolderInUse):
         return RushesError("locked", e.said, fix=e.fix)
+    if plain := firstaid.explain(e):
+        return plain
     traceback.print_exception(e, file=sys.stderr)
-    return RushesError("internal", str(e), fix="re-run without --json to see the traceback, or report a bug")
+    return RushesError("internal", f"Something went wrong inside Rushes: {type(e).__name__}: {e}", fix=firstaid.REPORT)
 
 
 def call(argv: list[str]) -> tuple[dict, int]:

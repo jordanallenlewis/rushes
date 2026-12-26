@@ -3,6 +3,7 @@
 # ruff: noqa: F811  (pytest fixtures imported from test_serve_api and taken by name)
 import json
 import os
+import sys
 
 import pytest
 
@@ -187,6 +188,25 @@ def test_a_cli_delete_after_the_server_accepted_a_run_is_refused(root, tmp_path)
     finally:
         _stop(runs, run)
     assert projects.delete(take, ["talking-head"])["projects"]  # the run ended: its lock went with its process
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="process groups")
+def test_a_group_of_ended_processes_ends_no_studio_thread(root, tmp_path, monkeypatch):
+    """macOS answers "not permitted", not "no such process", for a group whose processes have all ended: the thread that
+    waits for a cancelled run died of it, and the run never ended."""
+    from types import SimpleNamespace
+
+    from rushes.serve import runs as runs_mod
+    from rushes.serve import storyboard
+
+    def killpg(pid, sig):
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(runs_mod.os, "killpg", killpg)
+    proc = SimpleNamespace(pid=1, poll=lambda: None)
+    _runs(root, tmp_path)._signal(SimpleNamespace(reaped=False, proc=proc), 15)
+    signal_of = next(v for v in vars(storyboard).values() if isinstance(v, type) and "_signal" in vars(v))._signal
+    signal_of(SimpleNamespace(proc=proc), 15)
 
 
 def test_a_held_folder_refuses_a_start_and_a_registered_run_refuses_the_hold(root, tmp_path):

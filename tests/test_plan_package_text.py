@@ -12,7 +12,7 @@ from rushes.pipeline import Ctx
 from rushes.profiles import load
 from rushes.stages.package import fallback_title, package
 from rushes.stages.plan import plan, rule_chapters
-from tests.fake_llm import FakeLLM, closed_port_url
+from tests.fake_llm import FakeLLM, closed_port_url, record_looks
 
 SENTS = [
     "So the way that we keep track of what's going on is we use temperature anomalies.",
@@ -308,9 +308,9 @@ def test_package_endpoint_down_falls_back_without_delay(sample_run, tmp_path, mo
     take = tmp_path / "take"
     take.mkdir()
     ctx = _pkg_ctx(take, sample_run.out, **{"llm.provider": "openai-compatible", "llm.base_url": closed_port_url()})
-    t0 = time.perf_counter()
+    looks = record_looks(monkeypatch)
     package(ctx)
-    assert time.perf_counter() - t0 < 3.0
+    assert len(looks) == 1 and looks[0] <= 0.5, "one brief look, however many texts are asked for"
     copy = read_artifact(ctx.w("copy.json"), "copy")
     assert copy["text_tier"]["tier"] == "rules" and "endpoint down" in copy["text_tier"]["attempts"][0]["error"]
 

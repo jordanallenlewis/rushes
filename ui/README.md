@@ -6,7 +6,7 @@ machine on the LAN.
 
 ## Develop
 
-Use Node 22 LTS. Install from the lockfile without install scripts:
+Use Node 22 LTS (22.12 or newer). Install from the lockfile without install scripts:
 
 ```sh
 cd ui

@@ -251,8 +251,10 @@ def _pool(monkeypatch, workers: list[FakeWorker], seconds: dict[str, float], rec
 def _run(pool, tmp_path, sizes: list[int], model: str = "m-big") -> list[str]:  # noqa: ANN001
     ctx = EngineCtx("remote:cuda", tmp_path, {"model": model}, lambda _s: None)
     got: list = [None] * len(sizes)
+    together = threading.Barrier(len(sizes))  # on a busy computer the first piece was done before the last thread began
 
     def one(i: int) -> None:
+        together.wait(60)
         got[i] = pool._send_one(sizes[i], ctx, 0, SimpleNamespace(frames=sizes[i]))
 
     threads = [threading.Thread(target=one, args=(i,)) for i in range(len(sizes))]

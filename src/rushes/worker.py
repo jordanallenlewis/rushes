@@ -83,6 +83,7 @@ from .engines.remote import (
 from .engines.room import Gate
 from .engines.room import need_mib as need_mib_of
 from .events import relay
+from .firstaid import fit
 
 STREAM_HEARTBEAT_S = 5.0  # detects a disconnected streaming client promptly even when an engine is quiet
 CANCEL_GRACE_S = 10.0  # cooperative child cancellation before a stuck runtime is terminated
@@ -1777,7 +1778,7 @@ def _stream_run(worker: Worker, msg: dict, write: Callable[[dict], None]) -> Non
         try:
             result.append(worker.run(msg, lines.put, controls.append))
         except EngineError as e:
-            err = {"kind": e.kind, "message": e.message, "fix": e.fix}
+            err = {"kind": e.kind, "message": fit(e.message), "fix": fit(e.fix)}  # for how Rushes is installed here
             if isinstance(e, ProviderCreationError):
                 err["provider_creation_failed"] = True  # optional field: the client may ask again after a pause
             if getattr(e, "own_work", False):
@@ -1861,8 +1862,28 @@ def make_server(worker: Worker, host: str, port: int, tls: ssl.SSLContext | None
             if self.command != "HEAD":
                 self.wfile.write(body)
 
+        def _unread(self) -> None:
+            """Take the small body of a request that is answered without it: with some of it left, Windows ends the
+            connection before the other side has read the answer."""
+            n = self.headers.get("Content-Length") or "0"
+            if not (n.isascii() and n.isdigit() and len(n) <= 4 and int(n) <= 4096):
+                self.close_connection = True
+            elif int(n):
+                before, left, end = self.connection.gettimeout(), int(n), time.monotonic() + 2
+                try:  # announced but not sent within 2 s in all: answered all the same
+                    while left and (wait := end - time.monotonic()) > 0:
+                        self.connection.settimeout(wait)
+                        if not (got := self.rfile.read1(left)):
+                            break
+                        left -= len(got)
+                    self.close_connection |= bool(left)
+                except OSError:
+                    self.close_connection = True
+                finally:
+                    self.connection.settimeout(before)
+
         def _err(self, code: int, e: EngineError) -> None:
-            self._json(code, {"ok": False, "error": {"kind": e.kind, "message": e.message, "fix": e.fix}})
+            self._json(code, {"ok": False, "error": {"kind": e.kind, "message": fit(e.message), "fix": fit(e.fix)}})
 
         def _gate(self) -> bool:
             worker.last_request = time.monotonic()
@@ -2027,6 +2048,7 @@ def make_server(worker: Worker, host: str, port: int, tls: ssl.SSLContext | None
         def do_DELETE(self) -> None:  # noqa: N802
             if not self._gate():
                 return
+            self._unread()
             path, _ = self._route()
             if path == "/v1/pair" and worker.pairing is not None:  # the other device ends its own pair
                 try:
@@ -2047,9 +2069,11 @@ def make_server(worker: Worker, host: str, port: int, tls: ssl.SSLContext | None
                 return self._pair(path)
             heartbeat = re.fullmatch(r"/v1/jobs/([0-9a-f]{32})/heartbeat", path)
             if heartbeat:
+                self._unread()
                 ok = worker.heartbeat_job(heartbeat.group(1))
                 return self._json(200 if ok else 404, {"ok": ok})
             if path != "/v1/run":
+                self._unread()
                 return self._json(404, {"ok": False, "error": {"kind": "bad_input", "message": "not found"}})
             try:
                 n = int(self.headers.get("Content-Length") or 0)
