@@ -4,6 +4,8 @@ import json
 import os
 import re
 import subprocess
+import sys
+import types
 from difflib import SequenceMatcher
 from pathlib import Path
 
@@ -42,6 +44,7 @@ def take(tmp_path, monkeypatch):
         words = [{"w": w, "t0": 0.5 + 0.3 * k, "t1": 0.7 + 0.3 * k} for k, w in enumerate(said["words"])]
         return asr.AsrRes(words, "en", version="1")
 
+    monkeypatch.setitem(sys.modules, "faster_whisper", types.SimpleNamespace(__version__="1.2"))  # not in every install
     engine = type("Fake", (), {"run": recognise})
     monkeypatch.setattr("rushes.engines.Engines.select", lambda self, *a, **k: engine(), raising=False)
     monkeypatch.setattr(T, "asr_engine", lambda ctx, sidecar=True: "faster-whisper")
