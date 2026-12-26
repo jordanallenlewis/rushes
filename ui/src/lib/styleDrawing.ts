@@ -70,6 +70,6 @@ export function drawing(f: StyleFacts): Drawing {
     for (let x = from, n = 0; x < to - 1; n++) { const long = Math.min(to - x, every * (0.7 + 0.6 * Math.abs(Math.sin(n * 2.3 + 1)))); cuts.push({ x, w: Math.max(0.8, long - 1.2) }); x += long; }
   }
   const tone = colour(f['brand_values.accent_color'], '#8a93a6');
-  const paint = { light: mix(tone, '#4b5059', 0.24), dark: mix(tone, '#1d2025', 0.12), near: mix(tone, '#777d88', 0.26), far: mix(tone, '#3a3e46', 0.2), soft: mix(tone, '#7d838d', 0.4), back: '#101010' };
+  const paint = { light: mix(tone, '#4b5059', 0.16), dark: mix(tone, '#1d2025', 0.12), near: mix(tone, '#777d88', 0.1), far: mix(tone, '#3a3e46', 0.2), soft: mix(tone, '#7d838d', 0.25), back: '#101010' };
   return { box, captions, cuts, close: f['moves.style'] === 'energetic' ? 1.28 : f['moves.style'] === 'off' ? 1 : 1.1, paint, soft: f['bokeh.enabled'] === true };
 }

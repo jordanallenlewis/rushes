@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import contextlib
 import ipaddress
+import json
 import re
 import threading
 import time
@@ -45,6 +46,7 @@ from starlette.responses import Response
 from starlette.routing import Route
 
 from .. import hub, hub_cli, hub_kept, hub_styles, share
+from ..cache import read_text_shared
 from ..contract import RushesError, envelope
 from ..hub import HubError
 from ..profiles import list_profiles
@@ -177,6 +179,16 @@ class SignIn:
             s.drop()
 
 
+def made_with(run: Path, ref: str) -> int:
+    """The version of the shared style ``ref`` a finished video was made with, 0 when its run does not say."""
+    try:
+        said = json.loads(read_text_shared(run / "state.json", encoding="utf-8"))["shared_styles"]
+        found = [int(x.rpartition("@")[2]) for x in said if isinstance(x, str) and re.fullmatch(rf"{ref}@[1-9][0-9]{{0,5}}", x)]
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        return 0
+    return max(found, default=0)
+
+
 def _only(body: dict[str, Any], **kinds: type) -> dict[str, Any]:
     """The fields of a request: known names, of their kind."""
     for k, v in body.items():
@@ -293,9 +305,11 @@ def routes(
         told to nobody. Every project folder is only asked whether a file is there."""
         places = {ref.replace("/", "--"), *yours}
         with contextlib.suppress(OSError):
-            takes = [t for t in runs.cwd.iterdir() if safe_name(t.name, spaces=True)]
-            return {"videos": sum(any((t / "_rushes" / p / "out" / "master.mp4").is_file() for p in places) for t in takes),
-                    "tried": hub_kept.tried(ref) > 0, "version": hub_styles.used_version(ref)}  # fmt: skip
+            takes = [t / "_rushes" for t in runs.cwd.iterdir() if safe_name(t.name, spaces=True)]
+            done = [[t / p for p in places if (t / p / "out" / "master.mp4").is_file()] for t in takes]
+            versions = [made_with(d, ref) for ds in done for d in ds]
+            return {"videos": sum(map(bool, done)), "tried": hub_kept.tried(ref) > 0,
+                    "version": max([hub_styles.used_version(ref), *versions])}  # fmt: skip
         return NOT_USED
 
     def step(plan: hub_styles.Plan, body: dict[str, Any]) -> dict[str, Any]:
@@ -483,7 +497,10 @@ def routes(
     def _rate(r: Request, b: dict) -> dict:
         _only(b, version=int, stars=int, aspects=dict, good=str, better=str, used_for=str)
         texts = (b.get("good"), b.get("better"), b.get("used_for"))
-        return hub_styles.rate(style(r, b.get("version")), b.get("stars"), b.get("aspects"), *texts)
+        ref = style(r)
+        yours = [k for k, v in hub_styles.mine().items() if v.rpartition("@")[0] == ref]
+        about = b["version"] if "version" in b else used(ref, yours)["version"] or None
+        return hub_styles.rate(style(r, about), b.get("stars"), b.get("aspects"), *texts)
 
     @on(STYLE + "/report", "profile report", "POST", account=True)
     def _report(r: Request, b: dict) -> dict:

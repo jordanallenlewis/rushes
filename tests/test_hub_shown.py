@@ -246,3 +246,26 @@ def test_publishing_shows_what_the_lock_adds(api, fake_hub):
     plan = _post(api, "/api/profiles/mine/publish", {"name": "mine-too"})
     said = {r["key"]: r["value"] for r in plan["settings"]}
     assert said == _really("mine") and said["render.fps"] == 60
+    text = "\n".join(plan["lines"])
+    from rushes.style_notes import label
+
+    assert not [k for k in said if f"  {label(k)}: {hub_styles.say(said[k])}" not in text]
+    assert f"It changes {len(said)} settings" in text
+
+
+def test_a_rating_after_a_finished_video_is_about_its_version(api, fake_hub, tmp_path):
+    sam = "/api/hub/styles/sam/calm"
+    fake_hub.add("sam/calm@1")
+    fake_hub.add("sam/calm@2", NEW)
+    run = tmp_path / "root" / "take1" / "_rushes" / "sam--calm"
+    (run / "out").mkdir(parents=True)
+    (run / "out" / "master.mp4").write_bytes(b"x")
+    assert _get(api, sam)["used"] == {"videos": 1, "tried": False, "version": 0}  # which one is not written there
+    (run / "state.json").write_text(json.dumps({"shared_styles": ["sam/calm@1"], "stages": {}}))
+    _sign_in(api)
+    assert _get(api, sam)["used"] == {"videos": 1, "tried": False, "version": 1}
+    _post(api, f"{sam}/rating", {"stars": 5})
+    assert _rated(fake_hub) == 1
+    for bad in ("[" * 100_000, '{"shared_styles": [7, "sam/calm@x", "other/x@9", {}]}', "[]"):
+        (run / "state.json").write_text(bad)
+        assert _get(api, sam)["used"]["version"] == 0

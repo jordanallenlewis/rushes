@@ -57,7 +57,7 @@
           <details bind:open={parts}><summary>Rate single parts, such as captions or sound (optional)</summary>
             <div class="votes">{#each Object.entries(ASPECTS) as [k, label] (k)}<div role="group" aria-label={label}><span>{label}</span><span class="seg"><button type="button" aria-pressed={votes[k] === 'well'} onclick={() => vote(k, 'well')}>Good</button><button type="button" aria-pressed={votes[k] === 'badly'} onclick={() => vote(k, 'badly')}>Could be better</button></span></div>{/each}</div></details>
           {#if bad}<p class="bad" role="alert">{bad}</p>{#if you}<ToAccount />{/if}{/if}
-          <div class="acts"><button class="btn lg" disabled={!stars || busy}>{busy ? 'Sending…' : 'Publish my rating'}</button><button type="button" class="btn ghost" onclick={() => (open = false)}>Cancel</button><span class="quiet">Public, as {hub.handle}{about !== style.version ? `, about version ${about}, the one you used` : ''}</span></div>
+          <div class="acts"><button class="btn lg" disabled={!stars || busy}>{busy ? 'Sending…' : 'Publish my rating'}</button><button type="button" class="btn ghost" onclick={() => (open = false)}>Cancel</button><span class="quiet">Public, as {hub.handle}, about version {about}{style.used?.version ? ', the one you used' : ''}</span></div>
         </form>
       {/if}
     </div>

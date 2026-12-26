@@ -248,3 +248,49 @@ def test_what_a_drawing_is_made_from(fake_hub):
     new = _drawn("example/new")
     assert (new["render.width"], new["render.height"], new["captions.size"]) == (1080, 1920, 0.056)  # the built-in's own
     assert "<" not in json.dumps(new) and "url" not in json.dumps(new)
+
+
+def test_half_a_letter_in_the_copy_is_no_traceback(fake_hub, monkeypatch):
+    import gzip
+
+    whole = fake_hub.snapshot
+
+    def odd():
+        doc = json.loads(gzip.decompress(whole()))
+        doc["styles"][0] |= {"lock": "\ud800", "description": "a\ud800b"}
+        return gzip.compress(json.dumps(doc).encode(), mtime=0)
+
+    monkeypatch.setattr(fake_hub, "snapshot", odd)
+    assert hub.front()["styles"]
+    fake_hub.close()
+    d = hub.front()
+    assert d["copy_of"] and d["styles"][0]["id"] == REF
+    _plain(d)
+    _plain(hub.style(REF))
+
+
+def test_what_is_picked_is_shown_also_beside_an_empty_list(fake_hub):
+    fake_hub.answers[LIST] = (200, {"styles": [], "more": False, "featured": [_style(1)]}, None)
+    d = hub.front()
+    assert [c["id"] for c in d["styles"]] == ["example/s1"] and [s["id"] for s in d["shelves"]] == ["featured"]
+
+
+def test_a_saved_list_with_half_a_letter_can_be_written_again(fake_hub):
+    card = hub.search()["styles"][0]
+    f = hub_kept._file()
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(
+        json.dumps(
+            {"x": "\ud800", hub.address(): {"saved": {"example/a": {"card": "\ud800"}}, "tried": {"example/b": {"version": -5}}}}
+        )
+    )
+    hub_kept.save(card)
+    hub_kept.note_tried(REF, 2)
+    assert _once(hub_kept.saved(), "id") == [REF] and hub_kept.tried(REF) == 2 and hub_kept.tried("example/b") == 0
+
+
+def test_a_newer_version_is_not_drawn_from_the_older_one_here(fake_hub):
+    fake_hub.about[REF] = {"facts": {}}
+    assert _drawn(REF)["captions.size"] == 0.05
+    fake_hub.add(f"{REF}@2", "[captions]\nsize = 0.12\n")  # the copy here still has version 1
+    assert _drawn(REF)["captions.size"] == 0.078  # the built-in's own, until the copy is new

@@ -8,13 +8,14 @@ agent session is refused either way. ``--yes`` does not count for ``publish``: t
 from __future__ import annotations
 
 import argparse
+import contextlib
 import sys
 import time
 import webbrowser
 from pathlib import Path
 from typing import Any
 
-from . import hub, hub_styles, settings
+from . import hub, hub_kept, hub_styles, settings
 from .contract import RushesError
 
 ACTIONS = {
@@ -276,7 +277,12 @@ def _try(args: argparse.Namespace, text: str, take: str) -> int:
     if not args.json:
         print("\n".join([f"A quick draft of {take} with {here.name}. No profile is installed.", *here.notes]), flush=True)
     args.take, args.profile, args.out, args.height, args.force = take, f"hub:{here.name}", None, None, False
-    return cmd_draft(args)
+    code = cmd_draft(args)
+    if code == 0:
+        ref, _, version = here.name.rpartition("@")
+        with contextlib.suppress(RushesError):  # it is only a note: a rating of theirs is about this version
+            hub_kept.note_tried(ref, int(version))
+    return code
 
 
 def _publish(args: argparse.Namespace, out: Any, name: str) -> int:

@@ -47,6 +47,8 @@ describe('no setting is hidden', () => {
   it('says the light of a grade, and how long a card stays', () => {
     const { groups } = saySettings([row('picture.eq', 'contrast=1.2:brightness=-0.2'), row('graphics.title_card', { template: 'clean', hold: 9 })]);
     expect(groups.flatMap((g) => g.rows).map((r) => r.value)).toEqual(['more contrast, dimmed', 'yes, 9 s']);
+    const said = (eq: string) => saySettings([row('picture.eq', eq)]).groups[0].rows[0].value;
+    expect(said('contrast=1.2:gamma_g=1.4')).toBe('more contrast, greener'); expect(said('contrast=1.2:gamma_g=0.7:gamma_weight=0.5')).toBe('more contrast, pinker, gentler in bright parts');
   });
 });
 
@@ -55,6 +57,8 @@ describe('a link that leads to no style', () => {
     for (const good of ['paper-boat/quick-cuts', '@paper-boat', 'abc/x']) expect(brokenLink(good), good).toBeNull();
     for (const bad of ['', 'x', 'paper-boat', 'ab/x', 'paper-boat/', 'a--b/x', 'paper-boat/x/y', '@', '@A', 'paper-boat/<b>', `abc/${'a'.repeat(61)}`]) expect(brokenLink(bad)?.text, bad).toMatch(/\.$/);
     expect(brokenLink('Paper-Boat/Quick-Cuts).')?.maybe).toBe('paper-boat/quick-cuts');
+    for (const near of ['paper-boat/quick-cuts?x=1', 'paper-boat/quick-cuts@3', '@paper-boat/quick-cuts']) expect(brokenLink(near)?.maybe, near).toBe('paper-boat/quick-cuts');
+    for (const device of ['con/quick-cuts', 'paper-boat/aux', 'lpt1/com2']) expect(brokenLink(device), device).toMatchObject({ maybe: undefined });
     expect(brokenLink('paper-boat/quick%2')?.maybe).toBeUndefined();
     expect(brokenLink('x'.repeat(500))!.text.length).toBeLessThan(300);
   });

@@ -128,7 +128,9 @@ export function styleOfLink(text: string, address: string): string {
   return `${m[2]}/${m[3]}`.toLowerCase();
 }
 
-const HANDLE = new RegExp(`^(?=.{3,30}$)${SLUG}$`), NAME = new RegExp(`^(?=.{1,60}$)${SLUG}$`);
+// names that open a device instead of a file on Windows are nobody's (_DEVICES in rushes/share.py)
+const USABLE = '(?!(?:con|prn|aux|nul|(?:com|lpt)\\d)$)';
+const HANDLE = new RegExp(`^(?=.{3,30}$)${USABLE}${SLUG}$`), NAME = new RegExp(`^(?=.{1,60}$)${USABLE}${SLUG}$`);
 const short = (s: string) => (s.length > 60 ? `${s.slice(0, 59)}…` : s);
 /** What is wrong with the address of a style (`handle/name`) or a person (`@handle`), null when nothing is. `maybe`: the style it most likely means. */
 export function brokenLink(at: string): { text: string; maybe?: string } | null {
@@ -136,7 +138,7 @@ export function brokenLink(at: string): { text: string; maybe?: string } | null 
   const [who, name, ...rest] = at.split('/');
   if (name === undefined) return { text: `It ends after “${short(who)}”. The link of a style has two parts, who made it and what it is called, like paper-boat/quick-cuts. It may have been cut off when it was copied.` };
   if (!rest.length && HANDLE.test(who) && NAME.test(name)) return null;
-  const low = `${who}/${name}`.trim().toLowerCase().replace(/[.,;:!?)\]}'"”’>]+$/, ''); const [w, n] = low.split('/');
+  const low = `${who}/${name}`.trim().toLowerCase().replace(/^@/, '').replace(/[?#@].*$/, '').replace(/[.,;:!?)\]}'"”’>]+$/, ''); const [w, n] = low.split('/');
   const maybe = HANDLE.test(w) && NAME.test(n ?? '') ? low : undefined;
   return { text: rest.length ? `“${short(at)}” has too many parts. The link of a style has two, who made it and what it is called.` : `“${short(at)}” cannot be the name of a style. It has small letters, digits and dashes, like paper-boat/quick-cuts.`, maybe };
 }

@@ -442,7 +442,7 @@ def test_what_was_measured_comes_through_and_nothing_else(fake_hub):
     row = {"version": 1, "release": "0.4.0", "extends": "talking-head", "file_sha256": "0" * 64}
     fake_hub.answers[ONE] = (200, card | {"versions": [row], "preview": {"clip": None, "poster": None, "measured": said}}, None)
     got = hub.style("example/quick-cuts")["measured"]
-    assert got["words_per_caption"] == 3.5 and got["cuts_per_min"] == 19 and not {"x<b>", "text", "huge"} & set(got)
+    assert got["words_per_caption"] == 3.5 and got["cuts_per_min"] == 19 and not {"x<b>", "text", "yes", "huge"} & set(got)
 
 
 def test_what_was_found_before_the_hub_had_enough_is_shown(fake_hub):

@@ -692,6 +692,7 @@ def publish(
     new = made.shared.values
     diff = sorted(k for k in before.keys() | new.keys() if before.get(k) != new.get(k)) if before else []
     lock = share.read_lock(made.lock.encode())
+    rows = in_words(made.shared, lock)
     file = made.shared.text()
     body = {"file": file, "lock": made.lock, "base": base, "licence": share.LICENCE, **{k: v for k, v in texts.items() if v}}
     seen = share.sha256(json.dumps([hub.address(), ref, body], sort_keys=True))
@@ -708,7 +709,7 @@ def publish(
         "left_out": [{"key": x.key, "class": x.cls, "why": x.why} for x in made.left_out],
         "changed_settings": diff,
         "description": hub.words(new.get("description"), share.MAX_DESCRIPTION),
-        "settings": in_words(made.shared, lock),
+        "settings": rows,
         "seen": seen,
         "done": False,
     }
@@ -721,7 +722,9 @@ def publish(
         *(f"{label}: {texts[k]}" for k, label in (("changes", "What changed"), ("good_for", "Good for"), ("not_for", "Not for")) if texts[k]),
         *(["You had withdrawn this style. This makes it public again."] if mine_there["status"] == "withdrawn" else []),
         "The hub fills in the id and the version of the file.",
-        f"With it goes its lock: the {len(lock.shared)} look settings of the file and of {new['extends']}, with their values.",
+        f"With it goes its lock: all {len(lock.shared)} look settings as your profile has them now, with their values.",
+        f"It changes {len(rows)} setting{'s' * (len(rows) != 1)} of {new['extends']}, the file and the lock together:",
+        *(f"  {r['label']}: {say(r['value'])} (usually {say(r['usual'])})" for r in rows),
         *([f"The lock also says that you set, without the value: {', '.join(sorted(lock.local))}"] if lock.local else []),
         *([f"Changed since version {latest}: {', '.join(diff)}"] if diff else []),
         f"Licence {share.LICENCE}: anyone may use and change it, for good. You can withdraw it later; copies people have stay.",

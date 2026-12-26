@@ -40,7 +40,7 @@
   const shelved = $derived(new Set(shelves.flatMap((s) => s.styles.map((c) => c.id))));
   /** What stands on no shelf: the rest of the list, below them. */
   const rest = $derived(shelved.size ? (list ?? []).filter((s) => !shelved.has(s.id)) : list ?? []);
-  const TITLES: Record<StyleShelf['id'], string> = { featured: 'Picked for you to start with', camera: 'You on camera', screen: 'Screen recordings', narrated: 'Voice over pictures', vertical: 'Shorts' };
+  const TITLES: Record<StyleShelf['id'], string> = { featured: 'Picked by the site', camera: 'You on camera', screen: 'Screen recordings', narrated: 'Voice over pictures', vertical: 'Shorts' };
   async function only(kind: StyleKind) { hub.kind = kind; hub.scroll = 0; pane?.scrollTo({ top: 0 }); await hub.search(); document.querySelector<HTMLElement>('input[name=kind]:checked')?.focus(); }
   let kinds = $state<HTMLElement>(); let further = $state(false);
   // the kind that is chosen is on screen, also on a narrow one
@@ -86,7 +86,7 @@
 <main class="find" bind:this={pane} onscroll={() => { if (all && pane) hub.scroll = pane.scrollTop; }}>
   <div class="wrap">
     <header>
-      <div><h1>{title}</h1>{#if hub.forTake}<p>For your project {forName}. <a href="#/new/{encodeURIComponent(hub.forTake)}">Back to it</a></p>{:else if saved}<p>Only you see this list. It is kept on this computer.</p>{:else if all && !wrong}<p>{nobody ? 'Styles that people share, for you to use and change.' : 'Made by other people, shown on a short sample.'}</p>{/if}</div>
+      <div><h1>{title}</h1>{#if hub.forTake}<p>For your project {forName}. <a href="#/new/{encodeURIComponent(hub.forTake)}">Back to it</a></p>{:else if saved}<p>Only you see this list. It is kept on this computer.</p>{:else if all && !wrong}<p>{nobody ? 'Styles that people share, for you to use and change.' : 'Made by other people, for you to try on your own video.'}</p>{/if}</div>
       {#if all && !wrong && !nobody}
         <form role="search" onsubmit={find}><Icon name="search" size={14} /><input class="input" type="search" aria-label="Search styles" placeholder="Search, or paste a link" maxlength="200" autocomplete="off" spellcheck="false" value={hub.q} oninput={(e) => type(e.currentTarget.value)} /></form>
       {/if}

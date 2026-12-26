@@ -33,6 +33,7 @@ import copy
 import functools
 import getpass
 import hashlib
+import ipaddress
 import json
 import os
 import re
@@ -207,23 +208,42 @@ def text_problem(text: str, names: tuple[str, ...] = ()) -> tuple[str, str] | No
 
 # Names that lead somewhere only inside one home or company, and what routers and private networks add to a machine's name.
 _HOME_NET = re.compile(
-    r"(?<![\w-])(?:localhost|(?:[\w-]+\.)*(?:[\w-]+\.(?:local|localdomain|localhost|lan|home|internal|intranet|corp|private|router"
-    r"|workgroup|home\.arpa)|fritz\.box|ts\.net))\.?(?![\w.-])",
+    r"(?<![\w-])(?:(?:[\w-]+\.)*(?:[\w-]+\.(?:local|localdomain|localhost|localnet|lan|home|internal|intranet|corp|private|router"
+    r"|workgroup|home\.arpa)|fritz\.box|speedport\.ip|ts\.net))\.?(?![\w.-])",
     re.I,
 )
-_IPV4 = re.compile(r"(?<![0-9.])[0-9]{1,3}(?:\.[0-9]{1,3}){3}(?![0-9])")
 _IPV4_IN_NAME = re.compile(r"(?<![0-9])[0-9]{1,3}(?:[.-][0-9]{1,3}){3}(?![0-9])")  # 192-168-1-5.example
-_ACCOUNT_IN_LINK = re.compile(
-    r"(?:^|[?&;#/\s])(?:e-?mail|mail|user(?:_?(?:name|id))?|login|pass(?:word|wd)?|pwd|(?:access|auth|id|refresh)_?token|token|auth"
-    r"|session(?:_?id)?|sid|api_?key|secret|sig(?:nature)?|credentials?)=[^&;#\s]",
-    re.I,
+_IPV4 = re.compile(r"(?<![0-9.])[0-9]{1,3}(?:\.[0-9]{1,3}){3}(?![0-9.])")
+_INNER_HOST = re.compile(r"://(?:[^/?#\s@]*@)?(\[[^\]]*\]|[^/?#\s:&]*)")
+_PARAMETER = re.compile(r"(?:^|[?&;#/\s])([^=?&;#/\s]{1,80})=([^&;#\s]+)")
+_ACCOUNT = frozenset(  # what a parameter is called that says who somebody is, or lets others in, without its dashes
+    "email emailaddress mail user username userid login loginname account accountname accountid auth authorization pass passwd pwd "
+    "sig jwt".split()
 )
+_ACCOUNT_END = re.compile(
+    r"(?:token|secret|signature|passwords?|credentials?|apikey|accesskey|accesskeyid|authkey|privatekey|sessid)\Z"
+)
+_SESSION = re.compile(r"(?:sid|session|sessionid)\Z")
 UNPACK = 8  # how often an address may be packed into another one
 
 
 def home_network(host: str) -> bool:
     """Whether a host is a machine in somebody's own network, or an address by numbers: nothing for a public page."""
     return bool(_HOME_NET.search(host) or _IPV4_IN_NAME.search(host))
+
+
+def ip_address_public(text: str) -> bool:
+    """Whether ``text`` may stand in a public address: no number of a private network (a version like 1.2.3.4 is fine)."""
+    try:
+        ip = ipaddress.ip_address(text)
+    except ValueError:
+        return True
+    return ip.is_global or ip.is_multicast
+
+
+def _inner_private(host: str) -> bool:
+    """Whether the host of an address inside another one is no public name."""
+    return "." not in host or host.startswith("[") or home_network(host)
 
 
 def address_problem(url: str, names: tuple[str, ...] = ()) -> tuple[str, str] | None:
@@ -243,10 +263,15 @@ def address_problem(url: str, names: tuple[str, ...] = ()) -> tuple[str, str] | 
         return "secret", "looks like it holds a password or an account key"
     if _EMAIL.search(plain):
         return "email", "holds an e-mail address"
-    if _HOME_NET.search(plain) or _IPV4.search(plain):
+    if "\\" in plain or _HOME_NET.search(plain) or any(map(_inner_private, _INNER_HOST.findall(plain[8:]))):
         return "address", "holds the address of a computer in somebody's own network"
-    if _ACCOUNT_IN_LINK.search(plain):
-        return "name", "names an account or holds a key"
+    if any(not ip_address_public(x) for x in _IPV4.findall(plain)):
+        return "address", "holds the address of a computer in somebody's own network"
+    for name, value in _PARAMETER.findall(plain):
+        what = re.sub(r"[^a-z0-9]", "", name.lower())
+        long = len(value) >= 16 and not value.isdigit()  # a session of somebody, not the number of a talk
+        if what in _ACCOUNT or _ACCOUNT_END.search(what) or (long and _SESSION.search(what)):
+            return "name", "names an account or holds a key"
     if any(re.search(rf"(?<![^\W_]){re.escape(n)}(?![^\W_])", plain, re.I) for n in names):
         return "name", "holds the name of this computer or of its user"
     return None

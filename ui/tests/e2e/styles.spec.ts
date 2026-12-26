@@ -62,10 +62,10 @@ test('500 styles come a page at a time', async ({ page }) => {
   const tiles = page.locator('main .tile'); const shelved = page.locator('[data-shelf] .tile');
   await expect(tiles.first()).toBeVisible();
   const ids = () => tiles.evaluateAll((all) => all.map((e) => (e as HTMLElement).dataset.style));
-  expect((await ids()).length).toBeGreaterThanOrEqual(24);
-  const before = await list(page).locator('.tile').count(); expect(before + await shelved.count()).toBeGreaterThanOrEqual(24);
+  // the list has 24 and then 48; what stands on a shelf is not there a second time
+  await expect(shelved).toHaveCount(16); await expect(list(page).locator('.tile')).toHaveCount(20);
   await page.getByRole('button', { name: 'Show more' }).click();
-  await expect.poll(() => list(page).locator('.tile').count()).toBeGreaterThan(before + 15);
+  await expect(list(page).locator('.tile')).toHaveCount(44);
   const all = await ids(); expect(new Set(all).size, 'a style stands in one place').toBe(all.length);
   await page.getByLabel('Order').selectOption('Newest'); // sorted, it is one list
   await expect(list(page).locator('.tile')).toHaveCount(24); await expect(shelved).toHaveCount(0);
@@ -595,7 +595,7 @@ test('share a style: all of it is shown, the name is typed, and it can be withdr
   const exact = page.getByRole('region', { name: 'What becomes public' });
   await expect(exact).toContainText('My own style');
   const rows = (of: Locator) => of.locator('dl > div').evaluateAll((all) => all.map((d) => [...d.children].map((x) => x.textContent?.trim()).join(': ')));
-  expect(await rows(exact)).toEqual(['By: morning-light', 'Name: my-show', 'Description: My own styleFrom your style. Change it there.', 'Pauses: up to 0.35 s', 'Caption size: big', 'Caption look: the spoken word stands out']);
+  expect(await rows(exact)).toEqual(['By: morning-light', 'Name: my-show', 'Description: My own styleFrom your style. Change it there.', 'Pauses: up to 0.35 s', 'Caption size: big', 'Caption look: the spoken word stands out', 'Audio: duck hold: 0.4']); // one without plain words too
   expect(await rows(page.locator('section', { has: page.getByRole('heading', { name: 'What stays with you' }) }))).toEqual(['Words you look for can be private: scan.words', 'A file on your computer: sound.music_file', 'The AI service you use: llm.model']);
   await page.getByText('Show the exact files').click();
   await expect(page.getByTestId('publish-lock')).toContainText('hardware.where.matte');
@@ -990,7 +990,7 @@ test('shelves by kind of video, what the site picked first, and never an empty o
   await expect(shelf(page, 'camera').locator('.tile')).toHaveCount(4);
   await set(page, { featured: ['north-room/clean-screen', 'lantern/plain-record'] });
   await page.reload();
-  await expect(page.locator('[data-shelf] h2')).toHaveText(['Picked for you to start with', 'You on camera', 'Voice over pictures', 'Shorts']); // the one screen recording stands on the first
+  await expect(page.locator('[data-shelf] h2')).toHaveText(['Picked by the site', 'You on camera', 'Voice over pictures', 'Shorts']); // the one screen recording stands on the first
   await expect(shelf(page, 'featured').locator('.tile')).toHaveCount(2);
   const ids = await page.locator('main .tile').evaluateAll((all) => all.map((e) => (e as HTMLElement).dataset.style));
   expect(new Set(ids).size).toBe(ids.length); expect(ids).toHaveLength(9);
@@ -1013,6 +1013,9 @@ test('styles without a sample are drawn as they are, each in its own way', async
     return [`${box.getAttribute('width')}x${box.getAttribute('height')}`, text ? `${text.textContent} ${text.getAttribute('font-size')} ${text.getAttribute('font-weight')} ${text.getAttribute('y')} ${getComputedStyle(text).fontFamily}` : '', svg.querySelectorAll('.cut').length].join('|');
   }));
   expect(new Set(said).size, said.join('\n')).toBe(9);
+  // what only the style's own files say, not the few settings of a list
+  await expect(tile(page, 'north-room/small-window').locator('.media text')).toHaveText('START WITH THE');
+  expect(await tile(page, 'lantern/plain-record').locator('.media text').first().evaluate((e) => `${getComputedStyle(e).fontFamily} ${getComputedStyle(e).fontWeight}`)).toMatch(/^"?Georgia"?.* 400$/);
   const fits = await page.locator('main .media svg text').evaluateAll((all) => all.every((t) => { const b = (t as SVGTextElement).getBBox(); const c = t.closest('g')!.querySelector('rect')!.getBBox(); return b.x >= c.x - 0.5 && b.x + b.width <= c.x + c.width + 0.5; }));
   expect(fits, 'the captions stay inside their picture').toBe(true);
 });

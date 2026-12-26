@@ -870,7 +870,7 @@ def test_an_author_changes_what_people_read(api, fake_hub):
     _post(api, f"{ONE}/describe", {"videos": [video]}, 400)  # this site keeps none
     fake_hub.answers["/hub/v1"] = (200, {"hub": "test.hub", "api": 1, "videos": True}, None)
     hub._takes.clear()
-    _post(api, f"{ONE}/describe", {"videos": [video]})
+    _post(api, f"{ONE}/describe", {"videos": [video, video]})  # twice is once
     for bad in (
         {"title": "x", "url": "http://video.example.org/a"}, {"title": "x", "url": "https://127.0.0.1/a"}, {"title": "x"}, "x",
         {"title": "see https://example.org", "url": video["url"]}, {"title": "x", "url": "https://video.example.org/me@mail.example"},

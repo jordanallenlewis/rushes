@@ -348,6 +348,8 @@ def _json(raw: bytes) -> dict[str, Any]:
         raise _bad("it is not JSON") from None
     if not isinstance(doc, dict):
         raise _bad("it is not an object")
+    if b"\\u" in raw:  # half a letter (\\ud800) can be written in JSON but in no file, name or page: it becomes a "?"
+        doc = json.loads(json.dumps(doc, ensure_ascii=False).encode("utf-8", "replace"))
     return doc
 
 
@@ -1159,6 +1161,8 @@ def front() -> dict[str, Any]:
         gone, picked = e, []
         d = _search_copy(e, everything, 1)
         find = lambda kind: _search_copy(gone, everything | {"kind": kind}, 1)  # noqa: E731
+    if picked and not d["styles"]:  # a list that is empty beside its own picks
+        d["styles"] = list(picked)
     on = {c["id"] for c in picked}
     of = lambda rows, kind: [c for c in rows if c["kind"] == kind and c["id"] not in on]  # noqa: E731
     first = {kind: (of(d["styles"], kind), d["more"]) for kind in KINDS}

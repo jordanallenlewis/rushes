@@ -19,6 +19,7 @@ function grade(v: unknown): string | null {
   const at = Object.fromEntries(v.split(':').map((p) => p.split('=')).map(([k, x]) => [k, Number(x)]));
   const out: string[] = []; const step = (k: string, more: string, less: string, usual = 1) => { const d = (at[k] ?? usual) - usual; if (Math.abs(d) >= 0.02) out.push(`${Math.abs(d) < 0.1 ? 'a little ' : ''}${d > 0 ? more : less}`); };
   step('contrast', 'more contrast', 'less contrast'); step('saturation', 'stronger colours', 'softer colours'); step('gamma', 'brighter', 'darker'); step('brightness', 'lifted', 'dimmed', 0);
+  step('gamma_g', 'greener', 'pinker'); if ((at.gamma_weight ?? 1) < 0.98 && out.length) out.push('gentler in bright parts');
   const warm = (at.gamma_r ?? 1) - (at.gamma_b ?? 1); if (Math.abs(warm) >= 0.02) out.push(warm > 0 ? 'warmer' : 'cooler');
   return out.join(', ') || null;
 }

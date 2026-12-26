@@ -713,6 +713,7 @@ def test_the_note_of_a_report_holds_nothing_private(fake_hub):
         "https://example.com/w?u=bob%2540example.com",  # packed twice
         "https://example.com/w?u=%2562ob%252540example.com",
         "https://example.com/w#bob@example.com",
+        "https://example.com/w?u=bob%EF%BC%A0example.com",  # a wide "@"
         "https://example.com/w?next=https://example.org/%3Fmail=bob@example.com",  # behind another address
         "https://example.com/w?e=www.bob@example.com",
         "https://example.com/mailto:bob@example.com",
@@ -742,6 +743,38 @@ def test_the_note_of_a_report_holds_nothing_private(fake_hub):
         "https://example.com/w/MIAS-PC/x",
         "https://example.com/w?by=somebody_mias-pc",
         "https://example.com/w?by=mias%252Dpc",
+        "https://b.example.com/v.mp4?X-Amz-Credential=ASIAQQ&x=1",
+        "https://b.example.com/v.mp4?a=1&X-Amz-Security-Token=IQoJb3",
+        "https://b.example.com/v.mp4?X-Goog-Signature=abcdef0123",
+        *(
+            f"https://example.com/w?{k}=abc"
+            for k in (
+                "client_secret",
+                "access_key",
+                "api-key",
+                "my_token",
+                "authkey",
+                "jwt",
+                "PHPSESSID",
+                "user-name",
+                "user[name]",
+                "account",
+            )
+        ),
+        "https://example.com/w?session=1b2c3d4e-aaaa-bbbb-cccc-0123456789ab",
+        *(
+            f"https://example.com/w?u={u}"
+            for u in (
+                "http://[fe80::1]/",
+                "http://[fd00::1:2]:80/",
+                "http://nas/",
+                "nas.localnet",
+                "speedport.ip",
+                "%5C%5Cnas%5Cshare",
+                "http://8.8.8.8/x",
+                "http%3A%2F%2Fnas%3A8080",
+            )
+        ),
     ],
 )
 def test_a_video_address_that_tells_something_private_is_refused(url, monkeypatch):
@@ -762,6 +795,11 @@ def test_a_video_address_that_tells_something_private_is_refused(url, monkeypatc
         "https://example.org/w/%E2%98%95-caf%C3%A9",
         "https://homes.example/local/lan",
         "https://xn--bcher-kva.example/x",
+        "https://example.org/talks/watch?session=12",
+        "https://example.org/film_1.2.3.4",
+        "https://example.org/release/2.10.3.1/",
+        "https://example.org/w?search_query=localhost",
+        "https://example.org/top-5-4-3-2-1",
     ],
 )
 def test_the_plain_address_of_a_video_page_goes_through(url, monkeypatch):

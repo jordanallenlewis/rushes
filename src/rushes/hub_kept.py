@@ -61,7 +61,7 @@ def _write(what: str, ref: str, row: dict[str, Any] | None) -> None:
                 rows.pop(next(iter(rows)))
             rows[ref] = row
         doc[hub.address()] = (here if isinstance(here, dict) else {}) | {what: rows}
-        _write_private(f, (json.dumps(doc, indent=1, ensure_ascii=False) + "\n").encode())
+        _write_private(f, (json.dumps(doc, indent=1) + "\n").encode())
 
 
 def saved() -> list[dict[str, Any]]:
@@ -81,7 +81,7 @@ def unsave(ref: str) -> None:
 def tried(ref: str) -> int:
     """The version of a style that was tried here, 0 for none."""
     v = _part(_read(), "tried").get(ref, {}).get("version")
-    return v if isinstance(v, int) and not isinstance(v, bool) else 0
+    return hub._whole(v, 1) or 0  # noqa: SLF001
 
 
 def note_tried(ref: str, version: int) -> None:
