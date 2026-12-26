@@ -120,7 +120,7 @@ def _answer(ctx: Any, text: str, messages: list, at: float | None, selected: str
             detail = {k: item[k][:400] for k in ("text", "title", "says", "reason", "name") if isinstance(item.get(k), str)}
             distance = abs(start - at) if at is not None and isinstance(start, (int, float)) else 0
             rows.append((item.get("id") != selected, distance, [section, start, detail]))
-    context = {
+    context: dict[str, Any] = {
         "decided": kept.decided,
         "seconds": at,
         "choices": _choices(ctx.outdir),
@@ -292,7 +292,8 @@ def turn(
     take, profile = ctx.take, ctx.profile
     with file_lock(take / thread.LOCK):
         msgs = thread.load(take)["messages"]
-        taken = held = None
+        taken: Any = None
+        held: Any = None
         if mode in ("accept", "leave"):
             taken, held = offered(take, offer, profile.name, {"messages": msgs})
             text = taken["offer"]["say"]

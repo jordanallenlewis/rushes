@@ -38,7 +38,7 @@ import re
 from collections import Counter
 from difflib import SequenceMatcher
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Collection
 
 from . import cut_spans, why_cut, word_cuts
 from . import trims as trimlib
@@ -397,7 +397,7 @@ GAP_S = 0.02  # pieces closer than this in the recording are one stretch
 
 
 def gaps(
-    p: dict, pieces: list[Piece], engine: str, damaged: list[tuple[float, float]], board: bool, by: set[str] = frozenset()
+    p: dict, pieces: list[Piece], engine: str, damaged: list[tuple[float, float]], board: bool, by: Collection[str] = ()
 ) -> list[dict]:
     """Every stretch of the recording between two parts of the edit, before the first and after the last, with why it is
     not in the video: what was cut in it, and where nothing is said in it the wait itself. ``by``: the edits an agent made."""
@@ -433,7 +433,8 @@ def gaps(
                     codes.append("storyboard" if board else "unknown")
             if not codes:
                 codes = [{"highlights": "not_chosen", "silence": "quiet", "auto-editor": "quiet"}.get(engine, "pause")]
-                bad = (b - a) - sum(y - x for x, y in cut_spans.minus([(a, b)], damaged)) if rush == "main" else 0.0
+                whole = [(ms(x), ms(y)) for x, y in damaged]
+                bad = (b - a) - sum(y - x for x, y in cut_spans.minus([(ms(a), ms(b))], whole)) / 1000 if rush == "main" else 0.0
                 if bad > GAP_S:  # over most of it that is the reason; else the reason of the rest is said too
                     codes = ["damaged"] if bad >= (b - a) / 2 else ["damaged", *codes]
             says = here[0]["says"] if len(here) == 1 and codes == here[0]["_codes"] else why_cut.cut(codes)
