@@ -9,6 +9,7 @@ import socket
 import subprocess
 import sys
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -149,11 +150,12 @@ def windows_pc(monkeypatch):
 
 def test_no_then_yes(windows_pc):
     windows_pc.rules, windows_pc.answers = dict(CANCELLED), ["cancelled", "failed", "done"]
-    a = fw.allow(HOST, PORT)
+    a = fw.allow(HOST, PORT, fw.check(HOST, PORT))
     assert a.state == "ask" and "did not get your permission" in a.text and "Continue" in a.steps[0]
-    assert "could not add" in fw.allow(HOST, PORT).text
-    assert fw.allow(HOST, PORT).state == "open" and fw.permitted()
-    assert fw.allow(HOST, PORT).state == "open" and len(windows_pc.scripts) == 3  # allowed: Windows is not asked again
+    a = fw.allow(HOST, PORT, a)
+    assert "could not add" in a.text
+    assert fw.allow(HOST, PORT, a).state == "open" and fw.permitted()
+    assert fw.allow(HOST, PORT, a).state == "open" and len(windows_pc.scripts) == 3  # allowed: Windows is not asked again
     windows_pc.answers = ["cancelled", "done"]
     assert fw.forget() is False
     assert fw.forget() is True and "New-" not in windows_pc.scripts[-1]
@@ -168,8 +170,23 @@ def test_an_unreadable_firewall_waits_for_the_owner(monkeypatch):
     a = fw.check(HOST, PORT)
     assert a.stops and a.state == "ask" and "Python" in a.text
     monkeypatch.setattr(fw, "elevate", lambda script: pytest.fail("there is nothing to change"))
-    assert not fw.allow(HOST, PORT).stops  # they went on
+    assert not fw.allow(HOST, PORT, a).stops  # they went on
     assert fw.check("127.0.0.1", PORT).state == "open"
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_windows_approved_but_the_check_timed_out(windows_pc, monkeypatch, capsys, changed):
+    private = fw.read_windows(HOST)
+    reads = [TimeoutError] if changed else []
+    monkeypatch.setattr(fw, "read_windows", Mock(side_effect=[*reads, private, private, TimeoutError]))
+    monkeypatch.setattr(worker.lan, "require_pairing", lambda: None)
+    monkeypatch.setattr(worker.sys, "stdin", SimpleNamespace(isatty=lambda: True))
+    enter = Mock(return_value="")
+    monkeypatch.setattr("builtins.input", enter)
+    windows_pc.answers = ["done"]
+    answer = worker._terminal_firewall(HOST, PORT)
+    assert enter.call_count == (2 if changed else 1)
+    assert windows_pc.rules and answer.state == "check" and "could not read" in capsys.readouterr().out
 
 
 def _commands(monkeypatch, answers: dict[str, str | int]) -> None:
@@ -206,8 +223,9 @@ def test_macos(monkeypatch, overall, app, state):
 def test_macos_starts_after_the_explanation(monkeypatch):
     monkeypatch.setattr(fw.sys, "platform", "darwin")
     _commands(monkeypatch, {"globalstate": ON, "blockall": "", "getappblocked": "not part of the firewall"})
-    assert fw.check(HOST, PORT).stops
-    a = fw.allow(HOST, PORT)
+    shown = fw.check(HOST, PORT)
+    assert shown.stops
+    a = fw.allow(HOST, PORT, shown)
     assert not a.stops and "Choose Allow" in a.steps[0]
 
 
@@ -242,6 +260,24 @@ def test_linux_uses_only_the_network_of_the_shared_address(monkeypatch, tmp_path
             assert network in a.command and network in a.undo
         else:
             assert not a.command and not a.undo and "network" in a.text
+
+
+@pytest.mark.parametrize("ufw", [False, True])
+@pytest.mark.parametrize(
+    "block", ["100.64.0.0/10", "fd7a:115c:a1e0::/48", "192.168.0.0/16", "fc00::/7", "192.0.2.0/24", "2001:db8::/32"]
+)
+def test_linux_a_single_address_needs_a_private_block(monkeypatch, tmp_path, ufw, block):
+    monkeypatch.setattr(fw, "UFW", tmp_path / "ufw.conf")
+    if ufw:
+        fw.UFW.write_text("ENABLED=yes")
+    ip = ipaddress.ip_network(block)[7]
+    rows = [{"local": str(ip), "prefixlen": ip.max_prefixlen}]
+    _commands(monkeypatch, {"--state": 0, "--query": 1, "-j": json.dumps([{"addr_info": rows}])})
+    a = fw.linux(str(ip), PORT)
+    if block in ("192.0.2.0/24", "2001:db8::/32"):
+        assert not a.command and not a.undo and "network" in a.text
+    else:
+        assert block in a.command and block in a.undo
 
 
 def test_linux_rules_somebody_wrote_are_not_taken_for_none(monkeypatch, tmp_path):
@@ -385,15 +421,21 @@ def test_the_studio_shares_only_after_the_permission(request, monkeypatch, tmp_p
         s = post(on=True)
         assert not started and not s["on"] and not windows_pc.scripts
         assert "Python" in s["firewall"]["text"]
-    s = post(on=True)
+    s = post(on=True, allow=True)
     assert not s["on"] and s["firewall"]["state"] == "ask" and "Rushes sharing" in s["firewall"]["scope"]
     assert not windows_pc.scripts and not started  # explained first: nothing asked, nothing listens
+    with monkeypatch.context() as m:
+        m.setattr(fw, "read_windows", unreadable)
+        s = post(on=True, allow=True)
+        assert not s["on"] and "Python" in s["firewall"]["text"] and not windows_pc.scripts and not started
+    assert post(on=True, allow=True)["firewall"]["scope"] and not windows_pc.scripts
     s = post(on=True, allow=True)
     assert not s["on"] and "nothing was changed" in s["firewall"]["text"] and not started
     s = post(on=True, allow=True)
     assert s["on"] and s["firewall"]["state"] == "open" and s["firewall"]["reached"] is False
     assert len(started) == 1 and started[0]["announce"] is True
     windows_pc.rules.clear()
+    assert post(on=True, allow=True)["firewall"]["scope"] and len(windows_pc.scripts) == 2
     for _ in range(2):
         s = post(on=True, allow=True)
         assert s["on"] and s["address"] == "https://x" and len(started) == 1
@@ -406,6 +448,25 @@ def test_the_studio_shares_only_after_the_permission(request, monkeypatch, tmp_p
         post(400, **bad)
     away = make_client(tmp_path, share_host=HOST, client=("169.254.1.9", 50000))
     post(403, away, on=True, allow=True)
+
+
+def test_pairing_waits_for_the_new_question(request, monkeypatch, tmp_path):
+    for module in ("starlette", "httpx", "cryptography"):
+        pytest.importorskip(module)
+    from .test_serve_api import AUTH, make_client
+
+    monkeypatch.setattr(worker.lan, "require_pairing", lambda: None)
+    client = make_client(tmp_path, share_host=HOST)
+    pc = request.getfixturevalue("windows_pc")
+    private = fw.read_windows(HOST)
+    monkeypatch.setattr(fw, "read_windows", Mock(side_effect=[TimeoutError, private, private, private]))
+    body = {"address": HOST, "code": "123456", "share": True}
+    pc.answers = ["cancelled"]
+    for expected in ("Python", "PowerShell", "nothing was changed"):
+        result = client.post("/api/workers", headers=AUTH, json=body).json()["data"]
+        assert result["worker"] is None and expected in str(result["sharing"]["firewall"])
+        body["allow"] = True
+    assert len(pc.scripts) == 1
 
 
 def test_another_computer_that_connects_is_the_proof(monkeypatch):

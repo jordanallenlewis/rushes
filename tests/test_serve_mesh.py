@@ -85,7 +85,8 @@ def wall(monkeypatch):
 
     w = SimpleNamespace(now=firewall.Answer("ask", "Windows asks."), after=None, asked=0)
 
-    def allow(host, port):  # noqa: ANN001, ANN202
+    def allow(host, port, shown):  # noqa: ANN001, ANN202
+        assert shown == w.now
         w.asked += 1
         w.now = w.after or w.now
         return w.now

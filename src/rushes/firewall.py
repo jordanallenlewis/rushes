@@ -27,7 +27,7 @@ import os
 import re
 import subprocess
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -61,6 +61,9 @@ class Answer:
     def told(self) -> Answer:
         """The same after the person read it: a firewall that nobody can read stops nothing then."""
         return Answer("check", self.text) if self.unread else self
+
+    def same_question(self, other: Answer) -> bool:
+        return (self.state, self.unread, self.profile, self.remove) == (other.state, other.unread, other.profile, other.remove)
 
     def public(self) -> dict[str, Any]:
         return {"state": self.state, "text": self.text, "steps": list(self.steps), "command": self.command, "undo": self.undo}
@@ -422,10 +425,10 @@ def elevate(script: str) -> str:
             ole.CoUninitialize()
 
 
-def allow(host: str, port: int, *, sharing: bool = False) -> Answer:
+def allow(host: str, port: int, shown: Answer, *, sharing: bool = False) -> Answer:
     """The person chose Continue: ask the system for the permission now, and say what the firewall does after it."""
     answer = check(host, port)
-    if answer.state != "ask":
+    if answer.state != "ask" or not answer.same_question(shown):
         return answer
     if answer.unread:
         return answer.told()
@@ -433,14 +436,14 @@ def allow(host: str, port: int, *, sharing: bool = False) -> Answer:
         return Answer("check", answer.text, answer.steps)
     did = elevate(allow_script(answer, port, program()))
     after = check(host, port)
-    if after.state != "ask":
-        return after
+    if after.state != "ask" or (did == "done" and after.unread):
+        return after.told()
     why = "Windows did not get your permission" if did == "cancelled" else "Windows could not add the permission"
     if sharing:
         why += ", but sharing is still on."
     else:
         why += ", so nothing is shared and nothing was changed." if did == "cancelled" else ", so nothing is shared."
-    return Answer("ask", why, ("To try again, press Continue and choose Yes when Windows asks.", *after.steps[1:]))
+    return replace(answer, text=why, steps=("To try again, press Continue and choose Yes when Windows asks.", *answer.steps[1:]))
 
 
 def permitted() -> bool:
@@ -504,6 +507,7 @@ def macos(exe: str) -> Answer:
 
 # ------------------------------------------------------------------------------------------------- Linux
 UFW = Path("/etc/ufw/ufw.conf")
+VPN_NETS = (ipaddress.ip_network("100.64.0.0/10"), ipaddress.ip_network("fd7a:115c:a1e0::/48"))
 
 
 def _linux_network(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> str | None:
@@ -521,7 +525,12 @@ def _linux_network(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> str | N
                         return None
                     networks.add(ipaddress.ip_network((ip, prefix), strict=False))
         if len(networks) == 1:
-            return str(networks.pop())
+            network = networks.pop()
+            if network.num_addresses == 1:
+                from .serve.guard import LAN_NETS  # noqa: PLC0415
+
+                return next((str(n) for n in (*VPN_NETS, *LAN_NETS) if ip in n), None)
+            return str(network)
     except (OSError, subprocess.TimeoutExpired, KeyError, TypeError, ValueError):
         pass
     return None

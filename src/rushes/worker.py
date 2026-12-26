@@ -2461,16 +2461,19 @@ def _terminal_firewall(host: str, port: int) -> firewall.Answer | None:
         say(answer)
     if not answer.stops or sys.stdin is None or not sys.stdin.isatty():
         return answer
-    if answer.state == "ask":
+    while answer.state == "ask":
         if sys.platform == "win32" and not answer.unread:
             print(firewall.scope(port), flush=True)
         try:
             input("Press Enter to continue, or Ctrl+C to stop: ")
         except (KeyboardInterrupt, EOFError):
             return None
-        answer = firewall.allow(host, port)
-        if answer.stops:
+        shown = answer
+        answer = firewall.allow(host, port, shown)
+        if answer.stops or (answer.state == "check" and answer.text != shown.text):
             say(answer)
+        if answer.same_question(shown):
+            break
     if answer.stops:
         print("Nothing is shared. To try again, run this command again.", flush=True)
     return None if answer.stops else answer

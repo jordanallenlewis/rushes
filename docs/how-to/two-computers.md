@@ -74,11 +74,15 @@ round until you allow it under **Hardware**.
 
 If Windows calls your network public, Rushes does not open anything. It shows how to mark your home network as private.
 If Rushes cannot read the firewall settings, it says so first. Choose **Continue** to share all the same.
+If the question changes, Rushes explains the new one and waits for **Continue** again.
+If Windows adds the permission but Rushes cannot check it, sharing starts and Rushes says what it could not check.
 
 **macOS.** If its firewall is on, macOS asks about a program such as **python3.13**. Choose **Allow**. If you chose
 Don't Allow, open System Settings, Network, Firewall, Options, and allow it there.
 
 **Linux.** Nothing asks. For ufw or firewalld, Hardware shows a command for the network of the shared address.
+If the network lists just this computer (`/32` or `/128`), the command covers the whole private address range
+that contains it. Rushes uses the narrower Tailscale range for Tailscale addresses.
 If Rushes cannot tell which addresses belong to that network, it leaves out the command and says why.
 If the device has nftables or iptables rules of its own, Hardware says so: only an administrator can read them.
 
@@ -256,6 +260,7 @@ run the same command again to go on.
 If the Rushes releases differ, the check names the computer to update. A beta counts as older than its release.
 If this computer needs the update and runs the desktop app, choose **Check for updates**. If only the code for
 a step differs, the version numbers cannot tell you which copy is older. Install the same build on both computers.
+Only that step needs the update. You can still use the other steps and download missing parts.
 
 ## 4. Choose the devices
 

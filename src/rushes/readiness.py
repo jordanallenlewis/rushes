@@ -885,9 +885,12 @@ def remote_report(result: dict) -> dict:
             if not isinstance(info, dict) or not isinstance(info.get("version"), str) or not info["version"]:
                 return {"message": "Rushes could not check the versions of the parts on the other computer."}
             if not engine_matches(engines[eid].manifest, info):
-                return {
-                    "message": f"The computers use different code to {TASKS[eid].lower()}, so update the older copy of Rushes."
-                }
+                state, missing = "missing", [*missing, eid]
+                name = TASKS[eid]
+                fix = f"Update Rushes on both computers so they use the same code to {name.lower()}."
+                parts[eid] = dict(
+                    id=eid, name="Rushes update", does=name, licence="Apache-2.0", size=None, download=False, finish=True, fix=fix
+                )
         tasks.append(dict(id=eid, name=TASKS[eid], state=state, missing=missing))
     report = dict(version=__version__, tasks=tasks, parts=list(parts.values()), summary=summary(tasks, list(parts.values())))
     if job := result.get("job"):

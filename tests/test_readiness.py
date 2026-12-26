@@ -388,12 +388,27 @@ def test_readiness_agrees_with_engine_selection(parts, peer, eid):
         offered = processors.offers_processor(engine, client) if backend == "cpu" else remote.all_remote_backends(engine, client)
         result = readiness.check("one", parts)
         assert (result.get("summary", {}).get("state") == "ready") == bool(offered)
-        if not offered:
-            assert "Rushes" in result["message"]
-            if version:
-                assert version not in result["message"] and "older" in result["message"]
+        if not version:
+            assert "could not check" in result["message"]
             assert readiness.check("one", parts, [MODEL]) == result
             assert peer.call_args.kwargs["method"] == "GET"
+        elif not offered:
+            assert result["tasks"][0]["state"] == "missing"
+            assert version not in json.dumps(result) and "Update Rushes" in readiness.describe({"one": result})
+
+
+def test_a_different_build_only_holds_up_its_own_step(parts, peer):
+    report = peer.return_value = readiness.inventory(False)
+    for task in report["tasks"]:
+        if task["id"] in ("encode/ffmpeg", "asr/faster-whisper"):
+            task.update(state="ready", missing=[])
+    report["engines"]["encode/ffmpeg"]["version"] = "different"
+    face = "mediapipe-face-landmarker"
+    result = readiness.check("one", parts, [face])
+    assert peer.call_args.args[1:3] == ("/v1/prepare", {"ids": [face]})
+    assert result["summary"]["text"].startswith("Partly ready. It can turn speech into text.")
+    assert "export video" in result["summary"]["text"]
+    assert {p["id"] for p in result["parts"] if p["download"]} == {p["id"] for p in report["parts"] if p["download"]}
 
 
 def test_older_reports_can_still_be_checked_against_health(parts, peer):
@@ -405,7 +420,7 @@ def test_older_reports_can_still_be_checked_against_health(parts, peer):
         peer.side_effect = [report.copy(), health]
         result = readiness.check("one", parts)
         assert peer.call_args.args[1] == "/v1/health"
-        assert ("summary" in result) == (version == engine.manifest.version)
+        assert (result["summary"]["state"] == "ready") == (version == engine.manifest.version)
 
 
 # ---------------------------------------------------------------------------------------------- ready, and with what

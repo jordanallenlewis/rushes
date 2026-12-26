@@ -2509,7 +2509,10 @@ def build_app(cfg: Config) -> Starlette:
         person has to answer the firewall's question first."""
         with sharing_lock:
             if "on" not in shared:
-                start_sharing(allow)
+                shown = shared.pop("pair_firewall", None)
+                start_sharing(shown if allow else None)
+                if firewall_stops():
+                    shared["pair_firewall"] = shared["firewall"][0]
                 return "on" in shared
         return False
 
@@ -2522,9 +2525,9 @@ def build_app(cfg: Config) -> Starlette:
                 s.stop()
             shared.pop("firewall", None)
 
-    def start_sharing(allow: bool = False) -> None:
+    def start_sharing(shown: Any = None) -> None:
         """Caller holds ``sharing_lock``. Every way to switch sharing on comes through here, so nothing listens before the
-        firewall lets others in (Windows would ask about Python). ``allow``: the person has read what the system will ask."""
+        firewall lets others in (Windows would ask about Python). ``shown`` is the question the person answered."""
         from .. import firewall, lan  # noqa: PLC0415
         from ..worker import Sharing, _share_host  # noqa: PLC0415
 
@@ -2532,7 +2535,7 @@ def build_app(cfg: Config) -> Starlette:
         try:
             lan.require_pairing()
             shared["host"] = host = _share_host(cfg.share_host)
-            answer = (firewall.allow if allow else firewall.check)(host, cfg.share_port)
+            answer = firewall.allow(host, cfg.share_port, shown) if shown else firewall.check(host, cfg.share_port)
             shared["firewall"] = (answer, time.monotonic())
             if answer.stops:
                 shared["error"] = None
@@ -2557,10 +2560,12 @@ def build_app(cfg: Config) -> Starlette:
             for k in ("error", "restored"):
                 shared.pop(k, None)
             if on:
+                shown = shared.get("firewall", (None,))[0] if allow else None
                 if "on" not in shared:
-                    start_sharing(allow)
-                elif allow:
-                    shared["firewall"] = (firewall.allow(shared["host"], cfg.share_port, sharing=True), time.monotonic())
+                    start_sharing(shown)
+                elif shown:
+                    answer = firewall.allow(shared["host"], cfg.share_port, shown, sharing=True)
+                    shared["firewall"] = (answer, time.monotonic())
             else:
                 shared.pop("waiting", None)
                 if s := shared.pop("on", None):

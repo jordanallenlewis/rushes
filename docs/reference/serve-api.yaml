@@ -601,7 +601,7 @@ paths:
         "401": {$ref: "#/components/responses/Unauthorized"}
     post:
       tags: [serve]
-      summary: "Pair with the device at address using the code read from its screen (it opens there: Show a code, POST /api/sharing/code on that device), so that each may use the other: {worker, workers, pair: {both, reached}, sharing}. share: true also switches this device's sharing on, as POST /api/sharing does; when this device's firewall has a question first, nothing is sent or paired and the answer is {worker: null, pair: null, sharing} with sharing.firewall saying it. allow: true goes with share and opens the system's own question, from this device only (403 otherwise). both false: that device runs an older Rushes and paired in one direction; reached false: it could not reach this device just now, null: not tried. Stored only after that computer proved it knows the code (SPAKE2 bound to its certificate). A wrong, expired or used code, a public address or a changed certificate is a 400 that says which"
+      summary: "Pair with the device at address using the code read from its screen (it opens there: Show a code, POST /api/sharing/code on that device), so that each may use the other: {worker, workers, pair: {both, reached}, sharing}. share: true also switches this device's sharing on, as POST /api/sharing does; when this device's firewall has a question first, nothing is sent or paired and the answer is {worker: null, pair: null, sharing} with sharing.firewall saying it. allow: true goes with share and answers the last firewall question shown in this dialog, from this device only (403 otherwise). A changed question is returned first. both false: that device runs an older Rushes and paired in one direction; reached false: it could not reach this device just now, null: not tried. Stored only after that computer proved it knows the code (SPAKE2 bound to its certificate). A wrong, expired or used code, a public address or a changed certificate is a 400 that says which"
       requestBody:
         required: true
         content:
@@ -786,7 +786,7 @@ paths:
         "401": {$ref: "#/components/responses/Unauthorized"}
     post:
       tags: [serve]
-      summary: "Switch sharing on (a TLS worker on this device's LAN address that takes pairs) or off (the listener closes): the new state. The choice is kept for the next start (rushes serve and the desktop app) once it is on. on with allow, and off with forget, add or remove the Windows permission through the system's own administrator question, from this device only (403 otherwise)"
+      summary: "Switch sharing on (a TLS worker on this device's LAN address that takes pairs) or off (the listener closes): the new state. The choice is kept for the next start (rushes serve and the desktop app) once it is on. on with allow answers the last firewall question shown here. If the question changes, Rushes returns it and waits for another answer. Adding the Windows permission or removing it (off with forget) asks for administrator permission on this device only (403 otherwise)"
       requestBody:
         required: true
         content:
