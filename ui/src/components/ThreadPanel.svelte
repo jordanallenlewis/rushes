@@ -280,7 +280,7 @@
       if (turn.undo) messages = messages.map(m => m.id === turn.undo ? { ...m, undoable: false } : m);
       done(turn);
       if (said.run) await onrun?.();
-      if (turn.mode !== 'ask') await s?.loadFeedback(turn.point?.id);
+      if (turn.mode !== 'ask') await s?.loadFeedback(said.reply.decisions ?? []);
     } catch {
       if (!queue.includes(turn)) {
         app.toast('info', 'Message delivered. Reload to see the latest edit.');

@@ -157,6 +157,27 @@ def test_one_transition_is_rejected_or_changed() -> None:
     assert bumper["edits"]["profile"] == {"transitions.bumper": {"style": "none"}}
 
 
+def test_the_pack_says_what_was_answered_since_it_was_drawn() -> None:
+    pack = _pack()
+    revs = [t["rev"] for t in pack["transitions"]]
+    cut, clip, ends = (_of(pack, j) for j in ("cut", "broll_in", "bumper"))
+    looks = ({"action": "reject"}, {"action": "change", "duration_s": 1.5}, {"action": "change", "duration_s": 0.9})
+    edits = _apply(pack, *({"id": e["id"], **look} for e, look in zip((cut, clip, ends), looks, strict=True)))["edits"]
+    RJ.not_drawn_yet(pack["transitions"], edits, FPS)
+    asked = {t["join"]: t["asked"] for t in pack["transitions"] if "asked" in t}
+    assert cut["style"] == "dissolve" and asked == {
+        "cut": {"style": "none"},
+        "broll_in": {"style": clip["style"], "duration_s": 1.5},
+        "bumper": {"style": "dissolve", "duration_s": 0.9},
+    }
+    assert [t["rev"] for t in pack["transitions"]] == revs  # what was seen is the picture: an answer to it still holds
+    for t in pack["transitions"]:  # drawn as it was asked: nothing is left to say
+        t |= t.pop("asked", {})
+        t["duration_s"] = 0.0 if t["style"] == "none" else t["duration_s"]
+    RJ.not_drawn_yet(pack["transitions"], edits, FPS)
+    assert not [t for t in pack["transitions"] if "asked" in t]
+
+
 @pytest.mark.parametrize(
     "bad",
     [{"style": "whip"}, {"style": "none", "duration_s": 0.2}, {"duration_s": 1.5}, {"duration_s": 0}, {"text": "x"}, {}],

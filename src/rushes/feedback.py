@@ -340,29 +340,16 @@ def check_entry(entry: dict, index: dict[str, tuple[str, dict]], edits: dict | N
     return errs
 
 
-def _join_place(e: dict) -> dict:
-    """Which join of the edit a transition of the pack is: the fields its entry in ``edits.json`` is found by."""
-    where = {"join": "cut" if e["join"] == "chapter" else e["join"], "t": round(float(e["src"]), 3)}
-    where |= {k: str(e[k]) for k in ("rush", "insert") if k in e}
-    return where | ({"cold_open": True} if e.get("cold_open") else {})
-
-
-def _same_join(x: dict, where: dict) -> bool:
-    return ms(float(x["t"])) == ms(float(where["t"])) and all(
-        x.get(k) == where.get(k) for k in ("join", "rush", "insert", "cold_open")
-    )
-
-
 def _join_now(e: dict, ed: dict | None) -> dict:
-    """``{style, duration_s}`` of a transition as it was answered last: the pack shows that only once it is drawn again."""
-    if e["join"] == "bumper":
-        said = ((ed or {}).get("profile") or {}).get("transitions.bumper") or {}
-    else:
-        said = next((x for x in (ed or {}).get("transitions") or [] if _same_join(x, _join_place(e))), {})
-    style = said.get("style")
+    """``{style, duration_s}`` of a transition as it was answered last: the pack draws that only once the video is made
+    again."""
+    from .review_joins import said  # noqa: PLC0415
+
+    now = said(e, ed)
+    style = now.get("style")
     if style in (None, "none"):  # nothing said yet, or taken out: a new answer goes by how it was drawn
         return {"style": e["style"]}
-    return {k: said[k] for k in ("style", "duration_s") if k in said}
+    return now
 
 
 def _join_errors(entry: dict, e: dict, ed: dict | None = None) -> list[str]:
@@ -628,9 +615,11 @@ def _map(sec: str, e: dict, entry: dict, ed: dict, pack: dict, graphics_anchors:
         if e["join"] == "bumper":  # the render joins the intro and the outro alike
             ed["profile"] = dict(sorted({**(ed.get("profile") or {}), "transitions.bumper": how}.items()))
             return [{"path": "profile.transitions.bumper", "op": "set", "value": how, "scope": "the intro and the outro"}], None
-        where = _join_place(e)
+        from .review_joins import place, same_join  # noqa: PLC0415
+
+        where = place(e)
         new = {**where, **how}
-        items = [x for x in ed.get("transitions") or [] if not _same_join(x, where)]
+        items = [x for x in ed.get("transitions") or [] if not same_join(x, where)]
         ed["transitions"] = sorted([*items, new], key=lambda x: (float(x["t"]), canon(x)))
         chapter = {"scope": CHAPTER} if e["join"] == "chapter" else {}
         return [{"path": "transitions", "op": "set", "value": new, **chapter}], None

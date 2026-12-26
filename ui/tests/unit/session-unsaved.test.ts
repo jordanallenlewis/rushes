@@ -100,7 +100,7 @@ describe('Save feedback is unsaved only while something differs from the file', 
     const removal = { id, action: 'reject' as const };
     const read = vi.spyOn(app.client, 'feedback').mockResolvedValue({ schema: 'rushes.feedback/1', decisions: [removal], notes: [] });
     s.edit(fb => ({ fb, changes: [{ id: 'style', answer: true, label: 'answer: Key lines only' }] }));
-    await s.loadFeedback(id);
+    await s.loadFeedback([id]);
     expect(s.feedbackFile().decisions).toEqual([removal]);
     expect(s.feedbackFile().text).toContain('Key lines only');
     s.undo();
@@ -108,7 +108,7 @@ describe('Save feedback is unsaved only while something differs from the file', 
     expect(s.feedbackFile().decisions).toEqual([removal]);
     s.redo();
     read.mockResolvedValue({ schema: 'rushes.feedback/1', decisions: [], notes: [] });
-    await s.loadFeedback(id);
+    await s.loadFeedback([id]);
     expect(s.feedbackFile().decisions).toEqual([]);
     expect(s.feedbackFile().text).toContain('Key lines only');
   });

@@ -33,6 +33,41 @@ def longest_s(join: str) -> float:
     return LONGEST_S.get(join, 2.0)
 
 
+def place(e: dict) -> dict:
+    """Which join of the edit a transition of the pack is: the fields its entry in ``edits.json`` is found by."""
+    where = {"join": "cut" if e["join"] == "chapter" else e["join"], "t": round(float(e["src"]), 3)}
+    where |= {k: str(e[k]) for k in ("rush", "insert") if k in e}
+    return where | ({"cold_open": True} if e.get("cold_open") else {})
+
+
+def same_join(x: dict, where: dict) -> bool:
+    return ms(float(x["t"])) == ms(float(where["t"])) and all(
+        x.get(k) == where.get(k) for k in ("join", "rush", "insert", "cold_open")
+    )
+
+
+def said(e: dict, edits: dict | None) -> dict:
+    """``{style, duration_s}`` (what is given of it) that ``edits.json`` says about a transition of the pack."""
+    ed = edits or {}
+    if e["join"] == "bumper":
+        row = (ed.get("profile") or {}).get("transitions.bumper") or {}
+    else:
+        row = next((x for x in ed.get("transitions") or [] if same_join(x, place(e))), {})
+    return {k: row[k] for k in ("style", "duration_s") if k in row}
+
+
+def not_drawn_yet(rows: list[dict], edits: dict | None, fps: float) -> None:
+    """Give each transition of the pack that was answered since it was drawn what the answer was (``asked``)."""
+    for e in rows:
+        want = said(e, edits)
+        if not want:
+            continue
+        same = want.get("style", e["style"]) == e["style"]
+        if same and (e["style"] == "none" or abs(want.get("duration_s", e["duration_s"]) - e["duration_s"]) <= 1 / fps):
+            continue
+        e["asked"] = {"style": e["style"], **want}
+
+
 def _row(join: str, key: list, out: float, style: str, secs: float, reason: str, **more: object) -> dict:
     secs = 0.0 if style == "none" else round(float(secs), 3)
     return {"join": join, "key": key, "out": round(float(out), 6), "style": style, "duration_s": secs, "reason": reason, **more}

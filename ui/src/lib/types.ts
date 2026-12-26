@@ -727,7 +727,9 @@ export interface SpanEntry extends EntryBase { out0: number; out1: number; kind?
 /** Every join a viewer sees, as it was drawn. style none: a straight cut. */
 export type JoinKind = 'cut' | 'chapter' | 'broll_in' | 'broll_out' | 'layout_in' | 'layout_out' | 'bumper';
 export type JoinStyle = 'none' | 'dissolve' | 'dip' | 'whip' | 'zoom' | 'slide' | 'material';
-export interface TransitionEntry extends EntryBase { join: JoinKind; style: JoinStyle; duration_s: number; out: number; insert?: string; reason: string; ref: string }
+export interface TransitionEntry extends EntryBase { join: JoinKind; style: JoinStyle; duration_s: number; out: number; insert?: string; reason: string; ref: string;
+  /** How the edit says it looks, when it was answered since it was drawn. */
+  asked?: { style: JoinStyle; duration_s?: number } }
 /** Where a track of the person's own, or a generated one, starts and ends (s of the track); `end` null: it repeats. */
 export interface MusicTrack { length: number; start: number; end: number | null; own_ending: boolean; ending_film?: number; why_not?: string; wave: number[]; steps: string[] }
 /** music, ambience, sfx: what is heard under or on the edit; no times when nothing was chosen. */

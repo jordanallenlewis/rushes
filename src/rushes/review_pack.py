@@ -1019,6 +1019,7 @@ def build(
         inputs += [f"work/{n}/cut.json" for n in ("pins", "followed") if (work / n / "cut.json").exists()]
     edits_cut: set[int] = set()
     cut_out: list[str] = []
+    ed: dict = {}
     if take is not None and (Path(take) / "edits.json").exists():
         ed = read_artifact(Path(take) / "edits.json", "edits")
         edits_cut, cut_out = {int(x) for x in ed.get("cut") or []}, list(ed.get("cut_spans") or [])
@@ -1125,6 +1126,7 @@ def build(
         layout=(lay or {}).get("appearances") or None,
         joins=review_joins.listed(edl, output_fps(edl), mvs, *seen, None if draft else done),
     )
+    review_joins.not_drawn_yet(p.get("transitions") or [], ed, output_fps(edl))
     if draft and record.is_file() and record.stat().st_mtime_ns >= edl_path.stat().st_mtime_ns:
         if findings := jload(record).get("findings"):
             p["findings"] = draft_findings(findings, p["captions"])

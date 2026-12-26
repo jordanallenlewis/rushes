@@ -224,3 +224,129 @@ describe('an answer about a transition leaves with the Apply that did it (#394)'
     expect(s.feedbackFile().decisions).toMatchObject([no(T)]);
   });
 });
+
+describe('the last answer about a decision counts, whatever it is about (#394)', () => {
+  const T = 'transition:118d81aeda';
+  const no = (id: string) => ({ id, rev: '1', action: 'reject' as const });
+  const as = (id: string, fields: object) => ({ id, rev: '1', label: 'x', fb: fields }) as never;
+  const change = (id: string, fields: object) => ({ id, rev: '1', action: 'change' as const, ...fields });
+  const vote = (s: { edit: (f: never) => void }, id: string, action: string) => s.edit(((fb: { votes: object }, changes: unknown[]) => ({ fb: { ...fb, votes: { ...fb.votes, [id]: { action, rev: '1' } } }, changes })) as never);
+  const KINDS: [string, object][] = [
+    ['caption:0123456789', { text: 'New' }], ['chapter:0123456789', { title: 'New' }], ['broll:0123456789', { hold: 2 }],
+    ['cut:0123456789', { edges: { src1: 2 } }], ['cut:0123456780', { words: { out: ['word:main:1-2'] } }],
+    ['graphic:lower-third:0123456789', { place: 'top-left' }], ['move:0123456789', { params: { scale: 2 } }], [T, { style: 'dissolve' }],
+  ];
+  async function open(file?: object) {
+    const { app } = await import('../../src/lib/app.svelte');
+    const { Session } = await import('../../src/lib/session.svelte');
+    sessionStorage.clear();
+    const save = vi.spyOn(app.client, 'saveFeedback').mockResolvedValue({});
+    const read = vi.spyOn(app.client, 'feedback').mockResolvedValue({ decisions: [], notes: [], ...file } as never);
+    const s = new Session('t', 'p');
+    await s.loadFeedback();
+    return { s, save, read, Session };
+  }
+  afterEach(() => { vi.restoreAllMocks(); sessionStorage.clear(); });
+
+  it.each(KINDS)('a reject after a change of %s, and a change after a reject', async (id, fields) => {
+    const { s } = await open();
+    s.edit((fb, changes) => ({ fb, changes: [...changes, as(id, fields)] }));
+    vote(s, id, 'reject');
+    expect(s.changes).toEqual([]); // "Apply 1 change", not 2
+    expect(s.feedbackFile().decisions).toEqual([no(id)]);
+    s.undo();
+    expect(s.feedbackFile().decisions).toMatchObject([change(id, fields)]);
+    s.redo();
+    s.edit((fb, changes) => ({ fb, changes: [...changes, as(id, fields)] }));
+    expect(s.fb.votes).toEqual({});
+    expect(s.feedbackFile().decisions).toMatchObject([change(id, fields)]);
+  });
+
+  it('Keep leaves the words that were changed, and takes a proposed reject away', async () => {
+    const { s } = await open();
+    const [id, fields] = KINDS[0];
+    s.edit((fb, changes) => ({ fb, changes: [...changes, as(id, fields), { id: KINDS[3][0], action: 'reject', label: 'remove this' } as never] }));
+    vote(s, id, 'approve');
+    vote(s, KINDS[3][0], 'approve');
+    expect(s.feedbackFile().decisions).toMatchObject([change(id, fields), { id: KINDS[3][0], action: 'approve' }]);
+  });
+
+  it.each(KINDS)('what the chat says about %s takes the place of an older choice that is not saved', async (id, fields) => {
+    const { s, save, read } = await open({ rev: 'a' });
+    const other = 'removed:0123456789';
+    vote(s, id, 'reject');
+    vote(s, other, 'reject');
+    read.mockResolvedValue({ decisions: [change(id, fields)], notes: [{ t: 1, text: 'theirs' }], rev: 'b' } as never);
+    await s.loadFeedback([id]);
+    expect(s.feedbackFile().decisions).toMatchObject([no(other), change(id, fields)]);
+    expect(s.feedbackFile().notes).toEqual([{ t: 1, text: 'theirs' }]);
+    await s.saveFeedback();
+    expect(save.mock.calls.map((c) => c[3])).toEqual(['b']); // no answer of this page: nothing is taken out and put in again
+    s.undo();
+    s.undo();
+    expect(s.feedbackFile().decisions).toMatchObject([change(id, fields)]);
+  });
+
+  it('the same said again in the chat is newer than a look chosen since', async () => {
+    const file = { decisions: [change(T, { style: 'dissolve', duration_s: 0.4 })], notes: [], rev: 'a' };
+    const { s } = await open(file);
+    s.edit((fb, changes) => ({ fb, changes: [...changes.filter((c) => c.id !== T), as(T, { style: 'whip' })] }));
+    await s.loadFeedback([T]);
+    expect(s.feedbackFile().decisions).toMatchObject(file.decisions);
+    expect(s.fb.dirty).toBe(false);
+  });
+
+  it.each(KINDS)('what the chat took back about %s is not saved again by a page with other drafts', async (id, fields) => {
+    const { s, read } = await open({ decisions: [change(id, fields)], profile: { 'captions.size': 0.05 }, rev: 'a' });
+    vote(s, 'removed:0123456789', 'reject');
+    read.mockResolvedValue({ decisions: [], notes: [], rev: 'b' } as never);
+    await s.loadFeedback([]);
+    expect(s.feedbackFile()).toMatchObject({ decisions: [no('removed:0123456789')] });
+    expect(s.feedbackFile().profile).toBeUndefined();
+    s.undo();
+    expect(s.feedbackFile().decisions).toEqual([]);
+    expect(s.fb.dirty).toBe(false);
+  });
+
+  it('a choice made here on top of what the chat took back stays', async () => {
+    const [id] = KINDS[0];
+    const { s, read } = await open({ decisions: [change(id, { text: 'Theirs' })], rev: 'a' });
+    s.edit((fb, changes) => ({ fb, changes: [...changes.filter((c) => c.id !== id), as(id, { text: 'Mine' })] }));
+    read.mockResolvedValue({ decisions: [], notes: [], rev: 'b' } as never);
+    await s.loadFeedback([]);
+    expect(s.feedbackFile().decisions).toMatchObject([change(id, { text: 'Mine' })]);
+  });
+
+  it.each(KINDS)('%s given again over the same that still stands is a new answer', async (id, fields) => {
+    for (const again of ['reject', 'change']) {
+      const { s, save } = await open({ decisions: [again === 'reject' ? no(id) : change(id, fields)] });
+      if (again === 'reject') s.edit((fb, changes) => ({ fb: { ...fb, votes: {} }, changes }));
+      else s.edit((fb) => ({ fb, changes: [] }));
+      if (again === 'reject') vote(s, id, 'reject');
+      else s.edit((fb, changes) => ({ fb, changes: [...changes, as(id, fields)] }));
+      expect(s.fb.dirty).toBe(true);
+      save.mockClear();
+      await s.saveFeedback();
+      expect(save.mock.calls.map((c) => c[2].decisions?.length)).toEqual([0, 1]);
+    }
+  });
+
+  it('Save feedback stays dark after a reload when nothing is different', async () => {
+    const { s, read } = await open();
+    vote(s, T, 'reject');
+    s.edit((fb, changes) => ({ fb: { ...fb, votes: {} }, changes })); // given and taken back here
+    read.mockResolvedValue({ decisions: [no(T)], notes: [] } as never); // and then somebody else rejects it
+    await s.loadFeedback();
+    expect(s.fb.dirty).toBe(false);
+  });
+
+  it('a draft is found again when the file has its decisions in another order', async () => {
+    const [a, b] = ['caption:bbbbbbbbbb', 'caption:aaaaaaaaaa'];
+    const { s, read, Session } = await open({ decisions: [change(a, { text: 'One' }), no(b)] });
+    s.edit((fb, changes) => ({ fb: { ...fb, notes: [{ t: 1, text: 'mine' }] }, changes }));
+    read.mockResolvedValue({ decisions: [no(b), change(a, { text: 'One' })], notes: [] } as never);
+    const again = new Session('t', 'p');
+    await again.loadFeedback();
+    expect(again.feedbackFile().notes).toEqual([{ t: 1, text: 'mine' }]);
+  });
+});

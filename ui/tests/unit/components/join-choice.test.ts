@@ -28,6 +28,24 @@ describe('JoinChoice', () => {
     expect(s.changes).toEqual([]); // what it was: no change
   });
 
+  it('shows what was applied before it is drawn, and choosing the old look again is a change (#394)', async () => {
+    const s = session();
+    const drawn = { ...join, style: 'dissolve', duration_s: 0.4 } as TransitionEntry;
+    const { rerender } = render(JoinChoice, { s: s as never, join: { ...drawn, asked: { style: 'none' } } });
+    const look = screen.getByRole('combobox') as HTMLSelectElement;
+    expect(look.value).toBe('none');
+    await fireEvent.change(look, { target: { value: 'dissolve' } });
+    expect(s.changes[0].fb).toEqual({ style: 'dissolve', duration_s: 0.4 });
+    s.changes = [];
+    await rerender({ s: { ...s } as never, join: { ...drawn, asked: { style: 'dissolve', duration_s: 0.6 } } });
+    const long = screen.getByRole('spinbutton', { name: 'Seconds' }) as HTMLInputElement;
+    expect(long.value).toBe('0.6');
+    await fireEvent.change(long, { target: { value: '0.4' } });
+    expect(s.changes[0].fb).toEqual({ style: 'dissolve', duration_s: 0.4 });
+    await fireEvent.change(long, { target: { value: '0.6' } });
+    expect(s.changes).toEqual([]); // what the edit says already
+  });
+
   it('takes the place of a reject that was given before it', async () => {
     let fb = { votes: { [join.id]: { action: 'reject', rev: 'r' } } as Record<string, unknown> };
     const s = { changes: [] as Change[], edit(fn: (f: never, c: Change[]) => { fb: never; changes: Change[] }) { ({ fb, changes: s.changes } = fn(fb as never, s.changes)); } };

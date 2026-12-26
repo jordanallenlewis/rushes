@@ -274,6 +274,16 @@
     return () => { current = false; };
   });
 
+  // a transition answered, or undone, since it was drawn: the list says so (`asked`) once it is read again
+  let edited: number | null = null;
+  $effect(() => {
+    const n = s.edits.view?.total ?? null;
+    const moved = edited !== null && n !== null && n !== edited;
+    if (n !== null) edited = n;
+    const of = `${s.take}/${s.profile}`;
+    if (moved) app.client.reviewPack(s.take, s.profile).then((v) => { if (of === packOf && pack) pack = v; }, () => undefined);
+  });
+
   // asked once the server has said that it has sign-off
   $effect(() => {
     if (app.capsLoaded && app.caps.signoff) app.client.signoff(s.take, s.profile).then((v) => (signoff = v)).catch((e) => app.error(e, 'Could not read the sign-offs'));
@@ -473,8 +483,7 @@
   }
   function onvote(d: Decision, a: 'approve' | 'reject') {
     if (!d.votable) return app.toast('info', 'A word trim is shown for context; feedback cannot approve or reject it.');
-    // the last answer about a transition is the one that counts: a look chosen before it goes
-    s.edit((fb, changes) => ({ fb: vote(fb, d, a), changes: d.id.startsWith('transition:') ? changes.filter((c) => c.id !== d.id) : changes }));
+    s.edit((fb, changes) => ({ fb: vote(fb, d, a), changes }));
   }
   async function save() {
     if (!app.caps.feedback || s.fbAvailable === false) return app.toast('info', 'Saving feedback comes with the R3 feedback step; your votes stay here until then.');

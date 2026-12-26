@@ -1,0 +1,1 @@
+In Review the last answer about something is the one that counts: a reject takes the place of a change made before it, and what you said in the chat takes the place of an older choice you had not saved.

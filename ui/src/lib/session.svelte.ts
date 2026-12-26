@@ -5,8 +5,9 @@ import { app } from './app.svelte';
 import { changesFrom, plainText, withChanges, type Change } from './changes';
 import { emptyRun, omitWork, reduce, type RunView } from './runModel';
 import { agentReduce, emptyAgent, type AgentView } from './agentModel';
-import type { Edl, Feedback, FeedbackApplied, FeedbackDecision, Peaks, ProfileMissing, Run, RushesEvent, SignoffStatus, Source, Status, WordsOut } from './types';
+import type { Edl, Feedback, FeedbackApplied, Peaks, ProfileMissing, Run, RushesEvent, SignoffStatus, Source, Status, WordsOut } from './types';
 import { takeSources } from './sources';
+import { asks, lastCounts, merged, sameKey } from './answers';
 import { emptyFeedback, fromFeedback, toFeedback, type FeedbackState } from './reviewModel';
 import { ApiError } from './api';
 import { EditHistory } from './editHistory.svelte';
@@ -79,10 +80,10 @@ export class Session {
   /** The feedback file's own free text (not proposed changes), kept as it was. */
   private fbText = '';
   /** The feedback file as last loaded or saved (#457): nothing yet is the empty file. */
-  private savedKey = JSON.stringify(withChanges(toFeedback(emptyFeedback()), []));
+  private savedKey = sameKey(withChanges(toFeedback(emptyFeedback()), []));
   /** Which version of the file that is, so that a save never replaces what somebody else saved since. */
   private savedRev: string | undefined = 'none';
-  /** Answers about transitions that were given here since the last save. One that is word for word what the file still
+  /** Rejects and changes that were given here since the last save. One that is word for word what the file still
    * holds from before is taken out and put in again when it is saved: only then is it a new answer. */
   private again = new Set<string>();
   fbAvailable = $state<boolean | null>(null);
@@ -283,7 +284,7 @@ export class Session {
   private settle(fb: FeedbackState, changes: Session['changes']): void {
     this.changes = changes;
     const file = this.fileOf(fb, changes);
-    this.fb = { ...fb, dirty: JSON.stringify(file) !== this.savedKey || this.givenAgain(file).length > 0 };
+    this.fb = { ...fb, dirty: sameKey(file) !== this.savedKey || this.givenAgain(file).length > 0 };
     this.keepDraft();
   }
   /** What is not saved yet, kept in this tab so a reload does not lose it (never a cookie: it is the person's words). */
@@ -298,7 +299,7 @@ export class Session {
   private draftOf(base: string): { file: Feedback; again?: string[] } | null {
     try {
       const kept = JSON.parse(sessionStorage.getItem(this.draftKey) ?? 'null') as { base: string; file: Feedback; again?: string[] } | null;
-      return kept?.base === base ? kept : null;
+      return kept && sameKey(JSON.parse(kept.base) as Feedback) === base ? kept : null;
     } catch {
       return null;
     }
@@ -306,7 +307,6 @@ export class Session {
   /** The answers of `again` that the saved file holds already. */
   private givenAgain(file: Feedback): string[] {
     if (!this.again.size) return [];
-    const asks = (d: FeedbackDecision) => JSON.stringify([d.id, d.rev, d.action, d.style, d.duration_s]); // its note says nothing else
     const saved = new Set(((JSON.parse(this.savedKey) as Feedback).decisions ?? []).map(asks));
     return (file.decisions ?? []).filter((d) => this.again.has(d.id) && saved.has(asks(d))).map((d) => d.id);
   }
@@ -320,9 +320,9 @@ export class Session {
     if (this.undoStack.length > 200) this.undoStack.shift();
     this.redoStack = [];
     this.wentBack = [];
-    const next = fn(this.fb, this.changes);
-    for (const [id, v] of Object.entries(next.fb.votes)) if (id.startsWith('transition:') && this.fb.votes[id]?.action !== v.action) this.again.add(id);
-    for (const c of next.changes) if (c.id.startsWith('transition:') && !this.changes.includes(c)) this.again.add(c.id);
+    const next = lastCounts(this, fn(this.fb, this.changes));
+    for (const [id, v] of Object.entries(next.fb.votes)) if (v.action === 'reject' && this.fb.votes[id]?.action !== v.action) this.again.add(id);
+    for (const c of next.changes) if (!this.changes.includes(c)) this.again.add(c.id);
     this.settle(next.fb, next.changes);
     this.canUndo = true;
     this.canRedo = false;
@@ -370,32 +370,34 @@ export class Session {
     else if (this.canRedo) this.redo();
   }
 
-  async loadFeedback(changedId?: string): Promise<void> {
-    if (this.fb.dirty && !changedId) return; // unsaved edits (also those made from the Run page rail) must survive switching views
+  /** Read the feedback file. `said`: a message was sent or taken back, which writes into it (the decisions it answered):
+   * what is not saved here then stays, but the message is newer than what was chosen here about the same decision. */
+  async loadFeedback(said?: string[]): Promise<void> {
+    if (this.fb.dirty && !said) return; // unsaved edits (also those made from the Run page rail) must survive switching views
     try {
       const f = await app.client.feedback(this.take, this.profile);
-      if (this.fb.dirty && !changedId) return;
+      if (this.fb.dirty && !said) return;
       this.savedRev = f.rev;
       const saved = fromFeedback(f);
       this.fbText = plainText(f);
       const changes = changesFrom(f);
-      this.savedKey = JSON.stringify(this.fileOf(saved, changes));
-      // A thread removal (or its Undo) writes this vote independently of local answers.
-      // A later Save or local Undo must preserve it without discarding the other drafts.
-      if (changedId) {
-        const sync = (fb: FeedbackState) => {
-          const votes = { ...fb.votes };
-          if (saved.votes[changedId]) votes[changedId] = saved.votes[changedId];
-          else delete votes[changedId];
-          return { ...fb, votes };
+      const [base, file] = [JSON.parse(this.savedKey) as Feedback, this.fileOf(saved, changes)];
+      this.savedKey = sameKey(file);
+      if (said) {
+        // A later Save or local Undo must keep what the message did without discarding the other drafts.
+        const keep = (step: { fb: FeedbackState; changes: Change[]; again: Iterable<string> }) => {
+          const { answers, taken } = merged(step, base, file, said);
+          return { ...answers, again: [...step.again].filter((id) => !taken.includes(id)) };
         };
-        for (const step of [...this.undoStack, ...this.redoStack]) step.fb = sync(step.fb);
-        if (this.fb.dirty) this.settle(sync(this.fb), this.changes);
-        else this.settle(saved, changes);
+        this.undoStack = this.undoStack.map(keep);
+        this.redoStack = this.redoStack.map(keep);
+        const now = this.fb.dirty ? keep({ fb: this.fb, changes: this.changes, again: this.again }) : { fb: saved, changes, again: [] };
+        this.again = new Set(now.again);
+        this.settle(now.fb, now.changes);
       } else {
         const draft = this.draftOf(this.savedKey);
-        this.settle(saved, changes);
         this.again.clear(); // what was read is not given now
+        this.settle(saved, changes);
         if (draft) {
           this.edit(() => ({ fb: fromFeedback(draft.file), changes: changesFrom(draft.file) })); // one step: Undo goes back to what is saved
           this.again = new Set(draft.again); // given before the reload, all but these only read
@@ -421,12 +423,12 @@ export class Session {
       if (again.length) {
         const without = { ...file, decisions: file.decisions?.filter((d) => !again.includes(d.id)) };
         this.savedRev = (await app.client.saveFeedback(this.take, this.profile, without, this.savedRev))?.rev;
-        this.savedKey = JSON.stringify(without);
+        this.savedKey = sameKey(without);
         this.keepDraft();
       }
       const done = await app.client.saveFeedback(this.take, this.profile, file, this.savedRev);
       this.savedRev = done?.rev;
-      this.savedKey = JSON.stringify(file);
+      this.savedKey = sameKey(file);
       for (const step of [...this.undoStack, ...this.redoStack]) step.again = []; // given with this save
       this.settle(this.fb, this.changes); // an edit made while the save was on its way stays unsaved
       return true;
@@ -447,7 +449,7 @@ export class Session {
       const f = await app.client.feedback(this.take, this.profile);
       this.savedRev = f.rev;
       this.fbText = plainText(f);
-      this.savedKey = JSON.stringify(this.fileOf(fromFeedback(f), changesFrom(f)));
+      this.savedKey = sameKey(this.fileOf(fromFeedback(f), changesFrom(f)));
       this.edit(() => ({ fb: fromFeedback(f), changes: changesFrom(f) }));
       this.again.clear();
       this.settle(this.fb, this.changes);
@@ -508,7 +510,7 @@ export class Session {
     if (w.why) app.toast('info', `Not applied: ${w.why}`);
     else if (w.kind === 'review') app.toast('ok', 'Your change is in the edit.');
     void this.edits.refresh();
-    if (w.kind === 'chat') await this.loadFeedback();
+    if (w.kind === 'chat') await this.loadFeedback([]);
   }
 
   /** #352: the run's profile is not installed here, so the run is read-only (it shows; it does not re-run). */

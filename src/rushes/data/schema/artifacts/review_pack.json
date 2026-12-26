@@ -1483,7 +1483,17 @@
           "insert": {"type": "string"},
           "cold_open": {"const": true, "description": "a cut inside the cold open's copy at the head of the edit"},
           "reason": {"type": "string"},
-          "ref": {"type": "string", "description": "the decision it belongs to: the cover:, broll: or layout: id"}
+          "ref": {"type": "string", "description": "the decision it belongs to: the cover:, broll: or layout: id"},
+          "asked": {
+            "type": "object",
+            "description": "How edits.json says it looks, when that is not how it was drawn: it was answered since, and the next run draws it.",
+            "required": ["style"],
+            "properties": {
+              "style": {"enum": ["none", "dissolve", "dip", "whip", "zoom", "slide", "material"]},
+              "duration_s": {"type": "number", "exclusiveMinimum": 0}
+            },
+            "additionalProperties": false
+          }
         },
         "additionalProperties": false
       }
