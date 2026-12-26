@@ -1,0 +1,1 @@
+A full disk, a disk nobody may write on and a missing permission are said in one plain sentence with what to do, not in a program's trace. Once there is room again, the next run goes on with the finished steps and makes the same video.

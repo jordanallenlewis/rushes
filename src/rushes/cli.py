@@ -53,7 +53,7 @@ from typing import Any
 
 from . import __version__
 from .cache import read_text_shared
-from .contract import EXIT, RushesError, contract, emit, envelope, name_error
+from .contract import EXIT, RushesError, contract, disk_error, emit, envelope, name_error
 from .folders import FolderInUse
 from .profiles import ProfileError
 
@@ -3763,11 +3763,13 @@ def main(argv: list[str] | None = None) -> int:
         args = build_parser().parse_args(raw)
         return int(args.fn(args) or 0)
     except (Exception, KeyboardInterrupt) as e:  # noqa: BLE001
-        err = _as_error(e)
+        err = _as_error(e, args)
     if _Parser.json_mode:
         return emit(envelope(_command(args) if args else _argv_command(raw), False, {}, err), compact=_events_on_stdout(raw))
     prefix = {"profile_invalid": "profile error: ", "publish_refused": "publish refused: "}.get(err.kind, "")
     print(prefix + err.message, file=sys.stderr)
+    if err.fix and err.envelope_kind == "stage_failed":  # a full disk, a folder nobody may write in: what to do now
+        print(f"fix: {err.fix}", file=sys.stderr)
     return EXIT[err.envelope_kind]
 
 
@@ -3797,7 +3799,7 @@ def _named_badly(e: UnicodeEncodeError) -> RushesError | None:
     return name_error(line) if any("\udc80" <= c <= "\udcff" for c in line) else None
 
 
-def _as_error(e: BaseException) -> RushesError:
+def _as_error(e: BaseException, args: argparse.Namespace | None = None) -> RushesError:
     if isinstance(e, ProfileError):
         return RushesError("profile_invalid", str(e), fix=e.fix, file=e.file)
     if isinstance(e, RushesError):
@@ -3808,6 +3810,9 @@ def _as_error(e: BaseException) -> RushesError:
         return RushesError("locked", e.said, fix=e.fix)
     if isinstance(e, UnicodeEncodeError) and (named := _named_badly(e)):
         return named
+    take = getattr(args, "take", None)
+    if disk := disk_error(e, take if isinstance(take, (str, Path)) else None):
+        return disk
     traceback.print_exception(e, file=sys.stderr)
     return RushesError("internal", str(e), fix="re-run without --json to see the traceback, or report a bug")
 
@@ -3827,7 +3832,7 @@ def call(argv: list[str]) -> tuple[dict, int]:
             args = build_parser().parse_args(raw)
             rc = int(args.fn(args) or 0)
         except (Exception, KeyboardInterrupt) as e:  # noqa: BLE001
-            rc = emit(envelope(_command(args) if args else _argv_command(raw), False, {}, _as_error(e)))
+            rc = emit(envelope(_command(args) if args else _argv_command(raw), False, {}, _as_error(e, args)))
         if not sink:
             rc = emit(envelope(_argv_command(raw), False, {}, RushesError("internal", "the command printed no envelope")))
         return sink[-1], rc

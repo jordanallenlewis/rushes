@@ -147,7 +147,20 @@ def any_of(conditions: list[str]) -> str:
 def run(cmd: Iterable[Any], **k: Any) -> subprocess.CompletedProcess:
     k.setdefault("check", True)
     with fitting_command(cmd) as args:
+        if k["check"] and not k.get("capture_output") and "stderr" not in k and Path(args[0]).stem.lower() == "ffmpeg":
+            try:  # what it says of a failure (a full disk, a recording it cannot read) stays with the error
+                return _told(subprocess.run(args, stderr=subprocess.PIPE, **k))
+            except subprocess.CalledProcessError as e:
+                _told(e)
+                raise
         return subprocess.run(args, **k)
+
+
+def _told(r: Any) -> Any:
+    """What a program said, on this program's own error output, as if it had written there itself."""
+    if r.stderr:
+        sys.stderr.write(r.stderr.decode("utf-8", "replace") if isinstance(r.stderr, bytes) else r.stderr)
+    return r
 
 
 def out(cmd: Iterable[Any], **k: Any) -> str:

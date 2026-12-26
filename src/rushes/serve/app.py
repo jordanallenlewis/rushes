@@ -39,7 +39,7 @@ from starlette.websockets import WebSocket, WebSocketDisconnect
 from .. import hidden as hidden_mod
 from .. import projects
 from ..bigtype import draw as type_draw
-from ..contract import RushesError, envelope
+from ..contract import RushesError, disk_error, envelope
 from ..profiles import ProfileError, ProfileNotFound
 from ..setkeys import is_safe_set_key
 from ..util import jload, log, open_shared
@@ -405,6 +405,10 @@ def build_app(cfg: Config) -> Starlette:
                     return _json(envelope(command, False, {}, RushesError("profile_invalid", str(e), fix=e.fix, file=e.file)))
                 except NotImplementedError as e:
                     return _err(command, "usage", str(e), "not available on this platform", 501)
+                except OSError as e:
+                    if (disk := disk_error(e)) is None:
+                        raise
+                    return _err(command, disk.kind, disk.message, disk.fix, 507)
 
             return wrapped
 

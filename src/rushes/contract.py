@@ -8,9 +8,12 @@ from __future__ import annotations
 
 import argparse
 import contextvars
+import errno
 import json
 import os
+import shutil
 import sys
+import tempfile
 from typing import Any
 
 from . import __version__
@@ -90,6 +93,68 @@ def name_error(path: str | os.PathLike) -> RushesError | None:
             fix="give the file or folder a new name (any language will do), then run again",
             file=name,
         )
+
+
+_FULL = {errno.ENOSPC, errno.EDQUOT} if hasattr(errno, "EDQUOT") else {errno.ENOSPC}
+_FULL_SAID = ("No space left on device", "Disk quota exceeded", "There is not enough space on the disk")
+_READ_ONLY_SAID = ("Read-only file system", "The media is write protected")
+NEARLY_FULL = 64 << 20  # bytes: what a program could not write is gone again, so a little of the disk is free
+
+
+def _nearly_full(place: str | os.PathLike | None) -> bool:
+    try:
+        return place is not None and shutil.disk_usage(place).free < NEARLY_FULL
+    except OSError:
+        return False
+
+
+def disk_error(e: BaseException, place: str | os.PathLike | None = None) -> RushesError | None:
+    """The plain error when ``e`` comes from a disk that is full, or a place nobody may write in; None for any other.
+    ``place``: the folder that was written in, where the error itself names no file. ffmpeg says it in its own words, and
+    libsndfile only "System error", which counts where the disk is (nearly) full."""
+    chain: list[BaseException] = []
+    x: BaseException | None = e
+    while x is not None and x not in chain:
+        chain.append(x)
+        x = x.__cause__ if isinstance(x, RushesError) else x.__cause__ or x.__context__
+    full = read_only = False
+    name = None
+    for x in chain:
+        said = " ".join(
+            str(s.decode("utf-8", "replace") if isinstance(s, bytes) else s) for s in (x, getattr(x, "stderr", None)) if s
+        )
+        code = x.errno if isinstance(x, OSError) else None
+        ended = (getattr(x, "returncode", None) or 0) & 0xFF  # ffmpeg ends with the number of what went wrong
+        here_full = code in _FULL or ended == 256 - errno.ENOSPC or any(s in said for s in _FULL_SAID)
+        here_read_only = code == errno.EROFS or ended == 256 - errno.EROFS or any(s in said for s in _READ_ONLY_SAID)
+        if type(x).__name__ == "LibsndfileError" and "System error" in said:
+            here_full = here_full or _nearly_full(place)
+        full, read_only = full or here_full, read_only or here_read_only
+        file = getattr(x, "filename2", None) or getattr(x, "filename", None)
+        if (here_full or here_read_only) and file:
+            name = name or os.path.dirname(os.path.abspath(os.fsdecode(file)))
+    if full and not name:  # it did not say where: the project's disk, or the one for temporary files
+        name = next((p for p in (place, tempfile.gettempdir()) if _nearly_full(p)), None)
+    where = readable_name(name or ("" if full else place) or "")
+    if full:
+        return RushesError(
+            "stage_failed",
+            f"the disk is full: nothing more can be written{f' in {where}' if where else ''}",
+            fix="free some space on it, then run again: finished steps are kept",
+        )
+    if read_only:
+        return RushesError(
+            "stage_failed",
+            f"nothing can be written{f' in {where}' if where else ''}: the disk is read-only",
+            fix="copy the folder to a disk you can write on, then run again",
+        )
+    if isinstance(e, PermissionError) and e.filename:
+        return RushesError(
+            "stage_failed",
+            f"no permission to use {readable_name(os.fsdecode(e.filename))}",
+            fix="give yourself the right to read and write it, or copy the folder to a place of your own, then run again",
+        )
+    return None
 
 
 def envelope(

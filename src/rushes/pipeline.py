@@ -45,7 +45,7 @@ from typing import TYPE_CHECKING, Any, Callable
 from . import lease, overlays, procs
 from .artifacts import chosen_shorts, read_artifact, stale_reason, validation_on, write_artifact
 from .cache import RunLock, hashes_memo, read_text_shared, rush_hashes, stage_key
-from .contract import RushesError
+from .contract import RushesError, disk_error
 from .events import Events
 from .profiles import Profile
 from .skill_guides import one_look
@@ -1246,20 +1246,25 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
         st.fn(ctx)
         ok, err, info = True, None, {}
     except RushesError as e:  # StageFailed, EngineError, licence_blocked, ...
-        ok, err, info = False, str(e), {"kind": e.envelope_kind, "fix": e.fix, **failure_fields(st.name, e.envelope_kind, e)}
+        ok, err, info = _said_plainly(st.name, disk_error(e, ctx.outdir) or e)
     except KeyboardInterrupt:  # Ctrl-C: record it (never leave "running" behind), then let the CLI report it
         ctx.stage = None
         mark(ctx, st.name, "failed", key=None, secs=round(time.monotonic() - t, 1), error="interrupted", kind="interrupted")
         raise
     except Exception as e:  # noqa: BLE001
+        plain = disk_error(e, ctx.outdir) or _tool_error(e)
         ok, err, info = (
-            False,
-            f"{type(e).__name__}: {e}\n{traceback.format_exc(limit=-_TRACEBACK_FRAMES)}",
-            {
-                "kind": "internal",
-                "fix": "read the traceback in state.json, then report a bug",
-                **failure_fields(st.name, "internal"),
-            },
+            _said_plainly(st.name, plain)
+            if plain
+            else (
+                False,
+                f"{type(e).__name__}: {e}\n{traceback.format_exc(limit=-_TRACEBACK_FRAMES)}",
+                {
+                    "kind": "internal",
+                    "fix": "read the traceback in state.json, then report a bug",
+                    **failure_fields(st.name, "internal"),
+                },
+            )
         )
     finally:
         RUN.reset(run_token)
@@ -1297,6 +1302,26 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
     else:
         _stage_failure(ctx, st.name, secs, err or "", info)
     return ok
+
+
+def _said_plainly(name: str, e: RushesError) -> tuple[bool, str, dict]:
+    return False, str(e), {"kind": e.envelope_kind, "fix": e.fix, **failure_fields(name, e.envelope_kind, e)}
+
+
+def _tool_error(e: BaseException) -> RushesError | None:
+    """The plain error when a program a step uses gave up, mostly over a recording it cannot read. The command is for the
+    log, not for a person."""
+    if not isinstance(e, subprocess.CalledProcessError):
+        return None
+    cmd = [str(c) for c in e.cmd] if isinstance(e.cmd, (list, tuple)) else [str(e.cmd)]
+    said = e.stderr.decode("utf-8", "replace") if isinstance(e.stderr, bytes) else str(e.stderr or "")
+    log(f"this command failed ({e.returncode}): {' '.join(cmd)[:2000]}")
+    lines = [ln.strip() for ln in said.splitlines() if ln.strip()]
+    return StageFailed(
+        f"{Path(cmd[0]).name} could not finish" + (f": {lines[-1][:300]}" if lines else f" (status {e.returncode})"),
+        fix="check that every recording in the folder plays; if they all do, report a bug with the log of this run",
+        reportable=True,
+    )
 
 
 def _stage_failure(ctx: Ctx, name: str, secs: float, err: str, info: dict) -> None:
@@ -1979,6 +2004,7 @@ class Schedule:
             },
         }
         self.lock = threading.Lock()
+        self.told = False  # said once that it cannot be written
         self.write()
 
     def update(self, name: str, state: str, pl: Any, waits: list[str]) -> None:
@@ -2011,7 +2037,9 @@ class Schedule:
             with atomic_write(self.ctx.w(SCHEDULE_FILE)) as tmp:
                 tmp.write_text(json.dumps(self.doc, indent=1), encoding="utf-8")
         except OSError as e:  # the schedule is for people and the GUI: never fail a run over it
-            log(f"schedule: cannot write work/{SCHEDULE_FILE} ({e})")
+            if not self.told:
+                log(f"schedule: cannot write work/{SCHEDULE_FILE} ({e})")
+            self.told = True
 
 
 def load_schedule(outdir: Path) -> dict:
@@ -2292,8 +2320,9 @@ def _run(
             ctx.failed = ctx.failed or ex.failed or (running[0] if running else None)
             done_now = {k for k, r in load_state(ctx)["stages"].items() if r.get("status") == "done"}
             for n in [r for r in running if r not in done_now]:  # never leave "running" behind
-                mark(ctx, n, "failed", key=None, error="interrupted" if isinstance(e, KeyboardInterrupt) else str(e)[:2000],
-                     kind="interrupted" if isinstance(e, KeyboardInterrupt) else "internal")  # fmt: skip
+                with contextlib.suppress(OSError):  # a full disk cannot take this either: the next run starts it again
+                    mark(ctx, n, "failed", key=None, error="interrupted" if isinstance(e, KeyboardInterrupt) else str(e)[:2000],
+                         kind="interrupted" if isinstance(e, KeyboardInterrupt) else "internal")  # fmt: skip
         ctx.events.abort(e)
         ctx.failed = ctx.events.really_failed(ctx.failed)  # not the step that only waited for a person
         raise

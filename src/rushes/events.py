@@ -37,7 +37,7 @@ from typing import Any, Callable, Iterable, Iterator, TextIO
 
 import jsonschema
 
-from .contract import ERROR_KINDS, RushesError
+from .contract import ERROR_KINDS, RushesError, disk_error
 from .util import log
 
 SCHEMA_ID = "rushes.event/1"
@@ -316,6 +316,9 @@ class Events:
                     self._work = None
                 else:
                     self.sinks.remove(s)
+                if s not in (sys.stdout, sys.stderr):
+                    with contextlib.suppress(OSError, ValueError):
+                        s.close()  # else Python tries once more at the end, and prints a trace
 
     def emit(self, type_: str, stage: str | None, **fields: Any) -> dict | None:
         with self._lock:
@@ -562,6 +565,7 @@ class Events:
 
     def abort(self, exc: BaseException) -> None:
         """An exception left the runner while stages were open: give every open stage its ``error`` event."""
+        exc = disk_error(exc) or exc
         if isinstance(exc, RushesError):
             kind, message, fix = exc.envelope_kind, exc.message, exc.fix
         elif isinstance(exc, KeyboardInterrupt):
