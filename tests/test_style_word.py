@@ -126,7 +126,7 @@ def test_every_text_of_this_repository_says_style():
 WAITS = {"ui/src/a.svelte": "<p>Open your profiles</p>"}
 
 
-def test_a_text_that_waits_for_another_branch_fails_the_check_until_merging_is_over(repo, capsys, monkeypatch):
+def test_a_text_that_waits_for_another_branch_fails_the_check_until_merging_is_over(repo, tmp_path, capsys, monkeypatch):
     monkeypatch.setattr(W, "WAITING", [("ui/src/a.svelte", "Open your profiles")])
     monkeypatch.delenv("STYLE_WORD_MERGING", raising=False)
     assert repo(WAITS) == repo(WAITS, "--fix") == (1, WAITS)
@@ -136,8 +136,10 @@ def test_a_text_that_waits_for_another_branch_fails_the_check_until_merging_is_o
     assert repo(WAITS) == repo(WAITS, "--fix") == (0, WAITS)
     assert "ui/src/a.svelte:1: [WAITING]" in capsys.readouterr().out
     assert repo(WAITS | {"docs/a.md": "Your profile."})[0] == 1  # the switch is for those texts alone
-    monkeypatch.setenv("STYLE_WORD_MERGING", "0")
-    assert repo(WAITS)[0] == 1
+    (tmp_path / "docs/a.md").unlink()
+    for value in ("0", "", "no"):
+        monkeypatch.setenv("STYLE_WORD_MERGING", value)
+        assert repo(WAITS) == (1, WAITS), value
 
 
 def test_a_list_of_waiting_texts_that_are_gone_fails_too(repo, capsys, monkeypatch):
@@ -208,6 +210,18 @@ UNSURE = [
     ("docs/a.md", "`rushes run take && aws s3 cp x y --profile work`"),
     ("docs/a.md", "`cargo build -p rushes --profile dist`, `cargo run -p rushes run --profile dist`"),
     ("docs/a.md", "`docker compose --profile gpu up`"),
+    (
+        "docs/a.md",
+        "`rushes run take && mytool x --profile y`, `rushes run take&&mytool --profile y`, `rushes run take;mytool --profile y`",
+    ),
+    ("docs/a.md", "`rushes run take || mytool --profile y`, `rushes run take | mytool --profile y`"),
+    ("docs/a.md", "`rushes worker start -- mytool --profile x`, `sudo -u rushes run --profile x`"),
+    ("docs/a.md", "The microphone's profile is measured."),
+    ("docs/a.md", "Record a noise print. This profile is then removed."),
+    ("docs/a.md", "Open GitHub and edit your profile."),
+    ("docs/a.md", "- One\n\n      print('your profile')\n"),
+    ("docs/a.md", "1. One\n\n   Text.\n\n       the profile\n"),
+    ("docs/reference/serve-api.yaml", "x:\n  description: Sends the profile and take.\n"),
     ("docs/a.md", "After rushes run, use cargo with --profile dist."),
     ("docs/a.md", "The option `--profile`, also as --profile-path."),
     ("docs/a.md", "`aws x --profile <profile>`"),
@@ -231,13 +245,144 @@ UNSURE = [
     ("ui/src/a.ts", "const OLD = 'your profile';\nif (x.why === OLD) go();"),
     ("ui/src/a.ts", "const OLD = 'your profile';\nif (why.includes(OLD)) go();"),
     ("desktop/a.rs", 'const OLD: &str = "your profile";\nif why.contains(OLD) {}'),
+    ("ui/src/a.ts", "const M = new Set(['your profile']);\nif (M.has(w)) go();"),
+    ("ui/src/a.ts", "if (['your profile', 'x'].includes(w)) go();"),
+    ("src/a.py", 'if x.why in {"the profile"}:\n    pass'),
+    ("src/a.py", 'q = ("update t " "set why = \'the profile\' where id = 1")'),
     ("src/a.py", 'x = {"Profile": 1}'),
+    ("ui/src/a.svelte", "<p>Any profile you made can become a style.</p>"),
+    ("docs/a.md", "A profile is a style."),
+    ("docs/a.md", "The probe ffprobe shows the profile, GOP and B-frames."),
+    ("docs/a.md", "OBS keeps its settings in a profile."),
+    ("scripts/a.sh", '[ "$log" = "the profile" ]'),
+    ("scripts/a.sh", 'case "$error" in *"the profile"*) x;; esac'),
+    ("scripts/a.sh", 'python3 - <<E\nif "the profile" in x: pass\nE'),
+    ("ui/src/a.svelte", "<script>\nconst label = 'Your profile';\nif (x.label === label) go();\n</script>"),
+    ("ui/src/a.ts", "x.title = 'Your profile';\nif (y.title === x.title) go();"),
+    ("ui/src/a.svelte", "<pre>the profile</pre>"),
+    ("ui/src/a.svelte", "<code>the profile</code>"),
+    ("docs/a.md", "<code>the profile</code>"),
+    ("src/a.py", 'raise E("x of your"\n  " profile")'),
+    ("src/a.py", 'say("your " "profile")'),
+    ("ui/src/a.svelte", "<b>{'profile' + s}</b>"),
+    ("src/a.py", 'if x in ["a (b)", "your profile"]:\n    pass'),
+    ("src/a.py", 'if why in (\n    "a",\n    "your profile",\n):\n    pass'),
+    ("src/a.py", 'if x == \\\n    "Your profile":\n    pass'),
+    ("src/a.py", 'match x:\n    case "a" | "your profile":\n        pass'),
+    ("src/a.py", 'if ("the profile") in x:\n    pass'),
+    ("src/a.py", 'fnmatch(x, "your profile*")'),
+    ("src/a.py", 're.compile("a" r"the profile")'),
+    ("src/a.py", 'x.get("The profile")'),
+    ("src/a.py", 'y = {"the profile is gone": 1}.get(why)'),
+    ("src/a.py", 'def f():\n    return "your profile"'),
+    ("src/a.py", 'db.execute("SELECT x "\n  "AND the profile")'),
+    ("src/a.py", 'say("```\\nthe profile\\n```")'),
+    ("ui/src/a.ts", "if (x === `your profile`) go();"),
+    ("ui/src/a.ts", "switch (x) { case `your profile`: go(); }"),
+    ("ui/src/a.ts", "localStorage.getItem('Your profile')"),
+    ("ui/src/a.ts", "type K = 'Profile' | 'Take';"),
+    ("ui/src/a.svelte", "{#if why === `your profile`}x{/if}"),
+    ("ui/src/a.svelte", '<option value="Profile">x</option>'),
+    ("desktop/a.rs", 'match x { "your profile" => 1, "a" | "Profile" => 2, _ => 3 }'),
+    ("desktop/a.rs", 'if x.eq("your profile") {}'),
+    ("scripts/a.sh", 'log=$(error "the profile")'),
+    ("docs/a.md", "`rushes tools run hyperfine --profile work`"),
+    ("docs/a.md", "`rushes run mvn package --profile work`"),
+    ("docs/a.md", "`rushes deps install bun run --profile x`"),
+    ("docs/a.md", '`rushes run x --render-cmd "mvn --profile dist"`'),
+    ("docs/a.md", "rushes run take # mvn --profile dist"),
+    ("docs/a.md", '`sh -c "rushes run x" --profile y`'),
+    ("docs/a.md", "1) ```\n   the profile\n   ```\n"),
+    ("docs/a.md", "a. ~~~\n   the profile\n   ~~~\n"),
+    ("docs/a.md", "Some `code\nof the profile` here, ``the profile`` there."),
+    ("docs/a.md", "<script>\nconst x = 'the profile';\n</script>"),
+    ("docs/a.md", "Profile your code first. Tools that profile."),
+    ("docs/a.md", "Firefox keeps this in your profile."),
+    ("docs/a.md", "The AWS CLI reads the profile from its folder."),
+    ("docs/a.md", "The encoder's profile is Main 10."),
+    ("docs/a.md", "| Field | Type |\n|---|---|\n| Profile | string |\n"),
+    ("docs/a.json", '{"enum": ["Your profile"], "const": "The profile"}'),
+    ("docs/a.yaml", "enum:\n  - your profile\n"),
+    ("docs/a.toml", 'match = "your profile"'),
     ("src/a.py", 'x = row["Profile"]'),
     ("src/a.py", 'ENDING = ".rushes-profile.toml"'),
     ("src/a.py", 'x = f"{slug}.rushes-profile.toml"'),
     ("scripts/a.sh", 'grep "your profile" log'),
     ("scripts/a.sh", '[ "$why" = "your profile" ]'),
 ]
+
+
+TOLD = [
+    ("src/a.py", 'raise RushesError("usage", f"{name} is no profile", fix="first " + "choose your profile")'),
+    (
+        "src/a.py",
+        'raise E(\n    "usage",\n    f"your profile {n}" if n else "your profile",\n    fix=(\n        "a"\n        "Open your profile."\n    ),\n)',
+    ),
+    ("src/a.py", 'p.add_argument("--x", help="your profile")'),
+    ("src/a.py", 'd = {"id": 1, "message": f"your profile {x}"}'),
+    ("src/a.py", 'lines += [f"the profile {x}"]'),
+    ("ui/src/a.ts", "const a = { id: 'x', title: 'Your profile', hint: n ? 'a' : `Your profile` };"),
+    (
+        "ui/src/a.svelte",
+        "<p>Your profile</p><b title=\"Your profile\">{own ? 'Your profile' : 'x'}</b><X label={'Your profile'} />",
+    ),
+    ("desktop/a.rs", 'println!("your profile {}", x);'),
+    ("scripts/a.sh", 'echo "Your profile"'),
+    ("docs/a.json", '{"description": "Your profile."}'),
+    ("docs/a.yaml", "description: Your profile.\ntext: |\n  One.\n  Your profile.\n"),
+    ("docs/a.toml", 'about = "Your profile."  # the profile of this show'),
+]
+
+
+@pytest.mark.parametrize(("name", "text"), TOLD)
+def test_fix_changes_what_a_program_tells_a_person(repo, name, text):
+    code, after = repo({name: text}, "--fix")
+    assert code == 0 and "profile" not in after[name].lower(), after
+
+
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        ("ui/src/a.svelte", "<p>x</p><!-- the profile"),
+        ("ui/src/a.svelte", '<p title="your profile'),
+        ("ui/src/a.html", "<p title=it's>the profile</p>"),
+        ("ui/src/a.svelte", '<p title="{a">your profile</p>'),
+        ("ui/src/a.svelte", "<script>/* x</script>the profile"),
+        ("ui/src/a.svelte", "{/if the profile"),
+        ("ui/src/a.ts", "/* the profile"),
+        ("ui/src/a.ts", "if (x) /a/*b/.test(y); say('the profile')"),
+        ("docs/a.md", "the profile " * 1500),
+        ("ui/src/b.ts", "const a='the profile';\n" * 600),
+        ("src/a.py", 'x = "the profile' + "\\\\" * 1500),
+        ("ui/src/c.ts", "`${" * 1500 + "the profile"),
+    ],
+)
+def test_no_file_stops_the_script(repo, name, text):
+    """Broken or long files, too: in a program of its own, because a reader that hangs would hang these tests."""
+    root = W.ROOT
+    (root / name).parent.mkdir(parents=True)
+    (root / name).write_text(text, encoding="utf-8")
+    run = f"import sys, pathlib; sys.path.insert(0, {str(ROOT / 'scripts')!r}); import style_word as W; W.ROOT = pathlib.Path({str(root)!r}); W.WAITING = []; sys.argv = ['x', '--fix']; W.main()"
+    r = subprocess.run([sys.executable, "-c", run], capture_output=True, text=True, timeout=20, cwd=root)
+    assert r.returncode == 0 and " left" in r.stdout, r.stderr[-900:]
+
+
+def test_a_long_paragraph_is_read_whole_each_time(repo):
+    """Backticks before the word are counted from the start of the paragraph: a second run finds the same pairs."""
+    text = {"docs/a.md": "Your profile, `a`. " * 150 + "`b` for another profile's run."}
+    code, once = repo(text, "--fix")
+    assert code == 0 and repo(once, "--fix") == (0, once)
+
+
+def test_a_pattern_another_program_looks_for_counts_too(repo):
+    text = {"src/a.py": 'raise E(f"no profile called {x}")', "src/b.py": 're.search(r"no profile called (\\w+)", why)'}
+    assert repo(text, "--fix") == (1, text)
+
+
+def test_a_text_another_program_looks_for_is_listed(repo, capsys):
+    text = {"src/a.py": 'raise E("the profile is gone")', "ui/src/b.ts": "if (e.message === 'the profile is gone') go();"}
+    assert repo(text, "--fix") == (1, text)
+    assert "src/a.py:1: [another place looks" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(("name", "text"), UNSURE)
@@ -263,6 +408,7 @@ def test_a_constant_that_another_file_compares_is_listed(repo, capsys):
         ("The files of `<take>/_rushes/<profile>/out`.", "The files of `<take>/_rushes/<style>/out`."),
         ("Your own profiles, this take's profile, the\nbuilt-in `vlog` profile.", "Your own styles, this take's style, the\nbuilt-in `vlog` style."),
         ("## Profiles\n\nProfiles are files. A list of profiles.", '<a id="profiles"></a>\n\n## Styles\n\nStyles are files. A list of styles.'),
+        ("- One\n\n  Your profile.\n\n  - Two\n\n    Your profile.\n\nThe profile.", "- One\n\n  Your style.\n\n  - Two\n\n    Your style.\n\nThe style."),
         ("- **Profile**: one file, a per-profile limit", "- **Style**: one file, a per-style limit"),
         ("Send `x.rushes-profile.toml`.", "Send `x.rushes-style.toml`."),
     ],
@@ -291,12 +437,12 @@ def test_a_second_run_changes_nothing(repo, capsys):
     ("name", "old", "new"),
     [
         ("src/a.py", 'print("profile" if n == 1 else "profiles")', 'print("style" if n == 1 else "styles")'),
-        ("src/a.py", """x = f"{{'message': 'your profile'}}\"""", """x = f"{{'message': 'your style'}}\""""),
+        ("src/a.py", """say(f"{{'message': 'your profile'}}\")""", """say(f"{{'message': 'your style'}}\")"""),
         ("src/a.py", 'raise E("no such profile")  # noqa: X', 'raise E("no such style")  # noqa: X'),
         (
             "src/a.py",
-            """x = f"é {'your profile' if a else b} for the profile\"""",
-            """x = f"é {'your style' if a else b} for the style\"""",
+            """say(f"é {'your profile' if a else b} for the profile\")""",
+            """say(f"é {'your style' if a else b} for the style\")""",
         ),
         ("ui/src/a.svelte", "{n === 1 ? 'profile' : 'profiles'}", "{n === 1 ? 'style' : 'styles'}"),
         ("src/a.py", 'd = {"profile": "profiles"}', 'd = {"profile": "profiles"}'),
@@ -331,9 +477,9 @@ def test_fix_leaves_what_a_program_looks_for(repo, name, text):
 
 
 def test_a_comparison_waits_for_a_person(repo, capsys):
-    text = {"src/a.py": 'if "your profile" in why:\n    say("your profile")\n'}
+    text = {"src/a.py": 'if "your profile" in why:\n    say("the profile")\n    say("Open your profile.")\n'}
     code, after = repo(text, "--fix")
-    assert code == 1 and after["src/a.py"] == 'if "your profile" in why:\n    say("your style")\n'
+    assert code == 1 and after["src/a.py"] == text["src/a.py"].replace("the profile", "the style")
     assert "comparison" in capsys.readouterr().out
 
 
@@ -360,10 +506,26 @@ def test_the_short_lists_are_reviewed():
 def test_the_first_lines_say_how_to_use_it_after_a_merge():
     said = (W.__doc__ or "").split("from __future__")[0]
     assert "after a merge" in said[:900].lower() and f"{W.MERGING}=1" in said and "check FAILS" in said
-    commands = re.findall(r"rushes ((?:style schema|contract)[^>\n]*?) +> (\S+)", said)
-    assert len(commands) == 3
-    for _command, file in commands:
-        assert (ROOT / file).is_file() and W.GENERATED.fullmatch(file), file
+    commands = [
+        "uv run rushes style schema > src/rushes/data/schema/profile.schema.json",
+        "uv run rushes style schema --markdown > docs/profile-reference.md",
+        "RUSHES_HUB_URL=none uv run rushes contract --markdown > docs/reference/cli.md",
+        "uv run rushes deps docs ",
+    ]  # other tests hold these very files against what the commands give
+    for command in commands:
+        assert command in said, command
+        file = command.partition("> ")[2]
+        assert not file or (ROOT / file).is_file() and W.GENERATED.fullmatch(file), file
+
+
+def test_scripts_at_the_top_and_of_ci_are_read():
+    for name in ("install.sh", "scripts/a.sh", ".github/scripts/a.sh", "desktop/scripts/a.ps1", "site/install.sh"):
+        assert W.READ.fullmatch(name), name
+
+
+def test_a_link_that_is_kept_is_not_kept_twice(repo):
+    text = {"docs/a.md": '<a id="your-profile"></a>\n\n## Your profile\n'}
+    assert repo(text, "--fix") == (0, {"docs/a.md": '<a id="your-profile"></a>\n\n## Your style\n'})
 
 
 def test_old_links_to_headings_still_lead_there():
@@ -564,6 +726,7 @@ def test_no_command_takes_the_whole_name_of_an_option_for_another():
     for name in ("--style", "--profile", "--prof", "--sty"):
         with pytest.raises((SystemExit, RushesError)):
             p.parse_args(["style", "show", "vlog", name, "x"])
+    assert p.parse_args(["serve", "--profile", "x"]).profile_path == ["x"]  # as main reads it
     # as before there was `rushes style`: the old command read it as short for --profile-path
     assert p.parse_args(["profile", "show", "vlog", "--profile", "x"]).profile_path == ["x"]
     assert p.parse_args(["style", "show", "vlog", "--style-p", "x"]).profile_path == ["x"]
@@ -625,6 +788,18 @@ def test_no_export_leaves_a_file_with_old_settings_beside_a_new_lock(mine, capsy
         code, env = call(capsys, "style", "import", str(f), "--dir", str(mine / f"got{i}"))
         assert code == 0 and env["data"]["lock"], env
         assert profiles.load(env["data"]["file"]).get("cut.max_pause") == 0.7
+
+
+def test_an_older_export_under_a_plain_name_is_named(mine, capsys):
+    """my-show.toml can be a style of the person's own, so it is not replaced; but its lock is gone, and that is said."""
+    assert call(capsys, "style", "export", "my-show", "-o", "my-show.toml")[0] == 0
+    plain = (mine / "my-show.toml").read_bytes()
+    (mine / "profiles/my-show.toml").write_text('extends = "talking-head"\n[cut]\nmax_pause = 0.7\n', encoding="utf-8")
+    code, env = call(capsys, "style", "export", "my-show", "--profile-path", "profiles", "--yes")
+    assert code == 0 and (mine / "my-show.toml").read_bytes() == plain
+    assert any("my-show.toml" in w and "old settings" in w for w in env["warnings"]), env
+    code, env = call(capsys, "style", "export", "my-show", "--yes")
+    assert code == 0 and len(env["warnings"]) == 1, env  # still so
 
 
 def test_a_link_to_the_exported_file_stays_a_link(mine, capsys):

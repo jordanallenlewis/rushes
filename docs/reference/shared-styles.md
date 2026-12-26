@@ -19,7 +19,7 @@ rushes style import my-show.rushes-style.toml     # checks both files, then writ
 | Flag | Command | What it does |
 |---|---|---|
 | `-o FILE` | export | The file to write. The lock goes beside it |
-| `--yes` | export, import | Replace files that exist. Export then also renews a file of the same name with the other ending, because both share one lock. Import keeps the old style in its [history](../profiles.md#history-export-and-import) |
+| `--yes` | export, import | Replace files that exist. Export then also renews a file of the same name with the other ending, because both share one lock, and warns when a plain `<name>.toml` export beside it no longer fits the lock. Import keeps the old style in its [history](../profiles.md#history-export-and-import) |
 | `--lock FILE` | import | The lock, when it is not beside the file under its usual name |
 | `--keep made` | import | Write out every setting as it was made, the ones the author left alone in a table of their own (`[share.made]`). Later versions of Rushes do not change the look (default). What you write above that table wins |
 | `--keep today` | import | Settings the file does not name follow the installed Rushes, now and after each update |

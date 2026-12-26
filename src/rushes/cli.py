@@ -904,7 +904,7 @@ def _profile_export(args: argparse.Namespace, prof) -> int:  # noqa: ANN001 - ru
         return f.exists() and not (f.is_file() and f.read_bytes() == text)
 
     # files with the other ending belong to the same lock: with a new lock they would hold old settings nobody can import
-    twins = [f for f in (out.with_name(name + ending) for ending in P.SHARED_SUFFIXES) if f != out]
+    twins = [f for f in (out.with_name(name + ending) for ending in P.SHARED_SUFFIXES) if f != out and not f.is_dir()]
     there = [out] if out.exists() else []
     there += [f for f in (lock, *twins) if differs(f, texts.get(f, texts[out]))]
     if there and not args.yes:
@@ -921,6 +921,17 @@ def _profile_export(args: argparse.Namespace, prof) -> int:  # noqa: ANN001 - ru
     for f in also:
         with atomic_write(f) as tmp:
             Path(tmp).write_bytes(texts[out])
+    # a plain .toml can be a style of the person's own: it is not replaced, but that its lock is gone is said
+    plain, warnings = out.with_name(f"{name}.toml"), []
+    if plain != out and plain.is_file():
+        try:
+            of = P._read(plain).get("share")
+        except P.ProfileError:
+            of = None
+        if isinstance(of, dict) and share.MADE not in of and of.get("values_sha256", "") != made.shared.share["values_sha256"]:
+            warnings = [
+                f"{plain} is not this export: it keeps old settings, and {lock.name} no longer fits it (export it again with -o)"
+            ]
     d = {
         "path": str(out.resolve()),
         "profile": prof.name,
@@ -931,14 +942,15 @@ def _profile_export(args: argparse.Namespace, prof) -> int:  # noqa: ANN001 - ru
     }
     lines = [f"exported {prof.name} to {out}", f"its lock is {lock}: send both", f"needs Rushes {share.NEEDS} or newer"]
     lines += [f"replaced {f} too: it belongs to the same lock" for f in also]
+    lines += warnings
     if out.name.endswith(P.SHARED_SUFFIX):
         old = "rushes profile"  # style_word: the old name, the only one a beta knows
-        lines += [f"Rushes 0.4.0b2 and older do not know this ending: for them use {old} export, and there {old} import"]
+        lines += [f"the betas up to 0.4.0b2 do not know this ending: for them use {old} export, and there {old} import"]
     words = name.replace("-", " ").replace("_", " ").replace(".", " ")
     if (share.text_problem(words, share.local_names()) or ("",))[0] == "name":
         lines += [f"{out.name} holds the name of this computer or of its user: rename both files if that is private"]
     lines += ["not in the file:"] if made.left_out else []
-    _out(args, d, "\n".join([*lines, *(f"  {x.key}: {x.why}" for x in made.left_out)]))
+    _out(args, d, "\n".join([*lines, *(f"  {x.key}: {x.why}" for x in made.left_out)]), warnings=warnings)
     return 0
 
 
@@ -2998,8 +3010,7 @@ class _Parser(argparse.ArgumentParser):
         """A shortened option means what it meant before there was ``--style``: ``--s`` for ``--set``, for example."""
         found = super()._get_option_tuples(option_string)  # type: ignore[misc]
         typed = option_string.partition("=")[0]
-        # where there is no such option it is wrong, never short for --style-path
-        if self.prog != "rushes profile":  # style_word: the old name
+        if self.prog.startswith("rushes style "):  # new commands: a style where none is taken is wrong, never short for a path
             missing = [n for n in ("--style", "--profile") if n.startswith(typed) and n not in self._option_string_actions]
             found = [x for x in found if not (missing and x[0].dest == "profile_path")]
         old = [x for x in found if not (x[0].dest in ("profile", "profile_path") and x[1].startswith("--style"))]
