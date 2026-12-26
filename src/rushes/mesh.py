@@ -593,7 +593,6 @@ class Keeper:
                 self.files.forget(link=w["link"], tell=False)
             except workers.PairError:  # off, asleep, or an older Rushes now
                 self._missed(w["link"])
-                self.files.reached(w["id"], True)  # it is not kept out, it is not there; it tries again when it is back
             else:
                 self.said[w["link"]] = (state, time.monotonic())
                 self.after.pop(w["link"], None)

@@ -181,7 +181,7 @@ export interface Part { id: string; name: string;
   finish?: boolean; }
 /** `state`: waiting (for the owner), downloading, paused (a full disk: `need` bytes more; it goes on by itself), done, failed
  * or declined. */
-export interface Preparation { state: string; message?: string; done: number; total: number; need?: number; }
+export interface Preparation { state: string; message?: string; done: number; total: number; need?: number; ids?: string[]; }
 export interface Readiness {
   message?: string; can_update?: boolean; step?: string; job?: Preparation; parts?: Part[];
   /** Whether it is ready to help, and with what, in one or two sentences. */

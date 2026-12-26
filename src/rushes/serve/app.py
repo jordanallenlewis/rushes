@@ -2560,7 +2560,7 @@ def build_app(cfg: Config) -> Starlette:
                 if "on" not in shared:
                     start_sharing(allow)
                 elif allow:
-                    shared["firewall"] = (firewall.allow(shared["host"], cfg.share_port), time.monotonic())
+                    shared["firewall"] = (firewall.allow(shared["host"], cfg.share_port, sharing=True), time.monotonic())
             else:
                 shared.pop("waiting", None)
                 if s := shared.pop("on", None):

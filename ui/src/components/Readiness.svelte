@@ -22,6 +22,9 @@
   const withFilters = $derived(parts.filter(p => p.download && report?.tasks?.some(t => t.missing.includes(FILTERS) && t.missing.includes(p.id))));
   const downloads = $derived(parts.filter(p => p.download && p.id !== FILTERS));
   const selected = $derived(downloads.filter(p => !skipped.includes(p.id)));
+  const retry = $derived(job?.state === 'failed' ? job.ids ?? [] : []);
+  const retryFilters = $derived(retry.includes(FILTERS));
+  const retryModels = $derived(retry.length > 0 && retry.length === selected.length && selected.every(p => retry.includes(p.id)));
   const nvidia = $derived(here && chrome === 'native' ? parts.find(p => p.id === 'nvidia-cuda-libraries') : undefined);
   /** What somebody can finish on that computer, and no button here does. */
   const finish = $derived(parts.filter(p => !p.download && p.finish && p !== nvidia));
@@ -30,11 +33,15 @@
     if (!n) return 'size varies';
     return n >= 1e9 ? (n / 1e9).toFixed(1) + ' GB' : (n / 1e6).toFixed(1) + ' MB';
   }
+  function show(next: Readiness) {
+    report = next;
+    if (job?.state === 'failed') skipped = downloads.filter(p => !retry.includes(p.id)).map(p => p.id);
+  }
   async function change(body: { stop: true } | { remove: string }) {
     busy = true;
     problem = '';
     try {
-      report = await app.client.changeParts(body);
+      show(await app.client.changeParts(body));
       asking = false;
     } catch (e) {
       problem = e instanceof Error ? e.message : 'That did not work. Try again.';
@@ -45,7 +52,7 @@
     busy = true;
     problem = '';
     try {
-      report = await app.client.readiness(id, install);
+      show(await app.client.readiness(id, install));
     } catch (e) {
       problem = e instanceof Error ? e.message : 'Could not reach this computer. Try again.';
     } finally { busy = false; }
@@ -88,6 +95,9 @@
     <button class="btn sm" disabled={busy} onclick={() => change({ stop: true })}>Stop</button>
   {/if}
   {#if report && !report.message && !active}
+    {#if job?.state === 'failed' && !retry.length && downloads.length}
+      <p>Rushes could not tell what to retry, so please choose the parts again.</p>
+    {/if}
     {#if nvidia}
       <section class="extra">
         <p class="what"><b>NVIDIA support</b> Runs the models on this computer's graphics card. The files come from NVIDIA, under <a href={EULA} target="_blank" rel="noreferrer">NVIDIA's own licence</a>.</p>
@@ -95,9 +105,10 @@
       </section>
     {/if}
     {#if filters}
+      {@const batch = retryFilters ? parts.filter(p => retry.includes(p.id)) : withFilters}
       <section class="extra" data-testid="graphics-filters">
         <p class="what"><b>Graphics filters</b> Smooth skin and blur the background on this computer's graphics card instead of its processor, also for paired devices. PyTorch, {filters.licence}. {#if filters.licence.includes('NVIDIA')}<a href={EULA} target="_blank" rel="noreferrer">NVIDIA licence</a>{/if}</p>
-        <button class="btn" disabled={busy} onclick={() => refresh(withFilters.map(p => p.id))}>Add graphics filters ({size(withFilters.reduce((n, p) => n + (p.size ?? 0), 0))})</button>
+        <button class="btn" disabled={busy} onclick={() => refresh(retryFilters ? retry : batch.map(p => p.id))}>{retryFilters ? 'Try again' : 'Add graphics filters'} ({size(batch.reduce((n, p) => n + (p.size ?? 0), 0))})</button>
       </section>
     {/if}
     {#each report.added ?? [] as a (a.id)}
@@ -114,7 +125,7 @@
         <span>{p.does ?? p.name}<small>{p.does ? `${p.name} · ` : ''}{size(p.size)} · {p.licence}</small></span></label>
     {/each}
     {#if downloads.length}
-      <button class="btn primary" disabled={busy || !selected.length} onclick={() => refresh(selected.map(p => p.id))}>{job?.state === 'failed' ? 'Try again' : "Download what's missing"} ({total ? size(total) : '0 MB'})</button>
+      <button class="btn primary" disabled={busy || !selected.length} onclick={() => refresh(retryModels ? retry : selected.map(p => p.id))}>{retryModels ? 'Try again' : "Download what's missing"} ({total ? size(total) : '0 MB'})</button>
     {/if}
     <details>
       <summary>Details</summary>

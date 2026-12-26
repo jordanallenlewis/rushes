@@ -47,6 +47,7 @@ def test_a_new_windows_computer_is_asked_before_anything_listens():
     assert a.state == "ask" and a.stops and not a.remove
     said = " ".join(a.steps)
     assert "Press Continue" in said and "Choose Yes" in said and "Windows PowerShell" in said and "taskbar" in said
+    assert "only an administrator may change the firewall" in said
 
 
 def test_the_narrow_rule_lets_the_network_in():
@@ -241,6 +242,29 @@ def test_the_permission_of_linux_can_be_taken_back(monkeypatch, tmp_path):
     assert fw.linux(HOST, PORT).undo == ""
 
 
+def test_a_missed_check_keeps_the_last_answer(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+
+    from rushes import mesh, workers
+
+    files = mesh.Files.at(tmp_path)
+    with files.change() as rows:
+        rows.grants.append(dict(id="one", link="pair"))
+        rows.access.append(dict(id="two", link="pair", url="https://192.0.2.1", name="Desk", pin="p", token="t"))
+    monkeypatch.setattr(mesh.Files, "listening", lambda self: (HOST, PORT))
+    keeper = mesh.Keeper(files)
+    news = []
+    keeper.on_reach = lambda name, ok: news.append(ok)
+
+    answers = [{"reached": False}, workers.NoAnswer("offline"), workers.PairError("no reply"), {}, {"reached": True}]
+    monkeypatch.setattr(mesh, "hello", Mock(side_effect=answers))
+    for expected in (["Desk"], ["Desk"], ["Desk"], ["Desk"], []):
+        keeper.nudge()
+        keeper.tick()
+        assert files.kept_out() == expected
+    assert news == [False, True]
+
+
 def test_the_terminal_says_when_a_device_is_kept_out(monkeypatch, capsys):
     monkeypatch.setattr(fw, "check", lambda host, port: fw.Answer("check", "ufw is on.", ("Run this:",), "sudo ufw allow x"))
     worker._say_reach("tower", False, HOST, PORT)
@@ -276,7 +300,7 @@ def test_the_other_computer_says_where_to_look(monkeypatch):
 
 
 def test_the_studio_shares_only_after_the_permission(request, monkeypatch, tmp_path):
-    for module in ("starlette", "httpx", "cryptography", "spake2"):
+    for module in ("starlette", "httpx", "cryptography"):
         pytest.importorskip(module)
     from .test_serve_api import AUTH, make_client
 
@@ -297,8 +321,10 @@ def test_the_studio_shares_only_after_the_permission(request, monkeypatch, tmp_p
             stop=lambda: None,
         )
 
+    monkeypatch.setattr(worker.lan, "require_pairing", lambda: None)
     monkeypatch.setattr(worker.Sharing, "start", start)
     client = make_client(tmp_path, share_host=HOST)
+    assert not client.get("/api/sharing", headers=AUTH).json()["data"]["on"]
     windows_pc = request.getfixturevalue("windows_pc")  # from here on: the imports above would look for real Windows parts
 
     def post(status=200, client=client, **body):  # noqa: ANN001, ANN003, ANN202
@@ -306,7 +332,7 @@ def test_the_studio_shares_only_after_the_permission(request, monkeypatch, tmp_p
         assert r.status_code == status, r.text
         return r.json()["data"]
 
-    windows_pc.answers = ["cancelled", "done", "done"]
+    windows_pc.answers = ["cancelled", "done", "cancelled", "failed", "done", "done"]
     s = post(on=True)
     assert not s["on"] and s["firewall"]["state"] == "ask" and "Rushes sharing" in s["firewall"]["scope"]
     assert not windows_pc.scripts and not started  # explained first: nothing asked, nothing listens
@@ -315,6 +341,12 @@ def test_the_studio_shares_only_after_the_permission(request, monkeypatch, tmp_p
     s = post(on=True, allow=True)
     assert s["on"] and s["firewall"]["state"] == "open" and s["firewall"]["reached"] is False
     assert len(started) == 1 and started[0]["announce"] is True
+    windows_pc.rules.clear()
+    for _ in range(2):
+        s = post(on=True, allow=True)
+        assert s["on"] and s["address"] == "https://x" and len(started) == 1
+        assert "still on" in s["firewall"]["text"] and "nothing is shared" not in s["firewall"]["text"]
+    assert post(on=True, allow=True)["firewall"]["state"] == "open"
     s = post(on=False)
     assert not s["on"] and s["firewall"]["permission"] and s["firewall"]["state"] is None
     assert post(on=False, forget=True)["firewall"]["permission"] is False

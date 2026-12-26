@@ -349,6 +349,13 @@ def test_odd_numbers_of_the_other_computer_are_refused(parts, peer, job):
     assert "job" not in readiness.check("one", parts)
 
 
+@pytest.mark.parametrize("ids", [["unknown"], [MODEL, MODEL], ["pytorch"], ["yunet"], [None], MODEL])
+def test_a_retry_only_names_parts_offered_on_that_computer(parts, peer, ids):
+    peer.return_value = _answer(state="failed", message="", done=0, total=1, ids=ids)
+    peer.return_value["parts"] = [{"id": MODEL}, {"id": "pytorch"}]
+    assert "job" not in readiness.check("one", parts)
+
+
 @pytest.mark.parametrize(
     ("theirs", "ours", "side"),
     [
@@ -474,6 +481,27 @@ def test_a_full_disk_pauses_and_goes_on(parts, upstream, monkeypatch):
     assert until(parts, "done", "failed")["state"] == "done"
     assert upstream[0] is None and upstream[-1] == f"bytes={len(CONTENT) - held}-", "it began again instead of going on"
     assert models.model_path(MODEL).read_bytes() == CONTENT and not list(models.models_dir().rglob("*.part"))
+
+
+def test_disk_fills_at_the_end_of_the_first_model(parts, monkeypatch):
+    ids = [MODEL, "mediapipe-face-landmarker"]
+    reg = models.load()
+    for mid in ids:
+        f = next(m for m in reg if m["id"] == mid)["files"][0]
+        f.update(size=len(CONTENT), sha256=hashlib.sha256(CONTENT).hexdigest())
+    monkeypatch.setattr(models, "load", lambda: reg)
+    opened = Mock(side_effect=lambda *a, **kw: io.BytesIO(CONTENT))
+    monkeypatch.setattr(models.urllib.request, "build_opener", lambda *_: SimpleNamespace(open=opened))
+    monkeypatch.setattr(readiness, "LOOK_S", 0.0)
+    monkeypatch.setattr(readiness, "available", lambda: 0 if parts.job["done"] == len(CONTENT) else 10**10)
+    parts.request(ids)
+    assert until(parts, "paused", "failed")["state"] == "paused"
+    assert models.remaining(MODEL) == 0
+    monkeypatch.setattr(readiness, "available", lambda: 10**10)
+    parts.wake.set()
+    assert until(parts, "done", "failed")["state"] == "done"
+    assert opened.call_count == 2
+    assert all(models.model_path(mid).read_bytes() == CONTENT for mid in ids)
 
 
 def test_a_disk_that_says_no_pauses_too(parts, upstream, monkeypatch):
@@ -611,12 +639,18 @@ def shared(parts):
 def test_allowed_once_is_enough_to_try_again(parts, shared, monkeypatch):
     fetch = Mock(side_effect=RushesError("stage_failed", "the line broke"))
     monkeypatch.setattr(models, "fetch", fetch)
+    lines = []
+    parts.notify = lines.append
     job = parts.request([MODEL], "one")
     assert job["state"] == "waiting" and not fetch.called
     parts.decide(job["key"], True)
     assert until(parts, "failed")["message"] == readiness.SAY["failed"]
+    assert readiness.remote_report(parts.report("one"))["job"]["ids"] == [MODEL]
+    assert "job" not in parts.report("two")
     parts.last.clear()
-    parts.request([MODEL], "one")  # the same again: no second question
+    lines.clear()
+    retry = parts.request([MODEL], "one")  # the same again: no second question
+    assert retry["key"] != job["key"] and any(f"stop {retry['key']}" in line for line in lines)
     until(parts, "failed")
     assert fetch.call_count == 2
     parts.last.clear()
@@ -812,9 +846,12 @@ def test_the_standing_permission_and_a_file_that_cannot_be_read(parts, shared, t
 
 def test_stop_holds_with_the_standing_permission_too(parts, shared, monkeypatch):
     monkeypatch.setattr(models, "fetch", Mock(side_effect=OSError(errno.ENOSPC, "full")))
+    lines = []
+    parts.notify = lines.append
     parts.allow_all(True)
     key = parts.request([MODEL], "one")["key"]
     until(parts, "paused")
+    assert any(f"stop {key}" in line and "one" in line for line in lines)
     parts.stop(key)
     until(parts, "failed")
     parts.last.clear()

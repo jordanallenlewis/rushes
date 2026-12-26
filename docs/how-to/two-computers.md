@@ -63,8 +63,10 @@ you let others use this device: **Hardware**, or **Add device**, which asks befo
 **Windows.** Nothing is shared until you allow it. Rushes explains the question, and asks Windows when you press
 **Continue**. Windows then asks if **Windows PowerShell** may make changes to this device: choose **Yes**. Rushes uses it to
 add a firewall rule named **Rushes sharing**, for the program that shares, on TCP port 8792 and UDP port 5353 (so that
-**Find devices** sees this one), from your own private network only. If you choose No, nothing changes and you can press
-**Continue** again. If someone pressed Cancel earlier when Windows asked about Python, Windows stored that as a block.
+**Find devices** sees this one), from your own private network only. If you choose No, sharing stays off on the first
+attempt. If Windows asks again while sharing is on, choosing No leaves sharing on, but the firewall can still keep
+other devices out. You can press **Continue** again. If someone pressed Cancel earlier when Windows asked about
+Python, Windows stored that as a block.
 **Continue** removes those blocks for this one program.
 
 In **Add device** you can also choose **Pair one way** instead: this device then uses the other one, but not the other way
@@ -82,7 +84,8 @@ A computer cannot test from the inside whether others reach it. Hardware says wh
 the first other device connects. The paired devices do the test: when you pair, and every two minutes while both are on,
 the other device tries to get through. If it gets no answer, for example because Windows calls the network public now,
 Hardware names that device and shows the steps, a notice says so on the other pages, and the other device says that this
-one does not answer. It goes away by itself once the device gets through. `rushes worker share` prints the same.
+one does not answer. If the next check cannot run, the warning stays until the device gets through.
+`rushes worker share` prints the same.
 
 Switching sharing off closes the ports: nothing listens, no code is open and nothing is announced. The Windows rule stays for the next time, with nothing listening behind it.
 **Remove the permission** deletes it. Uninstalling Rushes does not: remove the permission first, or delete
@@ -212,14 +215,16 @@ computer to get those files. You can close the dialog and follow progress in **H
 
 - **The disk is full:** the download pauses and says how much space to free. What has arrived is kept, and it goes on by
   itself. Edits can run meanwhile. If there is no room from the start, nothing begins and Rushes says so.
-- **The connection breaks:** choose **Try again**. It goes on where it stopped and skips finished files. The owner is not
-  asked a second time for the same parts.
+- **The connection breaks:** choose **Try again**. It keeps your choices even if you closed the pairing dialog and
+  skips finished files. The owner does not have to approve the same parts twice. If Rushes cannot tell which parts
+  you chose, it asks you to choose again.
 - **The computer is off:** the page asks again by itself, or choose **Retry**.
 
 **On the shared computer**, a notice says that a device asks. Open **Hardware** and choose **Allow** or **Not now**.
 Requests expire after five minutes. To allow it once and for all, switch on **Paired devices may add missing Rushes parts**.
 It stays on after a restart, until you switch it off or remove the last paired device. If you share in a terminal, type
-`allow`, `no` or `always` with the request number it prints, or `stop` with that number. `ask` makes it ask each time again.
+`allow`, `no` or `always` with the request number it prints. Each download prints its own `stop` command, even when it
+starts without asking. `ask` makes it ask each time again.
 After **Not now** or **Stop** the same device can ask again after ten minutes.
 
 The two computers exchange only ids, sizes and states. What is downloaded comes from Rushes' own list, chosen by id and checked

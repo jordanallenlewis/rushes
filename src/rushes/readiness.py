@@ -523,6 +523,9 @@ class Preparation:
             job = self.snapshot()
             if job.get("state") and job["pair"] == pair:
                 result["job"] = {k: job[k] for k in ("state", "message", "done", "total", "need")}
+                if job["state"] == "failed":
+                    missing = {p["id"] for p in result["parts"] if p["download"]}
+                    result["job"]["ids"] = [i for i in job["ids"] if i in missing]
         return result
 
     def snapshot(self) -> dict:
@@ -626,6 +629,8 @@ class Preparation:
         self._check()
         self.wake.clear()
         self._state("downloading")
+        if pair := self.job["pair"]:
+            self.notify(f"Downloading for {pair}. Type stop {self.job['key']} to stop this download.")
         threading.Thread(target=self._run, daemon=True).start()
 
     def stop(self, key: str) -> None:
@@ -864,6 +869,13 @@ def remote_report(result: dict) -> dict:
     report = dict(version=__version__, tasks=tasks, parts=list(parts.values()), summary=summary(tasks, list(parts.values())))
     if job := result.get("job"):
         report["job"] = remote_job(job)
+        if job["state"] == "failed" and "ids" in job:
+            ids = job["ids"]
+            if ids != []:
+                validate(ids)
+            if not all(i in parts and parts[i]["download"] for i in ids):
+                raise ValueError
+            report["job"]["ids"] = ids
     return report
 
 

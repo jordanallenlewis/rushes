@@ -633,7 +633,8 @@ paths:
       tags: [serve]
       summary: >-
         Check local or a paired computer: whether it is ready and with what (`summary`), its missing parts by what they do
-        (`does`), and the download (`job.state`: waiting, downloading, paused with `need` bytes, done, failed or declined)
+        (`does`), and the download (`job.state`: waiting, downloading, paused with `need` bytes, done, failed or declined).
+        After a failure, `job.ids` lists the requested parts still missing, in order. Older workers may omit it.
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "401": {$ref: "#/components/responses/Unauthorized"}

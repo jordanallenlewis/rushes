@@ -190,7 +190,15 @@ def _download(f: dict, dest: Path, mid: str, progress: Progress | None = None, *
     headers = {"user-agent": "rushes-models"}
     part = dest.with_name(dest.name + ".part")
     held = part.stat().st_size if resume and part.is_file() else 0
-    if held >= f["size"]:  # ended before it was checked
+    if resume:
+        # A full disk can interrupt either the last progress check or the stamp after the rename.
+        for path in (dest, part):
+            if path.is_file() and path.stat().st_size == f["size"] and _sha256(path) == f["sha256"]:
+                if path == part:
+                    os.replace(part, dest)
+                _stamp(dest).write_text(f["sha256"] + "\n", encoding="utf-8")
+                return
+    if held >= f["size"]:
         part.unlink()
         held = 0
     if held:
@@ -234,7 +242,7 @@ def _download(f: dict, dest: Path, mid: str, progress: Progress | None = None, *
                     f"{mid}: {f['name']} sha256 {h.hexdigest()} does not match the pinned {f['sha256']}; nothing stored",
                     fix="retry; if it persists upstream replaced the file, so the registry pin needs a reviewed update",
                 )
-        dest.with_name(dest.name + ".sha256").write_text(f["sha256"] + "\n", encoding="utf-8")
+        _stamp(dest).write_text(f["sha256"] + "\n", encoding="utf-8")
     except RushesError:
         raise
     except urllib.error.HTTPError as e:

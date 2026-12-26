@@ -415,7 +415,7 @@ def elevate(script: str) -> str:
             ole.CoUninitialize()
 
 
-def allow(host: str, port: int) -> Answer:
+def allow(host: str, port: int, *, sharing: bool = False) -> Answer:
     """The person chose Continue: ask the system for the permission now, and say what the firewall does after it."""
     answer = check(host, port)
     if answer.state != "ask":
@@ -426,11 +426,11 @@ def allow(host: str, port: int) -> Answer:
     after = check(host, port)
     if after.state != "ask":
         return after
-    why = (
-        "Windows did not get your permission, so nothing is shared and nothing was changed."
-        if did == "cancelled"
-        else "Windows could not add the permission, so nothing is shared."
-    )
+    why = "Windows did not get your permission" if did == "cancelled" else "Windows could not add the permission"
+    if sharing:
+        why += ", but sharing is still on."
+    else:
+        why += ", so nothing is shared and nothing was changed." if did == "cancelled" else ", so nothing is shared."
     return Answer("ask", why, ("To try again, press Continue and choose Yes when Windows asks.", *after.steps[1:]))
 
 
