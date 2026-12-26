@@ -168,7 +168,9 @@ def picture(ctx: Ctx) -> None:
             good = without_spans(whole, take_spans(track, pad=0.05))
             record = measure(path, good, track, offset, mode, strength)
             if result.get("matched"):
-                record, result = (record, plan("off")) if record.get("applied") else (None, result)
+                record, result = (
+                    (record, plan("off") | {"steps": result.get("steps") or []}) if record.get("applied") else (None, result)
+                )
         if record is not None:
             report_static(result, record)
         else:

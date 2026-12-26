@@ -1041,6 +1041,7 @@ def test_a_match_nobody_would_see_does_not_replace_the_lift_of_a_dark_take(ctx_f
     ctx = ctx_factory(**{f"picture.{k}": v for k, v in values.items()}, **{"render.width": 64, "render.height": 36})
     ctx.work.mkdir(parents=True, exist_ok=True)
     ctx.w("analysis.json").touch()
+    step = dict(setup=1, src0=0.0, src1=6.0, differs={"window": -31.5})
     lift = dict(mode="auto", strength=1.0, samples=7, applied=True, stops=1.0, gain=2.0, reason="dark")
     for lifted, want in ((lift, False), (dict(lift, applied=False, gain=1.0), True)):
         monkeypatch.setattr(stage, "measure", lambda *_, lifted=lifted: dict(lifted))
@@ -1048,11 +1049,17 @@ def test_a_match_nobody_would_see_does_not_replace_the_lift_of_a_dark_take(ctx_f
             stage,
             "plan_match",
             lambda rows, how, *_: dict(
-                matched=how != "off", slight=True, stretches=[], setups=[], steps=[], reference_reason="x"
+                matched=how != "off",
+                slight=True,
+                stretches=[],
+                setups=[],
+                steps=[step] if how != "off" else [],
+                reference_reason="x",
             ),
         )
         stage.picture(ctx)
         got = read_artifact(ctx.w("picture.json"), "picture")["exposure"]["roles"]["main"]
+        assert got["steps"] == [step], "what still differs is said either way"
         assert got["matched"] is want and got["gain"] == (1.0 if want else 2.0)
 
 
@@ -1062,3 +1069,12 @@ def test_a_small_correction_is_slight_and_a_visible_one_or_a_tint_is_not():
     assert not planned(darker(0.55))[0]["slight"] and _size((0.0, 1.0, 0, 0, 1.2, 1.05)) > SLIGHT > _size(
         (0.16, 1.05, 0, 0, 1.0, 1.05)
     )
+
+
+def test_two_shorter_parts_that_are_alike_do_not_lead_together(monkeypatch):
+    """Two darker parts of 6 s and a good one of 9 s between them."""
+    monkeypatch.setitem(LIGHT, "window", (0.5, 0.48, 0.45))
+    parts = [np.repeat(room(lambda s, e=e: seen(s, e))[None], n, axis=0) for e, n in ((0.8, 60), (1.0, 90), (0.72, 60))]
+    rgb = np.concatenate(parts)
+    rec, _ = planned(rgb, scenes=({"t": 6.0}, {"t": 15.0}))
+    assert np.array_equal(delivered(rgb, rec)[100], delivered(rgb, dict(matched=False))[100])

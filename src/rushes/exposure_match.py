@@ -461,7 +461,8 @@ def _reference(values: np.ndarray, weights: np.ndarray) -> tuple[np.ndarray, str
         reason = "less clipping than the dominant look"
     # Closer than what counts as one look above, or the middle between two looks or a moment of a fade would lead, which
     # nobody held: the one that was held for the most seconds, noise and all, and of two alike the brighter.
-    around = np.flatnonzero(np.max(abs(bins - bins[best[1]]), axis=1) <= 2)
+    # Two shorter parts that are a little alike do not add up against a longer one.
+    around = np.flatnonzero((np.max(abs(bins - bins[best[1]]), axis=1) <= 2) | (reason == "most recorded seconds"))
     levels = {int(k): np.median(values[inverse.ravel() == k][:, :4], axis=0) for k in around}
     held = {
         k: round(

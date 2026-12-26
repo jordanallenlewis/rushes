@@ -372,7 +372,7 @@ def _grab(src: str, at: float, dst: Path, exposure: str | dict = "", work_height
     cmd = ["ffmpeg", "-v", "error", "-nostdin", "-y", "-ss", f"{max(0.0, at):.3f}", "-i", src, "-frames:v", "1"]
     exposure, video = source_filter(exposure, at), video_stream(probe(src)) or {}
     # A recording that does not say which colours it uses is read as the video is, by its size.
-    unsaid = str(video.get("pix_fmt")).startswith("yuv") and video.get("color_space") in (None, "unknown")
+    unsaid = str(video.get("pix_fmt")).startswith(("yuv", "nv", "p0", "uyvy")) and video.get("color_space") in (None, "unknown")
     filters = [output_colour(video).tag()] if unsaid else []
     filters += [f"scale=out_range=tv,{NOT_FULL},setparams=range=tv,{exposure}"] if exposure else []
     if work_height > 0:
