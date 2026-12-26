@@ -1,1 +1,1 @@
-On Windows, a step that fails now says its own reason. "Access is denied" or "Invalid argument" no longer stands in its place when ffmpeg ended early, and a clip that another device finished first no longer ends the step.
+On Windows, a step that fails now says its own reason. "Access is denied" or "Invalid argument" no longer stands in its place when ffmpeg ended early. A job that another device finished is no longer reported as failed because a file was still open.

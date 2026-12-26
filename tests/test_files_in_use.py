@@ -7,8 +7,10 @@ import contextlib
 import json
 import os
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -19,6 +21,7 @@ from rushes import (
     hidden,
     history,
     hub,
+    hub_styles,
     newest,
     projects,
     settings,
@@ -101,6 +104,13 @@ def _sharing(take):
     return share_again._file(take), lambda: share_again.forget(take), said, on, share_again.Kept(False, on.networks)
 
 
+def _networks(take):
+    share_again.remember(take, "192.168.7.5")
+    said = lambda: sorted(share_again.read(take).networks)  # noqa: E731
+    new = ["10.1.2.0/24", "192.168.7.0/24"]
+    return share_again._file(take), lambda: share_again.remember(take, "10.1.2.3"), said, new[1:], new
+
+
 def _settings(take):
     settings.write({"hardware.accel": "cpu"})
     said = lambda: settings.read().get("hardware.accel")  # noqa: E731
@@ -122,7 +132,37 @@ def _signed_in(take):
     return hub._account_file(), lambda: add("two"), lambda: sorted(hub._accounts()), ["one"], ["one", "two"]
 
 
-SAVED = [_hidden, _project, _named, _storyboard, _signoff, _rejected, _reports, _sharing, _settings, _updates, _signed_in]
+def _list_seen(take):
+    def seen(name: str, number: int) -> None:
+        day = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        hub._count(SimpleNamespace(hub=name, signed_by=("k",), sequence=number, created_at=day, blocked={}, blocked_ids={}))
+
+    seen("one", 5)
+    return hub._seen_file(), lambda: seen("two", 1), lambda: sorted(hub._seen()), ["one k"], ["one k", "two k"]
+
+
+def _published(take):
+    hub_styles._share_noted("me/one", "p1", 1)
+    said = lambda: sorted(cache.read_doc(hub_styles._shares())[hub.address()])  # noqa: E731
+    return hub_styles._shares(), lambda: hub_styles._share_noted("me/two", "p2", 1), said, ["p1"], ["p1", "p2"]
+
+
+SAVED = [
+    _hidden,
+    _project,
+    _named,
+    _storyboard,
+    _signoff,
+    _rejected,
+    _reports,
+    _sharing,
+    _networks,
+    _settings,
+    _updates,
+    _signed_in,
+    _list_seen,
+    _published,
+]
 
 
 @pytest.mark.parametrize("saved", SAVED)
@@ -143,6 +183,28 @@ def test_a_file_that_stays_in_use_loses_nothing(take, saved):
     change()
     assert said() == after
     assert not [f for f in path.parent.iterdir() if f.name.endswith(".tmp")]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the stand-in lets go of the file between the read and the write")
+@pytest.mark.parametrize("saved", SAVED)
+def test_a_file_that_could_not_be_read_is_never_written_over(take, saved):
+    """The worst moment: it cannot be read, and is free again when it is written. "Empty" was then written back."""
+    path, change, said, before, after = saved(take)
+    with in_use(path, reads=True), contextlib.suppress(OSError, Exception):
+        change()
+    assert said() == before
+    change()
+    assert said() == after
+
+
+def test_a_request_taken_back_while_the_file_is_in_use_is_said(take):
+    """It was taken for a project that asks for nothing: no error, and it went on asking."""
+    run = take / "_rushes" / "a"
+    agent_rights.note_request(run, True)
+    with in_use(run / projects.PROJECT_FILE, stays=True), pytest.raises(OSError):
+        agent_rights.note_request(run, False)
+    agent_rights.note_request(run, False)
+    assert not agent_rights.asks_sign_off(run)
 
 
 def test_a_token_in_use_is_never_replaced_by_another(take):
@@ -187,18 +249,68 @@ def test_nothing_to_change_needs_no_right_to_write(take, monkeypatch):
     assert hidden.hide(take)["changed"] is False and hidden.unhide(take / "other")["changed"] is False
 
 
-def test_changes_at_the_same_time_lose_nothing(take):
-    """The studio starts a program for every click. Each reads, adds its own and writes."""
+def _hide(take: Path, who: str, i: int) -> None:
+    hidden.hide(take / f"{who}{i}")
+
+
+def _name_or_ask(take: Path, who: str, i: int) -> None:
+    run = take / "_rushes" / f"run{i}"
+    run.mkdir(exist_ok=True)
+    if who == "a":
+        projects.rename(take, run.name, "Film")
+    else:
+        (agent_rights.note_request if who == "b" else agent_rights.note_own_request)(run, True)
+
+
+def _storyboards(take: Path, who: str, i: int) -> None:
+    approve.remember(take, f"{who}{i}", "ask")
+
+
+def _signoffs(take: Path, who: str, i: int) -> None:
+    signoff.remember(take, f"{who}{i}", True)
+
+
+def _rejections(take: Path, who: str, i: int) -> None:
+    style_learn.remember_rejected("p", [{"rule": "answer", "key": f"{who}{i}", "proposed": 1}])
+
+
+def _kept(take: Path, change) -> int:  # noqa: ANN001
+    docs = {
+        _hide: lambda: hidden.hidden_set(),
+        _name_or_ask: lambda: [k for r in (take / "_rushes").glob("run*") for k in cache.read_doc(r / "project.json") if k != "schema"],
+        _storyboards: lambda: approve._modes(take),
+        _signoffs: lambda: signoff._modes(take),
+        _rejections: lambda: cache.read_doc(style_learn.rejected_path("p"))["rejected"],
+    }  # fmt: skip
+    return len(docs[change]())
+
+
+@pytest.mark.parametrize("change", [_hide, _name_or_ask, _storyboards, _signoffs, _rejections])
+def test_changes_at_the_same_time_lose_nothing(take, monkeypatch, change):
+    """The studio starts a program for every click, and a run notes its own things meanwhile. Two programs share no lock of
+    one program (``_LOCK``), so these do not either."""
+    for module in (approve, signoff):
+        monkeypatch.setattr(module, "_LOCK", contextlib.nullcontext())
+    read = cache.read_text_shared
+
+    def slow(*a, **k) -> str:  # noqa: ANN002, ANN003
+        """So that all have read before the first one writes, where nothing makes them take turns."""
+        try:
+            return read(*a, **k)
+        finally:
+            time.sleep(0.005)
+
+    monkeypatch.setattr(cache, "read_text_shared", slow)
     start = threading.Barrier(3)
 
-    def click(n: str) -> None:
+    def click(who: str) -> None:
         start.wait()
-        for i in range(12):
-            hidden.hide(take / f"{n}{i}")
+        for i in range(6):
+            change(take, who, i)
 
     with ThreadPoolExecutor(3) as pool:
         list(pool.map(click, "abc"))
-    assert len(hidden.hidden_set()) == 36
+    assert _kept(take, change) == 18
 
 
 def test_the_earlier_runs_events_are_kept_while_a_page_reads_them(tmp_path):

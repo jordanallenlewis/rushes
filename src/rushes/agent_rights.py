@@ -95,10 +95,19 @@ def asks_sign_off(run: Path) -> bool:
     return _doc(run).get(ASKS) is True
 
 
+def _known(run: Path) -> dict[str, Any]:
+    """`_doc`, for who acts on what it does not say: an OSError where it cannot be read now."""
+    from .cache import read_doc  # noqa: PLC0415
+    from .projects import PROJECT_FILE  # noqa: PLC0415
+
+    path = Path(run) / PROJECT_FILE
+    return {} if path.is_symlink() else read_doc(path)
+
+
 def _note(run: Path, key: str, on: bool) -> None:
     from .projects import changing  # noqa: PLC0415
 
-    if (_doc(run).get(key) is True) == on:
+    if (_known(run).get(key) is True) == on:
         return
     with changing(run) as doc:
         if (doc.get(key) is True) != on:
@@ -386,7 +395,7 @@ def claim(take: Path, run: Path, prof: Any) -> None:
 
 def hand_over(run: Path) -> None:
     """A person asked to decide in this project: from now on it is theirs."""
-    if not origin.guarded() and started_by_agent(run):
+    if not origin.guarded() and _known(run).get("started_by") == origin.AGENT:
         from .projects import changing  # noqa: PLC0415
 
         with changing(run) as doc:

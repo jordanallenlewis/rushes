@@ -25,10 +25,14 @@ REFUSALS = 3  # calls the stand-in refuses, where it is let go again
 
 
 @contextlib.contextmanager
-def in_use(path: Path, *, stays: bool = False, shared: bool = False) -> Iterator[None]:
-    """``path`` is in use from here on: for a moment, or (``stays``) until this ends. The path itself must exist."""
+def in_use(
+    path: Path, *, stays: bool = False, shared: bool = False, refusals: int = REFUSALS, reads: bool = False
+) -> Iterator[None]:
+    """``path`` is in use from here on: for a moment, or (``stays``) until this ends. The path itself must exist.
+    The stand-in only: ``refusals`` calls are refused, or (``reads``) every read and nothing else: the file is let go
+    between the read and the write."""
     assert path.is_file(), path
-    with _really(path, stays, shared) if sys.platform == "win32" else _stand_in(path, stays, shared):
+    with _really(path, stays, shared) if sys.platform == "win32" else _stand_in(path, stays or reads, shared, refusals, reads):
         yield
 
 
@@ -57,9 +61,10 @@ def _really(path: Path, stays: bool, shared: bool) -> Iterator[None]:
 
 
 @contextlib.contextmanager
-def _stand_in(held: Path, stays: bool, shared: bool) -> Iterator[None]:
-    held, left = Path(os.path.abspath(held)), [None if stays else REFUSALS]
+def _stand_in(held: Path, stays: bool, shared: bool, refusals: int, reads: bool) -> Iterator[None]:
+    held, left = Path(os.path.abspath(held)), [None if stays else refusals]
     real = SimpleNamespace(open=io.open, replace=os.replace, rename=os.rename, unlink=os.unlink, rmtree=shutil.rmtree)
+    low = os.open
 
     def look(*paths: object, below: bool = False) -> None:
         for p in paths:
@@ -75,21 +80,30 @@ def _stand_in(held: Path, stays: bool, shared: bool) -> Iterator[None]:
             look(file)
         return real.open(file, *a, **k)
 
-    def moved(how, src, dst, **k):  # noqa: ANN001, ANN202
+    def descriptor(file, *a, **k):  # noqa: ANN001, ANN202
         if not shared:
+            look(file)
+        return low(file, *a, **k)
+
+    def moved(how, src, dst, **k):  # noqa: ANN001, ANN202
+        if reads:
+            pass
+        elif not shared:
             look(src, dst, below=True)
+        elif Path(os.path.abspath(src)) in held.parents:  # its folder: no, however it is shared
+            look(src, below=True)
         elif how is real.replace:
             look(dst)
         return how(src, dst, **k)
 
     def removed(path, **k):  # noqa: ANN001, ANN202
-        if not shared:
+        if not shared and not reads:
             look(path)
         return real.unlink(path, **k)
 
     def tree(path, ignore_errors=False, **k):  # noqa: ANN001, ANN202
         """Everything else in the folder goes, as there: only then comes the refusal."""
-        if shared or left[0] == 0 or Path(os.path.abspath(path)) not in held.parents:
+        if shared or reads or left[0] == 0 or Path(os.path.abspath(path)) not in held.parents:
             return real.rmtree(path, ignore_errors=ignore_errors, **k)
         for at, _, names in os.walk(path):
             for n in names:
@@ -103,7 +117,9 @@ def _stand_in(held: Path, stays: bool, shared: bool) -> Iterator[None]:
             mp.setattr(module, "open", opened)
         mp.setattr(os, "replace", lambda s, d, **k: moved(real.replace, s, d, **k))
         mp.setattr(os, "rename", lambda s, d, **k: moved(real.rename, s, d, **k))
+        mp.setattr(os, "open", descriptor)
         mp.setattr(os, "unlink", removed)
+        mp.setattr(os, "remove", removed)
         mp.setattr(shutil, "rmtree", tree)
         clock = [0.0]
         for module in (cache, folders):

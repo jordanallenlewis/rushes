@@ -1,0 +1,1 @@
+On Windows, `rushes serve --runner` takes a path with backslashes, and a folder with a comma in its name opens. An agent that is installed as a batch file is not started when a sign like `&` in a folder's name would be read as a command.

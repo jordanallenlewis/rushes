@@ -296,12 +296,6 @@ def discard(path: Path) -> None:
         _sharing_retry(lambda: path.unlink(missing_ok=True), path, "cannot remove")
 
 
-def remove_shared(path: Path) -> None:
-    """Remove a file, if it is there, where the old one may not pass for a new one: a reader is waited for as `discard`
-    does, and a file that stays is an error."""
-    _sharing_retry(lambda: path.unlink(missing_ok=True), path, "cannot remove")
-
-
 def replace_shared(tmp: Path, path: Path) -> None:
     """``os.replace`` of a file or folder just written. On Windows a virus scanner opens new files at once, and a file
     another thread reads cannot be replaced: both are waited for (about 2 seconds in all)."""
@@ -311,6 +305,12 @@ def replace_shared(tmp: Path, path: Path) -> None:
 def rename_shared(src: Path, dst: Path) -> None:
     """``os.rename`` with the same wait. On Windows it refuses a taken name (FileExistsError)."""
     _sharing_retry(lambda: os.rename(src, dst), src, "cannot move")
+
+
+def remove_shared(path: Path) -> None:
+    """Remove a file, if it is there, where the old one may not pass for a new one: a reader is waited for as `discard`
+    does, and a file that stays is an error."""
+    _sharing_retry(lambda: path.unlink(missing_ok=True), path, "cannot remove")
 
 
 def decode_text(raw: bytes) -> str:

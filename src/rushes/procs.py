@@ -281,7 +281,7 @@ _SHELL_SIGNS = re.compile(r"[&|<>^%\r\n]")
 
 
 def batch_misreads(argv: list[str]) -> bool:
-    """Whether ``argv`` starts a batch file (``.cmd``, ``.bat``: what npm installs) with a sign in an argument that Windows'
+    """Whether ``argv`` starts a batch file (``.cmd``, ``.bat``) with a sign in an argument that Windows'
     command interpreter would read as its own: ``&`` in a folder's name starts another program."""
     return WINDOWS and argv[0].lower().endswith((".cmd", ".bat")) and any(_SHELL_SIGNS.search(a) for a in argv[1:])
 

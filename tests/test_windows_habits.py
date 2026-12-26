@@ -63,6 +63,15 @@ def bare_removals(tree: ast.Module) -> list[int]:
     return found
 
 
+def one_name_for_a_closed_pipe(tree: ast.Module) -> list[int]:
+    """Lines that catch only ``BrokenPipeError``: Windows calls a pipe whose reader has ended an invalid argument too."""
+    return [
+        n.lineno
+        for n in ast.walk(tree)
+        if isinstance(n, ast.ExceptHandler) and n.type is not None and ast.unparse(n.type) == "BrokenPipeError"
+    ]
+
+
 def hopeful_folders(tree: ast.Module) -> list[int]:
     """Lines that make a folder anew after a removal that may have left it there without a word."""
     found = []
@@ -85,6 +94,11 @@ def test_what_an_ended_program_wrote_is_removed_with_patience():
     assert not {name: lines for name, tree in _files() if (lines := bare_removals(tree))}, "use rushes.cache.discard"
 
 
+def test_a_pipe_whose_reader_has_ended_is_known_by_both_names():
+    found = {name: lines for name, tree in _files() if (lines := one_name_for_a_closed_pipe(tree))}
+    assert not found, "use rushes.util.pipe_ended"
+
+
 def test_a_folder_that_could_not_go_is_no_surprise():
     found = {name: lines for name, tree in _files() if (lines := hopeful_folders(tree))}
     assert not found, "use rushes.folders.remove_folder, or exist_ok where old files do no harm"
@@ -96,5 +110,7 @@ def test_the_reader_of_the_source_sees_what_it_looks_for():
         "    os.rename(a, b, src_dir_fd=1, dst_dir_fd=1)\n"
         "    try:\n        pass\n    except BaseException:\n        p.abort()\n        a.unlink(missing_ok=True)\n        raise\n"
         "    shutil.rmtree(d, ignore_errors=True)\n    d.mkdir(parents=True)\n"
+        "    try:\n        p.write(a)\n    except BrokenPipeError:\n        pass\n"
     )
     assert (moves(bad), bare_removals(bad), hopeful_folders(bad)) == ([3, 4], [11], [14])
+    assert one_name_for_a_closed_pipe(bad) == [17]

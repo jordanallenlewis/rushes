@@ -117,9 +117,9 @@ def test_a_file_in_use_is_not_called_a_missing_right(monkeypatch):
 @pytest.mark.parametrize(
     ("argv", "misread"),
     [
-        (["C:/npm/tool.cmd", "-p", "D:/Films & more"], True),
-        (["C:/npm/tool.CMD", "-p", "100%"], True),
-        (["C:/npm/tool.cmd", "-p", '{"mcpServers": {"a": ["D:/My films"]}}'], False),
+        (["C:/tools/tool.cmd", "-p", "D:/Films & more"], True),
+        (["C:/tools/tool.CMD", "-p", "100%"], True),
+        (["C:/tools/tool.cmd", "-p", '{"mcpServers": {"a": ["D:/My films"]}}'], False),
         (["C:/bin/tool.exe", "-p", "D:/Films & more"], False),
     ],
 )
@@ -135,7 +135,7 @@ def test_an_agent_is_not_started_with_such_a_folder(tmp_path, monkeypatch):
 
     agent = get_adapter("claude-code")
     monkeypatch.setattr(procs, "WINDOWS", True)
-    monkeypatch.setattr("rushes.agent.headless.shutil.which", lambda _n: "C:/npm/claude.cmd")
+    monkeypatch.setattr("rushes.agent.headless.shutil.which", lambda _n: "C:/tools/agent.cmd")
     monkeypatch.setattr(agent, "build_argv", lambda _s, exe: [exe, "--root", "D:/Q&A"])
     monkeypatch.setattr("rushes.agent.headless.procs.popen", lambda *_a, **_k: pytest.fail("it was started"))
     with pytest.raises(RushesError, match="misread a folder name"):
@@ -187,6 +187,23 @@ def test_two_workers_never_share_one_port(tmp_path):
             W.make_server(_worker(tmp_path / "b"), "127.0.0.1", first.server_address[1])
     finally:
         first.server_close()
+
+
+def test_windows_is_asked_for_a_port_of_its_own(monkeypatch):
+    """There, the option that is right elsewhere lets a second program take the same port."""
+    from rushes import worker as W
+    from rushes.serve import main
+
+    set_: list[int] = []
+    sock = SimpleNamespace(setsockopt=lambda _level, name, _on: set_.append(name), bind=lambda _a: None, listen=lambda _n: None)
+    own = getattr(main.socket, "SO_EXCLUSIVEADDRUSE", -5)
+    fake = SimpleNamespace(**(vars(main.socket) | {"SO_EXCLUSIVEADDRUSE": own, "socket": lambda *_a: sock}))
+    monkeypatch.setattr(main, "socket", fake)
+    for name, option in (("nt", own), ("posix", fake.SO_REUSEADDR)):
+        monkeypatch.setattr(main, "os", _windows(name=name))
+        main.listen("127.0.0.1", 0)
+        assert set_.pop() == option and not set_
+    assert W._Server.allow_reuse_address == W._SharedServer.allow_reuse_address == (os.name != "nt")
 
 
 def test_two_studios_never_share_one_port():
