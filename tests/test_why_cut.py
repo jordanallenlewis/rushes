@@ -385,12 +385,12 @@ def test_the_report_has_the_reason_beside_every_strip(tmp_path):
     cuts = [c | {"n": n, "window": [0, 1], "file": "x.png"} for n, c in enumerate(review.with_reasons(run, take, edl, 0.0)[0], 1)]
     ix = {"master": "m.mp4", "duration": 1.0, "cuts": cuts, "engines": [], "plugins": []}
     ix["edl"] = {k: 0 for k in ("pieces", "runtime", "source_duration", "fps", "kept_sentences", "cut_sentences")} | {
-        "warnings": []
+        "warnings": ["dropped sentence 7 (no_voice): no sound under it"]
     }
     md = review._review_md(ix, {"pass": None, "gates": [], "notes": []})
     rows = [r for r in md.splitlines() if "`x.png`" in r]
     assert len(rows) == len(p["cuts"]) - 1 and all("| Cut: " in r for r in rows) and f"| {FALSE_START} (what stays: " in md
-    assert not re.search(r"false_start|retake", md)
+    assert not re.search(r"false_start|retake|no_voice", md) and "dropped sentence 7: no sound under it" in md
     removed = next(r for r in p["removed"] if r["sid"] == 0)
     assert why_cut.line(removed) in review._transcript_md(run, edl, rp.build(run, take=take, cuts_only=True))
 
