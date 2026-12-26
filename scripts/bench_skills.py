@@ -68,7 +68,7 @@ def on_this_computer(profile: Profile) -> tuple[Profile, dict]:
 
 def for_the_judge(text: str) -> str:
     """The storyboard as a viewer would get it: without the questions and notes that only tell how it was made."""
-    return re.split(r"\n(?:QUESTIONS FOR YOU|GOOD TO KNOW)\n", text)[0]
+    return re.split(r"\n(?:STILL WEAK|HOW IT WAS MADE|QUESTIONS FOR YOU|GOOD TO KNOW)\n", text)[0]
 
 
 def judge(ask: Callable[[str], str], with_skills: str, without_skills: str) -> dict:
