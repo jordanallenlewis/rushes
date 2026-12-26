@@ -65,7 +65,8 @@ The same list appears on the stage error event. See `commands.run.data_propertie
 After a failed check, `status` reports `qa_inputs_changed` when a comparison is available.
 When the title, the description, the chapters, the captions or the thumbnails do not belong to the finished video, `run`
 and `status` have `publish_outdated`: `why`, `fix`, the command that brings them up to date, and `run`, the same as a body
-for the studio's run (not when a setting, the storyboard or a damaged file is in the way). `publish` refuses until then.
+for the studio's run (not when a setting, the storyboard or a damaged file is in the way). `fix` then says first what to do
+before that command: approve the storyboard, or delete the damaged file. `publish` refuses until then.
 When changes of the edits wait that no run has made yet, they have `publish_waits` in the same form, and `publish` has it
 as `waits`: it goes on, with the video as it was before them.
 

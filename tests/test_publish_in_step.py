@@ -15,7 +15,7 @@ from rushes.agent import tools
 from rushes.cache import RunLock
 from rushes.cli import build_parser, main
 from rushes.profiles import load
-from rushes.publish.in_step import EDIT, OTHER, WAITS, before_publishing, typed
+from rushes.publish.in_step import OTHER, WAITS, before_publishing, typed
 
 P = "talking-head"
 WORDS = "the title, the description, the chapters and the thumbnails"
@@ -833,6 +833,15 @@ def test_a_project_from_before_does_not_guess(publish, project):
     refused(publish(), "the thumbnails", "were made before your last change to them")  # nothing of the video waits
 
 
+def test_an_older_project_beside_a_kept_version(publish, project, versions):
+    """Every run keeps its version. Its records are a copy, and say no more than those of the project."""
+    project.state(lambda d: d["stages"]["render"].pop("made_for"))
+    versions.keep()
+    project.edits(cut=[3])
+    project.make("cut", "scan")
+    assert publish() is None and publish.waits["why"] == WAITS
+
+
 def test_a_second_blur_and_a_draft(publish, project):
     """A draft makes the first steps only: they have the change, the video has not."""
     project.edits(redact=BLUR)
@@ -947,13 +956,13 @@ def test_a_video_that_was_changed_by_hand(publish, project, versions):
     refused(publish(), "the thumbnails")
 
 
-@pytest.mark.parametrize("rel", EDIT)
-def test_everything_that_says_which_edit_it_is(publish, project, rel):
+@pytest.mark.parametrize("name", ["edl", "words", "ingest", "redact", "picture", "broll"])
+def test_everything_that_says_which_edit_it_is(publish, project, name):
     """The video was made again with another one of these than the text and the thumbnails."""
 
     def change(doc):
         for n in ("package", "thumbnails"):
-            doc["stages"][n]["inputs"][rel] = "of an earlier run"
+            doc["stages"][n]["inputs"][f"work/{name}.json"] = "of an earlier run"
 
     project.state(change)
     refused(publish())

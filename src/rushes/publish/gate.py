@@ -32,13 +32,15 @@ def check_publishable(outdir: Path, video=None, command: str = "") -> None:
         stages = jload(st_p).get("stages", {}) if st_p.exists() else {}
         r, q = ({k: (stages.get(n) or {}).get(k) for k in ("status", "at")} for n in ("render", "qa"))
     except (ValueError, AttributeError, TypeError, RecursionError):
-        again = command or "`rushes run`"
+        from .in_step import typed  # noqa: PLC0415
+
+        again, delete = command or "`rushes run`", f"delete {typed([str(about)])}"
         raise RushesError(
             "gate_failed",
-            f"publish refused: {about.name} is damaged, so nothing says that the video passed its check. Delete {about}, then {again}",
+            f"publish refused: {about.name} is damaged, so nothing says that the video passed its check. To put it right: {delete}, then {again}",
             stage="qa",
             file=str(about.relative_to(outdir).as_posix()),
-            fix=f"delete {about}, then {again}",
+            fix=f"{delete}, then {again}",
         ) from None
     why = ""
     if qa.get("pass") is not True:
