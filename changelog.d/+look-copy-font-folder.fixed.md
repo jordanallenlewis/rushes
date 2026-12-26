@@ -1,0 +1,1 @@
+A look with one of the faces that come with Rushes is drawn in that face, also when the profile it builds on, or your own profile, names a folder with other fonts. Where a brand file decides a part instead, the command says which.

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import struct
 import subprocess
 import sys
 from functools import lru_cache
@@ -15,6 +16,39 @@ INTER_DIR = Path(__file__).resolve().parent / "data" / "fonts" / "inter"
 REGULAR = INTER_DIR / "Inter-400.ttf"
 MEDIUM = INTER_DIR / "Inter-500.ttf"  # card titles: Cinetic takes regular or medium text faces only
 BOLD = INTER_DIR / "Inter-700.ttf"
+
+# The other faces that come with Rushes, by family: a profile names one of them without a font folder of its own.
+_FONTS = INTER_DIR.parent
+BUNDLED = {
+    "instrument serif": _FONTS / "instrument-serif" / "InstrumentSerif-Regular.ttf",
+    "anton": _FONTS / "Anton-Regular.ttf",
+    "abril fatface": _FONTS / "AbrilFatface-Regular.ttf",
+}
+
+
+@lru_cache(maxsize=128)
+def cell(path: Path) -> float:
+    """The height of a font's cell per em, as libass counts it: a caption of ``Fontsize`` 100 has letters 100 / cell px an em.
+
+    libass reads the font's Windows ascent and descent, Pillow another table; for a few faces (Anton) they differ by 15 %.
+    Test: tests/test_look_propose.py::test_the_size_that_is_set_is_the_size_that_is_drawn"""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(16)
+            start = struct.unpack(">I", head[12:16])[0] if head[:4] == b"ttcf" else 0  # the first font of a collection
+            f.seek(start)
+            count = struct.unpack(">4xH6x", f.read(12))[0]
+            rows = [struct.unpack(">4s4xI4x", f.read(16)) for _ in range(count)]
+            at = {tag: offset for tag, offset in rows}
+            f.seek(at[b"head"] + 18)
+            em = struct.unpack(">H", f.read(2))[0]
+            f.seek(at[b"OS/2"] + 74)
+            up, down = struct.unpack(">HH", f.read(4))
+        if em and up + down:
+            return (up + down) / em
+    except (KeyError, struct.error):
+        pass
+    return max(1, sum(ImageFont.truetype(str(path), 1000).getmetrics())) / 1000
 
 
 @lru_cache(maxsize=128)

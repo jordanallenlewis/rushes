@@ -358,9 +358,10 @@ def test_a_whole_video_passes_and_every_planted_fault_is_found(sample_run, capsy
     over(sample_run, *more, "-t", str(edl["runtime"] + lead))
     ok, res = judge(sample_run, *overrides)
     assert not ok and any(d["id"] == one["id"] and "does not show walk-1200.mp4" in d["why"] for d in faults(res)), res["text"]
-    # the halves of the sound the other way round
+    # the halves of the sound the other way round; the quiet before the first part stays, so the other part starts where its picture does
     cut = next(p["out0"] for p in edl["pieces"] if p["out0"] > edl["runtime"] / 3) + lead
-    swap = f"[0:a]atrim={cut},asetpts=N/SR/TB[b];[0:a]atrim=0:{cut},asetpts=N/SR/TB[a];[b][a]concat=v=0:a=1[o]"
+    cuts = [("l", f"0:{lead}"), ("b", f"{cut}"), ("a", f"{lead}:{cut}")]
+    swap = ";".join(f"[0:a]atrim={at},asetpts=N/SR/TB[{n}]" for n, at in cuts) + ";[l][b][a]concat=n=3:v=0:a=1[o]"
     over(sample_run, "-filter_complex", swap, "-map", "0:v", "-map", "[o]")
     ok, res = judge(sample_run, *overrides)
     assert not ok and any("is heard there instead" in d["why"] for d in faults(res)), res["text"]
