@@ -313,13 +313,16 @@ def show(take: Path, prof: Any, run: Path) -> dict:
 
 def _script(take: Path, prof: Any) -> str | None:
     """Of a video from an idea: whether its recordings say the ``current`` script, or an older one or none (``changed``)."""
-    from .idea import film, script  # noqa: PLC0415
+    from types import SimpleNamespace  # noqa: PLC0415
+
+    from .idea import film, script, speak  # noqa: PLC0415
     from .storyboard import scripted  # noqa: PLC0415
 
     if not script.there(take) or not film.joins(prof):
         return None
     try:
-        return "current" if script.load(take) == scripted.made(take) else "changed"
+        doc = script.load(take)
+        return "current" if doc == scripted.made(take) and speak.current(SimpleNamespace(take=take), doc) else "changed"
     except RushesError:
         return "changed"  # it cannot be used as it is: the next step says why
 

@@ -87,7 +87,8 @@ Every piece can be changed alone. Only what depends on it is made again.
 | Colours, fonts, large words, sound | a style that `extends = "idea"`, and one named `<name>-tall` for the vertical cut |
 
 After `change` run `rushes idea make rain`, approve the storyboard again and `rushes idea film rain`. The parts you did not touch
-stay approved.
+stay approved. A line that is said anew loses a start, an end or large words you changed on it; Rushes names it. Your own
+recordings are kept in the folder `recordings` of the project.
 
 ### What is seen over a line
 

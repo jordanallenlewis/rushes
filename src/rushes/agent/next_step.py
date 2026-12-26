@@ -478,6 +478,11 @@ class Guide:
         if script.get("ready") is False:
             why = "Something in the script has to be mended before it is spoken: `problems` of the script and of its lines say what."
             return [step("rushes_idea", {**own, "action": "change"}, why, ("changes",))]
+        if do == "new" and args.get("level") == "hands-on":
+            return [
+                ask("The person wants to see the script first. Show it to them, and go on when it is right."),
+                *self._stand(own),
+            ]
         return self._stand(own)
 
     def _mend(self, args: dict, said: str) -> list[dict]:
@@ -493,6 +498,8 @@ class Guide:
                 change,
                 step("rushes_idea", {**own, "action": "show"}, "The whole script, with what is wrong with each line."),
             ]
+        if args.get("action") == "film" and (self._show(own) or {}).get("step") == "make":
+            return self._stand(own)
         if args.get("action") == "new":
             show = step(
                 "rushes_idea", {**own, "action": "show"}, "This folder has a script. Read it, then change it line by line."

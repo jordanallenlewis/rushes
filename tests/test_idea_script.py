@@ -48,15 +48,16 @@ def test_a_line_keeps_its_number():
         {"do": "add", "after": 0, "text": "The start."},
     ])  # fmt: skip
     assert [(ln["n"], ln["say"]) for ln in doc["lines"]] == [
-        (101, "The start."), (200, "Two."), (250, "Between two and three."), (300, "Three, again."), (400, "The end."),
+        (99, "The start."), (200, "Two."), (250, "Between two and three."), (300, "Three, again."), (400, "The end."),
     ]  # fmt: skip
     assert len(said) == 5
 
 
-def test_no_room_between_two_lines_is_said():
+def test_no_room_between_two_lines_counts_them_anew():
     doc = a_script({"say": "One.", "n": 5}, {"say": "Two.", "n": 6})
-    with pytest.raises(RushesError, match="no room"):
-        script.change(doc, [{"do": "add", "after": 1, "text": "Between."}])
+    said = script.change(doc, [{"do": "add", "after": 1, "text": "Between."}])
+    assert [ln["say"] for ln in doc["lines"]] == ["One.", "Between.", "Two."] and "counted anew" in said[-1]
+    assert not {ln["n"] for ln in doc["lines"]} & {5, 6} and doc["gone"] == [5, 6]
 
 
 @pytest.mark.parametrize(

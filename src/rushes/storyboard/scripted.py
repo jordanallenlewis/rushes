@@ -60,7 +60,12 @@ def of(take: Path | str) -> dict | None:
     if (p := path(take)) is None:
         return None
     try:
-        return script.read(p)
+        doc, ledger = script.read(p), speak.Ledger(Path(take))
+        for ln in doc["lines"]:  # what lies there for the line now
+            ln["_heard"] = ledger.heard(ln["n"])
+            if str(ln["n"]) in ledger.hand:
+                ln["_hand"] = True
+        return doc
     except (RushesError, KeyError, TypeError, AttributeError) as e:
         log(f"storyboard: the script cannot be read, so it is not followed ({e})")
         return None
@@ -68,7 +73,10 @@ def of(take: Path | str) -> dict | None:
 
 def made(take: Path | str) -> dict | None:
     """The script the recordings were made from, or None before the first time."""
-    return of(take) if (Path(take) / "_rushes" / ".idea" / "made.json").is_file() else None
+    try:
+        return script.read(Path(take) / "_rushes" / ".idea" / "made.json")
+    except (RushesError, OSError, KeyError, TypeError, AttributeError):
+        return None
 
 
 def on_ground(take: Path | str, file: str) -> bool:
@@ -144,7 +152,9 @@ def fill(plan: Plan, look: dict, units: list[dict], doc: dict) -> Plan:
         plan.starts.add(u["n"])
         why = [ln.get("why") or "", f"Source: {ln['source']}." if ln.get("source") else ""]
         note: dict[str, Any] = {"title": ln.get("title") or "", "why": " ".join(w for w in why if w) or WHY}
-        note["line"] = vhash([ln["say"], ln["picture"]])[:16]  # what was approved is this, whatever its recording is called
+        note["line"] = vhash([ln["say"], ln["picture"], ln.get("_heard")])[
+            :16
+        ]  # what was approved is this, whatever its recording is called
         if seen := _over(ln, rows):
             note["seen"] = seen
         plan.notes[u["n"]] = note

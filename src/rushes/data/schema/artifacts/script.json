@@ -16,6 +16,7 @@
     "model": {"type": "string"},
     "note": {"type": "string"},
     "language": {"type": "string", "pattern": "^[a-z]{2,3}(-[A-Za-z0-9]+)*$", "description": "The language of the lines; the voice speaks it."},
+    "heads": {"type": "object", "properties": {"title": {"type": "string"}, "point": {"type": "string"}}, "additionalProperties": false, "description": "Who wrote the title and the point, where it is somebody else than the script's writer."},
     "gone": {"type": "array", "items": {"type": "integer"}, "description": "Numbers of lines that were taken out. None is used again: the storyboard may still know it."},
     "lines": {"type": "array", "minItems": 1, "maxItems": 40, "items": {"$ref": "#/$defs/line"}}
   },
@@ -31,7 +32,7 @@
         "why": {"type": "string", "maxLength": 200, "description": "What this line has to show or prove."},
         "source": {"type": "string", "minLength": 3, "maxLength": 300, "description": "Where a number or a name comes from that the person did not say."},
         "by": {"enum": ["person", "agent", "model", "rules"], "description": "Who wrote these words, where it is somebody else than the script's writer."},
-        "record": {"type": "string", "pattern": "^own-[0-9]{4}-[0-9a-f]{8}\\.[a-z0-9]{1,5}$", "description": "The person's own recording of this line, instead of a made voice: a file in _rushes/.idea."},
+        "record": {"type": "string", "pattern": "^own-[0-9]{4}-[0-9a-f]{8}\\.[a-z0-9]{1,5}$", "description": "The person's own recording of this line, instead of a made voice: a file in the folder recordings."},
         "recorded": {"type": "string", "maxLength": 400, "description": "The words of the line when it was recorded."},
         "picture": {"$ref": "#/$defs/picture"}
       },

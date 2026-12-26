@@ -134,7 +134,7 @@ _SHOW = re.compile(
 )
 _APART = re.compile(r"\s*(?:;|\s[–—-]\s|,?\s+(?:and\s+then|then)\s+)\s*")  # where one sentence is two
 _IF = re.compile(r"^(?:if|when|once|unless|as soon as|after|until|since|because)\b", re.I)  # its "then" belongs to it
-_STOPS = re.compile(r"(?<=[.!?])\s+")
+_STOPS = re.compile(r"(?<=[.!?])\s+|(?<=[。！？])\s*(?=\S)")
 _SHORT_FORM = re.compile(r"(?:\b(?:St|Dr|Mr|Mrs|Ms|Prof|No|vs|etc|approx|Jr|Sr|Inc|Ltd)|\b[A-Za-z]|\b[ap]\.m|\b[ei]\.[ge])\.$")
 _COMMON = {  # small words by which a language is known; a sentence needs two of them, and more than of English
     "en": "the a an of to in is are and that it for on with how why what show make about this",
@@ -177,8 +177,8 @@ def by_rule(idea: str, seconds: float | None = None) -> dict:
         if len(parts) > 1 and any(len(p.split()) < 4 for p in parts):
             parts = [sentence]
         lines += [p for part in parts for p in _short(part)]
-    lines = [ln[:1].upper() + ln[1:] + ("" if ln[-1:] in ".!?…" else ".") for ln in lines if re.search(r"\w", ln)]
-    first = lines[0].rstrip(".!?…") if lines else idea
+    lines = [ln[:1].upper() + ln[1:] + ("" if ln[-1:] in ".!?…。！？" else ".") for ln in lines if re.search(r"\w", ln)]
+    first = lines[0].rstrip(".!?…。！？") if lines else idea
     title = first if len(first) <= 70 else first[:70].rsplit(" ", 1)[0].rstrip(",;:")
     note = (
         "This says only your own words, because no AI service wrote for you. Add lines, or let an agent or an AI service write."
@@ -193,6 +193,11 @@ def by_rule(idea: str, seconds: float | None = None) -> dict:
 def _short(sentence: str) -> list[str]:
     """A sentence too long for one part, in pieces: at its commas, else in the middle."""
     words = sentence.split()
+    if len(words) < 4 and script.words_in(sentence) > script.LINE_WORDS:  # written without spaces
+        half = len(sentence) // 2
+        marks = [m.end() for m in re.finditer(r"[，、；：,;]", sentence) if 4 <= m.end() <= len(sentence) - 4]
+        at = min(marks, key=lambda k: abs(k - half)) if marks else half
+        return [*_short(sentence[:at].rstrip("，、；：,; ")), *_short(sentence[at:].strip())]
     if len(words) <= script.LINE_WORDS:
         return [sentence] if sentence else []
     half = len(words) // 2

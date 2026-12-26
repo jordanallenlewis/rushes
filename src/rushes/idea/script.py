@@ -125,7 +125,8 @@ def load(take: Path) -> dict:
 
 
 def save(take: Path, doc: dict) -> dict:
-    write_artifact(path(take), "script", complete(doc))
+    _validate(complete(doc))  # what cannot be read again is never written
+    write_artifact(path(take), "script", doc)
     return doc
 
 
@@ -201,7 +202,7 @@ def file_of(line: dict) -> str:
 
 def filmed(line: dict) -> bool:
     """Whether the line is a recording of the person's own with a picture: nothing is drawn over it unasked."""
-    return Path(str(line.get("record") or "")).suffix.lower() in VIDEO_EXT
+    return bool(line.get("_hand")) or Path(str(line.get("record") or "")).suffix.lower() in VIDEO_EXT
 
 
 def seconds_of(text: str) -> float:
@@ -237,8 +238,11 @@ def writer(doc: dict, ln: dict) -> str:
 def problems(doc: dict, take: Path | None = None, language: str = "en") -> list[dict]:
     """What is wrong with a script: ``{line, say, must}``, ``line`` the place of the line (0: the whole script)."""
     from .facts import unsourced  # noqa: PLC0415
+    from .write import language_of  # noqa: PLC0415
 
     language = str(doc.get("language") or language)
+    if language_of(" ".join(ln["say"] for ln in doc["lines"])) == "en":
+        language = "en"  # whatever the script says of itself: its names can be looked for
     out: list[dict] = []
 
     def tell(line: int, say: str, must: bool = True) -> None:
@@ -272,7 +276,8 @@ def problems(doc: dict, take: Path | None = None, language: str = "en") -> list[
     known = " ".join([doc["idea"], *(ln["say"] for ln in doc["lines"])])
     for name in ("title", "point"):
         if odd := unsourced(str(doc.get(name) or ""), known, language):
-            tell(0, f"the {name}: {odd} is said nowhere in the script", str(doc.get("by") or "person") != "person")
+            wrote = (doc.get("heads") or {}).get(name) or doc.get("by") or "person"
+            tell(0, f"the {name}: {odd} is said nowhere in the script", wrote != "person")
     total, wanted = sum(seconds_of(ln["say"]) for ln in doc["lines"]), doc.get("seconds")
     if total > 180:
         tell(0, f"it is about {total:.0f} s long; a video from an idea is at most 180 s")
@@ -346,7 +351,10 @@ def change(doc: dict, wanted: Any, own: Any = None, by: str = "person") -> list[
     except RushesError:
         _renumbered(new_)  # so many lines went in at one place that no number is left there
         complete(new_)
-        said.append("The lines were counted anew. What was changed about them in the storyboard has to be done again.")
+        said.append(
+            "The lines were counted anew. What was changed about them in the storyboard has to be done again, "
+            "and a file you put in the folder for a line by hand needs the line's new number."
+        )
     _validate(new_)
     doc.clear()
     doc.update(new_)
@@ -372,6 +380,8 @@ def _one(doc: dict, c: dict, places: list[int], own: Any, by: str) -> str:
         if not text and do != "voice":
             raise _no(f"{do} needs `text`", "say the words")
         doc[do] = text
+        if do != "voice":
+            doc["heads"] = {**(doc.get("heads") or {}), do: by}
         return f"The {do} is “{text}”." if text else "The voice is the usual one."
     if do == "add":
         if not text:

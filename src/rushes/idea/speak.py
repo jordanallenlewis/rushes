@@ -18,7 +18,9 @@ Invariants:
 from __future__ import annotations
 
 import json
+import re
 import shutil
+import subprocess
 import threading
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -63,13 +65,18 @@ class Line:
     by: str  # voice | silent | person
 
 
+OWN = "recordings"  # the person's own ones lie in the project: ``_rushes`` may be deleted at any time
+
+
 def folder(take: Path) -> Path:
     return Path(take) / "_rushes" / FOLDER
 
 
 class Ledger:
     """What Rushes made for each line, and every file it ever put there, by its name and checksum: a file that is not in
-    it is the person's, also a copy of another line. A file is written down before it is put in its place, so work that was stopped half way stays known as ours."""
+    it is the person's, also a copy of another line. A file is written down before it is put in its place, so work that was
+    stopped half way stays known as ours. ``hand``: the person's files among the lines, as they were last used. Where the ledger
+    is gone with the folder it lies in, a file is ours by the title we wrote into it."""
 
     def __init__(self, take: Path):
         self.path, self._lock = folder(take) / "lines.json", threading.Lock()
@@ -77,8 +84,10 @@ class Ledger:
             doc = json.loads(self.path.read_text(encoding="utf-8"))
             self.rows: dict[str, dict] = dict(doc["rows"])
             self.made: list[str] = list(doc["made"])
+            self.hand: dict[str, str] = dict(doc.get("hand") or {})
+            self.lost = False
         except (OSError, ValueError, KeyError, TypeError):
-            self.rows, self.made = {}, []
+            self.rows, self.made, self.hand, self.lost = {}, [], {}, True
 
     def note(self, n: int, row: dict) -> None:
         with self._lock:
@@ -87,6 +96,15 @@ class Ledger:
                 self.made.append(mark)
             self._save()
 
+    def by_hand(self, files: dict[int, Path]) -> None:
+        with self._lock:
+            self.hand = {str(n): sha256_of(p) for n, p in files.items()}
+            self._save()
+
+    def heard(self, n: int) -> str:
+        """What is heard in a line, by checksum: another voice or recording has its words at other times."""
+        return self.hand.get(str(n)) or str((self.rows.get(str(n)) or {}).get("heard") or "")
+
     def drop(self, n: int) -> None:
         with self._lock:
             self.rows.pop(str(n), None)
@@ -94,11 +112,13 @@ class Ledger:
 
     def _save(self) -> None:
         with atomic_write(self.path) as tmp:
-            tmp.write_text(json.dumps({"rows": self.rows, "made": self.made}, indent=1) + "\n", encoding="utf-8")
+            tmp.write_text(
+                json.dumps({"rows": self.rows, "made": self.made, "hand": self.hand}, indent=1) + "\n", encoding="utf-8"
+            )
 
     def theirs(self, p: Path) -> bool:
         """Whether somebody else put the file there, or changed it."""
-        return p.is_file() and f"{p.name} {sha256_of(p)}" not in self.made
+        return p.is_file() and f"{p.name} {sha256_of(p)}" not in self.made and not (self.lost and _signed(p))
 
     def stands(self, n: int, key: str, p: Path) -> bool:
         """Whether the file is the one that was made for ``key``, whole."""
@@ -106,11 +126,27 @@ class Ledger:
         return row.get("key") == key and p.is_file() and sha256_of(p) == row["sha256"]
 
 
+def _signed(p: Path) -> bool:
+    """Whether the title in the file is the one Rushes writes into a line of that name."""
+    try:
+        tags = {k.lower(): v for k, v in ((probe(p).get("format") or {}).get("tags") or {}).items()}
+    except (OSError, ValueError, subprocess.CalledProcessError, RushesError):
+        return False
+    return bool(re.fullmatch(rf"{re.escape(p.stem)} [0-9a-f]{{12}}", str(tags.get("title") or "")))
+
+
 def ours(take: Path, file: str) -> bool:
     """Whether a line's file is the one Rushes made last."""
     m, p = script.IS_LINE.fullmatch(file), Path(take) / file
     row = Ledger(take).rows.get(str(int(m[1]))) if m else None
     return bool(row) and p.is_file() and p.stat().st_size == row["bytes"]
+
+
+def still_by_hand(take: Path, doc: dict, wanted: list[dict]) -> list[str]:
+    """What to say when a line was given a recording or the made voice, and a file somebody put in its place goes on playing."""
+    asked = {c.get("line") for c in wanted if c["do"] in ("record", "speak")}
+    ledger, files = Ledger(take), [script.file_of(ln) for k, ln in enumerate(doc["lines"], 1) if k in asked]
+    return [f"{f} was put there by hand and goes on playing. Take it away first." for f in files if ledger.theirs(Path(take) / f)]
 
 
 def own_recording(take: Path, line: dict, file: str) -> str:
@@ -127,6 +163,11 @@ def own_recording(take: Path, line: dict, file: str) -> str:
             "usage", f"{src.name} is {seconds:.0f} s long; one line is at most {OWN_MOST_S:.0f} s.",
             fix="give only the part for this line. Nothing was changed.",
         )  # fmt: skip
+    if not any(s.get("codec_type") == "audio" for s in pr["streams"]):
+        raise RushesError(
+            "usage", f"{src.name} has no sound, so it cannot say the line.",
+            fix="give a recording with your voice, or show it over the line as a picture of the kind file. Nothing was changed.",
+        )  # fmt: skip
     if not any(_filmed(s) for s in pr["streams"]):  # many phones and browsers write a sound alone into a video file
         ext = src.suffix.lower() if src.suffix.lower() in AUDIO_EXT else ".m4a"
     elif src.suffix.lower() in VIDEO_EXT:
@@ -134,7 +175,7 @@ def own_recording(take: Path, line: dict, file: str) -> str:
     else:
         ext = ".mov"
     name = f"own-{line['n']:04d}-{sha256_of(src)[:8]}{ext}"
-    dst = folder(take) / name
+    dst = Path(take) / OWN / name
     if not dst.is_file():
         dst.parent.mkdir(parents=True, exist_ok=True)
         with atomic_write(dst) as tmp:
@@ -265,7 +306,10 @@ def _write(
             from ..storyboard.read import TONES  # noqa: PLC0415
 
             picture = ["-i", str(film)]
-            tones = f"{TONES}," if (video_stream(probe(film)) or {}).get("color_transfer") in HDR_TRANSFERS else ""
+            v = video_stream(probe(film)) or {}
+            tones = f"{TONES}," if v.get("color_transfer") in HDR_TRANSFERS else ""
+            if tones and "unknown" in (v.get("color_primaries", "unknown"), v.get("color_space", "unknown")):
+                tones = "setparams=color_primaries=bt2020:colorspace=bt2020nc," + tones  # what every HDR recording has
             vf = f"{tones}fps={FPS},scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,crop={w}:{h},setsar=1,tpad=stop=-1:stop_mode=clone,format=yuv420p"
         cmd = ["ffmpeg", "-v", "error", "-nostdin", "-y", *picture, "-i", str(wav), "-map", "0:v:0", "-map", "1:a", "-vf", vf]
         cmd += [
@@ -366,11 +410,14 @@ def _make(ctx: Any, doc: dict, tell: Callable[..., None]) -> dict:
         )
     notices += reasons if voice else []
     out: list[Line] = []
-    todo: list[tuple[dict, str, Any]] = []
+    todo: list[tuple[dict, str, Any, str]] = []
     for ln in doc["lines"]:
         name = script.file_of(ln)
         if ln["n"] in theirs:
-            notices.append(f"{name} was put there by hand. It stays, and it has to say the words of its line.")
+            notices.append(
+                f"{name} was put there by hand. It stays, and it has to say the words of its line. "
+                "For the made voice or a recording you name, take that file away."
+            )
             if str(ln["n"]) in ledger.rows:  # it took the place of ours: what lay beside that one says nothing about it
                 (take / f"{name}.json").unlink(missing_ok=True)
                 ledger.drop(ln["n"])
@@ -378,7 +425,7 @@ def _make(ctx: Any, doc: dict, tell: Callable[..., None]) -> dict:
                 put_in_place(own_words, take / _kept(own_words.name, 1))
             continue
         res = voices.get(ln["n"])
-        own = folder(take) / Path(ln["record"]).name if ln.get("record") else None
+        own = take / OWN / Path(ln["record"]).name if ln.get("record") else None
         if own is not None and (own.is_symlink() or not own.is_file()):
             raise RushesError(
                 "bad_input", f"Your recording {ln['record']} is gone.", fix="give it again with `rushes idea change`"
@@ -388,13 +435,14 @@ def _make(ctx: Any, doc: dict, tell: Callable[..., None]) -> dict:
         key = vhash([RECIPE, ln["say"], sound, size, ground if own is None else "", FPS])
         if ledger.stands(ln["n"], key, take / name):
             continue
-        todo.append((ln, key, own or res))
+        todo.append((ln, key, own or res, sound))
     behind = folder(take) / f"ground-{size[0]}x{size[1]}-{ground.lstrip('#')}.png"
     if todo and not behind.is_file():
         ground_picture(behind, size, ground)
     with ThreadPoolExecutor(AT_ONCE) as pool:
         spoken = list(pool.map(lambda t: _line(ctx, *t, size, behind, ledger), todo))
-    removed = _tidy(take, doc, ledger)
+    removed = _tidy(take, doc, ledger, notices)
+    ledger.by_hand({ln["n"]: take / script.file_of(ln) for ln in doc["lines"] if ln["n"] in theirs})
     clock, cues, starts = 0.0, [], {}
     for ln in doc["lines"]:
         name = script.file_of(ln)
@@ -414,7 +462,7 @@ def _make(ctx: Any, doc: dict, tell: Callable[..., None]) -> dict:
     }  # fmt: skip
 
 
-def _line(ctx: Any, ln: dict, key: str, source: Any, size: tuple[int, int], ground: Path, ledger: Ledger) -> str:
+def _line(ctx: Any, ln: dict, key: str, source: Any, heard: str, size: tuple[int, int], ground: Path, ledger: Ledger) -> str:
     """Make one line and put it in its place; its file name."""
     take, own = Path(ctx.take), source if isinstance(source, Path) else None
     dst, film, facts = take / script.file_of(ln), None, Facts()
@@ -437,7 +485,7 @@ def _line(ctx: Any, ln: dict, key: str, source: Any, size: tuple[int, int], grou
     tmp = _write(dst, y, frames, size, ground, film, facts, by == "voice", f"{dst.stem} {vhash([ln['say']])[:12]}")
     side = dst.with_name(dst.name + ".json")
     row = {"key": key, "bytes": tmp.stat().st_size, "sha256": sha256_of(tmp), "seconds": frames / FPS,
-           "span": [round(t, 3) for t in span], "by": by}  # fmt: skip
+           "span": [round(t, 3) for t in span], "by": by, "heard": heard}  # fmt: skip
     if by == "voice":  # the record beside it: the upload details name a made voice (rushes.made_facts)
         record = {"schema": "rushes.generated-asset/1", "generated": True, "capability": "voice", "provider": source.provider,
                   "model": source.model, "prompt": ln["say"], "duration_s": frames / FPS, "bytes": row["bytes"], "sha256": row["sha256"]}  # fmt: skip
@@ -460,7 +508,7 @@ def _adopted(p: Path) -> dict:
     return {"seconds": seconds, "span": [round(a, 3), round(min(b, seconds), 3)], "by": "person"}
 
 
-def _tidy(take: Path, doc: dict, ledger: Ledger) -> list[str]:
+def _tidy(take: Path, doc: dict, ledger: Ledger, notices: list[str]) -> list[str]:
     """Take away the files of lines that are gone. A file of the person's stays under another name, with what lies beside it."""
     here, out = {ln["n"] for ln in doc["lines"]}, []
     for p in sorted(take.glob("line-*.mov")):
@@ -472,7 +520,7 @@ def _tidy(take: Path, doc: dict, ledger: Ledger) -> list[str]:
             k = next(k for k in range(1, 1000) if not (take / _kept(p.name, k)).exists())
             for q in (*beside, p):
                 put_in_place(q, take / _kept(q.name, k))
-            log(f"idea: {p.name} was not made by Rushes; it is kept as {_kept(p.name, k)}")
+            notices.append(f"{p.name}, which you put there, belongs to no line any more. It is kept as {_kept(p.name, k)}.")
         else:
             for q in (p, *beside):
                 q.unlink(missing_ok=True)
@@ -487,10 +535,12 @@ def _kept(name: str, k: int) -> str:
 
 def current(ctx: Any, doc: dict) -> bool:
     """Whether every line has its recording with its words, without speaking anything."""
-    take = Path(ctx.take)
+    take, ledger = Path(ctx.take), Ledger(ctx.take)
     for ln in doc["lines"]:
         p = take / script.file_of(ln)
-        side = p.with_suffix(".srt")
+        side, n = p.with_suffix(".srt"), str(ln["n"])
+        if not p.is_file() or sha256_of(p) != (ledger.hand.get(n) or (ledger.rows.get(n) or {}).get("sha256")):
+            return False
         if not p.is_file() or not side.is_file() or side.read_text(encoding="utf-8").strip().split("\n", 2)[-1] != ln["say"]:
             return False
     files = {script.file_of(ln) for ln in doc["lines"]}

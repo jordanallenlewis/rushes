@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import agent_rights, origin
-from ..cache import EditsLock
+from ..cache import EditsLock, atomic_write
 from ..contract import RushesError
 from ..util import log
 from . import pictures, script, speak
@@ -67,13 +67,12 @@ def take_level(take: Path, run: Path, prof: Any, level: str) -> None:
 def board(take: Path, run: Path, prof: Any, tell: Callable[..., None] = lambda kind, **data: None) -> dict:
     """The recordings and the storyboard of the script as it is now."""
     from ..pipeline import Ctx  # noqa: PLC0415
-    from ..storyboard import propose, scripted, steer  # noqa: PLC0415
+    from ..storyboard import propose, scripted  # noqa: PLC0415
 
     doc = script.load(take)
     ctx = Ctx(take=take, outdir=run / "work" / "storyboard", profile=prof)
     script.refuse(doc, None, str(ctx.p("transcribe.language", "en")))  # its files may still be on their way
     with _nobody_films(take):
-        was = {ln["n"]: ln["say"] for ln in (scripted.made(take) or {"lines": []})["lines"]}
         got = pictures.make(ctx, doc)
         script.refuse(doc, take, str(ctx.p("transcribe.language", "en")))
         made = speak.make(ctx, doc, tell)
@@ -84,12 +83,7 @@ def board(take: Path, run: Path, prof: Any, tell: Callable[..., None] = lambda k
         maker.script["note"] = " ".join(filter(None, [maker.script.get("note"), *notices]))
     shown = maker.make(model=False)
     _newest(take, run, prof)
-    other = {script.file_of(ln) for ln in doc["lines"] if was.get(ln["n"], ln["say"]) != ln["say"]}
-    if other and (names := steer.forget_words(take, run, prof, other)):
-        notices.append(
-            f"{'These lines say' if len(names) > 1 else 'This line says'} something else now, so its new start, end or large words were "
-            f"taken back: {', '.join(f'“{n}”' for n in names)}."
-        )
+    notices += _forget(take, run, prof, doc)
     return {**made, "pictures": got["made"], "notices": notices, "board": shown}
 
 
@@ -110,6 +104,27 @@ def _nobody_films(take: Path) -> Generator[None]:
         yield
     finally:
         lock.__exit__(None, None, None)
+
+
+def _forget(take: Path, run: Path, prof: Any, doc: dict) -> list[str]:
+    """Edits that hang on the words or the times of a line go when it says something else or is said by somebody else. What the
+    edits were made on is written down after that, so a stop in between forgets nothing."""
+    from ..storyboard import steer  # noqa: PLC0415
+
+    ledger, p = speak.Ledger(take), speak.folder(take) / "edited.json"
+    now = {str(ln["n"]): [ln["say"], ledger.heard(ln["n"])] for ln in doc["lines"]}
+    try:
+        was = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        was = {}
+    other = {script.FILES.format(int(n)) for n, x in now.items() if n in was and was[n] != x}
+    names = steer.forget_words(take, run, prof, other) if other else []
+    with atomic_write(p) as tmp:
+        tmp.write_text(json.dumps(now, ensure_ascii=False), encoding="utf-8")
+    if not names:
+        return []
+    who = "These lines are" if len(names) > 1 else "This line is"
+    return [f"{who} said anew, so a new start, end or changed large words were taken back: {', '.join(f'“{n}”' for n in names)}."]
 
 
 def _newest(take: Path, run: Path, prof: Any) -> None:
@@ -150,8 +165,12 @@ def ready(take: Path, run: Path, prof: Any) -> None:
     ctx = Ctx(take=take, outdir=run, profile=prof)
     script.refuse(doc, take, str(ctx.p("transcribe.language", "en")))
     got = approve.current(take, run, prof.name)
-    if got is None or doc != scripted.of(take) or not speak.current(ctx, doc):
-        why = "There is no storyboard yet." if got is None else "The script changed since its storyboard was made."
+    if got is None or doc != scripted.made(take) or not speak.current(ctx, doc):
+        why = (
+            "There is no storyboard yet."
+            if got is None
+            else "The script or a recording of it changed since its storyboard was made."
+        )
         raise RushesError("gate_failed", why, fix=f"rushes idea make {where}")
     if approve.mode_of(ctx) == "auto":
         return  # hands-off: the run approves it

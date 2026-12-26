@@ -77,6 +77,9 @@ approval over only when every part of it is the part that was approved. The stil
 the layer
 itself, so no caption lies on it.
 
+What is approved about such a part includes its words, its picture and the sound that says it, since its file keeps its name when
+they change. Edits that hang on the old words or their times are taken back, and Rushes says so.
+
 ## What stays open
 
 - With no writer (no person, agent or AI service) one sentence is a video of one line. A few scenes need somebody who writes them.

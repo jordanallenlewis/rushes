@@ -37,6 +37,7 @@ from ..audiolab import SILENT_FLOOR, dynamics_gates, measure
 from ..edges import click_spans
 from ..failed_checks import check_summary, failed_checks
 from ..gatehelp import explain, failure, plain_detail, track_hint
+from ..idea import script
 from ..pipeline import Ctx, StageFailed, stage
 from ..storyboard import follow, pins
 from ..timeline import from_dicts, heard_pieces, intro_frame_range, loud_spans, output_fps, to_output, words_in_pieces
@@ -846,7 +847,7 @@ def _audio(ctx: Ctx) -> None:
             privacy.prohibited_spans(ctx),
         )
     words = _edit_times(source, edl["pieces"], set(edl.get("trimmed_words") or []))
-    if soundrun.mute(edit):  # the words are only read: the music plays as in a film where nobody speaks
+    if script.there(ctx.take) and soundrun.mute(edit):  # a script nobody speaks is read: the music plays as where nobody speaks
         source, words = [], []
     no_speech = soundrun.no_speech(source, words)
     if no_speech or A.get("chain", "simple") == "voice":
