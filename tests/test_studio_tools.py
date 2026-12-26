@@ -14,6 +14,7 @@ from rushes.agent.studio_tools import BOARD, COVERS, FIELDS, SERVER_TOOLS, STUDI
 from rushes.cli import build_parser
 from rushes.contract import RushesError
 
+from .hub_fake import start_hub  # noqa: F401 - the fake_hub fixture
 from .test_serve_api import make_client, root  # noqa: F401 - the fixture
 
 CALLS = {
