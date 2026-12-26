@@ -188,13 +188,9 @@ def test_gate_refuses_render_with_fix(tmp_path, monkeypatch):
     assert r["status"] == "held" and r["kind"] == "gate_failed"
     assert r["key"] == "k-render", "a held render keeps the key of the master on disk"
     events = [json.loads(x) for x in (tmp_path / "run/work/events.ndjson").read_text().splitlines()]
-    said = [e for e in events if e["type"] == "error"]
-    assert [(e["stage"], e["kind"]) for e in said] == [("render", "gate_failed")], "waiting for a person is no error in Rushes"
-    assert (
-        "review.signoff" in said[0]["message"]
-        and said[0]["title"] == "Waiting for your sign-off"
-        and not said[0].get("reportable")
-    )
+    assert not [e for e in events if e["type"] == "error"], "waiting for a person is no error in Rushes"
+    said = next(e for e in events if e["type"] == "held")
+    assert said["stage"] == "render" and "review.signoff" in said["message"]
     assert st["history"][-1]["stage"] == "render" and st["history"][-1]["status"] == "held"
     assert "look (not signed)" in r["error"] and "package (not signed)" in r["error"] and "cut (" not in r["error"]
     assert "rushes signoff look" in r["fix"] and "--no-signoff" in r["fix"]
