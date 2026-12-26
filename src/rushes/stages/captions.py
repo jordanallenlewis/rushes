@@ -3103,8 +3103,12 @@ def captions(ctx: Ctx) -> None:
         plain.shift(ms=off_ms)
     if C["srt"]:
         plain.save(str(ctx.o("captions.srt")))
+    else:  # one from before would be uploaded with this video
+        ctx.o("captions.srt").unlink(missing_ok=True)
     if C["vtt"]:
         plain.save(str(ctx.o("captions.vtt")), format_="vtt")
+    else:
+        ctx.o("captions.vtt").unlink(missing_ok=True)
     cues = [
         (times[ci][0], times[ci][1], "\n".join(" ".join(x[2] for x in ln) for ln in split_lines(c, C["max_chars"], C["lines"])))
         for ci, c in enumerate(chunks)
