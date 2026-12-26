@@ -77,7 +77,7 @@ test('completed take detail asks before starting another run', async ({ page }) 
   await waitIdle(page);
   await page.goto('#/take/sample-take/talking-head/run');
   // Another spec may have started a run on the shared mock take just now: wait for it to end.
-  await expect(page.getByRole('status').filter({ hasText: /Done|Stopped/ })).toBeVisible({ timeout: 40_000 });
+  await expect(page.locator('.run-line').filter({ hasText: /Ready|Stopped/ })).toBeVisible({ timeout: 40_000 });
   await page.getByRole('button', { name: 'More: cancel run, output folder, shortcuts' }).click();
   await page.getByRole('menuitem', { name: /Run again|Run from the start/ }).click();
   const dialog = page.getByRole('alertdialog');

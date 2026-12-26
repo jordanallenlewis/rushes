@@ -1142,7 +1142,7 @@
   .viewer { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; background: var(--c-bg); }
   .viewer > :global(.shape) { background: var(--c-surface); }
   /* the picture is the largest 16:9 box the pane has room for */
-  .stagewrap { flex: 1 1 0; min-height: 0; display: grid; place-items: center; padding: var(--s-4); container-type: size; }
+  .stagewrap { flex: 1 1 0; min-height: 0; display: grid; place-items: center; padding: var(--s-1) var(--s-4); container-type: size; }
   .stage { position: relative; width: min(100cqw, 100cqh * 16 / 9); aspect-ratio: 16 / 9; overflow: hidden; border-radius: var(--r-xs); background: var(--c-surface); touch-action: none; }
   .stage :global(.ba) { margin: 0; height: 100%; }
   .stage :global(.ba .stack) { height: 100%; }

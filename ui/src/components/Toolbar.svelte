@@ -37,6 +37,8 @@
 <style>
   /* the trailing zone never gives way (its buttons would run under the tabs): the breadcrumb shortens instead */
   .toolbar { flex: none; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr); align-items: center; gap: var(--s-6); height: var(--w-toolbar); padding: 0 var(--s-5); border-bottom: 1px solid var(--c-line); background: var(--c-surface); }
+  /* a project's one line about its run belongs to the toolbar: the edge is under both */
+  .toolbar:has(+ :global(.run-line)) { border-bottom-color: transparent; }
   .lead { display: flex; align-items: center; gap: var(--s-4); min-width: 0; }
   .where { display: contents; }
   .crumb { display: flex; align-items: center; gap: var(--s-3); min-width: 0; color: var(--c-faint); }

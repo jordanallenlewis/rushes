@@ -281,7 +281,7 @@ test.describe('command palette', () => {
       await page.goto(path);
       await expect(page.locator('#app button').first()).toBeVisible();
       await page.waitForLoadState('networkidle').catch(() => undefined);
-      const named = await page.locator('#app [data-command]:visible:not([disabled])').evaluateAll((els) => [...new Set(els.map((e) => e.getAttribute('data-command')!))]);
+      const named = await page.locator('#app [data-command]:visible:not([disabled]):not([aria-disabled="true"])').evaluateAll((els) => [...new Set(els.map((e) => e.getAttribute('data-command')!))]);
       await page.keyboard.press('Control+k');
       await expect(rows(page).first()).toBeVisible();
       const listed = await rows(page).evaluateAll((els) => els.map((e) => e.getAttribute('data-command')));
@@ -346,7 +346,7 @@ test.describe('app shell', () => {
     expect(toolbar).toMatchObject({ x: 232, y: 0, width: 1920 - 232, height: 44 });
     expect(inspector.width).toBe(320);
     expect(inspector.x + inspector.width).toBe(1920);
-    expect(inspector.y).toBe(44);
+    expect(inspector.y).toBe(44 + 32); // the toolbar, and the project's one line under it
     expect(status).toMatchObject({ x: 232, y: 1080 - 28, height: 28 });
     // one tonal step: the sidebar is the window's background, the content sits on the surface above it
     const fill = (sel: string) => page.locator(sel).first().evaluate((el) => getComputedStyle(el).backgroundColor);
@@ -752,9 +752,11 @@ test.describe('run', () => {
     await open(page);
     const strip = page.locator('.status-strip');
     await expect(strip.locator('h1')).toHaveText('Planning the picture');
-    await expect(strip.locator('.step')).toHaveText('Step 2 of 4');
-    await expect(strip.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '40');
-    await expect(strip.getByRole('button', { name: 'Pause' })).toBeVisible();
+    const line = page.locator('.run-line');
+    await expect(line).toContainText('Planning the picture');
+    await expect(line.getByRole('progressbar')).toHaveAttribute('aria-valuenow', /^(4\d|5\d)$/); // two of four done, and it goes on with the clock
+    await expect(line.getByRole('button', { name: 'Pause' })).toBeVisible();
+    await expect(page.locator('body')).not.toContainText(/Step \d+ of \d+/); // the bar and the time say it
   });
 
   test('the compact phases open from the keyboard without hiding the timeline', async ({ page }) => {
@@ -867,7 +869,7 @@ test.describe('background tasks', () => {
     expect(posts).toEqual(['pause', 'resume', 'cancel']);
     // over, it stays in the list for the day
     await expect(row).toHaveAttribute('data-state', 'cancelled');
-    await expect(row).toContainText(/Cancelled just now/);
+    await expect(row).toContainText(/Stopped just now/);
     await expect(row.getByRole('button', { name: 'Outputs' })).toHaveCount(0);
     await page.keyboard.press('Escape');
     await expect(pop).toBeHidden();
@@ -881,7 +883,7 @@ test.describe('background tasks', () => {
     const pop = page.getByRole('dialog', { name: 'Background tasks' });
     await expect(pop.locator('.task')).toHaveCount(1);
     const row = pop.locator('.task[data-run="fake-sample-take"]');
-    await expect(row).toContainText('Finished 5 min ago');
+    await expect(row).toContainText('Ready 5 min ago');
     await expect(row.getByRole('button', { name: 'Outputs' })).toBeVisible();
     await row.getByRole('button', { name: 'Review' }).click();
     await expect(page).toHaveURL(/\/take\/sample-take\/talking-head\/review$/);

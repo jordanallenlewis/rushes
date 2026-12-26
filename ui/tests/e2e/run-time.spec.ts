@@ -16,7 +16,7 @@ const look = (page: Page, where: string): Promise<Look | null> => page.evaluate(
   const bar = row?.querySelector('[role="progressbar"]');
   if (!row || !bar) return null;
   const now = bar.getAttribute('aria-valuenow');
-  const text = (row.querySelector('.time') ?? row.querySelector('.meta'))?.textContent ?? '';
+  const text = (row.querySelector('.time') ?? row.querySelector('.more') ?? row.querySelector('.meta'))?.textContent ?? '';
   return { percent: now === null ? null : Number(now), time: text, label: row.querySelector('[data-testid="project-status"]')?.textContent ?? '' };
 }, where);
 
@@ -30,25 +30,31 @@ async function open(page: Page): Promise<Page> {
   return other;
 }
 
-test('the list and the tasks say the same all through a run: the time stays, the bar never goes back', async ({ page }) => {
+test('the list, the tasks and the run page say the same all through a run: the time stays, the bar never goes back', async ({ page }) => {
   const other = await open(page);
+  const third = await page.context().newPage();
+  await third.goto('#/take/sample-take/talking-head/run');
+  await expect(third.locator('.run-line')).toHaveAttribute('data-line', 'ready');
   const id = await start(page);
   const row = `.task[data-run="${id}"][data-state="running"]`;
   const list: Look[] = [];
   const tasks: Look[] = [];
+  const run: Look[] = [];
   const apart: string[] = [];
   const t0 = Date.now();
   for (let seen = false; Date.now() - t0 < 40_000; ) {
-    const [a, b] = await Promise.all([look(page, card), look(other, row)]);
+    const [a, b, c] = await Promise.all([look(page, card), look(other, row), look(third, '.run-line.going')]);
     if (seen && !b) break;
     if (a) list.push(a);
     if (b) { tasks.push(b); seen = true; }
+    if (c) run.push(c);
+    if (a?.percent != null && c?.percent != null && Math.abs(a.percent - c.percent) > 2) apart.push(`${((Date.now() - t0) / 1000).toFixed(1)} s: list ${a.percent}, run page ${c.percent}`);
     if (a?.percent != null && b?.percent != null && Math.abs(a.percent - b.percent) > 2) apart.push(`${((Date.now() - t0) / 1000).toFixed(1)} s: list ${a.percent}, tasks ${b.percent}`);
     await page.waitForTimeout(300);
   }
   expect(tasks.length).toBeGreaterThan(30);
   expect(apart).toEqual([]);
-  for (const [name, all] of [['list', list], ['tasks', tasks]] as const) {
+  for (const [name, all] of [['list', list], ['tasks', tasks], ['run page', run]] as const) {
     const bars = all.flatMap((x) => x.percent ?? []);
     expect(bars, `${name}: the bar never goes back`).toEqual([...bars].sort((x, y) => x - y));
     expect(new Set(bars).size, `${name}: the bar moves`).toBeGreaterThan(20);
@@ -57,8 +63,8 @@ test('the list and the tasks say the same all through a run: the time stays, the
     expect(bars[0], `${name}: early in the run`).toBeLessThan(25);
     expect(all.slice(from).filter((x) => !WORDS.test(x.time) && x.percent !== 100), `${name}: the time never goes away`).toEqual([]);
   }
-  for (const x of list) if (x.percent != null) expect(x.label).toBe(`Running ${x.percent}%`);
-  expect([...list, ...tasks].filter((x) => /of 20|estimat/i.test(x.time))).toEqual([]);
+  for (const x of list) if (x.percent != null) expect(x.label).toBe(`Building ${x.percent}%`);
+  expect([...list, ...tasks, ...run].filter((x) => /of 20|estimat/i.test(x.time))).toEqual([]);
 });
 
 test('a page opened in the middle shows what the others show, and a pause is silent', async ({ page }) => {

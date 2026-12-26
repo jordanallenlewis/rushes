@@ -75,7 +75,7 @@ for (const [width, height] of [[1440, 900], [1100, 760], [390, 844]]) {
       await expect(page.locator('.run-line')).toContainText('Choosing the best moments');
       await expect(page.locator('body')).not.toContainText(/Step \d+ of \d+/); // the time and the bar say it
       await expect(page.locator('.status-strip h1')).toHaveText('Choosing the best moments');
-      await expect(page.getByRole('progressbar', { name: 'Edit progress' })).toHaveAttribute('aria-valuenow', '30');
+      await expect(page.getByRole('progressbar', { name: 'Edit progress' })).toHaveAttribute('aria-valuenow', /^(3\d|4[0-5])$/); // half of this step was done, and it goes on with the clock
       if (width === 1440) await capture(page, vertical ? 'running-vertical' : 'running-wide');
       if (width === 390 && vertical) await capture(page, 'phone');
       for (let i = 0; i < 2; i++) {
