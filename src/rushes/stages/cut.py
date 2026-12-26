@@ -2383,12 +2383,11 @@ def build_edl(
                 pieces, emptied = [], bool(pieces)  # the lines that are out hold all the sound there is
         if not pieces and not held:  # a quiet take with no words: everything reads as silence; keep it rather than end empty
             pieces = [{"src0": 0.0, "src1": ing["duration"], "sids": [s["id"] for s in sents]}]
-            warn_edges.append(
-                "the sentences that are out hold all the sound there is, so the rest of the recording is kept"
-                if emptied
-                else f"silence engine: nothing in the take is louder than cut.silence_db ({db:g} dB), so the whole take is "
-                'kept; lower cut.silence_db, or set cut.engine = "highlights" to choose the best moments'
-            )
+            if not emptied:
+                warn_edges.append(
+                    f"silence engine: nothing in the take is louder than cut.silence_db ({db:g} dB), so the whole take is "
+                    'kept; lower cut.silence_db, or set cut.engine = "highlights" to choose the best moments'
+                )
         # They said that nobody said these lines, and with the sound under them next to nothing is left: the lines go, the
         # sound stays. Never under a line with something private in it.
         sound_only = not_said & (by_person | said_out.keys())
@@ -2403,6 +2402,8 @@ def build_edl(
                 f"hardly anything would be left without the sentences you took out ({', '.join(map(str, sorted(sound_only)))}): "
                 "their words are gone, and the sound under them stays"
             )
+        elif emptied:  # one or the other: that sound is out, or it stays
+            warn_edges.append("the sentences that are out hold all the sound there is, so the rest of the recording is kept")
     elif eng == "highlights":
         gone = [(float(s["t0"]), float(s["t1"])) for s in sents if s["id"] in on_damage - keep_ids]
         choice = highlight_choice(ctx, ing, sents, sorted([*frame_drops, *avoid, *gone]))

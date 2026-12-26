@@ -143,5 +143,25 @@ def _ids(take: dict) -> list[dict]:
     return sentences_from_words([{"w": w, "t0": a, "t1": b, "i": i} for i, (w, a, b) in enumerate(take["spec"])])
 
 
+# ------------------------------------------------------------------------------------------------ what the warnings say
+STAYS, KEPT = "the sound under them stays", "the rest of the recording is kept"
+
+
+def test_a_no_to_every_line_says_one_thing(tmp_path, monkeypatch):
+    """ "Their sound is out and the rest is kept" and "their sound stays" stood side by side."""
+    said = set()
+    for seed in range(60):
+        folder = tmp_path / str(seed)
+        folder.mkdir()
+        take = _random(seed) | {"heard": []}
+        monkeypatch.setattr(compared, "take", lambda _seed, take=take: take | {"no": list(range(99))})
+        edl = compared.played(1, folder)["edl"]
+        if edl is not None:
+            both = tuple(any(text in w for w in edl["warnings"]) for text in (STAYS, KEPT))
+            assert both != (True, True), seed
+            said.add(both)
+    assert {(True, False), (False, True)} <= said  # each of them is still said
+
+
 def test_a_full_stop_is_no_ellipsis():
     assert edges.full_stop("that.") and edges.full_stop('we?"') and not edges.full_stop("and...") and not edges.full_stop("we")
