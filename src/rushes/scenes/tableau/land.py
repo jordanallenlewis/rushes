@@ -13,7 +13,7 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
-from .direct import FAR, HORIZON, Set, box_of, seen
+from .direct import FAR, FOOT, HORIZON, Set, Window, box_of, seen
 from .letters import fibres
 from .look import Look, rgb
 
@@ -37,11 +37,11 @@ def reach(scene: Set) -> tuple[float, float]:
     return min(xs), max(xs)
 
 
-def sky(look: Look, w: int, h: int) -> np.ndarray:
+def sky(look: Look, w: int, h: int, win: Window) -> np.ndarray:
     """The sheet at the very back, as large as the picture."""
-    k = w / 1920
+    k = w / win.w
     t = np.linspace(0, 1, h, dtype=np.float32)[:, None, None]
-    t = np.clip(t * 1080 / HORIZON, 0, 1)
+    t = np.clip(t * win.h / (HORIZON - win.y), 0, 1)
     colour = rgb(look.sky[0]) * (1 - t) + rgb(look.sky[1]) * t
     grain = fibres(h, w, np.random.default_rng(3), max(0.6, 0.5 * k))
     img = colour * (1 + 0.018 * grain[..., None])
@@ -49,11 +49,12 @@ def sky(look: Look, w: int, h: int) -> np.ndarray:
     return (np.clip(img, 0, 1) * 255 + 0.5).astype(np.uint8)
 
 
-def ground(look: Look, k: float) -> np.ndarray:
-    """The ground's sheet from the horizon down; its left and right edge meet."""
-    w, h = round(TILE * k), round((1080 - HORIZON) * k) + 2
+def ground(look: Look, k: float, wet: bool = False, bottom: float = 1080.0) -> np.ndarray:
+    """The ground's sheet, or the water's, from the horizon down; its left and right edge meet."""
+    first, last = (look.sea[2], look.sea[1]) if wet else look.ground
+    w, h = round(TILE * k), round((bottom - HORIZON) * k) + 2
     t = np.linspace(0, 1, h, dtype=np.float32)[:, None, None]
-    colour = rgb(look.ground[0]) * (1 - t) + rgb(look.ground[1]) * t
+    colour = rgb(first) * (1 - t) + rgb(last) * t
     rng = np.random.default_rng(6)
     img = np.repeat(colour, w, 1) * (1 + 0.022 * fibres(h, w, rng, max(0.6, 0.5 * k), wrap=True)[..., None])
     if look.pen:  # short strokes, wider apart to the front
@@ -84,7 +85,57 @@ def strips(look: Look, scene: Set, k: float) -> list[Strip]:
     base, tall = (470.0, 505.0, 530.0, 556.0), (56.0, 48.0, 44.0, 34.0)
     for n, (par, colour) in enumerate(zip(SPEEDS, look.hills)):
         left, right = x0 * par - 1010, x1 * par + 1010
-        out.append(_hill(look, k * WIDE, left, right, base[n], tall[n], colour, par, rng, 1 - 0.18 * (3 - n)))
+        if scene.quiet:
+            colour = "#" + "".join(f"{round(255 * float(c)):02x}" for c in 0.42 * rgb(colour) + 0.58 * rgb(look.sky[1]))
+        out.append(
+            _hill(
+                look,
+                k * WIDE,
+                left,
+                right,
+                base[n],
+                tall[n],
+                colour,
+                par,
+                rng,
+                (1 - 0.18 * (3 - n)) * (0.4 if scene.quiet else 1.0),
+            )
+        )
+    return out
+
+
+def waves(look: Look, scene: Set, k: float) -> list[Strip]:
+    """Sheets of water one before the other, each with a crest cut in it; the last is before what floats."""
+    x0, x1 = reach(scene)
+    k = k * WIDE
+    out = []
+    rows = (624.0, 668.0, 728.0, 800.0, FOOT - 8.0)
+    for n, top in enumerate(rows):
+        par = FAR + (1 - FAR) * (top - HORIZON) / (FOOT - HORIZON)
+        rng = np.random.default_rng(90 + n)
+        left, right = x0 * par - 1120, x1 * par + 1120
+        w, h = round((right - left) * k), round((scene.window.y + scene.window.h - top + 60) * k)
+        long, high = 74 + 26 * n, 5.5 + 1.7 * n
+        x = np.arange(w, dtype=np.float32) / k + float(rng.uniform(0, 900))
+        crest = high * np.abs(np.sin(math.pi * x / long)) + 0.5 * high * np.sin(2 * math.pi * x / (long * 5.3))  # cut in bows
+        line = (high * 1.6 + 6 + crest)[None] * k
+        yy = np.arange(h, dtype=np.float32)[:, None]
+        m = np.clip(yy - line + 0.5, 0, 1).astype(np.float32)
+        u = (n + 1) / len(rows)
+        colour = rgb(look.sea[2]) * (1 - u) + rgb(look.sea[0]) * u
+        hexa = "#" + "".join(f"{round(float(c) * 255):02x}" for c in colour)
+        rgba = _sheet(look, m, hexa, k, rng, 0.9)
+        if look.pen:
+            deep = (yy - line) / k
+            lines = [
+                np.clip(1.4 - np.abs(deep - d) / 0.75, 0, 1) * a
+                for d, a in ((1.0, 0.75), (9.0 + 2 * n, 0.32), (18.0 + 4 * n, 0.18))
+            ]
+            ink = (np.maximum.reduce(lines) * m)[..., None]
+            rgba = (rgba * (1 - ink) + np.concatenate([rgb(look.line), [1.0]]).astype(np.float32) * 255 * ink + 0.5).astype(
+                np.uint8
+            )
+        out.append(Strip(rgba, left, top - high * 1.6 - 6, par, (0.35 + 0.12 * n) * (1 if n % 2 else -1)))
     return out
 
 
@@ -186,7 +237,7 @@ def _words(scene: Set) -> Callable[..., int]:
     still = np.abs(np.gradient(cam[0])) < 6  # while the camera goes by, words may slide over the sun
 
     def behind(x: float, y: float, wide: float, high: float, par: float, drift: float = 0.0, rest: bool = False) -> int:
-        l, u, _ = seen(x + drift * t, y, cam[0], cam[1], par)
+        l, u, _ = seen(x + drift * t, y, cam, par)
         near = [
             (t >= w.f - 8) & (t <= w.until + 8) & (l < r + 30) & (l + wide > a - 30) & (u < d + 24) & (u + high > b - 24)
             for w, a, b, r, d in walls
@@ -208,7 +259,7 @@ def _clouds(look: Look, scene: Set, k: float) -> list[Strip]:
             break
         wide = float(rng.uniform(210, 380))
         high = 0.36 * wide
-        x, y = float(rng.uniform(x0 * par - 900, x1 * par + 960)), float(rng.uniform(30, 390))
+        x, y = float(rng.uniform(x0 * par - 900, x1 * par + 960)), float(rng.uniform(scene.window.y + 30, 390))
         if behind(x, y, wide, high, par, drift) or any(abs(x - s.x) < 470 for s in out):
             continue
         out.append(Strip(_cloud(look, wide, high, k * WIDE, np.random.default_rng(50 + i)), x - 30, y - 30, par, drift))

@@ -1,0 +1,1 @@
+- On Windows, Rushes no longer says that a local model is loading when no model server is running.

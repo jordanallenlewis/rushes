@@ -16,7 +16,7 @@ from datetime import date
 from pathlib import Path
 
 from .. import cards as C
-from .. import closed, overlays
+from .. import closed, made_facts, overlays
 from ..artifacts import read_artifact, schema_id, write_artifact
 from ..cache import read_text_shared
 from ..caption_band import KEYS as BAND_KEYS
@@ -67,6 +67,13 @@ def _source(source: dict, base: Path) -> dict:
             path = Path(str(item[key])).expanduser()
             item[key] = str((base / path).absolute() if not path.is_absolute() else path.absolute())
     return item
+
+
+def _made(card: dict) -> dict:
+    """Whether the person's own picture or local page on a card was generated (`rushes.made_facts`)."""
+    if card.get("_screenshot"):
+        return {"made": made_facts.page([Path(card["_screenshot"])])}
+    return {"made": made_facts.page(C.local_page_files(Path(card["_html"])))} if card.get("_html") else {}
 
 
 def _sources(ctx: Ctx, edit_cards: list[dict] | None = None) -> list[dict]:
@@ -150,9 +157,10 @@ def opaque_frames(ctx: Ctx) -> list[list]:
     return [[int(c["f0"]), int(c["f1"]), str(c["id"]), round(float(c.get("fade") or 0.35) * fps)] for c in doc.get("cards") or []]
 
 
-def _notice(ctx: Ctx, message: str, fix: str) -> None:
+def _notice(ctx: Ctx, message: str, fix: str, cards: list[dict]) -> None:
+    """Say that ``cards`` are left out, and where in the video the first of them would be."""
     log(f"WARNING: {message}; fix: {fix}")
-    ctx.events.notice("warning", message, fix=fix)
+    ctx.events.notice("warning", message, fix=fix, video_t=min(c["out0"] for c in cards))
 
 
 def _events(ctx: Ctx, considered: list[dict]) -> None:
@@ -231,12 +239,12 @@ def cards(ctx: Ctx) -> None:
         if len(kinds) > 1:
             detail = "supply at most one local HTML file or screenshot image"
             dropped.append(card | {"reason": detail})
-            _notice(ctx, f"cards: {C.safe_url(card['url'])} skipped ({detail})", "remove one local material path")
+            _notice(ctx, f"cards: {C.safe_url(card['url'])} skipped ({detail})", "remove one local material path", [card])
             continue
         if kinds and not Path(card[kinds[0]]).is_file():
             detail = f"supplied local {kinds[0][1:]} file was not found"
             dropped.append(card | {"reason": detail})
-            _notice(ctx, f"cards: {C.safe_url(card['url'])} skipped ({detail})", "check the supplied local source file")
+            _notice(ctx, f"cards: {C.safe_url(card['url'])} skipped ({detail})", "check the supplied local source file", [card])
             continue
         renderable.append(card)
     if not renderable:
@@ -247,9 +255,9 @@ def cards(ctx: Ctx) -> None:
     browser = browser_info() if needs_browser else None
     if browser is not None and (browser["playwright"] == "missing" or not browser["chromium_exists"]):
         missing = "Playwright is not installed" if browser["playwright"] == "missing" else "Chromium is not installed"
-        skipped = sum(not card.get("_screenshot") for card in renderable)
-        msg = f"cards: {missing}; {skipped} browser source card(s) skipped"
-        _notice(ctx, msg, INSTALL_FIX)
+        skipped = [card for card in renderable if not card.get("_screenshot")]
+        msg = f"cards: {missing}; {len(skipped)} browser source card(s) skipped"
+        _notice(ctx, msg, INSTALL_FIX, skipped)
         dropped.extend({**card, "reason": missing} for card in renderable if not card.get("_screenshot"))
         renderable = [card for card in renderable if card.get("_screenshot")]
     if not renderable:
@@ -264,7 +272,7 @@ def cards(ctx: Ctx) -> None:
         engine = ctx.engines.select("graphics")
     except EngineError as e:
         msg = f"cards: graphics engine unavailable; {len(renderable)} source card(s) skipped"
-        _notice(ctx, msg, e.fix or "rushes tools install hyperframes")
+        _notice(ctx, msg, e.fix or "rushes tools install hyperframes", renderable)
         _record(
             ctx,
             msg,
@@ -374,6 +382,7 @@ def cards(ctx: Ctx) -> None:
                     "clip": str(clip),
                     "capture": str(capture["image"]),
                     "capture_kind": str(capture.get("kind") or "network"),
+                    **_made(card),
                     "capture_cached": bool(capture.get("cached")),
                     "metadata": capture.get("metadata") or {},
                     "source_caption": params["source_caption"],
@@ -401,6 +410,7 @@ def cards(ctx: Ctx) -> None:
                     if card.get("_html") or card.get("_screenshot")
                     else "check the URL and try again"
                 ),
+                [card],
             )
     _events(ctx, [c for c in p.considered if c.get("decision_id") in {d["id"] for d in done}])
     reason = None if done else "no source material could be captured and rendered"

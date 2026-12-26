@@ -14,6 +14,8 @@ Model files: https://github.com/thewh1teagle/kokoro-onnx/releases (kokoro-v1.0.o
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
 import subprocess
 from pathlib import Path
 
@@ -68,6 +70,10 @@ def main() -> None:
                     "-map", "[v]", "-map", "2:a", "-c:v", "libx264", "-preset", "slow", "-crf", "30", "-g", "60",
                     "-c:a", "aac", "-b:a", "96k", "-ar", "48000", "-t", f"{dur:.2f}", str(out / "take.mp4")], check=True)
     wav.unlink()
+    data = (out / "take.mp4").read_bytes()
+    record = {"schema": "rushes.generated-asset/1", "generated": True, "capability": "voice", "provider": "scripts/make_sample_take.py",
+              "model": f"Kokoro-82M {a.voice}", "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}  # fmt: skip
+    (out / "take.mp4.json").write_text(json.dumps(record, indent=2) + "\n")
     print(out / "take.mp4", f"{dur:.1f}s")
 
 

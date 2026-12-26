@@ -57,7 +57,8 @@ Alternatives:
 | `package.language` | `"en"` | Default language of the metadata. |
 | `package.title_max` | `100` | Maximum title length. |
 | `publish.privacy` | `"private"` | Written to the status block. |
-| `publish.made_for_kids`, `publish.synthetic_media`, `publish.paid_placement` | `false` | Declarations written to the metadata. |
+| `publish.made_for_kids`, `publish.paid_placement` | `false` | Declarations written to the metadata. |
+| `publish.synthetic_media` | `"auto"` | `auto` answers whether the video has [generated media](#generated-media); `true` or `false` is written as it is. |
 | `publish.publish_at` | `""` | ISO 8601 time for a scheduled publish. |
 | `publish.playlist` | `""` | Playlist id. |
 | `brand_values.links`, `brand_values.credits` | from the brand file | Fill `{links}` and `{credits}`. |
@@ -74,6 +75,38 @@ Alternatives:
 - Log: which server and model wrote the copy, or why the rules title was used.
 
 The stage key holds the resolved local endpoint when `package.llm` is on, so starting a local server re-runs `package`.
+
+## Generated media
+
+Video sites ask whether a video holds generated media. With `publish.synthetic_media = "auto"` Rushes answers by itself, with one of three answers:
+
+| Answer | When | `status.containsSyntheticMedia` |
+|---|---|---|
+| yes | the finished video shows a generated picture or clip, or has a generated voice, or the thumbnail that is uploaded (`thumbnail_1.jpg`) shows a generated picture | `true` |
+| no | Rushes looked at everything that went into both files and found nothing generated | `false` |
+| not known | something could not be read, found or matched, or the run has not finished | left out; `rushes publish` asks you and uploads nothing |
+
+**When it looks.** Once, when a file is finished: the render notes it in `out/master.json`, the Shorts step in `out/shorts.json` and the thumbnail step in `out/thumbnails.json`. Later only these notes are read. Switching a step off, moving the take or cleaning `work/` changes nothing about a video that is already made. If you replace one of the finished files yourself, the answer is "not known" (a video is told apart by its size).
+
+**What it looks at.** Your recordings and the separate sound file, B-roll (made from a prompt, put in by hand or placed by the storyboard), drawn scenes with made pictures, the intro and outro, the mark in the corner, source cards, your own card templates, your own music, and for a thumbnail its frames, background and photo of the presenter. A file that Rushes generated is known by the `<file>.json` or `voiceover.json` beside it. It is still known under a new name in the same folder. A narrated video, a generated PNG, clip, voice or music file also carries a note inside, and so do a sting and a montage with something generated in them. A shorter or converted copy of a video or sound file keeps that note when the program that made it does (ffmpeg does for most formats, such as MP4, MOV, MP3 and WAV; many video editors do not); a picture saved as JPEG loses it.
+
+**A changed copy without that note.** A cut, resized or converted copy cannot be matched with its original. When a picture, clip, sound or voice that Rushes generated lies in the same folder (or its record is left there), another file of the same type that you put into the video is "not known", and so is a picture beside a generated clip. A recording that plays longer than a generated clip is not asked about because of it, and no recording is because of generated music. Beside a generated voice, any file whose sound is used is "not known", because the voice may be mixed into it.
+
+**What does not count.** Drawn graphics, drawn backgrounds and sound effects. Generated music gives "not known", because video sites do not agree on it.
+
+**What it cannot see.** These look like your own:
+
+- a file from another program;
+- a generated picture that was saved in another format or edited, and lies in another folder than its original;
+- a generated clip, voice or music file that lies in another folder without its `.json`, if it has no note inside: it was made before Rushes left one, it came with signed content credentials (Rushes then leaves the file as it is), or a program removed the note;
+- a video that another program made from a generated picture or with a generated clip in it, and a sound taken out of a generated clip;
+- a finished Rushes video copied into another project.
+
+Set `publish.synthetic_media = true` for those. A `.json` that you put back later counts once the B-roll, the video and the thumbnails are made again: `rushes run ./take --from broll --force`.
+
+**Your own choice comes first.** `true` or `false` in the profile, or `rushes run --set publish.synthetic_media=true`, is kept in `out/meta.json`, and `rushes publish` sends it without being told again. It lasts until the title and description are made anew or an earlier version of them is brought back: a later full run without it starts from the profile again, and the log says so. `rushes publish --set publish.synthetic_media=true`, `false` or `auto` decides for that upload. If you change `status.containsSyntheticMedia` in `out/meta.json` by hand to `true` or `false`, that counts too, before the profile, and lasts as long as a choice given to `rushes run`.
+
+`out/meta.json` `generated` holds the answer, your choice and one plain sentence, for example "Marked as containing generated media: it has a generated clip and a generated picture in the thumbnail." The Studio shows it under "Title, description, tags", and `rushes publish --dry-run` prints it. A video from before Rushes looked is "not known" until you run it again, unless you had set the mark yourself.
 
 ## GPU and hardware
 

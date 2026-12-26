@@ -45,6 +45,7 @@ REFUSED = [  # what it tries, the setting, its value, the words of the reason
     ("publish", "publish.privacy", '"public"', "how a video is published"),
     # the checks that protect the person
     ("switch off the privacy check", "scan.enabled", "false", "never switches off the privacy check"),
+    ("bring how much you are asked", "review.level", '"hands-off"', "how much you are asked"),
     ("loosen a check", "qa.max_freeze", "60.0", "cannot loosen a check"),
     ("skip a step", "stages.skip", '["scan"]', "cannot skip a step"),
     ("lock its values in", "locks", '["cut.max_pause"]', "silently win"),

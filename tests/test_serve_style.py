@@ -117,6 +117,40 @@ def test_a_level_is_chosen_beside_the_notes_and_listed(root):
     assert write("")["ok"] and level()["mine"] == ""
 
 
+def test_a_saved_level_leaves_the_profile_editor_working(root, monkeypatch):
+    """#1030: the style panel writes the level, then the editor checks, previews and saves the same choices with it."""
+    from rushes.profile_builder import defaults
+
+    from .test_serve_api import set_home
+
+    set_home(monkeypatch, root / "home")
+    monkeypatch.setenv("USERPROFILE", str(root / "home"))  # the home folder on Windows
+    c = make_client(root)
+    post = lambda path, **body: c.post(f"/api/profile/{path}", headers=POST, content=json.dumps(body)).json()  # noqa: E731
+    answers, level = defaults() | {"name": "Asks Me"}, {"review.level": "hands-on"}
+    assert post("draft", answers=answers, set=level)["data"]["errors"] == []
+    assert post("preview", answers=answers, set=level)["ok"]
+    saved = post("save", answers=answers, set=level | {"moves.style": "off"})
+    assert saved["ok"], saved
+    with open(saved["data"]["path"], "rb") as f:
+        doc = tomllib.load(f)
+    assert doc["review"] == {"level": "hands-on"} and doc["moves"]["style"] == "off"
+    # back to the level chosen last: nothing about it is left in the file
+    assert "review" not in tomllib.loads(post("draft", answers=answers, set={"review.level": ""})["data"]["toml"])
+    # the level only: the other ways of asking stay out, and so does a level that does not exist
+    for bad in ({"review.level": "never-ask"}, {"review.storyboard": "off"}, {"review.signoff": False}):
+        assert post("draft", answers=answers, set=bad)["data"]["toml"] is None, bad
+
+
+def test_an_agent_cannot_put_a_level_into_a_profile_draft(monkeypatch):
+    from rushes.contract import RushesError
+    from rushes.profile_builder import build_profile
+
+    monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
+    with pytest.raises(RushesError, match="cannot decide what you are asked"):
+        build_profile({"name": "Mine"}, {"review.level": "hands-off"})
+
+
 def test_the_same_answer_goes_into_a_profile_and_out_again(root):
     from rushes import edit_log
 

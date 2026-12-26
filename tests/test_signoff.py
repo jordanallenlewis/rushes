@@ -346,7 +346,7 @@ def test_contract_lists_signoff():
 def test_cut_change_stales_look_through_real_key_cascade(sample_run, capsys):
     """Sample take, every stage done: sign all three, change a cut-only profile key and re-run through the picture
     layer. cut goes stale by its own key; look goes stale only because audio reads the changed EDL (audio does not read
-    cut.post_roll); package stays signed because captions have not re-run yet."""
+    cut.max_pause); package stays signed because captions have not re-run yet."""
     from rushes.cli import main
 
     from .conftest import SAMPLE_ARGS
@@ -356,9 +356,9 @@ def test_cut_change_stales_look_through_real_key_cascade(sample_run, capsys):
     for g in signoff.ORDER:
         assert main(["signoff", g, *loc]) == 0
         capsys.readouterr()
-    assert "cut.post_roll" not in load_stages()["audio"].reads and "cut" not in load_stages()["audio"].reads
+    assert "cut.max_pause" not in load_stages()["audio"].reads and "cut" not in load_stages()["audio"].reads
     was = (sample_run.out / "work" / "edl.json").read_bytes()
-    assert main(["run", *loc, "--set", "cut.post_roll=0.2", "--to", "camoverlay"]) == 0
+    assert main(["run", *loc, "--set", "cut.max_pause=0.5", "--to", "camoverlay"]) == 0
     # an identical cut would leave the look signed: nothing after it is made again
     assert (sample_run.out / "work" / "edl.json").read_bytes() != was
     capsys.readouterr()

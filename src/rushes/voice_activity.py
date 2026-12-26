@@ -10,11 +10,14 @@ Invariants:
 - Steady background between the sentences never reads as voice. Test: tests/test_voice_activity.py::test_steady_background_is_not_voice
 - What was taken out is quiet for every later reading of the envelope too, also when it is most of the take.
   Test: tests/test_voice_activity.py::test_a_few_words_beside_a_long_roar_leave_a_quiet_start
+- A line made up where nobody speaks goes; a word of a spoken sentence stays, also at a wrong time. Test: tests/test_voice_activity.py::test_only_lines_nobody_said_are_left_out
 - Without the detector, or when it hears no speech, the level alone decides, as before. Test: tests/test_voice_activity.py::test_without_a_detector_the_level_decides
 """
 
 from __future__ import annotations
 
+import re
+from bisect import bisect_right
 from pathlib import Path
 
 import numpy as np
@@ -54,13 +57,41 @@ def speech_spans(path: Path) -> list[tuple[float, float]] | None:
     return [(s["start"] / RATE, s["end"] / RATE) for s in get_speech_timestamps(_samples(path), opts)]
 
 
-def voiced(words: list[dict], spans: list[tuple[float, float]] | None, pad: float = 0.4) -> list[dict]:
+def near(words: list[dict], spans: list[tuple[float, float]] | None, pad: float = 0.4) -> list[dict]:
     """The words that lie where a voice was heard: a recogniser invents text over engines, wind and music."""
     if spans is None:
         return words
-    if sum(b - a for a, b in spans) < SPEECH_MIN_S:
-        return []
-    return [w for w in words if any(w["t0"] < b + pad and w["t1"] > a - pad for a, b in spans)]
+    ends = [b + pad for _, b in spans]  # both go up: the detector's stretches never overlap
+    at = [bisect_right(ends, w["t0"]) for w in words]
+    return [w for w, k in zip(words, at) if k < len(spans) and w["t1"] > spans[k][0] - pad]
+
+
+def spoken(words: list[dict], spans: list[tuple[float, float]] | None) -> list[dict]:
+    """``words`` without what a recogniser made up where nobody speaks. That is a line of its own ("Look at that."). One or
+    two words in a sentence that goes on in the voice were said: their times are off, as they often are after a pause. So was
+    a line in which the aligner found the letters of most words: the voice was only too quiet for the detector."""
+    if spans is None:
+        return words
+    there = {id(w) for w in near(words, spans)}
+    ends = lambda w: bool(re.search(r"[.?!…][\"')\]]*$", w["w"]))  # noqa: E731
+    out: list[dict] = []
+    k = 0
+    while k < len(words):
+        n = k
+        while n < len(words) and (id(words[n]) in there) == (id(words[k]) in there):
+            n += 1
+        run = words[k:n]
+        goes_on = (k > 0 and not ends(words[k - 1])) or (n < len(words) and not ends(run[-1]))
+        found = sum(bool(w.get("aligned")) for w in run) > len(run) / 2
+        if id(run[0]) in there or found or (len(run) <= 2 and goes_on):
+            out += run
+        k = n
+    return out
+
+
+def voiced(words: list[dict], spans: list[tuple[float, float]] | None, pad: float = 0.4) -> list[dict]:
+    """``near``, and none at all in a file with too little voice for speech."""
+    return [] if spans is not None and sum(b - a for a, b in spans) < SPEECH_MIN_S else near(words, spans, pad)
 
 
 def without_background(env: np.ndarray, spans: list[tuple[float, float]] | None, hop: float = edges.HOP) -> np.ndarray:

@@ -78,6 +78,18 @@ def test_registry_path_prefers_the_installed_package(tmp_path, monkeypatch):
     assert deps.registry_path(pkg_dir=pkg) == packaged
 
 
+def test_the_registry_is_read_again_only_when_the_file_changes_and_nobody_changes_it_for_others(tmp_path, monkeypatch):
+    f = tmp_path / "registry.yaml"
+    f.write_text("components: [{id: a}]\nmodels: [{id: m}]\n")
+    reads = []
+    real = deps.yaml.load
+    monkeypatch.setattr(deps.yaml, "load", lambda text, Loader: reads.append(1) or real(text, Loader=Loader))  # noqa: N803
+    deps.load(f)[0]["id"] = deps.load_models(f)[0]["id"] = "changed"
+    assert deps.load(f) == [{"id": "a"}] and deps.load_models(f) == [{"id": "m"}] and len(reads) == 1
+    f.write_text("components: [{id: longer}]\n")
+    assert deps.load(f) == [{"id": "longer"}] and deps.load_models(f) == [] and len(reads) == 2
+
+
 def test_registry_path_falls_back_to_the_source_checkout(tmp_path, monkeypatch):
     checkout = tmp_path / "checkout"
     pkg = checkout / "src" / "rushes"

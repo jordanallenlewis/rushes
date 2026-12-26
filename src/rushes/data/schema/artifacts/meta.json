@@ -44,6 +44,9 @@
             "unlisted",
             "public"
           ]
+        },
+        "containsSyntheticMedia": {
+          "description": "true or false. Left out while it is not known. A person may change it here: their answer then counts."
         }
       },
       "required": [
@@ -56,6 +59,67 @@
     },
     "runtime": {
       "type": "number"
+    },
+    "generated": {
+      "description": "Whether the video or its thumbnail has generated media (status.containsSyntheticMedia, which is left out while it is not known), and the person's own choice (rushes.generated_media).",
+      "type": "object",
+      "required": [
+        "answer",
+        "asked",
+        "video",
+        "thumbnail",
+        "text"
+      ],
+      "properties": {
+        "answer": {
+          "enum": [
+            "yes",
+            "no",
+            "not known"
+          ]
+        },
+        "asked": {
+          "enum": [
+            "auto",
+            true,
+            false
+          ],
+          "description": "publish.synthetic_media as the run was told: true or false comes before what was found."
+        },
+        "by_run": {
+          "type": "boolean",
+          "description": "The choice was given to this one run (--set) or written into this file, so a profile that says otherwise does not replace it."
+        },
+        "video": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "picture",
+              "clip",
+              "voice"
+            ]
+          }
+        },
+        "thumbnail": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Whether the thumbnail that is uploaded shows a generated picture; null: not known."
+        },
+        "unsure": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Why it cannot be said that there is none."
+        },
+        "text": {
+          "type": "string",
+          "description": "The answer in one plain sentence; empty when there is nothing to say."
+        }
+      },
+      "additionalProperties": false
     }
   },
   "additionalProperties": true

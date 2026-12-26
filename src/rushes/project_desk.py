@@ -54,7 +54,7 @@ def new(folder: Path, *, example: bool = False) -> dict:
     files = []
     if example:
         src = spec.example_source()
-        files = [src / n for n in ("take.mp4", "transcript.json", "MANIFEST.md")]
+        files = [src / n for n in ("take.mp4", "take.mp4.json", "transcript.json", "MANIFEST.md")]
         if not files[0].is_file():
             raise RushesError("missing_tool", "the example is not part of this installation", fix="add footage of your own")
     try:

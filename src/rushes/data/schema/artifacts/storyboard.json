@@ -199,6 +199,9 @@
     "note": {
      "type": "string"
     },
+    "edges": {
+     "type": "string"
+    },
     "calls": {
      "type": "integer"
     },

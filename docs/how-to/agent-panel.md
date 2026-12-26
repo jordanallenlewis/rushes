@@ -6,7 +6,9 @@ A required sign-off stops the run. Choose **Sign off** to review that group.
 
 The conversation starts at the top and follows new messages as it fills up. Expand **steps completed** for
 run history. Select a time in a sentence to jump there. Open **…** beside a decision to change it or read
-**Details**. A **Worth a look** notice offers **Watch** when the video time is known.
+**Details**. A **Worth a look** note says what was found and in which step. It offers
+**Watch** for each known time in the video. Notes that say the same are one note, where the newest came in,
+and what the final check already says is not repeated here. A message Rushes has no plain sentence for stays in the run's log.
 
 ## Answer a question
 
@@ -70,7 +72,9 @@ level.
 
 A starting level never travels in a shared profile, just as sign-off does not. How much you are asked is your say, not a
 matter of taste: somebody else's style must not make your videos without you. A shared profile starts with the level you
-chose last. The command line does not read the level; it asks nothing unless you tell it to.
+chose last. The command line does not read the level; it asks nothing unless you tell it to. In an agent session the
+profile and style commands refuse whatever would change your level: restoring an earlier version of the profile,
+putting another profile in its place, or changing what it builds on.
 
 The **Co-pilot** setting is below those choices when available. Expand its report in Review for suggestions,
 earlier decisions and notes. Check for conflicts before applying a suggestion.

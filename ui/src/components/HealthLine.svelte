@@ -1,23 +1,24 @@
 <script lang="ts">
-  import { noticeLine } from '../lib/conversation';
-  import { fmtTime, type RunView } from '../lib/runModel';
+  import { fmtTime } from '../lib/runModel';
+  import type { NoticeEntry } from '../lib/noticeLines';
   import { stepName } from '../lib/stepNames';
   import Icon from './Icon.svelte';
-  let { notice, show }: { notice: RunView['notices'][number]; show: (at: number) => void } = $props();
+  let { entry, show }: { entry: NoticeEntry; show: (at: number) => void } = $props();
 </script>
 
 <div class="msg enter" data-testid="agent-notes">
-  <small>Worth a look</small>
-  <p>{noticeLine(notice.message)}</p>
+  <small><span>Worth a look</span> · <span>{entry.stages.map(stepName).join(', ')}</span></small>
+  <p>{entry.line}</p>
   <div class="acts">
-    {#if notice.video_t != null}
-      {@const at = notice.video_t}
+    {#each entry.times as at (at)}
       <button class="btn sm ghost" onclick={() => show(at)}>Watch {fmtTime(at)}</button>
-    {/if}
+    {/each}
     <details class="more">
       <summary>Details <Icon name="chevron-down" size={12} /></summary>
-      <p>{stepName(notice.stage)} · {notice.message}</p>
-      {#if notice.fix}<code class="mono">{notice.fix}</code>{/if}
+      {#each entry.notices as notice, i (i)}
+        <p>{stepName(notice.stage)}{notice.video_t != null ? ` at ${fmtTime(notice.video_t)}` : ''} · {notice.message}</p>
+        {#if notice.fix && notice.fix !== entry.notices[i + 1]?.fix}<code class="mono">{notice.fix}</code>{/if}
+      {/each}
     </details>
   </div>
 </div>

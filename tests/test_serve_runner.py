@@ -20,7 +20,12 @@ pytest.importorskip("starlette")
 
 STAND_IN = """
 import json, os, sys
-fd = int(sys.argv[sys.argv.index("--events") + 1].removeprefix("fd:"))
+kind, _, n = sys.argv[sys.argv.index("--events") + 1].partition(":")
+if kind == "handle":  # Windows: a program inherits handles, not descriptors
+    import msvcrt
+    fd = msvcrt.open_osfhandle(int(n), 0)
+else:
+    fd = int(n)
 os.write(fd, (json.dumps({"type": "run_start", "run": "elsewhere"}) + "\\n").encode())
 print(json.dumps({"ok": True, "command": "run", "data": {"argv": sys.argv[1:]}, "error": None}))
 """

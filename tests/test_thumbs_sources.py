@@ -116,7 +116,7 @@ def test_a_4k_rush_gives_full_resolution_frames_and_never_the_draft(ctx_factory,
     rush = Path(ingest["main"])
     subprocess.run(
         ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=3840x2160:rate=10:duration=12"]
-        + ["-pix_fmt", "yuv420p", str(rush)],
+        + ["-preset", "ultrafast", "-pix_fmt", "yuv420p", str(rush)],
         check=True,
     )
     ingest.update(width=3840, height=2160)
@@ -137,15 +137,36 @@ def test_a_4k_rush_gives_full_resolution_frames_and_never_the_draft(ctx_factory,
     assert "draft" not in json.dumps(brief)
 
 
-def _broll(ctx, tmp_path):
+def _broll(ctx, tmp_path, **more):
     clip = tmp_path / "insert.mp4"
     subprocess.run(
         ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=10:duration=3"]
         + ["-pix_fmt", "yuv420p", str(clip)],
         check=True,
     )
-    span = {"insert": "rocks", "clip_f0": 0, "clip_f1": 30}
+    span = {"insert": "rocks", "clip_f0": 0, "clip_f1": 30, **more}
     ctx.w("broll.json").write_text(json.dumps({"fps": 10, "inserts": {"rocks": {"file": str(clip)}}, "spans": [span]}))
+
+
+@ffmpeg_only
+@pytest.mark.parametrize(("style", "made", "said"), [("face", "clip", True), ("face", "unknown", None), ("band", "clip", True)])
+def test_a_thumbnail_says_whether_its_broll_was_generated(ctx_factory, tmp_path, style, made, said):
+    ctx = _take(ctx_factory, tmp_path, **{"thumbnails.count": 2, "thumbnails.broll_plates": True, "thumbnails.style": style})
+    _broll(ctx, tmp_path, made=made)
+    cards = _cards(ctx)
+    shows = [any(p["kind"] == "broll" and (style == "face" or p["id"] == "broll") for p in c["plates"]) for c in cards]
+    assert any(shows)
+    assert [c["generated"] for c, yes in zip(cards, shows, strict=True) if yes] == [said] * sum(shows)
+
+
+@ffmpeg_only
+@pytest.mark.parametrize("style", ["face", "band"])
+def test_the_frames_of_a_generated_recording_are_noted(ctx_factory, tmp_path, style):
+    ctx = _take(ctx_factory, tmp_path, **{"thumbnails.count": 1, "thumbnails.style": style})
+    main = json.loads(ctx.w("ingest.json").read_text())["main"]
+    Path(f"{main}.json").write_text('{"generated": true, "capability": "video_clip"}')
+    [card] = _cards(ctx)
+    assert card["generated"] is True and len(card["sha256"]) == 64
 
 
 @ffmpeg_only

@@ -1,12 +1,15 @@
-import { spawn } from 'node:child_process';
-import { createInterface } from 'node:readline';
 import { expect, test as base, type Locator, type Page } from '@playwright/test';
+import { startMock } from './mock';
 
 // How often to ask is the first row of the toolbar's "more" menu: open the menu, then the row. Escape closes both.
 export async function openMode(page: Page): Promise<void> {
   await page.getByRole('button', { name: 'More: cancel run, output folder, shortcuts' }).click();
   await page.locator('summary', { hasText: 'How often to ask' }).click();
 }
+
+// A key pressed right after `goto` can come before the page listens: the app is drawn once
+// the server has answered twice (src/main.ts), and only then hears a key.
+export const drawn = (page: Page): Promise<void> => expect(page.locator('#app > *').first()).toBeVisible();
 
 // D opens the conversation and preserves the selected item.
 export async function direct(page: Page) {
@@ -69,30 +72,23 @@ export async function waitIdle(page: Page): Promise<void> {
     .toBe(false);
 }
 
-// The mock keeps one feedback file per take for the whole suite (as serve keeps <take>/feedback.json): a test that
-// saves feedback puts the take back as it found it, and a check of the untouched review view starts from none.
+// The mock keeps one feedback file per take, the log of what was applied and the edits (as serve does): a test that saves
+// or applies feedback puts the take back as nobody has reviewed it, and a check of the untouched view starts from there.
 export async function resetFeedback(page: Page): Promise<void> {
-  await page.request.post('api/takes/sample-take/feedback?profile=talking-head', {
-    headers: { Authorization: 'Bearer e2e', 'Content-Type': 'application/json' },
-    data: { schema: 'rushes.feedback/1', decisions: [], notes: [] },
-  });
+  const r = await page.request.post('api/mock/forget/sample-take', { headers: { Authorization: 'Bearer e2e' }, data: {} });
+  expect(r.ok()).toBe(true);
 }
 
-// A mock server of its own for each test, on a free port, ended with the test. What Apply wrote stays applied on a
-// server (as edits.json does), and the same reject then changes nothing: a test that needs an Apply to count cannot
-// share one, neither with an earlier run nor with a copy of itself running beside it (--repeat-each).
+// A mock server of its own for each test. What Apply wrote stays applied on a server (as edits.json does), and the same
+// reject then changes nothing: a test that needs an Apply to count cannot share one, neither with an earlier test nor
+// with a copy of itself running beside it (--repeat-each).
 export const ownServer = base.extend({
   baseURL: async ({}, use) => {
-    const ui = process.env.RUSHES_UI_DIST ?? 'dist';
-    const server = spawn(process.execPath, ['mock/server.mjs', '--port', '0', '--token', 'e2e', '--speed', '6', '--signoff', '--cam-corner', '--ui', ui], { stdio: ['ignore', 'pipe', 'inherit'] });
+    const server = await startMock(['--speed', '6', '--signoff', '--cam-corner']);
     try {
-      const line = await new Promise<string>((done, fail) => { // its first line says where it listens
-        server.once('error', fail).once('exit', (code) => fail(new Error(`the mock server ended before it was ready (${code})`)));
-        createInterface({ input: server.stdout }).once('line', done);
-      });
-      await use((JSON.parse(line) as { url: string }).url);
+      await use(server.url);
     } finally {
-      server.kill();
+      server.stop();
     }
   },
 });

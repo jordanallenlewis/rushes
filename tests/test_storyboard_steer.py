@@ -59,6 +59,17 @@ def test_view_says_what_there_is(it):
     assert json.loads(json.dumps(got)) == got and str(it.take) not in json.dumps(got)
 
 
+def test_view_says_when_the_video_has_no_clean_start(it, monkeypatch):
+    real = Boards.said
+
+    def said(self, *a):
+        words = real(self, *a)
+        return words | {A: words[A] | {"no_start": [[2.0, "runs_on"]]}}
+
+    monkeypatch.setattr(Boards, "said", said)
+    assert any(n.startswith("The video cannot start here: ") for n in it.view()["notices"])
+
+
 def test_parts_move_leave_and_come_back(it):
     got = it.do({"do": "leave_out", "part": 2}, {"do": "move", "part": 4, "to": "first"}, {"do": "bring_back", "part": E})
     assert len(got["changed"]) == 3 and got["parts"] == 4

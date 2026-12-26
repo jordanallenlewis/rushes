@@ -208,6 +208,31 @@ def maker(tmp_path, monkeypatch):
     return m, told
 
 
+def test_the_storyboard_knows_the_style_its_edge_notes_are_of(maker, monkeypatch):
+    from rushes.storyboard.read import edges_tag
+
+    answers(monkeypatch)
+    assert maker[0].make()["made"]["edges"] == edges_tag(maker[0].prof)
+
+
+def test_an_order_from_the_model_opens_and_ends_where_the_sound_allows_it(tmp_path):
+    look = spoken()
+    last = len(look["files"][0]["words"]) - 1
+    look["files"][0]["edges"] = {"starts": {"0": "runs_on"}, "ends": {str(last): "runs_on"}}
+    st, _ = story(tmp_path, look)
+    row = [u["n"] for u in st.units if not u["flag"]]
+    plan = st.settle(board.Plan(order=list(row)))
+    assert plan.drop == {row[0]: board.NO_START, row[-1]: board.NO_END}
+    # nor does it cut everything after a place that is no ending
+    st.by_n[row[-3]]["no_end"] = True
+    plan = board.Plan(order=list(row))
+    st._close(plan, row[-3], 100.0, 1.0)
+    assert plan.drop == {}
+    del st.by_n[row[-3]]["no_end"]
+    st._close(plan, row[-3], 100.0, 1.0)
+    assert plan.drop.keys() == set(row[-2:])
+
+
 def test_the_sketch_comes_first_and_is_on_disk(maker, monkeypatch):
     m, told = maker
     answers(monkeypatch)

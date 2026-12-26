@@ -70,6 +70,7 @@ def test_stage_draws_the_subscribe_card_with_the_builtin_renderer_when_cinetic_i
             sentences=sents,
             runtime=40.0,
             **{"graphics.engine": "graphics/cinetic", "graphics.lower_third": lt, "graphics.subscribe": True},
+            **{"brand_values.card_color": "#F4F1E8"},  # white text does not read on it
         )
         sink = io.StringIO()
         ctx.w("salience.json").write_text(json.dumps({"sentences": [{"sid": 2, "score": 0.8}]}))
@@ -88,6 +89,8 @@ def test_stage_draws_the_subscribe_card_with_the_builtin_renderer_when_cinetic_i
         evs = [json.loads(x) for x in sink.getvalue().splitlines() if x.strip()]
         notes = [e for e in evs if e["type"] == "notice" and "does not draw" in e["message"]]
         assert len(notes) == 1
+        pale = [e for e in evs if e["type"] == "notice" and "template surface kept" in e["message"]]
+        assert pale and {e["video_t"] for e in pale} <= {c["out0"] for c in doc["cues"]}  # each says where its card is
     finally:
         GRAPHICS._engines.clear()  # noqa: SLF001
         GRAPHICS._engines.update(saved)  # noqa: SLF001

@@ -380,6 +380,31 @@ def test_fingerprint_reads_the_source_and_never_runs_it(tmp_path, monkeypatch):
     assert mods == {"norunpkg", "norunpkg.stage", "norunpkg.broken", "norunpkg.sub", "norunpkg.sub.leaf"}
 
 
+def test_a_fingerprint_lists_each_folder_once_and_sees_a_new_file_the_next_time(tmp_path, monkeypatch):
+    """It asks for every name a module imports, most of them functions, and each was looked for on the disk: most of a
+    second for one `rushes status`."""
+    import os
+
+    pkg = tmp_path / "oncepkg"
+    (pkg / "sub").mkdir(parents=True)
+    (pkg / "__init__.py").write_text("")
+    (pkg / "sub" / "__init__.py").write_text("")
+    names = ", ".join(f"f{i}" for i in range(50))
+    (pkg / "tools.py").write_text("")
+    (pkg / "ports.py").write_text("")
+    (pkg / "stage.py").write_text(f"from .tools import {names}\nfrom . import PORTS, later\nfrom .sub import {names}\n")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    listed = []
+    real = os.listdir
+    monkeypatch.setattr(os, "listdir", lambda p=".": listed.append(str(p)) or real(p))
+    mods = set(cache.fingerprint_modules("oncepkg.stage"))
+    assert mods == {"oncepkg", "oncepkg.stage", "oncepkg.tools", "oncepkg.sub"}, "the constant PORTS is not ports.py"
+    assert sorted(p for p in listed if p.startswith(str(pkg))) == [str(pkg), str(pkg / "sub")]
+    before = code_fingerprint("oncepkg.stage")
+    (pkg / "later.py").write_text("")
+    assert "oncepkg.later" in cache.fingerprint_modules("oncepkg.stage") and code_fingerprint("oncepkg.stage") != before
+
+
 def test_a_folder_that_vanishes_while_the_run_is_listed_is_no_error(ctx_factory, monkeypatch):
     """A step running beside this one removes its temporary folder between two reads of the listing."""
     import os
